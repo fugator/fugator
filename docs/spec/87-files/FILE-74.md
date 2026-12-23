@@ -11,7 +11,7 @@ diagnostic: E-DATEI-02
 
 > Ein solcher Pfad zählt ab dem Ordner des Projekts; ein absoluter und einer mit `..` ist `E-DATEI-02`.
 
-Satz N74 zu P18 ([[ADR-0133]]). Zu P18. So läuft ein Programm auf jedem Rechner. Für `Stored` gilt [[STORE-10]].
+Satz N74 zu P18 ([[ADR-0133]]). So läuft ein Programm auf jedem Rechner. Für `Stored` gilt [[STORE-10]].
 
 ```fuga finding=E-DATEI-02@1
 (Images b :folder "C:/fotos" :watch true)
@@ -28,6 +28,11 @@ Satz N74 zu P18 ([[ADR-0133]]). Zu P18. So läuft ein Programm auf jedem Rechner
 []
 >>> [path for path in ('fotos/', 'a/b/c.jpg', 'a..b.jpg', '.fotos', './a.jpg', 'ab:c', '') if leaves_the_project(path)]
 []
+```
+
+```fuga clean value=0
+(Images b :folder "./fotos/2026..2027/" :watch true)
+(count b)
 ```
 
 ## Modell

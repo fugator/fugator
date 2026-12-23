@@ -10,7 +10,7 @@ decisions:
 
 > Fehlt ein Feld, gilt sein `:else` und an einer `Option` `(None)`; hat es keines, lässt sich der Record nicht lesen.
 
-Satz N55 zu P13 ([[ADR-0133]]). Zu P13. `:else` an einem Feld gibt damit auch hier den Wert, den ein Swap einem neuen Feld gibt ([[REC-02]]):
+Satz N55 zu P13 ([[ADR-0133]]). `:else` an einem Feld gibt damit auch hier den Wert, den ein Swap einem neuen Feld gibt ([[REC-02]]):
 
 ```pycon
 >>> messung = '(defrecord Messung (temp Float) (wind Float :else 0.5) (ort (Option String)) (serie (List Int) :else (list 7)))'

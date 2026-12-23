@@ -11,7 +11,7 @@ implementation: "`followed` in [[FILE-10]]"
 
 > Ist sie weiter entfernt, springt er mit einer Blende von höchstens einem Block nach `t`.
 
-Satz N9 zu P9 ([[ADR-0133]]). Zu P9. Läuft `t` mit 1,05-facher Geschwindigkeit, springt der Ton etwa alle 0,8 s, das sind 49 Ticks; Zeitlupe und Rückwärts klingen zerhackt.
+Satz N9 zu P9 ([[ADR-0133]]). Läuft `t` mit 1,05-facher Geschwindigkeit, springt der Ton etwa alle 0,8 s, das sind 49 Ticks; Zeitlupe und Rückwärts klingen zerhackt.
 
 ```pycon
 >>> [k for k, (how, place) in enumerate(followed([(20 * k, 21 * k) for k in range(180)], 20 * 2.4)) if how == 'springt']

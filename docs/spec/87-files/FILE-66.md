@@ -10,7 +10,7 @@ decisions:
 
 > In `:develop` und `:rehearsal` liest der Host eine Datei oder einen Ordner neu, wenn sie sich ändern, außer mit `:watch false`.
 
-Satz N66 zu F6 ([[ADR-0133]]). Zu F6, Karte 6 (Antwort A). `None` heißt: ohne `:watch`.
+Satz N66 zu F6, Karte 6 ([[ADR-0133]]), Antwort A. `None` heißt: ohne `:watch`.
 
 ```pycon
 >>> [(mode, reads_anew(mode, None), reads_anew(mode, False)) for mode in (':develop', ':rehearsal')]

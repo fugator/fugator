@@ -11,7 +11,7 @@ implementation: "`for_the_boxes` und `sound_from_elsewhere` in [[DEVICE-76]]"
 
 > Ein Gerät der Art `AudioOut` nimmt auch `Audio`.
 
-Satz N22 zu P8 ([[ADR-0133]]). Zu P8. So gibt `main` den Ton eines Films aus, auch über einen Operator und über `:to`:
+Satz N22 zu P8 ([[ADR-0133]]). So gibt `main` den Ton eines Films aus, auch über einen Operator und über `:to`:
 
 ```fuga clean value=() effects=Ton[film@1.0]->boxen
 (Video film :file "wal.mp4")

@@ -11,7 +11,7 @@ implementation: "`followed` in [[FILE-10]]"
 
 > Kommt ein Tick zu spät, spielt der Ton weiter.
 
-Satz N11 zu P9 ([[ADR-0133]]). Zu P9. Dauert ein Tick 60 ms, also 3,6 Ticks, rückt auch die Zeit des Programms um 60 ms vor ([[ISLAND-28]]), und nichts ist zu hören. Dauert er 300 ms, sind es 18 Ticks; die Zeit des Programms rückt nur um 100 ms vor, das sind 6, und der Ton springt danach um knapp 0,2 s zurück:
+Satz N11 zu P9 ([[ADR-0133]]). Dauert ein Tick 60 ms, also 3,6 Ticks, rückt auch die Zeit des Programms um 60 ms vor ([[ISLAND-28]]), und nichts ist zu hören. Dauert er 300 ms, sind es 18 Ticks; die Zeit des Programms rückt nur um 100 ms vor, das sind 6, und der Ton springt danach um knapp 0,2 s zurück:
 
 ```pycon
 >>> followed([(0, 0), (1, 1), (4.5, 4.5), (5.5, 5.5)])

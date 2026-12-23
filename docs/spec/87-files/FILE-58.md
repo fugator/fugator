@@ -10,7 +10,7 @@ decisions:
 
 > Eine Zeile mit mehr Zellen als die erste lässt sich nicht lesen; eine Zeile ohne ein Zeichen übergeht der Host.
 
-Satz N58 zu P13 ([[ADR-0133]]). Zu P13.
+Satz N58 zu P13 ([[ADR-0133]]). 
 
 ```pycon
 >>> termin = '(defrecord Termin (um TimeOfDay) (was String) (ort (Option String)))'

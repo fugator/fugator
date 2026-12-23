@@ -11,7 +11,7 @@ diagnostic: E-FORM-03
 
 > Hinter `:file` und `:folder` steht ein `String` im Text; anderes ist `E-FORM-03`.
 
-Satz N73 zu P18 ([[ADR-0133]]). Zu P18. Der Host lädt die Dateien, bevor das Programm rechnet.
+Satz N73 zu P18 ([[ADR-0133]]). Der Host lädt die Dateien, bevor das Programm rechnet.
 
 ```fuga finding=E-FORM-03@1
 (Images b :folder (str "fo" "tos") :watch true)
@@ -30,6 +30,11 @@ Welches Bild aus einem Ordner gemeint ist, darf das Programm rechnen ([[FILE-34]
 ... (texture b (str "a" ".jpg"))
 ... ;; @ 0 b (Images :size 1 1 :names "b.jpg" "a.jpg")''', 1)
 [1.0]
+```
+
+```fuga clean value=0
+(Images b :folder "fotos/" :watch true)
+(count b)
 ```
 
 ## Modell

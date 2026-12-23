@@ -11,7 +11,7 @@ diagnostic: E-DATEI-01
 
 > Der Typ hinter `:type` ist `String`, `Int`, `Float`, `Bool`, `WallTime`, `Date`, `TimeOfDay`, `Vec2`, `Vec3`, ein Enum ohne Payload oder ein Record, eine Liste, eine `Option`, ein `Result` oder eine `Map` mit `String` als Schlüssel aus solchen Typen; ein anderer ist `E-DATEI-01`.
 
-Satz N48 zu P13 ([[ADR-0133]]). Zu P13. Ein Record steht dabei für seine Felder, auch wenn er sich in einer Liste selbst enthält:
+Satz N48 zu P13 ([[ADR-0133]]). Ein Record steht dabei für seine Felder, auch wenn er sich in einer Liste selbst enthält:
 
 ```pycon
 >>> program = '(defenum Modus (Ruhe) (Sturm)) (defenum Form (Kreis Float)) (defrecord Termin (um TimeOfDay) (teile (List Termin))) (defrecord Bild (farbe Color))'

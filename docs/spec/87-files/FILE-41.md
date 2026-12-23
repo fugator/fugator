@@ -10,7 +10,7 @@ decisions:
 
 > `(File x :file pfad :type T :else wert)` ist eine Quelle, deren Wert der Inhalt einer Datei ist, gelesen mit `(file x)`.
 
-Satz N41 zu W1 ([[ADR-0133]]). Zu W1. Der Typ von `(file x)` ist der hinter `:type`; `:else` hat ihn auch.
+Satz N41 zu W1 ([[ADR-0133]]). Der Typ von `(file x)` ist der hinter `:type`; `:else` hat ihn auch.
 
 ```fuga clean value=["Führung"]
 (defrecord Termin (um TimeOfDay) (was String) (ort (Option String)))

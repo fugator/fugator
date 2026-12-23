@@ -10,7 +10,7 @@ decisions:
 
 > `(ended? q t)` ist wahr, wenn `t` mindestens die Länge von `q` ist, und mit `:loop true` falsch.
 
-Satz N14 zu F1 ([[ADR-0133]]). Zu Karte 1. Der Film ist 4 s lang:
+Satz N14 zu F1, Karte 1 ([[ADR-0133]]). Der Film ist 4 s lang:
 
 ```fuga clean value=[false|true|false]
 (Video film :file "wal.mp4")

@@ -10,7 +10,7 @@ decisions:
 
 > Geschrieben werden die Farben, die ein Bild-Ausgang zeigen würde; Durchsichtiges bleibt durchsichtig.
 
-Satz N92 zu P17 ([[ADR-0133]]). Zu W7. In der Datei steht eine Zahl von 0 bis 255 je Kanal, in sRGB wie beim Lesen ([[FILE-38]]); ein Raster aus `Float` ist Grau ([[DEVICE-68]]), was größer als 1 ist, wird 1, und was nicht endlich ist, Schwarz ([[DEVICE-97]]):
+Satz N92 zu P17 ([[ADR-0133]]). In der Datei steht eine Zahl von 0 bis 255 je Kanal, in sRGB wie beim Lesen ([[FILE-38]]); ein Raster aus `Float` ist Grau ([[DEVICE-68]]), was größer als 1 ist, wird 1, und was nicht endlich ist, Schwarz ([[DEVICE-97]]):
 
 ```pycon
 >>> in_a_picture_file(Color((0.5, 0.5, 0.5, 1.0)))

@@ -11,7 +11,7 @@ implementation: "`fitted` in [[DEVICE-36]], `on_the_target` in [[FILE-28]]"
 
 > `:fit :cover` und `:fit :stretch` an der Deklaration füllen stattdessen, mit abgeschnittenem Rand oder verzerrt.
 
-Satz N29 zu F8 ([[ADR-0133]]). Zu Karte 8. Der Film von 1920 × 1080 in 1920 × 1200: Mit `:cover` ist er 2133⅓ Pixel breit, und links und rechts fehlen je 96 seiner Spalten; mit `:stretch` ist er um ein Neuntel höher.
+Satz N29 zu F8, Karte 8 ([[ADR-0133]]). Der Film von 1920 × 1080 in 1920 × 1200: Mit `:cover` ist er 2133⅓ Pixel breit, und links und rechts fehlen je 96 seiner Spalten; mit `:stretch` ist er um ein Neuntel höher.
 
 ```pycon
 >>> fitted((1920, 1080), (1920, 1200), ':cover')

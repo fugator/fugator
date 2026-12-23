@@ -11,7 +11,7 @@ implementation: "`eval_texture` in [[87-files]]"
 
 > Mit `:size :original` hat es die Größe seiner Datei.
 
-Satz N27 zu F8 ([[ADR-0133]]). Zu Karte 8. [[SZ-08]] zeigt einen Film von 3552 × 1080 über zwei Beamer; er ist größer als jeder von ihnen.
+Satz N27 zu F8, Karte 8 ([[ADR-0133]]). [[SZ-08]] zeigt einen Film von 3552 × 1080 über zwei Beamer; er ist größer als jeder von ihnen.
 
 ```fuga clean value=4x1 size=3x2
 (Video film :file "wal.mp4" :size :original)

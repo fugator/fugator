@@ -10,7 +10,7 @@ decisions:
 
 > In `(texture v :on e)` und `(audio q :on e)` ist `t` die Summe von `tick-dt` seit dem letzten Tick, dem ein Event in `e` zugestellt ist.
 
-Satz N17 zu P7 ([[ADR-0133]]). Zu P7. Für einen Gong oder einen Film auf Knopfdruck. In einer Island auf dem Raster, damit der Hinweis [[ISLAND-37]] nicht kommt:
+Satz N17 zu P7 ([[ADR-0133]]). Für einen Gong oder einen Film auf Knopfdruck. In einer Island auf dem Raster, damit der Hinweis [[ISLAND-37]] nicht kommt:
 
 ```fuga clean value=1 ticks=1
 (Gpio knopf :pin 17)

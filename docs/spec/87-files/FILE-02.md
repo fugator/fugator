@@ -11,7 +11,7 @@ implementation: "`time_read` in [[87-files]]"
 
 > Ohne `t` gilt die Zeit, die `now` seit dem Beginn der Show zählt.
 
-Satz N2 zu F1 ([[ADR-0133]]). Zu Karte 1: Ohne Zeit läuft er einfach, wie in [[SZ-08]]. In Tick 60 ist die Show 1 s alt:
+Satz N2 zu F1, Karte 1 ([[ADR-0133]]). Ohne Zeit läuft er einfach, wie in [[SZ-08]]. In Tick 60 ist die Show 1 s alt:
 
 ```pycon
 >>> pictures('''(Video film :file "wal.mp4")

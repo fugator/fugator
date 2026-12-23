@@ -10,7 +10,7 @@ decisions:
 
 > Ein Text ist UTF-8, und wenn er das nicht ist, Windows-1252; eine Marke der Byte-Reihenfolge an seinem Anfang gehört nicht zu ihm.
 
-Satz N62 zu P13 ([[ADR-0133]]). Zu P13. Das Byte FC allein ist `ü`:
+Satz N62 zu P13 ([[ADR-0133]]). Das Byte FC allein ist `ü`:
 
 ```pycon
 >>> text_in_bytes(b'F\xfchrung'), text_in_bytes('Führung'.encode('utf-8')), text_in_bytes(b'\x80 5')

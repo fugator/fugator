@@ -11,7 +11,7 @@ implementation: "`followed` in [[FILE-10]]"
 
 > In einer Island im Bildtakt spielt der Host den Ton in seinem eigenen Takt weiter, solange die Stelle, an der er ist, höchstens 40 ms von `t` entfernt ist.
 
-Satz N8 zu P9 ([[ADR-0133]]). Zu P9. In jedem Tick vergleicht er, wo er ist, mit der Zeit, die das Programm nennt; 40 ms Unterschied hört und sieht man nicht. Läuft `t` mit der Show, ist es höchstens ein Tick, und der Ton hat keine Lücke:
+Satz N8 zu P9 ([[ADR-0133]]). In jedem Tick vergleicht er, wo er ist, mit der Zeit, die das Programm nennt; 40 ms Unterschied hört und sieht man nicht. Läuft `t` mit der Show, ist es höchstens ein Tick, und der Ton hat keine Lücke:
 
 ```pycon
 >>> [how for how, place in followed([(k, k) for k in range(6)])]

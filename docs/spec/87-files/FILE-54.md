@@ -11,7 +11,7 @@ implementation: "`record_in` in [[FILE-55]]"
 
 > Namen, zu denen es kein Feld gibt, übergeht der Host.
 
-Satz N54 zu P13 ([[ADR-0133]]). Zu P13. `raum` übergeht der Host:
+Satz N54 zu P13 ([[ADR-0133]]). `raum` übergeht der Host:
 
 ```pycon
 >>> termin = '(defrecord Termin (um TimeOfDay) (was String) (ort (Option String)))'

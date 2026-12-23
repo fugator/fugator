@@ -11,7 +11,7 @@ implementation: "`written` in [[FILE-88]] gibt das Event"
 
 > Ist eine Datei geschrieben oder nicht zu schreiben, liefert `(port f results)` ein Event `(Ok name)` oder `(Err fehler)`.
 
-Satz N89 zu P17 ([[ADR-0133]]). Zu W7. Ein Name, den es zweimal gibt, gibt zwei Ereignisse:
+Satz N89 zu P17 ([[ADR-0133]]). Ein Name, den es zweimal gibt, gibt zwei Ereignisse:
 
 ```pycon
 >>> [written({}, 'fotos', WriteText('a.txt', 'x'), fault)[1] for fault in (None, 'der Datenträger ist voll')]

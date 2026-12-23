@@ -10,7 +10,7 @@ decisions:
 
 > Hat die Datei eine andere Größe, passt der Host ihr Bild ganz ein, mit durchsichtigen Rändern.
 
-Satz N28 zu F8 ([[ADR-0133]]). Zu Karte 8. Ein Film von 1920 × 1080 liegt in 1920 × 1200 mit 60 Zeilen Abstand oben und unten:
+Satz N28 zu F8, Karte 8 ([[ADR-0133]]). Ein Film von 1920 × 1080 liegt in 1920 × 1200 mit 60 Zeilen Abstand oben und unten:
 
 ```pycon
 >>> fitted((1920, 1080), (1920, 1200), ':contain')

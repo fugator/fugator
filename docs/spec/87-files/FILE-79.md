@@ -11,7 +11,7 @@ diagnostic: E-DATEI-01
 
 > Heißt ein Feld von `R` `time` und ist es kein `WallTime`, ist das an einem `CsvLog` ohne `:time false` `E-DATEI-01`.
 
-Satz N79 zu F7 ([[ADR-0133]]). Zu F7. Zwei Spalten hießen gleich:
+Satz N79 zu F7 ([[ADR-0133]]). Zwei Spalten hießen gleich:
 
 ```fuga finding=E-DATEI-01@2
 (defrecord Lauf (time Float))

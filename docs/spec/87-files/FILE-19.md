@@ -11,7 +11,7 @@ implementation: "`sound_where` in [[86-devices]]"
 
 > In einer Island, die weder im Sample-Takt läuft noch `:block` trägt, hat `(audio q t)` den Typ `Audio`, im Sample-Takt `Stereo` und mit `:tick (block n :of f)` `(Block Stereo n)`.
 
-Satz N19 zu P8 ([[ADR-0133]]). Zu P8. In `main` kann man damit keine Samples rechnen, in einer Island im Takt des Tons schon; dort hält das Modell an (Kasten `sound-types` in [[86-devices]]).
+Satz N19 zu P8 ([[ADR-0133]]). In `main` kann man damit keine Samples rechnen, in einer Island im Takt des Tons schon; dort hält das Modell an (Kasten `sound-types` in [[86-devices]]).
 
 ```fuga finding=E-TYP-09@4
 (Video film :file "wal.mp4")

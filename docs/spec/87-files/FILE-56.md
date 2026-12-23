@@ -10,7 +10,7 @@ decisions:
 
 > Nennt die erste Zeile einer Tabelle zwei Spalten für ein Feld oder keine für eines, das weder `:else` hat noch eine `Option` ist, lässt sich die Datei nicht lesen.
 
-Satz N56 zu P13 ([[ADR-0133]]). Zu P13. Ohne Kopfzeile ist die erste Zeile ein Termin, und keine Spalte heißt `um`:
+Satz N56 zu P13 ([[ADR-0133]]). Ohne Kopfzeile ist die erste Zeile ein Termin, und keine Spalte heißt `um`:
 
 ```pycon
 >>> termin = '(defrecord Termin (um TimeOfDay) (was String) (ort (Option String)))'

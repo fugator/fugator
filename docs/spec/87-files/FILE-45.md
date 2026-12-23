@@ -10,7 +10,7 @@ decisions:
 
 > Die Meldung dazu nennt Datei, Zeile und Grund.
 
-Satz N45 zu F5 ([[ADR-0133]]). Zu F5. Die Zeile ist die, in der beginnt, was sich nicht lesen lässt; in einer Tabelle ist es die Zeile der Datei:
+Satz N45 zu F5 ([[ADR-0133]]). Die Zeile ist die, in der beginnt, was sich nicht lesen lässt; in einer Tabelle ist es die Zeile der Datei:
 
 ```pycon
 >>> read_file('termine.csv', 'um\n18:00\n19:3o', '(List T)', '(defrecord T (um TimeOfDay))')

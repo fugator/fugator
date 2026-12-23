@@ -11,7 +11,7 @@ diagnostic: E-FORM-03
 
 > `(CsvLog p :file pfad :type R)` nimmt Nachrichten vom Typ `R`, einem Record, und hängt für jede eine Zeile an die Datei; ohne `:type` ist es `E-FORM-03`.
 
-Satz N77 zu F7 ([[ADR-0133]]). Zu F7. Der Knopf zählt Besucher; für den in Tick 2 steht danach eine Zeile da:
+Satz N77 zu F7 ([[ADR-0133]]). Der Knopf zählt Besucher; für den in Tick 2 steht danach eine Zeile da:
 
 ```pycon
 >>> programm = '''(Gpio knopf :pin 17)
@@ -26,6 +26,13 @@ time,nummer,ort,dauer
 2026-12-22 18:00:03,1,"Halle 2, Süd",3.5
 >>> print(log_file(programm, 1, 'protokoll')['besucher.csv'], end='')
 time,nummer,ort,dauer
+```
+
+```fuga clean value=true
+(Gpio knopf :pin 17)
+(defrecord Besuch (nummer Int) (ort String) (dauer Float))
+(CsvLog protokoll :file "besucher.csv" :type Besuch)
+(ok? protokoll)
 ```
 
 Es nimmt nur Records seines Typs, und ohne `:type` weiß es nicht, welche:

@@ -11,7 +11,7 @@ implementation: "`reads_anew` in [[FILE-66]]"
 
 > In `:show` und `:installation` liest er sie nur mit `:watch true` neu.
 
-Satz N67 zu F6 ([[ADR-0133]]). Zu F6, Karte 6 (Antwort A). In einer Show soll sich nichts ändern, was niemand ändern wollte; `:watch true` ist eine Ausnahme, die im Programm steht.
+Satz N67 zu F6, Karte 6 ([[ADR-0133]]), Antwort A. In einer Show soll sich nichts ändern, was niemand ändern wollte; `:watch true` ist eine Ausnahme, die im Programm steht.
 
 ```pycon
 >>> [(mode, [reads_anew(mode, watch) for watch in (None, False, True)]) for mode in (':show', ':installation')]

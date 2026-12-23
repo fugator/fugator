@@ -11,7 +11,7 @@ implementation: "`text_in_a_cell` in [[FILE-77]], `begun` in [[FILE-82]] und `li
 
 > Getrennt wird mit Komma, und eine Zahl hat einen Punkt; mit `:separator ";"` wird mit Semikolon getrennt, eine Zahl hat ein Komma, und die Datei beginnt mit der Marke der Byte-Reihenfolge.
 
-Satz N84 zu P16 ([[ADR-0133]]). Zu P16. Mit `:separator ";"` öffnet ein deutsches Excel die Datei mit einem Doppelklick richtig; an der Marke am Anfang erkennt es die Umlaute.
+Satz N84 zu P16 ([[ADR-0133]]). Mit `:separator ";"` öffnet ein deutsches Excel die Datei mit einem Doppelklick richtig; an der Marke am Anfang erkennt es die Umlaute.
 
 ```pycon
 >>> programm = '''(Gpio knopf :pin 17)

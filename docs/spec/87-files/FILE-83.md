@@ -10,7 +10,7 @@ decisions:
 
 > Was gesendet ist, steht spätestens nach einer Sekunde in der Datei.
 
-Satz N83 zu P16 ([[ADR-0133]]). Zu P16. Fällt um 18:00:05 der Strom aus, steht der Besucher von 18:00:03 in der Datei; was in der letzten Sekunde gesendet wurde, kann fehlen. Zeiten in Einheiten der Show:
+Satz N83 zu P16 ([[ADR-0133]]). Fällt um 18:00:05 der Strom aus, steht der Besucher von 18:00:03 in der Datei; was in der letzten Sekunde gesendet wurde, kann fehlen. Zeiten in Einheiten der Show:
 
 ```pycon
 >>> sent = [(0 * SECOND, 'a'), (3 * SECOND, 'b'), (4 * SECOND, 'c'), (5 * SECOND - 1, 'd')]

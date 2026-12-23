@@ -10,7 +10,7 @@ decisions:
 
 > `(audio q t)` ist der Ton des Films oder Tons `q` ab der Stelle `t`.
 
-Satz N7 zu F1 ([[ADR-0133]]). Zu Karte 1: Bild und Ton bekommen dieselbe Zeit und laufen damit gleich.
+Satz N7 zu F1, Karte 1 ([[ADR-0133]]). Bild und Ton bekommen dieselbe Zeit und laufen damit gleich.
 
 ```fuga clean value=() effects=Ton[film@1.0]->boxen
 (Video film :file "wal.mp4")

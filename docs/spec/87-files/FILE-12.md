@@ -10,7 +10,7 @@ decisions:
 
 > Jedes `audio` im Programm ist eine eigene Stimme; gibt ein Tick sie nicht mehr aus, endet sie mit einer Blende von höchstens einem Block.
 
-Satz N12 zu P8 ([[ADR-0133]]). Zu P8. Wird `da` falsch, ist der Ton nach einem Block aus; wird es wieder wahr, ist es der erste Tick einer neuen Stimme ([[FILE-10]]). `voices_played` sagt für jeden Tick von `main`, was jede Stimme an einem Gerät tut:
+Satz N12 zu P8 ([[ADR-0133]]). Wird `da` falsch, ist der Ton nach einem Block aus; wird es wieder wahr, ist es der erste Tick einer neuen Stimme ([[FILE-10]]). `voices_played` sagt für jeden Tick von `main`, was jede Stimme an einem Gerät tut:
 
 ```pycon
 >>> text = '''(Sound gong :file "gong.wav")

@@ -10,7 +10,7 @@ decisions:
 
 > Ohne `:loop true` ist ein Ton vor seinem Anfang und nach seinem Ende still.
 
-Satz N13 zu F2 ([[ADR-0133]]). Zu Karte 2: Das Bild bleibt stehen, der Ton nicht. `place_in` gibt die Stelle in einem Ton von 4 s, hier in Sekunden:
+Satz N13 zu F2, Karte 2 ([[ADR-0133]]). Das Bild bleibt stehen, der Ton nicht. `place_in` gibt die Stelle in einem Ton von 4 s, hier in Sekunden:
 
 ```pycon
 >>> musik = medium('Sound')(read('(Sound :duration 4.0)')[0])

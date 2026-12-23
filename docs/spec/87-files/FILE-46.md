@@ -10,7 +10,7 @@ decisions:
 
 > Ist der Typ eine Liste von `Result`, wird ein Element, das sich nicht lesen lässt, ein `(Err …)`, und die übrigen gelten.
 
-Satz N46 zu F5 ([[ADR-0133]]). Zu F5. Wer die übrigen Zeilen will, sagt es im Typ; `oks` nimmt dann die heilen. `Result`, seine Fälle und `oks` bringt das Paket „Löcher und Fehler“. In einem Programm hält das Modell an diesem Typ an (Kasten `library` in [[20-expressions]]); was aus der Datei wird, rechnet es:
+Satz N46 zu F5 ([[ADR-0133]]). Wer die übrigen Zeilen will, sagt es im Typ; `oks` nimmt dann die heilen. `Result`, seine Fälle und `oks` bringt das Paket „Löcher und Fehler“. In einem Programm hält das Modell an diesem Typ an (Kasten `library` in [[20-expressions]]); was aus der Datei wird, rechnet es:
 
 ```pycon
 >>> print(read_file('termine.csv', 'um;was\n18:00;Führung\n19:3o;Konzert\n21:00;Nachtführung', '(List (Result Termin))', '(defrecord Termin (um TimeOfDay) (was String))'))

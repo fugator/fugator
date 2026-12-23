@@ -11,7 +11,7 @@ diagnostic: E-DATEI-01
 
 > Aus einer Tabelle kommt eine Liste von Records oder von `Result` davon, je Zeile einer, mit Feldern, die in einer Zelle stehen können; ein anderer Typ ist `E-DATEI-01`.
 
-Satz N51 zu P13 ([[ADR-0133]]). Zu P13.
+Satz N51 zu P13 ([[ADR-0133]]). 
 
 ```fuga finding=E-DATEI-01@1
 (File a :file "a.csv" :type (List Int) :else (list Int) :watch true)

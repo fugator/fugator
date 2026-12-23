@@ -11,7 +11,7 @@ implementation: "`since_heard` in [[86-devices]]"
 
 > `(ready? q)` ist an ihr wahr, sobald ein Inhalt geladen ist.
 
-Satz N70 zu P14 ([[ADR-0133]]). Zu P14. Es bleibt wahr, auch wenn die Datei verschwindet:
+Satz N70 zu P14 ([[ADR-0133]]). Es bleibt wahr, auch wenn die Datei verschwindet:
 
 ```fuga clean value=false,false,false,true,true
 (File a :file "a.json" :type Int :else 1 :watch true)

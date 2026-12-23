@@ -10,7 +10,7 @@ decisions:
 
 > Kann der Host nicht schreiben, ist `(ok? p)` falsch, und er hält die letzten 10 000 Zeilen fest, bis er es wieder kann.
 
-Satz N86 zu P16 ([[ADR-0133]]). Zu P16. Ob er es kann, sagt im Drehbuch die Zeile `:gone` oder `:back`, wie an jedem Gerät ([[DEVICE-44]]):
+Satz N86 zu P16 ([[ADR-0133]]). Ob er es kann, sagt im Drehbuch die Zeile `:gone` oder `:back`, wie an jedem Gerät ([[DEVICE-44]]):
 
 ```fuga clean value=true,true,false,true
 (Gpio knopf :pin 17)

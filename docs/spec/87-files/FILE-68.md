@@ -11,7 +11,7 @@ diagnostic: W-HINWEIS-25
 
 > Steht an einem `File` oder `Images` kein `:watch`, gibt `check` den Hinweis `W-HINWEIS-25`.
 
-Satz N68 zu F6 ([[ADR-0133]]). Zu F6. Zu Hause erscheint das neue Foto, im Museum nicht; der Hinweis sagt es vorher.
+Satz N68 zu F6 ([[ADR-0133]]). Zu Hause erscheint das neue Foto, im Museum nicht; der Hinweis sagt es vorher.
 
 ```fuga finding=W-HINWEIS-25@1
 (Images bilder :folder "fotos/")

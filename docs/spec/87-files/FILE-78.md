@@ -10,7 +10,7 @@ decisions:
 
 > Hat `R` kein Feld vom Typ `WallTime` und steht nicht `:time false` dabei, ist die erste Spalte `time`, die Wanduhr im sendenden Tick.
 
-Satz N78 zu F7 ([[ADR-0133]]). Zu F7, Karte 7 (Antwort A). `:time false` lässt die Spalte weg:
+Satz N78 zu F7, Karte 7 ([[ADR-0133]]), Antwort A. `:time false` lässt die Spalte weg:
 
 ```pycon
 >>> programm = '''(Gpio knopf :pin 17)

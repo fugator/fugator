@@ -10,7 +10,7 @@ decisions:
 
 > Ihre erste Zeile nennt die Felder.
 
-Satz N52 zu P13 ([[ADR-0133]]). Zu P13. In welcher Folge die Spalten stehen, ist gleich:
+Satz N52 zu P13 ([[ADR-0133]]). In welcher Folge die Spalten stehen, ist gleich:
 
 ```pycon
 >>> termin = '(defrecord Termin (um TimeOfDay) (was String) (ort (Option String)))'

@@ -10,7 +10,7 @@ decisions:
 
 > `(Folder f :folder pfad)` nimmt `(WriteImage name bild)` und `(WriteText name text)` und schreibt sie unter diesem Namen in den Ordner.
 
-Satz N88 zu W7 ([[ADR-0133]]). Zu P17. Was gesendet wird, ist ein Wert der Bibliothek, ein `WriteText` oder ein `WriteImage`, wie eine `OscMessage` ([[DEVICE-91]]):
+Satz N88 zu W7 ([[ADR-0133]]). Was gesendet wird, ist ein Wert der Bibliothek, ein `WriteText` oder ein `WriteImage`, wie eine `OscMessage` ([[DEVICE-91]]):
 
 ```fuga clean value=() effects=WriteText["a.txt"|"x"]->fotos
 (Folder fotos :folder "fotos/")
@@ -58,9 +58,7 @@ Anderes nimmt ein `Folder` nicht, und als Bild geht, was ein Bild-Ausgang nimmt 
 ```
 
 ```fuga clean open=raster-signatures size=2x1
-(defop hell [] -> Float (generate (rel 1.0) (fn [p] 1.0)))
-(defop bild [] -> WriteImage (WriteImage "a.png" (generate (rel 1.0) (fn [p] (hell)))))
-(bild)
+(let [bild (WriteImage "a.png" (reset-when false (generate (rel 1.0) (fn [p] 1))))] bild)
 ```
 
 Vergleichen lassen sich zwei solche Werte nicht:

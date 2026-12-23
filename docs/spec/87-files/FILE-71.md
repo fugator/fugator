@@ -11,7 +11,7 @@ implementation: "`since_heard` in [[86-devices]]"
 
 > `(age q)` ist an ihr die Zeit, seit ihr letzter Inhalt angekommen ist.
 
-Satz N71 zu P14 ([[ADR-0133]]). Zu P14. In Ticks von `show`; der Inhalt von Zeile 4 kommt in Tick 3 von `main` an, zwei Ticks nach dem, in dem er kam:
+Satz N71 zu P14 ([[ADR-0133]]). In Ticks von `show`; der Inhalt von Zeile 4 kommt in Tick 3 von `main` an, zwei Ticks nach dem, in dem er kam:
 
 ```fuga clean value=0,2,4,2,4
 (File a :file "a.json" :type Int :else 1 :watch true)

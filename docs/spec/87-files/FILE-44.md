@@ -10,7 +10,7 @@ decisions:
 
 > Lässt sich ein Teil einer Datei nicht nach ihrem Typ lesen, gilt ihr ganzer Inhalt nicht.
 
-Satz N44 zu F5 ([[ADR-0133]]). Zu F5, Karte 5 (Antwort A). Um 17:50 speichert jemand eine Tabelle mit einem Buchstaben, wo eine Null stehen sollte. Es gilt weiter der alte Stand, und `ok?` ist falsch ([[FILE-69]]):
+Satz N44 zu F5, Karte 5 ([[ADR-0133]]), Antwort A. Um 17:50 speichert jemand eine Tabelle mit einem Buchstaben, wo eine Null stehen sollte. Es gilt weiter der alte Stand, und `ok?` ist falsch ([[FILE-69]]):
 
 ```pycon
 >>> termin = '(defrecord Termin (um TimeOfDay) (was String) (ort (Option String)))'

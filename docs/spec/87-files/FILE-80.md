@@ -11,7 +11,7 @@ diagnostic: E-DATEI-01
 
 > Ein Feld von `R`, dessen Typ nicht in einer Zelle stehen kann, ist `E-DATEI-01`.
 
-Satz N80 zu P16 ([[ADR-0133]]). Zu P16.
+Satz N80 zu P16 ([[ADR-0133]]). 
 
 ```fuga finding=E-DATEI-01@2
 (defrecord Ort (pos Vec2))

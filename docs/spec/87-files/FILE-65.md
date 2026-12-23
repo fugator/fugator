@@ -11,7 +11,7 @@ implementation: "`new_content` in [[72-sources]] und `last_read` in [[FILE-43]]"
 
 > Ein neuer Inhalt kommt an wie eine Nachricht.
 
-Satz N65 zu E18 Regel 9 ([[ADR-0133]]). Zu E18 Regel 9. Jede Island sieht ihn zu ihrer Zeit ([[ISLAND-03]]), `a` mit 120 Hz einen Tick von `show` nach dem, in dem er kommt:
+Satz N65 zu E18 Regel 9 ([[ADR-0133]]). Jede Island sieht ihn zu ihrer Zeit ([[ISLAND-03]]), `a` mit 120 Hz einen Tick von `show` nach dem, in dem er kommt:
 
 ```fuga clean value=1,1,1,2
 (File zahl :file "zahl.json" :type Int :else 1 :watch true)

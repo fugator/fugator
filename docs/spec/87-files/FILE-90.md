@@ -10,7 +10,7 @@ decisions:
 
 > Eine Datei, die es schon gibt, ist ersetzt; bis die neue ganz geschrieben ist, bleibt die alte.
 
-Satz N90 zu P17 ([[ADR-0133]]). Zu W7. Wer den Ordner beim Schreiben liest oder nach einem Stromausfall wieder startet, sieht einen dieser Stände, nie einen halben Text:
+Satz N90 zu P17 ([[ADR-0133]]). Wer den Ordner beim Schreiben liest oder nach einem Stromausfall wieder startet, sieht einen dieser Stände, nie einen halben Text:
 
 ```pycon
 >>> [files.get('fotos/a.txt') for files in seen_meanwhile({'fotos/a.txt': 'alt'}, 'fotos', WriteText('a.txt', 'neu'))]

@@ -10,7 +10,7 @@ decisions:
 
 > Ein Name mit `..` und ein absoluter ist `(Err …)`, und nichts ist geschrieben.
 
-Satz N91 zu P17 ([[ADR-0133]]). Zu W7. Wie bei den Pfaden der Quellen ([[FILE-74]]):
+Satz N91 zu P17 ([[ADR-0133]]). Wie bei den Pfaden der Quellen ([[FILE-74]]):
 
 ```pycon
 >>> written({}, 'fotos', WriteText('../a.txt', 'x'))

@@ -11,7 +11,7 @@ implementation: "`taken` in [[FILE-63]]"
 
 > Ändert sie sich länger als zwei Sekunden ohne eine solche Pause, nimmt er jeden Inhalt, der sich lesen lässt.
 
-Satz N64 zu P15 ([[ADR-0133]]). Zu P15. Ein Messgerät schreibt `wert.json` zehnmal in der Sekunde: Ab 2 s sieht das Programm jeden Wert.
+Satz N64 zu P15 ([[ADR-0133]]). Ein Messgerät schreibt `wert.json` zehnmal in der Sekunde: Ab 2 s sieht das Programm jeden Wert.
 
 ```pycon
 >>> taken(range(0, 2301, 100))

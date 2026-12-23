@@ -10,7 +10,7 @@ decisions:
 
 > Das Trennzeichen einer Tabelle ist das häufigste unter Komma, Semikolon und Tabulator außerhalb der Anführungszeichen ihrer ersten Zeile, bei Gleichstand das erste in dieser Folge.
 
-Satz N60 zu P13 ([[ADR-0133]]). Zu P13. Ein deutsches Excel schreibt Semikolons, ein englisches Kommas:
+Satz N60 zu P13 ([[ADR-0133]]). Ein deutsches Excel schreibt Semikolons, ein englisches Kommas:
 
 ```pycon
 >>> [separator_of(text) for text in ('um;was;ort', 'um,was', 'um\twas\tort', 'Größe, Farbe;Preis, netto;Zahl;a', 'um', 'a;b,c', 'a\tb;c')]

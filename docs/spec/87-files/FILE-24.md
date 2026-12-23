@@ -11,7 +11,7 @@ implementation: "`eval_texture` in [[87-files]]"
 
 > Ist ein Bild oder Film nicht da oder noch nicht geladen, liefert `texture` den Wert hinter `:else`, ohne `:else` ein durchsichtiges Bild.
 
-Satz N24 zu NE1 Punkt 2 ([[ADR-0133]]). Zu NE1 Punkt 2. Ohne Zeile im Drehbuch fehlt der Film, und das Bild ist durchsichtig; mit `:else` gilt, was dort steht, hier ein Testbild:
+Satz N24 zu NE1 Punkt 2 ([[ADR-0133]]). Ohne Zeile im Drehbuch fehlt der Film, und das Bild ist durchsichtig; mit `:else` gilt, was dort steht, hier ein Testbild:
 
 ```pycon
 >>> pictures('''(Video film :file "wal.mp4")

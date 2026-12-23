@@ -10,7 +10,7 @@ decisions:
 
 > Fehlt eine Datei oder kann der Host sie nicht lesen, gibt `check` den Hinweis `W-HINWEIS-24`.
 
-Satz N72 zu P12 ([[ADR-0133]]). Zu P12. Das Programm startet trotzdem: Ein Bild ist durchsichtig, ein Ton still, eine Tabelle ihr `:else`. Der Prüfer des Modells sieht keine Dateien; `missing_files` bekommt, welche da sind und sich lesen lassen:
+Satz N72 zu P12 ([[ADR-0133]]). Das Programm startet trotzdem: Ein Bild ist durchsichtig, ein Ton still, eine Tabelle ihr `:else`. Der Prüfer des Modells sieht keine Dateien; `missing_files` bekommt, welche da sind und sich lesen lassen:
 
 ```pycon
 >>> text = '(Video film :file "wal.mp4")\n(Images bilder :folder "fotos/" :watch true)\n(File a :file "a.txt" :type String :else "" :watch true)\n(Sound gong)'

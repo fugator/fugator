@@ -11,7 +11,7 @@ diagnostic: E-DATEI-03
 
 > Nennt `texture`, `audio`, `file`, `ended?`, `duration` oder `count` keine Deklaration, die das liefert, meldet der Prüfer `E-DATEI-03`.
 
-Satz N76 zu W2 ([[ADR-0133]]). Zu W2. Die Meldung nennt, was es gibt, hier `film`:
+Satz N76 zu W2 ([[ADR-0133]]). Die Meldung nennt, was es gibt, hier `film`:
 
 ```fuga finding=E-DATEI-03@2
 (Video film :file "wal.mp4")
@@ -56,6 +56,12 @@ Satz N76 zu W2 ([[ADR-0133]]). Zu W2. Die Meldung nennt, was es gibt, hier `film
 ```fuga open=library
 (Clip film :source "wal.mp4")
 (ended? film)
+```
+
+```fuga clean value=true
+(Sound gong :file "gong.wav")
+(= (duration gong) (seconds 1.5))
+;; @ 0 gong (Sound :duration 1.5)
 ```
 
 ## Modell

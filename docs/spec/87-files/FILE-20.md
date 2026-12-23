@@ -10,7 +10,7 @@ decisions:
 
 > Ein Wert vom Typ `Audio` lässt sich mit einer Zahl malnehmen und zu einem anderen addieren; jede andere Rechnung mit ihm ist `E-TYP-09`.
 
-Satz N20 zu P8 ([[ADR-0133]]). Zu P8. Der Film ist halb so laut, der Gong in voller Lautstärke dazu:
+Satz N20 zu P8 ([[ADR-0133]]). Der Film ist halb so laut, der Gong in voller Lautstärke dazu:
 
 ```fuga clean value=() effects=Ton[0.5*film@1.0|gong@1.0]->boxen
 (Video film :file "wal.mp4")

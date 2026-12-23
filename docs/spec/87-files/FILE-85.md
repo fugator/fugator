@@ -10,7 +10,7 @@ decisions:
 
 > Eine Zelle, in der ein Trennzeichen, ein Anführungszeichen oder ein Zeilenwechsel steht, steht in Anführungszeichen.
 
-Satz N85 zu P16 ([[ADR-0133]]). Zu P16. So liest sie [[FILE-59]] zurück.
+Satz N85 zu P16 ([[ADR-0133]]). So liest sie [[FILE-59]] zurück.
 
 ```pycon
 >>> [quoted(cell, ',') for cell in ('a b', 'a,b', 'a;b', 'er sagt "ja"', 'zwei\nZeilen', 'zwei\rZeilen', '')]

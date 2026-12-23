@@ -10,7 +10,7 @@ decisions:
 
 > Eine leere Zelle und eine, die am Ende ihrer Zeile fehlt, gelten wie ein fehlendes Feld, an einem `String` ohne `:else` als leerer Text.
 
-Satz N57 zu P13 ([[ADR-0133]]). Zu P13.
+Satz N57 zu P13 ([[ADR-0133]]). 
 
 ```pycon
 >>> termin = '(defrecord Termin (um TimeOfDay) (was String) (ort (Option String)))'

@@ -11,7 +11,7 @@ diagnostic: E-GERAET-04
 
 > Nennen zwei Deklarationen, die schreiben, dieselbe Datei, meldet der Prüfer `E-GERAET-04` an beiden.
 
-Satz N87 zu P16 ([[ADR-0133]]). Zu P16.
+Satz N87 zu P16 ([[ADR-0133]]). 
 
 ```fuga finding=E-GERAET-04@2,E-GERAET-04@3
 (defrecord R (n Int))

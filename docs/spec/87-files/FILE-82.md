@@ -10,7 +10,7 @@ decisions:
 
 > Nennt die erste Zeile einer vorhandenen Datei andere Spalten, benennt der Host sie um und beginnt eine neue.
 
-Satz N82 zu P16 ([[ADR-0133]]). Zu P16. In `besucher.csv` stand schon eine Tabelle mit weniger Spalten; sie heißt danach `besucher-1.csv`:
+Satz N82 zu P16 ([[ADR-0133]]). In `besucher.csv` stand schon eine Tabelle mit weniger Spalten; sie heißt danach `besucher-1.csv`:
 
 ```pycon
 >>> programm = '''(Gpio knopf :pin 17)

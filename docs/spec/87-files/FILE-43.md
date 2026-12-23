@@ -10,7 +10,7 @@ decisions:
 
 > Bis zum ersten gelesenen Inhalt gilt `:else`, danach der letzte, der sich lesen ließ.
 
-Satz N43 zu NE1 Punkt 2 ([[ADR-0133]]). Zu NE1 Punkt 2, auch wenn die Datei im Betrieb verschwindet oder ihr neuer Inhalt nicht zu lesen ist:
+Satz N43 zu NE1 Punkt 2 ([[ADR-0133]]), auch wenn die Datei im Betrieb verschwindet oder ihr neuer Inhalt nicht zu lesen ist:
 
 ```fuga clean value=0,0,0,1,1,1
 (defrecord Termin (um TimeOfDay) (was String) (ort (Option String)))

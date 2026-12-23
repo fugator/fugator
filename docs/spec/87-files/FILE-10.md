@@ -10,7 +10,7 @@ decisions:
 
 > Im ersten Tick einer Stimme, und wenn `t` dasselbe ist wie im vorigen Tick, ist der Ton still und wartet an der Stelle `t`.
 
-Satz N10 zu P9 ([[ADR-0133]]). Zu P9. Darum verliert ein Ton nichts von seinem Anfang, wenn seine Zeit losläuft. `followed` bekommt je Tick, der die Stimme ausgibt, wann er liegt und welche Zeit `t` das Programm nennt, und sagt, was der Host tut und an welcher Stelle; hier in Ticks zu 1/60 s:
+Satz N10 zu P9 ([[ADR-0133]]). Darum verliert ein Ton nichts von seinem Anfang, wenn seine Zeit losläuft. `followed` bekommt je Tick, der die Stimme ausgibt, wann er liegt und welche Zeit `t` das Programm nennt, und sagt, was der Host tut und an welcher Stelle; hier in Ticks zu 1/60 s:
 
 ```pycon
 >>> followed([(0, 0), (1, 0), (2, 0), (3, 1), (4, 2)])

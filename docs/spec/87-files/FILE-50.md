@@ -11,7 +11,7 @@ diagnostic: E-DATEI-01
 
 > Sonst liest der Host eine Datei mit der Endung `.json` als JSON und eine mit `.csv` als Tabelle; eine andere Endung ist `E-DATEI-01`.
 
-Satz N50 zu P13 ([[ADR-0133]]). Zu P13.
+Satz N50 zu P13 ([[ADR-0133]]). 
 
 ```fuga finding=E-DATEI-01@1
 (File a :file "a.xml" :type (List Int) :else (list Int) :watch true)

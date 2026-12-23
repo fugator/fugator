@@ -10,7 +10,7 @@ decisions:
 
 > Aus einer Zelle und aus einem Wert in JSON wird ein Wert, wie die Tabelle unten sagt.
 
-Satz N61 zu P13 ([[ADR-0133]]). Zu P13. Die Tabelle steht in [[87-files]] über den Regeln dieses Abschnitts. Zellen:
+Satz N61 zu P13 ([[ADR-0133]]). Die Tabelle steht in [[87-files]] über den Regeln dieses Abschnitts. Zellen:
 
 ```pycon
 >>> def cells(typ, separator, *texts):

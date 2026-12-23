@@ -10,7 +10,7 @@ decisions:
 
 > Einen neuen Inhalt nimmt der Host, wenn sich die Datei oder der Ordner eine halbe Sekunde lang nicht geändert hat.
 
-Satz N63 zu P15 ([[ADR-0133]]). Zu P15. So sieht das Programm keine halb kopierte Datei. Dauert das Kopieren 1,5 s, gilt der Inhalt nach 2 s. `taken` rechnet in Millisekunden: wann sich die Datei ändert, und welche Fassung sich lesen lässt; es gibt, wann der Host die wievielte nimmt.
+Satz N63 zu P15 ([[ADR-0133]]). So sieht das Programm keine halb kopierte Datei. Dauert das Kopieren 1,5 s, gilt der Inhalt nach 2 s. `taken` rechnet in Millisekunden: wann sich die Datei ändert, und welche Fassung sich lesen lässt; es gibt, wann der Host die wievielte nimmt.
 
 ```pycon
 >>> taken([0])

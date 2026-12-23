@@ -10,7 +10,7 @@ decisions:
 
 > Ein Name in einer Datei meint ein Feld, wenn beide ohne Leerzeichen, `-` und `_` und in Kleinbuchstaben gleich sind.
 
-Satz N53 zu P13 ([[ADR-0133]]). Zu P13. `max-temp` nimmt „max_temp“, „maxTemp“ und „Max Temp“:
+Satz N53 zu P13 ([[ADR-0133]]). `max-temp` nimmt „max_temp“, „maxTemp“ und „Max Temp“:
 
 ```pycon
 >>> [folded(name) for name in ('max-temp', 'max_temp', 'maxTemp', 'Max Temp', 'max.temp', 'Größe')]

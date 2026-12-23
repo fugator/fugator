@@ -11,7 +11,7 @@ diagnostic: E-FORM-03
 
 > Fehlt an einem `File` `:type` oder `:else`, meldet der Prüfer `E-FORM-03`.
 
-Satz N42 zu W4 ([[ADR-0133]]). Zu W4, wie an einem `Stored` ([[STORE-09]]). Einen neutralen Wert gibt es für einen eigenen Record nicht.
+Satz N42 zu W4 ([[ADR-0133]]), wie an einem `Stored` ([[STORE-09]]). Einen neutralen Wert gibt es für einen eigenen Record nicht.
 
 ```fuga finding=E-FORM-03@1
 (File a :file "a.txt" :type String :watch true)
@@ -28,6 +28,11 @@ Fehlt beides, ist es ein Befund:
 ```fuga finding=E-FORM-03@1
 (File a :file "a.txt" :watch true)
 (ok? a)
+```
+
+```fuga clean value=1
+(File a :file "a.json" :type Int :else 1 :watch true)
+(file a)
 ```
 
 ## Modell

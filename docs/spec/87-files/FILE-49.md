@@ -11,7 +11,7 @@ implementation: "`value_in_file` in [[87-files]]"
 
 > Ist der Typ `String`, ist der Wert der ganze Text der Datei.
 
-Satz N49 zu P13 ([[ADR-0133]]). Zu P13. Bei jeder Endung:
+Satz N49 zu P13 ([[ADR-0133]]). Bei jeder Endung:
 
 ```pycon
 >>> read_file('punkte.csv', 'Anna;12\nBen;7\nCem;31', 'String')

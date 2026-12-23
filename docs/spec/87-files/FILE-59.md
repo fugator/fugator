@@ -10,7 +10,7 @@ decisions:
 
 > Was in doppelten Anführungszeichen steht, ist eine Zelle, auch mit Trennzeichen und Zeilenwechseln darin, und `""` ist darin ein Anführungszeichen.
 
-Satz N59 zu P13 ([[ADR-0133]]). Zu P13.
+Satz N59 zu P13 ([[ADR-0133]]). 
 
 ```pycon
 >>> termin = '(defrecord Termin (um TimeOfDay) (was String) (ort (Option String)))'

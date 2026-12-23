@@ -10,7 +10,7 @@ decisions:
 
 > In einem Pfad zählen Groß- und Kleinbuchstaben auf jedem System.
 
-Satz N75 zu P18 ([[ADR-0133]]). Zu P18. Sonst liefe unter Windows, was auf dem Rechner im Museum fehlt. Liegt `fotos/` da und steht `"Fotos/"` im Programm, fehlt der Ordner:
+Satz N75 zu P18 ([[ADR-0133]]). Sonst liefe unter Windows, was auf dem Rechner im Museum fehlt. Liegt `fotos/` da und steht `"Fotos/"` im Programm, fehlt der Ordner:
 
 ```pycon
 >>> [is_there(path, ['fotos/b.jpg', 'wal.mp4']) for path in ('fotos/', 'fotos', 'fotos/b.jpg', 'wal.mp4')]

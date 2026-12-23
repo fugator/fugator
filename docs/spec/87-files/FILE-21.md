@@ -10,7 +10,7 @@ decisions:
 
 > `(silence)` ist Stille von dem Typ, den `audio` in derselben Island hat.
 
-Satz N21 zu P8 ([[ADR-0133]]). Zu P8. In `main` ist `(silence)` ein `Audio`:
+Satz N21 zu P8 ([[ADR-0133]]). In `main` ist `(silence)` ein `Audio`:
 
 ```fuga clean value=() effects=Ton[]->boxen
 (AudioOut boxen)

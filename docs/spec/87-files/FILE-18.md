@@ -11,7 +11,7 @@ implementation: "`eval_texture` und `eval_audio` in [[87-files]], `since_event` 
 
 > Vor dem ersten Event ist das Bild durchsichtig und der Ton still.
 
-Satz N18 zu P7 ([[ADR-0133]]). Zu P7. Auch was hinter `:else` steht, gilt dann nicht, denn der Film ist da ([[FILE-24]]):
+Satz N18 zu P7 ([[ADR-0133]]). Auch was hinter `:else` steht, gilt dann nicht, denn der Film ist da ([[FILE-24]]):
 
 ```pycon
 >>> pictures('''(Trigger los)

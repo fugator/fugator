@@ -10,7 +10,7 @@ decisions:
 
 > Die erste Zeile der Datei nennt die Spalten: `time`, wo es sie gibt, dann die Felder in ihrer Folge.
 
-Satz N81 zu P16 ([[ADR-0133]]). Zu P16. Ein Feld heißt in der Datei, wie es im Record heißt:
+Satz N81 zu P16 ([[ADR-0133]]). Ein Feld heißt in der Datei, wie es im Record heißt:
 
 ```pycon
 >>> programm = '''(defenum Art (Kind) (Sehr-Alt))

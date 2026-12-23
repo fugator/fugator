@@ -10,7 +10,7 @@ decisions:
 
 > Lässt sich eine Datei beim Start nicht lesen, gilt der letzte Inhalt, der sich lesen ließ; der Host hebt ihn auf.
 
-Satz N47 zu F5 ([[ADR-0133]]). Zu F5. Am Morgen, wenn jemand den Rechner einschaltet, gilt derselbe Stand wie am Abend davor. Fehlt die Datei beim Start, gilt `:else`, denn wer sie wegnimmt, will ihren Inhalt nicht mehr:
+Satz N47 zu F5 ([[ADR-0133]]). Am Morgen, wenn jemand den Rechner einschaltet, gilt derselbe Stand wie am Abend davor. Fehlt die Datei beim Start, gilt `:else`, denn wer sie wegnimmt, will ihren Inhalt nicht mehr:
 
 ```pycon
 >>> at_start(True, 'neu', 'alt', 'else'), at_start(True, None, 'alt', 'else')
