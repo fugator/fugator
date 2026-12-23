@@ -79,7 +79,7 @@ impl Checker<'_, '_> {
                 self.floats[id] = true;
                 // That it is a `Float` may rest on a type of rasters.
                 if self.numbers.is_lent(group) {
-                    self.open.get_or_insert(RASTER_TYPES);
+                    self.stops_later(RASTER_TYPES);
                 }
                 if !wrong && self.scoped.is_in_a_head(id) {
                     self.open.get_or_insert(SIGNATURES);

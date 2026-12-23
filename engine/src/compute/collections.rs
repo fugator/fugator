@@ -13,7 +13,7 @@ use super::each::Each;
 use super::lifted::SIZES;
 use super::{Task, Walk};
 use crate::arithmetic;
-use crate::collection::Operation;
+use crate::collection::{Operation, PoolKind};
 use crate::column::{Column, Data, Function, Lists, Piece, Place, Pools, one_after_the_other};
 use crate::scope::RASTER_TYPES;
 
@@ -92,12 +92,12 @@ pub(super) fn empty_lists(active: Vec<bool>) -> Column {
 }
 
 /// Pools of so many places, which lie one after the other.
-fn pools_of(lengths: Vec<usize>, places: Vec<Place>, values: Lists, rings: Vec<bool>) -> Pools {
+fn pools_of(lengths: Vec<usize>, places: Vec<Place>, values: Lists, kinds: Vec<PoolKind>) -> Pools {
     Pools {
         values,
         spans: one_after_the_other(lengths),
         places: Rc::new(places),
-        rings,
+        kinds,
     }
 }
 
@@ -367,7 +367,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// An empty pool, or one with a value in each place, filled in their order (COLL-14).
-    pub(super) fn compute_pool(&mut self, at: Key, ring: bool, active: Vec<bool>) -> Column {
+    pub(super) fn compute_pool(&mut self, at: Key, kind: PoolKind, active: Vec<bool>) -> Column {
         let Some(Loop::Pool { lengths, calls }) = self.loops.remove(&at) else {
             unreachable!("it has begun")
         };
@@ -388,8 +388,8 @@ impl Walk<'_, '_, '_> {
             },
         };
         let places = lengths.iter().flat_map(|&n| (0..n).map(place)).collect();
-        let rings = vec![ring; active.len()];
-        Column::new(Data::Pool(pools_of(lengths, places, values, rings)), active)
+        let kinds = vec![kind; active.len()];
+        Column::new(Data::Pool(pools_of(lengths, places, values, kinds)), active)
     }
 
     /// The value of an option that the operation needs.
@@ -693,7 +693,7 @@ impl Walk<'_, '_, '_> {
                     ..*place
                 };
                 let places = (0..active.len()).flat_map(on).map(&mut stays).collect();
-                Data::Pool(pools_of(lengths, places, lists, pools.rings.clone()))
+                Data::Pool(pools_of(lengths, places, lists, pools.kinds.clone()))
             }
         };
         Column::new(data, active)
@@ -732,7 +732,7 @@ impl Walk<'_, '_, '_> {
             let (from, begin, length) = new.piece(lane);
             for (k, since) in (begin..begin + length).zip(since..) {
                 let next = match empty.pop_front() {
-                    None if pools.rings[lane] => oldest.pop_front(),
+                    None if pools.kinds[lane].ring => oldest.pop_front(),
                     next => next,
                 };
                 let Some(place) = next else {
@@ -752,7 +752,7 @@ impl Walk<'_, '_, '_> {
             places.append(&mut own);
         }
         let values = Lists::of_lengths(filled, Data::joined(&pieces));
-        Ok(pools_of(lengths, places, values, pools.rings.clone()))
+        Ok(pools_of(lengths, places, values, pools.kinds.clone()))
     }
 }
 

@@ -186,7 +186,10 @@ fn shown(value: &Option<Value>) -> String {
             format!("({name}{payload})")
         }
         Some(Value::List(values)) => in_a_row(values.iter().map(one).collect()),
-        Some(Value::Pool(places)) => in_places(places.iter().map(place).collect()),
+        Some(Value::Pool { places, on_the_gpu }) => {
+            let of = if *on_the_gpu { "gpu" } else { "" };
+            of.to_string() + &in_places(places.iter().map(place).collect())
+        }
         Some(Value::Unit) => "()".to_string(),
         Some(Value::ShowTime(units)) => format!("(ShowTime {units})"),
         Some(Value::Duration(units)) => format!("(Duration {units})"),
@@ -386,11 +389,18 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.push(name.clone());
             others
         }
-        Some(Value::Pool(places)) => {
+        Some(Value::Pool { places, on_the_gpu }) => {
             let texts: Vec<String> = places.iter().map(place).collect();
+            let [here, there] = match on_the_gpu {
+                true => ["gpu", ""],
+                false => ["", "gpu"],
+            };
+            let there = there.to_string() + &in_places(texts.clone());
+            let in_places = |texts: Vec<String>| here.to_string() + &in_places(texts);
             let mut wrong = another_row(&texts, in_places);
-            // As a list; with a place empty that is not, or the other way round; and with another
-            // value in it.
+            // On the other side; as a list; with a place empty that is not, or the other way round; and
+            // with another value in it.
+            wrong.push(there);
             wrong.push(in_a_row(texts.clone()));
             for (k, place) in places.iter().enumerate() {
                 let other = if place.is_some() { "_" } else { "0" };

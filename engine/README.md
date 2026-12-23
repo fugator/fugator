@@ -7,7 +7,7 @@ values or reports an error, the engine says the same, to the bit, or stops for a
 list names with the number of an issue; where the model is not determined, the engine gives no
 value, no effect and no finding the model does not give. Beside it, [gpu/](gpu/README.md) computes
 on the GPU what this part already computes on the CPU
-([ADR-0119](../docs/decisions/ADR-0119.md)): so far the texels of a raster.
+([ADR-0119](../docs/decisions/ADR-0119.md)): so far the texels of a raster and the elements of a pool.
 
 Nothing in this folder says anything about Fuga or Fugator; that stands in the vault `docs/`
 ([ADR-0055](../docs/decisions/ADR-0055.md)). The rules for the code here are `AGENTS.md` rules 26
@@ -20,7 +20,7 @@ min max clamp abs sqrt floor ceil round fract floor-int ceil-int round-int int f
 `do` and the names they bind (`30-names`), `if` (`35-if`), `prev`, `reset-when`, `every-when`,
 `every`, `pulse-every` and `(entered?)` (`40-state`, `42-reset-when`, `44-every-when`,
 `46-entered`), `defop` with its calls as far as said below (`52-defop`, `53-purity`), lists, pools
-on the CPU and the operations over them (`64-collections`), `for-each` (`48-for-each`),
+and the operations over them (`64-collections`), `for-each` (`48-for-each`),
 `defrecord`, `defenum`, `with`, `match`, `definterface`, `instance` and `derive` (`56-records`,
 `58-match`, `59-interfaces`), islands and their ports (`60-islands`, `61-ports`), effects
 (`62-effects`), of rasters what is said below (`67-rasters`), Controls, triggers and the script of a
@@ -76,10 +76,11 @@ function that one of them calls for each element is computed for all elements at
 the forms of `iterate` go step by step (COLL-33, COLL-34). Several lanes share the elements of a
 list they all hold.
 
-A `pool` it has with `:domain :cpu`, `:capacity`, `:init` and `:overflow :ring`; one without
-`:domain :cpu` lies on the GPU (GPU-03) and stops it for `pools on the GPU` (#394). `append` fills the first empty place
-(COLL-24) or, in a ring, replaces the oldest (COLL-26), a `filter` empties places, and a place that
-is filled again is another element (EACH-14).
+A `pool` it has with `:capacity`, `:init`, `:overflow :ring` and `:domain`. `append` fills the first
+empty place (COLL-24) or, in a ring, replaces the oldest (COLL-26), a `filter` empties places, and a
+place that is filled again is another element (EACH-14). Without `:domain :cpu` a pool lies on the GPU
+(GPU-03): it computes there as on the CPU, the body of a `for-each` over it is a GPU body (GPU-05), and
+what an aggregate over it gives is a value on the GPU (GPU-61).
 
 A `for-each` computes its body for all elements at once, over several collections by index, with
 `:index`, `:key` and `:wrap`. With state in its body an element is found by its key and its rank
@@ -177,29 +178,50 @@ or `k` ticks ago with `:delay k` (GPU-55, GPU-57), and its start value until the
 GPU-59). The engine has each of them when its tick comes, so no deadline is missed (GPU-50). What a
 raster with sides or a pool gives there is open (`NR-78`), and so is `:scale` (`NR-81`).
 
-With `fugator::run_on` a device computes the texels in the place of the CPU, and all else stays on
-the CPU, the size included. For that a delegate, a lifted operator, a `select` and the body of a
-lifted `defop` become a kernel each (`src/kernel.rs`): a flat list of steps, the same for every
+With `fugator::run_on` a device computes the texels in the place of the CPU, and the body of a
+`for-each` over a pool on the GPU, and all else stays on the CPU, the size of a raster included. For
+that a delegate, a lifted operator, a `select`, the body of a lifted `defop` and that of such a
+`for-each` become a kernel each (`src/kernel.rs`): a flat list of steps, the same for every
 texel, with the calls written out and both branches of each `if` written down. A step gives a number
 or a `Bool`: a record, a value of an enum or a vector is the steps of its parts, a `match` an `if`
 for each branch, and so an `xfade`, which has no `:time` there (FADE-17), a keyword a number, and what
 a `sample` mixes one step for each texel and each operation, so that the comparison with the CPU sees
-every number on the way. A loop is a loop of the kernel, and no list in the body lies in memory: each round computes the element that it comes to
-(`src/compute/loops.rs`). Values from outside,
-aggregates among them, are computed before and given to the kernel, and so are the lists and rasters
-that it reads or is lifted over (GPU-11, GPU-13), the length of a list, the case of a value of an
-enum with what stands for the payloads of the others, and what comes of a time. So the kernel stays
+every number on the way. A loop is a loop of the kernel, and no list in the body lies in memory: each
+round computes the element that it comes to (`src/compute/loops.rs`). Values from outside, aggregates
+among them, are computed before and given to the kernel, and so are the lists, the pools and the
+rasters that it reads or is lifted over (GPU-11, GPU-13), the length of a list, the case of a value of
+an enum with what stands for the payloads of the others, and what comes of a time. So the kernel stays
 the same from tick to tick while the program does; only a `prev` in the
 delegate, which gives its start value in the first tick (PREV-06), makes a second one, which a device
-has to compile. Nothing falls back to the CPU in silence (GPU-09). With a device the engine stops where
+has to compile.
+
+The elements of a pool are the texels of a raster of one row, one for each filled place, and what the
+binders and `:index` give lies in rasters from outside. The body may have state (GPU-63), and that lies
+in the cells of the CPU (`src/compute/pooled.rs`). The kernel gets what the cells of each element hold
+and whether they hold something, and gives several values for each element: that of the body, and what
+the CPU writes down for it, such as what the cells hold from then on, where a `reset-when` took state
+away, which branches ran and where an `every-when` was due. The CPU writes that down only where it
+computes the form for the element, which it does not in a branch that the element does not take or for a
+name that nothing reads, and in a `fn` it writes nothing down (FN-02). The kernel computes everything,
+and knows of each step whether the element needs it, since only what is needed stops the engine where it
+is not finite; so it says that of each such form as well (`Note` in `src/kernel.rs`). So an element that
+comes or goes makes no other kernel, a swap finds the state as on the CPU, and the device keeps nothing
+between two ticks. `:init`, `append`, `filter` and the aggregates over a pool are no GPU bodies
+(GPU-05), so the CPU computes them.
+
+Nothing falls back to the CPU in silence (GPU-09). With a device the engine stops where
 without one it computes:
 
-- for `GPU body without a kernel` (#394) at a raster that arises in a GPU body, as in
+- for `GPU body without a kernel` (#501) at a raster that arises in a GPU body, as in
   `(texel (generate …) p.px)` or `(sum (+ r 1.0))` in a delegate, where the CPU computes one for each
   texel; at a list, a raster, a time or a function as the value so far of a loop; at a list from
   outside whose elements hold more than numbers, `Bool` and keywords, such as rasters, lists, times or
-  records with a text; at a time that a texel or a round computes; and at a list with gaps, which a
-  `filter` leaves, beside another one;
+  records with a text; at a time that a texel or a round computes; at a list with gaps, which a
+  `filter` leaves, beside another one; at an `xfade` with a `:time` in the body of a `for-each` over a
+  pool, and there at a swap that asks more of a second `for-each` than whether it had elements: where
+  its body has an `if`, to which branches they came, and where the pool goes over to the CPU, which ones
+  they were; and at a `hash` of a keyword that stands in the text, while the kernel gets one from a cell
+  or elsewhere that stands there no more since a swap;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
   bodies of calls, so also where a `defop` calls itself, which a delegate reaches only through a name
   outside it (#449), at more than 32 loops in one another, at values from outside whose types have too
@@ -217,7 +239,8 @@ without one it computes:
 - for `larger sizes than the engine counts` also at a raster that the device does not take, and where
   it takes each raster that one kernel gets, but not all of them in one buffer (`gpu/README.md`);
 - for any reason to stop, such as `non-finite` or `depth`, in what a name from outside stands for that
-  only a branch reads which no texel takes: nobody knows that before the kernel has run.
+  only a branch reads which no texel and no element takes, or the body of a loop over nothing: nobody
+  knows that before the kernel has run.
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
 for `depth` at recursion that goes further (PURE-30), at the fifth call in a circle as the model
@@ -400,8 +423,8 @@ Every other program it stops at. In this order:
      that nobody knows: the model reads the text of a GPU body and of a condition in that part, too,
      and reports some of what it finds there (GPU-29, GPU-30, GPU-36, RAND-08), and no rule says
      whether it is read;
-   - `pools, random numbers and events in a GPU body` (#394): the model reports some of them as
-     `E-GPU-04` and leaves others open.
+   - `random numbers and events in a GPU body` (#501): the model reports some of them as `E-GPU-04`
+     and computes others.
 7. Without an error a program with a part that nobody knows has no value (ADR-0010). It stops for
    `maps`, `call without a name`, `field path without a name`, `holes` or `unknown name`, by the
    first one in reading order, if it does not stop for one of the reasons that follow.
@@ -521,8 +544,8 @@ src/library.rs        the names of the library over single numbers and Bool, and
 src/check/            the checker of types, and all findings together
 src/column.rs         columns of values with their masks
 src/compute/          one tick: a column for each expression, the instances of the calls and their
-                      cells; and in kernel.rs, held.rs, loops.rs, outside.rs and same.rs what computes
-                      on the GPU as a kernel
+                      cells; and in kernel.rs, held.rs, loops.rs, outside.rs, pooled.rs and same.rs
+                      what computes on the GPU as a kernel
 src/kernel.rs         a kernel, and what a device has to do that computes one
 src/reading.rs        which texels a `texel` or a `sample` reads, and how they are mixed
 src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
@@ -593,8 +616,9 @@ each element of a `for-each` (COLL-56), `scope/shown.rs` which size the text sho
 value on the GPU that has the type of its start value;
 `compute/instances.rs` holds the instances of the calls, `compute/cells.rs` the state between two ticks,
 and `compute/lifted.rs` computes what is lifted over rasters; `compute/kernel.rs` builds kernels, with
-loops and lists in `compute/loops.rs`, what comes from outside in `compute/outside.rs` and what all
-texels share in `compute/same.rs`; `compute/held.rs` says what a node gives there, and
+loops and lists in `compute/loops.rs`, what comes from outside in `compute/outside.rs`, the elements
+of a pool and their state in `compute/pooled.rs` and what all texels share in `compute/same.rs`;
+`compute/held.rs` says what a node gives there, and
 `compute/trace.rs` computes a kernel on the CPU. `scope/modules.rs` reads `module` and `use`;
 `check/swap.rs` holds the types of the cells and `compute/swap.rs` what another version takes over of
 them; `compute/fade.rs` computes `xfade` and `compute/retain.rs` `retain`.

@@ -3,22 +3,14 @@
 //! bits. Only a GPU made of software has to: a graphics card may round otherwise (AN-03), and there
 //! the tests say how many texels differ.
 
+#[path = "shared/gpus.rs"]
+mod gpus;
 #[path = "../../tests/shared/rasters.rs"]
 mod rasters;
 
 use fugator::{Outcome, Program, Recording, Size, run, run_on};
 use fugator_gpu::{Compared, Gpu};
-
-/// The GPUs of this computer. Without one nothing was compared, so the test fails.
-fn gpus() -> Vec<Gpu> {
-    let gpus = Gpu::all().into_iter();
-    let gpus: Vec<Gpu> = gpus.map(|gpu| gpu.expect("a GPU gives a device")).collect();
-    assert!(
-        !gpus.is_empty(),
-        "wgpu finds no GPU, so nothing was compared; under Linux, Mesa brings one made of software (README.md)"
-    );
-    gpus
-}
+use gpus::gpus;
 
 fn is_exact(gpu: &Gpu) -> bool {
     gpu.is_software()
