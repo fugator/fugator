@@ -94,6 +94,7 @@ impl Walk<'_, '_> {
         };
         let mut todo = ranges(body);
         let mut seen = HashSet::new();
+        let mut unknown = false;
         while let Some((id, end)) = todo.pop() {
             if id == end {
                 continue;
@@ -106,6 +107,10 @@ impl Walk<'_, '_> {
             todo.push((after, end));
             match role {
                 role if role.is_over_a_collection() => return Ok(true),
+                // What nobody knows may be a call that is not small, and the cell of a `prev` of it
+                // that of a name outside.
+                Role::Unknown => unknown |= self.tree.leaf(id).is_none(),
+                Role::PrevOfUnknown { .. } => unknown = true,
                 // The head names a record or a case: no function that the text shows.
                 role if role.is_built() => return Err(INSTANCES),
                 // The model takes the bracket of a branch for a call that only the library knows.
@@ -132,6 +137,9 @@ impl Walk<'_, '_> {
                 }
                 _ => {}
             }
+        }
+        if unknown {
+            self.unstated(COLLECTION_FINDINGS);
         }
         Ok(false)
     }

@@ -9,6 +9,7 @@ use super::{
     UNSEEN, within,
 };
 use crate::part::HOLES;
+use crate::read::Item;
 use crate::scope::{Declared, Parts, Role};
 
 /// How many places of patterns the engine looks at to tell whether the branches of the `match` of a
@@ -86,6 +87,16 @@ impl Checker<'_, '_> {
                         todo.push((part, given));
                     }
                 }
+                // What stands in a case that nobody knows is unknown, too.
+                Role::Unknown => {
+                    if let Item::Seq { children, .. } = &self.tree.nodes()[at].item {
+                        let unknown = Node {
+                            given: Given::Typed(Type::Unknown),
+                            ..UNSEEN
+                        };
+                        todo.extend(children[1..].iter().rev().map(|&part| (part, unknown)));
+                    }
+                }
                 _ => {}
             }
         }
@@ -118,7 +129,7 @@ impl Checker<'_, '_> {
                 {
                     self.unstated(NUMBER_OF_FINDINGS);
                 }
-                self.fault("E-MUSTER-02", self.line(at));
+                self.fault_on(&[of], "E-MUSTER-02", self.line(at));
                 self.types.spoil(of);
                 false
             }
@@ -200,9 +211,8 @@ impl Checker<'_, '_> {
         if (self.faults.len(), self.torn.len()) != before && !same_line {
             self.unstated(LINE_OF_A_FINDING);
         }
-        if let Given::Typed(of) = all.given {
-            let code = "E-FUNKTION-01";
-            self.later.push(Later::NoFunction { of, code, line });
+        if let Given::Typed(_) = all.given {
+            self.no_function(all.given, all.named, "E-FUNKTION-01", line);
         }
         if let Given::Typed(of) = self.known[value].given {
             self.later.push(Later::Matched { of, id });

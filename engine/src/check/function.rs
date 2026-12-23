@@ -174,8 +174,9 @@ impl Checker<'_, '_> {
     /// goes, no rule says.
     pub(super) fn lost_results(&mut self) {
         for (result, own) in std::mem::take(&mut self.lost) {
-            if !matches!(self.types.now(result), Type::Var(_))
-                && !self.alike(Some(result), Some(own))
+            let (result, own) = (self.seen(result), self.seen(own));
+            if !matches!(result, Type::Var(_) | Type::Unknown)
+                && (own == Type::Unknown || !self.alike(Some(result), Some(own)))
             {
                 self.unstated(NUMBER_OF_FINDINGS);
             }
@@ -379,7 +380,7 @@ impl Checker<'_, '_> {
                 self.fault("E-AUFRUF-01", line);
                 Given::Spoiled(None)
             } else if params.iter().zip(&types).all(|(&p, &a)| self.unify(p, a)) {
-                Given::Typed(result)
+                Given::Typed(self.given_by_a_fn(result, line))
             } else {
                 self.misfit(line, &types, own);
                 Given::Spoiled(None)
@@ -393,6 +394,12 @@ impl Checker<'_, '_> {
                 self.unstated(NUMBER_OF_FINDINGS);
                 Given::Spoiled(None)
             }
+        } else if of == Type::Unknown {
+            // What it takes and gives, nobody knows (TYPE-06, TYPE-07).
+            for &t in &types {
+                self.meet_unknown(t);
+            }
+            Given::Typed(Type::Unknown)
         } else {
             // A value that is no function (TYPE-04). Whether a collection there is one where an
             // element is expected (COLL-03), no rule says.
@@ -400,7 +407,7 @@ impl Checker<'_, '_> {
             if self.types.is_collection(of) {
                 self.unstated(COLLECTION_FINDINGS);
             }
-            self.fault("E-TYP-09", line);
+            self.fault_on(&[of], "E-TYP-09", line);
             Given::Spoiled(None)
         };
         if (self.faults.len(), self.torn.len()) != before {
