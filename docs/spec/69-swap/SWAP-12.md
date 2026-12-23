@@ -117,6 +117,42 @@ Liest ihn keines, darf der Eingang wegfallen:
 (port b m)
 ```
 
+Auch in einer Methode eines Interfaces liegt kein Zustand: Sie ist umgebungsfrei, und hätte sie einen, wäre das ein Fehler ([[PURE-22]]). Welcher Zweig in ihr lief, merkt sich der Lauf trotzdem; verloren geht damit nichts, und der Swap braucht kein `confirm`:
+
+```fuga clean value=3,3,3,30,30
+(definterface Stufe [t] (stufe [(x t)] -> t))
+(instance Stufe Int (stufe [n] (if (< n 1) 0 n)))
+(stufe 3)
+;; === swap 3
+(definterface Stufe [t] (stufe [(x t)] -> t))
+(instance Stufe Int (stufe [n] (if (< n 1) 0 n)))
+(* 10 (stufe 3))
+```
+
+Ebenso, was ein Operator tut, den die Methode aufruft, und die Elemente eines `for-each` in ihr. Hier fällt der Aufruf der Methode ganz weg:
+
+```fuga clean value=9,9,9,7,7
+(definterface Summe [t] (summe [(x t)] -> t))
+(defop zweimal [(n Int)] -> Int (sum (for-each [y [1 2]] (if (< y 2) n (* n y)))))
+(instance Summe Int (summe [n] (zweimal n)))
+(summe 3)
+;; === swap 3
+7
+```
+
+Was der Methode übergeben wird, liegt nicht in ihr. Mit dem Aufruf von `zaehler` geht dessen Zelle verloren, und ohne `confirm` lehnt der Swap ab:
+
+```fuga clean value=1,2,3,4,5
+(definterface Stufe [t] (stufe [(x t)] -> t))
+(instance Stufe Int (stufe [n] (if (< n 1) 0 n)))
+(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
+(stufe (zaehler))
+;; === swap 3
+(definterface Stufe [t] (stufe [(x t)] -> t))
+(instance Stufe Int (stufe [n] (if (< n 1) 0 n)))
+(stufe 7)
+```
+
 Ein Name, den ein Ablauf hält ([[STEP-22]]), ist dagegen Zustand, auch wenn kein `prev` ihn liest; solche Namen nennt `KEPT`.
 
 ## Modell
@@ -137,7 +173,14 @@ def keeps_value(cell, side):
             or any((site(cell), cell[1]) in kept(side.facts) for kept in KEPT))
 
 
+def in_method(cell, side):
+    """Does it lie in a method of an interface or in an operator that one calls, where no state lies (PURE-22)?"""
+    around = [written(cell[0][:i]) for i in range(len(cell[0]))]
+    return any(lies_in(p, node.path) for p in around for node in side.facts.notes.get('instance-forms', []))
+
+
 def computed_anew(cell, side):
-    """Is it no cell that a swap takes over, but a name that a form binds and nothing keeps, computed anew in each tick?"""
-    return names_cell(cell, side.facts.bindings, side) and not keeps_value(cell, side)
+    """Is it no cell that a swap takes over, but a name that a form binds and nothing keeps, computed anew in each tick, or
+    what the run notes in a method?"""
+    return names_cell(cell, side.facts.bindings, side) and not keeps_value(cell, side) or in_method(cell, side)
 ```
