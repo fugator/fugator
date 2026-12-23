@@ -448,6 +448,12 @@ Was `readback` liest, prüft der Prüfer wie jeden Ausdruck. Was im Typ des Star
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) [] :latest)
 ```
 
+Eine Zahl ohne Punkt als Startwert ist ein `Int` ([[PREV-08]]), und neben `0.5` passt sie nicht:
+
+```fuga finding=E-TYP-09@1
+(+ (readback 1 0) 0.5)
+```
+
 ![[GPU-49]]
 
 ![[GPU-50]]

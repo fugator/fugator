@@ -672,10 +672,7 @@ def beside_unknown(t):
 
 
 def final_type(node, t):
-    """The type of an expression once the uses have met; of a name, the type of the name itself (TYPE-02)."""
-    use = t.use_at.get(node.path)
-    if is_name(node) and '.' not in node.text and use is not None and use.binding in t.own:
-        return seen(t.own[use.binding], t)
+    """The type of an expression once the uses have met (TYPE-02)."""
     return seen(t.types.get(node.path, ANY), t)
 
 
@@ -1262,8 +1259,6 @@ def type_from(node, t, rigid=None):
             return fn_type([type_from(a, t, rigid) for a in args[0].items], type_from(args[1], t, rigid))
         if head[:1].isupper() and head not in ('Op', 'Seq', 'Fn', *KNOWN) and not any(named(head, t) for named in NAMED):
             leave_open(t.facts, 'library', f'Typ {text_of(node)} in Zeile {node.line}')    # a size only there (TYPE-14)
-            for name in (n for a in args for n in lower_names(a) if rigid is not None):
-                rigid.setdefault(name.text, Con(name.text))    # a type variable in it is one of the signature (TYPE-08, IFACE-17)
             return ANY
     t.report('E-TYP-03', node.line, f'{text_of(node)} ist kein Typ')
     return ANY
@@ -1498,6 +1493,13 @@ Ein Name, dessen Ausdruck so einen Typ hat, gibt ihn an jedem Gebrauch; gebrauch
 
 ```fuga finding=E-TYP-07@1
 (let [n (sum (fn [y] 1))] n)
+```
+
+Neben `E-FUNKTION-03` bleibt der Befund für `y` stehen ([[TYPE-29]]), auch in einem Namen, dessen Typ das Modell nicht kennt. Was ein `Volume` ist, weiß es nicht, und dort hält es an:
+
+```fuga finding=E-FUNKTION-03@2,E-TYP-01@2 open=library
+(defop wolke [(x t)] -> Volume (dunst x))
+(let [n (wolke (fn [y] 1))] n)
 ```
 
 ## An der Stelle eines Typs

@@ -62,3 +62,11 @@ Steht das Literal nicht allein, sondern neben einem Namen, der ein `Float` ist, 
       c (+ (prev c b) 0.25)]
   c)
 ```
+
+Bindet der Startwert selbst Namen, legen deren Gebräuche den Typ mit fest ([[TYPE-02]]). `y` ist zuerst leer, und `[y [1]]` sagt, dass es eine Liste von `Int` ist; damit hat auch das `for-each` darüber einen ganzen Typ. Die Werte sind die leere Liste und dann dreimal `[2]`:
+
+```fuga clean value=[],[2],[2],[2]
+(let [n (prev m (let [y [] z [y [1]]] (for-each [x y] x)))
+      m [2]]
+  n)
+```
