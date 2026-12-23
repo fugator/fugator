@@ -105,7 +105,7 @@ def into_without_depth(facts):
 
 def has_depth(z, facts, t, seen=()):
     """Has the target the text shows here a field depth? None where the text does not show it."""
-    e = bound_expression(z, facts) if is_name(z) else z
+    e = bound_expression(z, facts) if is_name(z) else as_read(z, facts)
     head = None if e is None or e.path in seen else built_in(e, facts)
     if head == 'generate':
         return False

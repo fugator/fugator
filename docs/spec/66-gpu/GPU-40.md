@@ -103,6 +103,7 @@ def kind_shown(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return None if e is None else kind_shown(e, facts, seen)
+    node = as_read(node, facts)
     head = built_in(node, facts)
     args = node.items[1:] if is_call(node) else ()
     if head in ('<', '=', 'not'):

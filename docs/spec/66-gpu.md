@@ -95,7 +95,6 @@ Der Parameter eines `fn`, der in keiner Schleife steht, zeigt nichts; hier ist d
 
 ```python
 GPU_FORMS = {}            # head -> function(node, facts, seen) giving what the text shows of the value of such a call (chapter 67)
-STEPPED = ('iterate', 'iterate-until', 'iterate-all', 'fold')    # their delegates get the value so far as their first parameter
 
 
 def shown(node, facts, seen=()):
@@ -107,6 +106,7 @@ def shown(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return shown_state(node, facts, seen) if e is None else shown(e, facts, seen)
+    node = as_read(node, facts)
     head = built_in(node, facts)
     args = node.items[1:] if is_call(node) else ()
     if head in GPU_FORMS:
@@ -144,13 +144,10 @@ def loop_start(node, facts):
     """The start value of the loop whose delegate binds this name to the value so far; None for any other name."""
     binding = next((use.binding for use in facts.uses if use.path == node.path), None)
     f = None if binding is None or binding.index else node_at(facts, binding.place)
-    if built_in(f, facts) != 'fn' or len(f.path) < 2:
+    if built_in(f, facts) != 'fn':
         return None
-    loop = node_at(facts, f.path[:-1])
-    head = built_in(loop, facts)
-    if head not in STEPPED or f.path[-1] - 1 not in OPERATIONS[head][2]:
-        return None
-    return loop.items[1]
+    return next((loop.items[1] for loop in facts.notes.get('operations', []) for k in OPERATIONS[loop.items[0].text][2]
+                 if [e.path for e in loop.items[k + 1:k + 2]] == [f.path]), None)
 
 
 def shows_raster(node, facts, seen=()):
@@ -168,13 +165,13 @@ AGGREGATED.append(shows_raster)
 Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop` und den einer Funktion, für die ein Name in ihm steht, ob ein `let` in ihm oder außerhalb ihn bindet und über wie viele Namen: eines `fn` oder des `defop`, dessen bloßer Name sie ist ([[FN-05]]). Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
 
 ```python
-GPU_BODIES = []           # functions(facts) giving (the place of a GPU body, the line of a call to report at, or None) (chapter 67)
+GPU_BODIES = []           # functions(facts) giving (the place of a GPU body, the line of a call to report at, or None, the place that takes it to the GPU) (chapter 67)
 
 
 def gpu_bodies(facts):
     """The GPU bodies and what a call in one reaches: (the place of a body, the line of the call in a GPU body through
     which it is reached, None in a GPU body itself)."""
-    found = [entry for hook in GPU_BODIES for entry in hook(facts)]
+    found = [(body, line) for hook in GPU_BODIES for body, line, at in hook(facts)]
     todo = list(found)
     while todo:
         place, line = todo.pop()
@@ -206,7 +203,7 @@ def calls_of(facts, wanted):
     """Every call whose head the function accepts (built_in), in the order of the text."""
     found, todo = [], list(facts.top)
     while todo:
-        node = todo.pop()
+        node = as_read(todo.pop(), facts)
         if isinstance(node, Seq):
             todo += node.items
             if built_in(node, facts) is not None and wanted(built_in(node, facts)):
@@ -226,7 +223,7 @@ def on_top(node, bodies):
 
 def pool_bodies(facts):
     """The body of a for-each over a pool on the GPU is a GPU body (GPU-05)."""
-    return [(b.path, None) for node in facts.notes.get('for-eachs', [])
+    return [(b.path, None, b.path) for node in facts.notes.get('for-eachs', [])
             if kinds_in(node, facts)[0] == 'gpu-pool' for b in each_parts(node)[2]]
 
 
@@ -396,7 +393,7 @@ def scan_readback(node, scope, owner, facts):
     else:
         scan(g, scope, owner, facts)
     facts.note('readbacks', node)
-    facts.note('prevs', PrevNote(node.line, node.path, None, start, False, 'readback'))    # state like a prev (GPU-54, GPU-58)
+    facts.note('prevs', PrevNote(node.line, node.path, g, None, start, False, 'readback'))    # state like a prev (GPU-54, GPU-58)
     for item in node.items[2:]:
         if not is_keyword(item):
             scan(item, scope, owner, facts)
