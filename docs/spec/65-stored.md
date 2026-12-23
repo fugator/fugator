@@ -37,7 +37,7 @@ class Version:
 def stage_of(line, n, before):
     """(kind, k, confirm) of a line ;; === kind k [confirm] (ADR-0076); k counts the ticks of main and grows."""
     words = line.split()[2:]
-    if (words[:1] not in (['restart'], ['swap']) or len(words) < 2 or not set(words[1]) <= set('0123456789')
+    if (line.split()[:2] != STAGE.split() or words[:1] not in (['restart'], ['swap']) or len(words) < 2 or not set(words[1]) <= set('0123456789')
             or words[2:] not in ([], ['confirm']) or int(words[1]) <= before):
         raise ValueError(f'Zeile {n}: {line.strip()} ist keine Zeile ;; === restart k oder ;; === swap k mit k nach {before}')
     return words[0], int(words[1]), len(words) == 3
@@ -48,7 +48,7 @@ def versions(text):
     lines = text.split('\n')
     stages = []
     for n, line in enumerate(lines, 1):
-        if line.split()[:2] == STAGE.split():
+        if ' '.join(line.split()).startswith(STAGE):
             stages.append((n,) + stage_of(line, n, stages[-1][2] if stages else 0))
     cuts = [0] + [n for n, *_ in stages]
     out = []
@@ -73,6 +73,14 @@ ValueError: Zeile 2: ;; === swop 2 ist keine Zeile ;; === restart k oder ;; === 
 Traceback (most recent call last):
     ...
 ValueError: Zeile 4: ;; === swap 2 ist keine Zeile ;; === restart k oder ;; === swap k mit k nach 2
+>>> versions('1\n;; ===swap 2')
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: ;; ===swap 2 ist keine Zeile ;; === restart k oder ;; === swap k mit k nach 0
+>>> versions('1\n;; ===x swap 2')
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: ;; ===x swap 2 ist keine Zeile ;; === restart k oder ;; === swap k mit k nach 0
 >>> versions('1\n;; === swap x')
 Traceback (most recent call last):
     ...
@@ -101,6 +109,7 @@ Von einer Deklaration `(Stored name angaben…)` liest das Modell den Namen und 
 
 ```python
 STORED_WORDS = (':type', ':else', ':file', ':was')
+STORED_FAULTS = []        # functions(node) -> what is wrong with the options of a Stored, None where nothing is (STORE-09 to STORE-11)
 
 
 @scanner('Stored')
@@ -112,6 +121,9 @@ def scan_stored_declaration(node, scope, owner, facts):
     if parts is None or len(node.path) != 1 or (was is not None and not names_vector(was)):
         leave_open(facts, 'library', f'Stored in Zeile {node.line}')
         return
+    facts.note('stored-written', node)
+    if any(fault(node) for fault in STORED_FAULTS):
+        return apart(node, (), scope, owner, facts)      # E-FORM-03 (STORE-09 to STORE-11)
     facts.note('stored', node)
     if option(parts[1], ':else') is not None:
         scan(option(parts[1], ':else'), scope, owner, facts)
@@ -198,6 +210,14 @@ Den Ausdruck hinter `:else` rechnet das Modell, wenn ein Lauf beginnt und nichts
 
 ```fuga finding=E-FREI-01@1
 (Stored a :type Int :else (let [x (prev x 0)] x))
+(stored a)
+```
+
+Ebenso der bloße Name eines Operators, der liest: Er steht für den `fn`, der ihn dort aufruft ([[FN-05]]):
+
+```fuga finding=E-FREI-01@2
+(defop r [(x Float)] -> Float (* x tick-rate))
+(Stored a :type Float :else (let [g (fn [h] (h 1.0))] (g r)))
 (stored a)
 ```
 
@@ -298,6 +318,7 @@ def restart(s, trees, confirm):
     now = DISPLAY.begins(s.done['main'])
     carried = {n: (s.cells[n], s.done[n]) for n, head in s.islands.heads.items() if resumes(head)}
     again = begin(s.islands.trees, left(s.islands), now, carried)
+    again.islands.forced = s.islands.forced              # what waits runs on; in an island that begins anew every body runs first anyway
     for note in RESUMED:
         note(s.islands, again.islands, carried)
     for n, k in again.done.items():

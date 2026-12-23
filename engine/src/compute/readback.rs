@@ -1,0 +1,191 @@
+//! `readback` (`66-gpu`): it gives what the value it reads was so many ticks ago, and its start value
+//! until there is one (GPU-53, GPU-55, GPU-57, GPU-59). No tick waits for a device here: the value is
+//! there when its time has come, so no deadline is missed (GPU-50).
+
+use std::collections::BTreeMap;
+
+use super::cells::Key;
+use super::{Task, Walk};
+use crate::column::Column;
+use crate::scope::{RASTER_TYPES, Target};
+
+/// As how many elements of lists a tick counts each value that a `readback` holds: it is a column of
+/// its own.
+const VALUE: usize = 16;
+
+/// What a `readback` holds between two ticks beside the cell of what it reads.
+#[derive(Default)]
+pub(super) struct Held {
+    /// Its start value, computed in the first tick of its context (GPU-59).
+    pub(super) start: Option<Column>,
+    /// What it read in the ticks before the last one, in a circle: with each tick the newest of them
+    /// takes the place of the one that comes back. So a tick writes one of them, however many it holds.
+    older: Vec<Option<Column>>,
+    /// The place in the circle whose value comes back next, in each lane.
+    next: Vec<usize>,
+}
+
+/// What a tick writes there.
+pub(super) struct Written {
+    place: Key,
+    start: Column,
+    /// For each place in the circle that is next in some lanes these, with what they get.
+    older: Vec<(usize, Vec<bool>, Option<Column>)>,
+    /// How many places the circle has.
+    places: usize,
+}
+
+impl Held {
+    pub(super) fn columns(&mut self) -> impl Iterator<Item = &mut Column> {
+        self.start.iter_mut().chain(self.older.iter_mut().flatten())
+    }
+
+    /// Takes over what a tick wrote.
+    fn keep(
+        &mut self,
+        start: Column,
+        older: Vec<(usize, Vec<bool>, Option<Column>)>,
+        places: usize,
+    ) {
+        Column::keep(&mut self.start, start);
+        for (place, lanes, new) in older {
+            if self.older.len() <= place {
+                self.older.resize_with(place + 1, || None);
+            }
+            let held = &mut self.older[place];
+            for (active, &goes) in held.iter_mut().flat_map(|of| &mut of.active).zip(&lanes) {
+                *active &= !goes;
+            }
+            if let Some(new) = new {
+                Column::keep(held, new);
+            }
+            self.next.resize(self.next.len().max(lanes.len()), 0);
+            for (next, _) in self.next.iter_mut().zip(lanes).filter(|(_, goes)| *goes) {
+                *next = (place + 1) % places;
+            }
+        }
+    }
+}
+
+impl Walk<'_, '_, '_> {
+    pub(super) fn needs_of_readback(
+        &self,
+        at: Key,
+        target: Target,
+        start: Option<usize>,
+        active: &[bool],
+    ) -> Vec<Task> {
+        let (instance, _) = at;
+        let mut needs = match target {
+            Target::Name(_) => Vec::new(),
+            Target::Expression(k) | Target::Given(k) => Task::each(instance, [k], active),
+        };
+        if let Some(start) = start {
+            let held = self.cells.readbacks.get(&at);
+            let active = match held.and_then(|held| held.start.as_ref()) {
+                Some(held) => without(active, &held.active),
+                None => active.to_vec(),
+            };
+            needs.push(Task {
+                at: (instance, start),
+                active,
+            });
+        }
+        needs
+    }
+
+    pub(super) fn compute_readback(
+        &mut self,
+        at: Key,
+        target: Target,
+        start: Option<usize>,
+        delay: usize,
+        active: &[bool],
+    ) -> Result<Column, &'static str> {
+        let (instance, id) = at;
+        // What comes back of anything but a value of no dimension, the library or an open question
+        // says, and of a value of the CPU the types (GPU-51).
+        if !self.typed.readbacks.contains(&id) {
+            return Err(RASTER_TYPES);
+        }
+        let read = match target {
+            Target::Name(used) => self.cell(&self.cell_of_name(instance, used)),
+            Target::Expression(k) | Target::Given(k) => {
+                let written = self.computed((instance, k)).clone();
+                self.written.push((at, written));
+                self.cells.values.get(&at).cloned()
+            }
+        };
+        let start = start.expect("the checker passes no readback without a start value");
+        let start = self.column((instance, start));
+        let held = self.cells.readbacks.get(&at);
+        let start = match held.and_then(|held| held.start.as_ref()) {
+            Some(held) => Column::select(&held.active, Some(held), start, active),
+            None => start.expect("computed before").clone(),
+        };
+        // The value of the last tick is in the cell of what it reads, and those before it here.
+        let places = delay - 1;
+        let mut lanes_of: BTreeMap<usize, Vec<bool>> = BTreeMap::new();
+        if places > 0 {
+            for lane in (0..active.len()).filter(|&lane| active[lane]) {
+                let next = held.and_then(|held| held.next.get(lane));
+                let lanes = lanes_of.entry(next.copied().unwrap_or(0));
+                lanes.or_insert_with(|| vec![false; active.len()])[lane] = true;
+            }
+        }
+        // `a` in these lanes, where it has a value there, else `b`.
+        let first = |a: Option<&Column>, lanes: &[bool], b: &Column| match a {
+            Some(a) => Column::select(&only(&a.active, lanes), Some(a), Some(b), active),
+            None => b.clone(),
+        };
+        let mut given = start.clone();
+        if places == 0 {
+            given = first(read.as_ref(), active, &given);
+        }
+        let mut older = Vec::new();
+        for (place, lanes) in lanes_of {
+            let comes = held.and_then(|held| held.older.get(place)?.as_ref());
+            given = first(comes, &lanes, &given);
+            let goes = read.clone().map(|mut read| {
+                read.active = only(&read.active, &lanes);
+                read
+            });
+            older.push((place, lanes, goes));
+        }
+        self.more_steps((1 + older.len()) * active.len())?;
+        self.more_elements(places.saturating_mul(VALUE * active.len()))?;
+        self.read_back.push(Written {
+            place: at,
+            start,
+            older,
+            places,
+        });
+        Ok(given)
+    }
+
+    /// The tick has ended: each `readback` holds what is now a tick older.
+    pub(super) fn keep_readbacks(&mut self) {
+        for Written {
+            place,
+            start,
+            older,
+            places,
+        } in std::mem::take(&mut self.read_back)
+        {
+            let held = self.cells.readbacks.entry(place).or_default();
+            held.keep(start, older, places);
+        }
+    }
+}
+
+/// The lanes of `active` that are some of `lanes`; one that has just come is none of them.
+fn only(active: &[bool], lanes: &[bool]) -> Vec<bool> {
+    let lanes = lanes.iter().chain(std::iter::repeat(&false));
+    active.iter().zip(lanes).map(|(&a, &b)| a && b).collect()
+}
+
+/// The lanes of `active` that are none of `held`.
+fn without(active: &[bool], held: &[bool]) -> Vec<bool> {
+    let lanes = active.iter().zip(held);
+    lanes.map(|(&a, &held)| a && !held).collect()
+}

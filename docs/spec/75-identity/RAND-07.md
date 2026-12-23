@@ -5,7 +5,7 @@ title: "Was random, new-id und hash lesen"
 status: decided
 decisions:
   - "[[ADR-0092]]"
-implementation: "`random`, `random2`, `random3` und `new-id` zählen zu dem, was liest ([[PORT-22]], [[INCR-09]]); in einer Methode meldet der Prüfer sie nicht, so wenig wie dort `port` (`not_free_of_environment` in [[59-interfaces]] kennt nur Zellen, `(entered?)` und Aufrufe von Operatoren), und das Modell hält im Lauf an (Kasten `call-sites` in [[RAND-02]]); den Hinweis an einem Aufruf gibt `hint_for_sites` in [[75-identity]] ([[FN-20]]). Kein Satz des Kapitels [[66-gpu]] verbietet die sechs Namen in einem GPU-Körper ([[GPU-17]])."
+implementation: "`random`, `random2`, `random3` und `new-id` zählen zu dem, was liest ([[PORT-22]], [[INCR-09]]), auch in einer Methode ([[PURE-22]]); den Hinweis an einem Aufruf gibt `hint_for_sites` in [[75-identity]] ([[FN-20]]). Kein Satz des Kapitels [[66-gpu]] verbietet die sechs Namen in einem GPU-Körper ([[GPU-17]])."
 ---
 # RAND-07 Was `random`, `new-id` und `hash` lesen
 
@@ -24,6 +24,14 @@ Satz N50 ([[ADR-0092]]), aus `kern.md` 3 Nr. 8 und 4.6. `random2` und `random3` 
 ```fuga clean value=2120684060,1,1
 (defisland a :tick 120 :out [(n Int :init (hash 7))] (send 1 -> n))
 (port a n)
+```
+
+Eine Methode ist umgebungsfrei ([[PURE-22]]); `random` darin ist `E-FREI-01`:
+
+```fuga finding=E-FREI-01@2
+(definterface Wuerfel [t] (wurf [(x t)] -> Float))
+(instance Wuerfel Int (wurf [x] (random x)))
+(wurf 1)
 ```
 
 Lesen darf jeder Operator ([[PURE-49]]), auch einer mit `:pure` ([[PURE-18]]); `random` liest an der Stelle des Aufrufs ([[RAND-02]]):

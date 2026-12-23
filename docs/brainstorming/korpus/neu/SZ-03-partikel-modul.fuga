@@ -51,7 +51,8 @@
         anzahl (count teile)]
     (|> (draw-points teile
           :size  (fn [t] (* 4.0 (- 1.0 (/ t.alter t.leben))))
-          :color (fn [t] (gradient-map (/ t.alter t.leben) :fire)))
+          :color (fn [t] (gradient-map (/ t.alter t.leben)
+                                 (rgb 1 1 1) (rgb 1 0.9 0.2) (rgb 1 0.35 0) (rgb 0.5 0 0) (rgb 0 0 0))))
         (over (draw-circles halos
                 :radius (fn [h] (* 0.08 h.staerke))
                 :color  (fn [h] (rgb 1.0 0.8 0.4))))

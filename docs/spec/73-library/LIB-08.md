@@ -35,9 +35,9 @@ Was die Tabelle der Bibliothek nicht nennt, negiert `-` nicht (W2):
 (- (first [1 2]))
 ```
 
-Über einem Raster negiert `-` jeden Texel; einen Texel, der keine Zahl und kein Typ der Tabelle ist, kennt das Modell dort nicht (Kasten `raster-signatures` in [[67-rasters]]):
+Über einem Raster negiert `-` jeden Texel ([[RASTER-30]]); ist er keine Zahl und kein Typ der Tabelle, ist es derselbe Fehler wie ohne Raster:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (- (generate (rel 1.0) (fn [p] true)))
 ```
 
@@ -51,6 +51,17 @@ Den Namen `neg` gibt dieses Paket nicht; an ihm hält das Modell an (W4):
 
 ```fuga finding=E-TYP-09@1
 (- true)
+```
+
+Was falsch ist, hat einen Befund: `(- 1)` ist ein `Int` und kein `Bool`, und was `(- true)` ergibt, weiß der Prüfer nicht ([[TYPE-30]]):
+
+```fuga finding=E-TYP-09@1
+(not (- 1))
+```
+
+```fuga finding=E-TYP-09@1
+(let [a (- true)]
+  (+ 1 a))
 ```
 
 ## Modell
@@ -69,9 +80,7 @@ def negated(x):
             return got
     if is_int(x):
         return negated_int(x)
-    if isinstance(x, float):
-        return -x
-    not_modelled('raster-signatures', f'- mit {show_value(x)}')
+    return -x
 
 
 def minus(*args):
@@ -83,15 +92,15 @@ def type_minus(head, node, args, t):
         return typed_from_left(head, node, args, t)
     a = seen(args[0], t)
     if plain(a):
-        return waiting_type(node, t, args, lambda: type_minus(head, node, args, t))
+        return waiting_type(node, t, args, lambda: type_minus(head, node, args, t), results=[own_result(sig, node, t) for sig in own_signatures('-', 1, t)])
+    own = own_type(head, args, node, t)                   # the program itself may write - for its types (84-own-signs)
+    if own is not None:
+        return own
     if not from_library(a):
-        number = t.var(node.line, number=True)
-        t.expect(number, args[0], node.line, '-')
-        return number
+        return args[0] if t.expect(t.var(node.line, number=True), args[0], node.items[1], '-') else ANY
     if any(negates(a) for negates in NEGATION_TYPES):
         return a
-    t.report('E-TYP-09', node.line, f'- mit {show_type(a)}')
-    return ANY
+    return mismatched('-', a, node.items[1], t)
 
 
 OPERATORS['-'] = lifted('-', MANY['-'], minus)

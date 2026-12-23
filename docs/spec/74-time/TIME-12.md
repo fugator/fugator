@@ -66,24 +66,35 @@ Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das a
   1)
 ```
 
+Der Parameter `p` im Delegate von `generate` hat die Felder aus [[RASTER-10]] und ist keine `Duration`:
+
+```fuga finding=E-TYP-09@1
+(generate (vox 2 1 1) (fn [p] (cycle p (seconds 2.0))))
+```
+
+```fuga finding=E-TYP-09@1
+(generate (vox 2 1 1) (fn [p] (cycle (seconds 2.0) p)))
+```
+
 ## Modell
 
 ```python
+ALWAYS['cycle'] = FLOAT
+
+
 @typer('cycle')
 def type_cycle(node, t):
-    return library_typed('cycle', node, t, 2, 2, lambda args: waiting_type(node, t, args, lambda: cycle_type(args, node, t),
-                                                                         lambda k, x: x in ((SHOW_TIME, DURATION), (DURATION,))[k]))
+    takes = lambda k, x: x in ((SHOW_TIME, DURATION), (DURATION,))[k]         # TIME-19
 
-
-def cycle_type(args, node, t):
-    if seen(args[0], t) == DURATION or t.expect(SHOW_TIME, args[0], node.line, 'die Zeit von cycle'):   # TIME-19
-        t.expect(DURATION, args[1], node.line, 'die Periode von cycle')
-    return FLOAT
+    def typed(args):
+        wrong_ones(args, node, t, takes)
+        return FLOAT
+    return library_typed('cycle', node, t, 2, 2, typed, takes)
 
 
 @form('cycle')
 def eval_cycle(node, env, run):
-    time, period = library_values('cycle', node, env, run)
+    time, period = library_values(node, env, run)
     if period.units <= -period.units:                 # not greater than zero (TIME-13)
         return no_period()
     share = rounded(time.units % period.units, period.units, False, f'cycle in Zeile {node.line}')

@@ -79,8 +79,8 @@ Ebenso hier, wo der Startwert für sich nicht bestimmt wäre, weil das Modell mi
 
 ```python
 def in_start_of(place, outer):
-    """Does this place lie in the start value of the prev `outer`? The start value is child 2."""
-    return place[:len(outer.place) + 1] == outer.place + (2,)
+    """Does this place lie in the start value of the prev `outer`?"""
+    return outer.start is not None and lies_in(place, outer.start.path)
 
 
 @rule('PREV-06')

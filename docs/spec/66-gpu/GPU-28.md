@@ -7,7 +7,7 @@ diagnostic: E-GPU-03
 decisions:
   - "[[ADR-0058]]"
   - "[[ADR-0080]]"
-implementation: "`field_on_the_gpu` in GPU-28 liest den Typ jedes Feldpfads in einem GPU-Körper ([[54-types]]); unter `bounded` hält es an [[NR-85]]."
+implementation: "`field_on_the_gpu` in GPU-28 liest den Typ jedes Feldpfads in einem GPU-Körper ([[54-types]]); eine Liste unter `bounded` lässt es zu ([[GPU-70]])."
 ---
 # GPU-28 Feld wechselnder Größe im GPU-Delegate
 
@@ -60,6 +60,29 @@ Ein Feld fester Größe desselben Records darf er lesen, und außerhalb eines GP
   (+ r (sum s.xs)))
 ```
 
+Ebenso eines, in dessen Record eine Liste steckt, auch wenn der Delegate sie nicht anfasst:
+
+```fuga finding=E-GPU-03@4 size=2x1
+(defrecord L (xs (List Float)))
+(defrecord M (l L))
+(let [m (M :l (L :xs [1.0]))]
+  (generate (rel 1.0) (fn [p] (match m.l (x 1.0)))))
+```
+
+Welche Felder der Parameter eines `fn` hat, den niemand aufruft, weiß der Prüfer nicht und meldet nichts:
+
+```fuga clean value=1 size=2x1
+(let [f (fn [m] (generate (rel 1.0) (fn [p] (match m.x (y 1.0)))))]
+  1)
+```
+
+```fuga clean value=1 size=2x1
+(let [f (fn [m] (generate (rel 1.0) (fn [p] (let [y m.x] 1.0))))]
+  1)
+```
+
+Eine Animation als Feld ist ebenso ein Feld wechselnder Größe ([[ANIM-24]], [[ADR-0105]]).
+
 ## Modell
 
 ```python
@@ -73,11 +96,9 @@ def field_on_the_gpu(facts):
     for path, typ in t.types.items():
         node = node_at(facts, path)
         if is_field_path(node) and unfixed(typ, t, kinds=('List', 'Pool', 'Events', 'Curve', 'Mesh')) is not None:
-            found = {node.line if line is None else line for place, line in bodies if lies_in(path, place)}
-            if found and path in bounded:
-                open_question('NR-85', f'ein Feld wechselnder Größe unter bounded im GPU-Körper in Zeile {node.line}')
-            else:
-                lines |= found
+            if path in bounded and seen(typ, t).name == 'List':                                        # GPU-70
+                continue
+            lines |= {node.line if line is None else line for place, line in bodies if lies_in(path, place)}
     for line in sorted(lines):
         yield Finding('E-GPU-03', line, 'ein Feld wechselnder Größe im GPU-Körper; Felder fester Größe')
 ```

@@ -47,7 +47,7 @@ Mit dem Attribut hält das Modell erst bei den Ausgängen:
 
 ## Modell
 
-Ein `(rel k)`, das eine Island außer `main` erreicht, misst die Regel nicht an der Bezugsgröße von `main`; dort hält das Modell an (Kasten `island-rasters` in [[67-rasters]]). Steht es im Körper eines `defop`, den keine Island aufruft, hängt an der Antwort auf [[NR-06]], ob es überhaupt gemessen wird; dort hält das Modell auch an. Einen `defop`, den `main` aufruft, misst die Regel an `main`; der Befund steht an der Zeile des `(rel k)`:
+Ein `(rel k)`, das eine Island außer `main` erreicht, misst die Regel nicht an der Bezugsgröße von `main`; dort hält das Modell an (Kasten `island-rasters` in [[67-rasters]]). Im Körper eines `defop` misst es an der Island, die ihn aufruft ([[RASTER-62]]): einen `defop`, den `main` aufruft, an `main`, und der Befund steht an der Zeile des `(rel k)` ([[RASTER-63]]); einen, den keine Island aufruft, misst die Regel nicht ([[RASTER-64]]):
 
 ```fuga finding=E-GROESSE-02@1
 (defop g [(x Float)] -> Float (let [b (generate (rel 1.0) (fn [p] x))] x))
@@ -68,10 +68,6 @@ def rel_without_size(facts):
     # () : an example without size= (ADR-0062); None: no one names a size, and an output gives main its device's (RASTER-16)
     if facts.size == () or facts.size is None and not facts.notes.get('outputs'):
         for node in facts.notes.get('rel', []):
-            if in_other_island(node, facts):
-                continue
-            if in_uncalled_defop(node, facts):
-                leave_open(facts, 'NR-06', f'(rel k) in Zeile {node.line} steht in einem defop, das keine Island aufruft')
-            else:
+            if measured_at_main(node, facts):
                 yield Finding('E-GROESSE-02', node.line, '(rel k) braucht die Bezugsgröße der Island: :size oder einen Ausgang')
 ```

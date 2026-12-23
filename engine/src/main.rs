@@ -1,23 +1,52 @@
-//! `fugator run PROGRAM [--ticks N]`: what the engine says to one program, read from a file or
-//! from standard input (`-`), computed for N ticks (four where none are named).
+//! `fugator run`: what the engine says to one program, computed for some ticks, and its pictures.
+//! `fugator play`: the same program running on in time, while values come in.
+//! `fugator mcp`: both for whoever speaks MCP, such as a language model.
 
-use std::io::Read;
-use std::process::ExitCode;
+use std::io::{self, BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::sync::mpsc::{Receiver, channel, sync_channel};
+use std::time::Duration;
 
-use fugator::{Outcome, Program, Recording, run};
+use fugator::command::{
+    Answer, Keep, Performance, Placed, Rehearsal, Shown, Told, in_short, perform, rehearse,
+};
+use fugator::files::{Record, Root, gathered, told};
+use fugator::mcp::{Apart, Server};
+use fugator::picture::Picture;
+use fugator::project::{File, Project};
+use fugator::{Size, Value};
 
-const USAGE: &str =
-    "usage: fugator run PROGRAM [--ticks N]   (PROGRAM: a file, or - for standard input)";
+const USAGE: &str = "\
+usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
+       fugator play PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
+                    [--record FILE]
+       fugator mcp [FOLDER]
+
+  run                computes a program as fast as it goes; what happens outside, its lines ;; @ say
+  play               lets it run on in time; what happens outside comes in on standard input, one
+                     line each: a Control with its value, as in speed 1.5, or a trigger
+  mcp                does both for a client that speaks MCP on standard input and output; the
+                     client can name the files of the folder
+  PROGRAM            a file, or - for standard input, which only run can read
+  FILE, FOLDER       where the modules lie that the program uses; of a folder its files *.fuga
+  --ticks N          how many ticks to compute; without it run computes four, and play goes on
+  --size WxH         how large the picture of the program is, as in 640x360
+  --pictures FOLDER  writes the picture of each tick there, as 000001.png and so on
+  --json             answers with data instead of lines of text; play with one line for each event
+  --record FILE      writes the program and what came in to a new file, which run computes again";
+
+/// How long a call over MCP may take: a rehearsal begins no further tick after two thirds of it.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match command(&args) {
-        Ok(lines) => {
-            for line in lines {
-                println!("{line}");
-            }
-            ExitCode::SUCCESS
-        }
+    let result = match args.as_slice() {
+        [mcp, folder @ ..] if mcp == "mcp" => serve(folder),
+        _ => Call::of(&args).and_then(|call| call.answered()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {
             eprintln!("{problem}");
             ExitCode::from(2)
@@ -25,54 +54,317 @@ fn main() -> ExitCode {
     }
 }
 
-/// The lines the command prints, or what is wrong with how it was called.
-fn command(args: &[String]) -> Result<Vec<String>, String> {
-    let (ticks, rest) = match args.iter().position(|a| a == "--ticks") {
-        Some(k) => {
-            let n = args.get(k + 1).ok_or(USAGE)?;
-            let n: usize = n
-                .parse()
-                .map_err(|_| format!("--ticks takes a number, not {n}"))?;
-            let rest: Vec<&String> = args
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| *i != k && *i != k + 1)
-                .map(|(_, a)| a)
-                .collect();
-            (n, rest)
+/// Answers the client of MCP until it closes the input. Each program is computed in a process of its own,
+/// which is this command with `--apart`.
+fn serve(args: &[String]) -> Result<(), String> {
+    let (is_apart, folder) = match args {
+        [apart, folder @ ..] if apart == "--apart" => (true, folder),
+        folder => (false, folder),
+    };
+    let mut server = Server::default();
+    server = match folder {
+        [] => server,
+        [folder] if !folder.starts_with("--") => {
+            let folder = Path::new(folder);
+            server.within(folder).map_err(|e| told(folder, &e))?
         }
-        None => (4, args.iter().collect()),
+        _ => return Err(USAGE.to_string()),
     };
-    let [verb, given] = rest.as_slice() else {
-        return Err(USAGE.to_string());
-    };
-    if verb.as_str() != "run" {
-        return Err(USAGE.to_string());
+    if is_apart {
+        return answer_each(requests_or_exit(), |line| server.answer(line));
     }
-    let text = if given.as_str() == "-" {
-        let mut text = String::new();
-        std::io::stdin()
-            .read_to_string(&mut text)
-            .map_err(|e| format!("standard input: {e}"))?;
-        text
-    } else {
-        std::fs::read_to_string(given.as_str()).map_err(|e| format!("{given}: {e}"))?
-    };
-    Ok(shown(&run(&Program::new(&text), &Recording::ticks(ticks))))
+    let itself = std::env::current_exe().map_err(|e| format!("where the engine is: {e}"))?;
+    let mut command = Command::new(itself);
+    command.args(["mcp", "--apart"]).args(folder);
+    let mut server = Apart::new(command, PATIENCE);
+    let lines = io::stdin().lock().split(b'\n').map_while(Result::ok);
+    answer_each(lines.map(|line| shown(&line)), |line| server.answer(line))
 }
 
-/// What the engine says, one line for each finding and one for the values or the stop.
-fn shown(outcome: &Outcome) -> Vec<String> {
-    let (findings, last) = match outcome {
-        Outcome::Error { findings } => (findings, None),
-        Outcome::Values { findings, ticks } => {
-            (findings, Some(format!("values   {} ticks", ticks.len())))
+/// What is no text in a line of the client is no JSON, or stands for itself in a text of it.
+fn shown(line: &[u8]) -> String {
+    String::from_utf8_lossy(line).into_owned()
+}
+
+fn answer_each(
+    lines: impl IntoIterator<Item = String>,
+    mut answer: impl FnMut(&str) -> Option<String>,
+) -> Result<(), String> {
+    for line in lines {
+        if let Some(answer) = answer(&line) {
+            let mut out = io::stdout().lock();
+            let written = writeln!(out, "{answer}").and_then(|()| out.flush());
+            written.map_err(|e| format!("standard output: {e}"))?;
         }
-        Outcome::Stop { reason, findings } => (findings, Some(format!("stops    {reason}"))),
+    }
+    Ok(())
+}
+
+/// The lines on standard input. Whoever closes it is gone, or wants no answer any more, so that the
+/// process ends then, also amid a tick.
+fn requests_or_exit() -> Receiver<String> {
+    let (send, lines) = channel();
+    std::thread::spawn(move || {
+        for line in io::stdin().lock().split(b'\n').map_while(Result::ok) {
+            if send.send(shown(&line)).is_err() {
+                break;
+            }
+        }
+        std::process::exit(0);
+    });
+    lines
+}
+
+/// How the command was called.
+struct Call {
+    plays: bool,
+    program: String,
+    others: Vec<PathBuf>,
+    ticks: Option<usize>,
+    size: Size,
+    pictures: Option<PathBuf>,
+    json: bool,
+    record: Option<PathBuf>,
+}
+
+impl Call {
+    /// Reads the arguments, or says what is wrong with them.
+    fn of(args: &[String]) -> Result<Call, String> {
+        let (mut ticks, mut size) = (None, Size::Unknown);
+        let (mut pictures, mut json, mut record) = (None, false, None);
+        let mut named = Vec::new();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--ticks" => {
+                    let n = args.next().ok_or(USAGE)?;
+                    ticks = Some(
+                        n.parse()
+                            .map_err(|_| format!("--ticks takes a number, not {n}"))?,
+                    );
+                }
+                "--size" => {
+                    let sides_of = args.next().ok_or(USAGE)?;
+                    size = Size::read(sides_of).ok_or_else(|| {
+                        format!("--size takes a size such as 640x360, not {sides_of}")
+                    })?;
+                }
+                "--pictures" => pictures = Some(PathBuf::from(args.next().ok_or(USAGE)?)),
+                "--json" => json = true,
+                "--record" => record = Some(PathBuf::from(args.next().ok_or(USAGE)?)),
+                option if option.starts_with("--") => return Err(USAGE.to_string()),
+                name => named.push(name),
+            }
+        }
+        let (plays, program, others) = match named.as_slice() {
+            ["run", program, others @ ..] if record.is_none() => (false, program, others),
+            // What comes in stands on standard input.
+            ["play", program, others @ ..] if *program != "-" => (true, program, others),
+            _ => return Err(USAGE.to_string()),
+        };
+        Ok(Call {
+            plays,
+            program: program.to_string(),
+            others: others.iter().map(PathBuf::from).collect(),
+            ticks,
+            size,
+            pictures,
+            json,
+            record,
+        })
+    }
+
+    /// Does what the command asks for, and prints its answer.
+    fn answered(&self) -> Result<(), String> {
+        let project = self.project()?;
+        let show = match self.json || self.pictures.is_some() {
+            true => in_short,
+            false => |value: &Value| format!("{value:?}"),
+        };
+        let mut write;
+        let keep = match &self.pictures {
+            Some(folder) => {
+                std::fs::create_dir_all(folder).map_err(|e| told(folder, &e))?;
+                write = |number: usize, picture: Picture| {
+                    let path = folder.join(format!("{number:06}.png"));
+                    std::fs::write(&path, picture.png()).map_err(|e| told(&path, &e))?;
+                    Ok(Some(path.display().to_string()))
+                };
+                Some(&mut write as Keep<'_>)
+            }
+            None => None,
+        };
+        match self.plays {
+            true => self.play(&project, show, keep),
+            false => self.run(&project, show, keep),
+        }
+    }
+
+    fn run(
+        &self,
+        project: &Project,
+        show: fn(&Value) -> String,
+        keep: Option<Keep<'_>>,
+    ) -> Result<(), String> {
+        let rehearsal = Rehearsal {
+            ticks: self.ticks.unwrap_or(4),
+            size: self.size,
+            limit: None,
+        };
+        let answer = rehearse(project, rehearsal, show, keep)?;
+        match self.json {
+            true => println!("{}", answer.json()),
+            false => print!("{}", lines(&answer, project.files().count() > 1)),
+        }
+        Ok(())
+    }
+
+    /// As text, the ticks go to standard output, and what is told of the lines that come in and of late
+    /// ticks to standard error, where it is not lost among them.
+    fn play(
+        &self,
+        project: &Project,
+        show: fn(&Value) -> String,
+        keep: Option<Keep<'_>>,
+    ) -> Result<(), String> {
+        let many = project.files().count() > 1;
+        let record = self.record.as_deref();
+        let mut record = record.map(|to| Record::of(project, to)).transpose()?;
+        let mut out = io::stdout().lock();
+        let mut lateness = Lateness::default();
+        let mut hear = |of: Told| {
+            if let Some(record) = &mut record {
+                record.hear(&of)?;
+            }
+            let printed = match (&of, self.json) {
+                (_, true) => writeln!(out, "{}", of.json()),
+                (Told::Findings(findings), _) => {
+                    let lines = findings.iter().map(|of| finding(of, many));
+                    write!(out, "{}", lines.collect::<String>())
+                }
+                (Told::Took { .. }, _) => Ok(()),
+                (Told::Refused { line, reason }, _) => {
+                    eprintln!("refused  {line}: {reason}");
+                    Ok(())
+                }
+                (
+                    Told::Tick {
+                        number,
+                        shown,
+                        late,
+                    },
+                    _,
+                ) => {
+                    if let Some(late) = late.filter(|_| lateness.is_told(*number)) {
+                        eprintln!("late     tick {number} by {} ms", late.as_millis());
+                    }
+                    write!(out, "{}", tick(*number, shown))
+                }
+                (Told::Stops(reason), _) => writeln!(out, "stops    {reason}"),
+            };
+            printed.map_err(|e| format!("standard output: {e}"))
+        };
+        let performance = Performance {
+            size: self.size,
+            ticks: self.ticks,
+            lines: &incoming(),
+        };
+        perform(project, &performance, show, keep, &mut hear)
+    }
+
+    /// The program with the files that hold its modules.
+    fn project(&self) -> Result<Project, String> {
+        let root = if self.program == "-" {
+            let mut text = String::new();
+            io::stdin()
+                .read_to_string(&mut text)
+                .map_err(|e| format!("standard input: {e}"))?;
+            Root::Text(File {
+                name: self.program.clone(),
+                text,
+            })
+        } else {
+            Root::Path(PathBuf::from(&self.program))
+        };
+        gathered(root, &self.others, Path::new(""))
+    }
+}
+
+/// The lines on standard input, as they come; of one that is no text what can be shown of it.
+fn incoming() -> Receiver<Result<String, String>> {
+    // Whoever sends more than the run takes in has to wait.
+    let (send, lines) = sync_channel(10_000);
+    std::thread::spawn(move || {
+        for line in io::stdin().lock().split(b'\n') {
+            // Nothing more comes in where it cannot be read.
+            let Ok(mut line) = line else { break };
+            line.pop_if(|end| *end == b'\r');
+            let line = String::from_utf8(line);
+            let line = line.map_err(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+            let is_empty = line.as_ref().is_ok_and(|line| line.trim().is_empty());
+            if !is_empty && send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    lines
+}
+
+/// Which late ticks are told as text: one, and the next a second later at the earliest.
+#[derive(Default)]
+struct Lateness {
+    /// The number of the first tick that may be told again.
+    from: usize,
+}
+
+impl Lateness {
+    fn is_told(&mut self, number: usize) -> bool {
+        let is_told = number >= self.from;
+        if is_told {
+            self.from = number + 60;
+        }
+        is_told
+    }
+}
+
+#[test]
+fn a_late_tick_is_told_once_in_a_second() {
+    let mut lateness = Lateness::default();
+    let told: Vec<usize> = (13..200).filter(|&k| lateness.is_told(k)).collect();
+    assert_eq!(told, [13, 73, 133, 193]);
+    // One on time in between changes nothing.
+    assert!(!lateness.is_told(252) && lateness.is_told(300) && !lateness.is_told(301));
+}
+
+/// The answer as text: one line for each finding, then one for the value and the effects of each
+/// tick or one for the stop. A finding names its file where the program has several. A tick with a
+/// picture shows where that is and not its texels, also before a stop, as the picture is there.
+fn lines(answer: &Answer, many: bool) -> String {
+    let mut out: String = answer.findings.iter().map(|of| finding(of, many)).collect();
+    for (k, of) in answer.ticks.iter().enumerate() {
+        if answer.stops.is_none() || of.picture.is_some() {
+            out += &tick(k + 1, of);
+        }
+    }
+    if let Some(reason) = &answer.stops {
+        out += &format!("stops    {reason}\n");
+    }
+    out
+}
+
+fn finding(of: &Placed, many: bool) -> String {
+    let file = match many {
+        true => format!("{} ", of.file),
+        false => String::new(),
     };
-    findings
-        .iter()
-        .map(|f| format!("finding  {} line {}", f.code, f.line))
-        .chain(last)
-        .collect()
+    format!("finding  {} {file}line {}\n", of.code, of.line)
+}
+
+fn tick(number: usize, of: &Shown) -> String {
+    let value = of.picture.as_ref().or(of.value.as_ref());
+    let mut out = format!("tick {number}   {}", value.map_or("no value", |v| v));
+    for (value, target) in &of.effects {
+        out += &format!("   {value} -> {target}");
+    }
+    out + "\n"
 }

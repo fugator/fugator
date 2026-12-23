@@ -56,7 +56,7 @@ Auf den Namen eines Operators legt `prev` keine Zelle des Operators an. Rekursiv
 
 ## Modell
 
-Als Zelle des Operators zählt der Prüfer einen solchen `prev` nicht (`cells_in_body` in [[DEFOP-19]]); auch im Körper eines `fn` im Operator nicht. Wo die Zelle am Ort des Namens liegt, rechnet das Modell nicht: An `tick-dt`, `tick-rate` und `now`, deren Werte es kennt, aber nicht den Ort ihrer Definition, hält es an (Kasten `time-values` in [[60-islands]]), an einem Control und an einem Namen, den das Programm nicht bindet, ebenso (Kasten `library`); der Name eines Operators als Wert in einer Zelle ist `E-TYP-05` ([[PREV-12]]). Weil das Programm unten `tick-dt` liest und der Aufruf `(q)` als nicht klein zählt ([[INCR-18]]), hält das Modell dort auch am Kasten `rates` in [[71-incremental]] an.
+Als Zelle des Operators zählt der Prüfer einen solchen `prev` nicht (`cells_in_body` in [[DEFOP-19]]); auch im Körper eines `fn` im Operator nicht. Wo die Zelle am Ort des Namens liegt, rechnet das Modell nicht: An `tick-dt`, `tick-rate` und `now`, deren Werte es kennt, aber nicht den Ort ihrer Definition, hält es an (Kasten `time-values` in [[60-islands]]), an einem Control und an einem Namen, den das Programm nicht bindet, ebenso (Kasten `library`); der Name eines Operators als Wert in einer Zelle ist `E-TYP-05` ([[PREV-12]]).
 
 ```python
 def foreign_prevs(defop, facts):
@@ -69,5 +69,5 @@ def foreign_prevs(defop, facts):
 ```pycon
 >>> facts = gather(read('(defop p [] -> Duration (prev tick-dt (seconds 0.0)))\n(defop q [] -> Int (prev q 0))\n(defop r [(x Int)] -> Int (let [f (fn [] (prev tick-dt (seconds 0.0)))] x))\n(do (p) (q))'))
 >>> [len(foreign_prevs(d, facts)) for d in facts.top[:3]], [way_to_cell(d, facts) for d in facts.top[:3]], facts.undetermined
-([1, 1, 1], [None, None, None], ['time-values: prev über tick-dt in Zeile 1', 'time-values: prev über tick-dt in Zeile 3', 'rates: ob (q) in Zeile 4 in jedem Tick läuft'])
+([1, 1, 1], [None, None, None], ['time-values: prev über tick-dt in Zeile 1', 'time-values: prev über tick-dt in Zeile 3'])
 ```

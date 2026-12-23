@@ -1,0 +1,46 @@
+//! Effects (`62-effects`): what the scope, the checker and the tick share of `send`, `emit`,
+//! `output`, `(nothing)` and `when`.
+//!
+//! The effects of a tick come in the order EFFECT-14 and EFFECT-15 name (`compute/effect.rs`).
+
+use crate::read::{Bracket, Item, Tree};
+
+/// The box of the model at a form of which no rule names the arguments (`20-expressions`).
+pub(crate) const SIGNATURES: &str = "signatures";
+
+/// What the target of a `send` or a `Save` is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Goal {
+    /// An output of `main` (PORT-32): this one of [`Outside::outputs`](crate::port::Outside).
+    Main(usize),
+    /// An output of the island in whose body the `send` stands (PORT-13).
+    Own(usize),
+    /// A `Stored` (STORE-01): this one of [`Declarations::all`](crate::stored::Declarations).
+    Stored(usize),
+    /// None that the program has, or one that the engine does not know.
+    None,
+}
+
+/// The name at the head of a round bracket.
+pub(crate) fn head_of<'a>(tree: &Tree<'a>, node: usize) -> Option<&'a str> {
+    match &tree.nodes()[node].item {
+        Item::Seq {
+            bracket: Bracket::Round,
+            children,
+        } => match tree.nodes()[*children.first()?].item {
+            Item::Leaf(text) => Some(text),
+            Item::Seq { .. } => None,
+        },
+        _ => None,
+    }
+}
+
+/// The name of the target of a `send` or a `Save`.
+pub(crate) fn target_of<'a>(tree: &Tree<'a>, act: usize) -> Option<&'a str> {
+    let place = if head_of(tree, act) == Some("Save") {
+        1
+    } else {
+        3
+    };
+    tree.leaf(*tree.children(act).get(place)?)
+}

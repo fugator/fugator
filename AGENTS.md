@@ -2,12 +2,13 @@
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119 and RFC 8174.
 
-Draft 0.3, from the first step of the engine on. Fugator is an engine for GPU live coding
-(Rust, wgpu); Fuga is its language. This repository holds the design, a specification that runs,
-and the engine, which begins as a reference on the CPU that the model judges (ADR-0053 to
-ADR-0055). Beside them, the spikes S1 to S3 measure on real hardware what the architecture
-assumes; they are not the engine (ADR-0084). Draft 0.1 (`docs/brainstorming/agents-draft-0.1.md`) stays the source for the rules
-the larger engine will need.
+Draft 0.3, from the first step of the engine on. Fuga is a general, visual and functional
+programming language; Fugator is the engine that runs it on CPU and GPU (Rust, wgpu). Installations,
+shows, live coding and projection painting are applications of it (ADR-0120, `docs/product/PRD.md`).
+This repository holds the design, a specification that runs, and the engine, which begins as a
+reference on the CPU that the model judges (ADR-0053 to ADR-0055). Beside them, the spikes S1 to S3
+measure on real hardware what the architecture assumes; they are not the engine (ADR-0084). Draft 0.1
+(`docs/brainstorming/agents-draft-0.1.md`) stays the source for the rules the larger engine will need.
 
 ## Authority
 
@@ -52,7 +53,7 @@ were rewritten, the vault would be the same (ADR-0055).
 | `docs/glossary/` | one term per file, with its name in code | German |
 | `docs/_views/`, `docs/_templates/` | tables that fill themselves from properties; templates per type of note | names English |
 | `docs/brainstorming/`, `docs/research/` | history and unfinished thinking; never a decision. Under `docs/brainstorming/packages/<name>.md`, the documents of topic packages | German |
-| `model/` | `spec.py` (load, check, report), `mutation.py`, `selftest.py` | English |
+| `model/` | `spec.py` (load, check, report), `mutation.py`, `selftest.py`, `mcp_server.py` (the answers of the model over MCP) | English |
 | `model/drivers/` | checks over many programs or runs | English |
 | `engine/` | the engine: its Rust code and tests, the commit of `main` whose model judges it, and its comparison with that model; `engine/README.md` says what is there | English |
 | `spikes/` | the spikes S1 to S3: programs in Rust that measure on real hardware; not the engine, not judged by the model; their reports lie in `docs/research/` | English |
@@ -93,18 +94,22 @@ Run from the repository root. Python 3.11 or newer, standard library only; `spec
 PyPy. The tools write nothing to disk.
 
 - `python model/spec.py check`: the vault, every example, wording, seals, coverage, drivers,
-  guarantees, and this file with the skills. Minutes, almost all of them for the small programs.
+  guarantees, and this file with the skills. Minutes, almost all of them for the small programs;
+  at GitHub four computers work those out before it, each with `spec.py share K/4`, and
+  `check --share` reads their files. That is the full `check` too (ADR-0142).
 - `python model/spec.py check --no-drivers`: the same without the drivers and the cases of the
   guarantees they count. Seconds.
 - `python model/spec.py queue`: what waits for Johannes. `python model/spec.py gaps`: what the
   specification still lacks; issues are cut from it.
-- `python model/spec.py run PROGRAM`: what checker and model say to one program.
+- `python model/spec.py run PROGRAM`: what checker and model say to one program. A program that speaks
+  MCP gets the same as data, and the notes, from `python model/mcp_server.py`.
 - `python model/mutation.py`: would an example notice if the model were wrong in one place? Minutes.
   With `--base origin/main`, only the changes your branch can touch; the full run on `main` each night
   keeps an issue of the survivors there (ADR-0103).
 - `python model/selftest.py`: do `check` and `risk` still report what they must, and does
-  `spec.py` still read the command lines it once read wrong? Run after changing `model/`. With
-  `--part K/N`, every N-th case; the N parts together are the self-test (ADR-0102).
+  `spec.py` still read the command lines it once read wrong, and does `mcp_server.py` answer? Run
+  after changing `model/`. With `--part K/N`, every N-th case; the N parts together are the self-test
+  (ADR-0102).
 - `python model/spec.py risk --base origin/main`: the class of your change, and why.
 - `python model/spec.py unchanged --base origin/main`: whether what the drivers, `mutation.py` and
   the verdicts of `risk` read is the same as on `main`; if it is, they give what they gave there
@@ -116,7 +121,14 @@ PyPy. The tools write nothing to disk.
   the model written outside the worktree:
   `python engine/conformance/model.py CHECKOUT > ../verdicts.jsonl`, then
   `cargo run --release --locked -p conformance -- ../../verdicts.jsonl` in `engine/`. Minutes,
-  almost all of them for the model (`engine/conformance/README.md`).
+  almost all of them for the model (`engine/conformance/README.md`). For the part on the GPU, in
+  `engine/gpu/`: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`,
+  `cargo test --release --locked -- --nocapture`, `cargo deny check licenses` and `compare` over the
+  programs of the model with a `generate`; it needs a GPU, one made of software is enough
+  (`engine/gpu/README.md`). Seconds, once wgpu is built, and a minute for the model.
+- `python engine/mutation/run.py ANSWERS`, with the answers of the model as above: would a test or a
+  program notice if the engine were wrong in one place? A run each night on `main` keeps an issue of
+  what nothing notices; no pull request waits for it (ADR-0137, `engine/mutation/README.md`).
 
 15. Start a session with `check --no-drivers` and `queue` (ADR-0096).
 16. A change is done when `check` prints `Result: ok`, if model code changed,
@@ -127,7 +139,8 @@ PyPy. The tools write nothing to disk.
     that a check could enforce, propose the check.
 18. The tools under `model/` are the judge. You MUST NOT change them to make a check pass. A
     change to what is checked is proposed like a decision (`area: tooling`), and every new check
-    comes with a defect in `model/selftest.py` that it must report.
+    comes with a defect in `model/selftest.py` that it must report. The run of `engine/mutation/run.py`
+    has a crate of its own for that, at which it starts each time (ADR-0137).
 
 ## Git
 
@@ -189,7 +202,9 @@ without a window and without a GPU (ADR-0053). The model judges it (ADR-0054): w
 gives values or reports an error, the engine says the same, to the bit, or stops for a reason
 that stands in its list with the number of an issue; where the model is not determined, the
 engine gives no value, no effect and no finding the model does not give. Its work comes as
-issues of the kind `engine` (ADR-0059).
+issues of the kind `engine` (ADR-0059). Beside this first step grows the part in `engine/gpu/`: it
+computes on the GPU only what the engine already computes on the CPU, and is compared with that
+(ADR-0119); it alone uses wgpu (ADR-0117).
 
 26. Engine code follows the rules of `docs/spec/` as far as the model runs them (ADR-0053
     sentence 2, ADR-0054 sentence 4). You MUST NOT build into it what only the code of the model

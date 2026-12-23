@@ -178,25 +178,77 @@ def numbers_of(node, facts):
     return facts.notes[key]
 
 
-def computed_options(node, facts):
+def computed_options(declaration, program):
+    node, facts = by_itself(declaration, program)
     pairs = read_parts(node, 1)[1]
     default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
     t, places, lines = typing(facts), environment_places(facts), {n.line for n in inside(node)}
     parts = [x for x in (default, slew) + bounds_of(bounds) if x is not None]
-    if default is None or bounds is None and slew is None or any(line in lines for code, line in t.found) or stops_in(lines, facts) or any(found_in(x, places, facts) for x in parts):
+    if (default is None or bounds is None and slew is None or any(line in lines for code, line in t.found) or stops_in(lines, facts)
+            or incomplete(node, facts) or any(found_in(x, places, facts) for x in parts)):
         return None
     typ = final_type(default, t)
     if typ not in (INT, FLOAT) or slew is not None and typ != FLOAT:
-        leave_open(facts, 'library', f'der :default des Control in Zeile {node.line} ist keine Zahl, die :range oder :slew kennt')
+        leave_open(program, 'library', f'der :default des Control in Zeile {declaration.line} ist keine Zahl, die :range oder :slew kennt')
         return None
     run = Run({}, {}, types=types_of(tuple(facts.top)))
     value = lambda x: None if x is None else evaluate(x, defined_env(facts.top), run)
     return (value(default),) + tuple(value(b) for b in bounds_of(bounds) or (None, None)) + (value(slew),)
 
 
+def by_itself(node, facts):
+    """The declaration beside the definitions alone and on lines of its own: what else is wrong in the program or stops
+    the checker there does not matter, not even in the same line (FIND-02)."""
+    trees = [t for t in facts.top if is_call(t) and t.items[0].text in DEFINITIONS] + [mirrored(node)]
+    trees = tuple(placed(t, (k,)) for k, t in enumerate(trees))
+    return trees[-1], gather(trees)
+
+
+def mirrored(node):
+    """The same tree on lines no other has, below zero."""
+    if isinstance(node, Atom):
+        return Atom(node.text, -node.line)
+    return Seq(node.open, tuple(mirrored(item) for item in node.items), -node.line)
+
+
 def stops_in(lines, facts):
     """Whether the checker stops in one of the lines: a stop in an expression ends with its line."""
     return any(stop.endswith(f' in Zeile {line}') for stop in facts.undetermined for line in lines)
+```
+
+Eine Angabe, die falsch geschrieben ist, rechnet das Modell nicht aus; der Befund steht an ihr:
+
+```fuga finding=E-FORM-02@1
+(Control w :default 0.25 :range [0 1] :slew (if 0.2 1))
+```
+
+```fuga finding=E-FORM-03@1
+(Control w :default 0.25 :range [0 1] :slew (prev))
+```
+
+```fuga finding=E-FORM-03@1
+(Control w :default 0.25 :range [0 (every 1)])
+```
+
+Ob eine Deklaration für sich stimmt, hängt nicht davon ab, was neben ihr steht, auch nicht in derselben Zeile ([[FIND-02]]):
+
+```fuga finding=E-QUELLE-01@1 open=library
+(punkte 1) (Control hell :default 1.5 :range [0 1])
+```
+
+```fuga finding=E-TYP-09@1,E-QUELLE-01@1
+(+ 1 true) (Control hell :default 1.5 :range [0 1])
+```
+
+```fuga finding=E-TYP-09@1,E-QUELLE-01@1
+(defop f [] -> Int true) (Control hell :default 1.5 :range [0 1])
+```
+
+Was sie aufruft, rechnet das Modell mit:
+
+```fuga finding=E-QUELLE-01@2
+(defop f [] -> Float 1.5)
+(Control hell :default (f) :range [0.0 1.0])
 ```
 
 ![[SRC-09]]
@@ -305,8 +357,7 @@ def scan_trigger(node, scope, owner, facts):
 @scanner('fired?')
 def scan_fired(node, scope, owner, facts):
     if len(node.items) != 2 or not is_name(node.items[1]):
-        leave_open(facts, 'signatures', f'Zeile {node.line}: fired? ist nicht als (fired? t) geschrieben')
-        return
+        return unread(node, scope, facts, 'signatures', f'Zeile {node.line}: fired? ist nicht als (fired? t) geschrieben')
     facts.note('fired-reads', node)
 
 
@@ -398,8 +449,10 @@ def script_line(n, line, words, before):
     port = None
     if kind in ('device', 'island'):
         port, _, rest = rest.strip().partition(' ')
-        names = DEVICES[tree.items[0].text] if kind == 'device' else [e.name.text for e in entries(island_head(tree), ':in')]
-        if port not in names:
+        head = island_head(tree) if kind == 'island' else None
+        inputs = entries(head, ':in') if head is not None else None    # an island not written so has E-FORM-03 (FORM-01)
+        names = DEVICES[tree.items[0].text] if kind == 'device' else None if inputs is None else [e.name.text for e in inputs]
+        if names is not None and port not in names:
             raise ValueError(f'Zeile {n}: {word} hat keinen ' + ('Ausgang ' if kind == 'device' else 'Eingang ') + port)
     try:
         written = read('\n' * (n - 1) + rest)
@@ -449,9 +502,17 @@ Traceback (most recent call last):
 ValueError: Zeile 5: ein Drehbuch steht nicht in einem Block mit Trennzeilen
 ```
 
-Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Ein Wert hat die Art des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]).
+Ist der Kopf der Island nicht so geschrieben, wie [[60-islands]] ihn liest, prüft die Zeile ihren Eingang nicht; den Fehler meldet der Prüfer an der Island (`E-FORM-03`, [[FORM-01]]):
 
-Was ein Gerät liefert, kann das Modell noch nicht zustellen: Der einzige Ausgang, den es kennt, ist `pen` vom Typ `(Events PenEvent)`, und Werte dieses Typs kennt das Modell erst mit den Typen von [[SRC-04]]; die Art eines solchen Ports kennt das Modell nicht ([[PORT-17]]). An einer Zeile für ein Gerät hält der Lauf darum an ([[SRC-06]]).
+```fuga finding=E-FORM-03@2
+(defisland a :tick 60 :out [(x Int :init 0)] (send 1 -> x))
+(defisland b :tick 60 :in [(x Int :from )a] x)
+;; @ 1 b x 5
+```
+
+Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Ein Wert hat den Typ des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]); was das Drehbuch schreibt, sieht der Prüfer der Typen nicht, und wo es nicht passt, hält das Modell an, wenn der Lauf beginnt.
+
+Was ein Gerät liefert, kann das Modell noch nicht zustellen: Der einzige Ausgang, den es kennt, ist `pen` vom Typ `(Events PenEvent)`, und Werte dieses Typs kennt das Modell erst mit den Typen von [[SRC-04]]; ein Port hält nur Werte der Typen, die das Modell kennt ([[PORT-17]]). Am Port eines Geräts zählen dabei die Typen der Bibliothek, nicht die des Programms, auch wo das Programm einen Typ gleichen Namens definiert ([[MOD-04]]). An einer Zeile für ein Gerät hält der Lauf darum an ([[SRC-06]]).
 
 ```python
 def begin_script(islands, text):
@@ -459,27 +520,27 @@ def begin_script(islands, text):
     those faders= names."""
     faders = {c: {j: number_of(read(repr(v))[0]) for j, v in moves.items()} for c, moves in islands.faders.items()}
     script = written_script(text, islands.trees) if text is not None else []
-    own = set(checked(tuple(islands.trees))[0].undetermined) if script else set()
+    own = set(checked(tuple(islands.trees) + (behind(islands.trees, read('0')[0]),))[0].undetermined) if script else set()
     for line in script:
         if line.kind != 'trigger':
             line.value = script_value(islands, line, own)
         if line.kind == 'control':
             faders.setdefault(line.word, {})[line.k] = line.value
-        elif line.kind == 'device':                       # no device value the model can hold yet (SRC-04, PORT-17)
-            of_port(islands.heads.outside[(line.word, line.port)], line.value, f'Zeile {line.line}: {line.word} liefert')
+        elif line.kind == 'device':                       # no device value the model can hold yet (SRC-04, PORT-17); the
+            of_port(islands.heads.outside[(line.word, line.port)], line.value, f'Zeile {line.line}: {line.word} liefert', ())   # types of the library, not the program's (MOD-04)
         elif line.kind == 'island':
             entry = next(e for e in entries(islands.heads[line.word], ':in') if e.name.text == line.port[1])
             if entry.get(':from') is not None:
                 not_modelled('show-engine', f'Zeile {line.line}: Send an den Eingang {line.port[1]} mit :from')
-            line.value = of_port(entry, line.value, f'show schickt an {line.port[1]}')
+            line.value = of_port(entry, line.value, f'show schickt an {line.port[1]}', islands.trees)
     islands.faders, islands.script = faders, script
 
 
 def script_value(islands, line, own):
     """The value of a line, checked as an expression of the program and computed like an :init (PORT-22): what reads,
     has state or acts, also in the body of an operator it calls, and what has a finding is no value of a script; what
-    the checker leaves open in it, beyond what it leaves open in the program (own), stops there."""
-    written = placed(Seq('(', (Atom('do', line.line), line.written), line.line), (len(islands.trees),))
+    the checker leaves open in it, beyond what it leaves open in the program with a number in its place (own), stops there."""
+    written = behind(islands.trees, line.written)
     (facts, findings), value = checked(tuple(islands.trees) + (written,)), written.items[1]
     if found_in(value, environment_places(facts), facts):
         raise ValueError(f'Zeile {line.line}: {text_of(value)} liest, hat Zustand oder wirkt und ist kein Wert des Drehbuchs')
@@ -490,7 +551,13 @@ def script_value(islands, line, own):
         if open_ not in own:
             box, _, what = open_.partition(': ')
             not_modelled(box, what)
-    return evaluate(value, defined_env(islands.trees), Run({}, {}, island=turn_of(islands, 'show', line.k, ())))
+    trees = tuple(islands.trees) + (written,)          # the types tell [7], a list, from (list Int), a type (COLL-05)
+    return evaluate(value, defined_env(islands.trees), Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', line.k, ())))
+
+
+def behind(trees, value):
+    """The value as one more expression after the program."""
+    return placed(Seq('(', (Atom('do', value.line), value), value.line), (len(trees),))
 
 
 def checked(trees):
@@ -507,6 +574,14 @@ Der Prüfer liest einen Wert wie einen Ausdruck des Programms in der Zeile des D
 ```pycon
 >>> island_values('(defop doppelt [(x Float)] -> Float (* 2.0 x))\n(Control c :default 0.0)\n(control c)\n;; @ 1 c (let [h 0.125] (doppelt h))', 'main', 2)
 [0.0, 0.25]
+```
+
+Eine Liste mit einem Element ist eine Liste wie in einem Ausdruck des Programms ([[COLL-05]]), kein Typ:
+
+```fuga clean value=0,1,1
+(Control leute :default (list Int))
+(count (control leute))
+;; @ 1 leute [7]
 ```
 
 

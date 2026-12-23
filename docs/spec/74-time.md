@@ -32,6 +32,16 @@ class Duration:
 library_calls('seconds', 'cycle')
 ```
 
+Über einem Wert auf der GPU hält das Modell an `seconds` und `cycle` an wie an den Namen von [[73-library]]:
+
+```fuga finding=E-TYP-09@1
+(seconds (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
+```fuga finding=E-TYP-09@1
+(cycle (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) (seconds 2.0))
+```
+
 ## Typen
 
 ![[TIME-01]]

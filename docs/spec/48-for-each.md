@@ -18,7 +18,7 @@ Das Kapitel bringt die Regeln des Pakets Sammlungen ([[ADR-0052]]) zu `for-each`
 
 ## Sammlungen als Werte
 
-Eine Liste ist im Modell ein Tupel ihrer Elemente, ein Pool ein Tupel seiner Plätze, jeder mit einem Wert oder leer, dazu je Platz die Generation und die Reihenfolge, in der die Plätze belegt wurden. Eine `Seq` ist für den Typ eine Liste ([[COLL-06]]); das Modell hält sie als Liste. Events sind im Modell eine Sammlung für sich, ein Tupel ihrer Werte in der Folge, in der ein Tick sie liest ([[PORT-05]]), aber keine Liste; jeder Wert trägt seine Position in der Tick-Ordnung ([[ISLAND-08]]), nach der `merge` sie zusammenführt ([[EACH-33]]). Dass die Sammlung eines `for-each` Events sind, sieht der Prüfer nicht, und dort hält er an (Kasten `signatures` in [[20-expressions]]). In den Beispielen steht eine Liste als `[1|2|3]`, weil ein Leerzeichen dort die Ticks trennt, ein Pool als `<1|_|3>`, mit `_` für einen leeren Platz, ein Pool auf der GPU mit `gpu` davor ([[66-gpu]]).
+Eine Liste ist im Modell ein Tupel ihrer Elemente, ein Pool ein Tupel seiner Plätze, jeder mit einem Wert oder leer, dazu je Platz die Generation und die Reihenfolge, in der die Plätze belegt wurden. Eine `Seq` ist für den Typ eine Liste ([[COLL-06]]); das Modell hält sie als Liste. Events sind im Modell eine Sammlung für sich, ein Tupel ihrer Werte in der Folge, in der ein Tick sie liest ([[PORT-05]]), aber keine Liste; jeder Wert trägt seine Position in der Tick-Ordnung ([[ISLAND-08]]), nach der `merge` sie zusammenführt ([[EACH-33]]). Ob die Sammlung eines `for-each` Events sind, liest der Prüfer am Text und an ihrem Typ ([[61-ports]]); wo keiner es zeigt, hält er an, sobald im Körper Zustand steht (Kasten `signatures` in [[20-expressions]]). In den Beispielen steht eine Liste als `[1|2|3]`, weil ein Leerzeichen dort die Ticks trennt, ein Pool als `<1|_|3>`, mit `_` für einen leeren Platz, ein Pool auf der GPU mit `gpu` davor ([[66-gpu]]).
 
 Welchen Typ die Elemente haben, sagt der Prüfer am Text ([[54-types]]): Die Elemente einer Liste haben einen Typ, den er wie die Argumente jedes Aufrufs gemeinsam bestimmt ([[TYPE-01]]), und ein Zahlliteral ohne Punkt ist dort ein `Float`, wo ein `Float` erwartet wird ([[NUM-08]]). Der Wert trägt seinen Typ nicht; das Modell rechnet ihn, wie der Prüfer ihn festlegt.
 
@@ -99,7 +99,7 @@ class Pool:
 
 Ein `for-each` hat genau diese Schreibweise ([[FORM-01]]): `(for-each [name sammlung … :index name :key ausdruck :wrap true] körper)`. Im Vektor stehen Paare: mindestens ein Name mit seiner Sammlung und die Angaben `:index`, `:key` und `:wrap`, jede höchstens einmal; hinter `:index` steht ein Name oder `_`. Was anders geschrieben ist, meldet der Prüfer mit `E-FORM-03`. Der Körper ist wie jeder Körper eine Folge von Ausdrücken (kern 2 Nr. 12); vor dem letzten steht nur, was den Typ `Unit` hat ([[LET-12]]). Hinter `:wrap` steht nur `true` ([[EACH-04]]).
 
-Die Sammlungen liest der Prüfer, wo der `for-each` steht. Die Namen gelten im Körper und im Ausdruck hinter `:key`: je Sammlung ihr Element, hinter `:index` der Index. `_` an der Stelle eines Namens bindet nichts ([[LET-15]]). Ein Binder, der zerlegt, hält das Modell an (Kasten `destructuring` unten); zwei gleiche Namen meldet [[EACH-40]].
+Die Sammlungen liest der Prüfer, wo der `for-each` steht. Die Namen gelten im Körper und im Ausdruck hinter `:key`: je Sammlung ihr Element, hinter `:index` der Index. `_` an der Stelle eines Namens bindet nichts ([[LET-15]]). Ein Binder, der zerlegt, hält das Modell an (Kasten `destructuring` unten); zwei gleiche Namen meldet [[EACH-40]]. Steht ein `for-each` in einer Kette aus `|>`, liest der Prüfer ihn so, wie die Kette ihn ausschreibt ([[DEFOP-31]]); wer ihn später an seinem Ort sucht, findet ihn so (`for_each_at`).
 
 ```python
 OPTIONS = (':index', ':key', ':wrap')
@@ -125,6 +125,12 @@ def each_parts(node):
     return pairs, options, node.items[2:]
 
 
+def for_each_at(facts, path):
+    """The for-each at this written place as the checker reads it; in a chain of |> as the chain writes it out, with
+    the value of the chain as a collection (DEFOP-31)."""
+    return next(e for e in facts.notes['for-eachs'] if e.path == path)
+
+
 def binders(pairs, options):
     """The names a for-each binds for each element: one per collection, then the index."""
     return [name for name, collection in pairs] + ([options[':index']] if ':index' in options else [])
@@ -135,12 +141,14 @@ def scan_for_each(node, scope, owner, facts):
     parts = each_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'for-each ist nicht als (for-each [name sammlung … :index name :key ausdruck :wrap true] körper) geschrieben'))
-        return
+        return apart(node, (), scope, owner, facts)
     pairs, options, body = parts
     names = binders(pairs, options)
     if any(isinstance(n, Seq) for n in names):
-        leave_open(facts, 'destructuring', f'ein Binder, der zerlegt, im for-each in Zeile {node.line}')
-        return
+        return unread(node, scope, facts, 'destructuring', f'ein Binder, der zerlegt, im for-each in Zeile {node.line}')
+    if ':wrap' in options and text_of(options[':wrap']) != 'true':
+        facts.malformed.append((node.line, f':wrap {text_of(options[":wrap"])}; der Satz schreibt :wrap true'))
+        return apart(node, (), scope, owner, facts)
     for name, collection in pairs:
         scan(collection, scope, owner, facts)
     frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names) if not is_blank(n)], len(names))
@@ -148,8 +156,6 @@ def scan_for_each(node, scope, owner, facts):
     facts.note('for-eachs', node)
     for e in ([options[':key']] if ':key' in options else []) + list(body):
         scan(e, scope + (frame,), owner, facts)
-    if ':wrap' in options and text_of(options[':wrap']) != 'true':
-        facts.malformed.append((node.line, f':wrap {text_of(options[":wrap"])}; der Satz schreibt :wrap true'))
 ```
 
 ![[NR-56]]
@@ -222,7 +228,31 @@ Den Hinweis zu `:key` ohne Zustand im Körper, die Warnung ohne `:key` und was h
 
 ## Events
 
+Zustand im Körper eines `for-each` ist, was [[ADR-0042]] Z1 so nennt ([[64-collections]]). Der Prüfer sammelt die Stellen, an denen er entsteht, getrennt nach den zwei Sätzen, die ihn über Events verbieten; ob die Sammlung Events sind, weiß erst [[61-ports]].
+
+```python
+def own_cell(p, node):
+    """A prev over an expression without a name, or on a name bound in this node, makes a cell of its own, as in a fn (FN-02)."""
+    return p.target is None or (p.target.binding is not None and lies_in(p.target.binding.place, node.path))
+
+
+def state_in(node, facts):
+    """Where state arises in the body of this for-each: (line, what) for each prev and each call of an operator with
+    state (EACH-31), and the same for every other state (EACH-32)."""
+    def inside(place):
+        return any(lies_in(place, b.path) for b in each_parts(node)[2])
+    calls = [entry for entry in derived(facts) if inside(entry[0].path)]
+    return ([(p.line, 'ein prev') for p in facts.notes.get('prevs', []) if inside(p.place) and own_cell(p, node)]
+            + [(call_.line, cell) for call_, cell, read in calls if cell is not None],
+            [(n.line, 'ein every-when') for n in facts.notes.get('every-whens', []) if inside(n.path)]
+            + [(n.line, what) for n, what in library_cells(facts) if inside(n.path)]
+            + [(n.line, '(entered?)') for n in facts.notes.get('entered', []) if inside(n.path)]      # the bit of a branch, or of an element (EACH-39)
+            + [(call_.line, read) for call_, cell, read in calls if read is not None])
+```
+
 ![[EACH-31]]
+
+![[NR-201]]
 
 ![[EACH-32]]
 

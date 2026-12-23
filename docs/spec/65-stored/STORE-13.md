@@ -28,6 +28,22 @@ Aus P7 ([[ADR-0074]], Satz N13):
 (stored m)
 ```
 
+Auch eine Form ist kein Name, richtig oder falsch geschrieben (nach dem Paket [[ADR-0109]]; vorher stürzte das Modell daran ab). In ihr prüft der Prüfer nichts, weil dort kein Ausdruck steht:
+
+```fuga finding=E-SPEICHER-02@3
+(Stored n :type Int :else 0)
+(let [a 1]
+  (Save (if true) a)
+  (stored n))
+```
+
+Ebenso, wo als erstes Argument von `Save` ein Ausdruck steht, auch einer, der den Namen eines `Stored` gibt:
+
+```fuga finding=E-SPEICHER-02@2
+(Stored n :type Int :else 0)
+(let [v 1] (Save (if true n n) v) v)
+```
+
 ## Modell
 
 ```python

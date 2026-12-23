@@ -36,10 +36,9 @@ Der Satz aus E10, wörtlich ([[ADR-0058]], Z1.46). Auf der CPU ist `:max` freiwi
 ```python
 @rule('GPU-46')
 def raster_loops(facts):
-    bodies = gpu_bodies(facts)
     for node in facts.notes.get('operations', []):
         args = call_parts(node)[0]
-        if (node.items[0].text in ('iterate', 'iterate-all', 'iterate-until') and args and on_top(node, bodies)
+        if (node.items[0].text in ('iterate', 'iterate-all', 'iterate-until') and args and on_top(node, facts)
                 and shows_raster(args[0], facts) and not fixed_bound(node)):
             yield Finding('E-SCHLEIFE-02', node.line, 'eine Schleife über Raster braucht eine Zahl im Text als Schrittzahl oder :max')
 ```

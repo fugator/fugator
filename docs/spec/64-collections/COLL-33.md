@@ -43,7 +43,7 @@ def eval_filter(node, env, run):
     xs, keep = [evaluate(a, env, run) for a in call_parts(node)[0]]
 
     def step(kept, m):
-        return kept + [m] if truth(call(keep, [m[1]], run, node), f'der Delegate von filter in Zeile {node.line}') else kept
+        return kept + [m] if call(keep, [m[1]], run, node) else kept
     kept = folded([], members(xs, node), step)
     if isinstance(xs, Pool):
         places = [i for i, v in kept]
