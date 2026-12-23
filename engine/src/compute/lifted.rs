@@ -24,7 +24,7 @@ pub(super) enum Texel {
     Select,
 }
 
-impl Walk<'_, '_> {
+impl Walk<'_, '_, '_> {
     /// An operator or a `select` over these arguments, of which one is a raster.
     pub(super) fn compute_lifted(
         &mut self,
@@ -39,7 +39,7 @@ impl Walk<'_, '_> {
             let size = self.common_size(args.clone().map(|at| self.computed(at)), lane)?;
             self.count(size)?;
             let args: Vec<&Column> = args.map(|at| self.computed(at)).collect();
-            if self.device.is_none() {
+            if self.turn.device.is_none() {
                 rasters[lane] = lifted(of, &args, lane, size)?;
                 continue;
             }

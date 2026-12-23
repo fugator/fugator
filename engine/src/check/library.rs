@@ -4,7 +4,7 @@
 //! - `>`, `<=`, `>=`, `min`, `max` and `clamp` say what they do with `<` and `=` (LIB-11 to
 //!   LIB-16), so they take two values of one type as those do (NUM-07, LIB-17). `min`, `max` and
 //!   `clamp` give one of that type.
-//! - `abs` takes what the negation takes (LIB-18, LIB-19).
+//! - `abs` takes a number, as the negation does (LIB-18, LIB-19), and no time.
 //! - `sqrt`, `floor`, `ceil`, `round` and `fract` take a `Float` and give one (LIB-20 to LIB-23).
 //!   A vector has them too (LIB-33), so a call over an argument whose type nothing has fixed
 //!   waits, as `+` does.
@@ -35,13 +35,13 @@
 
 use std::collections::HashMap;
 
-use super::later::Later;
+use super::later::{Later, Waiting};
 use super::types::{Number, ShapeKind, Type};
 use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node};
 use crate::Finding;
 use crate::library::Head;
 use crate::op::Op;
-use crate::scope::{FN_FINDINGS, RASTER_TYPES};
+use crate::scope::{COLLECTION_FINDINGS, FN_FINDINGS, RASTER_TYPES, RECORD_FINDINGS};
 
 /// The reason to stop where no rule says what the checker reports on a call of the library, or the
 /// model says something else than a rule.
@@ -190,7 +190,7 @@ impl Checker<'_, '_> {
             Head::Greater | Head::AtMost | Head::AtLeast | Head::Min | Head::Max | Head::Clamp => {
                 self.fits(Op::Less, args)
             }
-            Head::Abs => self.fits(Op::Subtract, args),
+            Head::Abs => !self.has_times(args) && self.fits(Op::Subtract, args),
             Head::Sqrt
             | Head::Floor
             | Head::Ceil
@@ -236,35 +236,52 @@ impl Checker<'_, '_> {
         line: u32,
         args: Vec<Type>,
         anchors: &[Option<Number>],
+        nodes: &[Node],
     ) -> Given {
         match head {
             Head::And | Head::Or => {
                 for &arg in &args {
                     if !self.unify(arg, Type::Bool) {
-                        self.fault("E-TYP-09", line);
+                        let arg = self.types.now(arg);
+                        self.fault(self.element_code(arg), line);
                     }
                 }
                 Given::Typed(Type::Bool)
             }
             Head::Greater => {
-                self.ordered(line, &args, anchors, &[true]);
+                self.ordered(line, &args, (anchors, nodes), &[true]);
                 Given::Typed(Type::Bool)
             }
             // `<` and `=` each ask for their type (LIB-12, LIB-13).
             Head::AtMost | Head::AtLeast => {
-                self.ordered(line, &args, anchors, &[true, false]);
+                self.ordered(line, &args, (anchors, nodes), &[true, false]);
                 Given::Typed(Type::Bool)
             }
-            Head::Min | Head::Max => match self.ordered(line, &args, anchors, &[true]) {
+            Head::Min | Head::Max => match self.ordered(line, &args, (anchors, nodes), &[true]) {
                 true => Given::Typed(args[0]),
                 false => Given::Spoiled(Some(args[0])),
             },
             // `min` over `max` (LIB-16).
-            Head::Clamp => match self.ordered(line, &args, anchors, &[true, true]) {
+            Head::Clamp => match self.ordered(line, &args, (anchors, nodes), &[true, true]) {
                 true => Given::Typed(args[0]),
                 false => Given::Spoiled(Some(args[0])),
             },
-            Head::Abs => self.typed_or_later(Op::Subtract, line, args, anchors),
+            // A `Duration` has a negation (TIME-05), but no `abs`.
+            Head::Abs if args[0].is_time() => {
+                self.fault("E-TYP-09", line);
+                Given::Spoiled(None)
+            }
+            Head::Abs if matches!(args[0], Type::Var(_)) => {
+                let result = self.types.var(line);
+                self.later.push(Later::Arithmetic {
+                    call: Waiting::Magnitude,
+                    args,
+                    result,
+                    line,
+                });
+                Given::Typed(result)
+            }
+            Head::Abs => self.typed_or_later(Op::Subtract, line, args, anchors, nodes),
             Head::Sqrt
             | Head::Floor
             | Head::Ceil
@@ -291,7 +308,7 @@ impl Checker<'_, '_> {
                     false => Given::Spoiled(Some(result)),
                 }
             }
-            Head::Mix => self.mixed(line, &args, anchors),
+            Head::Mix => self.mixed(line, &args, anchors, nodes),
         }
     }
 
@@ -301,10 +318,10 @@ impl Checker<'_, '_> {
         &mut self,
         line: u32,
         args: &[Type],
-        anchors: &[Option<Number>],
+        known: (&[Option<Number>], &[Node]),
         less: &[bool],
     ) -> bool {
-        let fits = self.of_one_type(line, args, anchors);
+        let fits = self.of_one_type(line, args, known);
         if fits && !matches!(self.types.now(args[0]), Type::Number(_)) {
             for &less in less {
                 let of = args[0];
@@ -315,7 +332,12 @@ impl Checker<'_, '_> {
     }
 
     /// Makes the types of the arguments one; whether they could be.
-    fn of_one_type(&mut self, line: u32, args: &[Type], anchors: &[Option<Number>]) -> bool {
+    fn of_one_type(
+        &mut self,
+        line: u32,
+        args: &[Type],
+        (anchors, nodes): (&[Option<Number>], &[Node]),
+    ) -> bool {
         let torn = self.torn.len();
         let mut anchored = anchors[0].is_some();
         let mut fits = true;
@@ -325,22 +347,31 @@ impl Checker<'_, '_> {
             if !fits && matches!(self.types.now(arg), Type::Var(_)) {
                 self.unstated(NUMBER_OF_FINDINGS);
             }
-            fits &= match (self.types.now(args[0]), self.types.now(arg)) {
-                (Type::Number(a), Type::Number(b)) => {
-                    self.join(line, a, b, anchored && anchor.is_some())
-                }
-                (a, b) => {
-                    let one = self.unify(a, b);
-                    if !one {
+            let by_themselves = anchored && anchor.is_some();
+            fits &= match self.types.peeled(args[0], arg) {
+                (Type::Number(a), Type::Number(b)) => self.join(line, a, b, by_themselves),
+                (a, b) => match self.clash(a, b) {
+                    None => true,
+                    Some(parts) => {
                         // As for `<`: whether a function beside another value is two findings,
                         // no rule says.
                         if [a, b].iter().any(|&t| self.types.is_function(t)) {
                             self.unstated(NUMBER_OF_FINDINGS);
                         }
-                        self.fault("E-TYP-09", line);
+                        let code = self.misfit_code(args[0], arg);
+                        self.fault(code, line);
+                        // As for `<`: which of the two is the one expected, and what is found where
+                        // it comes from a name.
+                        let sure =
+                            code == "E-TYP-06" && !nodes.iter().any(|k| k.named || k.applied);
+                        let both = [args[0], arg].map(|t| self.types.now(t));
+                        if both.iter().any(|&t| self.types.is_collection(t)) && !sure {
+                            self.unstated(COLLECTION_FINDINGS);
+                        }
+                        self.inside(a, b, parts, by_themselves);
+                        false
                     }
-                    one
-                }
+                },
             };
             anchored |= anchor.is_some();
         }
@@ -365,7 +396,7 @@ impl Checker<'_, '_> {
             Type::Number(group) => self.join(line, wanted, group, by_itself),
             _ => {
                 self.stranger(&[arg]);
-                self.fault("E-TYP-09", line);
+                self.fault(self.element_code(arg), line);
                 false
             }
         };
@@ -373,7 +404,13 @@ impl Checker<'_, '_> {
     }
 
     /// `(mix a b w)`.
-    fn mixed(&mut self, line: u32, args: &[Type], anchors: &[Option<Number>]) -> Given {
+    fn mixed(
+        &mut self,
+        line: u32,
+        args: &[Type],
+        anchors: &[Option<Number>],
+        nodes: &[Node],
+    ) -> Given {
         let of_a_parameter = args[..2].iter().any(|t| matches!(t, Type::Var(_)));
         let float = self.numbers.group(Some(Number::Float));
         match args[2] {
@@ -382,11 +419,11 @@ impl Checker<'_, '_> {
             }
             weight => {
                 if !self.unify(weight, Type::Number(float)) {
-                    self.fault("E-TYP-09", line);
+                    self.fault(self.element_code(weight), line);
                 }
             }
         }
-        if self.of_one_type(line, &args[..2], &anchors[..2]) {
+        if self.of_one_type(line, &args[..2], (&anchors[..2], &nodes[..2])) {
             // What stands around the call may still make them a `Float`.
             self.library.mixes_literals |= matches!(self.types.now(args[0]),
                 Type::Number(group) if self.numbers.kind(group).is_none());
@@ -404,21 +441,16 @@ impl Checker<'_, '_> {
         Given::Spoiled(Some(args[0]))
     }
 
-    /// A call that waited for the type of its argument; back, where it still waits or is not one
-    /// of these.
-    pub(super) fn library_solve(&mut self, later: Later, one_line: bool) -> Option<Later> {
-        let Later::Library {
-            head,
-            arg,
-            result,
-            line,
-        } = later
-        else {
-            return Some(later);
-        };
+    /// A call that waited for the type of its argument, once that is known; whether it is.
+    pub(super) fn library_solve(&mut self, head: Head, arg: Type, result: Type, line: u32) -> bool {
         let of = self.types.now(arg);
         if let Type::Var(_) = of {
-            return Some(later);
+            return false;
+        }
+        // Over a collection that a parameter brings the model gives the finding at the call, with
+        // another code.
+        if self.types.is_collection(of) {
+            self.unstated(COLLECTION_FINDINGS);
         }
         let before = (self.faults.len(), self.torn.len());
         let (_, given) = self.converted(head, line, of, false);
@@ -428,11 +460,11 @@ impl Checker<'_, '_> {
         if (self.faults.len(), self.torn.len()) != before {
             self.types.spoil(arg);
             self.types.spoil(result);
-            if !one_line {
+            if self.one_line.is_none() {
                 self.unstated(LINE_OF_A_FINDING);
             }
         }
-        None
+        true
     }
 
     /// A call whose argument nothing else gives a type.
@@ -476,6 +508,18 @@ impl Checker<'_, '_> {
                         Some(given),
                     )
                 }
+                // What `seconds` and `cycle` give is not of the type they take.
+                Later::Arithmetic {
+                    call: Waiting::Timed(_),
+                    args,
+                    ..
+                } => {
+                    let args: Vec<Type> = args.iter().map(|&t| self.types.now(t)).collect();
+                    if args.iter().any(|t| numbers.contains_key(t)) {
+                        self.unstated(FINDINGS_ON_THE_LIBRARY);
+                    }
+                    continue;
+                }
                 Later::Arithmetic { args, result, .. } => (args.as_slice(), *result, None, None),
                 Later::Lerp { of, .. } => {
                     (std::slice::from_ref(of), *of, Some(Number::Float), None)
@@ -515,14 +559,27 @@ impl Checker<'_, '_> {
                 }
                 self.fault("E-TYP-12", line);
             }
-            Type::Bool | Type::String | Type::Keyword => self.fault("E-TYP-12", line),
+            Type::Bool
+            | Type::String
+            | Type::Keyword
+            | Type::ShowTime
+            | Type::Duration
+            | Type::Id => self.fault("E-TYP-12", line),
             Type::Var(_) => {}
             Type::Made(shape) => match self.types.shapes[shape].kind {
                 ShapeKind::Function => self.unstated(FN_FINDINGS),
+                ShapeKind::List | ShapeKind::Pool => self.fault("E-TYP-12", line),
                 ShapeKind::Raster(_) => self.unstated(RASTER_TYPES),
             },
             Type::Size(_) | Type::Place(_) => self.unstated(RASTER_TYPES),
-            Type::Unit => self.unstated(NUMBER_OF_FINDINGS),
+            Type::Unit | Type::Events(_) => self.unstated(NUMBER_OF_FINDINGS),
+            // The engine reads no instance that the program gives an interface of the library.
+            Type::Defined(_) if self.scoped.interfaces.iter().any(|of| of.hides) => {
+                self.unstated(RECORD_FINDINGS);
+            }
+            Type::Defined(_) => self.fault("E-TYP-12", line),
+            // The finding is one of the definition (IFACE-03).
+            Type::Rigid(_) => {}
         }
     }
 

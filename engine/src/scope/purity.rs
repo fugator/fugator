@@ -1,21 +1,26 @@
 //! Where state arises over the calls (`53-purity`): what a `defop` brings to the places that name
 //! it (DEFOP-17 to DEFOP-19, PURE-09, PURE-16, PURE-25).
 //!
-//! The reason to stop here alone is [`INSTANCES`]. Beside it stand here, over the calls, those that
-//! other files explain: [`RENEWED`] (`check/renew.rs`), [`MANY_FINDINGS`] (`scope/state.rs`),
-//! [`FN_FINDINGS`] (`scope/function.rs`) and [`GPU_BODIES`] (`scope/raster.rs`).
+//! The reasons to stop here alone are [`INSTANCES`] and [`READING_METHOD`]. Beside them stand here,
+//! over the calls, those that other files explain: [`RENEWED`] (`check/renew.rs`), [`MANY_FINDINGS`]
+//! (`scope/state.rs`), [`FN_FINDINGS`] (`scope/function.rs`) and [`GPU_BODIES`] (`scope/raster.rs`).
 
 use std::collections::HashSet;
 
 use super::names::circles;
 use super::raster::GPU_BODIES;
 use super::state::MOST_IN_STARTS;
-use super::{Context, FN_FINDINGS, MANY_FINDINGS, Role, Target, Walk, finding};
+use super::{Context, FN_FINDINGS, MANY_FINDINGS, RECORD_FINDINGS, Role, Target, Walk, finding};
 use crate::check::RENEWED;
 
 /// The reason to stop where the model does not compute an operator with state at several places
 /// (box `instances` of `52-defop`).
 const INSTANCES: &str = "instances";
+
+/// The reason to stop at a method of an instance that reads a port, a Control, a trigger, the time or
+/// its place: PURE-22 wants `E-FREI-01` there, and the model of `spec-commit` does not give it
+/// (#371).
+const READING_METHOD: &str = "method that reads";
 
 /// A place that names a `defop` and may bring its state or what it reads.
 pub(super) struct Named {
@@ -47,11 +52,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         // The calls in each body, and in the whole program the calls of each `defop`.
         let mut calls = vec![Vec::new(); count];
         let mut callers = vec![0usize; count];
-        let mut branched = vec![false; count];
         for (node, role) in self.out.roles.iter().enumerate() {
-            if let Role::Call { defop, branch, .. } | Role::Bare { defop, branch, .. } = *role {
+            if let Role::Call { defop, .. } | Role::Bare { defop, .. } = *role {
                 callers[defop] += 1;
-                branched[defop] |= branch.is_some();
                 if let Some(of) = self.lies_in(node) {
                     calls[of].push(defop);
                 }
@@ -90,24 +93,32 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let mut queued = vec![true; count];
         let mut queue: std::collections::VecDeque<usize> = order.into_iter().collect();
-        // Each of the two facts of a `defop` only ever grows, so this ends.
+        // Each of the three facts of a `defop` only ever grows, so this ends.
         while let Some(defop) = queue.pop_front() {
             queued[defop] = false;
             let (first, end) = (self.out.defops[defop].node, self.out.defops[defop].node);
             let end = self.ends_of(end);
             let (mut stateful, mut reads, mut cells) = (false, false, false);
+            let mut reads_itself = false;
             // The innermost branch around each `fn` of this body, looking through the `fn`.
             let mut around: Vec<(usize, Option<usize>)> = Vec::new();
             for node in first..end {
                 around.retain(|&(f, _)| node < self.out.ends[f]);
                 let outside = around.last().and_then(|&(_, branch)| branch);
                 match self.out.roles[node] {
+                    // Where its cell is, the model does not know.
+                    Role::Prev {
+                        target: Target::Given(_),
+                        ..
+                    } => {}
                     Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => cells = true,
                     Role::Fn { branch, .. } => around.push((node, branch.or(outside))),
                     // DEFOP-19: in an own branch it is state, also behind a `fn` (FN-02).
                     Role::Entered { branch, .. } => {
-                        cells |= branch.or(outside).is_some();
-                        reads |= branch.or(outside).is_none();
+                        let own = branch.or(outside).is_some();
+                        cells |= own;
+                        reads |= !own;
+                        reads_itself |= !own;
                     }
                     // A bare name reads where it stands (FN-16). Whether that in an own branch
                     // is state of this operator, DEFOP-18 does not say.
@@ -127,6 +138,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                         }
                         stateful |= callee.stateful || callee.reads && branch.is_some();
                         reads |= callee.reads && branch.is_none();
+                        reads_itself |= callee.reads_itself && branch.is_none();
                     }
                     _ => {}
                 }
@@ -134,8 +146,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             let of = &mut self.out.defops[defop];
             of.cells = cells;
             stateful |= cells;
-            if (of.stateful, of.reads) != (stateful, reads) {
-                (of.stateful, of.reads) = (stateful, reads);
+            let facts = (stateful, reads, reads_itself);
+            if (of.stateful, of.reads, of.reads_itself) != facts {
+                (of.stateful, of.reads, of.reads_itself) = facts;
                 for &caller in &callers_of[defop] {
                     if !std::mem::replace(&mut queued[caller], true) {
                         queue.push_back(caller);
@@ -143,9 +156,26 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
+        // Whether the bit of an own branch is state of this operator where what it calls there reads
+        // only through a bare name (FN-16), DEFOP-18 does not say.
+        let by_a_name = self.out.defops.iter().any(|of| {
+            self.out.roles[of.node..self.out.ends[of.node]]
+                .iter()
+                .any(|role| {
+                    matches!(role, Role::Call { defop, branch: Some(_), .. }
+                    if self.out.defops[*defop].reads_by_a_name())
+                })
+        });
+        if by_a_name {
+            self.out.unstated.get_or_insert(FN_FINDINGS);
+        }
         // DEFOP-04: an operator with state that is called at more than one place, one of them in a
         // branch, is what the model does not compute (box `instances`).
-        if (0..count).any(|d| self.out.defops[d].stateful && callers[d] > 1 && branched[d]) {
+        let defops = self.out.defops.iter().zip(&callers);
+        if defops
+            .into_iter()
+            .any(|(d, &callers)| d.stateful && callers > 1 && d.rests)
+        {
             self.out.boxed = Some(INSTANCES);
         }
         self.named_places();
@@ -166,6 +196,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             let callee = &self.out.defops[defop];
             let (stateful, reads) = (callee.stateful, callee.reads);
+            let by_name = callee.reads_by_a_name();
             // The starts and the `fn` that the branch stands in, from the branch around the
             // node, also behind a `fn`.
             let through = |places: &[usize]| {
@@ -208,6 +239,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 in_fns
             };
             sure &= in_starts == 0 || in_fns == 0 || stateful;
+            // DEFOP-18 and FN-12 say of no bare name in the operator that its call reads.
+            sure &= !by_name || stateful || in_starts == 0 && in_fns == 0;
             if !sure {
                 self.unstated(FN_FINDINGS);
             }
@@ -235,15 +268,42 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.ends[node]
     }
 
+    /// Stops where a method of an instance, or an operator that it names, reads what comes from
+    /// outside of the program or belongs to its place.
+    pub(super) fn reading_methods(&mut self) {
+        let defops = &self.out.defops;
+        let mut seen: Vec<bool> = defops.iter().map(|defop| defop.free).collect();
+        let mut todo: Vec<usize> = (0..defops.len()).filter(|&k| seen[k]).collect();
+        while let Some(defop) = todo.pop() {
+            let node = defops[defop].node;
+            for role in &self.out.roles[node..self.out.ends[node]] {
+                match *role {
+                    Role::Read(_) | Role::Fired(_) | Role::Moment(_) => {}
+                    Role::Make(maker) if maker.reads_its_place() => {}
+                    Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                        if !std::mem::replace(&mut seen[defop], true) {
+                            todo.push(defop);
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                }
+                self.out.unstated.get_or_insert(READING_METHOD);
+                return;
+            }
+        }
+    }
+
     /// PURE-19, PURE-10: what is not pure in the body of a `defop` that promises to be, at the
     /// cell or at the call that leads to one. PURE-27, PURE-24: the same places in a recursive
     /// operator with state. A body that is both has a finding for each (PURE-56), a call one of
-    /// each (PURE-57).
+    /// each (PURE-57). PURE-22, PURE-45: the same places in a method of an instance, and what
+    /// reads something of its surroundings there.
     fn places_of_a_defop(&mut self) {
         let mut found = Vec::new();
         for defop in &self.out.defops {
             let recursive = defop.circle.is_some() && defop.stateful;
-            if !defop.pure && !recursive {
+            if !defop.pure && !recursive && !defop.free {
                 continue;
             }
             let mut names = HashSet::new();
@@ -275,13 +335,22 @@ impl<'t, 'a> Walk<'t, 'a> {
                         }
                         true
                     }
-                    Role::Prev { .. } | Role::Pulse(_) => true,
+                    Role::Prev { target, .. } => !matches!(target, Target::Given(_)),
+                    Role::Pulse(_) => true,
                     Role::Fn { branch, .. } => {
                         around.push((node, branch.or(outside)));
                         false
                     }
                     // DEFOP-19: in an own branch it is state, also behind a `fn` (FN-02).
-                    Role::Entered { branch, .. } => branch.or(outside).is_some(),
+                    Role::Entered { branch, .. } => defop.free || branch.or(outside).is_some(),
+                    // Whether a bare name that reads where it stands (FN-16) is what a method may
+                    // not have, no rule says; nor whether one in a `defop` that it calls is.
+                    Role::Bare { defop: named, .. } => {
+                        if defop.free && self.out.defops[named].reads {
+                            self.out.unstated.get_or_insert(RECORD_FINDINGS);
+                        }
+                        false
+                    }
                     Role::Call {
                         defop: called,
                         branch,
@@ -298,7 +367,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                         } else {
                             !stays && callee.stateful
                         };
-                        state || callee.reads && branch.is_some()
+                        if defop.free && callee.reads_by_a_name() && !state {
+                            self.out.unstated.get_or_insert(RECORD_FINDINGS);
+                        }
+                        state || callee.reads && (defop.free || branch.is_some())
                     }
                     _ => false,
                 };
@@ -306,6 +378,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     let line = self.line(node);
                     found.extend(defop.pure.then_some(("E-REIN-06", line)));
                     found.extend(recursive.then_some(("E-REKURSION-01", line)));
+                    found.extend(defop.free.then_some(("E-FREI-01", line)));
                 }
             }
             if unsure {

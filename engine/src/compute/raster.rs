@@ -6,12 +6,13 @@
 use std::rc::Rc;
 
 use super::cells::Key;
+use super::function::APPLIED;
 use super::instances::Callee;
 use super::kernel::{Built, Ready};
 use super::lifted::texels_of;
-use super::{Task, Walk, put};
+use super::{Task, Walk};
 use crate::check::NON_FINITE;
-use crate::column::{Code, Column, Data, Extent, Place, Raster};
+use crate::column::{Column, Data, Extent, Raster, TexelPlace};
 use crate::kernel::{Field, Outside, Refusal, Slice};
 use crate::{Size, Texels};
 
@@ -22,26 +23,19 @@ const LARGE: &str = "larger sizes than the engine counts";
 /// smaller one.
 const MOST_IN_A_FLOAT: u32 = 1 << 24;
 
-impl Walk<'_, '_> {
-    /// The size that `(rel k)` or `(vox x y z)` gives begins once its arguments are computed.
-    pub(super) fn begin_size(
-        &mut self,
-        at: Key,
+impl Walk<'_, '_, '_> {
+    /// The size that `(rel k)` or `(vox x y z)` gives.
+    pub(super) fn compute_size(
+        &self,
+        instance: usize,
         sides: &[usize],
-        active: &[bool],
-    ) -> Result<bool, &'static str> {
-        let (instance, _) = at;
-        if sides
-            .iter()
-            .any(|&side| !self.has((instance, side), active))
-        {
-            return Ok(false);
-        }
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
         let columns = sides.iter().map(|&side| self.computed((instance, side)));
         let columns: Vec<&Data> = columns.map(|column| &column.data).collect();
-        let mut extents = vec![Extent::default(); active.len()];
+        let mut sizes = vec![Extent::default(); active.len()];
         for (lane, _) in active.iter().enumerate().filter(|&(_, &a)| a) {
-            extents[lane] = match columns[..] {
+            sizes[lane] = match columns[..] {
                 [Data::Float(k)] => self.of_reference(k[lane])?,
                 [Data::Int(x), Data::Int(y), Data::Int(z)] => {
                     // RASTER-20: a side under 1 counts as 1.
@@ -51,14 +45,13 @@ impl Walk<'_, '_> {
                 _ => unreachable!("the checker gives a size its sides"),
             };
         }
-        put(self.extents.entry(at).or_default(), &extents, active);
-        Ok(true)
+        Ok(Column::new(Data::Size(sizes), active))
     }
 
     /// RASTER-18: the size of reference times `k` in each direction, computed in binary32, rounded
     /// down, at least 1.
     fn of_reference(&self, k: f32) -> Result<Extent, &'static str> {
-        let Size::Of(width, height) = self.size else {
+        let Size::Of(width, height) = self.scoped.size else {
             unreachable!("without a size of reference it is an error (RASTER-17)")
         };
         let mut sides = [0; 2];
@@ -77,10 +70,6 @@ impl Walk<'_, '_> {
             *side = down as u32;
         }
         Ok(Extent::of(&sides))
-    }
-
-    pub(super) fn compute_size(&self, at: Key, active: Vec<bool>) -> Column {
-        Column::new(Data::Size(self.extents[&at].clone()), active)
     }
 }
 
@@ -120,12 +109,11 @@ struct Current {
     size: Extent,
     /// The texels so far, none before the first ones.
     texels: Option<Data>,
-    /// The instance that computes the next ones, and how many.
-    delegate: usize,
+    /// How many it computes now.
     lanes: usize,
 }
 
-impl<'t> Walk<'t, '_> {
+impl<'t> Walk<'t, '_, '_> {
     /// A `generate` computes its rasters one after another, each in parts (RASTER-09). It has begun
     /// once all of them are there.
     pub(super) fn begin_generate(
@@ -147,7 +135,7 @@ impl<'t> Walk<'t, '_> {
             }
         };
         generated.rasters.resize(active.len(), None);
-        if self.device.is_some() {
+        if self.turn.device.is_some() {
             let done = self.on_the_device((instance, size), delegate, active, &mut generated)?;
             self.generated.insert(at, generated);
             return Ok(done);
@@ -169,7 +157,7 @@ impl<'t> Walk<'t, '_> {
     ) -> Result<bool, &'static str> {
         let mut generated = self.generated.remove(&at).unwrap_or_default();
         generated.rasters.resize(active.len(), None);
-        if self.device.is_some() {
+        if self.turn.device.is_some() {
             for (lane, _) in active.iter().enumerate().filter(|&(_, &a)| a) {
                 let defaults = args.iter().map(|&arg| self.default(arg, active));
                 let defaults: Vec<Option<Column>> = defaults.collect();
@@ -205,8 +193,8 @@ impl<'t> Walk<'t, '_> {
         generated: &mut Generated,
     ) -> Result<bool, &'static str> {
         if let Some(mut current) = generated.current.take() {
-            let part = self.computed(self.result_of(current.delegate)).data.clone();
-            self.forget(current.delegate);
+            let part = self.compute_called(at, vec![true; current.lanes]).data;
+            self.leave(at);
             match &mut current.texels {
                 Some(texels) => texels.append(part),
                 None => current.texels = Some(part),
@@ -232,7 +220,6 @@ impl<'t> Walk<'t, '_> {
                 lane,
                 size,
                 texels: None,
-                delegate: 0,
                 lanes: 0,
             };
             generated.current = self.next_part(at, of, current, &mut generated.rasters)?;
@@ -286,7 +273,7 @@ impl<'t> Walk<'t, '_> {
             values: &ready.values,
             rasters: &rasters,
         };
-        let device = self.device.as_mut().expect("there is one");
+        let device = self.turn.device.as_mut().expect("there is one");
         let texels = device.texels(&ready.kernel, size.sides(), outside);
         let texels = texels.map_err(|refusal| match refusal {
             Refusal::NotFinite => NON_FINITE,
@@ -355,11 +342,10 @@ impl<'t> Walk<'t, '_> {
                     unreachable!("the checker gives a generate its delegate")
                 };
                 let functions = vec![functions[current.lane]; lanes];
-                let callee = self.callee(&functions, &active);
                 let places = (first..first + lanes).map(|texel| place(current.size, texel));
-                let places = Column::new(Data::Place(places.collect()), active);
-                let given = vec![places; self.params(callee.code).len()];
-                (callee, given)
+                let places = Data::TexelPlace(places.collect());
+                let given = vec![Column::new(places, active.clone())];
+                (self.callee(&functions, &active)?, given)
             }
             Texelwise::Lifted { defop, args } => {
                 let texels = first..first + lanes;
@@ -368,38 +354,34 @@ impl<'t> Walk<'t, '_> {
                     None => texels_of(self.computed((at.0, arg)), current.lane, texels.clone()),
                 });
                 let given = given.collect();
-                // Without state it reads no context either (GPU-31).
+                let (base, types) = self.operator_at(at, defop)?;
+                // Without state it reads no context either (GPU-31, RASTER-14).
                 let callee = Callee {
-                    code: Code::Defop(defop),
+                    base,
+                    types,
+                    stateless: true,
                     around: None,
                     branch: None,
                     reader: None,
+                    slower: None,
                 };
                 (callee, given)
             }
         };
-        let params = self.params(callee.code);
-        current.delegate = self.make(at, callee, lanes, true)?;
+        self.more_steps((1 + given.len()) * APPLIED * lanes)?;
+        self.enter(at, callee, given, &active)?;
         current.lanes = lanes;
-        let frame = self.frames.get_mut(&current.delegate).expect("made");
-        for (&param, column) in params.iter().zip(given) {
-            frame.set(param, column);
-        }
         Ok(Some(current))
     }
 
-    /// What a `generate`, or a call that lifts a `defop`, needs next, once it has begun to compute its
-    /// texels.
+    /// What a `generate`, or a call that lifts a `defop`, needs for the texels it computes now.
     pub(super) fn needs_of_the_texels(&self, at: Key) -> Option<Vec<Task>> {
         let generated = self.generated.get(&at)?;
         if !generated.outside.is_empty() {
             return Some(generated.outside.clone());
         }
-        let part = generated.current.as_ref().map(|current| Task {
-            at: self.result_of(current.delegate),
-            active: vec![true; current.lanes],
-        });
-        Some(part.into_iter().collect())
+        let current = generated.current.as_ref()?;
+        Some(self.tasks_of(self.called[&at], &vec![true; current.lanes]))
     }
 
     pub(super) fn compute_generate(&self, at: Key, active: Vec<bool>) -> Column {
@@ -420,18 +402,18 @@ impl<'t> Walk<'t, '_> {
 }
 
 /// The place of a texel, counted along the rows and then the layers (RASTER-10).
-pub(super) fn place(size: Extent, texel: usize) -> Place {
+pub(super) fn place(size: Extent, texel: usize) -> TexelPlace {
     let mut left = texel as u32;
     let mut of = [0; 3];
     for (of, &side) in of.iter_mut().zip(size.sides()) {
         *of = left % side;
         left /= side;
     }
-    Place { size, texel: of }
+    TexelPlace { size, texel: of }
 }
 
 /// What a field of the place gives on these places, in this direction (RASTER-10, RASTER-11).
-pub(super) fn field_of_a_place(places: &[Place], field: Field, k: usize) -> Data {
+pub(super) fn field_of_a_place(places: &[TexelPlace], field: Field, k: usize) -> Data {
     let of_place = places.iter().map(|p| (p.texel[k], p.size.sides()[k]));
     match field {
         // No raster has more texels than an `Int` counts.

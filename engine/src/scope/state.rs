@@ -12,6 +12,7 @@ use super::{Context, FN_FINDINGS, Role, Step, Target, Walk, finding};
 use crate::check::{FINDINGS_ON_PREV_AND_IF, RENEWED};
 use crate::leaf::{self, Kind};
 use crate::part;
+use crate::time::Moment;
 
 /// The reason to stop where no rule says whether a circle runs through a `prev`.
 pub(super) const CIRCLE_THROUGH_PREV: &str = "circle through prev";
@@ -62,7 +63,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let looked = match name {
             Some(name) => {
-                let Some(used) = self.resolve(target, name, context, true) else {
+                let used = self.resolve(target, name, context, true);
+                if used.is_none() && !self.defined.contains_key(name) && Moment::of(name).is_some()
+                {
+                    return self.state_of_a_moment(node, target, name, start, inside);
+                }
+                let Some(used) = used else {
                     // What a `prev` on the name of a `defop` looks back at, no rule says.
                     return Err(if self.defined.contains_key(name) {
                         FN_FINDINGS
@@ -103,7 +109,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         // A cell that arises in a start value: that of a `prev` without a name, or of a name
         // bound in it.
         let places = match looked {
-            Target::Expression(_) => self.starts.len(),
+            Target::Expression(_) | Target::Given(_) => self.starts.len(),
             Target::Name(used) => {
                 let form = self.out.bindings[self.out.uses[used].binding].form;
                 self.starts.partition_point(|&start| start <= form)
@@ -111,7 +117,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         self.state_in_a_start(node, places, one_line);
         let places = match looked {
-            Target::Expression(_) => self.fns.len(),
+            Target::Expression(_) | Target::Given(_) => self.fns.len(),
             Target::Name(used) => {
                 let form = self.out.bindings[self.out.uses[used].binding].form;
                 self.fns.partition_point(|&f| f <= form)

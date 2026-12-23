@@ -92,6 +92,22 @@ const WHOLE: &[&str] = &[
     // A cell that holds no number: its start value is computed in the first tick only.
     "(let [k :a t (+ (prev t 0) 1) z (if (< t 2) 1.0 0.0) f (fn [x y] y)] (generate (vox 1 1 1) \
      (fn [p] (f (prev k (reset-when (< (/ p.uvw.x z) 1.0) :c)) 1.0))))",
+    // Fields of a record, a name that a pattern binds, and an operator for any type.
+    "(defrecord P (a Float) (b Int)) (let [q (P :a 0.3 :b 3)] (generate (vox 3 1 1) \
+     (fn [p] (if (< p.px.x q.b) (* q.a p.uvw.x) q.a))))",
+    "(defenum E (A Float) (B)) (match (A 0.3) ((A x) (generate (vox 3 1 1) (fn [p] (* x p.uvw.x)))) \
+     ((B) (generate (vox 3 1 1) (fn [p] 1.0))))",
+    "(defop same [(x t) (y t)] -> t x) (generate (vox 3 1 1) (fn [p] (same p.px.x 3)))",
+    // The elements of a `for-each`, with sizes and state of their own.
+    "(for-each [w [1 5 2]] (generate (vox w 1 1) (fn [p] (+ (* 10 w) p.px.x))))",
+    "(let [t (+ (prev t 0) 1)] (for-each [w (if (< t 3) [1 2] [5 2 1]) :key w] (let [c (+ (prev c 0) 1)] \
+     (generate (vox 2 1 1) (fn [p] (+ (prev c (* w 100)) p.px.x))))))",
+    // Rasters that are lifted for each element, of sizes of their own.
+    "(for-each [w [1 5 2]] (+ w (generate (vox w 1 1) (fn [p] p.px.x))))",
+    "(defop near [(x Float) (y Float)] -> Float (if (< x y) x (- y x))) (for-each [w [1 5 2]] \
+     (near 0.3 (generate (vox w 1 1) (fn [p] p.uvw.x))))",
+    "(let [t (+ (prev t 0) 1) r (generate (vox 3 1 1) (fn [p] p.px.x))] (for-each [w [1 5 2]] \
+     (select (< r w) (* r t) w)))",
 ];
 
 /// Rasters of one size, each with the body of its delegate: two of `Float`, one of `Int` and one of

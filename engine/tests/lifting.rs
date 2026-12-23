@@ -289,6 +289,57 @@ fn state_is_as_wrong_in_what_the_lifted_calls() {
     }
 }
 
+/// RASTER-31: what a lifted `defop` computes in a record, an enum or a `match` is what it computes
+/// without them.
+#[test]
+fn a_lifted_defop_may_build_records_and_match_them() {
+    let types = "(defrecord P (a Float) (b Int)) (defenum E (A Float) (B))\n";
+    let bodies = [
+        (
+            "(let [q (P :a x :b n)] (if (< q.b 2) q.a (- q.a)))",
+            "(if (< n 2) x (- x))",
+        ),
+        (
+            "(match (if (< x 0.5) (A x) (B)) ((A y) (+ y 1.0)) ((B) x))",
+            "(if (< x 0.5) (+ x 1.0) x)",
+        ),
+    ];
+    for (body, plain) in bodies {
+        let answer = |body: &str| {
+            let raster = "(generate (rel 1.0) (fn [p] p.uv.x))";
+            values(&format!(
+                "{types}(defop f [(x Float) (n Int)] -> Float {body})
+(f {raster} (generate (rel 1.0) (fn [p] p.px.y)))"
+            ))
+        };
+        assert_eq!(answer(body), answer(plain), "{body}");
+    }
+}
+
+/// GPU-68: a raster for each element has the hint in the line that makes it, whether it is generated
+/// there or lifted.
+#[test]
+fn what_is_lifted_for_each_element_has_the_hint_of_a_generate() {
+    let hints = |body: &str| {
+        let text = format!(
+            "(defop twice [(x Float)] -> Float (+ x x))
+(let [r (generate (rel 1.0) (fn [p] p.uv.x))]
+  (for-each [w [0.25 0.5]]
+
+    {body}))"
+        );
+        match answer(&text) {
+            Outcome::Values { findings, .. } => format!("{findings:?}"),
+            other => panic!("no values for {text}: {other:?}"),
+        }
+    };
+    let of_a_generate = hints("(generate (rel 1.0) (fn [p] w))");
+    for body in ["(+ r w)", "(< r w)", "(twice r)", "(select (< r w) r w)"] {
+        assert_eq!(hints(body), of_a_generate, "{body}");
+    }
+    assert_ne!(hints("(+ w 1.0)"), of_a_generate);
+}
+
 /// DEFOP-31: a chain of `|>` answers as the calls it stands for, also where the sizes of its rasters
 /// differ (RASTER-22) and where one of its calls has state (GPU-31).
 #[test]
