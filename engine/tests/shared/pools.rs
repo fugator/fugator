@@ -70,7 +70,7 @@ const OF_FLOATS: &[&str] = &[
     "(match (if (< t 3) (Bare) (With (if (< (ticks 99) 2) (Calm) (Up (summed x)))))
        ((With (Up y)) y) ((With m) 1.0) ((Bare) 0.0))",
     "(let [n (+ (prev n 0) i)] (one (for-each [k (range 2)] (+ n k))))",
-    "(count (if (< (mod t 3) i) (range 1) (range (ticks 9) :max 4)))",
+    "(sum (if (< (mod t 3) i) (range 2) (range (ticks 9) :max 4)))",
     "(xfade (if (< x h) (Calm) (Up x))
        ((Calm) (float (ticks 9))) ((Up y) (if (entered?) 1.0 y)) ((Turn k d) d.x))",
     "(xfade (if (< x h) (Calm) (Up x)) :inactive :reset

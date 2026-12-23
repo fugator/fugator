@@ -170,8 +170,8 @@ fn what_is_not_finite_stops_where_an_element_needs_it() {
         "(if (< x 1.0) 0 (let [n t] (prev n (if (< (/ 1.0 x) 1.0) 1 2))))",
         "(= (U 1.0) (if (< x 1.0) (N) (U (/ 1.0 x))))",
         "(match (if (< x 1.0) (N) (U (/ 1.0 x))) ((U y) y) (_ x))",
-        "(count (if (< x 1.0) (range 2) (range (if (< (/ 1.0 x) 1.0) 1 2) :max 2)))",
-        "(count (if (< x 1.0) (range 2) (if (< (/ 1.0 x) 1.0) (range 1) (range 0))))",
+        "(sum (if (< x 1.0) (range 2) (range (if (< (/ 1.0 x) 1.0) 1 2) :max 2)))",
+        "(sum (if (< x 1.0) (range 2) (if (< (/ 1.0 x) 1.0) (range 1) (range 0))))",
         "(count (filter (filter (range 4) (fn [k] (< 0 k))) (fn [k] (< (/ 1.0 (float k)) 1.0))))",
         "(if (< x 1.0) 0 (let [y (/ 1.0 x)] (one (for-each [k (range 2)] (if (< y 1.0) k 5)))))",
     ] {
