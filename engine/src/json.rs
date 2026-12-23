@@ -93,10 +93,10 @@ mod tests {
 
     #[test]
     fn a_text_stays_in_one_line() {
-        let text = Json::from("a\"\\\n\r\t\u{1}\u{1f}\u{7f}ä😀");
+        let text = Json::from("a b\"\\\n\r\t\u{1}\u{1f}\u{7f}ä😀");
         assert_eq!(
             text.to_string(),
-            "\"a\\\"\\\\\\n\\r\\t\\u0001\\u001f\u{7f}ä😀\""
+            "\"a b\\\"\\\\\\n\\r\\t\\u0001\\u001f\u{7f}ä😀\""
         );
     }
 }
