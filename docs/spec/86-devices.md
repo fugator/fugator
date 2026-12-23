@@ -276,7 +276,7 @@ Was der Host aus einer Nachricht macht, zeigt `delivered`: Aus der Adresse und d
 
 ![[DEVICE-13]]
 
-![[DEVICE-104]]
+![[DEVICE-96]]
 
 ![[DEVICE-41]]
 
@@ -660,7 +660,7 @@ Hier gibt `a` über `:to` an die Lampe aus und `main` sendet eine Zeile; ein Aus
 
 ### Ton
 
-Eine Island, die Samples rechnet, gibt sie selbst aus. In `main` und in jeder anderen Island gibt ein Programm den Ton eines Films oder einer Datei als Ganzes aus: `(audio q t)` ist dort ein Wert vom Typ `Audio` ([[FILE-19]]), eine Reihe von Stimmen. Jede sagt, welcher Ton ab welcher Stelle wie laut klingt; der Host spielt sie ([[87-files]]). In einem Beispiel steht ein solcher Wert als `Ton[0.5*film@1.0|gong@0.0]`: der Film ab 1 s halb so laut und der Gong von Anfang an; Stille ist `Ton[]`.
+Eine Island, die Samples rechnet, gibt sie selbst aus. In `main` und in jeder anderen Island gibt ein Programm den Ton eines Films oder einer Datei als Ganzes aus: `(audio q t)` ist dort ein Wert vom Typ `Audio` ([[FILE-19]]), eine Reihe von Stimmen. Jede sagt, welcher Ton ab welcher Stelle wie laut klingt; der Host spielt sie ([[87-files]]). In einem Beispiel steht ein solcher Wert als `Ton[0.5*film@1.0|gong@0.0]`: der Film ab 1 s halb so laut und der Gong von Anfang an; Stille ist `Ton[]`. Rechnen, Stille und Lautstärke sagen [[FILE-20]] bis [[FILE-23]].
 
 ```python
 @dataclass(frozen=True)
@@ -698,14 +698,6 @@ def sound_where(node, t):
             return ANY
     return AUDIO
 ```
-
-![[DEVICE-100]]
-
-![[DEVICE-101]]
-
-![[DEVICE-102]]
-
-![[DEVICE-103]]
 
 ![[DEVICE-76]]
 

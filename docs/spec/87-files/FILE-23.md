@@ -1,12 +1,12 @@
 ---
 type: rule
-id: DEVICE-103
+id: FILE-23
 title: "Eine Lautstärke gleitet"
 status: decided
 decisions:
   - "[[ADR-0133]]"
 ---
-# DEVICE-103 Eine Lautstärke gleitet
+# FILE-23 Eine Lautstärke gleitet
 
 > Ein Faktor an einem `Audio` geht vom Wert des vorigen Ticks zu dem dieses Ticks in einer geraden Linie über.
 

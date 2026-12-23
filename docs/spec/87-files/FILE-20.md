@@ -1,12 +1,12 @@
 ---
 type: rule
-id: DEVICE-100
+id: FILE-20
 title: "Rechnen mit Audio"
 status: decided
 decisions:
   - "[[ADR-0133]]"
 ---
-# DEVICE-100 Rechnen mit Audio
+# FILE-20 Rechnen mit Audio
 
 > Ein Wert vom Typ `Audio` lässt sich mit einer Zahl malnehmen und zu einem anderen addieren; jede andere Rechnung mit ihm ist `E-TYP-09`.
 

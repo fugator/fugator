@@ -1,12 +1,12 @@
 ---
 type: rule
-id: DEVICE-104
+id: DEVICE-96
 title: "Eine Zahl mit 32 Bit ist kein Zeitpunkt"
 status: decided
 decisions:
   - "[[ADR-0133]]"
 ---
-# DEVICE-104 Eine Zahl mit 32 Bit ist kein Zeitpunkt
+# DEVICE-96 Eine Zahl mit 32 Bit ist kein Zeitpunkt
 
 > Ein Float mit 32 Bit passt an einen Eintrag vom Typ `WallTime` nicht.
 

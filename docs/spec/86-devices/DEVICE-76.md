@@ -12,7 +12,7 @@ diagnostic: E-TYP-09
 
 > Ein Gerät der Art `AudioOut` nimmt aus einer Island im Sample-Takt `Float` und `Stereo`, aus einer mit `:tick (block n :of f)` `(Block Float n)` und `(Block Stereo n)` und aus jeder anderen `Audio`; anderes ist `E-TYP-09`.
 
-Satz N76 zu P4 ([[ADR-0124]]), mit `Audio` aus Satz N22 ([[ADR-0133]], [[DEVICE-102]]). `Stereo` und `Block` kennt das Modell nicht (Kasten `sound-types` in [[86-devices]]).
+Satz N76 zu P4 ([[ADR-0124]]), mit `Audio` aus Satz N22 ([[ADR-0133]], [[FILE-22]]). `Stereo` und `Block` kennt das Modell nicht (Kasten `sound-types` in [[86-devices]]).
 
 ```fuga clean value=1
 (AudioOut boxen)

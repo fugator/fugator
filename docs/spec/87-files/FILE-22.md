@@ -1,13 +1,13 @@
 ---
 type: rule
-id: DEVICE-102
+id: FILE-22
 title: "AudioOut nimmt Audio"
 status: decided
 decisions:
   - "[[ADR-0133]]"
 implementation: "`for_the_boxes` und `sound_from_elsewhere` in [[DEVICE-76]]"
 ---
-# DEVICE-102 AudioOut nimmt Audio
+# FILE-22 AudioOut nimmt Audio
 
 > Ein Gerät der Art `AudioOut` nimmt auch `Audio`.
 

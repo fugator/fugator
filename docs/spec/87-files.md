@@ -10,7 +10,7 @@ needs:
 ---
 # Dateien, Filme und Töne
 
-Bilder, Filme, Töne und Tabellen, die in Dateien liegen, und was ein Programm in Dateien schreibt. Die Sätze stehen in [[ADR-0133]]; die Nummer einer Regel `FILE-n` ist die ihres Satzes Nn dort. Die Sätze über die Uhr stehen in [[74-time]], die über den Ton in `main` in [[86-devices]] ([[DEVICE-100]] bis [[DEVICE-103]]); darum fehlen in der Reihe Nummern.
+Bilder, Filme, Töne und Tabellen, die in Dateien liegen, und was ein Programm in Dateien schreibt. Die Sätze stehen in [[ADR-0133]]; die Nummer einer Regel `FILE-n` ist die ihres Satzes Nn dort. Die Sätze über die Uhr stehen in [[74-time]] und [[DEVICE-96]]; darum endet die Reihe mit FILE-92.
 
 Eine Quelle aus einer Datei steht als Deklaration auf oberster Ebene, wie ein Gerät: Name, Datei und Angaben. Gelesen wird sie dort, wo das Programm sie braucht, immer in einer Klammer, die es sagt: `(texture film t)` und `(texture bilder i)` geben ein Bild, `(audio film t)` einen Ton, `(file termine)` einen Wert. Wo ein Film steht, sagt das Programm, mit einer Zeit; der Host hält Dateien und Entpacker im Vorrat.
 
@@ -468,6 +468,14 @@ def eval_audio(node, env, run):
 ![[FILE-07]]
 
 ![[FILE-19]]
+
+![[FILE-20]]
+
+![[FILE-21]]
+
+![[FILE-22]]
+
+![[FILE-23]]
 
 ![[FILE-10]]
 

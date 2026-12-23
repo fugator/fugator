@@ -1,12 +1,12 @@
 ---
 type: rule
-id: DEVICE-101
+id: FILE-21
 title: "Stille"
 status: decided
 decisions:
   - "[[ADR-0133]]"
 ---
-# DEVICE-101 Stille
+# FILE-21 Stille
 
 > `(silence)` ist Stille von dem Typ, den `audio` in derselben Island hat.
 
