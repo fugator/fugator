@@ -21,9 +21,9 @@ fn shown(outcome: &Outcome) -> String {
 /// not finite where a texel needs it (IF-02).
 #[test]
 fn a_kernel_gives_what_the_delegate_gives() {
-    let recording = Recording::ticks(4);
     let mut stops = 0;
     for text in rasters::all_programs() {
+        let recording = Recording::of_block(&text, 4);
         let program = rasters::program(&text);
         let outcome = run(&program, &recording);
         match &outcome {
@@ -60,7 +60,7 @@ fn later_ticks_have_no_new_kernel() {
         let mut device = StepByStep::default();
         run_on(
             &rasters::program(text),
-            &Recording::ticks(ticks),
+            &Recording::of_block(text, ticks),
             &mut device,
         );
         device.kernels
@@ -137,6 +137,45 @@ fn what_first_comes_up_later_has_the_kernel_of_the_first_tick() {
             "{text}"
         );
     }
+}
+
+/// PORT-05: a kernel that reads the start value of a port leaves the same behind as the delegate, so a
+/// swap that brings another one stops the engine or goes on, as it does without a device.
+#[test]
+fn a_start_value_is_known_after_a_kernel() {
+    let mut stops = 0;
+    for (port, reader) in [
+        (["1", "1"], ["(port i n :init 1)", "(port i n :init 2)"]),
+        (["1", "1"], ["(port i n)", "(port i n :init 1)"]),
+        (["1", "2"], ["(port i n)", "(port i n)"]),
+        (["1", "2"], ["(heard 1)", "(heard 1)"]),
+        (["1", "2"], ["(heard 1)", "(+ 1 (heard 1))"]),
+        (["1", "2"], ["(if (< p.px.x 9) 1 (port i n))", "(port i n)"]),
+        (["1", "2"], ["1", "(port i n)"]),
+    ] {
+        let version = |k: usize| {
+            format!(
+                "(defisland i :tick 60 :out [(n Int :init {})]
+                   (let [u (+ (prev u 0) 1) a (if (< 9 u) (do (send u -> n) 1) 0)] a))
+                 (defop heard [(k Int)] -> Int (+ k (port i n)))
+                 (generate (vox 2 1 1) (fn [p] {}))",
+                port[k], reader[k]
+            )
+        };
+        let text = format!("{}\n;; === swap 2\n{}", version(0), version(1));
+        let program = Program::new(&text);
+        let recording = Recording::ticks(4);
+        let without = run(&program, &recording);
+        let mut device = StepByStep::default();
+        let with = run_on(&program, &recording, &mut device);
+        assert!(!device.kernels.is_empty(), "{text}");
+        // All texels compute the reader, so a kernel has read it where no texel needed it.
+        if !reader[0].starts_with("(if") {
+            assert_eq!(shown(&with), shown(&without), "{text}");
+        }
+        stops += usize::from(matches!(with, Outcome::Stop { .. }));
+    }
+    assert!(stops > 0, "some of the start values change");
 }
 
 /// A step takes only values of steps before it, and the last one says what the kernel gives.

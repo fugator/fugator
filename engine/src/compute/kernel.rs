@@ -28,10 +28,10 @@ use super::literal::literal;
 use super::loops::{Fact, Making, OverNothing};
 use super::outside::Type;
 use super::pooled::{Elements, State};
+use super::port::{self, Start};
 use super::{Task, Walk, collections, operators, time};
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Raster};
-use crate::identity::Maker;
 use crate::kernel::{Kernel, Note, Read, Scalar, Step};
 use crate::leaf::{self, Kind};
 use crate::library::Head;
@@ -43,8 +43,8 @@ use crate::scope::{Declared, Role, Target};
 
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a raster that arises
 /// there; anything but numbers, `Bool`, keywords and what is made of them as the value so far of a loop,
-/// as in the elements of a list from outside, or as a time that a texel or a round computes; and a list
-/// with gaps beside another one.
+/// as in the elements of a list from outside, or as a time that a texel or a round computes; a list
+/// with gaps beside another one; and a start value at a reader that is not known to be one for all texels.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// Stops at an operator or a call over a raster: what it gives arises in the GPU body.
@@ -86,6 +86,7 @@ pub(super) struct Ready {
     pub(super) rasters: Vec<Raster>,
     /// The keywords in it that do not stand in the text, whose numbers come behind those of its nodes.
     pub(super) strangers: Vec<Rc<str>>,
+    pub(super) starts: Vec<Start>,
     /// How many steps a texel makes at most.
     made: u64,
 }
@@ -129,6 +130,17 @@ pub(super) struct Callee {
     pub(super) around: Around,
     pub(super) entered: Entered,
     pub(super) slower: Option<Slower>,
+    /// The call that calls it here, where that is no delegate and no function of an operation.
+    pub(super) call: Option<Caller>,
+}
+
+/// The call of an operator.
+#[derive(Clone, Copy)]
+pub(super) enum Caller {
+    /// On the CPU, over rasters (GPU-31).
+    Outside(Key),
+    /// In a body.
+    Body(At),
 }
 
 /// A body that is written out: that of the delegate, or that of a call.
@@ -139,6 +151,8 @@ pub(super) struct Body {
     pub(super) around: Around,
     pub(super) entered: Entered,
     pub(super) slower: Option<Slower>,
+    /// The call of the operator that it is the body of; none for a `fn` and where none leads to it.
+    pub(super) call: Option<Caller>,
     /// Where it has state for each element of a pool; none for any other body.
     pub(super) state: Option<State>,
     /// What its nodes give, as far as they are there.
@@ -197,6 +211,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     /// the field that is read.
     names: BTreeMap<(usize, usize, usize, &'t str), Held>,
     pub(super) needs: Vec<Task>,
+    /// The start values of ports that the texels read.
+    pub(super) starts: Vec<Start>,
     /// How many parts it has looked at ([`MOST_PARTS`]).
     parts: usize,
     /// Where its texels are the elements of a pool: which ones, and what of their state it reads.
@@ -220,16 +236,10 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
     /// The kernel of this delegate for a raster of so many directions, or what must be computed
     /// before.
     pub(super) fn kernel(&self, of: Function, directions: usize) -> Result<Built, &'static str> {
-        let mut builder = Builder::new(self);
+        let builder = Builder::new(self);
         let of = self.outside(of)?;
         let places = vec![What::Place(directions).into(); self.params(of.base).len()];
-        let texel = builder.value_of(of, places);
-        let texel = texel.and_then(|texel| builder.number(&texel));
-        // What it met without them says nothing.
-        if !builder.needs.is_empty() {
-            return Ok(Built::Needs(builder.needs));
-        }
-        builder.ready(vec![texel?], Vec::new()).map(Built::Kernel)
+        builder.one_value(of, places)
     }
 
     /// The kernel of an operator over these arguments, some of which are rasters in this lane.
@@ -260,14 +270,15 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         builder.ready(vec![texel], Vec::new())
     }
 
-    /// The kernel of the operator that this call takes, lifted over these arguments.
+    /// The kernel of the operator that this call takes, lifted over these arguments, or what must be
+    /// computed before.
     pub(super) fn kernel_of_a_defop(
         &self,
         at: Key,
         defop: usize,
         args: &[&Column],
         lane: usize,
-    ) -> Result<Ready, &'static str> {
+    ) -> Result<Built, &'static str> {
         let mut builder = Builder::new(self);
         let args = builder.texels_at(args, lane)?;
         let (base, types) = self.operator_at(at, defop)?;
@@ -279,10 +290,9 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             around: Around::Outside(TOP, 0),
             entered: Entered::Inside,
             slower: slower.map(|(every, lanes)| Slower::Outside(every, lanes[lane])),
+            call: Some(Caller::Outside(at)),
         };
-        let texel = builder.value_of(callee, args)?;
-        let texel = builder.number(&texel)?;
-        builder.ready(vec![texel], Vec::new())
+        builder.one_value(callee, args)
     }
 
     /// Counts the steps that so many texels make on a device.
@@ -309,6 +319,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             around: Around::Outside(of.origin.instance, of.lane),
             entered: Entered::Outside(context.map(|of| of.map(|(key, lanes)| (key, lanes[0])))),
             slower: (callee.slower).map(|(key, lanes)| Slower::Outside(key, lanes[0])),
+            call: None,
         })
     }
 }
@@ -335,6 +346,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             looks_up: false,
             names: BTreeMap::new(),
             needs: Vec::new(),
+            starts: Vec::new(),
             parts: 0,
             elements: None,
         }
@@ -347,6 +359,18 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             true => Err(STEPS),
             false => Ok(()),
         }
+    }
+
+    /// The kernel that gives the value of this function for these values of its parameters, or what must
+    /// be computed before.
+    fn one_value(mut self, of: Callee, given: Vec<Held>) -> Result<Built, &'static str> {
+        let texel = self.value_of(of, given);
+        let texel = texel.and_then(|texel| self.number(&texel));
+        // What it met without them says nothing.
+        if !self.needs.is_empty() {
+            return Ok(Built::Needs(self.needs));
+        }
+        self.ready(vec![texel?], Vec::new()).map(Built::Kernel)
     }
 
     /// The kernel that gives the values of these steps for each texel, and these notes.
@@ -377,6 +401,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             values: self.outside,
             rasters: self.rasters,
             strangers: self.strangers,
+            starts: self.starts,
             made: self.made,
         })
     }
@@ -751,6 +776,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::SizeOf(of) | Role::Rel(of) => here(&[*of]),
             Role::Vox(sides) => here(sides),
             Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
+            Role::Count(of) => here(&[*of]),
+            // Also in a tick that does not read its start value: the kernel should be the same.
+            Role::Read(read) => here(self.walk.scoped.outside.reads[*read].init.as_slice()),
             Role::EveryWhen {
                 condition,
                 body: last,
@@ -950,18 +978,16 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let held = self.each_of(at, &lists, *wrap)?;
                 self.with(held, lists.iter().filter_map(|list| list.step))?
             }
-            Role::Make(maker @ (Maker::Hash | Maker::HashFloat)) => {
-                let mut hash = self.push(Step::Literal(Scalar::Int(0)))?;
-                let mut also = Vec::new();
-                for &arg in walk.arguments(node) {
-                    let held = self.given((body, arg));
-                    hash = self.mixed(hash, &held)?;
-                    also.extend(held.step);
-                }
-                if *maker == Maker::HashFloat {
-                    hash = self.push(Step::HashFloat(hash))?;
-                }
-                self.with(Held::of_step(hash), also)?
+            Role::Make(maker) => {
+                let args = walk.arguments(node).iter();
+                let args: Vec<Held> = args.map(|&arg| self.given((body, arg))).collect();
+                self.made(at, *maker, &args)?
+            }
+            Role::Read(read) => self.read_a_port(at, *read)?,
+            Role::Fired(Some(read)) => self.fired(*read)?,
+            Role::Count(of) => {
+                let events = self.given((body, *of));
+                self.computed_before(&[events], &mut |_, args| port::count(args[0]))?
             }
             Role::SizeOf(raster) => {
                 let raster = self.given((body, *raster));
@@ -1166,6 +1192,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             around: Around::Body(body),
             entered: self.bodies[body].entered,
             slower: self.slower((body, node)),
+            call: None,
         };
         self.body(of, given)
     }
@@ -1208,7 +1235,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             return self.with(result, also).map(Some);
         }
         let given = args.iter().map(|&k| self.given((body, k))).collect();
-        let callee = self.body(of, given)?;
+        let call = Some(Caller::Body((body, node)));
+        let callee = self.body(Callee { call, ..of }, given)?;
         // The value of a `fn` has no state (FN-02).
         if let Role::Call { .. } = self.walk.scoped.roles[node] {
             self.bodies[callee].state = self.state_of_a_call((body, node));
@@ -1260,6 +1288,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             around: Around::Body(body),
             entered: self.context(body, branch, reader),
             slower: self.slower(at),
+            call: None,
         }
     }
 
@@ -1299,12 +1328,14 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             return Err(STEPS);
         }
         let params = self.walk.params(of.base).into_iter();
+        let is_an_operator = matches!(self.walk.scoped.roles[of.base], Role::Defop(_));
         self.bodies.push(Body {
             code: of.base..self.walk.scoped.ends[of.base],
             types: of.types,
             around: of.around,
             entered: of.entered,
             slower: of.slower,
+            call: of.call.filter(|_| is_an_operator),
             state: None,
             held: params.zip(given).collect(),
             called: BTreeMap::new(),

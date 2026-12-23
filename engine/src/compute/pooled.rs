@@ -247,6 +247,7 @@ impl Walk<'_, '_, '_> {
             around: Around::Outside(instance, device.done),
             entered: Entered::Inside,
             slower: slower.map(|(every, of)| Slower::Outside(every, of[device.done])),
+            call: None,
         };
         let body = builder.body(of, given)?;
         // In a `fn` there is none, and the CPU writes nothing down (FN-02).

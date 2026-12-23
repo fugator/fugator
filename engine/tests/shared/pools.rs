@@ -202,6 +202,55 @@ pub fn programs(side: &str) -> impl Iterator<Item = String> {
     with_the_pools(side, all)
 }
 
+/// What the bodies of [`HEARD`] read: ports of an island that sends in every tick, from its fifth one on
+/// and in every third; a Control and a trigger.
+const PORTS: &str =
+    "(defisland i :tick 60 :out [(o Float :init 0.5) (late Int :init 2) (e (Events Int))]
+  (let [u (+ (prev u 0) 1) a (if (< 4 u) (do (send u -> late) 1) 0)
+        b (if (= (mod u 3) 0) (do (send u -> e) 1) 0)]
+    (send (/ 1.0 (float u)) -> o)))
+(Control c :default 0.5)
+(Trigger go)
+(defop heard [(x Float)] -> Float (+ (* x (port i o)) (control c)))
+(defop float-of [(x Float)] -> Float x)
+(defop int-of [(n Int)] -> Int n)
+(defop kept [(k Int)] -> Int (let [n (+ (prev n (port i late)) k)] n))
+";
+
+/// The script of such a program ([`fugator::Recording::of_block`]).
+const SCRIPT: &str = "
+;; @ 2 go
+;; @ 3 c 0.25
+;; @ 5 go
+;; @ 9 c 0.75";
+
+/// Bodies of a `for-each` that read what comes from outside the island (PORT-04, PORT-05, SRC-20). The
+/// element is `x`, and the elements move up. An operator says which type a body has: without the types of
+/// ports the model does not see it.
+const HEARD: &[&str] = &[
+    "(float-of (* x (port i o)))",
+    "(int-of (+ i (port i late)))",
+    "(heard x)",
+    "(if (fired? go) (- x) (heard (control c)))",
+    "(let [n (+ (prev n 0) (count (port i e)))] n)",
+    "(reset-when (fired? go) (let [v (float-of (+ (prev v x) (port i o)))] v))",
+    "(every-when (< x (control c)) (int-of (+ (port i late :init 3) i)))",
+    "(if (< x (control c)) (kept i) (int-of (port i late)))",
+    "(prev (int-of (port i late)) i)",
+    "(fold x (range 3) (fn [a k] (+ a (* (control c) (float k)))))",
+];
+
+/// Every program whose elements read that. Each has a script.
+pub fn heard(side: &str) -> impl Iterator<Item = String> {
+    HEARD.iter().map(move |body| {
+        format!(
+            "{PORTS}(let [t (+ (prev t 0) 1)
+  up (append (for-each [x (prev up (pool Float :capacity 3 {side}))] (+ x 0.25)) (if (< t 5) [0.0] []))]
+  (for-each [x up :index i] {body})){SCRIPT}"
+        )
+    })
+}
+
 /// Every program that reads a pool on the GPU for each texel of a raster of 3 by 1.
 pub fn in_a_raster() -> impl Iterator<Item = String> {
     let all = IN_A_RASTER.iter();

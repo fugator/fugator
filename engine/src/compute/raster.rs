@@ -141,13 +141,8 @@ impl<'t> Walk<'t, '_, '_> {
             }
         };
         generated.rasters.resize(active.len(), None);
-        if self.turn.device.is_some() {
-            let done = self.on_the_device((instance, size), delegate, active, &mut generated)?;
-            self.generated.insert(at, generated);
-            return Ok(done);
-        }
         let of = Texelwise::Places { size, delegate };
-        let done = self.in_parts(at, of, active, &mut generated)?;
+        let done = self.all_of(at, of, active, &mut generated)?;
         self.generated.insert(at, generated);
         Ok(done)
     }
@@ -163,30 +158,24 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<bool, &'static str> {
         let mut generated = self.generated.remove(&at).unwrap_or_default();
         generated.rasters.resize(active.len(), None);
-        if self.turn.device.is_some() {
-            for (lane, _) in active.iter().enumerate().filter(|&(_, &a)| a) {
-                let defaults = args.iter().map(|&arg| self.default(arg, active));
-                let defaults: Vec<Option<Column>> = defaults.collect();
-                let given = args
-                    .iter()
-                    .zip(&defaults)
-                    .map(|(&arg, default)| match default {
-                        Some(default) => default,
-                        None => self.computed((at.0, arg)),
-                    });
-                let given: Vec<&Column> = given.collect();
-                let size = self.common_size(given.iter().copied(), lane)?;
-                let ready = self.kernel_of_a_defop(at, defop, &given, lane)?;
-                self.count(size)?;
-                generated.rasters[lane] = Some(self.texels_of_the_device(&ready, size)?);
-            }
-            self.generated.insert(at, generated);
-            return Ok(true);
-        }
         let of = Texelwise::Lifted { defop, args };
-        let done = self.in_parts(at, of, active, &mut generated)?;
+        let done = self.all_of(at, of, active, &mut generated)?;
         self.generated.insert(at, generated);
         Ok(done)
+    }
+
+    /// Goes on with the rasters of these lanes. Whether all of them are there.
+    fn all_of(
+        &mut self,
+        at: Key,
+        of: Texelwise<'_>,
+        active: &[bool],
+        generated: &mut Generated,
+    ) -> Result<bool, &'static str> {
+        match self.turn.device {
+            Some(_) => self.on_the_device(at, of, active, generated),
+            None => self.in_parts(at, of, active, generated),
+        }
     }
 
     /// Takes over the part that is computed by now and goes on to the next one. Whether the rasters
@@ -212,19 +201,9 @@ impl<'t> Walk<'t, '_, '_> {
             let Some(lane) = lanes.position(|(&a, raster)| a && raster.is_none()) else {
                 break;
             };
-            let size = match of {
-                Texelwise::Places { size, .. } => match &self.computed((at.0, size)).data {
-                    Data::Size(sizes) => sizes[lane],
-                    _ => unreachable!("the checker gives a generate its size"),
-                },
-                Texelwise::Lifted { args, .. } => {
-                    let args = args.iter().filter(|&&k| !self.scoped.is_default(k));
-                    self.common_size(args.map(|&k| self.computed((at.0, k))), lane)?
-                }
-            };
             let current = Current {
                 lane,
-                size,
+                size: self.size_in(at, of, lane)?,
                 texels: None,
                 lanes: 0,
             };
@@ -233,29 +212,59 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(generated.current.is_none())
     }
 
+    /// The size of the raster that this lane gets.
+    fn size_in(
+        &self,
+        (instance, _): Key,
+        of: Texelwise<'_>,
+        lane: usize,
+    ) -> Result<Extent, &'static str> {
+        match of {
+            Texelwise::Places { size, .. } => match &self.computed((instance, size)).data {
+                Data::Size(sizes) => Ok(sizes[lane]),
+                _ => unreachable!("the checker gives a generate its size"),
+            },
+            Texelwise::Lifted { args, .. } => {
+                let args = args.iter().filter(|&&k| !self.scoped.is_default(k));
+                self.common_size(args.map(|&k| self.computed((instance, k))), lane)
+            }
+        }
+    }
+
     /// Computes the rasters on the device, or finds out which expressions outside the delegate must
     /// be computed before.
     fn on_the_device(
         &mut self,
-        size: Key,
-        delegate: usize,
+        at: Key,
+        of: Texelwise<'_>,
         active: &[bool],
         generated: &mut Generated,
     ) -> Result<bool, &'static str> {
         generated.outside.clear();
-        let Data::Size(sizes) = &self.computed(size).data else {
-            unreachable!("the checker gives a generate its size")
-        };
-        let Data::Function(functions) = &self.computed((size.0, delegate)).data else {
-            unreachable!("the checker gives a generate its delegate")
-        };
-        let lanes = (0..active.len()).filter(|&lane| active[lane]);
-        let lanes = lanes.filter(|&lane| generated.rasters[lane].is_none());
-        let lanes: Vec<_> = lanes
-            .map(|lane| (lane, sizes[lane], functions[lane]))
-            .collect();
-        for (lane, size, function) in lanes {
-            let ready = match self.kernel(function, size.sides().len())? {
+        for lane in (0..active.len()).filter(|&lane| active[lane]) {
+            if generated.rasters[lane].is_some() {
+                continue;
+            }
+            let size = self.size_in(at, of, lane)?;
+            let built = match of {
+                Texelwise::Places { delegate, .. } => {
+                    let Data::Function(functions) = &self.computed((at.0, delegate)).data else {
+                        unreachable!("the checker gives a generate its delegate")
+                    };
+                    self.kernel(functions[lane], size.sides().len())?
+                }
+                Texelwise::Lifted { defop, args } => {
+                    let defaults = args.iter().map(|&arg| self.default(arg, active));
+                    let defaults: Vec<Option<Column>> = defaults.collect();
+                    let given = args.iter().zip(&defaults);
+                    let given = given.map(|(&arg, default)| match default {
+                        Some(default) => default,
+                        None => self.computed((at.0, arg)),
+                    });
+                    self.kernel_of_a_defop(at, defop, &given.collect::<Vec<_>>(), lane)?
+                }
+            };
+            let ready = match built {
                 Built::Needs(tasks) => {
                     generated.outside = tasks;
                     return Ok(false);
@@ -289,6 +298,7 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Vec<Rc<Data>>, &'static str> {
         // They are counted already.
         self.more_on_the_device(ready, size.texels() as usize)?;
+        self.begin_starts(&ready.starts)?;
         let rasters = ready.rasters.iter().map(|of| kernel::Raster {
             sides: of.size.sides(),
             texels: of.texels.slice(),

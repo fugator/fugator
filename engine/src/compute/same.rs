@@ -111,6 +111,23 @@ impl Builder<'_, '_, '_, '_> {
         })
     }
 
+    /// The value of all texels, as a column of one lane, where it is the same in all of them; none where
+    /// it hangs on what is not computed yet.
+    pub(super) fn alike(&mut self, held: &Held) -> Result<Option<Data>, &'static str> {
+        match &held.what {
+            What::Same(data) => return Ok(Some(Data::clone(data))),
+            What::Place(_) => return Err(NO_KERNEL),
+            _ => {}
+        }
+        let Some(leaves) = self.leaves(held)? else {
+            return Ok(None);
+        };
+        let parts = leaves.iter().map(|&leaf| self.known(leaf).map(Rc::new));
+        let parts = parts.collect::<Option<Vec<_>>>().ok_or(NO_KERNEL)?;
+        let parts = &mut parts.into_iter();
+        Ok(Some(self.walk.data_of(held, &self.strangers, parts, 1)))
+    }
+
     /// The size with these sides.
     pub(super) fn size(&mut self, body: usize, sides: &[usize]) -> Result<Held, &'static str> {
         let sides = sides.iter().map(|&side| self.given((body, side)));

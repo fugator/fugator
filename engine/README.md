@@ -145,7 +145,11 @@ each from its place `p` (RASTER-09 to RASTER-11), 1024 at a time, so that a larg
 more memory than its texels. In a delegate it computes numbers, `Bool`, records, enums, vectors,
 loops and lists. A list there needs a length that the text shows, or a `bounded` (GPU-41, GPU-42), and a
 loop a number of steps that it shows, or a `:max` (GPU-46); a field with a collection in it is an error
-(GPU-28), and state for the elements of a `Seq` as well (GPU-63). A `generate` in the body of a
+(GPU-28), and state for the elements of a `Seq` as well (GPU-63). A delegate reads ports, Controls and
+triggers like any body, each texel what its tick reads. A `random` in it needs a salt that reads the place
+`p` (RAND-08), itself or through names that a `let` in the delegate binds; where a salt reads a name that
+something else binds there, the model does not follow it and the engine stops too (box `salt-reads`), and
+an id in a GPU body is an open question (`NR-13`). A `generate` in the body of a
 `for-each` gives its hint, and so does what is lifted there (GPU-68).
 
 An operator that gets a raster is lifted: it gives a raster of the same size and computes on the
@@ -190,10 +194,12 @@ every number on the way. A loop is a loop of the kernel, and no list in the body
 round computes the element that it comes to (`src/compute/loops.rs`). Values from outside, aggregates
 among them, are computed before and given to the kernel, and so are the lists, the pools and the
 rasters that it reads or is lifted over (GPU-11, GPU-13), the length of a list, the case of a value of
-an enum with what stands for the payloads of the others, and what comes of a time. So the kernel stays
-the same from tick to tick while the program does; only a `prev` in the
-delegate, which gives its start value in the first tick (PREV-06), makes a second one, which a device
-has to compile.
+an enum with what stands for the payloads of the others, and what comes of a time. All texels are of one
+tick, so what they read of a port, a Control or a trigger and how many events there are come from outside
+as well (`src/compute/port.rs`), and so does what a `random` mixes before its salts: the seed, the call
+site and the tick (RAND-04). So the kernel stays the same from tick to tick while the program does; only a
+`prev` in the delegate, which gives its start value in the first tick (PREV-06), makes a second one, which
+a device has to compile.
 
 The elements of a pool are the texels of a raster of one row, one for each filled place, and what the
 binders and `:index` give lies in rasters from outside. The body may have state (GPU-63), and that lies
@@ -212,7 +218,7 @@ between two ticks. `:init`, `append`, `filter` and the aggregates over a pool ar
 Nothing falls back to the CPU in silence (GPU-09). With a device the engine stops where
 without one it computes:
 
-- for `GPU body without a kernel` (#501) at a raster that arises in a GPU body, as in
+- for `GPU body without a kernel` (#517) at a raster that arises in a GPU body, as in
   `(texel (generate …) p.px)` or `(sum (+ r 1.0))` in a delegate, where the CPU computes one for each
   texel; at a list, a raster, a time or a function as the value so far of a loop; at a list from
   outside whose elements hold more than numbers, `Bool` and keywords, such as rasters, lists, times or
@@ -220,8 +226,9 @@ without one it computes:
   `filter` leaves, beside another one; at an `xfade` with a `:time` in the body of a `for-each` over a
   pool, and there at a swap that asks more of a second `for-each` than whether it had elements: where
   its body has an `if`, to which branches they came, and where the pool goes over to the CPU, which ones
-  they were; and at a `hash` of a keyword that stands in the text, while the kernel gets one from a cell
-  or elsewhere that stands there no more since a swap;
+  they were; at a `hash` of a keyword that stands in the text, while the kernel gets one from a cell
+  or elsewhere that stands there no more since a swap; and at an `:init` of a reader there that is not
+  the same in all texels, where without a device the engine stops for `NR-74`;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
   bodies of calls, so also where a `defop` calls itself, which a delegate reaches only through a name
   outside it (#449), at more than 32 loops in one another, at values from outside whose types have too
@@ -382,8 +389,10 @@ Every other program it stops at. In this order:
      `spec-commit` does not know it when it checks, so it finds an error only where a tick
      computes it, or not at all. The engine stops where the types of the ports would show an error
      or make another number of a literal, where a method may meet a reader before anything else says
-     which instance it takes (`check/hidden.rs`), as in `(let [x 1.0] (m x (control d)))`, and where
-     a Control without a `:default` gets a value of another type than its first reader has under
+     which instance it takes (`check/hidden.rs`), as in `(let [x 1.0] (m x (control d)))`, where only a
+     port says which type the elements have that a `for-each` over a pool gives, as in
+     `(for-each [x ps] (port i n))`, for which the model has the box `raster-signatures`, and where a
+     Control without a `:default` gets a value of another type than its first reader has under
      `:init`. #356 and #388 bring the types and the answers of Johannes on them;
    - `function as a message`: a `send` whose value is a function, for which no rule gives a
      finding (#434);
@@ -423,8 +432,6 @@ Every other program it stops at. In this order:
      that nobody knows: the model reads the text of a GPU body and of a condition in that part, too,
      and reports some of what it finds there (GPU-29, GPU-30, GPU-36, RAND-08), and no rule says
      whether it is read;
-   - `random numbers and events in a GPU body` (#501): the model reports some of them as `E-GPU-04`
-     and computes others.
 7. Without an error a program with a part that nobody knows has no value (ADR-0010). It stops for
    `maps`, `call without a name`, `field path without a name`, `holes` or `unknown name`, by the
    first one in reading order, if it does not stop for one of the reasons that follow.

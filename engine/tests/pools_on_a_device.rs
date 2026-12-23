@@ -18,13 +18,17 @@ fn shown(outcome: &Outcome) -> String {
 /// What the program gives with a device, and the kernels that this got.
 fn on_a_device(text: &str, ticks: usize) -> (String, Vec<Kernel>) {
     let mut device = StepByStep::default();
-    let outcome = run_on(&Program::new(text), &Recording::ticks(ticks), &mut device);
+    let outcome = run_on(
+        &Program::new(text),
+        &Recording::of_block(text, ticks),
+        &mut device,
+    );
     (shown(&outcome), device.kernels)
 }
 
 /// The same without a device.
 fn without(text: &str, ticks: usize) -> String {
-    let outcome = run(&Program::new(text), &Recording::ticks(ticks));
+    let outcome = run(&Program::new(text), &Recording::of_block(text, ticks));
     assert!(
         matches!(outcome, Outcome::Values { .. }),
         "{text}: {outcome:?}"
@@ -33,7 +37,10 @@ fn without(text: &str, ticks: usize) -> String {
 }
 
 fn all_programs() -> impl Iterator<Item = String> {
-    pools::programs(":domain :gpu").chain(pools::in_a_raster())
+    let side = ":domain :gpu";
+    pools::programs(side)
+        .chain(pools::heard(side))
+        .chain(pools::in_a_raster())
 }
 
 /// EACH-12 to EACH-14, PREV-06, RESET-01, EVERY-02, ENTER-01, COLL-17: every element has the same value

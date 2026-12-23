@@ -677,21 +677,32 @@ impl Turn<'_> {
         Ok(Some(Column::new(events, active.to_vec())))
     }
 
-    /// A start value has the type of its port (PORT-17), and what it is when a reader reads it
-    /// later than at first, no rule says. The reader is found by the calls of operators that lead
-    /// to it and then by its place in the program (DEFOP-03).
+    /// A start value has the type of its port (PORT-17).
+    pub(crate) fn starts_with(
+        &self,
+        scoped: &Scoped,
+        read: &Read,
+        start: &Column,
+    ) -> Result<(), &'static str> {
+        let output = read.output.expect("the checker saw the output");
+        debug_assert!(output < scoped.outside.outputs.len());
+        let (element, seen) = self.elements[output];
+        match seen && element.holds(&start.data, scoped) {
+            true => Ok(()),
+            false => Err(SIGNATURES),
+        }
+    }
+
+    /// What a start value is when a reader reads it later than at first, no rule says. The reader is
+    /// found by the calls of operators that lead to it and then by its place in the program
+    /// (DEFOP-03).
     pub(crate) fn begin(
         &mut self,
         scoped: &Scoped,
         (calls, read): (Vec<usize>, &Read),
         start: &Column,
     ) -> Result<(), &'static str> {
-        let output = read.output.expect("the checker saw the output");
-        debug_assert!(output < scoped.outside.outputs.len());
-        let (element, seen) = self.elements[output];
-        if !seen || !element.holds(&start.data, scoped) {
-            return Err(SIGNATURES);
-        }
+        self.starts_with(scoped, read, start)?;
         let first = self.post.starts.entry((self.owner, calls, read.node));
         let lanes = (0..start.active.len()).filter(|&lane| start.active[lane]);
         let mut values = lanes.map(|lane| start.value(lane));

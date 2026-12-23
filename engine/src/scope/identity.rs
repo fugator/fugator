@@ -6,9 +6,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::{
-    CORE_FORMS, FN_FINDINGS, MANY_FINDINGS, RECORD_FINDINGS, Role, Scoped, Walk, finding,
-};
+use super::{CORE_FORMS, FN_FINDINGS, MANY_FINDINGS, RECORD_FINDINGS, Role, Scoped, Walk, finding};
 use crate::identity::Maker;
 use crate::module::{self, Modules};
 use crate::part::FAULT;

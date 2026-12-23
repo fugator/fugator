@@ -19,10 +19,10 @@ fn is_exact(gpu: &Gpu) -> bool {
 /// RASTER-09 to RASTER-11, GPU-11, GPU-16, AN-03: every texel has the same bits.
 #[test]
 fn every_texel_is_the_same_on_the_gpu() {
-    let recording = Recording::ticks(4);
     for gpu in gpus() {
         let mut compared = Compared::on(gpu);
         for text in rasters::all_programs() {
+            let recording = Recording::of_block(&text, 4);
             let program = rasters::program(&text);
             let before = compared.rasters;
             let on_the_gpu = run_on(&program, &recording, &mut compared);
