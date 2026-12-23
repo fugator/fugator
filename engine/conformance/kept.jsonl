@@ -150,3 +150,6 @@
 ["(let [v (all (for-each [x (fold [1.0 2.0] [1.0 2.0] (fn [a b] []))] (< x 1)))] (generate (vox 2 1 1) (fn [p] (let [w v] 2))))", "a list in a function beside the value of a name that a delegate reads (#449)"]
 ["(defrecord P (a Float) (b Int))\n(generate (vox 2 1 1) (fn [p] (let [q (P :a 1.0 :b 2)] q.b)))", "a record in a delegate (RASTER-09)"]
 ["(let [n 2] (for-each [w [1 2] :key w] (generate (vox 2 1 1) (fn [p] n))))", "a generate per element with a key (GPU-68)"]
+["(defenum E (A Float) (B))\n(for-each [w [1 2] :key w] (let [v (A 1.0)] 1))", "a for-each with a key and no state whose body builds a case: the model does not know whether that is small"]
+["(defrecord P (a Int))\n(definterface Z [t] (z [(x t)] -> Int))\n(instance Z Int (z [x] x))\n(for-each [w [1 2] :key w] (let [f z] (f w)))", "the same with a method under another name"]
+["(defenum E (A) (B))\n(for-each [w (for-each [v [1 2] :key v] v) :key (+ w true)] (match (A) ((A) 1) ((B) 2)))\n(for-each [w [1 2] :key w] w)", "of several for-each with a key the model gives the hint only at those before the one that is open"]
