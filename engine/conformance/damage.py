@@ -130,6 +130,8 @@ def breakable(text):
 def copies(program, seed=SEED, rounds=ROUNDS):
     """The damaged copies of a program, each another text than the program."""
     text, rest = breakable(program)
+    if not text:
+        return                                         # a script, say: not even a character in front of it
     found = tokens(text)
     for k in range(rounds):
         for kind in KINDS:
