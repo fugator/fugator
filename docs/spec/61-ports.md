@@ -97,8 +97,8 @@ def unseen_type(port, start, events, t):
 def typed_readers(facts):
     """Does what the checker says depend on the type of what a reader of a Control reads (NR-137), or of what main
     sends, a trigger fires or merge gives? It types the program again with the type of each :default, which the
-    declaration alone fixes, and then with the others: a finding more or less, a stop more, or a number literal of
-    another type, and the model stops."""
+    declaration alone fixes, and then with the others: a finding more or less, a stop more, a number literal of another
+    type or another case a match lacks, and the model stops."""
     if not any(kind in facts.notes for kind in ('port-reads', 'control-reads', 'inputs')):
         return
     notes = notes_copy(facts.notes)                       # as they are before the typing
@@ -122,8 +122,10 @@ def differs_with(types, again, first):
     again.notes['given-types'] = types
     second = typing(again)
     kinds = {n.path: resolved(v) for n, v in second.literals}
+    lacks, before = [{(node.line, *rows) for node, rows in facts.notes.get('missing-cases', {}).values()} for facts in (again, first.facts)]
     return ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
             + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if resolved(v) != kinds[n.path]]
+            + [f'ein fehlender Fall in Zeile {case[0]}' for case in lacks ^ before]
             + [stop for stop in again.undetermined if stop not in first.facts.undetermined])
 
 
