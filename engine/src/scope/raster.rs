@@ -20,7 +20,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::port::Paths;
 use super::shown::{Dimensions, Shown, arguments};
-use super::{MANY_FINDINGS, Role, Scoped, Target, Use, Walk, finding};
+use super::{Kinds, MANY_FINDINGS, Role, Scoped, Target, Use, Walk, finding};
 use crate::Size;
 use crate::collection::Operation;
 use crate::effect::head_of;
@@ -59,7 +59,7 @@ const MOST_REACHED: usize = 10_000;
 /// A body that computes on the GPU, or one that such a body reaches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct GpuBody {
-    /// The `fn` or the `defop`.
+    /// The `fn` or the `defop`, or an expression in the body of a `for-each`.
     pub(crate) node: usize,
     /// The line of the call in the GPU body through which it is reached: there stands what is
     /// wrong in it (GPU-23, GPU-25). None for the GPU body itself.
@@ -152,8 +152,18 @@ impl<'t, 'a> Walk<'t, 'a> {
             .collect();
         // What a `sample` reads the text shows also where nothing makes a raster (GPU-40).
         let reads = |role: &Role| matches!(role, Role::Texel { .. });
-        if forms.is_empty() && readbacks.is_empty() && !self.out.roles.iter().any(reads) {
+        let pools: Vec<usize> = (0..self.out.roles.len())
+            .filter(|&id| matches!(self.out.roles[id], Role::Pool { kind, .. } if kind.on_the_gpu))
+            .collect();
+        if forms.is_empty()
+            && readbacks.is_empty()
+            && pools.is_empty()
+            && !self.out.roles.iter().any(reads)
+        {
             return;
+        }
+        if !pools.is_empty() {
+            self.out.kinds = super::kinds(self.tree, &self.out, |_| None);
         }
         match Shown::of(self.tree, &self.out, &self.delegates) {
             Some(shown) => self.out.shown = shown,
@@ -175,7 +185,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.loops_over_rasters();
         self.rasters_of_elements();
         self.readbacks(&readbacks);
-        let elsewhere = self.in_other_islands(&[&forms[..], &readbacks].concat());
+        let elsewhere = self.in_other_islands(&[&forms[..], &readbacks, &pools].concat());
         let without = match self.out.size {
             Size::Of(..) => false,
             Size::Without => true,
@@ -246,6 +256,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.open(part::LIBRARY);
                 }
                 Some(Dimensions::Three) => self.open(VOLUMES),
+                _ if self.out.shows_a_gpu_pool(read) => self.open(VOLUMES),
                 _ => {}
             }
         }
@@ -434,6 +445,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         let mut found: Vec<GpuBody> = Vec::new();
         for &node in self.out.delegates.keys() {
             found.push(GpuBody { node, line: None });
+        }
+        for role in &self.out.roles {
+            if let Role::ForEach { pairs, body, .. } = role
+                && let Some(of) = self.out.kinds.get(pairs[0].1)
+                && of.if_any() == Some(Kinds::GPU_POOL)
+            {
+                found.extend(body.iter().map(|&node| GpuBody { node, line: None }));
+            }
         }
         found.sort_unstable_by_key(|body| body.node);
         let mut seen: HashSet<GpuBody> = found.iter().copied().collect();
@@ -687,7 +706,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// RASTER-28: a value on the GPU as an argument of `rel` or `vox`, where the text shows one.
     fn sizes_on_the_gpu(&mut self) {
-        let of_raster = |&side: &usize| self.out.shown_on_the_gpu(side).is_some();
+        let of_raster = |&side: &usize| self.out.shows_a_value_of_the_gpu(side);
         let roles = self.out.roles.iter().enumerate();
         let each: Vec<usize> = roles
             .filter(|(_, role)| match role {
@@ -719,10 +738,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             let most = options.iter().filter(|_| of.options().contains(&":max"));
             let most = most.filter(|&&(word, _)| self.leaf(word) == Some(":max"));
             let mut counts = count.into_iter().chain(ends);
-            let counted = counts.any(|k| self.out.shown_on_the_gpu(k).is_some())
+            let counted = counts.any(|k| self.out.shows_a_value_of_the_gpu(k))
                 || most
                     .into_iter()
-                    .any(|&(_, k)| self.out.shown_on_the_gpu(k).is_some());
+                    .any(|&(_, k)| self.out.shows_a_value_of_the_gpu(k));
             if counted && self.out.is_on_top(id) {
                 each.push(id);
             }
@@ -884,6 +903,11 @@ impl Role {
 }
 
 impl Scoped {
+    /// Whether the text shows a value of the GPU here, a pool among them.
+    fn shows_a_value_of_the_gpu(&self, node: usize) -> bool {
+        self.shown_on_the_gpu(node).is_some() || self.shows_a_gpu_pool(node)
+    }
+
     /// Whether the node stands outside every body that is written as one of the GPU: on the top level
     /// in the sense of the rules on the GPU (GPU-07), unless [`Self::is_called_from_the_gpu`].
     pub(crate) fn is_on_top(&self, node: usize) -> bool {
@@ -973,11 +997,13 @@ impl Scoped {
         !steps.into_iter().chain(most).any(whole)
     }
 
-    /// For each node, whether it stands in the body of a `for-each`.
+    /// For each node, whether it stands in the body of a `for-each` on the CPU.
     pub(crate) fn in_a_for_each(&self) -> Vec<bool> {
         let mut inside = vec![false; self.roles.len()];
         for role in &self.roles {
-            if let Role::ForEach { body, .. } = role {
+            if let Role::ForEach { pairs, body, .. } = role
+                && !pairs.iter().any(|&(_, k)| self.shows_a_gpu_pool(k))
+            {
                 for &k in body {
                     if !inside[k] {
                         inside[k..self.ends[k]].fill(true);

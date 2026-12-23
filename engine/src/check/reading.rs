@@ -73,7 +73,7 @@ impl Checker<'_, '_> {
         }
         // Which directions a place in it has, the engine does not know then.
         if dimensions == Dimensions::Unknown {
-            self.open.get_or_insert(RASTER_TYPES);
+            self.stops_later(RASTER_TYPES);
         }
         let texel = match texel {
             Some(of) => {
@@ -122,7 +122,7 @@ impl Checker<'_, '_> {
         match (mixes, shown) {
             (false, Some(Texel::Int | Texel::Bool)) => self.found("E-GPU-14", line),
             (false, _) => {
-                self.open.get_or_insert(RASTER_TYPES);
+                self.stops_later(RASTER_TYPES);
             }
             // The first literal in it says `Int`, and something beside it `Float`.
             (true, Some(Texel::Int | Texel::Bool)) => self.unstated(RASTER_TYPES),
@@ -156,7 +156,7 @@ impl Checker<'_, '_> {
         // Over a value on the GPU the types say what comes out; whether it lacks an `:else` is a
         // question then too.
         if !dimensions.has_sides() {
-            self.open.get_or_insert(RASTER_TYPES);
+            self.stops_later(RASTER_TYPES);
             if of.needs_else() && option.is_none() {
                 self.unstated(RASTER_TYPES);
             }

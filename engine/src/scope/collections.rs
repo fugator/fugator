@@ -6,7 +6,7 @@
 
 use super::defop::Reading;
 use super::{Context, Declared, Role, Scoped, Step, Walk, finding};
-use crate::collection::Operation;
+use crate::collection::{Operation, PoolKind};
 use crate::leaf::{self, Kind};
 use crate::part;
 use crate::read::{Bracket, Item, Tree};
@@ -30,7 +30,10 @@ pub(crate) struct Kinds(u8);
 impl Kinds {
     pub(crate) const LIST: Kinds = Kinds(1);
     pub(crate) const SEQ: Kinds = Kinds(2);
+    /// A pool on the CPU.
     pub(crate) const POOL: Kinds = Kinds(4);
+    /// A pool on the GPU (GPU-03).
+    pub(crate) const GPU_POOL: Kinds = Kinds(32);
     /// The text does not show one.
     pub(crate) const UNKNOWN: Kinds = Kinds(8);
     /// That of a `for-each` whose body has a finding: whether the text still shows it, no rule
@@ -39,9 +42,15 @@ impl Kinds {
 
     /// The one kind it has, where the text shows it.
     pub(crate) fn only(self) -> Option<Kinds> {
-        [Kinds::LIST, Kinds::SEQ, Kinds::POOL]
+        [Kinds::LIST, Kinds::SEQ, Kinds::POOL, Kinds::GPU_POOL]
             .into_iter()
             .find(|&kind| kind == self)
+    }
+
+    /// The one kind it has if it is a collection at all: that of a `for-each` as if its body gives a
+    /// value.
+    pub(crate) fn if_any(self) -> Option<Kinds> {
+        Kinds(self.0 & !Kinds::UNSURE.0).only()
     }
 
     pub(crate) fn holds(self, kind: Kinds) -> bool {
@@ -79,6 +88,7 @@ pub(crate) fn kinds(
     for &id in &scoped.order {
         of[id] = match &scoped.roles[id] {
             Role::List(_) | Role::Empty(_) => Kinds::LIST,
+            Role::Pool { kind, .. } if kind.on_the_gpu => Kinds::GPU_POOL,
             Role::Pool { .. } => Kinds::POOL,
             Role::Operation { of: head, args, .. } => match (head, args.first()) {
                 (Operation::Range | Operation::Bounded, _) => Kinds::SEQ,
@@ -274,10 +284,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             )
         };
         let (capacity, init) = (option(":capacity"), option(":init"));
-        // A pool lies on the GPU unless it says otherwise (GPU-03).
-        if option(":domain").and_then(|k| self.leaf(k)) != Some(":cpu") {
-            return Err(part::POOLS_ON_THE_GPU);
-        }
+        // A pool lies on the GPU unless it says otherwise (GPU-03, GPU-04).
+        let on_the_gpu = match option(":domain") {
+            None => true,
+            Some(k) if self.leaf(k) == Some(":gpu") => true,
+            Some(k) if self.leaf(k) == Some(":cpu") => false,
+            // Which others there are, the library says.
+            Some(_) => return Err(part::LIBRARY),
+        };
         let ring = match option(":overflow") {
             None => false,
             Some(k) if self.leaf(k) == Some(":ring") => true,
@@ -301,7 +315,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             of,
             capacity,
             init,
-            ring,
+            kind: PoolKind { ring, on_the_gpu },
         };
         self.steps.push(Step::Leave(node));
         // The checker of the model gives a keyword no type here.

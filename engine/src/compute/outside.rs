@@ -24,7 +24,7 @@ use crate::leaf::{self, Kind};
 use crate::library::Vector;
 use crate::read::Item;
 use crate::reading::Edge;
-use crate::scope::{Declared, Parts};
+use crate::scope::{Declared, Parts, Role};
 
 /// How deep the types lie in one another whose values stand for a case that is not there.
 const DEEPEST: usize = 8;
@@ -63,7 +63,7 @@ pub(super) enum Shape {
     Keyword(usize),
     Record(Rc<Names>, Vec<Shape>),
     /// The number of the case, and for each case its payload.
-    Case(usize, Vec<(usize, Vec<Shape>)>),
+    Case(Rc<Names>, usize, Vec<(usize, Vec<Shape>)>),
 }
 
 impl<'t> Builder<'_, 't, '_, '_> {
@@ -82,10 +82,21 @@ impl<'t> Builder<'_, 't, '_, '_> {
         Ok(match data {
             Data::Function(functions) => What::Function(self.walk.outside(functions[lane])?).into(),
             Data::Raster(rasters) => What::Raster(self.raster(rasters[lane].clone())).into(),
-            Data::List(lists) => match self.list_outside(lists, lane, of)? {
+            Data::List(lists) => match self.list_outside(lists, None, lane, of)? {
                 Some(list) => list,
                 None => What::Other.into(),
             },
+            // What stands in its places (COLL-17).
+            Data::Pool(pools) => {
+                let places = pools
+                    .filled(lane)
+                    .map(|k| i32::try_from(k).map_err(|_| STEPS));
+                let places = places.collect::<Result<_, _>>()?;
+                match self.list_outside(&pools.values, Some(places), lane, of)? {
+                    Some(list) => list,
+                    None => What::Other.into(),
+                }
+            }
             Data::Record(record) => {
                 let types = self.types_of_fields(of);
                 let mut fields = Vec::new();
@@ -107,30 +118,50 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     }
                     payloads.push((number, payload));
                 }
-                self.case(number, payloads)?
+                let names = data.names_of_cases().expect("it is an enum");
+                self.case(names, number, payloads)?
             }
             _ => Held::the_same(data.pick(&[lane])),
         })
     }
 
     /// The value of this lane, where a kernel computes with it.
-    pub(super) fn scalar(&self, data: &Data, lane: usize) -> Option<(What, Scalar)> {
+    pub(super) fn scalar(&mut self, data: &Data, lane: usize) -> Option<(What, Scalar)> {
         let value = match data {
             Data::Int(values) => Scalar::Int(values[lane]),
             Data::Float(values) => Scalar::Float(values[lane]),
             Data::Bool(values) => Scalar::Bool(values[lane]),
             // By the place where it stands first in the text: two are equal where that is the same
-            // one.
+            // one. One that stands there no more, since a swap, comes behind the text.
             Data::Keyword(words) => {
-                let mut nodes = self.walk.tree.nodes().iter();
-                let word =
-                    |item: &Item<'_>| matches!(item, Item::Leaf(text) if **text == *words[lane]);
-                let first = nodes.position(|node| word(&node.item))?;
-                return Some((What::Keyword, number_of(first)));
+                let word = &words[lane];
+                let first = self.keywords().find(|(_, text)| **text == **word);
+                let number = first.map(|(place, _)| place).unwrap_or_else(|| {
+                    let known = self.strangers.iter().position(|stranger| stranger == word);
+                    self.walk.tree.nodes().len()
+                        + known.unwrap_or_else(|| {
+                            self.strangers.push(Rc::clone(word));
+                            self.strangers.len() - 1
+                        })
+                });
+                return Some((What::Keyword, number_of(number)));
             }
             _ => return None,
         };
         Some((What::Value, value))
+    }
+
+    /// The keywords that stand in the text as values, not as the names of options or fields, each with
+    /// its place.
+    pub(super) fn keywords(&self) -> impl Iterator<Item = (usize, &'t str)> {
+        let nodes = self.walk.tree.nodes().iter().zip(&self.walk.scoped.roles);
+        let nodes = nodes.enumerate();
+        nodes.filter_map(|(place, (node, role))| match (role, &node.item) {
+            (Role::Literal, Item::Leaf(text)) if leaf::kind(text) == Kind::Keyword => {
+                Some((place, *text))
+            }
+            _ => None,
+        })
     }
 
     /// One more value from outside.
@@ -139,11 +170,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.value(Step::Outside(self.outside.len() - 1))
     }
 
-    /// The list of this lane of a column outside the delegate; none where no kernel computes with its
-    /// elements.
+    /// The list of this lane of a column outside the delegate, or what stands in these places of a
+    /// pool; none where no kernel computes with its elements.
     fn list_outside(
         &mut self,
         lists: &Lists,
+        places: Option<Vec<i32>>,
         lane: usize,
         of: Type<'t>,
     ) -> Result<Option<Held>, &'static str> {
@@ -166,10 +198,19 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let length = i32::try_from(length).map_err(|_| STEPS)?;
         let length = self.outside(Scalar::Int(length))?;
         let length = self.number(&length)?;
-        Ok(Some(loops::list_from_outside(shape, length)))
+        let places = match places {
+            None => None,
+            Some(places) if places.is_empty() => Some(self.row(Data::Int(vec![0]))?),
+            Some(places) => Some(self.row(Data::Int(places))?),
+        };
+        Ok(Some(loops::list_from_outside(shape, places, length)))
     }
 
-    fn shape_of(&mut self, data: &Data, of: Type<'t>) -> Result<Option<Shape>, &'static str> {
+    pub(super) fn shape_of(
+        &mut self,
+        data: &Data,
+        of: Type<'t>,
+    ) -> Result<Option<Shape>, &'static str> {
         self.more_parts(1)?;
         Ok(Some(match data {
             Data::Int(_) | Data::Float(_) | Data::Bool(_) => Shape::Value(self.row(data.clone())?),
@@ -205,7 +246,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
                         None => {}
                     }
                 }
-                Shape::Case(numbers, payloads)
+                let names = data.names_of_cases().expect("it is an enum");
+                Shape::Case(Rc::clone(names), numbers, payloads)
             }
             _ => return Ok(None),
         }))
@@ -223,7 +265,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// The raster of one row with these texels.
-    fn row(&mut self, texels: Data) -> Result<usize, &'static str> {
+    pub(super) fn row(&mut self, texels: Data) -> Result<usize, &'static str> {
         let sides = [u32::try_from(texels.len()).map_err(|_| STEPS)?, 1];
         Ok(self.raster(Raster::new(Extent::of(&sides), Rc::new(texels))))
     }
@@ -231,17 +273,23 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// The element of this shape at this place, which a list has or not.
     pub(super) fn element_at(&mut self, of: &Shape, place: usize) -> Result<Held, &'static str> {
         let row = self.push(Step::Literal(Scalar::Int(0)))?;
-        self.part_at(of, [place, row])
+        self.read_by(of, &|raster| in_a_row(raster, place, row))
     }
 
-    fn part_at(&mut self, of: &Shape, at: [usize; 2]) -> Result<Held, &'static str> {
-        let mut read = |raster: usize| {
-            self.push(Step::Read(Read {
-                raster,
-                edge: Edge::Zero,
-                at: at.map(|step| (step, false)).to_vec(),
-            }))
-        };
+    /// The number that stands at this place in a raster of one row.
+    pub(super) fn number_at(&mut self, raster: usize, place: usize) -> Result<usize, &'static str> {
+        let row = self.push(Step::Literal(Scalar::Int(0)))?;
+        self.push(in_a_row(raster, place, row))
+    }
+
+    /// The element of this shape at the place of the texel.
+    pub(super) fn at_the_place(&mut self, of: &Shape) -> Result<Held, &'static str> {
+        self.read_by(of, &Step::Texel)
+    }
+
+    /// The element of this shape whose parts these steps read of the rasters.
+    fn read_by(&mut self, of: &Shape, step: &dyn Fn(usize) -> Step) -> Result<Held, &'static str> {
+        let mut read = |raster: usize| self.push(step(raster));
         match of {
             Shape::Value(raster) => read(*raster).map(Held::of_step),
             Shape::Keyword(raster) => Ok(Held {
@@ -249,18 +297,18 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 step: Some(read(*raster)?),
             }),
             Shape::Record(names, fields) => {
-                let fields = fields.iter().map(|field| self.part_at(field, at));
+                let fields = fields.iter().map(|field| self.read_by(field, step));
                 let fields = fields.collect::<Result<_, _>>()?;
                 self.record(Rc::clone(names), fields)
             }
-            Shape::Case(number, payloads) => {
+            Shape::Case(names, number, payloads) => {
                 let number = read(*number)?;
                 let mut held = Vec::new();
                 for (case, payload) in payloads {
-                    let parts = payload.iter().map(|part| self.part_at(part, at));
+                    let parts = payload.iter().map(|part| self.read_by(part, step));
                     held.push((*case, parts.collect::<Result<_, _>>()?));
                 }
-                self.case(number, held)
+                self.case(names, number, held)
             }
         }
     }
@@ -301,21 +349,28 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// The payloads of an enum in the order of its cases, each with the types of its parts: of those
-    /// that lanes of it have, and where its type says them, of the others, too, with one lane.
+    /// that lanes of it have, and where its type says them, of the others, too.
     fn payloads_of(
         &mut self,
         data: &Data,
         there: &[usize],
         of: Type<'t>,
     ) -> Result<Vec<Payload<'t>>, &'static str> {
-        let cases = match of {
-            Type::Of(&Declared::Named(of)) => match &self.walk.scoped.types[of].parts {
-                Parts::Enum(cases) => &cases[..],
-                Parts::Record(_) => &[],
-            },
+        let types = &self.walk.scoped.types;
+        let known = match of {
+            Type::Of(&Declared::Named(of)) => Some(of),
+            // Its own names say it, too.
+            _ => data.names_of_cases().and_then(|names| {
+                let mut types = types.iter();
+                types.position(|of| Rc::ptr_eq(&of.names, names))
+            }),
+        };
+        let cases = match known.map(|of| &types[of].parts) {
+            Some(Parts::Enum(cases)) => &cases[..],
             _ => &[],
         };
         let last = there.iter().max().map_or(0, |&last| last + 1);
+        let every_lane = vec![0; data.len()];
         let mut payloads = Vec::new();
         for number in 0..last.max(cases.len()) {
             let types = cases.get(number).map_or(&[][..], |types| types);
@@ -326,7 +381,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             if number < cases.len()
                 && let Some(payload) = self.all_of_anything(types, 1)?
             {
-                payloads.push((number, payload, types));
+                let payload = payload.iter().map(|part| part.pick(&every_lane));
+                payloads.push((number, payload.collect(), types));
             }
         }
         Ok(payloads)
@@ -351,13 +407,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Declared::Duration => Data::Duration(vec![1]),
             Declared::Id => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
-                let mut nodes = self.walk.tree.nodes().iter();
-                let word = nodes.find_map(|node| match &node.item {
-                    Item::Leaf(text) if leaf::kind(text) == Kind::Keyword => Some(*text),
-                    _ => None,
-                });
-                match word {
-                    Some(word) => Data::Keyword(vec![word.into()]),
+                let word = self.keywords().next().map(|(_, word)| word.into());
+                match word.or_else(|| self.strangers.first().cloned()) {
+                    Some(word) => Data::Keyword(vec![word]),
                     None => return Ok(None),
                 }
             }
@@ -398,6 +450,49 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let each: Option<Result<Vec<Data>, _>> = each.collect();
         each.transpose()
     }
+}
+
+impl Builder<'_, '_, '_, '_> {
+    /// Any value like this one, as a column of one lane; none where no kernel computes with such a one.
+    pub(super) fn anything_like(&mut self, held: &Held) -> Result<Option<Data>, &'static str> {
+        self.more_parts(1)?;
+        Ok(Some(match &held.what {
+            What::Value => match self.zero(held.step.expect("a value has a step")) {
+                Scalar::Int(x) => Data::Int(vec![x]),
+                Scalar::Float(x) => Data::Float(vec![x]),
+                Scalar::Bool(x) => Data::Bool(vec![x]),
+            },
+            What::Keyword => return self.anything(&Declared::Keyword, 0),
+            What::Record(of) => match self.all_like(&of.fields)? {
+                Some(fields) => Data::record(&of.names, fields, 1),
+                None => return Ok(None),
+            },
+            What::Case(of) => {
+                let Some((case, payload)) = of.payloads.first() else {
+                    return Ok(None);
+                };
+                match self.all_like(payload)? {
+                    Some(payload) => Data::case(&of.names, *case, payload, 1),
+                    None => return Ok(None),
+                }
+            }
+            _ => return Ok(None),
+        }))
+    }
+
+    fn all_like(&mut self, held: &[Held]) -> Result<Option<Vec<Data>>, &'static str> {
+        let each = held.iter().map(|held| self.anything_like(held).transpose());
+        let each: Option<Result<Vec<Data>, _>> = each.collect();
+        each.transpose()
+    }
+}
+
+fn in_a_row(raster: usize, place: usize, row: usize) -> Step {
+    Step::Read(Read {
+        raster,
+        edge: Edge::Zero,
+        at: [place, row].map(|step| (step, false)).to_vec(),
+    })
 }
 
 fn any_vector(of: Vector) -> Data {

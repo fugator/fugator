@@ -268,12 +268,25 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(true)
     }
 
-    /// The raster of this size that the device computes with the kernel.
+    /// The raster of this size that the device computes with a kernel that gives one value.
     pub(super) fn texels_of_the_device(
         &mut self,
         ready: &Ready,
         size: Extent,
     ) -> Result<Raster, &'static str> {
+        let [texels] = &self.all_of_the_device(ready, size)?[..] else {
+            unreachable!("a texel has one value")
+        };
+        Ok(Raster::new(size, Rc::clone(texels)))
+    }
+
+    /// What the device computes with the kernel for a raster of this size: the texels, for each value
+    /// that the kernel gives.
+    pub(super) fn all_of_the_device(
+        &mut self,
+        ready: &Ready,
+        size: Extent,
+    ) -> Result<Vec<Rc<Data>>, &'static str> {
         // They are counted already.
         self.more_on_the_device(ready, size.texels() as usize)?;
         let rasters = ready.rasters.iter().map(|of| kernel::Raster {
@@ -291,12 +304,14 @@ impl<'t> Walk<'t, '_, '_> {
             Refusal::NotFinite => NON_FINITE,
             Refusal::TooLarge => LARGE,
         });
-        let texels = Rc::new(match texels? {
-            Texels::Int(texels) => Data::Int(texels),
-            Texels::Float(texels) => Data::Float(texels),
-            Texels::Bool(texels) => Data::Bool(texels),
+        let texels = texels?.into_iter().map(|texels| {
+            Rc::new(match texels {
+                Texels::Int(texels) => Data::Int(texels),
+                Texels::Float(texels) => Data::Float(texels),
+                Texels::Bool(texels) => Data::Bool(texels),
+            })
         });
-        Ok(Raster::new(size, texels))
+        Ok(texels.collect())
     }
 
     /// Counts the texels of a raster that is computed next.

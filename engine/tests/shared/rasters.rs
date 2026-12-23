@@ -258,6 +258,12 @@ const WHOLE: &[&str] = &[
      (match f ((A x n) (* x (float n))) ((B y) (- y p.uvw.x)) ((C) 9.0))))))",
     "(defenum E (A Float) (B)) (generate (vox 5 1 1) (fn [p] (let [f (if (< p.px.x 2) (A p.uvw.x) (B)) \
      g (if (< p.px.x 3) f (A 0.5))] (if (= g f) 1 (if (= g (A 0.5)) 2 3)))))",
+    // A loop over an enum: only a texel that takes the case needs what stands in its payload.
+    "(defenum E (A Float) (B)) (generate (vox 5 1 1) (fn [p] (match (iterate (B) 3 (fn [e i] \
+     (if (< p.px.x 1) (B) (A (/ 1.0 (float p.px.x)))))) ((A x) x) ((B) 0.5))))",
+    "(defenum E (A Float) (B)) (generate (vox 5 1 1) (fn [p] (match (fold \
+     (if (< p.px.x 1) (B) (A (/ 1.0 (float p.px.x)))) (range 2) (fn [e i] \
+     (match e ((A x) (if (= p.px.x 1) (B) (A (/ 1.0 (- x 1.0))))) ((B) (B))))) ((A x) x) ((B) 0.5))))",
     "(defenum E (A Float) (B)) (let [t (+ (prev t 0) 1)] (generate (vox 5 1 1) (fn [p] \
      (+ (xfade (if (< p.px.x t) (A p.uvw.x) (B)) ((B) 0.25) ((A x) (- 0.5 x))) (lerp p.uvw.x 1.0 0.3)))))",
     "(defenum E (A Float) (B)) (generate (vox 5 1 1) (fn [p] (match (if (< p.px.x 2) (A p.uvw.x) (B)) \
