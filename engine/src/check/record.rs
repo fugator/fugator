@@ -100,8 +100,8 @@ impl<'t> Checker<'t, '_> {
             _ => None,
         };
         let Some((number, fields)) = defined else {
-            let (wrong, _) = self.blamed(*record, MISFIT);
-            self.report(MISFIT, self.line(wrong));
+            let (line, _) = self.blamed(*record, MISFIT);
+            self.report(MISFIT, line);
             self.give_up(&[of]);
             return;
         };

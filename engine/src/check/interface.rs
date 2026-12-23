@@ -104,8 +104,8 @@ impl Checker<'_, '_> {
     /// Any other type at `:key` is `E-TYP-02` (EACH-22).
     pub(super) fn key(&mut self, of: Type, node: usize) {
         if !self.is_a_key(of) {
-            let (node, _) = self.blamed(node, MISFIT);
-            self.report("E-TYP-02", self.line(node));
+            let (line, _) = self.blamed(node, MISFIT);
+            self.report("E-TYP-02", line);
             self.give_up(&[of]);
         }
     }

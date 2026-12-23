@@ -84,8 +84,8 @@ impl Checker<'_, '_> {
             }
         };
         if self.types.has_function(cell) {
-            let (of, _) = self.blamed(start, MISFIT);
-            self.report("E-FUNKTION-02", self.line(of));
+            let (line, _) = self.blamed(start, MISFIT);
+            self.report("E-FUNKTION-02", line);
             self.give_up(&[own, cell]);
         }
         self.begun.insert(id, cell);

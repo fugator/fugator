@@ -629,7 +629,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn may_be_a_type(&self, head: &str, args: usize, reading: &mut Reading<'a>) -> bool {
         let is_defined = self.definitions.types.contains_key(head);
         if is_defined
-            || ["Op", "Seq", "Fn", "List", "Events"].contains(&head)
+            || ["Op", "Seq", "Fn", "List"].contains(&head)
             || Declared::of(head).is_some()
         {
             return false;

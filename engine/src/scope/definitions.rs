@@ -12,6 +12,7 @@ use super::record::Builder;
 use super::{CORE_FORMS, LETTERS, Role, Walk};
 use crate::leaf::{self, Initial, Kind};
 use crate::module;
+use crate::part::FAULT;
 use crate::sign::Sign;
 
 /// What the name of a definition means at the head of a call or as a value.
@@ -105,7 +106,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         let types: HashSet<&str> = types.map(|of| of.3).collect();
         for (node, sort, name, _) in named {
             if let Some(written) = tree.sign(node, |of| tree.leaf(of).is_some_and(|of| types.contains(of))) {
-                self.definitions.signs.insert(node, written.ok());
+                let written = written.ok();
+                // The model takes what the types of an own sign are written with for a part of its name.
+                let breaks = |of: &str| of.contains('.') || module::is_prefixed(of);
+                if written.iter().flat_map(|sign| &sign.types).any(|of| breaks(of)) {
+                    self.unstated(FAULT);
+                }
+                self.definitions.signs.insert(node, written);
                 continue;
             }
             let after = tops.partition_point(|&top| top <= node);

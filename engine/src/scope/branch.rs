@@ -27,7 +27,13 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn condition_form(&mut self, node: usize, children: &[usize], context: Context) {
         let items = &children[1..];
         let &[condition, then, otherwise] = items else {
-            return self.broken(node, "E-FORM-02", items, context);
+            self.found("E-FORM-02", self.line(node));
+            // What stands behind its condition is a branch all the same.
+            let contexts = items.iter().enumerate().map(|(k, &item)| match k {
+                0 => (item, context),
+                _ => (item, context.in_a_branch(item)),
+            });
+            return self.apart_in(node, &contexts.collect::<Vec<_>>());
         };
         self.out.roles[node] = Role::If {
             condition,

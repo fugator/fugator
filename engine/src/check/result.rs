@@ -171,7 +171,7 @@ impl Checker<'_, '_> {
         self.pools_read_back();
         self.resizes();
         self.readings_past_a_lerp();
-        self.aggregates_with_delegates();
+        self.aggregates_over_a_collection();
     }
 
     fn what_counts(&self) -> Counts {

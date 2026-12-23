@@ -271,6 +271,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             args.len() == 1 && options.iter().all(is_known)
         });
+        let words = [option(":domain"), option(":overflow")];
+        self.inits.extend(init);
         let Some(capacity) = capacity.filter(|_| fits) else {
             let gives = Given::Pool {
                 of: of.unwrap_or(Declared::Untyped),
@@ -288,7 +290,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             return self.children(node, &rest, context);
         };
         // What stands there and is neither the type nor a word the checker looks at alone.
-        let words = [option(":domain"), option(":overflow")].into_iter().flatten();
+        let words = words.into_iter().flatten();
         let no_type = given.first().copied().filter(|_| written.is_none());
         let beside: Vec<usize> = no_type
             .into_iter()
@@ -300,7 +302,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         if !is_known {
             self.open(part::LIBRARY);
         }
-        self.inits.extend(init);
         let mut walked: Vec<usize> = [capacity].into_iter().chain(init).chain(beside.iter().copied()).collect();
         walked.sort_unstable();
         self.out.roles[node] = Role::Pool {

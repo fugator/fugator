@@ -24,15 +24,21 @@ impl Walk<'_, '_> {
     /// A form of which the checker looks at these parts alone, in the order of the text. A name that stands
     /// in it elsewhere may get its type there (FIND-04, FIND-14).
     pub(super) fn apart(&mut self, node: usize, parts: &[usize], context: Context) {
-        self.out.roles[node] = Role::Apart(parts.to_vec());
+        let parts: Vec<(usize, Context)> = parts.iter().map(|&part| (part, context)).collect();
+        self.apart_in(node, &parts);
+    }
+
+    /// The same with a context for each of the parts.
+    pub(super) fn apart_in(&mut self, node: usize, parts: &[(usize, Context)]) {
+        self.out.roles[node] = Role::Apart(parts.iter().map(|of| of.0).collect());
         let mut at = node;
-        for &part in parts {
+        for &(part, _) in parts {
             self.may_be_fixed_in(at..part);
             at = self.out.ends[part];
         }
         self.may_be_fixed_in(at..self.out.ends[node]);
         self.steps.push(Step::Leave(node));
-        for &part in parts.iter().rev() {
+        for &(part, context) in parts.iter().rev() {
             self.steps.push(Step::Enter(part, context));
         }
     }

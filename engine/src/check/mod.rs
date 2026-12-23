@@ -220,8 +220,9 @@ struct Checker<'t, 'a> {
     beside: Vec<Vec<usize>>,
     /// The expressions whose place expects nothing (FIND-09, FIND-16).
     unplaced: Vec<usize>,
-    /// What an aggregate goes over that has a `fn` behind it (COLL-46), and the line of the aggregate.
-    with_delegates: Vec<(usize, u32)>,
+    /// The findings on aggregates that are ones only over a collection: the code, what the aggregate goes over,
+    /// and its line.
+    over_a_collection: Vec<(&'static str, usize, u32)>,
     /// The bindings with a use that is like a hole (TYPE-23).
     unseen: Vec<usize>,
     /// The type of each output of `main`: that of the first send to it (PORT-34).
@@ -297,7 +298,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             cases: HashMap::new(),
             beside: Vec::new(),
             unplaced: Vec::new(),
-            with_delegates: Vec::new(),
+            over_a_collection: Vec::new(),
             unseen: Vec::new(),
             sent: HashMap::new(),
             stored: Vec::new(),
@@ -813,12 +814,12 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     fn misplaced(&mut self, want: Type, got: Type, node: usize, code: &'static str) {
-        let (node, code) = self.blamed(node, code);
+        let (line, code) = self.blamed(node, code);
         if self.are_events_beside_a_list(want, got) {
             self.leave_open(SIGNATURES);
         } else {
             let code = self.mismatch(want, got, code);
-            self.report(code, self.line(node));
+            self.report(code, line);
         }
     }
 
@@ -858,14 +859,15 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
-    /// The expression that gives the value of this one, and the code of its place: of a form with a body
-    /// the last expression of the body (TYPE-28); of a parameter of a `fn` whose type came from outside,
-    /// the argument or the name that brought it (TYPE-32).
-    fn blamed(&mut self, node: usize, code: &'static str) -> (usize, &'static str) {
+    /// The line in which the expression begins that gives the value of this one, and the code of its
+    /// place: of a form with a body the last expression of the body (TYPE-28); of a parameter of a `fn`
+    /// whose type came from outside, the argument or the name that brought it (TYPE-32).
+    fn blamed(&mut self, node: usize, code: &'static str) -> (u32, &'static str) {
         let (mut node, mut code) = (node, code);
         // No place is met twice on the way.
         let mut seen = HashSet::new();
-        while seen.insert(node) {
+        // What gives the value of a chain begins where the chain does (FIND-07).
+        while !self.tree.is_a_chain(node) && seen.insert(node) {
             self.types.visited += 1;
             node = match &self.scoped.roles[node] {
                 Role::Body { body, .. }
@@ -881,7 +883,9 @@ impl<'t, 'a> Checker<'t, 'a> {
                 _ => break,
             };
         }
-        (node, code)
+        let chain = self.tree.nodes()[node].chain().filter(|_| self.tree.is_a_chain(node));
+        let line = self.line(node);
+        (chain.map_or(line, |chain| chain | line & sources::ALONE), code)
     }
 
     /// The place that gave this parameter of a `fn` its type from outside the `fn`: the argument of a

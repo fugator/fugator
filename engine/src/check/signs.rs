@@ -145,8 +145,8 @@ impl<'t> Checker<'t, '_> {
         let collection = codes.iter().position(|&code| code != MISFIT);
         let wrong = collection.or_else(|| self.not_there(call).first().copied());
         let k = wrong.unwrap_or(call.args.len() - 1);
-        let (node, _) = self.blamed(call.args[k].1, MISFIT);
-        self.report(codes[k], self.line(node));
+        let (line, _) = self.blamed(call.args[k].1, MISFIT);
+        self.report(codes[k], line);
         let args: Vec<Type> = call.args.iter().map(|&(of, _)| of).collect();
         self.give_up(&args);
         ANY

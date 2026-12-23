@@ -13,7 +13,7 @@ use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item};
 use crate::reading::Filter;
-use crate::scope::{Kinds, Parts, Role, Target, makes_a_collection};
+use crate::scope::{Given, Kinds, Parts, Role, Target, makes_a_collection};
 
 /// The box of the model at the texels it does not know.
 const TEXELS: &str = "texel-types";
@@ -275,7 +275,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         let scoped = self.scoped;
         for (id, role) in scoped.roles.iter().enumerate() {
             match role {
-                Role::Pool { .. } if self.kinds[id].only() == Some(Kinds::GPU_POOL) => {
+                Role::Pool { .. } | Role::Miscalled { gives: Given::Pool { .. }, .. }
+                    if self.kinds[id].only() == Some(Kinds::GPU_POOL) =>
+                {
                     let of = self.typ(id);
                     if self.types.name(of) != Some(Name::Pool) {
                         continue;

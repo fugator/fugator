@@ -82,8 +82,8 @@ impl Checker<'_, '_> {
     /// Of another type `hash` and `random` make nothing.
     pub(super) fn mixes(&mut self, of: Type, node: usize) {
         if !self.is_mixed(of) && !self.types.is_any(of) {
-            let (wrong, _) = self.blamed(node, MISFIT);
-            self.report(MISFIT, self.line(wrong));
+            let (line, _) = self.blamed(node, MISFIT);
+            self.report(MISFIT, line);
             self.give_up(&[of]);
         }
     }

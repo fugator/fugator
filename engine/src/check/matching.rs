@@ -187,8 +187,8 @@ impl Checker<'_, '_> {
         let of = match cases {
             // Weights and a value of an enum are what an `xfade` takes.
             Some(_) if !self.is_an_enum(of) => {
-                let (wrong, _) = self.blamed(value, MISFIT);
-                self.report(MISFIT, self.line(wrong));
+                let (line, _) = self.blamed(value, MISFIT);
+                self.report(MISFIT, line);
                 self.give_up(&[of]);
                 return;
             }

@@ -284,9 +284,9 @@ impl Checker<'_, '_> {
     /// A name of the library takes no value of this type: `E-TYP-09`, over a collection `E-TYP-06`
     /// (COLL-03).
     pub(super) fn mismatched(&mut self, (of, node): (Type, usize)) {
-        let (node, _) = self.blamed(node, MISFIT);
+        let (line, _) = self.blamed(node, MISFIT);
         let code = self.mismatch(FLOAT, of, MISFIT);
-        self.report(code, self.line(node));
+        self.report(code, line);
         self.give_up(&[of]); // TYPE-20
     }
 
@@ -380,8 +380,8 @@ impl Checker<'_, '_> {
         }
         if !wrong {
             // Each may stand there, but not the two together: the later (TYPE-27).
-            let (node, _) = self.blamed(b.1, MISFIT);
-            self.report(MISFIT, self.line(node));
+            let (line, _) = self.blamed(b.1, MISFIT);
+            self.report(MISFIT, line);
         }
         ANY
     }
