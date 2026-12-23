@@ -28,7 +28,7 @@ Ohne Raster ruft es sich wie jedes `defop`:
 (halb 3.0)
 ```
 
-Ein Operator mit Zustand ist `E-LIFT-02` ([[GPU-31]]). Einer mit einem Delegate als Parameter, einem Parameter vom Typ einer Funktion ([[FN-27]]), wird nicht geliftet und passt nicht zum Raster; welcher Befund dort gilt, sagen die Typen der Raster, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]). Ebenso bei jedem anderen Typ als `Int`, `Float` und `Bool` an einem Parameter oder am Ergebnis, etwa einem String, einem Record oder einem Enum. Ein String ist kein Texel-Typ, aber welcher Befund dort gilt, sagen erst die Typen der Raster; ein Enum ohne Payload ist nach dem Satz einer, doch ein Raster aus Fällen oder aus Records kennt das Modell nicht, dort ist ein Texel eine Zahl oder ein `Bool` ([[RASTER-09]], [[RASTER-69]]):
+Ein Operator mit Zustand ist `E-LIFT-02` ([[GPU-31]]). Einer mit einem Delegate als Parameter, einem Parameter vom Typ einer Funktion ([[FN-27]]), wird nicht geliftet und passt nicht zum Raster; das ist `E-TYP-09`:
 
 ```fuga finding=E-TYP-09@3 size=2x2
 (defop wende [(x Float) (f (Fn [Float] Float))] -> Float (f x))
@@ -43,18 +43,29 @@ Ohne Raster ruft er sich wie jedes `defop`:
 (wende 2.0 (fn [x] x))
 ```
 
+Ebenso bei einem Parameter oder einem Ergebnis, das kein Texel-Typ ist ([[RASTER-78]]), etwa einem `String`:
+
 ```fuga finding=E-TYP-09@2 size=2x1
 (defop f [(x Float) (s String)] -> Float x)
 (f (generate (rel 1.0) (fn [p] 1.0)) "a")
 ```
 
-```fuga clean size=2x1
+Ein Record aus Texel-Typen ist einer, ebenso ein Enum ohne Payload:
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
 (defrecord R (v Float))
 (defop f [(x Float)] -> R (R :v x))
-(f (generate (rel 1.0) (fn [p] 1.0)))
+(let [r (f (generate (rel 1.0) (fn [p] 1.0)))]
+  r.v)
 ```
 
-Wo ein Texel nicht den Typ seines Parameters hat, gilt ein Befund der Typen, den der Prüfer am Raster nicht sieht; das Modell hält an:
+```fuga clean value=2x1[(Hell);(Dunkel)] size=2x1
+(defenum Look (Hell) (Dunkel))
+(defop tausche [(x Look)] -> Look (match x ((Hell) (Dunkel)) ((Dunkel) (Hell))))
+(tausche (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (Dunkel) (Hell)))))
+```
+
+Der Texel muss den Typ des Parameters haben, wie am einzelnen Wert:
 
 ```fuga finding=E-TYP-09@2 size=2x1
 (defop f [(x Int)] -> Int (* x 2))

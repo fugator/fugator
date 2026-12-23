@@ -41,7 +41,7 @@ Das Kapitel bringt die Regeln des Pakets Raster und GPU ([[ADR-0058]]) zu den Ra
 
 ## `generate` und `p`
 
-Die Formen dieses Kapitels haben eine feste Zahl von Argumenten und, wo sie welche haben, Angaben: `(generate größe delegate)`, `(rel k)`, `(vox x y z)`, `(pixels x y)`, `(size-of raster)`, `(select bedingung a b)`, `(texel raster lage :edge regel)` und `(sample raster lage :edge regel :filter :nearest)`; dazu die Lagen `(vec2 x y)`, `(vec3 x y z)` und `(ivec3 x y z)` ([[RASTER-12]]). Was anders geschrieben ist, sagen die Typen, und das Modell hält an. Der Prüfer merkt sich jeden dieser Aufrufe für die Regeln, und das zweite Argument von `generate` ist ein Delegate wie die Delegates der Operatoren über Sammlungen ([[FN-05]]).
+Die Formen dieses Kapitels haben eine feste Zahl von Argumenten und, wo sie welche haben, Angaben: `(generate größe delegate)`, `(rel k)`, `(vox x y z)`, `(pixels x y)`, `(size-of raster)`, `(select bedingung a b)`, `(texel raster lage :edge regel)` und `(sample raster lage :edge regel :filter :nearest)`; dazu die Lagen `(vec2 x y)`, `(vec3 x y z)` und `(ivec3 x y z)` ([[RASTER-12]]). `(fill größe wert)` ist ein `generate`, das überall denselben Wert gibt ([[RASTER-87]]). Fehlt ein Argument oder steht eines zu viel, ist es `E-AUFRUF-01` ([[DEFOP-34]]); an einem Schlüsselwort, das die Form nicht kennt, hält das Modell an (Kasten `raster-signatures`). Der Prüfer merkt sich jeden dieser Aufrufe für die Regeln, und das zweite Argument von `generate` ist ein Delegate wie die Delegates der Operatoren über Sammlungen ([[FN-05]]).
 
 ```python
 import itertools
@@ -373,7 +373,7 @@ Der Delegate von `generate` ist ein GPU-Körper, ebenso der Körper eines Operat
   (generate (rel 1.0) g))
 ```
 
-Eine Bedingung in einem solchen Körper steht nicht auf der obersten Ebene und darf an einem Raster lesen ([[GPU-30]]); wie `if` über einem Wert der GPU rechnet, sagen die Typen:
+Eine Bedingung in einem solchen Körper steht nicht auf der obersten Ebene und darf an einem Raster lesen ([[GPU-30]]), denn der Wert auf der GPU gilt dort als sein Texel ([[GPU-70]]):
 
 ```fuga clean value=2x1[2.0;2.0] size=2x1
 (let [a (generate (rel 1.0) (fn [p] 1.0))
@@ -438,7 +438,7 @@ def eval_texel(node, env, run):
 EDGES = {}                # edge rule -> function(index, number of texels) giving the index read, None for the neutral value
 ```
 
-Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `generate` ist er der Texel ([[RASTER-09]]). `texel` liest an einer Lage aus `Int`, so vielen Richtungen, wie das Raster hat, sonst sagen die Typen, was gilt:
+Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `generate` ist er der Texel ([[RASTER-09]]). Welche Lage sie nehmen, sagt [[RASTER-83]]:
 
 ```fuga finding=E-TYP-09@2 size=2x1
 (let [a (generate (rel 1.0) (fn [p] 1.0))]
@@ -552,7 +552,7 @@ Das Modell kennt Islands ([[60-islands]]), aber eine Bezugsgröße nur für `mai
   (generate (vox 2 1 1) (fn [p] 1.0)))
 ```
 
-Ebenso über Aufrufe, und an `readback`, auch wo der Text nicht zeigt, dass sein Wert auf der GPU liegt; ob `readback` einen Wert der CPU nehmen kann, sagen die Typen:
+Ebenso über Aufrufe, und an `readback`, auch wo es einen Wert der CPU liest, was dazu `E-TYP-09` ist ([[GPU-76]]):
 
 ```fuga open=island-rasters
 (defop pegel [] -> Float (readback (mean (generate (vox 1 1 1) (fn [p] 1.0)) :else 0.0) 0.0))
@@ -667,107 +667,9 @@ def rasters_in_islands(facts):
 AFTER.append(rasters_in_islands)
 ```
 
-## Kleine Programme
+## Raster in den Formen der anderen Kapitel
 
-Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht für einen Ausdruck), nach [[ADR-0061]] nur in Programmen bis 4 Knoten. Was eine Form verlangt, steht fest im Muster und zählt keinen Knoten: der Delegate als `fn` mit dem Parameter `x`, den der Treiber wie jeden Namen `x` umbenennt, und die übrigen Richtungen einer Größe und einer Lage. Der Treiber nennt keine Bezugsgröße; ein Raster aus `(rel k)` ist dort deshalb `E-GROESSE-02` ([[RASTER-17]]).
-
-```small 4
-(generate (vox {} 1 1) (fn [x] {}))
-(generate (rel {}) (fn [x] {}))
-(size-of {})
-(select {} {} {})
-(texel {} (ivec3 {} 0 0))
-(sample {} (vec3 {} 0.5 0.5))
-```
-
-## Was das Modell noch nicht enthält
-
-> [!missing] raster-signatures
-> Die Typen der Raster, des Parameters `p` von `generate` und der Vektoren, die er hält (die übrigen kennt er, [[LIB-30]]), und die Signaturen der Formen dieses Kapitels und von [[66-gpu]], etwa `generate`, `rel`, `vox`, `texel`, `sample`, `select`, `size-of` und `readback`, kennt der Prüfer der Typen ([[54-types]]) nicht: Für ihn hat ein solcher Wert einen Typ, der zu jedem passt, und was davon abhängt, prüft er nicht weiter, wie bei einem Loch ([[TYPE-07]]); anders als an einem Loch rechnet das Programm weiter. Wo ein Argument einer dieser Formen nicht passt, hält das Modell an. Es hält auch an, wo es nicht sagen kann, ob ein Raster zu dem Typ passt, den ein anderer Wert dort haben muss, und dann auch neben einem Befund, dessen es sicher ist: in den Zweigen eines `if` oder eines `match`, unter den Elementen einer Liste und zwischen dem Startwert eines `prev` und dem, was es in die Zelle schreibt, wo dort ein Raster steht, das der Text als Raster zeigt ([[66-gpu]]) oder das am Ende den Typ eines Rasters hat, außer der Text zeigt dort lauter Raster derselben Dimension mit Texeln derselben Art; und beim Rechnen, wo ein Wert ankommt, den ein Typ verböte: an einem Operator Werte verschiedener Art oder eine, auf der er nicht rechnet ([[20-expressions]]), als Bedingung etwas anderes als ein `Bool`, ein Feldpfad auf einen Wert ohne dieses Feld, ein Muster an einem Wert, der kein Fall ist ([[58-match]]), als Texel etwas anderes als eine Zahl oder ein `Bool` ([[RASTER-09]]), an einem `defop`, das es liftet, ein Texel, das nicht den Typ seines Parameters hat, und an einem, das es nicht liftet, ein Raster ([[RASTER-31]]), ein Raster als Argument eines `fn`, den der Text aufruft, als Feld eines Records oder als Nutzlast eines Falls, ein Raster in einem Pool oder nach `append` in einer Liste neben einem Element, das kein Raster derselben Größe mit Texeln derselben Art ist, als `:capacity` eines Pools etwas anderes als ein `Int`, ein Aufruf eines Werts, der keine Funktion ist, ein `readback`, dessen Wert eine andere Art hat als sein Startwert ([[GPU-53]]), ein Raster als Sammlung eines `for-each` oder eines Aggregats ([[EACH-05]], [[COLL-46]]), an `dot`, `length`, `distance` und `normalize` etwas anderes als ein Vektor ([[LIB-36]]), an `or-else` etwas anderes als eine `Option` ([[LIB-45]]) und an einer Methode, deren Instanz am Typ hängt ([[RASTER-32]]); über einem Wert auf der GPU an `hash`, `hash-float`, `random`, `random2`, `random3`, `id-of` und `new-id`, die ihn nicht als seinen Texel nehmen, auch nicht im GPU-Körper ([[75-identity]]); und wo ein `for-each` über einen Pool Elemente gibt, deren Typ davon abhängt ([[EACH-03]]).
-
-Wo der Text ein Raster neben einem anderen Wert zeigt, hält das Modell an, ebenso neben einem Raster anderer Dimension oder mit Texeln anderer Art, und wo er die Art der Texel nicht zeigt, wie am Feld des Parameters eines `fn`, den ein `let` bindet:
-
-```fuga finding=E-TYP-09@1 size=2x1
-(if true 2.0 (generate (rel 1.0) (fn [p] 1.0)))
-```
-
-```fuga finding=E-TYP-09@1 size=2x1
-[(generate (rel 1.0) (fn [p] 1.0)) 1.0]
-```
-
-```fuga finding=E-TYP-09@2 size=2x1
-(defenum Stufe (Hoch) (Tief))
-(match (Hoch) ((Hoch) (generate (rel 1.0) (fn [p] 1.0))) ((Tief) 2.0))
-```
-
-```fuga finding=E-TYP-05@1 size=2x1
-(let [s (+ (prev s 0.0) (generate (rel 1.0) (fn [p] 1.0)))] s)
-```
-
-```fuga finding=E-TYP-05@3 size=2x1
-(if false
-  (let [r (generate (rel 1.0) (fn [p] 1.0))
-        s (prev r 0.0)]
-    1)
-  2)
-```
-
-```fuga finding=E-TYP-09@1 size=2x1
-(if true (generate (rel 1.0) (fn [p] 1.0)) (generate (vox 2 1 1) (fn [p] 1.0)))
-```
-
-```fuga clean value=2x1[1.0;1.0] size=2x1
-(if true (generate (rel 1.0) (fn [p] 1)) (generate (rel 1.0) (fn [p] 1.0)))
-```
-
-```fuga clean value=2x1[0.25;0.75] size=2x1
-(let [g (fn [p] p.uv.x)]
-  (if true (generate (rel 1.0) g) (generate (rel 1.0) (fn [p] 0.5))))
-```
-
-Ebenso, wo der Delegate das Ergebnis eines Aufrufs ist: Welche Texel er gibt, zeigt der Text nicht:
-
-```fuga clean value=2x1[1.0;1.0] size=2x1
-(let [mache (fn [] (fn [p] 1.0))]
-  (if true (generate (rel 1.0) (mache)) (generate (rel 1.0) (fn [p] 1.0))))
-```
-
-Fehlt `generate` ein Argument, zeigt der Text an ihm kein Raster, und was es dort neben dem Vergleich ist, sagen die Typen:
-
-```fuga finding=E-AUFRUF-01@1
-(let [i (generate)]
-  (generate (vox 2 2 1) (fn [p] (if (= i i) 1.0 0.0))))
-```
-
-Ein Name, den nichts bindet, hält das Modell an `library` an, auch als Delegate und vor einem Feld:
-
-```fuga clean open=library size=2x1
-(if true (generate (rel 1.0) h) (generate (rel 1.0) (fn [p] 1.0)))
-```
-
-```fuga clean open=library size=2x1
-(if true (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] q.px)))
-```
-
-Ebenso, wo der Text kein Raster zeigt, der Wert am Ende aber den Typ eines Rasters hat, wie hier das Ergebnis eines `fn`:
-
-```fuga finding=E-TYP-09@3 size=2x1
-(let [f (fn [k] (generate (rel 1.0) (fn [p] k)))
-      r (f 1.0)]
-  (if true r 1.0))
-```
-
-Zeigt er dort lauter Raster derselben Dimension mit Texeln derselben Art, rechnet es; neben einem Befund hält es an:
-
-```fuga clean value=2x1[1.0;1.0] size=2x1
-(if true (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0)))
-```
-
-```fuga clean value=2x1[0.25;0.75] size=2x1
-(if true (generate (rel 1.0) (fn [p] p.uv.x)) (generate (rel 1.0) (fn [p] 2.0)))
-```
-
-Den Wert bisher, den der Delegate einer Schleife bekommt, zeigt der Text wie ihren Startwert ([[66-gpu]]), bei `fold` wie bei `iterate`, `iterate-until` und `iterate-all`:
+Der Prüfer kennt den Typ eines Rasters ([[RASTER-79]]) an jeder Stelle, und so nimmt jede Form ein Raster, wenn ihre Typen es tun. Der Wert bisher, den der Delegate einer Schleife bekommt, hat den Typ ihres Startwerts, bei `fold` wie bei `iterate`, `iterate-until` und `iterate-all`:
 
 ```fuga clean value=2x1[3.0;3.0] size=2x1
 (fold (generate (rel 1.0) (fn [p] 0.0)) [1.0 2.0] (fn [acc x] (if true (+ acc x) acc)))
@@ -785,43 +687,19 @@ Den Wert bisher, den der Delegate einer Schleife bekommt, zeigt der Text wie ihr
 (iterate-all (generate (rel 1.0) (fn [p] 0.0)) 2 (fn [r i] (if true (+ r 1.0) r)))
 ```
 
-Das gilt auch für Raster mit drei Dimensionen und für ein `if`, das selbst zwei solche Raster wählt:
-
-```fuga clean value=2x1x1[1.0;1.0] size=2x1
-(if true (generate (vox 2 1 1) (fn [p] 1.0)) (generate (vox 2 1 1) (fn [p] 2.0)))
-```
-
-```fuga clean value=2x1[1.0;1.0] size=2x1
-(if true (if true (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0))) (generate (rel 1.0) (fn [p] 3.0)))
-```
-
-```pycon
->>> facts = gather(read('(if 1 2.0 (generate (rel 1.0) (fn [p] 1.0)))'))
->>> list(typing(facts).found), facts.undetermined
-([('E-TYP-09', 1)], ['raster-signatures: die Zweige des if in Zeile 1: ein Raster neben einem Wert, dessen Typ dazu der Prüfer nicht sieht'])
-```
-
-Beim Rechnen hält es an, wo ein Wert ankommt, den ein Typ verböte:
+Ein Texel-Operator rechnet mit den Typen, die er über einzelnen Werten hat ([[RASTER-30]]); eine Zahl ohne Punkt wird auch im Raster zu einer `Float`, wo ein `Float` daneben steht:
 
 ```fuga clean value=2x1[1.5;1.5] size=2x1
 (+ (generate (rel 1.0) (fn [p] 1)) 0.5)
 ```
 
-```fuga finding=E-TYP-09@1 size=2x1
-(< (generate (rel 1.0) (fn [p] 1.0)) "a")
+```fuga clean value=2x1[2.0;2.0] size=2x1
+(/ (generate (rel 1.0) (fn [p] 1)) 0.5)
 ```
 
 ```fuga clean value=2x1[1.0;1.0] size=2x1
 (defop gleich [(x Float)] -> Float x)
 (gleich (generate (rel 1.0) (fn [p] 1)))
-```
-
-```fuga clean value=2x1[1.0;2.0] size=2x1
-(select (generate (rel 1.0) (fn [p] (< p.uv.x 0.5))) 1 2.0)
-```
-
-```fuga clean value=2x1[2.0;2.0] size=2x1
-(/ (generate (rel 1.0) (fn [p] 1)) 0.5)
 ```
 
 ```fuga finding=E-TYP-09@1 size=2x1
@@ -832,10 +710,11 @@ Beim Rechnen hält es an, wo ein Wert ankommt, den ein Typ verböte:
 (not (generate (rel 1.0) (fn [p] 1.0)))
 ```
 
-```fuga finding=E-TYP-11@2 size=2x1
-(let [r (generate (rel 1.0) (fn [p] 1.0))]
-  r.x)
+```fuga finding=E-TYP-09@1 size=2x1
+(< (generate (rel 1.0) (fn [p] 1.0)) "a")
 ```
+
+Auch ein Muster sieht den Typ des Texels:
 
 ```fuga finding=E-MUSTER-02@3 open=holes size=2x1
 (defenum Stufe (Hoch) (Tief))
@@ -843,19 +722,21 @@ Beim Rechnen hält es an, wo ein Wert ankommt, den ein Typ verböte:
   (generate (rel 1.0) (fn [p] (match (texel r p.px) ((Hoch) 1.0) ((Tief) 2.0)))))
 ```
 
+`Some` verlangt keinen Typ für seinen Payload ([[LIB-44]]) und hält auch ein Raster; ein Pool auf der GPU trägt keines ([[GPU-75]]), und eine Größe auf der CPU ist kein Raster:
+
+```fuga clean value=1 size=2x1
+(match (Some (generate (rel 1.0) (fn [p] 1.0))) ((Some r) (count [r])) ((None) 0))
+```
+
 ```fuga finding=E-TYP-09@1 size=2x1
 (append (pool Int :capacity 2) [(generate (rel 1.0) (fn [p] 1.0))])
 ```
 
 ```fuga finding=E-TYP-09@1 size=2x1
-(append [1.0] [(generate (rel 1.0) (fn [p] 1.0))])
+(pool Int :capacity (generate (rel 1.0) (fn [p] 1)) :domain :cpu)
 ```
 
-```fuga clean value=[2x1[1.0;1.0]|2x1[1.0;1.0]] size=2x1
-(append [(generate (rel 1.0) (fn [p] 1))] [(generate (rel 1.0) (fn [p] 1.0))])
-```
-
-Ein Raster aus `Vec2` neben einem aus `Vec3`, wie `draw` sie in einem Record geben kann ([[DRAW-38]]). Das Modell hält hier schon, weil es die Texel eines Rasters aus Vektoren nicht liest (`known_texels` oben); an den Texeln allein sähe es die beiden nicht auseinander:
+Ein Raster aus `Vec2` und eines aus `Vec3`, wie `draw` sie in einem Record gibt ([[DRAW-38]]), haben zwei Typen:
 
 ```fuga finding=E-TYP-09@3 size=1x1
 (defrecord Lage (a Vec2) (b Vec3))
@@ -863,67 +744,30 @@ Ein Raster aus `Vec2` neben einem aus `Vec3`, wie `draw` sie in einem Record geb
   (append [d.a] [d.b]))
 ```
 
-```fuga finding=E-TYP-09@2 size=2x1
-(let [f (fn [x] [x 1.0])]
-  (count (f (generate (rel 1.0) (fn [p] 1.0)))))
+Einen Namen, den nichts bindet, meldet auch hier nur der Kasten `library`, auch als Delegate und vor einem Feld:
+
+```fuga clean open=library size=2x1
+(if true (generate (rel 1.0) h) (generate (rel 1.0) (fn [p] 1.0)))
 ```
 
-```fuga finding=E-TYP-09@2 size=2x1
-(defrecord Bild (r Float))
-(let [b (Bild :r (generate (rel 1.0) (fn [p] 1.0)))]
-  b.r)
+```fuga clean open=library size=2x1
+(if true (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] q.px)))
 ```
 
-```fuga finding=E-TYP-09@2 size=2x1
-(defrecord Bild (r Float))
-(let [b (with (Bild :r 1.0) :r (generate (rel 1.0) (fn [p] 1.0)))]
-  b.r)
+## Kleine Programme
+
+Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht für einen Ausdruck), nach [[ADR-0061]] nur in Programmen bis 4 Knoten. Was eine Form verlangt, steht fest im Muster und zählt keinen Knoten: der Delegate als `fn` mit dem Parameter `x`, den der Treiber wie jeden Namen `x` umbenennt, und die übrigen Richtungen einer Größe und einer Lage. Der Treiber nennt keine Bezugsgröße; ein Raster aus `(rel k)` ist dort deshalb `E-GROESSE-02` ([[RASTER-17]]).
+
+```small 4
+(generate (vox {} 1 1) (fn [x] {}))
+(generate (rel {}) (fn [x] {}))
+(size-of {})
+(select {} {} {})
+(texel {} (ivec3 {} 0 0))
+(sample {} (vec3 {} 0.5 0.5))
 ```
 
-Auch ein Raster in einer Liste oder in einem Fall, die im Feld stehen, hat den Typ nicht, den das Feld verlangt:
+## Was das Modell noch nicht enthält
 
-```fuga finding=E-TYP-09@2 size=2x1
-(defrecord Bild (rs (List Float)))
-(let [b (Bild :rs [(generate (rel 1.0) (fn [p] 1.0))])]
-  (count b.rs))
-```
-
-```fuga finding=E-TYP-09@2 size=2x1
-(defrecord Bild (o (Option Float)))
-(let [b (Bild :o (Some (generate (rel 1.0) (fn [p] 1.0))))]
-  (match b.o ((Some r) 1) ((None) 0)))
-```
-
-`Some` verlangt keinen Typ für seinen Payload ([[LIB-44]]); dort rechnet das Modell weiter:
-
-```fuga clean value=1 size=2x1
-(match (Some (generate (rel 1.0) (fn [p] 1.0))) ((Some r) (count [r])) ((None) 0))
-```
-
-Ebenso hält es an diesen Stellen an:
-
-```fuga finding=E-TYP-09@1 size=2x1
-(pool Int :capacity (generate (rel 1.0) (fn [p] 1)) :domain :cpu)
-```
-
-```fuga finding=E-TYP-09@1 size=2x1
-(generate (rel 1.0) (fn [p] (p 1)))
-```
-
-```fuga finding=E-TYP-09@1 size=2x1 ticks=2
-(readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) true)
-```
-
-Wo die Werte passen, rechnet es:
-
-```fuga clean value=2x1[1.5;1.5] size=2x1
-(+ (generate (rel 1.0) (fn [p] 1.0)) 0.5)
-```
-
-```fuga clean value=2 size=2x1
-(count (append [(generate (rel 1.0) (fn [p] 1.0))] [(generate (rel 1.0) (fn [p] 2.0))]))
-```
-
-```fuga clean value=1 size=2x1
-(count (append [] [(generate (rel 1.0) (fn [p] 1.0))]))
-```
+> [!missing] raster-signatures
+> Angaben, die kein Text nennt: ein Schlüsselwort, das eine Form dieses Kapitels nicht kennt, eine andere Randregel als `:clamp`, `:wrap` und `:zero` ([[RASTER-42]]), ein anderer Filter als `:nearest` ([[RASTER-61]]) und an `readback` eine Angabe, die [[66-gpu]] nicht nennt. Welcher Fehler das ist, sagt kein entschiedener Text (offene Frage 2 im Dokument des Pakets von [[ADR-0111]]). Dazu `:format`: [[RASTER-50]] nennt es, aber nicht, welche Formate es gibt. Das Modell hält an ihnen an.

@@ -34,17 +34,3 @@ Ein `Int` an einem Texel und ein `Float` an einem anderen gibt der Delegate nich
 ```fuga clean value=2x1[1.0;2.0] size=2x1
 (generate (rel 1.0) (fn [p] (if (< p.px.x 1) 1 2.0)))
 ```
-
-## Modell
-
-```python
-def texel_value(value, node):
-    """What a delegate gives for one texel: a number or a Bool; a value on the GPU is its one texel."""
-    if isinstance(value, Raster) and not value.size:
-        value = value.texels[0]
-    if isinstance(value, Vector):
-        not_modelled('library', f'{node.items[0].text} in Zeile {node.line} mit einem Vektor als Texel')
-    if not isinstance(value, (bool, int, float)):
-        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line} mit dem Texel {show_value(value)}')
-    return value
-```

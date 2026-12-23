@@ -104,8 +104,6 @@ def result_of(node, first, rows, results, run):
         return events_at(events_of(None), results, [first.at[row[0][0]] for row in rows])
     if not isinstance(first, Pool):
         return Items(results)
-    if '?' in run.types[written(node.path)]:
-        not_modelled('raster-signatures', f'das Ergebnis des for-each in Zeile {node.line} über einen Pool: der Typ seiner Elemente')
     places = list(first.places)
     for row, value in zip(rows, results):
         places[row[0][0]] = value
