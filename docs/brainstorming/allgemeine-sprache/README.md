@@ -9,7 +9,7 @@ Das [[PRD]] misst an ihnen ([[ADR-0120]] Satz 5). Gezählt wird so:
 - Verbietet eine entschiedene Regel, wie ein Programm hier steht, wird es umgeschrieben, und die Zeile unten nennt die Regel.
 - Um einen Teil zu umgehen, der noch fehlt, wird kein Programm umgeschrieben.
 
-Kein `check` rechnet sie nach; sie liegen nicht im Ordner des Korpus. Die Spalte rechts ist der Stand vom 22.12.2026 auf `main` bei `bc2cdbd`: **3 von 20**. Am 23.12.2026 hat das Paket „Dateien, Filme und Uhrzeit“ ([[ADR-0133]]) fünf Programme umgeschrieben, `g09`, `i02`, `i03`, `i04` und `i08`; ihre Zeilen sagen, was das Modell seither sagt, gemessen im Zweig des Pakets, auf dem auch „Text und Daten“ und „Geräte und Ausgänge“ liegen; dort rechnen **10 von 20**.
+Kein `check` rechnet sie nach; sie liegen nicht im Ordner des Korpus. Die Spalte rechts ist der Stand vom 22.12.2026 auf `main` bei `bc2cdbd`: **3 von 20**. Am 23.12.2026 hat das Paket „Dateien, Filme und Uhrzeit“ ([[ADR-0133]]) fünf Programme umgeschrieben, `g09`, `i02`, `i03`, `i04` und `i08`; ihre Zeilen sagen, was das Modell seither sagt, gemessen im Zweig des Pakets, auf dem auch „Text und Daten“, „Operatoren mit Zustand“ und „Geräte und Ausgänge“ liegen; dort rechnen **11 von 20**, und mit `i02` und `i03` wären es 13, stünde die Größe des Ausgangs fest.
 
 | Datei | Was es tut | Was das Modell sagt |
 | --- | --- | --- |
@@ -26,8 +26,8 @@ Kein `check` rechnet sie nach; sie liegen nicht im Ordner des Korpus. Die Spalte
 | `g11-dreigewinnt` | der Gewinner bei Drei gewinnt | hält: `at` |
 | `g12-snake` | Snake mit Tasten | `E-MUSTER-01`: Ein Text ist kein Muster; muss umgeschrieben werden. Hält außerdem an der Tastatur |
 | `i01-mikro-licht` | ein Mikrofon macht das Licht heller | hält: Mikrofon, DMX, `rms`, `smooth` |
-| `i02-diashow` | eine Diashow aus einem Ordner, mit Überblenden | hält: `mix` über Bildern |
-| `i03-sensor` | kommt jemand näher als 1 m, startet der Film | hält: `time-true`, `fill`. Der Film bekommt eine Zeit ([[FILE-01]]); `:restart` und `film.audio` gibt es nicht |
+| `i02-diashow` | eine Diashow aus einem Ordner, mit Überblenden | hält nur noch, weil niemand die Größe des Ausgangs nennt (Kasten `output-size` in [[67-rasters]]); mit einer Größe rechnet es |
+| `i03-sensor` | kommt jemand näher als 1 m, startet der Film | hält nur noch an der Größe des Ausgangs, wie `i02`. Der Film bekommt eine Zeit ([[FILE-01]]); `:restart` und `film.audio` gibt es nicht |
 | `i04-uhr` | eine Infotafel mit Uhrzeit und Terminen aus einer Datei | hält: Schrift. Ein `File` braucht `:else` ([[FILE-42]]), `wall-clock` steht ohne Klammern ([[TIME-22]]) |
 | `i05-abstimmung` | eine Abstimmung über eine Webseite, als Balken | hält: Webseite, `at!`, `bars`, `output` |
 | `i06-boden` | ein Tracker über OSC, um jede Person wächst ein Kreis | `E-AUFRUF-01`: `vec3` nimmt drei Zahlen, keinen `Vec2` und eine Zahl, und `draw` zeichnet ein Netz, keine Liste mit einer Funktion; muss umgeschrieben werden. Hält außerdem an OSC, `circle`, `output` |
