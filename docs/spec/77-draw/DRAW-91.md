@@ -58,16 +58,16 @@ Ebenso ein Record, der nur `color` hat, in das Ziel eines `draw` mit `:depth tru
 
 `draw-strokes` hat `:into` wie `draw` ([[DRAW-54]]); dort gilt dasselbe.
 
-Aus einer Zelle sieht der Prüfer das Ziel nicht ([[DRAW-92]], [[DRAW-93]]); wo der Wert dann nicht passt, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]):
+Ebenso, wo das Ziel aus einer Zelle kommt ([[DRAW-92]], [[DRAW-93]]):
 
-```fuga clean open=raster-signatures size=2x2
+```fuga finding=E-ZEICHNEN-08@2 size=2x2
 (let [z (prev z (generate (rel 1.0) (fn [p] 0.5)))]
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
 ```
 
-Auch wo erst der Lauf sagt, ob ein `draw` im Ziel `:depth true` hat, sieht er es nicht:
+Wo erst der Lauf sagt, ob ein `draw` `:depth true` hat, sagt kein Text, welche Felder das Ziel hat, und das Modell hält an ([[NR-150]]):
 
-```fuga clean open=raster-signatures size=2x2
+```fuga clean open=NR-150 size=2x2
 (let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
       an true
       z (draw m :depth an :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]
@@ -81,43 +81,52 @@ Passt er, rechnet es:
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into z :fragment (fn [f i] 1.0)))
 ```
 
+Auch ein Raster aus Records ist ein Record aus Rastern ([[RASTER-08]]). Ein Record mit einem Teil seiner Felder mischt in diese, `b` bleibt, und das Ergebnis ist wieder ein Raster aus `Lage`, wie das Ziel ([[DRAW-22]]):
+
+```fuga clean value=2x2[1.0;0.6875|0.6875;0.5] size=2x2
+(defrecord Lage (a Float) (b Float))
+(defrecord Nur (a Float))
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (generate (rel 1.0) (fn [p] (Lage :a 0.5 :b p.uv.x)))
+      y (draw m :into z :fragment (fn [f i] (Nur :a 1.0)))]
+  y.a)
+```
+
+```fuga clean value=gpu[0.75] size=2x2
+(defrecord Lage (a Float) (b Float))
+(defrecord Nur (a Float))
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (generate (rel 1.0) (fn [p] (Lage :a 0.5 :b p.uv.x)))
+      y (draw m :into z :fragment (fn [f i] (Nur :a 1.0)))
+      t (texel y (ivec2 1 1))]
+  t.b)
+```
+
+```fuga clean value=2x2[1.0;0.84375|0.53125;0.75] size=2x2
+(defrecord Lage (a Float) (b Float))
+(defrecord Nur (a Float))
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (generate (rel 1.0) (fn [p] (Lage :a 0.5 :b p.uv.x)))
+      y (draw m :into z :fragment (fn [f i] (Lage :a 1.0 :b 1.0)))]
+  y.b)
+```
+
 ## Modell
 
 ```python
-def into_fields(fields, drawn, node):
+def into_fields(fields, drawn):
     """The fields of the target from :into that the value of :fragment mixes into, with their kinds: each field of a
     record into the field of its name, a Color into the field color of a record of rasters, any other value into the
-    raster. Where they do not fit, the checker did not see it (DRAW-92, DRAW-93), and the model stops (box
-    raster-signatures)."""
-    if None in drawn and None not in fields and drawn[None] == 'Color':
-        drawn = {'color': 'Color'}
-    if not all(name in fields and same_kind(fields[name].texels[0], kind) for name, kind in drawn.items()):
-        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line}: der Wert von :fragment passt nicht zum Ziel')
-    return drawn
+    raster."""
+    return {'color': 'Color'} if None in drawn and None not in fields else drawn
 
 
-def same_kind(value, kind):
-    return isinstance(kind, tuple) if isinstance(value, Case) else not isinstance(kind, tuple) and kind_of(value) == kind
-
-
-def target_shown(z, facts, t, visited=()):
-    """The target from :into as the text shows it: of a record of rasters its fields with their types, of a raster that
-    is no record the type of its texels; None where the text does not show it. It follows a name a let binds, the
-    :into of a draw, and the delegate of generate."""
-    e = bound_expression(z, facts) if is_name(z) else as_read(z, facts)
-    head = None if e is None or e.path in visited else built_in(e, facts)
-    if head == 'generate':
-        return generated(e, facts, t) if raster_type(generated(e, facts, t), t) else None
-    if head not in ('draw', 'draw-strokes') or call_parts(e) is None:
-        return None
-    options, value = call_parts(e)[1], next((v for n, v in drawn_values(facts) if n is e), None)
-    if ':into' in options:
-        return target_shown(options[':into'], facts, t, visited + (e.path,))
-    depth = options.get(':depth')
-    if value is None or depth is not None and text_of(depth) not in ('true', 'false'):
-        return None
-    fields = fields_drawn(value, t)
-    if depth_true(e):
-        return {'depth': FLOAT} | {'color' if name is None else name: typ for name, typ in fields.items()}
-    return fields if fields_in(seen(value, t), t) is not None else fields[None]
+def target_shown(z, facts, t):
+    """The target from :into: of a record of rasters its fields with their types, of a raster that is no record the type
+    of its texels; None where it is no target, which has its finding (target_type)."""
+    whole = final_type(z, t)
+    if not shape(whole):
+        return layers_in(whole)
+    fields = fields_drawn(whole.args[0], t)
+    return fields.get(None, fields)
 ```

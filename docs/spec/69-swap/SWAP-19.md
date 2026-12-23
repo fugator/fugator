@@ -28,6 +28,36 @@ Ein `let`, dessen `x` kein `prev` liest, hält für `x` keine Zelle ([[SWAP-12]]
 (+ (let [x 5] x) (let [x (+ (prev x 0) (* 2 1))] x))
 ```
 
+Ebenso ein Parameter, den in Fassung B kein `prev` mehr liest. Seine Zelle übernimmt das `let`, das `x` an derselben Stelle bindet:
+
+```fuga clean value=10,20,20,210,400
+(defop f [(x Int)] -> Int (+ x (prev x 0)))
+(f 10)
+;; === swap 3
+(defop f [(x Int)] -> Int (let [x (* 20 x)] (+ x (prev x 0))))
+(f 10)
+```
+
+Halten beide eine Zelle, der Parameter und ein `let`, bleibt jeder seine: Der Körper hat nur einen Parameter `x`, und das `let` findet das `let`:
+
+```fuga clean value=0,21,32,403,504
+(defop f [(x Int)] -> Int (+ (prev x 0) (let [x (+ x 1)] (* 10 (prev x 0)))))
+(let [t (+ (prev t 0) 1)] (f t))
+;; === swap 3
+(defop f [(x Int)] -> Int (+ (prev x 0) (let [x (+ x 1)] (* 100 (prev x 0)))))
+(let [t (+ (prev t 0) 1)] (f t))
+```
+
+Hält in Fassung B statt des Parameters ein zweites `let` eine Zelle `x`, findet der Parameter nichts von seiner Art, und ohne `confirm` lehnt der Swap ab ([[SWAP-12]]); Fassung A rechnet weiter:
+
+```fuga clean value=0,21,32,43,54
+(defop f [(x Int)] -> Int (+ (prev x 0) (let [x (+ x 1)] (* 10 (prev x 0)))))
+(let [t (+ (prev t 0) 1)] (f t))
+;; === swap 3
+(defop f [(x Int)] -> Int (+ (let [x (+ x 1)] (* 10 (prev x 0))) (let [x (* 2 x)] (* 100 (prev x 0)))))
+(let [t (+ (prev t 0) 1)] (f t))
+```
+
 Zwei `if` nebeneinander, jedes mit einem `(entered?)` in seinem Zweig; der Swap stellt sie um. Ohne ihre Zahlen sehen beide gleich aus, `(if (< _ t) …)`; nach der Reihenfolge bekommt das erste in B den Zustand des ersten in A, und das zweite, `(< 0 t)`, den eines Zweigs, der nie lief, und tritt in Tick 4 noch einmal ein:
 
 ```fuga clean value=100,1,1,100,1,1001,3
@@ -273,7 +303,7 @@ def twins(p):
     old, new = ([((kind, s.labels, p.bound(s, body)), s) for s in body.spots for kind in kinds(s, body.side)] for body in (p.old, p.new))
     alike = {x[0] for forms in (old, new) for x in forms if sum(x[0] == y[0] for y in forms) > 1}
     many = {x[1]: x for x in old + new if x[0] in alike and head_of(x[1].node) in HOLDING}
-    return many, assigned(old, new, by_text(lambda x, pairs: home(x[1].around, many, pairs)))
+    return many, mated(p, old, new, lambda x, pairs: home(x[1].around, many, pairs))
 
 
 def twin(kind, s, p):

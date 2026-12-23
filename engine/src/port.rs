@@ -15,12 +15,15 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::Value;
 use crate::column::{Column, Data};
+use crate::compute::{self, Side};
 use crate::effect::{Goal, SIGNATURES};
 use crate::island::{Clock, Island};
 use crate::kernel::Device;
+use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Declared, Scoped};
+use crate::scope::{Declared, Role, Scoped};
 use crate::source::Sources;
+use crate::stored::{Declarations, SHAPES, Store};
 
 /// The questions of the model that stop a run: a start value that changes, an island on the sample
 /// clock that reads its own output, a `prev` that carries events, `port` at a trigger, `:all` at a
@@ -33,10 +36,10 @@ pub(crate) const ALL_AT_A_CONTROL: &str = "NR-75";
 /// The reason to stop at an `:offset` of more samples than the engine counts.
 const FAR: &str = "later events than the engine counts";
 /// The reason to stop where more than [`MOST_LETTERS`] messages are on their way.
-const MANY_LETTERS: &str = "more messages than the engine keeps";
+pub(crate) const MANY_LETTERS: &str = "more messages than the engine keeps";
 /// How many messages a run keeps at most (ADR-0053 sentence 5): those of the ticks that begin at one
 /// time and those that some tick may still read.
-const MOST_LETTERS: usize = 1 << 20;
+pub(crate) const MOST_LETTERS: usize = 1 << 20;
 
 /// The reason to stop where only the types of the ports, or of what stands under `:init` in the head
 /// of an island, show an error: the model does not see them yet (#356).
@@ -221,6 +224,7 @@ pub(crate) struct Outside {
     /// What stands under `:init` in the heads of the islands, in reading order.
     pub(crate) heads: Vec<usize>,
     pub(crate) sources: Sources,
+    pub(crate) stored: Declarations,
 }
 
 impl Outside {
@@ -262,6 +266,12 @@ impl Outside {
         matches!(source, "main" | "show") || self.islands.iter().any(|i| i.name == source)
     }
 
+    /// Whether a Control or a trigger has this name, an output of `show` (PORT-26).
+    pub(crate) fn is_of_the_show(&self, port: &str) -> bool {
+        let mut outputs = self.outputs.iter();
+        outputs.any(|output| output.owner == Owner::Show && output.name == port)
+    }
+
     /// Whether an island has this name, also one that is not written as one.
     pub(crate) fn is_written(&self, name: &str) -> bool {
         self.written.contains(name)
@@ -276,6 +286,29 @@ impl Outside {
     /// The island whose `defisland` this is.
     pub(crate) fn island_at(&self, node: usize) -> Option<usize> {
         self.islands.iter().position(|island| island.node == node)
+    }
+
+    /// The name by which others read what this one sends.
+    fn name_of(&self, owner: Owner) -> &str {
+        match owner {
+            Owner::Main => "main",
+            Owner::Show => "show",
+            Owner::Island(k) => &self.islands[k].name,
+            // Its name is that of the declaration, but nothing it sends is a message of the run.
+            Owner::Device => "",
+        }
+    }
+
+    /// Who computes under this name.
+    fn owner_of(&self, name: &str) -> Option<Owner> {
+        match name {
+            "main" => Some(Owner::Main),
+            "show" => Some(Owner::Show),
+            _ => {
+                let island = self.islands.iter().position(|island| island.name == name);
+                island.map(Owner::Island)
+            }
+        }
     }
 
     /// The output of this name of this island itself.
@@ -303,11 +336,23 @@ struct Letter {
     value: Value,
 }
 
+/// Messages by the names of the island and the output that had them, and start values by the name
+/// of the island and the places that led to their reader.
+#[derive(Clone, Debug, Default)]
+struct Gone {
+    outputs: HashSet<(String, String)>,
+    starts: HashSet<(String, Vec<Vec<usize>>)>,
+}
+
 /// What a run keeps of the ports: the messages of each output that may still be read, in the order
-/// they were sent, and the start value each reader read first.
+/// they were sent, and the start value each reader read first; and what the `Stored` hold.
 pub(crate) struct Post {
     letters: Vec<VecDeque<Letter>>,
     starts: HashMap<(Owner, Vec<usize>, usize), Value>,
+    /// What the `Stored` hold.
+    pub(crate) store: Store,
+    /// What found no place in the program at a swap, and may in one to come.
+    gone: Gone,
     /// The latest `:offset` of the program.
     latest: u64,
     /// How many messages it holds, and at how many it looks next for some to drop.
@@ -324,6 +369,8 @@ impl Post {
         Ok(Post {
             letters: vec![VecDeque::new(); scoped.outside.outputs.len()],
             starts: HashMap::new(),
+            store: Store::default(),
+            gone: Gone::default(),
             latest,
             held: 0,
             full: 0,
@@ -354,23 +401,145 @@ impl Post {
     /// whether it reads it or not. It looks only once there are twice as many as it left, so that
     /// a run looks at each message a few times.
     pub(crate) fn forget(&mut self, islands: impl Fn() -> Vec<(Clock, u64)>) {
-        if self.held < self.full {
+        if self.held + self.store.len() < self.full {
             return;
         }
         let islands = islands();
+        let behind = |sent: i128, leaves: i128| {
+            islands.iter().all(|&(clock, begun)| {
+                let offset = self.latest.max(clock.block());
+                clock.arrival(sent, leaves, offset) < begun
+            })
+        };
         for letters in &mut self.letters {
-            let behind = |letter: &Letter| {
-                islands.iter().all(|&(clock, begun)| {
-                    let offset = self.latest.max(clock.block());
-                    clock.arrival(letter.sent, letter.leaves, offset) < begun
-                })
-            };
-            while letters.get(1).is_some_and(behind) {
+            while (letters.get(1)).is_some_and(|letter| behind(letter.sent, letter.leaves)) {
                 letters.pop_front();
             }
         }
+        self.store.forget(behind);
         self.held = self.letters.iter().map(VecDeque::len).sum();
-        self.full = 2 * self.held + self.letters.len();
+        self.full = 2 * (self.held + self.store.len()) + self.letters.len() + 1;
+    }
+}
+
+/// What a swap does with what goes in and out (`69-swap`).
+impl Post {
+    /// A message keeps the type of its port (box `shapes`).
+    pub(crate) fn fits(&self, sides: [Side<'_>; 2]) -> Result<(), &'static str> {
+        let [old, new] = sides.map(|side| &side.scoped.outside);
+        for (from, letters) in old.outputs.iter().zip(&self.letters) {
+            let to = new.output(old.name_of(from.owner), &from.name);
+            let Some(to) = to.filter(|_| !letters.is_empty()) else {
+                continue;
+            };
+            let to = &new.outputs[to];
+            let types = match (from.owner, to.owner) {
+                (Owner::Show, Owner::Show) => continue,
+                (Owner::Main, Owner::Main) => from.first.zip(to.first).map(|(a, b)| [a, b]),
+                (Owner::Island(a), Owner::Island(b)) => {
+                    let entry = |of: &Outside, island: usize| {
+                        let mut entries = of.islands[island].outputs.iter();
+                        entries.find(|entry| entry.word == from.name).map(|e| e.of)
+                    };
+                    let nodes = entry(old, a).zip(entry(new, b)).map(|(a, b)| [a, b]);
+                    if let Some([a, b]) = nodes {
+                        let same = sides[0].tree.text(a) == sides[1].tree.text(b);
+                        if !same || from.events != to.events {
+                            return Err(SHAPES);
+                        }
+                        if is_defined_alike(sides, [from.element, to.element]) {
+                            continue;
+                        }
+                    }
+                    None
+                }
+                _ => None,
+            };
+            // Here the model does not say what the type is, or not that it is another one.
+            match types.map(|types| compute::same_type(sides, types, false)) {
+                Some(same) if from.events == to.events => match same? {
+                    true => {}
+                    false => return Err(SHAPES),
+                },
+                _ => return Err(FAULT),
+            }
+        }
+        Ok(())
+    }
+
+    /// The messages on their way still arrive, the start values stay what they were at first, and
+    /// what the `Stored` hold stays there.
+    pub(crate) fn take_over(
+        &mut self,
+        mut before: Post,
+        [old, new]: [Side<'_>; 2],
+    ) -> Result<(), &'static str> {
+        let [here, there] = [old, new].map(|side| &side.scoped.outside);
+        self.store = before.store;
+        self.gone = before.gone;
+        let is_back = |(island, name): &(String, String)| there.output(island, name).is_some();
+        if self.gone.outputs.iter().any(is_back) {
+            return Err(FAULT);
+        }
+        for (from, letters) in here.outputs.iter().zip(&mut before.letters) {
+            let island = here.name_of(from.owner);
+            match there.output(island, &from.name) {
+                _ if letters.is_empty() => {}
+                Some(to) => self.letters[to] = std::mem::take(letters),
+                None => {
+                    let name = (island.to_string(), from.name.clone());
+                    self.gone.outputs.insert(name);
+                }
+            }
+        }
+        self.held = self.letters.iter().map(VecDeque::len).sum();
+        let reader = |island: &str, places: &[Vec<usize>]| {
+            let owner = there.owner_of(island)?;
+            let nodes = places.iter().map(|place| new.tree.at(place));
+            let mut calls = nodes.collect::<Option<Vec<usize>>>()?;
+            let read = calls.pop()?;
+            let roles = &new.scoped.roles;
+            let is_way = calls.iter().all(|&k| matches!(roles[k], Role::Call { .. }))
+                && there.reads.iter().any(|of| of.node == read);
+            is_way.then_some((owner, calls, read))
+        };
+        let is_back =
+            |(island, places): &(String, Vec<Vec<usize>>)| reader(island, places).is_some();
+        if self.gone.starts.iter().any(is_back) {
+            return Err(FAULT);
+        }
+        for ((owner, calls, read), value) in before.starts {
+            let island = here.name_of(owner);
+            let nodes = calls.iter().chain([&read]);
+            let places: Vec<Vec<usize>> = nodes.map(|&node| old.tree.place(node)).collect();
+            match reader(island, &places) {
+                Some(key) => {
+                    self.starts.insert(key, value);
+                }
+                None => {
+                    self.gone.starts.insert((island.to_string(), places));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The last message that a run holds of an output.
+    pub(crate) fn last(&self, output: usize) -> Option<&Value> {
+        self.letters[output].back().map(|letter| &letter.value)
+    }
+}
+
+/// Whether two types of ports with one name are defined alike.
+fn is_defined_alike(sides: [Side<'_>; 2], [old, new]: [Element; 2]) -> bool {
+    match (old, new) {
+        (Element::Defined(a), Element::Defined(b)) => {
+            sides[0].definitions(&[a]) == sides[1].definitions(&[b])
+        }
+        (Element::Other | Element::Defined(_), _) | (_, Element::Other | Element::Defined(_)) => {
+            false
+        }
+        _ => true,
     }
 }
 
@@ -419,7 +588,13 @@ impl Read {
 /// The tick of an island that computes.
 pub(crate) struct Turn<'r> {
     pub(crate) owner: Owner,
+    /// The name of the island.
+    pub(crate) name: &'r str,
     pub(crate) k: u64,
+    /// How many ticks of the island in this run come before it (RAND-03).
+    pub(crate) since: u64,
+    /// The number of the run among those of the block (ID-03).
+    pub(crate) run: u32,
     pub(crate) clock: Clock,
     /// It computes on the sample clock.
     pub(crate) samples: bool,
@@ -436,7 +611,10 @@ impl<'r> Turn<'r> {
     pub(crate) fn of_show(post: &'r mut Post) -> Self {
         Turn {
             owner: Owner::Show,
+            name: "show",
             k: 0,
+            since: 0,
+            run: 0,
             clock: Clock::SHOW,
             samples: false,
             exact: false,

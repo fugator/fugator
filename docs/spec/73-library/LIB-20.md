@@ -41,6 +41,12 @@ Die 16 ist eine `Float` ([[NUM-08]]):
 (sqrt 0.25)
 ```
 
+Das Ergebnis ist eine `Float`:
+
+```fuga finding=E-TYP-09@1
+(if (sqrt 4.0) 1 2)
+```
+
 ## Modell
 
 ```python

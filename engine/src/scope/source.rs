@@ -10,6 +10,7 @@ use super::effect::{is_declaration, top_of};
 use super::port::{Paths, is_free};
 use super::{Context, Role, Scoped, Walk, finding};
 use crate::calls::LARGE;
+use crate::check::NUMBER_OF_FINDINGS;
 use crate::effect::head_of;
 use crate::leaf::{self, Kind};
 use crate::part;
@@ -80,7 +81,7 @@ impl<'a> Walk<'_, 'a> {
 
     /// A leaf that is a name.
     pub(super) fn name(&self, node: usize) -> Option<&'a str> {
-        self.leaf(node).filter(|t| leaf::kind(t) == Kind::Name)
+        self.tree.name(node)
     }
 
     /// `(Control name words…)`; none where it is not written so.
@@ -128,7 +129,10 @@ impl<'a> Walk<'_, 'a> {
             self.out.order.push(node);
             return;
         };
-        if !self.out.outside.sources.controls[control].known {
+        let of = &self.out.outside.sources.controls[control];
+        let typed = [of.default, of.slew];
+        let bounds = of.bounds.filter(|_| of.default.is_some());
+        if !of.known {
             self.open_in_a_line(node, part::LIBRARY);
         }
         let mut read = Vec::new();
@@ -145,6 +149,17 @@ impl<'a> Walk<'_, 'a> {
                 (_, Some(":default" | ":range" | ":slew")) => read.push(pair[1]),
                 _ => {}
             }
+        }
+        // The model gives no type to what stands behind a word for the second time, or in a
+        // `:range` that is no vector of two bounds beside a `:default`, and finds none there.
+        let typed: Vec<usize> = typed
+            .into_iter()
+            .flatten()
+            .chain(bounds.into_iter().flatten())
+            .collect();
+        let is_form = |k: &usize| matches!(self.tree.nodes()[*k].item, Item::Seq { .. });
+        if read.iter().any(|k| is_form(k) && !typed.contains(k)) {
+            self.unstated(part::LIBRARY);
         }
         self.children(node, &read, context);
     }
@@ -187,6 +202,7 @@ impl<'a> Walk<'_, 'a> {
             How::All => self.open(ALL_AT_A_CONTROL),
             How::Else(reason) => self.open(reason),
         }
+        self.beside_a_show(&name);
         let line = self.line(node);
         let outside = &self.out.outside;
         let mut found = Vec::new();
@@ -195,7 +211,7 @@ impl<'a> Walk<'_, 'a> {
             found.push(finding("E-QUELLE-03", line));
         }
         let output = outside.output("show", &name);
-        if output.is_none() {
+        if output.is_none() && !self.may_be_brought(node) {
             found.push(finding("E-PORT-03", line));
         }
         // PORT-30.
@@ -215,6 +231,15 @@ impl<'a> Walk<'_, 'a> {
             input: None,
         });
         self.start_value(node, options.init, context);
+    }
+
+    /// Stops where a Control or a trigger is read beside an island that the program calls `show`:
+    /// there the model finds none, though they are outputs of `show` all the same (PORT-26).
+    pub(super) fn beside_a_show(&mut self, port: &str) {
+        let outside = &self.out.outside;
+        if outside.is_written("show") && outside.is_of_the_show(port) {
+            self.unstated(part::FAULT);
+        }
     }
 
     /// Notes a reader. The first one of a Control without a `:default` gives it its type.
@@ -244,7 +269,7 @@ impl<'a> Walk<'_, 'a> {
         };
         let output = self.out.outside.sources.triggers.get(name).copied();
         // SRC-21.
-        if output.is_none() {
+        if output.is_none() && !self.may_be_brought(node) {
             let found = finding("E-QUELLE-03", self.line(node));
             self.out.repeated.push(found);
         }
@@ -273,10 +298,21 @@ impl<'a> Walk<'_, 'a> {
         named.extend(sources.declared.iter().map(|d| (d.0, d.1.as_str(), false)));
         named.sort_unstable();
         let mut found = Vec::new();
+        let mut both = false;
         for (k, &(node, name, island)) in named.iter().enumerate() {
-            // Of two islands ISLAND-16 speaks.
-            let other = |of: &&(usize, &str, bool)| of.1 == name && !(of.2 && island);
-            if named[..k].iter().find(other).is_some() {
+            // MOD-15; of two islands in one module ISLAND-16 speaks. MOD-16: in two modules both
+            // have it.
+            let module = self.modules.of(self.tree, node);
+            let same = |of: &&(usize, &str, bool)| of.1 == name && !(of.2 && island);
+            let elsewhere = |of: &(usize, &str, bool)| self.modules.of(self.tree, of.0) != module;
+            let is_first = !named[..k].iter().any(|of| of.1 == name && of.2);
+            let by_kind =
+                named[..k].iter().any(|of| same(&of)) || named.iter().filter(same).any(elsewhere);
+            let by_island =
+                island && is_first && named.iter().any(|of| of.1 == name && of.2 && elsewhere(of));
+            // Whether what both rules find is one finding or two, no rule says.
+            both |= by_kind && by_island;
+            if by_kind || by_island {
                 found.push(finding("E-NAME-02", self.line(node)));
             }
         }
@@ -295,6 +331,9 @@ impl<'a> Walk<'_, 'a> {
         }
         if paths.is_large() {
             self.unstated(LARGE);
+        }
+        if both {
+            self.unstated(NUMBER_OF_FINDINGS);
         }
         self.out.repeated.append(&mut found);
         for (node, reason) in open {

@@ -54,8 +54,8 @@ Weil das Modell dort anhält, kommt kein Befund dazu, der nur daraus folgt: Den 
 
 ```python
 def instance_type(typed, node, t):
-    """The i of the slots: an element of the list or the pool of :instances, the texel of a raster, whose type the
-    checker does not know (DRAW-28), and (nothing) without (DRAW-29). Events are a collection the sentence does not
+    """The i of the slots: an element of the list or the pool of :instances, the texel of a raster
+    (DRAW-28), and (nothing) without (DRAW-29). Events are a collection the sentence does not
     name; there the model stops (box signatures in 20-expressions)."""
     if ':instances' not in typed:
         return UNIT_TYPE
@@ -67,7 +67,7 @@ def instance_type(typed, node, t):
             leave_open(t.facts, 'signatures', f':instances in Zeile {node.line} sind Events')
             t.give_up(out)
             return
-        if whole.name in ('List', 'Pool'):
+        if whole.name in ('List', 'Pool', 'Texture', 'Volume'):
             t.becomes(whole.args[0], out, node)
             return
         if whole != ANY:

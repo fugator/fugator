@@ -121,6 +121,58 @@ fn an_unknown_part_fits_every_place_of_a_larger_value() {
     }
 }
 
+/// TYPE-06: an unknown part fits a parameter too, and what the `fn` does with it, as an argument of
+/// the right type does.
+#[test]
+fn an_unknown_part_fits_every_parameter() {
+    for unknown in UNKNOWN {
+        for wrong in WRONG {
+            for (body, fitting) in [
+                ("(hash k 1)", "2"),
+                ("(hash-float 1 k)", "true"),
+                ("(random k)", "1.5"),
+                ("(cycle now k)", "(seconds 1.5)"),
+                ("(count k)", "[1 2]"),
+                ("(for-each [x [1] :key k] x)", "2"),
+            ] {
+                let around = |of: &str| format!("(let [f (fn [k] {body}) a (f {of})] {wrong})");
+                same(&around(unknown), &around(fitting));
+            }
+        }
+    }
+}
+
+/// TYPE-13: where one use of a `fn` is given an unknown part and the other one a name whose type its
+/// body does not take, no rule says whether that is a finding (#447). So the engine gives none, in
+/// whichever order the two stand.
+#[test]
+fn a_name_beside_an_unknown_part_has_no_verdict() {
+    for (body, value) in [
+        ("(count k)", "1.5"),
+        ("(= k l)", "(nothing)"),
+        ("(>= k l)", "(new-id)"),
+        ("(mix k l 0.5)", "true"),
+        ("(hash k)", "(nothing)"),
+        ("(* k 2)", "true"),
+    ] {
+        for calls in [
+            "[(f r r) (f ? ?)]",
+            "[(f ? ?) (f r r)]",
+            "[(f r ?) (f ? r)]",
+        ] {
+            for unknown in UNKNOWN {
+                let calls = calls.replace('?', unknown);
+                let program = format!("(let [f (fn [k l] {body}) r {value}] {calls})");
+                let outcome = outcome(&program);
+                assert!(
+                    matches!(outcome, Outcome::Stop { .. }),
+                    "{program}: {outcome:?}"
+                );
+            }
+        }
+    }
+}
+
 /// TYPE-06, IFACE-09: a method in an instance may lack a parameter, which is an error; the engine
 /// gives it, and does not abort, whatever stands in the method.
 #[test]

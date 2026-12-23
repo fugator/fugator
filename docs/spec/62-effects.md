@@ -226,7 +226,7 @@ def type_when_effect(node, t):
     if len(args) != 2:
         t.miscalled(node, f'when mit {len(args)} Argumenten')
         return UNIT_TYPE
-    t.expect(BOOL, args[0], node.items[1], 'die Bedingung von when')
+    condition_type(args[0], node.items[1], 'die Bedingung von when', t)
     t.expect(UNIT_TYPE, args[1], node.items[2], 'die Wirkung von when')
     return UNIT_TYPE
 ```
@@ -431,6 +431,20 @@ AFTER.append(effect_where_no_effect)
 ```fuga clean open=effect-purity
 (let [a (prev a (do (emit 1) 0))]
   a)
+```
+
+Beide Delegates von `iterate-until` und der von `iterate-all`, auch wo ein `let` sie erst liefert:
+
+```fuga clean open=effect-purity
+(iterate-until 1 (let [u (send 1 -> aus)] (fn [x i] x)) (fn [x] true) :max 2)
+```
+
+```fuga clean open=effect-purity
+(iterate-until 1 (fn [x i] x) (let [u (send 1 -> aus)] (fn [x] true)) :max 2)
+```
+
+```fuga clean open=effect-purity
+(iterate-all 1 2 (let [u (send 1 -> aus)] (fn [x i] x)))
 ```
 
 Ebenso ein `output` im Körper eines `fn`:

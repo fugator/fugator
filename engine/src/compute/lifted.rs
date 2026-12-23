@@ -14,8 +14,12 @@ use crate::op::Op;
 
 /// The reason to stop where rasters of two sizes meet and only the tick says so. The expression fails
 /// then (RASTER-24), and no rule says what a program gives in which one does (box `failure` of
-/// `50-fn`).
-const SIZES: &str = "sizes that differ in a tick";
+/// `50-fn`). An `append` over them stops for it too: whether they are of one type, no rule says.
+pub(super) const SIZES: &str = "sizes that differ in a tick";
+
+/// The question of the model where one of them comes from a cell: whether it takes the size of the
+/// other (RASTER-58 to RASTER-60).
+const RESIZED: &str = "NR-84";
 
 /// What computes a texel from those of its arguments.
 #[derive(Clone, Copy)]
@@ -25,6 +29,25 @@ pub(super) enum Texel {
 }
 
 impl Walk<'_, '_, '_> {
+    /// A `select` over these arguments: over rasters one of its own (RASTER-35), over values on the GPU
+    /// one of them.
+    pub(super) fn compute_select(
+        &mut self,
+        instance: usize,
+        args: &[usize; 3],
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        let columns = args.map(|k| self.computed((instance, k)));
+        if columns.iter().any(|of| matches!(of.data, Data::Raster(_))) {
+            return self.compute_lifted(instance, Texel::Select, args, active);
+        }
+        let [condition, a, b] = columns;
+        let Data::Bool(condition) = &condition.data else {
+            unreachable!("the checker gives the condition of a select the type Bool")
+        };
+        Ok(Column::select(condition, Some(a), Some(b), &active))
+    }
+
     /// An operator or a `select` over these arguments, of which one is a raster.
     pub(super) fn compute_lifted(
         &mut self,
@@ -58,15 +81,19 @@ impl Walk<'_, '_, '_> {
         args: impl Iterator<Item = &'c Column>,
         lane: usize,
     ) -> Result<Extent, &'static str> {
-        let mut sizes = args.filter_map(|column| match &column.data {
-            Data::Raster(rasters) => Some(rasters[lane].size),
+        let rasters = args.filter_map(|column| match &column.data {
+            Data::Raster(rasters) => Some(&rasters[lane]),
             _ => None,
         });
-        let size = sizes.next().expect("one of them is a raster");
-        match sizes.all(|other| other == size) {
-            true => Ok(size),
-            false => Err(SIZES),
+        let rasters: Vec<&Raster> = rasters.collect();
+        let size = rasters.first().expect("one of them is a raster").size;
+        if rasters.iter().all(|other| other.size == size) {
+            return Ok(size);
         }
+        Err(match rasters.iter().any(|raster| raster.held) {
+            true => RESIZED,
+            false => SIZES,
+        })
     }
 }
 
@@ -100,7 +127,7 @@ fn lifted(of: Texel, args: &[&Column], lane: usize, size: Extent) -> Result<Rast
         }
     }
     let texels = Rc::new(texels.expect("a raster has a texel"));
-    Ok(Raster { size, texels })
+    Ok(Raster::new(size, texels))
 }
 
 /// The texels at these places of the raster that the column has in this lane, or its value there for

@@ -2,13 +2,14 @@
 //! checker finds on its head.
 //!
 //! The model is not determined at a word of the head that another package brings (ISLAND-12) and at
-//! the display clock with `:replicate :exact`.
+//! the display clock with `:replicate :exact`. A raster where the type of a port stands stops the
+//! engine for [`TYPE_AT_A_PORT`] (#356).
 
 use super::{Context, Role, Step, Walk, finding};
 use crate::check::LINE_OF_A_FINDING;
 use crate::island::{Clock, Island, MAX_DT, SECOND};
 use crate::leaf::{self, Kind};
-use crate::port::Entry;
+use crate::port::{Entry, TYPE_AT_A_PORT};
 use crate::read::{Bracket, Item};
 
 /// The box of the model at what several machines make of an island.
@@ -222,6 +223,12 @@ impl Walk<'_, '_> {
             .any(|entry| self.line(entry.node) != self.line(entry.name))
         {
             self.unstated(LINE_OF_A_FINDING);
+        }
+        // What is no type at a port has no finding, and yet the model sees a raster there (#356).
+        let mut types = island.inputs.iter().chain(&island.outputs);
+        let on_the_gpu = |k| matches!(self.leaf(k), Some("rel" | "generate" | "readback"));
+        if types.any(|entry| (entry.of..self.out.ends[entry.of]).any(on_the_gpu)) {
+            self.unstated(TYPE_AT_A_PORT);
         }
         // ISLAND-31.
         if !island.exact && SECOND * island.clock.step > MAX_DT * island.clock.rate {

@@ -255,3 +255,38 @@ fn no_declaration_aborts_the_engine() {
         }
     }
 }
+
+/// ADR-0053 sentence 5: neither does a form that is not written as one, wherever a Control names
+/// what it computes, in the declaration itself or in a definition it calls.
+#[test]
+fn no_broken_form_in_a_control_aborts_the_engine() {
+    for form in [
+        "(prev)",
+        "(let)",
+        "(if)",
+        "(fn)",
+        "(match)",
+        "(for-each)",
+        "(+)",
+        "(reset-when)",
+    ] {
+        for words in [
+            format!(":slew {form}"),
+            format!(":default {form}"),
+            format!(":default 0.5 :slew {form}"),
+            format!(":default 0.5 :range [0 {form}]"),
+            format!(":default 0.5 :range [{form} 1] :slew 0.1"),
+            format!(":default {form} :range [0 1]"),
+            ":default (f) :range [0 1]".to_string(),
+        ] {
+            for text in [
+                format!("(Control c {words})\n1"),
+                format!("(defop f [] -> Float {form})\n(Control c {words})\n(control c)"),
+                format!("(defop f [] -> Float 1.0)\n(Control c {words})\n{form}"),
+            ] {
+                let outcome = run(&Program::new(&text), &Recording::ticks(TICKS));
+                assert!(!matches!(outcome, Outcome::Values { .. }), "{text}");
+            }
+        }
+    }
+}

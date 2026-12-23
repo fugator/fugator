@@ -73,5 +73,5 @@ def unequal_type(args, node, t):
 
 @form('not=')
 def eval_not_equal(node, env, run):
-    return not is_equal(*library_values('not=', node, env, run))
+    return not is_equal(*library_values(node, env, run))
 ```

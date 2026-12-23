@@ -10,10 +10,12 @@ use std::rc::Rc;
 
 use super::cells::Key;
 use super::each::Each;
+use super::lifted::SIZES;
 use super::{Task, Walk};
 use crate::arithmetic;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Lists, Piece, Place, Pools, one_after_the_other};
+use crate::scope::RASTER_TYPES;
 
 /// How many steps one tick makes before the engine stops, and how many elements its lists have
 /// together. A short program can ask for more than any computer does. To look at an element is a
@@ -24,7 +26,7 @@ pub(super) const EXPRESSION: usize = 256;
 const MOST_ELEMENTS: usize = 1 << 24;
 
 /// The reasons to stop at more.
-const STEPS: &str = "more steps than the engine counts";
+pub(super) const STEPS: &str = "more steps than the engine counts";
 const ELEMENTS: &str = "more elements than the engine counts";
 
 /// An operation that calls a function, or a `for-each`, begun and not computed yet.
@@ -36,6 +38,12 @@ pub(super) enum Loop {
         /// The pools whose elements these are, if it goes over one.
         pools: Option<Pools>,
         /// How many elements there are, each a lane of the call.
+        calls: usize,
+    },
+    /// A `retain`: the key of each element is one lane of the call.
+    Retain {
+        active: Vec<bool>,
+        lists: Lists,
         calls: usize,
     },
     /// A `pool`: how many places it has in each lane, and for how many of them a function gives
@@ -186,13 +194,17 @@ impl Walk<'_, '_, '_> {
         let (instance, _) = at;
         match self.loops.get(&at) {
             None => Task::each(instance, nodes, active),
-            Some(Loop::Filter { calls: 0, .. } | Loop::Pool { calls: 0, .. }) => Vec::new(),
+            Some(
+                Loop::Filter { calls: 0, .. }
+                | Loop::Retain { calls: 0, .. }
+                | Loop::Pool { calls: 0, .. },
+            ) => Vec::new(),
             Some(Loop::Steps(Steps { call: None, .. })) => Vec::new(),
             Some(Loop::Each(_)) => unreachable!("an operation is no for-each"),
             Some(Loop::Steps(steps)) => self.needs_of_the_applied(at, &steps.running),
-            Some(Loop::Filter { calls, .. } | Loop::Pool { calls, .. }) => {
-                self.needs_of_the_applied(at, &vec![true; *calls])
-            }
+            Some(
+                Loop::Filter { calls, .. } | Loop::Retain { calls, .. } | Loop::Pool { calls, .. },
+            ) => self.needs_of_the_applied(at, &vec![true; *calls]),
         }
     }
 
@@ -206,9 +218,8 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<bool, &'static str> {
         let (instance, _) = at;
-        let option = options.first().map(|&(_, value)| value);
-        let missing = |&k: &usize| !self.has((instance, k), active);
-        if args.iter().chain(&option).any(missing) {
+        let mut given = options.iter().map(|(_, value)| value).chain(args);
+        if given.any(|&k| !self.has((instance, k), active)) {
             return Ok(false);
         }
         let arg = |k: usize| (instance, args[k]);
@@ -216,7 +227,12 @@ impl Walk<'_, '_, '_> {
             self.begin_filter(at, arg(0), arg(1), active)?;
             return Ok(true);
         }
-        let limit = option.map(|k| self.ints((instance, k)));
+        if of == Operation::Retain {
+            let key = self.option(options, ":key");
+            self.begin_retain(at, arg(0), (instance, key), active)?;
+            return Ok(true);
+        }
+        let limit = options.first().map(|&(_, k)| self.ints((instance, k)));
         let limited = |lane: usize, n: usize| limit.map_or(n, |limit| n.min(count(limit[lane])));
         let lanes = 0..active.len();
         let (lists, most) = match of {
@@ -275,20 +291,8 @@ impl Walk<'_, '_, '_> {
         let lists = self.elements_in(lists);
         let on = || (0..active.len()).filter(|&lane| active[lane]);
         let places = |lane| pools.as_ref().map_or(0, |pools| pools.places(lane).len());
-        self.more_elements(on().map(|lane| lists.length(lane) + places(lane)).sum())?;
-        let lanes: Vec<usize> = on()
-            .flat_map(|lane| vec![lane; lists.length(lane)])
-            .collect();
-        let pieces: Vec<Piece<'_>> = on().map(|lane| lists.piece(lane)).collect();
-        let elements = Data::joined(&pieces);
-        let calls = lanes.len();
-        if calls > 0 {
-            let functions = self.functions(keep);
-            let functions: Vec<Function> = lanes.iter().map(|&lane| functions[lane]).collect();
-            let all = vec![true; lanes.len()];
-            let given = vec![Column::new(elements, all.clone())];
-            self.apply(at, &functions, given, &all)?;
-        }
+        self.more_elements(on().map(places).sum())?;
+        let calls = self.call_with_each(at, &lists, keep, active)?;
         let active = active.to_vec();
         self.loops.insert(
             at,
@@ -300,6 +304,30 @@ impl Walk<'_, '_, '_> {
             },
         );
         Ok(())
+    }
+
+    /// Calls the functions at this place with each element of the lists, all at once: a lane of the
+    /// call for each element of the active lanes, in their order. Gives how many there are.
+    pub(super) fn call_with_each(
+        &mut self,
+        at: Key,
+        lists: &Lists,
+        functions: Key,
+        active: &[bool],
+    ) -> Result<usize, &'static str> {
+        let on = || (0..active.len()).filter(|&lane| active[lane]);
+        let calls = on().map(|lane| lists.length(lane)).sum();
+        self.more_elements(calls)?;
+        if calls > 0 {
+            let functions = self.functions(functions);
+            let of_each = on().flat_map(|lane| vec![functions[lane]; lists.length(lane)]);
+            let functions: Vec<Function> = of_each.collect();
+            let pieces: Vec<Piece<'_>> = on().map(|lane| lists.piece(lane)).collect();
+            let all = vec![true; calls];
+            let given = vec![Column::new(Data::joined(&pieces), all.clone())];
+            self.apply(at, &functions, given, &all)?;
+        }
+        Ok(calls)
     }
 
     /// A `pool` begins once its `:capacity` and its `:init` are computed.
@@ -362,6 +390,14 @@ impl Walk<'_, '_, '_> {
         let places = lengths.iter().flat_map(|&n| (0..n).map(place)).collect();
         let rings = vec![ring; active.len()];
         Column::new(Data::Pool(pools_of(lengths, places, values, rings)), active)
+    }
+
+    /// The value of an option that the operation needs.
+    fn option(&self, options: &[(usize, usize)], word: &str) -> usize {
+        let mut of = options
+            .iter()
+            .filter(|&&(k, _)| self.tree.leaf(k) == Some(word));
+        of.next().expect("the checker saw it").1
     }
 
     /// Goes on with a loop whose call is computed.
@@ -483,6 +519,12 @@ impl Walk<'_, '_, '_> {
         let (instance, id) = at;
         let option = options.first().map(|&(_, value)| (instance, value));
         let first = (instance, args[0]);
+        if of.is_aggregate()
+            && let Data::Raster(rasters) = &self.computed(first).data
+        {
+            let rasters = rasters.clone();
+            return self.aggregate_of_rasters(id, of, &rasters, active);
+        }
         Ok(match of {
             Operation::Range => {
                 let limit = option.map(|k| self.ints(k));
@@ -532,9 +574,21 @@ impl Walk<'_, '_, '_> {
                     .flat_map(|lane| [&both[0], &both[1]].map(|lists| lists.piece(lane)))
                     .collect();
                 let lists = Lists::of_lengths(lengths, Data::joined(&pieces));
+                // Whether rasters of different sizes are of one type, no rule says.
+                if let Data::Raster(rasters) = &*lists.of {
+                    let own = |&(from, length): &(usize, usize)| &rasters[from..from + length];
+                    let mut lanes = lists.spans.iter().map(own);
+                    if lanes.any(|own| own.iter().any(|raster| raster.size != own[0].size)) {
+                        return Err(SIZES);
+                    }
+                }
                 Column::new(Data::List(lists), active)
             }
             Operation::Filter => self.compute_filter(at),
+            Operation::Retain => {
+                let time = self.option(options, ":for");
+                self.compute_retain(at, (instance, time))?
+            }
             Operation::Fold
             | Operation::Iterate
             | Operation::IterateUntil
@@ -565,6 +619,10 @@ impl Walk<'_, '_, '_> {
             _ => {
                 let lists = self.elements_in(first);
                 let float = self.typed.floats[id];
+                let nothing = |lane: usize| active[lane] && lists.length(lane) == 0;
+                if self.typed.sums_on_the_gpu.contains(&id) && (0..active.len()).any(nothing) {
+                    return Err(RASTER_TYPES);
+                }
                 if of != Operation::Count {
                     let on = (0..active.len()).filter(|&lane| active[lane]);
                     self.more_steps(on.map(|lane| lists.length(lane)).sum())?;
@@ -700,7 +758,7 @@ impl Walk<'_, '_, '_> {
 
 /// An aggregate over the list of each lane (COLL-46). Over an empty list `sum` and `count` give 0,
 /// `any` false and `all` true (COLL-50); what the others give there has no meaning.
-fn aggregate(of: Operation, lists: &Lists, active: &[bool], float: bool) -> Data {
+pub(super) fn aggregate(of: Operation, lists: &Lists, active: &[bool], float: bool) -> Data {
     let lanes = 0..active.len();
     let on = |lane: usize| match active[lane] {
         true => lists.spans[lane],
