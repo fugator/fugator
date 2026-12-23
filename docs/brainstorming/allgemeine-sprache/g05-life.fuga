@@ -1,0 +1,12 @@
+;; Game of Life auf 5 x 5, ein Blinker
+(defop lebt [(feld (List Int)) (x Int) (y Int)] -> Int
+  (if (or (< x 0) (> x 4) (< y 0) (> y 4)) 0
+    (or-else (at feld (+ x (* y 5))) 0)))
+(defop schritt [(feld (List Int))] -> (List Int)
+  (for-each [z feld :index i]
+    (let [x (mod i 5)
+          y (/ i 5)
+          n (sum (for-each [d [[-1 -1] [0 -1] [1 -1] [-1 0] [1 0] [-1 1] [0 1] [1 1]]]
+                   (lebt feld (+ x (at! d 0)) (+ y (at! d 1)))))]
+      (if (or (= n 3) (and (= z 1) (= n 2))) 1 0))))
+(let [feld (schritt (prev feld [0 0 0 0 0  0 0 0 0 0  0 1 1 1 0  0 0 0 0 0  0 0 0 0 0]))] feld)

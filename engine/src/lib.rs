@@ -5,14 +5,23 @@
 //! engine cannot go on, it stops and names its reason; the list `conformance/stops.txt` says which
 //! issue brings each reason away.
 //!
-//! So far the engine only reads: a program that cannot be read gets `E-READ-01` where its line is
-//! sure, and every other stops at the first part of it that the engine cannot compute yet
-//! (`README.md` says in which order).
+//! So far the engine reads every program and computes those of values, calls of the eight
+//! operators, `let`, `do`, names, `if`, `prev`, `reset-when`, `every-when`, `every`,
+//! `pulse-every` and `(entered?)`: it checks them and computes `main` for each tick. A program
+//! that cannot be read gets `E-READ-01` where its line is sure, and every other stops at the first
+//! part of it that the engine cannot compute yet (`README.md` says in which order).
 
+mod arithmetic;
 mod block;
+mod check;
+mod column;
+mod compute;
+mod hints;
 pub mod leaf;
+mod op;
 mod part;
 pub mod read;
+mod scope;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
@@ -111,9 +120,21 @@ impl Finding {
     }
 }
 
-/// A value the engine computes. There is none yet.
+/// A value the engine computes. Two `Float` are equal here as IEEE 754 says, so that the values
+/// 0.0 and -0.0 are equal although their bits differ.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Value {}
+pub enum Value {
+    /// An `Int` (NUM-01).
+    Int(i32),
+    /// A `Float` (NUM-02).
+    Float(f32),
+    /// A `Bool`.
+    Bool(bool),
+    /// The characters of a string (READ-05, READ-10).
+    String(String),
+    /// A keyword as it is written, with its `:` (READ-03).
+    Keyword(String),
+}
 
 /// An effect of a tick. There is none yet.
 #[derive(Clone, Debug, PartialEq)]
@@ -122,8 +143,8 @@ pub enum Effect {}
 /// What one tick gives: the value of the program and its effects in their order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tick {
-    /// The value of the program in this tick.
-    pub value: Value,
+    /// The value of the program in this tick; none where `main` has no expression (TICK-04).
+    pub value: Option<Value>,
     /// The effects of this tick, in their order.
     pub effects: Vec<Effect>,
 }
@@ -154,7 +175,6 @@ pub enum Outcome {
 
 /// Reads, checks and computes a program for each tick of the recording.
 pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
-    let _ = recording;
     let text = program.text;
     if block::has_versions(text) {
         // Each version of the block is a program of its own (ADR-0076); what is checked between
@@ -168,20 +188,70 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
         Err(read::Failure::Unplaced) => stop(UNPLACED, Vec::new()),
         Err(read::Failure::Lines) => stop(LINES, Vec::new()),
         Ok(tree) => {
-            let reason = if block::has_modules(text) {
-                part::MODULES
-            } else if block::has_script(text) {
-                part::SOURCES
-            } else if tree.nodes().iter().any(
-                |node| matches!(node.item, read::Item::Leaf(leaf) if leaf::kind(leaf) == leaf::Kind::Beyond),
-            ) {
-                UNICODE
-            } else {
-                part::first(&tree)
+            let leaves = || {
+                tree.nodes().iter().filter_map(|node| match node.item {
+                    read::Item::Leaf(leaf) => Some(leaf),
+                    read::Item::Seq { .. } => None,
+                })
             };
-            stop(reason, Vec::new())
+            let lacked = if block::has_modules(text) {
+                Some(part::MODULES)
+            } else if block::has_script(text) {
+                Some(part::SOURCES)
+            } else if leaves().any(has_prefix) {
+                Some(part::MODULES)
+            } else if leaves().any(|leaf| leaf::kind(leaf) == leaf::Kind::Beyond) {
+                Some(UNICODE)
+            } else {
+                None
+            };
+            match lacked.map_or_else(|| scope::resolve(&tree), Err) {
+                Err(reason) => stop(reason, Vec::new()),
+                Ok(scoped) => checked_and_computed(&tree, &scoped, recording),
+            }
         }
     }
+}
+
+/// Whether a leaf is a name or a field path with a `/` in it, other than the operator `/`: such a
+/// name may carry the prefix of a module (`70-modules`).
+fn has_prefix(text: &str) -> bool {
+    matches!(leaf::kind(text), leaf::Kind::Name | leaf::Kind::FieldPath)
+        && text != "/"
+        && text.contains('/')
+}
+
+/// Checks a program of which the engine lacks no part and, without an error, computes it.
+fn checked_and_computed(
+    tree: &read::Tree<'_>,
+    scoped: &scope::Scoped,
+    recording: &Recording,
+) -> Outcome {
+    let checked = check::check(tree, scoped);
+    if let Some(reason) = checked.unstated {
+        return stop(reason, Vec::new());
+    }
+    let findings = checked.findings;
+    if findings.iter().any(Finding::is_error) {
+        return Outcome::Error { findings };
+    }
+    if let Some(reason) = checked.open {
+        return stop(reason, findings);
+    }
+    let mut ticks = Vec::new();
+    let mut cells = compute::Cells::default();
+    for input in recording.inputs() {
+        match input {
+            Input::Tick => match compute::tick(tree, scoped, &checked.floats, &mut cells) {
+                Ok(value) => ticks.push(Tick {
+                    value,
+                    effects: Vec::new(),
+                }),
+                Err(reason) => return stop(reason, findings),
+            },
+        }
+    }
+    Outcome::Values { findings, ticks }
 }
 
 fn unreadable(line: u32) -> Finding {
