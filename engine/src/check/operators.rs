@@ -94,8 +94,9 @@ impl Checker<'_, '_> {
     pub(super) fn of_the_eight(&mut self, id: usize, op: Op, args: &[(Type, usize)]) -> Type {
         if matches!(op, Op::Not | Op::Modulo) {
             let want = gives(op);
+            let hole = self.hole_among(args);
             self.each_is(want, args);
-            return self.hole_among(args).unwrap_or(want);
+            return hole.unwrap_or(want);
         }
         if let Some(hole) = self.hole_among(args) {
             return hole;
