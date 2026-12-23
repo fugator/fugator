@@ -124,6 +124,8 @@ fn check_twice(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         || second.findings != first.findings
         || second.typed.floats != first.typed.floats
         || !same_instances(scoped, &first, &second)
+        // The model carries a pool only where it sees the type of its elements.
+        || !first.untyped.is_disjoint(&second.over_pools)
         || outside
             .reads
             .iter()

@@ -1,11 +1,14 @@
 //! `random`, `new-id`, `id-of`, `event-id`, `hash` and `hash-float` (`75-identity`): the call sites
 //! (RAND-02), the hint on a function that makes something of its place and is called elsewhere
-//! (FN-20), and the one on a `new-id` without a salt in a function that an operator gets (ID-06).
+//! (FN-20), the one on a `new-id` without a salt in a function that an operator gets (ID-06), and a
+//! `random` that gives every texel the same (RAND-08).
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::{CORE_FORMS, FN_FINDINGS, RECORD_FINDINGS, Role, Scoped, Walk, finding};
+use super::{
+    CORE_FORMS, FN_FINDINGS, MANY_FINDINGS, RECORD_FINDINGS, Role, Scoped, Walk, finding,
+};
 use crate::identity::Maker;
 use crate::module::{self, Modules};
 use crate::part::FAULT;
@@ -14,6 +17,13 @@ use crate::read::{Item, Tree};
 /// The question of the model what names a branch of a `match` whose pattern is a name or holds
 /// another case: a call site under it has no text.
 const BRANCH_NAMES: &str = "NR-40";
+
+/// The box of the model where a salt in the delegate of a `generate` reads a name that something else
+/// than a `let` binds there: whether that brings the place of the texel, it does not follow (RAND-08).
+const SALT_READS: &str = "salt-reads";
+
+/// How many uses of names the engine looks at to find what the salts read.
+const MOST_READ: usize = 1 << 22;
 
 /// What stands for the name of such a branch; no name begins with a digit (READ-08).
 const NO_NAME: &str = "0";
@@ -82,6 +92,59 @@ pub(super) fn add(
     scoped.sites = sites(tree, modules, scoped);
     called_elsewhere(tree, scoped, hinted);
     without_a_salt(tree, scoped);
+    without_a_place(tree, scoped);
+}
+
+/// RAND-08: a `random` in the delegate of a `generate` of which no salt reads the first parameter of
+/// the delegate, there or over the names that a `let` binds in it.
+fn without_a_place(tree: &Tree<'_>, scoped: &mut Scoped) {
+    let mut uses: Vec<(usize, usize)> = Vec::new();
+    uses.extend(scoped.uses.iter().map(|used| (used.node, used.binding)));
+    uses.sort_unstable();
+    let roles = scoped.roles.iter().enumerate();
+    let random = roles.filter(|(_, role)| matches!(role, Role::Make(Maker::Random)));
+    let random: Vec<usize> = random.map(|(id, _)| id).collect();
+    let mut found = BTreeSet::new();
+    let mut looked_at = 0;
+    for &delegate in scoped.delegates.keys() {
+        let Role::Fn { params, .. } = &scoped.roles[delegate] else {
+            continue;
+        };
+        let inside = delegate..scoped.ends[delegate];
+        for &id in scoped.of_those_in(&random, delegate) {
+            let (mut place, mut unsure) = (false, false);
+            let mut seen = HashSet::new();
+            let mut todo = vec![id];
+            while let Some(node) = todo.pop() {
+                let first = uses.partition_point(|&(used, _)| used < node);
+                let read = uses[first..].iter();
+                for &(_, binding) in read.take_while(|&&(used, _)| used < scoped.ends[node]) {
+                    looked_at += 1;
+                    let of = &scoped.bindings[binding];
+                    if of.form() == delegate {
+                        place |= params.first() == Some(&of.name);
+                    } else if inside.contains(&of.form()) && seen.insert(binding) {
+                        match scoped.roles[of.form()].is_let() {
+                            true => todo.push(of.expression),
+                            false => unsure = true,
+                        }
+                    }
+                }
+                if looked_at > MOST_READ {
+                    scoped.unstated.get_or_insert(MANY_FINDINGS);
+                    return;
+                }
+            }
+            if !place && unsure {
+                scoped.open.get_or_insert(SALT_READS);
+            } else if !place {
+                found.insert(id);
+            }
+        }
+    }
+    let line = |id: usize| tree.nodes()[id].line;
+    let found = found.into_iter().map(|id| finding("E-ZUFALL-01", line(id)));
+    scoped.repeated.extend(found);
 }
 
 /// The call site of each call of `random`, `new-id` and an operator of the program, as a text

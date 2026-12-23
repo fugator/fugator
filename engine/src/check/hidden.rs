@@ -77,6 +77,11 @@ impl Checker<'_, '_> {
         self.hidden.unread.contains(&id)
     }
 
+    /// Whether the checker does not know the types of ports, and the program reads one.
+    pub(super) fn leaves_out_ports(&self) -> bool {
+        !self.hidden.readers.is_empty()
+    }
+
     /// Whether the checker does not know the types of ports, and a reader of one stands in the same
     /// form on the top level as this node: no type reaches further than such a form.
     pub(super) fn is_beside_a_reader(&self, id: usize) -> bool {
@@ -194,6 +199,12 @@ impl Checker<'_, '_> {
     /// Whether a reader has a part in the type of the node, while those of the ports are not known.
     pub(super) fn is_from_a_reader(&self, id: usize) -> bool {
         self.hidden.blurred.get(id).is_some_and(|&of| of)
+    }
+
+    /// Whether the node has no type of its own, as a reader stands in its form and has a part in it.
+    pub(super) fn is_untyped_by_a_reader(&self, id: usize) -> bool {
+        let typed = matches!(self.known[id].given, Given::Typed(_));
+        !typed && self.is_beside_a_reader(id) && self.is_from_a_reader(id)
     }
 
     /// Whether nothing in the type is left to be fixed.
