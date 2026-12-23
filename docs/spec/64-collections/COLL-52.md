@@ -26,7 +26,7 @@ Bei drei Elementen geht das dritte eine Stufe höher und wird zur Summe der erst
 (sum (list 100000000.0 -100000000.0 1.0))
 ```
 
-Über eine leere Sammlung ist die Summe 0 ([[COLL-50]]).
+Über eine leere Sammlung ist die Summe 0 ([[COLL-50]]), bei Vektoren und Farben 0 in jeder Komponente und jedem Kanal ([[COLL-72]]).
 
 ## Modell
 
@@ -38,9 +38,21 @@ def tree(values, combine):
     return values[0]
 
 
+def added(head, vs):
+    """The sum of these elements, which have one type (COLL-05). Where the checker does not see it (p, a port), the
+    model compares what it adds: a vector with other components, or a number, beside a vector is no list (COLL-71)."""
+    if any(type(v) in INSIDE for v in vs) and len({(type(v), *map(kind, INSIDE.get(type(v), lambda v: ())(v))) for v in vs}) > 1:
+        not_modelled('raster-signatures', f'{head} über ' + ' und '.join(show_value(v) for v in vs))
+    return tree(vs, lambda a, b: apply_operator('+', [a, b]))
+
+
 @form('sum')
 def eval_sum(node, env, run):
     vs, _ = aggregated(node, env, run)
-    zero = 0.0 if run.types[written(node.path)] == 'Float' else 0
-    return tree(vs, lambda a, b: apply_operator('+', [a, b])) if vs else zero
+    if vs:
+        return added('sum', vs)
+    typ = run.types[written(node.path)]
+    if typ not in SUMMED:
+        not_modelled('raster-signatures', f'sum über nichts in Zeile {node.line}: Den Typ der Elemente sieht der Prüfer nicht')
+    return SUMMED[typ]
 ```

@@ -29,6 +29,7 @@ class Var:
     of: object = None         # at a use of a name, the type in the type of the name that this one is a copy of (copied)
     by: object = None         # (the code, the expression, whether it is the type of the expression or the one expected there) of the place that fixed it, or fixed that it is a number (expect)
     left: str = None          # what leaves the type open where nothing fixes it: an empty value, a call or a parameter (LEFT_OPEN), or WAITS
+    added: object = None      # True: only a type of ADDED may stand for it: an element of sum or mean (COLL-71)
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,7 @@ class Con:
 
 INT, FLOAT, BOOL, STRING, KEYWORD, UNIT_TYPE, ID = (Con(n) for n in ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id'))
 ANY = Con('?')                # a hole, or what only the library knows: it fits every type and fixes none
+ADDED = [INT, FLOAT, ANY]     # what may stand for a type that is added; 73-library adds its own
 WAITS = 'waits'               # what comes of a type that is not known yet, such as its element: where nothing fixes that one, it alone is E-TYP-01
 LEFT_OPEN = ('empty', 'call', 'parameter')    # at which of them E-TYP-01 stands, the first kind first (TYPE-29)
 
@@ -77,7 +79,7 @@ def copied(typ, copies):
     """The type of a name for one of its uses: what is open in it is open here for itself until the uses meet (TYPE-02)."""
     typ = resolved(typ)
     if isinstance(typ, Var):
-        return copies.setdefault(typ, Var(typ.line, typ.number, of=typ))
+        return copies.setdefault(typ, Var(typ.line, typ.number, of=typ, added=typ.added))
     return Con(typ.name, tuple(copied(a, copies) for a in typ.args), typ.raster)
 
 
@@ -106,7 +108,9 @@ def joined(a, b, trail, holes):
     if isinstance(a, Var):
         if isinstance(b, Var) and a.number:
             bind(b, 'number', True, trail)                # what a stands for may only be a number too (NUM-08)
-        if occurs(a, b) or a.number and not isinstance(b, Var) and b not in (INT, FLOAT, ANY):
+        if isinstance(b, Var) and a.added:
+            bind(b, 'added', True, trail)                 # or only one of ADDED
+        if occurs(a, b) or isinstance(b, Con) and (a.number and b not in (INT, FLOAT, ANY) or a.added and b not in ADDED):
             return False
         bind(a, 'to', b, trail)
         bind(a, 'by', a.by or by, trail)                  # what stands for the type now knows the place that fixed it too
@@ -192,8 +196,8 @@ class Typing:
             self.bound.update({(b.place, b.index): b for b in self.facts.bindings})
         return self.bound.get((place, index))
 
-    def var(self, line, number=False, use=None, left=None):
-        v = Var(line, number, use, left=left)
+    def var(self, line, number=False, use=None, left=None, added=False):
+        v = Var(line, number, use, left=left, added=added)
         if left:
             self.vars.append(v)
         return v
