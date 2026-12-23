@@ -9,7 +9,7 @@ source: "korpus/befunde.md E17 Regel 10"
 
 > Kapazität wächst: Plätze bleiben (Ergänzung zu E11); schrumpft: Bestätigung bei Bestand.
 
-Aus E17 Regel 10, letzter Satz. E11 sagte „Kapazität fest (Änderung setzt zurück)“; nach F3 in kern 10.1 gilt E17. „Bestand“ ist alles nicht Flüchtige (`nd-abschluss.md`, Abschnitt 1), also jede Zelle auf der CPU ([[SWAP-12]]). Welche Kapazität ein Pool in einer Zelle nach dem Swap hat, sagt die `:capacity` des `pool`, aus dem er kommt, in der neuen Fassung. Aus 2 werden hier 4: Die zwei Teile behalten ihren Platz, und `append` füllt die neuen:
+Aus E17 Regel 10, letzter Satz. E11 sagte „Kapazität fest (Änderung setzt zurück)“; nach F3 in kern 10.1 gilt E17. „Bestand“ ist alles nicht Flüchtige (`nd-abschluss.md`, Abschnitt 1), also jede Zelle auf der CPU ([[SWAP-12]]). Welche Kapazität ein Pool in einer Zelle nach dem Swap hat, sagt die `:capacity` des `pool`, aus dem er kommt, in der neuen Fassung. Aus 2 werden hier 4: Die zwei Teile behalten ihren Platz, und `append` füllt die neuen. Leer sind die, weil der Pool kein `:init` hat ([[COLL-14]]); womit sie sonst beginnen, sagt [[SWAP-32]]:
 
 ```fuga clean value=<10|_>,<10|20>,<10|20>,<10|20|40|_>,<10|20|40|50>
 (let [t (+ (prev t 0) 1)
