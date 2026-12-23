@@ -135,7 +135,7 @@ MESSAGES['Folder'] = WRITES
 for kind in WRITES:
     LIBRARY_TYPES[kind] = Con(kind)
     TYPERS[kind], FORMS[kind] = type_to_write, eval_to_write
-    HOLDS[kind] = lambda value, args, holds, kind=kind: isinstance(value, ToWrite) and value.kind == kind
+    HOLDS[kind] = lambda value, args, holds, kind=kind: getattr(value, 'kind', None) == kind
 library_calls(*WRITES)
 
 
