@@ -32,12 +32,25 @@ Satz N16 zu P5 ([[ADR-0088]]), wie WGSL `clamp` beschreibt. Ist `lo` größer al
 (clamp 1 0 2 3)
 ```
 
+In einem `fn` warten die drei Werte zusammen, bis feststeht, ob ein Vektor darunter ist ([[LIB-14]], [[LIB-34]]). Passt einer nicht zu den anderen, ist es auch hier ein einziger Befund:
+
+```fuga clean value=0.25
+(let [f (fn [x lo hi] (clamp x lo hi))
+      v (f 0.5 0 (vec2 0.25 1.0))]
+  v.x)
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [x] (clamp x 0 true))]
+  (f 1))
+```
+
 ## Modell
 
 ```python
 @typer('clamp')
 def type_clamp(node, t):
-    return library_typed('clamp', node, t, 3, 3, lambda args: clamped_type(*args, node, t))
+    return library_typed('clamp', node, t, 3, 3, lambda args: once_no_vector(args, node, t, lambda: clamped_type(*args, node, t)))
 
 
 def clamped_type(x, lo, hi, node, t):

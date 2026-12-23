@@ -30,12 +30,7 @@ An einem Typ ohne `<` ist es `E-TYP-12`, wie an `(< true false)` ([[IFACE-22]]):
 (min true false)
 ```
 
-Kennt der Prüfer die Typen beider Werte erst durch den Gebrauch ([[TYPE-02]]), wartet er wie bei `+` ([[LIB-34]]), denn es können Vektoren werden, aber auch jeder andere Typ, an dem `<` rechnet:
-
-```fuga clean value="A"
-(let [f (fn [a b] (upper (min a b)))]
-  (f "a" "b"))
-```
+Kennt der Prüfer den Typ eines Werts erst durch den Gebrauch ([[TYPE-02]]), kann er noch ein Vektor werden, und neben ihm darf eine Zahl stehen ([[LIB-34]]). Darum wartet der Prüfer hier wie bei `+`:
 
 ```fuga clean value=1.0
 (let [f (fn [a b] (min a b))
@@ -43,16 +38,48 @@ Kennt der Prüfer die Typen beider Werte erst durch den Gebrauch ([[TYPE-02]]), 
   v.x)
 ```
 
+```fuga clean value="A"
+(let [f (fn [a b] (upper (min a b)))]
+  (f "a" "b"))
+```
+
 ```fuga finding=E-TYP-12@1
 (let [f (fn [a b] (min a b))]
   (f true false))
 ```
 
-Neben einem Typ ohne `<` ist der Aufruf falsch, was der andere Wert auch wird, also auch in einem `fn`, den niemand benutzt ([[FN-09]]):
+Er wartet nur, solange ein Vektor kommen kann. Ist der andere Wert weder Zahl noch Vektor, haben beide seinen Typ, und so auch, wenn der Aufruf etwas anderes geben muss als einen Vektor:
+
+```fuga clean value="z"
+(fold "z" [] (fn [a x] (min a x)))
+```
+
+```fuga clean value=0
+(fold 0 [] (fn [a x] (min a x)))
+```
+
+Ein Fehler, den es dann gibt, steht darum auch in einem `fn`, den niemand benutzt ([[FN-09]]):
 
 ```fuga finding=E-TYP-12@1
 (let [f (fn [a] (min a true))]
   1)
+```
+
+```fuga finding=E-TYP-12@1
+(let [f (fn [a b] (if (min a b) 1 2))]
+  1)
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [a] (upper (min a 1)))]
+  1)
+```
+
+Neben einer Zahl steht der Befund wie bei `+` an dem Wert, der keine Zahl ist:
+
+```fuga finding=E-TYP-09@2
+(let [f (fn [a] (min a 1))]
+  (f "a"))
 ```
 
 ## Modell
@@ -60,17 +87,37 @@ Neben einem Typ ohne `<` ist der Aufruf falsch, was der andere Wert auch wird, a
 ```python
 def type_two(head, node, t):
     """min and max: two values of one type that have < (LIB-14, LIB-15), per component over vectors (LIB-33)."""
-    return library_typed(head, node, t, 2, 2, lambda args: smaller_or_larger(head, args[0], args[1], node, t))
+    return library_typed(head, node, t, 2, 2, lambda args: once_no_vector(args, node, t, lambda: smaller_or_larger(head, *args, node, t)))
+
+
+def vector(typ):
+    return isinstance(typ, Con) and typ.name in COMPONENTWISE
+
+
+def once_no_vector(args, node, t, typed):
+    """min, max and clamp make the types of their arguments one, but one that nothing has fixed may become a vector, and
+    then a number may stand beside it (LIB-34): typed() gives the type of the call once a vector is there or none can
+    come, for an argument or the result is known to be something else."""
+    def open_yet():
+        types = [seen(a, t) for a in args]
+        return any(plain(x) for x in types) and all(plain(x) or numeric(x) for x in types)
+
+    def later():
+        if any(numeric(seen(a, t)) for a in args) and wrong_ones(args, node, t, lambda k, typ: arithmetic(typ)):
+            t.give_up(*args)
+            return ANY
+        return typed()
+    if not open_yet():
+        return typed()
+    out = t.var(node.line, left=WAITS)
+    t.facts.notes.setdefault('waits', []).append((args, out))
+    t.soon(lambda: t.becomes(later(), out, node), lambda: not open_yet() or not plain(seen(out, t)) and not vector(seen(out, t)))
+    return out
 
 
 def smaller_or_larger(head, a, b, node, t):
-    """The type of (min a b) or (max a b). Beside a type nothing has fixed, which may become a vector, a number waits as
-    with + (LIB-34), and so do two of them."""
-    A, B = seen(a, t), seen(b, t)
-    if any(isinstance(x, Con) and x.name in COMPONENTWISE for x in (A, B)):
+    if vector(seen(a, t)) or vector(seen(b, t)):
         return waiting_type(node, t, (a, b), lambda: in_table(head, a, b, node, t))
-    if any(plain(x) for x in (A, B)) and all(plain(x) or numeric(x) for x in (A, B)):
-        return waiting_type(node, t, (a, b), lambda: smaller_or_larger(head, a, b, node, t), results=[t.var(node.line)])
     if not alike((a, b), node, t):
         return beside(a, b, t)
     ordering(a, node, t)
