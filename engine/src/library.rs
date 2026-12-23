@@ -98,6 +98,7 @@ pub enum Head {
     Float,
     /// `mix`
     Mix,
+    Lerp,
 }
 
 impl Head {
@@ -124,6 +125,7 @@ impl Head {
             "int" => Head::Int,
             "float" => Head::Float,
             "mix" => Head::Mix,
+            "lerp" => Head::Lerp,
             _ => return None,
         })
     }
@@ -135,7 +137,7 @@ impl Head {
         match self {
             Head::And | Head::Or => count >= 2,
             Head::Greater | Head::AtMost | Head::AtLeast | Head::Min | Head::Max => count == 2,
-            Head::Clamp | Head::Mix => count == 3,
+            Head::Clamp | Head::Mix | Head::Lerp => count == 3,
             Head::Abs
             | Head::Sqrt
             | Head::Floor

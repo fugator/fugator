@@ -24,6 +24,7 @@
 //! - [`source`]: Controls, triggers and `fired?` (`72-sources`);
 //! - [`time`]: times, `seconds` and `cycle` (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
+//! - [`swap`]: the types that a swap compares (`69-swap`);
 //! - [`unknown`]: the type of what nobody knows (TYPE-06, TYPE-07, TYPE-13);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`later`]: what can only be told once every type that is fixed is known.
@@ -87,6 +88,8 @@ mod record;
 mod renew;
 mod source;
 mod state;
+mod stored;
+mod swap;
 mod time;
 mod types;
 mod unknown;
@@ -112,6 +115,7 @@ use unknown::Reading;
 pub(crate) use literal::NON_FINITE;
 pub(crate) use port::check;
 pub(crate) use renew::RENEWED;
+pub(crate) use swap::Written;
 pub(crate) use types::LARGE_TYPES;
 
 /// The reason to stop where no rule says how many findings there are.
@@ -137,6 +141,8 @@ pub(crate) struct Checked {
     pub(crate) unstated: Option<&'static str>,
     /// Why the program cannot be computed although it has no error.
     pub(crate) open: Option<&'static str>,
+    /// It has findings that the model may not have given before the box at which it stops.
+    pub(crate) withheld: bool,
     pub(crate) typed: Typed,
     /// Whether it left out the type of a call that the model may not see: what stands around it
     /// has then not got its type from there.
@@ -145,6 +151,11 @@ pub(crate) struct Checked {
     sent: HashMap<usize, (Element, bool)>,
     /// For each output of the program the type of its values, and whether the model sees it.
     pub(crate) elements: Vec<(Element, bool)>,
+    /// Where another version of the program follows or comes before, the types of the values that
+    /// cells can hold, by the nodes that give them ([`swap`]).
+    pub(crate) held: HashMap<usize, Written>,
+    /// The same as far as the model sees them, where that can be less ([`port`]).
+    pub(crate) seen: Option<HashMap<usize, Written>>,
 }
 
 /// What a tick needs to know of the types.
@@ -329,10 +340,14 @@ struct Checker<'t, 'a> {
     library: library::Seen,
     /// Whether a cell gave its type to what a call of the value of a name brings.
     fixed_by_a_cell: bool,
+    /// Each `prev` that looks back at a value whose type was open there.
+    looks_at_open: HashSet<usize>,
     /// The `with` over a number, which is no record.
     with_a_number: BTreeSet<usize>,
     /// The groups of numbers without a type yet that did not fit a pattern.
     refused: HashSet<usize>,
+    /// The type that the patterns of each `xfade` have together.
+    cases_of_fades: HashMap<usize, Type>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
     /// Whether a value on the GPU has a type that the signature says: a call of a `defop` over a raster
@@ -358,13 +373,20 @@ struct Checker<'t, 'a> {
 }
 
 /// Checks a program of which the engine lacks no part (`scope::resolve`), with the types of the
-/// values of its ports where they are given.
-fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]>) -> Checked {
-    let (least, apart) = check_in(tree, scoped, ports, Reading::Least);
+/// values of its ports where they are given, and without those of the `Stored` that the nodes
+/// `unread` read or save.
+fn check_with(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    ports: Option<&[(Element, bool)]>,
+    unread: &HashSet<usize>,
+) -> Checked {
+    let (least, apart) = check_in(tree, scoped, ports, unread, Reading::Least);
     if !apart {
         return least;
     }
-    unknown::agreed(least, check_in(tree, scoped, ports, Reading::Most).0)
+    let most = check_in(tree, scoped, ports, unread, Reading::Most).0;
+    unknown::agreed(least, most)
 }
 
 /// Checks a program in one reading of what meets the unknown type, and says whether the other one
@@ -373,6 +395,7 @@ fn check_in(
     tree: &Tree<'_>,
     scoped: &Scoped,
     ports: Option<&[(Element, bool)]>,
+    unread: &HashSet<usize>,
     reading: Reading,
 ) -> (Checked, bool) {
     let mut checker = Checker {
@@ -399,7 +422,7 @@ fn check_in(
         fixed: HashMap::new(),
         hidden: match ports {
             Some(_) => Hidden::default(),
-            None => Hidden::new(scoped),
+            None => Hidden::new(scoped, unread.clone()),
         },
         missing: HashSet::new(),
         findings: scoped.findings.clone(),
@@ -413,8 +436,10 @@ fn check_in(
         open_elements: Vec::new(),
         library: library::Seen::default(),
         fixed_by_a_cell: false,
+        looks_at_open: HashSet::new(),
         with_a_number: BTreeSet::new(),
         refused: HashSet::new(),
+        cases_of_fades: HashMap::new(),
         passed_over: false,
         gives_a_type: false,
         lends_a_vector: false,
@@ -505,7 +530,24 @@ impl Checker<'_, '_> {
                 otherwise,
             } => self.check_if(id, [*condition, *then, *otherwise]),
             Role::Match { value, branches } => self.check_match(id, *value, branches),
-            Role::Branch { value, pattern, .. } => self.check_pattern(*value, *pattern),
+            Role::Fade {
+                value,
+                time,
+                branches,
+                ..
+            } => self.check_fade(id, *value, *time, branches),
+            Role::Branch {
+                value,
+                pattern,
+                fade,
+                ..
+            } => {
+                let whole = match fade {
+                    None => self.known[*value],
+                    Some(fade) => self.cases_of(*fade),
+                };
+                self.check_pattern(whole, *pattern)
+            }
             Role::Prev { target, start } => self.check_prev(id, *target, *start),
             Role::ResetWhen { condition, body } => self.check_renewing(id, false, *condition, body),
             Role::EveryWhen {
@@ -552,6 +594,9 @@ impl Checker<'_, '_> {
             Role::Island(island) => self.check_island(*island),
             Role::Read(read) => self.check_read(id, *read),
             Role::Count(of) => self.check_count(*of),
+            Role::Stored(stored) => self.check_stored(id, *stored),
+            Role::Content { of, .. } => self.check_content(id, *of),
+            Role::Save { of, value, .. } => self.check_save(id, *of, *value),
             Role::Source(control) => self.check_source(*control),
             Role::Fired(_) => self.check_fired(),
             Role::Moment(moment) => self.check_moment(id, *moment),
@@ -678,10 +723,15 @@ impl Checker<'_, '_> {
         }
         let sent = self.elements_sent();
         let units = self.each_of_units();
+        let held = match self.scoped.versions {
+            true => self.held(),
+            false => HashMap::new(),
+        };
         Checked {
             findings: self.findings,
             unstated: self.unstated,
             open: self.open,
+            withheld: false,
             typed: Typed {
                 floats: self.floats,
                 fixed: self.fixed,
@@ -691,6 +741,8 @@ impl Checker<'_, '_> {
             hides: self.hidden.hides,
             sent,
             elements: Vec::new(),
+            held,
+            seen: None,
         }
     }
 

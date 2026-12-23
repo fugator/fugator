@@ -98,6 +98,7 @@ impl Walk<'_, '_> {
     pub(super) fn prev_of_unbound(
         &mut self,
         node: usize,
+        target: usize,
         name: &str,
         start: Option<usize>,
         inside: Context,
@@ -105,6 +106,14 @@ impl Walk<'_, '_> {
         // What a `prev` on the name of a `defop` looks back at, no rule says.
         if self.defined.contains_key(name) || self.core_names.contains(name) {
             return Err(FN_FINDINGS);
+        }
+        // The name of a case has no value to look back at without its brackets (ENUM-02).
+        if let Some(&builder) = self.builders.get(name) {
+            let is_path = self.leaf(target) != Some(name);
+            if start.is_some() {
+                self.bare_builder(target, builder?, is_path)?;
+            }
+            return self.prev_of_unknown(node, part::UNKNOWN, start, inside);
         }
         match part::of_head(name) {
             part::UNKNOWN => self.prev_of_unknown(node, part::UNKNOWN, start, inside),

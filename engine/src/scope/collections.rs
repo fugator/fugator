@@ -172,6 +172,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             walked.push(value);
         }
         self.out.roles[node] = Role::Operation { of, args, options };
+        let one_line = self.all_in_line(node, children);
+        for _ in 0..self.out.roles[node].cells() {
+            self.state_in_a_start(node, self.starts.len(), one_line);
+            self.state_in_a_fn(node, self.fns.len(), one_line);
+        }
         self.children(node, &walked, context);
         Ok(())
     }

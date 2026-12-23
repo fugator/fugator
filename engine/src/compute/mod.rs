@@ -28,7 +28,8 @@
 //! - [`held`]: what a node gives while a kernel is built;
 //! - [`trace`]: a kernel computed on the CPU, to compare a device with;
 //! - [`instances`]: the instances that calls make;
-//! - [`cells`]: the state between two ticks.
+//! - [`cells`]: the state between two ticks;
+//! - [`swap`]: which of it another version of the program takes over (`69-swap`).
 //!
 //! A node goes through up to three steps, each a method in the file of its part: once its
 //! condition or its arguments are computed it begins (`begin_…`); it names what must be computed
@@ -48,6 +49,7 @@ mod collections;
 mod defop;
 mod each;
 mod effect;
+mod fade;
 mod function;
 mod held;
 mod identity;
@@ -64,7 +66,10 @@ mod raster;
 mod reading;
 mod record;
 mod renew;
+mod retain;
 mod state;
+mod stored;
+mod swap;
 mod time;
 mod trace;
 
@@ -75,19 +80,21 @@ use crate::check::{NON_FINITE, Typed};
 use crate::column::{Column, Data};
 use crate::effect::Goal;
 use crate::op::Op;
-use crate::port::{Post, Turn};
+use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped};
 use crate::{Effect, Value};
 use cells::Key;
 use collections::{EXPRESSION, Loop, empty_lists};
 use effect::Act;
+use fade::Share;
 use function::Applied;
 use instances::{Frame, Lanes, TOP};
 use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
 
 pub(crate) use cells::Cells;
+pub(crate) use swap::{Carried, Side, carried, ended, same_type};
 pub use trace::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
@@ -151,6 +158,8 @@ struct Walk<'t, 'a, 'r> {
     runs: BTreeMap<Key, Vec<bool>>,
     /// For a `match`, each branch that lanes take, and these lanes.
     taken: BTreeMap<Key, Vec<(usize, Vec<bool>)>>,
+    /// For an `xfade`, each branch that runs, in the order of the text.
+    shares: BTreeMap<Key, Vec<Share>>,
     /// For a branch, the lanes that enter it in this tick (ENTER-01).
     entering: BTreeMap<Key, Vec<bool>>,
     /// For an `every-when` that runs, the lanes whose context was entered since its last run
@@ -189,8 +198,8 @@ struct Walk<'t, 'a, 'r> {
 /// their order, each with where it goes.
 pub(crate) type Given = (Option<Value>, Vec<(Goal, Effect)>);
 
-/// The value of `main` or an island in one tick, that of the last of these expressions, and its
-/// effects; or the reason to stop. The program has
+/// The value of `main` in one tick, that of the last of these expressions, and the effects; or the
+/// reason to stop. An island has effects only: no one reads its value, which may be a function. The program has
 /// no finding that is an error, so the last expression gives the value (TICK-06, LET-12).
 ///
 /// Only what this value and the cells need is computed (INCR-01, INCR-27): a binding when its
@@ -219,6 +228,7 @@ pub(crate) fn tick(
         begun: BTreeMap::new(),
         runs: BTreeMap::new(),
         taken: BTreeMap::new(),
+        shares: BTreeMap::new(),
         entering: BTreeMap::new(),
         since: BTreeMap::new(),
         lengths: BTreeMap::new(),
@@ -236,7 +246,8 @@ pub(crate) fn tick(
         aggregates: RefCell::default(),
     };
     walk.walk(roots)?;
-    let last = roots.last();
+    let is_an_island = matches!(walk.turn.owner, Owner::Island(_));
+    let last = roots.last().filter(|_| !is_an_island);
     if let Some(&last) = last {
         // Lists that share their elements are written out apart. The texels of a raster are counted
         // as such.
@@ -351,7 +362,9 @@ impl<'t> Walk<'t, '_, '_> {
             | Role::Moment(_)
             | Role::Make(_)
             | Role::Send { .. }
+            | Role::Save { .. }
             | Role::Read(_)
+            | Role::Content { .. }
             | Role::Call { .. } => self.frames[&instance].outward() * 2 * (EXPRESSION / 8 + lanes),
             _ => 0,
         }
@@ -359,7 +372,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// What a node does once its condition or its arguments are computed, before anything else in
     /// it: an `if` sets the bits of its branches, a `match` gives the names of its patterns their
-    /// values, a `reset-when` takes state away, an `every-when` decides whether its body runs, a call
+    /// values, an `xfade` does both, a `reset-when` takes state away, an `every-when` decides whether its body runs, a call
     /// makes its instance. In each lane once in the tick.
     fn begin(&mut self, at: Key, active: &[bool]) -> Result<(), &'static str> {
         match self.loops.get(&at) {
@@ -383,12 +396,18 @@ impl<'t> Walk<'t, '_, '_> {
                 otherwise,
             } => self.begin_if(at, *condition, [*then, *otherwise], active),
             Role::Match { value, branches } => self.begin_match(at, *value, branches, active),
+            Role::Fade {
+                value,
+                time,
+                resets,
+                branches,
+            } => self.begin_fade(at, (*value, *time), *resets, branches, active)?,
             Role::ResetWhen { condition, body } => {
                 self.begin_reset_when(at, *condition, body, active)
             }
             Role::EveryWhen {
                 condition, branch, ..
-            } => self.begin_every_when(at, *condition, *branch, active),
+            } => self.begin_every_when(at, *condition, *branch, active)?,
             Role::Apply(used) => self.begin_apply(at, *used, active)?,
             Role::Call {
                 defop,
@@ -408,6 +427,7 @@ impl<'t> Walk<'t, '_, '_> {
                 self.begin_generate(at, *size, *delegate, active)?
             }
             Role::Read(read) | Role::Fired(Some(read)) => self.begin_read(at, *read, active)?,
+            Role::Content { of, .. } => self.begin_content(at, *of, active)?,
             _ => false,
         };
         if begun {
@@ -424,7 +444,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// What the node needs before it can be computed under these lanes, as far as that can be said
-    /// by now: the branches of an `if` or a `match` and the body of a `reset-when` or `every-when`
+    /// by now: the branches of an `if`, a `match` or an `xfade` and the body of a `reset-when` or `every-when`
     /// once its condition is computed, and the body of a call once its arguments are.
     fn needs(&self, at: Key, active: &[bool]) -> Vec<Task> {
         let (instance, id) = at;
@@ -440,6 +460,7 @@ impl<'t> Walk<'t, '_, '_> {
                 otherwise,
             } => self.needs_of_if(at, *condition, [*then, *otherwise], active),
             Role::Match { value, .. } => self.needs_of_match(at, *value, active),
+            Role::Fade { value, time, .. } => self.needs_of_fade(at, (*value, *time), active),
             Role::Prev { target, start } => self.needs_of_prev(at, *target, *start, active),
             Role::ResetWhen { condition, body } => {
                 self.needs_of_reset_when(at, *condition, body, active)
@@ -476,8 +497,11 @@ impl<'t> Walk<'t, '_, '_> {
                 let values = values.iter().map(|&(_, value)| value);
                 Task::each(instance, [*record].into_iter().chain(values), active)
             }
-            Role::Send { value, .. } | Role::Count(value) => Task::each(instance, [*value], active),
+            Role::Send { value, .. } | Role::Save { value, .. } | Role::Count(value) => {
+                Task::each(instance, [*value], active)
+            }
             Role::Read(read) | Role::Fired(Some(read)) => self.needs_of_read(at, *read, active),
+            Role::Content { of, .. } => self.needs_of_content(at, *of),
             _ => Vec::new(),
         }
     }
@@ -520,6 +544,7 @@ impl<'t> Walk<'t, '_, '_> {
                 self.more_elements(column.data.entries(false))?;
                 column
             }
+            Role::Fade { .. } => self.compute_fade(at, active)?,
             Role::Prev { target, start } => {
                 let column = self.compute_prev(at, *target, *start, &active)?;
                 // Also what its cell has gathered in the ticks before.
@@ -563,6 +588,8 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Nothing => self.compute_nothing(active),
             Role::Send { value, goal } => self.compute_send(at, *value, *goal, active)?,
             Role::Read(read) => self.compute_read(at, *read, active)?,
+            Role::Content { of, .. } => self.compute_content(at, *of, active),
+            Role::Save { of, value, .. } => self.compute_save(at, *of, *value, active)?,
             Role::Count(of) => self.compute_count((instance, *of), active)?,
             Role::Fired(_) => self.compute_fired(at, active),
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,

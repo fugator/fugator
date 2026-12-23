@@ -289,7 +289,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.push(Step::Call(Op::Subtract, vec![x, floor]))?
             }
             // LIB-29: `(+ (* (- 1.0 w) a) (* w b))` (FADE-18).
-            (Op::Library(Head::Mix), &[a, b, w]) => {
+            (Op::Library(Head::Mix | Head::Lerp), &[a, b, w]) => {
                 let one = self.push(one)?;
                 let rest = self.push(Step::Call(Op::Subtract, vec![one, w]))?;
                 let a = self.push(Step::Call(Op::Multiply, vec![rest, a]))?;

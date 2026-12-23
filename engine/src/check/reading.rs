@@ -149,7 +149,8 @@ impl Checker<'_, '_> {
         if self.scoped.comes_from_a_defop(self.tree, raster) {
             self.unstated(RASTER_TYPES);
         }
-        let known = |&&(word, _): &&(usize, usize)| self.leaf(word) == of.option();
+        let is_known = |word| of.options().contains(&word);
+        let known = |&&(word, _): &&(usize, usize)| self.leaf(word).is_some_and(is_known);
         let option = options.iter().find(known).map(|&(_, value)| value);
         let unknown = options.len() > usize::from(option.is_some());
         // Over a value on the GPU the types say what comes out; whether it lacks an `:else` is a

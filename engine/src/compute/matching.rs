@@ -3,7 +3,7 @@
 
 use super::cells::Key;
 use super::{Task, Walk, add, both};
-use crate::column::Column;
+use crate::column::{Column, Data};
 use crate::part::HOLES;
 use crate::scope::Role;
 
@@ -22,8 +22,28 @@ impl Walk<'_, '_, '_> {
             return false;
         }
         let value = self.computed((instance, value)).data.clone();
-        let mut free = active.to_vec();
         let mut taken = self.taken.remove(&at).unwrap_or_default();
+        for (branch, lanes) in self.branches_of(instance, &value, branches, active) {
+            match taken.iter_mut().find(|(of, _)| *of == branch) {
+                Some((_, taking)) => add(taking, &lanes),
+                None => taken.push((branch, lanes)),
+            }
+        }
+        self.taken.insert(at, taken);
+        true
+    }
+
+    /// The first of these branches whose pattern fits the value in each of these lanes, each with the
+    /// lanes that take it; the names in the pattern get the parts of the value there.
+    pub(super) fn branches_of(
+        &mut self,
+        instance: usize,
+        value: &Data,
+        branches: &[usize],
+        active: &[bool],
+    ) -> Vec<(usize, Vec<bool>)> {
+        let mut free = active.to_vec();
+        let mut taken = Vec::new();
         for &branch in branches {
             if !free.contains(&true) {
                 break;
@@ -33,7 +53,7 @@ impl Walk<'_, '_, '_> {
             };
             let mut lanes = free.clone();
             let mut caught = Vec::new();
-            let mut todo = vec![(pattern, &value)];
+            let mut todo = vec![(pattern, value)];
             while let Some((node, of)) = todo.pop() {
                 match &self.scoped.roles[node] {
                     Role::Caught => caught.push((node, of.clone())),
@@ -58,13 +78,9 @@ impl Walk<'_, '_, '_> {
             for (free, &took) in free.iter_mut().zip(&lanes) {
                 *free &= !took;
             }
-            match taken.iter_mut().find(|(of, _)| *of == branch) {
-                Some((_, taking)) => add(taking, &lanes),
-                None => taken.push((branch, lanes)),
-            }
+            taken.push((branch, lanes));
         }
-        self.taken.insert(at, taken);
-        true
+        taken
     }
 
     pub(super) fn needs_of_match(&self, at: Key, value: usize, active: &[bool]) -> Vec<Task> {
@@ -99,20 +115,25 @@ impl Walk<'_, '_, '_> {
             all = Some(Column::select(lanes, expression, all.as_ref(), active));
         }
         for (branch, _) in taken {
-            let Role::Branch { pattern, .. } = self.scoped.roles[branch] else {
-                unreachable!("a branch")
-            };
-            for leaf in pattern..self.scoped.ends[pattern] {
-                if let Some(name) = self.scoped.cell_of(leaf) {
-                    let written = self.computed((instance, leaf)).clone();
-                    self.written.push(((instance, name), written));
-                }
-            }
+            self.write_the_names(instance, branch);
         }
         all.ok_or(HOLES)
     }
 
-    fn expression_of(&self, branch: usize) -> usize {
+    /// The names in the pattern of a branch that runs write their cells.
+    pub(super) fn write_the_names(&mut self, instance: usize, branch: usize) {
+        let Role::Branch { pattern, .. } = self.scoped.roles[branch] else {
+            unreachable!("a branch")
+        };
+        for leaf in pattern..self.scoped.ends[pattern] {
+            if let Some(name) = self.scoped.cell_of(leaf) {
+                let written = self.computed((instance, leaf)).clone();
+                self.written.push(((instance, name), written));
+            }
+        }
+    }
+
+    pub(super) fn expression_of(&self, branch: usize) -> usize {
         match self.scoped.roles[branch] {
             Role::Branch { expression, .. } => expression,
             _ => unreachable!("a branch"),

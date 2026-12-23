@@ -33,18 +33,20 @@ const BUILT_IN: [&str; 2] = ["show", "system"];
 /// start value.
 #[derive(Debug)]
 pub(super) struct Place {
-    node: usize,
-    in_fn: bool,
-    in_start: bool,
+    pub(super) node: usize,
+    pub(super) in_fn: bool,
+    pub(super) in_start: bool,
 }
 
 /// What the walk notes of the effects of a program.
 #[derive(Debug, Default)]
 pub(super) struct Effects {
-    /// Each `send`, `emit` and `output`.
-    acts: Vec<Place>,
+    /// Each `send`, `emit`, `output` and `Save`.
+    pub(super) acts: Vec<Place>,
     /// Each `when` that is written as one.
     whens: Vec<Place>,
+    /// Each name of a `defop`, at the head of a call or alone.
+    pub(super) names: Vec<Place>,
 }
 
 impl Walk<'_, '_> {
@@ -168,6 +170,15 @@ impl Walk<'_, '_> {
             _ => self.out.outside.of_main(name),
         };
         let Some(output) = output else {
+            if self.may_be_brought(node) {
+                // An island of the program is no name that a `use` could bring. In a body the model
+                // does not look whether the target is one.
+                match (self.out.outside.is_written(name), head_of(self.tree, top)) {
+                    (false, _) => return Goal::None,
+                    (true, Some("defop" | "defisland")) => self.unstated(part::FAULT),
+                    (true, _) => {}
+                }
+            }
             if self.line(target) != self.line(node) {
                 self.unstated(LINE_OF_A_FINDING);
             }
@@ -290,6 +301,22 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     if impure {
         scoped.open.get_or_insert(PURITY);
     }
+    let acts: Vec<usize> = scoped.effects.acts.iter().map(|place| place.node).collect();
+    let acting = reaching(scoped, &acts);
+    for place in &scoped.effects.names {
+        match scoped.roles[place.node] {
+            // FN-15 wants a finding, too, which the model does not give.
+            Role::Bare { defop, .. } if acting[defop] => {
+                scoped.open.get_or_insert(PURITY);
+            }
+            // The call of an operator with an effect is one (EFFECT-01), but the model computes it
+            // where none may stand.
+            Role::Call { defop, .. } if acting[defop] && !codes(place).is_empty() => {
+                scoped.unstated.get_or_insert(FAULT);
+            }
+            _ => {}
+        }
+    }
     // COLL-30 names the delegate of `filter`, too. The model takes there only a `fn` for one.
     let filters = scoped.nodes_in_delegates(|of| match of {
         Operation::Filter => &[1],
@@ -297,6 +324,12 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     });
     let mut places = scoped.effects.whens.iter().chain(&scoped.effects.acts);
     if places.any(|place| filters[place.node] && !place.in_fn && !delegates[place.node]) {
+        scoped.unstated.get_or_insert(FAULT);
+    }
+    // PURE-12 gives what is not pure in the `:init` of a pool the code of a start value, too. The
+    // model gives a `when` there that of the `fn` alone.
+    let inits = scoped.nodes_in_delegates(|_| &[]);
+    if scoped.effects.whens.iter().any(|place| inits[place.node]) {
         scoped.unstated.get_or_insert(FAULT);
     }
     // Each place has its own finding.
@@ -331,7 +364,7 @@ impl Scoped {
 }
 
 /// For each `defop`, whether its body holds one of these nodes, also through what it calls.
-fn reaching(scoped: &Scoped, nodes: &[usize]) -> Vec<bool> {
+pub(super) fn reaching(scoped: &Scoped, nodes: &[usize]) -> Vec<bool> {
     let holds = |d: usize, node: usize| {
         let of = scoped.defops[d].node;
         (of..scoped.ends[of]).contains(&node)
