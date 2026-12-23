@@ -60,8 +60,8 @@ Der Prüfer schreibt jedes richtig geschriebene `reset-when` auf; [[RESET-02]] l
 def scan_reset_when(node, scope, owner, facts):
     if len(node.items) < 3:
         facts.malformed.append((node.line, 'reset-when ist nicht als (reset-when c körper) geschrieben'))
-    else:
-        facts.note('resets', node)
+        return apart(node, node.items[1:], scope, owner, facts)
+    facts.note('resets', node)
     for item in node.items[1:]:
         scan(item, scope, owner, facts)
 ```

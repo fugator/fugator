@@ -192,5 +192,12 @@ def own_sign(defop, owned):
     return any(owned(text_of(typ)) for typ in sign_types(defop) or ())
 
 
-NAMELESS.append(own_sign)
+def unread_sign(defop, owned=None):
+    """Is it named + - * or / and not written as it must be? Whether it is an own sign, and for which types, shows only the repair (FIND-12)."""
+    if not is_form(defop, 'defop') or len(defop.items) < 2 or text_of(defop.items[1]) not in BASE:
+        return False
+    return defop_parts(defop) is None or param_parts(defop_parts(defop)[1]) is None
+
+
+NAMELESS.extend([own_sign, unread_sign])
 ```

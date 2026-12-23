@@ -49,14 +49,14 @@ STROKE_OPTIONS.append(':pose')      # the slot of the field pose (DRAW-55)
 
 def type_stroke_pose(typed, element, node, t):
     if ':pose' in typed:
-        t.expect(fn_type([element], POSE), typed[':pose'], node.line, ':pose von draw-strokes')
+        t.expect(fn_type([element], POSE), typed[':pose'], call_parts(node)[1][':pose'], ':pose von draw-strokes')
         return
 
     def check():
         whole = seen(element, t)
         fields = fields_in(whole, t) or {}
         if 'pose' in fields:
-            t.expect(POSE, fields['pose'], node.line, 'das Feld pose des Elements von draw-strokes')
+            t.expect(POSE, fields['pose'], argument(node, 0), 'das Feld pose des Elements von draw-strokes')
     t.known(element, check)
 
 
