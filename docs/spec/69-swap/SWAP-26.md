@@ -92,15 +92,17 @@ Steht der Operator selbst als Funktion da ([[FN-16]]), verfolgt das Modell seine
 ## Modell
 
 ```python
-def arguments_of(b, side):
-    """What each call gives a parameter of a defop; None for any other binding, such as the name of the defop (which has no
-    index), and where the operator stands as a function."""
+def arguments_of(b, side, at=None):
+    """What each call gives a parameter of a defop, or the call at this place: the argument, else the default; None for any
+    other binding, such as the name of the defop (which has no index), and where the operator stands as a function."""
     form, facts = side.nodes[b.place], side.facts
     if head_of(form) != 'defop' or b.index is None or any(d.path == b.place for u, d in bare_operator_names(facts)):
         return None
     first, named = param_parts(defop_parts(form)[1])
-    calls = [side.nodes[c.path].items[1:] for c, d in operator_calls(facts) if d.path == b.place]
+    calls = [side.nodes[c.path].items[1:] for c, d in operator_calls(facts) if d.path == b.place and at in (None, c.path)]
     if b.index < len(first):
         return [items[b.index] for items in calls]
-    return [v for items in calls for w, v in zip(items[len(first)::2], items[len(first) + 1::2]) if w.text == ':' + b.name]
+    default = next(p.items[3:] for w, p in named if w.text == ':' + b.name)
+    return [v for items in calls
+            for v in [v for w, v in zip(items[len(first)::2], items[len(first) + 1::2]) if w.text == ':' + b.name] or default]
 ```
