@@ -123,11 +123,12 @@ impl Call {
         }
         // Each file once, whichever way it was named.
         let mut seen = Vec::new();
-        let mut is_new = |path: &Path| -> Result<bool, String> {
-            let real = path.canonicalize().map_err(|e| told(path, &e))?;
+        let mut is_new = |path: &Path| {
+            // What is no file, such as a pipe, has no such path.
+            let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
             let new = !seen.contains(&real);
             seen.push(real);
-            Ok(new)
+            new
         };
         let program = if self.program == "-" {
             let mut text = String::new();
@@ -140,12 +141,12 @@ impl Call {
             }
         } else {
             let path = Path::new(&self.program);
-            is_new(path)?;
+            is_new(path);
             file(path)?
         };
         let mut others = Vec::new();
         for path in paths {
-            if is_new(&path)? {
+            if is_new(&path) {
                 others.push(file(&path)?);
             }
         }
@@ -160,11 +161,14 @@ fn sides(text: &str) -> Option<Size> {
     Some(Size::Of(side(width)?, side(height)?))
 }
 
-/// The files of a folder that hold Fuga, in the order of their names.
+/// The files of a folder that hold Fuga, in the order of their names; a hidden one is none.
 fn programs_in(folder: &Path) -> io::Result<Vec<PathBuf>> {
     let entries = std::fs::read_dir(folder)?.map(|entry| entry.map(|entry| entry.path()));
     let mut paths = entries.collect::<io::Result<Vec<_>>>()?;
-    paths.retain(|path| path.extension().is_some_and(|of| of == "fuga") && path.is_file());
+    paths.retain(|path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        name.ends_with(".fuga") && !name.starts_with('.') && path.is_file()
+    });
     paths.sort();
     Ok(paths)
 }

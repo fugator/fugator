@@ -1,9 +1,9 @@
 //! A value as a picture, and a picture as a PNG.
 //!
-//! A picture is a raster of `Float` with two axes, each texel a grey. How light a value is in a file
-//! no rule says. A PNG holds the values of sRGB (its chunk `sRGB` says so), so a value counts here as
-//! linear light: 0.0 is black, 1.0 is white, what lies outside is cut off, and the curve of sRGB
-//! turns it into one of 256 greys.
+//! A picture is a raster of `Float` with two axes, each texel a grey: the value is linear light, as a
+//! `Color` holds it (RASTER-53), 0.0 black and 1.0 white, and what lies outside is cut off. The file
+//! says that it holds sRGB (its chunk `sRGB`), so the curve of sRGB makes one of 256 greys of it, and
+//! whoever reads the file gets the light back. The README names the sentences this follows.
 
 use std::sync::LazyLock;
 

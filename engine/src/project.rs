@@ -1,16 +1,19 @@
 //! A program out of several files.
 //!
 //! Which file holds which module, and which is the root, the project says and not the language
-//! (ADR-0073, P9). Here whoever asks says it: one file is the program, and among the others a `use`
-//! finds a module by the name in its `(module …)`, as the driver of the corpus does (ADR-0075
-//! sentence 2). The program and the files it reaches in this way become one block (ADR-0075
-//! sentence 1), and each line of that block is a line of one of them.
+//! (ADR-0073, P9). Here whoever asks says it: one file is the program, and each of the others is one
+//! module, which a `use` finds by the name in its `(module …)`, as the driver of the corpus does
+//! (ADR-0075 sentence 2). The program and the modules it reaches in this way become one block
+//! (ADR-0075 sentence 1), and each line of that block is a line of one of the files.
+//!
+//! The program may itself be a block of several modules. In the other files a line that would divide a
+//! block is the comment that it is for Fuga (READ-02).
 
 use std::collections::VecDeque;
 
 use crate::block;
 use crate::module::{self, Named};
-use crate::read::is_space;
+use crate::read::{self, is_space};
 
 /// The line between two files, as between two modules of a block.
 const BETWEEN: &str = "\n;; ---\n";
@@ -32,49 +35,56 @@ pub struct Project {
 }
 
 impl Project {
-    /// The program with every one of the others that holds a module it reaches. The error says why
-    /// they make no program.
+    /// The program with every one of the others that is a module it reaches (MOD-33). The error says
+    /// why they make no program.
     ///
-    /// A file that cannot be read tells no name. Where a `use` names a module that no file holds, and
-    /// such a file writes `module` before that name, it is taken for that module, so that its error
-    /// is found and not only that the module is missing.
+    /// A file that cannot be read tells no name. Where a `use` names a module that no file is, and such
+    /// a file writes `module` before that name, it is taken for that module, so that its error is found
+    /// and not only that the module is missing.
     pub fn new(program: File, others: Vec<File>) -> Result<Project, String> {
-        let files: Vec<File> = std::iter::once(program).chain(others).collect();
-        let modules: Vec<_> = files.iter().map(|file| module::named(&file.text)).collect();
-        let holding = |name: &str| -> Vec<usize> {
-            let named = |of: &Named| of.name.as_deref() == Some(name);
-            let holds = |k: &usize| modules[*k].iter().flatten().any(named);
-            let found: Vec<usize> = (0..files.len()).filter(holds).collect();
-            if !found.is_empty() || module::is_a_library(name) {
-                return found;
+        // Each module with the number of its file, those of the program first.
+        let mut modules: Vec<(usize, Named)> = Vec::new();
+        let root = module::named(&program.text);
+        let mut next = VecDeque::from_iter(root.is_some().then_some(0));
+        modules.extend(root.into_iter().flatten().map(|of| (0, of)));
+        let mut files = vec![program];
+        let mut broken = Vec::new();
+        for file in others {
+            match module::named(&block::undivided(&file.text)) {
+                Some(of) => modules.extend(of.into_iter().map(|of| (files.len(), of))),
+                None => broken.push(files.len()),
             }
-            let broken = |k: &usize| modules[*k].is_none() && names(&files[*k].text, name);
-            (0..files.len()).find(broken).into_iter().collect()
-        };
-        let mut reached = Vec::new();
-        let mut next = VecDeque::from([0]);
-        while let Some(k) = next.pop_front() {
-            if reached.contains(&k) {
+            files.push(file);
+        }
+        let mut reached = vec![0];
+        let mut seen = vec![false; modules.len()];
+        'modules: while let Some(k) = next.pop_front() {
+            if std::mem::replace(&mut seen[k], true) {
                 continue;
             }
-            reached.push(k);
-            match &modules[k] {
-                Some(modules) => {
-                    let uses = modules.iter().flat_map(|of| &of.uses);
-                    next.extend(uses.flat_map(|name| holding(name)));
+            let (file, of) = &modules[k];
+            if !reached.contains(file) {
+                reached.push(*file);
+            }
+            for name in &of.uses {
+                let is_it = |k: &usize| modules[*k].1.name.as_deref() == Some(name.as_str());
+                let before = next.len();
+                next.extend((0..modules.len()).filter(is_it));
+                if next.len() == before && !module::is_a_library(name) {
+                    let mut broken = broken.iter();
+                    if let Some(&file) = broken.find(|&&file| says(&files[file].text, name)) {
+                        // It stands last: its brackets may reach into what is behind it.
+                        reached.push(file);
+                        break 'modules;
+                    }
                 }
-                // Its brackets may reach into what stands behind it.
-                None => break,
             }
         }
-        let has_versions = |k: &&usize| !matches!(block::versions(&files[**k].text), Ok(None));
-        if reached.len() > 1
-            && let Some(&k) = reached.iter().find(has_versions)
-        {
-            let name = &files[k].name;
+        if reached.len() > 1 && !matches!(block::versions(&files[0].text), Ok(None)) {
             return Err(format!(
-                "{name}: a file with a line ;; === holds a whole program for each version, and no \
-                 module comes to it from another file"
+                "{}: a line ;; === divides whole programs, and none of them gets a module from \
+                 another file",
+                files[0].name
             ));
         }
         let mut project = Project {
@@ -82,8 +92,9 @@ impl Project {
             files: Vec::new(),
         };
         let mut files: Vec<Option<File>> = files.into_iter().map(Some).collect();
-        for file in reached.iter().filter_map(|&k| files[k].take()) {
+        for mut file in reached.iter().filter_map(|&k| files[k].take()) {
             if !project.files.is_empty() {
+                file = one_module(file)?;
                 project.text += BETWEEN;
             }
             let before = project.text.matches('\n').count();
@@ -117,10 +128,34 @@ impl Project {
     }
 }
 
-/// Whether a text that cannot be read has the word `module` with this name behind it.
-fn names(text: &str, name: &str) -> bool {
+/// The file as one module: each of its lines that would divide a block is an empty comment. The
+/// error names a string that has such a line in it.
+fn one_module(file: File) -> Result<File, String> {
+    let text = block::undivided(&file.text);
+    let leaves = |text: &str| -> Option<Vec<String>> {
+        let tree = read::read(text).ok()?;
+        let leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
+        Some(leaves.map(str::to_string).collect())
+    };
+    if text != file.text && leaves(&text) != leaves(&file.text) {
+        return Err(format!(
+            "{}: a string has a line that divides a block",
+            file.name
+        ));
+    }
+    Ok(File { text, ..file })
+}
+
+/// Whether a text that cannot be read has the word `module` with this name behind it, not in a
+/// comment.
+fn says(text: &str, name: &str) -> bool {
     let between = |c: char| is_space(c) || "()[]{}".contains(c);
-    let words = || text.split(between).filter(|word| !word.is_empty());
+    let words = || {
+        let lines = text.lines().filter_map(|line| line.split(';').next());
+        lines
+            .flat_map(move |line| line.split(between))
+            .filter(|word| !word.is_empty())
+    };
     words()
         .zip(words().skip(1))
         .any(|pair| pair == ("module", name))

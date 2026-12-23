@@ -88,6 +88,15 @@ fn stage(line: &str, before: usize) -> Result<(Kind, usize, bool), &'static str>
     }
 }
 
+/// The text with an empty comment in the place of each line that divides a block, between modules or
+/// between versions.
+pub(crate) fn undivided(text: &str) -> String {
+    let divides = |line: &str| line.trim_matches(is_space) == ";; ---" || is_stage(line);
+    let lines = text.split('\n');
+    let lines = lines.map(|line| if divides(line) { ";;" } else { line });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 /// The versions of a block (ADR-0076), none where no line divides it; or the reason to stop.
 pub(crate) fn versions(text: &str) -> Result<Option<Versions>, &'static str> {
     let lines: Vec<&str> = text.split('\n').collect();

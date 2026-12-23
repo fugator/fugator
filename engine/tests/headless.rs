@@ -2,9 +2,10 @@
 //! a run tick by tick, a program out of files, and a command that answers with data. What a program
 //! gives is not stated here (AGENTS.md rule 30): each answer is held against that of `run`.
 
+use std::io::Write;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use fugator::command::{Answer, Rehearsal, in_short, rehearse};
 use fugator::picture::Picture;
@@ -20,7 +21,7 @@ const TEXTS: &[&str] = &[
     "(defisland a :tick 240 :out [(e (Events Float))]\n  (let [c (+ (prev c 0.0) 0.1)] (send c -> e)))\n(port a e)",
     "(Control k :default 0.5)\n(control k)\n;; @ 3 k 0.25",
     "(let [n (+ (prev n 0) 1)] n)\n;; === swap 2\n(let [n (+ (prev n 0) 2)] n)",
-    "(module a)\n(use b)\n(P :x 1)\n;; ---\n(module b)\n(defrecord P (x Int))",
+    "(module a)\n(use b)\n[(P :x 1)]\n;; ---\n(module b)\n(defrecord P (x Int))",
     "(generate (rel 1.0) (fn [p] p.uv.x))",
     "(not 1)\n(not 2)",
     "(let [t (+ (prev t 0) 1)]\n  (reset-when (= t 6) (every 2 t)))",
@@ -137,6 +138,43 @@ fn a_project_takes_the_files_it_reaches() {
     assert_eq!(names(&project), ["a", "b"]);
 }
 
+/// MOD-33: what a module names that the program does not reach is no part of it either.
+#[test]
+fn a_module_that_is_not_reached_takes_no_file() {
+    let others = vec![file("c", "(module c)"), file("open", "(module d")];
+    let program = "(use a)\n;; ---\n(module a)\n;; ---\n(module b)\n(use c d)";
+    let project = Project::new(file("a", program), others.clone()).unwrap();
+    assert_eq!(names(&project), ["a"]);
+    let project = Project::new(file("a", &program.replace("(use a)", "(use b)")), others).unwrap();
+    assert_eq!(names(&project), ["a", "open"]);
+}
+
+/// READ-02: in a module of its own file, a line that would divide a block is a comment.
+#[test]
+fn a_file_is_one_module() {
+    let text = "(module b)\n;; ---\n\n(defrecord P\n  ;; === swap 1\n  (x Int))\r\n;; =====\r\n(use c)\n;; @ 1 k 2";
+    let program = file("a", "(use b)\n[(P :x 1)]");
+    let project = Project::new(
+        program.clone(),
+        vec![file("b", text), file("c", "(module c)")],
+    );
+    let project = project.unwrap();
+    assert_eq!(names(&project), ["a", "b", "c"]);
+    let plain = text.replace(";; ---", ";").replace(";; ===", "; ");
+    let same = Project::new(
+        program.clone(),
+        vec![file("b", &plain), file("c", "(module c)")],
+    );
+    let same = answer(&same.unwrap(), 2);
+    assert_eq!(answer(&project, 2), same);
+    assert_eq!(same.ticks.len(), 2);
+
+    let text = "(module b)\n(defop f [] -> String \"\n;; ---\n\")";
+    let problem = Project::new(program, vec![file("b", text)]).unwrap_err();
+    assert!(problem.starts_with("b:"), "{problem}");
+    assert!(Project::new(file("a", "1"), vec![file("b", text)]).is_ok());
+}
+
 /// Two files with one name in their `(module …)` both belong to it, as MOD-41 finds that.
 #[test]
 fn a_project_takes_every_file_with_the_name() {
@@ -151,7 +189,7 @@ fn a_project_takes_every_file_with_the_name() {
 fn a_project_shows_the_file_that_cannot_be_read() {
     let broken = "\n( module\tb)\n)\n(defop";
     let others = vec![
-        file("other", "(module x)\n)"),
+        file("other", "(module x)\n)\n; as (module b) does"),
         file("broken", broken),
         file("c", "(module c)"),
     ];
@@ -171,18 +209,15 @@ fn a_project_shows_the_file_that_cannot_be_read() {
     assert_eq!(names(&project), ["a", "b", "c"]);
 }
 
-/// ADR-0076: a line `;; ===` divides whole programs, so no file stands behind one that has it.
+/// ADR-0076: a line `;; ===` divides whole programs, so no file stands behind them.
 #[test]
-fn a_file_with_versions_stands_alone() {
+fn a_program_of_versions_stands_alone() {
     let versions = "(use b)\n1\n;; === restart 1\n";
     let alone = Project::new(file("a", versions), Vec::new()).unwrap();
     assert_eq!(alone.text(), versions);
     let b = file("b", "(module b)");
     let problem = Project::new(file("a", versions), vec![b]).unwrap_err();
     assert!(problem.starts_with("a:"), "{problem}");
-    let b = file("b", "(module b)\n;; === restart 1");
-    let problem = Project::new(file("a", "(use b)"), vec![b]).unwrap_err();
-    assert!(problem.starts_with("b:"), "{problem}");
 }
 
 /// Each line of the block is that line of its file, whatever ends the file before it.
@@ -327,6 +362,7 @@ fn the_command_answers_with_data() {
     );
     let b = folder.write("lib/b.fuga", "(module b)\n(defop f [(x Int)] -> Int x)");
     folder.write("lib/b.txt", "(module b)");
+    folder.write("lib/._b.fuga", "(module b)");
     let read = |path: &str| file(path, &std::fs::read_to_string(path).unwrap());
     let project = Project::new(read(&main), vec![read(&b)]).unwrap();
     let expected = format!("{}\n", answer(&project, 3).json());
@@ -337,6 +373,37 @@ fn the_command_answers_with_data() {
         args.extend(others.iter().map(|path| path.as_str()));
         assert_eq!(printed(&args), expected);
     }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fugator"))
+        .args(["run", "--json", "--size", "5x3", "--ticks", "3", "-", &lib])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the command starts");
+    let mut stdin = child.stdin.take().expect("it has an input");
+    stdin.write_all(project.program().text.as_bytes()).unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let project = Project::new(file("-", &project.program().text), vec![read(&b)]).unwrap();
+    let expected = format!("{}\n", answer(&project, 3).json());
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), expected);
+}
+
+/// What has no path of its own, such as a pipe, can be read all the same.
+#[cfg(unix)]
+#[test]
+fn the_command_reads_a_pipe() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fugator"))
+        .args(["run", "/dev/stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the command starts");
+    let mut stdin = child.stdin.take().expect("it has an input");
+    stdin.write_all(b"1").unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap().lines().count(), 4);
 }
 
 /// A picture for each tick in which the program gives one, as the file says it is, and the answer

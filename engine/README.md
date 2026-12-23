@@ -492,34 +492,6 @@ the limits of the engine. The stops at `non-finite` in a binding nobody needs th
 `reset-when` with `(entered?)` in its body, or a `prev` in a branch that never runs, are what #377
 asks (INCR-01, INCR-27).
 
-## The command
-
-`fugator run show.fuga lib/ --size 640x360 --ticks 60 --pictures out/` computes a program without a
-window and writes the picture of each tick, `out/000001.png` and so on, which overwrites a file of
-that name and leaves every other one. With `--json` its answer is data instead of lines of text, with
-the names that the model uses over MCP (`model/mcp_server.py`):
-
-```
-{"findings": [{"code", "file", "line", "error"}], "ticks": [{"value", "effects", "picture"}], "stops"}
-```
-
-A `picture` stands only where one was written, and `stops` only where the engine stopped, with its
-reason; the ticks before that are those of a shorter run. A value is written as the model shows it, a
-raster of more than 64 texels by its size alone, as in `640x360[…]`. The same answer comes from
-`fugator::command` (ADR-0120 sentence 4).
-
-- The first file is the program, and the lines `;; @` in it are its script (ADR-0091); those of other
-  files are comments. The other files, and the files `*.fuga` of the other folders, are where a `use`
-  finds a module, by the name in its `(module …)` and not by that of the file. Nothing else is looked
-  at: which file holds which module, the project says and not the language (ADR-0073, P9). A file with
-  a line `;; ===` stands alone.
-- `--size` is the size of the picture (RASTER-16). Without it a program is computed as one of which
-  nobody names a size.
-- A picture is a raster of `Float` with two axes, in 256 greys, and any other value is none. No rule
-  says yet which grey a number is in a file: here a number is linear light, 0.0 black and 1.0 white,
-  what lies outside is cut off, and the PNG holds it with the curve of sRGB. The files are not
-  compressed, as the engine has no crate for that (ADR-0059 sentence 2).
-
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
                       repository (ADR-0059 sentence 2), and the build fails at `unsafe` (sentence 3)
@@ -627,6 +599,42 @@ them; `compute/fade.rs` computes `xfade` and `compute/retain.rs` `retain`.
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
 says happens at the Controls, triggers and open inputs, so that a run can be computed again from it
 (ADR-0053 sentence 5).
+
+## The command
+
+`fugator run show.fuga lib/ --size 640x360 --ticks 60 --pictures out/` computes a program without a
+window and writes the picture of each tick, `out/000001.png` and so on; a file of that name is
+overwritten, every other one stays. With `--json` its answer is data instead of lines of text, with
+the names that the model uses over MCP (`model/mcp_server.py`):
+
+```
+{"findings": [{"code", "file", "line", "error"}], "ticks": [{"value", "effects", "picture"}], "stops"}
+```
+
+A `picture` stands only where one was written, and `stops` only where the engine stopped, with its
+reason; the ticks before that are those of a shorter run. A value is written as the model shows it, but
+for an exponent, `1e20` where the model writes `1e+20`, and a raster of more than 64 texels, of which
+only the size stands there, as in `640x360[…]`. The same answer comes from `fugator::command`
+(ADR-0120 sentence 4).
+
+- The first file is the program, and the lines `;; @` in it are its script (ADR-0091). It can be a
+  block of several modules or versions, as `python model/spec.py run` reads it; to a block of versions
+  no other file is added.
+- Each other file is one module, also each file `*.fuga` of a folder, those in its own folders and
+  the hidden ones not. A `use` finds a module by the name in its `(module …)`, not by that of the file:
+  which file holds which module, the project says and not the language (ADR-0073, P9), and here the
+  command line says it. Only what the program reaches is looked at (MOD-33), and each line `;; ---`,
+  `;; ===` or `;; @` there is a comment.
+- A file that cannot be read tells no name. Where a `use` names a module that no file is, and such a
+  file writes `module` before that name, the error of that file is reported in the place of the missing
+  module.
+- `--size` is the size of reference of `main` (RASTER-16). Without it a program is computed as one of
+  which nobody names a size.
+- A picture is a raster of `Float` with two axes, in greys; any other value is none. What a file holds of
+  it follows two sentences that are not on `main` yet: a picture output shows a `Float` `v` like
+  `(rgb v v v)` (DEVICE-68, #398), and a file holds the colours that a picture output would show, so
+  that 0.5 stands in a PNG as 188 of 255 (N92 of the package #419). The files are not compressed, as
+  the engine has no crate for that (ADR-0059 sentence 2).
 
 ## Where a new part of the language goes
 
