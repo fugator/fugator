@@ -108,6 +108,14 @@ Weil der erste Eingang nicht im Zweig steht, rechnet er in jedem Tick. Ein `read
   bild)
 ```
 
+Ebenso nennt ein `readback` in einem `bypass` keinen Namen, den erst eine spätere Zeile bindet:
+
+```fuga finding=E-NAME-01@1 size=2x1
+(let [h (bypass false (readback m 0.5))
+      m (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0)]
+  h)
+```
+
 An drei Orten ist ein `bypass` nicht dieses `let` mit seinem `if`: für die Stelle und die Aufrufstelle ([[BYPASS-05]]), für die Zuordnung eines Swaps ([[BYPASS-08]]) und für `(entered?)` ([[BYPASS-06]], [[BYPASS-09]], [[BYPASS-10]]).
 
 Hat ein Operator Zustand und wird an mehreren Stellen aufgerufen, eine davon in einem `bypass`, hält das Modell an wie bei jedem Zweig (Kasten `instances` in [[52-defop]]):
@@ -118,10 +126,16 @@ Hat ein Operator Zustand und wird an mehreren Stellen aufgerufen, eine davon in 
 (+ (hall 1.0) (bypass true (hall 2.0)))
 ```
 
-Wo ein eigener Zweig mit `(entered?)` verboten ist, wie im Startwert eines `prev` ([[ENTER-09]]), ist es auch ein `bypass` um einen Aufruf, der `(entered?)` liest:
+Wo ein eigener Zweig mit `(entered?)` verboten ist, wie im Startwert eines `prev` ([[ENTER-09]]) und in einem `fn` ([[PURE-01]]), ist es auch ein `bypass` um einen Aufruf, der `(entered?)` liest. Es merkt sich, ob es ihn überbrückt hat ([[BYPASS-09]]), und das ist Zustand:
 
 ```fuga finding=E-REIN-05@1
 (let [a (prev a (bypass false (= true (entered?))))] a)
+```
+
+```fuga finding=E-REIN-01@2
+(defop e [(x Int)] -> Int (if (entered?) x 0))
+(let [f (fn [] (bypass false (e 1)))]
+  (f))
 ```
 
 ## Modell
