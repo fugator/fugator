@@ -34,6 +34,16 @@ Der Faktor darf auf beiden Seiten stehen und ein `Int` sein; ein Faktor an einer
 ;; @ 0 gong (Sound :duration 1.5)
 ```
 
+Der Faktor darf ein Regler sein, denn ein Control hat den Typ seines `:default` ([[SRC-25]]):
+
+```fuga clean value=() effects=Ton[0.5*a@1.0]->boxen
+(Control laut :default 0.5)
+(Sound a :file "a.wav")
+(AudioOut boxen)
+(output boxen (* (control laut) (audio a (seconds 1.0))))
+;; @ 0 a (Sound :duration 1.5)
+```
+
 `if` und `match` wählen einen, wie jeden Wert. Anderes ist keine Rechnung mit `Audio`:
 
 ```fuga finding=E-TYP-09@4
