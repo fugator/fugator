@@ -100,7 +100,6 @@ def measured(word, values):
 
 MEDIUM = 'Medium{}'       # the type of what stands in such a source; no program can write it
 HOLDS[MEDIUM] = lambda value, args, holds: isinstance(value, Medium)
-HOLDS['Map'] = lambda value, args, holds: isinstance(value, MapValue) and len(args) == 2 and every_of(holds(x, a) for entry in value.entries for x, a in zip(entry, args))
 
 
 def medium_kind(kind, *options):
