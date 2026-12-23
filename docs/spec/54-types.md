@@ -47,6 +47,7 @@ ADDED = [INT, FLOAT, ANY]     # what may stand for a type that is added; 73-libr
 WAITS = 'waits'               # what comes of a type that is not known yet, such as its element: where nothing fixes that one, it alone is E-TYP-01
 LEFT_OPEN = ('empty', 'call', 'parameter')    # at which of them E-TYP-01 stands, the first kind first (TYPE-29)
 RASTERS = ('GpuValue', 'Texture', 'Volume')   # the types of a raster by its dimensions, 0, 2 and 3, each with the type of its texels
+LAYERS = 'Record aus Rastern'                 # the name of the type of a record of rasters that draw gives: the record itself has none (DRAW-48)
 
 
 def fn_type(params, result):
@@ -248,6 +249,14 @@ class Typing:
     def report(self, code, line, text):
         self.found.setdefault((code, line), Finding(code, line, text))    # one per code and line (TYPE-21)
 
+    def unfit(self, typ, code, line, text):
+        """The finding that a value of this type does not fit its place; whether a record of rasters that draw gives is a
+        raster of records too, no decided text says, and the model stops (NR-152)."""
+        if is_layers(typ):
+            leave_open(self.facts, 'NR-152', f'{text} (Zeile {line})')
+        else:
+            self.report(code, line, text)
+
     def miscalled(self, node, text):
         """A call whose arguments do not fit the parameters is E-AUFRUF-01 (DEFOP-34); which of them is one too many,
         or stands in the place of a missing one, the checker does not know (FIND-16)."""
@@ -289,6 +298,8 @@ class Typing:
         text = f'{text}: erwartet {show_type(want)}, ist {show_type(got)}'
         if events_beside_list(want, got):
             leave_open(self.facts, 'signatures', f'{text} (Zeile {node.line})')
+        elif perhaps_records(want, got, self) or perhaps_records(got, want, self):
+            leave_open(self.facts, 'NR-152', f'{text} (Zeile {node.line})')
         else:
             self.report(mismatch(want, got, code), node.line, text)
 
@@ -371,6 +382,19 @@ def events_beside_list(a, b):
     if 'Events' in (a.name, b.name) and {a.name, b.name} & {'List', 'Pool'}:
         return True
     return a.name == b.name and len(a.args) == len(b.args) and any(events_beside_list(x, y) for x, y in zip(a.args, b.args))
+
+
+def is_layers(typ):
+    """Is this the type of a record of rasters that draw gives (77-draw)?"""
+    typ = resolved(typ)
+    return isinstance(typ, Con) and typ.name == LAYERS
+
+
+def perhaps_records(typ, place, t):
+    """Is this a record of rasters that draw gives where a raster of records of the program, or such a record that a raster
+    lifts, could stand, or where nothing says what stands there (NR-152)?"""
+    texel = seen(texel_view(place, t), t)
+    return is_layers(typ) and (isinstance(texel, Var) or texel.name in t.facts.notes['fields'])
 
 
 def mismatch(want, got, code):
@@ -545,7 +569,7 @@ def field_type_of(got, name, node, t):
             if typ is not None:
                 t.becomes(Con(whole.name, (typ,)) if shape(whole) else typ, out, node)
                 return
-        if whole != ANY:
+        if texel != ANY:
             t.report('E-TYP-11', node.line, f'{show_type(whole)} hat kein Feld {name}')
         t.give_up(out)
     t.soon(check, lambda: not isinstance(seen(got, t), Var) and not (shape(got) and isinstance(seen(resolved(got).args[0], t), Var)))
@@ -639,6 +663,12 @@ def texel_view(typ, t):
     return whole.texel
 
 
+def off_gpu(typ, t):
+    """The type of a value of the CPU, and of one on the GPU that of its texel, for a GPU body does not tell them apart (GPU-79)."""
+    whole = seen(typ, t)
+    return seen(whole.args[0], t) if shape(whole) == 'GpuValue' else whole
+
+
 def one_or_raster(line, texel, near=True):
     """The type of a place that takes a value of the CPU or one on the GPU, and without near a texture or a volume too,
     with texels of this type."""
@@ -722,7 +752,7 @@ def equality(typ, node, t):
         if answer is None:
             leave_open(t.facts, 'library', f'= an {show_type(whole)} in Zeile {node.line}')
         elif not answer:
-            t.report('E-TYP-12', node.line, f'{show_type(whole)} hat kein =')
+            t.unfit(whole, 'E-TYP-12', node.line, f'{show_type(whole)} hat kein =')
     t.known(typ, check)
 ```
 
@@ -822,10 +852,12 @@ def settle(t):
     for b in t.wanted:
         if b not in t.own:
             t.own[b] = ANY                                # a name of a form the checker does not type
-    for b in list(t.own):
-        if b not in t.met:
-            meet(b, t)
-            waiting(t)
+    todo = [b for b in t.own if b not in t.met]
+    while todo:                                           # a name whose type is known first: it says what its uses are
+        b = next((b for b in todo if not open_vars(t.own[b])), todo[0])
+        todo.remove(b)
+        meet(b, t)
+        waiting(t)
     for check in t.at_end:
         check()
     under = [t.own.get(b, ANY) for b in t.facts.notes.get('under-unknown', []) + t.unseen]
@@ -931,7 +963,7 @@ def meet(b, t):
     hint = ', Vorschlag: defop' if b in t.fns else ''
     for want, node in uses:
         if len(uses) > 1 and open_vars(own) and any(inside(node, t.facts) for inside in IN_GPU_BODY):
-            want = on_either_side(want, node.line)
+            want = on_either_side(want, node, t)
         met, joins = t.trail.met, unify(own, want, t.trail, holes=False)
         if joins:
             held.append((own, want))
@@ -963,15 +995,24 @@ def meet(b, t):
 IN_GPU_BODY = []          # functions(node, facts) -> does the node stand in a GPU body, as the text writes it? (chapter 66)
 
 
-def on_either_side(want, line):
+def on_either_side(want, node, t):
     """The type a use in a GPU body wants of a name: there a T is a (GpuValue T) too, and what another use on the top
-    level may still fix is which of the two it is."""
+    level may still fix is which of the two it is. Where the type of the use is open, it is not known yet whether it is
+    a texture or a volume, which the name then takes as it is."""
     want = resolved(want)
-    if isinstance(want, Var) or shape(want) in ('Texture', 'Volume'):
+    if shape(want) in ('Texture', 'Volume') or isinstance(want, Var) and one_alone(want):
         return want
+    if isinstance(want, Var):
+        either = one_or_raster(node.line, texel_view(want, t), near=False)
+
+        def images():
+            return any(shape(typ) in ('Texture', 'Volume') for typ in (want, either))
+        t.soon(lambda: images() and t.expect(either, want, node, text_of(node)),
+               lambda: images() or None not in (shape(want), shape(either)))
+        return either
     if want.args and shape(want) == '':
-        return Con(want.name, tuple(on_either_side(a, line) for a in want.args))
-    return one_or_raster(line, want.args[0] if want.args else want)
+        return Con(want.name, tuple(on_either_side(a, node, t) for a in want.args))
+    return one_or_raster(node.line, want.args[0] if want.args else want)
 
 
 def unused(t):
@@ -1394,7 +1435,7 @@ def element_of(collection, node, t, out):
             t.becomes(whole.args[0], out, node)
             return
         if not kind:
-            t.report('E-TYP-07', t.origin(node).line, f'{text_of(node)} ist keine Sammlung')
+            t.unfit(whole, 'E-TYP-07', t.origin(node).line, f'{text_of(node)} ist keine Sammlung')
         t.give_up(out, *getattr(whole, 'args', ()))
     t.soon(check, lambda: collection_kind_of(collection, t) is not None)
     return out

@@ -356,7 +356,8 @@ def part_nodes(part):
 
 
 def declare_instances(t):
-    """The instances by interface and type; a second for the same is E-TYP-14 (IFACE-05)."""
+    """The instances by interface and type; a second for the same is E-TYP-14 (IFACE-05). Which one a GPU body takes where
+    a value on the GPU has its own, no decided text says (NR-153)."""
     table = t.facts.notes['instance-of'] = {}
     for node in t.facts.notes.get('instance-forms', []):
         iface, typ_node, methods = instance_parts(node)
@@ -367,7 +368,10 @@ def declare_instances(t):
             leave_open(t.facts, 'library', f'das Interface {iface.text} in Zeile {iface.line}')
             t.facts.notes.setdefault('instances-elsewhere', set()).add((iface.text, show_type(type_from(typ_node, t))))
             continue
-        key = (iface.text, show_type(type_from(typ_node, t)))
+        typ = type_from(typ_node, t)
+        if shape(typ) == 'GpuValue':
+            leave_open(t.facts, 'NR-153', f'die Instanz ({iface.text} {show_type(typ)}) in Zeile {node.line}')
+        key = (iface.text, show_type(typ))
         if key in table:
             t.report('E-TYP-14', node.line, f'({" ".join(key)}) hat schon eine Instanz')
         else:
@@ -472,12 +476,19 @@ def where_holds(interface, typ, node, t):
             for d, b in t.facts.notes.get('defops', []):
                 if lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[d.path].where:
                     wants_where(interface, whole, d, t)
-        elif whole != ANY and not may_give(interface, whole, t.facts) and not any((interface, show_type(whole)) in known for known in
-                                      (t.facts.notes['instance-of'], LIBRARY_INSTANCES, t.facts.notes.get('instances-elsewhere', ()))):
+        elif not has_instance(whole):
+            lacking = f'es gibt keine Instanz ({interface} {show_type(whole)})'
             if interface == 'Lerp' and shape(whole):
                 where_holds(interface, whole.args[0], node, t)          # that of the texels is enough (FADE-52)
+            elif shape(whole) == 'GpuValue' and has_instance(whole.args[0]):
+                t.sides.append((node, lacking, 'E-TYP-12'))              # in a GPU body it is the same type (GPU-79)
             else:
-                t.report('E-TYP-12', node.line, f'es gibt keine Instanz ({interface} {show_type(whole)})')
+                t.unfit(whole, 'E-TYP-12', node.line, lacking)
+
+    def has_instance(whole):
+        tables = t.facts.notes['instance-of'], LIBRARY_INSTANCES, t.facts.notes.get('instances-elsewhere', ())
+        return whole == ANY or may_give(interface, whole, t.facts) or any(
+            (interface, show_type(typ)) in table for table in tables for typ in (whole, Con('GpuValue', (whole,))))     # NR-153
     t.soon(check, ready)
 
 
@@ -580,7 +591,7 @@ def type_at(path, name, trees):
 @dataclass
 class Method:
     """What the name of a method means in the run: at each place it stands, the method of the instance its type
-    there takes (N14)."""
+    there takes (N14); in a GPU body a value on the GPU takes that of its texel (GPU-79)."""
     interface: str
     name: str
     trees: tuple
@@ -588,7 +599,8 @@ class Method:
 
     def at(self, node):
         uses, table, sigs = instances_in(self.trees)
-        typ = show_type(type_at(node.path, sigs[self.interface][0], self.trees))
+        typ = type_at(node.path, sigs[self.interface][0], self.trees)
+        typ = show_type(typ.args[0] if shape(typ) == 'GpuValue' else typ)
         assert (self.interface, typ) in table, f'{self.name} in Zeile {node.line}: keine Instanz für {typ}; der Prüfer meldet E-TYP-12'
         inst = table[(self.interface, typ)]
         return Bound(next(m for m, params, body in instance_parts(inst)[2] if m.items[0].text == self.name), self.env, self.trees)
@@ -643,6 +655,8 @@ Eine Methode, die sich selbst aufruft, liegt so tief wie ein `defop`, der es tut
 ![[IFACE-11]]
 
 ![[IFACE-36]]
+
+![[NR-153]]
 
 ## Methoden sind umgebungsfrei
 

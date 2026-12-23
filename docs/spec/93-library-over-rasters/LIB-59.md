@@ -91,6 +91,33 @@ Gemeint ist der Aufruf, nicht der Name: `hash` nimmt auch einen `String`, aber n
   (seconds a))
 ```
 
+Auch die Records der Bibliothek sind Texel-Typen, wenn ihre Felder es sind ([[RASTER-31]], [[POSE-02]], [[POSE-05]]), und so werden `cross`, `turn`, `pose`, `place`, `compose` und `invert` geliftet; `project` gibt eine `Option` und wird es nicht:
+
+```fuga clean value=2x1[0.25;0.75] size=2x1
+(let [a (generate (rel 1.0) (fn [p] (vec3 p.uv.x 0.0 0.0)))
+      k (cross a (vec3 0.0 1.0 0.0))]
+  k.z)
+```
+
+```fuga clean value=2x1[1.25;1.75] size=2x1
+(let [a (generate (rel 1.0) (fn [p] (vec3 p.uv.x 0.0 0.0)))
+      o (place (pose :pos (vec3 1.0 0.0 0.0)) a)]
+  o.x)
+```
+
+```fuga clean value=2x1[0.0;0.0] size=2x1
+(let [a (generate (rel 1.0) (fn [p] (vec3 p.uv.x 0.0 0.0)))
+      e (pose :pos a :rot (turn (vec3 0.0 1.0 0.0) (generate (rel 1.0) (fn [p] 0.0))))
+      o (compose e (invert e))
+      q o.pos]
+  q.x)
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv))]
+  (project a (pose)))
+```
+
 ## Modell
 
 ```python
@@ -98,7 +125,8 @@ OVER_RASTERS = ('and', 'or', '>', '<=', '>=', 'not=', 'min', 'max', 'clamp', 'ab
                 'floor-int', 'ceil-int', 'round-int', 'int', 'float', 'vec2', 'vec3', 'ivec2', 'ivec3', 'rgb', 'rgba', 'dot',
                 'length', 'distance', 'normalize', 'over', 'hash', 'hash-float', 'random', 'random2', 'random3', 'sin', 'cos',
                 'tan', 'asin', 'acos', 'atan', 'atan2', 'exp', 'log', 'pow', 'unit-circle', 'angle-of', 'rotate',
-                'limit-length', 'smoothstep', 'step', 'noise2', 'noise3', 'fbm', 'fade', 'shift-hue', 'luma', 'gradient-map')
+                'limit-length', 'smoothstep', 'step', 'noise2', 'noise3', 'fbm', 'fade', 'shift-hue', 'luma', 'gradient-map',
+                'cross', 'turn', 'pose', 'place', 'compose', 'invert')
 
 
 def values_in(node):

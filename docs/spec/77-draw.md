@@ -59,7 +59,6 @@ class Layers:
 
 
 FIELDS.append(lambda value, name: dict(value.fields).get(name) if isinstance(value, Layers) else None)
-LAYERS = 'Record aus Rastern'
 
 
 def layers_type(texels):
@@ -69,7 +68,7 @@ def layers_type(texels):
 
 def layers_in(typ):
     """The fields of a record of rasters with the types of their texels; None for any other type."""
-    return {field.name: field.args[0].args[0] for field in typ.args} if typ.name == LAYERS else None
+    return {field.name: field.args[0].args[0] for field in typ.args} if is_layers(typ) else None
 
 
 def type_of_layer(typ, name, node, t):
@@ -238,6 +237,8 @@ def slot_value(options, word, args, run, node):
 
 ![[NR-151]]
 
+![[NR-152]]
+
 ![[NR-01]]
 
 ![[DRAW-39]]
@@ -255,7 +256,7 @@ class Canvas:
     """The target while draw or draw-strokes paints: its size; for each field the value of :fragment mixes into its
     kind and per texel the values of its 16 probes and of its middle; per texel the depths of the same 17, None without
     :depth; the way to mix; the other fields of a target from :into, as they are (DRAW-91); the names of all fields of
-    the target in their order, None for a raster that is no record."""
+    the target in their order, None for a raster that is no record; of a raster of records the name of the record."""
     size: tuple
     kinds: dict           # name of the field -> its kind; None names the one field of a raster that is no record
     probes: dict          # name of the field -> per texel a list of 17 values
@@ -263,6 +264,7 @@ class Canvas:
     blend: str
     kept: dict            # name of a field -> its raster
     order: tuple
+    record: str = None
 
     @property
     def aspect(self):

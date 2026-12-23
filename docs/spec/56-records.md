@@ -447,7 +447,7 @@ def type_with(node, t):
             return
         fields = fields_in(whole, t)
         if fields is None:
-            t.report('E-TYP-09', t.origin(args[0]).line, f'with braucht einen Record, nicht {show_type(whole)}')
+            t.unfit(whole, 'E-TYP-09', t.origin(args[0]).line, f'with braucht einen Record, nicht {show_type(whole)}')
             t.give_up(whole)                              # TYPE-20
             return
         if pairs_of(args[1:], [':' + f for f in fields]) is None:

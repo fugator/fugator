@@ -87,7 +87,7 @@ Was als Bedingung gilt, sagt [[RASTER-41]] auch für `when`, `every-when` und `r
 ## Modell
 
 ```python
-CONDITIONS = ('if', 'when', 'every-when', 'reset-when', 'match')
+CONDITIONS = ('if', 'when', 'every-when', 'reset-when', 'match', 'is')
 
 
 @rule('GPU-30')

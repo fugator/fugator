@@ -84,3 +84,30 @@ Steht neben dem Raster ein Wert, der kein Texel ist, wird nicht geliftet; der Be
     "x"
     a))
 ```
+
+Im GPU-Körper hat ein Wert auf der GPU denselben Typ wie sein Texel ([[GPU-79]]); so genügt dessen Instanz dort auch einem `:where`. Auf oberster Ebene sind es zwei Typen, und ein `:where` verlangt die Instanz für den, der da steht ([[IFACE-03]]):
+
+```fuga clean value=2x1[0.5;1.5] size=2x1
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (* x 2.0)))
+(defop heller [(x t)] -> t :where [(Hell t)] (hell x))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (generate (rel 1.0) (fn [p] (heller (texel a p.px)))))
+```
+
+```fuga finding=E-TYP-12@5 size=2x1
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (* x 2.0)))
+(defop heller [(x t)] -> t :where [(Hell t)] (hell x))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (heller (texel a (ivec2 0 0))))
+```
+
+```fuga finding=E-TYP-12@5 size=2x1
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (* x 2.0)))
+(defop heller [(x t)] -> t :where [(Hell t)] (hell x))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))
+      f (fn [k] (let [r (heller (texel a k))] r))]
+  [(f (ivec2 0 0)) (mean (generate (rel 1.0) (fn [p] (f p.px))) :else 0.0)])
+```

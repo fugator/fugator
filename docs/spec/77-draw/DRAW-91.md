@@ -81,6 +81,36 @@ Passt er, rechnet es:
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into z :fragment (fn [f i] 1.0)))
 ```
 
+Auch ein Raster aus Records ist ein Record aus Rastern ([[RASTER-08]]). Ein Record mit einem Teil seiner Felder mischt in diese, `b` bleibt, und das Ergebnis ist wieder ein Raster aus `Lage`, wie das Ziel ([[DRAW-22]]):
+
+```fuga clean value=2x2[1.0;0.6875|0.6875;0.5] size=2x2
+(defrecord Lage (a Float) (b Float))
+(defrecord Nur (a Float))
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (generate (rel 1.0) (fn [p] (Lage :a 0.5 :b p.uv.x)))
+      y (draw m :into z :fragment (fn [f i] (Nur :a 1.0)))]
+  y.a)
+```
+
+```fuga clean value=gpu[0.75] size=2x2
+(defrecord Lage (a Float) (b Float))
+(defrecord Nur (a Float))
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (generate (rel 1.0) (fn [p] (Lage :a 0.5 :b p.uv.x)))
+      y (draw m :into z :fragment (fn [f i] (Nur :a 1.0)))
+      t (texel y (ivec2 1 1))]
+  t.b)
+```
+
+```fuga clean value=2x2[1.0;0.84375|0.53125;0.75] size=2x2
+(defrecord Lage (a Float) (b Float))
+(defrecord Nur (a Float))
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (generate (rel 1.0) (fn [p] (Lage :a 0.5 :b p.uv.x)))
+      y (draw m :into z :fragment (fn [f i] (Lage :a 1.0 :b 1.0)))]
+  y.b)
+```
+
 ## Modell
 
 ```python
@@ -95,5 +125,8 @@ def target_shown(z, facts, t):
     """The target from :into: of a record of rasters its fields with their types, of a raster that is no record the type
     of its texels; None where it is no target, which has its finding (target_type)."""
     whole = final_type(z, t)
-    return whole.args[0] if shape(whole) else layers_in(whole)
+    if not shape(whole):
+        return layers_in(whole)
+    fields = fields_drawn(whole.args[0], t)
+    return fields.get(None, fields)
 ```

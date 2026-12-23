@@ -162,7 +162,7 @@ def target_type(typed, value, node, t):
         t.give_up(out)
 
     def from_value():
-        fields = with_depth(node, fields_drawn(of_pixel(value, t), t))
+        fields = with_depth(node, fields_drawn(off_gpu(value, t), t))
         if unsaid or ANY in fields.values():
             t.give_up(out)
         else:
@@ -191,14 +191,15 @@ def target_of(options, node, run):
 def canvas_from(z, drawn, depth, blend):
     """A new raster with the content of z: each probe begins with the value of its texel, and with :depth true with
     the depth from the field depth of z (DRAW-50); the value of :fragment mixes into the fields of z that DRAW-91 names,
-    and the others stay as they are."""
-    fields = dict(z.fields) if isinstance(z, Layers) else {None: z}
+    and the others stay as they are. A raster of records is a record of rasters too (RASTER-08)."""
+    record = z.texels[0] if isinstance(z, Raster) and isinstance(z.texels[0], Record) else None
+    names = None if isinstance(z, Raster) and record is None else tuple(name for name, _ in (record or z).fields)
+    fields = {None: z} if names is None else {name: field_of(z, name) for name in names}
     depths = fields.pop('depth') if depth else None
     kinds = into_fields(fields, drawn)
     return Canvas(next(iter(fields.values())).size, kinds, {name: [probes_of(v) for v in fields[name].texels] for name in kinds},
                   [probes_of(d) for d in depths.texels] if depth else None, blend,
-                  {name: r for name, r in fields.items() if name not in kinds},
-                  None if isinstance(z, Raster) else tuple(name for name, _ in z.fields))
+                  {name: r for name, r in fields.items() if name not in kinds}, names, record and record.name)
 
 
 def probes_of(v):

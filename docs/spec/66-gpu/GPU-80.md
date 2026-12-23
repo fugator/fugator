@@ -86,3 +86,35 @@ Ein Operator, den nichts ruft, läuft an keiner Stelle; ob er auf oberster Ebene
 (defop hell [(b (Texture Float))] -> Float (mean b :else 0.0))
 1
 ```
+
+So ruft derselbe `fn` auch oben mit einem Wert auf der GPU und im Körper mit einer Zahl aus `p`, in welcher Reihenfolge sie auch stehen; oder er liest ein Raster an beiden Stellen:
+
+```fuga clean value=2x1[0.5;1.5] size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))
+      f (fn [x] (* x 2.0))
+      m (f (mean a :else 0.0))]
+  (generate (rel 1.0) (fn [p] (f p.uv.x))))
+```
+
+```fuga clean value=[gpu[1.0]|gpu[1.0]] size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))
+      f (fn [x] x)
+      b (generate (rel 1.0) (fn [p] (f (* 2.0 p.uv.x))))
+      m (f (mean b :else 0.0))]
+  [m (mean b :else 0.0)])
+```
+
+```fuga clean value=2x1[0.25;0.75] size=2x1
+(let [f (fn [t k] (texel t k))
+      g (fn [b] (let [m (f b (ivec2 0 0))] (generate (rel 1.0) (fn [p] (f b p.px)))))]
+  (g (generate (rel 1.0) (fn [p] p.uv.x))))
+```
+
+Ein Parameter, der erst an seinem Aufruf ein Raster ist, passt nicht zu einem `fn`, der oben eine Zahl nimmt:
+
+```fuga finding=E-TYP-09@3 size=2x1
+(let [f (fn [x] (* x 2.0))
+      m (f 1.0)
+      g (fn [b] (generate (rel 1.0) (fn [p] (f b))))]
+  (g (fill (rel 1.0) 0.5)))
+```

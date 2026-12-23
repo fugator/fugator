@@ -147,6 +147,46 @@ Der Delegate von `filter` und der hinter `:init` stehen nicht in der Liste von [
   (filter ps (fn [x] (< x m))))
 ```
 
+Ein `match` im GPU-Körper fragt den Wert des Texels, auch im Payload eines Falls ([[MATCH-04]], [[MATCH-06]]); dort ist auch ein Name, der ein Fall ist, `E-MUSTER-03` ([[MATCH-05]]):
+
+```fuga clean value=2x1[1.0;2.0] size=2x1
+(defenum Stufe (An) (Aus))
+(let [a (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (An) (Aus))))]
+  (generate (rel 1.0) (fn [p] (match (texel a p.px) ((An) 1.0) ((Aus) 2.0)))))
+```
+
+```fuga clean value=2x1[1.0;2.0] size=2x1
+(defenum Stufe (An) (Aus))
+(let [a (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (An) (Aus))))]
+  (generate (rel 1.0) (fn [p] (match (Some (texel a p.px)) ((Some (An)) 1.0) ((Some (Aus)) 2.0) ((None) 3.0)))))
+```
+
+```fuga clean open=holes size=2x1
+(defenum Stufe (An) (Aus))
+(let [a (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (An) (Aus))))]
+  (generate (rel 1.0) (fn [p] (match (Some (texel a p.px)) ((Some (An)) 1.0) ((None) 3.0)))))
+```
+
+```fuga finding=E-MUSTER-03@3 size=2x1
+(defenum Stufe (An) (Aus))
+(let [a (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (An) (Aus))))]
+  (generate (rel 1.0) (fn [p] (match (texel a p.px) (An 1.0)))))
+```
+
+Auf oberster Ebene ist ein `match` über den Wert auf der GPU allein `E-LIFT-01` ([[GPU-30]]), und ein Muster im Payload hat dort einen anderen Typ als er:
+
+```fuga finding=E-LIFT-01@3 size=2x1
+(defenum Stufe (An) (Aus))
+(let [a (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (An) (Aus))))]
+  (match (texel a (ivec2 0 0)) ((An) 1.0) ((Aus) 2.0)))
+```
+
+```fuga finding=E-MUSTER-02@3 size=2x1
+(defenum Stufe (An) (Aus))
+(let [a (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (An) (Aus))))]
+  (match (Some (texel a (ivec2 0 0))) ((Some (An)) 1.0) ((Some (Aus)) 2.0) ((None) 3.0)))
+```
+
 ## Modell
 
 ```python
@@ -161,7 +201,7 @@ def run_places(node, t):
 def two_types(t):
     """Where a (GpuValue T) met a T on the top level, that is a finding of the place (sides in 54-types)."""
     for node, text, code in t.sides:
-        given = defop_of_result(node, t.facts)
+        given = defop_of_result(node, t.facts) if code == 'E-TYP-09' else None
         if given is not None:
             for call in calls_on_top(given, t.facts):
                 t.report('E-TYP-09', call.line, f'{text}; auf oberster Ebene braucht es dort -> (GpuValue …), oder readback im Körper holt den Wert auf die CPU')

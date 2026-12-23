@@ -108,7 +108,7 @@ def by_raster(table, got, what, node, t, item):
             t.becomes(table[name], out, node)
             return
         if whole != ANY:
-            t.report(mismatch(out, whole, 'E-TYP-09'), t.origin(item).line, f'{node.items[0].text} braucht {what}, nicht {show_type(whole)}')
+            t.unfit(whole, mismatch(out, whole, 'E-TYP-09'), t.origin(item).line, f'{node.items[0].text} braucht {what}, nicht {show_type(whole)}')
         t.give_up(out)
     t.known(got, check)
     return out

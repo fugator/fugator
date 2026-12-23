@@ -57,15 +57,19 @@ def paint(canvas, view, parts):
 
 
 def finished(canvas):
-    """What draw gives: a raster, or a record of rasters with the fields of the target in their order (DRAW-38,
-    DRAW-48, DRAW-91)."""
+    """What draw gives: a raster, also one of records, or a record of rasters with the fields of the target in their order
+    (DRAW-38, DRAW-48, DRAW-91)."""
     made = {name: raster(canvas.size, (final_texel(values, kind) for values in canvas.probes[name]))
             for name, kind in canvas.kinds.items()}
     if canvas.order is None:
         return made[None]
     if canvas.depths is not None:
         made['depth'] = Raster(canvas.size, tuple(min(d[:MIDDLE]) for d in canvas.depths))
-    return Layers(tuple((name, made[name] if name in made else canvas.kept[name]) for name in canvas.order))
+    fields = [(name, made[name] if name in made else canvas.kept[name]) for name in canvas.order]
+    if canvas.record is None:
+        return Layers(tuple(fields))
+    return Raster(canvas.size, tuple(Record(canvas.record, tuple((name, r.texels[k]) for name, r in fields))
+                                     for k in range(len(fields[0][1].texels))))    # the raster of records it was (DRAW-22)
 
 
 def final_texel(values, kind):

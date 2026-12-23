@@ -83,7 +83,7 @@ def only_texels(typ, node, t):
     part = no_texel_at(whole, node, t)
     if part is None or node.items[0].text == 'generate' and whole.name in ('String', 'List'):
         return
-    t.report('E-TYP-09', node.line, f'ein Texel hat einen Texel-Typ, nicht {show_type(part)}')
+    t.unfit(whole, 'E-TYP-09', node.line, f'ein Texel hat einen Texel-Typ, nicht {show_type(part)}')
 
 
 def texels_written(typ, node, t):

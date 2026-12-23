@@ -35,9 +35,9 @@ Der Ort ist ein `Vec3`, die Größe ein `Float`; ein Literal ohne Punkt wird ein
 (let [e (pose :scale 2)] e.scale)
 ```
 
-Ein Raster ist keine Größe, wie bei einem Feld eines Records ([[RASTER-91]]):
+Über ein Raster wird `pose` geliftet wie jeder reine Name der Bibliothek ([[LIB-59]]) und gibt ein Raster aus `Pose`; der Record `Pose` nimmt keines ([[POSE-25]]):
 
-```fuga finding=E-TYP-09@1 size=2x2
+```fuga clean value=2x2[1.0;1.0|1.0;1.0] size=2x2
 (let [e (pose :scale (generate (rel 1.0) (fn [p] 1.0)))] e.scale)
 ```
 
