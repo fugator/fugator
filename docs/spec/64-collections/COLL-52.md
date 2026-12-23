@@ -29,8 +29,8 @@ Bei drei Elementen geht das dritte eine Stufe höher und wird zur Summe der erst
 Steht erst im Lauf eine Zahl neben einem Vektor, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]): `+` nähme die Zahl zu jeder Komponente ([[LIB-33]]), aber eine Liste trägt nur einen Typ ([[COLL-05]]):
 
 ```fuga clean open=raster-signatures
-(defisland a :tick 60 :out [(n Float :init 1.0)] (send 1.0 -> n))
-(sum [(vec2 1.0 1.0) (port a n)])
+(generate (vox 2 1 1)
+          (fn [p] (let [s (sum (for-each [i (range 2)] (if (< i 1) p.uvw p.uvw.x)))] s.x)))
 ```
 
 Über eine leere Sammlung ist die Summe 0 ([[COLL-50]]), bei Vektoren und Farben 0 in jeder Komponente und jedem Kanal ([[COLL-72]]).
@@ -46,7 +46,7 @@ def tree(values, combine):
 
 
 def added(head, vs):
-    """The sum of these elements, which have one type (COLL-05). Where the checker does not see it (p, a port), + compares
+    """The sum of these elements, which have one type (COLL-05). Where the checker does not see it (p), + compares
     what it adds; only a number beside a vector, which + takes, is no list (COLL-71)."""
     if len({type(v) in INSIDE for v in vs}) > 1:
         not_modelled('raster-signatures', f'{head} über ' + ' und '.join(show_value(v) for v in vs))

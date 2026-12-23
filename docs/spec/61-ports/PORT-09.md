@@ -60,5 +60,5 @@ def start_value(reader, port, env, run):
     if reader is not None:
         return evaluate(reader, env, run)
     assert port is not None, 'a read without a start value; the checker must reject this'
-    return evaluate(port, defined_env(run.island.islands.trees), Run({}, {}, island=run.island))
+    return evaluate(port, defined_env(run.island.islands.trees), Run({}, {}, types=run.types, island=run.island))
 ```

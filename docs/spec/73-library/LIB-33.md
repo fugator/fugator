@@ -10,7 +10,7 @@ decisions:
 
 > `+`, `-`, `*`, `/`, `min`, `max`, `clamp`, `abs`, `floor`, `ceil`, `round`, `fract` und `sqrt` rechnen über Vektoren je Komponente, und eine Zahl neben einem Vektor rechnen sie mit jeder Komponente, auf welcher Seite sie auch steht.
 
-Satz N33 zu W2 und P11 ([[ADR-0088]]). Die Tabelle der Bibliothek nennt, welche Typen diese Operatoren nehmen und was herauskommt (W2); was nicht in ihr steht, ist `E-TYP-09`. Über einen Typparameter rechnen sie nicht anders als vorher ([[NR-41]]).
+Satz N33 zu W2 und P11 ([[ADR-0088]]). Die Tabelle der Bibliothek nennt, welche Typen diese Operatoren nehmen und was herauskommt (W2); was nicht in ihr steht, ist `E-TYP-09`. Über einen Typparameter rechnen sie nicht anders als vorher, denn ein Interface für sie gibt es nicht ([[IFACE-33]]). Über einen Typ des Programms rechnen `+`, `-`, `*` und `/`, was es für ihn festlegt ([[SIGN-05]]).
 
 ```fuga clean value=2.5
 (let [v (+ (vec2 1.0 2.0) (vec2 0.5 0.5))] v.y)
@@ -46,6 +46,19 @@ Satz N33 zu W2 und P11 ([[ADR-0088]]). Die Tabelle der Bibliothek nennt, welche 
 
 ```fuga finding=E-TYP-09@1
 (+ (vec2 1.0 2.0) true)
+```
+
+Ist die Zahl neben dem Vektor falsch, steht der Befund an ihr, an welcher Stelle sie auch steht ([[TYPE-26]]):
+
+```fuga finding=E-TYP-09@2
+(+ (vec2 1.0 2.0)
+   (count [1]))
+```
+
+```fuga finding=E-TYP-09@2
+(+
+  (count [1])
+  (vec2 1.0 2.0))
 ```
 
 Nach dem ersten Fehler rechnet der Prüfer von links nicht weiter ([[LIB-04]]):
@@ -85,10 +98,10 @@ def vector_pair(head, a, b, node, t):
         return None
     if A == B:
         return A
-    whole, number = (A, b) if isinstance(A, Con) and A.name in COMPONENTWISE else (B, a)
+    whole, number, k = (A, b, 1) if isinstance(A, Con) and A.name in COMPONENTWISE else (B, a, 0)
     if not numeric(seen(number, t)):
         return None
-    t.expect(COMPONENTWISE[whole.name][0], number, node.line, f'eine Zahl neben {whole.name}')
+    t.expect(COMPONENTWISE[whole.name][0], number, argument(node, k), f'eine Zahl neben {whole.name}')
     return whole
 
 

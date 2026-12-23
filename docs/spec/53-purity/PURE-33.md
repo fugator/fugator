@@ -35,14 +35,12 @@ In einer Methode verlangt er E-FREI-01 in der Instanz und E-REIN-01 für den `fn
 (glatt 1)
 ```
 
-In einem rekursiven Operator: Der `fn` ruft `zaehler` auf, der Zustand hat, und der Satz verlangt E-REIN-01 für den `fn` am Aufruf `(zaehler)` in Zeile 3 ([[FN-13]]) und E-REKURSION-01 für `r`, am selben Aufruf ([[PURE-10]]). `r` hat damit Zustand und wird an zwei Stellen aufgerufen, eine davon in einem Zweig; dort hält das Modell an (Kasten `instances` in [[52-defop]]), und das Beispiel steht als Python-Sitzung:
+In einem rekursiven Operator: Der `fn` ruft `zaehler` auf, der Zustand hat, und der Satz verlangt E-REIN-01 für den `fn` am Aufruf `(zaehler)` in Zeile 3 ([[FN-13]]) und E-REKURSION-01 für `r`, am selben Aufruf ([[PURE-10]]). `r` hat damit Zustand und wird an zwei Stellen aufgerufen, eine davon in einem Zweig; dort hält das Modell dazu an (Kasten `instances` in [[52-defop]]):
 
-```pycon
->>> facts = gather(read('''(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
-... (defop r [(n Int)] -> Int
-...   (let [f (fn [] (zaehler))]
-...     (if (< n 1) (f) (r (- n 1)))))
-... (r 2)'''))
->>> [(f.code, f.line) for f in stateful_call_in_fn(facts)], [(f.code, f.line) for f in state_in_recursion(facts)]
-([('E-REIN-01', 3)], [('E-REKURSION-01', 3)])
+```fuga finding=E-REIN-01@3,E-REKURSION-01@3 open=instances
+(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
+(defop r [(n Int)] -> Int
+  (let [f (fn [] (zaehler))]
+    (if (< n 1) (f) (r (- n 1)))))
+(r 2)
 ```

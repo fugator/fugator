@@ -51,6 +51,9 @@ Den Typ eines Rasters kennt der Prüfer nicht (Kasten `raster-signatures` in [[6
 def declare_stored(t):
     """The type of each Stored is what its :type says; its :else has that type."""
     kinds = t.facts.notes.setdefault('stored-types', {})
+    for node in t.facts.notes.get('stored-written', []):
+        if node.path in t.facts.notes.get('apart', {}):
+            kinds[stored_name(node)] = ANY               # whatever its name means is like a hole (FIND-12)
     for node in t.facts.notes.get('stored', []):
         pairs, name = read_parts(node, 1)[1], node.items[1].text
         written = option(pairs, ':type')
@@ -62,9 +65,10 @@ def declare_stored(t):
             t.report('E-SPEICHER-01', node.line, f'ein Stored hält keine Events: {text_of(written)}')
             typ = ANY
         kinds.setdefault(name, typ)
-        if option(pairs, ':else') is not None:
-            t.expect(typ, type_of(option(pairs, ':else'), t), node.line, f':else des Stored {name}')
-            t.facts.notes.setdefault('stored-elses', {}).setdefault(name, [option(pairs, ':else')])
+        otherwise = option(pairs, ':else')
+        if otherwise is not None:
+            t.expect(typ, type_of(otherwise, t), otherwise, f':else des Stored {name}')
+            t.facts.notes.setdefault('stored-elses', {}).setdefault(name, [otherwise])
 
 
 DEFINE.append(declare_stored)
@@ -72,8 +76,6 @@ DEFINE.append(declare_stored)
 
 @typer('stored')
 def type_stored(node, t):
-    if len(node.items) != 2:
-        return ANY                                        # not (stored x): signatures (STORE-01)
     return t.facts.notes.get('stored-types', {}).get(text_of(node.items[1]), ANY)
 ```
 

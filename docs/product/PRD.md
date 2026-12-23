@@ -57,7 +57,7 @@ Gar nicht:
 
 Die Szenarien der Schlussprüfung (`brainstorming/abgleich.md` Abschnitt 0): `20a`/`20b`, A1 bis A6, ein Abend, Ausfall, Springen, Neustart. Je Szenario eine Seite unter `product/`. Ihre Programme kommen als Dateien in einen eigenen Ordner unter `brainstorming/korpus/`, und der Treiber des Korpus prüft sie mit (Johannes am 15.12.2026 auf einer Karte, `brainstorming/plan-durchsicht-2026-12-15.md` Abschnitt 11, Frage 2).
 
-Geschrieben sind dreizehn, je eine Seite. Die letzte Spalte sagt, wann Fugator das Szenario trägt: im ersten Bau, zur ersten Show oder später. Was sie heißt, steht unter der Tabelle.
+Geschrieben sind vierzehn, je eine Seite. Die letzte Spalte sagt, wann Fugator das Szenario trägt: im ersten Bau, zur ersten Show oder später. Was sie heißt, steht unter der Tabelle.
 
 | Seite | Szenario | Thema aus der Liste oben | Wann |
 | --- | --- | --- | --- |
@@ -75,6 +75,7 @@ Geschrieben sind dreizehn, je eine Seite. Die letzte Spalte sagt, wann Fugator d
 | [[SZ-12]] | Garten aus reinen Funktionen: Pflanzen aus Regeln und Pollen im Wind, Zustand an genau zwei Stellen, und wie weit dieselben Funktionen auf der GPU kommen | | erster Bau: reine Funktionen auf CPU und GPU sind Sprache; Regler und Taster (Stufe 2); die Matte als Sensor (Tracker, unten) und das Mikrofon (Stufe 3) |
 | SZ-13 bis SZ-15 | Touch-App, Game, Editor: Vorschläge in `brainstorming/szenarien-08-15.md` | | noch nicht eingeordnet, weil ohne Seite |
 | [[SZ-16]] | Malen mit dem Tablett: Julia malt auf dem Huion, die Wand und ihr Display zeigen die Striche; ihr Programm ist die heutige Fassung von 01-julia | | erste Show: Stifttechnik, mehrere Ausgänge |
+| [[SZ-17]] | Gemälde im Raum: Julia malt auf Ebenen im Raum, Johannes nimmt Bewegungen am Fader auf, und in der Show laufen nur die Kurven | | erste Show: Stifttechnik, Cue-Liste, Bindings, mehrere Ausgänge; Snapshots und MIDI schon im ersten Bau, Posen und Animationen sind Sprache |
 
 Die Spalte "Wann":
 
