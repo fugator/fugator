@@ -802,7 +802,7 @@ impl Rows {
             let of_it = (0..count).filter(|&k| group[k] == g);
             of_it.map(|k| x[k]).fold(f64::INFINITY, f64::min)
         };
-        self.to_the_edge();
+        self.shift_left();
         let mut groups: Vec<usize> = (0..count).filter(|&k| group[k] == k).collect();
         groups.sort_by(|&a, &b| far(&self.x, a).total_cmp(&far(&self.x, b)));
         for _ in 0..groups.len().min(TOGETHER) {
@@ -831,7 +831,7 @@ impl Rows {
     }
 
     /// Moves all so far that the leftmost lies at the left edge.
-    fn to_the_edge(&mut self) {
+    fn shift_left(&mut self) {
         let least = self.x.iter().copied().fold(f64::INFINITY, f64::min);
         for x in &mut self.x {
             *x -= least;

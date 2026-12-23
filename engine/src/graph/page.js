@@ -34,15 +34,25 @@
     }
   }, { passive: false });
 
-  // A wire that goes through the edge of a region goes on inside: both pieces have that end.
-  const way = (start) => {
-    const [lit, todo] = [new Set(), start];
+  // The wires that lead to a node and away from it. One that goes through the edge of a region goes on
+  // beyond it: both pieces have that end.
+  const wiresAt = (node) => {
+    const [lit, todo] = [new Set(), []];
+    const isOf = (end) => end.split(/[oit]/)[0] === `${node}`;
+    wires.forEach(([from, to], k) => {
+      if (isOf(to) && !to.endsWith("o")) {
+        todo.push([k, 0]);
+      }
+      if (isOf(from) && from.endsWith("o")) {
+        todo.push([k, 1]);
+      }
+    });
     while (todo.length) {
-      const k = todo.pop();
-      if (!lit.has(k)) {
-        lit.add(k);
-        const through = wires[k].filter((end) => end.includes("t"));
-        wires.forEach((ends, other) => ends.some((end) => through.includes(end)) && todo.push(other));
+      const [k, side] = todo.pop();
+      lit.add(k);
+      const end = wires[k][side];
+      if (end.includes("t")) {
+        wires.forEach((ends, other) => ends[1 - side] === end && todo.push([other, side]));
       }
     }
     return lit;
@@ -57,9 +67,7 @@
     }
     const box = document.getElementById(`n${node}`);
     box.classList.add("on");
-    const isOf = (end) => end.split(/[ot]|i/)[0] === `${node}`;
-    const own = wires.keys().filter((k) => wires[k].some(isOf));
-    way([...own]).forEach((k) => document.getElementById(`w${k}`)?.classList.add("on"));
+    wiresAt(node).forEach((k) => document.getElementById(`w${k}`)?.classList.add("on"));
     const { from: begins, to: ends } = nodes[node];
     const range = document.createRange();
     if (text && ends > begins) {
@@ -122,11 +130,9 @@
   const around = (place) => {
     let best;
     nodes.forEach(({ from, to }, node) => {
-      const [low, high] = [from, to];
-      if (low <= place && place <= high && high > low) {
-        if (best === undefined || high - low <= nodes[best].to - nodes[best].from) {
-          best = node;
-        }
+      const smaller = best === undefined || to - from <= nodes[best].to - nodes[best].from;
+      if (from <= place && place <= to && from < to && smaller) {
+        best = node;
       }
     });
     return best;
