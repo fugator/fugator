@@ -6,29 +6,42 @@
 //! issue brings each reason away.
 //!
 //! So far the engine reads every program and computes those of values, calls of the eight
-//! operators, `let`, `do`, names, `if`, `prev`, `reset-when`, `every-when`, `every`,
-//! `pulse-every` and `(entered?)`: it checks them and computes `main` for each tick. A program
-//! that cannot be read gets `E-READ-01` where its line is sure, and every other stops at the first
-//! part of it that the engine cannot compute yet (`README.md` says in which order).
+//! operators and of the names of the library over single numbers and `Bool`, `let`, `do`, names,
+//! `if`, `prev`, `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, in part `defop`,
+//! `fn` and calls, also recursive ones, and `|>`, and islands with their ports, effects, Controls
+//! and triggers, times, ids and `random`: it checks them and computes `main` for each tick, beside
+//! it every island. A program that cannot be read gets `E-READ-01` where its line is sure, and
+//! every other stops at the first part of it that the engine cannot compute yet (`README.md` says
+//! in which order).
 
 mod arithmetic;
 mod block;
+mod calls;
 mod check;
 mod column;
 mod compute;
+mod effect;
 mod hints;
+mod identity;
+mod island;
 pub mod leaf;
+mod library;
 mod op;
 mod part;
+mod port;
 pub mod read;
 mod scope;
+mod source;
+mod time;
+mod unicode;
+
+pub use identity::Id;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
 
-/// The reason to stop at a leaf that begins beyond ASCII: whether it is a digit (READ-13, READ-15)
-/// needs the tables of Unicode, which the engine does not have yet. Where such a character cannot be
-/// printed, the model is not determined either (box `unicode` of `10-reading`).
+/// The reason to stop at a leaf that begins with a character of which the model does not know
+/// whether it is a digit (box `unicode` of `10-reading`): there it is not determined.
 const UNICODE: &str = "unicode";
 
 /// The reason to stop where the first error of reading touches two lines and no rule says in which
@@ -72,10 +85,14 @@ pub enum Size {
 }
 
 /// One thing that comes in from outside, in the order it came.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Input {
     /// The clock of the program has ticked: the engine computes one tick.
     Tick,
+    /// A line `;; @ k …` of a script (ADR-0091): what happens outside in tick `k` of the island
+    /// `show`. It names its tick itself, so where in a recording it stands says nothing; the
+    /// lines of one stand in the order of their ticks.
+    Script(String),
 }
 
 /// Everything that came in during a run, in its order. Every tick the engine computes comes through
@@ -91,6 +108,15 @@ impl Recording {
         Recording {
             inputs: vec![Input::Tick; count],
         }
+    }
+
+    /// A recording of the script that a block writes in its comments, and of this many ticks.
+    /// Without it the engine reads such a line as Fuga does: as a comment.
+    pub fn of_block(text: &str, count: usize) -> Self {
+        let lines = block::script(text);
+        let mut inputs: Vec<Input> = lines.map(|line| Input::Script(line.to_string())).collect();
+        inputs.resize(inputs.len() + count, Input::Tick);
+        Recording { inputs }
     }
 
     /// Records one more input at the end.
@@ -134,11 +160,26 @@ pub enum Value {
     String(String),
     /// A keyword as it is written, with its `:` (READ-03).
     Keyword(String),
+    /// The one value of the type `Unit` (EFFECT-03).
+    Unit,
+    /// A point of show time, in units of 1/254016000000 second (TIME-02, ISLAND-01).
+    ShowTime(i128),
+    /// A span of show time, in the same units (TIME-02).
+    Duration(i64),
+    /// What tells one thing from another (ID-01).
+    Id(Id),
+    /// The events that a tick reads from a port, in their order (PORT-05).
+    Events(Vec<Value>),
 }
 
-/// An effect of a tick. There is none yet.
+/// An effect of a tick: a message that `main` sends to one of its outputs (EFFECT-01, PORT-32).
 #[derive(Clone, Debug, PartialEq)]
-pub enum Effect {}
+pub struct Effect {
+    /// The name of the output.
+    pub target: String,
+    /// The value it sends.
+    pub value: Value,
+}
 
 /// What one tick gives: the value of the program and its effects in their order.
 #[derive(Clone, Debug, PartialEq)]
@@ -187,29 +228,35 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
         },
         Err(read::Failure::Unplaced) => stop(UNPLACED, Vec::new()),
         Err(read::Failure::Lines) => stop(LINES, Vec::new()),
+        Ok(_) if block::has_modules(text) => stop(part::MODULES, Vec::new()),
         Ok(tree) => {
-            let leaves = || {
-                tree.nodes().iter().filter_map(|node| match node.item {
-                    read::Item::Leaf(leaf) => Some(leaf),
-                    read::Item::Seq { .. } => None,
-                })
-            };
-            let lacked = if block::has_modules(text) {
-                Some(part::MODULES)
-            } else if block::has_script(text) {
-                Some(part::SOURCES)
-            } else if leaves().any(has_prefix) {
-                Some(part::MODULES)
-            } else if leaves().any(|leaf| leaf::kind(leaf) == leaf::Kind::Beyond) {
-                Some(UNICODE)
-            } else {
-                None
-            };
-            match lacked.map_or_else(|| scope::resolve(&tree), Err) {
+            let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
+            let scoped = resolved(&tree);
+            let script = |scoped| Ok((source::Script::of(&tree, &scoped, recording)?, scoped));
+            match scoped.and_then(script) {
                 Err(reason) => stop(reason, Vec::new()),
-                Ok(scoped) => checked_and_computed(&tree, &scoped, recording),
+                Ok((script, scoped)) => {
+                    checked_and_computed(text, &tree, &scoped, &script, recording)
+                }
             }
         }
+    }
+}
+
+/// Resolves a program, or names the reason to stop: a part of it that the engine lacks.
+fn resolved(tree: &read::Tree<'_>) -> Result<scope::Scoped, &'static str> {
+    let leaves = || {
+        tree.nodes().iter().filter_map(|node| match node.item {
+            read::Item::Leaf(leaf) => Some(leaf),
+            read::Item::Seq { .. } => None,
+        })
+    };
+    if leaves().any(has_prefix) {
+        Err(part::MODULES)
+    } else if leaves().any(|leaf| leaf::kind(leaf) == leaf::Kind::Unsure) {
+        Err(UNICODE)
+    } else {
+        scope::resolve(tree)
     }
 }
 
@@ -223,35 +270,61 @@ fn has_prefix(text: &str) -> bool {
 
 /// Checks a program of which the engine lacks no part and, without an error, computes it.
 fn checked_and_computed(
+    text: &str,
     tree: &read::Tree<'_>,
     scoped: &scope::Scoped,
+    script: &source::Script<'_>,
     recording: &Recording,
 ) -> Outcome {
     let checked = check::check(tree, scoped);
     if let Some(reason) = checked.unstated {
         return stop(reason, Vec::new());
     }
-    let findings = checked.findings;
+    let findings = checked.findings.clone();
     if findings.iter().any(Finding::is_error) {
         return Outcome::Error { findings };
     }
     if let Some(reason) = checked.open {
         return stop(reason, findings);
     }
-    let mut ticks = Vec::new();
-    let mut cells = compute::Cells::default();
-    for input in recording.inputs() {
-        match input {
-            Input::Tick => match compute::tick(tree, scoped, &checked.floats, &mut cells) {
-                Ok(value) => ticks.push(Tick {
-                    value,
-                    effects: Vec::new(),
-                }),
-                Err(reason) => return stop(reason, findings),
-            },
-        }
+    let ticks = if script.is_empty() {
+        island::run(tree, scoped, &checked, recording, script)
+    } else {
+        with_script(text, tree.tops().len(), script, recording)
+    };
+    match ticks {
+        Ok(ticks) => Outcome::Values { findings, ticks },
+        Err(reason) => stop(reason, findings),
     }
-    Outcome::Values { findings, ticks }
+}
+
+/// Computes a program without an error, of this many forms, with its script: the values of the
+/// script are checked and computed with its definitions, as expressions behind it.
+fn with_script(
+    text: &str,
+    forms: usize,
+    script: &source::Script<'_>,
+    recording: &Recording,
+) -> Result<Vec<Tick>, &'static str> {
+    let behind = script.behind(text);
+    let tree = read::read(&behind).map_err(|_| source::NO_LINE)?;
+    let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
+    let tree = tree.with_values_behind(forms);
+    let scoped = resolved(&tree)?;
+    let checked = check::check(&tree, &scoped);
+    // What has a finding, reads, acts or has state is no value of a script.
+    let first = tree.values().first().map(|&value| tree.nodes()[value].line);
+    if (checked.findings.iter()).any(|f| first.is_some_and(|first| f.line >= first)) {
+        return Err(source::NO_LINE);
+    }
+    if let Some(reason) = checked.unstated.or(checked.open) {
+        return Err(reason);
+    }
+    match scope::values_compute(&tree, &scoped, &checked.floats) {
+        Some(true) => island::run(&tree, &scoped, &checked, recording, script),
+        Some(false) => Err(source::NO_LINE),
+        None => Err(effect::SIGNATURES),
+    }
 }
 
 fn unreadable(line: u32) -> Finding {

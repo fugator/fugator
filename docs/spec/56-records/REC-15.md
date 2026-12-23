@@ -36,11 +36,11 @@ In einem `let` ist es ein Ausdruck von `main`, und der Wert ist 0.5:
 
 ```python
 def declared(facts):
-    """At a declaration whose head is a record or a case of the program, the model stops (NK)."""
+    """At a declaration whose head is a record, of the program or of the library, or a case, the model stops (NK)."""
     found = defined_in(facts)
     for tree in facts.top:
         head = tree.items[0].text if is_declaration(tree) else None
-        if head in found.records or head in found.cases:
+        if head in found.records or head in found.cases or head in LIBRARY_RECORDS:
             leave_open(facts, 'library', f'die Deklaration {head} in Zeile {tree.line}')
 
 

@@ -43,5 +43,6 @@ def offset_in_space(facts):
 def place_type(vertex, t):
     """The type of the place of a vertex: itself, or its field pos."""
     whole = seen(vertex, t)
-    return seen(t.facts.notes['fields'][whole.name].get('pos', ANY), t) if is_record(whole, t) else whole
+    fields = fields_in(whole, t)
+    return whole if fields is None else seen(fields.get('pos', ANY), t)
 ```

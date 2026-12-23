@@ -15,6 +15,7 @@
 //! `holes` and would bring it.
 
 use crate::Value;
+use crate::identity::Id;
 
 /// The values of a column, one for each lane, all of one type.
 #[derive(Clone, Debug, PartialEq)]
@@ -24,6 +25,40 @@ pub(crate) enum Data {
     Bool(Vec<bool>),
     String(Vec<String>),
     Keyword(Vec<String>),
+    Function(Vec<Function>),
+    /// The one value of the type `Unit` (EFFECT-03).
+    Unit(Vec<()>),
+    /// Points of show time, in its units (TIME-02).
+    ShowTime(Vec<i128>),
+    /// Spans of show time, in its units (TIME-02).
+    Duration(Vec<i64>),
+    Id(Vec<Id>),
+    /// The events that a tick reads from a port, in their order (PORT-05).
+    Events(Vec<Vec<Value>>),
+}
+
+/// A function value (FN-05): its code, which is fixed by the text, and where it stands, where it
+/// takes what it captures (FN-03) and reads its context (FN-04, FN-16).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Function {
+    pub(crate) code: Code,
+    /// The instance it stands in.
+    pub(crate) instance: usize,
+    /// The context of `(entered?)` there: the branch and the `every-when`, each with its
+    /// instance.
+    pub(crate) branch: Option<(usize, usize)>,
+    pub(crate) reader: Option<(usize, usize)>,
+    /// The innermost `every-when` in whose body it stands, for `tick-dt` (EVERY-07).
+    pub(crate) slower: Option<(usize, usize)>,
+}
+
+/// The code of a function value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Code {
+    /// The `fn` at this node.
+    Fn(usize),
+    /// The `defop` of this number, named as a value (FN-16).
+    Defop(usize),
 }
 
 /// A column with its masks.
@@ -44,13 +79,40 @@ impl Column {
     pub(crate) fn new(data: Data, active: Vec<bool>) -> Column {
         let finite = match &data {
             Data::Float(values) => values.iter().map(|x| x.is_finite()).collect(),
-            _ => vec![true; active.len()],
+            Data::Int(_)
+            | Data::Bool(_)
+            | Data::String(_)
+            | Data::Keyword(_)
+            | Data::Unit(_)
+            | Data::ShowTime(_)
+            | Data::Duration(_)
+            | Data::Id(_)
+            | Data::Events(_)
+            | Data::Function(_) => vec![true; active.len()],
         };
         Column {
             data,
             active,
             finite,
         }
+    }
+
+    /// One value in each of these lanes.
+    pub(crate) fn of(value: &Value, active: &[bool]) -> Column {
+        let lanes = active.len();
+        let data = match value {
+            Value::Int(x) => Data::Int(vec![*x; lanes]),
+            Value::Float(x) => Data::Float(vec![*x; lanes]),
+            Value::Bool(x) => Data::Bool(vec![*x; lanes]),
+            Value::String(x) => Data::String(vec![x.clone(); lanes]),
+            Value::Keyword(x) => Data::Keyword(vec![x.clone(); lanes]),
+            Value::Unit => Data::Unit(vec![(); lanes]),
+            Value::ShowTime(x) => Data::ShowTime(vec![*x; lanes]),
+            Value::Duration(x) => Data::Duration(vec![*x; lanes]),
+            Value::Id(x) => Data::Id(vec![x.clone(); lanes]),
+            Value::Events(x) => Data::Events(vec![x.clone(); lanes]),
+        };
+        Column::new(data, active.to_vec())
     }
 
     /// In each lane the value of `a` where the condition holds there and else that of `b`, in the
@@ -94,6 +156,12 @@ impl Column {
             Data::Bool(_) => of!(Bool),
             Data::String(_) => of!(String),
             Data::Keyword(_) => of!(Keyword),
+            Data::Function(_) => of!(Function),
+            Data::Unit(_) => of!(Unit),
+            Data::ShowTime(_) => of!(ShowTime),
+            Data::Duration(_) => of!(Duration),
+            Data::Id(_) => of!(Id),
+            Data::Events(_) => of!(Events),
         };
         Column::new(data, active.to_vec())
     }
@@ -130,6 +198,12 @@ impl Column {
             Data::Bool(v) => Value::Bool(v[lane]),
             Data::String(v) => Value::String(v[lane].clone()),
             Data::Keyword(v) => Value::Keyword(v[lane].clone()),
+            Data::Unit(_) => Value::Unit,
+            Data::ShowTime(v) => Value::ShowTime(v[lane]),
+            Data::Duration(v) => Value::Duration(v[lane]),
+            Data::Id(v) => Value::Id(v[lane].clone()),
+            Data::Events(v) => Value::Events(v[lane].clone()),
+            Data::Function(_) => unreachable!("the checker lets no function be a value of main"),
         }
     }
 }

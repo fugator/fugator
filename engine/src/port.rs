@@ -1,0 +1,512 @@
+//! Ports (`61-ports`): the outputs of the islands of a program, who reads them and how, and what a
+//! tick reads.
+//!
+//! An output keeps its messages in the order they were sent. A reader finds by the clock of its
+//! island which of them its tick reads (`island.rs`): with `:latest` the last one delivered to it
+//! so far, before the first the start value (PORT-04, PORT-06), and events those delivered to this
+//! tick (PORT-05). A message is dropped once no island can read it again.
+//!
+//! What a reader reads has the type of the port (PORT-17), but the model does not know that when
+//! it checks a program (box `signatures` of `20-expressions`). `check/port.rs` says what the engine
+//! makes of that. A tick stops where it sends a value of another type than its port has, or reads
+//! such a start value.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use crate::Value;
+use crate::column::{Column, Data};
+use crate::effect::{Goal, SIGNATURES};
+use crate::island::{Clock, Island};
+use crate::read::{Item, Tree};
+use crate::scope::{Declared, Scoped};
+use crate::source::Sources;
+
+/// The questions of the model that stop a run: a start value that changes, an island on the sample
+/// clock that reads its own output, a `prev` that carries events, `port` at a trigger, `:all` at a
+/// control.
+const START_CHANGES: &str = "NR-74";
+const OWN_OUTPUT: &str = "NR-76";
+pub(crate) const CARRIED: &str = "NR-86";
+pub(crate) const AT_A_TRIGGER: &str = "NR-69";
+pub(crate) const ALL_AT_A_CONTROL: &str = "NR-75";
+/// The reason to stop at an `:offset` of more samples than the engine counts.
+const FAR: &str = "later events than the engine counts";
+/// The reason to stop where more than [`MOST_LETTERS`] messages are on their way.
+const MANY_LETTERS: &str = "more messages than the engine keeps";
+/// How many messages a run keeps at most (ADR-0053 sentence 5): those of the ticks that begin at one
+/// time and those that some tick may still read.
+const MOST_LETTERS: usize = 1 << 20;
+
+/// The reason to stop where only the types of the ports, or of what stands under `:init` in the head
+/// of an island, show an error: the model does not see them yet (#356).
+pub(crate) const TYPE_AT_A_PORT: &str = "type at a port";
+
+/// The type of the values of a port, as far as the engine knows it (PORT-17).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Element {
+    Int,
+    Float,
+    Bool,
+    String,
+    Unit,
+    /// These four only a Control has: a port of an island that names one, the model does not know.
+    Keyword,
+    ShowTime,
+    Duration,
+    Id,
+    /// A type whose values the model does not carry through a port (box `signatures`).
+    Other,
+}
+
+impl Element {
+    /// The type that an entry in the head of an island names.
+    pub(crate) fn of(name: &str) -> Element {
+        match name {
+            "Int" => Element::Int,
+            "Float" => Element::Float,
+            "Bool" => Element::Bool,
+            "String" => Element::String,
+            "Unit" => Element::Unit,
+            _ => Element::Other,
+        }
+    }
+
+    pub(crate) fn declared(self) -> Option<Declared> {
+        Some(match self {
+            Element::Int => Declared::Int,
+            Element::Float => Declared::Float,
+            Element::Bool => Declared::Bool,
+            Element::String => Declared::String,
+            Element::Unit => Declared::Unit,
+            Element::Keyword => Declared::Keyword,
+            Element::ShowTime => Declared::ShowTime,
+            Element::Duration => Declared::Duration,
+            Element::Id => Declared::Id,
+            Element::Other => return None,
+        })
+    }
+
+    /// Whether a port of an island can have it, as far as the model knows.
+    pub(crate) fn is_of_a_port(self) -> bool {
+        !matches!(
+            self,
+            Element::Keyword | Element::ShowTime | Element::Duration | Element::Id
+        )
+    }
+
+    /// Whether the column holds values of this type.
+    pub(crate) fn holds(self, data: &Data) -> bool {
+        matches!(
+            (self, data),
+            (Element::Int, Data::Int(_))
+                | (Element::Float, Data::Float(_))
+                | (Element::Bool, Data::Bool(_))
+                | (Element::String, Data::String(_))
+                | (Element::Unit, Data::Unit(_))
+                | (Element::Keyword, Data::Keyword(_))
+                | (Element::ShowTime, Data::ShowTime(_))
+                | (Element::Duration, Data::Duration(_))
+                | (Element::Id, Data::Id(_))
+        )
+    }
+}
+
+/// Who has an output, or computes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Owner {
+    Main,
+    Show,
+    /// This one of [`Outside::islands`].
+    Island(usize),
+    /// A device, which computes nothing.
+    Device,
+}
+
+/// An entry under `:in` or `:out` of an island (PORT-01).
+#[derive(Clone, Debug)]
+pub(crate) struct Entry {
+    pub(crate) node: usize,
+    /// The leaf of its name, and the name.
+    pub(crate) name: usize,
+    pub(crate) word: String,
+    pub(crate) element: Element,
+    pub(crate) events: bool,
+    /// What stands after `:from`.
+    pub(crate) from: Option<usize>,
+    pub(crate) init: Option<usize>,
+    pub(crate) options: Options,
+    /// `:on` or `:to`: the package of the devices says what they do.
+    pub(crate) elsewhere: bool,
+}
+
+/// How a reader reads (PORT-03).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum How {
+    #[default]
+    Latest,
+    All,
+    /// `:interpolated`, or what no rule names: the box of the model.
+    Else(&'static str),
+}
+
+/// The words at a reader.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Options {
+    pub(crate) how: How,
+    /// It says `:read`.
+    pub(crate) read: bool,
+    pub(crate) init: Option<usize>,
+    pub(crate) offset: Option<usize>,
+    /// A word twice, or one that no rule names here.
+    pub(crate) unknown: bool,
+}
+
+/// An output: a port that messages go to.
+#[derive(Clone, Debug)]
+pub(crate) struct Output {
+    pub(crate) owner: Owner,
+    pub(crate) name: String,
+    /// For an output of `main` it is what the first `send` to it gives (PORT-34).
+    pub(crate) element: Element,
+    pub(crate) events: bool,
+    /// Its `:init`, at a Control its `:default` (PORT-29).
+    pub(crate) init: Option<usize>,
+    /// Where no one names the type, the expression that gives it: for an output of `main` what its
+    /// first `send` sends, for a Control its `:default` or, without one, the `:init` of its first
+    /// reader.
+    pub(crate) first: Option<usize>,
+}
+
+/// A reader: a `port`, or an input of an island.
+#[derive(Clone, Debug)]
+pub(crate) struct Read {
+    pub(crate) node: usize,
+    /// What it reads; none where that does not exist, and then the program does not run.
+    pub(crate) output: Option<usize>,
+    /// It gives events.
+    pub(crate) events: bool,
+    /// The model sees that by what is written (EVERY-11): an input says so itself.
+    pub(crate) seen: bool,
+    /// Its own `:init` (PORT-09).
+    pub(crate) init: Option<usize>,
+    pub(crate) offset: Option<usize>,
+    /// It is an input: the type it names, and whether it names events of it. Its value goes into the
+    /// cell of its name (PREV-02).
+    pub(crate) input: Option<(Element, bool)>,
+}
+
+/// What a program has beside `main`, and what goes in and out there.
+#[derive(Debug, Default)]
+pub(crate) struct Outside {
+    pub(crate) islands: Vec<Island>,
+    /// The names of the islands, also of those not written as one.
+    pub(crate) written: HashSet<String>,
+    pub(crate) outputs: Vec<Output>,
+    /// Each output by who has it and its name; of two the first.
+    names: HashMap<(String, String), usize>,
+    pub(crate) reads: Vec<Read>,
+    /// What stands under `:init` in the heads of the islands, in reading order.
+    pub(crate) heads: Vec<usize>,
+    pub(crate) sources: Sources,
+}
+
+impl Outside {
+    /// The output `port` of `source`; of two islands with one name the first is meant (ISLAND-16).
+    pub(crate) fn output(&self, source: &str, port: &str) -> Option<usize> {
+        let key = (source.to_string(), port.to_string());
+        let device = || self.sources.device(source, port);
+        let output = self.names.get(&key).copied();
+        output.or_else(|| device().filter(|_| !self.is_island(source)))
+    }
+
+    pub(crate) fn add(&mut self, source: &str, output: Output) {
+        let key = (source.to_string(), output.name.clone());
+        let hidden = match output.owner {
+            Owner::Island(k) => {
+                source == "main" || self.islands[..k].iter().any(|i| i.name == source)
+            }
+            Owner::Main | Owner::Show | Owner::Device => false,
+        };
+        if !hidden {
+            self.names.entry(key).or_insert(self.outputs.len());
+        }
+        self.outputs.push(output);
+    }
+
+    /// Whether the engine knows what has this name (ISLAND-16, PORT-24, PORT-32, SRC-01).
+    pub(crate) fn knows(&self, source: &str) -> bool {
+        let island = matches!(source, "main" | "show") || self.written.contains(source);
+        island || self.sources.is_device(source)
+    }
+
+    /// Whether it is known which outputs it has (PORT-18, PORT-19, SRC-02).
+    pub(crate) fn has_outputs(&self, source: &str) -> bool {
+        self.is_island(source) || self.sources.is_device(source)
+    }
+
+    /// Whether it is an island that is written as one, `main` or `show`.
+    fn is_island(&self, source: &str) -> bool {
+        matches!(source, "main" | "show") || self.islands.iter().any(|i| i.name == source)
+    }
+
+    /// Whether an island has this name, also one that is not written as one.
+    pub(crate) fn is_written(&self, name: &str) -> bool {
+        self.written.contains(name)
+    }
+
+    /// The first `:init` in the head of an island at or before a node.
+    pub(crate) fn head_at(&self, node: usize) -> Option<usize> {
+        let after = self.heads.partition_point(|&init| init <= node);
+        after.checked_sub(1).map(|k| self.heads[k])
+    }
+
+    /// The island whose `defisland` this is.
+    pub(crate) fn island_at(&self, node: usize) -> Option<usize> {
+        self.islands.iter().position(|island| island.node == node)
+    }
+
+    /// The output of this name of this island itself.
+    pub(crate) fn own(&self, island: usize, name: &str) -> Option<usize> {
+        let mut outputs = self.outputs.iter();
+        outputs.position(|o| o.owner == Owner::Island(island) && o.name == name)
+    }
+
+    pub(crate) fn of_main(&self, name: &str) -> Option<usize> {
+        self.output("main", name)
+    }
+}
+
+/// The name of the port under which `show` sends to an input without `:from` (SRC-08). No name of
+/// a program holds a space.
+pub(crate) fn to_input(island: &str, input: &str) -> String {
+    format!("{island} {input}")
+}
+
+/// A message on its way.
+#[derive(Clone, Debug)]
+struct Letter {
+    sent: i128,
+    leaves: i128,
+    value: Value,
+}
+
+/// What a run keeps of the ports: the messages of each output that may still be read, in the order
+/// they were sent, and the start value each reader read first.
+pub(crate) struct Post {
+    letters: Vec<VecDeque<Letter>>,
+    starts: HashMap<(Owner, Vec<usize>, usize), Value>,
+    /// The latest `:offset` of the program.
+    latest: u64,
+    /// How many messages it holds, and at how many it looks next for some to drop.
+    held: usize,
+    full: usize,
+}
+
+impl Post {
+    pub(crate) fn new(tree: &Tree<'_>, scoped: &Scoped) -> Result<Self, &'static str> {
+        let mut latest = 0;
+        for read in &scoped.outside.reads {
+            latest = latest.max(read.samples(tree)?.unwrap_or(0));
+        }
+        Ok(Post {
+            letters: vec![VecDeque::new(); scoped.outside.outputs.len()],
+            starts: HashMap::new(),
+            latest,
+            held: 0,
+            full: 0,
+        })
+    }
+
+    /// A message leaves (ISLAND-04).
+    pub(crate) fn send(
+        &mut self,
+        output: usize,
+        sent: i128,
+        leaves: i128,
+        value: &Value,
+    ) -> Result<(), &'static str> {
+        if self.held >= MOST_LETTERS {
+            return Err(MANY_LETTERS);
+        }
+        self.held += 1;
+        self.letters[output].push_back(Letter {
+            sent,
+            leaves,
+            value: value.clone(),
+        });
+        Ok(())
+    }
+
+    /// Drops what no tick reads again: a message before one that every island has behind it,
+    /// whether it reads it or not. It looks only once there are twice as many as it left, so that
+    /// a run looks at each message a few times.
+    pub(crate) fn forget(&mut self, islands: impl Fn() -> Vec<(Clock, u64)>) {
+        if self.held < self.full {
+            return;
+        }
+        let islands = islands();
+        for letters in &mut self.letters {
+            let behind = |letter: &Letter| {
+                islands.iter().all(|&(clock, begun)| {
+                    let offset = self.latest.max(clock.block());
+                    clock.arrival(letter.sent, letter.leaves, offset) < begun
+                })
+            };
+            while letters.get(1).is_some_and(behind) {
+                letters.pop_front();
+            }
+        }
+        self.held = self.letters.iter().map(VecDeque::len).sum();
+        self.full = 2 * self.held + self.letters.len();
+    }
+}
+
+impl Read {
+    /// Whether it is an input that names another type than what it reads has: no rule says what that
+    /// gives (#388).
+    pub(crate) fn differs(&self, outside: &Outside, elements: &[(Element, bool)]) -> bool {
+        let Some((output, named)) = self.output.zip(self.input) else {
+            return false;
+        };
+        named != (elements[output].0, outside.outputs[output].events)
+    }
+
+    /// How many samples later the events come, as `:offset` says.
+    fn samples(&self, tree: &Tree<'_>) -> Result<Option<u64>, &'static str> {
+        let Some(offset) = self.offset else {
+            return Ok(None);
+        };
+        let Item::Leaf(text) = tree.nodes()[offset].item else {
+            return Ok(None);
+        };
+        // -0 is 0.
+        let digits = text.trim_start_matches('-');
+        digits.parse().map(Some).map_err(|_| FAR)
+    }
+
+    /// Where its start value stands: at the reader, seen from its instance, or at the port, which
+    /// sees nothing around it (PORT-09, PORT-22).
+    pub(crate) fn start(&self, scoped: &Scoped, instance: usize) -> (usize, usize) {
+        let at_port = || {
+            let output = self.output.expect("the checker saw the output");
+            scoped.outside.outputs[output].init
+        };
+        match self.init {
+            Some(init) => (instance, init),
+            None => (0, at_port().expect("the checker saw a start value")),
+        }
+    }
+}
+
+/// The tick of an island that computes.
+pub(crate) struct Turn<'r> {
+    pub(crate) owner: Owner,
+    pub(crate) k: u64,
+    pub(crate) clock: Clock,
+    /// It computes on the sample clock.
+    pub(crate) samples: bool,
+    /// It has `:replicate :exact` (ISLAND-28).
+    pub(crate) exact: bool,
+    pub(crate) elements: &'r [(Element, bool)],
+    pub(crate) post: &'r mut Post,
+}
+
+impl<'r> Turn<'r> {
+    /// A tick of `show` that computes an expression of a declaration or a script: it reads nothing.
+    pub(crate) fn of_show(post: &'r mut Post) -> Self {
+        Turn {
+            owner: Owner::Show,
+            k: 0,
+            clock: Clock::SHOW,
+            samples: false,
+            exact: false,
+            elements: &[],
+            post,
+        }
+    }
+}
+
+impl Turn<'_> {
+    /// `tick-dt` of the island (ISLAND-27, ISLAND-28).
+    pub(crate) fn tick_dt(&self) -> i128 {
+        self.clock.tick_dt(self.k, self.exact)
+    }
+
+    /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05).
+    pub(crate) fn read(
+        &self,
+        tree: &Tree<'_>,
+        scoped: &Scoped,
+        read: &Read,
+        active: &[bool],
+    ) -> Result<Option<Column>, &'static str> {
+        let output = read.output.expect("the checker saw the output");
+        let of = &scoped.outside.outputs[output];
+        if of.owner == self.owner && self.clock.block() > 1 {
+            return Err(OWN_OUTPUT);
+        }
+        let letters = &self.post.letters[output];
+        // A later message never arrives at an earlier tick.
+        let arrived = |by: u64, offset: u64| {
+            letters.partition_point(|l| self.clock.arrival(l.sent, l.leaves, offset) <= by)
+        };
+        if !read.events {
+            let last = arrived(self.k, 0).checked_sub(1);
+            let last = last.map(|last| Column::of(&letters[last].value, active));
+            // Which type a Control without a `:default` has, no rule says (#388).
+            if last
+                .as_ref()
+                .is_some_and(|last| !self.elements[output].0.holds(&last.data))
+            {
+                return Err(TYPE_AT_A_PORT);
+            }
+            return Ok(last);
+        }
+        // ISLAND-33: on the sample clock the events of a port come a block later, or as many
+        // samples as `:offset` says.
+        let offset = match of.events && self.samples {
+            true => read.samples(tree)?.unwrap_or(self.clock.block()),
+            false => 0,
+        };
+        let before = self.k.checked_sub(1).map_or(0, |k| arrived(k, offset));
+        let here = letters.range(before..arrived(self.k, offset));
+        let here: Vec<Value> = here.map(|letter| letter.value.clone()).collect();
+        if !here.is_empty() && self.elements[output].0 == Element::Other {
+            return Err(TYPE_AT_A_PORT);
+        }
+        let events = Data::Events(vec![here; active.len()]);
+        Ok(Some(Column::new(events, active.to_vec())))
+    }
+
+    /// A start value has the type of its port (PORT-17), and what it is when a reader reads it
+    /// later than at first, no rule says. The reader is found by the calls of operators that lead
+    /// to it and then by its place in the program (DEFOP-03).
+    pub(crate) fn begin(
+        &mut self,
+        scoped: &Scoped,
+        (calls, read): (Vec<usize>, &Read),
+        start: &Column,
+    ) -> Result<(), &'static str> {
+        let output = read.output.expect("the checker saw the output");
+        debug_assert!(output < scoped.outside.outputs.len());
+        let (element, seen) = self.elements[output];
+        if !seen || !element.holds(&start.data) {
+            return Err(SIGNATURES);
+        }
+        let value = start.value(0);
+        let first = self.post.starts.entry((self.owner, calls, read.node));
+        if *first.or_insert_with(|| value.clone()) != value {
+            return Err(START_CHANGES);
+        }
+        Ok(())
+    }
+
+    /// A message of an island has the type of the port (PORT-17); an output of `main` has the type
+    /// of its messages (PORT-34).
+    pub(crate) fn fits(&self, goal: Goal, value: &Column) -> Result<(), &'static str> {
+        match goal {
+            Goal::Own(output) if !self.elements[output].0.holds(&value.data) => Err(SIGNATURES),
+            _ => Ok(()),
+        }
+    }
+}

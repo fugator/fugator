@@ -27,6 +27,8 @@ Satz N39a, aus N30 von [[ADR-0092]] ([[ADR-0094]], Karte K4). Ein Feld vom falsc
 (draw-strokes [(Spur :id 1 :curve (curve (list Vec2)) :width 1.0 :color (rgb 1.0 1.0 1.0))])
 ```
 
+Ein Feld `pose` liest `draw-strokes` ebenso, wenn es das gibt ([[POSE-22]], [[ADR-0105]]).
+
 ## Modell
 
 Die Typen nimmt der Prüfer aus dem Slot, der das Element bekommt, sonst, sobald er den Typ des Elements kennt, aus dessen Feld gleichen Namens. Den Typ des Eckpunkts der Kurve merkt er sich für [[DRAW-57]] und [[DRAW-64]].

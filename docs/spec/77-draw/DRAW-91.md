@@ -119,5 +119,5 @@ def target_shown(z, facts, t, visited=()):
     fields = fields_drawn(value, t)
     if depth_true(e):
         return {'depth': FLOAT} | {'color' if name is None else name: typ for name, typ in fields.items()}
-    return fields if is_record(seen(value, t), t) else fields[None]
+    return fields if fields_in(seen(value, t), t) is not None else fields[None]
 ```

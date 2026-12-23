@@ -1,0 +1,260 @@
+(module szenario.gemaelde-im-raum)   ; Szenario SZ-17: Gemälde im Raum (Entwurf im Paket „Gemälde und Animation“)
+(use core input stage show time)
+
+;; ---------- Daten ----------
+;; Ein Punkt eines Strichs, in der Ebene seines Bilds; Farbe und Dicke gehen mit (DRAW-14, DRAW-80).
+(defrecord Punkt (pos Vec2) (color Color) (width Float))
+;; Ein Strich und wann er entstand, gezählt ab dem Cue, der seine oberste Gruppe zeigte.
+(defrecord Strich (id StrokeId) (curve (Curve Punkt)) (color Color) (width Float) (born Duration))
+;; Ein Bild: Striche in der Ebene z = 0 seiner Pose.
+(defrecord Bild (name String) (pose Pose) (striche (List Strich)))
+;; Eine Gruppe: ihre Pose in der Gruppe darüber, ihre Bilder und ihre Gruppen.
+(defrecord Gruppe (name String) (pose Pose) (bilder (List Bild)) (gruppen (List Gruppe)))
+;; Was gezeichnet wird: ein Strich mit seiner Pose in der Welt und wie weit er schon zu sehen ist.
+(defrecord Platziert (id StrokeId) (curve (Curve Punkt)) (color Color) (width Float) (pose Pose) (zeigt Float))
+;; Wo das Bild liegt, in das Julia malt, und wie lange seine oberste Gruppe schon zu sehen ist.
+(defrecord Ort (pose Pose) (auf Duration))
+
+;; Schlüssel der Animationen
+(defrecord Schwung (t Duration) (winkel Float))          ; Wind: Neigung des Walds, am Fader aufgenommen
+(defrecord Flug    (t Duration) (pos Vec3))               ; Vogel: sein Weg, am XY-Pad aufgenommen
+(defrecord Fahrt   (t Duration) (eye Vec3) (target Vec3)) ; Kamera: von Hand gesetzt
+(defrecord Wuchs   (t Duration) (scale Float))            ; Mond: von Hand gesetzt
+
+;; Wann ein Cue etwas angestoßen hat und wann „Ruhe“ es angehalten hat.
+(defrecord Start (name String) (at ShowTime) (halt (Option ShowTime)))
+(defrecord Ziel  (gruppe String) (bild String))
+(defenum Befehl (Los (name String)) (Stopp (name String)) (Male (gruppe String) (bild String)) (Ruhe))
+(defenum Aufnahme (Nimm (spur String)) (Ende))
+
+;; ---------- Ort und Geräte ----------
+(Venue Theater
+  (Output julia :display "Huion"     :role :performer)
+  (Output wall  :display "Projektor"))
+
+(Pen huion :api :windows-ink)    ; ohne :fit: die Punkte kommen roh; erst projizieren, dann fitten
+
+(Control farbe   :default (rgb 1.0 1.0 1.0) :owner :painter)
+(Control schwung :default 0.0  :range [-0.3 0.3])         ; Fader: Neigung im Wind, im Bogenmaß
+(Control flug-x  :default -3.0 :range [-4.0 4.0])         ; XY-Pad: wohin der Vogel fliegt
+(Control flug-y  :default 1.5  :range [0.0 3.0])
+(Control zittern :default 0.0  :range [0.0 1.0] :slew 0.2)
+
+;; ---------- Die Bühne, wie Johannes sie aufstellt; Julia malt hinein ----------
+(defop leer [] -> (List Strich) (list Strich))
+(defop keine [] -> (List Gruppe) (list Gruppe))
+
+(defop aufbau [] -> (List Gruppe)
+  (list
+    (Gruppe :name "wald" :pose (pose :pos (vec3 0.0 -1.0 -2.0))
+            :bilder (list (Bild :name "baum-links"  :pose (pose :pos (vec3 -1.5 0.0 0.0)  :rot (turn (vec3 0.0 1.0 0.0) 0.4))  :striche (leer))
+                          (Bild :name "baum-rechts" :pose (pose :pos (vec3 1.5 0.0 -1.0)  :rot (turn (vec3 0.0 1.0 0.0) -0.4)) :striche (leer)))
+            :gruppen (list (Gruppe :name "gras" :pose (pose :rot (turn (vec3 1.0 0.0 0.0) -1.5707964))   ; flach am Boden
+                                   :bilder (list (Bild :name "gras" :pose (pose) :striche (leer)))
+                                   :gruppen (keine))))
+    (Gruppe :name "himmel" :pose (pose :pos (vec3 0.0 2.0 -6.0) :scale 2.0)
+            :bilder (list (Bild :name "sterne" :pose (pose) :striche (leer)))
+            :gruppen (list (Gruppe :name "mond" :pose (pose :pos (vec3 1.0 0.5 0.1))
+                                   :bilder (list (Bild :name "mond" :pose (pose) :striche (leer)))
+                                   :gruppen (keine))))
+    (Gruppe :name "vogel" :pose (pose :pos (vec3 0.0 0.0 -1.0) :scale 0.5)
+            :bilder (list (Bild :name "vogel" :pose (pose) :striche (leer)))
+            :gruppen (keine))))
+
+(Stored gemalt    :type (List Gruppe)  :else (aufbau))
+(Stored wind-anim :type (Anim Schwung) :else (anim (list Schwung)))
+(Stored flug-anim :type (Anim Flug)    :else (anim (list Flug)))
+
+;; ---------- Von Hand gesetzte Animationen: Anker, Griff, Griff, Anker; die Griffe auf den Dritteln ----------
+(defop fahrt [] -> (Anim Fahrt)
+  (anim (list (Fahrt :t (seconds 0)  :eye (vec3 0.0 1.0 8.0)  :target (vec3 0.0 1.0 0.0))
+              (Fahrt :t (seconds 4)  :eye (vec3 4.0 1.5 7.0)  :target (vec3 0.0 1.0 0.0))
+              (Fahrt :t (seconds 8)  :eye (vec3 7.0 2.0 3.0)  :target (vec3 0.0 0.5 -1.0))
+              (Fahrt :t (seconds 12) :eye (vec3 7.0 1.5 -2.0) :target (vec3 0.0 0.0 -2.0)))))
+
+(defop wuchs [] -> (Anim Wuchs)
+  (anim (list (Wuchs :t (seconds 0) :scale 1.0)
+              (Wuchs :t (seconds 1) :scale 1.0)      ; Griffe gleich den Ankern: langsam an, langsam aus
+              (Wuchs :t (seconds 2) :scale 2.0)
+              (Wuchs :t (seconds 3) :scale 2.0))))
+
+;; ---------- Was zu einer Zeit gilt: nur Kurven, Startzeiten und Gespeichertes ----------
+(defop seit [(starts (List Start)) (name String) (t ShowTime)] -> (Option Duration)
+  (match (find-last starts (fn [s] (= s.name name)))
+    ((Some s) (match s.halt
+                ((Some h) (Some (- h s.at)))
+                (_ (Some (- t s.at)))))
+    (_ (None))))
+
+(defop ab [(starts (List Start)) (name String) (t ShowTime)] -> Duration
+  (or-else (seit starts name t) (seconds 0)))
+
+(defop bewegt [(name String)] -> Bool
+  (or (= name "wind") (= name "flug") (= name "fahrt") (= name "wachsen")))
+
+(defop halte [(s Start) (t ShowTime)] -> Start
+  (match s.halt
+    ((Some h) s)
+    (_ (if (bewegt s.name) (with s :halt (Some t)) s))))
+
+(defop kamera-bei [(starts (List Start)) (t ShowTime)] -> Camera
+  (let [k (or-else (anim-at (fahrt) (ab starts "fahrt" t))
+                   (Fahrt :t (seconds 0) :eye (vec3 0.0 1.0 8.0) :target (vec3 0.0 1.0 0.0)))]
+    (camera :eye k.eye :target k.target :up (vec3 0.0 1.0 0.0) :fov 40.0)))
+
+(defop bewegung [(name String) (starts (List Start)) (t ShowTime)] -> Pose
+  (if (= name "wald")
+    (match (anim-at (stored wind-anim) (ab starts "wind" t))
+      ((Some k) (pose :rot (turn (vec3 0.0 0.0 1.0) k.winkel)))
+      (_ (pose)))
+    (if (= name "vogel")
+      (match (anim-at (stored flug-anim) (ab starts "flug" t))
+        ((Some k) (pose :pos k.pos))
+        (_ (pose)))
+      (if (= name "mond")
+        (match (anim-at (wuchs) (ab starts "wachsen" t))
+          ((Some k) (pose :scale k.scale))
+          (_ (pose)))
+        (pose)))))
+
+;; Die Pose einer Gruppe in der Welt: oben, dann ihre eigene, dann ihre Bewegung.
+(defop pose-der-gruppe [(oben Pose) (g Gruppe) (starts (List Start)) (t ShowTime)] -> Pose
+  (compose oben (compose g.pose (bewegung g.name starts t))))
+
+;; Alle Striche einer Gruppe mit ihren Posen in der Welt; auf ist, wie lange die oberste Gruppe zu sehen ist.
+(defop platziere [(oben Pose) (g Gruppe) (starts (List Start)) (t ShowTime) (auf Duration)] -> (List Platziert)
+  (let [hier (pose-der-gruppe oben g starts t)]
+    (flatten
+      (append
+        (for-each [b g.bilder]
+          (for-each [s b.striche]
+            (Platziert :id s.id :curve s.curve :color s.color :width s.width
+                       :pose (compose hier b.pose)
+                       :zeigt (/ (seconds (- auf s.born)) 0.4))))
+        (for-each [k g.gruppen] (platziere hier k starts t auf))))))
+
+;; Die Pose des Bilds, in das Julia gerade malt, in der Welt.
+(defop pose-des-bilds [(oben Pose) (g Gruppe) (ziel Ziel) (starts (List Start)) (t ShowTime)] -> (Option Pose)
+  (let [hier (pose-der-gruppe oben g starts t)]
+    (if (= g.name ziel.gruppe)
+      (match (find g.bilder (fn [b] (= b.name ziel.bild)))
+        ((Some b) (Some (compose hier b.pose)))
+        (_ (None)))
+      (fold (None) g.gruppen
+            (fn [acc k] (match acc ((Some x) acc) (_ (pose-des-bilds hier k ziel starts t))))))))
+
+;; Dazu, wie lange die oberste Gruppe des Bilds schon zu sehen ist: die eine Uhr für born und zeigt.
+(defop ort-des-bilds [(szene (List Gruppe)) (ziel Ziel) (starts (List Start)) (t ShowTime)] -> (Option Ort)
+  (fold (None) szene
+        (fn [acc g]
+          (match acc
+            ((Some x) acc)
+            (_ (match (pose-des-bilds (pose) g ziel starts t)
+                 ((Some e) (Some (Ort :pose e :auf (ab starts g.name t))))
+                 (_ (None))))))))
+
+;; Ein neuer Strich kommt in das Bild ziel.bild der Gruppe ziel.gruppe, wo immer sie im Baum steht.
+(defop male-in [(g Gruppe) (ziel Ziel) (s Strich)] -> Gruppe
+  (with g
+    :bilder  (if (= g.name ziel.gruppe)
+               (update-where g.bilder (fn [b] (= b.name ziel.bild))
+                             (fn [b] (with b :striche (append b.striche (list s)))))
+               g.bilder)
+    :gruppen (for-each [k g.gruppen] (male-in k ziel s))))
+
+;; Ein Stück vom Stift: jeden Punkt in die Ebene des Bilds projizieren, dann fitten (Johannes, 19.12.).
+(defop male [(szene (List Gruppe)) (ziel Ziel) (starts (List Start)) (t ShowTime) (s PenStroke)] -> (List Gruppe)
+  (match (ort-des-bilds szene ziel starts t)
+    ((Some o)
+     (let [kam    (kamera-bei starts t)
+           punkte (fold (list Punkt) (points s.curve)
+                    (fn [acc p]
+                      (match (project p.pos o.pose :camera kam)
+                        ((Some h) (append acc (list (Punkt :pos h.pos :color (control farbe)
+                                                           :width (* p.pressure h.scale)))))
+                        (_ acc))))
+           strich (Strich :id s.id :curve (fit-curve punkte :tolerance 0.005)
+                          :color (rgb 1.0 1.0 1.0) :width s.width :born o.auf)]
+       (for-each [g szene] (male-in g ziel strich))))
+    (_ szene)))
+
+;; ---------- Bühne: Cues, Stift, die gemalte Szene ----------
+(defisland buehne :tick 120
+  :in  [(pen (Events PenEvent) :from huion)
+        (cmd (Events Befehl))]
+  :out [(starts (List Start) :init (list Start))
+        (szene (List Gruppe) :init (list Gruppe))]
+  (let [starts (fold (prev starts (list Start)) cmd
+                 (fn [acc c]
+                   (match c
+                     ((Los name)   (append acc (list (Start :name name :at now :halt (None)))))
+                     ((Stopp name) (remove-where acc (fn [s] (= s.name name))))
+                     ((Ruhe)       (for-each [s acc] (halte s now)))
+                     (_ acc))))
+        ziel   (fold (prev ziel (Ziel :gruppe "wald" :bild "baum-links")) cmd
+                 (fn [z c] (match c ((Male g b) (Ziel :gruppe g :bild b)) (_ z))))
+        szene  (fold (prev szene (stored gemalt)) pen
+                 (fn [sz e] (match e ((Committed s) (male sz ziel starts now s)) (_ sz))))]
+    (when (< 0 (count pen)) (Save gemalt szene))
+    (send starts -> starts)
+    (send szene -> szene)))
+
+;; ---------- Probe: Bewegung am Fader und am Pad aufnehmen, fitten, speichern ----------
+(defisland probe :tick 60
+  :in  [(rec (Events Aufnahme))]
+  (let [spur   (fold (prev spur "") rec (fn [_ a] (match a ((Nimm n) n) ((Ende) ""))))
+        vorher (prev spur "")
+        beginn (if (= spur vorher) (prev beginn now) now)
+        dt     (- now beginn)
+        wind   (if (= spur "wind")
+                 (append (if (= vorher "wind") (prev wind (list Schwung)) (list Schwung))
+                         (list (Schwung :t dt :winkel (control schwung))))
+                 (prev wind (list Schwung)))
+        flug   (if (= spur "flug")
+                 (append (if (= vorher "flug") (prev flug (list Flug)) (list Flug))
+                         (list (Flug :t dt :pos (vec3 (control flug-x) (control flug-y) -1.0))))
+                 (prev flug (list Flug)))]
+    (when (and (= vorher "wind") (not (= spur "wind"))) (Save wind-anim (fit-anim wind :tolerance 0.01)))
+    (when (and (= vorher "flug") (not (= spur "flug"))) (Save flug-anim (fit-anim flug :tolerance 0.05)))))
+
+;; ---------- Bild: implizite Island main ----------
+(let [starts  (port buehne starts)
+      szene   (port buehne szene)
+      kam     (kamera-bei starts now)
+      striche (flatten (for-each [g szene]
+                         (match (seit starts g.name now)
+                           ((Some auf) (platziere (pose) g starts now auf))
+                           (_ (list Platziert)))))
+      bild    (draw-strokes striche :camera kam :depth true
+                :grow   (fn [s] s.zeigt)
+                :offset (fn [s p u] (* 0.01 (control zittern) (noise2 (+ (* p 4.0) (seconds now))))))]
+  (output wall  bild.color)
+  (output julia (over bild.color (pen-overlay huion))))
+
+;; ---------- Show ----------
+(Cues Probe
+  (Cue 1 "Linker Baum"    :then [(Send buehne cmd (Los "wald")) (Send buehne cmd (Male "wald" "baum-links"))])
+  (Cue 2 "Rechter Baum"   :then [(Send buehne cmd (Male "wald" "baum-rechts"))])
+  (Cue 3 "Gras malen"     :then [(Send buehne cmd (Los "fahrt")) (Send buehne cmd (Male "gras" "gras"))])
+  (Cue 4 "Sterne malen"   :then [(Send buehne cmd (Stopp "fahrt")) (Send buehne cmd (Los "himmel"))
+                                 (Send buehne cmd (Male "himmel" "sterne"))])
+  (Cue 5 "Mond malen"     :then [(Send buehne cmd (Male "mond" "mond"))])
+  (Cue 6 "Wind aufnehmen" :then [(Send probe rec (Nimm "wind"))])
+  (Cue 7 "Flug aufnehmen" :then [(Send probe rec (Nimm "flug"))])
+  (Cue 8 "Aufnahme Ende"  :then [(Send probe rec (Ende))]))
+
+(Cues Show
+  (Cue 1 "Wald"     :then [(Send buehne cmd (Los "wald"))])
+  (Cue 2 "Wind"     :then [(Send buehne cmd (Los "wind"))])
+  (Cue 3 "Vogel"    :then [(Send buehne cmd (Los "vogel")) (Send buehne cmd (Los "flug"))
+                           (Send buehne cmd (Male "vogel" "vogel"))])
+  (Cue 4 "Mond"     :then [(Send buehne cmd (Los "himmel"))])
+  (Cue 5 "Fahrt"    :then [(Send buehne cmd (Los "fahrt")) (Send buehne cmd (Male "gras" "gras"))])
+  (Cue 6 "Vollmond" :then [(Send buehne cmd (Los "wachsen"))])
+  (Cue 7 "Ruhe"     :then [(Send buehne cmd (Ruhe))]))
+
+(Bindings Pult
+  (Bind (midi-cc 1)   schwung)
+  (Bind (midi-cc 2)   zittern)
+  (Bind (key :space)  (Go Show))
+  (Bind (key :escape) (Panic)))

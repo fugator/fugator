@@ -182,12 +182,22 @@ pub fn shown_value(value: &Value) -> String {
             out
         }
         Value::Keyword(text) => text.clone(),
+        Value::Unit => "()".to_string(),
+        Value::ShowTime(units) => format!("(ShowTime {units})"),
+        Value::Duration(units) => format!("(Duration {units})"),
+        // It shows nothing of what it comes from.
+        Value::Id(_) => "Id".to_string(),
+        // Events as the model shows them: its values between bars.
+        Value::Events(values) => {
+            let values: Vec<String> = values.iter().map(shown_value).collect();
+            format!("[{}]", values.join("|"))
+        }
     }
 }
 
 /// What the model shows of an effect, for the effects the engine computes.
 pub fn shown_effect(effect: &Effect) -> String {
-    match *effect {}
+    format!("{}->{}", shown_value(&effect.value), effect.target)
 }
 
 /// Judges the engine's answer against what the model says.
@@ -348,7 +358,12 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
             rest.find(|d: char| d.is_whitespace() || "()[]{}\"".contains(d))
                 .unwrap_or(rest.len())
         } else if word(c) {
-            rest.find(|d: char| !word(d)).unwrap_or(rest.len())
+            let end = rest.find(|d: char| !word(d)).unwrap_or(rest.len());
+            // The arrow of an effect (`0.5->p`) is no part of the number before it.
+            match end > 1 && rest[..end].ends_with('-') && rest[end..].starts_with('>') {
+                true => end - 1,
+                false => end,
+            }
         } else {
             c.len_utf8()
         };
@@ -604,6 +619,8 @@ mod tests {
             ("([:a]2.5)", "([:a]2.50)"),
             ("(\"\\\\\" 2.5)", "(\"\\\\\" 2.50)"),
             ("-inf", "-inf"),
+            ("0.25->p", "2.5e-1->p"),
+            ("-0.017847061157226562->p", "-0.017847061157226563->p"),
             ("true", "true"),
         ] {
             assert!(same_shown(model, engine), "{model} against {engine}");
@@ -617,6 +634,9 @@ mod tests {
             (":a", ":b"),
             (":1.0", ":1.00"),
             ("1", "01"),
+            ("0.25->p", "0.5->p"),
+            ("0.25->p", "0.25->q"),
+            ("1->p", "1.0->p"),
         ] {
             assert!(!same_shown(model, engine), "{model} against {engine}");
         }

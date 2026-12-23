@@ -55,6 +55,11 @@ def scan_let(node, scope, owner, facts):
         frame.ready = i + 1
     for e in body:
         scan(e, inner, owner, facts)
+
+
+def bound_by_let(binding, facts):
+    """Does a let bind this name? A method with the name let in an instance binds its parameters and is no let."""
+    return any(b is binding for frame in facts.notes.get('lets', []) for b in frame.bindings)
 ```
 
 ## Sichtbarkeit
