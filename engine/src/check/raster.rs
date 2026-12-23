@@ -577,8 +577,8 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The same once the types are known. Two rasters alike may stand in the branches of an `if`;
-    /// what a cell with one does, the engine does not compute yet.
+    /// The same once the types are known. Two rasters alike may stand in the branches of an `if` or in a
+    /// list; what a cell with one does, the engine does not compute yet.
     pub(super) fn beside_a_raster(&mut self, a: usize, b: usize, cell: bool) {
         let types = [a, b].map(|k| self.known[k].given.any_type());
         if !types.into_iter().flatten().any(|t| self.is_raster(t)) {

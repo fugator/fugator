@@ -231,3 +231,5 @@
 ["(count (fold (ivec3 1)))", "a fold with only its start value, a vector, where a collection is expected (#342)"]
 ["(not (iterate-all 1))", "an iterate-all with only its start value where a Bool is expected (#342)"]
 ["(sum (filter [true]))", "a filter without its function where numbers are expected (#342)"]
+["(let [w (prev true false)] [(generate (vox 2 1 1) (fn [p] p.uvw.x)) (reset-when w (generate (vox 2 1 1) (fn [p] 2.5)))])", "a raster in a list beside one that the text does not show (#361)"]
+["(let [a (generate (vox 2 1 1) (fn [p] 2.5))] [(do a)])", "such a raster alone in its list (#361)"]

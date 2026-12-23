@@ -241,6 +241,9 @@ impl Checker<'_, '_> {
                 }
             }
             Self::typed_as(&mut so_far, item);
+            if k != items[0] {
+                self.beside(items[0], k, false);
+            }
         }
         for &other in &others {
             if !self.alike(Some(element), other) || !self.alike(others[0], other) {
