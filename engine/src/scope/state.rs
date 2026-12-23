@@ -8,7 +8,7 @@
 //! - [`FINDINGS_ON_PREV_AND_IF`]: in which line a finding stands, where an `if` or a `prev` and
 //!   what stands in it begin in two lines.
 
-use super::{Context, FN_FINDINGS, Role, Step, Target, Walk, finding};
+use super::{Context, Role, Step, Target, Walk, finding};
 use crate::check::{FINDINGS_ON_PREV_AND_IF, RENEWED};
 use crate::leaf::{self, Kind};
 use crate::part;
@@ -54,11 +54,13 @@ impl<'t, 'a> Walk<'t, 'a> {
             Some((text, Kind::FieldPath)) => {
                 let before = text.split('.').next().unwrap_or("");
                 if before.is_empty() || leaf::kind(before) != Kind::Name {
-                    return Err(part::NAMELESS_PATH);
+                    return self.prev_of_unknown(node, part::NAMELESS_PATH, start, inside);
                 }
                 Some(before)
             }
-            Some((_, Kind::Blank)) => return Err(part::HOLES),
+            Some((_, Kind::Blank)) => {
+                return self.prev_of_unknown(node, part::HOLES, start, inside);
+            }
             _ => None,
         };
         let looked = match name {
@@ -69,12 +71,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     return self.state_of_a_moment(node, target, name, start, inside);
                 }
                 let Some(used) = used else {
-                    // What a `prev` on the name of a `defop` looks back at, no rule says.
-                    return Err(if self.defined.contains_key(name) {
-                        FN_FINDINGS
-                    } else {
-                        part::of_head(name)
-                    });
+                    return self.prev_of_unbound(node, target, name, start, inside);
                 };
                 let binding = self.out.uses[used].binding;
                 self.out.bindings[binding].looked = true;

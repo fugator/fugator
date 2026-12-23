@@ -26,6 +26,22 @@ Aus N6, Satz 3 ([[ADR-0074]], Satz N55). Ein Körper `(let [c (+ (prev c 0) 1)] 
   h)
 ```
 
+Der Zustand kann auch in einem Aufruf stehen, hier am Anfang eines `|>`; der geänderte Körper läuft nicht:
+
+```fuga clean value=2,2,2,2,2,2
+(defop schritte [(d Int)] -> Int
+  (let [n (+ (prev n 0) d)] n))
+(let [t (+ (prev t 0) 1)
+      v (every-when (= t 1) (|> (schritte 1) (+ 1)))]
+  v)
+;; === swap 3
+(defop schritte [(d Int)] -> Int
+  (let [n (+ (prev n 0) d)] n))
+(let [t (+ (prev t 0) 1)
+      v (every-when (= t 1) (|> (schritte 1) (+ 2)))]
+  v)
+```
+
 Ebenso ein Körper mit einem `send` ([[62-effects]]): Er sendet in Tick 1 und dann erst wieder in Tick 5, nicht in Tick 3. `main` liest den Port einen Tick später ([[PORT-03]]):
 
 ```fuga clean value=0,10,10,10,10,51

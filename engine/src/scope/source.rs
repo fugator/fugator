@@ -202,6 +202,7 @@ impl<'a> Walk<'_, 'a> {
             How::All => self.open(ALL_AT_A_CONTROL),
             How::Else(reason) => self.open(reason),
         }
+        self.beside_a_show(&name);
         let line = self.line(node);
         let outside = &self.out.outside;
         let mut found = Vec::new();
@@ -230,6 +231,15 @@ impl<'a> Walk<'_, 'a> {
             input: None,
         });
         self.start_value(node, options.init, context);
+    }
+
+    /// Stops where a Control or a trigger is read beside an island that the program calls `show`:
+    /// there the model finds none, though they are outputs of `show` all the same (PORT-26).
+    pub(super) fn beside_a_show(&mut self, port: &str) {
+        let outside = &self.out.outside;
+        if outside.is_written("show") && outside.is_of_the_show(port) {
+            self.unstated(part::FAULT);
+        }
     }
 
     /// Notes a reader. The first one of a Control without a `:default` gives it its type.

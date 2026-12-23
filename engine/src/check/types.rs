@@ -9,8 +9,9 @@
 use std::collections::{HashMap, HashSet};
 
 use super::Checker;
+use crate::library::Vector;
 use crate::port::Element;
-use crate::scope::NAMES;
+use crate::scope::{Dimensions, NAMES};
 
 /// The type of an expression with a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -22,6 +23,17 @@ pub(super) enum Type {
     Keyword,
     /// The type of an expression before the last of a body (LET-12).
     Unit,
+    /// A size of so many dimensions, 0 where they are not known (RASTER-04).
+    Size(Dimensions),
+    /// The place of a texel, which a delegate of `generate` gets (RASTER-09).
+    Place(Dimensions),
+    /// A vector (LIB-30).
+    Vector {
+        of: Vector,
+        /// It is a field of a place, such as `p.px`, whose type the model does not know (box
+        /// `raster-signatures` of `67-rasters`).
+        lent: bool,
+    },
     /// A point of show time (TIME-02).
     ShowTime,
     /// A span of show time (TIME-02).
@@ -40,17 +52,25 @@ pub(super) enum Type {
     Made(usize),
     /// A type that is not known yet, or that another stands for: this one of [`Types::vars`].
     Var(usize),
+    /// The type of what nobody knows (`check/unknown.rs`).
+    Unknown,
 }
 
 /// A type that is not known yet.
 #[derive(Clone, Copy)]
 pub(super) struct Variable {
     /// What it stands for, once that is known.
-    bound: Option<Type>,
+    pub(super) bound: Option<Type>,
     /// The line of the value it is the type of.
     pub(super) line: u32,
     /// A finding touches it: whether another follows where nothing else fixes it, no rule says.
     pub(super) spoiled: bool,
+    /// It met the unknown type, which fixes nothing in the second reading (`check/unknown.rs`).
+    pub(super) met: bool,
+    /// It is that of an argument beside one of the unknown type.
+    pub(super) beside: bool,
+    /// What it stands for came to a parameter through a name (`check/unknown.rs`).
+    pub(super) brought: bool,
     /// That nothing fixes it is no finding: it has one already, or it is in what is not checked.
     given_up: bool,
 }
@@ -61,6 +81,11 @@ pub(super) struct Variable {
 pub(super) struct Types {
     pub(super) vars: Vec<Variable>,
     pub(super) shapes: Vec<Shape>,
+    /// The functions that met the unknown type (`check/unknown.rs`).
+    pub(super) lost: HashSet<usize>,
+    /// The collections of which nobody knows whether they are lists or pools
+    /// (`check/unknown.rs`).
+    pub(super) either: HashSet<usize>,
     /// How many types the walks have visited, to bound them.
     pub(super) visited: usize,
 }
@@ -69,8 +94,9 @@ pub(super) struct Types {
 pub(super) struct Shape {
     pub(super) kind: ShapeKind,
     /// Of a function, the type of the result and then those of the parameters; of a list or a
-    /// pool, that of the elements; of an element of a `retain`, that of its value.
-    parts: Vec<Type>,
+    /// pool, that of the elements, of a raster, that of its texels, and of an element of a `retain`,
+    /// that of its value.
+    pub(super) parts: Vec<Type>,
 }
 
 /// What a type is that is made of others.
@@ -81,6 +107,8 @@ pub(super) enum ShapeKind {
     Pool,
     /// An element of what `retain` gives (FADE-42).
     Retained,
+    /// A raster of so many dimensions (RASTER-03).
+    Raster(Dimensions),
 }
 
 /// How many types the checker visits for one program before the engine stops: types that share
@@ -96,6 +124,9 @@ impl Types {
             bound: None,
             line,
             spoiled: false,
+            met: false,
+            beside: false,
+            brought: false,
             given_up: false,
         });
         Type::Var(self.vars.len() - 1)
@@ -110,6 +141,23 @@ impl Types {
         let mut parts = vec![result];
         parts.extend(params);
         self.made(ShapeKind::Function, parts)
+    }
+
+    pub(super) fn raster(&mut self, dimensions: Dimensions, texel: Type) -> Type {
+        self.made(ShapeKind::Raster(dimensions), vec![texel])
+    }
+
+    /// The dimensions of a raster and the type of its texels; none for another type, or where it
+    /// is not known yet.
+    pub(super) fn as_raster(&self, t: Type) -> Option<(Dimensions, Type)> {
+        let Type::Made(shape) = t else {
+            return None;
+        };
+        let Shape { kind, parts } = &self.shapes[shape];
+        match (kind, &parts[..]) {
+            (ShapeKind::Raster(dimensions), &[texel]) => Some((*dimensions, texel)),
+            _ => None,
+        }
     }
 
     /// A list or a pool of elements of this type.
@@ -138,16 +186,26 @@ impl Types {
 
     /// Whether a function lies in the type (FN-27).
     pub(super) fn has_function(&mut self, t: Type) -> bool {
+        self.reaches_a_function(t, true)
+    }
+
+    /// Whether one lies in it that is not in the texels of a raster.
+    pub(super) fn has_function_outside_rasters(&mut self, t: Type) -> bool {
+        self.reaches_a_function(t, false)
+    }
+
+    fn reaches_a_function(&mut self, t: Type, through_rasters: bool) -> bool {
         let (mut todo, mut seen) = (vec![t], HashSet::new());
         while let Some(t) = todo.pop() {
             self.visited += 1;
             if let Type::Made(shape) = self.now(t)
                 && seen.insert(shape)
             {
-                if self.shapes[shape].kind == ShapeKind::Function {
-                    return true;
+                match self.shapes[shape].kind {
+                    ShapeKind::Function => return true,
+                    ShapeKind::Raster(_) if !through_rasters => {}
+                    _ => todo.extend(&self.shapes[shape].parts),
                 }
-                todo.extend(&self.shapes[shape].parts);
             }
         }
         false
@@ -215,6 +273,7 @@ impl Types {
             // Shortens the way for the next time.
             if let Type::Var(w) = next
                 && let Some(after) = self.vars[w].bound
+                && !self.vars[w].brought
             {
                 self.vars[v].bound = Some(after);
             }
@@ -366,14 +425,15 @@ impl Checker<'_, '_> {
                 self.unstated(LARGE_TYPES);
                 return true;
             }
-            match (self.types.now(a), self.types.now(b)) {
-                (Type::Var(_), _) | (_, Type::Var(_)) => {}
+            match (self.seen(a), self.seen(b)) {
+                (Type::Var(_) | Type::Unknown, _) | (_, Type::Var(_) | Type::Unknown) => {}
                 (Type::Number(g), Type::Number(h)) => {
                     let kinds = (self.numbers.kind(g), self.numbers.kind(h));
                     if matches!(kinds, (Some(x), Some(y)) if x != y) {
                         return false;
                     }
                 }
+                (Type::Vector { of: v, .. }, Type::Vector { of: w, .. }) if v == w => {}
                 (Type::Made(f), Type::Made(g)) => {
                     if f == g || !met.insert((f, g)) {
                         continue;
@@ -400,15 +460,21 @@ impl Checker<'_, '_> {
     pub(super) fn clash(&mut self, a: Type, b: Type) -> Option<(Type, Type)> {
         let mut todo = vec![(a, b)];
         let mut met = HashSet::new();
+        let mut in_a_raster = false;
         while let Some((a, b)) = todo.pop() {
             self.types.visited += 1;
             if self.types.visited > MOST_VISITED {
                 self.unstated(LARGE_TYPES);
                 return None;
             }
-            let (a, b) = (self.types.now(a), self.types.now(b));
+            self.brought_beside_unknown(a, b);
+            let (a, b) = (self.seen(a), self.seen(b));
             match (a, b) {
                 _ if a == b => {}
+                (Type::Vector { of: v, .. }, Type::Vector { of: w, .. }) if v == w => {
+                    self.lends_a_vector = true;
+                }
+                (Type::Unknown, t) | (t, Type::Unknown) => self.meet_unknown(t),
                 (Type::Var(v), t) | (t, Type::Var(v)) => {
                     // No type holds itself.
                     if self.types.holds(t, v) {
@@ -420,6 +486,14 @@ impl Checker<'_, '_> {
                         self.passed_over |= !matches!(t, Type::Var(_));
                         self.types.spoil(t);
                     }
+                    if self.types.vars[v].met {
+                        self.meet_unknown(t);
+                    }
+                    if self.types.vars[v].beside
+                        && let Type::Var(w) = t
+                    {
+                        self.types.vars[w].beside = true;
+                    }
                     if self.types.vars[v].given_up {
                         self.types.give_up(t);
                     }
@@ -427,6 +501,7 @@ impl Checker<'_, '_> {
                 }
                 (Type::Number(g), Type::Number(h)) => {
                     if !self.numbers.join(g, h) {
+                        self.numbers.strangers |= in_a_raster;
                         return Some((a, b));
                     }
                 }
@@ -434,11 +509,21 @@ impl Checker<'_, '_> {
                     if !met.insert((f, g)) {
                         continue;
                     }
+                    self.kind_beside_unknown(f, g);
                     let (f, g) = (&self.types.shapes[f], &self.types.shapes[g]);
                     if f.kind != g.kind || f.parts.len() != g.parts.len() {
+                        self.stranger(&[a, b]);
                         return Some((a, b));
                     }
-                    todo.extend(f.parts.iter().copied().zip(g.parts.iter().copied()));
+                    in_a_raster |= matches!(f.kind, ShapeKind::Raster(_));
+                    let pairs = f.parts.iter().copied().zip(g.parts.iter().copied());
+                    // The parts that meet the unknown type come first: a type that meets another
+                    // one too, as that of a parameter which a function gives back, is unknown then.
+                    let (first, others): (Vec<_>, Vec<_>) = pairs
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .partition(|&(a, b)| [a, b].iter().any(|&t| self.seen(t) == Type::Unknown));
+                    todo.extend(others.into_iter().chain(first));
                 }
                 // Two definitions of one name (REC-14): whether a value of the one is one of the
                 // other, no rule says.
@@ -448,7 +533,11 @@ impl Checker<'_, '_> {
                     self.unstated(NAMES);
                     return None;
                 }
-                _ => return Some((a, b)),
+                _ => {
+                    self.stranger(&[a, b]);
+                    self.numbers.strangers |= in_a_raster;
+                    return Some((a, b));
+                }
             }
         }
         None
@@ -459,6 +548,8 @@ impl Checker<'_, '_> {
 pub(super) enum Number {
     Int,
     Float,
+    /// It met the unknown type (`check/unknown.rs`).
+    Unknown,
 }
 
 /// Groups of numbers that must have one type (NUM-07, TYPE-01). A group that nothing fixes is of
@@ -466,29 +557,46 @@ pub(super) enum Number {
 #[derive(Default)]
 pub(super) struct Numbers {
     parent: Vec<usize>,
-    fixed: Vec<Option<Number>>,
+    pub(super) fixed: Vec<Option<Number>>,
     /// Whether a number of the program is in the group, or a type is named for it. A group with
     /// none is `E-TYP-01` in the end (TYPE-13).
     settled: Vec<bool>,
     /// Whether there ever was one with none.
     unsettled: bool,
+    /// Whether the number in a field of a place is in the group: the model does not know its type
+    /// (box `raster-signatures` of `67-rasters`).
+    lent: Vec<bool>,
+    /// Such a group and another one are of two types.
+    pub(super) strangers: bool,
 }
 
 impl Numbers {
     pub(super) fn group(&mut self, fixed: Option<Number>) -> usize {
         self.parent.push(self.parent.len());
         self.fixed.push(fixed);
+        self.lent.push(false);
         self.settled.push(true);
         self.parent.len() - 1
+    }
+
+    /// A group of the number in a field of a place.
+    pub(super) fn lent(&mut self, kind: Number) -> usize {
+        let group = self.group(Some(kind));
+        self.lent[group] = true;
+        group
+    }
+
+    pub(super) fn is_lent(&mut self, group: usize) -> bool {
+        let root = self.root(group);
+        self.lent[root]
     }
 
     /// A group of which only is known that it is of numbers, such as those of an empty list.
     pub(super) fn unsettled(&mut self) -> usize {
         self.unsettled = true;
-        self.settled.push(false);
-        self.parent.push(self.parent.len());
-        self.fixed.push(None);
-        self.parent.len() - 1
+        let group = self.group(None);
+        self.settled[group] = false;
+        group
     }
 
     /// A group of its own like this one, without shortening any way.
@@ -496,6 +604,7 @@ impl Numbers {
         let root = self.peek(group);
         let new = self.group(self.fixed[root]);
         self.settled[new] = self.settled[root];
+        self.lent[new] = self.lent[root];
         new
     }
 
@@ -526,9 +635,13 @@ impl Numbers {
     pub(super) fn join(&mut self, a: usize, b: usize) -> bool {
         let (a, b) = (self.root(a), self.root(b));
         match (self.fixed[a], self.fixed[b]) {
-            (Some(x), Some(y)) if x != y => false,
+            (Some(x), Some(y)) if x != y && ![x, y].contains(&Number::Unknown) => {
+                self.strangers |= self.lent[a] || self.lent[b];
+                false
+            }
             (x, y) => {
                 self.parent[b] = a;
+                self.lent[a] |= self.lent[b];
                 self.fixed[a] = x.or(y);
                 self.settled[a] |= self.settled[b];
                 true

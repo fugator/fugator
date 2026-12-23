@@ -4,10 +4,11 @@
 use super::later::{Later, Waiting};
 use super::types::{Number, Type};
 use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, span, within};
+use crate::library::Head;
 use crate::op::Op;
 use crate::part::LIBRARY;
 use crate::read::Item;
-use crate::scope::{COLLECTION_FINDINGS, Role};
+use crate::scope::{COLLECTION_FINDINGS, RASTER_TYPES, Role};
 
 impl Checker<'_, '_> {
     /// A call of an operator, with what its arguments bring into it.
@@ -21,6 +22,14 @@ impl Checker<'_, '_> {
         if args.iter().any(|arg| arg.tainted) {
             self.unstated(NUMBER_OF_FINDINGS);
         }
+        let same_line =
+            |names| children[1..].iter().all(|&k| nodes[k].line == line) && within(names, line);
+        if matches!(op, Op::Library(_)) {
+            self.raster_for_the_library(&children[1..]);
+        } else if let Some(lifted) = self.lifted(&children[1..]) {
+            let names = args.iter().fold(None, |all, arg| span(all, arg.names));
+            return self.check_lifted(op, line, &children[1..], lifted, same_line(names));
+        }
         let mut node = UNSEEN;
         node.flawed = args.iter().any(|arg| arg.flawed);
         node.names = args.iter().fold(None, |all, arg| span(all, arg.names));
@@ -31,8 +40,7 @@ impl Checker<'_, '_> {
         node.applied = arithmetic && args.iter().any(|arg| arg.applied);
         node.deep = args.iter().any(|arg| arg.deep);
         node.chained = args.iter().any(|arg| arg.deep || arg.chained);
-        let same_line =
-            children[1..].iter().all(|&k| nodes[k].line == line) && within(node.names, line);
+        let same_line = same_line(node.names);
         let before = self.faults.len();
         node.given = self.call(op, line, &args, same_line);
         // Whether the wrong count of arguments leaves a method in one of them without its instance, no
@@ -65,6 +73,16 @@ impl Checker<'_, '_> {
     /// What a call of an operator over these arguments is.
     fn call(&mut self, op: Op, line: u32, args: &[Node], same_line: bool) -> Given {
         let givens: Vec<Given> = args.iter().map(|arg| self.now(arg.given)).collect();
+        if givens
+            .iter()
+            .any(|arg| matches!(arg, Given::Typed(Type::Size(_) | Type::Place(_))))
+        {
+            self.unstated(RASTER_TYPES);
+        }
+        if !matches!(op, Op::Equal | Op::Less | Op::Not) {
+            let known: Vec<Type> = givens.iter().filter_map(|arg| arg.any_type()).collect();
+            self.vector_for_the_library(&known);
+        }
         if !op.takes(args.len()) {
             self.fault("E-AUFRUF-01", line);
             // Whether an argument of the wrong type is a finding here too, no rule says.
@@ -92,8 +110,16 @@ impl Checker<'_, '_> {
             }
             return Given::Spoiled(self.result(op, &givens));
         };
-        let before = (self.faults.len(), self.torn.len());
         let anchors: Vec<Option<Number>> = args.iter().map(|arg| arg.anchor).collect();
+        if known.contains(&Type::Unknown) {
+            return match op {
+                Op::Library(Head::Mix | Head::Lerp) => {
+                    self.mixed_with_unknown(line, &known, &anchors, args)
+                }
+                _ => self.over_unknown(&known),
+            };
+        }
+        let before = (self.faults.len(), self.torn.len());
         let units = known.iter().filter(|&&t| t == Type::Unit).count();
         let given = self.typed_or_later(op, line, known, &anchors, args);
         // Whether that nothing fixes the type of an empty list is one more, no rule says.
@@ -155,8 +181,8 @@ impl Checker<'_, '_> {
         let mut first = None;
         let mut fixed = (op == Op::Modulo).then_some(Number::Int);
         args.iter().filter_map(|arg| arg.any_type()).all(|arg| {
-            let arg = self.types.now(arg);
-            if matches!(arg, Type::Var(_)) {
+            let arg = self.seen(arg);
+            if matches!(arg, Type::Var(_) | Type::Unknown) {
                 return true;
             }
             if op == Op::Not {
@@ -235,7 +261,10 @@ impl Checker<'_, '_> {
             Op::Equal | Op::Less
                 if open
                     || args.iter().any(|t| {
-                        matches!(t, Type::Made(_) | Type::Defined(_) | Type::Rigid(_))
+                        matches!(
+                            t,
+                            Type::Made(_) | Type::Defined(_) | Type::Rigid(_) | Type::Vector { .. }
+                        )
                     }) =>
             {
                 let collection = |t| self.types.is_collection(t);
@@ -289,7 +318,7 @@ impl Checker<'_, '_> {
                         self.unstated(COLLECTION_FINDINGS);
                     }
                     self.beside_a_unit(a, b);
-                    self.fault("E-TYP-09", line);
+                    self.fault_on(&args, "E-TYP-09", line);
                 }
                 return Given::Typed(Type::Bool);
             }
@@ -340,8 +369,9 @@ impl Checker<'_, '_> {
 
     /// The finding on `of`, a value of the type `got` where an element of another is expected.
     pub(super) fn no_element(&mut self, got: Type, of: Node, line: u32) {
+        self.stranger(&[got]);
         let code = self.element_code(got);
-        self.fault(code, line);
+        self.fault_on(&[got], code, line);
         // As where two types meet otherwise (`meet`).
         if code != "E-TYP-09" && of.applied {
             self.unstated(COLLECTION_FINDINGS);
@@ -442,14 +472,18 @@ impl Checker<'_, '_> {
                             self.fault("E-TYP-12", line);
                         }
                     }
-                    _ => self.fault("E-TYP-09", line),
+                    (a, b) => {
+                        self.stranger(&[a, b]);
+                        self.fault_on(&[a, b], "E-TYP-09", line);
+                    }
                 }
                 Given::Typed(Type::Bool)
             }
             Op::Not => {
                 if args[0] != Type::Bool {
+                    self.stranger(args);
                     let code = self.element_code(args[0]);
-                    self.fault(code, line);
+                    self.fault_on(args, code, line);
                 }
                 Given::Typed(Type::Bool)
             }

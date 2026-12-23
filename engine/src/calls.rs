@@ -548,11 +548,10 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                     hinted[every] = true;
                     found.push(("W-HINWEIS-13", nodes[every].line));
                 } else {
-                    // What may be state, where it is written wrong.
-                    unsure |= places.iter().any(|&p| {
-                        (p..scoped.ends[p])
-                            .any(|k| matches!(scoped.roles[k], Role::Misused | Role::Broken))
-                    });
+                    // What may be state, where it is written wrong or nobody knows it.
+                    unsure |= places
+                        .iter()
+                        .any(|&p| (p..scoped.ends[p]).any(|k| scoped.roles[k].may_be_state()));
                 }
             }
         }

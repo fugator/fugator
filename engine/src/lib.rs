@@ -26,6 +26,7 @@ mod effect;
 mod hints;
 mod identity;
 mod island;
+pub mod kernel;
 pub mod leaf;
 mod library;
 mod module;
@@ -33,6 +34,7 @@ mod op;
 mod part;
 mod port;
 pub mod read;
+pub mod reading;
 mod scope;
 mod session;
 mod source;
@@ -41,6 +43,8 @@ mod time;
 mod unicode;
 
 pub use identity::Id;
+pub use library::Head;
+pub use op::Op;
 
 use std::rc::Rc;
 
@@ -181,6 +185,8 @@ pub enum Value {
         /// Each field with its value, in the order of the definition.
         fields: Vec<(String, Value)>,
     },
+    /// A vector: its components, in the order of their names (LIB-30, LIB-32).
+    Vector(Vec<Value>),
     /// A value of an enum of the program.
     Case {
         /// The name of the case.
@@ -198,6 +204,27 @@ pub enum Value {
     Id(Id),
     /// The events that a tick reads from a port, in their order (PORT-05).
     Events(Vec<Value>),
+    /// A size: how many texels it has in each direction (RASTER-04).
+    Size(Vec<u32>),
+    /// A raster (RASTER-01).
+    Raster {
+        /// How many texels it has in each direction.
+        size: Vec<u32>,
+        /// Its texels, those of the first row first, and in a volume those of the first layer
+        /// (RASTER-10).
+        texels: Texels,
+    },
+}
+
+/// The texels of a raster, all of one type (RASTER-09).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Texels {
+    /// `Int`.
+    Int(Vec<i32>),
+    /// `Float`.
+    Float(Vec<f32>),
+    /// `Bool`.
+    Bool(Vec<bool>),
 }
 
 /// An effect of a tick: a message that `main` sends to one of its outputs (EFFECT-01, PORT-32).
@@ -244,9 +271,29 @@ pub enum Outcome {
 
 /// Reads, checks and computes a program for each tick of the recording.
 pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
+    run_with(program, recording, None)
+}
+
+/// The same, where the device computes the texels of every raster: of a `generate`, and of what is
+/// lifted. What it cannot compute stops the program with a reason; nothing goes back to the CPU by
+/// itself (GPU-09).
+pub fn run_on(
+    program: &Program<'_>,
+    recording: &Recording,
+    device: &mut (dyn kernel::Device + 'static),
+) -> Outcome {
+    run_with(program, recording, Some(device))
+}
+
+fn run_with(
+    program: &Program<'_>,
+    recording: &Recording,
+    device: Option<&mut (dyn kernel::Device + 'static)>,
+) -> Outcome {
+    let size = program.size;
     let result = match block::versions(program.text) {
         Err(reason) => Err(stop(reason, Vec::new())),
-        Ok(None) => of_versions(&[program.text], &[], recording),
+        Ok(None) => of_versions(&[program.text], &[], size, recording, device),
         Ok(Some(versions)) => {
             let mut inputs = recording.inputs().iter();
             match inputs.any(|input| matches!(input, Input::Script(_))) {
@@ -254,7 +301,7 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
                 true => Err(stop(source::NO_LINE, Vec::new())),
                 false => {
                     let texts: Vec<&str> = versions.texts.iter().map(String::as_str).collect();
-                    of_versions(&texts, &versions.stages, recording)
+                    of_versions(&texts, &versions.stages, size, recording, device)
                 }
             }
         }
@@ -267,7 +314,9 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
 fn of_versions(
     texts: &[&str],
     stages: &[Stage],
+    size: Size,
     recording: &Recording,
+    device: Option<&mut (dyn kernel::Device + 'static)>,
 ) -> Result<Outcome, Outcome> {
     let nothing = |reason: &'static str| stop(reason, Vec::new());
     let mut findings = Vec::new();
@@ -291,7 +340,7 @@ fn of_versions(
     for ((_, read), program) in trees.iter().zip(&programs) {
         let tree = program.tree(read);
         let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
-        let mut scoped = resolved(&tree, &program.modules).map_err(nothing)?;
+        let mut scoped = resolved(&tree, &program.modules, size).map_err(nothing)?;
         scoped.versions = texts.len() > 1;
         // Values go from one version to the next: names that are equal become one.
         for of in &mut scoped.types {
@@ -340,8 +389,11 @@ fn of_versions(
         return Err(stop(reason, findings));
     }
     let ticks = match script.is_empty() {
-        true => session::run(&versions, stages, recording, &script),
-        false => with_script(texts[0], versions[0].tree.tops().len(), &script, recording),
+        true => session::run(&versions, stages, recording, &script, device),
+        false => {
+            let forms = versions[0].tree.tops().len();
+            with_script(texts[0], forms, size, &script, recording, device)
+        }
     };
     match ticks {
         Ok(mut ticks) => {
@@ -359,12 +411,13 @@ fn of_versions(
 fn resolved(
     tree: &read::Tree<'_>,
     modules: &module::Modules,
+    size: Size,
 ) -> Result<scope::Scoped, &'static str> {
     let mut leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
     if leaves.any(|leaf| leaf::kind(leaf) == leaf::Kind::Unsure) {
         Err(UNICODE)
     } else {
-        scope::resolve(tree, modules)
+        scope::resolve(tree, modules, size)
     }
 }
 
@@ -373,8 +426,10 @@ fn resolved(
 fn with_script(
     text: &str,
     forms: usize,
+    size: Size,
     script: &source::Script<'_>,
     recording: &Recording,
+    device: Option<&mut (dyn kernel::Device + 'static)>,
 ) -> Result<Vec<Tick>, &'static str> {
     let behind = script.behind(text);
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
@@ -382,7 +437,7 @@ fn with_script(
     let tree = program.tree(&read);
     let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
     let tree = tree.with_values_behind(forms);
-    let scoped = resolved(&tree, &program.modules)?;
+    let scoped = resolved(&tree, &program.modules, size)?;
     let checked = check::check(&tree, &scoped);
     // What has a finding, reads, acts or has state is no value of a script.
     let first = tree.values().first().map(|&value| tree.nodes()[value].line);
@@ -401,7 +456,7 @@ fn with_script(
                 scoped,
                 checked,
             };
-            session::run(&[version], &[], recording, script)
+            session::run(&[version], &[], recording, script, device)
         }
         Some(false) => Err(source::NO_LINE),
         None => Err(effect::SIGNATURES),

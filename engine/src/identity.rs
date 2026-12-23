@@ -105,6 +105,11 @@ impl fmt::Debug for Id {
 pub(crate) struct Hash(u32);
 
 impl Hash {
+    /// What stands behind an `Int` that `hash` gave.
+    pub(crate) fn after(given: i32) -> Hash {
+        Hash(given as u32)
+    }
+
     pub(crate) fn word(&mut self, word: u32) {
         self.0 = pcg(self.0 ^ word);
     }
@@ -143,7 +148,10 @@ impl Hash {
             | Value::List(_)
             | Value::Pool(_)
             | Value::Record { .. }
-            | Value::Case { .. } => {
+            | Value::Vector(_)
+            | Value::Case { .. }
+            | Value::Size(_)
+            | Value::Raster { .. } => {
                 unreachable!("the checker passes only types that hash mixes")
             }
         }

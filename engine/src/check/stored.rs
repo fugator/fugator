@@ -30,7 +30,7 @@ pub(super) fn compare(tree: &Tree<'_>, scoped: &Scoped, first: &mut Checked) {
     if unread.is_empty() {
         return;
     }
-    let without = check_with(tree, scoped, None, unread);
+    let without = check_with(tree, scoped, None, &unread);
     if without.unstated != first.unstated || without.findings != first.findings {
         first.unstated.get_or_insert(FAULT);
     } else if without.open != first.open

@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use super::later::Later;
 use super::types::{Number, ShapeKind, Type};
+use super::unknown::BESIDE_UNKNOWN;
 use super::{Checker, NUMBER_OF_FINDINGS, Node};
 use crate::Finding;
 use crate::port::TYPE_AT_A_PORT;
@@ -99,7 +100,7 @@ impl Checker<'_, '_> {
         for (variable, &t) in of.variables.clone().zip(types) {
             let t = self.types.now(t);
             let is_function = self.types.is_function(t);
-            if is_function {
+            if is_function && !self.lost_behind_a_name(t) {
                 self.fault("E-FUNKTION-03", line);
             }
             let needs = &scoped.variables[variable].needs;
@@ -157,12 +158,18 @@ impl Checker<'_, '_> {
         if !self.torn.is_empty() {
             self.unstated(NUMBER_OF_FINDINGS);
         }
+        // The model does not know which instance it is (RASTER-32).
+        self.stranger(&[t]);
         // Whether a start value that has a finding for its open type has one here too, no rule says.
         if self.types.is_collection(t) && self.faults.iter().any(|f| f.code == "E-TYP-01") {
             self.unstated(NUMBER_OF_FINDINGS);
         }
         match t {
             Type::Var(_) => {}
+            // It fits here, too (TYPE-06).
+            Type::Unknown => {}
+            // Whether an instance is one for the part that is unknown, no rule says.
+            _ if self.holds_unknown(t) => self.unstated(BESIDE_UNKNOWN),
             Type::Rigid(variable) => {
                 self.lacks(
                     variable,
@@ -237,8 +244,9 @@ impl Checker<'_, '_> {
                 }
                 _ => return None,
             },
-            // The engine reads no signature that names events.
-            Type::Events(_) | Type::Var(_) => return None,
+            // The engine reads no signature that names events, sizes or places.
+            Type::Events(_) | Type::Size(_) | Type::Place(_) | Type::Vector { .. } => return None,
+            Type::Var(_) | Type::Unknown => return None,
         })
     }
 }

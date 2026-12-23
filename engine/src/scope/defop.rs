@@ -232,6 +232,14 @@ impl Defop {
     }
 }
 
+impl Defop {
+    /// Whether a call can lift it over a raster: what it takes and gives are texels (RASTER-31).
+    pub(crate) fn takes_texels(&self) -> bool {
+        let mut types = self.types.iter().chain([&self.result]);
+        types.all(|of| matches!(of, Declared::Int | Declared::Float | Declared::Bool))
+    }
+}
+
 impl<'t, 'a> Walk<'t, 'a> {
     /// A call of a `defop` (DEFOP-02).
     pub(super) fn call(
@@ -353,6 +361,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.out.roles[node] = Role::Broken;
                     self.out.order.push(node);
                     self.out.findings.push(finding("E-FORM-03", line));
+                    self.conditions_unread(node);
                     Ok(())
                 }
                 Some(&Header::Lacks(part)) => Err(part),
@@ -565,6 +574,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.findings.push(finding("E-NAME-04", line));
         }
         if core {
+            self.core_names.insert(name);
             return;
         }
         let (before, methods) = self.namings.entry(name).or_default();
@@ -666,11 +676,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 bracket: Bracket::Round,
                 children,
             } => children,
-            Item::Seq {
-                bracket: Bracket::Square,
-                ..
-            } => return no_type(reading),
-            Item::Seq { .. } => return Err(part::MAPS),
+            Item::Seq { .. } => return no_type(reading),
         };
         let head = children.first().and_then(|&k| self.leaf(k)).unwrap_or("");
         if let ("List", &[_, of]) = (head, children.as_slice()) {

@@ -108,6 +108,7 @@ impl Walk<'_, '_> {
         };
         let mut todo = ranges(body);
         let mut seen = HashSet::new();
+        let mut unknown = false;
         while let Some((id, end)) = todo.pop() {
             if id == end {
                 continue;
@@ -122,10 +123,24 @@ impl Walk<'_, '_> {
                 role if role.is_over_a_collection() => return Ok(true),
                 // Over events, too.
                 Role::Count(_) => return Ok(true),
+                // What nobody knows may be a call that is not small, and the cell of a `prev` of it
+                // that of a name outside.
+                Role::Unknown => unknown |= self.tree.leaf(id).is_none(),
+                Role::PrevOfUnknown { .. } => unknown = true,
                 // The head names a record or a case: no function that the text shows.
                 role if role.is_built() => return Err(INSTANCES),
-                // The model takes the bracket of a branch for a call that only the library knows.
-                Role::Branch { .. } => return Err(LIBRARY),
+                // The model takes the bracket of a branch, or that of its pattern, for a call. Only the
+                // library knows such a one, unless what stands at its head is a word of Fuga.
+                Role::Branch { .. } => {
+                    let head = self.tree.head(id).or_else(|| {
+                        let pattern = *self.call_of(id)?.first()?;
+                        self.tree.head(pattern)
+                    });
+                    if head.is_some_and(module::is_given) {
+                        self.unstated(COLLECTION_FINDINGS);
+                    }
+                    return Err(LIBRARY);
+                }
                 Role::Broken => match self.tree.head(id) {
                     Some("for-each") => return Ok(true),
                     // A form of the top level, or what a name with a prefix computes that nothing
@@ -161,6 +176,9 @@ impl Walk<'_, '_> {
                 }
                 _ => {}
             }
+        }
+        if unknown {
+            self.unstated(COLLECTION_FINDINGS);
         }
         Ok(false)
     }

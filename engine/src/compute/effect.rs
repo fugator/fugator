@@ -12,6 +12,7 @@ use std::ops::Range;
 use super::Walk;
 use super::cells::Key;
 use super::collections::Loop;
+use super::reading::on_the_gpu;
 use crate::Effect;
 use crate::column::{Column, Data};
 use crate::effect::{Goal, target_of};
@@ -101,8 +102,13 @@ impl Walk<'_, '_, '_> {
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
+        let from_the_gpu = self.typed.on_the_gpu.contains(&value);
         let value = self.computed((instance, value));
         self.turn.fits(self.scoped, goal, value)?;
+        let sent = |lane: usize| match from_the_gpu {
+            true => on_the_gpu(value.value(lane)),
+            false => value.value(lane),
+        };
         let target = target_of(self.tree, id).unwrap_or_default();
         let places = self.places(at, active.len()).into_iter().enumerate();
         let acts = places.filter(|&(lane, _)| active[lane]);
@@ -112,7 +118,7 @@ impl Walk<'_, '_, '_> {
                 goal,
                 effect: Effect {
                     target: target.to_string(),
-                    value: value.value(lane),
+                    value: sent(lane),
                 },
             })
             .collect();

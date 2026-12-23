@@ -1,6 +1,6 @@
 //! What the model says to a program, and how the engine's answer is judged against it (ADR-0054).
 
-use fugator::{Effect, Finding, Outcome, Size, Value};
+use fugator::{Effect, Finding, Outcome, Size, Texels, Value};
 
 use crate::json::{Json, parse};
 
@@ -182,6 +182,32 @@ pub fn shown_value(value: &Value) -> String {
             out
         }
         Value::Keyword(text) => text.clone(),
+        Value::Size(sides) => {
+            let sides: Vec<String> = sides.iter().map(u32::to_string).collect();
+            sides.join("x")
+        }
+        Value::Raster { size, texels } => {
+            let texels: Vec<String> = match texels {
+                Texels::Int(v) => v.iter().map(|&x| shown_value(&Value::Int(x))).collect(),
+                Texels::Float(v) => v.iter().map(|&x| shown_value(&Value::Float(x))).collect(),
+                Texels::Bool(v) => v.iter().map(|&x| shown_value(&Value::Bool(x))).collect(),
+            };
+            // A value on the GPU is a raster of no dimension.
+            if size.is_empty() {
+                return format!("gpu[{}]", texels.concat());
+            }
+            // The rows of each layer, `;` between texels, `|` between rows, `||` between layers.
+            let rows: Vec<String> = texels
+                .chunks(size[0] as usize)
+                .map(|row| row.join(";"))
+                .collect();
+            let layers: Vec<String> = rows
+                .chunks(size[1] as usize)
+                .map(|layer| layer.join("|"))
+                .collect();
+            let size = shown_value(&Value::Size(size.clone()));
+            format!("{size}[{}]", layers.join("||"))
+        }
         Value::List(items) => {
             let items: Vec<String> = items.iter().map(shown_value).collect();
             format!("[{}]", items.join("|"))
@@ -198,6 +224,10 @@ pub fn shown_value(value: &Value) -> String {
             let fields = fields.iter();
             let fields = fields.map(|(field, value)| format!(" :{field} {}", shown_value(value)));
             format!("({name}{})", fields.collect::<String>())
+        }
+        Value::Vector(components) => {
+            let components: Vec<String> = components.iter().map(shown_value).collect();
+            format!("({})", components.join(" "))
         }
         Value::Case { name, payload } => {
             let payload = payload

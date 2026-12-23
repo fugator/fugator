@@ -15,6 +15,7 @@ use super::types::{Number, Type};
 use super::{Checked, Checker, Given, Node, UNSEEN, check_with, stored};
 use crate::Finding;
 use crate::effect::Goal;
+use crate::part::FAULT;
 use crate::port::{Element, Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
 use crate::scope::{COLLECTION_FINDINGS, Declared, MATCH_ENTRY, RECORD_FINDINGS, Role, Scoped};
@@ -23,11 +24,29 @@ use crate::scope::{COLLECTION_FINDINGS, Declared, MATCH_ENTRY, RECORD_FINDINGS, 
 /// of what `main` reads from another.
 const ROUNDS: usize = 4;
 
-/// Checks a program of which the engine lacks no part: as the model does, which does not know what
-/// a reader reads, and then with the types of the ports.
+/// Checks a program of which the engine lacks no part.
 pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
+    let mut checked = check_twice(tree, scoped);
+    // Without an error it still has no value where nobody knows a part of it (ADR-0010).
+    if let Some(unknown) = scoped.unknown
+        && !checked.findings.iter().any(Finding::is_error)
+    {
+        // The model overlooks a name that nothing binds under `:init` in the head of an island.
+        let mut roles = scoped.roles.iter().enumerate();
+        let overlooked = roles.any(|(id, role)| {
+            matches!(role, Role::Unknown) && tree.leaf(id).is_some() && scoped.is_in_a_head(id)
+        });
+        let open = if overlooked { FAULT } else { unknown };
+        checked.open.get_or_insert(open);
+    }
+    checked
+}
+
+/// Checks it as the model does, which does not know what a reader reads, and then with the types of
+/// the ports.
+fn check_twice(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     let outside = &scoped.outside;
-    let mut first = check_with(tree, scoped, None, HashSet::new());
+    let mut first = check_with(tree, scoped, None, &HashSet::new());
     stored::compare(tree, scoped, &mut first);
     add_findings(tree, scoped, &mut first);
     // A box of the model at which a program without an error stops: which findings the model has
@@ -94,12 +113,12 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         first.elements = elements;
         return first;
     }
-    let mut second = check_with(tree, scoped, Some(&elements), HashSet::new());
+    let mut second = check_with(tree, scoped, Some(&elements), &HashSet::new());
     for _ in 0..ROUNDS {
         if !of_main(&second, &mut elements) {
             break;
         }
-        second = check_with(tree, scoped, Some(&elements), HashSet::new());
+        second = check_with(tree, scoped, Some(&elements), &HashSet::new());
     }
     first.open = if second.unstated.is_some()
         || second.findings != first.findings

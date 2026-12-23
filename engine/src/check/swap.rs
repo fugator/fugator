@@ -140,6 +140,8 @@ impl Checker<'_, '_> {
             ShapeKind::List => "List",
             ShapeKind::Pool => "Pool",
             ShapeKind::Retained => "Retained",
+            // The engine carries no raster in a cell.
+            ShapeKind::Raster(_) => return None,
         };
         out.add("(");
         out.add(kind);

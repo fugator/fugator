@@ -1,14 +1,18 @@
 //! The parts of Fuga that the engine cannot compute yet, as reasons to stop: one for each issue
 //! that is cut, and beyond those one for each chapter of `docs/spec/`.
 //!
-//! The engine meets parts in the order of reading (`scope/`): the first node of the tree whose
-//! part it lacks names the reason. The parts it has are the leaves that are values, the calls of
-//! the eight operators, `let`, `do`, the names they bind, `if`, `prev`, `reset-when`,
-//! `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls, `|>`, lists,
-//! pools on the CPU, the operations over collections and `for-each`, `defrecord`, `defenum`, `with`,
-//! `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`, `send`,
-//! `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the names
-//! of time, and ids, `hash` and `random`.
+//! The engine meets parts in the order of reading (`scope/`): the first node of the tree whose part
+//! it lacks names the reason. Over what nobody knows ([`HEADLESS`], [`MAPS`], [`NAMELESS_PATH`],
+//! [`HOLES`], [`UNKNOWN`]) it passes (`scope/unknown.rs`); that is a reason only for a program
+//! without an error, which has no value (ADR-0010). The parts it has are the leaves that are
+//! values, the calls of the eight operators, `let`, `do`, the names they bind, `if`, `prev`,
+//! `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
+//! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
+//! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
+//! `send`, `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the
+//! names of time, ids, `hash` and `random`, and of rasters `rel`, `vox`, `size-of`, `generate`,
+//! `select`, `texel`, `sample`, the aggregates over one, and the operators and `defop`s that get
+//! one, with the vectors that are places in one.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -32,8 +36,7 @@ pub(crate) const PULSE_COUNT: &str = "NR-88";
 /// What the library brings and the engine lacks: a function of it, or what an operator does at
 /// values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
-/// A name that nothing binds and that is no name of a part: the model passes over it and checks
-/// what stands around it (ADR-0010), which the engine does not do yet.
+/// A name that nothing binds and that is no name of a part.
 pub(crate) const UNKNOWN: &str = "unknown name";
 
 /// The reason to stop where the model gives something that a rule excludes.
@@ -43,14 +46,14 @@ pub(crate) const FAULT: &str = "fault of the model";
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "readback" => "gpu",
-        "generate" | "size-of" | "rel" | "vox" | "select" | "texel" | "sample" => "rasters",
         // A core form, or a name of the library, without a call: no value the rules give.
         "module" | "use" | "for-each" | "reset-when" | "every-when" | "every" | "pulse-every"
         | "entered?" | "fn" | "defop" | "|>" | "list" | "range" | "bounded" | "pool" | "count"
         | "append" | "filter" | "iterate" | "fold" | "iterate-until" | "iterate-all" | "any"
         | "all" | "sum" | "mean" | "min-of" | "max-of" | "definterface" | "instance" | "derive"
         | "with" | "match" | "send" | "emit" | "nothing" | "when" | "output" | "defisland"
-        | "port" | "control" | "fired?" => LIBRARY,
+        | "port" | "control" | "fired?" | "generate" | "select" | "size-of" | "rel" | "vox"
+        | "texel" | "sample" => LIBRARY,
         // A declaration that does not stand on the top level, and as a value what names a `Stored` or
         // says something to a swap.
         "Control" | "Trigger" | "Pen" | "Stored" | "stored" | "Save" | "Keep" | "Moved" => LIBRARY,

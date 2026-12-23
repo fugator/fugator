@@ -10,7 +10,8 @@
 //! An instance computes in lanes. The top level has one, and a call has those of the instance it
 //! stands in, of which it computes the ones that reach it: one instance for all of them, under
 //! their mask. What computes a body for many places at once makes an instance with a lane for each
-//! place, as a `filter` and a `for-each` do for their elements ([`super::each`]). The code of a `fn` reads names, and the
+//! place, as a `filter` and a `for-each` do for their elements ([`super::each`]) and a `generate`
+//! for its texels ([`super::raster`]). The code of a `fn` reads names, and the
 //! context of `(entered?)`, in the instance it stands in, which can have other lanes; so an
 //! instance knows for each of its lanes which one is meant there, always in the next instance
 //! outward.
@@ -298,13 +299,9 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The values of these arguments of a call, in its lanes.
     pub(super) fn given(&self, instance: usize, args: &[usize], active: &[bool]) -> Vec<Column> {
-        let scoped = self.scoped;
-        // A default stands in the definition, in no instance, and is a literal (DEFOP-30).
-        let given = args.iter().map(|&arg| match self.tree.nodes()[arg].item {
-            Item::Leaf(text) if scoped.is_default(arg) => {
-                literal(text, self.typed.floats[arg], active.to_vec())
-            }
-            _ => Column {
+        let given = args.iter().map(|&arg| match self.default(arg, active) {
+            Some(default) => default,
+            None => Column {
                 active: active.to_vec(),
                 ..self.computed((instance, arg)).clone()
             },
@@ -356,6 +353,17 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
+    /// The value of a default, which stands in no instance and is a literal (DEFOP-30); none for any
+    /// other argument.
+    pub(super) fn default(&self, arg: usize, active: &[bool]) -> Option<Column> {
+        match self.tree.nodes()[arg].item {
+            Item::Leaf(text) if self.scoped.is_default(arg) => {
+                Some(literal(text, self.typed.floats[arg], active.to_vec()))
+            }
+            _ => None,
+        }
+    }
+
     /// Forgets the instances that the call at this place has in this tick, with all that is called
     /// from them: nobody reads them any more. They have no state.
     pub(super) fn leave(&mut self, at: Key) {
@@ -380,6 +388,7 @@ impl<'t> Walk<'t, '_, '_> {
             clear(&mut self.taken, instance);
             clear(&mut self.read, instance);
             clear(&mut self.loops, instance);
+            clear(&mut self.generated, instance);
         }
     }
 
@@ -507,7 +516,12 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The body that this instance computes for its call.
     fn body_of(&self, callee: usize) -> &'t [usize] {
-        match &self.scoped.roles[self.frames[&callee].base] {
+        self.code_of(self.frames[&callee].base)
+    }
+
+    /// The expressions of the body of the `fn` or `defop` at this node.
+    fn code_of(&self, node: usize) -> &'t [usize] {
+        match &self.scoped.roles[node] {
             Role::Fn { body, .. } => body,
             Role::Defop(defop) => &self.scoped.defops[*defop].body,
             _ => unreachable!("a call computes a body"),
@@ -521,8 +535,12 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The last expression of the body that this instance computes for its call.
     pub(super) fn result_of(&self, callee: usize) -> Key {
-        let last = self.body_of(callee).last();
-        (callee, *last.expect("a body has an expression"))
+        (callee, self.last_of(self.frames[&callee].base))
+    }
+
+    /// The last expression of the body of the `fn` or `defop` at this node.
+    pub(super) fn last_of(&self, node: usize) -> usize {
+        *(self.code_of(node).last()).expect("a body has an expression")
     }
 
     /// The body, once the call has begun in all of these lanes.

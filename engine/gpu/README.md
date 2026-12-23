@@ -1,0 +1,126 @@
+# engine/gpu
+
+The part of the engine that computes on the GPU, and the only one that depends on wgpu
+([ADR-0117](../../docs/decisions/ADR-0117.md)). It grows beside the part for the CPU and computes
+only what that part already computes ([ADR-0119](../../docs/decisions/ADR-0119.md)). It opens no
+window and draws nothing.
+
+It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above builds
+without a crate from outside; a test here reads the lock file of that folder and says so.
+
+So far it computes the texels of a `generate` (RASTER-09), also where its delegate reads other
+rasters (RASTER-42, RASTER-49), and of an operator, a `defop` and a `select` over rasters
+(RASTER-30, RASTER-31, RASTER-35): `fugator::run_on(program, recording, &mut gpu)` runs a program
+and leaves its rasters to the GPU. All else stays on the CPU, and the texels come back to it; a
+raster that another one is computed from is given to the GPU again. A `texel` or a `sample` outside
+a delegate, and an aggregate, the CPU computes. Rasters in cells follow with #393.
+
+```
+Cargo.toml          wgpu with Vulkan, Direct3D 12 and Metal; no other crate from outside
+src/kernel.rs       a kernel: the steps every lane goes through, each with its type
+src/wgsl.rs         a kernel as WGSL
+src/gpu.rs          the devices wgpu finds, and one kernel run on one of them and read back
+src/lanes.rs        values of one type, one for each lane
+src/compared.rs     a device that lets the GPU and the CPU compute every raster and compares them
+src/bin/compare.rs  the programs of the comparison with the model, their rasters compared
+tests/operators.rs  the same computations on the GPU and on the CPU, compared bit by bit
+tests/rasters.rs    the same for whole programs with rasters
+../deny.toml        the licences a crate may carry (ADR-0083)
+```
+
+## From a delegate to a shader
+
+The part for the CPU turns the delegate of a `generate`, and what is lifted over rasters, into a flat
+list of steps, the calls in it written out (`../src/kernel.rs`), and here every step becomes a line of
+WGSL. A texel is a lane. Values from outside and the texels of other rasters come through a buffer, so
+the shader stays the same while they change, and each shader is compiled once: one for a delegate, with
+a `prev` in it another one for the first tick, and with a value of an enum from outside one for each of
+its cases, at the first tick with that case. Compiling takes longer than a tick, so a case that first
+comes up in the middle of a show would be seen; #393 has it.
+
+WGSL chooses with `select`, which computes both branches of an `if`. In the branch that a texel does
+not take, a number may leave the finite ones without any effect (IF-02), so the shader says of each
+number that rounds whether its texel needs it, and the engine stops for `non-finite` only at one that
+does, as on the CPU. Where the engine stops only with a device, says `../README.md`.
+
+A `sample` is written out step by step, as the CPU computes it, and does not use the filter that a
+graphics card has: that mixes with fewer bits (RASTER-49 says binary32), and no two cards alike. Where a
+place is so far outside that no `Int` holds the index, WGSL leaves open what `i32(…)` gives, so the
+shader takes another index that the rule at the edge reads alike (`near` and `rest` in `src/wgsl.rs`).
+Of the names of the library it says itself what WGSL leaves open: the sign of a zero that `floor`,
+`ceil` or `round` gives, the root of a negative number, and a `Float` beyond the range of an `Int`.
+
+A raster with a side of more than 2^23 texels stops for `larger sizes than the engine counts`: the
+shader finds the middle of a texel as the quotient of two `Float`, which are exact only up to there,
+and the index of a texel that is read likewise. So does one that no buffer of the device holds, and so
+do the rasters that one kernel gets, where they do not fit into one buffer together: they go up in one,
+each of them once. At 3840 × 2160 one of `Float` has 32 MiB, and the software of Mesa takes 128 MiB, so
+`(+ a b c d e)` over five of them stops, and `(+ a (+ b (+ c (+ d e))))`, which gives each operator
+only two, computes.
+
+## One step after the other
+
+WGSL lets the compiler of a shader reorder steps over `Float` and draw them together, and the
+compilers of Mesa and Windows do: `(+ (- a b) b)` came out as `a`, with other bits than the CPU gives,
+which rounds after each step. So the shader hides the value of every step that rounds from its
+compiler (`rounded` in `src/wgsl.rs`), and a `Float` literal the same way: Mesa made `0.0` of
+`(* x 0.0)`, where the CPU gives `-0.0` for a negative `x`. What a `Float` is divided by it hides once
+more, since Windows made `1` of `(/ x x)`, also where `x` is 0. What that costs on a graphics card is
+not measured.
+
+## The comparison with the CPU
+
+`tests/operators.rs` gives each computation, over the operators and the names of the library, to the GPU
+as a kernel over some 8 000 lanes, and to the engine as a program for each lane. `tests/rasters.rs`
+runs whole programs with the device `Compared`, which lets the GPU compute each raster and the CPU
+too, step by step. And `compare` does the same with every program with a `generate` that the engine
+is compared with the model on:
+
+```
+python engine/conformance/model.py ../fugator-model --with generate > ../programs.jsonl
+cd engine/gpu && cargo run --release --locked --bin compare -- ../../../programs.jsonl
+```
+
+It says how many of them reach the GPU, and at which reasons the engine stops before. A stop that
+only the GPU has counts as a difference, but for the parts it still lacks, which `compare` names with
+their issue. What the model
+gives them is judged in [../conformance/](../conformance/README.md), not here.
+
+Both have to give the same bits. Two kinds of lanes are counted and set aside:
+
+- a number leaves the finite ones: the engine stops there (box `non-finite` of `20-expressions`);
+- a subnormal number occurs, also between two steps: WGSL lets a GPU take it as zero, some do, and
+  what that means at a comparison is an open question (NR-100).
+
+Where no step rounds a `Float`, every GPU has to agree: over `Int` and `Bool`, and at `<`, `=`, a
+change of the sign and names such as `min` and `floor` on the inputs themselves. Where a step
+rounds, also before a comparison, only a GPU made of software has to agree to the bit; a graphics
+card may round otherwise, and there the test says how many lanes differ and does not fail. How a
+card is judged is still to be decided (AN-03, NR-100).
+
+Without any GPU the tests fail, because then nothing was compared.
+
+## Checks
+
+In this folder; Cargo builds into `../target/gpu/`, which git and `risk` leave out:
+
+```
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --release --locked -- --nocapture
+cargo deny check licenses
+```
+
+`--nocapture` shows how many lanes each computation compared and set aside. The tests run one after
+the other (`.cargo/config.toml`), because Windows' GPU made of software dies now and then where
+several devices live at once. With `--release` the shaders are compiled as in use; without it, wgpu
+asks the compiler of Windows for no optimisation. A computer without a graphics card needs a GPU
+made of software: under Debian and Ubuntu the package `mesa-vulkan-drivers`; Windows brings one. The
+last line needs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny), a tool and no crate of
+the engine.
+
+At GitHub, `.github/workflows/engine-gpu.yml` runs the first three on Linux and Windows, and the
+licences on Linux, for every pull request that changes something here or in the engine it is
+compared with; for `compare` it asks the model for the programs. The check of the licences sees
+every crate some system builds, not those that only stand in `Cargo.lock` because a crate could ask
+for them.

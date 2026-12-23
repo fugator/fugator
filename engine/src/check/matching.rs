@@ -1,6 +1,6 @@
 //! `match` (`58-match`): its value has the type of the cases in its patterns (MATCH-04, MATCH-05),
-//! its branches have one type (TYPE-04), it gives no function (FN-29), and a branch fits every value
-//! or the model stops (MATCH-06).
+//! its branches have one type (TYPE-04), it gives no function (FN-29), it does not go over a raster
+//! (GPU-30), and a branch fits every value or the model stops (MATCH-06).
 //!
 //! `xfade` (`63-transitions`): the same, but for its first argument: that is a value of the enum whose
 //! cases the patterns name (FADE-21). The type of its branches has `Lerp` (FADE-20), and what stands
@@ -13,6 +13,7 @@ use super::{
     UNSEEN, within,
 };
 use crate::part::HOLES;
+use crate::read::Item;
 use crate::scope::{Declared, Parts, Role};
 
 /// How many places of patterns the engine looks at to tell whether the branches of the `match` of a
@@ -112,6 +113,16 @@ impl Checker<'_, '_> {
                         todo.push((part, given));
                     }
                 }
+                // What stands in a case that nobody knows is unknown, too.
+                Role::Unknown => {
+                    if let Item::Seq { children, .. } = &self.tree.nodes()[at].item {
+                        let unknown = Node {
+                            given: Given::Typed(Type::Unknown),
+                            ..UNSEEN
+                        };
+                        todo.extend(children[1..].iter().rev().map(|&part| (part, unknown)));
+                    }
+                }
                 _ => {}
             }
         }
@@ -144,7 +155,7 @@ impl Checker<'_, '_> {
                 {
                     self.unstated(NUMBER_OF_FINDINGS);
                 }
-                self.fault("E-MUSTER-02", self.line(at));
+                self.fault_on(&[of], "E-MUSTER-02", self.line(at));
                 self.types.spoil(of);
                 false
             }
@@ -184,7 +195,14 @@ impl Checker<'_, '_> {
     /// A `match`: the type that its branches have together (TYPE-04).
     pub(super) fn check_match(&mut self, id: usize, value: usize, branches: &[usize]) -> Node {
         let node = self.of_its_branches(id, &[value], branches);
-        if let Given::Typed(of) = self.known[value].given {
+        let (line, of) = (self.line(id), self.known[value]);
+        let in_line = within(of.names, line) && self.line(value) == line;
+        // Over a raster it has a finding of its own (GPU-30).
+        if self.scoped.shown_on_the_gpu(value).is_some()
+            && self.lifted_condition(value, line, in_line)
+        {
+            self.passed_over = true;
+        } else if let Given::Typed(of) = of.given {
             self.later.push(Later::Matched { of, id });
         }
         node
@@ -246,10 +264,10 @@ impl Checker<'_, '_> {
         node
     }
 
-    /// Whether the type is known and none of an enum.
+    /// Whether the type is known and none of an enum. One that nobody knows may be one (TYPE-06).
     fn is_no_enum(&mut self, of: Type) -> bool {
-        match self.types.now(of) {
-            Type::Var(_) => false,
+        match self.seen(of) {
+            Type::Var(_) | Type::Unknown => false,
             Type::Defined(of) => self.enum_of(&Declared::Named(of)).is_none(),
             _ => true,
         }
@@ -298,13 +316,13 @@ impl Checker<'_, '_> {
                 _ => self.one_type(self.line(k), all, of),
             };
             all.anchor = all.anchor.or(of.anchor);
+            self.beside(expressions[0], k, false);
         }
         if (self.faults.len(), self.torn.len()) != before && !same_line {
             self.unstated(LINE_OF_A_FINDING);
         }
-        if let Given::Typed(of) = all.given {
-            let code = "E-FUNKTION-01";
-            self.later.push(Later::NoFunction { of, code, line });
+        if let Given::Typed(_) = all.given {
+            self.no_function(all.given, all.named, "E-FUNKTION-01", line);
         }
         node.given = all.given;
         node.anchor = all.anchor;
@@ -342,6 +360,7 @@ impl Checker<'_, '_> {
             }
             _ => unreachable!("a form with patterns"),
         };
+        self.stranger(&[of]);
         let of = match self.types.now(of) {
             Type::Defined(of) => self.enum_of(&Declared::Named(of)),
             _ => None,

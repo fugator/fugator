@@ -18,6 +18,7 @@ use crate::column::{Column, Data};
 use crate::compute::{self, Side};
 use crate::effect::{Goal, SIGNATURES};
 use crate::island::{Clock, Island};
+use crate::kernel::Device;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Declared, Role, Scoped};
@@ -263,6 +264,12 @@ impl Outside {
     /// Whether it is an island that is written as one, `main` or `show`.
     fn is_island(&self, source: &str) -> bool {
         matches!(source, "main" | "show") || self.islands.iter().any(|i| i.name == source)
+    }
+
+    /// Whether a Control or a trigger has this name, an output of `show` (PORT-26).
+    pub(crate) fn is_of_the_show(&self, port: &str) -> bool {
+        let mut outputs = self.outputs.iter();
+        outputs.any(|output| output.owner == Owner::Show && output.name == port)
     }
 
     /// Whether an island has this name, also one that is not written as one.
@@ -595,6 +602,8 @@ pub(crate) struct Turn<'r> {
     pub(crate) exact: bool,
     pub(crate) elements: &'r [(Element, bool)],
     pub(crate) post: &'r mut Post,
+    /// What computes the texels of rasters, where the CPU does not.
+    pub(crate) device: Option<&'r mut (dyn Device + 'static)>,
 }
 
 impl<'r> Turn<'r> {
@@ -611,6 +620,7 @@ impl<'r> Turn<'r> {
             exact: false,
             elements: &[],
             post,
+            device: None,
         }
     }
 }

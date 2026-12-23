@@ -105,6 +105,7 @@ impl Walk<'_, '_, '_> {
         let names = Names {
             name: String::from("Retained"),
             parts: ["value", "alive", "weight"].map(String::from).to_vec(),
+            of_a_vector: false,
         };
         let values = Data::joined(&pieces);
         let fields = vec![

@@ -11,12 +11,13 @@ use std::collections::HashMap;
 use super::interface::Fresh;
 use super::later::Later;
 use super::types::{Number, ShapeKind, Type};
+use super::unknown::BESIDE_UNKNOWN;
 use super::{
     CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, within,
 };
 use crate::Finding;
 use crate::collection::Operation;
-use crate::scope::{self, COLLECTION_FINDINGS, Declared, FN_FINDINGS, Kinds, Role};
+use crate::scope::{self, COLLECTION_FINDINGS, Declared, FN_FINDINGS, Kinds, RASTER_TYPES, Role};
 
 /// The reason to stop where a collection can be a `Seq`, and where that counts.
 pub(super) const MAY_BE_A_SEQ: &str = "NR-89";
@@ -90,7 +91,7 @@ impl Checker<'_, '_> {
             return true;
         };
         let code = self.misfit_code(wanted.of, got.of);
-        self.fault(code, line);
+        self.fault_on(&[x, y], code, line);
         // What the call of a value gives has its type only after this in the model, which then does
         // not say that one of the two is a collection (COLL-03).
         if code != "E-TYP-09" && (!wanted.expected || got.applied) {
@@ -158,6 +159,24 @@ impl Checker<'_, '_> {
         self.takes_as(line, wanted, of)
     }
 
+    /// An expression that says how many elements or steps there are: an `Int`. One on the GPU has its
+    /// finding (GPU-27).
+    fn takes_a_count(&mut self, line: u32, int: Type, count: usize, of: Node) {
+        let on_the_gpu = self.scoped.shown_on_the_gpu(count).is_some();
+        if !(on_the_gpu && self.scoped.is_on_top(count)) {
+            self.takes(line, int, of);
+            return;
+        }
+        // The model has the type of what an `any` or an `all` gives from its signature although it lies
+        // on the GPU, and finds that it is no `Int` as well; no rule says so.
+        let of = of.given.any_type().map(|of| self.types.now(of));
+        let texel = of.and_then(|of| self.types.as_raster(of));
+        let texel = texel.map(|(_, texel)| self.types.now(texel));
+        if texel == Some(Type::Bool) && self.gives_a_type {
+            self.unstated(RASTER_TYPES);
+        }
+    }
+
     /// An expression where another says which type is expected: whether it has it.
     fn takes_as(&mut self, line: u32, wanted: Node, of: Node) -> bool {
         match (self.now(wanted.given), self.now(of.given)) {
@@ -166,6 +185,7 @@ impl Checker<'_, '_> {
             }
             (t, u) => {
                 self.passed_over = true;
+                self.meet_flawed(t, u);
                 if !self.alike(t.any_type(), u.any_type()) {
                     self.unstated(NUMBER_OF_FINDINGS);
                 }
@@ -235,6 +255,13 @@ impl Checker<'_, '_> {
                 }
             }
             Self::typed_as(&mut so_far, item);
+            if k != items[0] {
+                self.beside(items[0], k, false);
+            }
+        }
+        // What an element with a finding would say of the type beside an unknown one, no rule says.
+        if !others.is_empty() && self.met_unknown(element) {
+            self.unstated(NUMBER_OF_FINDINGS);
         }
         for &other in &others {
             if !self.alike(Some(element), other) || !self.alike(others[0], other) {
@@ -250,8 +277,13 @@ impl Checker<'_, '_> {
         if functions && !typed {
             self.unstated(NUMBER_OF_FINDINGS);
         }
+        let element = self.type_of_parts(items, element);
         let list = self.types.collection(ShapeKind::List, element);
         if (self.faults.len(), self.torn.len()) != before {
+            // Which of the elements an unknown one says nothing of any more, no rule says.
+            if items.iter().any(|&k| self.is_unknown(k)) {
+                self.unstated(BESIDE_UNKNOWN);
+            }
             self.types.spoil(element);
             if !self.in_the_line(line, items, node) {
                 self.unstated(LINE_OF_A_FINDING);
@@ -262,7 +294,7 @@ impl Checker<'_, '_> {
             false => Given::Spoiled(Some(list)),
         };
         if typed {
-            self.no_function(node.given, "E-FUNKTION-02", line);
+            self.no_function(node.given, node.named, "E-FUNKTION-02", line);
         }
         node
     }
@@ -350,10 +382,12 @@ impl Checker<'_, '_> {
                 });
                 Given::Typed(element)
             }
+            Given::Typed(Type::Unknown) => Given::Typed(Type::Unknown),
             Given::Typed(t) => match self.types.as_collection(t) {
                 Some((_, element)) => Given::Typed(element),
                 None => {
-                    self.fault("E-TYP-07", line);
+                    self.over_a_raster(t);
+                    self.fault_on(&[t], "E-TYP-07", line);
                     self.apart += 1;
                     Given::Spoiled(None)
                 }
@@ -391,6 +425,7 @@ impl Checker<'_, '_> {
             }
             return;
         };
+        self.delegate_flawed(params, result, got);
         let mut missing = Vec::new();
         let mut likely = Vec::new();
         let mut parts = Vec::new();
@@ -454,7 +489,7 @@ impl Checker<'_, '_> {
             return;
         };
         let code = self.misfit_code(wanted, got);
-        self.fault(code, line);
+        self.fault_on(&[x, y], code, line);
         self.beside_a_unit(x, y);
         // Whether a collection beside an element, as what the function takes or gives, has the code
         // of the two (COLL-03) or that of the functions, no rule says.
@@ -525,6 +560,11 @@ impl Checker<'_, '_> {
         let before = (self.faults.len(), self.torn.len(), self.findings.len());
         let mut parts = args.to_vec();
         parts.extend(options.iter().map(|&(_, value)| value));
+        if of.is_aggregate()
+            && let Some(node) = self.check_aggregate(id, of, args, options)
+        {
+            return node;
+        }
         let mut node = self.over(&parts);
         let given = |word: &&'static str| {
             let of_the_word = |&&(k, _): &&(usize, usize)| self.tree.leaf(k) == Some(*word);
@@ -533,6 +573,9 @@ impl Checker<'_, '_> {
         let given: Vec<Option<usize>> = of.options().iter().map(given).collect();
         let option = given.first().copied().flatten();
         let unknown = options.len() > given.iter().flatten().count();
+        if of == Operation::Sum {
+            self.sum_or_else(args, options);
+        }
         let extra = of.is_aggregate() && args.len() == 2;
         if extra && self.with_a_delegate(line, args, unknown) {
             // It may be nothing it goes over all the same (COLL-49).
@@ -557,12 +600,26 @@ impl Checker<'_, '_> {
             && let Some(&collection) = args.first()
         {
             match self.now(self.known[collection].given) {
-                Given::Typed(of) => self.later.push(Later::Else { of, line }),
+                Given::Typed(of) => self.later.push(Later::Else {
+                    of,
+                    shown: false,
+                    line,
+                }),
                 _ => self.unstated(COLLECTION_FINDINGS),
             }
         }
         let faults = self.faults.len();
         let gives = self.operation(id, of, args, &given, &mut node);
+        // What `filter` gives, it goes over; the others here have a type of their own.
+        let own = matches!(
+            of,
+            Operation::Range
+                | Operation::Bounded
+                | Operation::Filter
+                | Operation::Count
+                | Operation::Any
+                | Operation::All
+        );
         // Whether an argument of the wrong type is a finding beside the wrong number of them, no
         // rule says.
         if !fits {
@@ -585,7 +642,8 @@ impl Checker<'_, '_> {
             && (self.faults.len(), self.torn.len()) == (before.0, before.1)
             && parts.iter().all(has_type);
         node.given = match gives {
-            Some(t) if sound => Given::Typed(t),
+            Some(t) if sound && own => Given::Typed(t),
+            Some(t) if sound => Given::Typed(self.type_of_parts(&parts, t)),
             t => Given::Spoiled(t),
         };
         let after = (self.faults.len(), self.torn.len(), self.findings.len());
@@ -593,6 +651,22 @@ impl Checker<'_, '_> {
             return self.with_a_finding(node, line, &parts);
         }
         node
+    }
+
+    /// Stops at a `sum` with an `:else` that it does not take and whose value is no number: whether
+    /// that it does not fit the elements is a finding too, no rule says.
+    fn sum_or_else(&mut self, args: &[usize], options: &[(usize, usize)]) {
+        for &(word, value) in options {
+            if self.leaf(word) == Some(":else")
+                && !args.is_empty()
+                && !matches!(
+                    self.now(self.known[value].given),
+                    Given::Typed(Type::Number(_))
+                )
+            {
+                self.unstated(NUMBER_OF_FINDINGS);
+            }
+        }
     }
 
     /// An operation over these arguments and options that has a finding.
@@ -618,7 +692,7 @@ impl Checker<'_, '_> {
     }
 
     /// In which line a finding stands where the call spans several, no rule says.
-    fn one_line(&mut self, node: Node, line: u32, parts: &[usize]) -> Node {
+    pub(super) fn one_line(&mut self, node: Node, line: u32, parts: &[usize]) -> Node {
         if !self.in_the_line(line, parts, node) {
             self.unstated(LINE_OF_A_FINDING);
         }
@@ -635,7 +709,7 @@ impl Checker<'_, '_> {
     /// An aggregate with something after its collection: a function is `E-SAMMLUNG-07` (COLL-46,
     /// COLL-47), anything else one argument too many (DEFOP-34). Whether it is a `fn` that is
     /// written there; the model reads neither argument then.
-    fn with_a_delegate(&mut self, line: u32, args: &[usize], unknown: bool) -> bool {
+    pub(super) fn with_a_delegate(&mut self, line: u32, args: &[usize], unknown: bool) -> bool {
         let last = args[1];
         if matches!(self.scoped.roles[last], Role::Fn { .. }) {
             // Beside a finding in one of them, or an option it does not take, no rule says what is
@@ -690,7 +764,7 @@ impl Checker<'_, '_> {
     }
 
     /// The types an operation takes, and the one it gives, or would give where an argument has a
-    /// finding. An argument may be missing.
+    /// finding. An argument may be missing: what is there gives it the same type then.
     fn operation(
         &mut self,
         id: usize,
@@ -702,19 +776,21 @@ impl Checker<'_, '_> {
         let line = self.line(id);
         let arg = |checker: &Self, k: usize| args.get(k).map(|&k| checker.known[k]);
         let (a, b, c) = (arg(self, 0), arg(self, 1), arg(self, 2));
-        let option = options.first().copied().flatten().map(|k| self.known[k]);
+        let option_at = options.first().copied().flatten();
+        let option = option_at.map(|k| self.known[k]);
         let int = Type::Number(self.numbers.group(Some(Number::Int)));
         match of {
             Operation::Range => {
-                for k in [a, option].into_iter().flatten() {
-                    self.takes(line, int, k);
+                let option = option_at.zip(option);
+                for (k, of) in args.first().copied().zip(a).into_iter().chain(option) {
+                    self.takes_a_count(line, int, k, of);
                 }
                 node.anchor = Some(Number::Int);
                 Some(self.types.collection(ShapeKind::List, int))
             }
             Operation::Bounded => {
                 if let Some(b) = b {
-                    self.takes(line, int, b);
+                    self.takes_a_count(line, int, args[1], b);
                 }
                 let a = a?;
                 Self::typed_as(node, a);
@@ -727,28 +803,22 @@ impl Checker<'_, '_> {
             }
             Operation::Append => {
                 let a = a?;
-                let Some(b) = b else {
-                    // As for `retain`: whether it is a list, no rule says.
-                    let of = a.given.any_type().map(|t| self.types.now(t));
-                    if of
-                        .is_some_and(|t| !matches!(t, Type::Var(_)) && !self.types.is_collection(t))
-                    {
-                        self.unstated(NUMBER_OF_FINDINGS);
-                    }
-                    return None;
-                };
                 Self::typed_as(node, a);
-                Self::typed_as(node, b);
-                let (x, y) = (self.element(line, a), self.element(line, b));
-                self.takes_as(line, x, y);
+                let x = self.element(line, a);
+                if let Some(b) = b {
+                    Self::typed_as(node, b);
+                    let y = self.element(line, b);
+                    self.takes_as(line, x, y);
+                }
                 a.given.any_type()
             }
             Operation::Filter => {
                 let a = a?;
                 Self::typed_as(node, a);
                 let element = self.element(line, a).given;
-                b?;
-                self.delegate(id, &[element], Given::Typed(Type::Bool), args[1], &[a]);
+                if b.is_some() {
+                    self.delegate(id, &[element], Given::Typed(Type::Bool), args[1], &[a]);
+                }
                 a.given.any_type()
             }
             Operation::Retain => {
@@ -779,47 +849,69 @@ impl Checker<'_, '_> {
                     self.delegate(id, &[element], Given::Typed(of), *key, &[a]);
                     // FN-27, FADE-48.
                     let given = Given::Typed(of);
-                    self.no_function(given, "E-FUNKTION-03", line);
+                    self.no_function(given, a.named, "E-FUNKTION-03", line);
                     self.later.push(Later::Key { of, line });
                 }
                 if let Some(Some(time)) = options.get(1) {
                     let float = Type::Number(self.numbers.group(Some(Number::Float)));
                     self.takes(self.line(*time), float, self.known[*time]);
                 }
-                self.no_function(element, "E-FUNKTION-03", line);
+                self.no_function(element, a.named, "E-FUNKTION-03", line);
                 let element = element.any_type()?;
                 Some(self.types.retained(element))
             }
             Operation::Fold => {
-                let (a, b) = (a?, b?);
+                let a = self.brought(a?);
                 Self::typed_as(node, a);
+                let start = a.given.any_type();
+                let Some(b) = b else {
+                    return start;
+                };
                 node.named |= b.named;
                 // What it gives has its type through the call of its function.
                 node.applied |= a.named || b.applied || self.is_open(a);
                 let element = self.element(line, b).given;
-                c?;
+                if c.is_none() {
+                    return start;
+                }
                 self.delegate(id, &[a.given, element], a.given, args[2], &[a, b]);
-                let start = a.given.any_type();
                 node.anchor = self.kind_of(start);
                 start
             }
             Operation::Iterate | Operation::IterateAll | Operation::IterateUntil => {
-                let a = a?;
+                let a = self.brought(a?);
                 Self::typed_as(node, a);
                 node.applied |= a.named || self.is_open(a);
                 let index = Given::Typed(int);
+                let alone = a.given.any_type().map(|start| match of {
+                    Operation::IterateAll => self.types.collection(ShapeKind::List, start),
+                    _ => start,
+                });
+                let complete = c.is_some();
                 if of == Operation::IterateUntil {
-                    b?;
-                    self.delegate(id, &[a.given, index], a.given, args[1], &[a]);
-                    c?;
-                    self.delegate(id, &[a.given], Given::Typed(Type::Bool), args[2], &[a]);
+                    if b.is_some() {
+                        self.delegate(id, &[a.given, index], a.given, args[1], &[a]);
+                    }
+                    if complete {
+                        let state = match a.given {
+                            Given::Typed(of) => Given::Typed(self.type_of_parts(&args[..2], of)),
+                            given => given,
+                        };
+                        self.delegate(id, &[state], Given::Typed(Type::Bool), args[2], &[a]);
+                    }
                 } else {
-                    self.takes(line, int, b?);
-                    c?;
-                    self.delegate(id, &[a.given, index], a.given, args[2], &[a]);
+                    if let Some(b) = b {
+                        self.takes_a_count(line, int, args[1], b);
+                    }
+                    if complete {
+                        self.delegate(id, &[a.given, index], a.given, args[2], &[a]);
+                    }
                 }
-                if let Some(option) = option {
-                    self.takes(line, int, option);
+                if let Some((k, option)) = option_at.zip(option) {
+                    self.takes_a_count(line, int, k, option);
+                }
+                if !complete {
+                    return alone;
                 }
                 let start = a.given.any_type();
                 node.anchor = self.kind_of(start);
@@ -831,14 +923,17 @@ impl Checker<'_, '_> {
                 Some(start)
             }
             Operation::Count => {
-                self.element(line, a?);
+                if let Some(a) = a {
+                    self.element(line, a);
+                }
                 node.anchor = Some(Number::Int);
                 Some(int)
             }
             Operation::Any | Operation::All => {
-                let a = a?;
-                let element = self.element(line, a);
-                self.takes(line, Type::Bool, element);
+                if let Some(a) = a {
+                    let element = self.element(line, a);
+                    self.takes(line, Type::Bool, element);
+                }
                 Some(Type::Bool)
             }
             Operation::Sum | Operation::Mean | Operation::MinOf | Operation::MaxOf => {
@@ -851,8 +946,11 @@ impl Checker<'_, '_> {
                 };
                 let group = self.numbers.unsettled();
                 let number = Type::Number(group);
+                let of = element.given.any_type();
+                let unknown = of.is_some_and(|of| self.met_unknown(of));
                 let fits = self.takes(line, number, element);
-                if !fits {
+                // Which number it is, nothing has to say where the elements may be unknown.
+                if !fits || unknown {
                     self.numbers.settle(group);
                 }
                 if let Some(option) = option {
@@ -870,7 +968,11 @@ impl Checker<'_, '_> {
                 }
                 // The model takes any number for the elements of what the call of a value gives.
                 node.anchor = node.anchor.filter(|_| !a.applied);
-                element.given.any_type().or(Some(number))
+                match element.given {
+                    // Beside a finding it is some number, whatever the elements are.
+                    Given::Spoiled(Some(Type::Unknown)) => Some(number),
+                    given => given.any_type().or(Some(number)),
+                }
             }
         }
     }
@@ -913,12 +1015,13 @@ impl Checker<'_, '_> {
                     self.open = Some(MAY_BE_A_SEQ);
                 }
             }
-            // Where the text does not show that an aggregate goes over a collection, the model
-            // gives no finding on the function after it.
+            // Where the text does not show that an aggregate goes over a collection or a raster, the
+            // model gives no finding on the function after it.
             if of.is_aggregate()
                 && args.len() == 2
                 && matches!(scoped.roles[args[1]], Role::Fn { .. })
                 && self.kinds()[args[0]].only().is_none()
+                && self.scoped.shown_raster(args[0]).is_none()
             {
                 self.unstated(COLLECTION_FINDINGS);
             }
@@ -938,6 +1041,9 @@ impl Checker<'_, '_> {
                 && of.is_aggregate()
             {
                 let of = self.known[id].given.any_type();
+                // Over a raster it gives a value on the GPU of the type of its texels.
+                let of = of.map(|of| self.types.now(of));
+                let of = of.map(|of| self.types.as_raster(of).map_or(of, |(_, texel)| texel));
                 self.floats[id] = self.kind_of(of) == Some(Number::Float);
             }
         }
@@ -948,6 +1054,7 @@ impl Checker<'_, '_> {
         let (known, types) = (&self.known, &self.types);
         let has_a_value = |k: usize| match known[k].given {
             Given::Typed(Type::Unit) => Some(false),
+            Given::Typed(Type::Unknown) => None,
             Given::Typed(Type::Var(v)) if types.is_given_up(v) => None,
             Given::Typed(_) => Some(true),
             _ => None,

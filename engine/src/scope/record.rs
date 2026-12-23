@@ -451,7 +451,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         let name = self.leaf(written.name).expect("a name").to_string();
         self.out.types.push(Defined {
             node: top,
-            names: Rc::new(Names { name, parts }),
+            names: Rc::new(Names {
+                name,
+                parts,
+                of_a_vector: false,
+            }),
             parts: match is_record {
                 true => Parts::Record(cases.into_iter().flatten().collect()),
                 false => Parts::Enum(cases),

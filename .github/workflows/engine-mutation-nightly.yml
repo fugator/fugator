@@ -1,0 +1,223 @@
+# Faults built into the engine and its comparison with the model, one at a time, every night at 04:00 UTC on main
+# and by hand (ADR-0137): which of them does neither a test nor any compared program notice? The work is done by
+# engine/mutation/run.py, in four parts; engine/mutation/README.md says how, also for a run at home. No pull
+# request waits for this run.
+#
+# The run keeps one issue up to date, "engine mutation: n faults nobody notices on main at <commit>" (kind:engine),
+# with the whole list and what is new in it. Such a fault does not fail the run; it fails only where it could not
+# come to its end, and then the issue stays as it is. It starts two hours after the mutation run of the model,
+# which takes about that long. A night when engine/ and this file read the same as at the last
+# run that came to its end does not compute again; a run by hand always does.
+name: engine mutation nightly
+
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: engine-mutation-nightly
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TOOL: 27.1.0        # the version of cargo-mutants engine/mutation/run.py asks for
+
+jobs:
+  since:
+    if: github.ref == 'refs/heads/main'      # the issue speaks of main; without this job none of the others runs
+    runs-on: ubuntu-latest
+    outputs:
+      same: ${{ steps.since.outputs.same }}
+      last: ${{ steps.since.outputs.last }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: since
+        name: Ask whether the engine changed since the last run that came to its end
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Only a run that came to its end leaves this artifact; a night without a change leaves none. A pull request
+          # from a fork could bring one of that name from a branch it calls main, so the repository counts too.
+          last=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=engine-mutation-parts&per_page=100" \
+            --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | sort_by(.created_at) | last // empty | "\(.workflow_run.id):\(.workflow_run.head_sha)"')
+          echo "The last run that came to its end: ${last:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "last=${last%%:*}" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ -n "${last:-}" ] && git cat-file -e "${last##*:}^{commit}" &&
+            git diff --quiet "${last##*:}" HEAD -- engine .github/workflows/engine-mutation-nightly.yml; then
+            echo "The engine is the same as then, so nothing is computed." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "same=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  tool:
+    needs: since
+    if: needs.since.outputs.same != 'true'
+    name: cargo-mutants
+    runs-on: ubuntu-latest
+    steps:
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: tool
+          key: cargo-mutants-${{ env.TOOL }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo install --locked "cargo-mutants@$TOOL" --root tool
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cargo-mutants
+          path: tool/bin/cargo-mutants
+          retention-days: 3
+
+  # As in engine.yml, with the same key: what a night on main puts into the cache, every pull request finds there.
+  model:
+    needs: since
+    if: needs.since.outputs.same != 'true'
+    name: what the model says
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Which model
+        id: which
+        run: |
+          commit=$(tr -d '[:space:]' < engine/spec-commit)
+          # The sum is that of engine.yml, so that each finds what the other has asked; not every one of the files is
+          # there yet (PR 412 brings two of them).
+          sum=$(for f in model.py damage.py kept.jsonl; do [ ! -e "engine/conformance/$f" ] || cat "engine/conformance/$f"; done | sha256sum | cut -c1-16)
+          key="model-$(git rev-parse "$commit:docs")-$(git rev-parse "$commit:model")-$sum"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: verdicts.jsonl
+          key: ${{ steps.which.outputs.key }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: pypy3.11
+      - if: steps.cache.outputs.cache-hit != 'true'
+        name: Ask the model
+        env:
+          COMMIT: ${{ steps.which.outputs.commit }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/model" "$COMMIT"
+          python engine/conformance/model.py "$RUNNER_TEMP/model" > verdicts.jsonl
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verdicts
+          path: verdicts.jsonl
+          retention-days: 3
+
+  part:
+    needs: [tool, model]
+    name: engine mutation part ${{ matrix.part }} of 4
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install the Rust of engine/rust-toolchain.toml
+        working-directory: engine
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      - uses: actions/download-artifact@v8
+        with:
+          name: cargo-mutants
+          path: ${{ runner.temp }}/bin
+      - uses: actions/download-artifact@v8
+        with:
+          name: verdicts
+          path: ${{ runner.temp }}
+      - env:
+          PART: ${{ matrix.part }}
+        run: |
+          chmod +x "$RUNNER_TEMP/bin/cargo-mutants"
+          export PATH="$RUNNER_TEMP/bin:$PATH"
+          python engine/mutation/run.py "$RUNNER_TEMP/verdicts.jsonl" --part "$PART/4" | tee "part-$PART.txt"
+          { echo "### Part $PART"; echo '```'; cat "part-$PART.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: part-${{ matrix.part }}
+          path: part-${{ matrix.part }}.txt
+          retention-days: 3
+
+  issue:
+    needs: [since, part]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      LAST: ${{ needs.since.outputs.last }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: part-*
+          merge-multiple: true
+          path: now
+      - if: env.LAST != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: engine-mutation-parts
+          path: before
+          run-id: ${{ env.LAST }}
+          github-token: ${{ github.token }}
+      - name: Put the four parts together
+        run: |
+          test "$(ls now/part-*.txt | wc -l)" = 4
+          python3 engine/mutation/run.py --list now ${LAST:+--before before} > list.md
+          cat list.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the issue up to date
+        run: |
+          n=$(sed -n '1s/.*unnoticed: //p' list.md)
+          new=$(sed -n 's/^New since the last run: //p' list.md)
+          at=${GITHUB_SHA::10}
+          title="engine mutation: $n faults nobody notices on main at $at"
+          { echo "Built into \`engine/\` on \`main\` at \`$at\`, one at a time, and noticed by no test and at no program of the comparison ($RUN):"
+            echo; head -c 60000 list.md
+            if [ "$(wc -c < list.md)" -gt 60000 ]; then printf '\n```\nCut here: the whole list is in the summary of the run.\n'; fi
+            echo
+            echo "Each needs a test of a relation that notices it (AGENTS.md rule 30) or a program in the model's examples; or the code it changes makes no difference and goes; or its line, with the reason, stands in \`engine/.cargo/mutants.toml\` (ADR-0137). How to run one by hand: \`engine/mutation/README.md\`."
+          } > body.md
+          open=$(gh api "repos/$REPO/issues?state=open&labels=kind:engine&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq '[.[] | select(.title | startswith("engine mutation: "))][0].number // empty')
+          if [ -n "$open" ]; then
+            gh api -X PATCH "repos/$REPO/issues/$open" -f title="$title" -F body=@body.md > /dev/null
+            if [ "$n" = 0 ]; then
+              gh api -X POST "repos/$REPO/issues/$open/comments" -f body="Every fault is noticed now ($RUN)." > /dev/null
+            elif [ "${new:-0}" -gt 0 ]; then
+              gh api -X POST "repos/$REPO/issues/$open/comments" -f body="$new new since the last run, at the top of the list ($RUN)." > /dev/null
+            fi
+            echo "Issue #$open: $n faults, ${new:-0} new" | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ "$n" -gt 0 ]; then
+            gh api -X POST "repos/$REPO/issues" -f title="$title" -F body=@body.md -f "labels[]=kind:engine" \
+              --jq '"Issue #\(.number): opened"' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      # The job `since` of a later night looks for this artifact: it says that the run came to its end.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine-mutation-parts
+          path: now/part-*.txt
+          retention-days: 90

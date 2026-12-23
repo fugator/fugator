@@ -2,7 +2,7 @@
 
 /// An operation, by the name at the head of its call. `list` is none of them: it takes any number
 /// of elements and no option.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Operation {
     Range,
     Bounded,
@@ -54,6 +54,15 @@ impl Operation {
             "retain" => Operation::Retain,
             _ => return None,
         })
+    }
+
+    /// Which of its arguments says how many elements it gives or how many steps it makes at most.
+    pub(crate) fn count(self) -> Option<usize> {
+        match self {
+            Operation::Range => Some(0),
+            Operation::Iterate | Operation::IterateAll | Operation::Bounded => Some(1),
+            _ => None,
+        }
     }
 
     /// How many arguments stand before its options.

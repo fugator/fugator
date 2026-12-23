@@ -14,6 +14,8 @@
 //! - [`collections`]: lists, pools and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`defop`]: definitions and their calls (`52-defop`);
+//! - [`raster`]: `rel`, `vox`, `size-of`, `generate` and `select`, what is lifted over rasters, and
+//!   what the GPU does not compute (`67-rasters`, `66-gpu`);
 //! - [`interface`]: type variables and the interfaces they need (`59-interfaces`);
 //! - [`record`]: what builds a record or an enum, field paths and `with` (`56-records`);
 //! - [`matching`]: `match` (`58-match`);
@@ -23,6 +25,7 @@
 //! - [`time`]: times, `seconds` and `cycle` (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`swap`]: the types that a swap compares (`69-swap`);
+//! - [`unknown`]: the type of what nobody knows (TYPE-06, TYPE-07, TYPE-13);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`later`]: what can only be told once every type that is fixed is known.
 //!
@@ -35,6 +38,8 @@
 //!   argument of a call with the wrong number of arguments, or where a value that is written into
 //!   a cell does not have its type beside an expression without one. `54-types` and ADR-0063
 //!   record what the model does there as a reading that no sentence says (issue #342).
+//! - [`unknown::BESIDE_UNKNOWN`]: what a type is that met only that of a part nobody knows, and
+//!   whether a finding on it stays (#447).
 //! - [`LINE_OF_A_FINDING`]: in which line a finding of a type stands, where a call and its
 //!   arguments, or a name, begin in different lines (#342, #357).
 //! - [`FINDINGS_ON_PREV_AND_IF`]: what the checker reports on a `prev` or an `if`: how many hints
@@ -77,6 +82,8 @@ mod matching;
 mod names;
 mod operators;
 mod port;
+mod raster;
+mod reading;
 mod record;
 mod renew;
 mod source;
@@ -85,6 +92,7 @@ mod stored;
 mod swap;
 mod time;
 mod types;
+mod unknown;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -92,7 +100,8 @@ use crate::Finding;
 use crate::port::Element;
 use crate::read::{Item, Tree};
 use crate::scope::{
-    CIRCLE, COLLECTION_FINDINGS, Declared, FN_FINDINGS, Kinds, NAMES, RECORD_FINDINGS, Role, Scoped,
+    CIRCLE, COLLECTION_FINDINGS, Declared, Dimensions, FN_FINDINGS, Kinds, NAMES, RASTER_TYPES,
+    RECORD_FINDINGS, Role, Scoped,
 };
 use effect::Sent;
 use function::Functions;
@@ -101,6 +110,7 @@ use later::Later;
 use renew::RENEWED_CODE;
 use state::Sources;
 use types::{MOST_VISITED, Number, Numbers, Type, Types};
+use unknown::Reading;
 
 pub(crate) use literal::NON_FINITE;
 pub(crate) use port::check;
@@ -159,6 +169,9 @@ pub(crate) struct Typed {
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
     /// The `for-each` that give `Unit`, as their bodies do (EFFECT-05).
     pub(crate) units: HashSet<usize>,
+    /// The last expression of `main` and those that are sent, where the value is one on the GPU
+    /// (RASTER-33).
+    pub(crate) on_the_gpu: HashSet<usize>,
 }
 
 /// What the checker knows of an expression.
@@ -293,6 +306,11 @@ struct Checker<'t, 'a> {
     /// The number literals without a point: each may become a `Float` (NUM-08).
     pointless: Vec<(usize, &'a str, usize)>,
     floats: Vec<bool>,
+    /// The parameters of the `fn` that a `generate` computes with, each with the dimensions of
+    /// the place it gets.
+    places: HashMap<usize, Dimensions>,
+    /// The leaves whose type the model gives up (`Checker::given_up_in_rasters`).
+    given_up: Vec<bool>,
     fixed: HashMap<usize, Vec<Declared>>,
     /// What the model does not see while the types of the ports are not known.
     hidden: Hidden,
@@ -332,6 +350,11 @@ struct Checker<'t, 'a> {
     cases_of_fades: HashMap<usize, Type>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
+    /// Whether a value on the GPU has a type that the signature says: a call of a `defop` over a raster
+    /// (RASTER-31), a `count`, an `any` or an `all` over one (RASTER-33).
+    gives_a_type: bool,
+    /// Whether a vector whose type the model does not know, such as `p.px`, met one that it knows.
+    lends_a_vector: bool,
     /// Whether there was a list that says nothing of the type of its elements.
     empty: bool,
     /// The types that met one that is not known: the model does not see to the end what they are.
@@ -342,6 +365,11 @@ struct Checker<'t, 'a> {
     apart: usize,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
+    /// What becomes of an open type that meets the unknown one, and whether that can matter.
+    reading: Reading,
+    apart_in_readings: bool,
+    /// The groups of numbers that a finding names and that nothing had fixed by then.
+    named: Vec<usize>,
 }
 
 /// Checks a program of which the engine lacks no part (`scope::resolve`), with the types of the
@@ -351,8 +379,25 @@ fn check_with(
     tree: &Tree<'_>,
     scoped: &Scoped,
     ports: Option<&[(Element, bool)]>,
-    unread: HashSet<usize>,
+    unread: &HashSet<usize>,
 ) -> Checked {
+    let (least, apart) = check_in(tree, scoped, ports, unread, Reading::Least);
+    if !apart {
+        return least;
+    }
+    let most = check_in(tree, scoped, ports, unread, Reading::Most).0;
+    unknown::agreed(least, most)
+}
+
+/// Checks a program in one reading of what meets the unknown type, and says whether the other one
+/// can differ.
+fn check_in(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    ports: Option<&[(Element, bool)]>,
+    unread: &HashSet<usize>,
+    reading: Reading,
+) -> (Checked, bool) {
     let mut checker = Checker {
         tree,
         scoped,
@@ -372,10 +417,12 @@ fn check_with(
         sent: Sent::default(),
         pointless: Vec::new(),
         floats: vec![false; tree.nodes().len()],
+        places: places(scoped),
+        given_up: vec![false; tree.nodes().len()],
         fixed: HashMap::new(),
         hidden: match ports {
             Some(_) => Hidden::default(),
-            None => Hidden::new(scoped, unread),
+            None => Hidden::new(scoped, unread.clone()),
         },
         missing: HashSet::new(),
         findings: scoped.findings.clone(),
@@ -394,15 +441,21 @@ fn check_with(
         refused: HashSet::new(),
         cases_of_fades: HashMap::new(),
         passed_over: false,
+        gives_a_type: false,
+        lends_a_vector: false,
         empty: false,
         beside: Vec::new(),
         apart: 0,
         unstated: scoped.unstated,
         open: None,
+        reading,
+        apart_in_readings: false,
+        named: Vec::new(),
     };
     checker.walk();
     checker.after_the_walk();
-    checker.checked()
+    let apart = checker.apart_in_readings;
+    (checker.checked(), apart)
 }
 
 impl Checker<'_, '_> {
@@ -501,6 +554,8 @@ impl Checker<'_, '_> {
                 condition, body, ..
             } => self.check_renewing(id, true, *condition, body),
             Role::Pulse(_) | Role::Entered { .. } | Role::Misused => self.check_cue(id),
+            Role::PrevOfUnknown { start } => self.check_prev_of_unknown(id, *start),
+            Role::Unknown => given(Given::Typed(Type::Unknown)),
             Role::Broken => given(Given::Spoiled(None)),
             Role::Fn { params, body, .. } => self.check_fn(id, params, body),
             Role::Arg => self.check_arg(id),
@@ -517,6 +572,13 @@ impl Checker<'_, '_> {
             Role::Pool {
                 of, capacity, init, ..
             } => self.check_pool(id, of, *capacity, *init),
+            Role::Rel(k) => self.check_size(&[*k], Number::Float, Dimensions::Two),
+            Role::Vox(sides) => self.check_size(sides, Number::Int, Dimensions::Three),
+            Role::SizeOf(raster) => self.check_size_of(*raster),
+            Role::Generate { size, delegate } => self.check_generate(id, *size, *delegate),
+            Role::Select(parts) => self.check_select(id, *parts),
+            Role::Texel { raster, place, how } => self.check_texel(id, *raster, *place, *how),
+            Role::Vector { of, parts } => self.check_vector(id, *of, parts),
             Role::Record {
                 of,
                 values,
@@ -581,6 +643,7 @@ impl Checker<'_, '_> {
         self.meet_readers();
         let before = self.faults.len();
         self.solve();
+        self.named_unknown();
         self.lost_results();
         self.open_types();
         self.each_by_kind();
@@ -601,6 +664,16 @@ impl Checker<'_, '_> {
         self.clashes_with_names();
         self.two_types();
         self.findings_on_calls();
+        self.given_up_in_rasters();
+        self.strings_on_the_gpu();
+        self.beside_a_type();
+        self.rasters_of_elements();
+        self.loops_over_a_type();
+        self.no_numbers_on_the_gpu();
+        self.values_on_the_gpu();
+        if self.numbers.strangers || self.lends_a_vector && !self.faults.is_empty() {
+            self.unstated(RASTER_TYPES);
+        }
         if self.scoped.wrong_instances && !self.faults.is_empty() {
             self.unstated(RECORD_FINDINGS);
         }
@@ -638,6 +711,7 @@ impl Checker<'_, '_> {
         {
             self.open = Some(MAIN_FUNCTION);
         }
+        let on_the_gpu = self.given_from_the_gpu();
         self.pointless_literals(wrong);
         self.aggregates();
         // What else is found on a call whose options are not whole, and whether it says of a name
@@ -662,6 +736,7 @@ impl Checker<'_, '_> {
                 floats: self.floats,
                 fixed: self.fixed,
                 units,
+                on_the_gpu,
             },
             hides: self.hidden.hides,
             sent,
@@ -694,8 +769,8 @@ impl Checker<'_, '_> {
     /// What is known of an expression, as far as its type is fixed by now.
     fn now(&mut self, given: Given) -> Given {
         match given {
-            Given::Typed(t) => Given::Typed(self.types.now(t)),
-            Given::Spoiled(t) => Given::Spoiled(t.map(|t| self.types.now(t))),
+            Given::Typed(t) => Given::Typed(self.seen(t)),
+            Given::Spoiled(t) => Given::Spoiled(t.map(|t| self.seen(t))),
             Given::NoValue => Given::NoValue,
         }
     }
@@ -725,6 +800,17 @@ impl Checker<'_, '_> {
             }
         }
     }
+}
+
+/// For each parameter of a `fn` that a `generate` computes with, the dimensions of its place.
+fn places(scoped: &Scoped) -> HashMap<usize, Dimensions> {
+    let mut places = HashMap::new();
+    for (&node, &dimensions) in &scoped.delegates {
+        if let Role::Fn { params, .. } = &scoped.roles[node] {
+            places.extend(params.iter().map(|&param| (param, dimensions)));
+        }
+    }
+    places
 }
 
 /// The line in which every expression of the program stands, if it is one.

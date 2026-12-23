@@ -27,7 +27,7 @@ impl<'a> Walk<'_, 'a> {
     /// value to, or a field path that begins with it.
     pub(super) fn given_name(&mut self, node: usize, name: &'a str) -> Result<(), &'static str> {
         let Some(moment) = Moment::of(name) else {
-            return Err(part::of_head(name));
+            return self.unbound(node, name);
         };
         self.out.roles[node] = Role::Moment(moment);
         self.out.order.push(node);

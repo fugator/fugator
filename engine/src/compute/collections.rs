@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use super::cells::Key;
 use super::each::Each;
+use super::lifted::SIZES;
 use super::{Task, Walk};
 use crate::arithmetic;
 use crate::collection::Operation;
@@ -517,6 +518,12 @@ impl Walk<'_, '_, '_> {
         let (instance, id) = at;
         let option = options.first().map(|&(_, value)| (instance, value));
         let first = (instance, args[0]);
+        if of.is_aggregate()
+            && let Data::Raster(rasters) = &self.computed(first).data
+        {
+            let rasters = rasters.clone();
+            return self.aggregate_of_rasters(id, of, &rasters, active);
+        }
         Ok(match of {
             Operation::Range => {
                 let limit = option.map(|k| self.ints(k));
@@ -566,6 +573,14 @@ impl Walk<'_, '_, '_> {
                     .flat_map(|lane| [&both[0], &both[1]].map(|lists| lists.piece(lane)))
                     .collect();
                 let lists = Lists::of_lengths(lengths, Data::joined(&pieces));
+                // Whether rasters of different sizes are of one type, no rule says.
+                if let Data::Raster(rasters) = &*lists.of {
+                    let own = |&(from, length): &(usize, usize)| &rasters[from..from + length];
+                    let mut lanes = lists.spans.iter().map(own);
+                    if lanes.any(|own| own.iter().any(|raster| raster.size != own[0].size)) {
+                        return Err(SIZES);
+                    }
+                }
                 Column::new(Data::List(lists), active)
             }
             Operation::Filter => self.compute_filter(at),
@@ -738,7 +753,7 @@ impl Walk<'_, '_, '_> {
 
 /// An aggregate over the list of each lane (COLL-46). Over an empty list `sum` and `count` give 0,
 /// `any` false and `all` true (COLL-50); what the others give there has no meaning.
-fn aggregate(of: Operation, lists: &Lists, active: &[bool], float: bool) -> Data {
+pub(super) fn aggregate(of: Operation, lists: &Lists, active: &[bool], float: bool) -> Data {
     let lanes = 0..active.len();
     let on = |lane: usize| match active[lane] {
         true => lists.spans[lane],

@@ -228,7 +228,7 @@ fn is_of_the_library(name: &str) -> bool {
 }
 
 /// Whether every module sees the name without a `use` (MOD-05).
-fn is_given(name: &str) -> bool {
+pub(crate) fn is_given(name: &str) -> bool {
     GIVEN.contains(&name)
         || is_of_the_library(name)
         || IN_NO_MODULE.contains(&name)
@@ -281,7 +281,10 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Unit
             | Value::ShowTime(_)
             | Value::Duration(_)
-            | Value::Id(_) => {}
+            | Value::Id(_)
+            | Value::Vector(_)
+            | Value::Size(_)
+            | Value::Raster { .. } => {}
         }
     }
 }
@@ -903,6 +906,26 @@ impl<'t, 'a> View<'t, 'a> {
                 if k > 0 || head != m.forms[0] {
                     at("E-MODUL-02", head);
                 }
+            }
+            let many = program.len() > 1;
+            // Behind the number of its module the model takes a / at the end of a name for one between
+            // two characters (MOD-20).
+            let taken_for_a_prefix = |of: &Carried<'_>| {
+                !is_prefixed(of.name) && is_prefixed(&in_program(m, of.name, of.sort, many))
+            };
+            // It leaves the words of a port called `module` or `use` as they are, as if that were the
+            // form (MOD-21).
+            let taken_for_a_form = |&form: &usize| {
+                self.tree.head(form) == Some("defisland")
+                    && self
+                        .entries(self.tree.children(form))
+                        .iter()
+                        .any(|&entry| matches!(self.tree.head(entry), Some("module" | "use")))
+            };
+            if m.carried.iter().any(taken_for_a_prefix)
+                || many && m.forms.iter().any(taken_for_a_form)
+            {
+                unstated = Some(part::FAULT);
             }
             // MOD-24.
             for of in m.carried.iter().filter(|of| is_prefixed(of.name)) {

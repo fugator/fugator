@@ -20,6 +20,7 @@ use crate::check::Checked;
 use crate::compute::{self, Cells};
 use crate::effect::Goal;
 use crate::island::Clock;
+use crate::kernel::Device;
 use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::{Owner, Post, Turn};
@@ -95,6 +96,7 @@ pub(crate) fn run(
     stages: &[Stage],
     recording: &Recording,
     script: &Script<'_>,
+    mut device: Option<&mut (dyn Device + 'static)>,
 ) -> Result<Vec<Tick>, &'static str> {
     let mut session = Session::begin(&versions[0], 0, 0, script, !stages.is_empty())?;
     let mut stages = stages.iter().peekable();
@@ -115,7 +117,7 @@ pub(crate) fn run(
         // Every tick that begins before the next one of `main` does.
         let end = Clock::DISPLAY.begins(wanted as u64);
         while let Some(now) = session.next().filter(|&now| now < end) {
-            session.compute(now, &mut ticks)?;
+            session.compute(now, &mut ticks, device.as_deref_mut())?;
             // A version to come may have an island that reads what no one here reads again.
             if stages.peek().is_none() {
                 session.forget();
@@ -194,7 +196,12 @@ impl<'v> Session<'v> {
     }
 
     /// Computes the ticks that begin at this time, and gives what `main` does.
-    fn compute(&mut self, now: i128, ticks: &mut Vec<Tick>) -> Result<(), &'static str> {
+    fn compute(
+        &mut self,
+        now: i128,
+        ticks: &mut Vec<Tick>,
+        mut device: Option<&mut (dyn Device + 'static)>,
+    ) -> Result<(), &'static str> {
         let Session {
             version,
             number,
@@ -208,7 +215,7 @@ impl<'v> Session<'v> {
         }
         for island in running {
             while island.begins() == now {
-                let tick = turn(version, *number, island, post)?;
+                let tick = turn(version, *number, island, post, device.as_deref_mut())?;
                 if island.owner == Owner::Main {
                     ticks.push(tick);
                 }
@@ -274,6 +281,7 @@ fn turn(
     run: u32,
     island: &mut Running<'_>,
     post: &mut Post,
+    device: Option<&mut (dyn Device + 'static)>,
 ) -> Result<Tick, &'static str> {
     let Version {
         tree,
@@ -294,6 +302,7 @@ fn turn(
         exact: island.exact,
         elements: &checked.elements,
         post,
+        device,
     };
     let cells = &mut island.cells;
     let typed = &checked.typed;

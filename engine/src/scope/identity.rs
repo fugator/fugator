@@ -50,6 +50,20 @@ pub(super) fn changes(tree: &Tree<'_>) -> bool {
     })
 }
 
+/// Whether a function holds a call of one of those functions that the walk has not read, as it stands
+/// in a part that nobody knows (ADR-0010). The model looks through the text for the two hints and
+/// gives them there, too.
+fn passed_over_in_a_function(tree: &Tree<'_>, scoped: &Scoped) -> bool {
+    let mut end = 0;
+    scoped.roles.iter().enumerate().any(|(id, role)| {
+        if matches!(role, Role::Fn { .. } | Role::Defop(_)) {
+            end = end.max(scoped.ends[id]);
+        }
+        let made = tree.head(id).and_then(Maker::of);
+        id < end && matches!(role, Role::Other) && made.is_some_and(|of| of.reads_its_place())
+    })
+}
+
 /// What only the whole program shows: the call sites and the two hints. The calls `hinted` have one
 /// of FN-17 or FN-19.
 pub(super) fn add(
@@ -58,6 +72,9 @@ pub(super) fn add(
     scoped: &mut Scoped,
     hinted: &HashSet<usize>,
 ) {
+    if passed_over_in_a_function(tree, scoped) {
+        scoped.unstated.get_or_insert(FAULT);
+    }
     let placed = |role: &Role| matches!(role, Role::Make(maker) if maker.reads_its_place());
     if !scoped.roles.iter().any(placed) {
         return;

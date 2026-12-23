@@ -361,6 +361,9 @@ impl Walk<'_, '_> {
             // PORT-18, PORT-19, SRC-02.
             found.push(finding("E-PORT-03", line));
         }
+        if source == "show" {
+            self.beside_a_show(port);
+        }
         let mut unsure = false;
         let all = options.how == How::All;
         // A Control read as an output of `show` (PORT-26).
@@ -590,7 +593,7 @@ pub(super) fn is_free(
     of: usize,
 ) -> Result<bool, &'static str> {
     let has_state = |node: usize| match scoped.roles[node] {
-        Role::Prev { .. } | Role::EveryWhen { .. } => true,
+        Role::Prev { .. } | Role::PrevOfUnknown { .. } | Role::EveryWhen { .. } => true,
         Role::Call { defop, .. } => scoped.defops[defop].stateful,
         ref role => role.cells() > 0,
     };

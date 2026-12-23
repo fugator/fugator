@@ -10,7 +10,7 @@ use crate::scope::Role;
 
 /// How many steps a call makes for each lane, in each of the functions it calls: what it compares
 /// and copies there.
-const APPLIED: usize = 4;
+pub(super) const APPLIED: usize = 4;
 
 /// The instance that computes what the lanes of a call give that call functions of one origin.
 pub(super) struct Applied {
@@ -151,7 +151,11 @@ impl Walk<'_, '_, '_> {
 
     /// What a call of these functions, which have one origin in the lanes of `active`, computes
     /// there: only the lane they stand in is another one for each.
-    fn callee(&self, functions: &[Function], active: &[bool]) -> Result<Callee, &'static str> {
+    pub(super) fn callee(
+        &self,
+        functions: &[Function],
+        active: &[bool],
+    ) -> Result<Callee, &'static str> {
         let first = active.iter().position(|&a| a).expect("a lane calls");
         let of = functions[first].origin;
         // A lane that does not call reads what the first one has there.

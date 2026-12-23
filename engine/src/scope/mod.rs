@@ -11,6 +11,8 @@
 //! - [`defop`]: definitions, their signatures and their calls (`52-defop`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`collections`]: lists, pools and the operations over collections (`64-collections`);
+//! - [`raster`]: `rel`, `vox`, `size-of` and `generate`, and what computes on the GPU
+//!   (`67-rasters`, `66-gpu`);
 //! - [`interface`]: interfaces, their instances and `derive` (`59-interfaces`);
 //! - [`record`]: records and enums, what builds a value of one, and `with` (`56-records`);
 //! - [`matching`]: `match`, its patterns (`58-match`) and `xfade` (`63-transitions`);
@@ -23,10 +25,12 @@
 //! - [`stored`]: `Stored`, `stored` and `Save` (`65-stored`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
+//! - [`unknown`]: what nobody knows, over which the walk passes (ADR-0010, `TICK-05`);
 //! - [`eager`]: which bindings a tick computes though nobody reads them (`INCR-01`, `INCR-27`).
 //!
 //! The walk is in reading order and keeps its own stack, so that no program, however deep, makes
-//! it recurse (ADR-0053 sentence 5). It stops at the first node whose part the engine lacks.
+//! it recurse (ADR-0053 sentence 5). It stops at the first node whose part the engine lacks, and
+//! passes over what nobody knows (ADR-0010, TICK-05; `scope/unknown.rs`).
 //!
 //! Where no rule says what the checker reports, it names a reason to stop instead (ADR-0054
 //! sentence 5, `AGENTS.md` rule 26). The file of a part says what its reasons are.
@@ -46,33 +50,40 @@ mod modules;
 mod names;
 mod port;
 mod purity;
+mod raster;
 mod record;
 mod renew;
+mod shown;
 mod small;
 mod source;
 mod state;
 mod stored;
 mod time;
+mod unknown;
 
 use std::collections::{HashMap, HashSet};
 
-use crate::Finding;
 use crate::calls;
 use crate::collection::Operation;
 use crate::effect::Goal;
 use crate::hints;
 use crate::identity::Maker;
 use crate::leaf::{self, Initial, Kind};
+use crate::library::Vector;
 use crate::module::{self, Modules};
 use crate::op::Op;
 use crate::part;
 use crate::port::Outside;
 use crate::read::{Bracket, Item, Tree};
+use crate::reading::Reading;
 use crate::time::{Moment, Timed};
+use crate::{Finding, Size};
 use defop::Header;
 use effect::Effects;
 use purity::Named;
+use raster::GpuBody;
 use record::Builder;
+use shown::Shown;
 
 pub(crate) use collections::{COLLECTION_FINDINGS, Kinds, kinds};
 pub(crate) use defop::{Declared, Defop};
@@ -80,7 +91,9 @@ pub(crate) use function::FN_FINDINGS;
 pub(crate) use interface::{Interface, Variable};
 pub(crate) use matching::MATCH_ENTRY;
 pub(crate) use names::{CIRCLE, NAMES};
+pub(crate) use raster::{GPU_BODIES, RASTER_TYPES};
 pub(crate) use record::{Defined, Equality, KEYWORD_AS_VALUE, Parts, RECORD_FINDINGS};
+pub(crate) use shown::{Dimensions, Texel};
 pub(crate) use source::{declared_name, values_compute};
 use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
 
@@ -352,12 +365,58 @@ pub(crate) enum Role {
         init: Option<usize>,
         ring: bool,
     },
+    /// What nobody knows: nothing under it is read (ADR-0010).
+    Unknown,
+    /// A `prev` that looks back at what nobody knows, and its start value.
+    PrevOfUnknown { start: Option<usize> },
+    /// `(rel k)`: the size of reference times `k` (RASTER-18).
+    Rel(usize),
+    /// `(vox x y z)`: a size of three sides (RASTER-20).
+    Vox([usize; 3]),
+    /// `(size-of r)`: the size of a raster.
+    SizeOf(usize),
+    /// `(generate size delegate)`: a raster of this size, each texel from its place (RASTER-09).
+    Generate { size: usize, delegate: usize },
+    /// `(select c a b)`: for each texel that of `a` where `c` holds, else that of `b` (RASTER-35).
+    Select([usize; 3]),
+    /// `(texel r place)` and `(sample r place)`: what is read of a raster at a place (RASTER-42 to
+    /// RASTER-49).
+    Texel {
+        raster: usize,
+        place: usize,
+        how: Reading,
+    },
+    /// `vec2`, `vec3`, `ivec2` or `ivec3` over these (LIB-31).
+    Vector { of: Vector, parts: Vec<usize> },
 }
 
 impl Role {
     /// Whether it is a `let`, or a `do`, which stands for one (LET-14).
     pub(crate) fn is_let(&self) -> bool {
         matches!(self, Role::Body { .. })
+    }
+
+    /// Whether no rule says that it is state or that it is none: it is written wrong, or it looks
+    /// back at what nobody knows.
+    pub(crate) fn may_be_state(&self) -> bool {
+        matches!(
+            self,
+            Role::Misused | Role::Broken | Role::PrevOfUnknown { .. }
+        )
+    }
+
+    /// Whether it is one of the forms of rasters, or a vector, which is a place in one.
+    pub(crate) fn is_of_rasters(&self) -> bool {
+        matches!(
+            self,
+            Role::Rel(_)
+                | Role::Vox(_)
+                | Role::SizeOf(_)
+                | Role::Generate { .. }
+                | Role::Select(_)
+                | Role::Texel { .. }
+                | Role::Vector { .. }
+        )
     }
 
     /// Whether it builds a value of a record or an enum, at whose head stands the name of the type
@@ -495,6 +554,9 @@ pub(crate) struct Scoped {
     effects: Effects,
     /// The islands of the program and its ports.
     pub(crate) outside: Outside,
+    /// The first part, in reading order, that nobody knows: without an error the program is not
+    /// computed.
+    pub(crate) unknown: Option<&'static str>,
     /// For each node the place after the last node in it: the nodes are numbered in reading
     /// order, so what lies in a node is a range.
     pub(crate) ends: Vec<usize>,
@@ -524,21 +586,36 @@ pub(crate) struct Scoped {
     /// The islands and declarations on the top level, and the definitions there that are not read:
     /// no expressions of `main` either (TICK-03, TICK-05).
     unread: HashSet<usize>,
+    /// The size of the device `main` writes to (RASTER-16).
+    pub(crate) size: Size,
+    /// The `fn` that are the delegates of a `generate`, each with the dimensions of its size.
+    pub(crate) delegates: HashMap<usize, Dimensions>,
+    /// The bodies that compute on the GPU, and those their calls reach.
+    pub(crate) gpu_bodies: Vec<GpuBody>,
+    /// Each `fn` beside the value of a name that a GPU body reads, and the bodies its calls reach: for
+    /// the model they are GPU bodies, too.
+    pub(crate) beside_gpu_bodies: Vec<usize>,
     /// The records and enums, in reading order.
     pub(crate) types: Vec<Defined>,
     /// Whether each of them has `=`.
     equalities: Vec<Equality>,
     /// It is one of several versions of a program.
     pub(crate) versions: bool,
+    /// What the text shows of its rasters.
+    shown: Shown,
+    /// For each `defop`, whether it has a finding where it is lifted; empty without a raster.
+    pub(crate) not_lifted: Vec<bool>,
 }
 
 impl Scoped {
-    /// The expressions of `main`: the forms on the top level that are no definition (TICK-03).
+    /// The expressions of `main`: the forms on the top level that are no definition (TICK-03) and
+    /// no declaration (TICK-05).
     pub(crate) fn main(&self, tree: &Tree<'_>) -> Vec<usize> {
         let tops = tree.tops().iter().copied();
         tops.filter(|&top| {
             !matches!(self.roles[top], Role::Defop(_) | Role::Definition)
                 && !self.unread.contains(&top)
+                && !unknown::declares(tree, top)
         })
         .collect()
     }
@@ -553,6 +630,12 @@ impl Scoped {
             }
             node < end && wanted(role)
         })
+    }
+
+    /// Whether something in the node, or it itself, is a part that nobody knows.
+    pub(crate) fn holds_unknown(&self, node: usize) -> bool {
+        let mut roles = self.roles[node..self.ends[node]].iter();
+        roles.any(|role| matches!(role, Role::Unknown | Role::PrevOfUnknown { .. }))
     }
 
     /// Whether the node stands under `:init` in the head of an island.
@@ -655,6 +738,8 @@ struct Walk<'t, 'a> {
     /// it, or where the name is defined twice. A name of a `defop` holds in the whole program
     /// (DEFOP-07).
     defined: HashMap<&'a str, Result<usize, &'static str>>,
+    /// The core forms that a `defop` has as its name (LET-10).
+    core_names: HashSet<&'a str>,
     /// The definitions on the top level that are not read, by their node.
     unread: HashMap<usize, Header>,
     /// How many definitions each name of an operator has, and whether one of them is a method.
@@ -678,6 +763,8 @@ struct Walk<'t, 'a> {
     in_fns: usize,
     /// Each call and bare name of a `defop` in a start value or a `fn`, and each bare name.
     named: Vec<Named>,
+    /// What stands in each `generate` as its delegate.
+    delegates: HashSet<usize>,
 }
 
 fn finding(code: &str, line: u32) -> Finding {
@@ -750,17 +837,17 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.list(node, children, context);
                 return Ok(());
             }
-            Bracket::Curly => return Err(part::MAPS),
+            Bracket::Curly => return self.pass_over(node, part::MAPS),
             Bracket::Round => {}
         }
         let Some(head) = children.first().and_then(|&k| self.leaf(k)) else {
-            return Err(part::HEADLESS);
+            return self.pass_over(node, part::HEADLESS);
         };
         match leaf::kind(head) {
             Kind::Name => {}
             // A field path at the head is no name that a `let` binds (20-expressions).
-            Kind::FieldPath => return Err(part::UNKNOWN),
-            _ => return Err(part::HEADLESS),
+            Kind::FieldPath => return self.pass_over(node, part::UNKNOWN),
+            _ => return self.pass_over(node, part::HEADLESS),
         }
         // A declaration, whatever is defined: a call on the top level whose head begins with a
         // capital letter (TICK-05).
@@ -782,7 +869,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.not_read(node, part::HINTS);
                     return Ok(());
                 }
-                Initial::Capital => return Err(part::of_head(head)),
+                Initial::Capital => return self.declaration(node, head, &children[1..]),
                 Initial::Unsaid => return Err(LETTERS),
                 Initial::Small | Initial::Neither => {}
             }
@@ -861,6 +948,15 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.do_form(node, children, context);
                 Ok(())
             }
+            "rel" | "vox" | "size-of" | "generate" | "select" | "texel" | "sample" => {
+                self.raster_form(node, head, children, context)
+            }
+            _ if let Some(of) = Vector::of(head) => {
+                let parts = children[1..].to_vec();
+                self.children(node, &parts, context);
+                self.out.roles[node] = Role::Vector { of, parts };
+                Ok(())
+            }
             "send" | "emit" | "nothing" | "when" | "output" => {
                 self.effect(node, head, children, context)
             }
@@ -907,7 +1003,12 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.children(node, &children[1..], context);
                     Ok(())
                 }
-                None => Err(part::of_head(head)),
+                None => {
+                    // A head that nobody knows is no use of a name, whichever module has it
+                    // (ADR-0010).
+                    self.meant.remove(&children[0]);
+                    self.call_of_unbound(node, head)
+                }
             },
         }
     }
@@ -917,7 +1018,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// (`66-gpu`, `77-draw`): there its part names the reason to stop. The model takes the bracket
     /// of a branch with such a name for a `draw`, too.
     fn unread_parts(&mut self) {
-        for (node, role) in self.out.roles.iter().enumerate() {
+        for node in 0..self.out.roles.len() {
             let Item::Seq {
                 bracket: Bracket::Round,
                 children,
@@ -926,15 +1027,17 @@ impl<'t, 'a> Walk<'t, 'a> {
                 continue;
             };
             let head = children.first().and_then(|&k| self.leaf(k));
-            let part = match (role, head) {
-                (Role::Other, Some(head)) => part::of_head(head),
-                (Role::Branch { .. }, Some(head @ ("draw" | "draw-strokes"))) => {
-                    part::of_head(head)
-                }
-                _ => continue,
+            let Some(head) = head else {
+                continue;
             };
-            if let "draw" | "rasters" | "gpu" = part {
-                self.out.unstated.get_or_insert(part);
+            match (&self.out.roles[node], part::of_head(head)) {
+                (Role::Branch { .. }, part) if matches!(head, "draw" | "draw-strokes") => {
+                    self.unstated(part);
+                }
+                (Role::Other, part @ ("draw" | "gpu")) => self.unstated(part),
+                // What a `sample` there reads, the text shows all the same (GPU-40).
+                (Role::Other, _) if head == "sample" => self.unstated(RASTER_TYPES),
+                _ => {}
             }
         }
     }
@@ -958,11 +1061,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             Kind::FieldPath => {
                 let before = text.split('.').next().unwrap_or("");
                 if before.is_empty() || leaf::kind(before) != Kind::Name {
-                    return Err(part::NAMELESS_PATH);
+                    return self.pass_over(node, part::NAMELESS_PATH);
                 }
                 before
             }
-            Kind::Blank => return Err(part::HOLES),
+            Kind::Blank => return self.pass_over(node, part::HOLES),
             Kind::NoNumber if self.in_a_declaration(node) => {
                 self.unknown_leaf(node);
                 return Ok(());
@@ -998,6 +1101,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.roles[node] = Role::Broken;
         self.out.order.push(node);
         self.out.findings.push(finding(code, self.line(node)));
+        self.conditions_unread(node);
     }
 
     fn all_in_line(&self, node: usize, parts: &[usize]) -> bool {
@@ -1021,7 +1125,11 @@ fn ends(tree: &Tree<'_>) -> Vec<usize> {
 
 /// Resolves the names of a program the engine has read, or names the part of the first node, in
 /// reading order, that it lacks. A program with no node has an empty `main` (TICK-04).
-pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules) -> Result<Scoped, &'static str> {
+pub(crate) fn resolve(
+    tree: &Tree<'_>,
+    modules: &Modules,
+    size: Size,
+) -> Result<Scoped, &'static str> {
     let count = tree.nodes().len();
     let mut walk = Walk {
         tree,
@@ -1041,6 +1149,7 @@ pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules) -> Result<Scoped, &'st
             open: None,
             effects: Effects::default(),
             outside: Outside::default(),
+            unknown: None,
             ends: Vec::new(),
             cell_names: Vec::new(),
             state_of_elements: Vec::new(),
@@ -1054,9 +1163,15 @@ pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules) -> Result<Scoped, &'st
             sites: Ok(HashMap::new()),
             defaults: HashSet::new(),
             unread: HashSet::new(),
+            size,
+            delegates: HashMap::new(),
+            gpu_bodies: Vec::new(),
+            beside_gpu_bodies: Vec::new(),
             types: Vec::new(),
             equalities: Vec::new(),
             versions: false,
+            shown: Shown::default(),
+            not_lifted: Vec::new(),
         },
         frames: Vec::new(),
         sight: HashMap::new(),
@@ -1070,6 +1185,7 @@ pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules) -> Result<Scoped, &'st
         starts: Vec::new(),
         in_starts: 0,
         defined: HashMap::new(),
+        core_names: HashSet::new(),
         unread: HashMap::new(),
         namings: HashMap::new(),
         interfaces: HashMap::new(),
@@ -1080,6 +1196,7 @@ pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules) -> Result<Scoped, &'st
         fns: Vec::new(),
         in_fns: 0,
         named: Vec::new(),
+        delegates: HashSet::new(),
     };
     walk.out.ends = ends(tree);
     walk.outside()?;
@@ -1090,6 +1207,7 @@ pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules) -> Result<Scoped, &'st
     walk.circles();
     walk.purity()?;
     walk.hints_of_for_each();
+    walk.rasters();
     walk.reading_methods();
     walk.bits_of_matches();
     walk.readers();

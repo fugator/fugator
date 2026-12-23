@@ -217,8 +217,16 @@ impl<'t> Checker<'t, '_> {
     ) -> bool {
         let line = self.line(id);
         let before = self.faults.len();
-        match self.types.now(of) {
+        match self.seen(of) {
             Type::Var(_) => return false,
+            Type::Unknown => {
+                for &(_, value) in values {
+                    if let Given::Typed(of) = self.known[value].given {
+                        self.meet_unknown(of);
+                    }
+                }
+                return true;
+            }
             Type::Defined(of) if let Parts::Record(fields) = &self.defined(of).parts => {
                 let defined = self.defined(of);
                 let numbered: Vec<(Option<usize>, usize)> = values
@@ -241,7 +249,8 @@ impl<'t> Checker<'t, '_> {
                 self.beside_a_wrong_field(fields, &numbered);
             }
             other => {
-                self.fault("E-TYP-09", line);
+                self.stranger(&[other]);
+                self.fault_on(&[other], "E-TYP-09", line);
                 if matches!(other, Type::Number(_)) {
                     self.with_a_number.insert(id);
                 }
@@ -270,7 +279,8 @@ impl<'t> Checker<'t, '_> {
         };
         let number = match node.given {
             Given::Typed(of) => match self.types.innermost(of) {
-                Type::Number(group) => self.numbers.kind(group),
+                // Of a field of a place the model does not know the type.
+                Type::Number(group) if !self.numbers.is_lent(group) => self.numbers.kind(group),
                 _ => None,
             },
             _ => None,
@@ -316,7 +326,7 @@ impl<'t> Checker<'t, '_> {
     fn path(&mut self, id: usize, mut of: Type, mut path: Vec<&'t str>) -> Given {
         path.reverse();
         while let Some(name) = path.pop() {
-            match self.types.now(of) {
+            match self.seen(of) {
                 Type::Var(_) => {
                     path.push(name);
                     path.reverse();
@@ -340,6 +350,18 @@ impl<'t> Checker<'t, '_> {
                         other => return other,
                     }
                 }
+                // The components of a vector (LIB-32).
+                Type::Vector { of: vector, lent } if vector.fields().contains(&name) => {
+                    let kind = match vector.of_int {
+                        true => Number::Int,
+                        false => Number::Float,
+                    };
+                    of = Type::Number(match lent {
+                        true => self.numbers.lent(kind),
+                        false => self.numbers.group(Some(kind)),
+                    });
+                }
+                Type::Unknown => return Given::Typed(Type::Unknown),
                 now => {
                     // The fields of an element of a `retain` (FADE-42, FADE-44).
                     let element = self.types.as_retained(now);
@@ -349,9 +371,14 @@ impl<'t> Checker<'t, '_> {
                         (Some(_), "weight") => {
                             Type::Number(self.numbers.group(Some(Number::Float)))
                         }
+                        // The place of a texel has fields as well (RASTER-10, RASTER-11).
                         _ => {
-                            self.fault("E-TYP-11", self.line(id));
-                            return Given::Spoiled(None);
+                            path.push(name);
+                            path.reverse();
+                            return self.field_of_a_raster(now, &path).unwrap_or_else(|| {
+                                self.fault_on(&[now], "E-TYP-11", self.line(id));
+                                Given::Spoiled(None)
+                            });
                         }
                     };
                 }
@@ -390,10 +417,11 @@ impl<'t> Checker<'t, '_> {
     /// Whether values of this type have `=` or, for `less`, `<`, as far as the type is known.
     pub(super) fn compares(&mut self, t: Type, less: bool) -> bool {
         match self.types.now(t) {
-            Type::Made(of) => match self.types.shapes[of].kind {
-                ShapeKind::Function | ShapeKind::Retained => false,
-                ShapeKind::List | ShapeKind::Pool => true,
-            },
+            Type::Made(of) => !matches!(
+                self.types.shapes[of].kind,
+                ShapeKind::Function | ShapeKind::Retained
+            ),
+            Type::Vector { .. } => !less,
             Type::Defined(of) => {
                 !less && self.scoped.has_equality(&Declared::Named(of)) == Equality::Has
             }

@@ -34,4 +34,4 @@ Mit `:for 0.5` fällt sie im vierten Tick weg, in dem auch ihre Zeit nach [[FADE
 [(1.0, 1.0), (1.0, 1.0), (1.0, 0.5), (1.0,), (1.0,)]
 ```
 
-Wo die Zeit nach [[FADE-43]] und das Gewicht nicht im selben Tick enden, hält das Modell an [[NR-97]].
+Rundet binary32 so, dass das Gewicht nicht im selben Tick 0 erreicht, in dem die Zeit nach [[FADE-43]] endet, fällt das Element mit der Zeit weg ([[FADE-50]]), und sein Gewicht wird nie kleiner als 0 ([[FADE-51]]).

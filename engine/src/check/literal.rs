@@ -7,6 +7,7 @@ use crate::effect::SIGNATURES;
 use crate::leaf::{self, Kind};
 use crate::part::FAULT;
 use crate::read::Item;
+use crate::scope::RASTER_TYPES;
 
 /// The reason to stop where a number is not finite (box `non-finite` of `20-expressions`).
 pub(crate) const NON_FINITE: &str = "non-finite";
@@ -76,6 +77,10 @@ impl Checker<'_, '_> {
         for (id, text, group) in std::mem::take(&mut self.pointless) {
             if self.numbers.kind(group) == Some(Number::Float) {
                 self.floats[id] = true;
+                // That it is a `Float` may rest on a type of rasters.
+                if self.numbers.is_lent(group) {
+                    self.open.get_or_insert(RASTER_TYPES);
+                }
                 if !wrong && self.scoped.is_in_a_head(id) {
                     self.open.get_or_insert(SIGNATURES);
                 }
@@ -88,6 +93,8 @@ impl Checker<'_, '_> {
                 // the start value it stands for is no `Int`.
                 self.open = Some(if self.scoped.is_in_a_head(id) {
                     FAULT
+                } else if self.given_up[id] {
+                    RASTER_TYPES
                 } else {
                     INT_RANGE
                 });

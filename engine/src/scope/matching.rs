@@ -14,8 +14,7 @@ use std::collections::HashMap;
 use super::{Context, Frame, NAMES, RECORD_FINDINGS, Role, Step, Walk, finding};
 use crate::check::LINE_OF_A_FINDING;
 use crate::leaf::{self, Kind};
-use crate::part;
-use crate::read::{Bracket, Item};
+use crate::read::Item;
 
 /// The reason to stop where `(entered?)` reads the bit of a branch of a `match`, which the model
 /// does not write (box `match-entry` of `46-entered`).
@@ -215,11 +214,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                     && let Some(head) = self.leaf(head) =>
                 {
                     let Some(&builder) = self.builders.get(head) else {
-                        // A case that the program does not define, such as `Some`.
-                        return Err(match leaf::kind(head) {
-                            Kind::Name => part::of_head(head),
-                            _ => RECORD_FINDINGS,
-                        });
+                        if leaf::kind(head) != Kind::Name {
+                            return Err(RECORD_FINDINGS);
+                        }
+                        // A case that the program does not define, such as `Some`. What stands in
+                        // one that nobody knows is a pattern all the same.
+                        self.unknown_case(node, head)?;
+                        todo.extend(parts.iter().rev());
+                        continue;
                     };
                     let builder = builder?;
                     // The name of a record is no case (MATCH-01); the model does not know which
@@ -231,16 +233,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                         parts: parts.to_vec(),
                     };
                     todo.extend(parts.iter().rev());
-                }
-                None if matches!(
-                    self.tree.nodes()[node].item,
-                    Item::Seq {
-                        bracket: Bracket::Curly,
-                        ..
-                    }
-                ) =>
-                {
-                    return Err(part::MAPS);
                 }
                 // MATCH-01: a pattern is a case, a name or `_`.
                 _ => literals.push(self.line(node)),
