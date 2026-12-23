@@ -1,676 +1,724 @@
-//! The types, how two become one, and the groups of numbers that have one type.
+//! The types, and how two become one (TYPE-02, TYPE-20).
 //!
-//! A type is a number, a plain type, a variable that something else fixes, or one made of others,
-//! its parts: this one of a table of shapes ([`Types::shapes`]). Every walk over a type goes over
-//! the parts and asks for no kind, so a list, a record or an option is a new [`ShapeKind`] with its
-//! parts in an order of its own, and the walks stay as they are. As the table may hold one type
-//! twice, `==` does not compare types: [`Checker::can_be_one`] does.
+//! A type is a name with the types it is made of ([`Name`]), such as `(List Int)`, or a variable that
+//! something else fixes ([`Variable`]). Two types become one by fixing what is open in them, all or
+//! nothing: a trail remembers every step, so that an attempt that fails leaves nothing behind
+//! (TYPE-20). No walk over types here calls itself without a bound: a program can write types that
+//! are deeper than its stack, and types that share their parts are exponentially large written out,
+//! so the walks are counted ([`Types::is_large`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::rc::Rc;
 
-use super::Checker;
 use crate::library::Vector;
-use crate::port::Element;
-use crate::scope::{Dimensions, NAMES};
+use crate::scope::{Declared, Dimensions};
 
-/// The type of an expression with a value.
+/// A type: a variable, this one of [`Types::vars`], or this one of [`Types::cons`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Type {
-    /// `Int` or `Float`; which of the two, its group of numbers says.
-    Number(usize),
+    Var(u32),
+    Con(u32),
+}
+
+/// The name of a type, without the types it is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Name {
+    /// A hole: it fits every type and fixes none (TYPE-06, TYPE-07).
+    Any,
+    /// The hole that a raster is while no rule gives its form a signature (box `raster-signatures` of
+    /// `67-rasters`).
+    AnyRaster,
+    Int,
+    Float,
     Bool,
     String,
     Keyword,
-    /// The type of an expression before the last of a body (LET-12).
     Unit,
-    /// A size of so many dimensions, 0 where they are not known (RASTER-04).
-    Size(Dimensions),
-    /// The place of a texel, which a delegate of `generate` gets (RASTER-09).
-    Place(Dimensions),
-    /// A vector (LIB-30).
-    Vector {
-        of: Vector,
-        /// It is a field of a place, such as `p.px`, whose type the model does not know (box
-        /// `raster-signatures` of `67-rasters`).
-        lent: bool,
-    },
-    /// A point of show time (TIME-02).
-    ShowTime,
-    /// A span of show time (TIME-02).
-    Duration,
-    /// What tells one thing from another (ID-01).
     Id,
-    /// The events of a port, of values of this type (PORT-05).
-    Events(Element),
-    /// A record or an enum of the program: this one of [`crate::scope::Scoped::types`]. Each is a
-    /// type of its own (REC-08).
+    /// A point of show time, and a span of it (TIME-02).
+    ShowTime,
+    Duration,
+    /// A vector (LIB-30).
+    Vector(Vector),
+    /// A function: the types of its parameters, then that of its result.
+    Function,
+    List,
+    Pool,
+    /// The events of a port (PORT-05).
+    Events,
+    /// An element of what `retain` gives (FADE-42): the type of its value.
+    Retained,
+    /// A record or an enum of the program: this one of [`crate::scope::Scoped::types`]. Each is a type
+    /// of its own (REC-08).
     Defined(usize),
-    /// A variable of a type in the definition whose signature has it: one type, whichever
-    /// (TYPE-08), this one of [`crate::scope::Scoped::variables`].
+    /// A type variable of the signature around: one type, whichever (TYPE-08), this one of
+    /// [`crate::scope::Scoped::variables`].
     Rigid(usize),
-    /// One made of others: this one of [`Types::shapes`].
-    Made(usize),
-    /// A type that is not known yet, or that another stands for: this one of [`Types::vars`].
-    Var(usize),
-    /// The type of what nobody knows (`check/unknown.rs`).
-    Unknown,
+    /// A size of so many dimensions (RASTER-04), the place of a texel (RASTER-09) and a raster of texels
+    /// of a type (RASTER-03), where the engine looks at them itself ([`super::raster`]).
+    Size(Dimensions),
+    Place(Dimensions),
+    Raster(Dimensions),
+}
+
+/// A type with a name.
+#[derive(Clone, Copy)]
+struct Con {
+    name: Name,
+    /// The place of its first argument in [`Types::args`], and how many it has.
+    first: u32,
+    count: u32,
+}
+
+/// The types that have no arguments and that the checker names itself.
+pub(super) const ANY: Type = Type::Con(0);
+pub(super) const RASTER: Type = Type::Con(1);
+pub(super) const INT: Type = Type::Con(2);
+pub(super) const FLOAT: Type = Type::Con(3);
+pub(super) const BOOL: Type = Type::Con(4);
+pub(super) const STRING: Type = Type::Con(5);
+pub(super) const KEYWORD: Type = Type::Con(6);
+pub(super) const UNIT: Type = Type::Con(7);
+pub(super) const ID: Type = Type::Con(8);
+pub(super) const SHOW_TIME: Type = Type::Con(9);
+pub(super) const DURATION: Type = Type::Con(10);
+
+/// Their names, in the order of their numbers.
+const FIRST: [Name; 11] = [
+    Name::Any,
+    Name::AnyRaster,
+    Name::Int,
+    Name::Float,
+    Name::Bool,
+    Name::String,
+    Name::Keyword,
+    Name::Unit,
+    Name::Id,
+    Name::ShowTime,
+    Name::Duration,
+];
+
+/// What leaves a type open where nothing fixes it: at which of them `E-TYP-01` stands, the first kind
+/// first (TYPE-29).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Left {
+    /// An empty list.
+    Empty,
+    Call,
+    Parameter,
+    /// What comes of a type that is not known yet, such as its element: where nothing fixes that one,
+    /// it alone is the finding.
+    Waits,
 }
 
 /// A type that is not known yet.
 #[derive(Clone, Copy)]
-pub(super) struct Variable {
-    /// What it stands for, once that is known.
-    pub(super) bound: Option<Type>,
-    /// The line of the value it is the type of.
-    pub(super) line: u32,
-    /// A finding touches it: whether another follows where nothing else fixes it, no rule says.
-    pub(super) spoiled: bool,
-    /// It met the unknown type, which fixes nothing in the second reading (`check/unknown.rs`).
-    pub(super) met: bool,
-    /// It is that of an argument beside one of the unknown type.
-    pub(super) beside: bool,
-    /// What it stands for came to a parameter through a name (`check/unknown.rs`).
-    pub(super) brought: bool,
-    /// That nothing fixes it is no finding: it has one already, or it is in what is not checked.
-    given_up: bool,
+struct Variable {
+    line: u32,
+    /// Only `Int` or `Float` may stand for it (NUM-08).
+    number: bool,
+    /// Only what may be added may stand for it: an element of `sum` or `mean` (COLL-71).
+    added: bool,
+    /// The type it stands for, once that is known.
+    to: Option<Type>,
+    /// The place that fixed it, or fixed that it is a number: this one of [`Types::places`].
+    by: Option<u32>,
+    left: Option<Left>,
 }
 
-/// The variables, and the types that are made of others. Such a type is kept once and named by its
-/// number, so that no walk over types is deeper than its own stack.
-#[derive(Default)]
-pub(super) struct Types {
-    pub(super) vars: Vec<Variable>,
-    pub(super) shapes: Vec<Shape>,
-    /// The functions that met the unknown type (`check/unknown.rs`).
-    pub(super) lost: HashSet<usize>,
-    /// The collections of which nobody knows whether they are lists or pools
-    /// (`check/unknown.rs`).
-    pub(super) either: HashSet<usize>,
-    /// How many types the walks have visited, to bound them.
-    pub(super) visited: usize,
+/// A place that fixed a type.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Place {
+    /// The code of a type that does not fit there (TYPE-24).
+    pub(super) code: &'static str,
+    /// The expression there.
+    pub(super) node: usize,
+    /// Whether the type is that of the expression, else the one that is expected of it.
+    pub(super) given: bool,
 }
 
-/// A type that is made of others.
-pub(super) struct Shape {
-    pub(super) kind: ShapeKind,
-    /// Of a function, the type of the result and then those of the parameters; of a list or a
-    /// pool, that of the elements, of a raster, that of its texels, and of an element of a `retain`,
-    /// that of its value.
-    pub(super) parts: Vec<Type>,
+/// What a step fixed, with what was there before.
+#[derive(Clone, Copy)]
+enum Step {
+    To(u32, Option<Type>),
+    By(u32, Option<u32>),
+    Number(u32),
+    Added(u32),
 }
 
-/// What a type is that is made of others.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ShapeKind {
-    Function,
-    List,
-    Pool,
-    /// An element of what `retain` gives (FADE-42).
-    Retained,
-    /// A raster of so many dimensions (RASTER-03).
-    Raster(Dimensions),
+impl Step {
+    fn variable(self) -> u32 {
+        match self {
+            Step::To(v, _) | Step::By(v, _) | Step::Number(v) | Step::Added(v) => v,
+        }
+    }
 }
 
-/// How many types the checker visits for one program before the engine stops: types that share
-/// their parts can be exponentially large written out.
-pub(super) const MOST_VISITED: usize = 1 << 22;
+/// How many types the walks visit for one program before the engine stops.
+const MOST_VISITED: usize = 1 << 24;
+
+/// How deep a type may be where a walk calls itself.
+const DEEPEST: usize = 256;
+
+/// How deep a type may be that is written out as a signature names it.
+const DEEPEST_WRITTEN: usize = 16;
 
 /// The reason to stop at more.
 pub(crate) const LARGE_TYPES: &str = "larger types than the engine counts";
 
+/// The types of one program.
+pub(super) struct Types {
+    cons: Vec<Con>,
+    args: Vec<Type>,
+    vars: Vec<Variable>,
+    /// The number of each type without arguments.
+    atoms: HashMap<Name, u32>,
+    places: Vec<Place>,
+    trail: Vec<Step>,
+    /// The variables of which something says what leaves them open.
+    left: Vec<u32>,
+    /// How many types the walks have visited.
+    pub(super) visited: usize,
+    deep: bool,
+    /// The variables that a step fixed, since they were asked for: a check may wait for one.
+    pub(super) fixed: Vec<u32>,
+    /// What stood for a type stands for a hole now: any check may be ready.
+    pub(super) let_go: bool,
+}
+
 impl Types {
-    pub(super) fn var(&mut self, line: u32) -> Type {
-        self.vars.push(Variable {
-            bound: None,
-            line,
-            spoiled: false,
-            met: false,
-            beside: false,
-            brought: false,
-            given_up: false,
-        });
-        Type::Var(self.vars.len() - 1)
+    pub(super) fn new() -> Types {
+        let con = |name| Con {
+            name,
+            first: 0,
+            count: 0,
+        };
+        Types {
+            cons: FIRST.into_iter().map(con).collect(),
+            args: Vec::new(),
+            vars: Vec::new(),
+            atoms: (0..).zip(FIRST).map(|(k, name)| (name, k)).collect(),
+            places: Vec::new(),
+            trail: Vec::new(),
+            left: Vec::new(),
+            visited: 0,
+            deep: false,
+            fixed: Vec::new(),
+            let_go: false,
+        }
     }
 
-    fn made(&mut self, kind: ShapeKind, parts: Vec<Type>) -> Type {
-        self.shapes.push(Shape { kind, parts });
-        Type::Made(self.shapes.len() - 1)
+    /// Whether the types are larger or deeper than the engine counts.
+    pub(super) fn is_large(&self) -> bool {
+        self.deep || self.visited > MOST_VISITED
+    }
+
+    pub(super) fn var(&mut self, line: u32) -> Type {
+        self.vars.push(Variable {
+            line,
+            number: false,
+            added: false,
+            to: None,
+            by: None,
+            left: None,
+        });
+        Type::Var(self.vars.len() as u32 - 1)
+    }
+
+    /// One for which only `Int` or `Float` may stand.
+    pub(super) fn number(&mut self, line: u32) -> Type {
+        let of = self.var(line);
+        self.vars.last_mut().expect("just made").number = true;
+        of
+    }
+
+    /// One for which only what may be added may stand.
+    pub(super) fn added(&mut self, line: u32) -> Type {
+        let of = self.var(line);
+        self.vars.last_mut().expect("just made").added = true;
+        of
+    }
+
+    /// One of which it is known what leaves it open.
+    pub(super) fn left(&mut self, line: u32, left: Left) -> Type {
+        let of = self.var(line);
+        self.vars.last_mut().expect("just made").left = Some(left);
+        self.left.push(self.vars.len() as u32 - 1);
+        of
+    }
+
+    /// A type without arguments.
+    pub(super) fn atom(&mut self, name: Name) -> Type {
+        let next = self.cons.len() as u32;
+        let number = *self.atoms.entry(name).or_insert(next);
+        if number == next {
+            self.cons.push(Con {
+                name,
+                first: 0,
+                count: 0,
+            });
+        }
+        Type::Con(number)
+    }
+
+    pub(super) fn made(&mut self, name: Name, args: &[Type]) -> Type {
+        self.cons.push(Con {
+            name,
+            first: self.args.len() as u32,
+            count: args.len() as u32,
+        });
+        self.args.extend(args);
+        Type::Con(self.cons.len() as u32 - 1)
     }
 
     pub(super) fn function(&mut self, params: &[Type], result: Type) -> Type {
-        let mut parts = vec![result];
-        parts.extend(params);
-        self.made(ShapeKind::Function, parts)
+        let mut args = params.to_vec();
+        args.push(result);
+        self.made(Name::Function, &args)
     }
 
-    pub(super) fn raster(&mut self, dimensions: Dimensions, texel: Type) -> Type {
-        self.made(ShapeKind::Raster(dimensions), vec![texel])
+    pub(super) fn list(&mut self, element: Type) -> Type {
+        self.made(Name::List, &[element])
     }
 
-    /// The dimensions of a raster and the type of its texels; none for another type, or where it
-    /// is not known yet.
-    pub(super) fn as_raster(&self, t: Type) -> Option<(Dimensions, Type)> {
-        let Type::Made(shape) = t else {
-            return None;
-        };
-        let Shape { kind, parts } = &self.shapes[shape];
-        match (kind, &parts[..]) {
-            (ShapeKind::Raster(dimensions), &[texel]) => Some((*dimensions, texel)),
+    /// What a type stands for, as far as it is known.
+    pub(super) fn now(&self, t: Type) -> Type {
+        let mut at = t;
+        while let Type::Var(v) = at
+            && let Some(next) = self.vars[v as usize].to
+        {
+            at = next;
+        }
+        at
+    }
+
+    /// The place that fixed a type, where one did: the last on the way to what it stands for.
+    fn fixed_at(&self, t: Type) -> Option<u32> {
+        let (mut at, mut by) = (t, None);
+        while let Type::Var(v) = at {
+            let of = &self.vars[v as usize];
+            by = of.by.or(by);
+            match of.to {
+                Some(next) => at = next,
+                None => break,
+            }
+        }
+        by
+    }
+
+    pub(super) fn fixed_by(&self, t: Type) -> Option<Place> {
+        self.fixed_at(t).map(|by| self.places[by as usize])
+    }
+
+    /// The name of a type, where it is known.
+    pub(super) fn name(&self, t: Type) -> Option<Name> {
+        match self.now(t) {
+            Type::Con(k) => Some(self.cons[k as usize].name),
+            Type::Var(_) => None,
+        }
+    }
+
+    /// The types it is made of, where it is known.
+    pub(super) fn args(&self, t: Type) -> &[Type] {
+        match self.now(t) {
+            Type::Con(k) => {
+                let Con { first, count, .. } = self.cons[k as usize];
+                &self.args[first as usize..(first + count) as usize]
+            }
+            Type::Var(_) => &[],
+        }
+    }
+
+    /// Whether it is a hole.
+    pub(super) fn is_any(&self, t: Type) -> bool {
+        matches!(self.name(t), Some(Name::Any | Name::AnyRaster))
+    }
+
+    /// Whether it is the type of a raster.
+    pub(super) fn is_raster(&self, t: Type) -> bool {
+        matches!(self.name(t), Some(Name::AnyRaster | Name::Raster(_)))
+    }
+
+    /// Whether nothing has fixed it.
+    pub(super) fn is_open(&self, t: Type) -> bool {
+        matches!(self.now(t), Type::Var(_))
+    }
+
+    /// Whether nothing has fixed it, not even that it is a number.
+    pub(super) fn is_plain(&self, t: Type) -> bool {
+        matches!(self.now(t), Type::Var(v) if !self.vars[v as usize].number)
+    }
+
+    /// The vector whose type it is, if it is one.
+    pub(super) fn vector(&self, t: Type) -> Option<Vector> {
+        match self.name(t) {
+            Some(Name::Vector(of)) => Some(of),
             _ => None,
         }
     }
 
-    /// A list or a pool of elements of this type.
-    pub(super) fn collection(&mut self, kind: ShapeKind, element: Type) -> Type {
-        self.made(kind, vec![element])
-    }
-
-    /// What a `retain` over elements of this type gives (FADE-42).
-    pub(super) fn retained(&mut self, element: Type) -> Type {
-        let held = self.made(ShapeKind::Retained, vec![element]);
-        self.collection(ShapeKind::List, held)
-    }
-
-    /// The type of the value in an element of a `retain`; none for another type.
-    pub(super) fn as_retained(&self, t: Type) -> Option<Type> {
-        let Type::Made(shape) = t else {
-            return None;
-        };
-        let Shape { kind, parts } = &self.shapes[shape];
-        (*kind == ShapeKind::Retained).then(|| parts[0])
+    /// Whether it is a number, whichever.
+    pub(super) fn is_number(&self, t: Type) -> bool {
+        match self.now(t) {
+            Type::Var(v) => self.vars[v as usize].number,
+            of => of == INT || of == FLOAT,
+        }
     }
 
     pub(super) fn is_function(&self, t: Type) -> bool {
-        self.as_function(t).is_some()
+        self.name(t) == Some(Name::Function)
     }
 
-    /// Whether a function lies in the type (FN-27).
-    pub(super) fn has_function(&mut self, t: Type) -> bool {
-        self.reaches_a_function(t, true)
+    /// Whether it is a list or a pool.
+    pub(super) fn is_collection(&self, t: Type) -> bool {
+        matches!(self.name(t), Some(Name::List | Name::Pool))
     }
 
-    /// Whether one lies in it that is not in the texels of a raster.
-    pub(super) fn has_function_outside_rasters(&mut self, t: Type) -> bool {
-        self.reaches_a_function(t, false)
+    /// Whether what is made of others here may stand where only what may be added does (COLL-71).
+    fn is_added(&self, t: Type) -> bool {
+        matches!(
+            self.name(t),
+            Some(Name::Int | Name::Float | Name::Any | Name::AnyRaster | Name::Vector(_))
+        )
     }
 
-    fn reaches_a_function(&mut self, t: Type, through_rasters: bool) -> bool {
-        let (mut todo, mut seen) = (vec![t], HashSet::new());
+    /// Goes over a type and what it is made of, from the left, until this says that it is found.
+    fn find(&mut self, t: Type, mut found: impl FnMut(&Types, Type) -> bool) -> bool {
+        let mut todo = vec![t];
         while let Some(t) = todo.pop() {
             self.visited += 1;
-            if let Type::Made(shape) = self.now(t)
-                && seen.insert(shape)
-            {
-                match self.shapes[shape].kind {
-                    ShapeKind::Function => return true,
-                    ShapeKind::Raster(_) if !through_rasters => {}
-                    _ => todo.extend(&self.shapes[shape].parts),
-                }
+            if self.is_large() {
+                return false;
             }
+            let t = self.now(t);
+            if found(self, t) {
+                return true;
+            }
+            todo.extend(self.args(t).iter().rev());
         }
         false
     }
 
-    /// Whether it is a list or a pool, and the type of its elements; none for another type, or
-    /// where it is not known yet.
-    pub(super) fn as_collection(&self, t: Type) -> Option<(ShapeKind, Type)> {
-        let Type::Made(shape) = t else {
+    /// The variables in a type that nothing has fixed, from the left.
+    pub(super) fn open(&mut self, t: Type) -> Vec<u32> {
+        let mut open = Vec::new();
+        self.find(t, |_, t| {
+            if let Type::Var(v) = t {
+                open.push(v);
+            }
+            false
+        });
+        open
+    }
+
+    /// Whether something in it is open.
+    pub(super) fn has_open(&mut self, t: Type) -> bool {
+        self.find(t, |_, t| matches!(t, Type::Var(_)))
+    }
+
+    /// Whether a function lies in it (FN-27).
+    pub(super) fn has_function(&mut self, t: Type) -> bool {
+        self.find(t, |types, t| types.is_function(t))
+    }
+
+    /// Whether a hole lies in it that is none of a raster.
+    pub(super) fn has_hole(&mut self, t: Type) -> bool {
+        self.find(t, |types, t| types.is_any(t))
+    }
+
+    /// Whether a raster lies in it.
+    pub(super) fn holds_a_raster(&mut self, t: Type) -> bool {
+        self.find(t, |types, t| types.is_raster(t))
+    }
+
+    /// The type as a signature names it, if it can; one that is deeper than any that is written in one
+    /// is none.
+    pub(super) fn written(&self, t: Type) -> Option<Declared> {
+        self.written_in(t, 0)
+    }
+
+    fn written_in(&self, t: Type, depth: usize) -> Option<Declared> {
+        if depth > DEEPEST_WRITTEN {
             return None;
-        };
-        let Shape { kind, parts } = &self.shapes[shape];
-        match (kind, &parts[..]) {
-            (ShapeKind::List | ShapeKind::Pool, &[element]) => Some((*kind, element)),
-            _ => None,
+        }
+        let part = |k: usize| self.written_in(self.args(t)[k], depth + 1);
+        Some(match self.name(t)? {
+            Name::Int => Declared::Int,
+            Name::Float => Declared::Float,
+            Name::Bool => Declared::Bool,
+            Name::String => Declared::String,
+            Name::Keyword => Declared::Keyword,
+            Name::Unit => Declared::Unit,
+            Name::Id => Declared::Id,
+            Name::ShowTime => Declared::ShowTime,
+            Name::Duration => Declared::Duration,
+            Name::Defined(of) => Declared::Named(of),
+            Name::Rigid(of) => Declared::Variable(of),
+            Name::List => Declared::List(Rc::new(part(0)?)),
+            Name::Function => {
+                let last = self.args(t).len() - 1;
+                let params: Option<Vec<Declared>> = (0..last).map(part).collect();
+                Declared::Function(Rc::new((params?, part(last)?)))
+            }
+            _ => return None,
+        })
+    }
+
+    fn occurs(&mut self, v: Type, t: Type) -> bool {
+        self.find(t, |_, t| t == v)
+    }
+
+    fn step(&mut self, step: Step) {
+        match step {
+            Step::To(v, _) | Step::Number(v) => self.fixed.push(v),
+            Step::By(..) | Step::Added(_) => {}
+        }
+        self.trail.push(step);
+    }
+
+    /// Lets a variable stand for a type, whatever it was.
+    pub(super) fn bind(&mut self, v: u32, to: Type) {
+        let before = self.vars[v as usize].to.replace(to);
+        self.step(Step::To(v, before));
+    }
+
+    /// Where the trail stands.
+    pub(super) fn mark(&self) -> usize {
+        self.trail.len()
+    }
+
+    /// Takes back every step since then.
+    pub(super) fn undo(&mut self, mark: usize) {
+        while self.trail.len() > mark {
+            match self.trail.pop().expect("it is longer") {
+                Step::To(v, before) => self.vars[v as usize].to = before,
+                Step::By(v, before) => self.vars[v as usize].by = before,
+                Step::Number(v) => self.vars[v as usize].number = false,
+                Step::Added(v) => self.vars[v as usize].added = false,
+            }
         }
     }
 
-    pub(super) fn is_collection(&self, t: Type) -> bool {
-        self.as_collection(t).is_some()
+    /// Makes two types one, all or nothing; whether they are.
+    pub(super) fn unify(&mut self, a: Type, b: Type) -> bool {
+        self.unify_with(a, b, true)
     }
 
-    /// What lies in a collection of collections in the end; of another type, itself.
-    pub(super) fn innermost(&mut self, t: Type) -> Type {
-        let mut at = self.now(t);
-        while let Some((_, element)) = self.as_collection(at) {
+    /// The same, where what meets a hole stays open: a use there fixes nothing (TYPE-06).
+    pub(super) fn unify_without_holes(&mut self, a: Type, b: Type) -> bool {
+        self.unify_with(a, b, false)
+    }
+
+    /// Whether two types would become one. Nothing changes.
+    pub(super) fn fits(&mut self, a: Type, b: Type) -> bool {
+        let mark = self.mark();
+        let fit = self.unify(a, b);
+        self.undo(mark);
+        fit
+    }
+
+    fn unify_with(&mut self, a: Type, b: Type, holes: bool) -> bool {
+        let mark = self.mark();
+        let mut todo = vec![(a, b)];
+        while let Some((a, b)) = todo.pop() {
             self.visited += 1;
-            at = self.now(element);
-        }
-        at
-    }
-
-    /// The two types without the collections around both that are of the same kinds.
-    pub(super) fn peeled(&mut self, a: Type, b: Type) -> (Type, Type) {
-        let (mut a, mut b) = (self.now(a), self.now(b));
-        while let (Some((k, x)), Some((l, y))) = (self.as_collection(a), self.as_collection(b))
-            && k == l
-        {
-            self.visited += 1;
-            (a, b) = (self.now(x), self.now(y));
-        }
-        (a, b)
-    }
-
-    /// The types of the parameters of a function and that of its result; none for another type,
-    /// or where it is not known yet.
-    pub(super) fn as_function(&self, t: Type) -> Option<(&[Type], Type)> {
-        let Type::Made(shape) = t else {
-            return None;
-        };
-        let Shape { kind, parts } = &self.shapes[shape];
-        match (kind, &parts[..]) {
-            (ShapeKind::Function, [result, params @ ..]) => Some((params, *result)),
-            _ => None,
-        }
-    }
-
-    /// What a type stands for, as far as it is known: no variable that stands for another.
-    pub(super) fn now(&mut self, t: Type) -> Type {
-        let mut at = t;
-        while let Type::Var(v) = at {
-            let Some(next) = self.vars[v].bound else {
+            if self.is_large() {
                 break;
-            };
-            // Shortens the way for the next time.
-            if let Type::Var(w) = next
-                && let Some(after) = self.vars[w].bound
-                && !self.vars[w].brought
-            {
-                self.vars[v].bound = Some(after);
             }
-            at = next;
-        }
-        at
-    }
-
-    /// As [`Types::now`], without shortening any way.
-    pub(super) fn at(&self, t: Type) -> Type {
-        let mut at = t;
-        while let Type::Var(v) = at
-            && let Some(next) = self.vars[v].bound
-        {
-            at = next;
-        }
-        at
-    }
-
-    /// The types that a type is made of.
-    pub(super) fn parts(&self, shape: usize) -> &[Type] {
-        &self.shapes[shape].parts
-    }
-
-    /// The variables that nothing has fixed and that lie in the type.
-    pub(super) fn open(&mut self, t: Type, seen: &mut HashSet<usize>, out: &mut Vec<usize>) {
-        let mut todo = vec![t];
-        while let Some(t) = todo.pop() {
-            self.visited += 1;
-            match self.now(t) {
-                Type::Var(v) if !out.contains(&v) => out.push(v),
-                Type::Made(shape) if seen.insert(shape) => todo.extend(&self.shapes[shape].parts),
-                _ => {}
-            }
-        }
-    }
-
-    /// The groups of numbers in the type of which nothing says that they are numbers of a program,
-    /// such as that of `(sum [])`.
-    pub(super) fn unsettled(
-        &mut self,
-        numbers: &mut Numbers,
-        t: Type,
-        seen: &mut HashSet<usize>,
-        out: &mut Vec<usize>,
-    ) {
-        let mut todo = vec![t];
-        while let Some(t) = todo.pop() {
-            self.visited += 1;
-            match self.now(t) {
-                Type::Number(group) => {
-                    let root = numbers.root(group);
-                    if !numbers.settled(root) && !out.contains(&root) {
-                        out.push(root);
-                    }
-                }
-                Type::Made(shape) if seen.insert(shape) => todo.extend(&self.shapes[shape].parts),
-                _ => {}
-            }
-        }
-    }
-
-    /// Says of every open variable of the type that it is no finding that nothing fixes it.
-    pub(super) fn give_up(&mut self, t: Type) {
-        let mut open = Vec::new();
-        self.open(t, &mut HashSet::new(), &mut open);
-        for v in open {
-            self.vars[v].given_up = true;
-        }
-    }
-
-    pub(super) fn is_given_up(&self, variable: usize) -> bool {
-        self.vars[variable].given_up
-    }
-
-    /// Marks every open variable of the type as touched by a finding.
-    pub(super) fn spoil(&mut self, t: Type) {
-        let mut open = Vec::new();
-        self.open(t, &mut HashSet::new(), &mut open);
-        for v in open {
-            self.vars[v].spoiled = true;
-        }
-    }
-
-    /// Whether something that nothing has fixed lies in the type.
-    pub(super) fn is_open(&mut self, t: Type) -> bool {
-        let mut open = Vec::new();
-        self.open(t, &mut HashSet::new(), &mut open);
-        !open.is_empty()
-    }
-
-    /// Whether the variable lies in the type.
-    fn holds(&mut self, t: Type, variable: usize) -> bool {
-        let mut open = Vec::new();
-        self.open(t, &mut HashSet::new(), &mut open);
-        open.contains(&variable)
-    }
-
-    /// The same type with variables and numbers of its own.
-    pub(super) fn copy(
-        &mut self,
-        numbers: &mut Numbers,
-        t: Type,
-        made: &mut HashMap<Type, Type>,
-    ) -> Type {
-        // Each type after its parts.
-        let mut todo = vec![(t, false)];
-        while let Some((t, ready)) = todo.pop() {
-            self.visited += 1;
-            let at = self.now(t);
-            if made.contains_key(&at) || self.visited > MOST_VISITED {
+            let by = self.fixed_at(a).or(self.fixed_at(b));
+            let (mut a, mut b) = (self.now(a), self.now(b));
+            if a == b || !holes && (self.is_any(a) || self.is_any(b)) {
                 continue;
             }
-            let new = match at {
-                Type::Var(v) => self.var(self.vars[v].line),
-                Type::Number(group) => Type::Number(numbers.another(group)),
-                Type::Made(shape) => {
-                    let mut parts = self.shapes[shape].parts.clone();
-                    if !ready {
-                        todo.push((at, true));
-                        todo.extend(parts.iter().map(|&part| (part, false)));
-                        continue;
-                    }
-                    for part in &mut parts {
-                        let new = made.get(&self.now(*part));
-                        *part = new.copied().unwrap_or(*part);
-                    }
-                    self.made(self.shapes[shape].kind, parts)
-                }
-                plain => plain,
-            };
-            made.insert(at, new);
-        }
-        let at = self.now(t);
-        made.get(&at).copied().unwrap_or(at)
-    }
-}
-
-impl Checker<'_, '_> {
-    /// Whether two types can be one, as far as they are fixed by now. It fixes nothing. Two types
-    /// are never compared with `==`: one made of others is a number of the table, and two numbers
-    /// can be one type.
-    pub(super) fn can_be_one(&mut self, a: Type, b: Type) -> bool {
-        let mut todo = vec![(a, b)];
-        let mut met = HashSet::new();
-        while let Some((a, b)) = todo.pop() {
-            self.types.visited += 1;
-            if self.types.visited > MOST_VISITED {
-                self.unstated(LARGE_TYPES);
-                return true;
+            if matches!((a, b), (Type::Con(_), Type::Var(_))) {
+                (a, b) = (b, a);
             }
-            match (self.seen(a), self.seen(b)) {
-                (Type::Var(_) | Type::Unknown, _) | (_, Type::Var(_) | Type::Unknown) => {}
-                (Type::Number(g), Type::Number(h)) => {
-                    let kinds = (self.numbers.kind(g), self.numbers.kind(h));
-                    if matches!(kinds, (Some(x), Some(y)) if x != y) {
-                        return false;
-                    }
+            let Type::Var(v) = a else {
+                if self.is_any(a) || self.is_any(b) {
+                    // What meets a hole nothing else fixes.
+                    let open = self.open(if self.is_any(a) { b } else { a });
+                    todo.extend(open.into_iter().rev().map(|v| (Type::Var(v), ANY)));
+                    continue;
                 }
-                (Type::Vector { of: v, .. }, Type::Vector { of: w, .. }) if v == w => {}
-                (Type::Made(f), Type::Made(g)) => {
-                    if f == g || !met.insert((f, g)) {
-                        continue;
-                    }
-                    let (f, g) = (&self.types.shapes[f], &self.types.shapes[g]);
-                    if f.kind != g.kind || f.parts.len() != g.parts.len() {
-                        return false;
-                    }
-                    todo.extend(f.parts.iter().copied().zip(g.parts.iter().copied()));
+                if self.name(a) != self.name(b) || self.args(a).len() != self.args(b).len() {
+                    self.undo(mark);
+                    return false;
                 }
-                (a, b) if a != b => return false,
-                _ => {}
+                let pairs = self.args(a).iter().zip(self.args(b)).rev();
+                todo.extend(pairs.map(|(&a, &b)| (a, b)));
+                continue;
+            };
+            let of = self.vars[v as usize];
+            let refused = match b {
+                Type::Var(w) => {
+                    let other = &mut self.vars[w as usize];
+                    let (number, added) = (!other.number && of.number, !other.added && of.added);
+                    other.number |= of.number;
+                    other.added |= of.added;
+                    if number {
+                        self.step(Step::Number(w));
+                    }
+                    if added {
+                        self.step(Step::Added(w));
+                    }
+                    false
+                }
+                Type::Con(_) => {
+                    let number = b == INT || b == FLOAT || self.is_any(b);
+                    of.number && !number || of.added && !self.is_added(b) || self.occurs(a, b)
+                }
+            };
+            if refused {
+                self.undo(mark);
+                return false;
+            }
+            self.bind(v, b);
+            if of.by.is_none() && by.is_some() {
+                self.vars[v as usize].by = by;
+                self.step(Step::By(v, None));
             }
         }
         true
     }
 
-    /// Makes two types one. Whether they could be one; where not, the finding is the caller's.
-    pub(super) fn unify(&mut self, a: Type, b: Type) -> bool {
-        self.clash(a, b).is_none()
+    /// Says of every variable that the steps since then fixed that this place did. Those that were in the
+    /// type of the expression there are `given`.
+    pub(super) fn fixed_here(
+        &mut self,
+        mark: usize,
+        code: &'static str,
+        node: usize,
+        given: &[u32],
+    ) {
+        for k in mark..self.trail.len() {
+            let v = self.trail[k].variable();
+            self.places.push(Place {
+                code,
+                node,
+                given: given.contains(&v),
+            });
+            self.vars[v as usize].by = Some(self.places.len() as u32 - 1);
+        }
     }
 
-    /// Makes two types one. Where they cannot be one, the two parts of them that differ.
-    pub(super) fn clash(&mut self, a: Type, b: Type) -> Option<(Type, Type)> {
+    /// What the place that fixed this type fixed nothing else fixes: it is a hole from now on.
+    pub(super) fn let_go(&mut self, t: Type) {
+        let Some(by) = self.fixed_at(t) else {
+            return;
+        };
+        self.let_go = true;
+        self.visited += self.trail.len();
+        for k in 0..self.trail.len() {
+            let v = self.trail[k].variable();
+            if self.vars[v as usize].by == Some(by) {
+                self.bind(v, ANY);
+            }
+        }
+    }
+
+    /// A type for one use of a name: what is open in it is open there for itself until the uses meet
+    /// (TYPE-02).
+    pub(super) fn copied(&mut self, t: Type) -> Type {
+        let mut copies = HashMap::new();
+        self.copied_in(t, &mut copies, 0)
+    }
+
+    fn copied_in(&mut self, t: Type, copies: &mut HashMap<u32, Type>, depth: usize) -> Type {
+        self.visited += 1;
+        self.deep |= depth > DEEPEST;
+        if self.is_large() {
+            return ANY;
+        }
+        match self.now(t) {
+            Type::Var(v) => *copies.entry(v).or_insert_with(|| {
+                let Variable {
+                    line,
+                    number,
+                    added,
+                    ..
+                } = self.vars[v as usize];
+                let of = self.var(line);
+                let new = self.vars.last_mut().expect("just made");
+                (new.number, new.added) = (number, added);
+                of
+            }),
+            t @ Type::Con(_) => {
+                self.with_args(t, |types, arg| types.copied_in(arg, copies, depth + 1))
+            }
+        }
+    }
+
+    /// The type with other arguments; itself where they are the same.
+    fn with_args(&mut self, t: Type, mut other: impl FnMut(&mut Types, Type) -> Type) -> Type {
+        let args = self.args(t).to_vec();
+        let new: Vec<Type> = args.iter().map(|&arg| other(self, arg)).collect();
+        if new == args {
+            return t;
+        }
+        let name = self.name(t).expect("it has arguments");
+        self.made(name, &new)
+    }
+
+    /// The type with these for its type variables.
+    pub(super) fn substituted(&mut self, t: Type, fresh: &HashMap<usize, Type>) -> Type {
+        // Of a signature, whose types are not deep.
+        match self.name(t) {
+            Some(Name::Rigid(variable)) => fresh.get(&variable).copied().unwrap_or(t),
+            None => t,
+            Some(_) => {
+                let t = self.now(t);
+                self.with_args(t, |types, arg| types.substituted(arg, fresh))
+            }
+        }
+    }
+
+    /// The type for another round, with a hole for what is open in it.
+    pub(super) fn closed(&mut self, t: Type) -> Type {
+        self.closed_in(t, 0)
+    }
+
+    fn closed_in(&mut self, t: Type, depth: usize) -> Type {
+        self.visited += 1;
+        self.deep |= depth > DEEPEST;
+        match self.now(t) {
+            _ if self.is_large() => ANY,
+            Type::Var(_) => ANY,
+            t => self.with_args(t, |types, arg| types.closed_in(arg, depth + 1)),
+        }
+    }
+
+    /// Whether two types without anything open in them are the same.
+    pub(super) fn are_same(&mut self, a: Type, b: Type) -> bool {
         let mut todo = vec![(a, b)];
-        let mut met = HashSet::new();
-        let mut in_a_raster = false;
         while let Some((a, b)) = todo.pop() {
-            self.types.visited += 1;
-            if self.types.visited > MOST_VISITED {
-                self.unstated(LARGE_TYPES);
-                return None;
+            self.visited += 1;
+            let (a, b) = (self.now(a), self.now(b));
+            if a == b {
+                continue;
             }
-            self.brought_beside_unknown(a, b);
-            let (a, b) = (self.seen(a), self.seen(b));
-            match (a, b) {
-                _ if a == b => {}
-                (Type::Vector { of: v, .. }, Type::Vector { of: w, .. }) if v == w => {
-                    self.lends_a_vector = true;
-                }
-                (Type::Unknown, t) | (t, Type::Unknown) => self.meet_unknown(t),
-                (Type::Var(v), t) | (t, Type::Var(v)) => {
-                    // No type holds itself.
-                    if self.types.holds(t, v) {
-                        return Some((a, b));
-                    }
-                    if self.types.vars[v].spoiled {
-                        // Something without a type gave it: what the one beside it is then
-                        // expected to be, depends on the order of the two.
-                        self.passed_over |= !matches!(t, Type::Var(_));
-                        self.types.spoil(t);
-                    }
-                    if self.types.vars[v].met {
-                        self.meet_unknown(t);
-                    }
-                    if self.types.vars[v].beside
-                        && let Type::Var(w) = t
-                    {
-                        self.types.vars[w].beside = true;
-                    }
-                    if self.types.vars[v].given_up {
-                        self.types.give_up(t);
-                    }
-                    self.types.vars[v].bound = Some(t);
-                }
-                (Type::Number(g), Type::Number(h)) => {
-                    if !self.numbers.join(g, h) {
-                        self.numbers.strangers |= in_a_raster;
-                        return Some((a, b));
-                    }
-                }
-                (Type::Made(f), Type::Made(g)) => {
-                    if !met.insert((f, g)) {
-                        continue;
-                    }
-                    self.kind_beside_unknown(f, g);
-                    let (f, g) = (&self.types.shapes[f], &self.types.shapes[g]);
-                    if f.kind != g.kind || f.parts.len() != g.parts.len() {
-                        self.stranger(&[a, b]);
-                        return Some((a, b));
-                    }
-                    in_a_raster |= matches!(f.kind, ShapeKind::Raster(_));
-                    let pairs = f.parts.iter().copied().zip(g.parts.iter().copied());
-                    // The parts that meet the unknown type come first: a type that meets another
-                    // one too, as that of a parameter which a function gives back, is unknown then.
-                    let (first, others): (Vec<_>, Vec<_>) = pairs
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .partition(|&(a, b)| [a, b].iter().any(|&t| self.seen(t) == Type::Unknown));
-                    todo.extend(others.into_iter().chain(first));
-                }
-                // Two definitions of one name (REC-14): whether a value of the one is one of the
-                // other, no rule says.
-                (Type::Defined(f), Type::Defined(g))
-                    if self.scoped.types[f].names.name == self.scoped.types[g].names.name =>
-                {
-                    self.unstated(NAMES);
-                    return None;
-                }
-                _ => {
-                    self.stranger(&[a, b]);
-                    self.numbers.strangers |= in_a_raster;
-                    return Some((a, b));
-                }
+            if self.name(a) != self.name(b) || self.args(a).len() != self.args(b).len() {
+                return false;
+            }
+            todo.extend(self.args(a).iter().copied().zip(self.args(b).iter().copied()));
+        }
+        true
+    }
+
+    pub(super) fn line(&self, v: u32) -> u32 {
+        self.vars[v as usize].line
+    }
+
+    /// For each open type what leaves it open, the first of the first kind with its line (TYPE-29).
+    pub(super) fn left_open(&mut self) -> HashMap<u32, (Left, u32)> {
+        self.visited += self.left.len();
+        let mut first = HashMap::new();
+        for &v in &self.left {
+            let Variable { left, line, .. } = self.vars[v as usize];
+            if let (Type::Var(root), Some(left)) = (self.now(Type::Var(v)), left) {
+                let first = first.entry(root).or_insert((left, line));
+                *first = (*first).min((left, line));
             }
         }
-        None
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Number {
-    Int,
-    Float,
-    /// It met the unknown type (`check/unknown.rs`).
-    Unknown,
-}
-
-/// Groups of numbers that must have one type (NUM-07, TYPE-01). A group that nothing fixes is of
-/// type `Int` in the end (NUM-08).
-#[derive(Default)]
-pub(super) struct Numbers {
-    parent: Vec<usize>,
-    pub(super) fixed: Vec<Option<Number>>,
-    /// Whether a number of the program is in the group, or a type is named for it. A group with
-    /// none is `E-TYP-01` in the end (TYPE-13).
-    settled: Vec<bool>,
-    /// Those that began with none.
-    unsettled: Vec<usize>,
-    /// Whether the number in a field of a place is in the group: the model does not know its type
-    /// (box `raster-signatures` of `67-rasters`).
-    lent: Vec<bool>,
-    /// Such a group and another one are of two types.
-    pub(super) strangers: bool,
-}
-
-impl Numbers {
-    pub(super) fn group(&mut self, fixed: Option<Number>) -> usize {
-        self.parent.push(self.parent.len());
-        self.fixed.push(fixed);
-        self.lent.push(false);
-        self.settled.push(true);
-        self.parent.len() - 1
-    }
-
-    /// A group of the number in a field of a place.
-    pub(super) fn lent(&mut self, kind: Number) -> usize {
-        let group = self.group(Some(kind));
-        self.lent[group] = true;
-        group
-    }
-
-    pub(super) fn is_lent(&mut self, group: usize) -> bool {
-        let root = self.root(group);
-        self.lent[root]
-    }
-
-    /// A group of which only is known that it is of numbers, such as those of an empty list.
-    pub(super) fn unsettled(&mut self) -> usize {
-        let group = self.group(None);
-        self.settled[group] = false;
-        self.unsettled.push(group);
-        group
-    }
-
-    /// A group of its own like this one, without shortening any way.
-    fn another(&mut self, group: usize) -> usize {
-        let root = self.peek(group);
-        let new = self.group(self.fixed[root]);
-        self.settled[new] = self.settled[root];
-        self.lent[new] = self.lent[root];
-        new
-    }
-
-    pub(super) fn settled(&mut self, group: usize) -> bool {
-        let root = self.root(group);
-        self.settled[root] || self.fixed[root].is_some()
-    }
-
-    /// That nothing fixes the group is no finding: there is one already.
-    pub(super) fn settle(&mut self, group: usize) {
-        let root = self.root(group);
-        self.settled[root] = true;
-    }
-
-    pub(super) fn any_unsettled(&self) -> bool {
-        !self.unsettled.is_empty()
-    }
-
-    /// Whether nothing has settled one of them since.
-    pub(super) fn any_left_unsettled(&mut self) -> bool {
-        let groups = self.unsettled.clone();
-        groups.into_iter().any(|group| !self.settled(group))
-    }
-
-    pub(super) fn root(&mut self, mut group: usize) -> usize {
-        while self.parent[group] != group {
-            self.parent[group] = self.parent[self.parent[group]];
-            group = self.parent[group];
-        }
-        group
-    }
-
-    /// Makes two groups one, unless one is `Int` and the other `Float`.
-    pub(super) fn join(&mut self, a: usize, b: usize) -> bool {
-        let (a, b) = (self.root(a), self.root(b));
-        match (self.fixed[a], self.fixed[b]) {
-            (Some(x), Some(y)) if x != y && ![x, y].contains(&Number::Unknown) => {
-                self.strangers |= self.lent[a] || self.lent[b];
-                false
-            }
-            (x, y) => {
-                self.parent[b] = a;
-                self.lent[a] |= self.lent[b];
-                self.fixed[a] = x.or(y);
-                self.settled[a] |= self.settled[b];
-                true
-            }
-        }
-    }
-
-    /// Makes a group that nothing fixes `Int`.
-    pub(super) fn fix_int(&mut self, group: usize) {
-        let root = self.root(group);
-        self.fixed[root].get_or_insert(Number::Int);
-    }
-
-    /// As [`Numbers::root`], without shortening any way.
-    fn peek(&self, mut group: usize) -> usize {
-        while self.parent[group] != group {
-            group = self.parent[group];
-        }
-        group
-    }
-
-    pub(super) fn kind(&mut self, group: usize) -> Option<Number> {
-        let root = self.root(group);
-        self.fixed[root]
+        first
     }
 }

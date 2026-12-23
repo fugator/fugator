@@ -25,14 +25,6 @@ use crate::scope::{Declared, Role, Scoped};
 use crate::source::Sources;
 use crate::stored::{Declarations, SHAPES, Store};
 
-/// The questions of the model that stop a run: a start value that changes, an island on the sample
-/// clock that reads its own output, a `prev` that carries events, `port` at a trigger, `:all` at a
-/// control.
-const START_CHANGES: &str = "NR-74";
-const OWN_OUTPUT: &str = "NR-76";
-pub(crate) const CARRIED: &str = "NR-86";
-pub(crate) const AT_A_TRIGGER: &str = "NR-69";
-pub(crate) const ALL_AT_A_CONTROL: &str = "NR-75";
 /// The reason to stop at an `:offset` of more samples than the engine counts.
 const FAR: &str = "later events than the engine counts";
 /// The reason to stop where more than [`MOST_LETTERS`] messages are on their way.
@@ -45,7 +37,7 @@ pub(crate) const MOST_LETTERS: usize = 1 << 20;
 /// of an island, show an error: the model does not see them yet (#356).
 pub(crate) const TYPE_AT_A_PORT: &str = "type at a port";
 
-/// The type of the values of a port, as far as the engine knows it (PORT-17).
+/// The type of the values of a port, as far as the engine carries them through it (PORT-17).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Element {
     Int,
@@ -53,56 +45,37 @@ pub(crate) enum Element {
     Bool,
     String,
     Unit,
-    /// These only a Control has: a port of an island that names one, the model does not know.
+    /// These two only a Control has: the model does not carry them through a port of an island.
     Keyword,
+    Id,
     ShowTime,
     Duration,
-    Id,
     /// A record or an enum of the program: this one of [`Scoped::types`].
     Defined(usize),
-    /// A type whose values the model does not carry through a port (box `signatures`).
+    /// A type whose values the engine does not carry through a port, or that nobody knows.
     Other,
 }
 
 impl Element {
-    /// The type that an entry in the head of an island names.
-    pub(crate) fn of(name: &str) -> Element {
-        match name {
-            "Int" => Element::Int,
-            "Float" => Element::Float,
-            "Bool" => Element::Bool,
-            "String" => Element::String,
-            "Unit" => Element::Unit,
+    pub(crate) fn of(declared: &Declared) -> Element {
+        match *declared {
+            Declared::Int => Element::Int,
+            Declared::Float => Element::Float,
+            Declared::Bool => Element::Bool,
+            Declared::String => Element::String,
+            Declared::Unit => Element::Unit,
+            Declared::Keyword => Element::Keyword,
+            Declared::Id => Element::Id,
+            Declared::ShowTime => Element::ShowTime,
+            Declared::Duration => Element::Duration,
+            Declared::Named(of) => Element::Defined(of),
             _ => Element::Other,
         }
     }
 
-    pub(crate) fn declared(self) -> Option<Declared> {
-        Some(match self {
-            Element::Int => Declared::Int,
-            Element::Float => Declared::Float,
-            Element::Bool => Declared::Bool,
-            Element::String => Declared::String,
-            Element::Unit => Declared::Unit,
-            Element::Keyword => Declared::Keyword,
-            Element::ShowTime => Declared::ShowTime,
-            Element::Duration => Declared::Duration,
-            Element::Id => Declared::Id,
-            Element::Defined(of) => Declared::Named(of),
-            Element::Other => return None,
-        })
-    }
-
-    /// Whether a port of an island can have it, as far as the model knows.
+    /// Whether the model carries it through a port of an island.
     pub(crate) fn is_of_a_port(self) -> bool {
-        !matches!(
-            self,
-            Element::Keyword
-                | Element::ShowTime
-                | Element::Duration
-                | Element::Id
-                | Element::Defined(_)
-        )
+        !matches!(self, Element::Keyword | Element::Id)
     }
 
     /// Whether the column holds values of this type.
@@ -145,7 +118,7 @@ pub(crate) struct Entry {
     pub(crate) word: String,
     /// Where the type of its values stands, and that type.
     pub(crate) of: usize,
-    pub(crate) element: Element,
+    pub(crate) declared: Declared,
     pub(crate) events: bool,
     /// What stands after `:from`.
     pub(crate) from: Option<usize>,
@@ -182,8 +155,10 @@ pub(crate) struct Options {
 pub(crate) struct Output {
     pub(crate) owner: Owner,
     pub(crate) name: String,
-    /// For an output of `main` it is what the first `send` to it gives (PORT-34).
-    pub(crate) element: Element,
+    /// The type of its values, where the head of an island names it.
+    pub(crate) declared: Option<Declared>,
+    /// Two outputs of its island have its name: then its type says nothing.
+    pub(crate) is_double: bool,
     pub(crate) events: bool,
     /// Its `:init`, at a Control its `:default` (PORT-29).
     pub(crate) init: Option<usize>,
@@ -191,6 +166,20 @@ pub(crate) struct Output {
     /// first `send` sends, for a Control its `:default` or, without one, the `:init` of its first
     /// reader.
     pub(crate) first: Option<usize>,
+}
+
+impl Output {
+    pub(crate) fn new(owner: Owner, name: &str) -> Output {
+        Output {
+            owner,
+            name: name.to_string(),
+            declared: None,
+            is_double: false,
+            events: false,
+            init: None,
+            first: None,
+        }
+    }
 }
 
 /// A reader: a `port`, or an input of an island.
@@ -206,17 +195,24 @@ pub(crate) struct Read {
     /// Its own `:init` (PORT-09).
     pub(crate) init: Option<usize>,
     pub(crate) offset: Option<usize>,
-    /// It is an input: the type it names, and whether it names events of it. Its value goes into the
-    /// cell of its name (PREV-02).
-    pub(crate) input: Option<(Element, bool)>,
+    /// It is an input: its value goes into the cell of its name (PREV-02).
+    pub(crate) is_input: bool,
 }
 
 /// What a program has beside `main`, and what goes in and out there.
 #[derive(Debug, Default)]
 pub(crate) struct Outside {
     pub(crate) islands: Vec<Island>,
-    /// The names of the islands, also of those not written as one.
+    /// The names of the islands, also of those that are not written as one or do not stand on the top level
+    /// (FIND-11), and of the declarations.
     pub(crate) written: HashSet<String>,
+    pub(crate) declared: HashSet<String>,
+    /// Each `defisland` that the walk has met with its name, also one that is wrong.
+    pub(crate) met: Vec<(usize, String)>,
+    /// The islands whose heads have a fault, each with the line of it, and their names: none of them is
+    /// among the islands, and what one reads of it is like a hole.
+    pub(crate) faults: Vec<(usize, u32)>,
+    pub(crate) hidden: HashSet<String>,
     pub(crate) outputs: Vec<Output>,
     /// Each output by who has it and its name; of two the first.
     names: HashMap<(String, String), usize>,
@@ -240,7 +236,8 @@ impl Outside {
         let key = (source.to_string(), output.name.clone());
         let hidden = match output.owner {
             Owner::Island(k) => {
-                source == "main" || self.islands[..k].iter().any(|i| i.name == source)
+                let is_second = self.islands[..k].iter().any(|i| i.name == source);
+                source == "main" || is_second || self.hidden.contains(source)
             }
             Owner::Main | Owner::Show | Owner::Device => false,
         };
@@ -263,18 +260,14 @@ impl Outside {
 
     /// Whether it is an island that is written as one, `main` or `show`.
     fn is_island(&self, source: &str) -> bool {
-        matches!(source, "main" | "show") || self.islands.iter().any(|i| i.name == source)
+        let is_one = || self.islands.iter().any(|i| i.name == source);
+        matches!(source, "main" | "show") || !self.hidden.contains(source) && is_one()
     }
 
     /// Whether a Control or a trigger has this name, an output of `show` (PORT-26).
     pub(crate) fn is_of_the_show(&self, port: &str) -> bool {
         let mut outputs = self.outputs.iter();
         outputs.any(|output| output.owner == Owner::Show && output.name == port)
-    }
-
-    /// Whether an island has this name, also one that is not written as one.
-    pub(crate) fn is_written(&self, name: &str) -> bool {
-        self.written.contains(name)
     }
 
     /// The first `:init` in the head of an island at or before a node.
@@ -544,20 +537,6 @@ fn is_defined_alike(sides: [Side<'_>; 2], [old, new]: [Element; 2]) -> bool {
 }
 
 impl Read {
-    /// Whether it is an input that names another type than what it reads has: no rule says what that
-    /// gives (#388).
-    pub(crate) fn differs(&self, outside: &Outside, elements: &[(Element, bool)]) -> bool {
-        let Some((output, named)) = self.output.zip(self.input) else {
-            return false;
-        };
-        let of = match (named.0, elements[output].0) {
-            // The output names a record or an enum, too, which the model does not carry.
-            (named @ Element::Defined(_), Element::Other) => named,
-            (_, of) => of,
-        };
-        named != (of, outside.outputs[output].events)
-    }
-
     /// How many samples later the events come, as `:offset` says.
     fn samples(&self, tree: &Tree<'_>) -> Result<Option<u64>, &'static str> {
         let Some(offset) = self.offset else {

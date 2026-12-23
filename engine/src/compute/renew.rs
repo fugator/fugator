@@ -141,7 +141,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The beat of a `pulse-every` that counts to `n`.
-    pub(super) fn compute_pulse(&mut self, at: Key, n: u32, active: Vec<bool>) -> Column {
+    pub(super) fn compute_pulse(&mut self, at: Key, n: usize, active: Vec<bool>) -> Column {
         let counts = &mut self.cells.counts;
         let counts = counts.entry(at).or_insert_with(|| vec![0; active.len()]);
         let beats = counts
@@ -152,7 +152,7 @@ impl Walk<'_, '_, '_> {
                     *count += 1;
                 }
                 // The number of the activation less 1 is divisible by n (EVERY-14).
-                a && (*count - 1) % u64::from(n) == 0
+                a && (*count - 1) % n as u64 == 0
             })
             .collect();
         Column::new(Data::Bool(beats), active)

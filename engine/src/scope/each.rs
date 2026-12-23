@@ -4,9 +4,9 @@
 //! Its body is a context of `(entered?)` as the branch of an `if` is one (EACH-14): the first
 //! expression of the body stands for it, wherever a branch is named.
 
-use super::{COLLECTION_FINDINGS, Context, ElementState, Frame, Role, Step, Target, Walk, finding};
+use super::{Context, Frame, Role, Step, Target, Walk};
 use crate::leaf::{self, Kind};
-use crate::read::{Bracket, Item};
+use crate::read::Item;
 
 /// The box of the model for a binder that takes its element apart.
 const DESTRUCTURING: &str = "destructuring";
@@ -28,13 +28,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let [_, vector, body @ ..] = children else {
             return None;
         };
-        let Item::Seq {
-            bracket: Bracket::Square,
-            children: entries,
-        } = &self.tree.nodes()[*vector].item
-        else {
-            return None;
-        };
+        let entries = self.square(*vector)?;
         if body.is_empty() || !entries.len().is_multiple_of(2) {
             return None;
         }
@@ -71,25 +65,14 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// The collections are read outside; the key and the body see the binders (EACH-13).
     pub(super) fn each_form(&mut self, node: usize, children: &[usize], context: Context) {
         let Some(parts) = self.each_parts(children) else {
-            self.broken(node, "E-FORM-03");
-            self.hidden(children);
-            return;
+            return self.broken(node, "E-FORM-03", &[], context);
         };
-        if parts
-            .pairs
-            .iter()
-            .any(|&(name, _)| self.leaf(name).is_none())
-        {
-            self.out.boxed.get_or_insert(DESTRUCTURING);
-            self.out.roles[node] = Role::Broken;
-            self.out.order.push(node);
-            return;
+        if parts.pairs.iter().any(|&(name, _)| self.leaf(name).is_none()) {
+            return self.nobody_knows(node, DESTRUCTURING);
         }
         // EACH-04 knows no other value of `:wrap`.
         if parts.wrap.is_some_and(|k| self.leaf(k) != Some("true")) {
-            self.out
-                .findings
-                .push(finding("E-FORM-03", self.line(node)));
+            return self.broken(node, "E-FORM-03", &[], context);
         }
         let collections: Vec<usize> = parts.pairs.iter().map(|&(_, k)| k).collect();
         self.out.roles[node] = Role::ForEach {
@@ -134,16 +117,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         let names = self.parameters(node, &binders, frame);
         self.frames.push(Frame {
             ready: usize::MAX,
-            in_body: false,
             names,
         });
         self.steps.push(Step::Exit(frame));
-        let inside = Context {
-            branch: Some(body[0]),
-            reader: None,
-            through: Some(body[0]),
-            ..context
-        };
+        let inside = context.inside(body[0]);
         for &expression in body.iter().rev() {
             self.steps.push(Step::Enter(expression, inside));
         }
@@ -158,22 +135,12 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// The hints on a `for-each` that need no types: `:wrap` over one collection (EACH-11), and a
     /// `:key` where the body has no state and nothing stands in it (COLL-56).
     pub(super) fn hints_of_for_each(&mut self) {
-        if !self
-            .out
-            .roles
-            .iter()
-            .any(|r| matches!(r, Role::ForEach { .. }))
-        {
+        let mut roles = self.out.roles.iter();
+        if !roles.any(|role| matches!(role, Role::ForEach { .. })) {
             return;
         }
         self.out.state_of_elements = self.state_of_elements();
         let standing = self.standing();
-        // What a `pulse-every` written wrong counts, no rule says, also not whether that is state.
-        let miscounts = (0..self.out.roles.len()).any(|id| {
-            matches!(self.out.roles[id], Role::Misused)
-                && matches!(&self.tree.nodes()[id].item, Item::Seq { children, .. }
-                    if self.leaf(children[0]) == Some("pulse-every"))
-        });
         for node in 0..self.out.roles.len() {
             let Role::ForEach {
                 ref pairs,
@@ -186,66 +153,52 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             let line = self.line(node);
             if wrap && pairs.len() == 1 {
-                self.out.findings.push(finding("W-HINWEIS-06", line));
+                self.found("W-HINWEIS-06", line);
             }
-            if key.is_some() && !standing[node] {
-                match self.out.state_of_elements[node] {
-                    ElementState::None if miscounts => self.unstated(COLLECTION_FINDINGS),
-                    ElementState::None => self.out.findings.push(finding("W-HINWEIS-01", line)),
-                    // COLL-56 and EACH-39 do not name a bare name, FN-16 no state.
-                    ElementState::Named => self.unstated(COLLECTION_FINDINGS),
-                    ElementState::Some => {}
-                }
+            let has_state = self.out.state_of_elements[node];
+            // What a part that is like a hole holds, the checker does not know (FIND-03).
+            let tree = self.tree;
+            if key.is_some() && !has_state && !standing[node] && !self.out.is_incomplete(tree, node) {
+                self.found("W-HINWEIS-01", line);
             }
         }
     }
 
-    /// For each `for-each`, what state arises for each of its elements: a cell in its body, or the
-    /// bit of a context that something in it reads (EACH-12, EACH-39).
-    fn state_of_elements(&self) -> Vec<ElementState> {
+    /// For each `for-each`, whether state arises for each of its elements: a cell in its body, or the bit of a
+    /// context that something in it reads (EACH-12, EACH-39).
+    fn state_of_elements(&self) -> Vec<bool> {
         let nodes = self.tree.nodes();
-        let mut state = vec![ElementState::None; nodes.len()];
+        let mut state = vec![false; nodes.len()];
         // For each node what state is in it: 0 for none, else one more than the innermost form
         // whose name a cell belongs to, or the greatest number for state of the node itself.
         let mut most = vec![0usize; nodes.len()];
-        // For each node, whether a bare name reads in it.
-        let mut named = vec![false; nodes.len()];
         for id in (0..nodes.len()).rev() {
-            let defops = &self.out.defops;
-            let own = match &self.out.roles[id] {
+            most[id] = match &self.out.roles[id] {
                 Role::Prev {
                     target: Target::Name(used),
                     delay: None,
                     ..
                 } => self.out.bindings[self.out.uses[*used].binding].form() + 1,
+                Role::Prev {
+                    target: Target::Unsaid(target),
+                    delay: None,
+                    ..
+                } if self.may_be_a_name(*target) => 0,
                 Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. } => usize::MAX,
                 role if role.cells() > 0 => usize::MAX,
-                Role::Call { defop, .. }
-                    if defops[*defop].stateful || defops[*defop].reads_itself =>
-                {
-                    usize::MAX
-                }
                 Role::Call { defop, .. } | Role::Bare { defop, .. } => {
-                    named[id] = defops[*defop].reads;
-                    0
+                    let defop = &self.out.defops[*defop];
+                    if defop.stateful || defop.reads { usize::MAX } else { 0 }
                 }
                 Role::ForEach { body, .. } => {
-                    state[id] = if body.iter().any(|&k| most[k] > id) {
-                        ElementState::Some
-                    } else if body.iter().any(|&k| named[k]) {
-                        ElementState::Named
-                    } else {
-                        ElementState::None
-                    };
+                    state[id] = body.iter().any(|&k| most[k] > id);
                     0
                 }
                 _ => 0,
             };
-            most[id] = own;
             if let Item::Seq { children, .. } = &nodes[id].item {
                 for &child in children {
                     most[id] = most[id].max(most[child]);
-                    named[id] |= named[child];
                 }
             }
         }

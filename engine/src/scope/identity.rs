@@ -1,22 +1,16 @@
 //! `random`, `new-id`, `id-of`, `event-id`, `hash` and `hash-float` (`75-identity`): the call sites
-//! (RAND-02), the hint on a function that makes something of its place and is called elsewhere
-//! (FN-20), and the one on a `new-id` without a salt in a function that an operator gets (ID-06).
+//! (RAND-02), and the hint on a `new-id` without a salt in a function that an operator gets (ID-06).
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use super::{CORE_FORMS, FN_FINDINGS, RECORD_FINDINGS, Role, Scoped, Walk, finding};
+use super::matching::name_of_a_pattern;
+use super::{CORE_FORMS, Role, Scoped, Walk};
+use crate::hints::value_place;
 use crate::identity::Maker;
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-
-/// The question of the model what names a branch of a `match` whose pattern is a name or holds
-/// another case: a call site under it has no text.
-const BRANCH_NAMES: &str = "NR-40";
-
-/// What stands for the name of such a branch; no name begins with a digit (READ-08).
-const NO_NAME: &str = "0";
 
 /// What stands for the name of a branch of an `xfade`: a call site names the branches around it
 /// (RAND-02), but no rule says how it names this one, and the model leaves it out.
@@ -50,37 +44,13 @@ pub(super) fn changes(tree: &Tree<'_>) -> bool {
     })
 }
 
-/// Whether a function holds a call of one of those functions that the walk has not read, as it stands
-/// in a part that nobody knows (ADR-0010). The model looks through the text for the two hints and
-/// gives them there, too.
-fn passed_over_in_a_function(tree: &Tree<'_>, scoped: &Scoped) -> bool {
-    let mut end = 0;
-    scoped.roles.iter().enumerate().any(|(id, role)| {
-        if matches!(role, Role::Fn { .. } | Role::Defop(_)) {
-            end = end.max(scoped.ends[id]);
-        }
-        let made = tree.head(id).and_then(Maker::of);
-        id < end && matches!(role, Role::Other) && made.is_some_and(|of| of.reads_its_place())
-    })
-}
-
-/// What only the whole program shows: the call sites and the two hints. The calls `hinted` have one
-/// of FN-17 or FN-19.
-pub(super) fn add(
-    tree: &Tree<'_>,
-    modules: &Modules,
-    scoped: &mut Scoped,
-    hinted: &HashSet<usize>,
-) {
-    if passed_over_in_a_function(tree, scoped) {
-        scoped.unstated.get_or_insert(FAULT);
-    }
+/// What only the whole program shows: the call sites and the hint of ID-06.
+pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
     let placed = |role: &Role| matches!(role, Role::Make(maker) if maker.reads_its_place());
     if !scoped.roles.iter().any(placed) {
         return;
     }
     scoped.sites = sites(tree, modules, scoped);
-    called_elsewhere(tree, scoped, hinted);
     without_a_salt(tree, scoped);
 }
 
@@ -120,8 +90,6 @@ fn sites(
             (Role::Defop(_) | Role::Island(_), Item::Seq { children, .. }) => {
                 Some(way(module, leaf(children[1]).into()))
             }
-            // A declaration holds no call that computes.
-            _ if scoped.unread.contains(&top) => None,
             (Role::Definition, _) => None,
             _ => Some(way(module, "main".into())),
         };
@@ -170,22 +138,8 @@ fn sites(
             ..
         } = scoped.roles[id]
         {
-            // Without a name where the pattern does not name one case alone.
-            let case = match &nodes[pattern].item {
-                Item::Seq { children, .. } => {
-                    let mut parts = children.iter().map(|&k| &nodes[k].item);
-                    match parts.next() {
-                        Some(Item::Leaf(case))
-                            if parts.all(|part| matches!(part, Item::Leaf(_))) =>
-                        {
-                            Some(format!("case:{}", module::written(case)))
-                        }
-                        _ => None,
-                    }
-                }
-                Item::Leaf(_) => None,
-            };
-            at[expression] = Some(way(Some(here), case.unwrap_or(NO_NAME.into()).into()));
+            let case = format!("case:{}", name_of_a_pattern(tree, pattern));
+            at[expression] = Some(way(Some(here), case.into()));
         }
         let kind = match scoped.roles[id] {
             Role::Make(maker) if maker.reads_its_place() => Kind::Maker(maker),
@@ -201,9 +155,6 @@ fn sites(
         let mut next = Some(way);
         while let Some(way) = next {
             let (last, name) = &ways[way];
-            if name == NO_NAME {
-                return Err(BRANCH_NAMES);
-            }
             if name == FADED {
                 return Err(FAULT);
             }
@@ -216,159 +167,49 @@ fn sites(
     numbered.into_iter().map(text).collect()
 }
 
-/// Whether another function of this kind stands in the `fn`, not bound to a name there. The model has
-/// a hint for that one, too, at a call of the outer one, which does not call it.
-pub(super) fn gives_another(scoped: &Scoped, f: usize, kind: impl Fn(usize) -> bool) -> bool {
-    let mut bound = HashSet::new();
-    let mut id = f + 1;
-    while id < scoped.ends[f] {
-        if bound.contains(&id) {
-            id = scoped.ends[id];
-            continue;
-        }
-        match &scoped.roles[id] {
-            Role::Body { bound: of, .. } => bound.extend(of.iter().copied()),
-            Role::Fn { .. } if kind(id) => return true,
-            _ => {}
-        }
-        id += 1;
-    }
-    false
-}
-
-/// FN-20: a function that calls `random` or `new-id`, itself or through an operator without state,
-/// makes the same at each of its calls; each has the hint, except where FN-17 or FN-19 gives one.
-fn called_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &HashSet<usize>) {
-    let nodes = tree.nodes();
-    let count = scoped.defops.len();
-    // The operators that make something of their place, also through one another.
-    let mut makes = vec![false; count];
-    let mut callers = vec![Vec::new(); count];
-    let mut grown = Vec::new();
-    for (defop, of) in scoped.defops.iter().enumerate() {
-        for role in &scoped.roles[of.node..scoped.ends[of.node]] {
-            match role {
-                Role::Make(maker) => makes[defop] |= maker.reads_its_place(),
-                Role::Call { defop: called, .. } if !scoped.defops[*called].stateful => {
-                    callers[*called].push(defop);
-                }
-                _ => {}
-            }
-        }
-        if makes[defop] {
-            grown.push(defop);
-        }
-    }
-    while let Some(defop) = grown.pop() {
-        for &caller in &callers[defop] {
-            if !std::mem::replace(&mut makes[caller], true) {
-                grown.push(caller);
-            }
-        }
-    }
-    // For each node, and for the end, how many such calls come before it.
-    let mut before = vec![0usize];
-    for role in &scoped.roles {
-        let here = match role {
-            Role::Make(maker) => maker.reads_its_place(),
-            Role::Call { defop, .. } => makes[*defop] && !scoped.defops[*defop].stateful,
-            _ => false,
-        };
-        before.push(before[before.len() - 1] + usize::from(here));
-    }
-    let mut calls = Vec::new();
-    let mut called = HashSet::new();
-    for (call, role) in scoped.roles.iter().enumerate() {
-        let Role::Apply(used) = *role else {
-            continue;
-        };
-        let binding = &scoped.bindings[scoped.uses[used].binding];
-        let f = binding.expression;
-        if !scoped.roles[binding.form()].is_let() || before[scoped.ends[f]] == before[f] {
-            continue;
-        }
-        if matches!(scoped.roles[f], Role::Fn { .. }) {
-            if !hinted.contains(&call) {
-                calls.push(nodes[call].line);
-            }
-            called.insert(f);
-        } else {
-            // A form that gives the function, which FN-26 does not speak of.
-            scoped.unstated.get_or_insert(FN_FINDINGS);
-        }
-    }
-    // Whether another call in the line of such a hint has its own, no rule says.
-    let lines: HashSet<u32> = hinted.iter().map(|&call| nodes[call].line).collect();
-    if calls.iter().any(|line| lines.contains(line)) {
-        scoped.unstated.get_or_insert(FN_FINDINGS);
-    }
-    let makes = |f: usize| before[scoped.ends[f]] > before[f];
-    if called.iter().any(|&f| gives_another(scoped, f, makes)) {
-        scoped.unstated.get_or_insert(FAULT);
-    }
-    let found = calls.iter().map(|&line| finding("W-HINWEIS-03", line));
-    scoped.repeated.extend(found);
-}
-
 /// ID-06: a `new-id` without a salt in a `fn` that an operator, built in or of the program, gets as
-/// an argument, there or by the name a `let` binds to it. Whether a method, a record or a case that
-/// gets one is such an operator, no rule says.
+/// an argument, there or by the name a `let` binds to it.
 fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
-    let nodes = tree.nodes();
-    // The arguments of such calls, and those of a method, a record or a case.
-    let mut given = vec![false; nodes.len()];
-    let mut unsure = vec![false; nodes.len()];
-    for (id, node) in nodes.iter().enumerate() {
-        let Item::Seq { children, .. } = &node.item else {
-            continue;
-        };
-        let Some(&Item::Leaf(head)) = children.first().map(|&k| &nodes[k].item) else {
-            continue;
-        };
-        let operator = match scoped.roles[id] {
-            Role::Record { .. } | Role::Case { .. } => {
-                children[1..].iter().for_each(|&child| unsure[child] = true);
-                false
-            }
-            Role::Call { defop, .. } if scoped.defops[defop].method.is_some() => {
-                children[1..].iter().for_each(|&child| unsure[child] = true);
-                false
-            }
-            Role::Call { .. } => true,
-            Role::Apply(_) | Role::Other => false,
-            _ => !CORE_FORMS.contains(&head),
-        };
-        if operator {
-            for &child in &children[1..] {
-                given[child] = true;
-            }
+    let is_an_operator = |node: usize| match scoped.roles[node] {
+        Role::Call { defop, .. } => scoped.defops[defop].method.is_none(),
+        Role::Apply(_)
+        | Role::Record { .. }
+        | Role::Case { .. }
+        | Role::Apart(_)
+        | Role::Hole(_)
+        | Role::Other => false,
+        _ => {
+            let head = tree.head(node);
+            head.is_some_and(|head| head != "do" && !CORE_FORMS.contains(&head))
         }
-    }
-    for used in &scoped.uses {
+    };
+    let is_given = |node: usize| {
+        let place = value_place(tree, node);
+        let call = tree.parent(place);
+        call.is_some_and(|call| tree.children(call)[0] != place && is_an_operator(call))
+    };
+    // The values that a name bound by a `let` brings to such an operator.
+    let mut given = HashSet::new();
+    for used in scoped.uses.iter().filter(|used| is_given(used.node)) {
         let binding = &scoped.bindings[used.binding];
         if scoped.roles[binding.form()].is_let() {
-            given[binding.expression] |= given[used.node];
-            unsure[binding.expression] |= unsure[used.node];
+            given.insert(binding.expression);
         }
     }
-    let mut found = Vec::new();
+    let mut lines = Vec::new();
     let mut end = 0;
-    let mut unsure_end = 0;
-    for (id, role) in scoped.roles.iter().enumerate() {
+    for (node, role) in scoped.roles.iter().enumerate() {
         match role {
-            Role::Fn { .. } if given[id] => end = end.max(scoped.ends[id]),
-            Role::Fn { .. } if unsure[id] => unsure_end = unsure_end.max(scoped.ends[id]),
-            Role::Make(Maker::NewId) if id < end.max(unsure_end) => {
-                let alone =
-                    matches!(&nodes[id].item, Item::Seq { children, .. } if children.len() == 1);
-                if alone && id < end {
-                    found.push(finding("W-HINWEIS-16", nodes[id].line));
-                } else if alone {
-                    scoped.unstated.get_or_insert(RECORD_FINDINGS);
-                }
+            Role::Fn { .. } if is_given(node) || given.contains(&value_place(tree, node)) => {
+                end = end.max(scoped.ends[node]);
+            }
+            Role::Make(Maker::NewId) if node < end && tree.children(node).len() == 1 => {
+                lines.push(tree.nodes()[node].line);
             }
             _ => {}
         }
     }
-    scoped.repeated.append(&mut found);
+    for line in lines {
+        scoped.found("W-HINWEIS-16", line);
+    }
 }

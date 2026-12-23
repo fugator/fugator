@@ -240,6 +240,11 @@ impl<'a> Tree<'a> {
         self.leaf(*children.first()?)
     }
 
+    /// The bracket a node stands in; none on the top level.
+    pub(crate) fn parent(&self, node: usize) -> Option<usize> {
+        self.nodes[node].parent
+    }
+
     /// What stands in a round bracket.
     pub(crate) fn call_of(&self, node: usize) -> Option<&[usize]> {
         self.entries(node, Bracket::Round)

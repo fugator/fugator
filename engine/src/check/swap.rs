@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::Checker;
-use super::types::{ShapeKind, Type};
+use super::types::{Name, Type};
 use crate::scope::{Declared, Role, Scoped};
 
 /// How deep and how large a type may be that the engine writes; a swap stops at a cell of another.
@@ -87,7 +87,7 @@ impl Written {
 impl Checker<'_, '_> {
     /// The type of each expression whose value a cell can hold or a name can have, or which gives an
     /// output its type, by its node; none where it is not known. And those of them that lie on the GPU.
-    pub(super) fn held(&mut self) -> (HashMap<usize, Written>, HashSet<usize>) {
+    pub(super) fn held_types(&mut self) -> (HashMap<usize, Written>, HashSet<usize>) {
         let bindings = self.scoped.bindings.iter().map(|of| of.expression);
         let roles = self.scoped.roles.iter().enumerate();
         let unnamed = roles.filter(|(_, role)| {
@@ -112,52 +112,36 @@ impl Checker<'_, '_> {
             .collect();
         let (mut out, mut on_the_gpu) = (HashMap::new(), HashSet::new());
         for node in nodes {
-            let mut written = Written::default();
-            if self.holds_a_raster(node) {
+            let of = self.typ(node);
+            if self.types.holds_a_raster(of) {
                 on_the_gpu.insert(node);
             }
-            if let Some(of) = self.known[node].given.any_type()
-                && self.write(of, 0, &mut written).is_some()
-            {
+            let mut written = Written::default();
+            if self.write(of, 0, &mut written).is_some() {
                 out.insert(node, written);
             }
         }
         (out, on_the_gpu)
     }
 
-    /// Whether what this expression gives is a raster or another value on the GPU, or a collection of
-    /// such.
-    fn holds_a_raster(&mut self, node: usize) -> bool {
-        self.known[node].given.any_type().is_some_and(|of| {
-            let innermost = self.types.innermost(of);
-            self.types.as_raster(innermost).is_some()
-        })
-    }
-
     fn write(&mut self, of: Type, deep: usize, out: &mut Written) -> Option<()> {
         if deep > DEEPEST || out.parts > LARGEST {
             return None;
         }
-        let of = self.types.now(of);
-        let Type::Made(shape) = of else {
-            // The engine carries no events in a cell.
-            let of = self.as_declared(of)?;
-            return out.plain(self.scoped, &of);
-        };
-        let kind = match self.types.shapes[shape].kind {
-            ShapeKind::Function => {
+        let kind = match self.types.name(of)? {
+            Name::Function => {
                 out.function = true;
                 "Fn"
             }
-            ShapeKind::List => "List",
-            ShapeKind::Pool => "Pool",
-            ShapeKind::Retained => "Retained",
-            // No swap takes a value on the GPU over ([`Checked::held_on_the_gpu`]).
-            ShapeKind::Raster(_) => return None,
+            Name::List => "List",
+            Name::Pool => "Pool",
+            Name::Retained => "Retained",
+            // The engine carries no events in a cell, and takes no value on the GPU over.
+            _ => return out.plain(self.scoped, &self.types.written(of)?),
         };
         out.add("(");
         out.add(kind);
-        for part in self.types.parts(shape).to_vec() {
+        for part in self.types.args(of).to_vec() {
             self.write(part, deep + 1, out)?;
         }
         out.add(")");

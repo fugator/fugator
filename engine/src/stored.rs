@@ -42,12 +42,17 @@ pub(crate) struct Declarations {
     pub(crate) all: Vec<Stored>,
     /// The names that stand in any, also where the rest of it is not written as one.
     pub(crate) names: HashSet<String>,
+    /// The names of those that the walk has met on the top level, and of those whose words have a fault: what
+    /// such a name means is like a hole (FIND-12).
+    pub(crate) written: HashSet<String>,
+    pub(crate) faulty: HashSet<String>,
 }
 
 impl Declarations {
     /// The `Stored` of this name; of two the first (STORE-12).
     pub(crate) fn of(&self, name: &str) -> Option<usize> {
-        self.all.iter().position(|stored| stored.name == name)
+        let found = self.all.iter().position(|stored| stored.name == name);
+        found.filter(|_| !self.faulty.contains(name))
     }
 }
 

@@ -18,7 +18,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::port::Paths;
+use super::events::Paths;
 use super::shown::{Dimensions, Shown, arguments};
 use super::{Kinds, MANY_FINDINGS, Role, Scoped, Target, Use, Walk, finding};
 use crate::Size;
@@ -35,6 +35,9 @@ use crate::reading::{Edge, Filter, Reading};
 /// The reason to stop where no rule says which type a form of rasters takes or gives, or whether
 /// a raster fits where another type may stand.
 pub(crate) const RASTER_TYPES: &str = "types of rasters";
+
+/// The box of the model for other arguments and options than the forms take.
+const SIGNATURES: &str = "raster-signatures";
 
 /// The reason to stop where the model reports something else than a rule on what computes on the
 /// GPU.
@@ -75,25 +78,20 @@ impl<'t, 'a> Walk<'t, 'a> {
         head: &str,
         children: &[usize],
         context: super::Context,
-    ) -> Result<(), &'static str> {
+    ) {
         // Any other number of arguments, and any other option, the types say (box
         // `raster-signatures`).
-        let (args, options, true) = self.options_apart(&children[1..]) else {
-            return Err(RASTER_TYPES);
+        let Some((args, options)) = self.options_apart(&children[1..]) else {
+            return self.nobody_knows(node, SIGNATURES);
         };
-        let first = options.first().map_or(usize::MAX, |&(word, _)| word);
         if let ("texel" | "sample", &[raster, place]) = (head, &args[..])
-            && place < first
+            && let Some(how) = self.reading(head, &options)
         {
-            let how = self.reading(head, &options).ok_or(RASTER_TYPES)?;
             self.out.roles[node] = Role::Texel { raster, place, how };
-            self.children(node, &args, context);
-            return Ok(());
-        }
-        if !options.is_empty() {
-            return Err(RASTER_TYPES);
+            return self.children(node, &args, context);
         }
         self.out.roles[node] = match (head, &args[..]) {
+            _ if !options.is_empty() => return self.nobody_knows(node, SIGNATURES),
             ("rel", &[k]) => Role::Rel(k),
             ("vox", &[x, y, z]) => Role::Vox([x, y, z]),
             ("size-of", &[raster]) => Role::SizeOf(raster),
@@ -102,10 +100,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Role::Generate { size, delegate }
             }
             ("select", &[condition, then, otherwise]) => Role::Select([condition, then, otherwise]),
-            _ => return Err(RASTER_TYPES),
+            _ => return self.nobody_knows(node, SIGNATURES),
         };
         self.children(node, &args, context);
-        Ok(())
     }
 
     /// The edge rule (RASTER-42) and the filter (RASTER-48) that a `texel` or a `sample` writes; none
@@ -132,17 +129,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         Some(how)
     }
 
-    /// How many of the outermost `places` `fn` around the walk are delegates of a `generate`, as
-    /// written there.
-    pub(super) fn delegates_around(&self, places: usize) -> usize {
-        let around = self.fns[..places].iter();
-        around.filter(|f| self.delegates.contains(f)).count()
-    }
-
     /// What the whole program says about its rasters, once the walk has seen it.
     pub(super) fn rasters(&mut self) {
         self.out.not_lifted = self.not_lifted();
-        self.beside_the_unknown();
         let roles = 0..self.out.roles.len();
         let forms: Vec<usize> = roles
             .filter(|&id| matches!(self.out.roles[id], Role::Rel(_) | Role::Generate { .. }))
@@ -206,7 +195,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             .filter(|(_, role)| matches!(role, Role::Island(_) | Role::Source(_)))
             .map(|(id, _)| id)
             .collect();
-        let mut paths = Paths::new(self.tree, &self.out);
+        let mut paths = Paths::new(&self.out);
         let inside = paths.reached(&places);
         if paths.is_large() {
             self.unstated(MANY_FINDINGS);
@@ -248,7 +237,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             let read = match target {
                 Target::Name(used) => self.out.uses[used].node,
-                Target::Expression(k) | Target::Given(k) => k,
+                Target::Expression(k) | Target::Unsaid(k) => k,
             };
             match self.out.shown_raster(read) {
                 Some(Dimensions::Two) => {
@@ -275,16 +264,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn delegate(&mut self, size: usize, delegate: usize) {
         let node = match self.out.roles[delegate] {
             Role::Fn { .. } => delegate,
-            // It has its finding.
-            Role::Broken => return,
+            // Nobody knows what it is.
+            Role::Apart(_) | Role::Hole(_) => return,
             _ => match self.out.expression_of(self.tree, delegate) {
-                Some(node) if matches!(self.out.roles[node], Role::Fn { .. }) => {
-                    let mut inside = self.out.roles[node..self.out.ends[node]].iter();
-                    if inside.any(|role| self.out.is_state(role)) {
-                        self.unstated(GPU_BODIES);
-                    }
-                    node
-                }
+                Some(node) if matches!(self.out.roles[node], Role::Fn { .. }) => node,
                 // What the delegate computes, the text does not show.
                 _ => return self.unstated(RASTER_TYPES),
             },
@@ -320,38 +303,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         let lifted: Vec<(usize, usize)> = lifted
             .filter(|&(call, _)| arguments(self.tree, call).iter().any(of_a_raster))
             .collect();
-        let methods = self.reaching(|_, role| self.calls_a_method(role));
+        let methods = self.out.reaching(|_, role| self.calls_a_method(role));
         if lifted.iter().any(|&(_, defop)| methods[defop]) {
             self.unstated(GPU_BODIES);
         }
-        let stateful = self.reaching(|_, role| state_arises(role));
+        let stateful = self.out.reaching(|_, role| state_arises(role));
         let calls = lifted.iter().filter(|&&(_, defop)| stateful[defop]);
         let each: Vec<usize> = calls.map(|&(call, _)| call).collect();
         self.found_at_each("E-LIFT-02", &each);
-    }
-
-    /// Each `defop` in which something of this kind stands, or in one that it calls or names.
-    fn reaching(&self, what: impl Fn(usize, &Role) -> bool) -> Vec<bool> {
-        let mut callers = vec![Vec::new(); self.out.defops.len()];
-        let mut reaching = vec![false; self.out.defops.len()];
-        let mut todo = Vec::new();
-        for (at, defop) in self.out.defops.iter().enumerate() {
-            let inside = &self.out.roles[defop.node..self.out.ends[defop.node]];
-            for (id, role) in (defop.node..).zip(inside) {
-                if let Role::Call { defop, .. } | Role::Bare { defop, .. } = *role {
-                    callers[defop].push(at);
-                }
-                if what(id, role) {
-                    todo.push(at);
-                }
-            }
-        }
-        while let Some(at) = todo.pop() {
-            if !std::mem::replace(&mut reaching[at], true) {
-                todo.append(&mut callers[at]);
-            }
-        }
-        reaching
     }
 
     fn calls_a_method(&self, role: &Role) -> bool {
@@ -364,7 +323,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// computes on the CPU alone, or a method.
     fn not_lifted(&self) -> Vec<bool> {
         let recursive = |defop: usize| self.out.defops[defop].circle.is_some();
-        self.reaching(|id, role| match *role {
+        self.out.reaching(|id, role| match *role {
             Role::Call { defop, .. } | Role::Bare { defop, .. } => {
                 recursive(defop) || self.calls_a_method(role)
             }
@@ -642,7 +601,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             .filter_map(|body| body.line)
             .collect();
         for line in lines {
-            self.out.findings.push(finding("E-GPU-06", line));
+            self.found("E-GPU-06", line);
         }
     }
 
@@ -696,7 +655,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 continue;
             }
             if self.lies_in(id).is_some_and(|defop| !called[defop]) {
-                self.out.boxed.get_or_insert(UNCALLED);
+                self.open(UNCALLED);
                 continue;
             }
             each.push(id);
@@ -805,21 +764,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.unstated(GPU_BODIES);
         }
         for line in lines {
-            self.out.findings.push(finding("W-KOSTEN-01", line));
-        }
-    }
-
-    /// Stops where a condition with a raster in it may stand in a form that nothing reads, as it is
-    /// not written as its chapter says: the model reports it there too (GPU-30).
-    pub(super) fn conditions_unread(&mut self, node: usize) {
-        let heads = |of: &[&str]| {
-            let mut inside = node..self.out.ends[node];
-            inside.any(|k| self.tree.head(k).is_some_and(|head| of.contains(&head)))
-        };
-        if heads(&["if", "when", "reset-when", "every-when", "match"])
-            && heads(&["generate", "select", "texel", "sample"])
-        {
-            self.unstated(GPU_BODIES);
+            self.found("W-KOSTEN-01", line);
         }
     }
 
@@ -831,14 +776,8 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The same finding in each of these lines, as often as it stands among them.
     fn found_in_each(&mut self, code: &str, each: &[u32]) {
-        let mut lines = HashSet::new();
         for &line in each {
-            let found = finding(code, line);
-            if lines.insert(line) {
-                self.out.findings.push(found);
-            } else {
-                self.out.repeated.push(found);
-            }
+            self.found(code, line);
         }
     }
 }

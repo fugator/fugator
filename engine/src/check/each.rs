@@ -1,95 +1,58 @@
-//! `for-each` (`48-for-each`): the type of its binders (EACH-02, EACH-09), of its key (EACH-21,
-//! EACH-22) and of what it gives (EACH-03), and what is found by the kind and the length of its
-//! collections (COLL-13, COLL-19 to COLL-21, COLL-54, COLL-57, COLL-64).
-//!
-//! The kind of a collection shows in the text or, where it does not, in its type; whether one with
-//! the type of a list is a `Seq`, the question NR-89 asks. How long a collection is that the text
-//! does not write out, the question NR-54 asks.
+//! `for-each` (`48-for-each`): the type of its binders (EACH-02, EACH-09), of its key (EACH-22) and of
+//! what it gives (EACH-03), and what is found by the kind and the length of its collections (COLL-13,
+//! COLL-19 to COLL-21, COLL-54, COLL-57, COLL-64).
 
 use std::collections::HashSet;
 
-use super::later::Later;
-use super::types::{Number, ShapeKind, Type};
-use super::{Checker, Given, NUMBER_OF_FINDINGS, Node, UNSEEN};
+use super::types::{INT, Left, Name, Type, UNIT};
+use super::waiting::Later;
+use super::{Checker, Step};
 use crate::collection::Operation;
 use crate::leaf;
-use crate::scope::{
-    COLLECTION_FINDINGS, Declared, ElementState, GPU_BODIES, Kinds, Parts, RECORD_FINDINGS, Role,
-};
+use crate::scope::{ElementState, Kinds, Role};
 
-/// The reason to stop where a length is not known before the program runs.
-const LENGTH: &str = "NR-54";
+/// The reason to stop where a collection comes out of a call or lies in a value, and may be a `Seq`: the
+/// engine does not follow one there (COLL-69).
+const FOLLOWED: &str = "a Seq that a function passes on";
 
-/// The kind of a collection, as far as the checker knows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    /// The text shows it.
-    Shown(Kinds),
-    /// Only the type shows it.
-    Typed(Kinds),
-    /// Its type is that of a list, and it may be a `Seq`.
-    Open,
-    /// It has a finding, or its type is open.
-    Lost,
-}
-
-impl Kind {
-    fn is(self, kind: Kinds) -> bool {
-        matches!(self, Kind::Shown(k) | Kind::Typed(k) if k == kind)
-    }
-}
+/// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
+/// `64-collections`).
+const DOMAINS: &str = "pool-domains";
 
 impl Checker<'_, '_> {
-    /// The leaf of a binder: an element of its collection (EACH-02), or the index (EACH-09).
-    pub(super) fn check_element(&mut self, id: usize, collection: Option<usize>) -> Node {
-        let line = self.line(id);
-        let Some(collection) = collection else {
-            return Node {
-                given: Given::Typed(Type::Number(self.numbers.group(Some(Number::Int)))),
-                anchor: Some(Number::Int),
-                ..UNSEEN
-            };
+    pub(super) fn enter_each(&mut self, id: usize) {
+        let Role::ForEach {
+            pairs, key, body, ..
+        } = &self.scoped.roles[id]
+        else {
+            unreachable!("the node is a for-each")
         };
-        let of = self.known[collection];
-        // The model does not look at what a `_` stands for.
-        if self.tree.leaf(id) == Some("_")
-            && let Given::Typed(t) = self.now(of.given)
-            && !matches!(t, Type::Var(_) | Type::Unknown)
-            && !self.types.is_collection(t)
-        {
-            self.unstated(COLLECTION_FINDINGS);
-        }
-        let node = self.element_of(self.line(collection), line, of);
-        if let Some(t) = node.given.any_type()
-            && matches!(self.types.innermost(t), Type::Var(_))
-        {
-            self.open_elements.push(id);
-        }
-        node
+        self.steps.push(Step::Leave(id));
+        self.steps.extend(body.iter().rev().map(|&k| Step::Enter(k)));
+        self.steps.extend(key.map(Step::Enter));
+        self.steps.push(Step::Elements(id));
+        let collections = pairs.iter().rev();
+        self.steps.extend(collections.map(|&(_, k)| Step::Enter(k)));
     }
 
-    /// An element that its collection gives no type and something else does: beside a finding, the
-    /// model does not carry that type further, and no rule says so.
-    pub(super) fn elements_fixed_later(&mut self) {
-        if self.faults.is_empty() {
-            return;
-        }
-        // What has a finding beside it may take the type away again, and then nothing says so.
-        let said = self.faults.iter().any(|f| f.code == "E-TYP-01");
-        for id in std::mem::take(&mut self.open_elements) {
-            if let Some(of) = self.now(self.known[id].given).any_type()
-                && match self.types.innermost(of) {
-                    Type::Var(v) => !said && self.types.is_given_up(v),
-                    _ => true,
-                }
-            {
-                self.unstated(COLLECTION_FINDINGS);
+    /// The binders get the elements of their collections (EACH-02), and the index is an `Int` (EACH-09).
+    pub(super) fn elements(&mut self, id: usize) {
+        let Role::ForEach { pairs, index, .. } = &self.scoped.roles[id] else {
+            unreachable!("the node is a for-each")
+        };
+        for &(name, collection) in pairs {
+            if self.bound.contains_key(&name) {
+                let of = self.typ(collection);
+                let element = self.element_type(of, collection, self.line(name));
+                self.bind(name, element);
             }
         }
+        if let Some(index) = *index {
+            self.bind(index, INT);
+        }
     }
 
-    /// A `for-each`: a list of what its body gives, or a pool over a pool (EACH-03).
-    pub(super) fn check_for_each(&mut self, id: usize) -> Node {
+    pub(super) fn leave_each(&mut self, id: usize) -> Type {
         let Role::ForEach {
             pairs, key, body, ..
         } = &self.scoped.roles[id]
@@ -97,161 +60,94 @@ impl Checker<'_, '_> {
             unreachable!("the node is a for-each")
         };
         let line = self.line(id);
-        let (last, before_last) = body.split_last().expect("a body has an expression");
         if let Some(key) = *key {
-            self.key(key);
+            self.soon(Later::Key {
+                of: self.typ(key),
+                node: key,
+            });
         }
-        self.unit_before_last(before_last);
-        let collections: Vec<usize> = pairs.iter().map(|&(_, k)| k).collect();
-        let mut node = self.over(&collections);
-        for &k in key.iter().chain(body) {
-            node.take(self.known[k]);
+        let inner = self.body(body);
+        let last = *body.last().expect("a body has an expression");
+        let element = self.types.var(line);
+        let out = self.types.left(line, Left::Waits);
+        self.types.unify(element, inner);
+        self.soon(Later::Each {
+            first: self.typ(pairs[0].1),
+            inner,
+            element,
+            out,
+            node: id,
+            last,
+        });
+        self.soon(Later::Held {
+            got: inner,
+            node: last,
+            element: Some(element),
+        });
+        out
+    }
+
+    /// What a `for-each` gives: `Unit` where its body does (EFFECT-05), else a collection of the kind of
+    /// the first one (EACH-03), and over a pool one whose elements are of a fixed size (COLL-15).
+    pub(super) fn each(
+        &mut self,
+        first: Type,
+        inner: Type,
+        element: Type,
+        out: Type,
+        node: usize,
+        last: usize,
+    ) {
+        if self.types.now(inner) == UNIT {
+            self.becomes(UNIT, out, node);
+            return;
         }
-        let of = self.known[*last];
-        Self::typed_as(&mut node, of);
-        // Whether it is a list hangs on its first collection.
-        node.applied |= self.known[collections[0]].applied;
-        let first = self.now(self.known[collections[0]].given);
-        let body = self.now(of.given);
-        node.given = match first {
-            // What it gives is known once both its collection and its body are.
-            Given::Typed(collection)
-                if [first, body]
-                    .iter()
-                    .any(|of| matches!(of, Given::Typed(Type::Var(_)))) =>
-            {
-                let result = self.types.var(line);
-                let element = of.given.any_type();
-                let element = element.unwrap_or_else(|| self.given_up(line));
-                self.later.push(Later::Each {
-                    collection,
-                    element,
-                    result,
-                    line,
-                });
-                Given::Typed(result)
-            }
-            given => {
-                let kind = given.any_type().and_then(|t| self.types.as_collection(t));
-                let kind = kind.map_or(ShapeKind::List, |(kind, _)| kind);
-                // What follows from a first collection that is none, no rule says.
-                let sound = matches!(given, Given::Typed(t)
-                    if t == Type::Unknown || self.types.is_collection(t));
-                if kind == ShapeKind::Pool
-                    && let Some(of) = of.given.any_type()
-                {
-                    self.later.push(Later::Fixed { of, line });
-                }
-                // Whether a collection where the body expects a number is also one that the pool
-                // does not carry (COLL-15), no rule says.
-                if kind == ShapeKind::Pool
-                    && matches!(of.given, Given::Spoiled(_))
-                    && self.faults.iter().any(|f| f.code == "E-TYP-06")
-                {
-                    self.unstated(NUMBER_OF_FINDINGS);
-                }
-                match (body, sound) {
-                    (Given::Typed(Type::Unit), true) => Given::Typed(Type::Unit),
-                    (body, _) if body.any_type() == Some(Type::Unit) => {
-                        if !sound && matches!(given, Given::Typed(_)) {
-                            self.unstated(COLLECTION_FINDINGS);
-                        }
-                        Given::Spoiled(Some(Type::Unit))
-                    }
-                    (Given::Typed(t), true) => {
-                        let all = self.types.collection(kind, t);
-                        self.list_or_pool(given.any_type(), all);
-                        Given::Typed(all)
-                    }
-                    (t, _) => {
-                        let t = t.any_type().unwrap_or_else(|| self.given_up(line));
-                        Given::Spoiled(Some(self.types.collection(kind, t)))
-                    }
-                }
+        let kind = self.types.name(first).filter(|_| !self.types.is_any(first));
+        let of = match kind {
+            Some(Name::Pool) => self.types.made(Name::Pool, &[element]),
+            Some(Name::Events) => self.types.made(Name::Events, &[element]),
+            // What a hole gives is a list.
+            None if self.types.is_any(first) => self.types.list(element),
+            Some(Name::List) => self.types.list(element),
+            // It has its finding (COLL-61), and the result has no kind (TYPE-30).
+            _ => {
+                self.give_up(&[out]);
+                return;
             }
         };
-        self.no_function(node.given, node.named, "E-FUNKTION-02", line);
-        node
+        self.becomes(of, out, node);
+        if kind == Some(Name::Pool) {
+            self.fixed_size(inner, last);
+        }
     }
 
     /// The `for-each` whose body is of the type `Unit`: they are, too (EFFECT-05).
-    pub(super) fn each_of_units(&mut self) -> HashSet<usize> {
+    pub(super) fn each_of_units(&self) -> HashSet<usize> {
         let roles = self.scoped.roles.iter().enumerate();
         roles
             .filter(|(_, role)| matches!(role, Role::ForEach { .. }))
             .map(|(id, _)| id)
-            .filter(|&id| self.now(self.known[id].given).any_type() == Some(Type::Unit))
+            .filter(|&id| !self.gives_a_collection(id))
             .collect()
     }
 
-    /// A type that no one looks for, as the expression that would have it has a finding.
-    fn given_up(&mut self, line: u32) -> Type {
-        let t = self.types.var(line);
-        self.types.give_up(t);
-        t
+    /// Whether a `for-each` gives a collection: not where its body gives `Unit` (EACH-03).
+    pub(super) fn gives_a_collection(&self, id: usize) -> bool {
+        let Role::ForEach { body, .. } = &self.scoped.roles[id] else {
+            return false;
+        };
+        let last = *body.last().expect("a body has an expression");
+        self.types.now(self.typ(last)) != UNIT
     }
 
-    /// The expression after `:key`.
-    fn key(&mut self, key: usize) {
-        let line = self.line(key);
-        match self.now(self.known[key].given) {
-            Given::Typed(of) => self.later.push(Later::Key { of, line }),
-            given => {
-                self.passed_over = true;
-                let t = given.any_type();
-                if t.is_some_and(|t| !self.is_a_key(t)) {
-                    self.unstated(NUMBER_OF_FINDINGS);
-                }
-            }
-        }
-    }
-
-    /// Whether values of this type are keys (EACH-21), as far as the type is known.
-    pub(super) fn is_a_key(&mut self, of: Type) -> bool {
-        match self.types.now(of) {
-            Type::Number(group) => self.numbers.kind(group) != Some(Number::Float),
-            Type::String | Type::Id | Type::Var(_) | Type::Unknown => true,
-            Type::Defined(of) => self.is_an_enum_of_keys(of),
-            _ => false,
-        }
-    }
-
-    /// EACH-24: an enum is a key where every part of every payload is one.
-    fn is_an_enum_of_keys(&mut self, of: usize) -> bool {
-        let (mut todo, mut seen) = (vec![of], HashSet::from([of]));
-        while let Some(of) = todo.pop() {
-            let Parts::Enum(cases) = &self.scoped.types[of].parts else {
-                return false;
-            };
-            for part in cases.iter().flatten() {
-                match part {
-                    Declared::Int | Declared::String | Declared::Id => {}
-                    Declared::Named(of) if seen.insert(*of) => todo.push(*of),
-                    Declared::Named(_) => {}
-                    // The definition has the finding (TYPE-09).
-                    Declared::Untyped => self.unstated(RECORD_FINDINGS),
-                    _ => return false,
-                }
-            }
-        }
-        true
-    }
-
-    /// What is found by the kinds and the lengths of the collections.
+    /// What is found by the kinds and the lengths of the collections, once every type is known.
     pub(super) fn each_by_kind(&mut self) {
         let scoped = self.scoped;
-        if !scoped
-            .roles
-            .iter()
-            .any(|r| matches!(r, Role::ForEach { .. }))
-        {
+        let is_one = |role: &Role| matches!(role, Role::ForEach { .. });
+        if !scoped.roles.iter().any(is_one) {
             return;
         }
         let lengths = self.lengths();
-        // Which findings a rule has given and whether it stopped at a question: in what order, no
-        // rule says.
-        let mut found = [false; 4];
-        let mut open = [false; 4];
         for (id, role) in scoped.roles.iter().enumerate() {
             let Role::ForEach {
                 pairs, key, wrap, ..
@@ -260,179 +156,112 @@ impl Checker<'_, '_> {
                 continue;
             };
             let line = self.line(id);
-            let kinds: Vec<Kind> = pairs.iter().map(|&(_, k)| self.kind_of_a(k)).collect();
-            let pool = |kind: &Kind| kind.is(Kinds::POOL);
-            let gpu_pool = |kind: &Kind| kind.is(Kinds::GPU_POOL);
-            if self.gpu_pool_unseen(pairs[0].1) {
-                self.unstated(GPU_BODIES);
-            }
+            let first = pairs[0].1;
+            let shown: Vec<Option<Kinds>> =
+                pairs.iter().map(|&(_, k)| self.kinds[k].only()).collect();
+            let known: Vec<Option<Kinds>> = pairs
+                .iter()
+                .zip(&shown)
+                .map(|(&(_, k), of)| of.or_else(|| self.kind_by_type(k)))
+                .collect();
             if key.is_some() {
-                match kinds[0] {
-                    Kind::Open => {
-                        open[0] = true;
-                        let reason = self.may_be_a_seq(pairs[0].1);
-                        self.stops_later(reason);
-                    }
-                    Kind::Lost => self.beside_a_finding(pairs[0].1),
-                    kind if kind.is(Kinds::SEQ) => {
-                        found[0] = true;
-                        self.found("E-SAMMLUNG-06", line);
-                    }
-                    kind if kind.is(Kinds::POOL) => {
-                        found[0] = true;
-                        self.found("E-SAMMLUNG-03", line);
-                    }
-                    // GPU-26.
-                    kind if kind.is(Kinds::GPU_POOL) => {
-                        found[0] = true;
-                        self.found("E-GPU-01", line);
-                    }
-                    _ => {}
+                self.at_a_key(id, first, shown[0], known[0]);
+            }
+            let count = |of: &[Option<Kinds>], kind: Kinds| {
+                of.iter().filter(|&&of| of == Some(kind)).count()
+            };
+            let (pools, on_the_gpu) =
+                (count(&known, Kinds::POOL), count(&known, Kinds::GPU_POOL));
+            if pools > 1 {
+                self.found_there("E-SAMMLUNG-04", line);
+            }
+            // GPU-38 asks what the text shows.
+            let shown_there = count(&shown, Kinds::GPU_POOL);
+            if shown_there > 0 && shown_there + count(&shown, Kinds::POOL) > 1 {
+                self.found_there("E-GPU-10", line);
+            }
+            let beside = count(&shown, Kinds::LIST) + count(&shown, Kinds::SEQ);
+            if pools + on_the_gpu > 0 && beside > 0 {
+                self.found_there("E-SAMMLUNG-05", line);
+            }
+            let fixed: Vec<Option<u64>> = pairs.iter().map(|&(_, k)| lengths[k]).collect();
+            let shows_a_pool = shown_there + count(&shown, Kinds::POOL) > 0;
+            if pairs.len() > 1 && !wrap && !shows_a_pool {
+                let of: HashSet<u64> = fixed.iter().copied().flatten().collect();
+                if of.len() > 1 {
+                    self.found_there("W-HINWEIS-05", line);
                 }
             }
-            if kinds.len() > 1 {
-                for (&(_, k), &kind) in pairs.iter().zip(&kinds) {
-                    match kind {
-                        Kind::Open => {
-                            open[1] = true;
-                            let reason = self.may_be_a_seq(k);
-                            self.stops_later(reason);
-                        }
-                        Kind::Lost => self.beside_a_finding(k),
-                        _ => {}
-                    }
-                }
-                let pools = kinds.iter().filter(|&kind| pool(kind)).count();
-                if pools > 1 {
-                    found[1] = true;
-                    self.found("E-SAMMLUNG-04", line);
-                }
-                let on_the_gpu = kinds.iter().filter(|&kind| gpu_pool(kind)).count();
-                // GPU-38.
-                if on_the_gpu > 0 && on_the_gpu + pools > 1 {
-                    found[1] = true;
-                    self.found("E-GPU-10", line);
-                }
-                let pools = pools + on_the_gpu;
-                if pools > 0 && pools < kinds.len() {
-                    let pool = |kind: &Kind| pool(kind) || gpu_pool(kind);
-                    let shown = |kind: &Kind| matches!(kind, Kind::Shown(_)) && !pool(kind);
-                    // COLL-21 speaks of a list, whether the text shows it or the type.
-                    if !kinds.iter().any(shown) {
-                        self.unstated(COLLECTION_FINDINGS);
-                    }
-                    found[1] = true;
-                    self.found("E-SAMMLUNG-05", line);
-                }
-            }
-            let shown_pool = |kind: &Kind| matches!(kind, Kind::Shown(of) if [Kinds::POOL, Kinds::GPU_POOL].contains(of));
-            let known: Vec<Option<u64>> = pairs.iter().map(|&(_, k)| lengths[k]).collect();
-            if kinds.len() > 1 && !wrap && !kinds.iter().any(shown_pool) {
-                if known.contains(&None) {
-                    open[2] = true;
-                    self.stops_later(LENGTH);
-                } else if known.iter().any(|&length| length != known[0]) {
-                    found[2] = true;
-                    self.found("W-HINWEIS-05", line);
-                }
-            }
-            if key.is_none() && known.contains(&None) && !shown_pool(&kinds[0]) {
-                match scoped.state_of_elements[id] {
-                    ElementState::None => {}
-                    // COLL-57 and EACH-39 do not name a bare name, FN-16 no state.
-                    ElementState::Named => self.unstated(COLLECTION_FINDINGS),
-                    ElementState::Some => {
-                        open[3] = true;
-                        self.stops_later(LENGTH);
-                    }
-                }
-            }
-        }
-        if found.iter().zip(&open).any(|(&found, &open)| found && open) {
-            self.unstated(COLLECTION_FINDINGS);
-        }
-    }
-
-    /// The kind of a collection does not show, as it has a finding: whether another one follows
-    /// from its kind, no rule says.
-    fn beside_a_finding(&mut self, collection: usize) {
-        if let Given::Spoiled(Some(t)) = self.now(self.known[collection].given)
-            && (matches!(t, Type::Var(_)) || self.types.is_collection(t))
-        {
-            self.unstated(NUMBER_OF_FINDINGS);
-        }
-    }
-
-    fn kind_of_a(&mut self, collection: usize) -> Kind {
-        if let Some(kind) = self.kinds()[collection].only() {
-            return Kind::Shown(kind);
-        }
-        // In a field a `Seq` is stored as a list (COLL-08).
-        let path = self
-            .tree
-            .leaf(collection)
-            .is_some_and(|text| text.contains('.'));
-        let seqs = self.has_a_seq() && !path;
-        match self.now(self.known[collection].given) {
-            Given::Typed(t) => match self.types.as_collection(t) {
-                Some((ShapeKind::Pool, _)) => match self.lies_on_the_gpu(collection) {
-                    Some(true) => Kind::Typed(Kinds::GPU_POOL),
-                    Some(false) => Kind::Typed(Kinds::POOL),
-                    None => Kind::Lost,
-                },
-                Some((ShapeKind::List, _)) if seqs => Kind::Open,
-                Some((ShapeKind::List, _)) => Kind::Typed(Kinds::LIST),
-                _ => Kind::Lost,
-            },
-            _ => Kind::Lost,
-        }
-    }
-
-    /// Whether the pool here lies on the GPU: as the text shows it, or else where all pools of the
-    /// program lie on one side; the type does not say it (box `pool-domains`).
-    pub(super) fn lies_on_the_gpu(&self, pool: usize) -> Option<bool> {
-        match self.scoped.kinds.get(pool).map(|of| of.if_any()) {
-            Some(Some(of)) => Some(of == Kinds::GPU_POOL),
-            // No pool lies there.
-            None => Some(false),
-            Some(None) => {
-                let mut roles = self.scoped.roles.iter();
-                let on_the_cpu =
-                    |role: &Role| matches!(role, Role::Pool { kind, .. } if !kind.on_the_gpu);
-                (!roles.any(on_the_cpu)).then_some(true)
+            // The state hangs on the index of the element (COLL-57).
+            let is_a_list = matches!(known[0], Some(Kinds::LIST | Kinds::SEQ));
+            if key.is_none()
+                && fixed.contains(&None)
+                && scoped.state_of_elements[id] != ElementState::None
+                && (is_a_list || self.shows_events(first))
+            {
+                self.found_there("W-ZUSTAND-02", line);
             }
         }
     }
 
-    /// Whether a `for-each` goes over a pool that lies on the GPU, or may, and the text does not show
-    /// it: its body is one of the GPU then (GPU-05), and the model does not look at it as one. The same
-    /// where only the text shows one and the types say otherwise.
-    fn gpu_pool_unseen(&mut self, first: usize) -> bool {
-        let shown =
-            self.scoped.kinds.get(first).and_then(|of| of.if_any()) == Some(Kinds::GPU_POOL);
-        let given = self.known[first].given.any_type();
-        let is_one = given.is_some_and(|of| {
-            let of = self.types.now(of);
-            matches!(self.types.as_collection(of), Some((ShapeKind::Pool, _)))
+    /// A `:key` over a collection that has identities of its own, or none.
+    fn at_a_key(&mut self, id: usize, first: usize, shown: Option<Kinds>, known: Option<Kinds>) {
+        let line = self.line(id);
+        match known {
+            Some(Kinds::SEQ) => self.found_there("E-SAMMLUNG-06", line),
+            Some(Kinds::POOL) => self.found_there("E-SAMMLUNG-03", line),
+            // GPU-26 asks what the text shows.
+            Some(Kinds::GPU_POOL) if shown.is_some() => self.found_there("E-GPU-01", line),
+            _ => {}
+        }
+        if shown.is_none() && self.has_a_seq() && !self.is_a_path(first) {
+            self.unstated.get_or_insert(FOLLOWED);
+        }
+    }
+
+    /// The kind of a collection that the text does not show, as far as its type says it. A `Seq` has the
+    /// type of a list (COLL-06).
+    fn kind_by_type(&mut self, collection: usize) -> Option<Kinds> {
+        let of = self.typ(collection);
+        match self.types.name(of).filter(|_| !self.types.is_any(of))? {
+            Name::Pool => {
+                let side = self.side_of_all_pools();
+                if side.is_none() {
+                    self.leave_open(DOMAINS);
+                }
+                side
+            }
+            Name::List => Some(Kinds::LIST),
+            _ => None,
+        }
+    }
+
+    /// Where every pool that the program makes lies.
+    fn side_of_all_pools(&self) -> Option<Kinds> {
+        let mut sides = self.scoped.roles.iter().filter_map(|role| match role {
+            Role::Pool { kind, .. } => Some(Self::lies_there(*kind)),
+            _ => None,
         });
-        match shown {
-            true => self.kinds()[first].only() != Some(Kinds::GPU_POOL),
-            false => is_one && self.lies_on_the_gpu(first) != Some(false),
-        }
+        let first = sides.next()?;
+        sides.all(|side| side == first).then_some(first)
+    }
+
+    /// Whether the pool here lies on the GPU, as the text shows it or as all pools of the program do.
+    pub(super) fn lies_on_the_gpu(&self, pool: usize) -> Option<bool> {
+        let side = self.kinds[pool].only().or_else(|| self.side_of_all_pools());
+        side.map(|side| side == Kinds::GPU_POOL)
     }
 
     /// Whether the program forms a `Seq`.
-    pub(super) fn has_a_seq(&self) -> bool {
+    fn has_a_seq(&self) -> bool {
         self.scoped.roles.iter().any(|role| {
-            let Role::Operation { of, .. } = role else {
-                return false;
-            };
-            matches!(of, Operation::Range | Operation::Bounded)
+            matches!(role, Role::Operation { of, .. }
+                if matches!(of, Operation::Range | Operation::Bounded))
         })
     }
 
-    /// The length of each collection, where the text writes it out (COLL-54).
-    pub(super) fn lengths(&self) -> Vec<Option<u64>> {
+    /// The length of each collection that is fixed before the program runs (COLL-66 to COLL-68).
+    fn lengths(&self) -> Vec<Option<u64>> {
         let scoped = self.scoped;
         let mut of = vec![None; scoped.roles.len()];
         for &id in &scoped.order {
@@ -447,7 +276,14 @@ impl Checker<'_, '_> {
                     [only] => self.tree.leaf(only).and_then(whole),
                     _ => None,
                 },
-                Role::Name(used) if self.tree.leaf(id).is_some_and(|t| !t.contains('.')) => {
+                Role::ForEach { pairs, wrap, .. } if self.gives_a_collection(id) => {
+                    let all: Option<Vec<u64>> = pairs.iter().map(|&(_, k)| of[k]).collect();
+                    all.map(|all| match wrap && !all.contains(&0) {
+                        true => all[0],
+                        false => all.into_iter().min().expect("it has a collection"),
+                    })
+                }
+                Role::Name(used) if !self.is_a_path(id) => {
                     of[scoped.bindings[scoped.uses[*used].binding].expression]
                 }
                 _ => None,

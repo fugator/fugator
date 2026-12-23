@@ -6,7 +6,7 @@
 //! program. The engine reads it behind the program, as one more expression that belongs to no
 //! island, checks both together and computes it before the run begins.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::check::{Checked, NON_FINITE};
 use crate::column::Column;
@@ -39,8 +39,6 @@ pub(crate) struct Sources {
     pub(crate) devices: HashMap<String, (&'static str, usize)>,
     /// The declarations that are written as one, in reading order, and their names.
     pub(crate) declared: Vec<(usize, String)>,
-    /// The lines of the declarations at which the model is not determined.
-    pub(crate) open: HashSet<u32>,
 }
 
 impl Sources {
@@ -73,7 +71,8 @@ pub(crate) struct Control {
     /// The bounds of `:range [lo hi]`.
     pub(crate) bounds: Option<[usize; 2]>,
     pub(crate) slew: Option<usize>,
-    /// It has no word that another package brings.
+    /// The model computes its numbers: it is determined in the declaration, and what stands there is free of
+    /// its surroundings.
     pub(crate) known: bool,
 }
 

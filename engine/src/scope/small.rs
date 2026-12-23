@@ -1,198 +1,199 @@
-//! What is small, and what stands from tick to tick (`71-incremental`): INCR-17 to INCR-21, as far
+//! What is small, and what stands from tick to tick (`71-incremental`): INCR-15 to INCR-21, as far
 //! as a finding rests on it: whether something stands for each element of a `for-each` (COLL-56).
 
 use std::collections::HashSet;
 
-use super::{COLLECTION_FINDINGS, ElementState, Role, Scoped, TOP_LEVEL_FORMS, Walk};
+use super::{Kinds, Role, Walk};
 use crate::collection::Operation;
-use crate::module;
-use crate::part::LIBRARY;
-use crate::read::{Bracket, Item, Tree};
+use crate::leaf::{self, Kind};
+use crate::read::{Bracket, Item};
 
 /// The box of the model where only a call knows which function a value names (INCR-18).
 const INSTANCES: &str = "small-instances";
+/// The box of the model where the work of a form on the GPU may be fixed (INCR-15).
+const GPU_WORK: &str = "gpu-work";
 
-/// What the reading knows of where functions are called.
+/// Where functions are named.
 struct Places {
-    /// The node each node stands in.
-    around: Vec<Option<usize>>,
-    /// For each `defop` where its name stands.
+    /// For each `defop` the leaves of its name.
     defops: Vec<Vec<usize>>,
-}
-
-impl Scoped {
-    /// Whether it is a call of something of the program with the name of an operation over
-    /// collections: the model takes it for the operation, also where a `let` or a `defop` binds the
-    /// name.
-    pub(super) fn is_named_as_an_operation(&self, tree: &Tree<'_>, call: usize) -> bool {
-        let head = match self.roles[call] {
-            Role::Call { .. } | Role::Apply(_) => tree.head(call),
-            _ => None,
-        };
-        head.is_some_and(|head| Operation::of(head).is_some() || head == "list")
-    }
 }
 
 impl Walk<'_, '_> {
     /// For each `for-each` with a `:key` whose body has no state, whether something stands in it
     /// for each element.
     pub(super) fn standing(&mut self) -> Vec<bool> {
-        let nodes = self.tree.nodes();
-        let mut around = vec![None; nodes.len()];
-        for (id, node) in nodes.iter().enumerate() {
-            if let Item::Seq { children, .. } = &node.item {
-                for &child in children {
-                    around[child] = Some(id);
-                }
-            }
-        }
         let mut defops = vec![Vec::new(); self.out.defops.len()];
         for (id, role) in self.out.roles.iter().enumerate() {
-            match (role, &nodes[id].item) {
-                (Role::Call { defop, .. }, Item::Seq { children, .. }) => {
-                    defops[*defop].push(children[0]);
-                }
-                (Role::Bare { defop, .. }, _) => defops[*defop].push(id),
+            match role {
+                Role::Call { defop, .. } => defops[*defop].push(self.tree.children(id)[0]),
+                Role::Bare { defop, .. } => defops[*defop].push(id),
                 _ => {}
             }
         }
-        let places = Places { around, defops };
-        // The model goes over them in the order in which it is through with their collections, and
-        // where one is open it says nothing on those behind it.
-        let mut keyed = Vec::new();
-        for (id, role) in self.out.roles.iter().enumerate() {
-            if let Role::ForEach {
-                pairs,
-                key: Some(_),
-                body,
-                ..
-            } = role
-                && self.out.state_of_elements[id] != ElementState::Some
-            {
-                let last = pairs.last().map_or(id, |&(_, over)| self.out.ends[over]);
-                keyed.push((last, id, body.clone()));
-            }
-        }
-        keyed.sort_unstable_by_key(|&(last, id, _)| (last, id));
-        let mut standing = vec![false; nodes.len()];
-        let mut is_open = false;
-        for (_, id, body) in keyed {
-            if is_open {
-                standing[id] = true;
+        let places = Places { defops };
+        let mut standing = vec![false; self.out.roles.len()];
+        for id in 0..self.out.roles.len() {
+            let Role::ForEach {
+                key: Some(_), body, ..
+            } = &self.out.roles[id]
+            else {
+                continue;
+            };
+            if self.out.state_of_elements[id] || self.out.is_incomplete(self.tree, id) {
                 continue;
             }
-            let stands = self.not_small(&body).and_then(|more| match more {
+            let stands = self.is_not_small(body).and_then(|more| match more {
                 true => self.can_stand(id, &places),
                 false => Ok(false),
             });
-            match stands {
-                Ok(stands) => standing[id] = stands,
-                Err(open) => {
-                    self.out.boxed.get_or_insert(open);
-                    standing[id] = true;
-                    is_open = true;
-                }
-            }
+            standing[id] = stands.unwrap_or_else(|open| {
+                self.open(open);
+                true
+            });
         }
         standing
     }
 
-    /// Whether something computes there that is not small on the CPU: a list that is written out,
-    /// what goes over a collection, and a recursive call (INCR-17, INCR-18). What stands in a `fn`
-    /// computes where the `fn` is called (INCR-20).
-    fn not_small(&mut self, body: &[usize]) -> Result<bool, &'static str> {
+    /// Whether something computes there that is not small: a list that is written out, what goes over a
+    /// collection, and a recursive call (INCR-17, INCR-18). What stands in a `fn` computes where the `fn` is
+    /// called (INCR-20).
+    fn is_not_small(&self, body: &[usize]) -> Result<bool, &'static str> {
         let ends = &self.out.ends;
-        // What is still to be looked at, as ranges of nodes, and the bodies looked at.
-        let ranges = |body: &[usize]| -> Vec<(usize, usize)> {
-            body.iter().rev().map(|&k| (k, ends[k])).collect()
+        // What is still to be looked at, as ranges of nodes, and the functions looked at.
+        let ranges = |nodes: &[usize]| -> Vec<(usize, usize)> {
+            nodes.iter().rev().map(|&k| (k, ends[k])).collect()
         };
         let mut todo = ranges(body);
         let mut seen = HashSet::new();
-        let mut unknown = false;
         while let Some((id, end)) = todo.pop() {
             if id == end {
                 continue;
             }
             let role = &self.out.roles[id];
-            let after = match role {
-                Role::Fn { .. } => ends[id],
-                _ => id + 1,
+            // The pattern of a branch computes nothing (MATCH-02, FADE-22).
+            let inside: Option<Vec<usize>> = match role {
+                Role::Fn { .. } => Some(Vec::new()),
+                Role::Match { value, branches } => {
+                    Some([*value].into_iter().chain(self.expressions_of(branches)).collect())
+                }
+                Role::Fade {
+                    value,
+                    time,
+                    branches,
+                    ..
+                } => {
+                    let parts = [*value].into_iter().chain(*time);
+                    Some(parts.chain(self.expressions_of(branches)).collect())
+                }
+                _ => None,
             };
-            todo.push((after, end));
-            match role {
-                role if role.is_over_a_collection() => return Ok(true),
-                // Over events, too.
-                Role::Count(_) => return Ok(true),
-                // What nobody knows may be a call that is not small, and the cell of a `prev` of it
-                // that of a name outside.
-                Role::Unknown => unknown |= self.tree.leaf(id).is_none(),
-                Role::PrevOfUnknown { .. } => unknown = true,
-                // The head names a record or a case: no function that the text shows.
-                role if role.is_built() => return Err(INSTANCES),
-                // The model takes the bracket of a branch, or that of its pattern, for a call. Only the
-                // library knows such a one, unless what stands at its head is a word of Fuga.
-                Role::Branch { .. } => {
-                    let head = self.tree.head(id).or_else(|| {
-                        let pattern = *self.call_of(id)?.first()?;
-                        self.tree.head(pattern)
-                    });
-                    if head.is_some_and(module::is_given) {
-                        self.unstated(COLLECTION_FINDINGS);
-                    }
-                    return Err(LIBRARY);
+            match inside {
+                Some(parts) => {
+                    todo.push((ends[id], end));
+                    todo.extend(ranges(&parts));
                 }
-                Role::Broken => match self.tree.head(id) {
-                    Some("for-each") => return Ok(true),
-                    // A form of the top level, or what a name with a prefix computes that nothing
-                    // in the program is.
-                    Some(head) if TOP_LEVEL_FORMS.contains(&head) || module::is_prefixed(head) => {
-                        return Err(LIBRARY);
-                    }
-                    // Whether what stands in a form that is written wrong computes, no rule says.
-                    _ if self.has_brackets(id) => {
-                        self.out.unstated.get_or_insert(COLLECTION_FINDINGS);
-                    }
-                    _ => {}
-                },
-                // A call where a form wants a name or a word: the same holds for what it computes.
-                Role::Other if self.tree.head(id).is_some() => {
-                    self.out.unstated.get_or_insert(COLLECTION_FINDINGS);
-                }
-                Role::Call { .. } | Role::Apply(_) => {
-                    if self.out.is_named_as_an_operation(self.tree, id) {
-                        self.out.unstated.get_or_insert(COLLECTION_FINDINGS);
-                    }
-                    let function = self.function_called(role).ok_or(INSTANCES)?;
-                    let body = match &self.out.roles[function] {
-                        Role::Fn { body, .. } => body,
-                        Role::Defop(defop) if self.out.defops[*defop].circle.is_none() => {
-                            &self.out.defops[*defop].body
-                        }
-                        _ => return Ok(true),
-                    };
-                    if seen.insert(function) {
-                        todo.extend(ranges(body));
-                    }
-                }
-                _ => {}
+                None => todo.push((id + 1, end)),
             }
-        }
-        if unknown {
-            self.unstated(COLLECTION_FINDINGS);
+            let is_over_a_collection = role.is_over_a_collection()
+                || matches!(role, Role::Generate { .. } | Role::Count(_))
+                || matches!(role, Role::Miscalled { .. })
+                    && self.tree.head(id).is_some_and(Self::is_of_collections);
+            if is_over_a_collection {
+                let Some(computed) = self.fixed_on_the_gpu(id)? else {
+                    return Ok(true);
+                };
+                todo.extend(ranges(&computed));
+                continue;
+            }
+            let function = match role {
+                Role::Call { .. } | Role::Apply(_) => self.function_named(id).ok_or(INSTANCES)?,
+                // Which function it is that is wrong, nobody says.
+                Role::Hole(_) if self.leaf(id).is_none() => return Err(INSTANCES),
+                _ => continue,
+            };
+            let body = match &self.out.roles[function] {
+                Role::Fn { body, .. } => body,
+                Role::Defop(defop) if self.out.defops[*defop].circle.is_none() => {
+                    &self.out.defops[*defop].body
+                }
+                _ => return Ok(true),
+            };
+            if seen.insert(function) {
+                todo.extend(ranges(body));
+            }
         }
         Ok(false)
     }
 
-    /// Whether a bracket stands behind the head of the form.
-    fn has_brackets(&self, node: usize) -> bool {
-        let mut behind = self.call_of(node).unwrap_or(&[]).iter().skip(1);
-        behind.any(|&k| self.call_of(k).is_some())
+    /// The expressions of the branches of a `match` or an `xfade`.
+    fn expressions_of(&self, branches: &[usize]) -> Vec<usize> {
+        let branches = branches.iter();
+        branches
+            .filter_map(|&branch| match self.out.roles[branch] {
+                Role::Branch { expression, .. } => Some(expression),
+                _ => None,
+            })
+            .collect()
     }
 
-    /// The function that a call calls: a `defop`, or what a `let` binds to the name, also through
-    /// a name that a `let` binds to another; none where only a call knows it, as at a method.
-    fn function_called(&self, call: &Role) -> Option<usize> {
-        let mut at = call;
+    /// What a form computes for each texel or element where its work on the GPU is fixed (INCR-15): it is
+    /// small where that is.
+    fn fixed_on_the_gpu(&self, id: usize) -> Result<Option<Vec<usize>>, &'static str> {
+        let is_in_a_body = || {
+            let mut bodies = self.out.gpu_bodies.iter();
+            bodies.any(|body| (body.node..self.out.ends[body.node]).contains(&id))
+        };
+        let is_a_pool = |collection: usize| {
+            let kind = self.out.kinds.get(collection).and_then(|kinds| kinds.if_any());
+            kind == Some(Kinds::GPU_POOL)
+        };
+        let is_a_number = |node: usize| {
+            let text = self.leaf(node);
+            text.is_some_and(|text| leaf::kind(text) == Kind::Number)
+        };
+        let delegate = match &self.out.roles[id] {
+            Role::Generate { delegate, .. } => *delegate,
+            Role::Operation {
+                of: Operation::Filter,
+                args,
+                ..
+            } if args.len() > 1 && is_a_pool(args[0]) => args[1],
+            Role::ForEach { pairs, body, .. } if is_a_pool(pairs[0].1) => {
+                return match self.out.state_of_elements[id] {
+                    true => Err(GPU_WORK),
+                    false => Ok(Some(body.clone())),
+                };
+            }
+            Role::Operation {
+                of: Operation::Iterate,
+                args,
+                ..
+            } if args.len() > 2 && is_a_number(args[1]) && is_in_a_body() => args[2],
+            _ if is_in_a_body() => return Err(GPU_WORK),
+            _ => return Ok(None),
+        };
+        let body = |of: &Role| match of {
+            Role::Fn { body, .. } => body.clone(),
+            Role::Defop(defop) => self.out.defops[*defop].body.clone(),
+            _ => Vec::new(),
+        };
+        let role = &self.out.roles[delegate];
+        Ok(Some(match role {
+            Role::Fn { .. } => body(role),
+            Role::Bare { .. } | Role::Name(_) => {
+                let function = self.function_named(delegate).ok_or(INSTANCES)?;
+                body(&self.out.roles[function])
+            }
+            _ => Vec::new(),
+        }))
+    }
+
+    /// The function that the name at the head of a call, or a name alone, means: a `defop`, or what a `let`
+    /// binds to it, also through a name that a `let` binds to another; none where only a call knows it, as at a
+    /// method.
+    fn function_named(&self, node: usize) -> Option<usize> {
+        let mut at = &self.out.roles[node];
         let mut seen = HashSet::new();
         loop {
             let used = match *at {
@@ -222,38 +223,39 @@ impl Walk<'_, '_> {
         let mut todo = vec![node];
         let mut seen = HashSet::new();
         while let Some(node) = todo.pop() {
-            let mut at = places.around[node];
-            let function = loop {
-                match at.map(|k| &self.out.roles[k]) {
-                    None => return Ok(true),
-                    Some(Role::Fn { .. } | Role::Defop(_)) => break at.expect("a node"),
-                    Some(_) => at = places.around[at.expect("a node")],
-                }
+            let mut around = std::iter::successors(self.tree.parent(node), |&k| self.tree.parent(k));
+            let is_a_function = |&k: &usize| match self.out.roles[k] {
+                Role::Fn { .. } => true,
+                // A method of an instance computes where it is written.
+                Role::Defop(_) => self.tree.head(k) == Some("defop"),
+                _ => false,
+            };
+            let Some(function) = around.find(is_a_function) else {
+                return Ok(true);
             };
             if !seen.insert(function) {
                 continue;
             }
-            let named = self.named_at(function, places);
+            let named = self.names_of(function, places);
             if named.is_empty() {
                 return Ok(true);
             }
             let mut called = Vec::new();
             for place in named {
-                match places.around[place].map(|k| (k, &self.tree.nodes()[k].item)) {
-                    Some((
-                        k,
-                        Item::Seq {
-                            bracket: Bracket::Round,
-                            children,
-                        },
-                    )) => {
-                        if children[0] == place {
-                            called.push(place);
-                        } else if !matches!(self.out.roles[k], Role::Operation { .. }) {
-                            return Err(INSTANCES);
-                        }
-                    }
-                    _ => return Err(INSTANCES),
+                let holder = self.tree.parent(place);
+                let is_the_head = holder.is_some_and(|holder| {
+                    matches!(
+                        &self.tree.nodes()[holder].item,
+                        Item::Seq { bracket: Bracket::Round, children } if children[0] == place
+                    )
+                });
+                let is_given_to_one = holder.is_some_and(|holder| {
+                    matches!(self.out.roles[holder], Role::Operation { .. })
+                });
+                match (is_the_head, is_given_to_one) {
+                    (true, _) => called.push(place),
+                    (false, true) => {}
+                    (false, false) => return Err(INSTANCES),
                 }
             }
             todo.extend(called.into_iter().rev());
@@ -263,14 +265,12 @@ impl Walk<'_, '_> {
 
     /// Where a function is named: a `defop` by its name, the `fn` that a `let` binds by the bound
     /// name, any other where it is written.
-    fn named_at(&self, function: usize, places: &Places) -> Vec<usize> {
+    fn names_of(&self, function: usize, places: &Places) -> Vec<usize> {
         if let Role::Defop(defop) = self.out.roles[function] {
             return places.defops[defop].clone();
         }
-        let bound = self
-            .out
-            .bindings
-            .iter()
+        let mut bindings = self.out.bindings.iter();
+        let bound = bindings
             .position(|of| of.expression == function && self.out.roles[of.form].is_let());
         match bound {
             Some(binding) => {
