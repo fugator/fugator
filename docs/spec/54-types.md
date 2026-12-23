@@ -23,7 +23,7 @@ from dataclasses import replace
 class Var:
     """A type that is not known yet."""
     line: int
-    number: object            # only Int or Float may stand for it: a number literal without a point, an operand of + - * / <
+    number: bool              # only Int or Float may stand for it: a number literal without a point, an operand of + - * / <
     use: object = None        # for a use of a name before the name has its type, the Binding; its meaning comes when the uses meet (TYPE-02)
     to: object = None         # the type it stands for, once known
     of: object = None         # at a use of a name, the type in the type of the name that this one is a copy of (copied)

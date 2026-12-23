@@ -501,8 +501,7 @@ def called_elsewhere(defop, name, facts, between, away=False, seen=()):
         return None
     own, names = defop.items[1].text, names_of([b for b in facts.bindings if b.place == defop.path and b.name == name and b.index is not None], facts)
     calls = {id(head): call for call, head in facts.notes.get('calls', [])}
-    given = {arg.path: (call, callee, param) for call, callee in operator_calls(facts) if lies_in(call.path, defop.path)
-             and defop_parts(callee) is not None and param_parts(defop_parts(callee)[1]) is not None for param, arg in passed(call, callee)}
+    given = {arg.path: (call, callee, param) for call, callee in operator_calls(facts) for param, arg in passed(call, callee)}
     for use in facts.uses:
         place = value_place(use.path, facts)
         if not any(use.binding is b for b in names) or let_binding(place, facts) is not None:

@@ -43,3 +43,10 @@ Ebenso, wo die Zahl vorn steht:
 (let [b (max 1.5 true)]
   (mod b 1))
 ```
+
+Was in ihren Argumenten noch offen ist, legt die Rechnung dann nicht fest ([[54-types]]): `x` steht in einem davon neben einer 1 und bleibt offen, und der Aufruf in Zeile 2 bekommt keinen zweiten Befund ([[TYPE-20]]):
+
+```fuga finding=E-TYP-06@1
+(let [f (fn [x] (+ [] (if true x 1)))]
+  (f true))
+```
