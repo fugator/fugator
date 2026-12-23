@@ -33,6 +33,11 @@ Ist die Zahl im Startwert ein `Int` und keine Sammlung, ist das ein Fehler ([[EA
   1)
 ```
 
+```fuga finding=E-TYP-07@1
+(let [x (prev x (vec2 1 (sum 1)))]
+  1)
+```
+
 Mit dem Typ ist der Startwert gültig, und die Werte sind 1, 2, 3, 4:
 
 ```fuga clean value=1,2,3,4

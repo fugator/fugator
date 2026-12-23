@@ -164,7 +164,7 @@ class Typing:
     starts: dict = field(default_factory=dict)              # path of a prev -> the type of its start value, as an earlier round found it (typing)
     next: dict = field(default_factory=dict)                # the same as this round finds it
     cells: list = field(default_factory=list)               # (the prev, type of its start value, of the cell, of what it writes) where the start value names something from outside
-    collections: list = field(default_factory=list)         # the types of which something wants the elements
+    collections: list = field(default_factory=list)         # (the node, the type) of which something wants the elements
     main: object = None                                     # the type of the value of main
     besides: list = field(default_factory=list)             # ([node], line, what) where the types of these nodes must fit together
 
@@ -594,7 +594,7 @@ def settle(t):
         if b not in t.met:
             meet(b, t)
             waiting(t)
-    numbers_are_int(t.collections, t)                     # E-TYP-07 (N23), before a literal beside it is an Int for good
+    numbers_are_int([v for node, v in t.collections], t)  # E-TYP-07 (N23), before a literal beside it is an Int for good
     numbers_are_int([v for node, v in t.literals], t)
     for node, v in t.literals:
         if resolved(v) == FLOAT:
@@ -953,7 +953,9 @@ def type_prev(node, t):
             t.met.add(b)
     waiting(t)
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
-        numbers_are_int([v for n, v in t.literals if lies_in(n.path, start.path)] + open_vars(own), t)     # PREV-08
+        for found in t.collections, t.literals:           # in the order of settle (PREV-08)
+            numbers_are_int([v for n, v in found if lies_in(n.path, start.path)], t)
+        numbers_are_int(open_vars(own), t)
         for v in open_vars(own):
             if not has_function(own):
                 t.report('E-TYP-01', node.line, f'der Startwert {text_of(start)} hat keinen ganzen Typ')
@@ -1037,7 +1039,7 @@ def element_of(collection, node, t, out):
         if whole != ANY:
             t.report('E-TYP-07', node.line, f'{show_type(whole)} ist keine Sammlung')
         t.give_up(out)
-    t.collections.append(collection)
+    t.collections.append((node, collection))
     t.known(collection, check)
     return out
 

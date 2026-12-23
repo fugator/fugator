@@ -315,12 +315,12 @@ def hint_for_time(facts):
     if not tick_names(facts):
         return
     pure = {id(call) for call, cell, read in derived(facts) if cell is None}
-    of_whom = lambda f: (f.line, f.text.split(' liest ')[0])     # the call, and the function the hint is about
-    there = {of_whom(f) for code in ('FN-16', 'FN-17', 'FN-24') for f in RULES[code](facts)}
-    for hints in (hints_at_calls, hints_at_names, hints_at_passing):
-        for f in hints(facts, lambda part: time_where_it_stands(part, facts, pure), bodies_between):
-            if of_whom(f) not in there:
-                yield f
+    ways = (hints_at_calls, hints_at_names, hints_at_passing)     # FN-17, FN-16, FN-24: one hint for a call and a function
+    there = {(call, part) for hints in ways for call, part, _ in hints(facts, lambda part: bit_it_reads(part, facts), contexts_between)}
+    for hints in ways:
+        for call, part, found in hints(facts, lambda part: time_where_it_stands(part, facts, pure), bodies_between):
+            if (call, part) not in there:
+                yield found
 ```
 
 `an` ist in jedem zweiten Tick wahr. Ruft `f` einen Operator auf, der `tick-rate` liest, liest der Operator dort, wo `f` steht, und der Hinweis steht am Aufruf `(f)` in Zeile 4 ([[FN-22]]):

@@ -182,6 +182,22 @@ Ein Salz, das die Kette gibt, ist ein Salz: `random` bekommt hier `p.px`, liest 
 (generate (vox 2 1 1) (fn [p] (* 0.0 (|> p.px (random)))))
 ```
 
+Auch `readback` und `send` sind Glieder: Der Startwert von `readback` hat keinen eigenen Zustand ([[GPU-58]]) und fehlt nicht ([[GPU-49]]), und `p` ist ein Ausgang von `main` ([[PORT-32]]):
+
+```fuga finding=E-REIN-05@2
+(defop z [] -> Float (let [n (+ (prev n 0.0) 1.0)] n))
+(|> (mean (generate (vox 2 1 1) (fn [p] 1.0)) :else 0.0) (readback (z)))
+```
+
+```fuga finding=E-GPU-13@1
+(|> 1.0 (readback))
+```
+
+```fuga clean value=0,1,1
+(|> 1 (send -> p))
+(port main p :init 0)
+```
+
 Ein Wert auf der GPU in einer anderen Island als `main` steht auch in einer Kette für den Prüfer da (Kasten `island-rasters` in [[67-rasters]]):
 
 ```fuga clean open=island-rasters
@@ -238,6 +254,12 @@ def free_binder(vector, value):
 def as_read(node, facts):
     """A chain as the call it writes out; any other node as it stands."""
     return next((whole for chain, whole in facts.notes.get('pipes', []) if chain.path == node.path), node)
+
+
+def written_out(node):
+    """The same where nothing says yet which names are bound."""
+    whole = piped(node, lambda e: e.items[0].text in KERN_FORMS) if is_call(node) and node.items[0].text == '|>' else None
+    return node if whole is None else whole
 
 
 @scanner('|>')

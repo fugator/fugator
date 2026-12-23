@@ -322,7 +322,7 @@ Steht in einem Zweig ein Raster neben einem Wert, dessen Typ der Prüfer dazu ni
 
 Zwei Fallen eines Cues zeigt `check` mit einem Hinweis: wo die Bedingung eines `every-when` im Körper eines `reset-when` Zustand dieses Körpers liest ([[RESET-05]]), und wo die Bedingung eines `reset-when` im Körper eines `every-when` einen Namen von außerhalb dieses Körpers liest ([[EVERY-15]]). Beides gilt auch für die Umschreibungen: für `(every n k)`, dessen Bedingung `(pulse-every n)` zählt ([[EVERY-14]]), und für einen Zweig unter `:inactive :reset`, der für `(reset-when (entered?) k)` steht ([[FADE-25]]). Den Code trägt dieses Kapitel, weil er dafür den Aufrufen eines `defop` und einer Funktion folgt und die Zweige eines `xfade` kennt.
 
-Zum Körper gehören die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest, mit den Namen, die sie binden (`reached` in [[52-defop]]). Was eine Bedingung liest, sucht der Prüfer an ihrem Text und folgt jedem Namen, der im Körper gebunden ist, zu seinem Wert: zum Ausdruck seines `let`, zu dem Wert, den sein Muster trifft, zur Sammlung seines `for-each` und, für einen Parameter, zu dem, was jeder Aufruf im Körper ihm gibt. Einer Funktion folgt er zu ihren Aufrufen über die Namen, an die sie gebunden ist, über die Parameter, denen sie übergeben wird, und über das `let` oder `do`, die Funktion und den `defop`, deren Ergebnis sie ist; als `:key` eines `retain` ruft `retain` sie mit jedem Element auf ([[FADE-42]]). Zum Körper gehört auch jede Funktion, die er so aufruft, mit dem, was sie erreicht. Geht eine Funktion des Programms anders zu ihrem Aufruf, etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek, und stehen im Programm ein `every-when` und ein Reset, hält das Modell an (Kasten `fn-flow`). Was eine Stufe einer Kette bekommt, macht alles, was vor ihr steht ([[DEFOP-31]]). Der Name eines `defop`, eines Records, eines Falls oder einer Methode liest nichts; was ein `defop` an seinen Parametern liest, steht in den Argumenten seines Aufrufs.
+Zum Körper gehören die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest, mit den Namen, die sie binden (`reached` in [[52-defop]]). Was eine Bedingung liest, sucht der Prüfer an ihrem Text und folgt jedem Namen, der im Körper gebunden ist, zu seinem Wert: zum Ausdruck seines `let`, zu dem Wert, den sein Muster trifft, zur Sammlung seines `for-each` und, für einen Parameter, zu dem, was jeder Aufruf im Körper ihm gibt. Einer Funktion folgt er zu ihren Aufrufen über die Namen, an die sie gebunden ist, über die Parameter, denen sie übergeben wird, und über das `let` oder `do`, die Funktion und den `defop`, deren Ergebnis sie ist; als `:key` eines `retain` ruft `retain` sie mit jedem Element auf ([[FADE-42]]). Zum Körper gehört auch jede Funktion, die er so aufruft, mit dem, was sie erreicht. Geht eine Funktion des Programms anders zu ihrem Aufruf, etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek, und stehen im Programm ein `every-when` und ein Reset, hält das Modell an (Kasten `fn-flow`). Was ein Glied einer Kette bekommt, macht alles, was vor ihm steht ([[DEFOP-31]]). Der Name eines `defop`, eines Records, eines Falls oder einer Methode liest nichts; was ein `defop` an seinen Parametern liest, steht in den Argumenten seines Aufrufs.
 
 ```python
 def node_at(path, facts):
@@ -345,6 +345,12 @@ def makes(path, facts):
     """The places whose text makes the value here: the place itself, and for a stage of a chain also what stands before it."""
     chain = next((node for node, whole in facts.notes.get('pipes', []) if node.path == path[:-1]), None)
     return [path] if chain is None else [e.path for e in chain.items[1:] if e.path <= path]
+
+
+def around(path, facts):
+    """The node this one stands in as it is read: a member of a chain in the next, the last in the chain, whose value it gives."""
+    chain = next((node for node, whole in facts.notes.get('pipes', []) if node.path == path[:-1]), None)
+    return node_at(path[:-1] if chain is None or path == chain.items[-1].path else path[:-1] + (path[-1] + 1,), facts)
 
 
 def let_binding(path, facts):
@@ -381,20 +387,20 @@ def calls_of_fn(fn, facts, outer=()):
         q = todo.pop()
         if len(q) < 2:
             return None
-        up = node_at(q[:-1], facts)
+        up = around(q, facts)
         head = up.items[0].text if is_call(up) else None
         if q[-1] == 0 and q[:-1] in calls:
             found.append((q[:-1], [e.path for e in calls[q[:-1]].items[1:]]))
             continue
-        if q[:-1] in keyed:
-            found.append((q[:-1], [up.items[1].path]))           # retain calls the fn at :key with each element (FADE-42)
+        if up.path in keyed:
+            found.append((up.path, [up.items[1].path]))           # retain calls the fn at :key with each element (FADE-42)
             continue
         holder = let_binding(q, facts) or parameter_given(q, facts)
-        last = q[-1] == len(up.items) - 1
+        last = q == up.items[-1].path
         if holder is not None:
             more = [u.path for u in facts.uses if u.binding is holder]
-        elif last and head in ('let', 'do'):
-            more = [q[:-1]]
+        elif last and (head in ('let', 'do') or any(up is chain for chain, whole in facts.notes.get('pipes', []))):
+            more = [up.path]
         elif last and head == 'fn' and up.path not in outer:
             given = calls_of_fn(up, facts, outer + (fn.path,))
             if given is None:
@@ -698,7 +704,7 @@ Der Parameter eines `defop`, in dessen Körper das `every-when` steht, ist ein N
 (defop wende [(g (Fn [] Bool))] -> Int (every-when true (reset-when (g) (zaehler))))
 ```
 
-Ebenso in einer Kette: Eine Stufe bekommt zuerst, was die Kette ihr gibt ([[DEFOP-31]]), und danach, was in ihr steht. Hier geht `(fn [] 1)` an `g`, einmal als Argument der Stufe und einmal als Anfang der Kette; `every-when` und Reset stehen daneben, und kein Hinweis hängt an der Funktion:
+Ebenso in einer Kette: Ein Glied bekommt zuerst, was die Kette ihm gibt ([[DEFOP-31]]), und danach, was in ihm steht. Hier geht `(fn [] 1)` an `g`, einmal als Argument des Glieds und einmal als Anfang der Kette; `every-when` und Reset stehen daneben, und kein Hinweis hängt an der Funktion:
 
 ```fuga clean value=2,3,4,5
 (defop ruf [(x Int) (g (Fn [] Int))] -> Int (+ x (g)))
@@ -718,7 +724,20 @@ Ebenso in einer Kette: Eine Stufe bekommt zuerst, was die Kette ihr gibt ([[DEFO
   (reset-when (= t 2) (|> (fn [] 1) (ruf) (+ (every-when true t)))))
 ```
 
-`c` bekommt hier `(= t 2)` aus der Kette und `k` die 1 aus der Stufe; die Bedingung liest über `c` den Namen `t` von außerhalb des `every-when`:
+Auch der Wert einer Kette darf eine Funktion sein; `g` ist hier der `fn` aus `mk`, und ihn ruft `(g true)`:
+
+```fuga clean value=1,1,1,1
+(let [mk (fn [x] (fn [c] (reset-when c x)))
+      g (|> 1 (mk))]
+  (every-when true (g true)))
+```
+
+```fuga clean value=1,1,1,1
+(let [g (|> (fn [c] (reset-when c 1)) (do))]
+  (every-when true (g true)))
+```
+
+`c` bekommt hier `(= t 2)` aus der Kette und `k` die 1 aus dem Glied; die Bedingung liest über `c` den Namen `t` von außerhalb des `every-when`:
 
 ```fuga finding=W-HINWEIS-14@2 value=1,1,1,1
 (let [t (+ (prev t 0) 1)
@@ -726,7 +745,7 @@ Ebenso in einer Kette: Eine Stufe bekommt zuerst, was die Kette ihr gibt ([[DEFO
   (every-when true (|> (= t 2) (g 1))))
 ```
 
-Was die Kette einer Stufe gibt, macht alles, was davor steht. `x` bekommt in `f` den Wert von `(+ 1)`, und in ihn geht der Zustand von `every` ein; `f` steht im Körper des Resets aus Zeile 3. Der Hinweis steht am `every-when` in Zeile 2 und an dem, für das `every` steht, in Zeile 3:
+Was die Kette einem Glied gibt, macht alles, was davor steht. `x` bekommt in `f` den Wert von `(+ 1)`, und in ihn geht der Zustand von `every` ein; `f` steht im Körper des Resets aus Zeile 3. Der Hinweis steht am `every-when` in Zeile 2 und an dem, für das `every` steht, in Zeile 3:
 
 ```fuga finding=W-HINWEIS-13@2,W-HINWEIS-13@3 value=1,1,1,1
 (defop f [(x Int)] -> Int
@@ -734,7 +753,7 @@ Was die Kette einer Stufe gibt, macht alles, was davor steht. `x` bekommt in `f`
 (reset-when true (|> (every 2 1) (+ 1) (f)))
 ```
 
-Was nach ihr steht, geht nicht in sie ein: `c` bekommt nur `(= 1 2)`, und dass `g` und `t` von außerhalb des `every-when` kommen, betrifft die Bedingung nicht:
+Was nach ihm steht, geht nicht ein: `c` bekommt nur `(= 1 2)`, und dass `g` und `t` von außerhalb des `every-when` kommen, betrifft die Bedingung nicht:
 
 ```fuga clean value=2,3,4,5
 (let [t (+ (prev t 0) 1)
@@ -742,7 +761,7 @@ Was nach ihr steht, geht nicht in sie ein: `c` bekommt nur `(= 1 2)`, und dass `
   (every-when true (|> (= 1 2) (g 1) (+ t))))
 ```
 
-Ein `for-each` als Stufe läuft über den Wert der Kette; `x` kommt aus `[t]`:
+Ein `for-each` als Glied läuft über den Wert der Kette; `x` kommt aus `[t]`:
 
 ```fuga finding=W-HINWEIS-14@4 value=1,1,1,1
 (let [t (+ (prev t 0) 1)]

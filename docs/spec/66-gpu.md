@@ -189,14 +189,19 @@ def behind_names(node, facts, seen=()):
     return node if e is None else behind_names(e, facts, seen + (node.path,))
 
 
-def called_from(place, facts):
-    """The bodies a call at this place reaches, each with the line of the call: of a defop, and of a function a name there
-    stands for, a fn or the bare name of a defop, which is a fn that calls it (FN-05)."""
+def ways_to_bodies(facts):
+    """Each place that reaches a body, with its line: a call of a defop, and a name that stands for a function, a fn or
+    the bare name of a defop, which is a fn that calls it (FN-05)."""
     functions = {fn.path: fn.path for fn, owner in facts.notes.get('fns', [])}
     functions |= {use.path: defop.path for use, defop in bare_operator_names(facts)}
-    named = [(behind_names(node_at(facts, u.path), facts).path, u.line) for u in facts.uses if lies_in(u.path, place)]
-    return ([(defop.path, call.line) for call, defop in operator_calls(facts) if lies_in(call.path, place)]
-            + [(functions[path], line) for path, line in named if path in functions])
+    named = [(u.path, behind_names(node_at(facts, u.path), facts).path, u.line) for u in facts.uses]
+    return ([(call.path, defop.path, call.line) for call, defop in operator_calls(facts)]
+            + [(place, functions[path], line) for place, path, line in named if path in functions])
+
+
+def called_from(place, facts):
+    """The bodies a call at this place reaches, each with the line of the call."""
+    return [(body, line) for at, body, line in ways_to_bodies(facts) if lies_in(at, place)]
 
 
 def calls_of(facts, wanted):
@@ -391,7 +396,7 @@ def scan_readback(node, scope, owner, facts):
     else:
         scan(g, scope, owner, facts)
     facts.note('readbacks', node)
-    facts.note('prevs', PrevNote(node.line, node.path, None, start, False, 'readback'))    # state like a prev (GPU-54, GPU-58)
+    facts.note('prevs', PrevNote(node.line, node.path, g, None, start, False, 'readback'))    # state like a prev (GPU-54, GPU-58)
     for item in node.items[2:]:
         if not is_keyword(item):
             scan(item, scope, owner, facts)

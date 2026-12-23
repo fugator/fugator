@@ -68,6 +68,7 @@ Der Prüfer schreibt zu jedem `prev` auf, worauf es zurückblickt, mit welchem S
 class PrevNote:
     line: int
     place: tuple
+    of: object            # the expression prev looks back at
     target: object        # the Use if prev looks back at a name, else None
     start: object         # the start expression as written, or None
     unclear: bool         # at _ or a field path with no name before its first point: whether that is a name is open
@@ -90,7 +91,7 @@ def scan_prev(node, scope, owner, facts):
     else:
         scan(items[1], scope, owner, facts)
         unclear = is_blank(items[1]) or is_field_path(items[1])
-    facts.note('prevs', PrevNote(node.line, node.path, target, items[2] if len(items) == 3 else None, unclear))
+    facts.note('prevs', PrevNote(node.line, node.path, items[1], target, items[2] if len(items) == 3 else None, unclear))
     for start in items[2:]:
         scan(start, scope, owner, facts)
 

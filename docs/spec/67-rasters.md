@@ -67,9 +67,20 @@ RASTER = Con('?', raster=True)
 def raster_shown(node, facts):
     """What the text shows of a raster here: its dimensions (66-gpu) and the kind of its texels, None for a kind it
     does not show; None where it shows no raster. A value on the GPU is one with no dimension (RASTER-03), except in
-    a GPU body, where every value lies on the GPU."""
+    what runs on the GPU, where every value lies there."""
     dims = shown(node, facts)
-    return (dims, texels_shown(node, facts)) if dims in (2, 3) or dims == 0 and on_top(node, gpu_bodies(facts)) else None
+    return (dims, texels_shown(node, facts)) if dims in (2, 3) or dims == 0 and runs_on_cpu(node.path, facts) else None
+
+
+def runs_on_cpu(path, facts, seen=()):
+    """Does what stands here run on the CPU: outside every GPU body, or in a fn or defop that something there calls (GPU-05)?"""
+    bodies = [(place, line) for place, line in gpu_bodies(facts) if lies_in(path, place)]
+    if not bodies:
+        return True
+    if any(line is None for place, line in bodies):
+        return False
+    body = max((place for place, line in bodies), key=len)
+    return body not in seen and any(runs_on_cpu(site, facts, seen + (body,)) for site, reached, line in ways_to_bodies(facts) if reached == body)
 
 
 def texels_shown(node, facts, seen=()):
@@ -92,6 +103,10 @@ def texels_shown(node, facts, seen=()):
         return None if f is None else texels_shown(fn_parts(f)[1][-1], facts, seen)
     if head in AGGREGATES:                               # over a raster, of the kind of its texels; a count is an Int
         return int if head == 'count' else texels_shown(args[0], facts, seen) if args else None
+    if head == 'pool':
+        return {'Int': int, 'Float': float, 'Bool': bool}.get(text_of(args[0])) if args else None
+    if head in ('append', 'filter', 'texel', 'sample'):  # of the kind of the pool or of the raster they read
+        return texels_shown(args[0], facts, seen) if args else None
     if head in ('if', 'select', 'prev'):
         args = args[1:]
     if head == 'let':
@@ -827,11 +842,38 @@ Neben einem zweiten Wert auf der GPU rechnet es, wenn der Text für beide diesel
   (if true (count ps) (sum a)))
 ```
 
+Die Art zeigt der Text auch an einem Pool, an dem, was `append` und `filter` daraus machen, und an einem Texel:
+
+```fuga clean value=gpu[2.0]
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.0))]
+  (if true (sum (filter ps (fn [x] true))) (sum ps)))
+```
+
+```fuga clean value=gpu[1.0]
+(let [r (generate (vox 2 1 1) (fn [p] 1.0))]
+  (if true (texel r (ivec3 0 0 0)) (sum r)))
+```
+
 In einem GPU-Körper liegt jeder Wert auf der GPU, auch die `0.0`:
 
 ```fuga clean value=2x1[0.5;0.0] size=2x1
 (let [a (generate (rel 1.0) (fn [p] 0.5))]
   (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (mean a :else 0.0) 0.0))))
+```
+
+Ebenso in einer Funktion, die nur ein GPU-Körper aufruft ([[GPU-05]]); ruft auch die CPU sie auf, hält das Modell an:
+
+```fuga clean value=2x1x1[0;0]
+(let [ps (pool Int :capacity 2)
+      f (fn [x] (if x (count ps) 0))]
+  (generate (vox 2 1 1) (fn [p] (f true))))
+```
+
+```fuga clean open=raster-signatures
+(let [ps (pool Int :capacity 2)
+      f (fn [x] (if x (count ps) 0))
+      r (generate (vox 2 1 1) (fn [p] (f true)))]
+  (f true))
 ```
 
 Ebenso, wo der Delegate das Ergebnis eines Aufrufs ist: Welche Texel er gibt, zeigt der Text nicht:
