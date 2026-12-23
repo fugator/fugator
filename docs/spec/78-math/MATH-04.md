@@ -38,11 +38,12 @@ Ebenso der Körper eines `for-each` über einen GPU-Pool:
 
 Der Körper eines eigenen Operators, der ein Bild oder ein Volumen nimmt, ist kein GPU-Körper: Geliftet wird nur, was über Texel-Typen geschrieben ist ([[RASTER-31]]). Dort steht `paper-grain` ohne Fehler, ebenso, was eine Liste anlegt. So rechnen beide Programme:
 
-```fuga clean size=2x2
+```fuga clean value=2x2[0.75;0.75|0.75;0.75] size=2x2
 (defop korn [(b (Texture Color))] -> (Texture Color) (paper-grain b 0.5))
 (let [bild (draw (mesh [(vec2 -4.0 -4.0) (vec2 8.0 -4.0) (vec2 -4.0 8.0)])
-                 :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]
-  (korn bild))
+                 :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+      k (korn bild)]
+  k.r)
 ```
 
 ```fuga clean value=2

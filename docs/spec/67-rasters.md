@@ -770,4 +770,4 @@ Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht f�
 ## Was das Modell noch nicht enth채lt
 
 > [!missing] raster-signatures
-> Angaben, die kein Text nennt: ein Schl체sselwort, das eine Form dieses Kapitels nicht kennt, eine andere Randregel als `:clamp`, `:wrap` und `:zero` ([[RASTER-42]]), ein anderer Filter als `:nearest` ([[RASTER-61]]) und an `readback` eine Angabe, die [[66-gpu]] nicht nennt. Welcher Fehler das ist, sagt kein entschiedener Text (offene Frage 2 im Dokument des Pakets von [[ADR-0111]]). Dazu `:format`: [[RASTER-50]] nennt es, aber nicht, welche Formate es gibt. Das Modell h채lt an ihnen an.
+> Angaben, die kein Text nennt: ein Schl체sselwort, das eine Form dieses Kapitels nicht kennt, eine andere Randregel als `:clamp`, `:wrap` und `:zero` ([[RASTER-42]]), ein anderer Filter als `:nearest` ([[RASTER-61]]) und an `readback` eine Angabe, die [[66-gpu]] nicht nennt. Welcher Fehler das ist, sagt kein entschiedener Text; es ist eine eigene Frage, die auch `:domain`, `:overflow` und `:read` betrifft ([[ADR-0111]]). Dazu `:format`: [[RASTER-50]] nennt es, aber nicht, welche Formate es gibt. Das Modell h채lt an ihnen an.

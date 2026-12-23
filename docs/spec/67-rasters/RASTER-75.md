@@ -52,12 +52,13 @@ Mit `:filter :nearest` filtert `sample` nicht, mit `derive` schreibt das Program
 
 Ebenso bei einer Instanz eines anderen Interface:
 
-```fuga clean size=2x1
+```fuga clean value=gpu[1.0] size=2x1
 (defrecord Ton (h Float) (s Float))
 (definterface Hell [t] (hell [(a t)] -> Float))
 (instance Hell Ton (hell [a] a.h))
-(let [r (generate (rel 1.0) (fn [p] (Ton :h 0.9 :s 1.0)))]
-  (sample r (vec2 0.5 0.5)))
+(let [r (generate (rel 1.0) (fn [p] (Ton :h 0.9 :s 1.0)))
+      ton (sample r (vec2 0.5 0.5))]
+  ton.s)
 ```
 
 ## Modell
