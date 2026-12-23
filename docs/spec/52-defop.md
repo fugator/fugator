@@ -325,14 +325,14 @@ Zum Körper einer Form gehören für manche Regeln auch die Operatoren, die er a
 
 ```python
 def reached(places, facts):
-    """These places and the bodies of the defop they call and of the fn whose names they read, also through those."""
+    """These places and the bodies of the defop they call or name and of the fn whose names they read, also through those."""
     named = [(node, owner) for node, owner in facts.notes.get('fns', []) if owner is not None]
     todo, seen = list(places), []
     while todo:
         p = todo.pop()
         if p not in seen:
             seen.append(p)
-            todo += [defop.path for call, defop in operator_calls(facts) if lies_in(call.path, p)]
+            todo += [defop.path for call, defop in calls_and_names(facts) if lies_in(call.path, p)]
             todo += [node.path for node, owner in named for u in facts.uses if u.binding is owner and lies_in(u.path, p)]
     return seen
 ```
@@ -433,30 +433,42 @@ def passed(call, defop):
     return pairs + [(words[w.text], a) for w, a in zip(rest[::2], rest[1::2]) if is_keyword(w) and w.text in words]
 
 
+def let_binding(path, facts):
+    """The name a let binds to the expression at this path, or None."""
+    return next((b for frame in facts.notes.get('lets', []) for b in frame.bindings
+                 if b.place + (1, 2 * b.index + 1) == path), None)
+
+
+def names_of(bindings, facts):
+    """These names and each name a let binds to one of them, also through further names."""
+    names = list(bindings)
+    for name in names:
+        names += [b for b in (let_binding(u.path, facts) for u in facts.uses if u.binding is name) if b is not None]
+    return names
+
+
 def called_elsewhere(defop, name, facts, between, away=False, seen=()):
     """The way on which the parameter of this name is called in another context than the body of the defop, through the
-    defops it is passed on to, as a text; None if there is none. away: the way here went through another context; then
-    also what may call it out of sight counts, such as a name a let binds to it or an operator of the library."""
+    names a let binds to it and the defops it is passed on to, as a text; None if there is none. An operator of the
+    library, or what else gets it, counts as calling it there (FN-23). away: the way here went through another context."""
     if (id(defop), name, away) in seen:
         return None
-    own = defop.items[1].text
-    there = lambda call: ' in einem anderen Kontext' if between(defop, call, facts) else ''
-    for call, head in facts.notes.get('calls', []):
-        if (head.name == name and lies_in(call.path, defop.path) and head.binding is not None and head.binding.place == defop.path
-                and (away or there(call))):
-            return f'{own} ruft {name} in Zeile {call.line}{there(call)} auf'
-    uses, given = {u.path: u for u in facts.uses if u.binding is not None and u.binding.place == defop.path and u.name == name}, []
-    for call, callee in operator_calls(facts):
-        if lies_in(call.path, defop.path) and defop_parts(callee) is not None and param_parts(defop_parts(callee)[1]) is not None:
-            for param, arg in passed(call, callee):
-                if arg.path in uses:
-                    given.append(arg.path)
-                    rest = called_elsewhere(callee, param, facts, between, away or there(call) != '', seen + ((id(defop), name, away),))
-                    if rest is not None:
-                        return f'{own} übergibt {name} in Zeile {call.line}{there(call)} an {callee.items[1].text}, {rest}'
-    heads = {id(head) for call, head in facts.notes.get('calls', [])}
-    return next((f'{own} gibt {name} in Zeile {u.line} weiter' for path, u in uses.items()
-                 if away and id(u) not in heads and path not in given), None)
+    own, names = defop.items[1].text, names_of([b for b in facts.bindings if b.place == defop.path and b.name == name and b.index is not None], facts)
+    calls = {id(head): call for call, head in facts.notes.get('calls', [])}
+    given = {arg.path: (call, callee, param) for call, callee in operator_calls(facts) if lies_in(call.path, defop.path)
+             and defop_parts(callee) is not None and param_parts(defop_parts(callee)[1]) is not None for param, arg in passed(call, callee)}
+    for use in facts.uses:
+        if not any(use.binding is b for b in names) or let_binding(use.path, facts) is not None:
+            continue
+        call, callee, param = given.get(use.path, (calls.get(id(use), use), None, None))
+        there = ' in einem anderen Kontext' if between(defop, call, facts) else ''
+        if callee is not None:
+            rest = called_elsewhere(callee, param, facts, between, away or there != '', seen + ((id(defop), name, away),))
+            if rest is not None:
+                return f'{own} übergibt {name} in Zeile {call.line}{there} an {callee.items[1].text}, {rest}'
+        elif away or there:
+            return f'{own} {"ruft" if id(use) in calls else "gibt"} {name} in Zeile {call.line}{there} {"auf" if id(use) in calls else "weiter"}'
+    return None
 
 
 def hints_at_passing(facts, reads, between):

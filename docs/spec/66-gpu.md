@@ -165,13 +165,13 @@ AGGREGATED.append(shows_raster)
 Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop` und den einer Funktion, für die ein Name in ihm steht, ob ein `let` in ihm oder außerhalb ihn bindet und über wie viele Namen: eines `fn` oder des `defop`, dessen bloßer Name sie ist ([[FN-05]]). Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
 
 ```python
-GPU_BODIES = []           # functions(facts) giving (the place of a GPU body, the line of a call to report at, or None) (chapter 67)
+GPU_BODIES = []           # functions(facts) giving (the place of a GPU body, the line of a call to report at, or None, the place that takes it to the GPU) (chapter 67)
 
 
 def gpu_bodies(facts):
     """The GPU bodies and what a call in one reaches: (the place of a body, the line of the call in a GPU body through
     which it is reached, None in a GPU body itself)."""
-    found = [entry for hook in GPU_BODIES for entry in hook(facts)]
+    found = [(body, line) for hook in GPU_BODIES for body, line, at in hook(facts)]
     todo = list(found)
     while todo:
         place, line = todo.pop()
@@ -189,19 +189,14 @@ def behind_names(node, facts, seen=()):
     return node if e is None else behind_names(e, facts, seen + (node.path,))
 
 
-def ways_to_bodies(facts):
-    """Each place that reaches a body, with its line: a call of a defop, and a name that stands for a function, a fn or
-    the bare name of a defop, which is a fn that calls it (FN-05)."""
+def called_from(place, facts):
+    """The bodies a call at this place reaches, each with the line of the call: of a defop, and of a function a name there
+    stands for, a fn or the bare name of a defop, which is a fn that calls it (FN-05)."""
     functions = {fn.path: fn.path for fn, owner in facts.notes.get('fns', [])}
     functions |= {use.path: defop.path for use, defop in bare_operator_names(facts)}
-    named = [(u.path, behind_names(node_at(facts, u.path), facts).path, u.line) for u in facts.uses]
-    return ([(call.path, defop.path, call.line) for call, defop in operator_calls(facts)]
-            + [(place, functions[path], line) for place, path, line in named if path in functions])
-
-
-def called_from(place, facts):
-    """The bodies a call at this place reaches, each with the line of the call."""
-    return [(body, line) for at, body, line in ways_to_bodies(facts) if lies_in(at, place)]
+    named = [(behind_names(node_at(facts, u.path), facts).path, u.line) for u in facts.uses if lies_in(u.path, place)]
+    return ([(defop.path, call.line) for call, defop in operator_calls(facts) if lies_in(call.path, place)]
+            + [(functions[path], line) for path, line in named if path in functions])
 
 
 def calls_of(facts, wanted):
@@ -228,7 +223,7 @@ def on_top(node, bodies):
 
 def pool_bodies(facts):
     """The body of a for-each over a pool on the GPU is a GPU body (GPU-05)."""
-    return [(b.path, None) for node in facts.notes.get('for-eachs', [])
+    return [(b.path, None, b.path) for node in facts.notes.get('for-eachs', [])
             if kinds_in(node, facts)[0] == 'gpu-pool' for b in each_parts(node)[2]]
 
 

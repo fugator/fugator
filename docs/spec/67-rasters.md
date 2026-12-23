@@ -7,6 +7,7 @@ needs:
   - "[[56-records]]"
   - "[[58-match]]"
   - "[[59-interfaces]]"
+  - "[[63-transitions]]"
   - "[[66-gpu]]"
 ---
 # Raster
@@ -73,14 +74,20 @@ def raster_shown(node, facts):
 
 
 def runs_on_cpu(path, facts, seen=()):
-    """Does what stands here run on the CPU: outside every GPU body, or in a fn or defop that something there calls (GPU-05)?"""
-    bodies = [(place, line) for place, line in gpu_bodies(facts) if lies_in(path, place)]
-    if not bodies:
-        return True
-    if any(line is None for place, line in bodies):
-        return False
-    body = max((place for place, line in bodies), key=len)
-    return body not in seen and any(runs_on_cpu(site, facts, seen + (body,)) for site, reached, line in ways_to_bodies(facts) if reached == body)
+    """Does what stands here run on the CPU: outside every body, or in a fn or defop that something there calls or gets,
+    other than what takes it to the GPU (GPU-05)?"""
+    bodies = {body: [] for body, line in gpu_bodies(facts)}      # the body of a loop over a pool on the GPU has no name
+    bodies |= {fn.path: [fn] for fn, owner in facts.notes.get('fns', [])}
+    bodies |= {defop.path: [use for use, d in bare_operator_names(facts) if d is defop] for defop, b in facts.notes.get('defops', [])}
+    around = max((b for b in bodies if lies_in(path, b) and path != b), key=len, default=None)
+    if around is None or around in seen:
+        return around is None
+    places = [call.path for call, defop in operator_calls(facts) if defop.path == around]
+    for value in bodies[around]:
+        calls, elsewhere = goes_to(value, facts)
+        places += [call for call, args in calls] + elsewhere
+    to_gpu = [at for hook in GPU_BODIES for body, line, at in hook(facts)]
+    return any(place not in to_gpu and runs_on_cpu(place, facts, seen + (around,)) for place in places)
 
 
 def texels_shown(node, facts, seen=()):
@@ -471,8 +478,8 @@ def takes_raster(defop):
 
 def raster_bodies(facts):
     """The delegates of generate, and the bodies of the defop a call lifts over a value on the GPU (GPU-05)."""
-    return ([(delegate_of(n, facts).path, None) for n in facts.notes.get('generate', []) if len(n.items) > 2]
-            + [(defop.path, call.line) for call, defop in operator_calls(facts)
+    return ([(delegate_of(n, facts).path, None, n.items[2].path) for n in facts.notes.get('generate', []) if len(n.items) > 2]
+            + [(defop.path, call.line, call.path) for call, defop in operator_calls(facts)
                if any(isinstance(shown(a, facts), int) for a in call.items[1:]) and not takes_raster(defop)])
 
 
@@ -874,6 +881,75 @@ Ebenso in einer Funktion, die nur ein GPU-Körper aufruft ([[GPU-05]]); ruft auc
       f (fn [x] (if x (count ps) 0))
       r (generate (vox 2 1 1) (fn [p] (f true)))]
   (f true))
+```
+
+Der Prüfer folgt der Funktion dabei über weitere Namen, ein `let`, das sie ergibt, und den Parameter eines `defop`:
+
+```fuga clean value=2x1x1[0;0]
+(let [ps (pool Int :capacity 2)
+      f (let [] (fn [x] (if x (count ps) 0)))
+      g f]
+  (generate (vox 2 1 1) (fn [p] (g true))))
+```
+
+```fuga clean value=2x1x1[0;0]
+(defop zeichne [(g (Fn [Bool] Int))] -> Int
+  (generate (vox 2 1 1) (fn [p] (g true))))
+(let [ps (pool Int :capacity 2)]
+  (zeichne (fn [x] (if x (count ps) 0))))
+```
+
+```fuga clean open=raster-signatures
+(defop nimm [(g (Fn [Bool] Int))] -> Int (g true))
+(let [ps (pool Int :capacity 2)]
+  (nimm (fn [x] (if x (count ps) 0))))
+```
+
+Ist dieselbe Funktion der Delegate von `generate` und ruft auch die CPU sie auf, hält es ebenso an; ein Operator auf der CPU, dem sie gegeben ist, ruft sie dort auf ([[FN-23]]):
+
+```fuga clean value=2x1x1[0;0]
+(let [ps (pool Int :capacity 2)
+      f (fn [p] (if true (count ps) 0))]
+  (generate (vox 2 1 1) f))
+```
+
+```fuga clean open=raster-signatures
+(let [ps (pool Int :capacity 2)
+      f (fn [p] (if true (count ps) 0))
+      r (generate (vox 2 1 1) f)]
+  (f 1))
+```
+
+```fuga clean open=raster-signatures
+(let [ps (pool Int :capacity 2)]
+  (count (filter [1 2] (fn [x] (= x (if true (count ps) 0))))))
+```
+
+Ebenso im Körper eines `defop`: Hebt sein Aufruf ihn über einen Wert der GPU, rechnet er dort ([[RASTER-31]]), auch wenn sein bloßer Name die Funktion ist; sonst hält das Modell an:
+
+```fuga clean value=gpu[2.0]
+(defop d [(x Float)] -> Float
+  (if (< x 3.0) (sum (generate (vox 2 1 1) (fn [p] 1.0))) 0.0))
+(d (sum (generate (vox 2 1 1) (fn [p] 1.0))))
+```
+
+```fuga clean value=2x1x1[2.0;2.0]
+(defop d [] -> Float (if true (sum (generate (vox 2 1 1) (fn [p] 1.0))) 0.0))
+(generate (vox 2 1 1) (fn [p] (let [e d] (e))))
+```
+
+```fuga clean open=raster-signatures
+(defop d [(x Float)] -> Float
+  (if (< x 3.0) (sum (generate (vox 2 1 1) (fn [p] 1.0))) 0.0))
+(d 1.0)
+```
+
+Ruft eine Funktion sich selbst auf, zählt, wer sie sonst aufruft:
+
+```fuga clean open=raster-signatures
+(defop d [(n Int)] -> Int
+  (if (< n 1) (count (pool Int :capacity 2)) (d (- n 1))))
+(d 1)
 ```
 
 Ebenso, wo der Delegate das Ergebnis eines Aufrufs ist: Welche Texel er gibt, zeigt der Text nicht:

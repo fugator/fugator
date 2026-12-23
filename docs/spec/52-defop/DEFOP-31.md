@@ -198,6 +198,13 @@ Auch `readback` und `send` sind Glieder: Der Startwert von `readback` hat keinen
 (port main p :init 0)
 ```
 
+Das gilt auch, wenn danach noch ein Glied kommt:
+
+```fuga clean value=0,1,1
+(|> 1 (send -> p) (do))
+(port main p :init 0)
+```
+
 Ein Wert auf der GPU in einer anderen Island als `main` steht auch in einer Kette für den Prüfer da (Kasten `island-rasters` in [[67-rasters]]):
 
 ```fuga clean open=island-rasters
@@ -260,6 +267,12 @@ def written_out(node):
     """The same where nothing says yet which names are bound."""
     whole = piped(node, lambda e: e.items[0].text in KERN_FORMS) if is_call(node) and node.items[0].text == '|>' else None
     return node if whole is None else whole
+
+
+def inside_written_out(node):
+    """This node and every node in it, each chain as the call it writes out."""
+    node = written_out(node)
+    return [node] + [n for e in getattr(node, 'items', ()) for n in inside_written_out(e)]
 
 
 @scanner('|>')

@@ -24,6 +24,15 @@ Wortgleich aus kern 7 Nr. 12, wie [[ADR-0056]] unter Z1 ihn zitiert. N1 ist der 
 {'a': ('tick-rate',), 'b': ('in n',), 'main': ('port b m',)}
 ```
 
+Ebenso, wenn die Island ihn über einen anderen Namen aufruft ([[FN-05]]):
+
+```pycon
+>>> tick_inputs(read('''(defop rate [] -> Float tick-rate)
+... (defisland a :tick 120 :out [(n Float :init 0.0)] (let [g rate] (send (g) -> n)))
+... (port a n)'''))
+{'a': ('tick-rate',), 'main': ('port a n',)}
+```
+
 Die Angaben eines Lesers ändern nicht, welchen Port er liest:
 
 ```pycon

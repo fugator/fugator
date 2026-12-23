@@ -285,7 +285,7 @@ def main_outputs(trees, types=None):
     the first send to it (PORT-34), as the typing gives it to the run; before the run the model does not need it."""
     islands, out = set(written_islands(trees)), {}
     declared = declared_names(trees)
-    for node in (written_out(n) for tree in expressions(trees) for n in inside(tree)):
+    for node in (n for tree in expressions(trees) for n in inside_written_out(tree)):
         if is_call(node) and node.items[0].text == 'send' and len(node.items) == 4 and is_name(node.items[3]):
             target = node.items[3]
             if target.text not in islands | declared | {'show', 'system'}:

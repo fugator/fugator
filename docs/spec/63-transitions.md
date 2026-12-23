@@ -354,12 +354,6 @@ def around(path, facts):
     return node_at(after[0] if after else path[:-1], facts)
 
 
-def let_binding(path, facts):
-    """The name a let binds to the expression at this path, or None."""
-    return next((b for frame in facts.notes.get('lets', []) for b in frame.bindings
-                 if b.place + (1, 2 * b.index + 1) == path), None)
-
-
 def parameter_given(path, facts):
     """The parameter the expression at this path is given to, as the argument of a call of a defop or of a fn a let
     binds; None if it is no such argument."""
@@ -377,17 +371,18 @@ def parameter_given(path, facts):
     return None
 
 
-def calls_of_fn(fn, facts, outer=()):
-    """Each call of this fn, with the places of its arguments: where it stands at the head of a call or as the :key of a
-    retain, through the names a let binds to it, the parameters it is given to, and the let, do, fn and defop whose result
-    it is; None where it goes anywhere else."""
+def goes_to(fn, facts, outer=()):
+    """Where this fn goes: each call of it, with the places of its arguments, where it stands at the head of a call or as
+    the :key of a retain, through the names a let binds to it, the parameters it is given to, and the let, do, fn and
+    defop whose result it is; and each place where it goes anywhere else."""
     calls = {call.path: call for call, head in facts.notes.get('calls', [])}
     keyed = [n.path for n in facts.notes.get('retains', [])]
-    found, todo, seen = [], [fn.path], [fn.path]
+    found, elsewhere, todo, seen = [], [], [fn.path], [fn.path]
     while todo:
         q = todo.pop()
         if len(q) < 2:
-            return None
+            elsewhere.append(q)
+            continue
         up = around(q, facts)
         head = up.items[0].text if is_call(up) else None
         if q[-1] == 0 and q[:-1] in calls:
@@ -403,17 +398,23 @@ def calls_of_fn(fn, facts, outer=()):
         elif last and (head in ('let', 'do') or any(up is chain for chain, whole in facts.notes.get('pipes', []))):
             more = [up.path]
         elif last and head == 'fn' and up.path not in outer:
-            given = calls_of_fn(up, facts, outer + (fn.path,))
-            if given is None:
-                return None
+            given, lost = goes_to(up, facts, outer + (fn.path,))
+            elsewhere += lost
             more = [c for c, args in given]
         elif last and head == 'defop':
             more = [call.path for call, callee in operator_calls(facts) if callee is up]
         else:
-            return None
+            elsewhere.append(q)
+            continue
         todo += [m for m in more if m not in seen]
         seen += more
-    return found
+    return found, elsewhere
+
+
+def calls_of_fn(fn, facts):
+    """Each call of this fn, with the places of its arguments; None where it goes anywhere else."""
+    found, elsewhere = goes_to(fn, facts)
+    return None if elsewhere else found
 
 
 def lost_fn(facts):
