@@ -32,7 +32,7 @@ Satz N18 zu Karte 1 und P6 ([[ADR-0107]]), mit der Antwort A der Karte 1. In der
 ## Modell
 
 ```python
-TYPERS['rotate'] = lambda node, t: typed_call('rotate', node, t, (VEC2, FLOAT), VEC2)
+fixed_name('rotate', (VEC2, FLOAT), VEC2)
 
 
 @form('rotate')

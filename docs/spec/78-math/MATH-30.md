@@ -63,6 +63,9 @@ def type_noise(node, t):
     return FLOAT
 
 
+WANTED.update({'noise2': (VEC2,), 'noise3': (VEC3,)})
+
+
 @form('noise2')
 @form('noise3')
 def eval_noise(node, env, run):
