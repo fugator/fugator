@@ -33,6 +33,12 @@ Hat der erste Binder eine Sammlung, bekommt der nächste ohne eine den Wert; mit
 (|> [5 6] (for-each [x :index i] i))
 ```
 
+Auch in einer Kette darf eine stehen, vorn wie in einem Glied: `(+ (+ 1 2) (+ 3 4))` ist 10.
+
+```fuga clean value=10
+(|> (|> 1 (+ 2)) (+ (|> 3 (+ 4))))
+```
+
 Hat jeder Binder eine Sammlung, hat der Wert keinen Platz, und `|>` ist anders geschrieben, als der Satz es zeigt (`E-FORM-03`, [[FORM-01]]):
 
 ```fuga finding=E-FORM-03@1
