@@ -24,12 +24,12 @@ def type_fill(node, t):
     size, value = node.items[1:]
     texel = t.var(node.line, left=WAITS)
     type_of(size, t)
-    t.expect(either(node.line, texel), type_of(value, t), value, 'der Wert von fill')
+    t.expect(one_or_raster(node.line, texel), type_of(value, t), value, 'der Wert von fill')
     return raster_made(size, texel, node, t)
 
 
 @form('fill')
 def eval_fill(node, env, run):
-    size, value = [evaluate(a, env, on_gpu(run)) for a in node.items[1:]]
+    size, value = [evaluate(a, env, in_gpu_body(run)) for a in node.items[1:]]
     return raster(size.dims, [value] * math.prod(size.dims))
 ```

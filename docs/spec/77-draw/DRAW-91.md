@@ -84,40 +84,15 @@ Passt er, rechnet es:
 ## Modell
 
 ```python
-def into_fields(fields, drawn, node):
+def into_fields(fields, drawn):
     """The fields of the target from :into that the value of :fragment mixes into, with their kinds: each field of a
     record into the field of its name, a Color into the field color of a record of rasters, any other value into the
-    raster. Where they do not fit, the checker did not see it (DRAW-92, DRAW-93), and the model stops (box
-    raster-signatures)."""
-    if None in drawn and None not in fields and drawn[None] == 'Color':
-        drawn = {'color': 'Color'}
-    if not all(name in fields and same_kind(fields[name].texels[0], kind) for name, kind in drawn.items()):
-        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line}: der Wert von :fragment passt nicht zum Ziel')
-    return drawn
+    raster."""
+    return {'color': 'Color'} if None in drawn and None not in fields else drawn
 
 
-def same_kind(value, kind):
-    return isinstance(kind, tuple) if isinstance(value, Case) else not isinstance(kind, tuple) and kind_of(value) == kind
-
-
-def target_shown(z, facts, t, visited=()):
-    """The target from :into as the text shows it: of a record of rasters its fields with their types, of a raster that
-    is no record the type of its texels; None where the text does not show it. It follows a name a let binds, the
-    :into of a draw, and the delegate of generate."""
-    e = bound_expression(z, facts) if is_name(z) else z
-    head = None if e is None or e.path in visited else built_in(e, facts)
-    if head == 'generate':
-        return generated(e, facts, t) if raster_type(generated(e, facts, t), t) else None
-    if head not in ('draw', 'draw-strokes') or call_parts(e) is None:
-        return None
-    options, value = call_parts(e)[1], next((v for n, v in drawn_values(facts) if n is e), None)
-    if ':into' in options:
-        return target_shown(options[':into'], facts, t, visited + (e.path,))
-    depth = options.get(':depth')
-    if value is None or depth is not None and text_of(depth) not in ('true', 'false'):
-        return None
-    fields = fields_drawn(value, t)
-    if depth_true(e):
-        return {'depth': FLOAT} | {'color' if name is None else name: typ for name, typ in fields.items()}
-    return fields if fields_in(seen(value, t), t) is not None else fields[None]
+def target_shown(z, facts, t):
+    """The target from :into: of a record of rasters its fields with their types, of a raster that is no record the type of its texels."""
+    whole = final_type(z, t)
+    return layers_in(whole) or whole.args[0]
 ```

@@ -31,6 +31,14 @@ Das Kapitel bringt die Regeln des Pakets Raster und GPU ([[ADR-0058]]) zu den Ra
 
 ![[RASTER-08]]
 
+![[RASTER-78]]
+
+![[RASTER-79]]
+
+![[RASTER-80]]
+
+![[RASTER-81]]
+
 ## `generate` und `p`
 
 Die Formen dieses Kapitels haben eine feste Zahl von Argumenten und, wo sie welche haben, Angaben: `(generate größe delegate)`, `(rel k)`, `(vox x y z)`, `(pixels x y)`, `(size-of raster)`, `(select bedingung a b)`, `(texel raster lage :edge regel)` und `(sample raster lage :edge regel :filter :nearest)`; dazu die Lagen `(vec2 x y)`, `(vec3 x y z)` und `(ivec3 x y z)` ([[RASTER-12]]). Was anders geschrieben ist, sagen die Typen, und das Modell hält an. Der Prüfer merkt sich jeden dieser Aufrufe für die Regeln, und das zweite Argument von `generate` ist ein Delegate wie die Delegates der Operatoren über Sammlungen ([[FN-05]]).
@@ -186,6 +194,8 @@ Eine Lage aus `ivec3` hat Richtungen aus `Int` ([[LIB-31]]):
 
 ![[RASTER-14]]
 
+![[RASTER-82]]
+
 ## Größen
 
 Eine Größe ist im Modell die Zahl der Texel je Richtung. In den Beispielen steht sie wie vor einem Raster: `960x540`, ein Volumen `1x4x4`. `(size-of r)` ist die Größe des Rasters `r`.
@@ -234,12 +244,6 @@ def size_source(node, facts, seen=()):
         return size_source(args[0], facts, seen) if args else None
     items = next((items for n, items in typing(facts).lifts if n.path == node.path), ())
     return next((size_source(a, facts, seen) for a in items if shows_raster(a, facts)), None)
-
-
-def dims_of_size(node, facts):
-    """A raster of (rel …) or (pixels …) has two dimensions, one of (vox …) three (RASTER-04)."""
-    source = size_source(node, facts)
-    return None if source is None else {'rel': 2, 'vox': 3, 'pixels': 2}[source.items[0].text]
 ```
 
 Ein `select` zeigt ein Raster, sobald seine Bedingung oder eine seiner Seiten eines zeigt; als Bedingung eines `if` auf der Ebene seiner Form ist es dann ein Fehler ([[GPU-30]]):
@@ -273,6 +277,10 @@ Ein `select` zeigt ein Raster, sobald seine Bedingung oder eine seiner Seiten ei
 ![[RASTER-19]]
 
 ![[RASTER-20]]
+
+![[RASTER-86]]
+
+![[RASTER-89]]
 
 ![[RASTER-65]]
 
@@ -317,9 +325,12 @@ def in_format(texel):
     return FORMATS.get(type(texel), lambda x: x)(texel)
 
 
-def on_gpu(run):
-    """The same run in a GPU body: a value on the GPU is its texel there (GPU-70)."""
-    return replace(run, here=lambda value: value.texels[0] if isinstance(value, Raster) and not value.size else value)
+def in_gpu_body(run):
+    """The same run in a GPU body."""
+    return replace(run, on_gpu=True)
+
+
+ON_GPU[0] = lambda value: value.texels[0] if isinstance(value, Raster) and not value.size else value      # GPU-70
 
 
 def by_parts(compute, *texels):
@@ -384,11 +395,17 @@ GPU_BODIES.append(lambda facts: [n.items[2] for n in facts.notes.get('generate',
 
 ![[RASTER-33]]
 
+![[RASTER-87]]
+
+![[RASTER-88]]
+
 ## Bedingungen
 
 ![[RASTER-34]]
 
 ![[RASTER-35]]
+
+![[RASTER-85]]
 
 ![[RASTER-36]]
 
@@ -435,6 +452,8 @@ Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `gener
 
 ![[RASTER-42]]
 
+![[RASTER-83]]
+
 ![[RASTER-43]]
 
 ![[RASTER-44]]
@@ -476,6 +495,8 @@ Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `gener
 ![[RASTER-54]]
 
 ![[RASTER-55]]
+
+![[RASTER-84]]
 
 ![[RASTER-56]]
 
@@ -621,7 +642,7 @@ def in_uncalled_defop(node, facts):
             and not any(lies_in(node.path, place) for place in main_reach(facts)))
 
 
-ON_GPU = set()            # heads whose value lies on the GPU also where the text shows no raster in it (77-draw)
+GPU_HEADS = set()         # heads whose value lies on the GPU also where the text shows no raster in it (77-draw)
 
 
 def head_sizes(facts):
@@ -638,7 +659,7 @@ def rasters_in_islands(facts):
     for _, places in island_reach(facts):
         found = [n for n in calls_of(facts, lambda head: True) if any(lies_in(n.path, place) for place in places)
                  and not any(lies_in(n.path, value.path) for value in head_sizes(facts))
-                 and (built_in(n, facts) in ('rel', 'readback') or built_in(n, facts) in ON_GPU or shown(n, facts) is not None)]
+                 and (built_in(n, facts) in ('rel', 'readback') or built_in(n, facts) in GPU_HEADS or shown(n, facts) is not None)]
         if found:
             leave_open(facts, 'island-rasters', f'eine Island außer main oder der :default eines Control erreicht in Zeile {found[0].line} (rel k), einen Wert auf der GPU oder readback')
 

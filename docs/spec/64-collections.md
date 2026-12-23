@@ -236,7 +236,7 @@ def type_operation(node, t):
         return list_type(args[0]) if head == 'iterate-all' else args[0]
     if head == 'iterate-until':
         t.expect(fn_type([args[0], INT], args[0]), args[1], argument(node, 1), 'der Schritt von iterate-until')
-        t.expect(fn_type([args[0]], either(node.line, BOOL, near=False)), args[2], argument(node, 2), 'die Bedingung von iterate-until')
+        t.expect(fn_type([args[0]], one_or_raster(node.line, BOOL, near=False)), args[2], argument(node, 2), 'die Bedingung von iterate-until')
         expect_option(INT, options, ':max', node, t)
         return args[0]
     e = aggregated_type(args[0], argument(node, 0), t)         # the aggregates
@@ -693,6 +693,8 @@ Den Typ eines `prev` gibt sein Startwert ([[PREV-07]]); hier ist der innere `for
 ![[COLL-14]]
 
 ![[COLL-15]]
+
+![[COLL-73]]
 
 ![[COLL-17]]
 

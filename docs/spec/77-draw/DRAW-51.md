@@ -99,25 +99,7 @@ def into_without_depth(facts):
     for node in calls_of(facts, lambda head: head in ('draw', 'draw-strokes')):
         parts = call_parts(node)
         depth = None if parts is None else parts[1].get(':depth')
-        if depth is not None and text_of(depth) == 'true' and ':into' in parts[1] and has_depth(parts[1][':into'], facts, t) is False:
+        target = None if depth is None or ':into' not in parts[1] else final_type(parts[1][':into'], t)
+        if target is not None and depth_true(node) and target.name in ('Texture', 'Volume', LAYERS) and 'depth' not in (layers_in(target) or ()):
             yield Finding('E-ZEICHNEN-07', node.line, ':depth true mit :into auf ein Ziel ohne Feld depth')
-
-
-def has_depth(z, facts, t, seen=()):
-    """Has the target the text shows here a field depth? None where the text does not show it."""
-    e = bound_expression(z, facts) if is_name(z) else z
-    head = None if e is None or e.path in seen else built_in(e, facts)
-    if head == 'generate':
-        return False
-    if head not in ('draw', 'draw-strokes') or call_parts(e) is None:
-        return None
-    depth = call_parts(e)[1].get(':depth')
-    if depth is not None and text_of(depth) not in ('true', 'false'):
-        return None
-    if depth is not None and text_of(depth) == 'true':
-        return True
-    if ':into' in call_parts(e)[1]:                       # the target has the fields of z (DRAW-91)
-        return has_depth(call_parts(e)[1][':into'], facts, t, seen + (e.path,))
-    value = next((v for n, v in drawn_values(facts) if n is e), None)
-    return None if value is None else 'depth' in fields_drawn(value, t)
 ```

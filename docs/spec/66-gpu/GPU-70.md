@@ -18,7 +18,7 @@ TODO
 def two_types(t):
     """Where a (GpuValue T) met a T on the top level, that is a finding of the place (sides in 54-types)."""
     for node, text, code in t.sides:
-        given = result_of(node, t.facts)
+        given = defop_of_result(node, t.facts)
         if given is not None:
             for call in calls_on_top(given, t.facts):
                 t.report('E-TYP-09', call.line, f'{text}; auf oberster Ebene braucht es dort -> (GpuValue …), oder readback im Körper holt den Wert auf die CPU')

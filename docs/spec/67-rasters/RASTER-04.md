@@ -51,7 +51,7 @@ Ebenso ein Delegate, der nicht genau einen Parameter hat, der die Lage bekommt:
 @form('generate')
 def eval_generate(node, env, run):
     size, f = [evaluate(a, env, run) for a in node.items[1:]]
-    return raster(size.dims, [f([Place(px, size.dims)], on_gpu(run), node) for px in positions(size.dims)])
+    return raster(size.dims, [f([Place(px, size.dims)], in_gpu_body(run), node) for px in positions(size.dims)])
 
 
 def positions(size):

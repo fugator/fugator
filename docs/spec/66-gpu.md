@@ -48,6 +48,14 @@ def in_rows(texels, size):
 
 ![[GPU-04]]
 
+![[GPU-70]]
+
+![[GPU-71]]
+
+![[GPU-72]]
+
+![[GPU-73]]
+
 ## Was der Text über einen Wert auf der GPU zeigt
 
 Für viele Regeln muss der Prüfer wissen, ob an einer Stelle ein Raster steht oder ein Pool auf der GPU, bevor das Programm läuft. Er sieht es, wo der Text es zeigt: an den Formen, die ein Raster liefern ([[67-rasters]]), an einem Pool ohne `:domain :cpu` und an `filter`, `append` und `for-each` über ihn ([[64-collections]]), an einem Aggregat über ein Raster oder einen Pool auf der GPU, an einem Texel-Operator, der ein Raster bekommt, an `prev` durch seinen Startwert, an einem `if`, dessen Zweige dasselbe zeigen, am Körper eines `let` und an einem Namen, den ein `let` an so etwas bindet. Einen Namen, den ein Delegate von `fold` oder einer `iterate`-Form an den bisherigen Wert bindet, sieht er wie den Startwert. Wo der Text es nicht zeigt, etwa an einem Parameter, meldet er nichts; kommt dort beim Rechnen ein Raster an, wo keines stehen darf, sagen die Typen, was gilt, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]).
@@ -142,6 +150,8 @@ def gpu_bodies(facts):
 def lifts(call, facts):
     """Is this call lifted over a raster, a value on the GPU too (RASTER-30)?"""
     return shape(final_type(call, typing(facts))) and any(node.path == call.path for node, items in typing(facts).lifts)
+
+
 def called_from(place, facts):
     """The bodies a call at this place reaches, each with the line of the call: of a defop, and of a fn whose name a let binds."""
     named = [(node, owner) for node, owner in facts.notes.get('fns', []) if owner is not None]
@@ -174,7 +184,7 @@ def on_top(node, facts):
         place = todo.pop()
         if any(lies_in(place, body) for body in written):
             continue
-        uses = calling(place, facts)
+        uses = named_from(place, facts)
         if uses is None:
             return True
         todo += [use for use in uses if use not in seen]
@@ -182,7 +192,7 @@ def on_top(node, facts):
     return False
 
 
-def calling(place, facts):
+def named_from(place, facts):
     """Where the body in which this place lies is called or named, a call that lifts it aside; None on the top level."""
     named = [(node.path, b) for node, b in facts.notes.get('fns', []) + facts.notes.get('defops', []) if b is not None]
     named += [(m.path, b) for node in facts.notes.get('instance-forms', []) for m in node.items[3:]
@@ -194,6 +204,8 @@ def calling(place, facts):
     path, owner = max(inside, key=lambda entry: len(entry[0]))
     return [use.path for use in facts.uses if use.binding is owner
             and not (use.path[-1] == 0 and lifts(node_at(facts, use.path[:-1]), facts))]
+
+
 def pool_bodies(facts):
     """The body of a for-each over a pool on the GPU is a GPU body (GPU-05)."""
     return [b for node in facts.notes.get('for-eachs', []) if kinds_in(node, facts)[0] == 'gpu-pool' for b in each_parts(node)[2]]
@@ -290,6 +302,10 @@ Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die
 ![[GPU-40]]
 
 ![[GPU-41]]
+
+![[GPU-74]]
+
+![[GPU-75]]
 
 ## Schleifen
 
@@ -410,6 +426,8 @@ Eine Zahl ohne Punkt als Startwert ist ein `Int` ([[PREV-08]]), und neben `0.5` 
 ```
 
 ![[GPU-49]]
+
+![[GPU-76]]
 
 ![[GPU-50]]
 

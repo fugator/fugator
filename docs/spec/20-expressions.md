@@ -16,7 +16,7 @@ Das Gerüst, in das die Kapitel der einzelnen Formen sich einhängen: wie der Pr
 Der Prüfer geht einmal durch den Baum und schreibt auf, was die Regeln brauchen: welche Namen gebunden werden und wo ein Name benutzt wird. Jede Regel ist dann eine kleine Funktion über diesen Aufzeichnungen.
 
 ```python
-from dataclasses import field
+from dataclasses import field, replace
 
 
 @dataclass(eq=False)
@@ -669,7 +669,7 @@ class Run:
     island: object = None                         # the island that computes the tick: its clock and what it reads (61-ports)
     slower: dict = field(default_factory=dict)    # path of an every-when that runs in this tick -> tick-dt in its body (44-every-when)
     size: tuple = None                            # the reference size of the island, where the run names one (chapter 67)
-    here: object = None                           # in a GPU body: function(value) -> what the value is there (chapter 67)
+    on_gpu: bool = False                          # does a GPU body compute: then a value on the GPU is its texel (chapter 67)
 
 
 def lies_in(place, part):
@@ -689,6 +689,7 @@ TYPED = []                # functions(trees) -> {written place: name of its type
 NAMES = {}                # name -> function(node, run): the value of a name the language gives and no let binds (60-islands: tick-rate)
 FIELDS = []               # functions(value, name) giving the field of that name of a value; None where they do not know it (chapters 56, 67)
 OVER_TEXELS = [lambda args, compute, what: compute(args)]    # what a lifted call computes with (chapter 67)
+ON_GPU = [lambda value: value]                               # what a value is in a GPU body (chapter 67)
 
 
 def types_of(trees):
@@ -746,7 +747,7 @@ def evaluate(node, env, run):
         value = apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
     else:
         value = BRACKETS[node.open][1](node, env, run)
-    return value if run.here is None else run.here(value)
+    return ON_GPU[0](value) if run.on_gpu else value
 
 
 def value_of_name(node, env, called, run):

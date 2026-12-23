@@ -59,6 +59,25 @@ class Layers:
 
 
 FIELDS.append(lambda value, name: dict(value.fields).get(name) if isinstance(value, Layers) else None)
+LAYERS = 'Record aus Rastern'
+
+
+def layers_type(texels):
+    """The type of a record of rasters: it has no name; each field with the type of its raster, from the types of the texels."""
+    return Con(LAYERS, tuple(Con(name, (Con('Texture', (texel,)),)) for name, texel in texels.items()))
+
+
+def layers_in(typ):
+    """The fields of a record of rasters with the types of their texels; None for any other type."""
+    return {field.name: field.args[0].args[0] for field in typ.args} if typ.name == LAYERS else None
+
+
+def type_of_layer(typ, name, node, t):
+    texels = layers_in(typ)
+    return None if texels is None or name not in texels else Con('Texture', (texels[name],))
+
+
+FIELD_TYPES.append(type_of_layer)
 
 ```
 
@@ -139,7 +158,8 @@ def draw_options(node, env, run):
 
 def slot_value(options, word, args, run, node):
     """What the slot of this keyword gives for these arguments."""
-    return call(options[word], args, run, node)
+    level = SLOTS[node.items[0].text].get(word, 'cpu')                       # :order lies on the CPU too
+    return call(options[word], args, run if level == 'cpu' else in_gpu_body(run), node)
 ```
 
 ### Aufruf, Ziel und Instanzen

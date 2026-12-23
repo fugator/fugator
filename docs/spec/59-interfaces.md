@@ -647,6 +647,8 @@ Eine Methode, die sich selbst aufruft, liegt so tief wie ein `defop`, der es tut
 
 ![[IFACE-11]]
 
+![[IFACE-36]]
+
 ## Methoden sind umgebungsfrei
 
 Eine Methode ist umgebungsfrei ([[PURE-44]], [[PURE-45]]): Liest sie etwas, auch über einen Aufruf, oder hat sie Zustand oder eine Wirkung, steht E-FREI-01 in der Instanz ([[PURE-21]], [[PURE-22]]), an dem, was liest oder Zustand hat, oder am Aufruf, der dorthin führt, und der Satz der Meldung nennt den Weg ([[PURE-24]], [[PURE-10]]). Weil Gelesenes und Zustand hier denselben Code haben, fragt der Prüfer bei einem `(entered?)` in der Methode nicht, ob es eine Zelle ist oder liest; jedes ist ein Befund, auch im Körper eines Elements ([[EACH-39]]). Ein Aufruf steht einmal da ([[PURE-57]]), mit dem Weg zur Zelle, auch zum Bit eines Elements, oder zum Gelesenen ([[DEFOP-19]], [[DEFOP-17]]). Was außer `(entered?)` liest, sagen spätere Kapitel (`READERS` in [[52-defop]], [[PORT-22]]). Der bloße Name eines Operators zählt wie sein Aufruf, denn er steht für den `fn`, der den Operator dort aufruft ([[FN-05]], [[FN-16]]), auch im Innern eines Operators, den die Methode aufruft. Ruft die Methode eine Funktion auf, die sie als Argument bekommt, liest die Funktion dort, wo sie steht, und die Methode bekommt keinen Befund ([[PURE-23]]). Ein `prev` auf einen Namen, den die Methode nicht bindet, hat seine Zelle dort, wo der Name definiert ist, wie im Körper eines Operators ([[DEFOP-20]]); die Methode liest ihn nur. An einer Wirkung in einer Methode hält das Modell an (Kasten `effect-purity` in [[62-effects]]).

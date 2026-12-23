@@ -71,10 +71,11 @@ def eval_for_each(node, env, run):
     keys = [key_of(node, row, collections[0], options, env, run) for row in rows]
     places = [element(node, key, rank) for key, rank in zip(keys, ranked(keys))]
     results = []
+    there = replace(run, on_gpu=True) if isinstance(collections[0], Pool) and collections[0].gpu else run     # GPU-05
     for row, place in zip(rows, places):
         inner = bound(node, row, env, place, run)
         entering(place, run)
-        results.append(evaluate_body([placed(e, place + (AT,) + written(e.path)) for e in body], inner, run))
+        results.append(evaluate_body([placed(e, place + (AT,) + written(e.path)) for e in body], inner, there))
     ended(node, places, run)
     return result_of(node, collections[0], rows, results, run)
 ```

@@ -590,7 +590,7 @@ def always(head, args, t):
 def operator(head, node, args, t):
     """A call of an operator of chapter 20, over rasters too: its type as if each were one of its texels, lifted
     (RASTER-30)."""
-    return lifted(of_texels(head, node, [texel_view(a, t) for a in args], t), args, node, t)
+    return per_texel(of_texels(head, node, [texel_view(a, t) for a in args], t), args, node, t)
 
 
 def of_texels(head, node, args, t):
@@ -625,13 +625,13 @@ def texel_view(typ, t):
     return whole.texel
 
 
-def either(line, texel=None, near=True):
+def one_or_raster(line, texel=None, near=True):
     """The type of a place that takes a value of the CPU or one on the GPU, and without near a texture or a volume too,
     with texels of this type."""
     return Var(line, False, texel=texel or Var(line, False), near=near)
 
 
-def lifted(result, args, node, t):
+def per_texel(result, args, node, t):
     """The type of this call, whose value for one texel each has the type result: a raster where an argument is one,
     with the most dimensions among them (RASTER-26)."""
     items = [a for a in node.items[1:] if not is_keyword(a)]
@@ -903,7 +903,7 @@ def on_either_side(want):
         return want
     if want.args and shape(want) == '':
         return Con(want.name, tuple(on_either_side(a) for a in want.args))
-    return either(0, want.args[0] if want.args else want)
+    return one_or_raster(0, want.args[0] if want.args else want)
 
 
 def unused(t):
@@ -1489,7 +1489,7 @@ def call_with(sig, node, t, choose=None):
             if not t.expect(substituted(p, fresh), texel_view(got, t) if lifts else got, a, what):
                 known.update(dict.fromkeys(variables_in(p, sig), ANY))
         answer_for(sig, known, node, t)
-        return lifted(substituted(sig.result, known), given, node, t) if lifts else substituted(sig.result, known)
+        return per_texel(substituted(sig.result, known), given, node, t) if lifts else substituted(sig.result, known)
     return fit(texel_operator(sig, t)) if choose is None else choose([(p, got) for (p, a, what), got in zip(placed, given)], fit)
 
 

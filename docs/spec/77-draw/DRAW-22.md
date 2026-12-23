@@ -127,40 +127,60 @@ def target_without_size(facts):
             yield Finding('E-GROESSE-02', node.line, f'{node.items[0].text} ohne :size und :into misst sein Ziel an der Bezugsgröße der Island: :size, :into oder einen Ausgang')
 
 
+def target_type(typed, value, node, t):
+    """The type of what draw and draw-strokes give: of the target from :into (DRAW-91), else a raster from the type of the
+    value of :fragment (DRAW-37, DRAW-84), or a record of rasters from its fields (DRAW-38, DRAW-48). Where :depth is
+    neither true nor false in the text, no sentence says the type (NR-150)."""
+    options, out = call_parts(node)[1], t.var(node.line, left=WAITS)
+    if ':size' in typed:
+        by_raster({name: UNIT_TYPE for name in SIZES}, typed[':size'], A_SIZE, node, t, options[':size'])
+    if ':depth' in typed and text_of(options[':depth']) not in ('true', 'false'):
+        leave_open(t.facts, 'NR-150', f':depth an {node.items[0].text} in Zeile {node.line} steht erst im Lauf fest')
+
+    def from_target():
+        whole = seen(typed[':into'], t)
+        if whole.name in ('Texture', LAYERS):
+            t.becomes(whole, out, node)
+            return
+        if whole.name not in ('Volume', ANY.name):                    # a volume is E-ZEICHNEN-09 (DRAW-94)
+            t.report('E-TYP-09', t.origin(options[':into']).line, f':into von {node.items[0].text} braucht ein Raster, nicht {show_type(whole)}')
+        t.give_up(out)
+
+    def from_value():
+        fields = with_depth(node, fields_drawn(value, t))
+        if ANY in fields.values():
+            t.give_up(out)
+        else:
+            t.becomes(Con('Texture', (fields[None],)) if None in fields else layers_type(fields), out, node)
+    t.known(typed.get(':into', value), from_target if ':into' in typed else from_value)
+    return out
+
+
+def with_depth(node, fields):
+    """The fields of a new target: with :depth true the field depth first, and a value without a name in the field color (DRAW-48)."""
+    return {'depth': FLOAT} | {'color' if name is None else name: typ for name, typ in fields.items()} if depth_true(node) else fields
+
+
 def target_of(options, node, run):
     """The target as it begins (DRAW-24, DRAW-50): with :into a new raster with its content, else a new one of the size
-    :size or (rel 1.0), empty. A value of :fragment of a type the checker does not know the model does not draw, and
-    one that with :depth true has no name or a field depth where the text does not show :depth true (DRAW-87, DRAW-88);
-    for both it stops (box raster-signatures)."""
-    depth = options.get(':depth') is True
-    blend = blend_of(options, node)
+    :size or (rel 1.0), empty."""
+    depth, blend = options.get(':depth') is True, blend_of(options, node)
     drawn = run.types[(TARGET, written(node.path))]
-    if None in drawn.values() or depth and ('depth' in drawn or drawn.get(None, 'Color') != 'Color'):
-        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line}: was :fragment gibt, sieht der Prüfer nicht')
     if ':into' in options:
-        return canvas_from(options[':into'], drawn, depth, blend, node)
+        return canvas_from(options[':into'], drawn, depth, blend)
     size = options[':size'] if ':size' in options else Size(tuple(run.size))       # (rel 1.0) is the reference size
-    if not (isinstance(size, Size) and len(size.dims) == 2):    # three axes too, where the checker does not see them (DRAW-94)
-        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line} mit der Größe {show_value(size)}')
     far = dict(options[':camera'].fields)['far'] if ':camera' in options else CANVAS.far
     return empty_canvas(size.dims, drawn, depth, far, blend)
 
 
-def canvas_from(z, drawn, depth, blend, node):
+def canvas_from(z, drawn, depth, blend):
     """A new raster with the content of z: each probe begins with the value of its texel, and with :depth true with
     the depth from the field depth of z (DRAW-50); the value of :fragment mixes into the fields of z that DRAW-91 names,
-    and the others stay as they are. At a value that is no raster of two axes or record of such, the model stops (box
-    raster-signatures), also where E-ZEICHNEN-07, E-ZEICHNEN-08 or E-ZEICHNEN-09 has no finding (DRAW-51, DRAW-92,
-    DRAW-93, DRAW-94)."""
-    fields = dict(z.fields) if isinstance(z, Layers) else {None: z} if isinstance(z, Raster) and z.texels else {}
-    size = next(iter(fields.values())).size if fields else ()     # draw gives every field the size of its target
-    if len(size) != 2:
-        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line} zeichnet in {show_value(z)}')
-    depths = fields.pop('depth', None) if depth else None
-    if depth and depths is None:
-        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line}: das Ziel hat kein Feld depth')
-    kinds = into_fields(fields, drawn, node)
-    return Canvas(size, kinds, {name: [probes_of(v) for v in fields[name].texels] for name in kinds},
+    and the others stay as they are."""
+    fields = dict(z.fields) if isinstance(z, Layers) else {None: z}
+    depths = fields.pop('depth') if depth else None
+    kinds = into_fields(fields, drawn)
+    return Canvas(next(iter(fields.values())).size, kinds, {name: [probes_of(v) for v in fields[name].texels] for name in kinds},
                   [probes_of(d) for d in depths.texels] if depth else None, blend,
                   {name: r for name, r in fields.items() if name not in kinds},
                   None if isinstance(z, Raster) else tuple(name for name, _ in z.fields))
@@ -169,13 +189,6 @@ def canvas_from(z, drawn, depth, blend, node):
 def probes_of(v):
     """The 16 probes of a texel and its middle, each with the value v (DRAW-40)."""
     return [v] * MIDDLE + [v]
-
-
-def kind_of(texel):
-    """The kind of a field by one of its texels that is no case of an enum (same_kind in DRAW-91)."""
-    if isinstance(texel, Vector):
-        return f'Vec{len(texel.components)}'
-    return {bool: 'Bool', int: 'Int', float: 'Float', Color: 'Color'}[type(texel)]
 
 
 def empty_canvas(size, kinds, depth, far, blend):

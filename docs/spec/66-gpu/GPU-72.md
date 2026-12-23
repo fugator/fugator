@@ -16,7 +16,7 @@ TODO
 ## Modell
 
 ```python
-def result_of(node, facts):
+def defop_of_result(node, facts):
     """The defop whose result this expression is, the last of its body, or None."""
     return next((defop for defop, b in facts.notes.get('defops', []) if defop.items[-1].path == node.path), None)
 

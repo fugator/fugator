@@ -319,10 +319,9 @@ def type_entries(t):
         if entry is None:
             if is_events(e) or all_read(e.options):
                 t.own[b] = SOME_EVENTS
-            elif text_of(e.get(':from')) == 'show':
-                t.own[b] = control_type(e.name.text, t)
-            if e.get(':init') is not None:
-                type_of(e.get(':init'), t)
+            start = ANY if e.get(':init') is None else type_of(e.get(':init'), t)
+            if b not in t.own and text_of(e.get(':from')) == 'show':
+                t.own[b] = control_type(e.name.text, start, t)
             continue
         if not fits(port_type(e, t), port_type(entry, t), t.trail):
             leave_open(t.facts, 'NR-135', f'der Eingang {e.name.text} in Zeile {e.node.line} nennt einen anderen Typ als der Port, den er liest')

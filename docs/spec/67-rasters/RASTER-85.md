@@ -23,5 +23,5 @@ def type_select(node, t):
     if not t.expect(one, other, node.items[3], 'die beiden Werte von select'):
         return ANY
     t.known(one, lambda: only_texels(one, node, t))
-    return lifted(one, args, node, t)
+    return per_texel(one, args, node, t)
 ```

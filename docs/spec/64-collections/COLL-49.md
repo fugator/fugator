@@ -64,6 +64,6 @@ def aggregate_without_else(facts):
     for node in facts.notes.get('operations', []):
         with place(facts):
             if (node.items[0].text in ('mean', 'min-of', 'max-of') and ':else' not in call_parts(node)[1]
-                    and call_parts(node)[0] and over_collection(node, facts)):
+                    and call_parts(node)[0]):
                 yield Finding('E-SAMMLUNG-01', node.line, f'{node.items[0].text} braucht :else für eine leere Sammlung')
 ```

@@ -19,7 +19,7 @@ READ_AT = {'texel': {'Texture': Con('IVec2'), 'Volume': Con('IVec3')}, 'sample':
 
 
 @raster_typer('texel', 'sample')
-def type_read(node, t):
+def type_texel_read(node, t):
     head, ((r, at), options) = node.items[0].text, call_parts(node)
     got, texel = type_of(r, t), t.var(node.line, left=WAITS)
     t.expect(by_raster(READ_AT[head], got, AN_IMAGE, node, t, r), type_of(at, t), at, f'die Lage von {head}')

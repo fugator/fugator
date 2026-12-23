@@ -198,7 +198,7 @@ def in_branch(node, pair, value, env, run):
     if resets(node) and FORMS['entered?'](expression, inner, run):
         run.anew.append(expression.path)
         run = Run({cell: v for cell, v in run.cells.items() if not lies_in(cell[0], expression.path)},
-                  run.fresh, run.anew, run.types, run.effects, run.island, run.slower, run.size, run.here)
+                  run.fresh, run.anew, run.types, run.effects, run.island, run.slower, run.size, run.on_gpu)
     return evaluate(expression, inner, run)
 ```
 
@@ -256,6 +256,8 @@ Steht in einem Zweig ein Raster neben einem Wert, dessen Typ der Prüfer dazu ni
 ```
 
 ![[FADE-20]]
+
+![[FADE-52]]
 
 ![[FADE-21]]
 

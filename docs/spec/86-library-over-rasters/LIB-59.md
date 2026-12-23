@@ -40,7 +40,7 @@ def typed_over_rasters(typer):
         for path in places:
             del t.given[path]
         only_beside_texels(whole, whole, node, t)
-        return lifted(result, whole, node, t)
+        return per_texel(result, whole, node, t)
     return typed
 
 
@@ -48,8 +48,6 @@ def computed_over_rasters(compute):
     """The call over rasters computes texel by texel: its arguments once, then the name for the values at each texel,
     each under a name no Fuga name looks like."""
     def over(node, env, run):
-        if not any(run.types.get(written(a.path), '').startswith(tuple(f'({name} ' for name in RASTERS)) for a in values_in(node)):
-            return compute(node, env, run)
         names = [f'Texel {k}' for k in range(len(values_in(node)))]
         atoms = iter([Atom(name, a.line, a.path) for name, a in zip(names, values_in(node))])
         call = Seq(node.open, node.items[:1] + tuple(a if is_keyword(a) else next(atoms) for a in node.items[1:]), node.line, node.path)

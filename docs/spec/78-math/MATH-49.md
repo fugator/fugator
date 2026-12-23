@@ -61,24 +61,20 @@ Ein Raster aus Zahlen ist keine `(Texture Color)`; das Modell hält dort an:
 @typer('paper-grain')
 def type_paper_grain(node, t):
     parts = named_call('paper-grain', node, t, 2, (), (':scale',))
+    image = Con('Texture', (COLOR,))
     if parts is None:
-        return RASTER
+        return image
     img, k = (type_of(a, t) for a in parts[0])
-    t.known(img, lambda: is_raster(seen(img, t)) or seen(img, t) == ANY or mismatched('paper-grain', seen(img, t), parts[0][0], t))
+    t.expect(image, img, parts[0][0], 'paper-grain')
     t.expect(FLOAT, k, parts[0][1], 'paper-grain')
     if ':scale' in parts[1]:
         t.expect(FLOAT, type_of(parts[1][':scale'], t), parts[1][':scale'], ':scale von paper-grain')
-    return RASTER
-
-
-GPU_FORMS['paper-grain'] = flat
+    return image
 
 
 @form('paper-grain')
 def eval_paper_grain(node, env, run):
     (img, k), options = named_values(node, env, run)
-    if len(img.size) != 2 or not all(isinstance(c, Color) for c in img.texels):
-        not_modelled('raster-signatures', f'paper-grain in Zeile {node.line} über {show_value(img)}')
     s = options.get(':scale', 400.0)
     return Raster(img.size, tuple(grained(c, k, grain_at(i, img.size, s)) for i, c in enumerate(img.texels)))
 ```

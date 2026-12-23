@@ -96,7 +96,8 @@ class Lifted(Operator):
     """A defop that takes rasters as well: it computes texel by texel."""
 
     def __call__(self, args, run, call):
-        return over_texels(args, lambda values: Operator.__call__(self, values, run, call), f'der Aufruf in Zeile {call.line}')
+        there = in_gpu_body(run) if any(isinstance(a, Raster) for a in args) else run            # lifted, its body is a GPU body (GPU-05)
+        return over_texels(args, lambda values: Operator.__call__(self, values, there, call), f'der Aufruf in Zeile {call.line}')
 
 
 @functools.lru_cache(maxsize=32)
@@ -107,7 +108,7 @@ def texel_operators(trees):
 
 
 def lifted_operators(trees, env):
-    for name in texel_operators(trees):
+    for name in texel_operators(tuple(trees)):
         env.values[name] = Lifted(env.values[name].node, env.values[name].env)
 
 

@@ -64,7 +64,7 @@ Die Typen der Angaben, die `draw` und `draw-strokes` teilen: `:blend` ist ein Ke
 def type_draw(node, t):
     parts = named_call('draw', node, t, 1, (), DRAW_OPTIONS)
     if parts is None:
-        return RASTER
+        return ANY
     (g,), options = parts
     typed = {word: type_of(value, t) for word, value in options.items()}
     vertex, value = t.var(node.line), t.var(node.line)
@@ -73,7 +73,7 @@ def type_draw(node, t):
     type_options(typed, instance, node, t)
     type_slots(typed, vertex, instance, value, node, t)
     t.facts.note('drawn', (node, value))
-    return RASTER
+    return target_type(typed, value, node, t)
 
 
 def type_options(typed, instance, node, t):
@@ -96,13 +96,5 @@ def eval_draw(node, env, run):
     return finished(canvas)
 
 
-def flat(node, facts, seen):
-    """What the text shows of the value of draw and draw-strokes (66-gpu): a texture, without :depth true."""
-    parts = call_parts(node)
-    depth = None if parts is None else parts[1].get(':depth')
-    return 2 if depth is None or text_of(depth) == 'false' else None
-
-
-GPU_FORMS['draw'] = flat
-ON_GPU.add('draw')        # with :depth true too: the depth and the colour lie on the GPU
+GPU_HEADS.add('draw')        # with :depth true too: the depth and the colour lie on the GPU
 ```

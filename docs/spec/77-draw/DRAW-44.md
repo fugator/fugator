@@ -57,7 +57,7 @@ def one_probe_replaces(facts):
         ones = [name for name, kind in kinds.items() if kind is not None and one_probe(kind)]
         blend = blend_shown(node, facts)
         if ones and blend is None:
-            leave_open(facts, 'raster-signatures', f'mit welcher Art draw in Zeile {node.line} mischt')
+            leave_open(facts, 'NR-151', f'mit welcher Art draw in Zeile {node.line} mischt')
         elif ones and blend != ':replace':
             yield Finding('E-ZEICHNEN-03', node.line, f'{"das Raster" if ones[0] is None else "das Feld " + ones[0]} hat einen Probepunkt und geht nur mit :blend :replace')
 

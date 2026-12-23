@@ -26,6 +26,6 @@ def type_generate(node, t):
     size, f = node.items[1:]
     texel = t.var(node.line, left=WAITS)
     place = by_raster(PLACES, type_of(size, t), A_SIZE, node, t, size)
-    t.expect(fn_type([place], either(node.line, texel)), type_of(f, t), f, 'der Delegate von generate')
+    t.expect(fn_type([place], one_or_raster(node.line, texel)), type_of(f, t), f, 'der Delegate von generate')
     return raster_made(size, texel, node, t)
 ```

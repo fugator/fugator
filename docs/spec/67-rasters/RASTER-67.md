@@ -53,7 +53,7 @@ def no_size(value):
 
 def no_size_at(value, facts):
     """Is this, behind :size at the head of an island, no size with two axes?"""
-    return no_size(value) or dims_of_size(value, facts) == 3
+    return no_size(value) or final_type(value, typing(facts)) == SIZES['Volume']
 
 
 @rule('RASTER-67')

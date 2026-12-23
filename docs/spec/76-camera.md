@@ -39,6 +39,9 @@ def half(x):
         not_modelled('non-finite', 'ein Kanal einer Farbe ist zu groß für 16 Bit')
 
 
+FORMATS[Color] = lambda c: Color(tuple(half(x) for x in c.channels))
+
+
 def f_add(a, b):
     return single(a + b)
 

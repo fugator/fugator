@@ -93,7 +93,7 @@ def eval_reset_when(node, env, run):
     if evaluate(condition, env, run):
         run.anew.extend(e.path for e in body)
         run = Run({cell: v for cell, v in run.cells.items() if not any(lies_in(cell[0], e.path) for e in body)},
-                  run.fresh, run.anew, run.types, run.effects, run.island, run.slower, run.size, run.here)
+                  run.fresh, run.anew, run.types, run.effects, run.island, run.slower, run.size, run.on_gpu)
     return evaluate_body(body, env, run)
 ```
 

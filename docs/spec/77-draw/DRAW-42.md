@@ -59,7 +59,7 @@ def paint(canvas, view, parts):
 def finished(canvas):
     """What draw gives: a raster, or a record of rasters with the fields of the target in their order (DRAW-38,
     DRAW-48, DRAW-91)."""
-    made = {name: Raster(canvas.size, tuple(final_texel(values, kind) for values in canvas.probes[name]))
+    made = {name: raster(canvas.size, (final_texel(values, kind) for values in canvas.probes[name]))
             for name, kind in canvas.kinds.items()}
     if canvas.order is None:
         return made[None]
@@ -69,11 +69,8 @@ def finished(canvas):
 
 
 def final_texel(values, kind):
-    """The mean of the 16 probes, a Color in 16 bits; of a field with one probe the value in the middle (DRAW-44)."""
-    if one_probe(kind):
-        return values[MIDDLE]
-    v = probe_mean(values[:MIDDLE])
-    return Color(tuple(half(c) for c in v.channels)) if kind == 'Color' else v
+    """The mean of the 16 probes; of a field with one probe the value in the middle (DRAW-44)."""
+    return values[MIDDLE] if one_probe(kind) else probe_mean(values[:MIDDLE])
 
 
 def probe_mean(values):
