@@ -404,19 +404,19 @@ def perhaps_records(typ, place, t):
 
 
 def many(typ):
-    """Is this a list or a pool, also where the place takes a raster too (Var.texel)?"""
+    """Is this a list, a pool or events, also where the place takes a raster too (Var.texel)?"""
     typ = resolved(typ)
-    return typ.name in ('List', 'Pool') if isinstance(typ, Con) else typ.texel is not None and many(typ.texel)
+    return typ.name in ('List', 'Pool', 'Events') if isinstance(typ, Con) else typ.texel is not None and many(typ.texel)
 
 
 def mismatch(want, got, code):
-    """The code of a type that does not fit: an element where a collection is expected (E-TYP-07), a collection where
-    an element is expected (E-TYP-06), otherwise code.
+    """The code of a type that does not fit: an element where a list or a pool is expected (E-TYP-07), a collection where
+    an element is expected (E-TYP-06), otherwise code, also an element where events are expected (STATE-33).
     A code of its own at the place, such as E-TYP-08 before the last expression, comes first."""
     if code != 'E-TYP-09':
         return code
     if many(want) and not many(got):
-        return 'E-TYP-07'
+        return code if getattr(resolved(want), 'name', '') == 'Events' else 'E-TYP-07'
     return 'E-TYP-06' if many(got) and not many(want) else code
 ```
 
@@ -747,6 +747,13 @@ def has_equality(whole, node, t):
     return False                                          # Fn, Unit (N19), a type variable without :where
 
 
+def note_yes(interface, answer, whole, node, t):
+    """Notes each place where a type has the interface asked of it, for chapter 66; the answer stays as it is."""
+    if answer:
+        t.facts.note('has', (interface, whole, node))
+    return answer
+
+
 ORDER = []                # functions(type, node, typing) -> True where the type has < or where they report what it does there (chapters 59, 73, 75)
 
 
@@ -774,7 +781,7 @@ def equality(typ, node, t):
         if whole.name == 'Fn':
             t.report('E-FUNKTION-04', node.line, 'Funktionen haben kein =')
             return
-        answer = has_equality(whole, node, t)
+        answer = note_yes('Eq', has_equality(whole, node, t), whole, node, t)
         if answer is None:
             leave_open(t.facts, 'library', f'= an {show_type(whole)} in Zeile {node.line}')
         elif not answer:
@@ -1546,16 +1553,16 @@ HOLDERS = []              # the same for a type that is no enum and no record, w
 
 def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve', 'Mesh', 'Anim')):
     """A part of the type without a fixed size: a collection, a function, a curve, a mesh or an animation (DRAW-01,
-    DRAW-16, ANIM-01), also in a field or a payload; None if there is none. A type that holds itself has its finding
+    DRAW-16, ANIM-01), also in a field, in a payload or behind Some; None if there is none. A type that holds itself has its finding
     already (TYPE-11)."""
     typ = resolved(typ)
-    if not isinstance(typ, Con) or typ.name in met:
+    if not isinstance(typ, Con) or typ in met:
         return None
     if typ.name in kinds:
         return typ
-    for parts in PARTS + HOLDERS:
+    for parts in PARTS + HOLDERS + KEY_PARTS:
         for part in parts(typ, t) or ():
-            found = unfixed(part, t, (*met, typ.name), kinds)
+            found = unfixed(part, t, (*met, typ), kinds)
             if found is not None:
                 return found
     return None

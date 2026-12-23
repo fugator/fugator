@@ -79,7 +79,7 @@ def nothing_to_read(facts):
     for node in facts.notes.get('file-reads', []):
         head, (name, kind) = node.items[0].text, source_and_kind(node, facts)
         known = declaration_of(name, facts) is None or of_known_kind(name, facts)
-        if kind not in GIVES[head] and known and not from_outside(node, facts):
+        if kind not in GIVES[head] and known and not from_outside(node, name, facts):
             others = ', '.join(given_name(tree) for tree in declared(facts, *GIVES[head]))
             yield Finding('E-DATEI-03', node.line, f'{name} liefert nichts für {head}' + (f'; das tut {others}' if others else ''))
 ```

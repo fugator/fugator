@@ -58,6 +58,6 @@ def sources_named(facts):
 def unknown_source(facts):
     known = {'main', 'show', 'system', *written_islands(facts.top), *declared_names(facts.top)}
     for node, line, name, output in sources_named(facts):
-        if name not in known and not from_outside(node, facts):
+        if name not in known and not from_outside(node, name, facts):
             yield Finding('E-PORT-03', line, f'{name} gibt es nicht')
 ```

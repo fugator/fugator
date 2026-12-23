@@ -92,6 +92,19 @@ Und hinter einem Vorsatz meint es weiter die Quelle, auch wo ein Operator so hei
 (defop halb [] -> Float 1.5)
 ```
 
+Mit Vorsatz steht eine Deklaration auch in einem Modul, das nicht die Wurzel ist, und `use` bringt ihren Namen wie jeden anderen ([[MOD-14]], [[MOD-25]]):
+
+```fuga clean value=false
+(module haupt)
+(use technik)
+(ended? film)
+;; ---
+(module technik)
+(use media :as m)
+(m/Video film :file "wal.mp4")
+;; @ 0 film (Video :fps 25 :duration 4.0 :size 2 1)
+```
+
 Nennt ein Programm einen eigenen Typ `Date`, ist das ein anderer ([[MOD-05]]):
 
 ```fuga finding=E-TYP-09@3
