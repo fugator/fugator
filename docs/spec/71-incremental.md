@@ -482,4 +482,4 @@ Hier rechnet der `fold` im Körper der Methode, und ob ihn nur der Körper des `
 
 
 > [!missing] uploads
-> Eine Sammlung oder ein Bild, das von der CPU auf die GPU geht, wird nur hochgeladen, wenn es sich geändert hat ([[INCR-07]], `kern.md` 6.4 Nr. 1). Ein Hochladen als eigenen Schritt kennt das Modell nicht, und an einer Liste im GPU-Körper hält es an ([[NR-54]]).
+> Eine Sammlung oder ein Bild, das von der CPU auf die GPU geht, wird nur hochgeladen, wenn es sich geändert hat ([[INCR-07]], `kern.md` 6.4 Nr. 1). Ein Hochladen als eigenen Schritt kennt das Modell nicht, auch nicht für eine Liste, die ein GPU-Körper liest ([[GPU-41]]).

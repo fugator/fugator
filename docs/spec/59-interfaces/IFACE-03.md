@@ -19,9 +19,9 @@ Aus F5, Antwort A ([[ADR-0036]]). Der Code ist `E-TYP-13`, in der Zeile des `def
 ([('E-TYP-13', 1)], [])
 ```
 
-So steht es in `08-smooth`, und es ist gültig; was `exp` ergibt, sagt erst [[NR-77]]:
+So steht es in `08-smooth`, und es ist gültig; was `exp` ergibt, sagt [[NUM-20]]:
 
-```fuga clean open=NR-77
+```fuga clean value=1.0
 (defop smooth [(target t) (time Float)] -> t
   :where [(Lerp t)]
   (let [w   (- 1.0 (exp (/ (- (seconds tick-dt)) time)))
