@@ -23,7 +23,7 @@ from dataclasses import replace
 class Var:
     """A type that is not known yet."""
     line: int
-    number: bool              # only Int or Float may stand for it: a number literal without a point, an operand of + - * / <
+    number: bool = False      # only Int or Float may stand for it: a number literal without a point, an operand of + - * / <
     use: object = None        # for the type one use of a name needs, the Binding; it gets its meaning when the uses meet (TYPE-02)
     to: object = None         # the type it stands for, once known
     expected: int = None      # the line of the first place that expected it while it was not known (late_line)
@@ -172,8 +172,8 @@ class Typing:
             self.bound.update({(b.place, b.index): b for b in self.facts.bindings})
         return self.bound.get((place, index))
 
-    def var(self, line, number=False, use=False, added=False):
-        return Var(line, number, use, added=added)
+    def var(self, line, **known):
+        return Var(line, **known)
 
     def report(self, code, line, text):
         self.found.setdefault((code, line), Finding(code, line, text))
