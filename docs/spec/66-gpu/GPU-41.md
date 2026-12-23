@@ -197,7 +197,7 @@ Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch d
   (generate (rel 1.0) (fn [p] (if (gleich l l) 1.0 2.0))))
 ```
 
-`contains?` vergleicht ebenso ([[TEXT-05]]). Ein Operator, der mit `:where` ein `Eq` verlangt, zählt als einer, der vergleicht ([[IFACE-15]]), und der Befund steht an seinem Aufruf:
+`contains?` vergleicht ebenso ([[TEXT-05]]). Ein Operator, der mit `:where` ein `Eq` verlangt, zählt als einer, der vergleicht ([[IFACE-15]]), auch wenn sein Körper es nicht tut, denn wer ihn ruft, sieht nur seine Signatur; der Befund steht am Aufruf:
 
 ```fuga finding=E-GPU-04@2 size=2x1
 (let [xs [(Some "a") (Some "b")] s (Some "a")]
@@ -214,6 +214,12 @@ Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch d
 (defop gleich [(a (Option t)) (b (Option t))] -> Bool :where [(Eq t)] (= a b))
 (let [s (Some "a")]
   (generate (rel 1.0) (fn [p] (if (gleich s s) 1.0 2.0))))
+```
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop nimm [(a t)] -> Bool :where [(Eq t)] true)
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (nimm s) 1.0 2.0))))
 ```
 
 `<` und `hash` lesen ebenso jedes Feld, wo `derive` sie schreibt ([[IFACE-07]]):
