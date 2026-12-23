@@ -1422,15 +1422,20 @@ def type_prev(node, t):
 
 
 def beside_a_hole(own, written, node, t):
-    """The type of a cell whose start value has a hole: there it is the type of what the prev writes, which is known at the
-    end of the round."""
+    """The type of a cell whose start value has a hole: there it is the type of what the prev writes, now or, where that is
+    still open, at the end of the round."""
     target = node.items[1]
+
+    def cell():
+        fits_cell(completed(own, written), completed(written, own), target, t)
+        return completed(own, written)
+
+    if all(v.number for v in open_vars(written)):
+        return no_function(cell(), target, t, 'E-FUNKTION-02')
     out = no_function(t.var(target.line), target, t, 'E-FUNKTION-02')
 
     def at_end():
-        cell = completed(own, written)
-        fits_cell(cell, completed(written, own), target, t)
-        t.becomes(cell, out, node)
+        t.becomes(cell(), out, node)
         if isinstance(resolved(out), Var) and not resolved(out).number:
             t.give_up(out)                                # nothing says it: it never has a value
     t.at_end.append(at_end)
