@@ -24,6 +24,7 @@ mod column;
 pub mod command;
 mod compute;
 mod effect;
+pub mod files;
 mod hints;
 mod identity;
 mod island;
@@ -31,6 +32,7 @@ pub mod json;
 pub mod kernel;
 pub mod leaf;
 mod library;
+pub mod mcp;
 mod module;
 mod op;
 mod part;
@@ -104,6 +106,15 @@ pub enum Size {
     Without,
     /// No one names a size.
     Unknown,
+}
+
+impl Size {
+    /// The size that is written as `640x360`; none where that is none, or where a side is 0.
+    pub fn read(text: &str) -> Option<Size> {
+        let side = |text: &str| text.parse().ok().filter(|&side| side > 0);
+        let (width, height) = text.split_once('x')?;
+        Some(Size::Of(side(width)?, side(height)?))
+    }
 }
 
 /// One thing that comes in from outside, in the order it came.

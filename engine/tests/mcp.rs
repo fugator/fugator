@@ -1,0 +1,579 @@
+//! `fugator mcp`: the commands of the engine for a client of MCP. What a program gives is not stated here
+//! (AGENTS.md rule 30): each answer is held against that of the command itself.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use fugator::command::{Rehearsal, in_short, rehearse};
+use fugator::json::Json;
+use fugator::mcp::Server;
+use fugator::picture::Picture;
+use fugator::project::{File, Project};
+use fugator::{Recording, Size};
+
+/// The answer to a request, without what names it.
+fn asked(server: &mut Server, method: &str, params: &str) -> Json {
+    let line =
+        format!(r#"{{"jsonrpc": "2.0", "id": "a", "method": "{method}", "params": {params}}}"#);
+    let answer = server.answer(&line).expect("a request has an answer");
+    assert!(!answer.contains('\n'), "{answer}");
+    let answer = Json::read(&answer).expect("an answer is JSON");
+    assert_eq!(answer.get("jsonrpc").and_then(Json::text), Some("2.0"));
+    assert_eq!(answer.get("id").and_then(Json::text), Some("a"));
+    answer
+}
+
+/// What a tool gives: whether it is an error, its data or the text of the error, and its pictures.
+fn called(server: &mut Server, tool: &str, arguments: Json) -> (bool, Json, Vec<String>) {
+    let params = Json::object([("name", tool.into()), ("arguments", arguments)]);
+    let answer = asked(server, "tools/call", &params.to_string());
+    let result = answer.get("result").unwrap_or_else(|| panic!("{answer}"));
+    let content = result.get("content").and_then(Json::items).unwrap();
+    let text = content[0].get("text").and_then(Json::text).unwrap();
+    let is_error = result.get("isError") == Some(&Json::Bool(true));
+    let data = match result.get("structuredContent") {
+        // It is there as text, too.
+        Some(data) => {
+            assert_eq!(Json::read(text).as_ref(), Some(data));
+            data.clone()
+        }
+        None => Json::from(text),
+    };
+    let pictures = content[1..].iter().map(|of| {
+        assert_eq!(of.get("type").and_then(Json::text), Some("image"));
+        assert_eq!(of.get("mimeType").and_then(Json::text), Some("image/png"));
+        of.get("data").and_then(Json::text).unwrap().to_string()
+    });
+    (is_error, data, pictures.collect())
+}
+
+fn given(server: &mut Server, tool: &str, arguments: Json) -> (Json, Vec<String>) {
+    let (is_error, data, pictures) = called(server, tool, arguments);
+    assert!(!is_error, "{tool}: {data}");
+    (data, pictures)
+}
+
+fn problem(server: &mut Server, tool: &str, arguments: Json) -> String {
+    let (is_error, data, _) = called(server, tool, arguments);
+    assert!(is_error, "{tool}: {data}");
+    data.text().expect("a problem is a text").to_string()
+}
+
+fn text(text: &str) -> Json {
+    Json::from(text)
+}
+
+fn list(items: &[&str]) -> Json {
+    Json::list(items, |of| Json::from(*of))
+}
+
+/// The bytes that a text in base64 stands for.
+fn bytes(text: &str) -> Vec<u8> {
+    let digit = |c: u8| match c {
+        b'A'..=b'Z' => c - b'A',
+        b'a'..=b'z' => c - b'a' + 26,
+        b'0'..=b'9' => c - b'0' + 52,
+        b'+' => 62,
+        _ => 63,
+    };
+    let digits: Vec<u8> = text.bytes().filter(|&c| c != b'=').map(digit).collect();
+    let mut out = Vec::new();
+    for four in digits.chunks(4) {
+        let of = |k: usize| four.get(k).map_or(0, |&digit| u32::from(digit)) << (18 - 6 * k);
+        let bits = of(0) | of(1) | of(2) | of(3);
+        out.extend_from_slice(&bits.to_be_bytes()[1..four.len()]);
+    }
+    out
+}
+
+const PICTURES: &str =
+    "(let [n (+ (prev n 0) 1)] (generate (rel 1.0) (fn [p] (/ p.uv.x (float n)))))";
+const COUNTS: &str = "(Trigger flash)\n(let [n (+ (prev n 0) (count (port show flash)))] n)";
+
+/// A program from its text gives what the command gives, and the picture of each tick that is asked for.
+#[test]
+fn run_answers_as_the_command_does() {
+    let mut server = Server::default();
+    let long = format!("{COUNTS}\n;; @ 2 flash");
+    for program in [PICTURES, &long, "(", "(camera)", "(not 1)", "(send 1 -> a)"] {
+        let file = File {
+            name: "program".to_string(),
+            text: program.to_string(),
+        };
+        let project = Project::new(file, Vec::new()).unwrap();
+        for wanted in [None, Some(vec![]), Some(vec![2, 5, 9]), Some(vec![1])] {
+            let mut pictures = Vec::new();
+            let mut keep = |number: usize, picture: Picture| {
+                let is_wanted = match &wanted {
+                    Some(wanted) => wanted.contains(&(number as i64)),
+                    None => number == 5,
+                };
+                Ok(is_wanted.then(|| {
+                    pictures.push(picture.png());
+                    format!("image {}", pictures.len())
+                }))
+            };
+            let rehearsal = Rehearsal {
+                ticks: 5,
+                size: Size::Of(5, 3),
+                limit: None,
+            };
+            let answer = rehearse(&project, rehearsal, in_short, Some(&mut keep)).unwrap();
+            let mut arguments = vec![
+                ("program", text(program)),
+                ("size", text("5x3")),
+                ("ticks", Json::Int(5)),
+            ];
+            let wanted = wanted.as_ref().map(|of| Json::list(of, |&n| Json::Int(n)));
+            arguments.extend(wanted.map(|of| ("pictures", of)));
+            let (data, images) = given(&mut server, "run", Json::object(arguments));
+            assert_eq!(data, answer.json(), "{program}");
+            let images: Vec<Vec<u8>> = images.iter().map(|image| bytes(image)).collect();
+            assert_eq!(images, pictures, "{program}");
+            assert!(program != PICTURES || images.iter().all(|png| png.starts_with(b"\x89PNG")));
+        }
+    }
+    let four = given(&mut server, "run", Json::object([("program", text("1"))])).0;
+    assert_eq!(four.get("ticks").and_then(Json::items).unwrap().len(), 4);
+}
+
+/// A program plays beside the server: lines go in, what it gives now can be asked for, and it ends.
+#[test]
+fn a_program_plays_beside_the_server() {
+    let mut server = Server::default();
+    let none = || Json::object([]);
+    for tool in ["look", "stop"] {
+        assert!(problem(&mut server, tool, none()).contains("no program plays"));
+    }
+    let play = || Json::object([("program", text(COUNTS))]);
+    let (data, _) = given(&mut server, "play", play());
+    assert_eq!(data.get("plays"), Some(&Json::Bool(true)));
+    assert!(
+        data.get("findings")
+            .and_then(Json::items)
+            .unwrap()
+            .is_empty()
+    );
+    // One plays at a time.
+    assert!(problem(&mut server, "play", play()).contains("stop it first"));
+    let lines = Json::object([("lines", list(&["flash", "flush", "flash"]))]);
+    let (data, _) = given(&mut server, "send", lines);
+    let lines = data.get("lines").and_then(Json::items).unwrap();
+    let under = |name: &str| {
+        let texts = lines.iter().map(|of| of.get(name).and_then(Json::text));
+        texts.collect::<Vec<_>>()
+    };
+    assert_eq!(under("took"), [Some("flash"), None, Some("flash")]);
+    assert_eq!(under("refused"), [None, Some("flush"), None]);
+    let number = |data: &Json| data.get("tick").and_then(Json::int).unwrap();
+    // Time goes on without anyone asking.
+    let first = given(&mut server, "look", none()).0;
+    let mut later = first.clone();
+    while number(&later) < number(&first) + 3 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        later = given(&mut server, "look", none()).0;
+    }
+    let (last, _) = given(&mut server, "stop", none());
+    assert!(number(&last) >= number(&later));
+    assert_eq!(last.get("plays"), Some(&Json::Bool(false)));
+    // It has counted both, as a rehearsal does.
+    let recording = format!("{COUNTS}\n;; @ 0 flash\n;; @ 0 flash");
+    let program = fugator::Program::new(&recording);
+    let fugator::Outcome::Values { ticks, .. } =
+        fugator::run(&program, &Recording::of_block(&recording, 3))
+    else {
+        panic!();
+    };
+    let value = in_short(&ticks[2].value.clone().unwrap());
+    assert_eq!(last.get("value").and_then(Json::text), Some(value.as_str()));
+    assert!(problem(&mut server, "look", none()).contains("no program plays"));
+}
+
+/// The picture is that of the tick that the data show.
+#[test]
+fn a_picture_belongs_to_its_tick() {
+    let mut server = Server::default();
+    let play = [("program", text(PICTURES)), ("size", text("5x3"))];
+    given(&mut server, "play", Json::object(play));
+    for _ in 0..5 {
+        let (data, images) = given(&mut server, "look", Json::object([]));
+        assert_eq!(data.get("picture").and_then(Json::text), Some("image 1"));
+        let number = data.get("tick").unwrap().clone();
+        let run = [
+            ("program", text(PICTURES)),
+            ("size", text("5x3")),
+            ("ticks", number),
+        ];
+        let (_, expected) = given(&mut server, "run", Json::object(run));
+        assert_eq!(images, expected);
+    }
+}
+
+/// A program with an error, or one that the engine cannot go on with, plays no more, and says why; then
+/// another one can play.
+#[test]
+fn a_program_that_ends_by_itself_says_why() {
+    let mut server = Server::default();
+    let later = "(let [n (+ (prev n 0) 1)] (sqrt (- 2.0 (float n))))";
+    for (program, name) in [("(", "findings"), ("(camera)", "stops"), (later, "stops")] {
+        let play = Json::object([("program", text(program))]);
+        let mut data = given(&mut server, "play", play).0;
+        // Sent to nobody.
+        let lines = Json::object([("lines", list(&["a 1", "b 2"]))]);
+        while data.get("plays") == Some(&Json::Bool(true)) {
+            data = given(&mut server, "send", lines.clone()).0;
+        }
+        let of = data
+            .get(name)
+            .unwrap_or_else(|| panic!("{program}: {data}"));
+        assert!(of.items().is_none_or(|findings| findings.len() == 1));
+    }
+}
+
+/// An empty folder for a test, with a link out of it where there are links.
+fn folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("fugator-{}-mcp-{name}", std::process::id()));
+    std::fs::create_dir_all(folder.join("show/lib")).unwrap();
+    std::fs::write(folder.join("secret.fuga"), "1").unwrap();
+    std::fs::write(
+        folder.join("show/a.fuga"),
+        "(use b)\n(+ (f 1) (control k))\n(Control k :default 0)",
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("show/lib/b.fuga"),
+        "(module b)\n(defop f [(x Int)] -> Int x)",
+    )
+    .unwrap();
+    folder
+}
+
+/// Files are named in the folder of the server, and nothing outside of it is read or written.
+#[test]
+fn files_lie_in_the_folder_of_the_server() {
+    let folder = folder("files");
+    let show = folder.join("show");
+    let mut server = Server::new(Some(&show)).unwrap();
+    let files = |file: &str, others: &[&str]| {
+        Json::object([("file", text(file)), ("others", list(others))])
+    };
+    for others in [&["lib"][..], &["lib/b.fuga"], &["lib/../lib", "a.fuga"]] {
+        let (data, _) = given(&mut server, "run", files("a.fuga", others));
+        assert!(
+            data.get("findings")
+                .and_then(Json::items)
+                .unwrap()
+                .is_empty(),
+            "{data}"
+        );
+        assert_eq!(data.get("ticks").and_then(Json::items).unwrap().len(), 4);
+    }
+    let secret = folder.join("secret.fuga");
+    let mut outside = vec![
+        "../secret.fuga",
+        secret.to_str().unwrap(),
+        "lib/../../secret.fuga",
+    ];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&secret, show.join("link.fuga")).unwrap();
+        outside.push("link.fuga");
+        // One that a folder holds is not read either.
+        std::fs::create_dir(show.join("links")).unwrap();
+        std::os::unix::fs::symlink(&secret, show.join("links/c.fuga")).unwrap();
+        let links = problem(&mut server, "run", files("a.fuga", &["links"]));
+        assert!(links.contains("does not lie in the folder"), "{links}");
+    }
+    for name in outside {
+        let is_outside = |problem: String| problem.contains("does not lie in the folder");
+        assert!(
+            is_outside(problem(&mut server, "run", files(name, &[]))),
+            "{name}"
+        );
+        assert!(
+            is_outside(problem(&mut server, "run", files("a.fuga", &[name]))),
+            "{name}"
+        );
+    }
+    let no_file = problem(&mut server, "run", files("c.fuga", &[]));
+    assert!(no_file.starts_with("c.fuga: "), "{no_file}");
+    // A finding names its file as the client can.
+    std::fs::write(show.join("lib/d.fuga"), "(not 1)").unwrap();
+    let (data, _) = given(&mut server, "run", files("lib/d.fuga", &[]));
+    let findings = data.get("findings").and_then(Json::items).unwrap();
+    let file = findings[0].get("file").and_then(Json::text).unwrap();
+    assert_eq!(Path::new(file), Path::new("lib/d.fuga"));
+
+    // A recording is a new file there, and gives the same run again.
+    let record = |name: &str| {
+        Json::object([
+            ("file", text("a.fuga")),
+            ("others", list(&["lib"])),
+            ("record", text(name)),
+        ])
+    };
+    for name in [
+        "../new.fuga",
+        "new.txt",
+        "a.fuga",
+        "",
+        "..",
+        "no/new.fuga",
+        ".fuga/",
+    ] {
+        problem(&mut server, "play", record(name));
+    }
+    given(&mut server, "play", record("lib/new.fuga"));
+    let lines = Json::object([("lines", list(&["k 7", "k 8.0"]))]);
+    given(&mut server, "send", lines);
+    let mut last = given(&mut server, "look", Json::object([])).0;
+    while last.get("tick").and_then(Json::int) < Some(20) {
+        last = given(&mut server, "look", Json::object([])).0;
+    }
+    let last = given(&mut server, "stop", Json::object([])).0;
+    let again = Json::object([
+        ("file", text("lib/new.fuga")),
+        ("ticks", last.get("tick").unwrap().clone()),
+    ]);
+    let again = given(&mut server, "run", again).0;
+    let ticks = again.get("ticks").and_then(Json::items).unwrap();
+    assert_eq!(ticks.last().unwrap().get("value"), last.get("value"));
+    let written = std::fs::read_to_string(show.join("lib/new.fuga")).unwrap();
+    assert_eq!(Recording::of_block(&written, 0).inputs().len(), 1);
+    assert!(!folder.join("new.fuga").exists());
+
+    // Without a folder there are no files.
+    let mut server = Server::new(None).unwrap();
+    problem(&mut server, "run", files("a.fuga", &[]));
+    problem(
+        &mut server,
+        "play",
+        Json::object([("program", text("1")), ("record", text("n.fuga"))]),
+    );
+    assert!(Server::new(Some(&folder.join("nowhere"))).is_err());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_tool_says_what_is_wrong_with_its_arguments() {
+    let mut server = Server::default();
+    let program = ("program", text("1"));
+    for (tool, arguments, names) in [
+        ("run", vec![], "either"),
+        ("run", vec![program.clone(), ("file", text("a"))], "either"),
+        (
+            "run",
+            vec![program.clone(), ("lines", list(&[]))],
+            "\"lines\"",
+        ),
+        (
+            "run",
+            vec![program.clone(), ("ticks", Json::Int(0))],
+            "\"ticks\"",
+        ),
+        (
+            "run",
+            vec![program.clone(), ("ticks", Json::Int(601))],
+            "\"ticks\"",
+        ),
+        (
+            "run",
+            vec![program.clone(), ("ticks", text("4"))],
+            "\"ticks\"",
+        ),
+        (
+            "run",
+            vec![program.clone(), ("pictures", list(&["1"]))],
+            "\"pictures\"",
+        ),
+        (
+            "run",
+            vec![program.clone(), ("pictures", Json::list(1..10, Json::Int))],
+            "\"pictures\"",
+        ),
+        ("run", vec![program.clone(), ("size", text("5"))], "size"),
+        (
+            "run",
+            vec![program.clone(), ("size", text("4097x1"))],
+            "size",
+        ),
+        ("play", vec![program.clone(), ("size", text("1x0"))], "size"),
+        (
+            "run",
+            vec![program.clone(), ("others", text("a"))],
+            "\"others\"",
+        ),
+        ("run", vec![("program", Json::Int(1))], "\"program\""),
+        ("send", vec![], "\"lines\""),
+        (
+            "send",
+            vec![("lines", Json::list(1..2, Json::Int))],
+            "\"lines\"",
+        ),
+        ("look", vec![program.clone()], "\"program\""),
+    ] {
+        let problem = problem(&mut server, tool, Json::object(arguments));
+        assert!(problem.contains(names), "{tool}: {problem}");
+    }
+    problem(&mut server, "run", text("1"));
+    // The largest that is allowed.
+    let most = Json::object([
+        program,
+        ("ticks", Json::Int(600)),
+        ("pictures", Json::list(1..9, Json::Int)),
+    ]);
+    let (data, _) = given(&mut server, "run", most);
+    assert_eq!(data.get("ticks").and_then(Json::items).unwrap().len(), 600);
+}
+
+/// The protocol: both ways to begin, what the tools say of themselves, and every kind of wrong message.
+#[test]
+fn it_speaks_the_protocol() {
+    let mut server = Server::default();
+    let revision = r#""_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}"#;
+    for (asks, speaks) in [
+        ("2025-06-18", "2025-06-18"),
+        ("2025-11-25", "2025-11-25"),
+        ("1", "2025-11-25"),
+    ] {
+        let params = format!(r#"{{"protocolVersion": "{asks}"}}"#);
+        let answer = asked(&mut server, "initialize", &params);
+        let result = answer.get("result").unwrap();
+        assert_eq!(
+            result.get("protocolVersion").and_then(Json::text),
+            Some(speaks)
+        );
+        assert!(result.get("serverInfo").is_some() && result.get("capabilities").is_some());
+    }
+    let discovered = asked(&mut server, "server/discover", &format!("{{{revision}}}"));
+    let discovered = discovered.get("result").unwrap();
+    assert_eq!(
+        discovered.get("supportedVersions"),
+        Some(&list(&["2026-07-28"]))
+    );
+    assert_eq!(discovered.get("resultType"), Some(&text("complete")));
+    assert!(discovered.get("ttlMs").is_some());
+    let called = asked(
+        &mut server,
+        "tools/call",
+        &format!(r#"{{"name": "run", "arguments": {{"program": "1"}}, {revision}}}"#),
+    );
+    let called = called.get("result").unwrap();
+    assert!(called.get("_meta").is_some() && called.get("ttlMs").is_none());
+
+    let listed = asked(&mut server, "tools/list", "{}");
+    let listed = listed.get("result").unwrap();
+    assert!(listed.get("_meta").is_none());
+    let tools = listed.get("tools").and_then(Json::items).unwrap();
+    let names: Vec<_> = tools
+        .iter()
+        .map(|of| of.get("name").and_then(Json::text))
+        .collect();
+    assert_eq!(names, ["run", "play", "send", "look", "stop"].map(Some));
+    for tool in tools {
+        let schema = tool.get("inputSchema").unwrap();
+        assert_eq!(schema.get("type"), Some(&text("object")));
+        let Some(Json::Object(properties)) = schema.get("properties") else {
+            panic!("{tool}");
+        };
+        assert!(
+            properties
+                .iter()
+                .all(|(_, of)| of.get("description").is_some())
+        );
+        let needs = schema.get("required").and_then(Json::items).unwrap();
+        assert!(needs.iter().all(|name| {
+            properties
+                .iter()
+                .any(|(of, _)| Some(of.as_str()) == name.text())
+        }));
+    }
+    assert_eq!(
+        asked(&mut server, "ping", "{}").get("result"),
+        Some(&Json::object([]))
+    );
+
+    let mut error = |line: &str| {
+        let answer = Json::read(&server.answer(line).unwrap()).unwrap();
+        let error = answer
+            .get("error")
+            .unwrap_or_else(|| panic!("{line}: {answer}"));
+        assert!(error.get("message").and_then(Json::text).is_some());
+        (
+            answer.get("id").unwrap().clone(),
+            error.get("code").and_then(Json::int).unwrap(),
+        )
+    };
+    assert_eq!(error("{"), (Json::Null, -32700));
+    assert_eq!(error("[]"), (Json::Null, -32600));
+    assert_eq!(error(r#"{"id": 3}"#), (Json::Int(3), -32600));
+    assert_eq!(
+        error(r#"{"id": [], "method": "ping"}"#),
+        (Json::Null, -32600)
+    );
+    assert_eq!(
+        error(r#"{"id": 1, "method": "pong"}"#),
+        (Json::Int(1), -32601)
+    );
+    let unknown = r#"{"id": 1, "method": "tools/call", "params": {"name": "eat"}}"#;
+    assert_eq!(error(unknown), (Json::Int(1), -32602));
+    let other = r#"{"id": 1, "method": "ping", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2"}}}"#;
+    assert_eq!(error(other), (Json::Int(1), -32022));
+    for silent in [
+        "",
+        "  ",
+        r#"{"method": "notifications/initialized"}"#,
+        r#"{"method": "ping"}"#,
+    ] {
+        assert_eq!(server.answer(silent), None, "{silent}");
+    }
+}
+
+/// The command answers each line with one, and ends with its input, also while a program plays.
+#[test]
+fn the_command_serves_until_the_input_ends() {
+    let folder = folder("serves");
+    let served = |args: &[&Path], input: &[u8]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fugator"));
+        let command = command.arg("mcp").args(args).stdin(Stdio::piped());
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // One that ends at once may not read it.
+        let _ = child.stdin.take().unwrap().write_all(input);
+        child.wait_with_output().unwrap()
+    };
+    let input = concat!(
+        r#"{"id": 1, "method": "tools/call", "params": {"name": "play", "arguments": "#,
+        r#"{"file": "a.fuga", "others": ["lib"]}}}"#,
+        "\n\n",
+        r#"{"method": "notifications/initialized"}"#,
+        "\r\n",
+        r#"{"id": 2, "method": "ping"}"#
+    );
+    let mut input = input.as_bytes().to_vec();
+    input.extend_from_slice(b"\n\xff\n");
+    let output = served(&[&folder.join("show")], &input);
+    assert!(output.status.success(), "{output:?}");
+    let answers = String::from_utf8(output.stdout).unwrap();
+    let ids: Vec<Json> = answers
+        .lines()
+        .map(|line| Json::read(line).unwrap().get("id").unwrap().clone())
+        .collect();
+    assert_eq!(ids, [Json::Int(1), Json::Int(2), Json::Null]);
+    assert!(answers.contains(r#""plays": true"#), "{answers}");
+    let nowhere = folder.join("nowhere");
+    for args in [
+        &[nowhere.as_path()][..],
+        &[&folder, &folder],
+        &[Path::new("--json")],
+    ] {
+        let refused = served(args, b"");
+        assert_eq!(refused.status.code(), Some(2), "{args:?}");
+        assert!(!refused.stderr.is_empty() && refused.stdout.is_empty());
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
