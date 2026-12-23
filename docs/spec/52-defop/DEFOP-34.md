@@ -9,6 +9,7 @@ decisions:
   - "[[ADR-0092]]"
   - "[[ADR-0107]]"
   - "[[ADR-0112]]"
+  - "[[ADR-0113]]"
 ---
 # DEFOP-34 Argumente, die nicht passen
 

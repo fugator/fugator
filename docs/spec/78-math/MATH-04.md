@@ -36,16 +36,17 @@ Ebenso der Körper eines `for-each` über einen GPU-Pool:
   (generate (rel 1.0) (fn [p] (paper-grain bild 0.5))))
 ```
 
-Der Körper eines eigenen Operators, der ein Bild oder ein Volumen nimmt, ist kein GPU-Körper: Geliftet wird nur, was über Texel-Typen geschrieben ist ([[RASTER-31]]). Dort steht `paper-grain` ohne Fehler, ebenso, was eine Liste anlegt. Weiter hält das Modell an, weil es die Typen `(Texture Color)` und `(Volume Float)` als Parameter noch nicht kennt (Kasten `library` in [[20-expressions]]):
+Der Körper eines eigenen Operators, der ein Bild oder ein Volumen nimmt, ist kein GPU-Körper: Geliftet wird nur, was über Texel-Typen geschrieben ist ([[RASTER-31]]). Dort steht `paper-grain` ohne Fehler, ebenso, was eine Liste anlegt. So rechnen beide Programme:
 
-```fuga clean open=library size=2x2
+```fuga clean value=2x2[0.75;0.75|0.75;0.75] size=2x2
 (defop korn [(b (Texture Color))] -> (Texture Color) (paper-grain b 0.5))
 (let [bild (draw (mesh [(vec2 -4.0 -4.0) (vec2 8.0 -4.0) (vec2 -4.0 8.0)])
-                 :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]
-  (korn bild))
+                 :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+      k (korn bild)]
+  k.r)
 ```
 
-```fuga clean open=library
+```fuga clean value=2
 (defop zahl [(v (Volume Float))] -> Int (count [1 2]))
 (zahl (generate (vox 2 1 1) (fn [p] 1.0)))
 ```

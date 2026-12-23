@@ -97,8 +97,6 @@ def words(value, env):
         return [value.days & MASK]
     if isinstance(value, (WallTime, TimeOfDay)):
         return [value.micros >> WORD * k & MASK for k in range(2)]
-    if not isinstance(value, (ShowTime, Duration)):     # p in the delegate of generate: a type the checker does not know
-        not_modelled('raster-signatures', f'{show_value(value)} hat keine Wörter')
     width = 4 if isinstance(value, ShowTime) else 2
     return [value.units >> WORD * k & MASK for k in range(width)]
 ```

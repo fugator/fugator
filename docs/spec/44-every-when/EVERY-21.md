@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0099]]"
 diagnostic: E-FORM-03
-implementation: "`count_in_text` in [[EVERY-21]] meldet jedes `(pulse-every n)` ohne `:phase`, dessen `n` keine ganze Zahl im Text ist, mindestens 1; `(every n k)` kommt als `(every-when (pulse-every n) k)` dorthin ([[REWRITE-01]])"
+implementation: "`count_in_text` hier meldet jedes `(every n k)` und jedes `(pulse-every n)`, auch mit `:phase`, dessen `n` keine ganze Zahl im Text ist, mindestens 1; aufgeschrieben haben sie `scan_every` in [[44-every-when]] und `scan_pulse_every` in [[EVERY-14]]"
 ---
 # EVERY-21 `n` in `every` und `pulse-every`
 
@@ -48,6 +48,12 @@ Eine Zahl, die keine ganze ist, und ein Wert anderer Art haben denselben Code:
 (pulse-every true)
 ```
 
+Eine ganze Zahl jenseits des Bereichs eines `Int` ist hier richtig geschrieben und als Literal falsch ([[NUM-12]]):
+
+```fuga finding=E-TYP-09@1
+(every 3000000000 1)
+```
+
 Eins ist erlaubt; dann ist `pulse-every` in jeder Aktivierung wahr ([[EVERY-14]]):
 
 ```fuga clean value=true,true,true
@@ -59,7 +65,6 @@ Eins ist erlaubt; dann ist `pulse-every` in jeder Aktivierung wahr ([[EVERY-14]]
 ```python
 @rule('EVERY-21')
 def count_in_text(facts):
-    for node in facts.notes.get('pulses', []):
-        if len(node.items) == 2 and not counted(node.items[1]):
-            yield Finding('E-FORM-03', node.line, f'n ist in every und pulse-every eine ganze Zahl im Text, mindestens 1, nicht {text_of(node.items[1])}')
+    for node in facts.notes.get('miscounted', []):
+        yield Finding('E-FORM-03', node.line, f'n ist in every und pulse-every eine ganze Zahl im Text, mindestens 1, nicht {text_of(node.items[1])}')
 ```

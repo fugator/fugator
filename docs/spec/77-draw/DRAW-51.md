@@ -59,15 +59,15 @@ Im Kreis folgt er nicht; dort bleibt es beim Befund für den Kreis ([[CYCLE-01]]
   (draw m :into z :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
 ```
 
-Wo der Text das Ziel nicht zeigt, etwa hinter einem zweiten `let` oder wo `:depth` erst im Lauf `true` oder `false` wird, meldet der Prüfer nichts; fehlt dem Ziel im Lauf das Feld, hält das Modell an ([[DRAW-22]]):
+Auch hinter einem zweiten `let` kennt der Prüfer die Felder des Ziels aus seinem Typ; wo `:depth` erst im Lauf `true` oder `false` wird, hält das Modell an ([[NR-150]]):
 
-```fuga clean open=raster-signatures size=2x2
+```fuga finding=E-ZEICHNEN-07@3 size=2x2
 (let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
       z (let [y (draw m :fragment (fn [f i] (rgb 1.0 1.0 1.0)))] y)]
   (draw m :depth true :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
 ```
 
-```fuga clean open=raster-signatures size=2x2
+```fuga clean open=NR-150 size=2x2
 (let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
       z (draw m :depth (< 2.0 1.0) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]
   (draw m :depth true :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
@@ -90,6 +90,23 @@ Ist das `draw` an `:into` selbst falsch geschrieben, zeigt der Text kein Ziel, u
   (draw m :into (draw m :depth) :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
 ```
 
+Hat ein Raster aus Records das Feld ([[DRAW-91]]), geht es; eine Tiefe ist eine `Float`, und ein Feld `depth` mit einem anderen Typ ist keine ([[DRAW-49]]):
+
+```fuga clean value=2x2[7.0;8.0|7.0;8.5] size=2x2
+(defrecord Tief (depth Float) (color Color))
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (generate (rel 1.0) (fn [p] (Tief :depth (if (< p.uv.x 0.5) 7.0 8.5) :color (rgb 0.0 0.0 0.0))))
+      y (draw m :into z :depth true :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]
+  y.depth)
+```
+
+```fuga finding=E-ZEICHNEN-07@4 size=2x2
+(defrecord Anders (depth Vec2) (color Color))
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (draw m :fragment (fn [f i] (Anders :depth (vec2 1.0 1.0) :color (rgb 1.0 1.0 1.0))))]
+  (draw m :into z :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
+```
+
 ## Modell
 
 ```python
@@ -99,25 +116,7 @@ def into_without_depth(facts):
     for node in calls_of(facts, lambda head: head in ('draw', 'draw-strokes')):
         parts = call_parts(node)
         depth = None if parts is None else parts[1].get(':depth')
-        if depth is not None and text_of(depth) == 'true' and ':into' in parts[1] and has_depth(parts[1][':into'], facts, t) is False:
+        target = None if depth is None or ':into' not in parts[1] else target_shown(parts[1][':into'], facts, t)
+        if target not in (None, ANY) and depth_true(node) and not (isinstance(target, dict) and target.get('depth') in (FLOAT, ANY)):
             yield Finding('E-ZEICHNEN-07', node.line, ':depth true mit :into auf ein Ziel ohne Feld depth')
-
-
-def has_depth(z, facts, t, seen=()):
-    """Has the target the text shows here a field depth? None where the text does not show it."""
-    e = bound_expression(z, facts) if is_name(z) else z
-    head = None if e is None or e.path in seen else built_in(e, facts)
-    if head == 'generate':
-        return False
-    if head not in ('draw', 'draw-strokes') or call_parts(e) is None:
-        return None
-    depth = call_parts(e)[1].get(':depth')
-    if depth is not None and text_of(depth) not in ('true', 'false'):
-        return None
-    if depth is not None and text_of(depth) == 'true':
-        return True
-    if ':into' in call_parts(e)[1]:                       # the target has the fields of z (DRAW-91)
-        return has_depth(call_parts(e)[1][':into'], facts, t, seen + (e.path,))
-    value = next((v for n, v in drawn_values(facts) if n is e), None)
-    return None if value is None else 'depth' in fields_drawn(value, t)
 ```

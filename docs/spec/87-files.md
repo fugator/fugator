@@ -216,7 +216,7 @@ def reading_a_source(before):
             before(node, scope, owner, facts)
             return
         if not well and head == 'count':
-            facts.note('miscounted', node)                # one argument, as with a list (DEFOP-34)
+            facts.note('miscounted-source', node)                # one argument, as with a list (DEFOP-34)
             return
         if not well:
             leave_open(facts, 'signatures', f'{text_of(node)} in Zeile {node.line}')
@@ -314,8 +314,8 @@ def typed_read(gives, before=None):
     """The typer of a form that reads a source: gives(node, typing) is the type of what it gives; before: the typer of
     the form where it reads none."""
     def type_read(node, t):
-        if node in t.facts.notes.get('miscounted', []):
-            t.report('E-AUFRUF-01', node.line, 'count nimmt ein Argument')
+        if node in t.facts.notes.get('miscounted-source', []):
+            t.miscalled(node, 'count nimmt ein Argument')
             return INT
         if not reads_a_source(node, t.facts):
             return ANY if before is None else before(node, t)
@@ -327,9 +327,9 @@ def typed_read(gives, before=None):
         for x in args[1:]:
             got = type_of(x, t)
             if kind == 'Images':
-                t.known(got, lambda got=got, x=x: seen(got, t) == STRING or t.expect(INT, got, x.line, f'ein Bild aus {name}'))
+                t.known(got, lambda got=got, x=x: seen(got, t) == STRING or t.expect(INT, got, x, f'ein Bild aus {name}'))
             else:
-                t.expect(DURATION, got, x.line, f'die Zeit an {name}')
+                t.expect(DURATION, got, x, f'die Zeit an {name}')
         for word, x in options.items():
             behind_option(word, x, type_of(x, t), t)
         return gives(node, t)
@@ -338,10 +338,13 @@ def typed_read(gives, before=None):
 
 def behind_option(word, node, got, t):
     def check():
-        typ = seen(got, t)
-        if typ != ANY and not (is_raster(typ) if word == ':else' else typ.name == 'Events'):
-            t.report('E-TYP-09', node.line, f'{word} nimmt ' + {':on': 'Events', ':else': 'ein Raster'}[word])
-    t.at_end.append(check)
+        if seen(got, t) != ANY and seen(got, t).name != 'Events':
+            t.report('E-TYP-09', t.origin(node).line, ':on nimmt Events')
+
+    if word == ':else':
+        t.expect(PICTURE, got, node, 'was ein Bild ersetzt')
+    else:
+        t.known(got, check)
 ```
 
 ```fuga finding=E-TYP-09@2
@@ -494,8 +497,8 @@ def transparent(size):
     return Raster(size, (CLEAR,) * math.prod(size))
 
 
-TYPERS['texture'] = typed_read(lambda node, t: RASTER)
-GPU_FORMS['texture'] = lambda node, facts, seen_: 2 if reads_a_source(node, facts) else None
+PICTURE = Con('Texture', (COLOR,))
+TYPERS['texture'] = typed_read(lambda node, t: PICTURE)
 
 
 @form('texture')

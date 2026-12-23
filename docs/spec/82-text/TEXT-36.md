@@ -39,6 +39,6 @@ list_signature('lower', [STRING], STRING)
 
 @form('lower')
 def eval_lower(node, env, run):
-    (s,) = library_values('lower', node, env, run)
+    (s,) = library_values(node, env, run)
     return ''.join(c.lower() for c in known(s, node))
 ```

@@ -29,14 +29,14 @@ Satz N101 zu P3 ([[ADR-0133]]). Wie alt eine Messung ist, die um 19:47:21,123 en
 ;; @ 0 wall-clock 2026-12-22T19:47:21+01:00
 ```
 
-An einem Raster hält das Modell an, wie bei den Zeiten der Show ([[67-rasters]]):
+Zu einem Raster passt keine Zeit, wie bei den Zeiten der Show; sie ist kein Texel-Typ ([[RASTER-90]]):
 
-```fuga clean open=raster-signatures size=1x1
+```fuga finding=E-TYP-09@1 size=1x1
 (output main (+ (generate (rel 1.0) (fn [p] 1.0)) wall-clock))
 ;; @ 0 wall-clock 2026-12-22T18:30:00Z
 ```
 
-```fuga clean open=raster-signatures size=1x1
+```fuga finding=E-TYP-09@1 size=1x1
 (output main (- wall-clock (generate (rel 1.0) (fn [p] 1.0))))
 ;; @ 0 wall-clock 2026-12-22T18:30:00Z
 ```

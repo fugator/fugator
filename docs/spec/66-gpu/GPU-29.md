@@ -38,7 +38,7 @@ Ebenso eine Liste in Klammern, `append` und ein Pool:
 ## Modell
 
 ```python
-MADE = ['list', 'append', 'pool', 'iterate-all']    # what makes a collection or a raster; 78-math adds paper-grain, 85-data its own
+MADE = ['list', 'append', 'pool', 'iterate-all']    # what makes a collection or a raster; 78-math and 85-data add theirs
 
 
 @rule('GPU-29')

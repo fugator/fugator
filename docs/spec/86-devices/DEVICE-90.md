@@ -26,6 +26,12 @@ Satz N90 zu P16 ([[ADR-0124]]). Jedes `send` ist eine Nachricht, keine fällt we
 (OscOut qlab :address "10.0.0.5" :port 53000)
 (send 1.0 -> qlab)
 ```
+```fuga finding=E-TYP-09@3
+(OscOut qlab :address "10.0.0.5" :port 53000)
+(send
+  1.0
+  -> qlab)
+```
 ```fuga clean
 (OscOut qlab :address "10.0.0.5" :port 53000)
 (defisland a :tick 60 :out [(raus (Events OscMessage) :to qlab)]
@@ -62,7 +68,7 @@ Zwei Drücke geben zwei Nachrichten, auch in einem Tick:
 MESSAGES = {'OscOut': ('OscMessage',), 'Serial': ('String',), 'MidiOut': ('NoteEvent', 'ControlChange')}     # kind -> the types it takes, or function(declaration) -> them, none where its declaration has a finding
 
 
-def for_a_device(sink, value, got, node, t):
+def for_a_device(sink, value, got, t):
     """A message has a type its device takes."""
     types = MESSAGES[sink.node.items[0].text]
     types = types(sink.node) if callable(types) else types
@@ -70,8 +76,8 @@ def for_a_device(sink, value, got, node, t):
     def check():
         typ = seen(got, t)
         if types and typ != ANY and show_type(typ) not in types:
-            t.report('E-TYP-09', node.line, f'{given_name(sink.node)} nimmt {" oder ".join(types)}, nicht {show_type(typ)}')
-    t.at_end.append(check)
+            t.report('E-TYP-09', t.origin(value).line, f'{given_name(sink.node)} nimmt {" oder ".join(types)}, nicht {show_type(typ)}')
+    t.known(got, check)
 
 
 TAKEN['messages'] = for_a_device

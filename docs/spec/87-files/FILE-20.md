@@ -80,9 +80,9 @@ Vergleichen lassen sich zwei nicht, wie zwei Werte jedes Typs ohne `=` ([[IFACE-
 (= (audio film) (audio gong))
 ```
 
-Neben einem Raster hält das Modell an, denn was in ihm steht, sieht der Prüfer der Typen nicht ([[67-rasters]]):
+Ein Raster macht keinen Ton leiser, auch kein Wert auf der GPU: Über Raster geliftet wird nur, was Texel-Typen gibt ([[RASTER-31]]), und `Audio` ist keiner ([[RASTER-90]]):
 
-```fuga clean open=raster-signatures size=1x1
+```fuga finding=E-TYP-09@2 size=1x1
 (Sound gong :file "gong.wav")
 (* (generate (rel 1.0) (fn [p] 0.5)) (audio gong))
 ```
@@ -102,6 +102,8 @@ def audio_pair(head, a, b, node, t):
     """The two calculations with Audio: with a number a factor, with another Audio both at once."""
     A, B = seen(a, t), seen(b, t)
     if head == '+' and A == B == AUDIO or head == '*' and AUDIO in (A, B) and any(numeric(x) for x in (A, B)):
+        whole = [t.types[x.path] for x in node.items[1:]]
+        only_beside_texels(whole, whole, node, t)
         return AUDIO
     return None
 
@@ -114,18 +116,7 @@ def audio_value(head, a, b):
     return Audio(tuple(replace(v, factor=single(v.factor * b)) for v in a.voices)) if isinstance(a, Audio) else None
 
 
-def beside_a_raster(original, head):
-    """What a raster holds, the checker of types does not see (RASTER-31): beside a sound the model stops."""
-    def apply(*args):
-        if any(isinstance(a, Raster) for a in args) and any(isinstance(a, Audio) for a in args):
-            not_modelled('raster-signatures', f'{head} mit einem Raster und einem Ton')
-        return original(*args)
-    return apply
-
-
 ARITHMETIC.add('Audio')
 TYPE_PAIRS.append(audio_pair)
 PAIRS.append(audio_value)
-for head in BASE:
-    OPERATORS[head] = OPERATORS[head][0], beside_a_raster(OPERATORS[head][1], head)
 ```

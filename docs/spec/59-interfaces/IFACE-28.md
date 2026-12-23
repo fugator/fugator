@@ -57,6 +57,15 @@ Ein Record mit einem Feld, das nicht mischt, bekommt seine Instanz von Hand; sie
   (and (= m.hell 0.75) (= m.form (Stern))))
 ```
 
+Über einem Raster aus Records mischt es Texel für Texel ([[FADE-52]]), auch mit einem Raster als Gewicht:
+
+```fuga clean value=2x1[0.25;0.75] size=2x1
+(defrecord L (x Float))
+(derive Lerp L)
+(let [m (lerp (fill (rel 1.0) (L :x 0.0)) (fill (rel 1.0) (L :x 1.0)) (generate (rel 1.0) (fn [p] p.uv.x)))]
+  m.x)
+```
+
 An einem Feld gilt die Instanz seines Typs, auch eine eigene:
 
 ```fuga clean value=2
@@ -70,27 +79,31 @@ An einem Feld gilt die Instanz seines Typs, auch eine eigene:
 ## Modell
 
 ```python
+MIX = [None]              # how the library mixes two values of one of its types (63-transitions: lerp)
+
+
 @functools.lru_cache(maxsize=32)
 def fields_in(trees):
     """For the run: the types of the fields of each record of the program."""
     return typing(gather(trees)).facts.notes['fields']
 
 
-def interpolated(typ, a, b, w, node, trees, run, mix):
+def interpolated(typ, a, b, w, node, env, run):
     """(lerp a b w) at a type: as an instance the program writes computes it; a record with (derive Lerp …) field by
-    field, a pair part by part (DATA-07); anything else as the library mixes it: mix (FADE-18)."""
+    field, a pair part by part (DATA-07); anything else as the library mixes it (FADE-18)."""
+    trees = env.values[PROGRAM]
     inst = instances_in(trees)[1].get(('Lerp', show_type(typ)))
     if inst is not None:
-        env = Env({}, {})
+        own = Env({}, {})
         for define in DEFINED:
-            define(trees, env)
+            define(trees, own)
         method = instance_parts(inst)[2][0][0]
-        return Bound(method, env)([a, b, w], run, node)
+        return Bound(method, own, trees)([a, b, w], run, node)
     if isinstance(a, Record):
-        return Record(a.name, tuple((f, interpolated(fields_in(trees)[a.name][f], x, y, w, node, trees, run, mix))
+        return Record(a.name, tuple((f, interpolated(fields_in(trees)[a.name][f], x, y, w, node, env, run))
                                     for (f, x), (_, y) in zip(a.fields, b.fields)))
     if isinstance(a, PairValue):
-        return PairValue(*(interpolated(part, x, y, w, node, trees, run, mix)
+        return PairValue(*(interpolated(part, x, y, w, node, env, run)
                            for part, x, y in zip(typ.args, (a.first, a.second), (b.first, b.second))))
-    return mix(a, b, w)
+    return MIX[0](a, b, w)
 ```

@@ -35,11 +35,11 @@ Satz N35 zu P13 und P18 ([[ADR-0107]]). Mit [[LIB-43]] wird die Farbe über alle
 ## Modell
 
 ```python
-TYPERS['fade'] = lambda node, t: typed_call('fade', node, t, (COLOR, FLOAT), COLOR)
+fixed_name('fade', (COLOR, FLOAT), COLOR)
 
 
 @form('fade')
 def eval_fade(node, env, run):
-    c, k = library_values('fade', node, env, run)
+    c, k = library_values(node, env, run)
     return paired('*', f_clamp(k, 0.0, 1.0), c)
 ```

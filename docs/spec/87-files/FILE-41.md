@@ -89,7 +89,7 @@ def types_of_files(t):
     for tree in declared(t.facts, 'File'):
         entry, otherwise = content_entry(given_name(tree), t.facts), option(read_parts(tree, 1)[1], ':else')
         if entry is not None:
-            init_type(entry, otherwise, otherwise.line, f':else von {given_name(tree)}', t)
+            init_type(entry, otherwise, f':else von {given_name(tree)}', t)
         elif otherwise is not None:
             type_of(otherwise, t)
 

@@ -64,7 +64,7 @@ def read_from_cell(node, cell, value, run):
     the name (LET-07); its own cell holds what the whole expression gave."""
     if cell[1] is not None:
         for f in node.items[1].text.split('.')[1:]:
-            value = field_of(value, f, node, run)
+            value = field_of(value, f, run)
     return value
 
 

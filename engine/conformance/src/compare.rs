@@ -1,6 +1,6 @@
 //! What the model says to a program, and how the engine's answer is judged against it (ADR-0054).
 
-use fugator::{Effect, Finding, Outcome, Size, Value};
+use fugator::{Effect, Finding, Outcome, Size, Texels, Value};
 
 use crate::json::{Json, parse};
 
@@ -22,6 +22,8 @@ pub enum Said {
     },
     /// The model itself failed on the program; the comparison cannot judge it and fails.
     Crash { text: String },
+    /// The model came to no end with a damaged copy, for this reason; nothing is compared.
+    LeftOut { why: String },
 }
 
 /// One program of the comparison: where it comes from, its name there, its text, how long it runs.
@@ -122,6 +124,9 @@ fn said_of(verdict: &Json) -> Result<Said, String> {
         [Json::Str(kind), Json::Str(text)] if kind == "crash" => {
             Ok(Said::Crash { text: text.clone() })
         }
+        [Json::Str(kind), Json::Str(why)] if kind == "left out" => {
+            Ok(Said::LeftOut { why: why.clone() })
+        }
         _ => Err("a verdict of a kind the comparison does not know".to_string()),
     }
 }
@@ -177,12 +182,75 @@ pub fn shown_value(value: &Value) -> String {
             out
         }
         Value::Keyword(text) => text.clone(),
+        Value::Size(sides) => {
+            let sides: Vec<String> = sides.iter().map(u32::to_string).collect();
+            sides.join("x")
+        }
+        Value::Raster { size, texels } => {
+            let texels: Vec<String> = match texels {
+                Texels::Int(v) => v.iter().map(|&x| shown_value(&Value::Int(x))).collect(),
+                Texels::Float(v) => v.iter().map(|&x| shown_value(&Value::Float(x))).collect(),
+                Texels::Bool(v) => v.iter().map(|&x| shown_value(&Value::Bool(x))).collect(),
+            };
+            // A value on the GPU is a raster of no dimension.
+            if size.is_empty() {
+                return format!("gpu[{}]", texels.concat());
+            }
+            // The rows of each layer, `;` between texels, `|` between rows, `||` between layers.
+            let rows: Vec<String> = texels
+                .chunks(size[0] as usize)
+                .map(|row| row.join(";"))
+                .collect();
+            let layers: Vec<String> = rows
+                .chunks(size[1] as usize)
+                .map(|layer| layer.join("|"))
+                .collect();
+            let size = shown_value(&Value::Size(size.clone()));
+            format!("{size}[{}]", layers.join("||"))
+        }
+        Value::List(items) => {
+            let items: Vec<String> = items.iter().map(shown_value).collect();
+            format!("[{}]", items.join("|"))
+        }
+        Value::Pool(places) => {
+            let empty = || "_".to_string();
+            let places = places.iter();
+            let places: Vec<String> = places
+                .map(|place| place.as_ref().map_or_else(empty, shown_value))
+                .collect();
+            format!("<{}>", places.join("|"))
+        }
+        Value::Record { name, fields } => {
+            let fields = fields.iter();
+            let fields = fields.map(|(field, value)| format!(" :{field} {}", shown_value(value)));
+            format!("({name}{})", fields.collect::<String>())
+        }
+        Value::Vector(components) => {
+            let components: Vec<String> = components.iter().map(shown_value).collect();
+            format!("({})", components.join(" "))
+        }
+        Value::Case { name, payload } => {
+            let payload = payload
+                .iter()
+                .map(|value| format!(" {}", shown_value(value)));
+            format!("({name}{})", payload.collect::<String>())
+        }
+        Value::Unit => "()".to_string(),
+        Value::ShowTime(units) => format!("(ShowTime {units})"),
+        Value::Duration(units) => format!("(Duration {units})"),
+        // It shows nothing of what it comes from.
+        Value::Id(_) => "Id".to_string(),
+        // Events as the model shows them: its values between bars.
+        Value::Events(values) => {
+            let values: Vec<String> = values.iter().map(shown_value).collect();
+            format!("[{}]", values.join("|"))
+        }
     }
 }
 
 /// What the model shows of an effect, for the effects the engine computes.
 pub fn shown_effect(effect: &Effect) -> String {
-    match *effect {}
+    format!("{}->{}", shown_value(&effect.value), effect.target)
 }
 
 /// Judges the engine's answer against what the model says.
@@ -192,6 +260,9 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
         Said::Open { findings, .. } => (findings.as_slice(), false),
         Said::Crash { text } => {
             return Judgement::Deviation(format!("the model fails on the program: {text}"));
+        }
+        Said::LeftOut { why } => {
+            return Judgement::Deviation(format!("the model came to no end with it: {why}"));
         }
     };
     if let Outcome::Error { findings } = outcome
@@ -231,8 +302,22 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
                     ticks.len()
                 ));
             }
+            if let Some(effects) = effects
+                && effects.len() != ticks.len()
+            {
+                return Judgement::Deviation(format!(
+                    "the model gives the effects of {} ticks, the engine {}",
+                    effects.len(),
+                    ticks.len()
+                ));
+            }
             for (k, (tick, value)) in ticks.iter().zip(values).enumerate() {
-                let shown = shown_value(&tick.value);
+                // Where `main` is empty, the model's tick has no value either, and it shows
+                // that as `None` (TICK-04).
+                let shown = tick
+                    .value
+                    .as_ref()
+                    .map_or_else(|| "None".to_string(), shown_value);
                 if !same_shown(value, &shown) {
                     return Judgement::Deviation(format!(
                         "tick {}: the model gives {value}, the engine {shown}",
@@ -268,18 +353,21 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
         (Said::Error { .. }, Outcome::Values { .. }) => Judgement::Deviation(
             "the engine gives values where the model reports an error".to_string(),
         ),
-        (Said::Open { .. } | Said::Crash { .. }, Outcome::Values { .. }) => Judgement::Deviation(
-            "the engine gives values where the model is not determined".to_string(),
-        ),
-        (Said::Open { .. } | Said::Crash { .. }, Outcome::Error { findings }) => {
-            match foreign(findings, model) {
-                Some(f) => Judgement::Deviation(format!(
-                    "the engine reports {} in line {}, which the model does not give",
-                    f.code, f.line
-                )),
-                None => Judgement::Allowed(None),
-            }
+        (Said::Open { .. } | Said::Crash { .. } | Said::LeftOut { .. }, Outcome::Values { .. }) => {
+            Judgement::Deviation(
+                "the engine gives values where the model is not determined".to_string(),
+            )
         }
+        (
+            Said::Open { .. } | Said::Crash { .. } | Said::LeftOut { .. },
+            Outcome::Error { findings },
+        ) => match foreign(findings, model) {
+            Some(f) => Judgement::Deviation(format!(
+                "the engine reports {} in line {}, which the model does not give",
+                f.code, f.line
+            )),
+            None => Judgement::Allowed(None),
+        },
     }
 }
 
@@ -302,7 +390,8 @@ enum Token<'a> {
     Text(&'a str),
 }
 
-/// The text cut into strings, words and single characters; a word that is a number is that number.
+/// The text cut into strings, keywords, words and single characters; a word that is a number is that
+/// number. In a keyword it is not: `:1.0` and `:1.00` are two keywords.
 fn tokens(text: &str) -> Vec<Token<'_>> {
     let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-' | '_');
     let mut out = Vec::new();
@@ -318,8 +407,16 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
                     close
                 })
                 .map_or(rest.len(), |(k, _)| k + 2)
+        } else if c == ':' {
+            rest.find(|d: char| d.is_whitespace() || "()[]{}\"".contains(d))
+                .unwrap_or(rest.len())
         } else if word(c) {
-            rest.find(|d: char| !word(d)).unwrap_or(rest.len())
+            let end = rest.find(|d: char| !word(d)).unwrap_or(rest.len());
+            // The arrow of an effect (`0.5->p`) is no part of the number before it.
+            match end > 1 && rest[..end].ends_with('-') && rest[end..].starts_with('>') {
+                true => end - 1,
+                false => end,
+            }
         } else {
             c.len_utf8()
         };
@@ -335,8 +432,8 @@ fn number(word: &str) -> Option<Token<'_>> {
     if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
         return Some(Token::Int(word));
     }
-    let numeric = digits.starts_with(|c: char| c.is_ascii_digit() || c == '.')
-        || matches!(digits, "inf" | "nan");
+    let numeric =
+        digits.starts_with(|c: char| c.is_ascii_digit()) || matches!(digits, "inf" | "nan");
     if numeric && let Ok(value) = word.parse::<f64>() {
         return Some(Token::Float(value));
     }
@@ -572,7 +669,11 @@ mod tests {
             ("100000002004087730000.0", "1.0000000200408773e+20"),
             ("0.30000001192092896", "3.0000001192092896e-1"),
             ("[1 2.5 :a \"x 1.0\"]", "[1 2.50 :a \"x 1.0\"]"),
+            ("([:a]2.5)", "([:a]2.50)"),
+            ("(\"\\\\\" 2.5)", "(\"\\\\\" 2.50)"),
             ("-inf", "-inf"),
+            ("0.25->p", "2.5e-1->p"),
+            ("-0.017847061157226562->p", "-0.017847061157226563->p"),
             ("true", "true"),
         ] {
             assert!(same_shown(model, engine), "{model} against {engine}");
@@ -584,9 +685,36 @@ mod tests {
             ("\"x 1.0\"", "\"x 1.00\""),
             ("[1 2]", "[1 2 3]"),
             (":a", ":b"),
+            (":1.0", ":1.00"),
             ("1", "01"),
+            ("0.25->p", "0.5->p"),
+            ("0.25->p", "0.25->q"),
+            ("1->p", "1.0->p"),
         ] {
             assert!(!same_shown(model, engine), "{model} against {engine}");
+        }
+    }
+
+    #[test]
+    fn a_tick_without_a_value_is_what_the_model_shows_as_none() {
+        let said = |value: &str| Said::Values {
+            findings: vec![],
+            values: vec![value.into()],
+            effects: None,
+        };
+        let engine = |value: Option<Value>| Outcome::Values {
+            findings: vec![],
+            ticks: vec![fugator::Tick {
+                value,
+                effects: vec![],
+            }],
+        };
+        assert_eq!(judge(&said("None"), &engine(None)), Judgement::Same);
+        for (model, value) in [("None", Some(Value::Int(1))), ("1", None)] {
+            assert!(matches!(
+                judge(&said(model), &engine(value)),
+                Judgement::Deviation(_)
+            ));
         }
     }
 

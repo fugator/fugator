@@ -48,7 +48,7 @@ list_signature('trim', [STRING], STRING)
 
 @form('trim')
 def eval_trim(node, env, run):
-    (s,) = library_values('trim', node, env, run)
+    (s,) = library_values(node, env, run)
     return trimmed(s, node)
 
 

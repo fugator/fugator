@@ -17,7 +17,7 @@ Run everything from the repository root. The tools need Python 3.11 or newer and
 | `python model/spec.py run PROGRAM` | instant | What do checker and model say to this one program? `PROGRAM` is a file, `-` for standard input, or the text itself; `--ticks N` sets the length |
 | `python model/spec.py check --with ADR-<nnnn>` | minutes | What would this proposal change? Examples that flip are listed at the end |
 | `python model/mutation.py --base origin/main` | minutes | Would an example notice if the model were wrong in one place, among the places your branch can touch? It says how many changes it made of all and why (ADR-0103). Without `--base`, all of them, as each night on `main`; `--only NOTE` for one note |
-| `python model/selftest.py` | minutes; with `--only WORD`, seconds | Do `check` and `risk` still report what they must, and does `spec.py` still read the command lines it once read wrong? Run it after every change under `model/`, and while you work `--only WORD` for the cases whose names hold the word (AGENTS.md rule 36); a word that selects no case still ends in `Result: ok`. `--part K/N` makes every N-th case, as at GitHub, where it runs in two parts per system; the N parts together are the self-test (ADR-0102) |
+| `python model/selftest.py` | minutes; with `--only WORD`, seconds | Do `check` and `risk` still report what they must, does `spec.py` still read the command lines it once read wrong, and does `mcp_server.py` answer? Run it after every change under `model/`, and while you work `--only WORD` for the cases whose names hold the word (AGENTS.md rule 36); a word that selects no case still ends in `Result: ok`. `--part K/N` makes every N-th case, as at GitHub, where it runs in two parts per system; the N parts together are the self-test (ADR-0102) |
 
 `check`, `check --with` and `risk` run every small program through checker and model; almost all of their time goes there, and it grows with the number of small programs. The self-test runs, in its copies, only the small programs up to the number of nodes `model/selftest.py` names (ADR-0045). Give each run the time it needs: a run cut off did not run. `check --no-drivers` leaves out the drivers and the guarantees they count and takes seconds; while you work it is enough, and the full `check` runs once before the pull request (AGENTS.md rules 35 to 38).
 
@@ -46,7 +46,7 @@ A changed seal is never repaired by sealing again. Restore the text of the decis
 
 ## Reading `mutation`
 
-At the start of a session, look for the open issue of the nightly full run on `main`: `gh api "repos/fugator/fugator/issues?state=open&labels=kind:bug" --jq '.[] | select(.title | startswith("mutation: ")) | .html_url'`. Its survivors stand on `main`; a pull request that touches their lines fails until an example notices them (ADR-0103).
+At the start of a session, look for the open issue of the nightly full run on `main`: `gh api "repos/fugator/fugator/issues?state=open&labels=kind:bug" --jq '.[] | select(.title | startswith("mutation: ")) | .html_url'`. Its survivors stand on `main`; a pull request that touches their lines fails until an example notices them (ADR-0103). The nightly run of the engine keeps an issue too, with the label `kind:engine` and a title that starts with `engine mutation: `; no pull request fails at what stands there (ADR-0137).
 
 `SURVIVED file:line what` means the model was changed in that place and no example noticed. One of three things is true:
 
@@ -63,6 +63,7 @@ Do not make a survivor disappear by rewriting the line so that the tool no longe
 - `Verdicts: … newly given` is growth: programs the model did not contain yet now have a verdict. If they stopped at an open question before, it is class C: a question is answered by a decision, never by code.
 - `inputs of sessions that stopped at an open question … now give a result or a fault of the program` is class C too: a question is answered by a decision, never by code.
 - `changed` or `withdrawn` means the model now says something else to a program it had already judged. That is never class A. Say in the pull request which rule or decision makes it right.
+- `no end within 30 s: N before, M now` counts the programs of examples and the inputs of sessions one side did not end in time. They have no verdict there, as at a box, and stand below the line. One that has no end `now` and had one before is an endless loop your change brings, or a program too slow for the machine.
 - `STOP` is not a class. The change removes a note or a file of the history, or alters the text of a decided decision. Undo that part.
 
 ## Reading `queue`

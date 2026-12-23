@@ -47,31 +47,33 @@ Die Bindung der Stelle ist die äußerste: Benennt Fassung B die innere Bindung 
   (- b a))
 ```
 
-Eine Zelle ohne eigenen Namen trägt den Namen der Bindung, deren ganzer Wert sie ist ([[SWAP-18]]). Wo derselbe Name an derselben Stelle zweimal gebunden wird, sagt kein Text, welche Zelle welche ist ([[NR-60]]):
+Eine Zelle ohne eigenen Namen trägt den Namen der Bindung, deren ganzer Wert sie ist ([[SWAP-18]]). Wo derselbe Name an derselben Stelle zweimal gebunden wird, unterscheidet die Stelle die Zellen nicht; dann ordnet [[SWAP-19]] die Formen, die sie binden, hier nach der Reihenfolge, und die zweite zählt in Zwanzigerschritten weiter:
 
-```fuga clean open=NR-60 ticks=4
+```fuga clean value=11,22,33,54
 (+ (let [x (+ (prev x 0) 1)] x) (let [x (+ (prev x 0) 10)] x))
 ;; === swap 3
 (+ (let [x (+ (prev x 0) 1)] x) (let [x (+ (prev x 0) 20)] x))
 ```
 
-Ebenso, wo nur eine der beiden Fassungen den Namen an derselben Stelle zweimal bindet:
+Bindet ihn Fassung B dort nur noch einmal, findet eine der beiden Zellen keine Form, und ohne `confirm` lehnt der Swap ab ([[SWAP-12]]); Fassung A rechnet weiter:
 
-```fuga clean open=NR-60 ticks=4
+```fuga clean value=11,22,33,44
 (+ (let [x (+ (prev x 0) 1)] x) (let [x (+ (prev x 0) 10)] x))
 ;; === swap 3
 (let [x (+ (prev x 0) 1)] x)
 ```
 
-```fuga clean open=NR-60 ticks=4
+Bindet ihn erst Fassung B dort zweimal, hält die erste Form die Zelle, und die zweite beginnt neu ([[SWAP-13]]):
+
+```fuga clean value=1,2,3,14
 (let [x (+ (prev x 0) 1)] x)
 ;; === swap 3
 (+ (let [x (+ (prev x 0) 1)] x) (let [x (+ (prev x 0) 10)] x))
 ```
 
-Eine Instanz unter `_` hat keine Bindung, die ihre Stelle nennen könnte ([[NR-42]]):
+Eine Instanz unter `_` hat keine Bindung, die ihre Stelle nennen könnte; ihre Stelle ist die, die sie ohne Bindung hätte ([[SWAP-23]]):
 
-```fuga clean open=NR-42 ticks=4
+```fuga clean value=1,1,1,2
 (defop schritte [(d Int)] -> Int
   (let [n (+ (prev n 0) d)] n))
 (let [_ (schritte 1)]
@@ -88,17 +90,12 @@ Eine Instanz unter `_` hat keine Bindung, die ihre Stelle nennen könnte ([[NR-4
 `found` gibt zu einer Stelle in A die in B: dieselbe ([[SWAP-08]]), sonst die mit demselben Namen, wo der Name im Körper auf beiden Seiten eindeutig ist ([[SWAP-10]]).
 
 ```python
-def found(key, p):
-    """The Stelle in B of a name that A binds at this Stelle; None where B has none."""
-    if '_' in key[1:]:
-        raise Unspecified('NR-42', 'eine Zelle unter _ hat keine Bindung, die ihre Stelle nennt')
+def found(key, a, b):
+    """The Stelle in B of a name that A binds at this Stelle, each given by its names; None where B has none."""
     if any(name and name[:1] == '[' for name in key[1:]):
         raise Unspecified('NR-120', 'eine Zelle in dem Ausdruck, dessen Paar ein Vektor zerlegt, hat keine Bindung mit einem Namen')
-    a, b = p.stellen(p.a), p.stellen(p.b)
-    if len(a[key]) > 1 or len(b.get(key, ())) > 1:
-        unclear(f'Die Zelle von {key[2]}')
     if key in b:
         return key
-    same_a, same_b = [k for k in a if k[2] == key[2]], [k for k in b if k[2] == key[2]]
-    return same_b[0] if len(same_a) == len(same_b) == 1 else None
+    same_a, same_b = ([q for k in names if k[2] == key[2] for q in names[k]] for names in (a, b))
+    return next(k for k in b if k[2] == key[2]) if len(same_a) == len(same_b) == 1 else None
 ```

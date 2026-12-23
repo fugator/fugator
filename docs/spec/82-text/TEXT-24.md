@@ -64,6 +64,6 @@ list_signature('split', [STRING, STRING], list_type(STRING))
 
 @form('split')
 def eval_split(node, env, run):
-    s, t = library_values('split', node, env, run)
+    s, t = library_values(node, env, run)
     return Items(tuple(s.split(t)) if t else (s,))       # an empty separator cuts nothing (TEXT-25)
 ```

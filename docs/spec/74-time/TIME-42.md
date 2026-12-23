@@ -55,7 +55,7 @@ reading_the_zone('parse-wall-time', [STRING], option(WALL_TIME))
 
 def parsed(head, read):
     def evaluate_parse(node, env, run):
-        (s,) = library_values(head, node, env, run)
+        (s,) = library_values(node, env, run)
         found = read(s, run)
         return some_or_none([] if found is None else [found])
     FORMS[head] = evaluate_parse

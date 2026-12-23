@@ -132,7 +132,7 @@ def known(s, node):
 
 ## Was durch einen Port kommt
 
-Was ein `port` liest, hat den Typ, den sein Ausgang nennt ([[PORT-17]]). Einen Text nehmen die Operatoren von dort wie jeden anderen, und nimmt der Operator den Typ nicht, ist das ein Fehler des Typs:
+Was ein `port` liest, hat den Typ des Ports ([[PORT-17]]). Einen Text nehmen die Operatoren von dort wie jeden anderen, und ein anderer Typ ist dort derselbe Fehler:
 
 ```fuga clean value="X","Y"
 (defisland a :tick 120 :out [(n String :init "x")] (send "y" -> n))
@@ -164,7 +164,7 @@ Was ein `port` liest, hat den Typ, den sein Ausgang nennt ([[PORT-17]]). Einen T
 (format "{:02}" (port a n))
 ```
 
-`<` ordnet zwei Texte ([[TEXT-33]]), aber keinen Text und keine Zahl:
+Ebenso ordnet `<` zwei Texte ([[TEXT-33]]):
 
 ```fuga clean value=true,true
 (defisland a :tick 120 :out [(n String :init "b")] (send "c" -> n))
@@ -176,7 +176,7 @@ Was ein `port` liest, hat den Typ, den sein Ausgang nennt ([[PORT-17]]). Einen T
 (< "a" (port a n))
 ```
 
-Events sind kein Text ([[TEXT-07]]); und was `join` mit ihnen statt mit einer Liste tut, sagt kein Satz, und das Modell hält am Kasten `signatures` in [[20-expressions]] an:
+Events haben keinen Text ([[TEXT-07]]). Was ein Operator mit Events tut, der eine Liste nimmt, sagt kein Satz, und das Modell hält am Kasten `signatures` in [[20-expressions]] an:
 
 ```fuga finding=E-TYP-09@2
 (defisland a :tick 120 :out [(n (Events Int))] (send 2 -> n))

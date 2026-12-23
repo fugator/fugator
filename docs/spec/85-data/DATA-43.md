@@ -54,7 +54,7 @@ library_calls('from-entries')
 
 @typer('from-entries')
 def type_from_entries(node, t):
-    got = typed_data_call(node, t)
+    got = typed_list_call(node, t)
     if got != ANY:
         key(got.args[0], node, t)
     return got

@@ -1,22 +1,34 @@
 //! The eight operators of `docs/spec/20-expressions.md`, "Operatoren", and how many arguments each
-//! takes.
+//! takes; beside them the names of the library that are called like one (`library.rs`).
+
+use crate::library::Head;
 
 /// An operator, by the name at the head of its call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Op {
+pub enum Op {
+    /// `+`
     Add,
+    /// `-`, of one argument or more
     Subtract,
+    /// `*`
     Multiply,
+    /// `/`
     Divide,
+    /// `mod`
     Modulo,
+    /// `<`
     Less,
+    /// `=`
     Equal,
+    /// `not`
     Not,
+    /// A name of the library.
+    Library(Head),
 }
 
 impl Op {
     /// The operator this name calls, where no binding of the program hides it.
-    pub(crate) fn of(head: &str) -> Option<Op> {
+    pub fn of(head: &str) -> Option<Op> {
         Some(match head {
             "+" => Op::Add,
             "-" => Op::Subtract,
@@ -26,7 +38,7 @@ impl Op {
             "<" => Op::Less,
             "=" => Op::Equal,
             "not" => Op::Not,
-            _ => return None,
+            _ => return Head::of(head).map(Op::Library),
         })
     }
 
@@ -39,6 +51,12 @@ impl Op {
             Op::Subtract => count >= 1,
             Op::Modulo | Op::Less | Op::Equal => count == 2,
             Op::Not => count == 1,
+            Op::Library(head) => head.takes(count),
         }
+    }
+
+    /// Whether what it gives is a `Bool`, whatever its arguments are (NUM-06, NUM-07).
+    pub(crate) fn gives_a_bool(self) -> bool {
+        matches!(self, Op::Less | Op::Equal | Op::Not)
     }
 }

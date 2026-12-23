@@ -5,19 +5,18 @@ title: "`exp`"
 status: decided
 decisions:
   - "[[ADR-0107]]"
-implementation: "Der Prüfer prüft den Typ; im Lauf hält das Modell an [[NR-77]] an."
 ---
 # MATH-12 `exp`
 
 > `(exp x)` ist e hoch `x`, für eine `Float` `x`, als `Float`.
 
-Satz N11 zu W1 ([[ADR-0107]]). Unter der Antwort 1 von [[NR-77]] wäre `(exp 1.0)` 2.7182817. So rechnet der Zustand, wie ihn `smooth` braucht; ein anderes Bit änderte dort jeden Tick danach ([[NR-77]]):
+Satz N11 zu W1 ([[ADR-0107]]). Das Bit sagt [[NUM-20]]. So rechnet der Zustand, wie ihn `smooth` braucht; ein anderes Bit änderte dort jeden Tick danach ([[NR-77]]):
 
-```fuga clean open=NR-77
+```fuga clean value=2.7182817459106445
 (exp 1.0)
 ```
 
-```fuga clean open=NR-77
+```fuga clean value=0.09516257047653198,0.18126922845840454,0.2591817378997803,0.3296799063682556
 (let [w   (- 1.0 (exp -0.1))
       cur (+ (prev cur 0.0) (* (- 1.0 (prev cur 0.0)) w))]
   cur)
@@ -30,10 +29,11 @@ Satz N11 zu W1 ([[ADR-0107]]). Unter der Antwort 1 von [[NR-77]] wäre `(exp 1.0
 ## Modell
 
 ```python
-TYPERS['exp'] = lambda node, t: floats('exp', node, t, 1)
+fixed_name('exp', (FLOAT,), FLOAT)
 
 
 @form('exp')
 def eval_exp(node, env, run):
-    bits_open('exp', node, *library_values('exp', node, env, run))
+    (x,) = library_values(node, env, run)
+    return exactly_rounded('exp', lambda one: e_to(fixed(x, one), one))
 ```

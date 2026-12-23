@@ -32,6 +32,6 @@ list_signature('days-between', [DATE, DATE], INT)
 
 @form('days-between')
 def eval_days_between(node, env, run):
-    a, b = library_values('days-between', node, env, run)
+    a, b = library_values(node, env, run)
     return b.days - a.days
 ```

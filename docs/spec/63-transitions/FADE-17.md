@@ -31,11 +31,11 @@ In umgekehrter Folge der Zweige ist es hier dasselbe; in anderen Fällen können
 ## Modell
 
 ```python
-def mean(made, node, env, run):
-    """The weighted mean of the branches that ran, (value, weight) in the order of the text."""
+def mean(made, typ, node, env, run):
+    """The weighted mean of the branches that ran, (value, weight) in the order of the text, at their type."""
     m, total = made[0]
     for v, g in made[1:]:
         total = apply_operator('+', [total, g])
-        m = lerp_here(m, v, apply_operator('/', [g, total]), node, env, run)
+        m = interpolated(typ, m, v, apply_operator('/', [g, total]), node, env, run)
     return m
 ```

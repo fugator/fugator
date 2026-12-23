@@ -25,8 +25,12 @@ Ein Vektor, eine Farbe, eine Liste, eine `Option` und ein Record haben keinen:
 (str (vec2 1.0 2.0))
 ```
 
-```fuga finding=E-TYP-06@1
+```fuga finding=E-TYP-09@1
 (str [1 2])
+```
+
+```fuga finding=E-TYP-09@1
+(str (list))
 ```
 
 ```fuga finding=E-TYP-09@1
@@ -66,12 +70,13 @@ def has_text(typ, t):
     return typ in (STRING, INT, FLOAT, BOOL, KEYWORD, WALL_TIME, DATE, TIME_OF_DAY, ANY) or is_enum(typ, t) and not enum_payloads(typ, t)
 
 
-def with_text(head, a, node, t):
+def with_text(head, a, item, t):
     """This argument of head must have a text; the text of a WallTime depends on the time zone (TIME-43)."""
-    def text_of_it():
+    def check():
         if not has_text(seen(a, t), t):
-            mismatched(head, seen(a, t), node, t)
+            t.report('E-TYP-09', t.origin(item).line, f'{head} mit {show_type(seen(a, t))}')
+            t.give_up(a)                                  # TYPE-20
         elif seen(a, t) == WALL_TIME:
-            zone_read(node, t)
-    t.known(a, text_of_it)
+            zone_read(item, t)
+    t.known(a, check)
 ```

@@ -57,7 +57,7 @@ Anderes nimmt ein `Folder` nicht, und als Bild geht, was ein Bild-Ausgang nimmt 
   [a])
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (let [bild (WriteImage "a.png" (reset-when false (generate (rel 1.0) (fn [p] 1))))] bild)
 ```
 
@@ -112,21 +112,19 @@ def WriteImage(name, content):
 def type_to_write(node, t):
     kind = node.items[0].text
     if len(node.items) != 3:
-        t.report('E-AUFRUF-01', node.line, f'{kind} hat einen Namen und einen Inhalt')
+        t.miscalled(node, f'{kind} hat einen Namen und einen Inhalt')
         return Con(kind)
     name, content = [type_of(a, t) for a in node.items[1:]]
-    t.expect(STRING, name, node.items[1].line, f'der Name von {kind}')
+    t.expect(STRING, name, node.items[1], f'der Name von {kind}')
     if kind == 'WriteText':
-        t.expect(STRING, content, node.items[2].line, 'der Text von WriteText')
+        t.expect(STRING, content, node.items[2], 'der Text von WriteText')
     else:
-        for_a_picture(None, node.items[2], content, node, t)
+        for_a_picture(None, node.items[2], content, t)
     return Con(kind)
 
 
 def eval_to_write(node, env, run):
     kind, (name, content) = node.items[0].text, [evaluate(a, env, run) for a in node.items[1:]]
-    if kind == 'WriteImage' and not is_a_picture(content):
-        not_modelled('raster-signatures', f'WriteImage in Zeile {node.line} mit {show_value(content)}')
     return ToWrite(kind, name, content)
 
 

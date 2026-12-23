@@ -1,51 +1,95 @@
 ---
 type: rule
 id: IFACE-19
-title: "Die Interfaces, die `derive` schreibt"
-status: decided
+title: "Eine Methode nennt den Typparameter"
+status: proposed
+diagnostic: E-FORM-03
 decisions:
-  - "[[ADR-0112]]"
-implementation: "`HAS` und `declare_derives` in [[59-interfaces]]"
+  - "[[ADR-0127]]"
 ---
-# IFACE-19 Die Interfaces, die `derive` schreibt
+# IFACE-19 Eine Methode nennt den Typparameter
 
-> Die Interfaces, für die `derive` eine Instanz schreibt, sind `Eq`, `Ord`, `Hash` und `Lerp`.
+> Nennt eine Methode im `definterface` den Typparameter weder im Typ eines Parameters noch im Ergebnis, ist das `E-FORM-03` in der Zeile der Methode.
 
-Satz N49 zu P12 und W3 ([[ADR-0112]]); er macht die Menge aus [[IFACE-07]] fest, deren Aufzählung dort mit „…“ endet.
+Der Satz aus [[ADR-0127]]; er beantwortet [[NR-132]]. Ohne den Typparameter legt kein Aufruf fest, für welchen Typ er die Instanz nimmt ([[IFACE-11]]). Oft ist es ein Tippfehler, denn auch ein anderer kleingeschriebener Name ist hier ein Typ ([[TYPE-08]]), wie `t` statt `s`:
 
-```fuga clean value=true
-(defrecord V (a Int) (b Float))
-(derive Eq V)
-(derive Ord V)
-(derive Hash V)
-(= (V :a 1 :b 0.5) (V :a 1 :b 0.5))
+```fuga finding=E-FORM-03@1
+(definterface Wende [s] (wende [(x t)] -> t))
+(instance Wende Float (wende [x] x))
+(wende 1.0)
 ```
 
-```fuga clean value=0.5
-(defrecord L (x Float))
-(derive Lerp L)
-(let [m (lerp (L :x 0.0) (L :x 1.0) 0.5)] m.x)
+Der Fehler steht schon ohne Aufruf da, auch bei einer Methode ohne Parameter:
+
+```fuga finding=E-FORM-03@1
+(definterface Zaehlen [list] (zaehlen [(a t)] -> Int))
+1
 ```
 
-Ein Interface, das weder das Programm noch die Menge kennt, kennt nur die Bibliothek; dort hält das Modell an:
-
-```fuga clean open=library
-(defrecord L (x Float))
-(derive Show L)
+```fuga finding=E-FORM-03@1
+(definterface Grenze [t] (grenze [] -> Float))
+1
 ```
 
-```fuga clean open=library
-(instance Show Int (show [x] x))
+Er steht in der Zeile der Methode, die den Typparameter nicht nennt, und an jeder solchen Methode:
+
+```fuga finding=E-FORM-03@3
+(definterface Mischen [t]
+  (mische [(a t) (b t)] -> t)
+  (anteil [(w Float)] -> Float))
+1
 ```
 
-```fuga clean open=library
-(defop zeige [(x t)] -> Int :where [(Show t)] 1)
-(zeige 1)
+```fuga finding=E-FORM-03@2,E-FORM-03@3
+(definterface Mischen [t]
+  (mische [(a q) (b q)] -> q)
+  (anteil [(w Float)] -> Float))
+1
 ```
 
-Ob ein Typ, den ein `:where` prüft, sein `=` nur aus der Bibliothek hat, sagt ebenfalls erst sie:
+Es zählt der Typ des Parameters, nicht sein Name; hier heißt nur der Parameter `t`:
 
-```fuga clean open=library
-(defop gleich [(a t) (b t)] -> Bool :where [(Eq t)] (= a b))
-(let [k (curve [(vec2 0.0 0.0) (vec2 1.0 0.0)])] (gleich k k))
+```fuga finding=E-FORM-03@2
+(definterface Mischen [t]
+  (anteil [(t Float)] -> Float))
+1
+```
+
+Nennt der Typ eines Parameters den Typparameter, gilt der Satz nicht, auch tiefer darin:
+
+```fuga clean value=1.0
+(definterface Wende [t] (wende [(x t)] -> t))
+(instance Wende Float (wende [x] x))
+(wende 1.0)
+```
+
+```fuga clean value=2
+(definterface Zaehlen [t] (zaehlen [(xs (List t))] -> Int))
+(instance Zaehlen Float (zaehlen [xs] (count xs)))
+(zaehlen [1.0 2.0])
+```
+
+Ebenso, wenn nur das Ergebnis ihn nennt:
+
+```fuga clean value=1
+(definterface Grenze [t] (grenze [] -> t))
+1
+```
+
+## Modell
+
+```python
+@rule('IFACE-19')
+def methods_name_the_parameter(facts):
+    """Each method of a definterface names the type parameter of it, in the type of a parameter or in the result."""
+    for node in facts.notes.get('interfaces', []):
+        _, (param,), methods = interface_parts(node)
+        for m, params, result in methods:
+            if param.text not in leaf_texts([p.items[1] for p in params] + [result]):
+                yield Finding('E-FORM-03', m.line, f'die Methode {m.items[0].text} nennt den Typparameter {param.text} von {node.items[1].text} nicht')
+
+
+def leaf_texts(nodes):
+    """The texts of the leaves of these written types, at any depth."""
+    return {n.text for n in nodes if isinstance(n, Atom)} | {x for n in nodes if isinstance(n, Seq) for x in leaf_texts(n.items)}
 ```

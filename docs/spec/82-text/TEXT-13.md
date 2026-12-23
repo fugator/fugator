@@ -30,6 +30,12 @@ Satz N8 zu P3 ([[ADR-0112]]): So zählt der Prüfer die Stellen und sieht eine f
 (format 3)
 ```
 
+Was in dem Ausdruck selbst falsch ist, meldet der Prüfer dazu ([[FIND-09]]):
+
+```fuga finding=E-FORM-03@1,E-TYP-09@1
+(format (str (vec2 1.0 2.0)) 3)
+```
+
 Fehlt es ganz, fehlt ein Argument:
 
 ```fuga finding=E-AUFRUF-01@1
@@ -41,9 +47,9 @@ Fehlt es ganz, fehlt ein Argument:
 ```python
 @scanner('format')
 def scan_format(node, scope, owner, facts):
-    """Where the pattern is wrong, nothing under the call is read: how many arguments it wants is not known (P3)."""
+    """Where the pattern is wrong, how many arguments it wants is not known (P3); each is looked at for itself (FIND-09)."""
     if len(node.items) > 1 and pattern_of(node) is None:
         facts.malformed.append((node.items[1].line, 'das Muster von format ist kein String im Text des Aufrufs, oder eine geschweifte Klammer darin steht nicht als {}, {:.n}, {:0n}, {{ oder }}'))
-        return
+        return apart(node, node.items[1:], scope, owner, facts)
     scan_arguments(node, scope, owner, facts)
 ```

@@ -33,9 +33,9 @@ Ein Schlüssel, der dazukommt, ist neu. Hier gibt ein Element 0 in dem Lauf, in 
   (for-each [p ps] (entered?)))
 ```
 
-Ohne `:key` über eine Liste, deren Länge sich ändern kann, warnt `check`, wo der Körper Zustand hat ([[COLL-57]]), und das Bit ist Zustand im Körper ([[EACH-39]]). Ob die Länge beim Übersetzen feststeht, ist offen ([[NR-54]]); das Modell hält dort an:
+Ohne `:key` über eine Liste, deren Länge sich ändern kann, warnt `check`, wo der Körper Zustand hat ([[COLL-57]]), und das Bit ist Zustand im Körper ([[EACH-39]]). Hier steht die Länge nicht fest ([[COLL-68]]):
 
-```fuga clean open=NR-54
+```fuga finding=W-ZUSTAND-02@2 value=[true],[false|true],[false|false]
 (let [t (+ (prev t -1) 1)]
   (for-each [x (if (< t 1) [1] [1 2])]
     (entered?)))

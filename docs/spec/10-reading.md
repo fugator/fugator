@@ -69,6 +69,10 @@ def text_of(node):
 
 ![[READ-19]]
 
+![[READ-24]]
+
+![[READ-25]]
+
 ## Blätter
 
 ![[READ-03]]

@@ -53,6 +53,6 @@ reading_the_zone('wall-time', [DATE, TIME_OF_DAY], WALL_TIME)
 
 @form('wall-time')
 def eval_wall_time(node, env, run):
-    day, clock = library_values('wall-time', node, env, run)
+    day, clock = library_values(node, env, run)
     return moment_at(day, clock, zone_of(run))
 ```

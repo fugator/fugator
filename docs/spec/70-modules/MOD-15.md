@@ -128,7 +128,7 @@ Eine Definition desselben Namens daneben ändert daran nichts:
 def declared_twice(facts):
     """An island, a Control, a Trigger, a device, a Venue or an Output of it whose name another of them has, where not
     both are islands (ISLAND-16): at the later one, and in two modules at both (MOD-16)."""
-    islands = facts.notes.get('islands', [])
+    islands = facts.notes.get('island-names', [])
     nodes = islands + [n for kind in ('controls', 'triggers', 'devices', 'venues') for n in facts.notes.get(kind, [])]
 
     def place(node):

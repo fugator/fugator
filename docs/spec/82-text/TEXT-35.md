@@ -51,6 +51,6 @@ list_signature('starts-with?', [STRING, STRING], BOOL)
 
 @form('starts-with?')
 def eval_starts_with(node, env, run):
-    s, t = library_values('starts-with?', node, env, run)
+    s, t = library_values(node, env, run)
     return s.startswith(t)
 ```

@@ -68,7 +68,7 @@ Ohne `derive` ist ein Record oder ein Enum mit Payload kein Argument, und eine S
 (hash (P :x 1))
 ```
 
-```fuga finding=E-TYP-06@1
+```fuga finding=E-TYP-09@1
 (hash [1 2])
 ```
 
@@ -116,18 +116,26 @@ def hashed(typ, t):
             or is_enum(typ, t) and not enum_payloads(typ, t))
 
 
-def hash_typed(head, node, t, least, result):
-    """The type of a call of hash, hash-float or random: each argument a type hash computes from, else E-TYP-09, over a
-    collection too (P12)."""
+ALWAYS.update({'hash': INT, 'hash-float': FLOAT, 'random': FLOAT, 'random2': VEC2, 'random3': VEC3})
+
+
+def hash_typed(head, node, t, least):
+    """The type of a call of hash, hash-float or random, which it has whatever its arguments are: each a type hash
+    computes from, else E-TYP-09, over a collection too (P12)."""
     args = library_types(head, node, t, least, None)
-    for a in args or ():
-        t.known(a, lambda a=a: has('Hash', seen(a, t), node, t) or mismatched(head, seen(a, t), node, t))
-    return ANY if args is None else result
+
+    def check(a, item):
+        if not has('Hash', seen(a, t), node, t):
+            t.report('E-TYP-09', t.origin(item).line, f'{head} mit {show_type(seen(a, t))}')
+            t.give_up(a)                                  # TYPE-20
+    for a, item in zip(args or (), node.items[1:]):
+        t.known(a, lambda a=a, item=item: check(a, item))
+    return ALWAYS[head]
 
 
 HAS['Hash'].append(lambda whole, node, t: True if hashed(whole, t) else None)
-typer('hash')(lambda node, t: hash_typed('hash', node, t, 1, INT))
-typer('hash-float')(lambda node, t: hash_typed('hash-float', node, t, 1, FLOAT))
+typer('hash')(lambda node, t: hash_typed('hash', node, t, 1))
+typer('hash-float')(lambda node, t: hash_typed('hash-float', node, t, 1))
 
 
 def signed(word):
@@ -141,12 +149,12 @@ def fraction(word):
 
 @form('hash')
 def eval_hash(node, env, run):
-    return signed(hash_of(mixed_values('hash', node, env, run), env))
+    return signed(hash_of(library_values(node, env, run), env))
 
 
 @form('hash-float')
 def eval_hash_float(node, env, run):
-    return fraction(hash_of(mixed_values('hash-float', node, env, run), env))
+    return fraction(hash_of(library_values(node, env, run), env))
 
 
 def hash_of(values, env):

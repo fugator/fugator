@@ -43,6 +43,15 @@ Ein Record aus Rastern, wie `draw` ihn gibt ([[DRAW-38]]), ist ein Ziel wie ein 
 '(:art 2x2[(Leer);(Leer)|(Leer);(Leer)] :lage 2x2[(1.0 1.0);(0.4921875 0.43359375)|(0.4921875 0.43359375);(0.0 0.0)])'
 ```
 
+Ein Raster aus Records ist auch ein Record aus Rastern ([[RASTER-08]]) und bleibt als Ziel, was es ist, auch mit einem einzigen Texel und einem einzigen Feld, hier 6 von 16 Probepunkten 1.0 über 0.5:
+
+```pycon
+>>> picture('''(defrecord K (a Float))
+... (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into (generate (rel 1.0) (fn [p] (K :a 0.5)))
+...   :blend :replace :fragment (fn [f i] (K :a 1.0)))''', 1, 1)
+'1x1[(K :a 0.6875)]'
+```
+
 In ein Raster aus `Float` mischt `:fragment` nur eine `Float`; eine `Color` dort ist `E-ZEICHNEN-08` ([[DRAW-93]]):
 
 ```fuga finding=E-ZEICHNEN-08@1 size=2x2
@@ -69,19 +78,19 @@ Ein Ziel in drei Dimensionen ist `E-ZEICHNEN-09` ([[DRAW-94]]); hier ist das Ras
 (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into (generate (vox 2 2 1) (fn [p] 0.5)) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
 ```
 
-Eine Größe, die keine ist, und ein Ziel, das kein Raster ist, passen nicht zu dem, was der Satz nennt; der Prüfer kennt die Typen der Raster nicht, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]):
+Eine Größe, die keine ist, und ein Ziel, das kein Raster ist, passen nicht zu dem, was der Satz nennt:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :size 2.0 :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into 2.0 :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
 ```
 
-Ebenso, wo `:depth true` ein Ziel ohne Feld `depth` trifft, das der Text nicht zeigt ([[DRAW-51]]):
+Trifft `:depth true` ein Ziel ohne Feld `depth`, ist es `E-ZEICHNEN-07`, auch wo ein `let` dazwischen steht ([[DRAW-51]]):
 
-```fuga clean open=raster-signatures size=2x2
+```fuga finding=E-ZEICHNEN-07@2 size=2x2
 (let [z (let [y (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))] y)]
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth true :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
 ```
@@ -93,6 +102,20 @@ Mit dem Feld zeichnet es, auch in ein Ziel aus einem Texel; die Tiefe bleibt die
       z (draw m :depth true :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
       b (draw m :into z :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0)))]
   b.depth)
+```
+
+Ein Name daneben bekommt dann keinen Befund, der daraus folgt ([[TYPE-20]]), auch wo nur der Aufruf sagt, was `r` ist:
+
+```fuga finding=E-TYP-09@1 size=2x2
+(let [d (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into 2.0 :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+      g (fn [r] r)]
+  (g d))
+```
+
+```fuga finding=E-TYP-09@1 size=2x2
+(let [d (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (+ 1 true)))
+      g (fn [r] r)]
+  (g d))
 ```
 
 ## Modell
@@ -136,55 +159,70 @@ def target_without_size(facts):
             yield Finding('E-GROESSE-02', node.line, f'{node.items[0].text} ohne :size und :into misst sein Ziel an der Bezugsgröße der Island: :size, :into oder einen Ausgang')
 
 
+def target_type(typed, value, node, t):
+    """The type of what draw and draw-strokes give: of the target from :into (DRAW-91), else a raster from the type of the
+    value of :fragment (DRAW-37, DRAW-84), or a record of rasters from its fields (DRAW-38, DRAW-48). Where :depth is
+    neither true nor false in the text, no sentence says the type (NR-150)."""
+    options, out = call_parts(node)[1], t.var(node.line, left=WAITS)
+    if ':size' in typed:
+        by_raster({name: UNIT_TYPE for name in SIZES}, typed[':size'], A_SIZE, node, t, options[':size'])
+    unsaid = ':depth' in typed and text_of(options[':depth']) not in ('true', 'false')
+    if unsaid:
+        leave_open(t.facts, 'NR-150', f':depth an {node.items[0].text} in Zeile {node.line} steht erst im Lauf fest')
+
+    def from_target():
+        whole = seen(typed[':into'], t)
+        if whole.name in ('Texture', LAYERS):
+            t.becomes(whole, out, node)
+            return
+        if whole.name not in ('Volume', ANY.name):                    # a volume is E-ZEICHNEN-09 (DRAW-94)
+            t.report('E-TYP-09', t.origin(options[':into']).line, f':into von {node.items[0].text} braucht ein Raster, nicht {show_type(whole)}')
+        t.give_up(out)
+
+    def from_value():
+        fields = with_depth(node, fields_drawn(off_gpu(value, t), t))
+        if unsaid or ANY in fields.values():
+            t.give_up(out)
+        else:
+            t.becomes(Con('Texture', (fields[None],)) if None in fields else layers_type(fields), out, node)
+    t.known(typed.get(':into', value), from_target if ':into' in typed else from_value)
+    return out
+
+
+def with_depth(node, fields):
+    """The fields of a new target: with :depth true the field depth first, and a value without a name in the field color (DRAW-48)."""
+    return {'depth': FLOAT} | {'color' if name is None else name: typ for name, typ in fields.items()} if depth_true(node) else fields
+
+
 def target_of(options, node, run):
     """The target as it begins (DRAW-24, DRAW-50): with :into a new raster with its content, else a new one of the size
-    :size or (rel 1.0), empty. A value of :fragment of a type the checker does not know the model does not draw, and
-    one that with :depth true has no name or a field depth where the text does not show :depth true (DRAW-87, DRAW-88);
-    for both it stops (box raster-signatures)."""
-    depth = options.get(':depth') is True
-    blend = blend_of(options, node)
+    :size or (rel 1.0), empty."""
+    depth, blend = options.get(':depth') is True, blend_of(options, node)
     drawn = run.types[(TARGET, written(node.path))]
-    if None in drawn.values() or depth and ('depth' in drawn or drawn.get(None, 'Color') != 'Color'):
-        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line}: was :fragment gibt, sieht der Prüfer nicht')
     if ':into' in options:
-        return canvas_from(options[':into'], drawn, depth, blend, node)
+        return canvas_from(options[':into'], drawn, depth, blend, run)
     size = options[':size'] if ':size' in options else Size(tuple(reference_size(node, run)))       # (rel 1.0) is the reference size
-    if not (isinstance(size, Size) and len(size.dims) == 2):    # three axes too, where the checker does not see them (DRAW-94)
-        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line} mit der Größe {show_value(size)}')
     far = dict(options[':camera'].fields)['far'] if ':camera' in options else CANVAS.far
     return empty_canvas(size.dims, drawn, depth, far, blend)
 
 
-def canvas_from(z, drawn, depth, blend, node):
+def canvas_from(z, drawn, depth, blend, run):
     """A new raster with the content of z: each probe begins with the value of its texel, and with :depth true with
     the depth from the field depth of z (DRAW-50); the value of :fragment mixes into the fields of z that DRAW-91 names,
-    and the others stay as they are. At a value that is no raster of two axes or record of such, the model stops (box
-    raster-signatures), also where E-ZEICHNEN-07, E-ZEICHNEN-08 or E-ZEICHNEN-09 has no finding (DRAW-51, DRAW-92,
-    DRAW-93, DRAW-94)."""
-    fields = dict(z.fields) if isinstance(z, Layers) else {None: z} if isinstance(z, Raster) and z.texels else {}
-    size = next(iter(fields.values())).size if fields else ()     # draw gives every field the size of its target
-    if len(size) != 2:
-        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line} zeichnet in {show_value(z)}')
-    depths = fields.pop('depth', None) if depth else None
-    if depth and depths is None:
-        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line}: das Ziel hat kein Feld depth')
-    kinds = into_fields(fields, drawn, node)
-    return Canvas(size, kinds, {name: [probes_of(v) for v in fields[name].texels] for name in kinds},
+    and the others stay as they are. A raster of records is a record of rasters too (RASTER-08)."""
+    record = z.texels[0] if isinstance(z, Raster) and isinstance(z.texels[0], Record) else None
+    names = None if isinstance(z, Raster) and record is None else tuple(name for name, _ in (record or z).fields)
+    fields = {None: z} if names is None else {name: field_of(z, name, run) for name in names}
+    depths = fields.pop('depth') if depth else None
+    kinds = into_fields(fields, drawn)
+    return Canvas(next(iter(fields.values())).size, kinds, {name: [probes_of(v) for v in fields[name].texels] for name in kinds},
                   [probes_of(d) for d in depths.texels] if depth else None, blend,
-                  {name: r for name, r in fields.items() if name not in kinds},
-                  None if isinstance(z, Raster) else tuple(name for name, _ in z.fields))
+                  {name: r for name, r in fields.items() if name not in kinds}, names, record and record.name)
 
 
 def probes_of(v):
     """The 16 probes of a texel and its middle, each with the value v (DRAW-40)."""
     return [v] * MIDDLE + [v]
-
-
-def kind_of(texel):
-    """The kind of a field by one of its texels that is no case of an enum (same_kind in DRAW-91)."""
-    if isinstance(texel, Vector):
-        return f'Vec{len(texel.components)}'
-    return {bool: 'Bool', int: 'Int', float: 'Float', Color: 'Color'}[type(texel)]
 
 
 def empty_canvas(size, kinds, depth, far, blend):

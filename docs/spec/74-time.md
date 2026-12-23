@@ -31,16 +31,15 @@ class Duration:
 
 
 library_calls('seconds', 'cycle')
-OF_THE_PACKAGE.update({'seconds', 'cycle'})    # over a value on the GPU, the model stops (library_values in 73-library)
 ```
 
 Über einem Wert auf der GPU hält das Modell an `seconds` und `cycle` an wie an den Namen von [[73-library]]:
 
-```fuga clean open=library
+```fuga finding=E-TYP-09@1
 (seconds (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
-```fuga clean open=library
+```fuga finding=E-TYP-09@1
 (cycle (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) (seconds 2.0))
 ```
 
@@ -83,6 +82,12 @@ Den Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet
 ![[TIME-10]]
 
 ![[TIME-11]]
+
+Ebenso wird die Zahl hinter `:max-dt` am Kopf einer Island zu einer Zeit ([[ISLAND-40]]):
+
+```python
+SPAN_OF.append(lambda x: duration_of_int(x) if is_int(x) else duration_of_float(x))
+```
 
 ## `cycle`
 

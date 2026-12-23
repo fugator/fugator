@@ -10,7 +10,7 @@ decisions:
 
 > Ein Gerät der Art `Camera` hat einen Ausgang `image` vom Typ `(Texture Color)`.
 
-Satz N34 zu P8 ([[ADR-0124]]). Die Bilder einer Kamera schreibt ein Drehbuch noch nicht: Ein Raster aus `Color` rechnet `generate` im Modell nicht (Kasten `raster-signatures` in [[67-rasters]]).
+Satz N34 zu P8 ([[ADR-0124]]).
 
 ```fuga clean value=() size=2x1
 (Camera kamera :size [1 1])
@@ -21,12 +21,36 @@ Satz N34 zu P8 ([[ADR-0124]]). Die Bilder einer Kamera schreibt ein Drehbuch noc
 [[('1x1[(0.0 0.0 0.0 0.0)]', 'main')]]
 ```
 
-Eine Zeile des Drehbuchs mit etwas anderem als einem Bild kennt das Modell nicht:
+Ein Drehbuch schreibt ein Bild als Ausdruck:
+
+```pycon
+>>> rot = '(Camera k :size [1 1])\n(output main (port k image))\n;; @ 1 k image (generate (pixels 1 1) (fn [p] (rgb 1.0 0.0 0.0)))'
+>>> [str(v) for value, effects in run_session(rot, 2) for target, v, line in effects]
+['1x1[(0.0 0.0 0.0 0.0)]', '1x1[(1.0 0.0 0.0 1.0)]']
+```
+
+Fällt die Kamera weg, zeigt das Programm hier ein anderes Bild:
+
+```pycon
+>>> ohne = '''(Camera k :size [1 1])
+... (let [weiss (generate (pixels 1 1) (fn [p] (rgb 1.0 1.0 1.0)))]
+...   (output main (if (ok? k) (port k image) weiss)))
+... ;; @ 1 k :gone'''
+>>> [str(v) for value, effects in run_session(ohne, 2) for target, v, line in effects]
+['1x1[(0.0 0.0 0.0 0.0)]', '1x1[(1.0 1.0 1.0 1.0)]']
+```
+
+Eine Zeile mit etwas anderem als einem Raster aus `Color` kennt das Modell nicht:
 
 ```fuga clean open=signatures ticks=2 size=2x1
 (Camera kamera :size [1 1])
 (output main (port kamera image))
 ;; @ 1 kamera image 0.5
+```
+```fuga clean open=signatures ticks=2 size=2x1
+(Camera kamera :size [1 1])
+(output main (port kamera image))
+;; @ 1 kamera image (generate (pixels 1 1) (fn [p] 0.5))
 ```
 
 Ein Bild ist kein Wert für eine Lampe:
@@ -39,12 +63,5 @@ Ein Bild ist kein Wert für eine Lampe:
 ## Modell
 
 ```python
-def image_shown(node, facts, seen_):
-    """The image of a Camera is a raster of two dimensions; of any other read the text shows nothing (GPU_FORMS in 66-gpu)."""
-    entry = output_of(heads_in(facts), *[i.text for i in node.items[1:3]]) if len(node.items) > 2 else None
-    return 2 if entry is not None and text_of(entry.type) == IMAGE else None
-
-
-GPU_FORMS['port'] = image_shown
-HOLDS[IMAGE] = lambda value, args, holds: isinstance(value, Raster)
+HOLDS[IMAGE] = lambda value, args, holds: isinstance(value, Raster) and isinstance(value.texels[0], Color)
 ```

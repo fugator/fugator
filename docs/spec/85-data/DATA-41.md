@@ -66,7 +66,7 @@ Schlüssel und Wert haben die Typen der Map; eine Zahl ohne Punkt neben `Float` 
 
 Einen Platz in einer Liste setzt `set-at` ([[DATA-31]]):
 
-```fuga finding=E-TYP-09@1
+```fuga finding=E-TYP-06@1
 (count (put [1 2] 0 5))
 ```
 

@@ -43,6 +43,14 @@ Eine leere Map braucht wie `[]` eine Stelle, die ihren Typ festlegt ([[TYPE-13]]
 (let [m {}] 1)
 ```
 
+Der Befund steht an der leeren Map, nicht am Aufruf, der sie nimmt ([[TYPE-29]]):
+
+```fuga finding=E-TYP-01@2
+(let [m
+      {}]
+  (count (keys m)))
+```
+
 ```fuga clean value=0
 (defop groesse [(m (Map String Int))] -> Int (count (entries m)))
 (groesse {})
@@ -74,9 +82,9 @@ Als Schlüssel ist eine Funktion `E-TYP-02`, wie jeder Wert, dessen Typ kein Sch
 (let [m {(fn [x] (+ x 1)) "a"}] 1)
 ```
 
-Ein Raster hat einen Typ, den der Prüfer nicht kennt. Steht eines als Wert neben einem anderen, sieht er nicht, ob beide denselben haben, und das Modell hält an wie bei den Elementen einer Liste ([[67-rasters]]):
+Ein Raster aus `Float` und ein `Float` haben zwei Typen; steht eines als Wert neben dem anderen, ist der spätere falsch wie bei den Elementen einer Liste ([[TYPE-27]]):
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (let [r (generate (rel 1.0) (fn [p] 1.0))
       m {"r" r "eins" 1.0}]
   1)
@@ -84,7 +92,11 @@ Ein Raster hat einen Typ, den der Prüfer nicht kennt. Steht eines als Wert nebe
 
 In einer Deklaration wie `(Preset calm {wobble 0.0})` ist es dieselbe Klammer, aber nicht dieselbe Bedeutung; was sie dort heißt, sagt die Deklaration (P8), und die kennt das Modell nicht ([[REC-15]]).
 
-Steht eine Map in einem `let`, wird sie wie eine Liste nur neu gebaut, wenn sich ihre Eingänge ändern ([[INCR-07]], Z4).
+Steht eine Map in einem `let`, wird sie wie eine Liste nur neu gebaut, wenn sich ihre Eingänge ändern ([[INCR-07]], Z4). Ändert sich einer in jedem Tick, gibt es denselben Hinweis wie bei einer Liste ([[INCR-28]]):
+
+```fuga finding=W-KOSTEN-02@1 value=0.0,0.01666666753590107
+(let [m {"zeit" (seconds now)}] (or-else (get m "zeit") 9.0))
+```
 
 ## Modell
 
@@ -92,24 +104,22 @@ Steht eine Map in einem `let`, wird sie wie eine Liste nur neu gebaut, wenn sich
 def scan_map(node, scope, owner, facts):
     if len(node.items) % 2:
         facts.malformed.append((node.line, '{…} hat zu einem Schlüssel keinen Wert'))    # DATA-10
-        return
+        return apart(node, node.items, scope, owner, facts)
     facts.note('maps', node)
     for item in node.items:
         scan(item, scope, owner, facts)
 
 
 def type_map(node, t):
-    if not any(n is node for n in t.facts.notes.get('maps', [])):
-        return ANY                                        # E-FORM-03 (DATA-10)
     parts = []
     for items, what in ((node.items[0::2], 'ein Schlüssel der Map'), (node.items[1::2], 'ein Wert der Map')):
-        one = t.var(node.line)
-        t.unknown_beside(items, node.line, what)
+        one = t.var(node.line, left=None if items else 'empty')
         for item in items:
-            t.expect(one, type_of(item, t), item.line, what)
+            fits = t.expect(one, type_of(item, t), item, what)
+            if fits and what == 'ein Wert der Map':
+                no_function(one, item, t, 'E-FUNKTION-02', one)    # one as a key: E-TYP-02
         parts.append(one)
     key(parts[0], node, t)
-    no_function(parts[1], replace(node, items=(node,)), t, 'E-FUNKTION-02', 'hat eine Funktion als Wert')    # one as a key: E-TYP-02
     return map_of(*parts)
 
 

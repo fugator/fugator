@@ -17,7 +17,19 @@ needs:
 
 Das Kapitel bringt aus dem Paket „Text und Daten“ ([[ADR-0112]]) die Paare, die Maps, die übrigen Operatoren an Listen und die beiden Namen, die eine Kurve lesen. Text steht in [[82-text]]; was `derive`, `Eq`, `Ord`, `Hash` und `Lerp` angeht, in [[59-interfaces]]. Was für alle Operatoren des Pakets gilt, in welchem Modul sie liegen, dass sie umgebungsfrei und deterministisch sind und welche in einem GPU-Körper gehen, sagen [[TEXT-01]] bis [[TEXT-05]].
 
-Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]); nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Wo eine Liste erwartet wird und etwas anderes steht, ist es `E-TYP-07` ([[COLL-61]]). Was über eine Liste, eine Map oder eine Kurve läuft oder eine Liste baut, ist nicht klein ([[INCR-17]]), und was eine Liste baut, legt in einem GPU-Körper etwas an ([[GPU-29]]). `at`, `get`, `pair` und `is-none` nehmen nur, was schon da ist.
+Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]); nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Wo eine Liste erwartet wird und etwas anderes steht, ist es `E-TYP-07` ([[COLL-61]]). Was über eine Liste, eine Map oder eine Kurve läuft oder eine Liste baut, ist nicht klein ([[INCR-17]]), und was eine Liste baut, legt in einem GPU-Körper etwas an ([[GPU-29]]). `at`, `get`, `pair` und `is-none` nehmen nur, was schon da ist. Der `fn` von `sort-by` und `group-by` bekommt die Elemente der Liste, und mit ihnen kommt ihre Rate in seinen Körper ([[INCR-28]]):
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@3,W-KOSTEN-02@3 value=[1|0]
+(sort-by [1 (round-int (seconds now))]
+  (fn [x]
+    (count [x])))
+```
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@3,W-KOSTEN-02@3
+(group-by [1 (round-int (seconds now))]
+  (fn [x]
+    (count [x])))
+```
 
 ```pycon
 >>> report('(let [xs (range 3)] (count (reverse xs)))')
@@ -29,8 +41,11 @@ L S S S  (range 3)
 ```
 
 ```python
-LOOPS.extend(('entries', 'keys', 'values', 'put', 'remove', 'from-entries', 'group-by', 'sort-by', 'sort', 'reverse', 'drop', 'set-at',
-              'contains?', 'distinct', 'points', 'length-of'))
+OVER = ('entries', 'keys', 'values', 'put', 'remove', 'from-entries', 'group-by', 'sort-by', 'sort', 'reverse', 'drop', 'set-at',
+        'contains?', 'distinct', 'points', 'length-of')
+LOOPS.extend(OVER)
+OVER_COLLECTION.extend(OVER)
+HANDED.update({'group-by': ((0,),), 'sort-by': ((0,),)})    # the key of each comes from an element of the list (INCR-28)
 MADE.extend(('entries', 'keys', 'values', 'put', 'remove', 'from-entries', 'group-by', 'sort-by', 'sort', 'reverse', 'drop', 'set-at',
              'distinct', 'split', 'chars'))
 
@@ -40,26 +55,18 @@ A_T, B_T, K_T, V_T = Con('a'), Con('b'), Con('k'), Con('v')    # type variables 
 def data_signature(name, params, result, where=()):
     """The signature of a name of this package with the type variables its parameters name; where: the interfaces they
     need, as :where writes them (IFACE-03). A call is typed like one of list_signature (73-library)."""
-    LIST_CALLS[name] = Signature(name, params, {}, result, {v.name: v for p in params for v in variables_in(p)}, list(where))
+    LIST_CALLS[name] = Signature(name, params, {}, result, {v.name: v for p in params for v in type_variables(p)}, list(where))
     library_calls(name)
-    TYPERS[name] = typed_data_call
+    TYPERS[name] = typed_list_call
 
 
-def typed_data_call(node, t):
-    """Where an argument is missing, nothing fixes what stands in the result for it: that is no second finding."""
-    result = typed_list_call(node, t)
-    if len(node.items) <= len(LIST_CALLS[node.items[0].text].positional):
-        t.give_up(result)
-    return result
-
-
-def variables_in(typ):
-    return [typ] if is_variable(typ) else [v for a in typ.args for v in variables_in(a)]
+def type_variables(typ):
+    return [typ] if is_variable(typ) else [v for a in typ.args for v in type_variables(a)]
 
 
 def data_values(head, node, env, run):
     """The arguments of a call of a name of this package: none of them is Events, for no sentence says what it does with them."""
-    return [no_events(v, f'{head} in Zeile {node.line}') for v in library_values(head, node, env, run)]
+    return [no_events(v, f'{head} in Zeile {node.line}') for v in library_values(node, env, run)]
 
 
 def map_value(pairs):
@@ -177,6 +184,8 @@ def map_of(k, v):
 
 ![[DATA-38]]
 
+![[NR-123]]
+
 ## Kurven lesen
 
 ![[DATA-39]]
@@ -185,7 +194,7 @@ def map_of(k, v):
 
 ## Was durch einen Port kommt
 
-Was für Texte gilt, gilt auch hier ([[82-text]]): Hat ein `port` nicht den Typ, den der Operator nimmt, ist das ein Fehler des Typs.
+Was für Texte gilt, gilt auch hier ([[82-text]]): Ein Wert aus einem `port` hat den Typ des Ports ([[PORT-17]]).
 
 ```fuga clean value=20,30
 (defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
@@ -217,7 +226,7 @@ Was für Texte gilt, gilt auch hier ([[82-text]]): Hat ein `port` nicht den Typ,
 (from-entries [(port a n)])
 ```
 
-Ein Schlüssel ist er nur, wenn er einer sein kann ([[DATA-08]]) und zu den anderen der Map passt:
+Ein Schlüssel ist er nur, wenn er einer sein kann ([[DATA-08]]) und zu den anderen der Map passt; neben einem `Float` sind auch `1` und `2` welche ([[NUM-08]]):
 
 ```fuga clean value="eins","zwei"
 (defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
@@ -249,7 +258,70 @@ Ein Schlüssel ist er nur, wenn er einer sein kann ([[DATA-08]]) und zu den ande
 (group-by [1 2] (fn [x] (port a n)))
 ```
 
-Eine Liste sind Events nicht, auch wenn ein `for-each` über sie geht, und das Modell hält am Kasten `signatures` in [[20-expressions]] an:
+Auch Paare und Maps gehen durch einen Port; ob ein Wert dort den Typ des Ports hat, sagt für sie `HOLDS` ([[PORT-17]]):
+
+```fuga clean value=1,2
+(defisland a :tick 120 :out [(m (Map String Int) :init {"a" 1})] (send {"a" 2} -> m))
+(or-else (get (port a m) "a") 0)
+```
+
+```fuga clean value=1,2
+(defisland a :tick 120 :out [(q (Pair String Int) :init (pair "a" 1))] (send (pair "a" 2) -> q))
+(let [x (port a q)] x.second)
+```
+
+```python
+HOLDS.update({'Map': lambda value, args, holds: isinstance(value, MapValue) and
+                                                every_of(holds(part, typ) for entry in value.entries for part, typ in zip(entry, args)),
+              'Pair': lambda value, args, holds: isinstance(value, PairValue) and
+                                                 every_of(map(holds, (value.first, value.second), args))})
+```
+
+Schickt das Drehbuch einen Wert, der den Typ nicht hat, hält das Modell an wie bei einer Liste ([[PORT-17]]):
+
+```fuga clean open=signatures ticks=2
+(defisland a :tick 60 :in [(m (Map String Int) :init {"a" 1})] :out [(n Int :init 0)]
+  (send (or-else (get m "a") 0) -> n))
+(port a n)
+;; @ 1 a m {"a" "b"}
+```
+
+```fuga clean open=signatures ticks=2
+(defisland a :tick 60 :in [(m (Map String Int) :init {"a" 1})] :out [(n Int :init 0)]
+  (send (or-else (get m "a") 0) -> n))
+(port a n)
+;; @ 1 a m {1 2}
+```
+
+```fuga clean open=signatures ticks=2
+(defisland a :tick 60 :in [(q (Pair String Int) :init (pair "a" 1))] :out [(n Int :init 0)]
+  (send q.second -> n))
+(port a n)
+;; @ 1 a q (pair "a" "b")
+```
+
+```fuga clean open=signatures ticks=2
+(defisland a :tick 60 :in [(q (Pair String Int) :init (pair "a" 1))] :out [(n Int :init 0)]
+  (send q.second -> n))
+(port a n)
+;; @ 1 a q (pair 1 2)
+```
+
+```fuga clean open=signatures ticks=2
+(defisland a :tick 60 :in [(q (Pair String Int) :init (pair "a" 1))] :out [(n Int :init 0)]
+  (send q.second -> n))
+(port a n)
+;; @ 1 a q 7
+```
+
+```fuga clean open=signatures ticks=2
+(defisland a :tick 60 :in [(m (Map String Int) :init {"a" 1})] :out [(n Int :init 0)]
+  (send (or-else (get m "a") 0) -> n))
+(port a n)
+;; @ 1 a m 7
+```
+
+Eine Liste sind Events nicht, auch wenn ein `for-each` über sie geht, und kein Satz sagt, was ein Operator dieses Kapitels mit ihnen tut; dort hält das Modell am Kasten `signatures` in [[20-expressions]] an:
 
 ```fuga clean open=signatures
 (defisland a :tick 120 :out [(n (Events Int))] (send 2 -> n))

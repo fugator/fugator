@@ -26,7 +26,7 @@ Satz N33 zu P9 ([[ADR-0112]]), nach der entschiedenen Zeile „Suche … `Option
 
 Eine Liste ist keine Map; ihren Platz liest `at` ([[DATA-26]]):
 
-```fuga finding=E-TYP-09@1
+```fuga finding=E-TYP-06@1
 (or-else (get [1 2] 0) 0)
 ```
 

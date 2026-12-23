@@ -57,8 +57,7 @@ def type_at_place(node, t):
         if text_of(edge) not in EDGE_PLACES:                   # DATA-29
             t.report('E-TYP-09', edge.line, f'die Randregel {text_of(edge)} an at; {" oder ".join(EDGE_PLACES)}')
             t.give_up(type_of(edge, t))
-    got = call_with(PLACE_IN, replace(node, items=node.items[:3]), t)
-    return ANY if any_of('at', [t.types[a.path] for a in args], node, t) else got
+    return call_with(PLACE_IN, replace(node, items=node.items[:3]), t)
 
 
 @form('at')

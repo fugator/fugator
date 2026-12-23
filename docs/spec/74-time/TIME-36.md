@@ -29,6 +29,6 @@ list_signature('time-between?', [TIME_OF_DAY] * 3, BOOL)
 
 @form('time-between?')
 def eval_time_between(node, env, run):
-    c, a, b = library_values('time-between?', node, env, run)
+    c, a, b = library_values(node, env, run)
     return a <= c < b if a < b else c >= a or c < b if b < a else False
 ```

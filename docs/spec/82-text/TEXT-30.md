@@ -39,6 +39,6 @@ list_signature('drop-last-grapheme', [STRING], STRING)
 
 @form('drop-last-grapheme')
 def eval_drop_last_grapheme(node, env, run):
-    (s,) = library_values('drop-last-grapheme', node, env, run)
+    (s,) = library_values(node, env, run)
     return ''.join(clusters(s, node)[:-1])
 ```

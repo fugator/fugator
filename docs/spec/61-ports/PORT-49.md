@@ -28,6 +28,15 @@ Der eigene Ausgang einer Island ist auch keiner; an ihn sendet sie:
   (output hell 0.5))
 (port a hell)
 ```
+
+Heißt er wie ein Ausgang für Ton, meint `output` diesen, und der eigene behält seinen Wert:
+
+```fuga clean value=0.25,0.25
+(AudioOut boxen)
+(defisland a :tick 48000 :block 256 :out [(boxen Float :init 0.25)]
+  (output boxen 0.75))
+(port a boxen)
+```
 ```fuga clean value=() effects=1x1[1.0]->main size=1x1
 (output main (generate (rel 1.0) (fn [p] 1.0)))
 ```

@@ -32,15 +32,15 @@ Satz N6 zu P2 ([[ADR-0112]]).
 def type_str(node, t):
     args = [type_of(a, t) for a in node.items[1:]]
     if not args:
-        t.report('E-AUFRUF-01', node.line, 'str ohne Argument')
-    for a in args:
-        with_text('str', a, node, t)
+        t.miscalled(node, 'str ohne Argument')
+    for a, item in zip(args, node.items[1:]):
+        with_text('str', a, item, t)
     return STRING
 
 
 @form('str')
 def eval_str(node, env, run):
-    return ''.join(shown(v, run) for v in library_values('str', node, env, run))
+    return ''.join(shown(v, run) for v in library_values(node, env, run))
 
 
 library_calls('str')

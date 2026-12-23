@@ -13,7 +13,7 @@ kern 2 Nr. 6 gibt die Schreibweise: `(definterface Lerp [t] (lerp [(a t) (b t) (
 
 ## Die Schreibweise
 
-Ein `definterface` hat seinen Namen, einen Vektor mit seinem Typparameter und dann seine Methoden, jede mit ihren Parametern wie ein `defop` und ihrem Ergebnistyp. Eine `instance` nennt das Interface und den Typ und dann ihre Methoden, jede mit den Namen ihrer Parameter und ihrem Körper. `derive` nennt ein Interface oder mehrere und dahinter einen Typ ([[IFACE-20]]). Anders geschrieben meldet der Prüfer `E-FORM-03` ([[FORM-01]], [[IFACE-06]]). Alle drei stehen nur auf oberster Ebene ([[REC-12]]) und gehören nicht zu `main` ([[TICK-03]]). Nennt eine Methode den Typparameter weder in einem Parameter noch in ihrem Ergebnis, hält das Modell an ([[NR-132]]).
+Ein `definterface` hat seinen Namen, einen Vektor mit seinem Typparameter und dann seine Methoden, jede mit ihren Parametern wie ein `defop` und ihrem Ergebnistyp. Eine `instance` nennt das Interface und den Typ und dann ihre Methoden, jede mit den Namen ihrer Parameter und ihrem Körper. `derive` nennt ein Interface oder mehrere und dahinter einen Typ ([[IFACE-20]]). Anders geschrieben meldet der Prüfer `E-FORM-03` ([[FORM-01]], [[IFACE-06]]). Alle drei stehen nur auf oberster Ebene ([[REC-12]]) und gehören nicht zu `main` ([[TICK-03]]). Eine Methode nennt den Typparameter im Typ eines Parameters oder im Ergebnis; sonst ist sie ebenso `E-FORM-03` ([[IFACE-19]]).
 
 ```python
 def interface_parts(node):
@@ -34,27 +34,21 @@ def interface_parts(node):
 
 
 def one_parameter(node):
-    """Is the definterface written so, with one type parameter (IFACE-04)? Of more, NR-41 asks."""
+    """Is the definterface written so, with one type parameter (IFACE-34)?"""
     parts = interface_parts(node)
     return parts is not None and len(parts[1]) == 1 and is_name(parts[1][0])
 
 
-def unnamed(node):
-    """The methods of the definterface whose parameters and result do not name its type parameter (NR-132)."""
-    _, (param,), methods = interface_parts(node)
-    return [m for m, params, result in methods if param.text not in leaf_texts([p.items[1] for p in params] + [result])]
-
-
-def leaf_texts(nodes):
-    """The texts of the leaves of these written types, at any depth."""
-    return {n.text for n in nodes if isinstance(n, Atom)} | {x for n in nodes if isinstance(n, Seq) for x in leaf_texts(n.items)}
+def named_low(node):
+    """Does a method stand here, a call of a name with a small letter (IFACE-10), and so no type?"""
+    return is_call(node) and is_name(node.items[0]) and node.items[0].text[:1].islower()
 
 
 def instance_parts(node):
     """(interface, type, methods) of (instance I Typ (methode [p …] körper) …), each method as (its form, its
     parameters, its body); None where it is not written so (IFACE-06)."""
     items = node.items
-    if len(items) < 3 or not is_name(items[1]):
+    if len(items) < 3 or not is_name(items[1]) or named_low(items[2]):
         return None
     methods = []
     for m in items[3:]:
@@ -73,29 +67,45 @@ def derive_parts(node):
 
 
 def scan_interface(node, scope, owner, facts):
+    if len(node.items) > 1 and is_name(node.items[1]):
+        facts.note('interface-names', node)
     if len(node.path) > 1:
         facts.note('nested-definitions', node)           # E-FORM-04 (REC-12)
-        return
+        return nameless(node, facts)
     if interface_parts(node) is None:
         facts.malformed.append((node.line, 'definterface ist nicht als (definterface Name [t] (methode [(p Typ) …] -> Typ) …) geschrieben'))
-        return
+        return nameless(node, facts)
     if not one_parameter(node):
-        leave_open(facts, 'NR-41', f'die Typparameter von {node.items[1].text} in Zeile {node.line}')
+        facts.malformed.append((node.line, f'das Interface {node.items[1].text} hat nicht genau einen Typparameter; für jeden anderen Typ schreibe einen Operator mit Namen'))
         return
-    for m in unnamed(node):
-        leave_open(facts, 'NR-132', f'die Methode {m.items[0].text} in Zeile {m.line} nennt den Typparameter nicht')
     facts.note('interfaces', node)
     facts.bindings.extend(b for frame in scope if isinstance(frame, Methods) for b in frame.defined if b.place == node.path)
+
+
+def not_given(node, scope, owner, facts):
+    """An instance or a derive the checker does not look at: which one it names, may_give asks (FIND-15)."""
+    facts.note('not-given', node)
+    apart(node, (), scope, owner, facts)
+
+
+def may_give(interface, typ, facts):
+    """Does an instance or a derive that is not written as it must be, or does not stand on the top level, name this
+    interface or this type, and no other (FIND-15)?"""
+    for node in facts.notes.get('not-given', []):
+        named = {text_of(i) for i in node.items[1:3] if not named_low(i)}
+        if named and named <= {interface, show_type(typ)}:
+            return True
+    return False
 
 
 def scan_instance(node, scope, owner, facts):
     if len(node.path) > 1:
         facts.note('nested-definitions', node)
-        return
+        return not_given(node, scope, owner, facts)
     parts = instance_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'instance ist nicht als (instance Name Typ (methode [p …] körper) …) geschrieben'))
-        return
+        return not_given(node, scope, owner, facts)
     facts.note('instance-forms', node)
     for m, params, body in parts[2]:
         frame = Frame([Binding(p.text, p.line, m.path, i) for i, p in enumerate(params) if is_name(p)], len(params))
@@ -107,10 +117,10 @@ def scan_instance(node, scope, owner, facts):
 def scan_derive(node, scope, owner, facts):
     if len(node.path) > 1:
         facts.note('nested-definitions', node)
-        return
+        return not_given(node, scope, owner, facts)
     if derive_parts(node) is None:
         facts.malformed.append((node.line, 'derive ist nicht als (derive Interface Typ) geschrieben'))
-        return
+        return not_given(node, scope, owner, facts)
     facts.note('derives', node)
 
 
@@ -203,21 +213,35 @@ def lookup_method(name, scope, in_prev):
 
 
 def interface_names(facts):
-    return [(node.items[1], 'interface', None) for node in facts.notes.get('interfaces', [])]
+    return [(node.items[1], 'interface', None, node.line) for node in facts.notes.get('interface-names', [])]
 
 
 AROUND.append(method_names)
 LOOKUPS.append(lookup_method)        # after let, defop and the names of types
 TYPE_NAMES.append(interface_names)
+
+
+def named_twice(facts):
+    """A name that two definitions define: which one a use means shows only the repair, so it is like a hole (TYPE-33)."""
+    places = {}
+    named = [(b.name, node) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
+    for name, node in named + [(m.items[0].text, m) for m in methods_of(facts)]:
+        places.setdefault(name, set()).add(node.path[0])
+    facts.notes.setdefault('like-holes', set()).update(name for name, found in places.items() if len(found) > 1)
+
+
+AFTER.append(named_twice)
 ```
 
 ![[IFACE-10]]
+
+![[IFACE-33]]
 
 ![[IFACE-13]]
 
 ## Eigene Interfaces und Instanzen
 
-Der Prüfer nimmt die Signatur jeder Methode aus ihrem Interface: Ihr Typparameter ist eine Typvariable, und jede Methode verlangt für ihn eine Instanz ihres Interface, wie ein `:where` es verlangt ([[IFACE-11]]). Die Parameter einer Methode in einer Instanz haben die Typen, die das Interface für den Typ der Instanz sagt ([[IFACE-09]]). Welche Interfaces der Bibliothek ein Typ hat, sagt der Abschnitt „Die Interfaces der Bibliothek“ unten; `derive` schreibt sie ([[IFACE-07]], [[IFACE-19]]). Ein Argument, das nicht zum Parameter einer Methode passt, hat seinen Befund an seiner Stelle, wie bei einem `defop`:
+Der Prüfer nimmt die Signatur jeder Methode aus ihrem Interface: Ihr Typparameter ist eine Typvariable, und jede Methode verlangt für ihn eine Instanz ihres Interface, wie ein `:where` es verlangt ([[IFACE-11]]). Die Parameter einer Methode in einer Instanz haben die Typen, die das Interface für den Typ der Instanz sagt ([[IFACE-09]]). Welche Interfaces der Bibliothek ein Typ hat, sagt der Abschnitt „Die Interfaces der Bibliothek“ unten; `derive` schreibt sie ([[IFACE-07]], [[IFACE-35]]). Ein Argument, das nicht zum Parameter einer Methode passt, hat seinen Befund an seiner Stelle, wie bei einem `defop`:
 
 ```fuga finding=E-TYP-09@4
 (definterface Z [t] (z [(x t) (y Float)] -> Float))
@@ -236,11 +260,6 @@ def interfaces_of(t):
     return t.facts.notes.get('interface-sigs', {})
 
 
-def is_variable(typ):
-    """A type variable of a signature: a type named with a small letter first (TYPE-08)."""
-    return isinstance(typ, Con) and not typ.args and typ.name[:1].islower()
-
-
 def declare_interfaces(t):
     """The Signature of each method, its type parameter a type variable with :where of its own interface (N14)."""
     found = t.facts.notes['interface-sigs'] = dict(LIBRARY_METHODS)
@@ -252,22 +271,56 @@ def declare_interfaces(t):
             sig = Signature(m.items[0].text, [type_from(p.items[1], t, rigid) for p in params], {}, type_from(result, t, rigid),
                             rigid, [(name.text, param.text)])
             b = t.binding(node.path, k)
-            sigs[sig.name] = t.signatures[b] = sig
+            sigs[sig.name] = sig
             t.schemes[b] = lambda use, sig=sig: substituted(fn_type(sig.positional, sig.result), instantiate(sig, use, t))
-            t.callers[b] = lambda call, t, sig=sig: call_with(sig, call, t)
+            t.callers[b] = lambda call, t, sig=sig: call_method(sig, call, t)
         found[name.text] = (param.text, sigs)
+
+
+def call_method(sig, node, t):
+    """A call of a method. Over a raster for which there is no instance it is lifted, where it is a texel operator with
+    the type of the texels (IFACE-36); where there is one, that instance comes first (RASTER-32)."""
+    (interface, variable), = sig.where
+    own = [name for i, name in t.facts.notes['instance-of'] if i == interface and name.startswith(tuple(f'({raster} ' for raster in RASTERS))]
+    texels = all(no_texel(substituted(typ, {variable: FLOAT}), t) is None for typ in [*sig.positional, sig.result])
+
+    def choose(given, fit):
+        at_variable = [got for p, got in given if p == Con(variable)]
+        if not texels:
+            return fit(False)
+        only_beside_texels([got for p, got in given], at_variable, node, t)
+        if not own:
+            return fit(True)
+        out = t.var(node.line, left=WAITS)
+        t.soon(lambda: t.becomes(fit(not any(show_type(got) in own for got in at_variable)), out, node),
+               lambda: all(shape(got) is not None and not open_vars(got) for got in at_variable))
+        return out
+    return call_with(sig, node, t, choose)
+
+
+def only_beside_texels(args, values, node, t):
+    """A call is lifted only where it takes and gives texel types alone (RASTER-31): a raster beside a value of another
+    type is E-TYP-09."""
+    def check():
+        other = [part for part in (no_texel_at(texel_view(got, t), node, t) for got in values) if part is not None]
+        for got, a in zip(args, [a for a in node.items[1:] if not is_keyword(a)]):
+            if other and shape(got):
+                t.report('E-TYP-09', a.line, f'{node.items[0].text} wird mit {show_type(other[0])} nicht geliftet und nimmt dort kein Raster, ist {show_type(got)}')
+    t.soon(check, lambda: all(shape(got) is not None for got in args))
 
 
 def declare_where(t):
     """:where [(I t) …] at a defop: an interface of the program for a type variable of its signature (IFACE-03), or one
-    of the library that derive writes (IFACE-19); any other interface only the library knows."""
+    of the library that derive writes (IFACE-35); any other interface only the library knows."""
     for node, b in t.facts.notes.get('defops', []):
-        value = option_value(node, ':where') if b in t.signatures else None
+        value = option_value(node, ':where') if node.path in t.signatures else None
         for iface, var in where_parts(value) or ():
+            if iface.text in t.facts.notes.get('like-holes', ()):
+                continue                                 # it asks for nothing (FIND-12)
             if iface.text not in interfaces_of(t) and iface.text not in HAS:
                 leave_open(t.facts, 'library', f'das Interface {iface.text} in Zeile {iface.line}')
-            elif var.text in t.signatures[b].rigid:          # else E-FORM-03 (IFACE-17)
-                t.signatures[b].where.append((iface.text, var.text))
+            else:
+                t.signatures[node.path].where.append((iface.text, var.text))
 
 
 def where_parts(value):
@@ -280,20 +333,38 @@ def where_parts(value):
     return [(w.items[0], w.items[1]) for w in value.items]
 
 
-def where_written(facts):
-    """:where carries a vector of (Interface t) (kern 2 Nr. 2); else E-FORM-03 (IFACE-06)."""
-    for node, b in facts.notes.get('defops', []):
-        value = option_value(node, ':where')
-        if value is not None and where_parts(value) is None:
-            facts.malformed.append((node.line, f':where von {b.name} ist nicht als [(Interface t) …] geschrieben'))
+def where_fault(node, facts):
+    """:where carries a vector of (Interface t) (kern 2 Nr. 2), else E-FORM-03 (IFACE-06), and each t stands in the type
+    of a parameter or in the result (IFACE-17)."""
+    value = option_value(node, ':where')
+    if value is None:
+        return False
+    if where_parts(value) is None:
+        facts.malformed.append((node.line, f':where von {node.items[1].text} ist nicht als [(Interface t) …] geschrieben'))
+        return True
+    name, params, result, body = defop_parts(node)
+    shown = {n.text for typ in [p.items[1] for part in param_parts(params) for p in part_nodes(part)] + [result] for n in lower_names(typ)}
+    unbound = [var for iface, var in where_parts(value) if var.text not in shown]
+    for var in unbound:
+        facts.note('where-unbound', (node, var))
+    return bool(unbound)
+
+
+def part_nodes(part):
+    """The parameters as they are written, of the positional or of the named ones (param_parts)."""
+    return [p[1] if isinstance(p, tuple) else p for p in part]
 
 
 def declare_instances(t):
     """The instances by interface and type; a second for the same is E-TYP-14 (IFACE-05), also beside the one the
-    library has. Of Eq, Ord and Hash only derive writes them (IFACE-32)."""
+    library has. Of Eq, Ord and Hash only derive writes them (IFACE-32). Which one a GPU body takes where a value on the
+    GPU has its own, no decided text says (NR-153)."""
     table = t.facts.notes['instance-of'] = {}
     for node in t.facts.notes.get('instance-forms', []):
         iface, typ_node, methods = instance_parts(node)
+        if iface.text in t.facts.notes.get('like-holes', ()):
+            t.facts.note('instances-of-a-hole', node)
+            continue
         if iface.text in HAS and iface.text not in LIBRARY_METHODS:
             t.report('E-TYP-16', node.line, f'eine Instanz von {iface.text} schreibt nur derive')
             continue
@@ -302,6 +373,8 @@ def declare_instances(t):
             t.facts.notes.setdefault('instances-elsewhere', set()).add((iface.text, show_type(type_from(typ_node, t))))
             continue
         typ = type_from(typ_node, t)
+        if shape(typ) == 'GpuValue':
+            leave_open(t.facts, 'NR-153', f'die Instanz ({iface.text} {show_type(typ)}) in Zeile {node.line}')
         key = (iface.text, show_type(typ))
         if key in table or iface.text in HAS and typ != ANY and has(iface.text, typ, node, t):
             t.report('E-TYP-14', node.line, f'({" ".join(key)}) hat schon eine Instanz')
@@ -311,7 +384,7 @@ def declare_instances(t):
 
 def declare_derives(t):
     """(derive I T) gives a record or an enum of the program the interface I, field by field or payload by payload
-    (IFACE-19). A second instance is E-TYP-14 (IFACE-05); a part without the interface (IFACE-29), Lerp of an enum
+    (IFACE-35). A second instance is E-TYP-14 (IFACE-05); a part without the interface (IFACE-29), Lerp of an enum
     (IFACE-30) and a type of the library without the interface (IFACE-31) are E-TYP-12, an interface of the program
     E-TYP-16 (IFACE-32); any other interface only the library knows."""
     derived = t.facts.notes['derived'] = {interface: {} for interface in HAS}
@@ -319,6 +392,8 @@ def declare_derives(t):
     again = []                                            # what may have its instance without this derive: asked once all are known
     for node, interface, typ in entries:
         table = t.facts.notes['instance-of']
+        if interface in t.facts.notes.get('like-holes', ()):
+            continue                                     # FIND-12
         if interface not in HAS:
             if interface in interfaces_of(t):
                 t.report('E-TYP-16', node.line, 'derive mit einem Interface des Programms; was es dafür schriebe, sagt nichts')
@@ -346,7 +421,9 @@ def declare_derives(t):
         for name, node in nodes.items():
             for part in parts_of_type(Con(name), t):
                 answer = has(interface, resolved(part), node, t)
-                if answer is None:
+                if interface == 'Lerp' and not answer and shape(part) and has('Lerp', resolved(part).args[0], node, t):
+                    leave_open(t.facts, 'NR-122', f'derive Lerp für {name} mit einem Feld vom Typ {show_type(part)} in Zeile {node.line}')
+                elif answer is None:
                     leave_open(t.facts, 'library', f'{interface} an {show_type(part)} in {name} in Zeile {node.line}')
                 elif not answer:
                     t.report('E-TYP-12', node.line, f'{show_type(part)} in {name} hat kein {interface}')
@@ -357,7 +434,7 @@ def parts_of_type(typ, t):
     return next(parts for parts in (f(typ, t) for f in PARTS) if parts is not None)
 
 
-HAS = {'Eq': EQUALITY, 'Ord': [], 'Hash': [], 'Lerp': []}    # the interfaces of the library that derive writes (IFACE-19) -> functions(type, node, typing): True where the type has it, False where not, ONLY_LIBRARY where only the library knows, None for a type not theirs
+HAS = {'Eq': EQUALITY, 'Ord': [], 'Hash': [], 'Lerp': []}    # the interfaces of the library that derive writes (IFACE-35) -> functions(type, node, typing): True where the type has it, False where not, ONLY_LIBRARY where only the library knows, None for a type not theirs
 
 
 def has(interface, whole, node, t):
@@ -411,11 +488,13 @@ def wants_where(interface, whole, node, t):
 
 
 def derived_has(interface):
-    """A record or an enum of the program has the interface after (derive I …) (IFACE-01, IFACE-19); a record has it from
+    """A record or an enum of the program has the interface after (derive I …) (IFACE-01, IFACE-35); a record has it from
     nothing else but an instance."""
     def answer(whole, node, t):
         if whole.name in t.facts.notes.get('derived', {}).get(interface, {}):
             return True
+        if may_give(interface, whole, t.facts):
+            return True                                  # FIND-15
         return False if interface == 'Eq' and is_record(whole, t) else None
     return answer
 
@@ -443,15 +522,26 @@ def where_holds(interface, typ, node, t):
         whole = seen(typ, t)
         if is_variable(whole):
             for d, b in t.facts.notes.get('defops', []):
-                if lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[b].where:
+                if lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[d.path].where:
                     wants_where(interface, whole, d, t)
-        elif whole != ANY:
-            answer = (has(interface, whole, node, t) if interface in HAS else (interface, show_type(whole)) in t.facts.notes['instance-of']
-                      or (interface, show_type(whole)) in t.facts.notes.get('instances-elsewhere', ()))
-            if answer is None:
+        elif not has_instance(whole):
+            lacking = f'es gibt keine Instanz ({interface} {show_type(whole)})'
+            if interface == 'Lerp' and shape(whole):
+                where_holds(interface, whole.args[0], node, t)          # that of the texels is enough (FADE-52)
+            elif shape(whole) == 'GpuValue' and has_instance(whole.args[0]):
+                t.sides.append((node, lacking, 'E-TYP-12'))              # in a GPU body it is the same type (GPU-79)
+            elif has_instance(whole) is None:
                 leave_open(t.facts, 'library', f'{interface} an {show_type(whole)} in Zeile {node.line}')
-            elif not answer:
-                t.report('E-TYP-12', node.line, f'es gibt keine Instanz ({interface} {show_type(whole)})')
+            else:
+                t.unfit(whole, 'E-TYP-12', node.line, lacking)
+
+    def has_instance(whole):
+        """None where only the library knows."""
+        if whole == ANY or may_give(interface, whole, t.facts):
+            return True
+        tables = t.facts.notes['instance-of'], t.facts.notes.get('instances-elsewhere', ())
+        written = any((interface, show_type(typ)) in table for table in tables for typ in (whole, Con('GpuValue', (whole,))))     # NR-153
+        return written or interface in HAS and has(interface, whole, node, t)
     t.soon(check, ready)
 
 
@@ -472,10 +562,13 @@ def define_instances(t):
                 continue
             for i, p in enumerate(params):
                 t.own[t.binding(m.path, i)] = substituted(sig.positional[i], fresh)
-            t.expect(substituted(sig.result, fresh), body_type(body, t), body[-1].line, f'das Ergebnis von {sig.name}')
+            t.expect(substituted(sig.result, fresh), body_type(body, t), body[-1], f'das Ergebnis von {sig.name}')
+    for node in t.facts.notes.get('instances-of-a-hole', []):
+        for m, params, body in instance_parts(node)[2]:
+            body_type(body, t)                           # no interface says what the parameters are (FIND-12)
 
 
-AFTER.append(where_written)
+DEFOP_FAULTS.append(where_fault)
 for interface in HAS:
     HAS[interface] += [variable_has(interface), derived_has(interface), instance_has(interface)]
 ORDER.append(lambda whole, node, t: has('Ord', whole, node, t))
@@ -488,11 +581,13 @@ DEFINE.append(define_instances)
 WHERE.append(where_holds)
 ```
 
-![[IFACE-04]]
+![[IFACE-34]]
 
 ![[NR-41]]
 
 ![[NR-132]]
+
+![[IFACE-19]]
 
 ![[IFACE-05]]
 
@@ -518,24 +613,20 @@ WHERE.append(where_holds)
 
 Ein Aufruf einer Methode nimmt die Instanz für den Typ, der an der Stelle des Typparameters steht ([[IFACE-11]]). Im Lauf heißt das: Jeder Gebrauch eines `defop` oder einer Methode legt deren Typvariablen fest ([[ADR-0063]], Z4); steht er im Körper eines generischen `defop`, steht für dessen Typvariablen, was sein Aufruf festlegte. Der Name einer Methode bedeutet an jeder Stelle die Methode der Instanz, die dort gilt; die Methode rechnet wie ein `defop` an jedem Aufruf unter dem Ort des Aufrufs ([[DEFOP-03]]).
 
-Wie [[TICK-01]] einen Tick rechnet, sieht das Programm nur über seine Definitionen; welchen Typ eine Stelle im Lauf hat, sagt erst das ganze Programm. Jeder Tick legt es deshalb unter einen Namen, den kein Wort tragen kann ([[READ-01]]).
+Welchen Typ eine Stelle im Lauf hat, sagt erst das ganze Programm; jeder Tick legt es unter `PROGRAM` ab ([[53-purity]]).
 
 ```python
-PROGRAM = '{program}'         # no word carries a curly bracket (READ-01)
-
-
-def keep_program(trees, env):
-    env.values[PROGRAM] = trees
-
-
-DEFINED.append(keep_program)
-
-
 @functools.lru_cache(maxsize=32)
 def instances_in(trees):
     """For the run: the types each use of a defop or a method fixed for its type variables, and the instances."""
     facts = typing(gather(trees)).facts
     return facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {}), facts.notes.get('interface-sigs', {})
+
+
+@functools.lru_cache(maxsize=32)
+def lifted_calls(trees):
+    """For the run: the places of the calls that a raster may lift."""
+    return {node.path for node, items in typing(gather(trees)).lifts}
 
 
 def type_at(path, name, trees):
@@ -555,7 +646,7 @@ def type_at(path, name, trees):
 @dataclass
 class Method:
     """What the name of a method means in the run: at each place it stands, the method of the instance its type
-    there takes (N14)."""
+    there takes (N14); in a GPU body a value on the GPU takes that of its texel (GPU-79)."""
     interface: str
     name: str
     trees: tuple
@@ -563,12 +654,11 @@ class Method:
 
     def at(self, node):
         uses, table, sigs = instances_in(self.trees)
-        typ = show_type(type_at(node.path, sigs[self.interface][0], self.trees))
-        if '?' in typ:
-            not_modelled('raster-signatures', f'{self.name} in Zeile {node.line}: welche Instanz der Typ dort nimmt')
+        typ = type_at(node.path, sigs[self.interface][0], self.trees)
+        typ = show_type(typ.args[0] if shape(typ) == 'GpuValue' else typ)
         assert (self.interface, typ) in table, f'{self.name} in Zeile {node.line}: keine Instanz für {typ}; der Prüfer meldet E-TYP-12'
         inst = table[(self.interface, typ)]
-        return Bound(next(m for m, params, body in instance_parts(inst)[2] if m.items[0].text == self.name), self.env)
+        return Bound(next(m for m, params, body in instance_parts(inst)[2] if m.items[0].text == self.name), self.env, self.trees)
 
 
 @dataclass
@@ -576,9 +666,17 @@ class Bound:
     """The method of one instance: like a defop, it computes at each call under the place of the call."""
     method: object        # (methode [p …] körper) as the instance writes it
     env: object
+    trees: tuple
 
     def __call__(self, args, run, call):
+        if written(call.path) in lifted_calls(self.trees):
+            return OVER_TEXELS[0](args, lambda values: self.computed(values, run, call), f'der Aufruf in Zeile {call.line}')
+        return self.computed(args, run, call)
+
+    def computed(self, args, run, call):
         inst = placed(self.method, call.path + (AT,) + self.method.path)
+        for before in CALLING:                           # a method that calls itself has a depth like a defop (PURE-30)
+            before(inst, self.env)
         names = [p.text for p in inst.items[1].items]
         return evaluate_body(inst.items[2:], parameters(inst, dict(zip(names, args)), self.env, run), run)
 
@@ -595,7 +693,25 @@ DEFINED.append(define_methods)
 MEANINGS.append(lambda value, node, called, run: value.at(node) if isinstance(value, Method) else value)
 ```
 
+Eine Methode, die sich selbst aufruft, liegt so tief wie ein `defop`, der es tut; das Modell zählt sie ebenso und hält beim einundzwanzigsten Aufruf an ([[PURE-30]], [[PURE-31]]):
+
+```fuga clean open=depth
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (if (< n 1) 0 (+ 1 (tief (- n 1))))))
+(tief 20)
+```
+
+```fuga clean value=19
+(definterface Tief [t] (tief [(x t)] -> t))
+(instance Tief Int (tief [n] (if (< n 1) 0 (+ 1 (tief (- n 1))))))
+(tief 19)
+```
+
 ![[IFACE-11]]
+
+![[IFACE-36]]
+
+![[NR-153]]
 
 ## Methoden sind umgebungsfrei
 
@@ -648,7 +764,7 @@ Ein `prev` auf `tick-dt`, das die Methode nicht bindet: Seine Zelle liegt nicht 
 ([('E-FREI-01', 2)], ['time-values'])
 ```
 
-F28 aus der Probe ohne seine Kopfzeilen, mit der Deklaration des Controls ([[PURE-22]]): Der Befund steht in Zeile 6, und das Modell hält an `fill` an (Kasten `library` in [[20-expressions]]):
+F28 aus der Probe ohne seine Kopfzeilen, mit der Deklaration des Controls ([[PURE-22]]): Der Befund steht in Zeile 6, und an nichts hält das Modell an:
 
 ```pycon
 >>> facts = gather(read('''(Control traegheit :default 0.5)
@@ -661,7 +777,7 @@ F28 aus der Probe ohne seine Kopfzeilen, mit der Deklaration des Controls ([[PUR
 ... (let [x (lerp 0.0 1.0 0.5)]
 ...   (output main (fill (rel 1.0) x)))'''))
 >>> [(f.code, f.line) for f in not_free_of_environment(facts)], sorted(q.split(':')[0] for q in facts.undetermined)
-([('E-FREI-01', 6)], ['library'])
+([('E-FREI-01', 6)], [])
 ```
 
 Führt ein Aufruf über mehrere Operatoren zum Gelesenen, nennt der Satz der Meldung jeden davon, auch wo ein Operator sich selbst aufruft. Der Befund steht am Aufruf, also in der Zeile seiner Klammer, hier 6:
@@ -710,7 +826,7 @@ Der Weg führt auch über den bloßen Namen eines Operators im Innern eines ande
 
 Vier Interfaces gibt die Bibliothek, und `derive` schreibt sie: `Eq` für `=`, `Ord` für `<`, `Hash` für `hash` und das Salz von `random`, `Lerp` für `lerp`. Welche Typen `Eq` von selbst haben, sagt [[IFACE-01]], welche `Lerp`, sagen [[FADE-19]] und [[LIB-40]]; Paare, Listen und Maps stehen in [[85-data]] ([[DATA-07]], [[DATA-38]]). Die Sätze kommen aus dem Paket „Text und Daten“ ([[ADR-0112]]).
 
-![[IFACE-19]]
+![[IFACE-35]]
 
 ![[IFACE-20]]
 
@@ -741,6 +857,8 @@ Vier Interfaces gibt die Bibliothek, und `derive` schreibt sie: `Eq` für `=`, `
 ## `Lerp`
 
 ![[IFACE-28]]
+
+![[NR-122]]
 
 ![[IFACE-30]]
 

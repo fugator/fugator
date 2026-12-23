@@ -50,9 +50,9 @@ In einem Volumen ebenso:
 (sum (generate (vox 2 2 2) (fn [p] (+ p.px.x (+ (* 2 p.px.y) (* 4 p.px.z))))))
 ```
 
-Ein Aggregat über etwas, das der Text weder als Sammlung noch als Raster zeigt, sagen die Typen; das Modell hält an, wo es nicht weiß, ob `:else` Pflicht ist ([[COLL-46]]):
+Ein Delegate ist an jedem Aggregat ein Fehler, auch wo erst ein Aufruf sagt, ob es über eine Sammlung oder ein Raster geht ([[COLL-46]]):
 
-```fuga clean open=raster-signatures
+```fuga finding=E-SAMMLUNG-07@1
 (let [f (fn [xs] (mean xs (fn [x] x) :else 0))]
-  (f [1 2]))
+  1)
 ```

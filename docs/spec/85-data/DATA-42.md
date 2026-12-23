@@ -36,7 +36,7 @@ Ein Schlüssel, der entfernt war, ist neu und kommt ans Ende ([[DATA-41]]):
 (count (entries (remove {"a" 1} 1)))
 ```
 
-```fuga finding=E-TYP-09@1
+```fuga finding=E-TYP-06@1
 (count (remove [1 2] 0))
 ```
 

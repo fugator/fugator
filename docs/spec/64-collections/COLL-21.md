@@ -36,12 +36,21 @@ Listen und `Seq` dürfen nebeneinander stehen:
 (for-each [x [5 6] i (range 2)] (* x i))
 ```
 
-Für `(for-each [e pen i (range 3)] i)` mit Events `pen` gab das Dokument `E-SAMMLUNG-05`. Ob eine Länge beim Übersetzen feststeht, fragt [[NR-54]], und daran hält das Modell an:
+Neben Events, dem Beispiel des Dokuments:
 
-```fuga clean open=NR-54
+```fuga finding=E-SAMMLUNG-05@3
 (Pen stift)
 (let [pen (port stift pen)]
   (for-each [e pen i (range 3)] i))
+```
+
+Kann der Pool auf der CPU oder auf der GPU liegen, hält das Modell an (Kasten `pool-domains` in [[64-collections]]):
+
+```fuga clean open=pool-domains
+(let [q (pool Int :capacity 2)]
+  (for-each [x (do (append (pool Int :capacity 2 :domain :cpu) [1 2]))
+             y [1 2]]
+    (+ x y)))
 ```
 
 ## Modell
@@ -51,6 +60,9 @@ Für `(for-each [e pen i (range 3)] i)` mit Events `pen` gab das Dokument `E-SAM
 def pool_beside(facts):
     for node in facts.notes.get('for-eachs', []):
         kinds = kinds_in(node, facts)
-        if len(kinds) > 1 and {'pool', 'gpu-pool'} & set(known(node, kinds, facts)) and any(k in ('list', 'seq') for k in kinds):
-            yield Finding('E-SAMMLUNG-05', node.line, 'neben einem Pool steht eine Liste oder Seq; :index oder (prev p.feld start) statt dessen')
+        with place(facts):
+            if len(kinds) > 1 and any(shows_events(c, facts) for name, c in each_parts(node)[0]):
+                yield Finding('E-SAMMLUNG-05', node.line, 'neben Events steht eine zweite Sammlung; ein for-each geht über Events allein')
+            elif len(kinds) > 1 and {'pool', 'gpu-pool'} & set(known(node, kinds, facts)) and any(k in ('list', 'seq') for k in kinds):
+                yield Finding('E-SAMMLUNG-05', node.line, 'neben einem Pool steht eine Liste oder Seq; :index oder (prev p.feld start) statt dessen')
 ```
