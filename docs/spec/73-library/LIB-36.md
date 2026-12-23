@@ -64,9 +64,9 @@ Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das a
   1)
 ```
 
-Wo der Prüfer den Typ nicht kennt, hält das Modell bei zwei verschiedenen an, wie in [[LIB-33]]:
+Auch mit `p.uvw`, einem `Vec3` ([[RASTER-11]]):
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (dot p.uvw (vec2 1.0 1.0))))
 ```
 
@@ -89,7 +89,7 @@ def type_dot(node, t):
 
 
 def dot_type(args, node, t):
-    if any_of('dot', args, node, t):
+    if any_of(args, t):
         return ANY
     if wrong_ones(args, node, t, lambda k, x: x in (VEC2, VEC3, IVEC2, IVEC3)):
         return ANY
@@ -98,7 +98,6 @@ def dot_type(args, node, t):
 
 
 def dot(a, b):
-    one_kind('dot', (a, b), ('Vec2', 'Vec3', 'IVec2', 'IVec3'))     # the type of p in a delegate the checker does not know
     products = [BASE['*'](x, y) for x, y in zip(components(a), components(b))]
     total = products[0]
     for p in products[1:]:
@@ -108,7 +107,7 @@ def dot(a, b):
 
 @form('dot')
 def eval_dot(node, env, run):
-    return dot(*library_values('dot', node, env, run))
+    return dot(*library_values(node, env, run))
 
 
 def float_vector(head, node, t, count):
@@ -117,7 +116,7 @@ def float_vector(head, node, t, count):
 
 
 def vector_type(head, args, node, t):
-    if any_of(head, args, node, t):
+    if any_of(args, t):
         return ANY
     if wrong_ones(args, node, t, lambda k, x: x in (VEC2, VEC3)):
         return ANY

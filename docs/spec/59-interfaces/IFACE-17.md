@@ -55,14 +55,14 @@ Auch im Typ eines benannten Parameters:
 
 Auch in einem Typ der Bibliothek, wie in `advect` aus `17-rauch`. Was `Volume` ist, weiß das Modell nicht, und dort hält es an; die Typvariable `t` darin findet es trotzdem:
 
-```fuga clean open=library
+```fuga clean value=1
 (defop f [(q (Volume t))] -> Int :where [(Lerp t)] 1)
 1
 ```
 
 Auch tiefer darin:
 
-```fuga clean open=library
+```fuga finding=E-TYP-09@1
 (defop f [(q (Volume (List t)))] -> Int :where [(Lerp t)] 1)
 1
 ```
@@ -77,7 +77,7 @@ Steht sie nur in einem Typ, der falsch geschrieben ist, kommt dessen `E-TYP-03` 
 
 Kleingeschrieben ist auch ein Name mit einem Großbuchstaben darin, wie `eL` in [[TYPE-16]] ([[TYPE-08]]):
 
-```fuga clean open=library
+```fuga clean value=1
 (defop f [(q (Volume eL))] -> Int :where [(Lerp eL)] 1)
 1
 ```

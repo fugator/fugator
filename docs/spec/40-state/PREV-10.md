@@ -25,7 +25,7 @@ Wie in F72 ist der Lauf-Zustand eines `every-when` eigener Zustand ([[EVERY-03]]
 
 F71 ohne seine Kopfzeilen: Der Satz verlangt E-REIN-05 am `send` in Zeile 3. Das Modell kennt `defisland` nicht und liest nichts darunter (Kasten `library` in [[20-expressions]]):
 
-```fuga open=library
+```fuga open=outputs size=2x1
 (defisland welt :tick 60
   :out [(zahl Float :init 0.0) (start (Events Float))]
   (let [a (prev a (do (send 1.0 -> start) 0.0))]

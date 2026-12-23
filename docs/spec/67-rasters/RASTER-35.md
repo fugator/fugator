@@ -30,9 +30,9 @@ Beide Seiten werden gerechnet, auch wo keiner ihrer Texel genommen wird: Hier ha
   (select c (generate (rel 0.5) (fn [p] 1.0)) (+ (generate (rel k) (fn [p] 1.0)) (generate (rel 0.5) (fn [p] 1.0)))))
 ```
 
-Ohne ein Raster wählt `select` nichts aus; was es dann tut, sagen die Typen:
+Ohne ein Raster wählt `select` einen der beiden Werte ([[RASTER-85]]):
 
-```fuga clean open=raster-signatures
+```fuga clean value=1.0
 (select true 1.0 2.0)
 ```
 
@@ -41,15 +41,5 @@ Ohne ein Raster wählt `select` nichts aus; was es dann tut, sagen die Typen:
 ```python
 @form('select')
 def eval_select(node, env, run):
-    c, a, b = [evaluate(x, env, run) for x in node.items[1:]]
-    if not any(isinstance(x, Raster) for x in (c, a, b)):
-        not_modelled('raster-signatures', f'select in Zeile {node.line} ohne Raster')
-    return over_texels((c, a, b), lambda t: texel_value(chosen(t, node), node), 'select')
-
-
-def chosen(t, node):
-    """Both sides of one kind, as an if gives its branches one type (TYPE-04): the checker does not know the type of a
-    raster and does not see it (box raster-signatures)."""
-    one_kind(f'select in Zeile {node.line}', t[1:], ())
-    return t[1] if truth(t[0], f'select in Zeile {node.line}') else t[2]
+    return over_texels([evaluate(x, env, run) for x in node.items[1:]], lambda v: v[1] if v[0] else v[2], 'select')
 ```

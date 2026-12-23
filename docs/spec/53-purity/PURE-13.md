@@ -18,7 +18,7 @@ Der dritte Punkt der Liste zu P1 ([[ADR-0042]]). `kern.md` 1.4: „Die Daten der
 
 F35 aus der Probe ohne seine Kopfzeilen: Der Satz verlangt E-REIN-03 am Aufruf von `smooth` in Zeile 2. Das Modell kennt Deklarationen nicht:
 
-```fuga open=library
+```fuga open=library size=2x1
 (Venue Studio
   (Output wand :display 1 :gain (smooth (control helligkeit) 0.2)))
 

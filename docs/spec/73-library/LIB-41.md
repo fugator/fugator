@@ -56,5 +56,5 @@ def type_rgb(node, t):
 
 @form('rgb')
 def eval_rgb(node, env, run):
-    return Color(tuple(library_values('rgb', node, env, run)) + (1.0,))
+    return Color(tuple(library_values(node, env, run)) + (1.0,))
 ```

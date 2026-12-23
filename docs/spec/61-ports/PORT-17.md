@@ -317,12 +317,9 @@ def type_entries(t):
     for b, e in t.facts.notes.get('inputs', []):
         entry = input_port(island_head(tree_at(t.facts, b.place)), e, t)
         if entry is None:
-            if is_events(e) or all_read(e.options):
-                t.own[b] = SOME_EVENTS
-            elif text_of(e.get(':from')) == 'show':
-                t.own[b] = control_type(e.name.text, t)
-            if e.get(':init') is not None:
-                type_of(e.get(':init'), t)
+            start = ANY if e.get(':init') is None else type_of(e.get(':init'), t)
+            source = input_source(heads_of(t), island_head(tree_at(t.facts, b.place)).name.text, e)[:2]
+            t.own[b] = unseen_type(source, start, is_events(e) or all_read(e.options), t)
             continue
         if not fits(port_type(e, t), port_type(entry, t), t.trail):
             leave_open(t.facts, 'NR-135', f'der Eingang {e.name.text} in Zeile {e.node.line} nennt einen anderen Typ als der Port, den er liest')
@@ -356,9 +353,27 @@ def reads_events(t):
 READS_EVENTS.append(reads_events)
 ```
 
-Im Lauf hält ein Port Werte jedes Typs, den das Modell kennt: `Int`, `Float`, `Bool`, `String` und `Unit`, Records und Enums des Programms ([[56-records]]), Listen und Events davon; was ein späteres Kapitel von einem Typ der Bibliothek kennt, trägt es in `HOLDS` ein. Ein Wert, den der Prüfer der Typen nicht sah, weil er aus einem Leser kommt, der jeden Typ hat, oder weil das Drehbuch ihn schickt ([[SRC-08]]), kann einen anderen Typ haben als der Port, und einen Port, dessen Typ es nicht kennt, kann das Modell nicht prüfen; dort hält es an. Hier ist der Wert aus `(control c)` ein `Float` in einem Feld vom Typ `Int`, und kein `:default` nennt dem Prüfer seinen Typ ([[NR-137]]):
+Im Lauf hält ein Port Werte jedes Typs, den das Modell kennt: `Int`, `Float`, `Bool`, `String` und `Unit`, Records und Enums des Programms ([[56-records]]), Listen und Events davon; was ein späteres Kapitel von einem Typ der Bibliothek kennt, trägt es in `HOLDS` ein. Ein Wert, den der Prüfer der Typen nicht sah, weil das Drehbuch ihn schickt ([[SRC-08]]), kann einen anderen Typ haben als der Port, und einen Port, dessen Typ es nicht kennt, kann das Modell nicht prüfen; dort hält es an. Hier schickt das Drehbuch an den ersten Port eine Zahl statt eines `Punkt`, an den zweiten eine Liste mit einer Zahl:
 
 ```fuga clean open=signatures ticks=2
+(defrecord Punkt (x Int))
+(defisland a :tick 60 :in [(p Punkt :init (Punkt :x 0))] :out [(n Int :init 0)]
+  (send p.x -> n))
+(port a n)
+;; @ 1 a p 7
+```
+
+```fuga clean open=signatures ticks=2
+(defrecord Punkt (x Int))
+(defisland a :tick 60 :in [(ps (List Punkt) :init [])] :out [(n Int :init 0)]
+  (send (count ps) -> n))
+(port a n)
+;; @ 1 a ps [7]
+```
+
+Was ein Leser liest, der für den Prüfer jeden Typ hat, prüft er mit dem Typ, den es hätte ([[61-ports]]). Hier ist der Wert aus `(control c)` ein `Float` in einem Feld vom Typ `Int`, und kein `:default` nennt dem Prüfer seinen Typ ([[NR-137]]):
+
+```fuga clean open=NR-137 ticks=2
 (Control c)
 (defrecord Punkt (x Int))
 (defisland a :tick 60 :out [(ps (List Punkt) :init [])]

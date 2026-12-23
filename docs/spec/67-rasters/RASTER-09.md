@@ -6,6 +6,7 @@ status: decided
 source: "E9 Regel 6"
 decisions:
   - "[[ADR-0058]]"
+implementation: "`eval_generate` in [[RASTER-04]]; den Typ von `p` und den der Texel sagt [[RASTER-82]]."
 ---
 # RASTER-09 generate ist die Grundform
 
@@ -17,13 +18,14 @@ Der Satz aus E9 Regel 6, wörtlich ([[ADR-0058]], Z1.25). Der Delegate bekommt f
 (generate (rel 1.0) (fn [p] p.uv.x))
 ```
 
-Dass der Delegate rein ist, sagt [[RASTER-14]]. Ein Texel ist eine Zahl oder ein `Bool`, ein Wert auf der GPU gilt dabei als sein einer Texel ([[GPU-12]]). Ein Vektor als Texel ist ein Typ der Bibliothek, und das Modell hält an; ein Raster als Texel nimmt `generate` nicht, was dann gilt, sagen die Typen:
+Dass der Delegate rein ist, sagt [[RASTER-14]]. Was ein Texel sein darf, sagt [[RASTER-90]]; ein Wert auf der GPU gilt dabei als sein einer Texel ([[GPU-12]]). Ein Vektor ist einer, ein Raster nicht:
 
-```fuga clean open=library size=2x1
-(generate (rel 1.0) (fn [p] p.uv))
+```pycon
+>>> print(show_value(run_ticks(read('(generate (rel 1.0) (fn [p] p.uv))'), 1, (2, 1))[0][0]))
+2x1[(0.25 0.5);(0.75 0.5)]
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (let [a (generate (rel 1.0) (fn [p] 1.0))]
   (generate (rel 1.0) (fn [p] a)))
 ```
@@ -32,18 +34,4 @@ Ein `Int` an einem Texel und ein `Float` an einem anderen gibt der Delegate nich
 
 ```fuga clean value=2x1[1.0;2.0] size=2x1
 (generate (rel 1.0) (fn [p] (if (< p.px.x 1) 1 2.0)))
-```
-
-## Modell
-
-```python
-def texel_value(value, node):
-    """What a delegate gives for one texel: a number or a Bool; a value on the GPU is its one texel."""
-    if isinstance(value, Raster) and not value.size:
-        value = value.texels[0]
-    if isinstance(value, Vector):
-        not_modelled('library', f'{node.items[0].text} in Zeile {node.line} mit einem Vektor als Texel')
-    if not isinstance(value, (bool, int, float)):
-        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line} mit dem Texel {show_value(value)}')
-    return value
 ```

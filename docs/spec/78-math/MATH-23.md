@@ -40,7 +40,7 @@ fixed_name('rotate', (VEC2, FLOAT), VEC2)
 
 @form('rotate')
 def eval_rotate(node, env, run):
-    v, a = library_values('rotate', node, env, run)
+    v, a = library_values(node, env, run)
     x, y = components(v)
     c, s = angle_function('cos', a), angle_function('sin', a)
     return Vector((f_minus(f_times(x, c), f_times(y, s)), f_plus(f_times(x, s), f_times(y, c))))
