@@ -35,7 +35,7 @@ pub(crate) fn literal(value: Scalar) -> (String, Kind) {
             let hidden = match bits {
                 0 => "nothing".to_string(),
                 0x8000_0000 => "0x80000000u | nothing".to_string(),
-                _ => format!("{bits:#x}u ^ zero"),
+                _ => format!("{bits:#x}u + nothing"),
             };
             (format!("bitcast<f32>({hidden})"), Kind::Float)
         }
@@ -289,8 +289,10 @@ fn whole(x: f32) -> i32 {
 ///
 /// Two numbers hidden in the same way are not hidden from each other: Mesa takes the `^ nothing`
 /// out of both branches of a `select`, and where 0.0 and 1.0 or -1.0 are left, it takes a zero of
-/// either sign for the other. So a literal is hidden by `zero`, a literal zero in a way of its own,
-/// and an `Int` before it becomes a `Float`, as in `(float 1)`.
+/// either sign for the other. So a literal is hidden by `+` and not by `^`, a literal zero in a way of
+/// its own, and an `Int` before it becomes a `Float`, as in `(float 1)`. And no number may meet the
+/// same `^` twice, which would undo it: a literal hidden by `^ zero` came out of `other` in the open,
+/// and Windows made one division of the two in `(/ x 3.0 7.0)`.
 ///
 /// Of a raster a third buffer says first whether a number that a texel needs left the finite ones,
 /// where the engine stops, and then of each mark that the kernel asks for whether a texel needs it.
