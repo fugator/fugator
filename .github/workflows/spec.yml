@@ -29,8 +29,8 @@
 # minutes on Linux, where spec.py check alone ran 47 to 53 minutes against 25 on Windows (#234). After
 # it, main took 87 minutes on Windows, and with Module spec.py check alone ran 71 minutes there before
 # the self-test, which needs about 40 more (#238); since then the two run at the same time (#240). risk
-# 20. mutation 300 for each of its four parts, since every change it makes loads the model anew and
-# runs every example (#183); in one job it ran longer than 60 with the Islands package (#200), 99
+# 20. mutation 300 for each of its four parts, since every change it made until ADR-0140 loaded the
+# model anew and ran every example (#183); in one job it ran longer than 60 with the Islands package (#200), 99
 # minutes before Raster und GPU came in (#207), and longer than 180 with Typen, Records und match
 # (#219); since #222 it runs in four parts at once.
 #
