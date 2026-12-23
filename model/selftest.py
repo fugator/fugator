@@ -1266,7 +1266,7 @@ def code_renamed(root):
 def size_turned(root):
     # (rel k) reads the reference size the other way round: only examples that name size= judge differently, and risk
     # sees it only if it judges each example at its size (ADR-0062, 3)
-    sub(one(root, 'rule', r'^def eval_rel\('), r'for n in run\.size\)', 'for n in reversed(run.size))')
+    sub(one(root, 'rule', r'^def eval_rel\('), r'scaled_size\(run\.size,', 'scaled_size(run.size[::-1],')
 
 
 def effect_target_changed(root):
