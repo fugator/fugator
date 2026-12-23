@@ -122,10 +122,7 @@ def fixed_work(node, facts):
 def over_gpu_pool(call, facts):
     """Does this for-each or filter run over a pool on the GPU?"""
     collection = each_parts(call)[0][0][1] if call.items[0].text == 'for-each' else call.items[1]
-    kind, typ = collection_kind(collection, facts), resolved(typing(facts).types.get(collection.path, ANY))
-    if kind is None and isinstance(typ, Con) and typ.name == 'Pool':
-        kind = kind_by_type(collection, call, facts)
-    return kind == 'gpu-pool'
+    return (collection_kind(collection, facts) or kind_by_type(collection, call, facts)) == 'gpu-pool'
 
 
 def delegate_body(delegate, facts):

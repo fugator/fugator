@@ -85,10 +85,11 @@ Ist der Delegate nicht als `fn` geschrieben, ist das `E-FORM-03` ([[FORM-01]]), 
 @rule('GPU-40')
 def filter_over_whole_texels(facts):
     t = typing(facts)
-    for node in facts.notes.get('sample', []):
-        r = final_type(call_parts(node)[0][0], t)
-        if ':filter' not in call_parts(node)[1] and shape(r) and unmixed(r.args[0], t):
-            yield Finding('E-GPU-14', node.line, 'sample mit Filter über Int, Bool oder Enum; texel oder :filter :nearest')
+    filtered = [(node, call_parts(node)[0][0]) for node in facts.notes.get('sample', []) if ':filter' not in call_parts(node)[1]]
+    for node, r in filtered + [(node, node.items[1]) for node in facts.notes.get('scaled', [])]:      # RASTER-80
+        typ = final_type(r, t)
+        if shape(typ) and unmixed(typ.args[0], t):
+            yield Finding('E-GPU-14', node.line, 'Mischen über Int, Bool oder Enum; texel oder :filter :nearest')
 
 
 def unmixed(typ, t):

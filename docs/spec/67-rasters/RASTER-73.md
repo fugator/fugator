@@ -67,15 +67,15 @@ An einen Namen gebunden, als Wert eines `let` oder in beiden Zweigen geht es:
   s)
 ```
 
-Was erst im Lauf hinter `:resize` steht, etwa was ein Aufruf gibt, sagt kein Satz; dort hält das Modell an ([[NR-106]]):
+Was der Text nicht zeigt, etwa was ein Aufruf gibt, ist auch `E-GROESSE-03` ([[RASTER-78]]):
 
-```fuga clean open=NR-106 size=2x1
+```fuga finding=E-GROESSE-03@2 size=2x1
 (let [art (fn [k] k)
       s (prev s (generate (rel 1.0) (fn [p] p.uv.x)) :resize (art :nearest))]
   s)
 ```
 
-Zeigt der Text daneben einen anderen Wert, ist es schon deshalb `E-GROESSE-03`:
+Zeigt der Text daneben einen anderen Wert, meldet der Prüfer den:
 
 ```fuga finding=E-GROESSE-03@3 size=2x1
 (let [art (fn [k] k)
@@ -133,7 +133,7 @@ def values_shown(node, facts, visited=()):
     if node.path in visited:
         return []
     visited += (node.path,)
-    if is_keyword(node) or no_size(node):
+    if no_size(node):
         return [node]
     if is_name(node):
         e = bound_expression(node, facts)
@@ -174,15 +174,4 @@ def resize_fault(facts):
             yield Finding('E-GROESSE-03', r.line, f'hinter :resize steht :nearest oder :reset, nicht {text_of(other[0])}')
         elif cell != ANY and not holds_raster(cell, t):
             yield Finding('E-GROESSE-03', node.line, f':resize an einer Zelle, in der kein Raster liegt, sondern {show_type(cell)}')
-
-
-def resize_in_run(facts):
-    """What stands behind :resize only in the run, no sentence says (NR-106)."""
-    for node in facts.notes.get('resizes', []):
-        shown = values_shown(node.items[4], facts)
-        if None in shown and not not_resizes(shown):
-            leave_open(facts, 'NR-106', f'was hinter :resize in Zeile {node.items[4].line} erst im Lauf steht')
-
-
-AFTER.append(resize_in_run)
 ```

@@ -163,7 +163,7 @@ class Vector:
         return '(' + ' '.join(show_value(c) for c in self.components) + ')'
 
 
-KINDS[Vector] = lambda v: f"{'Vec' if {kind(x) for x in v.components} == {'Float'} else 'IVec'}{len(v.components)}"
+KIND_NAMES[Vector] = lambda v: f"{'Vec' if {kind(x) for x in v.components} == {'Float'} else 'IVec'}{len(v.components)}"
 ```
 
 Ein Vektor gilt auch abseits einer Lage ([[73-library]]):
@@ -292,6 +292,8 @@ Ein `select` zeigt ein Raster, sobald seine Bedingung oder eine seiner Seiten ei
 
 ![[RASTER-22]]
 
+![[RASTER-79]]
+
 ![[RASTER-23]]
 
 ![[RASTER-24]]
@@ -367,9 +369,9 @@ def texel_of(value, k):
     return value.texels[k if value.size else 0]
 ```
 
-Der Delegate von `generate` ist ein GPU-Körper, ebenso der Körper eines Operators, den ein Aufruf über einen Wert der GPU liftet ([[GPU-05]]). Steht als Delegate ein Name, den ein `let` an einen `fn` bindet, ist dessen Körper der GPU-Körper; eine Liste, die er dort liest, hält an [[NR-54]] ([[GPU-41]]):
+Der Delegate von `generate` ist ein GPU-Körper, ebenso der Körper eines Operators, den ein Aufruf über einen Wert der GPU liftet ([[GPU-05]]). Steht als Delegate ein Name, den ein `let` an einen `fn` bindet, ist dessen Körper der GPU-Körper; eine Liste liest er dort, wenn ihre Länge feststeht ([[GPU-41]]):
 
-```fuga clean open=NR-54 size=2x1
+```fuga clean value=2x1[3.0;3.0] size=2x1
 (let [xs [1.0 2.0]
       g (fn [p] (sum xs))]
   (generate (rel 1.0) g))
@@ -474,6 +476,8 @@ Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `gener
 
 ![[RASTER-49]]
 
+![[RASTER-80]]
+
 ![[RASTER-61]]
 
 ![[RASTER-74]]
@@ -534,6 +538,8 @@ Ein `prev` mit anderen Angaben als `:resize` bleibt beim Kasten `rewrites` ([[40
 ![[NR-82]]
 
 ![[NR-84]]
+
+![[RASTER-78]]
 
 ![[NR-106]]
 

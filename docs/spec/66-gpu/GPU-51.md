@@ -21,7 +21,7 @@ Der Satz aus E10, wörtlich ([[ADR-0058]], Z1.50). Ein Wert mit null Dimensionen
   (readback a 0.0))
 ```
 
-Was von einem Volumen oder einem Pool auf der GPU zurückkommt, nennt kein Text ([[NR-78]]). Ein Wert der CPU ist kein Wert auf der GPU ([[GPU-85]]):
+Ein Pool auf der GPU kommt als Liste zurück ([[GPU-71]]), und ein Volumen ist `E-GPU-18` ([[GPU-73]]). Ein Wert der CPU ist kein Wert auf der GPU ([[GPU-85]]):
 
 ```fuga finding=E-TYP-09@1
 (readback 1.0 0.0)
@@ -33,28 +33,26 @@ Was von einem Volumen oder einem Pool auf der GPU zurückkommt, nennt kein Text 
   (readback (f) 0.0))
 ```
 
-Ebenso ein Volumen, das ein Aufruf bringt:
+Ein Volumen bleibt auch dann ein Fehler, wenn ein Aufruf es bringt:
 
-```fuga open=NR-78 size=2x1
+```fuga finding=E-GPU-18@3 size=2x1
 (let [v (generate (vox 2 1 1) (fn [p] 1.0))
       f (fn [] v)]
   (readback (f) 0.0))
 ```
 
-Ebenso an seiner Stelle selbst:
+Auch wo der Lauf das `readback` nie erreicht; einen Pool liest es zurück:
 
-```fuga clean open=NR-78
+```fuga finding=E-GPU-18@1
 (readback (generate (vox 2 1 1) (fn [p] 1.0)) 0.0)
 ```
 
-```fuga clean open=NR-78
-(readback (pool Float :capacity 2) 0.0)
+```fuga finding=E-GPU-18@1
+(if false (readback (generate (vox 2 1 1) (fn [p] 1.0)) 0.0) 0.0)
 ```
 
-Auch wo der Lauf das `readback` nie erreicht:
-
-```fuga clean open=NR-78
-(if false (readback (generate (vox 2 1 1) (fn [p] 1.0)) 0.0) 0.0)
+```fuga finding=W-HINWEIS-11@1 value=[],[]
+(readback (pool Float :capacity 2) (list Float))
 ```
 
 Ein Pool auf der CPU ist ein Wert der CPU, auch wo erst ein Aufruf ihn bringt; als Sammlung, wo ein Wert stehen soll, ist er `E-TYP-06` ([[TYPE-24]]):
@@ -64,7 +62,20 @@ Ein Pool auf der CPU ist ein Wert der CPU, auch wo erst ein Aufruf ihn bringt; a
   (readback (h (pool Float :capacity 2 :domain :cpu)) 0.0))
 ```
 
-```fuga clean open=NR-78
-(let [h (fn [q] q)]
-  (readback (h (pool Float :capacity 2)) 0.0))
+## Modell
+
+```python
+SMALLER = []              # functions(texture, k) -> the smaller texture that :scale k reads back (chapter 67)
+
+
+def back(value, node, k):
+    """What a readback gives for what g gave, with k behind :scale: the texel of a value with no dimension (GPU-51), of
+    a pool its living elements (GPU-71). A texture gives an Image, which the model does not know; the stop shows its texels."""
+    if isinstance(value, Pool):
+        return Items(elements(value, node))
+    if not value.size:
+        return value.texels[0]
+    for smaller in SMALLER if k is not None else ():
+        value = smaller(value, k)
+    not_modelled('library', f'readback in Zeile {node.line} gibt ein Image aus {show_value(value)}')
 ```

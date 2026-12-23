@@ -11,7 +11,7 @@ implementation: "list_on_the_gpu in [[GPU-41]]; die Grenze von bounded prüft bo
 
 > In einem GPU-Körper ist eine Liste, deren Länge der Text nicht zeigt, nur über `(bounded liste n)` lesbar.
 
-Satz N28 zu P10 ([[ADR-0058]]). `n` steht als Zahl im Text ([[GPU-43]]); was darüber hinausgeht, schneidet `bounded` ab, und die Runtime warnt ([[COLL-12]]). Eine Länge, die der Text zeigt, fragt [[NR-54]]; eine Grenze im Typ kommt mit den Typen (K20). Im Dokument liest der Delegate `q.kraft`; hier sind die Quellen Zahlen, und es ergibt 1.75; ohne `bounded` ist es `E-GPU-04`:
+Satz N28 zu P10 ([[ADR-0058]]). `n` steht als Zahl im Text ([[GPU-43]]); was darüber hinausgeht, schneidet `bounded` ab, und die Runtime warnt ([[COLL-12]]). Welche Länge der Text zeigt, sagen [[COLL-66]] und [[COLL-67]]; eine Grenze im Typ kommt mit den Typen (K20). Im Dokument liest der Delegate `q.kraft`; hier sind die Quellen Zahlen, und es ergibt 1.75; ohne `bounded` ist es `E-GPU-04`:
 
 ```fuga clean value=2x1[1.75;1.75] size=2x1
 (let [quellen (filter [0.5 0.25 1.0] (fn [x] (< 0.0 x)))]

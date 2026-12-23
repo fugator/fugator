@@ -162,7 +162,7 @@ def scan_defop(node, scope, owner, facts):
         return nameless(node, facts)
     if any(fault(node, facts) for fault in DEFOP_FAULTS):
         return nameless(node, facts)
-    facts.note('defops', (node, binding))
+    facts.note('defops', (node, binding or Binding(name.text, name.line, node.path, None)))    # a defop named _ too, whose binding no use finds (DEFOP-37)
     if split_options(body) is None:
         return unread(node, scope, facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
     frame = Frame([Binding(p.items[0].text, p.items[0].line, node.path, i) for i, p in enumerate(params) if not is_keyword(p)], len(params))

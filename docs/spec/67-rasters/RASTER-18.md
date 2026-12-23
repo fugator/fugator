@@ -41,6 +41,10 @@ Mindestens 1 gilt auch für ein k unter null; ein `Int` als k nehmen die Typen n
 ```python
 @form('rel')
 def eval_rel(node, env, run):
-    k = evaluate(node.items[1], env, run)
-    return Size(tuple(max(1, math.floor(float_result(n * k, f'(rel {k}) bei {n}'))) for n in run.size))
+    return Size(scaled_size(run.size, evaluate(node.items[1], env, run)))
+
+
+def scaled_size(size, k):
+    """This size times k in each direction, computed in binary32 and rounded down, at least 1; also under :scale (RASTER-80)."""
+    return tuple(max(1, math.floor(float_result(n * k, f'(rel {k}) bei {n}'))) for n in size)
 ```

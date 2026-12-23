@@ -38,4 +38,4 @@ Ebenso ein Argument, das `retain` nicht nimmt, wie im früheren Beispiel von [[E
 (retain [1 2 3] (fn [x] (< 1 x)))
 ```
 
-Im ganzen früheren Beispiel ist `x` dazu ein `Retained`, und dazu passt der Startwert 0 von `prev` nicht (`E-TYP-05`, [[PREV-12]]); wie lang die Sammlung ist, weiß der Prüfer dort nicht, und das Modell hält zudem an [[NR-54]].
+Im ganzen früheren Beispiel ist `x` dazu ein `Retained`, und dazu passt der Startwert 0 von `prev` nicht (`E-TYP-05`, [[PREV-12]]); und weil die Länge der Sammlung nicht feststeht, kommt zudem `W-ZUSTAND-02` ([[COLL-57]]).

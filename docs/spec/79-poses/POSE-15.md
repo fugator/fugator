@@ -69,5 +69,5 @@ def type_project(node, t):
 def eval_project(node, env, run):
     (p, e), options = call_parts(node)
     camera = evaluate(options[':camera'], env, run) if ':camera' in options else None
-    return met(view_for(camera, node), evaluate(p, env, run), evaluate(e, env, run))
+    return met(view_for(camera), evaluate(p, env, run), evaluate(e, env, run))
 ```

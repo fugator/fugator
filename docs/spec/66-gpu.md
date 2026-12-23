@@ -259,6 +259,18 @@ IN_GPU_BODY.append(lambda node, facts: any(lies_in(node.path, body) for body in 
 
 Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die Annahme [[AN-03]] in [[80-guarantees]].
 
+Geht eine Rechnung in einen Vergleich, kann eine winzige Abweichung viel ausmachen. Wo sie das darf, sagen die nächsten fünf:
+
+![[GPU-74]]
+
+![[GPU-75]]
+
+![[GPU-76]]
+
+![[GPU-77]]
+
+![[GPU-78]]
+
 ![[NR-100]]
 
 ![[GPU-17]]
@@ -327,6 +339,8 @@ Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die
 
 ![[GPU-42]]
 
+![[GPU-70]]
+
 ![[NR-85]]
 
 ![[GPU-43]]
@@ -367,6 +381,12 @@ Ein `readback` ohne Wert hat nicht die Schreibweise seiner Form ([[FORM-01]]):
 (readback)
 ```
 
+Fehlt nur der Startwert, meldet er das und sonst nichts:
+
+```fuga finding=E-GPU-13@1
+(readback [])
+```
+
 ```python
 def readback_parts(node):
     """(g, the start value or None, the options by name or None where they do not work out); :latest stands alone."""
@@ -392,7 +412,7 @@ def scan_readback(node, scope, owner, facts):
     if options is None:
         leave_open(facts, 'raster-signatures', f'readback in Zeile {node.line} mit einer Angabe, die kein Text nennt')
     elif ':scale' in options:
-        leave_open(facts, 'NR-81', f'readback in Zeile {node.line} mit :scale')
+        facts.note('scaled', node)
     if is_name(g) or begins_with_name(g):                # it looks back like a prev (GPU-49)
         facts.uses.append(resolve(g, scope, owner, True))
     else:
@@ -406,25 +426,35 @@ def scan_readback(node, scope, owner, facts):
 
 @typer('readback')
 def type_readback(node, t):
-    """A readback of a (GpuValue T) with a start value of the type T is a T (GPU-85): it is a prev, and its start value
-    alone gives it its type (PREV-07), a number literal without a point there an Int (PREV-08). An Image, which a
-    texture gives (GPU-51), the model does not know, and what a volume or a pool on the GPU gives, no text says."""
-    g, start, _ = readback_parts(node)
+    """A readback is a prev, and its start value alone gives it its type (PREV-07), a number literal without a point there
+    an Int (PREV-08): of a (GpuValue T) it gives a T (GPU-85), of a pool on the GPU a list (GPU-71), which gives an empty
+    list there its elements. An Image, which a texture gives (GPU-51), the model does not know."""
+    g, start, options = readback_parts(node)
     got = type_of(g, t)
-    t.give_up(*[type_of(a, t) for a in node.items[2:] if a is not start])     # a keyword has the type Keyword (TYPE-19)
+    rest = {a.path: type_of(a, t) for a in node.items[2:] if a is not start}     # a keyword has the type Keyword (TYPE-19)
+    scale = (options or {}).get(':scale')
+    if scale is not None:
+        t.expect(FLOAT, rest[scale.path], scale, 'die Zahl hinter :scale')
+    t.give_up(*rest.values())
     if start is None:
+        t.give_up(got)
         return ANY
     cell = type_of(start, t)
     for v in open_vars(cell):
-        unify(v, INT if v.number else ANY, t.trail)
+        if v.number:
+            unify(v, INT, t.trail)
 
     def check():
-        if shape(got) == 'Texture':
+        whole = seen(got, t)
+        if scale is not None and shape(whole) not in ('Texture', 'Volume'):
+            t.report('E-TYP-09', node.line, f':scale liest eine Textur kleiner zurück, nicht {show_type(whole)} (RASTER-80)')
+        if shape(whole) == 'Texture':
             leave_open(t.facts, 'library', f'readback in Zeile {node.line} gibt ein Image')
-        elif shape(got) == 'Volume' or seen(got, t).name == 'Pool' and pool_domain(g, t):
-            leave_open(t.facts, 'NR-78', f'readback in Zeile {node.line} liest ein Volumen oder einen Pool zurück')
-        else:
+        elif whole.name == 'Pool' and pool_on_gpu(g, t):
+            t.expect(Con('List', whole.args), cell, start, 'der Startwert von readback')
+        elif shape(whole) != 'Volume':                    # GPU-73 names that
             t.expect(Con('GpuValue', (cell,)), got, g, 'readback')
+        t.give_up(cell)
     t.known(got, check)
     return cell
 ```
@@ -453,6 +483,12 @@ Eine Zahl ohne Punkt als Startwert ist ein `Int` ([[PREV-08]]), und neben `0.5` 
 
 ![[GPU-51]]
 
+![[GPU-71]]
+
+![[GPU-72]]
+
+![[GPU-73]]
+
 ![[NR-78]]
 
 ![[GPU-52]]
@@ -474,6 +510,8 @@ Eine Zahl ohne Punkt als Startwert ist ein `Int` ([[PREV-08]]), und neben `0.5` 
 ![[GPU-60]]
 
 ![[NR-81]]
+
+![[NR-202]]
 
 ## Pools auf der GPU
 

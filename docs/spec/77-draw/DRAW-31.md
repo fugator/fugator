@@ -10,7 +10,7 @@ decisions:
 
 > Ein Slot je Instanz auf der GPU, je Eckpunkt oder je Pixel ist ein GPU-Slot im Sinn von [[GPU-05]]; ein Slot je Instanz auf der CPU ist kein GPU-Körper.
 
-Satz N22, aus N15 von [[ADR-0092]] ([[ADR-0094]], P6). `:fragment` ist ein GPU-Slot und damit ein GPU-Körper: Eine Kurve, die er einfängt, ist dort `E-GPU-03` ([[GPU-24]]), und eine Liste, die er liest, hält an [[NR-54]] ([[GPU-41]]):
+Satz N22, aus N15 von [[ADR-0092]] ([[ADR-0094]], P6). `:fragment` ist ein GPU-Slot und damit ein GPU-Körper: Eine Kurve, die er einfängt, ist dort `E-GPU-03` ([[GPU-24]]), und eine Liste liest er nur, wenn ihre Länge feststeht ([[GPU-41]]):
 
 ```fuga finding=E-GPU-03@3 size=2x2
 (let [k (curve [(vec2 0.0 0.0)])
@@ -18,8 +18,8 @@ Satz N22, aus N15 von [[ADR-0092]] ([[ADR-0094]], P6). `:fragment` ist ein GPU-S
   (draw m :fragment (fn [f i] (let [j k] (rgb 1.0 1.0 1.0)))))
 ```
 
-```fuga clean open=NR-54 size=2x2
-(let [breiten [0.5 1.0]
+```fuga finding=E-GPU-04@3 size=2x2
+(let [breiten (append [0.5] [1.0])
       m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])]
   (draw m :fragment (fn [f i] (rgb (fold 0.0 breiten (fn [a b] (+ a b))) 0.0 0.0))))
 ```

@@ -26,11 +26,112 @@ Zeile 16 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-04`; der Ausweg ist di
   (generate (rel 1.0) (fn [p] (fold 0.0 (bounded quellen 8) (fn [a q] (+ a q))))))
 ```
 
-Ob eine Liste, deren Länge der Text zeigt, lesbar ist, fragt [[NR-54]]; dort hält das Modell an:
+Eine Liste mit fester Länge ist keine Liste wechselnder Länge und direkt lesbar, auch nach einem `for-each` ([[COLL-66]], [[COLL-67]]); nach einem `append` steht die Länge nicht fest ([[COLL-68]]):
 
-```fuga clean open=NR-54 size=2x1
+```fuga clean value=2x1[1.75;1.75] size=2x1
 (let [quellen [0.5 0.25 1.0]]
   (generate (rel 1.0) (fn [p] (fold 0.0 quellen (fn [a q] (+ a q))))))
+```
+
+```fuga clean value=2x1[3.5;3.5] size=2x1
+(let [quellen (for-each [q [0.5 0.25 1.0]] (* q 2.0))]
+  (generate (rel 1.0) (fn [p] (sum quellen))))
+```
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [quellen (append [0.5] [0.25 1.0])]
+  (generate (rel 1.0) (fn [p] (sum quellen))))
+```
+
+Auch eine Liste, die erst im GPU-Körper keine feste Länge mehr hat, ist der Fehler, etwa ein `if` zwischen zwei Listen mit fester Länge oder ein `filter` ([[COLL-68]]); er steht, wo sie entsteht, und über `bounded` geht es:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(let [a [1.0] b [2.0 3.0]]
+  (generate (rel 1.0) (fn [p]
+    (let [q (if (= p.px.x 0) a b)]
+      (sum q)))))
+```
+
+```fuga clean value=2x1[1.0;5.0] size=2x1
+(let [a [1.0] b [2.0 3.0]]
+  (generate (rel 1.0) (fn [p] (sum (bounded (if (= p.px.x 0) a b) 2)))))
+```
+
+```fuga finding=E-GPU-04@4 size=2x1
+(let [a [1.0 2.0 3.0]]
+  (generate (rel 1.0) (fn [p]
+    (|> a
+        (filter (fn [x] (< 1.5 x)))
+        (for-each [x] (* x 2.0))
+        (sum)))))
+```
+
+```fuga clean value=2x1[5.0;5.0] size=2x1
+(let [a [1.0 2.0 3.0]]
+  (generate (rel 1.0) (fn [p] (sum (bounded (|> a (filter (fn [x] (< 1.5 x)))) 3)))))
+```
+
+Auch ein `let` um eine solche Liste hat keine feste Länge; der Name, den es bindet, hat sie:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [a [1.0 2.0]]
+  (generate (rel 1.0) (fn [p] (sum (let [b a] b)))))
+```
+
+```fuga clean value=2x1[3.0;3.0] size=2x1
+(let [a [1.0 2.0]]
+  (generate (rel 1.0) (fn [p] (let [b a] (sum b)))))
+```
+
+Der Fehler steht nur einmal da, wo die Liste entsteht, und nicht noch einmal, wo eine Kette aus `|>` oder ein `match` sie weitergibt:
+
+```fuga finding=E-GPU-04@5 size=2x1
+(let [a [1.0 2.0]]
+  (generate (rel 1.0) (fn [p]
+    (sum (|> a
+             (for-each [x] (* x 2.0))
+             (filter (fn [x] (< 1.5 x))))))))
+```
+
+```fuga finding=E-GPU-04@4 size=2x1
+(let [a [1.0 2.0] w (Some 1.0)]
+  (generate (rel 1.0) (fn [p] (sum
+    (match w
+      ((Some x) (filter a (fn [y] (< x y))))
+      ((None) a))))))
+```
+
+Ebenso bei Listen, die der Körper selbst anlegt ([[GPU-29]]):
+
+```fuga finding=E-GPU-04@2,E-GPU-04@3 size=2x1
+(generate (rel 1.0) (fn [p] (sum (if (= p.px.x 0)
+  [1.0]
+  [1.0 2.0]))))
+```
+
+Ein `filter` über einem `filter` gibt die Elemente des inneren weiter, also steht der Fehler nur dort:
+
+```fuga finding=E-GPU-04@4 size=2x1
+(let [a [1.0 2.0]]
+  (generate (rel 1.0) (fn [p]
+    (sum (filter
+           (filter a (fn [x] (< 1.5 x)))
+           (fn [x] (< x 3.0)))))))
+```
+
+Eine `Seq` ist begrenzt und bleibt es nach `filter`, `for-each` und in beiden Zweigen eines `if`; ist nur ein Zweig eine, ist es der Fehler ([[COLL-70]]):
+
+```fuga clean value=2x1[2.0;12.0] size=2x1
+(let [a [1.0 2.0 3.0 4.0]]
+  (generate (rel 1.0)
+            (fn [p] (sum (if (= p.px.x 0)
+                             (filter (bounded a 2) (fn [x] (< 1.5 x)))
+                             (for-each [x (bounded a 3)] (* x 2.0)))))))
+```
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [a [1.0 2.0]]
+  (generate (rel 1.0) (fn [p] (sum (if (= p.px.x 0) (bounded a 1) a)))))
 ```
 
 Ein String ist ein Wert ([[TYPE-19]]). Im GPU-Körper ist er `E-GPU-04`, ob er dort steht oder von außen kommt:
@@ -104,12 +205,13 @@ Außerhalb des GPU-Körpers ist er erlaubt:
 
 Maps kennt das Modell nicht (Kasten `values` in [[20-expressions]]).
 
-Eine Liste, die der Text nicht als Liste zeigt, etwa der Payload eines Enums, den ein Muster im GPU-Körper bindet, hat dort eine Länge, die der Text nicht zeigt; ob ihre Länge beim Übersetzen feststeht, fragt [[NR-54]], und dort hält das Modell an. Über `bounded` geht es ([[GPU-42]]):
+Eine Liste, die der Text nicht als Liste zeigt, etwa der Payload eines Enums, den ein Muster im GPU-Körper bindet, hat keine feste Länge ([[COLL-68]]). Über `bounded` geht es ([[GPU-42]]):
 
-```fuga clean open=NR-54 size=2x1
+```fuga finding=E-GPU-04@4 size=2x1
 (defenum V (Viele (List Float)) (Keins))
 (let [v (Viele [1.0 2.0])]
-  (generate (rel 1.0) (fn [p] (match v ((Viele xs) (sum xs)) ((Keins) 0.0)))))
+  (generate (rel 1.0)
+            (fn [p] (match v ((Viele xs) (sum xs)) ((Keins) 0.0)))))
 ```
 
 ```fuga clean value=2x1[3.0;3.0] size=2x1
@@ -118,39 +220,183 @@ Eine Liste, die der Text nicht als Liste zeigt, etwa der Payload eines Enums, de
   (generate (rel 1.0) (fn [p] (match v ((Viele xs) (sum (bounded xs 4))) ((Keins) 0.0)))))
 ```
 
+Ebenso der Parameter eines Operators, den der GPU-Körper aufruft; der Fehler steht am Aufruf. Kommt dort eine `Seq` an, ist sie begrenzt, und der Körper darf sie lesen ([[COLL-69]]):
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop summe [(xs (List Float))] -> Float (sum xs))
+(let [quellen [0.5 0.25 1.0]]
+  (generate (rel 1.0) (fn [p] (summe quellen))))
+```
+
+```fuga clean value=2x1[1.75;1.75] size=2x1
+(defop summe [(xs (List Float))] -> Float (sum xs))
+(let [quellen [0.5 0.25 1.0]]
+  (generate (rel 1.0) (fn [p] (summe (bounded quellen 3)))))
+```
+
+Es zählt jeder Aufruf im GPU-Körper für sich; was ein Aufruf auf der CPU in derselben Zeile übergibt, zählt nicht:
+
+```fuga clean value=2x1[6.0;6.0] size=2x1
+(defop summe [(xs (List Float))] -> Float (sum xs))
+(let [a (append [1.0] [2.0]) c (summe a)] (generate (rel 1.0) (fn [p] (+ (summe (bounded a 2)) c))))
+```
+
+```fuga finding=E-GPU-04@5 size=2x1
+(defop summe [(xs (List Float))] -> Float (sum xs))
+(let [a (append [1.0] [2.0])]
+  (generate (rel 1.0) (fn [p]
+    (+ (summe (bounded a 2))
+       (summe a)))))
+```
+
+Gibt ein Aufruf eine Liste, zeigt der Text ihre Länge nicht, auch wenn die Liste im Text steht:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(let [a [1.0 2.0]
+      f (fn [] a)]
+  (generate (rel 1.0) (fn [p] (sum (f)))))
+```
+
+Gibt sie ein Operator, den das Modell nicht kennt, weiß der Prüfer nicht, ob sie begrenzt ist; er meldet nichts, und das Modell hält am Kasten `library` in [[20-expressions]] an:
+
+```fuga clean open=library size=2x1
+(let [q (neighbours 1)]
+  (generate (rel 1.0) (fn [p] (sum (for-each [o q] (* 2.0 o))))))
+```
+
+Steht der GPU-Körper selbst in einer Funktion mit Parameter, zählt, was deren Aufrufe übergeben:
+
+```fuga clean value=2x1[0.75;0.75] size=2x1
+(let [flaeche (fn [xs] (generate (rel 1.0) (fn [p] (sum xs))))]
+  (flaeche (bounded [0.5 0.25] 2)))
+```
+
+```fuga finding=E-GPU-04@1 size=2x1
+(let [flaeche (fn [xs] (generate (rel 1.0) (fn [p] (sum xs))))]
+  (+ (flaeche (bounded [0.5 0.25] 2)) (flaeche [0.5 0.25])))
+```
+
+Geht die Liste durch zwei Aufrufe, zählt, was der äußere übergibt:
+
+```fuga clean value=0.75 size=2x1
+(defop innen [(xs (List Float))] -> Float (sum xs))
+(defop flaeche [(xs (List Float))] -> (GpuValue Float)
+  (mean (generate (rel 1.0) (fn [p] (innen xs))) :else 0.0))
+(readback (flaeche (bounded [0.5 0.25] 2)) 0.75)
+```
+
+Ruft sie niemand auf, zeigt der Text nur eine Liste ohne Länge:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(defop flaeche [(xs (List Float))] -> Float
+  (mean (generate (rel 1.0) (fn [p] (sum xs))) :else 0.0))
+1
+```
+
+Was eine Methode gibt, sieht der Prüfer nicht. Ist es eine Liste, hält das Modell an (Kasten `fn-flow` in [[63-transitions]]), denn ihre Länge kann feststehen, wie hier:
+
+```fuga clean open=fn-flow size=2x1
+(definterface Folge [t] (folge [(n t)] -> (List Float)))
+(instance Folge Int (folge [n] (bounded [0.5 0.25] 2)))
+(readback (mean (generate (rel 1.0) (fn [p] (sum (folge 3)))) :else 0.0) 0.75)
+```
+
+Gibt ein anderer Zweig eine Liste ohne feste Länge, ist es ein Fehler, was die Methode auch gibt:
+
+```fuga finding=E-GPU-04@4 size=2x1
+(definterface Folge [t] (folge [(n t)] -> (List Float)))
+(instance Folge Int (folge [n] (bounded [0.5 0.25] 2)))
+(let [ys (if true (folge 3) (append [0.5] [0.25]))]
+  (readback (mean (generate (rel 1.0) (fn [p] (sum ys))) :else 0.0) 0.75))
+```
+
 Eine Animation gilt im GPU-Körper wie eine Liste wechselnder Länge ([[ANIM-24]], [[ADR-0105]]).
 
 ## Modell
 
 ```python
+def bodies_only(facts):
+    return [place for place, line in gpu_bodies(facts) if line is None]
+
+
+def entry(way, facts):
+    """The first call on a way to a body that stands in a GPU body; None where none does."""
+    return next((node_at(facts, call) for call in way if any(lies_in(call, place) for place in bodies_only(facts))), None)
+
+
+def lines_unbounded(node, facts):
+    """Where a list that need not be a Seq arrives at this expression in a GPU body (COLL-69): its own line in the body itself,
+    else the line of each call in a GPU body on a way to it. The model stops where that hangs on what the checker does not
+    follow."""
+    found = following(facts)
+    ways = found.at.get(node.path, {(): UNSEEN})
+
+    def seq(way):                                        # what the way does not tell, each longer one tells
+        longer = [w for w in ways if len(w) == len(way) + 1 and w[1:] == way]
+        if not longer and False not in ways[way].kinds and found.lost(node, ways[way]):
+            not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
+        return ways[way].kinds == {True} or UNHEARD.kinds <= ways[way].kinds or longer != [] and all(seq(w) for w in longer)
+    if any(lies_in(node.path, place) for place in bodies_only(facts)):
+        return set() if seq(()) else {node.line}
+    return {entry(way, facts).line for way in ways if entry(way, facts) is not None and not seq(way)}
+
+
+def gives_on(node, facts):
+    """The expressions whose value or elements this one gives on, as far as it stands in the same GPU body."""
+    if is_name(node):
+        e = bound_expression(node, facts)
+        return [] if e is None or not any(lies_in(e.path, b) and lies_in(node.path, b) for b, line in gpu_bodies(facts)) else [e]
+    head, args = built_in(node, facts), node.items[1:]
+    if head == '|>':
+        return [as_read(node, facts)]
+    if head == 'for-each':
+        return [c for name, c in each_parts(node)[0]]
+    if head in IN_PARENTHESES:
+        return [e.items[1] for e in args[1:]]
+    return args[-1:] if head == 'let' else args
+
+
+def steps(facts):
+    """Each step of a chain of |> by its path, with what the step before gives (DEFOP-31)."""
+    found, todo = {}, [whole for pipe, whole in facts.notes.get('pipes', [])]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, Seq) and as_read(node, facts) is node:       # a chain in it is another entry of the list
+            found[node.path] = node
+            todo += node.items
+    return found
+
+
+def is_made(node, facts):
+    return isinstance(node, Seq) and (node.open == '[' or built_in(node, facts) in MADE)
+
+
 @rule('GPU-41')
 def list_on_the_gpu(facts):
-    """A list that a GPU body reads from outside, other than through bounded."""
-    bodies = gpu_bodies(facts)
-    bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3}
-    lines = set()
-    t = typing(facts)
-    for use in facts.uses:
-        atom = node_at(facts, use.path) if use.binding is not None and use.path not in bounded else None
-        if atom is None or not is_name(atom):
-            continue
-        if collection_kind(atom, facts) != 'list':
-            typ = seen(t.types.get(use.path, ANY), t)
-            if isinstance(typ, Con) and typ.name == 'List' and any(lies_in(use.path, place) for place, _ in bodies):
-                leave_open(facts, 'NR-54', f'eine Liste im GPU-Körper in Zeile {use.line}, deren Länge der Text nicht zeigt')
-            continue
-        for place, line in bodies:
-            if lies_in(use.path, place) and not lies_in(use.binding.place, place):
-                if fixed_length(atom, facts) is not None:
-                    leave_open(facts, 'NR-54', f'eine Liste fester Länge im GPU-Körper in Zeile {use.line}')
-                    continue
-                lines.add(use.line if line is None else line)
+    """A list whose length is not fixed (COLL-66 to COLL-68), in a GPU body other than under bounded: where it comes into the
+    body or forms there, once. What is made there, GPU-29 reports, and a field, GPU-28."""
+    bodies, t = gpu_bodies(facts), typing(facts)
+    bounded = {e.path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3
+               for e in (n.items[1], as_read(n.items[1], facts))}
+
+    def loose(node):
+        """The lines at which a list of no fixed length stands here, however it came here."""
+        typ, kind = seen(t.types.get(node.path, ANY), t), collection_kind(node, facts)
+        if not isinstance(typ, Con) or typ.name != 'List' or node.path in bounded or fixed_length(node, facts) is not None:
+            return set()
+        return set(reported(node, bodies)) if kind == 'list' else set() if kind == 'seq' else lines_unbounded(node, facts)
+    lines, written = set(), steps(facts)
+    for node in [written.get(path) or node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
+        with place(facts):
+            here = set() if is_field_path(node) or is_made(node, facts) else loose(node)
+            if here and not any(is_made(e, facts) or loose(e) for e in gives_on(node, facts)):
+                lines |= here
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
     strings = set()
     for path in t.types:
-        for place, line in bodies:
-            if lies_in(path, place) and final_type(node_at(facts, path), t) == STRING:
+        for body, line in bodies:
+            if lies_in(path, body) and final_type(node_at(facts, path), t) == STRING:
                 strings.add(node_at(facts, path).line if line is None else line)
     for line in sorted(strings):
         yield Finding('E-GPU-04', line, 'ein String im GPU-Körper')

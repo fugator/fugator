@@ -177,6 +177,8 @@ def named_call(head, node, t, positional, required, optional):
 
 ![[CAM-06]]
 
+![[CAM-11]]
+
 ![[CAM-07]]
 
 ![[CAM-08]]
