@@ -292,8 +292,8 @@ impl Flow<'_> {
 /// Adds the hints on a function that reads something of its context and is called in another one
 /// than it stands in (FN-17, FN-18, FN-21, FN-24, FN-26; FN-16 for the bare name of a `defop`).
 /// Where such a function goes another way than to the head of a call of its name or to a
-/// parameter of a `defop`, the engine stops.
-pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
+/// parameter of a `defop`, the engine stops. Gives the calls with such a hint.
+pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) -> HashSet<usize> {
     let nodes = tree.nodes();
     // Which nodes read the context they stand in: `(entered?)` outside an own branch, a call
     // that reads at its call, a bare name of such a `defop`, and what holds one.
@@ -356,7 +356,7 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
         .iter()
         .any(|role| matches!(role, Role::Apply(_)));
     if sources.is_empty() || !any {
-        return;
+        return HashSet::new();
     }
     let mut flow = Flow {
         scoped,
@@ -466,4 +466,5 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
             scoped.unstated.get_or_insert(FN_FINDINGS);
         }
     }
+    seen
 }

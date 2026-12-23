@@ -7,16 +7,29 @@ use std::collections::HashSet;
 use super::renew::RESET_CONDITION;
 use super::types::{ShapeKind, Type};
 use super::{CODE_OF_A_FINDING, Checker, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
+use crate::identity::Maker;
 use crate::library::Head;
+use crate::op::Op;
 use crate::part::LIBRARY;
 use crate::scope::{FN_FINDINGS, Role};
+use crate::time::Timed;
+
+/// A call that waits for the types of its arguments.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Waiting {
+    Operator(Op),
+    /// `abs`, which takes numbers and no times.
+    Magnitude,
+    Timed(Timed),
+}
 
 /// What waits until the types are known.
 #[derive(Debug)]
 pub(super) enum Later {
     /// `+ - * /` over an argument whose type nothing had fixed: the arguments and the result are
-    /// numbers, where they are fixed at all.
+    /// numbers or times, where they are fixed at all; and `seconds` or `cycle` over one.
     Arithmetic {
+        call: Waiting,
         args: Vec<Type>,
         result: Type,
         line: u32,
@@ -29,6 +42,8 @@ pub(super) enum Later {
         code: &'static str,
         line: u32,
     },
+    /// An argument of a function of `75-identity`.
+    Made { of: Type, maker: Maker, line: u32 },
     /// A call of a name of the library over an argument whose type nothing had fixed.
     Library {
         head: Head,
@@ -74,28 +89,48 @@ impl Checker<'_, '_> {
             let count = waiting.len();
             let mut still = Vec::new();
             for later in waiting {
-                let Later::Arithmetic { args, result, line } = later else {
+                let Later::Arithmetic {
+                    call,
+                    args,
+                    result,
+                    line,
+                } = later
+                else {
                     still.extend(self.library_solve(later, one_line));
                     continue;
                 };
                 let types: Vec<Type> = args.iter().map(|&t| self.types.now(t)).collect();
                 if types.iter().any(|t| matches!(t, Type::Var(_))) {
-                    still.push(Later::Arithmetic { args, result, line });
+                    still.push(Later::Arithmetic {
+                        call,
+                        args,
+                        result,
+                        line,
+                    });
                     continue;
                 }
                 let before = (self.faults.len(), self.torn.len());
-                let mut group = None;
-                for &t in &types {
-                    match (t, group) {
-                        (Type::Number(g), None) => group = Some(g),
-                        (Type::Number(g), Some(first)) => {
-                            self.join(line, first, g, false);
-                        }
-                        _ => self.fault("E-TYP-09", line),
+                let given = match call {
+                    Waiting::Timed(timed) => self.timed_at_last(timed, line, &types).any_type(),
+                    Waiting::Operator(op) if types.iter().any(|t| t.is_time()) => {
+                        self.over_times(op, line, &types).any_type()
                     }
-                }
-                if let Some(group) = group
-                    && !self.unify(result, Type::Number(group))
+                    Waiting::Operator(_) | Waiting::Magnitude => {
+                        let mut group = None;
+                        for &t in &types {
+                            match (t, group) {
+                                (Type::Number(g), None) => group = Some(g),
+                                (Type::Number(g), Some(first)) => {
+                                    self.join(line, first, g, false);
+                                }
+                                _ => self.fault("E-TYP-09", line),
+                            }
+                        }
+                        group.map(Type::Number)
+                    }
+                };
+                if let Some(given) = given
+                    && !self.unify(result, given)
                 {
                     // What fixed the result by now is no number: whether the finding stands there
                     // or here, and with which code, no rule says.
@@ -123,7 +158,10 @@ impl Checker<'_, '_> {
     /// type.
     fn beside_an_open_type(&mut self, waiting: &[Later]) {
         for later in waiting {
-            let Later::Arithmetic { args, result, line } = later else {
+            let Later::Arithmetic {
+                args, result, line, ..
+            } = later
+            else {
                 continue;
             };
             let mut group = None;
@@ -172,6 +210,11 @@ impl Checker<'_, '_> {
                 }
                 (of, line)
             }
+            Later::Made { of, maker, line } => {
+                let of = self.types.now(of);
+                self.made_of(of, maker, line);
+                (of, line)
+            }
             Later::Do { of } => {
                 let of = self.types.now(of);
                 if self.types.is_function(of) {
@@ -197,11 +240,14 @@ impl Checker<'_, '_> {
     /// `=` or `<` over two values of this type: two functions do not compare (FN-27).
     fn compared(&mut self, of: Type, less: bool, line: u32) {
         match self.types.now(of) {
-            Type::Number(_) | Type::Var(_) => {}
-            Type::Bool | Type::String | Type::Keyword if !less => {}
+            Type::Number(_) | Type::Var(_) | Type::ShowTime | Type::Duration => {}
+            Type::Bool | Type::String | Type::Keyword | Type::Id if !less => {}
+            // With an `Id` there is nothing to compute (ID-01).
+            Type::Id => self.fault("E-TYP-09", line),
             // What `<` does at another type than a number, only the library says.
             Type::Bool | Type::String | Type::Keyword => self.open = Some(LIBRARY),
-            Type::Unit => self.unstated(NUMBER_OF_FINDINGS),
+            Type::Unit | Type::Events(_) if !less => self.fault("E-TYP-12", line),
+            Type::Unit | Type::Events(_) => self.open = Some(LIBRARY),
             Type::Made(shape) => match self.types.shapes[shape].kind {
                 ShapeKind::Function => self.fault("E-FUNKTION-04", line),
             },
