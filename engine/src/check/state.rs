@@ -169,8 +169,19 @@ impl Checker<'_, '_> {
         let Some(start) = start else {
             return node;
         };
+        // What stands in the head of an island the model does not type.
+        if !self.scoped.is_in_a_head(id) {
+            self.cells.push(id);
+        }
+        let node = self.started(node, start, line);
+        self.no_function(node.given, node.named, "E-FUNKTION-02", line);
+        node
+    }
+
+    /// What a `prev` is by its start value, beside what is known of what it looks back at (PREV-07).
+    pub(super) fn started(&mut self, node: Node, start: usize, line: u32) -> Node {
         let of = self.known[start];
-        node = Node {
+        let mut node = Node {
             given: match of.given {
                 Given::NoValue => Given::Spoiled(None),
                 given => given,
@@ -192,10 +203,6 @@ impl Checker<'_, '_> {
             self.numbers.fix_int(group);
             node.anchor = self.numbers.kind(group);
         }
-        // What stands in the head of an island the model does not type.
-        if !self.scoped.is_in_a_head(id) {
-            self.cells.push(id);
-        }
         // The model finds no type for a start value of the type of a field of a place.
         if let Given::Typed(Type::Number(group)) = node.given
             && self.numbers.is_lent(group)
@@ -204,6 +211,15 @@ impl Checker<'_, '_> {
         }
         if matches!(node.given, Given::Typed(Type::Events(_))) {
             self.open.get_or_insert(port::CARRIED);
+        }
+        // Whether that its elements have no type is a finding beside one of a type that it has, no
+        // rule says.
+        if !self.faults.is_empty()
+            && let Given::Spoiled(Some(of)) = self.now(of.given)
+            && self.types.is_collection(of)
+            && self.sources()[start].collection
+        {
+            self.unstated(NUMBER_OF_FINDINGS);
         }
         // A list with no element and no name in it has no whole type, and what is written into the
         // cell does not give it one (PREV-07, COLL-60).
@@ -233,7 +249,6 @@ impl Checker<'_, '_> {
                 self.types.give_up(innermost);
             }
         }
-        self.no_function(node.given, "E-FUNKTION-02", line);
         node
     }
 
@@ -309,11 +324,12 @@ impl Checker<'_, '_> {
             && !matches!(target, Target::Given(_))
         {
             match written.given {
+                Given::Typed(Type::Unknown) => {}
                 Given::Typed(Type::Defined(_) | Type::Var(_)) => self.unstated(PREV_OF_A_FIELD),
                 // No other type holds a field (REC-04), other than the place of a texel.
-                Given::Typed(t) => {
-                    self.stranger(&[t]);
-                    self.fault("E-TYP-11", line);
+                Given::Typed(of) => {
+                    self.stranger(&[of]);
+                    self.fault_on(&[of], "E-TYP-11", line);
                 }
                 _ => self.unstated(NUMBER_OF_FINDINGS),
             }
@@ -345,11 +361,12 @@ impl Checker<'_, '_> {
                         if self.types.is_function(a) && self.types.is_function(b) {
                             self.unstated(NUMBER_OF_FINDINGS);
                         }
-                        self.fault("E-TYP-05", line);
+                        self.fault_on(&[a, b], "E-TYP-05", line);
                     }
                 }
                 (a, b) => {
                     self.passed_over = true;
+                    self.meet_flawed(a, b);
                     // Whether what stands in a `fn` beside a start value with a finding is looked
                     // at, no rule says.
                     let function = b.any_type().is_some_and(|t| self.types.is_function(t));
@@ -386,9 +403,10 @@ impl Checker<'_, '_> {
     pub(super) fn starts(&mut self) {
         let scoped = self.scoped;
         for role in &scoped.roles {
-            let Role::Prev {
+            let (Role::Prev {
                 start: Some(start), ..
-            } = *role
+            }
+            | Role::PrevOfUnknown { start: Some(start) }) = *role
             else {
                 continue;
             };
@@ -446,7 +464,8 @@ impl Checker<'_, '_> {
         for role in &scoped.roles {
             if let Role::Prev {
                 start: Some(start), ..
-            } = *role
+            }
+            | Role::PrevOfUnknown { start: Some(start) } = *role
             {
                 if applied[scoped.ends[start]] > applied[start] {
                     self.unstated(TYPE_OF_A_START);
@@ -493,7 +512,12 @@ impl Checker<'_, '_> {
         let arity = self.findings.iter().any(|f| f.code == "E-AUFRUF-01");
         let mut roles = self.scoped.roles.iter();
         if (arity || !self.faults.is_empty())
-            && roles.any(|role| matches!(role, Role::Prev { start: None, .. }))
+            && roles.any(|role| {
+                matches!(
+                    role,
+                    Role::Prev { start: None, .. } | Role::PrevOfUnknown { start: None }
+                )
+            })
         {
             self.unstated(FINDINGS_ON_PREV_AND_IF);
         }

@@ -30,8 +30,8 @@ impl Checker<'_, '_> {
         let (a, b) = self.branches_on_the_gpu(id, a, b);
         let given = self.condition(line, condition, a, b, same_line);
         self.beside(parts[1], parts[2], false);
-        self.no_function(given, "E-FUNKTION-01", line);
         let named = a.named || b.named;
+        self.no_function(given, named, "E-FUNKTION-01", line);
         Node {
             given,
             anchor: a.anchor.or(b.anchor),
@@ -62,14 +62,14 @@ impl Checker<'_, '_> {
     ) -> Given {
         let before = (self.faults.len(), self.torn.len());
         match self.now(c.given) {
-            Given::Typed(Type::Bool) => {}
+            Given::Typed(Type::Bool | Type::Unknown) => {}
             Given::Typed(t @ Type::Var(_)) => {
                 self.unify(t, Type::Bool);
             }
             Given::Typed(t) => {
                 self.stranger(&[t]);
                 let code = self.element_code(t);
-                self.fault(code, line);
+                self.fault_on(&[t], code, line);
                 // As where the two meet otherwise (`meet`).
                 if code != "E-TYP-09" && c.applied {
                     self.unstated(COLLECTION_FINDINGS);
@@ -91,6 +91,9 @@ impl Checker<'_, '_> {
     /// The one type that two branches have (IF-01, TYPE-04), else `E-TYP-09` in this line.
     pub(super) fn one_type(&mut self, line: u32, a: Node, b: Node) -> Given {
         match (self.now(a.given), self.now(b.given)) {
+            (Given::Typed(x), Given::Typed(y)) if x == Type::Unknown || y == Type::Unknown => {
+                Given::Typed(self.branch_beside_unknown(x, y))
+            }
             (Given::Typed(x), Given::Typed(y)) => {
                 let fits = match (x, y) {
                     (Type::Number(g), Type::Number(h)) => {
@@ -111,6 +114,7 @@ impl Checker<'_, '_> {
                     | (Type::Vector { .. }, Type::Vector { .. })
                         if self.unify(x, y) =>
                     {
+                        self.parts_beside_unknown(x, y);
                         true
                     }
                     // Whether the branches and FN-29 give a finding each, no rule says.
@@ -118,9 +122,9 @@ impl Checker<'_, '_> {
                         self.unstated(NUMBER_OF_FINDINGS);
                         false
                     }
-                    _ => {
+                    (x, y) => {
                         self.stranger(&[x, y]);
-                        self.fault("E-TYP-09", line);
+                        self.fault_on(&[x, y], "E-TYP-09", line);
                         false
                     }
                 };
@@ -132,6 +136,7 @@ impl Checker<'_, '_> {
             }
             (x, y) => {
                 self.passed_over = true;
+                self.meet_flawed(x, y);
                 self.beside
                     .extend(x.any_type().into_iter().chain(y.any_type()));
                 // Whether FN-29 gives a finding for a function beside a branch without a type, no

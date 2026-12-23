@@ -217,15 +217,29 @@ Every other program it stops at. In this order:
    newest Unicode (READ-13, READ-15, READ-22).
 5. Otherwise the first node in reading order whose part the engine lacks names the reason. A name
    that no `let` binds brings the part of that name: `library` for a function of the library that
-   it does not have yet, or for one that stands as a value and not at the head of a call, and
-   `unknown name` for a name of no part and for a field path at the head of a call, which the model
-   passes over (ADR-0010) and the engine does not yet (#346). A `prev` with more than its
-   expression and start value stops for `rewrites`, as the model is not determined there.
+   it does not have yet, or for one that stands as a value and not at the head of a call. A `prev`
+   with more than its expression and start value stops for `rewrites`, as the model is not
+   determined there.
+   What nobody knows is no such part. The engine passes over it, reads nothing in it and checks
+   what stands around it (ADR-0010): a map, a bracket without a name at its head, a field path
+   with no name before its first point or at the head of a call, a `_` where an expression stands,
+   a name of no part, as a value or at the head of a call, and in a pattern a case that the program
+   does not define. For the checker such a part has a type that fits every place and fixes none
+   (TYPE-06, TYPE-07, TYPE-13; `src/check/unknown.rs`).
+   A call on the top level whose head begins with a capital letter is a declaration and no
+   expression of `main` (TICK-05); it is passed over in the same way. Where a `defop`, a type or a
+   case has that name and more than values stand in the call, and where a chain writes the call
+   out, no rule says what is read in it or whether it is a declaration, and the engine stops for
+   `findings on fn and defop` (#434).
 6. A program of which it lacks no part is checked. It stops where no rule says what the checker
    reports, which only the code of the model says, or where the code of the model says something
    else than a rule (the files of `src/scope/` and `src/check/` list the places):
    - `number of findings`: whether there are two findings of a type or one, or whether one follows
      from another (#342);
+   - `types beside an unknown part`: what a type is that only its meeting with an unknown part would
+     fix, such as that of a parameter which is called with a `_` and with a `true`. The engine
+     checks such a program twice, once as if that type were unknown itself and once as if the
+     unknown part said nothing, and stops where the findings differ (#447);
    - `line of a finding`: a finding whose parts stand in different lines, other than at a `prev`
      or an `if` (#342, #357);
    - `condition of reset-when`: a condition that is no `Bool`, for which no rule gives a finding
@@ -331,24 +345,29 @@ Every other program it stops at. In this order:
      (#393);
    - `findings on GPU bodies` (#449): state in a delegate that a name stands for, and the bit of a
      branch in a delegate that a `defop` reads there, for which the model gives one finding fewer
-     than RASTER-14 says; a `defop` that a GPU body names without calling
-     it, which the model does not follow (GPU-37, GPU-41); a name from outside with a `fn` in its
-     expression, whose body the model takes for one that the GPU body calls; and a string from
-     outside where another type is expected, for which the model gives only that finding (GPU-41).
-     Also a value on the GPU as a condition, as what a `match` goes over or as a number of
-     elements in a `defop` that a GPU body calls: by GPU-07 it decides about a texel there, and the
-     model looks for it as on the top level.
-     Also a method of an interface in a `defop` that gets a raster, as only the types say which
-     body that is; and the hint at a raster for each element of a `for-each`, where the model gives
-     it in another line than that of the call, or where the text does not show the raster and the
-     model gives none (GPU-68);
+     than RASTER-14 says; a `defop` that a GPU body names without calling it, which the model does
+     not follow (GPU-37, GPU-41); a name from outside with a `fn` in its expression, whose body the
+     model takes for one that the GPU body calls; and a string from outside where another type is
+     expected, for which the model gives only that finding (GPU-41). Also a value on the GPU as a
+     condition, as what a `match` goes over or as a number of elements in a `defop` that a GPU body
+     calls: by GPU-07 it decides about a texel there, and the model looks for it as on the top
+     level. Also a method of an interface in a `defop` that gets a raster, as only the types say
+     which body that is; and the hint at a raster for each element of a `for-each`, where the model
+     gives it in another line than that of the call, or where the text does not show the raster and
+     the model gives none (GPU-68). And every program with a form of rasters or a vector and a part
+     that nobody knows: the model reads the text of a GPU body and of a condition in that part, too,
+     and reports some of what it finds there (GPU-29, GPU-30, GPU-36, RAND-08), and no rule says
+     whether it is read;
    - `lists, ids and effects in a GPU body` (#394): the model reports some of them as `E-GPU-04` and
      leaves others open.
-7. Without an error it is computed. It stops for `larger sizes than the engine counts` at a
-   `(rel k)` with a side beyond what 32 bits hold, at a raster of more than 33 554 432 texels, and
-   where the rasters of one tick have more than 134 217 728 texels together. Each step of a delegate
-   counts for each texel, so a large raster with a long delegate can stop for `more steps than the
-   engine counts`. It stops where the program is not determined: for `non-finite`
+7. Without an error a program with a part that nobody knows has no value (ADR-0010). It stops for
+   `maps`, `call without a name`, `field path without a name`, `holes` or `unknown name`, by the
+   first one in reading order, if it does not stop for one of the reasons that follow.
+   Every other one is computed. It stops for `larger sizes than the engine counts` at a `(rel k)`
+   with a side beyond what 32 bits hold, at a raster of more than 33 554 432 texels, and where the
+   rasters of one tick have more than 134 217 728 texels together. Each step of a delegate counts
+   for each texel, so a large raster with a long delegate can stop for `more steps than the engine
+   counts`. It stops where the program is not determined: for `non-finite`
    at a number that is infinity or NaN, or at a literal with a point that rounds to infinity
    wherever it stands (NUM-10), for `NR-92` at a literal of type `Int` outside its range, for
    `library` at `<` and what is said by it, such as `min`, between two values that are no numbers,
@@ -369,8 +388,9 @@ Every other program it stops at. In this order:
    ISLAND-30 is no number a `Float` can hold (NUM-02), as at `:tick 165`, because the model gives it
    in 64 bits (#452); and for `fault of the model` at an `(entered?)` in the key of a `for-each`
    that is asked for the first time after the first tick, where ENTER-03 makes it true in the first
-   tick alone and the model says true there, and at an effect or a `when` in what gives `filter` its
-   function, which COLL-30 forbids and the model lets pass (#471).
+   tick alone and the model says true there, at an effect or a `when` in what gives `filter` its
+   function, which COLL-30 forbids and the model lets pass, and at a name that nothing binds under
+   `:init` in the head of an island, which the model overlooks (#471).
 
 Islands, ports, sources, time and ids add the boxes of their chapters, each a place where the model
 is not determined: `signatures`, `outputs`, `emit-hint`, `builtin-targets` and `effect-purity` at
@@ -382,16 +402,15 @@ own limits are `faster clocks than the engine counts`, `later events than the en
 `longer times than the engine counts`, `more events than an Int counts` and `more messages than the
 engine keeps`, at more than 1 048 576 on their way.
 
-Every reason at which the model gives values or reports an error among the programs compared
-stands in `conformance/stops.txt` with the issue that brings its part or asks its question; a line
-no compared program needs would fail the comparison (ADR-0054 sentence 7). So some reasons stand
-there although the model is not determined at what they name, because it reports an error elsewhere
-in the program: `maps` and `call without a name` (#346), as in `1 (1 2)`, `holes` and
-`field path without a name` (#346), beside a `_` or such a field path, `swap` (#325), `rewrites`,
-as in `(let [a (+ true 1)] (prev 1 2 3))`, where no sentence says that the error comes before the
-box, `NR-88`, as in `(+ (pulse-every 0) 1)` (both #362), and `NR-41`, `NR-90`, `NR-94` and `NR-96`
-(#456). `type at a port` (#356, #388) stands there for a port whose type is no type, as in
-`(x nt :from a)`. Most of these programs are broken ones (`conformance/README.md`).
+Every reason at which the model gives values or reports an error among the programs compared stands
+in `conformance/stops.txt` with the issue that brings its part or asks its question; a line no
+compared program needs would fail the comparison (ADR-0054 sentence 7). So some reasons stand there
+although the model is not determined at what they name, because it reports an error elsewhere in the
+program: `swap` (#325), `rewrites`, as in `(let [a (+ true 1)] (prev 1 2 3))`, where no sentence
+says that the error comes before the box, `NR-88`, as in `(+ (pulse-every 0) 1)` (both #362), and
+`NR-41`, `NR-90`, `NR-94` and `NR-96` (#456). `type at a port` (#356, #388) stands there for a port
+whose type is no type, as in `(x nt :from a)`. Most of these programs are broken ones
+(`conformance/README.md`).
 
 Some reasons stand nowhere, although outside the compared programs the engine meets them where the
 model gives a verdict:
@@ -412,10 +431,11 @@ model gives a verdict:
   of `main` or from a Control, as in
   `(send (count (port main q :read :all)) -> q) (send (port main q :init 2) -> q)`.
 
-`NR-93`, `NR-95`, `depth`, `fn-flow` and `instances` have no line, as the model is not determined at
-them among the programs compared, and neither have the limits of the engine. The stops at
-`non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body, or a
-`prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27).
+`NR-93`, `NR-95`, `depth`, `fn-flow`, `instances` and the five reasons for a part that nobody knows
+have no line, as the model is not determined at them among the programs compared, and neither have
+the limits of the engine. The stops at `non-finite` in a binding nobody needs that holds a
+`reset-when` with `(entered?)` in its body, or a `prev` in a branch that never runs, are what #377
+asks (INCR-01, INCR-27).
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
@@ -493,15 +513,16 @@ same name in all three:
 | `time.rs` | `now`, `tick-dt`, `tick-rate`, `seconds`, `cycle`, sums of times | x | x | x |
 | `identity.rs` | `random`, `new-id`, `id-of`, `hash`, `hash-float` | x | x | x |
 
-Beside them, `scope/purity.rs` finds where state arises over the calls and `scope/eager.rs` which
-bindings are computed though nobody reads them, `scope/small.rs` whether something stands for each
-element of a `for-each` (COLL-56), `scope/shown.rs` which size the text shows a raster to have;
-`check/types.rs` holds the types and
-`check/later.rs` what can only be told once they are known, `check/hidden.rs` what the model does not
-see of them beside a reader of a port; `compute/instances.rs` holds the instances of the calls,
-`compute/cells.rs` the state between two ticks, and `compute/lifted.rs` computes what is lifted over
-rasters; `compute/kernel.rs` builds kernels, `compute/held.rs` says what a node gives there, and
-`compute/trace.rs` computes one on the CPU.
+Beside them, `scope/unknown.rs` passes over what nobody knows and `check/unknown.rs` holds its type
+and what meets it; `scope/purity.rs` finds where state arises over the calls and `scope/eager.rs`
+which bindings are computed though nobody reads them, `scope/small.rs` whether something stands for
+each element of a `for-each` (COLL-56), `scope/shown.rs` which size the text shows a raster to have;
+`check/types.rs` holds the types and `check/later.rs` what can only be told once they are known,
+`check/hidden.rs` what the model does not see of them beside a reader of a port;
+`compute/instances.rs` holds the instances of the calls, `compute/cells.rs` the state between two
+ticks, and `compute/lifted.rs` computes what is lifted over rasters; `compute/kernel.rs` builds
+kernels, `compute/held.rs` says what a node gives there, and `compute/trace.rs` computes one on the
+CPU.
 
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
 says happens at the Controls, triggers and open inputs, so that a run can be computed again from it

@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use super::interface::Fresh;
 use super::later::Later;
 use super::types::{Number, ShapeKind, Type};
+use super::unknown::BESIDE_UNKNOWN;
 use super::{
     CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, within,
 };
@@ -90,7 +91,7 @@ impl Checker<'_, '_> {
             return true;
         };
         let code = self.misfit_code(wanted.of, got.of);
-        self.fault(code, line);
+        self.fault_on(&[x, y], code, line);
         // What the call of a value gives has its type only after this in the model, which then does
         // not say that one of the two is a collection (COLL-03).
         if code != "E-TYP-09" && (!wanted.expected || got.applied) {
@@ -181,6 +182,7 @@ impl Checker<'_, '_> {
             }
             (t, u) => {
                 self.passed_over = true;
+                self.meet_flawed(t, u);
                 if !self.alike(t.any_type(), u.any_type()) {
                     self.unstated(NUMBER_OF_FINDINGS);
                 }
@@ -254,6 +256,10 @@ impl Checker<'_, '_> {
                 self.beside(items[0], k, false);
             }
         }
+        // What an element with a finding would say of the type beside an unknown one, no rule says.
+        if !others.is_empty() && self.met_unknown(element) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         for &other in &others {
             if !self.alike(Some(element), other) || !self.alike(others[0], other) {
                 self.unstated(NUMBER_OF_FINDINGS);
@@ -265,8 +271,13 @@ impl Checker<'_, '_> {
         if functions && !typed {
             self.unstated(NUMBER_OF_FINDINGS);
         }
+        let element = self.type_of_parts(items, element);
         let list = self.types.collection(ShapeKind::List, element);
         if (self.faults.len(), self.torn.len()) != before {
+            // Which of the elements an unknown one says nothing of any more, no rule says.
+            if items.iter().any(|&k| self.is_unknown(k)) {
+                self.unstated(BESIDE_UNKNOWN);
+            }
             self.types.spoil(element);
             if !self.in_the_line(line, items, node) {
                 self.unstated(LINE_OF_A_FINDING);
@@ -277,7 +288,7 @@ impl Checker<'_, '_> {
             false => Given::Spoiled(Some(list)),
         };
         if typed {
-            self.no_function(node.given, "E-FUNKTION-02", line);
+            self.no_function(node.given, node.named, "E-FUNKTION-02", line);
         }
         node
     }
@@ -365,11 +376,12 @@ impl Checker<'_, '_> {
                 });
                 Given::Typed(element)
             }
+            Given::Typed(Type::Unknown) => Given::Typed(Type::Unknown),
             Given::Typed(t) => match self.types.as_collection(t) {
                 Some((_, element)) => Given::Typed(element),
                 None => {
                     self.over_a_raster(t);
-                    self.fault("E-TYP-07", line);
+                    self.fault_on(&[t], "E-TYP-07", line);
                     self.apart += 1;
                     Given::Spoiled(None)
                 }
@@ -407,6 +419,7 @@ impl Checker<'_, '_> {
             }
             return;
         };
+        self.delegate_flawed(params, result, got);
         let mut missing = Vec::new();
         let mut likely = Vec::new();
         let mut parts = Vec::new();
@@ -453,7 +466,7 @@ impl Checker<'_, '_> {
             return;
         };
         let code = self.misfit_code(wanted, got);
-        self.fault(code, line);
+        self.fault_on(&[x, y], code, line);
         self.beside_a_unit(x, y);
         // Whether a function that it gives where none is expected is also a finding of the form that
         // stands there (FN-29), no rule says.
@@ -545,6 +558,16 @@ impl Checker<'_, '_> {
         }
         let faults = self.faults.len();
         let gives = self.operation(id, of, args, option, &mut node);
+        // What `filter` gives, it goes over; the others here have a type of their own.
+        let own = matches!(
+            of,
+            Operation::Range
+                | Operation::Bounded
+                | Operation::Filter
+                | Operation::Count
+                | Operation::Any
+                | Operation::All
+        );
         // Whether an argument of the wrong type is a finding beside the wrong number of them, no
         // rule says.
         if !fits {
@@ -562,7 +585,8 @@ impl Checker<'_, '_> {
             && (self.faults.len(), self.torn.len()) == (before.0, before.1)
             && parts.iter().all(has_type);
         node.given = match gives {
-            Some(t) if sound => Given::Typed(t),
+            Some(t) if sound && own => Given::Typed(t),
+            Some(t) if sound => Given::Typed(self.type_of_parts(&parts, t)),
             t => Given::Spoiled(t),
         };
         let after = (self.faults.len(), self.torn.len(), self.findings.len());
@@ -774,7 +798,11 @@ impl Checker<'_, '_> {
                     if c.is_none() {
                         return alone;
                     }
-                    self.delegate(id, &[a.given], Given::Typed(Type::Bool), args[2], &[a]);
+                    let state = match a.given {
+                        Given::Typed(of) => Given::Typed(self.type_of_parts(&args[..2], of)),
+                        given => given,
+                    };
+                    self.delegate(id, &[state], Given::Typed(Type::Bool), args[2], &[a]);
                 } else {
                     self.takes_a_count(line, int, args[1], b);
                     if c.is_none() {
@@ -824,8 +852,11 @@ impl Checker<'_, '_> {
                     self.numbers.settle(group);
                 }
                 let number = Type::Number(group);
+                let of = element.given.any_type();
+                let unknown = of.is_some_and(|of| self.met_unknown(of));
                 let fits = self.takes(line, number, element);
-                if !fits {
+                // Which number it is, nothing has to say where the elements may be unknown.
+                if !fits || unknown {
                     self.numbers.settle(group);
                 }
                 if let Some(option) = option {
@@ -843,7 +874,11 @@ impl Checker<'_, '_> {
                 }
                 // The model takes any number for the elements of what the call of a value gives.
                 node.anchor = node.anchor.filter(|_| !a.applied);
-                element.given.any_type().or(Some(number))
+                match element.given {
+                    // Beside a finding it is some number, whatever the elements are.
+                    Given::Spoiled(Some(Type::Unknown)) => Some(number),
+                    given => given.any_type().or(Some(number)),
+                }
             }
         }
     }
@@ -925,6 +960,7 @@ impl Checker<'_, '_> {
         let (known, types) = (&self.known, &self.types);
         let has_a_value = |k: usize| match known[k].given {
             Given::Typed(Type::Unit) => Some(false),
+            Given::Typed(Type::Unknown) => None,
             Given::Typed(Type::Var(v)) if types.is_given_up(v) => None,
             Given::Typed(_) => Some(true),
             _ => None,

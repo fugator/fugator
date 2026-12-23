@@ -24,6 +24,7 @@
 //! - [`source`]: Controls, triggers and `fired?` (`72-sources`);
 //! - [`time`]: times, `seconds` and `cycle` (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
+//! - [`unknown`]: the type of what nobody knows (TYPE-06, TYPE-07, TYPE-13);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`later`]: what can only be told once every type that is fixed is known.
 //!
@@ -36,6 +37,8 @@
 //!   argument of a call with the wrong number of arguments, or where a value that is written into
 //!   a cell does not have its type beside an expression without one. `54-types` and ADR-0063
 //!   record what the model does there as a reading that no sentence says (issue #342).
+//! - [`unknown::BESIDE_UNKNOWN`]: what a type is that met only that of a part nobody knows, and
+//!   whether a finding on it stays (#447).
 //! - [`LINE_OF_A_FINDING`]: in which line a finding of a type stands, where a call and its
 //!   arguments, or a name, begin in different lines (#342, #357).
 //! - [`FINDINGS_ON_PREV_AND_IF`]: what the checker reports on a `prev` or an `if`: how many hints
@@ -86,6 +89,7 @@ mod source;
 mod state;
 mod time;
 mod types;
+mod unknown;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -103,6 +107,7 @@ use later::Later;
 use renew::RENEWED_CODE;
 use state::Sources;
 use types::{MOST_VISITED, Number, Numbers, Type, Types};
+use unknown::Reading;
 
 pub(crate) use literal::NON_FINITE;
 pub(crate) use port::check;
@@ -345,11 +350,31 @@ struct Checker<'t, 'a> {
     apart: usize,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
+    /// What becomes of an open type that meets the unknown one, and whether that can matter.
+    reading: Reading,
+    apart_in_readings: bool,
+    /// The groups of numbers that a finding names and that nothing had fixed by then.
+    named: Vec<usize>,
 }
 
 /// Checks a program of which the engine lacks no part (`scope::resolve`), with the types of the
 /// values of its ports where they are given.
 fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]>) -> Checked {
+    let (least, apart) = check_in(tree, scoped, ports, Reading::Least);
+    if !apart {
+        return least;
+    }
+    unknown::agreed(least, check_in(tree, scoped, ports, Reading::Most).0)
+}
+
+/// Checks a program in one reading of what meets the unknown type, and says whether the other one
+/// can differ.
+fn check_in(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    ports: Option<&[(Element, bool)]>,
+    reading: Reading,
+) -> (Checked, bool) {
     let mut checker = Checker {
         tree,
         scoped,
@@ -398,10 +423,14 @@ fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]
         apart: 0,
         unstated: scoped.unstated,
         open: None,
+        reading,
+        apart_in_readings: false,
+        named: Vec::new(),
     };
     checker.walk();
     checker.after_the_walk();
-    checker.checked()
+    let apart = checker.apart_in_readings;
+    (checker.checked(), apart)
 }
 
 impl Checker<'_, '_> {
@@ -483,6 +512,8 @@ impl Checker<'_, '_> {
                 condition, body, ..
             } => self.check_renewing(id, true, *condition, body),
             Role::Pulse(_) | Role::Entered { .. } | Role::Misused => self.check_cue(id),
+            Role::PrevOfUnknown { start } => self.check_prev_of_unknown(id, *start),
+            Role::Unknown => given(Given::Typed(Type::Unknown)),
             Role::Broken => given(Given::Spoiled(None)),
             Role::Fn { params, body, .. } => self.check_fn(id, params, body),
             Role::Arg => self.check_arg(id),
@@ -567,6 +598,7 @@ impl Checker<'_, '_> {
         self.meet_readers();
         let before = self.faults.len();
         self.solve();
+        self.named_unknown();
         self.lost_results();
         self.open_types();
         self.each_by_kind();
@@ -685,8 +717,8 @@ impl Checker<'_, '_> {
     /// What is known of an expression, as far as its type is fixed by now.
     fn now(&mut self, given: Given) -> Given {
         match given {
-            Given::Typed(t) => Given::Typed(self.types.now(t)),
-            Given::Spoiled(t) => Given::Spoiled(t.map(|t| self.types.now(t))),
+            Given::Typed(t) => Given::Typed(self.seen(t)),
+            Given::Spoiled(t) => Given::Spoiled(t.map(|t| self.seen(t))),
             Given::NoValue => Given::NoValue,
         }
     }
