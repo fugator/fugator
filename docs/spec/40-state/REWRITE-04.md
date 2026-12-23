@@ -41,6 +41,12 @@ Der Startwert ist Pflicht, und das Wort davor auch:
   (hold-when (< 2 t) t :init 0 1))
 ```
 
+Was in einem falsch geschriebenen steht, prüft der Prüfer für sich ([[FIND-09]]):
+
+```fuga finding=E-FORM-03@1,E-TYP-09@1
+(hold-when (+ 1 true) 1)
+```
+
 Bindet ein `let` in ihm das Wort, meint es dort die Bindung ([[LET-11]]), gleich was dahinter steht:
 
 ```fuga finding=E-AUFRUF-01@2

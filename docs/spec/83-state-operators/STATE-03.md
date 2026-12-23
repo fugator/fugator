@@ -71,6 +71,15 @@ Die übrigen gehen dort nicht. `history`, `gather`, `added` und `removed` legen 
   (for-each [p ps] (count (removed (range 3) :key (fn [x] x)))))
 ```
 
+Jede solche Liste ist ein Fehler für sich, auch eine in einer anderen:
+
+```fuga finding=E-GPU-04@3,E-GPU-04@4
+(let [ps (pool Float :capacity 2 :init (fn [i] 0.5))]
+  (for-each [p ps]
+    (count (history
+      (history p :depth 2) :depth 3))))
+```
+
 `time-true`, `since-enter`, `debounce` und `pulse-rate` zählen in `Duration`, und die ist kein Texel-Typ ([[RASTER-90]]). Was dort gilt, fragt [[NR-125]]. Wer je Teilchen Zeit braucht, zählt `(seconds tick-dt)` in einem `Float`:
 
 ```fuga clean value=gpu<0.01666666753590107|0.01666666753590107>,gpu<0.03333333507180214|0.03333333507180214>

@@ -40,6 +40,12 @@ n bleibt daneben, was es ist:
 (pulse-every 0 :phase 1)
 ```
 
+Für das, was um sie steht, ist die Form dann ein Loch ([[FIND-12]]): Dass `pulse-every` ein `Bool` gibt und `+` eine Zahl nimmt, ist kein zweiter Befund.
+
+```fuga finding=E-FORM-03@1
+(+ 1 (pulse-every 2 :phase -1))
+```
+
 Eine andere Angabe als `:phase` nimmt `pulse-every` nicht ([[EVERY-14]]):
 
 ```fuga finding=E-AUFRUF-01@1

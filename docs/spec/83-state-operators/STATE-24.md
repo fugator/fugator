@@ -67,7 +67,7 @@ Die Zeit ist eine Zahl in Sekunden, keine Dauer, und sie ist Pflicht:
 (smooth 1.0)
 ```
 
-Über einem Raster nimmt `smooth` das ganze Bild als einen Wert, denn ein Raster hat `Lerp`, wenn seine Texel es haben ([[IFACE-36]]), auch eines mit null Dimensionen wie die mittlere Helligkeit in `32-scopes`:
+Über einem Raster nimmt `smooth` das ganze Bild als einen Wert, denn an einem Operator der Bibliothek, der `Lerp` braucht, genügt einem Raster die Instanz seines Texel-Typs ([[FADE-52]]), auch eines mit null Dimensionen wie die mittlere Helligkeit in `32-scopes`:
 
 ```fuga clean value=2x1[0.25;0.75],2x1[0.25;0.75] size=2x1
 (smooth (generate (rel 1.0) (fn [p] p.uv.x)) 0.5)

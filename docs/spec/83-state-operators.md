@@ -58,8 +58,6 @@ def state_operator(sig, what, check=None, choose=None):
         @typer(sig.name)
         def type_state(node, t):
             result = call_with(sig, node, t, choose)
-            if len(node.items) <= len(sig.positional):       # E-AUFRUF-01; from it no second finding follows
-                t.give_up(*t.facts.notes['instantiated'][node.path].values())
             if check is not None:
                 check(node, t)
             return result

@@ -798,7 +798,7 @@ Vor diesem Paket kommen „Rechnen und Farbe“ (Pull Request 349), „Rechnen m
 
 **Eine Zeit in einer Zelle auf der GPU, [[NR-125]].** Oben und in Nachtrag 2 steht, `time-true`, `since-enter`, `debounce` und `pulse-rate` gingen in einem `for-each` über einen Pool auf der GPU nicht, weil „Rechnen mit Bildern“ sagt, dass eine `Duration` dort nicht liegt. Das Paket sagt es für Texel und für Pools ([[RASTER-90]], [[GPU-84]]), für eine Zelle sagt es kein Text. Das Modell hält weiter an, auch an einem `prev`, dessen Zelle eine Zeit hält. Empfohlen ist `E-TYP-09` wie am Pool. Mit `(seconds tick-dt)` in einem `Float` geht es heute schon.
 
-**Über Bildern rechnet es jetzt.** `(smooth bild 0.5)` steht bei einem Bild, das sich nicht ändert, auf diesem Bild; ein Raster hat `Lerp`, wenn seine Texel es haben ([[IFACE-36]]). `ease-in`, `ease-out` und `ease-in-out` rechnen Texel für Texel ([[LIB-59]]). Ein Bild aus `Int` ist an `smooth` `E-TYP-12`, wie ein `Int`.
+**Über Bildern rechnet es jetzt.** `(smooth bild 0.5)` steht bei einem Bild, das sich nicht ändert, auf diesem Bild; wo ein Operator `Lerp` braucht, genügt einem Bild jetzt das `Lerp` seiner Texel ([[FADE-52]]). `ease-in`, `ease-out` und `ease-in-out` rechnen Texel für Texel ([[LIB-59]]). Ein Bild aus `Int` ist an `smooth` `E-TYP-12`, wie ein `Int`.
 
 **`:resize` an einer Zelle.** [[NR-82]] ist beantwortet: `r` in `:resize r` ist `:nearest` oder `:reset` ([[RASTER-70]]). N41 bleibt, wie er in Nachtrag 2 steht; `:reset c` und `:resize r` dürfen nebeneinander stehen.
 
