@@ -217,8 +217,16 @@ impl<'t> Checker<'t, '_> {
     ) -> bool {
         let line = self.line(id);
         let before = self.faults.len();
-        match self.types.now(of) {
+        match self.seen(of) {
             Type::Var(_) => return false,
+            Type::Unknown => {
+                for &(_, value) in values {
+                    if let Given::Typed(of) = self.known[value].given {
+                        self.meet_unknown(of);
+                    }
+                }
+                return true;
+            }
             Type::Defined(of) if let Parts::Record(fields) = &self.defined(of).parts => {
                 let defined = self.defined(of);
                 let numbered: Vec<(Option<usize>, usize)> = values
@@ -242,7 +250,7 @@ impl<'t> Checker<'t, '_> {
             }
             other => {
                 self.stranger(&[other]);
-                self.fault("E-TYP-09", line);
+                self.fault_on(&[other], "E-TYP-09", line);
                 if matches!(other, Type::Number(_)) {
                     self.with_a_number.insert(id);
                 }
@@ -318,7 +326,7 @@ impl<'t> Checker<'t, '_> {
     fn path(&mut self, id: usize, mut of: Type, mut path: Vec<&'t str>) -> Given {
         path.reverse();
         while let Some(name) = path.pop() {
-            match self.types.now(of) {
+            match self.seen(of) {
                 Type::Var(_) => {
                     path.push(name);
                     path.reverse();
@@ -353,12 +361,13 @@ impl<'t> Checker<'t, '_> {
                         false => self.numbers.group(Some(kind)),
                     });
                 }
+                Type::Unknown => return Given::Typed(Type::Unknown),
                 // The place of a texel has fields as well (RASTER-10, RASTER-11).
                 other => {
                     path.push(name);
                     path.reverse();
                     return self.field_of_a_raster(other, &path).unwrap_or_else(|| {
-                        self.fault("E-TYP-11", self.line(id));
+                        self.fault_on(&[other], "E-TYP-11", self.line(id));
                         Given::Spoiled(None)
                     });
                 }

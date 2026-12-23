@@ -51,7 +51,7 @@ impl Checker<'_, '_> {
         let line = self.line(id);
         let (args, all, same_line) = self.parts_of(id);
         let before = self.faults.len();
-        let given = self.timed(timed, line, &args);
+        let given = self.timed(timed, line, &args, false);
         if self.faults.len() != before && !same_line {
             self.unstated(LINE_OF_A_FINDING);
         }
@@ -68,12 +68,15 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// What such a call over these arguments is.
-    fn timed(&mut self, timed: Timed, line: u32, args: &[Node]) -> Given {
+    /// What such a call over these arguments is; `at_last` where it waited for their types.
+    fn timed(&mut self, timed: Timed, line: u32, args: &[Node], at_last: bool) -> Given {
         let givens: Vec<Given> = args.iter().map(|arg| self.now(arg.given)).collect();
         let known: Vec<Option<Type>> = givens
             .iter()
-            .map(|of| of.any_type().filter(|t| !matches!(t, Type::Var(_))))
+            .map(|of| {
+                of.any_type()
+                    .filter(|t| !matches!(t, Type::Var(_) | Type::Unknown))
+            })
             .collect();
         let types: Vec<Type> = known.iter().copied().flatten().collect();
         self.stranger(&types);
@@ -109,13 +112,17 @@ impl Checker<'_, '_> {
             }
             return Given::Spoiled(result);
         }
+        if !at_last && givens.contains(&Given::Typed(Type::Unknown)) {
+            let args: Vec<Type> = givens.iter().filter_map(|of| of.any_type()).collect();
+            return self.over_unknown(&args);
+        }
         if wrong {
             let known: Vec<Type> = known.iter().flatten().copied().collect();
             self.no_collection(&known);
-            self.fault("E-TYP-09", line);
+            self.fault_on(&known, "E-TYP-09", line);
             return Given::Spoiled(result);
         }
-        if known.iter().any(Option::is_none) {
+        if !at_last && known.iter().any(Option::is_none) {
             let result = self.types.var(line);
             self.later.push(Later::Arithmetic {
                 call: Waiting::Timed(timed),
@@ -140,7 +147,7 @@ impl Checker<'_, '_> {
                 ..UNSEEN
             })
             .collect();
-        self.timed(timed, line, &args)
+        self.timed(timed, line, &args, true)
     }
 
     /// Stops where one of these arguments that do not fit is a collection: COLL-03 says `E-TYP-06`,
@@ -181,6 +188,8 @@ impl Checker<'_, '_> {
         op: Op,
         args: &[Option<Type>],
     ) -> Result<(Option<Type>, bool), bool> {
+        let known = |of: &Option<Type>| of.filter(|&of| of != Type::Unknown);
+        let args: Vec<Option<Type>> = args.iter().map(known).collect();
         let (&first, rest) = args.split_first().ok_or(false)?;
         if rest.is_empty() {
             // A `ShowTime` has no negation (TIME-05).

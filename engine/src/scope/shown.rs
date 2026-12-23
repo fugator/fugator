@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{Role, Scoped};
+use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::read::{Item, Tree};
@@ -348,9 +349,7 @@ impl Text<'_, '_> {
                 [then, otherwise, ..] => Reply::Is(then.filter(|_| then == otherwise)),
             },
             Role::Prev {
-                start: Some(start),
-                delay: None,
-                ..
+                start: Some(start), ..
             } => Reply::As(at(*start)),
             _ => Reply::Is(None),
         }
@@ -407,9 +406,7 @@ impl Text<'_, '_> {
             }
             Role::Body { body, .. } if tree.head(node) == Some("let") => last(body),
             Role::Prev {
-                start: Some(start),
-                delay: None,
-                ..
+                start: Some(start), ..
             } => Reply::As(at(*start)),
             Role::Name(used) => match if sampled {
                 scoped.expression_of(tree, node)
@@ -502,7 +499,7 @@ impl Scoped {
     }
 
     /// Whether the value here can be that of such a call, behind names, bodies, branches, calls of a
-    /// `fn` and operators.
+    /// `fn`, operators, cells, loops and lists.
     fn comes_from(&self, tree: &Tree<'_>, node: usize, wanted: impl Fn(&Role) -> bool) -> bool {
         let (mut left, mut seen) = (vec![node], HashSet::new());
         while let Some(node) = left.pop() {
@@ -512,7 +509,10 @@ impl Scoped {
             match &self.roles[node] {
                 role if wanted(role) => return true,
                 Role::Operator(_) => left.extend(arguments(tree, node)),
-                Role::Body { body, .. } | Role::Fn { body, .. } => left.extend(body.last()),
+                Role::Body { body, .. }
+                | Role::ResetWhen { body, .. }
+                | Role::EveryWhen { body, .. }
+                | Role::Fn { body, .. } => left.extend(body.last()),
                 Role::If {
                     then, otherwise, ..
                 } => left.extend([*then, *otherwise]),
@@ -521,6 +521,16 @@ impl Scoped {
                 Role::Name(used) | Role::Apply(used) => {
                     left.push(self.bindings[self.uses[*used].binding].expression);
                 }
+                Role::Prev { start, .. } => left.extend(start),
+                // An element of a list, and the value so far of a loop, which begins with the first
+                // argument.
+                Role::Element(Some(list)) => left.push(*list),
+                Role::List(parts) => left.extend(parts),
+                Role::ForEach { body, .. } => left.extend(body.last()),
+                Role::Operation { of, args, .. } => match of {
+                    Operation::Append => left.extend(args),
+                    _ => left.extend(args.first()),
+                },
                 _ => {}
             }
         }
@@ -547,9 +557,7 @@ impl Scoped {
                 Role::Body { body, .. } => *body.last().expect("a body has an expression"),
                 Role::If { then, .. } => *then,
                 Role::Prev {
-                    start: Some(start),
-                    delay: None,
-                    ..
+                    start: Some(start), ..
                 } => *start,
                 Role::Operator(_) | Role::Select(_) | Role::Call { .. } if !size => {
                     return self.shown_raster(node).unwrap_or(Dimensions::Unknown);

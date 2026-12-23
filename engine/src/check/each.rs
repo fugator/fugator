@@ -8,6 +8,7 @@
 
 use std::collections::HashSet;
 
+use super::collections::MAY_BE_A_SEQ;
 use super::later::Later;
 use super::types::{Number, ShapeKind, Type};
 use super::{Checker, Given, NUMBER_OF_FINDINGS, Node, UNSEEN};
@@ -54,7 +55,7 @@ impl Checker<'_, '_> {
         // The model does not look at what a `_` stands for.
         if self.tree.leaf(id) == Some("_")
             && let Given::Typed(t) = self.now(of.given)
-            && !matches!(t, Type::Var(_))
+            && !matches!(t, Type::Var(_) | Type::Unknown)
             && !self.types.is_collection(t)
         {
             self.unstated(COLLECTION_FINDINGS);
@@ -135,7 +136,8 @@ impl Checker<'_, '_> {
                 let kind = given.any_type().and_then(|t| self.types.as_collection(t));
                 let kind = kind.map_or(ShapeKind::List, |(kind, _)| kind);
                 // What follows from a first collection that is none, no rule says.
-                let sound = matches!(given, Given::Typed(t) if self.types.is_collection(t));
+                let sound = matches!(given, Given::Typed(t)
+                    if t == Type::Unknown || self.types.is_collection(t));
                 if kind == ShapeKind::Pool
                     && let Some(of) = of.given.any_type()
                 {
@@ -157,7 +159,11 @@ impl Checker<'_, '_> {
                         }
                         Given::Spoiled(Some(Type::Unit))
                     }
-                    (Given::Typed(t), true) => Given::Typed(self.types.collection(kind, t)),
+                    (Given::Typed(t), true) => {
+                        let all = self.types.collection(kind, t);
+                        self.list_or_pool(given.any_type(), all);
+                        Given::Typed(all)
+                    }
                     (t, _) => {
                         let t = t.any_type().unwrap_or_else(|| self.given_up(line));
                         Given::Spoiled(Some(self.types.collection(kind, t)))
@@ -165,7 +171,7 @@ impl Checker<'_, '_> {
                 }
             }
         };
-        self.no_function(node.given, "E-FUNKTION-02", line);
+        self.no_function(node.given, node.named, "E-FUNKTION-02", line);
         node
     }
 
@@ -205,7 +211,7 @@ impl Checker<'_, '_> {
     pub(super) fn is_a_key(&mut self, of: Type) -> bool {
         match self.types.now(of) {
             Type::Number(group) => self.numbers.kind(group) != Some(Number::Float),
-            Type::String | Type::Id | Type::Var(_) => true,
+            Type::String | Type::Id | Type::Var(_) | Type::Unknown => true,
             Type::Defined(of) => self.is_an_enum_of_keys(of),
             _ => false,
         }
@@ -261,7 +267,7 @@ impl Checker<'_, '_> {
                 match kinds[0] {
                     Kind::Open => {
                         open[0] = true;
-                        self.open = Some(self.may_be_a_seq(pairs[0].1));
+                        self.open = Some(MAY_BE_A_SEQ);
                     }
                     Kind::Lost => self.beside_a_finding(pairs[0].1),
                     kind if kind.is(Kinds::SEQ) => {
@@ -280,7 +286,7 @@ impl Checker<'_, '_> {
                     match kind {
                         Kind::Open => {
                             open[1] = true;
-                            self.open = Some(self.may_be_a_seq(k));
+                            self.open = Some(MAY_BE_A_SEQ);
                         }
                         Kind::Lost => self.beside_a_finding(k),
                         _ => {}

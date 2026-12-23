@@ -13,12 +13,13 @@
 //!   state in a delegate that a name stands for, or that is the bit of a branch which a `defop` reads
 //!   there (RASTER-14), a `defop` that a GPU body names without calling it, a `fn` it does not call in
 //!   the expression of a name it reads (GPU-37, GPU-41), and a raster for each element of a `for-each`
-//!   that stands in another line than the form around it that gives it (GPU-68).
+//!   that stands in another line than the form around it that gives it (GPU-68). Also beside a part
+//!   that nobody knows (`scope/unknown.rs`).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::port::Paths;
-use super::shown::{Dimensions, Shown, arguments};
+use super::shown::{Shown, arguments};
 use super::{MANY_FINDINGS, Role, Scoped, Target, Use, Walk, finding};
 use crate::Size;
 use crate::collection::Operation;
@@ -26,7 +27,6 @@ use crate::effect::head_of;
 use crate::identity::Maker;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
-use crate::part;
 use crate::read::{Item, Node, Tree};
 use crate::reading::{Edge, Filter, Reading};
 
@@ -44,8 +44,6 @@ const UNCALLED: &str = "NR-06";
 
 /// The box of the model for rasters in another island than `main`, and in the `:default` of a Control.
 const IN_ISLANDS: &str = "island-rasters";
-/// What a `readback` of a volume or of a pool on the GPU gives: the question NR-78 asks it.
-const VOLUMES: &str = "NR-78";
 
 /// How many places the engine looks at to find what the GPU bodies reach: bodies can lie in one
 /// another and be reached from many lines.
@@ -140,16 +138,14 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// What the whole program says about its rasters, once the walk has seen it.
     pub(super) fn rasters(&mut self) {
         self.out.not_lifted = self.not_lifted();
+        self.beside_the_unknown();
         let roles = 0..self.out.roles.len();
         let forms: Vec<usize> = roles
             .filter(|&id| matches!(self.out.roles[id], Role::Rel(_) | Role::Generate { .. }))
             .collect();
-        let readbacks: Vec<usize> = (0..self.out.roles.len())
-            .filter(|&id| matches!(self.out.roles[id], Role::Prev { delay: Some(_), .. }))
-            .collect();
         // What a `sample` reads the text shows also where nothing makes a raster (GPU-40).
         let reads = |role: &Role| matches!(role, Role::Texel { .. });
-        if forms.is_empty() && readbacks.is_empty() && !self.out.roles.iter().any(reads) {
+        if forms.is_empty() && !self.out.roles.iter().any(reads) {
             return;
         }
         match Shown::of(self.tree, &self.out, &self.delegates) {
@@ -170,8 +166,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.counts_on_the_gpu();
         self.loops_over_rasters();
         self.rasters_of_elements();
-        self.readbacks(&readbacks);
-        let elsewhere = self.in_other_islands(&[&forms[..], &readbacks].concat());
+        let elsewhere = self.in_other_islands(&forms);
         let without = match self.out.size {
             Size::Of(..) => false,
             Size::Without => true,
@@ -201,52 +196,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.open(IN_ISLANDS);
         }
         inside
-    }
-
-    /// GPU-49, GPU-56: a `readback` has a start value and stands outside every GPU body, and the number
-    /// after its `:delay` stands in the text. What the text shows of what it reads: a texture costs a
-    /// hint (GPU-60), and what comes of it is of a type of the library (GPU-51); of a volume, NR-78
-    /// asks it.
-    fn readbacks(&mut self, readbacks: &[usize]) {
-        if readbacks.len().saturating_mul(self.out.gpu_bodies.len()) > MOST_LOOKED_AT {
-            return self.unstated(MANY_FINDINGS);
-        }
-        let (mut wrong, mut costly) = (Vec::new(), Vec::new());
-        for &id in readbacks {
-            let Role::Prev {
-                target,
-                start,
-                delay,
-            } = self.out.roles[id]
-            else {
-                unreachable!("a readback")
-            };
-            let line = self.line(id);
-            let bodies = self.out.gpu_bodies.iter();
-            let around = bodies.filter(|body| (body.node..self.out.ends[body.node]).contains(&id));
-            let mut lines: BTreeSet<u32> = around.map(|body| body.line.unwrap_or(line)).collect();
-            if start.is_none() {
-                lines.insert(line);
-            }
-            wrong.extend(lines);
-            if delay == Some(0) {
-                wrong.push(line);
-            }
-            let read = match target {
-                Target::Name(used) => self.out.uses[used].node,
-                Target::Expression(k) | Target::Given(k) => k,
-            };
-            match self.out.shown_raster(read) {
-                Some(Dimensions::Two) => {
-                    costly.push(line);
-                    self.open(part::LIBRARY);
-                }
-                Some(Dimensions::Three) => self.open(VOLUMES),
-                _ => {}
-            }
-        }
-        self.found_in_each("E-GPU-13", &wrong);
-        self.found_in_each("W-HINWEIS-11", &costly);
     }
 
     fn has_an_output(&self) -> bool {
@@ -735,16 +684,10 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The same finding at each of these forms, also where two begin in one line.
     fn found_at_each(&mut self, code: &str, forms: &[usize]) {
-        let lines: Vec<u32> = forms.iter().map(|&id| self.line(id)).collect();
-        self.found_in_each(code, &lines);
-    }
-
-    /// The same finding in each of these lines, as often as it stands among them.
-    fn found_in_each(&mut self, code: &str, each: &[u32]) {
         let mut lines = HashSet::new();
-        for &line in each {
-            let found = finding(code, line);
-            if lines.insert(line) {
+        for &id in forms {
+            let found = finding(code, self.line(id));
+            if lines.insert(found.line) {
                 self.out.findings.push(found);
             } else {
                 self.out.repeated.push(found);
@@ -841,10 +784,7 @@ impl Scoped {
             Item::Seq { .. } => false,
         };
         let steps = of.count().and_then(|k| args.get(k));
-        let most = options
-            .iter()
-            .filter(|(word, _)| tree.leaf(*word) == of.option());
-        let most = most.map(|(_, value)| value);
+        let most = options.iter().map(|(_, value)| value);
         let fixed = steps.into_iter().chain(most).any(whole);
         args.first()
             .copied()

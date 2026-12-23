@@ -90,7 +90,7 @@ impl Checker<'_, '_> {
                     self.unify(of, Type::Unit);
                     self.units.push(k);
                 }
-                Given::Typed(Type::Unit) => {}
+                Given::Typed(Type::Unit | Type::Unknown) => {}
                 Given::Typed(of) if !self.known[k].tainted => {
                     self.types.give_up(of);
                     // Where an `if` or a `prev` takes its type from a name, or a name from another
@@ -148,10 +148,27 @@ impl Checker<'_, '_> {
                 let alike = a.anchor == b.anchor
                     && match (self.now(a.given), self.now(b.given)) {
                         (Given::Typed(Type::Number(_)), Given::Typed(Type::Number(_))) => true,
+                        // One that is unknown only in the end may give a finding before that, and
+                        // whether a `fn` beside an unknown part is used hangs on the name (TYPE-13).
+                        (Given::Typed(Type::Unknown), Given::Typed(Type::Unknown)) => {
+                            [binding.expression, scoped.bindings[other].expression]
+                                .into_iter()
+                                .all(|id| {
+                                    matches!(self.known[id].given, Given::Typed(Type::Unknown))
+                                        && !scoped.roles[id..scoped.ends[id]]
+                                            .iter()
+                                            .any(|role| matches!(role, Role::Fn { .. }))
+                                })
+                        }
                         (Given::Typed(a), Given::Typed(b)) if a == b => true,
-                        // Of two functions a call fixes the one it means.
+                        // Of two functions a call fixes the one it means, and an unknown type hides
+                        // the finding that the other one gives.
                         (Given::Typed(a), Given::Typed(b)) => {
-                            let mut sure = |t| !self.types.is_open(t) && !self.types.is_function(t);
+                            let mut sure = |t| {
+                                t != Type::Unknown
+                                    && !self.types.is_open(t)
+                                    && !self.types.is_function(t)
+                            };
                             sure(a) && sure(b) && self.can_be_one(a, b)
                         }
                         _ => false,

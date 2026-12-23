@@ -92,9 +92,7 @@ pub(crate) fn kinds(
             }
             // Where a `Seq` goes into a cell, it becomes a list (COLL-08).
             Role::Prev {
-                start: Some(start),
-                delay: None,
-                ..
+                start: Some(start), ..
             } => of[*start].seq_as(Kinds::LIST),
             Role::If {
                 then, otherwise, ..

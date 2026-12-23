@@ -289,6 +289,50 @@ fn state_is_as_wrong_in_what_the_lifted_calls() {
     }
 }
 
+/// RASTER-31, EVERY-07: a lifted `defop` reads as `tick-dt` what it reads in a delegate that calls it at
+/// each texel, in the body of an `every-when` the time since its last run.
+#[test]
+fn what_is_lifted_has_the_time_of_its_place() {
+    let moved = "(defop moved [(x Float)] -> Float (+ x (seconds tick-dt)))
+(defop beside [(x Float) (t Int)] -> Float (+ x (seconds tick-dt)))";
+    let raster = "(generate (rel 1.0) (fn [p] (* p.uv.x 3.0)))";
+    let calls = [
+        "(moved X)",
+        "(beside X t)",
+        "(moved (moved X))",
+        "(+ X (moved X))",
+    ];
+    let places = [
+        "Y",
+        "(every-when (= (mod t 2) 0) Y)",
+        "(every-when (= (mod t 3) 2) (every-when (< 1 t) Y))",
+        "(every-when (< 3 t) Y)",
+    ];
+    for (call, place) in calls
+        .iter()
+        .flat_map(|c| places.iter().map(move |p| (c, p)))
+    {
+        let texel = call.replace('X', "(* p.uv.x 3.0)");
+        let [lifted, one_by_one] = [
+            call.replace('X', raster),
+            format!("(generate (rel 1.0) (fn [p] {texel}))"),
+        ]
+        .map(|call| {
+            let last = place.replace('Y', &call);
+            let text = format!("{moved}\n(let [t (+ (prev t 0) 1)] {last})");
+            let program = Program {
+                text: &text,
+                size: REFERENCE,
+            };
+            match run(&program, &Recording::ticks(6)) {
+                Outcome::Values { ticks, .. } => format!("{ticks:?}"),
+                other => panic!("no values for {text}: {other:?}"),
+            }
+        });
+        assert_eq!(lifted, one_by_one, "{call} in {place}");
+    }
+}
+
 /// RASTER-31: what a lifted `defop` computes in a record, an enum or a `match` is what it computes
 /// without them.
 #[test]

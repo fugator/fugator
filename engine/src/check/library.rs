@@ -244,7 +244,7 @@ impl Checker<'_, '_> {
                 for &arg in &args {
                     if !self.unify(arg, Type::Bool) {
                         let arg = self.types.now(arg);
-                        self.fault(self.element_code(arg), line);
+                        self.fault_on(&[arg], self.element_code(arg), line);
                     }
                 }
                 Given::Typed(Type::Bool)
@@ -360,7 +360,7 @@ impl Checker<'_, '_> {
                             self.unstated(NUMBER_OF_FINDINGS);
                         }
                         let code = self.misfit_code(args[0], arg);
-                        self.fault(code, line);
+                        self.fault_on(&[a, b], code, line);
                         // As for `<`: which of the two is the one expected, and what is found where
                         // it comes from a name.
                         let sure =
@@ -414,17 +414,7 @@ impl Checker<'_, '_> {
         nodes: &[Node],
     ) -> Given {
         let of_a_parameter = args[..2].iter().any(|t| matches!(t, Type::Var(_)));
-        let float = self.numbers.group(Some(Number::Float));
-        match args[2] {
-            Type::Number(group) => {
-                self.join(line, float, group, anchors[2].is_some());
-            }
-            weight => {
-                if !self.unify(weight, Type::Number(float)) {
-                    self.fault(self.element_code(weight), line);
-                }
-            }
-        }
+        self.weight(line, args[2], anchors[2]);
         if self.of_one_type(line, &args[..2], (&anchors[..2], &nodes[..2])) {
             // What stands around the call may still make them a `Float`.
             self.library.mixes_literals |= matches!(self.types.now(args[0]),
@@ -443,11 +433,55 @@ impl Checker<'_, '_> {
         Given::Spoiled(Some(args[0]))
     }
 
+    /// The third argument of `mix`, a `Float`.
+    fn weight(&mut self, line: u32, weight: Type, anchor: Option<Number>) {
+        let float = self.numbers.group(Some(Number::Float));
+        match weight {
+            Type::Number(group) => {
+                self.join(line, float, group, anchor.is_some());
+            }
+            weight => {
+                if !self.unify(weight, Type::Number(float)) {
+                    self.fault_on(&[weight], self.element_code(weight), line);
+                }
+            }
+        }
+    }
+
+    /// `(mix a b w)` where nobody knows one of them. The weight is a `Float` whatever the values are;
+    /// whether the type of the one value is that of the call beside an unknown one, the readings
+    /// tell apart.
+    pub(super) fn mixed_with_unknown(
+        &mut self,
+        line: u32,
+        args: &[Type],
+        anchors: &[Option<Number>],
+        nodes: &[Node],
+    ) -> Given {
+        if !args[..2].contains(&Type::Unknown) {
+            return self.mixed(line, args, anchors, nodes);
+        }
+        self.weight(line, args[2], anchors[2]);
+        let of = self.branch_beside_unknown(args[0], args[1]);
+        if of != Type::Unknown {
+            self.later.push(Later::Lerp {
+                of,
+                of_a_parameter: matches!(of, Type::Var(_)),
+                line,
+            });
+        }
+        Given::Typed(of)
+    }
+
     /// A call that waited for the type of its argument, once that is known; whether it is.
     pub(super) fn library_solve(&mut self, head: Head, arg: Type, result: Type, line: u32) -> bool {
         let of = self.types.now(arg);
         if let Type::Var(_) = of {
             return false;
+        }
+        if self.seen(of) == Type::Unknown {
+            self.turned_out_unknown(&[arg], result, line);
+            return true;
         }
         // Over a collection that a parameter brings the model gives the finding at the call, with
         // another code.
@@ -550,7 +584,7 @@ impl Checker<'_, '_> {
 
     /// Whether the type of `mix` has `Lerp`.
     pub(super) fn library_lerp(&mut self, of: Type, of_a_parameter: bool, line: u32) {
-        match self.types.now(of) {
+        match self.seen(of) {
             Type::Number(group) if self.numbers.kind(group) == Some(Number::Float) => {}
             // A number that nothing makes a `Float` is an `Int` (NUM-08).
             Type::Number(group) => {
@@ -559,7 +593,7 @@ impl Checker<'_, '_> {
                 if of_a_parameter && self.numbers.kind(group).is_none() {
                     self.unstated(FINDINGS_ON_THE_LIBRARY);
                 }
-                self.fault("E-TYP-12", line);
+                self.fault_on(&[of], "E-TYP-12", line);
             }
             Type::Bool
             | Type::String
@@ -582,7 +616,7 @@ impl Checker<'_, '_> {
             }
             Type::Defined(_) => self.fault("E-TYP-12", line),
             // The finding is one of the definition (IFACE-03).
-            Type::Rigid(_) => {}
+            Type::Rigid(_) | Type::Unknown => {}
         }
     }
 

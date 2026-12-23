@@ -4,6 +4,7 @@
 use super::later::{Later, Waiting};
 use super::types::{Number, Type};
 use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, span, within};
+use crate::library::Head;
 use crate::op::Op;
 use crate::part::LIBRARY;
 use crate::read::Item;
@@ -100,8 +101,14 @@ impl Checker<'_, '_> {
             }
             return Given::Spoiled(self.result(op, &givens));
         };
-        let before = (self.faults.len(), self.torn.len());
         let anchors: Vec<Option<Number>> = args.iter().map(|arg| arg.anchor).collect();
+        if known.contains(&Type::Unknown) {
+            return match op {
+                Op::Library(Head::Mix) => self.mixed_with_unknown(line, &known, &anchors, args),
+                _ => self.over_unknown(&known),
+            };
+        }
+        let before = (self.faults.len(), self.torn.len());
         let units = known.iter().filter(|&&t| t == Type::Unit).count();
         let given = self.typed_or_later(op, line, known, &anchors, args);
         // Whether that nothing fixes the type of an empty list is one more, no rule says.
@@ -163,8 +170,8 @@ impl Checker<'_, '_> {
         let mut first = None;
         let mut fixed = (op == Op::Modulo).then_some(Number::Int);
         args.iter().filter_map(|arg| arg.any_type()).all(|arg| {
-            let arg = self.types.now(arg);
-            if matches!(arg, Type::Var(_)) {
+            let arg = self.seen(arg);
+            if matches!(arg, Type::Var(_) | Type::Unknown) {
                 return true;
             }
             if op == Op::Not {
@@ -298,7 +305,7 @@ impl Checker<'_, '_> {
                         self.unstated(COLLECTION_FINDINGS);
                     }
                     self.beside_a_unit(a, b);
-                    self.fault("E-TYP-09", line);
+                    self.fault_on(&args, "E-TYP-09", line);
                 }
                 return Given::Typed(Type::Bool);
             }
@@ -443,7 +450,7 @@ impl Checker<'_, '_> {
                     }
                     (a, b) => {
                         self.stranger(&[a, b]);
-                        self.fault("E-TYP-09", line);
+                        self.fault_on(&[a, b], "E-TYP-09", line);
                     }
                 }
                 Given::Typed(Type::Bool)
@@ -452,7 +459,7 @@ impl Checker<'_, '_> {
                 if args[0] != Type::Bool {
                     self.stranger(args);
                     let code = self.element_code(args[0]);
-                    self.fault(code, line);
+                    self.fault_on(args, code, line);
                 }
                 Given::Typed(Type::Bool)
             }

@@ -49,7 +49,6 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
                 target: Target::Expression(_),
                 ..
             }
-            | Role::Prev { delay: Some(_), .. }
             | Role::EveryWhen { .. }
             | Role::Pulse(_)
             // An effect is a root of what is computed (EFFECT-08).

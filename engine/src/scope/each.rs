@@ -215,7 +215,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             let own = match &self.out.roles[id] {
                 Role::Prev {
                     target: Target::Name(used),
-                    delay: None,
                     ..
                 } => self.out.bindings[self.out.uses[*used].binding].form() + 1,
                 Role::Prev { .. }

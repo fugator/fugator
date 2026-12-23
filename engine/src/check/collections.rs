@@ -6,11 +6,12 @@
 //! The reason to stop here is [`COLLECTION_FINDINGS`]: what no rule says about them, such as which
 //! of the two codes it is where neither of the two values is the one that is expected.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use super::interface::Fresh;
 use super::later::Later;
 use super::types::{Number, ShapeKind, Type};
+use super::unknown::BESIDE_UNKNOWN;
 use super::{
     CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, within,
 };
@@ -19,7 +20,7 @@ use crate::collection::Operation;
 use crate::scope::{self, COLLECTION_FINDINGS, Declared, FN_FINDINGS, Kinds, RASTER_TYPES, Role};
 
 /// The reason to stop where a collection can be a `Seq`, and where that counts.
-const MAY_BE_A_SEQ: &str = "NR-89";
+pub(super) const MAY_BE_A_SEQ: &str = "NR-89";
 
 /// A type on one side of a place where two types meet, and what the checker knows of it.
 #[derive(Clone, Copy)]
@@ -90,7 +91,7 @@ impl Checker<'_, '_> {
             return true;
         };
         let code = self.misfit_code(wanted.of, got.of);
-        self.fault(code, line);
+        self.fault_on(&[x, y], code, line);
         // What the call of a value gives has its type only after this in the model, which then does
         // not say that one of the two is a collection (COLL-03).
         if code != "E-TYP-09" && (!wanted.expected || got.applied) {
@@ -181,6 +182,7 @@ impl Checker<'_, '_> {
             }
             (t, u) => {
                 self.passed_over = true;
+                self.meet_flawed(t, u);
                 if !self.alike(t.any_type(), u.any_type()) {
                     self.unstated(NUMBER_OF_FINDINGS);
                 }
@@ -254,6 +256,10 @@ impl Checker<'_, '_> {
                 self.beside(items[0], k, false);
             }
         }
+        // What an element with a finding would say of the type beside an unknown one, no rule says.
+        if !others.is_empty() && self.met_unknown(element) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         for &other in &others {
             if !self.alike(Some(element), other) || !self.alike(others[0], other) {
                 self.unstated(NUMBER_OF_FINDINGS);
@@ -265,8 +271,13 @@ impl Checker<'_, '_> {
         if functions && !typed {
             self.unstated(NUMBER_OF_FINDINGS);
         }
+        let element = self.type_of_parts(items, element);
         let list = self.types.collection(ShapeKind::List, element);
         if (self.faults.len(), self.torn.len()) != before {
+            // Which of the elements an unknown one says nothing of any more, no rule says.
+            if items.iter().any(|&k| self.is_unknown(k)) {
+                self.unstated(BESIDE_UNKNOWN);
+            }
             self.types.spoil(element);
             if !self.in_the_line(line, items, node) {
                 self.unstated(LINE_OF_A_FINDING);
@@ -277,7 +288,7 @@ impl Checker<'_, '_> {
             false => Given::Spoiled(Some(list)),
         };
         if typed {
-            self.no_function(node.given, "E-FUNKTION-02", line);
+            self.no_function(node.given, node.named, "E-FUNKTION-02", line);
         }
         node
     }
@@ -365,11 +376,12 @@ impl Checker<'_, '_> {
                 });
                 Given::Typed(element)
             }
+            Given::Typed(Type::Unknown) => Given::Typed(Type::Unknown),
             Given::Typed(t) => match self.types.as_collection(t) {
                 Some((_, element)) => Given::Typed(element),
                 None => {
                     self.over_a_raster(t);
-                    self.fault("E-TYP-07", line);
+                    self.fault_on(&[t], "E-TYP-07", line);
                     self.apart += 1;
                     Given::Spoiled(None)
                 }
@@ -407,6 +419,7 @@ impl Checker<'_, '_> {
             }
             return;
         };
+        self.delegate_flawed(params, result, got);
         let mut missing = Vec::new();
         let mut likely = Vec::new();
         let mut parts = Vec::new();
@@ -453,7 +466,7 @@ impl Checker<'_, '_> {
             return;
         };
         let code = self.misfit_code(wanted, got);
-        self.fault(code, line);
+        self.fault_on(&[x, y], code, line);
         self.beside_a_unit(x, y);
         // Whether a function that it gives where none is expected is also a finding of the form that
         // stands there (FN-29), no rule says.
@@ -545,6 +558,16 @@ impl Checker<'_, '_> {
         }
         let faults = self.faults.len();
         let gives = self.operation(id, of, args, option, &mut node);
+        // What `filter` gives, it goes over; the others here have a type of their own.
+        let own = matches!(
+            of,
+            Operation::Range
+                | Operation::Bounded
+                | Operation::Filter
+                | Operation::Count
+                | Operation::Any
+                | Operation::All
+        );
         // Whether an argument of the wrong type is a finding beside the wrong number of them, no
         // rule says.
         if !fits {
@@ -562,7 +585,8 @@ impl Checker<'_, '_> {
             && (self.faults.len(), self.torn.len()) == (before.0, before.1)
             && parts.iter().all(has_type);
         node.given = match gives {
-            Some(t) if sound => Given::Typed(t),
+            Some(t) if sound && own => Given::Typed(t),
+            Some(t) if sound => Given::Typed(self.type_of_parts(&parts, t)),
             t => Given::Spoiled(t),
         };
         let after = (self.faults.len(), self.torn.len(), self.findings.len());
@@ -740,7 +764,7 @@ impl Checker<'_, '_> {
                 a.given.any_type()
             }
             Operation::Fold => {
-                let a = a?;
+                let a = self.brought(a?);
                 Self::typed_as(node, a);
                 let start = a.given.any_type();
                 let Some(b) = b else {
@@ -758,7 +782,7 @@ impl Checker<'_, '_> {
                 start
             }
             Operation::Iterate | Operation::IterateAll | Operation::IterateUntil => {
-                let a = a?;
+                let a = self.brought(a?);
                 Self::typed_as(node, a);
                 node.applied |= a.named || self.is_open(a);
                 let index = Given::Typed(int);
@@ -774,8 +798,11 @@ impl Checker<'_, '_> {
                     if c.is_none() {
                         return alone;
                     }
-                    let ends = self.ends_with(args[2]);
-                    self.delegate(id, &[a.given], ends, args[2], &[a]);
+                    let state = match a.given {
+                        Given::Typed(of) => Given::Typed(self.type_of_parts(&args[..2], of)),
+                        given => given,
+                    };
+                    self.delegate(id, &[state], Given::Typed(Type::Bool), args[2], &[a]);
                 } else {
                     self.takes_a_count(line, int, args[1], b);
                     if c.is_none() {
@@ -825,8 +852,11 @@ impl Checker<'_, '_> {
                     self.numbers.settle(group);
                 }
                 let number = Type::Number(group);
+                let of = element.given.any_type();
+                let unknown = of.is_some_and(|of| self.met_unknown(of));
                 let fits = self.takes(line, number, element);
-                if !fits {
+                // Which number it is, nothing has to say where the elements may be unknown.
+                if !fits || unknown {
                     self.numbers.settle(group);
                 }
                 if let Some(option) = option {
@@ -844,33 +874,13 @@ impl Checker<'_, '_> {
                 }
                 // The model takes any number for the elements of what the call of a value gives.
                 node.anchor = node.anchor.filter(|_| !a.applied);
-                element.given.any_type().or(Some(number))
+                match element.given {
+                    // Beside a finding it is some number, whatever the elements are.
+                    Given::Spoiled(Some(Type::Unknown)) => Some(number),
+                    given => given.any_type().or(Some(number)),
+                }
             }
         }
-    }
-
-    /// The type that the condition of an `iterate-until` is expected to give: a `Bool`. One on the GPU
-    /// has its finding (GPU-27, GPU-47).
-    fn ends_with(&mut self, condition: usize) -> Given {
-        let last = match &self.scoped.roles[condition] {
-            Role::Fn { body, .. } => body.last().copied(),
-            _ => None,
-        };
-        let shown = last.filter(|&last| self.scoped.shown_on_the_gpu(last).is_some());
-        let Some(last) = shown.filter(|&last| self.scoped.is_on_top(last)) else {
-            return Given::Typed(Type::Bool);
-        };
-        let given = self.known[last].given;
-        // The model may see that it is a number, and find that too.
-        let texel = given.any_type().map(|of| {
-            let of = self.types.now(of);
-            let texel = self.types.as_raster(of).map_or(of, |(_, texel)| texel);
-            self.types.now(texel)
-        });
-        if texel != Some(Type::Bool) {
-            self.unstated(RASTER_TYPES);
-        }
-        given
     }
 
     /// Whether something else has to fix the type of this expression, or a part of it.
@@ -908,7 +918,7 @@ impl Checker<'_, '_> {
                     self.unstated(COLLECTION_FINDINGS);
                 } else if kinds.holds(Kinds::SEQ) || kinds.is_open() && self.has_a_seq() {
                     open = true;
-                    self.open = Some(self.may_be_a_seq(args[0]));
+                    self.open = Some(MAY_BE_A_SEQ);
                 }
             }
             // Where the text does not show that an aggregate goes over a collection or a raster, the
@@ -926,17 +936,6 @@ impl Checker<'_, '_> {
         // the question NR-89 asks. Beside an open one the model does not always find the first.
         if found && open {
             self.unstated(COLLECTION_FINDINGS);
-        }
-    }
-
-    /// The reason to stop where this collection may be a `Seq` and that counts. Over what lies on the
-    /// GPU that hangs on types that the model does not always know.
-    pub(super) fn may_be_a_seq(&mut self, collection: usize) -> &'static str {
-        let of = self.known[collection].given.any_type();
-        let element = of.map(|of| self.types.innermost(of));
-        match element.is_some_and(|of| self.types.as_raster(of).is_some()) {
-            true => RASTER_TYPES,
-            false => MAY_BE_A_SEQ,
         }
     }
 
@@ -958,23 +957,10 @@ impl Checker<'_, '_> {
 
     /// The kinds each expression can have, as far as the text shows them.
     pub(super) fn kinds(&mut self) -> &[Kinds] {
-        // The model does not always know the type of what lies on the GPU.
-        let mut on_the_gpu = HashSet::new();
-        if self.kinds.is_none() && !self.places.is_empty() {
-            for role in &self.scoped.roles {
-                if let Role::ForEach { body, .. } = role
-                    && let Some(&last) = body.last()
-                    && let Some(of) = self.known[last].given.any_type()
-                    && self.is_raster(of)
-                {
-                    on_the_gpu.insert(last);
-                }
-            }
-        }
         let (known, types) = (&self.known, &self.types);
         let has_a_value = |k: usize| match known[k].given {
-            _ if on_the_gpu.contains(&k) => None,
             Given::Typed(Type::Unit) => Some(false),
+            Given::Typed(Type::Unknown) => None,
             Given::Typed(Type::Var(v)) if types.is_given_up(v) => None,
             Given::Typed(_) => Some(true),
             _ => None,

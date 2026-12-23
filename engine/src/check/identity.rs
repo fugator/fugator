@@ -23,7 +23,7 @@ impl Checker<'_, '_> {
             },
             Type::Id | Type::Unit | Type::Events(_) | Type::Made(_) => false,
             Type::Size(_) | Type::Place(_) | Type::Vector { .. } => false,
-            Type::Rigid(_) | Type::Var(_) => false,
+            Type::Rigid(_) | Type::Var(_) | Type::Unknown => false,
         }
     }
 
@@ -45,6 +45,15 @@ impl Checker<'_, '_> {
         } else if maker == Maker::EventId {
             self.open.get_or_insert(EVENT_IDS);
         } else {
+            let types: Vec<Type> = args.iter().filter_map(|arg| arg.given.any_type()).collect();
+            for &of in &types {
+                if self.seen(of) == Type::Unknown {
+                    return Node {
+                        given: self.over_unknown(&types),
+                        ..all
+                    };
+                }
+            }
             for arg in &args {
                 match self.now(arg.given) {
                     Given::Typed(of @ Type::Var(_)) => {
@@ -75,9 +84,10 @@ impl Checker<'_, '_> {
     }
 
     /// An argument of this type: of another than `hash` mixes, `hash` and `random` make nothing
-    /// (RAND-05), and only the library knows an `Id`.
+    /// (RAND-05), and only the library knows an `Id`. What nobody knows fits (TYPE-06), also where a
+    /// parameter brings it.
     pub(super) fn made_of(&mut self, of: Type, maker: Maker, line: u32) {
-        if self.mixes(of) || matches!(of, Type::Var(_)) {
+        if self.mixes(of) || matches!(of, Type::Var(_) | Type::Unknown) {
             return;
         }
         self.stranger(&[of]);

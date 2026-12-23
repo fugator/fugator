@@ -571,6 +571,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.findings.push(finding("E-NAME-04", line));
         }
         if core {
+            self.core_names.insert(name);
             return;
         }
         let (before, methods) = self.namings.entry(name).or_default();
@@ -663,11 +664,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 bracket: Bracket::Round,
                 children,
             } => children,
-            Item::Seq {
-                bracket: Bracket::Square,
-                ..
-            } => return no_type(reading),
-            Item::Seq { .. } => return Err(part::MAPS),
+            Item::Seq { .. } => return no_type(reading),
         };
         let head = children.first().and_then(|&k| self.leaf(k)).unwrap_or("");
         if let ("List", &[_, of]) = (head, children.as_slice()) {
