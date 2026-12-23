@@ -2,7 +2,7 @@
 (use core time show input media)
 
 (Timecode tc :source :ltc :fps 25 :on-loss :freewheel)
-(Media    film :file "assets/film.hap")
+(Video    film :file "assets/film.hap")
 (Timeline Stueck :clock tc :length 00:03:00:00
   (Track bild :kind :media (Clip film :at 00:00:00:00))
   (Track wind (Key 00:00:00:00 0.0) (Key 00:02:00:00 1.0)))

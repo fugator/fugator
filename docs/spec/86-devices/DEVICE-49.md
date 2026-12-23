@@ -5,7 +5,6 @@ title: "Kein Gerät, nach dem man fragen kann"
 status: decided
 decisions:
   - "[[ADR-0124]]"
-  - "[[ADR-0133]]"
 diagnostic: E-GERAET-03
 ---
 # DEVICE-49 Kein Gerät, nach dem man fragen kann

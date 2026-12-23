@@ -28,6 +28,24 @@ Satz N53 zu E18 Regel 2 ([[ADR-0124]]). Nur was sich ändert, beginnt neu. Eine 
 ['true', 'true']
 ```
 
+Eine Quelle aus einer Datei behält ihren Inhalt, solange sie dieselbe Datei als dasselbe liest ([[ADR-0133]], Z7); ist die Datei oder der Typ ein anderer, ist sie eine neue Quelle, und was in der Datei steht, sagt erst das Drehbuch:
+
+```pycon
+>>> def after_swap(before, after, lines):
+...     s = begin(read(before), {}, text=before + lines)
+...     while s.done['main'] < 2:
+...         next_instant(s.islands, s.cells, s.done)
+...     s = SWAPS[0](s, read(after), False)
+...     return [show_value(v) for _ in range(6) for n, v, e in next_instant(s.islands, s.cells, s.done) if n == 'main'][:2]
+>>> datei = '(File a :file "a.json" :type Int :else 1 :watch true)\n'
+>>> after_swap(datei + '(file a)', datei.replace(':else 1', ':else 2') + '(+ 0 (file a))', '\n;; @ 0 a 7')
+['7', '7']
+>>> after_swap(datei + '(file a)', datei.replace('a.json', 'b.json') + '(file a)', '\n;; @ 0 a 7')
+['1', '1']
+>>> after_swap(datei + '(file a)', datei.replace('Int', 'Float').replace('1 ', '1.5 ') + '(file a)', '\n;; @ 0 a 7')
+['1.5', '1.5']
+```
+
 ## Modell
 
 ```python
