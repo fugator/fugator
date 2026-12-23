@@ -5,12 +5,13 @@ title: "Was `Ord` von selbst hat"
 status: decided
 decisions:
   - "[[ADR-0112]]"
+  - "[[ADR-0133]]"
 ---
 # IFACE-21 Was `Ord` von selbst hat
 
-> `Int`, `Float`, `String`, `ShowTime` und `Duration` haben `Ord` von selbst.
+> `Int`, `Float`, `String`, `ShowTime`, `Duration`, `WallTime`, `Date` und `TimeOfDay` haben `Ord` von selbst.
 
-Satz N51 zu P11 ([[ADR-0112]]). `min`, `max` und `clamp` nehmen, was `<` nimmt ([[LIB-14]]).
+Satz N51 zu P11 ([[ADR-0112]]), um die drei Typen von [[TIME-35]] länger ([[ADR-0133]]). `min`, `max` und `clamp` nehmen, was `<` nimmt ([[LIB-14]]).
 
 ```fuga clean value=true
 (< 1 2)
@@ -49,8 +50,12 @@ Ein Typparameter mit `(Ord t)` nimmt jeden davon:
 (groesste true false)
 ```
 
+```fuga clean value=18:30:00
+(max 08:00 18:30)
+```
+
 ## Modell
 
 ```python
-HAS['Ord'].append(lambda whole, node, t: True if whole in (INT, FLOAT, STRING) else None)    # the times: LIB-35
+HAS['Ord'].append(lambda whole, node, t: True if whole in (INT, FLOAT, STRING) else None)    # the times: LIB-35, TIME-35
 ```

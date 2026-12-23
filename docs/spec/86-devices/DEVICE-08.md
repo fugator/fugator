@@ -5,13 +5,14 @@ title: "Welche Typen ein Eintrag von OscIn hat"
 status: decided
 decisions:
   - "[[ADR-0124]]"
+  - "[[ADR-0133]]"
 diagnostic: E-GERAET-02
 ---
 # DEVICE-08 Welche Typen ein Eintrag von OscIn hat
 
-> Der Typ eines Eintrags von `OscIn` ist `Float`, `Int`, `Bool`, `String`, ein Vektor, `Color`, ein Record mit solchen Feldern, eine Liste davon oder `(Events t)`, wobei `t` einer dieser Typen, `Unit` oder ein Enum mit solchen Feldern ist; ein anderer ist `E-GERAET-02`.
+> Der Typ eines Eintrags von `OscIn` ist `Float`, `Int`, `Bool`, `String`, `WallTime`, `Date`, `TimeOfDay`, ein Vektor, `Color`, ein Record mit solchen Feldern, eine Liste davon oder `(Events t)`, wobei `t` einer dieser Typen, `Unit` oder ein Enum mit solchen Feldern ist; ein anderer ist `E-GERAET-02`.
 
-Satz N8 zu P1 ([[ADR-0124]]). Ein Argument einer Nachricht ist eine Zahl, ein Text oder ein Wahrheitswert; ein Bild oder eine Funktion kommt nicht über OSC.
+Satz N8 zu P1 ([[ADR-0124]]), mit den drei Typen für Uhrzeit und Datum aus F4 ([[ADR-0133]]). Ein Argument einer Nachricht ist eine Zahl, ein Text oder ein Wahrheitswert; ein Bild oder eine Funktion kommt nicht über OSC.
 
 ```fuga clean value=0.5
 (defrecord Person (id Int) (pos Vec2))
@@ -20,6 +21,11 @@ Satz N8 zu P1 ([[ADR-0124]]). Ein Argument einer Nachricht ist eine Zahl, ein Te
   (farbe Color :init (rgb 0.0 0.0 0.0)) (wer Person :init (Person :id 0 :pos (vec2 0.0 0.0))) (leute (List Person) :init (list Person))
   (go (Events Unit)) (op (Events Befehl)) (werte (Events (List Float)))])
 (port a x)
+```
+```fuga clean value=0
+(defrecord Messung (zeit WallTime) (temp Float))
+(OscIn a :port 9000 :out [(messung (Events Messung)) (tag Date :init 2026-01-01) (um TimeOfDay :init 18:00)])
+(count (port a messung))
 ```
 ```fuga finding=E-GERAET-02@1
 (OscIn a :port 9000 :out [(bild (Texture Color) :init 0)])
@@ -72,6 +78,7 @@ Eine Zeitspanne und eine Kamera kommen auch nicht über OSC:
 
 ```python
 ONE_VALUE = ('Float', 'Int', 'Bool', 'String')
+ONE_ARGUMENT = (*ONE_VALUE, *CALENDAR)       # what one argument of a message or a word of a line fills
 NUMBERS = {'Vec2': (2, 'Float'), 'Vec3': (3, 'Float'), 'IVec2': (2, 'Int'), 'IVec3': (3, 'Int'), 'Color': (4, 'Float')}
 
 
@@ -81,7 +88,7 @@ def for_a_message(typ, found, lists=True, inside=()):
     name = text_of(typ)
     if name in found.records:
         return name in inside or every_of(for_a_message(f[1], found, True, inside + (name,)) for f in found.records[name][1])
-    if name in ONE_VALUE or name in NUMBERS:
+    if name in ONE_ARGUMENT or name in NUMBERS:
         return True
     if is_call(typ) and typ.items[0].text == 'List' and len(typ.items) == 2:
         return lists and for_a_message(typ.items[1], found, False, inside)

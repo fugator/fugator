@@ -296,15 +296,15 @@ def named_after(node, *words):
             if text_of(x) in words}
 
 
-ASKS = ('port', 'control', 'stored', 'fired?', 'Save', 'output', 'ok?', 'ready?', 'age')     # whose first word names an island or a declaration
+ASKS = ('port', 'control', 'stored', 'fired?', 'Save', 'output', 'ok?', 'ready?', 'age', 'texture', 'audio', 'file', 'ended?', 'duration')     # whose first word names an island or a declaration
 
 
 def unique_refs(node, taken=()):
     """The places under a form, counted from the form, where a word names an island or a declaration and nothing else:
-    what one of ASKS reads, saves or gives out to, also as (port show c), and after :from and :to in the head of an
-    island (MOD-14, MOD-21).
+    what one of ASKS reads, saves or gives out to, also as (port show c) and with the prefix of a module of the library,
+    and after :from and :to in the head of an island (MOD-14, MOD-21).
     taken: the names of definitions the module sees; one of them is no form (DEFOP-08)."""
-    if is_call(node) and node.items[0].text in ASKS and node.items[0].text not in taken:
+    if is_call(node) and node.items[0].text.rpartition('/')[2] in ASKS and node.items[0].text not in taken:
         return {(2,) if is_form(node, 'port') and [text_of(x) for x in node.items[1:2]] == ['show'] else (1,)}
     return named_after(node, ':from', ':to') if is_form(node, 'defisland') else set()
 
@@ -332,9 +332,16 @@ def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()
     taken = taken | names_bound(node)
     own = kept(node, taken)
     skip, refs, goals = set(skip) | own, set(refs) | unique_refs(node, taken), own & targets(node)
-    return Seq(node.open, tuple(keep(item, place + (i,), True) if (i,) in goals and isinstance(item, Atom) else
-                                renamed(item, place + (i,), rename, keep, taken, {p[1:] for p in skip if p[:1] == (i,)},
-                                        {p[1:] for p in refs if p[:1] == (i,)}) for i, item in enumerate(node.items)), node.line)
+    counts = is_form(node, 'count') and 'count' not in taken        # maybe the pictures of a folder (FILE-30)
+
+    def read(i, item):
+        here = place + (i,)
+        if (i,) in goals and isinstance(item, Atom):
+            return keep(item, here, True)
+        if counts and i == 1 and isinstance(item, Atom) and is_prefixed(item.text) and keep(item, here) is not item:
+            return keep(item, here)
+        return renamed(item, here, rename, keep, taken, {p[1:] for p in skip if p[:1] == (i,)}, {p[1:] for p in refs if p[:1] == (i,)})
+    return Seq(node.open, tuple(read(i, item) for i, item in enumerate(node.items)), node.line)
 
 
 def from_show(node):
@@ -386,7 +393,8 @@ def in_names(s, m, program, forced):
             return Atom(name + dot + entry, atom.line)
         forced.append(('E-NAME-07', place, atom.text, m))
         return atom
-    return rename, keep, {*s.own, *s.brought}
+    prefixed = {f'{x}/{n}' for x, u in s.prefixed.items() if u is not None for n in public(u)}
+    return rename, keep, {*s.own, *s.brought, *prefixed}
 
 
 NAMELESS = []             # functions(defop, owned) -> True for a defop whose name is no name, so that no rule of this chapter holds for it (84-own-signs); owned(word) says whether a word for a type means a record or an enum of the program
@@ -588,7 +596,9 @@ def meant_here(place, word, facts):
 
 
 def names_unique(place, facts):
-    """Does the word at this place name an island or a declaration?"""
+    """Does the word at this place name an island or a declaration, also a folder of pictures after count (FILE-30)?"""
+    if any(n.path + (1,) == place for n in facts.notes.get('file-reads', [])):
+        return True
     above = [(node_at(facts, place[:-d]), place[-d:]) for d in (1, 3) if len(place) > d]
     return any(p in unique_refs(node) | from_show(node) | targets(node) for node, p in above)
 

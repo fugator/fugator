@@ -5,7 +5,7 @@
   (Output links   :display 2)                    ; 1920 x 1080, linke Hälfte der Wand
   (Output rechts  :display 3)                    ; 1920 x 1080, rechte Hälfte der Wand
   (Output wuerfel :display 4))                   ; 1280 x 800, auf den Würfel vor der Wand
-(Video film :file "wand-3552x1080.mov" :loop true)
+(Video film :file "wand-3552x1080.mov" :loop true :size :original)
 
 (Control ueberlappung :default 0.15 :range [0.0 0.3])   ; Anteil eines Beamers an der Naht
 (Control ecken-a :default [0.10 0.20 0.48 0.12 0.50 0.90 0.12 0.80])   ; Seite A im Bild des Würfelbeamers

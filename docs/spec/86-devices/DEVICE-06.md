@@ -39,6 +39,8 @@ def filled_from_text(entry, word):
     """A word of a line as the value of an entry; None where it does not fit."""
     if text_of(carried(entry)) == 'String':
         return word
+    if text_of(carried(entry)) in CALENDAR:
+        return as_time(word, text_of(carried(entry)))
     if '_' in word or not word.isascii():                  # Python reads 1_0 and digits of other scripts as a number
         return None
     try:

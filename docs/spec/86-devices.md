@@ -276,6 +276,8 @@ Was der Host aus einer Nachricht macht, zeigt `delivered`: Aus der Adresse und d
 
 ![[DEVICE-13]]
 
+![[DEVICE-96]]
+
 ![[DEVICE-41]]
 
 ![[DEVICE-04]]
@@ -313,27 +315,7 @@ Was der Host aus einer Nachricht macht, zeigt `delivered`: Aus der Adresse und d
 
 ### MIDI, Taster, Tasten und Finger
 
-Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definitionen eines Programms. Definiert ein Programm einen Typ oder einen Fall gleichen Namens, meint der Name den eigenen ([[MOD-05]]), und an einem Gerät zählt der aus der Bibliothek.
-
-```python
-def of_the_library(module, text):
-    """Records and enums of a module of the library, written as a program writes them (LIBRARY_DEFINITIONS in 56-records)."""
-    names = []
-    for tree in read(text):
-        LIBRARY_DEFINITIONS.append(tree)
-        names.append(tree.items[1].text)
-        if tree.items[0].text == 'defrecord':
-            builds = {tree.items[1].text: build_record}
-        else:
-            builds = {c.items[0].text: build_case for c in tree.items[2:]}
-        for name, build in builds.items():
-            library_calls(name)
-            TYPERS[name] = lambda node, t, build=build: build(node.items[0].text, node, t)
-            BARE[name] = lambda node, t: bare_name(node.text, t.use_at[node.path], t, f'{node.text} steht ohne Klammern')
-            names.append(name)
-    LIBRARY_MODULES[module].update(names)
-    LIBRARY_NAMES.extend(names)
-```
+Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definitionen eines Programms (`of_the_library` in [[73-library]]). Definiert ein Programm einen Typ oder einen Fall gleichen Namens, meint der Name den eigenen ([[MOD-05]]), und an einem Gerät zählt der aus der Bibliothek.
 
 ![[DEVICE-38]]
 
@@ -422,9 +404,12 @@ def last_arrived(turn, device, port):
 
 
 def since_heard(turn, device):
-    """How long ago the device sent its last message, at the time of the tick; None before the first."""
+    """How long ago the device sent its last message, at the time of the tick; None before the first. A source from a
+    file that was loaded when the run began has sent it then (FILE-70, FILE-71)."""
     last = last_arrived(turn, device, HEARD)
-    return None if last is None else turn.clock.time(turn.k) - last.message.sent
+    if last is None:
+        return turn.clock.time(turn.k) if device in turn.islands.loaded else None
+    return turn.clock.time(turn.k) - last.message.sent
 ```
 
 ```fuga clean open=signatures
@@ -579,6 +564,9 @@ Ein Gerät eines Moduls, das `use` nicht bringt, ist `E-NAME-07` ([[MOD-14]]), a
 Welche Ausgänge und Geräte ein Programm hat, steht bei den Köpfen (`Sink` in [[61-ports]]); dass ein Ziel zu `output` oder `send` passt, sagen [[PORT-48]] und [[PORT-49]]. Was die Ticks an ein Ziel geben, legt `gave` mit der Zeit des Ticks ab, auch was eine Island an einen Ausgang mit `:to` sendet ([[PORT-45]]). Aus dieser Folge rechnen die Funktionen unten, was man sieht, hört und am Kabel misst.
 
 ```python
+AT_BEGIN = []             # the kinds of device to which a message goes with the time at which its tick began (87-files)
+
+
 def gave(islands, name, k, effects):
     """What a tick gave to outputs for a picture, sound and light and to devices that take messages."""
     head = islands.heads.get(name)
@@ -586,7 +574,9 @@ def gave(islands, name, k, effects):
     for port, value, line in effects:
         target = str(port) if isinstance(port, Shown) or port not in own else text_of(own[port]) if own[port] is not None else None
         if target in islands.heads.sinks:
-            islands.given.setdefault(target, []).append((islands.clock(name).time(k), value))
+            sink, clock = islands.heads.sinks[target], islands.clock(name)
+            begins = sink.node is not None and sink.node.items[0].text in AT_BEGIN
+            islands.given.setdefault(target, []).append((clock.begins(k) if begins else clock.time(k), value))
 
 
 TOLD.append(gave)
@@ -665,6 +655,45 @@ Hier gibt `a` über `:to` an die Lampe aus und `main` sendet eine Zeile; ein Aus
 ![[DEVICE-71]]
 
 ### Ton
+
+Eine Island, die Samples rechnet, gibt sie selbst aus. In `main` und in jeder anderen Island gibt ein Programm den Ton eines Films oder einer Datei als Ganzes aus: `(audio q t)` ist dort ein Wert vom Typ `Audio` ([[FILE-19]]), eine Reihe von Stimmen. Jede sagt, welcher Ton ab welcher Stelle wie laut klingt; der Host spielt sie ([[87-files]]). In einem Beispiel steht ein solcher Wert als `Ton[0.5*film@1.0|gong@0.0]`: der Film ab 1 s halb so laut und der Gong von Anfang an; Stille ist `Ton[]`. Rechnen, Stille und Lautstärke sagen [[FILE-20]] bis [[FILE-23]].
+
+```python
+@dataclass(frozen=True)
+class Voice:
+    """One sound that the host plays: of which film or sound, from which time in it, how loud, and which audio of the text, in which call and for which element, gives it."""
+    name: str
+    t: int                # in units since its beginning
+    factor: float
+    call: object
+
+    def __str__(self):
+        return (f'{show_value(self.factor)}*' if self.factor != 1.0 else '') + f'{self.name}@{show_value(in_seconds(Duration(self.t)))}'
+
+
+@dataclass(frozen=True)
+class Audio:
+    """A value of the type Audio: the voices that sound together, none for silence."""
+    voices: tuple = ()
+
+    def __str__(self):
+        return f"Ton[{'|'.join(str(v) for v in self.voices)}]"
+
+
+AUDIO = Con('Audio')
+LIBRARY_TYPES['Audio'] = AUDIO
+HOLDS['Audio'] = lambda value, args, holds: isinstance(value, Audio)
+
+
+def sound_where(node, t):
+    """The type of audio and silence where they stand (FILE-19): Audio; where an island that computes samples reaches them,
+    a type of the box sound-types, and the model stops."""
+    for name, places in islands_reaching(t.facts):
+        if sample_clocked(name, t.facts) and any(lies_in(node.path, p) for p in places):
+            leave_open(t.facts, 'sound-types', f'{text_of(node)} in Zeile {node.line}')
+            return ANY
+    return AUDIO
+```
 
 ![[DEVICE-76]]
 

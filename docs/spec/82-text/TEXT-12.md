@@ -70,6 +70,6 @@ def eval_format(node, env, run):
     out = parts[0]
     for how, text in zip(parts[1::2], parts[2::2]):
         value = next(values)
-        out += (shown(value) if not how else fixed(value, int(how[1])) if how[0] == '.' else padded(value, int(how[1]))) + text
+        out += (shown(value, run) if not how else fixed(value, int(how[1])) if how[0] == '.' else padded(value, int(how[1]))) + text
     return out
 ```

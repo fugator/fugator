@@ -24,7 +24,11 @@ Satz N13 zu P2 ([[ADR-0124]]). Viele Sender schicken `1` statt `1.0` und kennen 
 
 ```python
 def as_kind(arg, name):
-    """An argument as a Float, Int, Bool or String; None where it does not fit."""
+    """An argument as a value of this type; None where it does not fit."""
+    if name in CALENDAR:
+        return as_time(arg, name)
+    if isinstance(arg, Single):
+        arg = float(arg)
     if name == 'Float' and type(arg) in (int, float):
         return finite_single(arg)
     if name == 'Bool' and type(arg) in (bool, int, float) and arg in (0, 1):

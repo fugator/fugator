@@ -65,17 +65,18 @@ Zwei Drücke geben zwei Nachrichten, auch in einem Tick:
 ## Modell
 
 ```python
-MESSAGES = {'OscOut': ('OscMessage',), 'Serial': ('String',), 'MidiOut': ('NoteEvent', 'ControlChange')}
+MESSAGES = {'OscOut': ('OscMessage',), 'Serial': ('String',), 'MidiOut': ('NoteEvent', 'ControlChange')}     # kind -> the types it takes, or function(declaration) -> them, none where its declaration has a finding
 
 
 def for_a_device(sink, value, got, t):
     """A message has a type its device takes."""
-    kind = sink.node.items[0].text
+    types = MESSAGES[sink.node.items[0].text]
+    types = types(sink.node) if callable(types) else types
 
     def check():
         typ = seen(got, t)
-        if typ != ANY and show_type(typ) not in MESSAGES[kind]:
-            t.report('E-TYP-09', t.origin(value).line, f'{given_name(sink.node)} nimmt {" oder ".join(MESSAGES[kind])}, nicht {show_type(typ)}')
+        if types and typ != ANY and show_type(typ) not in types:
+            t.report('E-TYP-09', t.origin(value).line, f'{given_name(sink.node)} nimmt {" oder ".join(types)}, nicht {show_type(typ)}')
     t.known(got, check)
 
 
