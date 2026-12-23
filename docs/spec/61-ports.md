@@ -729,7 +729,7 @@ def has_events(node, facts, heads, seen=()):
         return either([has_events(x, facts, heads, seen) for x in node.items[2:]])
     if head == 'let':
         return has_events(node.items[-1], facts, heads, seen)
-    if head in ('count', 'control') or not is_call(node):
+    if head in ('count', 'control', 'gather') or not is_call(node):
         return False
     return False if all(has_events(x, facts, heads, seen) is False for x in node.items[1:]) else None
 
@@ -1112,7 +1112,7 @@ BEGUN = []                # functions(islands, text) told when the islands of a 
 
 def turn_of(islands, name, k, body):
     clock, head = islands.clock(name), islands.heads.get(name)
-    return Turn(name, k, clock, tick_dt_of(clock, k, head is not None and is_exact(head)), body, head, islands)
+    return Turn(name, k, clock, tick_dt_of(clock, k, head), body, head, islands)
 
 
 def compute(islands, name, k, cells, size=None):

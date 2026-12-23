@@ -286,6 +286,8 @@ def binder(s, name, p, old, new):
     """The spot of B that binds this name as this form or branch of A does, both by these names of the two bodies."""
     key = next(k for k, places in old.items() if s.node.path in places and k[2] == name)
     there = new.get(found(key, old, new), ())            # by its Stelle or its name (SWAP-08, SWAP-10)
+    if there and nested(old, key) != nested(new, found(key, old, new)):
+        open_question('NR-124', 'der Swap ändert, wie viele hold-when ineinander stehen')
     if len(old[key]) == len(there) == 1:
         return p.new.at[there[0]]
     if head_of(s.node) == 'let':
@@ -320,10 +322,20 @@ def partner(s, name, p):
     return there if there and (name != ':time' or name in xfade_parts(there.node)[1]) else None    # without :time it holds none
 
 
+def nested(names, key):
+    """The names of the hold-when in the same binding or in this one: each says how many others stand around it (REWRITE-03)."""
+    return {k[2] for k in names if k[1] in key[1:] and HELD in k[2]}
+
+
+CELL_TYPES = {}           # name of a cell that no program can bind -> function(node, side): the type of what it holds; later chapters add theirs
+
+
 def cell_type(cell, side):
     """The type of what a cell holds: that of the form where the cell has no name, for the weights behind :time that of
     what the xfade looks at, else that of the name; None for a bit."""
     place, name = site(cell), cell[1]
+    if name in CELL_TYPES:
+        return CELL_TYPES[name](side.nodes[place], side)
     if name == ':time':
         return side.types[side.nodes[place].items[1].path]
     if name is None or name == head_of(side.nodes.get(place)) == 'retain':
@@ -352,6 +364,8 @@ def bound_value(node, name):
 ![[SWAP-20]]
 
 ![[NR-60]]
+
+![[NR-124]]
 
 ![[SWAP-09]]
 

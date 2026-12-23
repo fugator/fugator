@@ -598,10 +598,10 @@ ValueError: Zeile 4: (zaehle) liest, hat Zustand oder wirkt und ist kein Wert de
 Traceback (most recent call last):
     ...
 ValueError: Zeile 3: (+ 1.0 true) hat den Befund E-TYP-09 und ist kein Wert des Drehbuchs
->>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c (smooth 1.0)', 'main', 2)
+>>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c (no-such-op 1.0)', 'main', 2)
 Traceback (most recent call last):
     ...
-NotModelled: library: Operator smooth in Zeile 3
+NotModelled: library: Operator no-such-op in Zeile 3
 ```
 
 Was der Prüfer im Programm selbst offen lässt, hält an keinem Wert des Drehbuchs an; den Lauf hält es erst an, wo er es erreicht:
