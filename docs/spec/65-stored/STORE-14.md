@@ -34,6 +34,15 @@ Aus Z1 ([[ADR-0074]], Satz N14). Die Befunde gibt der Prüfer wie jeden anderen 
 (+ (stored f) 1.0)
 ```
 
+Den Typ eines Rasters kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]); neben einem `:else`, das kein Raster derselben Art ist, hält das Modell an, auch an einem Wert auf der GPU, den kein `readback` geholt hat ([[GPU-11]]):
+
+```fuga clean open=raster-signatures
+(Stored n :type Float :else 0.0)
+(let [r (generate (vox 2 1 1) (fn [p] 1.0))]
+  (Save n (mean r :else 0.0))
+  (stored n))
+```
+
 ## Modell
 
 `declare_stored` liest vor dem Rest des Programms den Typ jedes `Stored` aus seinem `:type`; einen Funktionstyp meldet es nach [[STORE-08]], `Events` nach [[STORE-07]], und an beiden Stellen gilt danach jeder Typ, damit kein zweiter Befund folgt.
@@ -55,6 +64,7 @@ def declare_stored(t):
         kinds.setdefault(name, typ)
         if option(pairs, ':else') is not None:
             t.expect(typ, type_of(option(pairs, ':else'), t), node.line, f':else des Stored {name}')
+            t.facts.notes.setdefault('stored-elses', {}).setdefault(name, [option(pairs, ':else')])
 
 
 DEFINE.append(declare_stored)

@@ -34,6 +34,29 @@ An zwei Ausgänge darf `main` verschiedene Typen senden:
 (send true -> show)
 ```
 
+Den Typ eines Rasters kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]). Neben einer Zahl oder einem Raster anderer Art hält das Modell darum an, auch an einem Wert auf der GPU:
+
+```fuga clean open=raster-signatures
+(let [r (generate (vox 2 1 1) (fn [p] 1.0))]
+  (send 1.0 -> p)
+  (send r -> p))
+```
+
+```fuga clean open=raster-signatures
+(let [r (generate (vox 2 1 1) (fn [p] 1.0))]
+  (send (mean r :else 0.0) -> p)
+  (send 1.0 -> p))
+```
+
+Zeigt der Text zwei Raster derselben Art, rechnet es; allein geht jedes hinaus, wie es ist ([[PORT-34]]):
+
+```fuga clean value=() effects=2x1x1[1.0;1.0]->p;2x1x1[2.0;2.0]->p;gpu[1.0]->q ticks=1
+(let [r (generate (vox 2 1 1) (fn [p] 1.0))]
+  (send r -> p)
+  (send (generate (vox 2 1 1) (fn [p] 2.0)) -> p)
+  (send (mean r :else 0.0) -> q))
+```
+
 ## Modell
 
 ```python
@@ -41,6 +64,8 @@ def main_port_type(node, got, t):
     """The type a send gives to an output of main: the type of the sends before it (PORT-34, PORT-35)."""
     if any(n is node for n in t.facts.notes.get('main-targets', [])):
         target = node.items[3].text
-        want = t.facts.notes.setdefault('main-port-types', {}).setdefault(target, got)
+        first, want = t.facts.notes.setdefault('main-port-types', {}).setdefault(target, (node, got))
         t.expect(want, got, node.line, f'was main an {target} sendet')
+        if first is not node:
+            t.unknown_beside([first.items[1], node.items[1]], node.line, f'was main an {target} sendet')
 ```
