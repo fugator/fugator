@@ -1,4 +1,4 @@
-# Scratch, never to be merged: engine/gpu/ of the branch of #391 on Linux and Windows, as engine-gpu.yml runs it, and
+# Scratch, never to be merged: engine/gpu/ of the branch of #392 on Linux and Windows, as engine-gpu.yml runs it, and
 # random programs beside it.
 name: gpu-probe
 on:
@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: d5b50ca77d8844e565166e69d6ae42c097145ba1
+          ref: 52896327f94bd24356e6e83b897fdf6c040c4042
           fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
@@ -35,14 +35,14 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        what: [compare, random, g, often]
+        what: [compare, whole]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: d5b50ca77d8844e565166e69d6ae42c097145ba1
+          ref: 52896327f94bd24356e6e83b897fdf6c040c4042
           path: branch
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers
@@ -51,23 +51,20 @@ jobs:
         with:
           name: programs
           path: ${{ runner.temp }}
-      - run: cp branch/engine/rust-toolchain.toml probe/flatgpu/
       - if: matrix.what == 'compare'
         run: |
           cd branch/engine/gpu
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --release --locked -- --nocapture
           cargo run --release --locked --bin compare -- "$RUNNER_TEMP/programs.jsonl"
-      - if: matrix.what == 'random'
+      - if: matrix.what == 'whole'
+        env:
+          PYTHONUTF8: '1'
         run: |
-          python3 probe/gen3.py 80 16000 > "$RUNNER_TEMP/random.txt" || python probe/gen3.py 80 16000 > "$RUNNER_TEMP/random.txt"
-          cd probe/flatgpu && cargo run --release < "$RUNNER_TEMP/random.txt"
-      - if: matrix.what == 'g'
-        run: cd probe/flatgpu && cargo run --release < ../g.txt
-      - if: matrix.what == 'often'
-        run: |
+          for seed in 101 102 103 104 105 106 107 108; do
+            python probe/gen5.py $seed 2500 .02 | python probe/asjson.py > "$RUNNER_TEMP/$seed.jsonl"
+          done
+          cat "$RUNNER_TEMP"/10?.jsonl > "$RUNNER_TEMP/whole.jsonl"
+          wc -l "$RUNNER_TEMP/whole.jsonl"
           cd branch/engine/gpu
-          cargo test --release --locked --no-run
-          died=0
-          for k in $(seq 60); do cargo test --release --locked > out.txt 2>&1 || { died=$((died+1)); echo "== $k died"; tail -8 out.txt | cut -c1-600; }; done
-          echo "DIED $died of 60"
+          cargo run --release --locked --bin compare -- "$RUNNER_TEMP/whole.jsonl"
