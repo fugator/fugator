@@ -43,6 +43,15 @@ Ein Record aus Rastern, wie `draw` ihn gibt ([[DRAW-38]]), ist ein Ziel wie ein 
 '(:art 2x2[(Leer);(Leer)|(Leer);(Leer)] :lage 2x2[(1.0 1.0);(0.4921875 0.43359375)|(0.4921875 0.43359375);(0.0 0.0)])'
 ```
 
+Ein Raster aus Records ist auch ein Record aus Rastern ([[RASTER-08]]) und bleibt als Ziel, was es ist, auch mit einem einzigen Texel und einem einzigen Feld, hier 6 von 16 Probepunkten 1.0 über 0.5:
+
+```pycon
+>>> picture('''(defrecord K (a Float))
+... (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into (generate (rel 1.0) (fn [p] (K :a 0.5)))
+...   :blend :replace :fragment (fn [f i] (K :a 1.0)))''', 1, 1)
+'1x1[(K :a 0.6875)]'
+```
+
 In ein Raster aus `Float` mischt `:fragment` nur eine `Float`; eine `Color` dort ist `E-ZEICHNEN-08` ([[DRAW-93]]):
 
 ```fuga finding=E-ZEICHNEN-08@1 size=2x2

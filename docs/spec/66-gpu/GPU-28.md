@@ -76,6 +76,11 @@ Welche Felder der Parameter eines `fn` hat, den niemand aufruft, weiß der Prüf
   1)
 ```
 
+```fuga clean value=1 size=2x1
+(let [f (fn [m] (generate (rel 1.0) (fn [p] (let [y m.x] 1.0))))]
+  1)
+```
+
 Eine Animation als Feld ist ebenso ein Feld wechselnder Größe ([[ANIM-24]], [[ADR-0105]]).
 
 ## Modell

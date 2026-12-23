@@ -471,6 +471,12 @@ Was `readback` liest, prüft der Prüfer wie jeden Ausdruck. Den Typ des Startwe
 (readback (+ 1 true) 0.0)
 ```
 
+Auch was als vierte Angabe dasteht, prüft er; was es bedeutet, sagt kein Text, und dort hält das Modell an:
+
+```fuga finding=E-TYP-09@1 open=raster-signatures size=2x1
+(readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 (+ 1 true))
+```
+
 ```fuga finding=E-TYP-09@1 size=2x1 ticks=2
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) [] :latest)
 ```
