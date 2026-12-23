@@ -747,14 +747,12 @@ def settle(t):
     t.give_up(*under, *alone)                             # what the checker does not know there may fix them (FIND-04, FIND-13)
     for first in NUMBERS:
         first(t)
+    numbers_are_int([v for node, v in t.literals], t)
     for node, v in t.literals:
-        if isinstance(resolved(v), Var):
-            unify(v, INT, t.trail)
         if resolved(v) == FLOAT:
             literal_finite(node, t.facts)
         if resolved(v) == INT and not INT_MIN <= integer(node.text) <= INT_MAX:
             t.report('E-TYP-09', node.line, f'das Literal {node.text} ist ein Int außerhalb von -2147483648 bis 2147483647')    # NUM-12, NUM-19
-    waiting(t)
     unused(t)
     t.next = t.starts | {node.path: whole(own, t) for node, own, cell, written in t.cells if settled(seen(own, t))}
     for node, own, cell, written in t.cells:
@@ -765,6 +763,14 @@ def settle(t):
         t.give_up(cell)
     for path, typ in t.types.items():
         still_open(path, typ, t)
+
+
+def numbers_are_int(types, t):
+    """Where nothing else fixes what stands for a number, it is an Int (NUM-08), and the checks that waited for it run."""
+    for typ in types:
+        if isinstance(seen(typ, t), Var) and seen(typ, t).number:
+            unify(typ, INT, t.trail)
+    waiting(t)
 
 
 def still_open(path, typ, t):
@@ -1150,10 +1156,9 @@ def type_prev(node, t):
             t.met.add(b)
     waiting(t)
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
+        numbers_are_int([v for n, v in t.literals if lies_in(n.path, start.path)], t)
         for v in open_vars(own):
-            if v.number:
-                unify(v, INT, t.trail)                    # a number literal without a point is an Int here (PREV-08)
-            elif not has_function(own):
+            if not has_function(own):
                 t.report('E-TYP-01', left_open(v, t), f'der Startwert {text_of(start)} hat keinen ganzen Typ')
                 unify(v, ANY, t.trail)
     cell = seen(own, t) if closed(own, t) else t.starts.get(node.path) or t.var(node.line)

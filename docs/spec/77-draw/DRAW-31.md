@@ -47,7 +47,7 @@ def slot_bodies(facts):
         for word, value in (parts[1].items() if parts is not None else ()):
             if SLOTS[built_in(node, facts)].get(word) in ('gpu', 'vertex', 'pixel'):
                 e = bound_expression(value, facts) if is_name(value) else None
-                found.append(((value if e is None else e).path, None))
+                found.append(((value if e is None else e).path, None, value.path))
     return found
 
 
