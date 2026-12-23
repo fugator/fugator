@@ -74,7 +74,7 @@ def angle_function(head, x):
     def value(one):
         c, s = circle(fixed(abs(x), one), one)
         return {'cos': c, 'sin': s, 'tan': s * one // c}[head]
-    exact = settled(head, value)
+    exact = exactly_rounded(head, value)
     return exact if head == 'cos' else sign_of(x) * exact
 
 

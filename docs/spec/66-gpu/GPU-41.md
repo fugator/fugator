@@ -145,6 +145,56 @@ Ein String ist ein Wert ([[TYPE-19]]). Im GPU-Körper ist er `E-GPU-04`, ob er d
   (generate (rel 1.0) (fn [p] (if (= s "a") 1.0 2.0))))
 ```
 
+Das gilt auch, wo der Name selbst der Texel ist, und wo ein anderer Typ stehen müsste; dort kommt `E-TYP-09` dazu:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [s "a"]
+  (generate (rel 1.0) (fn [p] s)))
+```
+
+```fuga finding=E-GPU-04@2,E-TYP-09@2 size=2x1
+(let [s "a"]
+  (generate (rel 1.0) (fn [p] (if s 1.0 2.0))))
+```
+
+Was ein Name von außerhalb bei sich rechnet, rechnet dort und nicht im GPU-Körper; der Vergleich zweier Strings hier läuft auf der CPU, und `n` ist 1:
+
+```fuga clean value=2x1[1;1] size=2x1
+(let [n (count (filter [0.5] (fn [x] (= "a" "a"))))]
+  (generate (rel 1.0) (fn [p] n)))
+```
+
+Auch in einem Operator, dessen bloßer Name im GPU-Körper steht: Der Name steht für den `fn`, der den Operator dort aufruft ([[FN-05]]), und der Befund steht am Namen, hier in einem `let` und als Argument; am `let` dazu am Aufruf `(g …)`, der zu ihm führt, wie bei einem `fn` dort:
+
+```fuga finding=E-GPU-04@3,E-GPU-04@4 size=2x1
+(defop pruef [(x Float)] -> Float (if (= "a" "a") x 1.0))
+(generate (rel 1.0) (fn [p]
+  (let [g pruef]
+    (g p.uv.x))))
+```
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defop pruef [(x Float)] -> Float (if (= "a" "a") x 1.0))
+(defop wende [(g (Fn [Float] Float)) (x Float)] -> Float (g x))
+(generate (rel 1.0) (fn [p]
+  (wende pruef p.uv.x)))
+```
+
+Bindet ein `let` außerhalb des GPU-Körpers den Namen, steht der Befund allein am Aufruf im GPU-Körper, auch über einen zweiten Namen und ebenso bei einem `fn`:
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defop pruef [(x Float)] -> Float (if (= "a" "a") x 1.0))
+(let [g pruef
+      h g]
+  (generate (rel 1.0) (fn [p] (h p.uv.x))))
+```
+
+```fuga finding=E-GPU-04@3 size=2x1
+(let [g (fn [x] (if (= "a" "a") x 1.0))
+      h g]
+  (generate (rel 1.0) (fn [p] (h p.uv.x))))
+```
+
 Außerhalb des GPU-Körpers ist er erlaubt:
 
 ```fuga clean value=2x1[1.0;1.0] size=2x1
@@ -298,7 +348,7 @@ def gives_on(node, facts):
         return [] if e is None or not any(lies_in(e.path, b) and lies_in(node.path, b) for b, line in gpu_bodies(facts)) else [e]
     head, args = built_in(node, facts), node.items[1:]
     if head == '|>':
-        return [written_out(node, facts)]
+        return [as_read(node, facts)]
     if head == 'for-each':
         return [c for name, c in each_parts(node)[0]]
     if head in IN_PARENTHESES:
@@ -311,7 +361,7 @@ def steps(facts):
     found, todo = {}, [whole for pipe, whole in facts.notes.get('pipes', [])]
     while todo:
         node = todo.pop()
-        if isinstance(node, Seq) and written_out(node, facts) is node:       # a chain in it is another entry of the list
+        if isinstance(node, Seq) and as_read(node, facts) is node:       # a chain in it is another entry of the list
             found[node.path] = node
             todo += node.items
     return found
@@ -327,7 +377,7 @@ def list_on_the_gpu(facts):
     body or forms there, once. What is made there, GPU-29 reports, and a field, GPU-28."""
     bodies, t = gpu_bodies(facts), typing(facts)
     bounded = {e.path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3
-               for e in (n.items[1], written_out(n.items[1], facts))}
+               for e in (n.items[1], as_read(n.items[1], facts))}
 
     def loose(node):
         """The lines at which a list of no fixed length stands here, however it came here."""
@@ -344,9 +394,9 @@ def list_on_the_gpu(facts):
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
     strings = set()
-    for path, typ in typing(facts).types.items():
+    for path in t.types:
         for body, line in bodies:
-            if lies_in(path, body) and resolved(typ) == STRING:
+            if lies_in(path, body) and final_type(node_at(facts, path), t) == STRING:
                 strings.add(node_at(facts, path).line if line is None else line)
     for line in sorted(strings):
         yield Finding('E-GPU-04', line, 'ein String im GPU-Körper')

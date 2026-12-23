@@ -295,27 +295,31 @@ Bindet ein `let` den Namen, liegt die Zelle dort:
 
 ### Der Hinweis zu `tick-dt` und `tick-rate`
 
-Wird ein `fn` im Körper eines `every-when` aufgerufen, in dem er nicht steht, gibt `check` den Hinweis `W-HINWEIS-03`, wenn er `tick-dt` oder `tick-rate` liest ([[FN-17]], [[FN-19]]), am Aufruf ([[FN-21]]). Er liest es dort, wo er steht, wenn es in seinem Körper außerhalb der Körper eines `every-when` darin steht, auch in einem `fn` darin, oder wenn er dort einen reinen Operator aufruft, der es an seiner Aufrufstelle liest ([[FN-22]]); rein ist ein Operator ohne Zustand und ohne Wirkung ([[PURE-05]]). Wie [[FN-17]] und [[FN-22]] sieht der Hinweis dabei nur auf den Zustand ([[DEFOP-19]]): Wirkungen meldet das Modell noch nicht als unrein (Kasten `effect-purity` in [[62-effects]]). Ein Operator liest es an seiner Aufrufstelle, wenn es in seinem Körper ebenso steht (kern 3 Nr. 8). Den Hinweis zu `(entered?)` gibt [[FN-17]]; wo er an einem Aufruf schon steht, kommt kein zweiter. Wie dort entscheidet der Text ([[FN-26]]), und Aufrufe sind die des Namens, an den ein `let` den `fn` bindet.
+Wird ein `fn` im Körper eines `every-when` aufgerufen, in dem er nicht steht, gibt `check` den Hinweis `W-HINWEIS-03`, wenn er `tick-dt` oder `tick-rate` liest ([[FN-17]], [[FN-19]]), am Aufruf ([[FN-21]]). Er liest es dort, wo er steht, wenn es in seinem Körper außerhalb der Körper eines `every-when` darin steht, auch in einem `fn` darin, oder wenn er dort einen reinen Operator aufruft, der es an seiner Aufrufstelle liest ([[FN-22]]); rein ist ein Operator ohne Zustand und ohne Wirkung ([[PURE-05]]). Wie [[FN-17]] und [[FN-22]] sieht der Hinweis dabei nur auf den Zustand ([[DEFOP-19]]): Wirkungen meldet das Modell noch nicht als unrein (Kasten `effect-purity` in [[62-effects]]). Ein Operator liest es an seiner Aufrufstelle, wenn es in seinem Körper ebenso steht (kern 3 Nr. 8). Den Hinweis zu `(entered?)` gibt [[FN-17]]; wo er an einem Aufruf schon steht, kommt kein zweiter. Wie dort entscheidet der Text ([[FN-26]]), und Aufrufe sind die des Namens, an den ein `let` den `fn` bindet. Steht statt des `fn` der bloße Name eines Operators, gilt dasselbe ([[FN-16]]), und bekommt ein `defop` die Funktion als Argument, steht der Hinweis an dem Aufruf, der sie übergibt ([[FN-24]]).
 
 ```python
-def bodies_between(start, path, facts):
-    """The bodies of an every-when, or of an every that stands for one, the way from this expression down to the place goes into (FN-19)."""
+def bodies_between(start, node, facts):
+    """The bodies of an every-when, or of an every that stands for one, the way from this expression down to the node goes into (FN-19)."""
     here, found = start, []
-    for k in path[len(start.path):]:
+    for k in node.path[len(start.path):]:
         if is_call(here) and k >= 2 and (here.items[0].text == 'every-when' or any(n is here for n in facts.notes.get('everys', []))):
             found.append(here.items[k])
         here = here.items[k]
     return found
 
 
+def tick_names(facts):
+    return [u for u in facts.uses if u.binding is None and u.name in ('tick-dt', 'tick-rate')]
+
+
 def time_where_it_stands(part, facts, pure, seen=()):
     """The way to a tick-dt or tick-rate that this fn or defop reads where it stands, as a text; None if it reads none.
     pure holds the calls of an operator without state (DEFOP-19)."""
-    for u in facts.uses:
-        if u.binding is None and u.name in ('tick-dt', 'tick-rate') and lies_in(u.path, part.path) and not bodies_between(part, u.path, facts):
+    for u in tick_names(facts):
+        if lies_in(u.path, part.path) and not bodies_between(part, u, facts):
             return f'{u.name} in Zeile {u.line}'
     for call, callee in operator_calls(facts):
-        if lies_in(call.path, part.path) and not bodies_between(part, call.path, facts) and id(call) in pure and id(callee) not in seen:
+        if lies_in(call.path, part.path) and not bodies_between(part, call, facts) and id(call) in pure and id(callee) not in seen:
             rest = time_where_it_stands(callee, facts, pure, seen + (id(callee),))
             if rest is not None:
                 return f'{callee.items[1].text}, {rest}'
@@ -324,17 +328,15 @@ def time_where_it_stands(part, facts, pure, seen=()):
 
 @rule('FN-19')
 def hint_for_time(facts):
-    fns = facts.notes.get('fns', [])
-    pure = {id(call) for call, cell, read in derived(facts) if cell is None} if fns else set()
-    for fn, owner in fns:
-        what = time_where_it_stands(fn, facts, pure)
-        if owner is None or what is None:
-            continue
-        for call, head in facts.notes.get('calls', []):
-            start = facts.top[call.path[0]]
-            hinted = reads_where_it_stands(fn, facts) is not None and any(not lies_in(fn.path, k.path) for k in contexts_between(start, call, facts))
-            if head.binding is owner and not hinted and any(not lies_in(fn.path, b.path) for b in bodies_between(start, call.path, facts)):
-                yield hint(call, fn, what)
+    if not tick_names(facts):
+        return
+    pure = {id(call) for call, cell, read in derived(facts) if cell is None}
+    ways = (hints_at_calls, hints_at_names, hints_at_passing)     # FN-17, FN-16, FN-24: one hint for a call (FIND-06)
+    there = {call for hints in ways for call, *_ in hints(facts, lambda part: bit_it_reads(part, facts), contexts_between)}
+    for hints in ways:
+        for call, _, found in hints(facts, lambda part: time_where_it_stands(part, facts, pure), bodies_between):
+            if call not in there:
+                yield found
 ```
 
 `an` ist in jedem zweiten Tick wahr. Ruft `f` einen Operator auf, der `tick-rate` liest, liest der Operator dort, wo `f` steht, und der Hinweis steht am Aufruf `(f)` in Zeile 4 ([[FN-22]]):

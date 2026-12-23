@@ -47,6 +47,8 @@ OPERATIONS = {            # head: (number of arguments, None for any; the option
     'max-of': (1, (':else',), ()),
 }
 AGGREGATES = ('sum', 'count', 'any', 'all', 'mean', 'min-of', 'max-of')
+SUMMED = {'Int': 0, 'Float': 0.0}      # name of a type that sum and mean take -> its sum over nothing (COLL-50, COLL-72); 73-library adds its own
+INSIDE = {}               # class of a vector or a color -> function giving its components, for sum and mean (73-library)
 AGGREGATED = []           # functions(node, facts): does the text show here what an aggregate takes besides a collection? (chapter 66)
 
 
@@ -132,7 +134,7 @@ Einen Wert auf der GPU und `p` im Delegate von `generate` sieht der Prüfer an d
 (generate (vox 2 1 1) (fn [p] (iterate 0 3 p)))
 ```
 
-Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[ADR-0063]], T4): ein Element hat einen Typ in einer Liste ([[COLL-05]]), `range` und `bounded` nehmen ein `Int` ([[COLL-10]], [[COLL-12]]), ein Pool trägt den Typ an seinem Kopf und Werte fester Größe, ohne Sammlung und ohne Funktion, auch nicht im Feld eines Records oder im Payload eines Enums ([[COLL-14]], [[COLL-15]]); Texel-Typen sind Zahlen und Enums ohne Payload ([[RASTER-31]]), und an einem anderen Typ als Zahlen, `Bool`, `Id`, `Unit`, Enums ohne Payload und Records daraus hält das Modell dort an (Kasten `texel-types`); `append` hängt eine Sammlung desselben Elementtyps an ([[COLL-22]], [[COLL-27]]), ein Delegate ist eine Funktion mit den Typen, die sein Operator ihm gibt, und `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `any` und `all` über `Bool` ([[COLL-50]]). Passt ein Aufruf nicht zur Tabelle, ist es `E-AUFRUF-01` ([[DEFOP-34]]), außer wo [[COLL-42]], [[COLL-46]] und [[COLL-48]] einen anderen Code nennen.
+Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[ADR-0063]], T4): ein Element hat einen Typ in einer Liste ([[COLL-05]]), `range` und `bounded` nehmen ein `Int` ([[COLL-10]], [[COLL-12]]), ein Pool trägt den Typ an seinem Kopf und Werte fester Größe, ohne Sammlung und ohne Funktion, auch nicht im Feld eines Records oder im Payload eines Enums ([[COLL-14]], [[COLL-15]]); Texel-Typen sind Zahlen und Enums ohne Payload ([[RASTER-31]]), und an einem anderen Typ als Zahlen, `Bool`, `Id`, `Unit`, Enums ohne Payload und Records daraus hält das Modell dort an (Kasten `texel-types`); `append` hängt eine Sammlung desselben Elementtyps an ([[COLL-22]], [[COLL-27]]), ein Delegate ist eine Funktion mit den Typen, die sein Operator ihm gibt, und `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `sum` und `mean` auch über Vektoren und Farben ([[COLL-71]]), `any` und `all` über `Bool` ([[COLL-50]]). Passt ein Aufruf nicht zur Tabelle, ist es `E-AUFRUF-01` ([[DEFOP-34]]), außer wo [[COLL-42]], [[COLL-46]] und [[COLL-48]] einen anderen Code nennen.
 
 ```python
 def element_type(collection, node, t):
@@ -250,7 +252,8 @@ def type_operation(node, t):
     if head in ('any', 'all'):
         t.expect(BOOL, e, argument(node, 0), head)
         return BOOL
-    fits = t.expect(t.var(node.line, number=True), e, argument(node, 0), head)
+    adds = head in ('sum', 'mean')                                    # COLL-71
+    fits = t.expect(t.var(node.line, number=not adds, added=adds), e, argument(node, 0), head)
     expect_option(e, options, ':else', node, t)
     return e if fits else ANY                                         # TYPE-30
 
@@ -457,7 +460,7 @@ def bound_expression(node, facts):
     for use in facts.uses:
         if use.path == node.path and use.binding is not None:
             if bound_by_let(use.binding, facts):
-                return let_parts(node_at(facts, use.binding.place))[1][use.binding.index]
+                return as_read(let_parts(node_at(facts, use.binding.place))[1][use.binding.index], facts)
     return None
 
 
@@ -482,6 +485,7 @@ def kinds_of(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return {None} if e is None else kinds_of(e, facts, seen)
+    node = as_read(node, facts)
     head = built_in(node, facts)
     if head is None:
         return {None}
@@ -525,12 +529,11 @@ def fixed_length(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return None if e is None else fixed_length(e, facts, seen)
+    node = as_read(node, facts)
     head = built_in(node, facts)
     if head is None:
         return None
     args = node.items[1:]
-    if head == '|>':
-        return fixed_length(written_out(node, facts), facts, seen)
     if head == 'list':
         return written_length(args, facts)
     if head == 'range' and len(args) == 1 and is_number(args[0]) and '.' not in args[0].text:
@@ -540,11 +543,6 @@ def fixed_length(node, facts, seen=()):
         lengths = [fixed_length(c, facts, seen) for name, c in pairs]
         return None if None in lengths else lengths[0] if ':wrap' in options and all(lengths) else min(lengths)
     return None
-
-
-def written_out(node, facts):
-    """The call a chain of |> stands for (DEFOP-31); any other node itself."""
-    return next((whole for pipe, whole in facts.notes.get('pipes', []) if pipe.path == node.path), node)
 
 
 def gives_collection(node, facts):
@@ -782,13 +780,17 @@ def state_in_init(facts):
 
 ![[COLL-53]]
 
+![[COLL-71]]
+
+![[COLL-72]]
+
 ![[COLL-59]]
 
 ![[NR-55]]
 
 ![[COLL-62]]
 
-Mit welchen Elementen ein Aggregat rechnet, sagen die Typen ([[COLL-50]], [[ADR-0063]] T4): `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `any` und `all` über `Bool`, `count` über alles, und `:else` hat den Typ der Elemente. Der Prüfer meldet einen anderen Typ mit `E-TYP-09` ([[TYPE-04]]), auch wenn es an einem einzigen Element oder an einer leeren Sammlung nichts zu rechnen gäbe:
+Mit welchen Elementen ein Aggregat rechnet, sagen die Typen ([[COLL-50]], [[ADR-0063]] T4): `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `sum` und `mean` auch über Vektoren und Farben ([[COLL-71]]), `any` und `all` über `Bool`, `count` über alles, und `:else` hat den Typ der Elemente. Der Prüfer meldet einen anderen Typ mit `E-TYP-09` ([[TYPE-04]]), auch wenn es an einem einzigen Element oder an einer leeren Sammlung nichts zu rechnen gäbe:
 
 ```fuga finding=E-TYP-09@1
 (sum [true])
@@ -796,6 +798,18 @@ Mit welchen Elementen ein Aggregat rechnet, sagen die Typen ([[COLL-50]], [[ADR-
 
 ```fuga finding=E-TYP-09@1
 (all (list Int))
+```
+
+Zeigt erst ein Aufruf, was die Sammlung trägt, hält der Prüfer es dann gegen `:else` und gegen alles, was schon feststeht; das gilt auch für die Namen eines `for-each`:
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [xs] (max-of xs :else 0))]
+  (f [true]))
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [xs] (for-each [x xs] (if x 1 2)))]
+  (f [1]))
 ```
 
 Eine Zahl ohne Punkt an der Stelle von `:else` ist ein `Float`, wo die Elemente es sind ([[NUM-08]]):

@@ -68,6 +68,6 @@ def eval_inverse(node, env, run):
             return angle(abs(a), one, one)
         b = math.isqrt(one * one - a * a)
         return angle(abs(a), b, one) if head == 'asin' else angle(b, a, one)
-    exact = settled(head, value)
+    exact = exactly_rounded(head, value)
     return exact if head == 'acos' else sign_of(x) * exact
 ```

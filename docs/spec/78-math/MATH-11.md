@@ -48,7 +48,7 @@ def angle_to(y, x):
     for known in (at_origin, on_negative_axis):
         if known(y, x) is not None:
             return known(y, x)
-    return sign_of(y) * settled('atan2', lambda one: angle(fixed(abs(y), one), fixed(x, one), one))
+    return sign_of(y) * exactly_rounded('atan2', lambda one: angle(fixed(abs(y), one), fixed(x, one), one))
 
 
 @form('atan2')

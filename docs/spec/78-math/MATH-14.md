@@ -93,5 +93,5 @@ def eval_pow(node, env, run):
     short = short_power(abs(x), y)
     if short is not None:
         return sign * rounded(*short, False, 'pow')
-    return sign * settled('pow', lambda one: e_to(fixed(y, one) * ln_at(fixed(abs(x), one), one) // one, one))
+    return sign * exactly_rounded('pow', lambda one: e_to(fixed(y, one) * ln_at(fixed(abs(x), one), one) // one, one))
 ```

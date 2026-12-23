@@ -45,5 +45,5 @@ def eval_log(node, env, run):
     nan_outside('log', node, args)
     log_of_zero(node, *args)
     (x,) = args
-    return settled('log', lambda one: ln_at(fixed(x, one), one))
+    return exactly_rounded('log', lambda one: ln_at(fixed(x, one), one))
 ```

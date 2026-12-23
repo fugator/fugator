@@ -35,5 +35,5 @@ def k_of(fov):
     def value(one):
         c, s = circle(fixed(fov, one) * pi_at(one) // (360 * one), one)
         return 2 * s * one // c
-    return settled('tan', value)
+    return exactly_rounded('tan', value)
 ```

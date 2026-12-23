@@ -58,14 +58,14 @@ Auf der GPU gilt, was WGSL zusagt ([[AN-03]]), wie bei [[NUM-11]]. Was andere Op
 
 ## Modell
 
-`settled` rechnet mit ganzen Zahlen: Ein Wert v steht für v/one, und one wächst, bis kein Zweifel bleibt. Jeder Schritt darunter rundet auf eine Einheit ab. Was sich dabei ansammelt, bleibt weit unter `slack` Einheiten, das sind 2²⁷⁷: höchstens etwa 2¹⁴⁰ bei einem Winkel nahe 2¹²⁸ und 2¹⁷⁰ bei `pow`, wo das Ergebnis noch eine `Float` ist.
+`exactly_rounded` rechnet mit ganzen Zahlen: Ein Wert v steht für v/one, und one wächst, bis kein Zweifel bleibt. Jeder Schritt darunter rundet auf eine Einheit ab. Was sich dabei ansammelt, bleibt weit unter `slack` Einheiten, das sind 2²⁷⁷: höchstens etwa 2¹⁴⁰ bei einem Winkel nahe 2¹²⁸ und 2¹⁷⁰ bei `pow`, wo das Ergebnis noch eine `Float` ist.
 
 ```python
 import functools
 import math
 
 
-def settled(what, value):
+def exactly_rounded(what, value):
     """The Float nearest to the real number value(one) / one. value misses that number by less than slack units, so
     the answer stands once both ends of this doubt round to the same Float; until then it computes finer. It would
     never end at a number in the middle between two Floats; only pow gives one, and there short_power helps."""

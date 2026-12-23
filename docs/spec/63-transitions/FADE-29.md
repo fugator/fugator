@@ -27,6 +27,16 @@ In einer Island mit `:tick 4` und `:replicate :exact` ist es dasselbe mit `:time
 [1.0, 1.0, 0.8125, 0.625, 0.4375, 0.25]
 ```
 
+Der Operator liest `tick-dt`; es ist damit ein Eingang des Ticks der Island, in der er steht ([[ISLAND-35]]). Ohne `:time` liest `xfade` es nicht:
+
+```pycon
+>>> text = '''(defenum Look (Hell) (Dunkel))
+... (defisland licht :tick 120 :out [(n Float :init 0.0)] (send (xfade (Hell) %s((Hell) 1.0) ((Dunkel) 0.25)) -> n))
+... (port licht n)'''
+>>> tick_inputs(read(text % ':time 1.0 ')), tick_inputs(read(text % ''))
+({'licht': ('tick-dt',), 'main': ('port licht n',)}, {'licht': (), 'main': ('port licht n',)})
+```
+
 Der Wert hinter `:time` ist ein `Float`:
 
 ```fuga finding=E-TYP-09@4
@@ -55,6 +65,9 @@ TYPED.append(case_order)
 def seconds(dt):
     """The time of tick-dt in seconds, the nearest number in binary32."""
     return rounded(dt, SECOND, False, 'tick-dt')
+
+
+AT_TICK_DT.append(lambda facts: [x for x in facts.notes.get('xfades', []) if TIME in xfade_parts(x)[1]])
 
 
 def timed(node, value, t, run):

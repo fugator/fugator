@@ -362,9 +362,13 @@ Ein `Int` und ein `Float` mischen sich nie:
 Die Operatoren gehören der Bibliothek, nicht dem Kern. Damit Beispiele rechnen können, stehen hier acht Operatoren. Sie sind Gerüst und keine Regel; wie sie mit Zahlen rechnen, sagen die Regeln nach den Beispielen, wie viele Argumente sie nehmen, [[LIB-03]] und [[LIB-07]], und was sie über den Typen der Bibliothek rechnen, [[73-library]] und [[74-time]]. Mit zwei `Int` rechnen `+`, `-`, `*` und `/` und laufen um ([[NUM-03]]); `/` rundet dabei zur Null hin ([[NUM-13]]), `mod` gibt den Rest ([[NUM-14]]), und durch null ergeben beide 0 ([[NUM-15]]). Mit zwei `Float` runden `+`, `-`, `*` und `/` ([[NUM-11]]), und `=` und `<` vergleichen nach IEEE 754 ([[NUM-17]], [[NUM-18]]). Begegnen sich ein `Int` und ein `Float`, hält das Modell an ([[NUM-07]]).
 
 ```python
+KIND_NAMES = {}           # class -> function(value) giving its kind, where the class does not say it alone (chapter 67)
+
+
 def kind(value):
     """What the operators see of a value: Int, Float, Bool, or the class of anything else."""
-    return 'Bool' if isinstance(value, bool) else 'Int' if is_int(value) else 'Float' if isinstance(value, float) else type(value).__name__
+    return ('Bool' if isinstance(value, bool) else 'Int' if is_int(value) else 'Float' if isinstance(value, float)
+            else KIND_NAMES.get(type(value), lambda v: type(v).__name__)(value))
 
 
 def one_kind(head, args, kinds=('Int', 'Float')):
