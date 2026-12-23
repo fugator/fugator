@@ -191,6 +191,10 @@ impl<'t> Checker<'t, '_> {
             Declared::Bool => Type::Bool,
             Declared::String => Type::String,
             Declared::Keyword => Type::Keyword,
+            Declared::Unit => Type::Unit,
+            Declared::ShowTime => Type::ShowTime,
+            Declared::Duration => Type::Duration,
+            Declared::Id => Type::Id,
             // At most `DEEPEST_TYPE` in one another.
             Declared::Function(of) => {
                 let params: Vec<Type> = of.0.iter().map(|p| self.of_signature(p)).collect();
@@ -201,7 +205,7 @@ impl<'t> Checker<'t, '_> {
     }
 
     /// What an expression of the type that a signature names is, as far as it is its own.
-    fn declared(&mut self, declared: &Declared) -> Node {
+    pub(super) fn declared(&mut self, declared: &Declared) -> Node {
         let kind = match declared {
             Declared::Int => Some(Number::Int),
             Declared::Float => Some(Number::Float),
@@ -217,12 +221,30 @@ impl<'t> Checker<'t, '_> {
 
     /// An expression where a signature names its type: an argument at its parameter, the body of
     /// a `defop` at its result (TYPE-05). Another type is `E-TYP-09` (TYPE-04). Whether it fits.
-    fn expected(&mut self, line: u32, of: Node, declared: &Declared, same_line: bool) -> bool {
+    pub(super) fn expected(
+        &mut self,
+        line: u32,
+        of: Node,
+        declared: &Declared,
+        same_line: bool,
+    ) -> bool {
         let wanted = self.declared(declared);
+        self.where_one_stands(line, of, wanted.given, of.anchor.is_some(), same_line)
+    }
+
+    /// An expression where one of this type stands. `by_themselves` as in [`Self::join`].
+    pub(super) fn where_one_stands(
+        &mut self,
+        line: u32,
+        of: Node,
+        wanted: Given,
+        by_themselves: bool,
+        same_line: bool,
+    ) -> bool {
         let before = (self.faults.len(), self.torn.len());
-        let fits = match (self.now(of.given), wanted.given) {
+        let fits = match (self.now(of.given), self.now(wanted)) {
             (Given::Typed(Type::Number(a)), Given::Typed(Type::Number(b))) => {
-                self.join(line, a, b, of.anchor.is_some())
+                self.join(line, a, b, by_themselves)
             }
             (Given::Typed(a), Given::Typed(b)) => {
                 let fits = self.unify(a, b);

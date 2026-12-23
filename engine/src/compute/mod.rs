@@ -12,6 +12,10 @@
 //!   `44-every-when`, `46-entered`);
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
 //! - [`defop`]: calls of a `defop` (`52-defop`);
+//! - [`effect`]: `send` and `(nothing)` (`62-effects`);
+//! - [`port`]: readers of ports, `count` over events (`61-ports`) and `fired?` (`72-sources`);
+//! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
+//! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks.
 //!
@@ -26,23 +30,30 @@
 mod branch;
 mod cells;
 mod defop;
+mod effect;
 mod function;
+mod identity;
 mod instances;
 mod library;
 mod literal;
 mod names;
 mod operators;
+mod port;
 mod renew;
 mod state;
+mod time;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::Value;
 use crate::check::NON_FINITE;
 use crate::column::{Code, Column, Data};
+use crate::effect::Goal;
+use crate::port::{Post, Turn};
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped};
+use crate::{Effect, Value};
 use cells::Key;
+use effect::Act;
 use instances::{Frame, TOP};
 
 pub(crate) use cells::Cells;
@@ -70,12 +81,14 @@ impl Task {
 }
 
 /// The walk over one tick, and what it has found out so far.
-struct Walk<'t, 'a> {
+struct Walk<'t, 'a, 'r> {
     tree: &'t Tree<'a>,
     scoped: &'t Scoped,
     /// For each node, whether it is a number literal of type `Float`.
     floats: &'t [bool],
     cells: &'t mut Cells,
+    /// The tick of the island that computes: what goes in and out there.
+    turn: &'t mut Turn<'r>,
     /// The instances it computes, by their numbers.
     frames: BTreeMap<usize, Frame>,
     /// How many places the expressions of these instances have together.
@@ -91,13 +104,23 @@ struct Walk<'t, 'a> {
     /// For an `every-when` that runs, the lanes whose context was entered since its last run
     /// (ENTER-08).
     since: BTreeMap<Key, Vec<bool>>,
+    /// For an `every-when` that is active, the show time since its last run in each lane, which is
+    /// `tick-dt` in its body (EVERY-07).
+    lengths: BTreeMap<Key, Vec<i128>>,
     /// For a call, the instance it calls.
     called: BTreeMap<Key, usize>,
+    /// For a reader what it reads; none where that is its start value.
+    read: BTreeMap<Key, Option<Column>>,
+    acts: Vec<Act>,
 }
 
-/// The value of `main` in one tick, none where `main` is empty (TICK-04), or the reason to stop.
-/// The program has no finding that is an error, so the last expression of `main` gives its value
-/// (TICK-06, LET-12).
+/// What a tick gives: its value, none where there is no expression (TICK-04), and its effects in
+/// their order, each with where it goes.
+pub(crate) type Given = (Option<Value>, Vec<(Goal, Effect)>);
+
+/// The value of `main` or an island in one tick, that of the last of these expressions, and its
+/// effects; or the reason to stop. The program has
+/// no finding that is an error, so the last expression gives the value (TICK-06, LET-12).
 ///
 /// Only what this value and the cells need is computed (INCR-01, INCR-27): a binding when its
 /// name is first read, or with its `let` where a cell runs with it, once in the tick (LET-05);
@@ -110,16 +133,16 @@ pub(crate) fn tick(
     tree: &Tree<'_>,
     scoped: &Scoped,
     floats: &[bool],
+    roots: &[usize],
     cells: &mut Cells,
-) -> Result<Option<Value>, &'static str> {
-    let Some(&last) = scoped.main(tree).last() else {
-        return Ok(None);
-    };
+    turn: &mut Turn<'_>,
+) -> Result<Given, &'static str> {
     let mut walk = Walk {
         tree,
         scoped,
         floats,
         cells,
+        turn,
         frames: BTreeMap::from([(TOP, Frame::top(tree.nodes().len()))]),
         places: 0,
         written: Vec::new(),
@@ -127,19 +150,38 @@ pub(crate) fn tick(
         runs: BTreeMap::new(),
         entering: BTreeMap::new(),
         since: BTreeMap::new(),
+        lengths: BTreeMap::new(),
         called: BTreeMap::new(),
+        read: BTreeMap::new(),
+        acts: Vec::new(),
     };
-    walk.walk(last)?;
-    let value = walk.computed((TOP, last)).value(0);
+    walk.walk(roots)?;
+    let last = roots.last();
+    let value = last.map(|&last| walk.computed((TOP, last)).value(0));
+    let effects = effect::in_order(std::mem::take(&mut walk.acts));
     walk.end();
-    Ok(Some(value))
+    Ok((value, effects))
 }
 
-impl<'t> Walk<'t, '_> {
-    /// Computes this expression of the top level and all it needs.
-    fn walk(&mut self, last: usize) -> Result<(), &'static str> {
+/// The value of an expression of the top level that reads nothing, has no state and does not act:
+/// one of a declaration (NR-73) or of a script.
+pub(crate) fn alone(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    floats: &[bool],
+    node: usize,
+    post: &mut Post,
+) -> Result<Value, &'static str> {
+    let (mut cells, mut turn) = (Cells::default(), Turn::of_show(post));
+    let (value, _) = tick(tree, scoped, floats, &[node], &mut cells, &mut turn)?;
+    Ok(value.expect("it has one expression"))
+}
+
+impl<'t> Walk<'t, '_, '_> {
+    /// Computes these expressions of the top level, in their order, and all they need.
+    fn walk(&mut self, roots: &[usize]) -> Result<(), &'static str> {
         // What is still to compute, the next on top; each needs what is put above it.
-        let mut todo = Task::each(TOP, [last], &[true; LANES]);
+        let mut todo = Task::each(TOP, roots.iter().rev().copied(), &[true; LANES]);
         while let Some(task) = todo.last() {
             let at = task.at;
             if self.column(at).is_some() {
@@ -157,7 +199,7 @@ impl<'t> Walk<'t, '_> {
                 todo.extend(needs.into_iter().rev());
                 continue;
             }
-            let column = self.compute(at, active);
+            let column = self.compute(at, active)?;
             if !column.is_finite() {
                 return Err(NON_FINITE);
             }
@@ -195,6 +237,7 @@ impl<'t> Walk<'t, '_> {
                 branch,
                 reader,
             } => self.begin_call(at, *defop, args, (*branch, *reader), active)?,
+            Role::Read(read) | Role::Fired(Some(read)) => self.begin_read(at, *read, active)?,
             _ => false,
         };
         if begun {
@@ -209,7 +252,9 @@ impl<'t> Walk<'t, '_> {
     fn needs(&self, at: Key, active: &[bool]) -> Vec<Task> {
         let (instance, id) = at;
         match &self.scoped.roles[id] {
-            Role::Operator(_) => Task::each(instance, self.arguments(id).iter().copied(), active),
+            Role::Operator(_) | Role::Timed(_) | Role::Make(_) => {
+                Task::each(instance, self.arguments(id).iter().copied(), active)
+            }
             Role::Name(used) => Task::each(instance, [self.expression(*used)], active),
             Role::Body { bound, body } => self.needs_of_a_body(instance, bound, body, active),
             Role::If {
@@ -226,14 +271,16 @@ impl<'t> Walk<'t, '_> {
             } => self.needs_of_every_when(at, *condition, body, active),
             Role::Apply(used) => self.needs_of_apply(at, *used, active),
             Role::Call { args, .. } => self.needs_of_call(at, args, active),
+            Role::Send { value, .. } | Role::Count(value) => Task::each(instance, [*value], active),
+            Role::Read(read) | Role::Fired(Some(read)) => self.needs_of_read(at, *read, active),
             _ => Vec::new(),
         }
     }
 
-    /// The column of a node, once all it needs is computed.
-    fn compute(&mut self, at: Key, active: Vec<bool>) -> Column {
+    /// The column of a node, once all it needs is computed, or the reason to stop.
+    fn compute(&mut self, at: Key, active: Vec<bool>) -> Result<Column, &'static str> {
         let (instance, id) = at;
-        match &self.scoped.roles[id] {
+        Ok(match &self.scoped.roles[id] {
             Role::Literal => {
                 let Item::Leaf(text) = self.tree.nodes()[id].item else {
                     unreachable!("a literal is a leaf")
@@ -248,7 +295,7 @@ impl<'t> Walk<'t, '_> {
                 then,
                 otherwise,
             } => self.compute_if(at, *condition, [*then, *otherwise], &active),
-            Role::Prev { target, start } => self.compute_prev(at, *target, *start, &active),
+            Role::Prev { target, start } => self.compute_prev(at, *target, *start, &active)?,
             Role::ResetWhen { body, .. } => self.value_of_body(instance, body).clone(),
             Role::EveryWhen { body, .. } => self.compute_every_when(at, body, &active),
             Role::Pulse(n) => self.compute_pulse(at, *n, active),
@@ -256,16 +303,24 @@ impl<'t> Walk<'t, '_> {
                 self.compute_entered(instance, *branch, *reader, active)
             }
             Role::Fn { branch, reader, .. } => {
-                self.compute_function(instance, Code::Fn(id), *branch, *reader, active)
+                self.compute_function(at, Code::Fn(id), *branch, *reader, active)
             }
             Role::Bare {
                 defop,
                 branch,
                 reader,
-            } => self.compute_function(instance, Code::Defop(*defop), *branch, *reader, active),
+            } => self.compute_function(at, Code::Defop(*defop), *branch, *reader, active),
             Role::Call { .. } | Role::Apply(_) => self.compute_called(at, active),
+            Role::Nothing => self.compute_nothing(active),
+            Role::Send { value, goal } => self.compute_send(at, *value, *goal, active)?,
+            Role::Read(read) => self.compute_read(at, *read, active)?,
+            Role::Count(of) => self.compute_count((instance, *of), active)?,
+            Role::Fired(_) => self.compute_fired(at, active),
+            Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
+            Role::Timed(timed) => self.compute_timed(at, *timed, active)?,
+            Role::Make(maker) => self.compute_made(at, *maker, active)?,
             _ => unreachable!("the checker passes no other expression"),
-        }
+        })
     }
 
     /// The tick has ended: the cells take over what it wrote (TICK-02).

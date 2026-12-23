@@ -97,6 +97,9 @@ One JSON array per program, `[source, case, program, ticks, size, verdict]`:
 | `["crash", text]` | failed itself; the text begins with the error and the function it came from, such as `KeyError in id_on_the_gpu: …` |
 | `["left out", why]` | came to no end with a damaged copy, as said above; nothing is compared |
 
+The lines `;; @` of a program (ADR-0091) come into the engine as they do into the model: as the
+script of the block, through the recording of the run (`Recording::of_block`).
+
 A finding is `[code, line]`. A value or an effect is written as the model shows it (`show_value`,
 `show_effect`). The comparison takes two such texts as the same where they are the same apart from
 their numbers, and every number is the same number of the same kind: an `Int` by its digits, a
