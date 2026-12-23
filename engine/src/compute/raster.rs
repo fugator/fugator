@@ -289,7 +289,7 @@ impl<'t> Walk<'t, '_, '_> {
             Texels::Float(texels) => Data::Float(texels),
             Texels::Bool(texels) => Data::Bool(texels),
         });
-        Ok(Raster { size, texels })
+        Ok(Raster::new(size, texels))
     }
 
     /// Counts the texels of a raster that is computed next.
@@ -337,7 +337,7 @@ impl<'t> Walk<'t, '_, '_> {
         if lanes == 0 {
             let texels = Rc::new(current.texels.expect("a raster has a texel"));
             let size = current.size;
-            rasters[current.lane] = Some(Raster { size, texels });
+            rasters[current.lane] = Some(Raster::new(size, texels));
             return Ok(None);
         }
         let active = vec![true; lanes];

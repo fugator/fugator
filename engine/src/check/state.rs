@@ -458,7 +458,9 @@ impl Checker<'_, '_> {
                 let through = matches!(scoped.roles[start], Role::Name(_) | Role::Call { .. });
                 let innermost = open.map(|t| self.types.innermost(t));
                 let number = matches!(innermost, Some(Type::Number(_)));
-                if number && !through && first[start] < start {
+                // A parameter that a loop gives a raster has no type in the model yet.
+                let raster = innermost.is_some_and(|t| self.is_raster(t));
+                if (number && !through || raster) && first[start] < start {
                     self.unstated(TYPE_OF_A_START);
                 }
                 if matches!(innermost, Some(Type::Var(v)) if !self.types.is_given_up(v)) {

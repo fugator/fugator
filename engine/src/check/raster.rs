@@ -25,11 +25,6 @@ use crate::part::LIBRARY;
 use crate::read::Item;
 use crate::scope::{Declared, Dimensions, GPU_BODIES, RASTER_TYPES, Role, Target};
 
-/// The reason to stop at a cell that holds a raster (RASTER-57 to RASTER-60).
-const IN_A_CELL: &str = "rasters in a cell";
-/// The reason to stop at a list or a pool of values on the GPU, which the engine does not have yet.
-pub(super) const IN_A_LIST: &str = "values on the GPU in a list";
-
 /// Which types may stand together where something is computed for each texel.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Wanted {
@@ -183,7 +178,9 @@ impl Checker<'_, '_> {
         }
         let mut open = Vec::new();
         self.types.open(of, &mut HashSet::new(), &mut open);
-        if open.is_empty() {
+        // Nor does the model know that a loop gives a parameter a raster, and reports what does not fit
+        // the uses of that.
+        if open.is_empty() && !self.in_a_loop {
             self.open.get_or_insert(RASTER_TYPES);
         } else {
             self.unstated(RASTER_TYPES);
@@ -194,6 +191,23 @@ impl Checker<'_, '_> {
     /// (RASTER-09), none for another `fn`.
     pub(super) fn place(&self, param: usize) -> Option<Type> {
         self.places.get(&param).map(|&d| Type::Place(d))
+    }
+
+    /// The type of a parameter of the `fn` that an operation is given, where that gets a raster or a
+    /// value on the GPU for it: what is computed in the body is lifted by that type. None for another
+    /// parameter, whose type its uses and the operation fix.
+    pub(super) fn raster_for(&mut self, param: usize) -> Option<Type> {
+        let &(from, element) = self.given_to.get(&param)?;
+        let Given::Typed(of) = self.now(self.known[from].given) else {
+            return None;
+        };
+        let of = match element {
+            true => self.types.as_collection(of)?.1,
+            false => of,
+        };
+        let of = Some(of).filter(|&of| self.is_raster(of));
+        self.in_a_loop |= of.is_some();
+        of
     }
 
     /// What these fields give on a value of this type, where it is one of rasters: `p.px` and
@@ -484,10 +498,8 @@ impl Checker<'_, '_> {
         if self.gives_a_type && self.numbers.any_unsettled() && !self.faults.is_empty() {
             self.unstated(RASTER_TYPES);
         }
-        if let Some(reason @ (RASTER_TYPES | IN_A_CELL)) = self.open
-            && self.gives_a_type
-        {
-            self.unstated(reason);
+        if self.open == Some(RASTER_TYPES) && self.gives_a_type {
+            self.unstated(RASTER_TYPES);
         }
     }
 
@@ -578,7 +590,7 @@ impl Checker<'_, '_> {
     }
 
     /// The same once the types are known. Two rasters alike may stand in the branches of an `if` or in a
-    /// list; what a cell with one does, the engine does not compute yet.
+    /// list, and one may be written into the cell of the other.
     pub(super) fn beside_a_raster(&mut self, a: usize, b: usize, cell: bool) {
         let types = [a, b].map(|k| self.known[k].given.any_type());
         if !types.into_iter().flatten().any(|t| self.is_raster(t)) {
@@ -590,9 +602,9 @@ impl Checker<'_, '_> {
         });
         // Two values on the GPU, as in a GPU body a value on it beside another one.
         if on_the_gpu.contains(&Some(Dimensions::Zero)) {
-            if cell {
-                self.open.get_or_insert(IN_A_CELL);
-            } else if [a, b].map(|k| self.scoped.comes_from_a_select(self.tree, k)) != [false; 2] {
+            if on_the_gpu[0] != on_the_gpu[1] && cell
+                || [a, b].map(|k| self.scoped.comes_from_a_select(self.tree, k)) != [false; 2]
+            {
                 self.open.get_or_insert(RASTER_TYPES);
             }
             return;
@@ -603,8 +615,6 @@ impl Checker<'_, '_> {
         });
         if a.is_none() || a != b {
             self.open.get_or_insert(RASTER_TYPES);
-        } else if cell {
-            self.open.get_or_insert(IN_A_CELL);
         }
     }
 

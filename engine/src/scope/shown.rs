@@ -120,10 +120,18 @@ impl Shown {
         scoped: &Scoped,
         delegates: &HashSet<usize>,
     ) -> Option<Shown> {
+        let mut loops = HashMap::new();
+        for role in &scoped.roles {
+            if let Role::Operation { of, args, .. } = role {
+                let delegates = of.delegates().iter().filter_map(|&k| args.get(k));
+                loops.extend(delegates.map(|&delegate| (delegate, args[0])));
+            }
+        }
         let text = Text {
             tree,
             scoped,
             delegates,
+            loops,
         };
         let mut known = HashMap::new();
         let mut asked = 0;
@@ -172,9 +180,30 @@ struct Text<'t, 'a> {
     scoped: &'t Scoped,
     /// The delegates as they are written in a `generate`.
     delegates: &'t HashSet<usize>,
+    /// For each delegate of a loop the start value of that.
+    loops: HashMap<usize, usize>,
 }
 
 impl Text<'_, '_> {
+    /// What shows the value of this name: the expression that a `let` binds, or the start value of
+    /// the loop whose delegate is written there and gets the value so far under this name.
+    fn behind(&self, node: usize) -> Option<usize> {
+        let Text { tree, scoped, .. } = *self;
+        if let Some(expression) = scoped.expression_of(tree, node) {
+            return Some(expression);
+        }
+        let (Role::Name(used), Item::Leaf(text)) = (&scoped.roles[node], &tree.nodes()[node].item)
+        else {
+            return None;
+        };
+        let binding = &scoped.bindings[scoped.uses[*used].binding];
+        let Role::Fn { params, .. } = &scoped.roles[binding.form] else {
+            return None;
+        };
+        let so_far = params.first() == Some(&binding.name) && leaf::kind(text) == Kind::Name;
+        self.loops.get(&binding.form).copied().filter(|_| so_far)
+    }
+
     /// Finds the answer to this question and to all it needs. Nothing where that takes too long.
     fn answer(
         &self,
@@ -297,7 +326,12 @@ impl Text<'_, '_> {
                     _ => Reply::Is(got.iter().copied().flatten().max()),
                 }
             }
-            Role::Name(_) => match scoped.expression_of(tree, node) {
+            // The size of the value so far of a loop shows nothing (RASTER-22).
+            Role::Name(_) if of_size => match scoped.expression_of(tree, node) {
+                Some(expression) => Reply::As(at(expression)),
+                None => Reply::Is(None),
+            },
+            Role::Name(_) => match self.behind(node) {
                 Some(expression) => Reply::As(at(expression)),
                 None => Reply::Is(None),
             },
@@ -373,7 +407,11 @@ impl Text<'_, '_> {
             Role::Prev {
                 start: Some(start), ..
             } => Reply::As(at(*start)),
-            Role::Name(used) => match scoped.expression_of(tree, node) {
+            Role::Name(used) => match if sampled {
+                scoped.expression_of(tree, node)
+            } else {
+                self.behind(node)
+            } {
                 Some(expression) => Reply::As(at(expression)),
                 None if sampled => match tree.nodes()[node].item {
                     Item::Leaf(text) if matches!(text.split('.').nth(1), Some("px" | "size")) => {

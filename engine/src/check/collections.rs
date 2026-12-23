@@ -6,7 +6,7 @@
 //! The reason to stop here is [`COLLECTION_FINDINGS`]: what no rule says about them, such as which
 //! of the two codes it is where neither of the two values is the one that is expected.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::interface::Fresh;
 use super::later::Later;
@@ -19,7 +19,7 @@ use crate::collection::Operation;
 use crate::scope::{self, COLLECTION_FINDINGS, Declared, FN_FINDINGS, Kinds, RASTER_TYPES, Role};
 
 /// The reason to stop where a collection can be a `Seq`, and where that counts.
-pub(super) const MAY_BE_A_SEQ: &str = "NR-89";
+const MAY_BE_A_SEQ: &str = "NR-89";
 
 /// A type on one side of a place where two types meet, and what the checker knows of it.
 #[derive(Clone, Copy)]
@@ -774,7 +774,8 @@ impl Checker<'_, '_> {
                     if c.is_none() {
                         return alone;
                     }
-                    self.delegate(id, &[a.given], Given::Typed(Type::Bool), args[2], &[a]);
+                    let ends = self.ends_with(args[2]);
+                    self.delegate(id, &[a.given], ends, args[2], &[a]);
                 } else {
                     self.takes_a_count(line, int, args[1], b);
                     if c.is_none() {
@@ -848,6 +849,30 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// The type that the condition of an `iterate-until` is expected to give: a `Bool`. One on the GPU
+    /// has its finding (GPU-27, GPU-47).
+    fn ends_with(&mut self, condition: usize) -> Given {
+        let last = match &self.scoped.roles[condition] {
+            Role::Fn { body, .. } => body.last().copied(),
+            _ => None,
+        };
+        let shown = last.filter(|&last| self.scoped.shown_on_the_gpu(last).is_some());
+        let Some(last) = shown.filter(|&last| self.scoped.is_on_top(last)) else {
+            return Given::Typed(Type::Bool);
+        };
+        let given = self.known[last].given;
+        // The model may see that it is a number, and find that too.
+        let texel = given.any_type().map(|of| {
+            let of = self.types.now(of);
+            let texel = self.types.as_raster(of).map_or(of, |(_, texel)| texel);
+            self.types.now(texel)
+        });
+        if texel != Some(Type::Bool) {
+            self.unstated(RASTER_TYPES);
+        }
+        given
+    }
+
     /// Whether something else has to fix the type of this expression, or a part of it.
     fn is_open(&mut self, of: Node) -> bool {
         let of = of.given.any_type();
@@ -883,7 +908,7 @@ impl Checker<'_, '_> {
                     self.unstated(COLLECTION_FINDINGS);
                 } else if kinds.holds(Kinds::SEQ) || kinds.is_open() && self.has_a_seq() {
                     open = true;
-                    self.open = Some(MAY_BE_A_SEQ);
+                    self.open = Some(self.may_be_a_seq(args[0]));
                 }
             }
             // Where the text does not show that an aggregate goes over a collection or a raster, the
@@ -901,6 +926,17 @@ impl Checker<'_, '_> {
         // the question NR-89 asks. Beside an open one the model does not always find the first.
         if found && open {
             self.unstated(COLLECTION_FINDINGS);
+        }
+    }
+
+    /// The reason to stop where this collection may be a `Seq` and that counts. Over what lies on the
+    /// GPU that hangs on types that the model does not always know.
+    pub(super) fn may_be_a_seq(&mut self, collection: usize) -> &'static str {
+        let of = self.known[collection].given.any_type();
+        let element = of.map(|of| self.types.innermost(of));
+        match element.is_some_and(|of| self.types.as_raster(of).is_some()) {
+            true => RASTER_TYPES,
+            false => MAY_BE_A_SEQ,
         }
     }
 
@@ -922,8 +958,22 @@ impl Checker<'_, '_> {
 
     /// The kinds each expression can have, as far as the text shows them.
     pub(super) fn kinds(&mut self) -> &[Kinds] {
+        // The model does not always know the type of what lies on the GPU.
+        let mut on_the_gpu = HashSet::new();
+        if self.kinds.is_none() && !self.places.is_empty() {
+            for role in &self.scoped.roles {
+                if let Role::ForEach { body, .. } = role
+                    && let Some(&last) = body.last()
+                    && let Some(of) = self.known[last].given.any_type()
+                    && self.is_raster(of)
+                {
+                    on_the_gpu.insert(last);
+                }
+            }
+        }
         let (known, types) = (&self.known, &self.types);
         let has_a_value = |k: usize| match known[k].given {
+            _ if on_the_gpu.contains(&k) => None,
             Given::Typed(Type::Unit) => Some(false),
             Given::Typed(Type::Var(v)) if types.is_given_up(v) => None,
             Given::Typed(_) => Some(true),

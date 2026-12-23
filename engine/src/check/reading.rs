@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 
 use super::later::Later;
-use super::raster::{IN_A_LIST, Wanted};
+use super::raster::Wanted;
 use super::types::{Number, Type};
 use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, within};
 use crate::collection::Operation;
@@ -395,20 +395,6 @@ impl Checker<'_, '_> {
         (Node { given, ..a }, Node { given, ..b })
     }
 
-    /// Stops where a list or a pool of values on the GPU stands: the engine has none yet.
-    pub(super) fn values_on_the_gpu(&mut self) {
-        for id in 0..self.known.len() {
-            if let Some(of) = self.known[id].given.any_type()
-                && let of = self.types.now(of)
-                && self.types.is_collection(of)
-                && let innermost = self.types.innermost(of)
-                && let Some((Dimensions::Zero, _)) = self.types.as_raster(innermost)
-            {
-                return self.unstated(IN_A_LIST);
-            }
-        }
-    }
-
     /// The expressions whose value the program gives out, as the value of `main` or as an effect,
     /// and that is one on the GPU.
     pub(super) fn given_from_the_gpu(&mut self) -> HashSet<usize> {
@@ -417,11 +403,12 @@ impl Checker<'_, '_> {
         last.into_iter().chain(self.sent_from_the_gpu()).collect()
     }
 
-    /// Whether what has this type is a value on the GPU (RASTER-33).
+    /// Whether what has this type is a value on the GPU (RASTER-33), or a collection of such.
     pub(super) fn is_on_the_gpu(&mut self, of: Given) -> bool {
         let Given::Typed(of) = self.now(of) else {
             return false;
         };
-        matches!(self.types.as_raster(of), Some((Dimensions::Zero, _)))
+        let innermost = self.types.innermost(of);
+        matches!(self.types.as_raster(innermost), Some((Dimensions::Zero, _)))
     }
 }

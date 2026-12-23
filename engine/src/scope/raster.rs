@@ -782,7 +782,10 @@ impl Scoped {
             Item::Seq { .. } => false,
         };
         let steps = of.count().and_then(|k| args.get(k));
-        let most = options.iter().map(|(_, value)| value);
+        let most = options
+            .iter()
+            .filter(|(word, _)| tree.leaf(*word) == of.option());
+        let most = most.map(|(_, value)| value);
         let fixed = steps.into_iter().chain(most).any(whole);
         args.first()
             .copied()

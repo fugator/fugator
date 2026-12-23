@@ -185,7 +185,8 @@ impl Checker<'_, '_> {
     /// The leaf of a parameter of a `fn`.
     pub(super) fn check_arg(&mut self, id: usize) -> Node {
         let line = self.line(id);
-        let of = self.place(id).unwrap_or_else(|| self.types.var(line));
+        let of = self.place(id).or_else(|| self.raster_for(id));
+        let of = of.unwrap_or_else(|| self.types.var(line));
         Node {
             given: Given::Typed(of),
             names: Some((line, line)),

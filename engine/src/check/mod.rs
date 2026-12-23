@@ -90,6 +90,7 @@ mod types;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::Finding;
+use crate::collection::Operation;
 use crate::port::Element;
 use crate::read::{Item, Tree};
 use crate::scope::{
@@ -293,6 +294,11 @@ struct Checker<'t, 'a> {
     /// The parameters of the `fn` that a `generate` computes with, each with the dimensions of
     /// the place it gets.
     places: HashMap<usize, Dimensions>,
+    /// For each parameter of a `fn` that is written as the argument of an operation, which argument of
+    /// that gives it its value, and whether it is an element of that.
+    given_to: HashMap<usize, (usize, bool)>,
+    /// Whether one of them is a raster or a value on the GPU.
+    in_a_loop: bool,
     /// The leaves whose type the model gives up (`Checker::given_up_in_rasters`).
     given_up: Vec<bool>,
     fixed: HashMap<usize, Vec<Declared>>,
@@ -370,6 +376,8 @@ fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]
         pointless: Vec::new(),
         floats: vec![false; tree.nodes().len()],
         places: places(scoped),
+        given_to: given_to(scoped),
+        in_a_loop: false,
         given_up: vec![false; tree.nodes().len()],
         fixed: HashMap::new(),
         hidden: match ports {
@@ -593,7 +601,6 @@ impl Checker<'_, '_> {
         self.rasters_of_elements();
         self.loops_over_a_type();
         self.no_numbers_on_the_gpu();
-        self.values_on_the_gpu();
         if self.numbers.strangers || self.lends_a_vector && !self.faults.is_empty() {
             self.unstated(RASTER_TYPES);
         }
@@ -727,6 +734,36 @@ fn places(scoped: &Scoped) -> HashMap<usize, Dimensions> {
         }
     }
     places
+}
+
+/// For each parameter of a `fn` that is written as the argument of an operation, the argument that
+/// gives it its value, and whether it is an element of that: the value so far of a loop, and the
+/// element of a `fold` and of a `filter` (COLL-28, COLL-39).
+fn given_to(scoped: &Scoped) -> HashMap<usize, (usize, bool)> {
+    let mut given_to = HashMap::new();
+    for role in &scoped.roles {
+        let Role::Operation { of, args, .. } = role else {
+            continue;
+        };
+        // The arguments stand before the function, so they are there with it.
+        let mut give = |delegate: usize, param: usize, from: usize, element: bool| {
+            if let Some(&delegate) = args.get(delegate)
+                && let Role::Fn { params, .. } = &scoped.roles[delegate]
+                && let Some(&param) = params.get(param)
+            {
+                given_to.insert(param, (args[from], element));
+            }
+        };
+        for &delegate in of.delegates() {
+            give(delegate, 0, 0, false);
+        }
+        match of {
+            Operation::Fold => give(2, 1, 1, true),
+            Operation::Filter => give(1, 0, 0, true),
+            _ => {}
+        }
+    }
+    given_to
 }
 
 /// The line in which every expression of the program stands, if it is one.

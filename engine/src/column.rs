@@ -1047,6 +1047,9 @@ pub(crate) struct Raster {
     pub(crate) size: Extent,
     /// Its texels in the order of [`Value::Raster`].
     pub(crate) texels: Rc<Data>,
+    /// Whether it comes from a cell (RASTER-57): where it meets one of another size, no rule says
+    /// whether it changes its own (NR-84).
+    pub(crate) held: bool,
 }
 
 impl Raster {
@@ -1055,6 +1058,16 @@ impl Raster {
         Raster {
             size: Extent::default(),
             texels: Rc::new(Data::Int(Vec::new())),
+            held: false,
+        }
+    }
+
+    /// One that has just been computed.
+    pub(crate) fn new(size: Extent, texels: Rc<Data>) -> Raster {
+        Raster {
+            size,
+            texels,
+            held: false,
         }
     }
 }

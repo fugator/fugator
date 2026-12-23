@@ -78,7 +78,12 @@ impl Walk<'_, '_, '_> {
         let start = self.column((instance, start));
         Ok(match self.cell(&place) {
             Some(cell) if matches!(cell.data, Data::Events(_)) => return Err(CARRIED),
-            Some(cell) => Column::select(&cell.active, Some(&cell), start, active),
+            Some(mut cell) => {
+                if let Data::Raster(rasters) = &mut cell.data {
+                    rasters.iter_mut().for_each(|raster| raster.held = true);
+                }
+                Column::select(&cell.active, Some(&cell), start, active)
+            }
             None => start.expect("computed before").clone(),
         })
     }

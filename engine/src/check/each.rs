@@ -8,7 +8,6 @@
 
 use std::collections::HashSet;
 
-use super::collections::MAY_BE_A_SEQ;
 use super::later::Later;
 use super::types::{Number, ShapeKind, Type};
 use super::{Checker, Given, NUMBER_OF_FINDINGS, Node, UNSEEN};
@@ -262,7 +261,7 @@ impl Checker<'_, '_> {
                 match kinds[0] {
                     Kind::Open => {
                         open[0] = true;
-                        self.open = Some(MAY_BE_A_SEQ);
+                        self.open = Some(self.may_be_a_seq(pairs[0].1));
                     }
                     Kind::Lost => self.beside_a_finding(pairs[0].1),
                     kind if kind.is(Kinds::SEQ) => {
@@ -281,7 +280,7 @@ impl Checker<'_, '_> {
                     match kind {
                         Kind::Open => {
                             open[1] = true;
-                            self.open = Some(MAY_BE_A_SEQ);
+                            self.open = Some(self.may_be_a_seq(k));
                         }
                         Kind::Lost => self.beside_a_finding(k),
                         _ => {}
