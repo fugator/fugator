@@ -295,6 +295,11 @@ const WHOLE: &[&str] = &[
     "(generate (vox 3 1 1) (fn [p] (if (= now now) p.px.x 2)))",
     "(generate (vox 3 1 1) (fn [p] (+ (* p.uvw.x (seconds now)) (seconds (+ now tick-dt)))))",
     "(defop f [(x Int)] -> Int (if (= now now) x 1)) (f (generate (vox 2 1 1) (fn [p] p.px.x)))",
+    // A loop whose value so far begins as an operator over a vector that a texel reads, and goes on as another.
+    "(let [r (generate (vox 3 1 1) (fn [p] (vec2 p.uvw.x 2.0)))] (generate (vox 3 1 1) (fn [p] \
+     (let [v (iterate (- (texel r p.px)) 2 (fn [a i] (vec2 0.5 p.uvw.x)))] (- v.x v.y)))))",
+    "(let [r (generate (vox 3 1 1) (fn [p] (vec2 p.uvw.x 2.0)))] (generate (vox 3 1 1) (fn [p] \
+     (let [v (fold (* (texel r p.px) 0.3) (range 2) (fn [a i] (vec2 0.5 p.uvw.x)))] (- v.x v.y)))))",
     // Rasters in cells, in lists and as the value so far outside a delegate; a `readback` (GPU-51).
     "(let [start (generate (vox 3 2 1) (fn [p] p.px.y)) img (generate (vox 3 2 1) (fn [p] \
      (+ (* 3 (texel (prev img start) p.px)) p.px.x)))] img)",

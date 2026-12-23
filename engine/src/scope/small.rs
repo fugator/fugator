@@ -66,14 +66,63 @@ fn names(tree: &Tree<'_>, out: &Scoped) -> HashMap<usize, Vec<usize>> {
     named
 }
 
+/// The functions that one walk looks into.
+struct Within {
+    /// Those that it is in, from outside to inside.
+    open: Vec<usize>,
+    /// Each that it began, with its place among those that were open then.
+    begun: HashMap<usize, usize>,
+    /// The outermost one that a function in it calls again, by its place: a circle of `fn` (CYCLE-01). What lies
+    /// in it is known once that one ends.
+    least: usize,
+    /// Those that ended before that.
+    waiting: Vec<usize>,
+}
+
+impl Within {
+    fn new(function: Option<usize>) -> Within {
+        let mut within = Within {
+            open: Vec::new(),
+            begun: HashMap::new(),
+            least: usize::MAX,
+            waiting: Vec::new(),
+        };
+        if let Some(function) = function {
+            within.begin(function);
+        }
+        within
+    }
+
+    /// Whether the walk goes into this function: a second time it adds nothing.
+    fn begin(&mut self, function: usize) -> bool {
+        if let Some(&place) = self.begun.get(&function) {
+            self.least = self.least.min(place);
+            return false;
+        }
+        self.begun.insert(function, self.open.len());
+        self.open.push(function);
+        true
+    }
+
+    /// Ends the innermost function: all that are known now.
+    fn end(&mut self) -> Vec<usize> {
+        self.waiting.extend(self.open.pop());
+        if self.least < self.open.len() {
+            return Vec::new();
+        }
+        self.least = usize::MAX;
+        std::mem::take(&mut self.waiting)
+    }
+}
+
 /// What is still to be looked at.
 enum Part {
     /// These nodes, up to the second one.
     Nodes(usize, usize),
     /// This stage of a chain, but for the value that the chain writes into it.
     Stage(usize, usize),
-    /// Nothing more of the body of this function.
-    End(usize),
+    /// Nothing more of the body of the function that the walk is in.
+    End,
 }
 
 /// Whether what a node does itself is small.
@@ -121,19 +170,20 @@ impl<'x, 'a> Small<'x, 'a> {
     /// collection, and a recursive call (INCR-17, INCR-18). What stands in a `fn` computes where the `fn` is
     /// called (INCR-20).
     fn is_not_small(&self, body: &[usize]) -> Result<bool, &'static str> {
-        self.look(body, Vec::new())
+        self.look(body, None)
     }
 
-    /// The same, where the walk begins `within` the bodies of these functions. What ends it is the first such
-    /// thing in each that it is in.
-    fn look(&self, body: &[usize], mut within: Vec<usize>) -> Result<bool, &'static str> {
+    /// The same, where it is the body of this function. What ends the walk is the first such thing in each
+    /// function that it is in.
+    fn look(&self, body: &[usize], function: Option<usize>) -> Result<bool, &'static str> {
+        let mut within = Within::new(function);
         let found = self.look_through(body, &mut within);
         let mut functions = self.functions.borrow_mut();
-        functions.extend(within.into_iter().map(|function| (function, found)));
+        functions.extend(within.open.into_iter().map(|function| (function, found)));
         found
     }
 
-    fn look_through(&self, body: &[usize], within: &mut Vec<usize>) -> Result<bool, &'static str> {
+    fn look_through(&self, body: &[usize], within: &mut Within) -> Result<bool, &'static str> {
         let ends = &self.out.ends;
         let ranges = |nodes: &[usize]| -> Vec<Part> {
             let ranges = nodes.iter().rev().map(|&k| Part::Nodes(k, ends[k]));
@@ -162,9 +212,10 @@ impl<'x, 'a> Small<'x, 'a> {
                     todo.push(Part::Nodes(id + 1, value));
                     id
                 }
-                Part::End(function) => {
-                    within.pop();
-                    self.functions.borrow_mut().insert(function, Ok(false));
+                Part::End => {
+                    let known = within.end().into_iter();
+                    let mut functions = self.functions.borrow_mut();
+                    functions.extend(known.map(|function| (function, Ok(false))));
                     continue;
                 }
             };
@@ -177,11 +228,11 @@ impl<'x, 'a> Small<'x, 'a> {
                     match known {
                         Some(Ok(false)) => {}
                         Some(found) => return found,
-                        None => {
-                            within.push(function);
-                            todo.push(Part::End(function));
+                        None if within.begin(function) => {
+                            todo.push(Part::End);
                             todo.extend(ranges(body));
                         }
+                        None => {}
                     }
                 }
             }
@@ -262,7 +313,10 @@ impl<'x, 'a> Small<'x, 'a> {
         role.is_over_a_collection()
             || matches!(role, Role::Generate { .. })
             || matches!(role, Role::Miscalled { .. })
-                && self.tree.head(id).is_some_and(is_of_collections)
+                && self
+                    .tree
+                    .head(id)
+                    .is_some_and(|head| head == "generate" || is_of_collections(head))
     }
 
     /// Whether this loop, or this call of a `defop`, is not small by itself, whatever its arguments are.
@@ -274,7 +328,7 @@ impl<'x, 'a> Small<'x, 'a> {
             }
             let known = self.functions.borrow().get(&defop.node).copied();
             let body = self.body_of(defop)?;
-            return known.unwrap_or_else(|| self.look(body, vec![defop.node]));
+            return known.unwrap_or_else(|| self.look(body, Some(defop.node)));
         }
         let body = self.fixed_on_the_gpu(id)?;
         body.map_or(Ok(true), |body| self.is_not_small(&body))
@@ -304,6 +358,13 @@ impl<'x, 'a> Small<'x, 'a> {
         };
         let delegate = match &self.out.roles[id] {
             Role::Generate { delegate, .. } => *delegate,
+            Role::Miscalled { .. } if self.tree.head(id) == Some("generate") => {
+                match self.tree.children(id).get(2) {
+                    Some(&delegate) => delegate,
+                    None if is_in_a_body() => return Err(GPU_WORK),
+                    None => return Ok(None),
+                }
+            }
             Role::Operation {
                 of: Operation::Filter,
                 args,
@@ -358,7 +419,8 @@ impl<'x, 'a> Small<'x, 'a> {
             };
             let binding = self.out.uses[used].binding;
             let of = &self.out.bindings[binding];
-            if !self.out.roles[of.form].is_let() || !seen.insert(binding) {
+            // The model follows a name through one binding of each `let` and stops at a second one (#471).
+            if !self.out.roles[of.form].is_let() || !seen.insert(of.form) {
                 return None;
             }
             at = &self.out.roles[of.expression];

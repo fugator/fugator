@@ -456,6 +456,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
 
     /// An operator over these values, from the left (LIB-04).
     pub(super) fn operator(&mut self, op: Op, args: &[Held]) -> Result<Held, &'static str> {
+        // Whether it is a number or a vector nobody knows yet.
+        if args.iter().any(|arg| matches!(arg.what, What::Unknown)) {
+            return Ok(What::Unknown.into());
+        }
         if args.iter().any(Held::is_the_same) {
             return self.computed_before(args, &mut |_, args| {
                 let args = args.iter().map(|&arg| Column::new(arg.clone(), vec![true]));

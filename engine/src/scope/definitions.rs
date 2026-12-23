@@ -139,24 +139,19 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// The names that are like holes: of a definition that is not written as one or does not stand on the
-    /// top level, and of two definitions (TYPE-33). A definition where the checker does not look counts only
-    /// where its name means it.
+    /// top level, and of two definitions (TYPE-33). None of a definition where the checker does not look: a
+    /// value or a call that names it has no type ([`Walk::give_meanings`]), and that is all.
     fn names_like_holes(&self, unmet: &HashSet<usize>) -> HashSet<&'a str> {
         let mut holes = HashSet::new();
         let mut places: HashMap<&'a str, usize> = HashMap::new();
-        let mut first: HashSet<(&'a str, bool)> = HashSet::new();
         for of in &self.definitions.all {
             let text = self.leaf(of.name).expect("a name");
-            let is_first = first.insert((text, of.sort == Sort::Operator));
-            let is_met = !unmet.contains(&of.node);
-            let is_read = of.node == of.top && self.is_well_written(of);
-            // Only a value or a call finds one that is not met: the name of a `defop` or of a record.
-            let is_meant = is_first && matches!(of.sort, Sort::Operator | Sort::Record);
-            if !is_read && (is_met || is_meant) && self.is_a_hole_unread(of) {
-                holes.insert(text);
-            }
-            if !is_met {
+            if unmet.contains(&of.node) {
                 continue;
+            }
+            let is_read = of.node == of.top && self.is_well_written(of);
+            if !is_read && self.is_a_hole_unread(of) {
+                holes.insert(text);
             }
             let mut names = vec![text];
             if is_read {
