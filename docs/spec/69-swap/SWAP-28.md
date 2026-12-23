@@ -353,6 +353,12 @@ def given_in(b, calls, side):
     return (handed[0], calls[:-1]) if handed else None
 
 
+def origin(node, calls, side):
+    """The expression that gives an expression in an instance its value, over any names, and the calls around that."""
+    got = is_name(node) and given_in(binding_at(node, side), calls, side)
+    return origin(*got, side) if got else (node, calls)
+
+
 def traced(node, calls, side):
     """An expression in an instance, with each name replaced by what gives it its value; where that leads further than let
     bindings, parameters and operators that compute, everything it may depend on, as a text that no longer computes."""
@@ -412,18 +418,18 @@ def cell_sources(cell, side, is_pool):
 
 @dataclass(frozen=True)
 class Written:
-    """What a version writes of a pool: the number of its places and its :init, if it has one, as traced gives them, and
-    whether it carries :overflow and lies on the CPU."""
+    """What a version writes of a pool: the number of its places as traced gives it, its :init, if it has one, with the calls
+    around it, and whether it carries :overflow and lies on the CPU."""
     size: str
     ring: bool
-    init: str
+    init: tuple
     cpu: bool
 
 
 def written_pool(node, calls, side):
     """What a pool form says; of any other expression, all it may depend on."""
     options = call_parts(node)[1] if built_in(node, side.facts) == 'pool' else {}
-    init = traced(options[':init'], calls, side) if ':init' in options else None
+    init = origin(options[':init'], calls, side) if ':init' in options else None
     return Written(traced(options.get(':capacity', node), calls, side), ':overflow' in options, init,
                    kinds_of(node, side.facts) != {'gpu-pool'})
 
@@ -458,6 +464,6 @@ def refitted(value, cell, there, p, exact):
     if {x.ring for x in new} != {value.ring}:
         open_question('NR-206', f'ob das geänderte :overflow für den Pool in Zeile {line} gilt')
     awaited = any(v is AWAITED for v in value.places[:now])
-    more = new_place(there, p.b, new + old * awaited, now) if awaited or now > n else EMPTY
+    more = new_place(there, p.b, new, now, texts(old, p.a) if awaited else None) if awaited or now > n else EMPTY
     return cut(value, now, more), loses(value.places[now:], exact)
 ```
