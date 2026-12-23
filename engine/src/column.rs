@@ -67,7 +67,11 @@ impl Column {
     pub(crate) fn new(data: Data, active: Vec<bool>) -> Column {
         let finite = match &data {
             Data::Float(values) => values.iter().map(|x| x.is_finite()).collect(),
-            _ => vec![true; active.len()],
+            Data::Int(_)
+            | Data::Bool(_)
+            | Data::String(_)
+            | Data::Keyword(_)
+            | Data::Function(_) => vec![true; active.len()],
         };
         Column {
             data,
