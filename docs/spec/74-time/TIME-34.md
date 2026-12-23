@@ -33,5 +33,5 @@ def moment_at(day, clock, zone):
     none, the point at which the clocks jump over it."""
     shown = day.days * DAY + clock.micros
     found = [shown - seconds * 10**6 for start, seconds in zone.offsets if zone.offset(shown - seconds * 10**6) == seconds * 10**6]
-    return WallTime(min(found) if found else next(start for start, seconds in zone.offsets if start + seconds * 10**6 > shown))
+    return WallTime(min(found) if found else next(start for start, seconds in zone.offsets if start + zone.offset(start) > shown))
 ```

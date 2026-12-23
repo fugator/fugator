@@ -48,7 +48,7 @@ Was heute ist, fragt man mit `=`:
 ```python
 def day_of(year, month, day):
     """The Date of these three numbers; None where the calendar has none such."""
-    if not 1 <= month <= 12 or day < 1 or civil(days_of(year, month, day))[1] != month:
+    if civil(days_of(year, month, day))[1] != month:
         return None
     return Date(days_of(year, month, day))
 

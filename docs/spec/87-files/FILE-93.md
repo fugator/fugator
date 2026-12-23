@@ -59,6 +59,39 @@ Nennt ein Programm etwas Eigenes so, meint der Name das Eigene ([[MOD-05]]):
 (defop duration [(x Float)] -> Float (* x 2.0))
 ```
 
+Dann ist auch, was dahinter steht, ein Wort wie jedes andere: hier der Name eines Moduls der Bibliothek und ein Operator, der als Wert steht:
+
+```fuga clean value=2026-12-24T17:00:00Z
+(use time :as t)
+(defop duration [(x WallTime)] -> WallTime x)
+(duration t/wall-clock)
+;; @ 0 wall-clock 2026-12-24T18:00:00+01:00
+```
+
+```fuga clean value=3.0
+(module haupt)
+(use zeit)
+(defop halb [] -> Float 1.5)
+(duration halb)
+;; ---
+(module zeit)
+(defop duration [(f (Fn [] Float))] -> Float (* (f) 2.0))
+```
+
+Und hinter einem Vorsatz meint es weiter die Quelle, auch wo ein Operator so heißt wie sie ([[MOD-15]]):
+
+```fuga clean value=false
+(module haupt)
+(use zeit)
+(use media :as m)
+(m/Video stern :file "stern.mp4")
+(defop stern [] -> Float 1.5)
+(> (duration stern) (m/duration stern))
+;; ---
+(module zeit)
+(defop halb [] -> Float 1.5)
+```
+
 ## Modell
 
 ```python

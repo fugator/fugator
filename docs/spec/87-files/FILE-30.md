@@ -34,6 +34,23 @@ Fehlt der Ordner, sind es 0:
 (count bilder)
 ```
 
+Aus einem Modul, das nicht benutzt wird, kommt auch ein Ordner nicht ([[MOD-23]]); eine Typvariable, die wie etwas darin heißt, ist davon nicht betroffen ([[TYPE-08]]):
+
+```fuga finding=E-NAME-07@5
+(module haupt)
+(use zeit)
+(Images bilder :folder "fotos/" :watch true)
+(defop gleich [(x a)] -> a x)
+(+ (gleich (count bilder)) (count alte))
+;; ---
+(module zeit)
+(use lager)
+;; ---
+(module lager)
+(Images alte :folder "alt/" :watch true)
+(defop a [] -> Int 1)
+```
+
 ## Modell
 
 ```python

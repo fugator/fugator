@@ -34,3 +34,14 @@ An einem `Video` und einem `Sound` sagt es, dass der Host sofort spielen kann. F
 (Image logo :file "logo.png")
 (ready? logo)
 ```
+
+Eine Island im Sample-Takt sieht einen neuen Inhalt mit dem nächsten Block ([[FILE-65]]), nicht erst einen Block später wie ein Event ([[DEVICE-46]]):
+
+```pycon
+>>> text = """(File a :file "a.json" :type Int :else 1 :watch true)
+... (defisland klang :tick 48000 :block 256 :out [(n Int :init 0)] (send (if (ready? a) 1 0) -> n))
+... 0
+... ;; @ 1 a 2"""
+>>> [e[0][1] for v, e in run_islands(read(text), 'klang', 700, text=text)].index(1)
+512
+```

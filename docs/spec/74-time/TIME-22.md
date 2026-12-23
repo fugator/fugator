@@ -55,10 +55,16 @@ Was die Uhr liest, ist nicht umgebungsfrei ([[PURE-21]]):
 (stored s)
 ```
 
+Ohne Angabe ist die Zone einer Zeile UTC:
+
+```fuga clean value=2026-12-22T18:30:00Z
+wall-clock
+;; @ 0 wall-clock 2026-12-22T18:30:00
+```
+
 ## Modell
 
 ```python
 NAMES['wall-clock'] = lambda node, run: wall_at(run, f'wall-clock in Zeile {node.line}')[0]
 GIVEN['wall-clock'] = WALL_TIME
-IN_NO_MODULE.append('wall-clock')
 ```

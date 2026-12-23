@@ -30,3 +30,10 @@ Eine Uhrzeit plus eine Dauer gibt es nicht; über Mitternacht hinweg wüsste nie
 ```fuga finding=E-TYP-09@1
 (- 2026-12-24 2026-12-22)
 ```
+
+Auch in einem `fn`, der noch nicht weiß, womit er rechnet ([[FN-09]]):
+
+```fuga clean value=1800.0
+(let [f (fn [c] (- c 18:00))]
+  (seconds (f 18:30)))
+```

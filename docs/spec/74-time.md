@@ -128,7 +128,7 @@ def wall_at(run, what):
     """(the WallTime the clock of the computer shows when the tick begins, the time zone it is set to), as the last line
     of the script before sets them."""
     turn = run.island
-    now = turn.clock.begins(turn.k) if turn.k is not None else -1
+    now = turn.clock.begins(turn.k) if turn.k is not None else -math.inf
     lines = [line for line in turn.islands.walls if line[0] <= now] if turn.islands else []
     if not lines:
         not_modelled('wall-clock', what)
@@ -144,7 +144,7 @@ def wall_line(text):
     """(WallTime, time zone) a line of the script sets the clock to; None where it writes none."""
     zone = fixed_zone(0)
     moment = moment_written(text, zone)
-    return None if moment is None else (moment, zone if is_number(Atom(text, 1)) else zone_behind(text, zone)[1])
+    return None if moment is None else (moment, zone if is_number(Atom(text, None)) else zone_behind(text, zone)[1])
 
 
 SCRIPT_WORDS['wall-clock'] = (wall_line, lambda islands, line: islands.walls.append((SHOW.time(line.k), *line.value)))

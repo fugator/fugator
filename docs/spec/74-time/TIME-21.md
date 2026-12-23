@@ -17,8 +17,15 @@ Satz N93 zu F4 ([[ADR-0133]]). Karte 4: Ein Zeitpunkt der Wanduhr ist etwas ande
 (WallTime(micros=1797965241000000), Date(days=20809), TimeOfDay(micros=67641000000))
 >>> [str(x) for x in (WallTime(1797965241_000000), WallTime(1797965241_123000), Date(20809), TimeOfDay(67641_000000))]
 ['2026-12-22T18:47:21Z', '2026-12-22T18:47:21.123Z', '2026-12-22', '18:47:21']
->>> [civil(d) for d in (-719468, -1, 0, 19782, 20809)]
-[(0, 3, 1), (1969, 12, 31), (1970, 1, 1), (2024, 2, 29), (2026, 12, 22)]
+>>> [civil(d) for d in (-719468, -1, 0, 11323, 19782, 20809)]
+[(0, 3, 1), (1969, 12, 31), (1970, 1, 1), (2001, 1, 1), (2024, 2, 29), (2026, 12, 22)]
+```
+
+Alle 400 Jahre wiederholt sich der Kalender. An jedem Tag einer solchen Spanne sind Zahl und Tag dasselbe:
+
+```pycon
+>>> all(days_of(*civil(d)) == d for d in range(-719468, 146097 - 719468))
+True
 ```
 
 Als Typ eines Felds steht jeder der drei da wie `Duration`:
@@ -79,12 +86,14 @@ def days_of(year, month, day):
 
 
 def civil(days):
-    """(year, month, day) of the day that lies so many days after 1970-01-01."""
-    year = 1970 + min(days // 365, days // 366)       # not after the year of the day
-    while days_of(year + 1, 1, 1) <= days:
-        year += 1
-    month = next(m for m in range(12, 0, -1) if days_of(year, m, 1) <= days)
-    return year, month, days - days_of(year, month, 1) + 1
+    """(year, month, day) of the day that lies so many days after 1970-01-01: 400 years have 146097 days, and each begins
+    in March, as in days_of."""
+    ages, day = divmod(days + 719468, 146097)
+    y = (day - day // 1460 + day // 36524 - day // 146096) // 365
+    day -= 365 * y + y // 4 - y // 100
+    m = (5 * day + 2) // 153
+    year, month = (400 * ages + y, m + 3) if m < 10 else (400 * ages + y + 1, m - 9)
+    return year, month, day - (153 * m + 2) // 5 + 1
 
 
 def parts_of_clock(clock):
@@ -96,5 +105,5 @@ def parts_of_clock(clock):
 WALL_TIME, DATE, TIME_OF_DAY = Con('WallTime'), Con('Date'), Con('TimeOfDay')
 CALENDAR = {'WallTime': WallTime, 'Date': Date, 'TimeOfDay': TimeOfDay}
 LIBRARY_TYPES.update({'WallTime': WALL_TIME, 'Date': DATE, 'TimeOfDay': TIME_OF_DAY})
-HOLDS.update({name: lambda value, args, holds, kind=kind: isinstance(value, kind) and not args for name, kind in CALENDAR.items()})
+HOLDS.update({name: lambda value, args, holds, kind=kind: isinstance(value, kind) for name, kind in CALENDAR.items()})
 ```

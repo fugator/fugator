@@ -37,8 +37,15 @@ Von einer Dauer nach einem Zeitpunkt sagt der Satz nur `(- d t)`; `(+ d t)` ist 
 Eine Mikrosekunde sind 254.016 Einheiten einer `Duration` ([[TIME-01]]). Gerundet wird zur nächsten, bei Gleichstand zur geraden, wie überall in der Bibliothek ([[NUM-10]]):
 
 ```pycon
->>> [later(WallTime(0), Duration(n)).micros for n in (127007, 127008, 127009, 3 * 127008, -127009)]
-[0, 0, 1, 2, -1]
+>>> [later(WallTime(0), Duration(n)).micros for n in (127007, 127008, 127009, 3 * 127008, 5 * 127008, -127009)]
+[0, 0, 1, 2, 2, -1]
+```
+
+Jenseits der 64 Bit, also in 292 000 Jahren, läuft er um wie `ShowTime` ([[TIME-07]]):
+
+```pycon
+>>> later(WallTime(2**63 - 1), Duration(254016)).micros == -2**63
+True
 ```
 
 ## Modell

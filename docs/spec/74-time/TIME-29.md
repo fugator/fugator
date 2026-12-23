@@ -51,6 +51,6 @@ def wall_value(head, a, b):
 
 
 TYPE_PAIRS.append(wall_pair)
-PAIRS.insert(0, wall_value)       # before the times of the show, which know no other
+PAIRS[:0] = [wall_value]          # before the times of the show, which know no other
 ARITHMETIC.update({'WallTime', 'TimeOfDay'})
 ```

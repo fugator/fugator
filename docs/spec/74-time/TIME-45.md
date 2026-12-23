@@ -26,4 +26,6 @@ Ein einzelnes `'` steht nicht zwischen zweien und ist ein Zeichen wie jedes ande
 ```pycon
 >>> time_pattern("d. 'Tag' M'")
 [('d', False), ('.', True), (' ', True), ('Tag', True), (' ', True), ('M', False), ("'", True)]
+>>> time_pattern("''H''m")
+[('', True), ('H', False), ('', True), ('m', False)]
 ```

@@ -281,17 +281,13 @@ NAME_FIRST = ('port', 'output', 'ok?', 'ready?', 'age', 'texture', 'audio', 'fil
 
 
 def heads_read(node, s):
-    """The tree where the head of each form of NAME_FIRST is read first: the name of a definition the module sees gets
-    its name in the program, and what stands behind it is a name like any other; the prefix of a module of the library falls."""
-    if not isinstance(node, Seq):
+    """The form as kept, names_itself and island_refs read it: its head without the prefix of a module of the library;
+    no head where the word means a definition the module sees (MOD-05)."""
+    if not is_call(node):
         return node
-    items = [heads_read(item, s) for item in node.items]
-    if is_call(node) and is_name(items[0]):
-        alias, _, name = items[0].text.rpartition('/')
-        seen_ = [s.own.get(name), *s.brought.get(name, [])]
-        if name in NAME_FIRST and alias in ('', *s.library) and (alias == '' or seen_ == [None] and library_word(name, s.library[alias], name)[1] is None):
-            items[0] = Atom(next((n for n in seen_ if n is not None), name), items[0].line)
-    return replace(node, items=tuple(items))
+    alias, _, name = node.items[0].text.rpartition('/')
+    own = name in s.own or name in s.brought if alias == '' else alias not in s.library
+    return replace(node, items=(Atom('' if own else name, node.line), *node.items[1:]))
 
 
 def names_itself(tree):
@@ -326,34 +322,35 @@ def island_refs(node):
     return set()
 
 
-def renamed(node, place, rename, keep, skip=frozenset(), refs=frozenset()):
+def renamed(node, place, read_as, rename, keep, skip=frozenset(), refs=frozenset()):
     """The node with each word as rename gives it, but not at the places skip names, counted from the node; a word
-    at a place refs names as keep gives it."""
+    at a place refs names as keep gives it. read_as gives a form as heads_read does."""
     if () in skip:
         return keep(node, place) if () in refs and isinstance(node, Atom) else node
     if isinstance(node, Atom):
         return rename(node, place)
     if is_form(node, 'module') or is_form(node, 'use'):
         return node
-    skip, refs = set(skip) | kept(node) | (names_itself(node) if len(place) == 1 else set()), set(refs) | island_refs(node)
-    return Seq(node.open, tuple(renamed(item, place + (i,), rename, keep, {p[1:] for p in skip if p[:1] == (i,)},
+    form = read_as(node)
+    skip, refs = set(skip) | kept(form) | (names_itself(form) if len(place) == 1 else set()), set(refs) | island_refs(form)
+    return Seq(node.open, tuple(renamed(item, place + (i,), read_as, rename, keep, {p[1:] for p in skip if p[:1] == (i,)},
                                         {p[1:] for p in refs if p[:1] == (i,)}) for i, item in enumerate(node.items)), node.line)
 
 
-def island_words(node, place, own=()):
+def island_words(node, place, read_as, own=()):
     """(place, word) for each name of an island or a device a form reads or gives something to, but not where a send
     names an output of its own island (MOD-13, MOD-14)."""
     if is_form(node, 'defisland'):
         own = {text_of(e.items[0]) for i, j, e in island_entries(node)}
     out = []
-    for p in sorted(island_refs(node)):
+    for p in sorted(island_refs(read_as(node))):
         word = node
         for i in p:
             word = word.items[i]
         name = text_of(word).partition('.')[0]
         out += [] if len(p) == 1 and p != (1,) and name in own else [(place + p, name)]
     for i, item in enumerate(node.items if isinstance(node, Seq) else ()):
-        out += island_words(item, place + (i,), own)
+        out += island_words(item, place + (i,), read_as, own)
     return out
 
 
@@ -393,14 +390,17 @@ def modules_read(text, trees):
                 return Atom(name + dot + entry, atom.line)
             forced.append(('E-NAME-07', place, atom.text, m))
             return atom
+
+        def read_as(node, s=s):
+            return heads_read(node, s)
         for tree in m.forms:
             if m.index and not definition(tree):
                 m.dropped.append(tree)
                 continue
-            k, tree = len(flat), heads_read(tree, s)
+            k = len(flat)
             m.places.append((k,))
-            flat.append(placed(renamed(tree, (k,), rename, keep), (k,)))
-            forced += [('E-NAME-07', place, w, m) for place, w in island_words(tree, (k,))
+            flat.append(placed(renamed(tree, (k,), read_as, rename, keep), (k,)))
+            forced += [('E-NAME-07', place, w, m) for place, w in island_words(tree, (k,), read_as)
                        if w in islands and islands[w] is not m and w not in s.islands and not s.outside]
     out = Program(flat)
     out.modules = Modules(block, program, forced, outside)

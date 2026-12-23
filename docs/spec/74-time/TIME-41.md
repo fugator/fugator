@@ -25,8 +25,8 @@ Satz N114 zu P2 ([[ADR-0133]]). Die Tabelle steht in [[74-time]]. Ohne Zone gilt
 Tag und Uhrzeit allein; `03/04/2026` kann zwei Tage sein und ist darum keiner:
 
 ```pycon
->>> [str(any_day_written(s)) for s in ('2026-12-24', '24.12.2026', '1.2.2027', '01.02.2027', '2026-1-2', '31.2.2027', '03/04/2026', '24.12.26')]
-['2026-12-24', '2026-12-24', '2027-02-01', '2027-02-01', 'None', 'None', 'None', 'None']
+>>> [str(any_day_written(s)) for s in ('2026-12-24', '24.12.2026', '1.2.2027', '01.02.2027', '2026-1-2', '31.2.2027', '03/04/2026', '24.12.26', '024.12.2026')]
+['2026-12-24', '2026-12-24', '2027-02-01', '2027-02-01', 'None', 'None', 'None', 'None', 'None']
 >>> [str(any_time_written(s)) for s in ('18:30', '8:30', '08:00:05', '24:00', '18.30', '18:3')]
 ['18:30:00', '08:30:00', '08:00:05', 'None', 'None', 'None']
 ```
@@ -57,7 +57,7 @@ def any_time_written(text):
 def moment_written(text, zone):
     """The WallTime a text from outside writes: a day, T or a space, a time of day, a fraction of a second behind its
     seconds, and Z, +hh:mm, -hh:mm or nothing for this time zone; or a number (TIME-40)."""
-    if is_number(Atom(text, 1)):
+    if is_number(Atom(text, None)):
         return moment_of_number(text)
     day, _, rest = text.partition('T' if 'T' in text else ' ')
     rest, zone = zone_behind(rest, zone)
@@ -73,7 +73,7 @@ def zone_behind(text, zone):
     no offset."""
     if text.endswith('Z'):
         return text[:-1], fixed_zone(0)
-    if text[-6:-5] not in ('+', '-') or not text[-6:-5]:
+    if text[-6:-5] not in ('+', '-'):
         return text, zone
     away = time_written(text[-5:])
     return text[:-6], None if away is None else fixed_zone(away.micros // 10**6 * (-1 if text[-6] == '-' else 1))

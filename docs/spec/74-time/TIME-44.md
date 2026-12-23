@@ -66,7 +66,7 @@ def time_pattern(text):
     in a row; what stands between two ' stands for itself."""
     parts, i = [], 0
     while i < len(text):
-        end = text.find("'", i + 1) if text[i] == "'" else -1
+        end = text.find("'", i + 1) if text[i] == "'" else 0
         if end > 0:
             parts.append((text[i + 1:end], True))
             i = end + 1

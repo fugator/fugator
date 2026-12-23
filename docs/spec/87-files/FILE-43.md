@@ -29,6 +29,22 @@ Satz N43 zu NE1 Punkt 2 ([[ADR-0133]]), auch wenn die Datei im Betrieb verschwin
 ;; @ 6 zahl 3
 ```
 
+Zwei Zeilen mit `@ 0` gelten der Reihe nach, noch vor dem Start: Hinter `:gone` ist nichts gelesen, hinter `:unreadable` bleibt, was sich lesen ließ.
+
+```fuga clean value=1
+(File zahl :file "zahl.json" :type Int :else 1 :watch true)
+(file zahl)
+;; @ 0 zahl 2
+;; @ 0 zahl :gone
+```
+
+```fuga clean value=2
+(File zahl :file "zahl.json" :type Int :else 1 :watch true)
+(file zahl)
+;; @ 0 zahl 2
+;; @ 0 zahl :unreadable
+```
+
 Fehlt sie von Anfang an, gilt `:else`, bis sie da ist; der Host rechnet es einmal:
 
 ```fuga clean value=6,6,6,2
