@@ -7,7 +7,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use fugator::command::{Answer, Rehearsal, in_short, rehearse};
+use fugator::command::{Answer, Placed, Rehearsal, in_short, rehearse};
 use fugator::picture::Picture;
 use fugator::project::{File, Project};
 use fugator::{Outcome, Program, Recording, Size, Tick, run, run_each};
@@ -453,31 +453,63 @@ fn the_command_names_the_pictures_before_a_stop() {
     assert!(lines.lines().last().unwrap().starts_with("stops "));
 }
 
-/// A call that is not one, and one that cannot be carried out, end with the status 2, a word on what
-/// is wrong and no answer.
+/// A finding names its file in a line of text where the program has several, and in none where it is
+/// one.
+#[test]
+fn a_line_of_text_names_the_file_where_there_are_several() {
+    let folder = Folder::new("text");
+    let main = folder.write("a.fuga", "(use b)\n1");
+    let b = folder.write("b.fuga", "(module b)\n\n(use nowhere)");
+    let project = |of: &str, others: &[&str]| {
+        let read = |path: &str| file(path, &std::fs::read_to_string(path).unwrap());
+        let others = others.iter().map(|path| read(path)).collect();
+        answer(&Project::new(read(of), others).unwrap(), 4)
+    };
+    let several = project(&main, &[&b]).findings;
+    let one = project(&b, &[]).findings;
+    assert!(!several.is_empty() && !one.is_empty());
+    let lines = |findings: &[Placed], many: bool| -> String {
+        let line = |of: &Placed| match many {
+            true => format!("finding  {} {} line {}\n", of.code, of.file, of.line),
+            false => format!("finding  {} line {}\n", of.code, of.line),
+        };
+        findings.iter().map(line).collect()
+    };
+    assert_eq!(printed(&["run", &main, &b]), lines(&several, true));
+    assert_eq!(printed(&["run", &b]), lines(&one, false));
+}
+
+/// A call that is not one says how to call it, and one that cannot be carried out what is wrong with
+/// what: both end with the status 2 and without an answer.
 #[test]
 fn the_command_refuses_what_it_cannot_do() {
     let folder = Folder::new("refused");
     let main = folder.write("a.fuga", "(generate (rel 1.0) (fn [p] p.uv.x))");
     let missing = folder.path("missing.fuga");
     let on_a_file = format!("{main}/pictures");
-    for args in [
-        &["run"][..],
-        &["walk", &main],
-        &["run", &main, "--size"],
-        &["run", &main, "--size", "5"],
-        &["run", &main, "--size", "0x3"],
-        &["run", &main, "--size", "5x-3"],
-        &["run", &main, "--ticks", "many"],
-        &["run", &main, "--pictures"],
-        &["run", &main, "--picture", &on_a_file],
-        &["run", &missing],
-        &["run", &main, &missing],
-        &["run", &main, "--size", "5x3", "--pictures", &on_a_file],
+    let usage = "usage: fugator";
+    for (args, says) in [
+        (&["run"][..], usage),
+        (&["walk", &main], usage),
+        (&["run", &main, "--size"], usage),
+        (&["run", &main, "--size", "5"], "--size"),
+        (&["run", &main, "--size", "0x3"], "--size"),
+        (&["run", &main, "--size", "5x-3"], "--size"),
+        (&["run", &main, "--ticks", "many"], "--ticks"),
+        (&["run", &main, "--pictures"], usage),
+        (&["run", &main, "--picture", &on_a_file], usage),
+        (&["run", &main, "--more"], usage),
+        (&["run", &missing], &missing),
+        (&["run", &main, &missing], &missing),
+        (
+            &["run", &main, "--size", "5x3", "--pictures", &on_a_file],
+            &on_a_file,
+        ),
     ] {
         let output = fugator(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}");
-        assert!(!output.stderr.is_empty(), "{args:?}");
+        let problem = String::from_utf8(output.stderr).unwrap();
+        assert!(problem.starts_with(says), "{args:?}: {problem}");
     }
 }
