@@ -141,7 +141,8 @@ AFTER = []                # functions(facts) that look at the whole walk once it
 DERIVED = []              # functions(facts) -> (call, way to a cell, way to what it reads at the call) for each call of an operator the program defines; a way is a text, None where there is none (chapter 52)
 BRACKETS = {}             # opening bracket -> (scanner, evaluator) of a bracket without a head that is a value (chapter 64)
 CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
-              'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch')    # kern 1.1
+              'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch',    # kern 1.1
+              'sequence')                                                                             # STEP-01
 
 
 TYPINGS = []              # functions(facts) -> the findings of the types of the program (chapter 54)
@@ -362,13 +363,13 @@ Ein `Int` und ein `Float` mischen sich nie:
 Die Operatoren gehören der Bibliothek, nicht dem Kern. Damit Beispiele rechnen können, stehen hier acht Operatoren. Sie sind Gerüst und keine Regel; wie sie mit Zahlen rechnen, sagen die Regeln nach den Beispielen, wie viele Argumente sie nehmen, [[LIB-03]] und [[LIB-07]], und was sie über den Typen der Bibliothek rechnen, [[73-library]] und [[74-time]]. Mit zwei `Int` rechnen `+`, `-`, `*` und `/` und laufen um ([[NUM-03]]); `/` rundet dabei zur Null hin ([[NUM-13]]), `mod` gibt den Rest ([[NUM-14]]), und durch null ergeben beide 0 ([[NUM-15]]). Mit zwei `Float` runden `+`, `-`, `*` und `/` ([[NUM-11]]), und `=` und `<` vergleichen nach IEEE 754 ([[NUM-17]], [[NUM-18]]). Begegnen sich ein `Int` und ein `Float`, hält das Modell an ([[NUM-07]]).
 
 ```python
-KINDS = {}                # class -> function(value) giving its kind, where the class does not say it alone (chapter 67)
+KIND_NAMES = {}           # class -> function(value) giving its kind, where the class does not say it alone (chapter 67)
 
 
 def kind(value):
     """What the operators see of a value: Int, Float, Bool, or the class of anything else."""
     return ('Bool' if isinstance(value, bool) else 'Int' if is_int(value) else 'Float' if isinstance(value, float)
-            else KINDS.get(type(value), lambda v: type(v).__name__)(value))
+            else KIND_NAMES.get(type(value), lambda v: type(v).__name__)(value))
 
 
 def one_kind(head, args, kinds=('Int', 'Float')):
@@ -489,7 +490,11 @@ Wie eine Division mit `Int` rundet, die nicht aufgeht, was `/` und `mod` durch n
 
 ![[NR-25]]
 
-Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, sagt keine dieser Regeln:
+Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, sagen die nächsten beiden:
+
+![[NUM-20]]
+
+![[NUM-21]]
 
 ![[NR-77]]
 

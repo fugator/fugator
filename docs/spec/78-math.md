@@ -20,7 +20,7 @@ Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `le
 (smoothstep 0.0 1.0 (generate (rel 1.0) (fn [p] p.uv.x)))
 ```
 
-Die Funktionen `sin` bis `pow`, `unit-circle` und `rotate` sagen, welche Funktion es ist, nicht, auf welches Bit sie rundet; das fragt [[NR-77]], und dort hält das Modell an, nachdem es die Typen geprüft hat, wie [[CAM-06]] an `tan` (W1 in [[ADR-0107]]). Wo eine Funktion an einer endlichen Stelle keinen reellen Wert hat, sagt ein Satz, was herauskommt ([[MATH-16]] bis [[MATH-19]], [[MATH-22]]). NaN und Unendlich rechnet das Modell nicht (Kasten `non-finite` in [[20-expressions]]). Alles andere in diesem Kapitel sind Grundrechenarten nach [[NUM-11]] und `hash` ([[RAND-06]]), jede Rechnung einzeln gerundet, und auf das Bit bestimmt.
+Die Regeln zu `sin` bis `pow` sagen, welche Funktion es ist; auf welches Bit sie rundet, sagen [[NUM-20]] und [[NUM-21]]. Wo eine Funktion an einer endlichen Stelle keinen reellen Wert hat, sagt ein Satz, was herauskommt ([[MATH-16]] bis [[MATH-19]], [[MATH-22]]). NaN und Unendlich rechnet das Modell nicht (Kasten `non-finite` in [[20-expressions]]). Alles andere in diesem Kapitel sind Grundrechenarten nach [[NUM-11]] und `hash` ([[RAND-06]]), jede Rechnung einzeln gerundet, und auf das Bit bestimmt.
 
 Den Typ eines Werts auf der GPU und den von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]) auch an diesen Namen nicht. Kommt dort beim Rechnen etwas an, das nicht den Typ hat, den der Name nimmt, hält das Modell an:
 
@@ -140,11 +140,6 @@ def f_clamp(x, lo, hi):
     return SCALAR['min'](SCALAR['max'](x, lo), hi)
 
 
-def bits_open(head, node, *args):
-    """Which bit the function gives, NR-77 asks, and it is open: the model stops (W1)."""
-    open_question('NR-77', f'{head} in Zeile {node.line} mit ' + ' und '.join(show_value(a) for a in args))
-
-
 def no_real_number(head, node, what):
     """NaN or infinity, which the model does not compute (box non-finite)."""
     not_modelled('non-finite', f'{head} in Zeile {node.line} ergibt {what}')
@@ -220,7 +215,7 @@ def no_real_number(head, node, what):
 
 ## Rauschen
 
-`noise2`, `noise3` und `fbm` rechnen aus `hash` ([[RAND-06]]) und Grundrechenarten ([[NUM-11]]); ohne [[NR-77]] ist jedes Bit bestimmt. Was `noise_at` Schritt für Schritt rechnet, sagt je ein Satz: die Ecken [[MATH-32]], ihre Richtung [[MATH-33]], ihr Wert [[MATH-34]], das Mischen [[MATH-35]], das Teilen [[MATH-36]] und das Begrenzen [[MATH-37]].
+`noise2`, `noise3` und `fbm` rechnen aus `hash` ([[RAND-06]]) und Grundrechenarten ([[NUM-11]]); damit ist jedes Bit bestimmt. Was `noise_at` Schritt für Schritt rechnet, sagt je ein Satz: die Ecken [[MATH-32]], ihre Richtung [[MATH-33]], ihr Wert [[MATH-34]], das Mischen [[MATH-35]], das Teilen [[MATH-36]] und das Begrenzen [[MATH-37]].
 
 ```python
 def noise_at(p, seed):

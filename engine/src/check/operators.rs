@@ -1,12 +1,14 @@
 //! Calls of the eight operators (`20-expressions`): what each takes and gives (NUM-05 to NUM-07,
 //! NUM-13, NUM-14, LIB-04, LIB-08, TYPE-04, DEFOP-34).
 
-use super::later::Later;
+use super::later::{Later, Waiting};
 use super::types::{Number, Type};
 use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, span, within};
+use crate::library::Head;
 use crate::op::Op;
 use crate::part::LIBRARY;
 use crate::read::Item;
+use crate::scope::{COLLECTION_FINDINGS, RASTER_TYPES};
 
 impl Checker<'_, '_> {
     /// A call of an operator, with what its arguments bring into it.
@@ -20,6 +22,14 @@ impl Checker<'_, '_> {
         if args.iter().any(|arg| arg.tainted) {
             self.unstated(NUMBER_OF_FINDINGS);
         }
+        let same_line =
+            |names| children[1..].iter().all(|&k| nodes[k].line == line) && within(names, line);
+        if matches!(op, Op::Library(_)) {
+            self.raster_for_the_library(&children[1..]);
+        } else if let Some(lifted) = self.lifted(&children[1..]) {
+            let names = args.iter().fold(None, |all, arg| span(all, arg.names));
+            return self.check_lifted(op, line, &children[1..], lifted, same_line(names));
+        }
         let mut node = UNSEEN;
         node.flawed = args.iter().any(|arg| arg.flawed);
         node.names = args.iter().fold(None, |all, arg| span(all, arg.names));
@@ -30,9 +40,16 @@ impl Checker<'_, '_> {
         node.applied = arithmetic && args.iter().any(|arg| arg.applied);
         node.deep = args.iter().any(|arg| arg.deep);
         node.chained = args.iter().any(|arg| arg.deep || arg.chained);
-        let same_line =
-            children[1..].iter().all(|&k| nodes[k].line == line) && within(node.names, line);
+        let same_line = same_line(node.names);
+        let before = self.faults.len();
         node.given = self.call(op, line, &args, same_line);
+        // As where a type is expected (`meet`).
+        if matches!(op, Op::Less | Op::Equal | Op::Not)
+            && args.iter().any(|arg| arg.applied)
+            && self.faults[before..].iter().any(|f| f.code == "E-TYP-06")
+        {
+            self.unstated(COLLECTION_FINDINGS);
+        }
         node.anchor = match op {
             Op::Library(head) => self.library_note(&mut node, head, &args),
             Op::Modulo => Some(Number::Int),
@@ -47,6 +64,12 @@ impl Checker<'_, '_> {
     /// What a call of an operator over these arguments is.
     fn call(&mut self, op: Op, line: u32, args: &[Node], same_line: bool) -> Given {
         let givens: Vec<Given> = args.iter().map(|arg| self.now(arg.given)).collect();
+        if givens
+            .iter()
+            .any(|arg| matches!(arg, Given::Typed(Type::Size(_) | Type::Place(_))))
+        {
+            self.unstated(RASTER_TYPES);
+        }
         if !op.takes(args.len()) {
             self.fault("E-AUFRUF-01", line);
             // Whether an argument of the wrong type is a finding here too, no rule says.
@@ -74,9 +97,25 @@ impl Checker<'_, '_> {
             }
             return Given::Spoiled(self.result(op, &givens));
         };
-        let before = (self.faults.len(), self.torn.len());
         let anchors: Vec<Option<Number>> = args.iter().map(|arg| arg.anchor).collect();
-        let given = self.typed_or_later(op, line, known, &anchors);
+        if known.contains(&Type::Unknown) {
+            return match op {
+                Op::Library(Head::Mix) => self.mixed_with_unknown(line, &known, &anchors, args),
+                _ => self.over_unknown(&known),
+            };
+        }
+        let before = (self.faults.len(), self.torn.len());
+        let units = known.iter().filter(|&&t| t == Type::Unit).count();
+        let given = self.typed_or_later(op, line, known, &anchors, args);
+        // Whether that nothing fixes the type of an empty list is one more, no rule says.
+        if self.empty && (self.faults.len(), self.torn.len()) != before {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
+        // Where a name stands beside a value without `=`, the model finds that, too: what follows
+        // from the first finding, no rule says.
+        if op == Op::Equal && units == 1 && args.iter().any(|arg| arg.names.is_some()) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         if (self.faults.len(), self.torn.len()) != before && !same_line {
             self.unstated(LINE_OF_A_FINDING);
         }
@@ -91,6 +130,10 @@ impl Checker<'_, '_> {
             Op::Library(head) => return self.library_result(head, args),
             Op::Modulo => Type::Number(self.numbers.group(Some(Number::Int))),
             Op::Less | Op::Equal | Op::Not => Type::Bool,
+            _ if self.has_times(args) => {
+                let of: Vec<_> = args.iter().map(|arg| arg.any_type()).collect();
+                return self.fold_times(op, &of).ok().and_then(|(of, _)| of);
+            }
             Op::Add | Op::Subtract | Op::Multiply | Op::Divide => {
                 let mut number = None;
                 for arg in args {
@@ -115,17 +158,27 @@ impl Checker<'_, '_> {
         if let Op::Library(head) = op {
             return self.library_fits(head, args);
         }
+        let arithmetic = matches!(op, Op::Add | Op::Subtract | Op::Multiply | Op::Divide);
+        if arithmetic && self.has_times(args) {
+            let of: Vec<_> = args.iter().map(|arg| arg.any_type()).collect();
+            return self.fold_times(op, &of).is_ok();
+        }
         let mut first = None;
         let mut fixed = (op == Op::Modulo).then_some(Number::Int);
         args.iter().filter_map(|arg| arg.any_type()).all(|arg| {
-            let arg = self.types.now(arg);
-            if matches!(arg, Type::Var(_)) {
+            let arg = self.seen(arg);
+            if matches!(arg, Type::Var(_) | Type::Unknown) {
                 return true;
             }
             if op == Op::Not {
                 return arg == Type::Bool;
             }
-            if op != Op::Equal && !matches!(arg, Type::Number(_)) {
+            let compared = match op {
+                Op::Equal => self.compares(arg, false),
+                Op::Less => arg.is_time(),
+                _ => false,
+            };
+            if !compared && !matches!(arg, Type::Number(_)) {
                 return false;
             }
             match (*first.get_or_insert(arg), arg) {
@@ -136,6 +189,13 @@ impl Checker<'_, '_> {
                 (a, b) => self.can_be_one(a, b),
             }
         })
+    }
+
+    /// Whether one of the arguments is a time.
+    pub(super) fn has_times(&mut self, args: &[Given]) -> bool {
+        args.iter()
+            .filter_map(|arg| arg.any_type())
+            .any(|of| self.types.now(of).is_time())
     }
 
     /// Makes two groups of numbers one. Where they are of two types, that is `E-TYP-09` if each
@@ -155,17 +215,19 @@ impl Checker<'_, '_> {
 
     /// A call with the right number of arguments, each with a type, some of which nothing may
     /// have fixed yet. `not` takes a `Bool`, `mod` two `Int`, `=` and `<` two values of one type;
-    /// `+ - * /` wait, as more than the numbers have them.
+    /// `+ - * /` wait, as more than the numbers have them; a wrong pair before the first argument
+    /// that waits is one whatever that becomes (FN-09).
     pub(super) fn typed_or_later(
         &mut self,
         op: Op,
         line: u32,
         mut args: Vec<Type>,
         anchors: &[Option<Number>],
+        nodes: &[Node],
     ) -> Given {
         let open = args.iter().any(|t| matches!(t, Type::Var(_)));
         match op {
-            Op::Library(head) => return self.library_call(head, line, args, anchors),
+            Op::Library(head) => return self.library_call(head, line, args, anchors, nodes),
             Op::Not if open => {
                 self.unify(args[0], Type::Bool);
                 args[0] = Type::Bool;
@@ -179,33 +241,96 @@ impl Checker<'_, '_> {
                     }
                 }
             }
-            Op::Equal | Op::Less if open || args.iter().any(|t| matches!(t, Type::Made(_))) => {
-                if self.unify(args[0], args[1]) {
+            Op::Equal | Op::Less
+                if open
+                    || args.iter().any(|t| {
+                        matches!(t, Type::Made(_) | Type::Defined(_) | Type::Rigid(_))
+                    }) =>
+            {
+                let collection = |t| self.types.is_collection(t);
+                let collections = (collection(args[0]), collection(args[1]));
+                let (a, b) = self.types.peeled(args[0], args[1]);
+                let fits = match (a, b) {
+                    _ if collections.0 != collections.1 && !open => {
+                        // A collection beside an element is one where an element is expected,
+                        // whichever of them stands first (COLL-03). Where the element is a name,
+                        // the model gives the code that the order of the bindings brings.
+                        let element = &nodes[usize::from(collections.0)];
+                        if element.named || element.applied {
+                            self.unstated(COLLECTION_FINDINGS);
+                        }
+                        let other = args[usize::from(collections.0)];
+                        if self.compares(other, op == Op::Less) {
+                            self.fault("E-TYP-06", line);
+                            return Given::Typed(Type::Bool);
+                        }
+                        false
+                    }
+                    (Type::Number(g), Type::Number(h)) => {
+                        self.join(line, g, h, anchors.iter().all(Option::is_some));
+                        true
+                    }
+                    (a, b) => self.unify(a, b),
+                };
+                if fits {
+                    if let Type::Defined(of) = self.types.now(args[0]) {
+                        self.compared_values(of, op == Op::Less, line);
+                        return Given::Typed(Type::Bool);
+                    }
                     self.later.push(Later::Compared {
                         of: args[0],
                         less: op == Op::Less,
                         line,
                     });
                 } else {
-                    // Whether a function beside another value is two findings, that of the
-                    // comparison (FN-27) and that of the types (TYPE-04), or one, no rule says.
-                    if args.iter().any(|&t| self.types.is_function(t)) {
+                    // Whether a value that does not compare, beside one of another type, is two
+                    // findings, that of the comparison (FN-27, IFACE-12) and that of the types
+                    // (TYPE-04), or one, no rule says.
+                    if args.iter().any(|&t| !self.compares(t, op == Op::Less)) {
                         self.unstated(NUMBER_OF_FINDINGS);
                     }
-                    self.fault("E-TYP-09", line);
+                    // As above, for the elements of two collections, and where a call gives them
+                    // their type, whatever they are.
+                    if self.types.is_collection(a) != self.types.is_collection(b)
+                        && nodes.iter().any(|of| of.named || of.applied)
+                        || self.types.is_collection(args[0]) && nodes.iter().any(|of| of.applied)
+                    {
+                        self.unstated(COLLECTION_FINDINGS);
+                    }
+                    self.beside_a_unit(a, b);
+                    self.fault_on(&args, "E-TYP-09", line);
                 }
                 return Given::Typed(Type::Bool);
             }
             Op::Add | Op::Subtract | Op::Multiply | Op::Divide if open => {
-                if args
+                let other =
+                    |t: &&Type| !matches!(t, Type::Var(_) | Type::Number(_)) && !t.is_time();
+                let other = args.iter().find(other).copied();
+                let known = args.iter().position(|t| matches!(t, Type::Var(_)));
+                let known: Vec<_> = args[..known.unwrap_or(0)]
                     .iter()
-                    .any(|t| !matches!(t, Type::Var(_) | Type::Number(_)))
+                    .copied()
+                    .map(Some)
+                    .collect();
+                let times = known.iter().flatten().any(|t| t.is_time());
+                if other.is_some()
+                    || times && known.len() > 1 && self.fold_times(op, &known).is_err()
                 {
-                    self.fault("E-TYP-09", line);
+                    self.no_numbers(&args);
+                    if args.iter().any(|t| t.is_time()) {
+                        self.no_collection(&args);
+                    }
+                    let code = other.map_or("E-TYP-09", |other| self.element_code(other));
+                    self.fault(code, line);
                     return Given::Spoiled(None);
                 }
                 let result = self.types.var(line);
-                self.later.push(Later::Arithmetic { args, result, line });
+                self.later.push(Later::Arithmetic {
+                    call: Waiting::Operator(op),
+                    args,
+                    result,
+                    line,
+                });
                 return Given::Typed(result);
             }
             _ => {}
@@ -213,10 +338,38 @@ impl Checker<'_, '_> {
         self.typed(op, line, &args, anchors)
     }
 
+    /// The code of a value of this type where an element of another is expected: that of a
+    /// collection is `E-TYP-06` (COLL-03).
+    pub(super) fn element_code(&self, got: Type) -> &'static str {
+        match self.types.is_collection(got) {
+            true => "E-TYP-06",
+            false => "E-TYP-09",
+        }
+    }
+
+    /// Where two arguments that are no numbers give findings with two codes, no rule says whether
+    /// both are given.
+    fn no_numbers(&mut self, args: &[Type]) {
+        let mut codes = args
+            .iter()
+            .filter(|t| !matches!(t, Type::Number(_) | Type::Var(_)))
+            .map(|&t| self.element_code(t));
+        if let Some(first) = codes.next()
+            && codes.any(|code| code != first)
+        {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
+    }
+
     /// A call with the right number of arguments, each with a type.
     fn typed(&mut self, op: Op, line: u32, args: &[Type], anchors: &[Option<Number>]) -> Given {
         match op {
             Op::Library(_) => unreachable!("library_call takes it"),
+            Op::Add | Op::Subtract | Op::Multiply | Op::Divide
+                if args.iter().any(|t| t.is_time()) =>
+            {
+                self.over_times(op, line, args)
+            }
             // Two numbers of one type (NUM-05, NUM-06, NUM-07), more of them from the left
             // (LIB-04), one for the negation (LIB-08).
             Op::Add | Op::Subtract | Op::Multiply | Op::Divide => {
@@ -224,6 +377,7 @@ impl Checker<'_, '_> {
                 let mut anchored = false;
                 let mut fitting = true;
                 let torn = self.torn.len();
+                self.no_numbers(args);
                 for (&arg, &anchor) in args.iter().zip(anchors) {
                     match (arg, group) {
                         (Type::Number(g), None) => group = Some(g),
@@ -232,7 +386,8 @@ impl Checker<'_, '_> {
                         }
                         _ => {
                             fitting = false;
-                            self.fault("E-TYP-09", line);
+                            let code = self.element_code(arg);
+                            self.fault(code, line);
                         }
                     }
                     anchored |= anchor.is_some();
@@ -253,12 +408,16 @@ impl Checker<'_, '_> {
             // Two `Int` (NUM-13, NUM-14).
             Op::Modulo => {
                 let int = self.numbers.group(Some(Number::Int));
+                self.no_numbers(args);
                 for (&arg, &anchor) in args.iter().zip(anchors) {
                     match arg {
                         Type::Number(g) => {
                             self.join(line, int, g, anchor.is_some());
                         }
-                        _ => self.fault("E-TYP-09", line),
+                        _ => {
+                            let code = self.element_code(arg);
+                            self.fault(code, line);
+                        }
                     }
                 }
                 Given::Typed(Type::Number(int))
@@ -270,18 +429,30 @@ impl Checker<'_, '_> {
                         self.join(line, a, b, anchors.iter().all(Option::is_some));
                     }
                     (a, b) if a == b => {
-                        // What `<` does at another type than a number, only the library says.
-                        if op == Op::Less {
+                        // Two times are ordered (TIME-06). What `<` does at another type than a
+                        // number, only the library says.
+                        // With an `Id` there is nothing to compute (ID-01).
+                        if op == Op::Less && a == Type::Id {
+                            self.fault("E-TYP-09", line);
+                        } else if op == Op::Less && !a.is_time() {
                             self.open = Some(LIBRARY);
+                        } else if matches!(a, Type::Unit | Type::Events(_)) {
+                            // `Unit` has no `=` (IFACE-01), and no rule gives events one.
+                            self.fault("E-TYP-12", line);
                         }
                     }
-                    _ => self.fault("E-TYP-09", line),
+                    (a, b) => {
+                        self.stranger(&[a, b]);
+                        self.fault_on(&[a, b], "E-TYP-09", line);
+                    }
                 }
                 Given::Typed(Type::Bool)
             }
             Op::Not => {
                 if args[0] != Type::Bool {
-                    self.fault("E-TYP-09", line);
+                    self.stranger(args);
+                    let code = self.element_code(args[0]);
+                    self.fault_on(args, code, line);
                 }
                 Given::Typed(Type::Bool)
             }

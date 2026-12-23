@@ -88,7 +88,7 @@ def eval_draw(node, env, run):
     g = evaluate(call_parts(node)[0][0], env, run)
     options = draw_options(node, env, run)
     canvas = target_of(options, node, run)
-    view = view_for(options.get(':camera'), node)
+    view = view_for(options.get(':camera'))
     if view is not None:
         for i in instances_in_order(instances_of(options, node), options, run, node):
             for triangle in triangles([placed_vertex(v, i, options, run, node) for v in g.vertices]):

@@ -49,6 +49,8 @@ L - D S  (fold 0.0 [1.0 2.0] (fn [a x] (+ a x)))
 L - D S  [1.0 2.0]
 ```
 
+Auch was in einem Schritt eines Ablaufs steht, gibt der Schritt mit seinem Ende frei ([[STEP-18]]).
+
 ## Modell
 
 ```python

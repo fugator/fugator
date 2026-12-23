@@ -162,7 +162,7 @@ def scan_defop(node, scope, owner, facts):
         return nameless(node, facts)
     if any(fault(node, facts) for fault in DEFOP_FAULTS):
         return nameless(node, facts)
-    facts.note('defops', (node, binding))
+    facts.note('defops', (node, binding or Binding(name.text, name.line, node.path, None)))    # a defop named _ too, whose binding no use finds (DEFOP-37)
     if split_options(body) is None:
         return unread(node, scope, facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
     frame = Frame([Binding(p.items[0].text, p.items[0].line, node.path, i) for i, p in enumerate(params) if not is_keyword(p)], len(params))
@@ -562,7 +562,7 @@ def hint_at_passing_call(facts):
 > [!missing] instances
 > "Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt (S5, W01)." (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`) Mehrere Instanzen hat das Modell schon ([[DEFOP-03]]); die Warnung gibt es nicht. Es hält an, wo ein `defop`, der Zustand hat ([[DEFOP-19]]), an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht ([[DEFOP-04]]).
 
-`defop-`, `defnative` und `defprocess` sind keine Formen des Modells: `defop-` gehört zur Sichtbarkeit in der offenen Gruppe NH, `defnative` ist die Gruppe NJ, und Abläufe wie `defprocess` im Korpus gehören zu NI (kern 10.3). An ihnen hält der Prüfer an wie an jedem Kopf, den er nicht kennt (Kasten `library` in [[20-expressions]]), und den Namen, den sie definieren, kennt er nicht:
+`defop-`, `defnative` und `defprocess` sind keine Formen des Modells: `defop-` gehört zur Sichtbarkeit in der offenen Gruppe NH, `defnative` ist die Gruppe NJ, und für `defprocess` im Korpus steht heute ein `defop` mit einem Ablauf ([[91-sequences]]). An ihnen hält der Prüfer an wie an jedem Kopf, den er nicht kennt (Kasten `library` in [[20-expressions]]), und den Namen, den sie definieren, kennt er nicht:
 
 ```fuga clean open=library
 (defop- weich [(x Int)] -> Int x)

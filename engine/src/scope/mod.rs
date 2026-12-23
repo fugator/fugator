@@ -9,39 +9,85 @@
 //!   (`42-reset-when`, `44-every-when`, `46-entered`);
 //! - [`function`]: `fn` (`50-fn`);
 //! - [`defop`]: definitions, their signatures and their calls (`52-defop`);
+//! - [`each`]: `for-each` (`48-for-each`);
+//! - [`collections`]: lists, pools and the operations over collections (`64-collections`);
+//! - [`raster`]: `rel`, `vox`, `size-of` and `generate`, and what computes on the GPU
+//!   (`67-rasters`, `66-gpu`);
+//! - [`interface`]: interfaces, their instances and `derive` (`59-interfaces`);
+//! - [`record`]: records and enums, what builds a value of one, and `with` (`56-records`);
+//! - [`matching`]: `match` and its patterns (`58-match`);
 //! - [`purity`]: where state arises over the calls (`53-purity`);
+//! - [`effect`]: `send`, `emit`, `output`, `(nothing)` and `when` (`62-effects`);
+//! - [`island`]: `defisland` (`60-islands`);
+//! - [`port`]: `port`, and what goes in and out of an island (`61-ports`);
+//! - [`source`]: Controls, triggers and devices, `control` and `fired?` (`72-sources`);
+//! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
+//! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
+//! - [`unknown`]: what nobody knows, over which the walk passes (ADR-0010, `TICK-05`);
 //! - [`eager`]: which bindings a tick computes though nobody reads them (`INCR-01`, `INCR-27`).
 //!
 //! The walk is in reading order and keeps its own stack, so that no program, however deep, makes
-//! it recurse (ADR-0053 sentence 5). It stops at the first node whose part the engine lacks.
+//! it recurse (ADR-0053 sentence 5). It stops at the first node whose part the engine lacks, and
+//! passes over what nobody knows (ADR-0010, TICK-05; `scope/unknown.rs`).
 //!
 //! Where no rule says what the checker reports, it names a reason to stop instead (ADR-0054
 //! sentence 5, `AGENTS.md` rule 26). The file of a part says what its reasons are.
 
 mod branch;
+mod collections;
 mod defop;
+mod each;
 mod eager;
+mod effect;
 mod function;
+mod identity;
+mod interface;
+mod island;
+mod matching;
 mod names;
+mod port;
 mod purity;
+mod raster;
+mod record;
 mod renew;
+mod shown;
+mod small;
+mod source;
 mod state;
+mod time;
+mod unknown;
 
 use std::collections::{HashMap, HashSet};
 
-use crate::Finding;
 use crate::calls;
+use crate::collection::Operation;
+use crate::effect::Goal;
 use crate::hints;
+use crate::identity::Maker;
 use crate::leaf::{self, Initial, Kind};
 use crate::op::Op;
 use crate::part;
+use crate::port::Outside;
 use crate::read::{Bracket, Item, Tree};
+use crate::time::{Moment, Timed};
+use crate::{Finding, Size};
 use defop::Header;
+use effect::Effects;
 use purity::Named;
+use raster::GpuBody;
+use record::Builder;
+use shown::Shown;
 
+pub(crate) use collections::{COLLECTION_FINDINGS, Kinds, kinds};
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use function::FN_FINDINGS;
+pub(crate) use interface::{Interface, Variable};
+pub(crate) use matching::MATCH_ENTRY;
 pub(crate) use names::{CIRCLE, NAMES};
+pub(crate) use raster::{GPU_BODIES, RASTER_TYPES};
+pub(crate) use record::{Defined, Equality, KEYWORD_AS_VALUE, Parts, RECORD_FINDINGS};
+pub(crate) use shown::Dimensions;
+pub(crate) use source::{declared_name, values_compute};
 use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
 
 /// The reason to stop where a name begins beyond ASCII and no rule says whether with a capital or a
@@ -167,9 +213,75 @@ pub(crate) enum Role {
     Misused,
     /// Not written as its form says (FORM-01), or without an argument it needs (DEFOP-34).
     Broken,
-    /// A `defop` on the top level: this one of [`Scoped::defops`]. It gives no value and is no
-    /// expression of `main` (TICK-03).
+    /// `(nothing)`, also the one that `when` stands for (EFFECT-03, EFFECT-18).
+    Nothing,
+    /// A `send` with its value (PORT-13).
+    Send { value: usize, goal: Goal },
+    /// Another call of the type `Unit` (EFFECT-19) that the engine does not compute.
+    Act,
+    /// A reader of a port (PORT-13): this one of [`Outside::reads`]; for an input the leaf of its
+    /// name, the expression of its binding.
+    Read(usize),
+    /// `(count e)` over the events that `e` gives.
+    Count(usize),
+    /// A declaration on the top level that the engine reads: for a Control this one of
+    /// [`Sources::controls`](crate::source::Sources).
+    Source(Option<usize>),
+    /// `(fired? t)`: this one of [`Outside::reads`]; none where no name of a trigger stands in it.
+    Fired(Option<usize>),
+    /// `now`, `tick-dt` or `tick-rate` (TIME-03, TIME-04, ISLAND-30), also at the head of a field
+    /// path.
+    Moment(Moment),
+    /// A call of `seconds` or `cycle` over the other children (TIME-09, TIME-12).
+    Timed(Timed),
+    /// A call of a function of `75-identity` over the other children.
+    Make(Maker),
+    /// A `defisland` on the top level: this one of [`Outside::islands`].
+    Island(usize),
+    /// A `defop` on the top level or a method in an instance: this one of [`Scoped::defops`]. It
+    /// gives no value and is no expression of `main` (TICK-03).
     Defop(usize),
+    /// A definition of a type or an interface on the top level, an instance or a `derive`: it gives
+    /// no value and is no expression of `main` (REC-14, IFACE-06).
+    Definition,
+    /// A value of a record is built (REC-01): its type, and each value with the number of the field
+    /// before it, in the order of the fields where every field has its value once.
+    Record {
+        of: usize,
+        values: Vec<(Option<usize>, usize)>,
+        complete: bool,
+    },
+    /// A value of an enum is built (ENUM-05): its type, its case and the parts of its payload.
+    Case {
+        of: usize,
+        case: usize,
+        parts: Vec<usize>,
+    },
+    /// `with` (REC-09): the record, and each value with the keyword before it; whether they are
+    /// pairs of a keyword and a value.
+    With {
+        record: usize,
+        values: Vec<(Option<usize>, usize)>,
+        paired: bool,
+    },
+    /// A `match` (MATCH-09): the value, and the brackets of its branches.
+    Match { value: usize, branches: Vec<usize> },
+    /// The bracket of a branch of a `match`, the form that binds the names of its pattern: the
+    /// value that is matched, the pattern and the expression.
+    Branch {
+        value: usize,
+        pattern: usize,
+        expression: usize,
+    },
+    /// A name in a pattern, the expression of its binding (MATCH-02).
+    Caught,
+    /// A case in a pattern: its type, its number, and a pattern for each part of its payload
+    /// (MATCH-01).
+    Pattern {
+        of: usize,
+        case: usize,
+        parts: Vec<usize>,
+    },
     /// The leaf of a parameter of a `defop`, the expression of its binding: every call gives its
     /// instance the value.
     Param(Declared),
@@ -181,12 +293,93 @@ pub(crate) enum Role {
         branch: Option<usize>,
         reader: Option<usize>,
     },
+    /// A `for-each` (EACH-01): the leaf of the binder of each collection and the collection, the
+    /// leaf after `:index`, the expression after `:key`, whether it says `:wrap true`, and its
+    /// body. The first expression of the body stands for the context that the body is (EACH-14).
+    ForEach {
+        pairs: Vec<(usize, usize)>,
+        index: Option<usize>,
+        key: Option<usize>,
+        wrap: bool,
+        body: Vec<usize>,
+    },
+    /// The leaf of a binder of a `for-each`, the expression of its binding: its collection, none
+    /// for the index.
+    Element(Option<usize>),
+    /// A list with its elements (COLL-05).
+    List(Vec<usize>),
+    /// The empty list of a type that is written (COLL-60).
+    Empty(Declared),
+    /// A call of an operation over collections (COLL-01): its arguments, and its options, each with
+    /// the leaf of its keyword and its value.
+    Operation {
+        of: Operation,
+        args: Vec<usize>,
+        options: Vec<(usize, usize)>,
+    },
+    /// A pool on the CPU (COLL-14): the type of its values, how many places it has, the function
+    /// that fills them, and whether a new value replaces an old one when it is full.
+    Pool {
+        of: Declared,
+        capacity: Option<usize>,
+        init: Option<usize>,
+        ring: bool,
+    },
+    /// What nobody knows: nothing under it is read (ADR-0010).
+    Unknown,
+    /// A `prev` that looks back at what nobody knows, and its start value.
+    PrevOfUnknown { start: Option<usize> },
+    /// `(rel k)`: the size of reference times `k` (RASTER-18).
+    Rel(usize),
+    /// `(vox x y z)`: a size of three sides (RASTER-20).
+    Vox([usize; 3]),
+    /// `(size-of r)`: the size of a raster.
+    SizeOf(usize),
+    /// `(generate size delegate)`: a raster of this size, each texel from its place (RASTER-09).
+    Generate { size: usize, delegate: usize },
+    /// `(select c a b)`: for each texel that of `a` where `c` holds, else that of `b` (RASTER-35).
+    Select([usize; 3]),
 }
 
 impl Role {
     /// Whether it is a `let`, or a `do`, which stands for one (LET-14).
     pub(crate) fn is_let(&self) -> bool {
         matches!(self, Role::Body { .. })
+    }
+
+    /// Whether no rule says that it is state or that it is none: it is written wrong, or it looks
+    /// back at what nobody knows.
+    pub(crate) fn may_be_state(&self) -> bool {
+        matches!(
+            self,
+            Role::Misused | Role::Broken | Role::PrevOfUnknown { .. }
+        )
+    }
+
+    /// Whether it is one of the forms of rasters.
+    pub(crate) fn is_of_rasters(&self) -> bool {
+        matches!(
+            self,
+            Role::Rel(_) | Role::Vox(_) | Role::SizeOf(_) | Role::Generate { .. } | Role::Select(_)
+        )
+    }
+
+    /// Whether it builds a value of a record or an enum, at whose head stands the name of the type
+    /// or of the case.
+    pub(crate) fn is_built(&self) -> bool {
+        matches!(self, Role::Record { .. } | Role::Case { .. })
+    }
+
+    /// Whether it is a list, or goes over a collection: none of these is small (INCR-17).
+    fn is_over_a_collection(&self) -> bool {
+        matches!(
+            self,
+            Role::List(_)
+                | Role::Empty(_)
+                | Role::Operation { .. }
+                | Role::Pool { .. }
+                | Role::ForEach { .. }
+        )
     }
 }
 
@@ -195,10 +388,13 @@ impl Role {
 pub(crate) enum Target {
     /// A name, or a field path that begins with one: this use. The cell is that of the name,
     /// one for all who look back at it (PREV-02, PREV-04). The model gives a field path a cell of
-    /// its own (#312); the engine never computes one, as no type it has holds a field.
+    /// its own (#312), so the checker passes none.
     Name(usize),
     /// Any other expression: the cell is at the place of the `prev` (PREV-02).
     Expression(usize),
+    /// The name at this node, which the language gives a value: the model does not know where its
+    /// cell is (box `time-values`).
+    Given(usize),
 }
 
 /// A name a `let` binds.
@@ -206,12 +402,15 @@ pub(crate) enum Target {
 pub(crate) struct Binding {
     /// The leaf of the name.
     pub(crate) name: usize,
-    /// Its `let`, or the `fn` or `defop` whose parameter it is.
+    /// Its `let`, the `fn` or `defop` whose parameter it is, the `for-each` whose binder, or the branch
+    /// of a `match` whose pattern it stands in.
     form: usize,
     /// A `prev` looks back at it: it has a cell.
     pub(crate) looked: bool,
-    /// Its expression.
+    /// Its expression; for a parameter or a name in a pattern its leaf, which gets its value.
     pub(crate) expression: usize,
+    /// What it reads: its expression, or for a name in a pattern the value that is matched.
+    pub(crate) reads: usize,
     /// The binding in whose expression its `let` stands.
     outer: Option<usize>,
     /// Another binding of the same `let` has this name (LET-02).
@@ -223,6 +422,16 @@ impl Binding {
     pub(crate) fn form(&self) -> usize {
         self.form
     }
+}
+
+/// What state arises for each element in the body of a `for-each`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ElementState {
+    None,
+    /// Only the bit of the element, or of a branch, that the bare name of a `defop` reads (FN-16).
+    Named,
+    /// A cell, or a bit that `(entered?)` or a call reads (EACH-12, EACH-39).
+    Some,
 }
 
 /// A reference of a name to a binding.
@@ -266,35 +475,117 @@ pub(crate) struct Scoped {
     pub(crate) eager: Vec<bool>,
     /// Why the findings cannot be given: no rule says what they are.
     pub(crate) unstated: Option<&'static str>,
+    /// A call of an operation whose options are not whole (DEFOP-34).
+    pub(crate) half_read: Option<usize>,
     /// The box of the model that the program stops at, where the checker finds no error in it.
     pub(crate) boxed: Option<&'static str>,
+    /// As `boxed`, where the findings hold beside the box.
+    pub(crate) open: Option<&'static str>,
+    /// The effects of the program and where they stand.
+    effects: Effects,
+    /// The islands of the program and its ports.
+    pub(crate) outside: Outside,
+    /// The first part, in reading order, that nobody knows: without an error the program is not
+    /// computed.
+    pub(crate) unknown: Option<&'static str>,
     /// For each node the place after the last node in it: the nodes are numbered in reading
     /// order, so what lies in a node is a range.
     pub(crate) ends: Vec<usize>,
     /// For the expression of a binding with a cell, the leaf of its name.
     cell_names: Vec<Option<usize>>,
-    /// The `defop` on the top level, in reading order.
+    /// For each `for-each`, what state its elements have; empty where there is none.
+    pub(crate) state_of_elements: Vec<ElementState>,
+    /// The `defop` on the top level and the methods of interfaces and instances, in reading order.
     pub(crate) defops: Vec<Defop>,
     /// The defaults of their parameters, which stand in the definitions (DEFOP-30).
     defaults: HashSet<usize>,
-    /// The `defop` on the top level that are not read: no expressions of `main` either.
+    /// The variables of the types in their signatures (TYPE-08).
+    pub(crate) variables: Vec<Variable>,
+    /// The interfaces, in reading order.
+    pub(crate) interfaces: Vec<Interface>,
+    /// An instance is a second one, or a method of one does not fit (IFACE-05, IFACE-09): whether
+    /// what is in it has findings of its own, no rule says.
+    pub(crate) wrong_instances: bool,
+    /// For each node the innermost `every-when` in whose body it stands, also through a `fn`; empty
+    /// where the program does not read the time (EVERY-07).
+    pub(crate) slower: Vec<Option<usize>>,
+    /// The call sites of `random`, `new-id` and the operators of the program (RAND-02), where it
+    /// calls one of the first two; or why it has none.
+    pub(crate) sites: Result<HashMap<usize, String>, &'static str>,
+    /// The islands and declarations on the top level, and the definitions there that are not read:
+    /// no expressions of `main` either (TICK-03, TICK-05).
     unread: HashSet<usize>,
+    /// The size of the device `main` writes to (RASTER-16).
+    pub(crate) size: Size,
+    /// The `fn` that are the delegates of a `generate`, each with the dimensions of its size.
+    pub(crate) delegates: HashMap<usize, Dimensions>,
+    /// The bodies that compute on the GPU, and those their calls reach.
+    pub(crate) gpu_bodies: Vec<GpuBody>,
+    /// Each `fn` beside the value of a name that a GPU body reads, and the bodies its calls reach: for
+    /// the model they are GPU bodies, too.
+    pub(crate) beside_gpu_bodies: Vec<usize>,
+    /// The records and enums, in reading order.
+    pub(crate) types: Vec<Defined>,
+    /// Whether each of them has `=`.
+    equalities: Vec<Equality>,
+    /// What the text shows of its rasters.
+    shown: Shown,
+    /// For each `defop`, whether it has a finding where it is lifted; empty without a raster.
+    pub(crate) not_lifted: Vec<bool>,
 }
 
 impl Scoped {
-    /// The expressions of `main`: the forms on the top level that are no `defop` (TICK-03).
+    /// The expressions of `main`: the forms on the top level that are no definition (TICK-03) and
+    /// no declaration (TICK-05).
     pub(crate) fn main(&self, tree: &Tree<'_>) -> Vec<usize> {
         let tops = tree.tops().iter().copied();
         tops.filter(|&top| {
-            !matches!(self.roles[top], Role::Defop(_)) && !self.unread.contains(&top)
+            !matches!(self.roles[top], Role::Defop(_) | Role::Definition)
+                && !self.unread.contains(&top)
+                && !unknown::declares(tree, top)
         })
         .collect()
+    }
+
+    /// Whether a node with such a role stands in a branch of a `match`.
+    pub(crate) fn in_a_match(&self, wanted: impl Fn(&Role) -> bool) -> bool {
+        // The nodes are in reading order: where the outermost branch around a node ends.
+        let mut end = 0;
+        self.roles.iter().enumerate().any(|(node, role)| {
+            if matches!(role, Role::Branch { .. }) {
+                end = end.max(self.ends[node]);
+            }
+            node < end && wanted(role)
+        })
+    }
+
+    /// Whether something in the node, or it itself, is a part that nobody knows.
+    pub(crate) fn holds_unknown(&self, node: usize) -> bool {
+        let mut roles = self.roles[node..self.ends[node]].iter();
+        roles.any(|role| matches!(role, Role::Unknown | Role::PrevOfUnknown { .. }))
+    }
+
+    /// Whether the node stands under `:init` in the head of an island.
+    pub(crate) fn is_in_a_head(&self, node: usize) -> bool {
+        let init = self.outside.head_at(node);
+        init.is_some_and(|init| node < self.ends[init])
     }
 
     /// Whether the node is the default of a parameter, which stands in the definition and not in
     /// the call that leaves it out (DEFOP-30).
     pub(crate) fn is_default(&self, node: usize) -> bool {
         self.defaults.contains(&node)
+    }
+
+    /// For a binder of a `for-each`, the collection that its elements come from; the index comes
+    /// from none.
+    pub(crate) fn value_of(&self, binding: usize) -> Option<usize> {
+        let of = &self.bindings[binding];
+        let Role::ForEach { pairs, .. } = &self.roles[of.form] else {
+            return None;
+        };
+        let pair = pairs.iter().find(|&&(name, _)| name == of.name);
+        pair.map(|&(_, collection)| collection)
     }
 
     /// The place of the cell that the value of this expression goes into: the name it is bound
@@ -317,11 +608,18 @@ struct Context {
     /// The innermost branch of an `if` around, also one outside the `fn` the walk is in, where
     /// `branch` begins anew.
     through: Option<usize>,
+    /// Whether a branch of an `if` is around, which may rest while a body of a `for-each` never
+    /// does.
+    rests: bool,
 }
 
 enum Step {
     Enter(usize, Context),
     Leave(usize),
+    /// A method of an instance.
+    Method(usize),
+    /// A branch of a `match`: its bracket, the value and the context of the `match`.
+    Branch(usize, usize, Context),
     /// The expressions of this many pairs of a `let` are behind.
     Ready(usize, usize),
     Body(usize),
@@ -334,6 +632,8 @@ enum Step {
     Function(usize),
     /// The body of the `fn` is behind.
     FunctionDone,
+    /// The collections of this `for-each` are behind.
+    Elements(usize, Context),
 }
 
 /// A `let` the walk is in.
@@ -360,14 +660,33 @@ struct Walk<'t, 'a> {
     /// it, or where the name is defined twice. A name of a `defop` holds in the whole program
     /// (DEFOP-07).
     defined: HashMap<&'a str, Result<usize, &'static str>>,
-    /// The `defop` on the top level that are not read, by their node.
+    /// The core forms that a `defop` has as its name (LET-10).
+    core_names: HashSet<&'a str>,
+    /// The definitions on the top level that are not read, by their node.
     unread: HashMap<usize, Header>,
-    /// The `fn` the walk is in, the outermost first.
+    /// How many definitions each name of an operator has, and whether one of them is a method.
+    namings: HashMap<&'a str, (usize, bool)>,
+    /// The interfaces by their names (REC-14); none where the engine does not know which one is
+    /// meant.
+    interfaces: HashMap<&'a str, Result<usize, &'static str>>,
+    /// For each instance, its methods.
+    methods: HashMap<usize, Vec<usize>>,
+    /// Each `derive` of `Eq` that is not the first for a record, with its type.
+    derives: Vec<(usize, Declared)>,
+    /// The types that records and enums define, by their names, which hold in the whole program
+    /// (REC-14); none where the engine does not know which one is meant.
+    types: HashMap<&'a str, Result<usize, &'static str>>,
+    /// The names that build a value: those of the records and of the cases.
+    builders: HashMap<&'a str, Result<Builder, &'static str>>,
+    /// The `fn` the walk is in, the outermost first, and each `for-each` in whose `:key` it is:
+    /// no state arises in either (FN-02, COLL-58).
     fns: Vec<usize>,
     /// How many places the `fn` around the states of a program have together.
     in_fns: usize,
     /// Each call and bare name of a `defop` in a start value or a `fn`, and each bare name.
     named: Vec<Named>,
+    /// What stands in each `generate` as its delegate.
+    delegates: HashSet<usize>,
 }
 
 fn finding(code: &str, line: u32) -> Finding {
@@ -393,11 +712,20 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.unstated.get_or_insert(reason);
     }
 
+    /// The model is not determined here: without an error, the engine stops, too.
+    fn open(&mut self, reason: &'static str) {
+        self.out.open.get_or_insert(reason);
+    }
+
     fn walk(&mut self) -> Result<(), &'static str> {
         while let Some(step) = self.steps.pop() {
             match step {
                 Step::Enter(node, context) => self.enter(node, context)?,
                 Step::Leave(node) => self.out.order.push(node),
+                Step::Method(node) => self.operator(node),
+                Step::Branch(node, value, context) => {
+                    self.branch_of_a_match(node, value, context)?
+                }
                 Step::Ready(frame, pairs) => self.frames[frame].ready = pairs,
                 Step::Body(frame) => self.frames[frame].in_body = true,
                 Step::Start(start) => self.starts.push(start),
@@ -408,6 +736,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Step::FunctionDone => {
                     self.fns.pop();
                 }
+                Step::Elements(node, context) => self.elements(node, context),
                 Step::Exit(frame) => {
                     for binding in std::mem::take(&mut self.frames[frame].names) {
                         let name = self.leaf(self.out.bindings[binding].name).expect("a name");
@@ -426,24 +755,31 @@ impl<'t, 'a> Walk<'t, 'a> {
             Item::Seq { bracket, children } => (*bracket, children),
         };
         match bracket {
-            Bracket::Square => return Err(part::COLLECTIONS),
-            Bracket::Curly => return Err(part::MAPS),
+            Bracket::Square => {
+                self.list(node, children, context);
+                return Ok(());
+            }
+            Bracket::Curly => return self.pass_over(node, part::MAPS),
             Bracket::Round => {}
         }
         let Some(head) = children.first().and_then(|&k| self.leaf(k)) else {
-            return Err(part::HEADLESS);
+            return self.pass_over(node, part::HEADLESS);
         };
         match leaf::kind(head) {
             Kind::Name => {}
             // A field path at the head is no name that a `let` binds (20-expressions).
-            Kind::FieldPath => return Err(part::UNKNOWN),
-            _ => return Err(part::HEADLESS),
+            Kind::FieldPath => return self.pass_over(node, part::UNKNOWN),
+            _ => return self.pass_over(node, part::HEADLESS),
         }
         // A declaration, whatever is defined: a call on the top level whose head begins with a
         // capital letter (TICK-05).
-        if self.tree.tops().binary_search(&node).is_ok() {
+        if tree.tops().binary_search(&node).is_ok() {
             match leaf::initial(head) {
-                Initial::Capital => return Err(part::of_head(head)),
+                Initial::Capital if source::is_source(head) => {
+                    self.source_form(node, children, context);
+                    return Ok(());
+                }
+                Initial::Capital => return self.declaration(node, head, &children[1..]),
                 Initial::Unsaid => return Err(LETTERS),
                 Initial::Small | Initial::Neither => {}
             }
@@ -461,18 +797,26 @@ impl<'t, 'a> Walk<'t, 'a> {
             && let Some(&defop) = self.defined.get(head)
         {
             let defop = defop?;
-            // `derive` is a definition (TICK-03): whether a call on the top level is one where a
-            // `defop` has that name, no rule says.
-            if head == "derive" && self.tree.tops().binary_search(&node).is_ok() {
-                return Err(FN_FINDINGS);
-            }
             return self.call(node, defop, children, context);
+        }
+        // A type or a case hides a name of the library (MOD-30).
+        if !CORE_FORMS.contains(&head)
+            && let Some(&builder) = self.builders.get(head)
+        {
+            self.build(node, builder?, &children[1..], context);
+            return Ok(());
         }
         match head {
             // A chain that is written as DEFOP-31 shows it stands written out already, so
             // this one is not (DEFOP-31, DEFOP-32), unless a program may bind a head of a chain.
             "|>" => self.broken_chain(node),
             "defop" => self.definition(node),
+            "defrecord" | "defenum" | "definterface" | "derive" => self.type_definition(node),
+            "instance" => self.instance_form(node),
+            "with" => {
+                self.with_form(node, children, context);
+                Ok(())
+            }
             "fn" => {
                 self.function_form(node, children, context);
                 Ok(())
@@ -482,7 +826,15 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.condition_form(node, children, context);
                 Ok(())
             }
+            "match" => {
+                self.match_form(node, children, context);
+                Ok(())
+            }
             "prev" => self.state_form(node, children, context),
+            "for-each" => {
+                self.each_form(node, children, context);
+                Ok(())
+            }
             "reset-when" | "every-when" => {
                 self.renewing_form(node, head, children, context);
                 Ok(())
@@ -494,13 +846,44 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.do_form(node, children, context);
                 Ok(())
             }
+            "rel" | "vox" | "size-of" | "generate" | "select" => {
+                self.raster_form(node, head, children, context)
+            }
+            "send" | "emit" | "nothing" | "when" | "output" => {
+                self.effect(node, head, children, context)
+            }
+            "defisland" => {
+                self.island_form(node);
+                Ok(())
+            }
+            "port" => {
+                self.port_form(node, children, context);
+                Ok(())
+            }
+            "control" => {
+                self.control_form(node, children, context);
+                Ok(())
+            }
+            "fired?" => {
+                self.fired_form(node, children);
+                Ok(())
+            }
+            _ if self.is_timed(node, head) || self.is_made(node, head) => {
+                self.children(node, &children[1..], context);
+                Ok(())
+            }
+            "count" if self.counts_events(node, children) => {
+                self.children(node, &children[1..], context);
+                Ok(())
+            }
+            _ if Self::is_of_collections(head) => self.operation(node, head, children, context),
             _ => match Op::of(head) {
                 Some(op) => {
                     self.out.roles[node] = Role::Operator(op);
                     self.children(node, &children[1..], context);
                     Ok(())
                 }
-                None => Err(part::of_head(head)),
+                None => self.call_of_unbound(node, head),
             },
         }
     }
@@ -546,11 +929,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             Kind::FieldPath => {
                 let before = text.split('.').next().unwrap_or("");
                 if before.is_empty() || leaf::kind(before) != Kind::Name {
-                    return Err(part::NAMELESS_PATH);
+                    return self.pass_over(node, part::NAMELESS_PATH);
                 }
                 before
             }
-            Kind::Blank => return Err(part::HOLES),
+            Kind::Blank => return self.pass_over(node, part::HOLES),
+            Kind::NoNumber if self.in_a_declaration(node) => {
+                self.unknown_leaf(node);
+                return Ok(());
+            }
             _ => {
                 self.out.roles[node] = Role::Literal;
                 self.out.order.push(node);
@@ -564,8 +951,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Ok(())
             }
             None if self.defined.contains_key(name) => self.bare_name(node, name, text, context),
-            // What a name means that nothing binds, the part of its name says.
-            None => Err(part::of_head(name)),
+            None if let Some(&builder) = self.builders.get(name) => {
+                self.bare_builder(node, builder?, name != text)
+            }
+            // What a name means that nothing binds, the language or the part of its name says.
+            None => self.given_name(node, name),
         }
     }
 
@@ -598,7 +988,7 @@ fn ends(tree: &Tree<'_>) -> Vec<usize> {
 
 /// Resolves the names of a program the engine has read, or names the part of the first node, in
 /// reading order, that it lacks. A program with no node has an empty `main` (TICK-04).
-pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
+pub(crate) fn resolve(tree: &Tree<'_>, size: Size) -> Result<Scoped, &'static str> {
     let count = tree.nodes().len();
     let mut walk = Walk {
         tree,
@@ -613,34 +1003,71 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             eager: Vec::new(),
             unstated: None,
             boxed: None,
+            open: None,
+            effects: Effects::default(),
+            outside: Outside::default(),
+            unknown: None,
             ends: Vec::new(),
             cell_names: Vec::new(),
+            state_of_elements: Vec::new(),
+            half_read: None,
             defops: Vec::new(),
+            variables: Vec::new(),
+            interfaces: Vec::new(),
+            wrong_instances: false,
+            slower: Vec::new(),
+            sites: Ok(HashMap::new()),
             defaults: HashSet::new(),
             unread: HashSet::new(),
+            size,
+            delegates: HashMap::new(),
+            gpu_bodies: Vec::new(),
+            beside_gpu_bodies: Vec::new(),
+            types: Vec::new(),
+            equalities: Vec::new(),
+            shown: Shown::default(),
+            not_lifted: Vec::new(),
         },
         frames: Vec::new(),
         sight: HashMap::new(),
         steps: tree
             .tops()
             .iter()
+            .chain(tree.values())
             .rev()
             .map(|&top| Step::Enter(top, Context::default()))
             .collect(),
         starts: Vec::new(),
         in_starts: 0,
         defined: HashMap::new(),
+        core_names: HashSet::new(),
         unread: HashMap::new(),
+        namings: HashMap::new(),
+        interfaces: HashMap::new(),
+        methods: HashMap::new(),
+        derives: Vec::new(),
+        types: HashMap::new(),
+        builders: HashMap::new(),
         fns: Vec::new(),
         in_fns: 0,
         named: Vec::new(),
+        delegates: HashSet::new(),
     };
     walk.out.ends = ends(tree);
+    walk.outside()?;
+    walk.define_types();
     walk.define();
     walk.walk()?;
     walk.unread_parts();
     walk.circles();
     walk.purity()?;
+    walk.hints_of_for_each();
+    walk.rasters();
+    walk.reading_methods();
+    walk.bits_of_matches();
+    walk.readers();
+    walk.sources();
+    effect::add(tree, &mut walk.out);
     let called = walk.out.roles.iter().any(|role| {
         matches!(
             role,
@@ -652,7 +1079,9 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
     } else {
         hints::add(tree, &mut walk.out);
     }
-    hints::add_elsewhere(tree, &mut walk.out);
+    let mut hinted = hints::add_elsewhere(tree, &mut walk.out);
+    time::add(tree, &mut walk.out, &mut hinted);
+    identity::add(tree, &mut walk.out, &hinted);
     walk.out.eager = eager::eager(tree, &walk.out);
     walk.out.cell_names = vec![None; count];
     for binding in walk.out.bindings.iter().filter(|binding| binding.looked) {

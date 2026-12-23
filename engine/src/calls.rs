@@ -16,13 +16,13 @@ use std::collections::HashMap;
 use crate::Finding;
 use crate::check::RENEWED;
 use crate::read::{Item, Tree};
-use crate::scope::{FN_FINDINGS, NAMES, Role, Scoped, Target};
+use crate::scope::{FN_FINDINGS, NAMES, RECORD_FINDINGS, Role, Scoped, Target};
 
 /// How many nodes the two hints visit for one program before the engine stops.
 const MOST_VISITED: usize = 1 << 26;
 
 /// The reason to stop at more.
-const LARGE: &str = "more calls than the hints follow";
+pub(crate) const LARGE: &str = "more calls than the hints follow";
 
 /// The box of the model where the value of a `fn` goes another way to its calls (63-transitions).
 const FN_FLOW: &str = "fn-flow";
@@ -247,14 +247,15 @@ impl<'s> Program<'s> {
         (places, outer)
     }
 
-    /// Where the value of a name bound inside comes from: its expression, or for a parameter the
-    /// arguments of the calls inside.
+    /// Where the value of a name bound inside comes from: its expression, for a name in a pattern
+    /// the value that is matched, or for a parameter the arguments of the calls inside.
     fn values_of(&mut self, binding: usize, inside: &Inside) -> Vec<usize> {
         let of = &self.scoped.bindings[binding];
-        let (form, leaf) = (of.form(), of.expression);
+        let (form, leaf) = (of.form(), of.reads);
         let (params, calls) = match &self.scoped.roles[form] {
             Role::Fn { params, .. } => (params, self.calls.get(&form)),
             Role::Defop(defop) => (&self.scoped.defops[*defop].params, self.called.get(*defop)),
+            Role::ForEach { .. } => return self.scoped.value_of(binding).into_iter().collect(),
             _ => return vec![leaf],
         };
         let Some(k) = params.iter().position(|&p| p == leaf) else {
@@ -286,6 +287,11 @@ impl<'s> Program<'s> {
                     then, otherwise, ..
                 } = self.scoped.roles[up]
                     && (at == then || at == otherwise)
+                {
+                    return true;
+                }
+                if let Role::ForEach { body, .. } = &self.scoped.roles[up]
+                    && body.contains(&at)
                 {
                     return true;
                 }
@@ -374,8 +380,14 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         scoped.unstated.get_or_insert(FN_FINDINGS);
         return;
     }
+    // Which instance a call of a method takes, and so what it brings into a body, its type says,
+    // which is not known here.
+    if !scoped.interfaces.is_empty() {
+        scoped.unstated.get_or_insert(RECORD_FINDINGS);
+        return;
+    }
     let mut found = Vec::new();
-    let mut unsure = false;
+    let (mut unsure, mut of_a_type) = (false, false);
     let mut problem = None;
     let (lost, chained);
     {
@@ -497,11 +509,10 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                     hinted[every] = true;
                     found.push(("W-HINWEIS-13", nodes[every].line));
                 } else {
-                    // What may be state, where it is written wrong.
-                    unsure |= places.iter().any(|&p| {
-                        (p..scoped.ends[p])
-                            .any(|k| matches!(scoped.roles[k], Role::Misused | Role::Broken))
-                    });
+                    // What may be state, where it is written wrong or nobody knows it.
+                    unsure |= places
+                        .iter()
+                        .any(|&p| (p..scoped.ends[p]).any(|k| scoped.roles[k].may_be_state()));
                 }
             }
         }
@@ -522,11 +533,18 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                 if hinted[reset] || !inside.holds(reset) {
                     continue;
                 }
-                if program.read_by(condition, &inside, false).1 {
+                let (places, outer) = program.read_by(condition, &inside, false);
+                if outer {
                     hinted[reset] = true;
                     found.push(("W-HINWEIS-14", nodes[reset].line));
                 } else {
                     unsure |= program.read_by(condition, &inside, true).1;
+                    // Whether the name of a record or a case is one from outside, no rule says.
+                    if program.visited > MOST_VISITED {
+                        break;
+                    }
+                    let mut of_places = places.iter().map(|&p| &scoped.roles[p..scoped.ends[p]]);
+                    of_a_type |= of_places.any(|roles| roles.iter().any(Role::is_built));
                 }
             }
         }
@@ -545,6 +563,9 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     if let Some(problem) = problem {
         scoped.unstated.get_or_insert(problem);
+    }
+    if of_a_type {
+        scoped.unstated.get_or_insert(RECORD_FINDINGS);
     }
     if unsure {
         scoped.unstated.get_or_insert(RENEWED);

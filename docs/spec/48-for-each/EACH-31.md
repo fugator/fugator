@@ -46,7 +46,12 @@ Kommen die Events von einer Island des Programms, meldet der Prüfer das `prev`:
 (for-each [x (port takt e) :key x] (let [n (+ (prev n 0) x)] n))
 ```
 
-Ohne `:key` meldet er es ebenso und hält daneben an, weil die Länge der Sammlung nicht feststeht ([[COLL-57]], [[NR-54]]).
+Ohne `:key` meldet er es ebenso und warnt dazu, weil die Länge der Sammlung nicht feststeht ([[COLL-57]], [[COLL-68]]):
+
+```fuga finding=E-ZUSTAND-01@2,W-ZUSTAND-02@2
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (port takt e)] (let [n (+ (prev n 0) x)] n))
+```
 
 Einen Operator mit Zustand meldet er am Aufruf, auch wenn sein Zustand kein `prev` ist ([[EACH-32]]):
 
