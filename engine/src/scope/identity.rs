@@ -284,14 +284,17 @@ fn called_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &HashSet<usize
         };
         let binding = &scoped.bindings[scoped.uses[used].binding];
         let f = binding.expression;
-        if matches!(scoped.roles[f], Role::Fn { .. })
-            && scoped.roles[binding.form()].is_let()
-            && before[scoped.ends[f]] > before[f]
-        {
+        if !scoped.roles[binding.form()].is_let() || before[scoped.ends[f]] == before[f] {
+            continue;
+        }
+        if matches!(scoped.roles[f], Role::Fn { .. }) {
             if !hinted.contains(&call) {
                 calls.push(nodes[call].line);
             }
             called.insert(f);
+        } else {
+            // A form that gives the function, which FN-26 does not speak of.
+            scoped.unstated.get_or_insert(FN_FINDINGS);
         }
     }
     // Whether another call in the line of such a hint has its own, no rule says.

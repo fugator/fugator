@@ -821,12 +821,12 @@ impl<'t, 'a> View<'t, 'a> {
     /// target.
     fn kept(&self, children: &[usize]) -> Vec<usize> {
         let tree = self.tree;
-        let heads = |of: usize| tree.call_of(of).map(|of| of[0]);
+        // A field and a case begin with a word; what begins otherwise is none.
+        let begun = |&of: &usize| tree.call_of(of).filter(|of| tree.leaf(of[0]).is_some());
         match tree.leaf(children[0]) {
-            Some("defrecord") => children.iter().filter_map(|&of| heads(of)).collect(),
+            Some("defrecord") => children.iter().filter_map(begun).map(|of| of[0]).collect(),
             Some("defenum") => {
-                let payloads = children.iter().filter_map(|&of| tree.call_of(of));
-                let parts = payloads.flat_map(|of| of.iter());
+                let parts = children.iter().filter_map(begun).flatten();
                 let named = parts.filter_map(|&part| match tree.call_of(part) {
                     Some(&[name, _]) if self.text(name).starts_with(char::is_lowercase) => {
                         tree.leaf(name).map(|_| name)

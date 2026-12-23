@@ -619,7 +619,7 @@ impl Checker<'_, '_> {
                 if of_a_parameter && self.numbers.kind(group).is_none() {
                     self.unstated(FINDINGS_ON_THE_LIBRARY);
                 }
-                if self.is_open_in_a_texel(group) {
+                if self.is_open_in_rasters(group) {
                     self.unstated(RASTER_TYPES);
                 }
                 self.fault_on(&[of], "E-TYP-12", line);
