@@ -61,6 +61,7 @@ impl<'a> Walk<'_, 'a> {
         self.out.roles[node] = Role::Prev {
             target: Target::Given(target),
             start,
+            delay: None,
         };
         Ok(())
     }

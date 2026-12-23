@@ -61,6 +61,7 @@ mod names;
 mod operators;
 mod port;
 mod raster;
+mod readback;
 mod reading;
 mod record;
 mod renew;
@@ -142,6 +143,8 @@ struct Walk<'t, 'a, 'r> {
     parts: usize,
     /// What the cells hold once the tick has ended.
     written: Vec<(Key, Column)>,
+    /// What each `readback` holds then.
+    read_back: Vec<readback::Written>,
     /// How many instances without state it has made.
     stateless: usize,
     /// The lanes in which a node has done what it does once its condition or arguments are
@@ -215,6 +218,7 @@ pub(crate) fn tick(
         places: 0,
         parts: 0,
         written: Vec::new(),
+        read_back: Vec::new(),
         stateless: 0,
         begun: BTreeMap::new(),
         runs: BTreeMap::new(),
@@ -440,7 +444,12 @@ impl<'t> Walk<'t, '_, '_> {
                 otherwise,
             } => self.needs_of_if(at, *condition, [*then, *otherwise], active),
             Role::Match { value, .. } => self.needs_of_match(at, *value, active),
-            Role::Prev { target, start } => self.needs_of_prev(at, *target, *start, active),
+            Role::Prev {
+                target,
+                start,
+                delay: None,
+            } => self.needs_of_prev(at, *target, *start, active),
+            Role::Prev { target, start, .. } => self.needs_of_readback(at, *target, *start, active),
             Role::ResetWhen { condition, body } => {
                 self.needs_of_reset_when(at, *condition, body, active)
             }
@@ -520,8 +529,15 @@ impl<'t> Walk<'t, '_, '_> {
                 self.more_elements(column.data.entries(false))?;
                 column
             }
-            Role::Prev { target, start } => {
-                let column = self.compute_prev(at, *target, *start, &active)?;
+            Role::Prev {
+                target,
+                start,
+                delay,
+            } => {
+                let column = match *delay {
+                    None => self.compute_prev(at, *target, *start, &active)?,
+                    Some(delay) => self.compute_readback(at, *target, *start, delay, &active)?,
+                };
                 // Also what its cell has gathered in the ticks before.
                 self.more_elements(column.data.entries(true))?;
                 column
@@ -578,7 +594,8 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The tick has ended: the cells take over what it wrote (TICK-02).
-    fn end(self) {
+    fn end(mut self) {
+        self.keep_readbacks();
         for (place, column) in self.written {
             let mut cell = self.cells.values.remove(&place);
             Column::keep(&mut cell, column);

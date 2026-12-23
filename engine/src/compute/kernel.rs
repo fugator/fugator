@@ -585,6 +585,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Prev {
                 target: Target::Name(used),
                 start: Some(start),
+                delay: None,
             } if self.cell(body, *used).is_none() => here(&[*start]),
             _ => Vec::new(),
         }
@@ -789,6 +790,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Prev {
                 target: Target::Name(used),
                 start: Some(start),
+                delay: None,
             } => match self.cell(body, *used) {
                 Some((data, lane)) => self.held_outside(data, lane)?,
                 None => self.given((body, *start)),

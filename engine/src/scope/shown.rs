@@ -348,7 +348,9 @@ impl Text<'_, '_> {
                 [then, otherwise, ..] => Reply::Is(then.filter(|_| then == otherwise)),
             },
             Role::Prev {
-                start: Some(start), ..
+                start: Some(start),
+                delay: None,
+                ..
             } => Reply::As(at(*start)),
             _ => Reply::Is(None),
         }
@@ -405,7 +407,9 @@ impl Text<'_, '_> {
             }
             Role::Body { body, .. } if tree.head(node) == Some("let") => last(body),
             Role::Prev {
-                start: Some(start), ..
+                start: Some(start),
+                delay: None,
+                ..
             } => Reply::As(at(*start)),
             Role::Name(used) => match if sampled {
                 scoped.expression_of(tree, node)
@@ -543,7 +547,9 @@ impl Scoped {
                 Role::Body { body, .. } => *body.last().expect("a body has an expression"),
                 Role::If { then, .. } => *then,
                 Role::Prev {
-                    start: Some(start), ..
+                    start: Some(start),
+                    delay: None,
+                    ..
                 } => *start,
                 Role::Operator(_) | Role::Select(_) | Role::Call { .. } if !size => {
                     return self.shown_raster(node).unwrap_or(Dimensions::Unknown);

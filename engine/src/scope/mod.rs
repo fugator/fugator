@@ -184,10 +184,13 @@ pub(crate) enum Role {
         otherwise: usize,
     },
     /// A `prev` (PREV-01): what it looks back at, and its start value; without one it is an
-    /// error (`E-ZUSTAND-02`).
+    /// error (`E-ZUSTAND-02`). A `readback` is state like a `prev` over an expression without a name
+    /// (GPU-54), and has a `delay`: how many ticks it looks back (GPU-55, GPU-57), 0 where the text
+    /// gives no such number (GPU-56).
     Prev {
         target: Target,
         start: Option<usize>,
+        delay: Option<usize>,
     },
     /// A `reset-when` with its condition and its body (RESET-01).
     ResetWhen { condition: usize, body: Vec<usize> },
@@ -805,6 +808,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Ok(())
             }
             "prev" => self.state_form(node, children, context),
+            "readback" => self.readback_form(node, children, context),
             "for-each" => {
                 self.each_form(node, children, context);
                 Ok(())

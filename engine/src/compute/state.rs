@@ -11,14 +11,14 @@ use crate::scope::Target;
 impl Walk<'_, '_, '_> {
     /// The place of the cell that a `prev` on this name reads, at the leaf of the name, and the
     /// lanes there where it is bound in an instance around.
-    fn cell_of_name(&self, instance: usize, used: usize) -> (Key, Option<Lanes>) {
+    pub(super) fn cell_of_name(&self, instance: usize, used: usize) -> (Key, Option<Lanes>) {
         let name = self.scoped.bindings[self.scoped.uses[used].binding].name;
         let (owner, lanes) = self.owner(instance, name);
         ((owner, name), lanes)
     }
 
     /// What the cell holds, seen from these lanes.
-    fn cell(&self, (place, lanes): &(Key, Option<Lanes>)) -> Option<Column> {
+    pub(super) fn cell(&self, (place, lanes): &(Key, Option<Lanes>)) -> Option<Column> {
         let cell = self.cells.values.get(place)?;
         Some(match lanes {
             None => cell.clone(),

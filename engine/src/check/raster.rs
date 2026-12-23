@@ -807,8 +807,17 @@ impl Checker<'_, '_> {
                 }
                 // What is written into the cell has its type too (PREV-12).
                 Role::Prev {
+                    start: Some(start),
+                    delay: Some(_),
+                    ..
+                } => {
+                    origin.joined = true;
+                    todo.push(*start);
+                }
+                Role::Prev {
                     target,
                     start: Some(start),
+                    delay: None,
                 } => {
                     origin.joined = true;
                     todo.push(*start);

@@ -16,6 +16,7 @@
 //! - [`defop`]: definitions and their calls (`52-defop`);
 //! - [`raster`]: `rel`, `vox`, `size-of`, `generate` and `select`, what is lifted over rasters, and
 //!   what the GPU does not compute (`67-rasters`, `66-gpu`);
+//! - [`readback`]: `readback` (`66-gpu`);
 //! - [`interface`]: type variables and the interfaces they need (`59-interfaces`);
 //! - [`record`]: what builds a record or an enum, field paths and `with` (`56-records`);
 //! - [`matching`]: `match` (`58-match`);
@@ -79,6 +80,7 @@ mod names;
 mod operators;
 mod port;
 mod raster;
+mod readback;
 mod reading;
 mod record;
 mod renew;
@@ -108,6 +110,7 @@ use types::{MOST_VISITED, Number, Numbers, Type, Types};
 pub(crate) use literal::NON_FINITE;
 pub(crate) use port::check;
 pub(crate) use renew::RENEWED;
+pub(crate) use state::PREV_OF_A_FIELD;
 pub(crate) use types::LARGE_TYPES;
 
 /// The reason to stop where no rule says how many findings there are.
@@ -157,6 +160,9 @@ pub(crate) struct Typed {
     /// The last expression of `main` and those that are sent, where the value is one on the GPU
     /// (RASTER-33).
     pub(crate) on_the_gpu: HashSet<usize>,
+    /// Every `readback` that reads a value of no dimension on the GPU with the type of its start value
+    /// (GPU-51).
+    pub(crate) readbacks: HashSet<usize>,
 }
 
 /// What the checker knows of an expression.
@@ -485,7 +491,12 @@ impl Checker<'_, '_> {
             } => self.check_if(id, [*condition, *then, *otherwise]),
             Role::Match { value, branches } => self.check_match(id, *value, branches),
             Role::Branch { value, pattern, .. } => self.check_pattern(*value, *pattern),
-            Role::Prev { target, start } => self.check_prev(id, *target, *start),
+            Role::Prev {
+                target,
+                start,
+                delay: None,
+            } => self.check_prev(id, *target, *start),
+            Role::Prev { target, start, .. } => self.check_readback(*target, *start),
             Role::ResetWhen { condition, body } => self.check_renewing(id, false, *condition, body),
             Role::EveryWhen {
                 condition, body, ..
@@ -576,6 +587,7 @@ impl Checker<'_, '_> {
         let before = self.faults.len();
         self.solve();
         self.lost_results();
+        self.read_back();
         self.open_types();
         self.each_by_kind();
         self.elements_fixed_later();
@@ -642,6 +654,7 @@ impl Checker<'_, '_> {
             self.open = Some(MAIN_FUNCTION);
         }
         let on_the_gpu = self.given_from_the_gpu();
+        let readbacks = self.readbacks_of_values();
         self.pointless_literals(wrong);
         self.aggregates();
         // What else is found on a call whose options are not whole, and whether it says of a name
@@ -662,6 +675,7 @@ impl Checker<'_, '_> {
                 fixed: self.fixed,
                 units,
                 on_the_gpu,
+                readbacks,
             },
             hides: self.hidden.hides,
             sent,
