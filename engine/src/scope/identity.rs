@@ -2,11 +2,16 @@
 //! (RAND-02), the hint on a function that makes something of its place and is called elsewhere
 //! (FN-20), and the one on a `new-id` without a salt in a function that an operator gets (ID-06).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use super::{CORE_FORMS, FN_FINDINGS, Role, Scoped, Walk, finding};
+use super::{CORE_FORMS, FN_FINDINGS, RECORD_FINDINGS, Role, Scoped, Walk, finding};
 use crate::identity::Maker;
 use crate::read::{Item, Tree};
+
+/// The question of the model what names a branch of a `match` whose pattern is a name or holds
+/// another case: a call site under it has no text.
+const BRANCH_NAMES: &str = "NR-40";
 
 impl Walk<'_, '_> {
     /// Whether a call with this head at `node` is one of those functions, whose arguments the walk
@@ -51,8 +56,9 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &HashSet<usize>)
 /// The call site of each call of `random`, `new-id` and an operator of the program, as a text
 /// (RAND-02): the island or definition it stands in, the names of the `let` and the branches around
 /// it from outside in, and the number of the call among those of its kind under the innermost of
-/// them.
-fn sites(tree: &Tree<'_>, scoped: &Scoped) -> HashMap<usize, String> {
+/// them. A call in a method of an instance has none, and neither has one of a method (box
+/// `call-sites`).
+fn sites(tree: &Tree<'_>, scoped: &Scoped) -> Result<HashMap<usize, String>, &'static str> {
     /// What counts together under one name.
     #[derive(PartialEq, Eq, Hash)]
     enum Kind {
@@ -65,11 +71,12 @@ fn sites(tree: &Tree<'_>, scoped: &Scoped) -> HashMap<usize, String> {
         Item::Seq { .. } => unreachable!("a name is a leaf"),
     };
     // Each way of names is a number: that of the way without its last name, and that name.
-    let mut ways: Vec<(Option<usize>, &str)> = Vec::new();
-    let mut numbers: HashMap<(Option<usize>, &str), usize> = HashMap::new();
-    let mut way = |last: (Option<usize>, _)| {
-        *numbers.entry(last).or_insert_with(|| {
-            ways.push(last);
+    let mut ways: Vec<(Option<usize>, Cow<'_, str>)> = Vec::new();
+    let mut numbers: HashMap<(Option<usize>, Cow<'_, str>), usize> = HashMap::new();
+    let mut way = |last: Option<usize>, name| {
+        let last = (last, name);
+        *numbers.entry(last).or_insert_with_key(|last| {
+            ways.push(last.clone());
             ways.len() - 1
         })
     };
@@ -77,11 +84,12 @@ fn sites(tree: &Tree<'_>, scoped: &Scoped) -> HashMap<usize, String> {
     for &top in tree.tops() {
         at[top] = match (&scoped.roles[top], &nodes[top].item) {
             (Role::Defop(_) | Role::Island(_), Item::Seq { children, .. }) => {
-                Some(way((None, leaf(children[1]))))
+                Some(way(None, leaf(children[1]).into()))
             }
             // A declaration holds no call that computes.
             _ if scoped.unread.contains(&top) => None,
-            _ => Some(way((None, "main"))),
+            (Role::Definition, _) => None,
+            _ => Some(way(None, "main".into())),
         };
     }
     // For the expression of a binding of a `let` its name; `_` is none.
@@ -96,7 +104,7 @@ fn sites(tree: &Tree<'_>, scoped: &Scoped) -> HashMap<usize, String> {
     // A node comes before what stands in it.
     for (id, node) in nodes.iter().enumerate() {
         if let (Some(here), Some(name)) = (at[id], names[id]) {
-            at[id] = Some(way((Some(here), leaf(name))));
+            at[id] = Some(way(Some(here), leaf(name).into()));
         }
         let Some(here) = at[id] else {
             continue;
@@ -110,12 +118,35 @@ fn sites(tree: &Tree<'_>, scoped: &Scoped) -> HashMap<usize, String> {
             then, otherwise, ..
         } = scoped.roles[id]
         {
-            at[then] = Some(way((Some(here), "then")));
-            at[otherwise] = Some(way((Some(here), "else")));
+            at[then] = Some(way(Some(here), "then".into()));
+            at[otherwise] = Some(way(Some(here), "else".into()));
+        }
+        if let Role::Branch {
+            pattern,
+            expression,
+            ..
+        } = scoped.roles[id]
+        {
+            // Without a name where the pattern does not name one case alone.
+            let case = match &nodes[pattern].item {
+                Item::Seq { children, .. } => {
+                    let mut parts = children.iter().map(|&k| &nodes[k].item);
+                    match parts.next() {
+                        Some(Item::Leaf(case))
+                            if parts.all(|part| matches!(part, Item::Leaf(_))) =>
+                        {
+                            Some(format!("case:{case}"))
+                        }
+                        _ => None,
+                    }
+                }
+                Item::Leaf(_) => None,
+            };
+            at[expression] = Some(way(Some(here), case.unwrap_or_default().into()));
         }
         let kind = match scoped.roles[id] {
             Role::Make(maker) if maker.reads_its_place() => Kind::Maker(maker),
-            Role::Call { defop, .. } => Kind::Defop(defop),
+            Role::Call { defop, .. } if scoped.defops[defop].method.is_none() => Kind::Defop(defop),
             _ => continue,
         };
         let count = counts.entry((here, kind)).or_insert(0);
@@ -126,12 +157,16 @@ fn sites(tree: &Tree<'_>, scoped: &Scoped) -> HashMap<usize, String> {
         let mut names = Vec::new();
         let mut next = Some(way);
         while let Some(way) = next {
-            names.push(ways[way].1);
-            next = ways[way].0;
+            let (last, name) = &ways[way];
+            if name.is_empty() {
+                return Err(BRANCH_NAMES);
+            }
+            names.push(name.as_ref());
+            next = *last;
         }
         names.push("");
         names.reverse();
-        (id, format!("{}#{number}", names.join("/")))
+        Ok((id, format!("{}#{number}", names.join("/"))))
     };
     numbered.into_iter().map(text).collect()
 }
@@ -204,11 +239,13 @@ fn called_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &HashSet<usize
 }
 
 /// ID-06: a `new-id` without a salt in a `fn` that an operator, built in or of the program, gets as
-/// an argument, there or by the name a `let` binds to it.
+/// an argument, there or by the name a `let` binds to it. Whether a method, a record or a case that
+/// gets one is such an operator, no rule says.
 fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
     let nodes = tree.nodes();
-    // The arguments of such calls.
+    // The arguments of such calls, and those of a method, a record or a case.
     let mut given = vec![false; nodes.len()];
+    let mut unsure = vec![false; nodes.len()];
     for (id, node) in nodes.iter().enumerate() {
         let Item::Seq { children, .. } = &node.item else {
             continue;
@@ -217,6 +254,14 @@ fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
             continue;
         };
         let operator = match scoped.roles[id] {
+            Role::Record { .. } | Role::Case { .. } => {
+                children[1..].iter().for_each(|&child| unsure[child] = true);
+                false
+            }
+            Role::Call { defop, .. } if scoped.defops[defop].method.is_some() => {
+                children[1..].iter().for_each(|&child| unsure[child] = true);
+                false
+            }
             Role::Call { .. } => true,
             Role::Apply(_) | Role::Other => false,
             _ => !CORE_FORMS.contains(&head),
@@ -229,19 +274,26 @@ fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     for used in &scoped.uses {
         let binding = &scoped.bindings[used.binding];
-        if given[used.node] && scoped.roles[binding.form()].is_let() {
-            given[binding.expression] = true;
+        if scoped.roles[binding.form()].is_let() {
+            given[binding.expression] |= given[used.node];
+            unsure[binding.expression] |= unsure[used.node];
         }
     }
     let mut found = Vec::new();
     let mut end = 0;
+    let mut unsure_end = 0;
     for (id, role) in scoped.roles.iter().enumerate() {
         match role {
             Role::Fn { .. } if given[id] => end = end.max(scoped.ends[id]),
-            Role::Make(Maker::NewId) if id < end => {
+            Role::Fn { .. } if unsure[id] => unsure_end = unsure_end.max(scoped.ends[id]),
+            Role::Make(Maker::NewId) if id < end.max(unsure_end) => {
                 let alone =
                     matches!(&nodes[id].item, Item::Seq { children, .. } if children.len() == 1);
-                found.extend(alone.then(|| finding("W-HINWEIS-16", nodes[id].line)));
+                if alone && id < end {
+                    found.push(finding("W-HINWEIS-16", nodes[id].line));
+                } else if alone {
+                    scoped.unstated.get_or_insert(RECORD_FINDINGS);
+                }
             }
             _ => {}
         }

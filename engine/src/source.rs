@@ -249,7 +249,7 @@ impl Show {
         }
         let mut post = Post::new(tree, scoped)?;
         let mut computed =
-            |node: usize| compute::alone(tree, scoped, &checked.floats, node, &mut post);
+            |node: usize| compute::alone(tree, scoped, &checked.typed, node, &mut post);
         let mut faders = Vec::new();
         for control in controls {
             let start = control.default.map(&mut computed).transpose()?;
@@ -286,7 +286,8 @@ impl Show {
                 Moves::Send(output) => {
                     // PORT-17.
                     let element = scoped.outside.outputs[output].element;
-                    if !element.holds(&Column::of(&value, &[true]).data) {
+                    let sent = Column::of(&value, &[true], &scoped.types);
+                    if !element.holds(&sent.data, scoped) {
                         return Err(SIGNATURES);
                     }
                     sends.push((line.k, output, value));

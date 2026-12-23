@@ -127,7 +127,11 @@ impl Hash {
                     self.word((units >> (32 * k)) as u32);
                 }
             }
-            Value::Unit | Value::Id(_) | Value::Events(_) => {
+            Value::Unit
+            | Value::Id(_)
+            | Value::Events(_)
+            | Value::Record { .. }
+            | Value::Case { .. } => {
                 unreachable!("the checker passes only types that hash mixes")
             }
         }

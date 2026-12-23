@@ -10,7 +10,7 @@ use super::effect::{is_declaration, top_of};
 use super::port::{Paths, is_free};
 use super::{Context, Role, Scoped, Walk, finding};
 use crate::calls::LARGE;
-use crate::effect::{SIGNATURES, head_of};
+use crate::effect::head_of;
 use crate::leaf::{self, Kind};
 use crate::part;
 use crate::port::{ALL_AT_A_CONTROL, Element, How, Output, Owner, Read};
@@ -287,9 +287,9 @@ impl<'a> Walk<'_, 'a> {
                 |node: usize, paths: &mut Paths<'_>| is_free(self.tree, &self.out, paths, node);
             for part in control.computed() {
                 match free(part, &mut paths) {
-                    Some(true) => {}
-                    Some(false) => open.push((control.node, COMPUTES)),
-                    None => open.push((control.node, SIGNATURES)),
+                    Ok(true) => {}
+                    Ok(false) => open.push((control.node, COMPUTES)),
+                    Err(reason) => open.push((control.node, reason)),
                 }
             }
         }
@@ -309,7 +309,7 @@ impl<'a> Walk<'_, 'a> {
 pub(crate) fn values_compute(tree: &Tree<'_>, scoped: &Scoped, floats: &[bool]) -> Option<bool> {
     let mut paths = Paths::new(tree, scoped);
     for &value in tree.values() {
-        if !is_free(tree, scoped, &mut paths, value)? {
+        if !is_free(tree, scoped, &mut paths, value).ok()? {
             return Some(false);
         }
         let inside = paths.reached(&[value]);

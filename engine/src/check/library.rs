@@ -41,7 +41,7 @@ use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node};
 use crate::Finding;
 use crate::library::Head;
 use crate::op::Op;
-use crate::scope::FN_FINDINGS;
+use crate::scope::{FN_FINDINGS, RECORD_FINDINGS};
 
 /// The reason to stop where no rule says what the checker reports on a call of the library, or the
 /// model says something else than a rule.
@@ -414,21 +414,11 @@ impl Checker<'_, '_> {
         Given::Spoiled(Some(args[0]))
     }
 
-    /// A call that waited for the type of its argument; back, where it still waits or is not one
-    /// of these.
-    pub(super) fn library_solve(&mut self, later: Later, one_line: bool) -> Option<Later> {
-        let Later::Library {
-            head,
-            arg,
-            result,
-            line,
-        } = later
-        else {
-            return Some(later);
-        };
+    /// A call that waited for the type of its argument, once that is known; whether it is.
+    pub(super) fn library_solve(&mut self, head: Head, arg: Type, result: Type, line: u32) -> bool {
         let of = self.types.now(arg);
         if let Type::Var(_) = of {
-            return Some(later);
+            return false;
         }
         let before = (self.faults.len(), self.torn.len());
         let (_, given) = self.converted(head, line, of, false);
@@ -438,11 +428,11 @@ impl Checker<'_, '_> {
         if (self.faults.len(), self.torn.len()) != before {
             self.types.spoil(arg);
             self.types.spoil(result);
-            if !one_line {
+            if self.one_line.is_none() {
                 self.unstated(LINE_OF_A_FINDING);
             }
         }
-        None
+        true
     }
 
     /// A call whose argument nothing else gives a type.
@@ -548,6 +538,13 @@ impl Checker<'_, '_> {
                 ShapeKind::Function => self.unstated(FN_FINDINGS),
             },
             Type::Unit | Type::Events(_) => self.unstated(NUMBER_OF_FINDINGS),
+            // The engine reads no instance that the program gives an interface of the library.
+            Type::Defined(_) if self.scoped.interfaces.iter().any(|of| of.hides) => {
+                self.unstated(RECORD_FINDINGS);
+            }
+            Type::Defined(_) => self.fault("E-TYP-12", line),
+            // The finding is one of the definition (IFACE-03).
+            Type::Rigid(_) => {}
         }
     }
 

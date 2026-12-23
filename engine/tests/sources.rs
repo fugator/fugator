@@ -194,3 +194,64 @@ fn an_open_input_reads_what_is_sent_to_it() {
     );
     assert_eq!(input, control);
 }
+
+/// SRC-09, ENUM-05, REC-01: a Control gives a record or a case whole, field by field what the value
+/// itself gives, before and after someone moves it.
+#[test]
+fn a_control_gives_a_record_whole() {
+    let types = "(defrecord P (a Int) (b E)) (defenum E (K) (L (x Float) Bool))";
+    let values = ["(P :a 1 :b (K))", "(P :b (L 0.5 true) :a -3)"];
+    for (first, second) in [(0, 1), (1, 0), (1, 1)] {
+        let [first, second] = [values[first], values[second]];
+        for of in ["it", "it.a", "it.b", "(match it.b ((K) 1.5) ((L x y) x))"] {
+            let program = format!(
+                "{types} (Control c :default {first}) (let [it (control c)] {of})\n;; @ 4 c {second}"
+            );
+            let given = ticks(&program);
+            let alone = |value: &str| ticks(&format!("{types} (let [it {value}] {of})"));
+            let (before, after) = (alone(first), alone(second));
+            assert_eq!(given[0], before[0], "{program}");
+            assert_eq!(given[TICKS - 1], after[TICKS - 1], "{program}");
+            for (k, tick) in given.iter().enumerate() {
+                assert!(*tick == before[k] || *tick == after[k], "{program}");
+            }
+        }
+    }
+}
+
+/// ADR-0053 sentence 5: a declaration that starts with what it is itself, or that is wrong in what
+/// it calls, ends in an answer.
+#[test]
+fn no_declaration_aborts_the_engine() {
+    let reads = "(defop g [(x Int)] -> Float (control c))\n";
+    let calls = "(defop h [(k (Fn [Int] Float))] -> Float (k 1))\n";
+    let enums = "(defenum E (A) (B))\n(defop w [(x Int)] -> Int (match (B) ((A) x)))\n";
+    let wrong = "(defrecord P (a Int))\n(defop v [(x Int)] -> Int (with (P :a x) :b 1))\n";
+    for default in [
+        "(g 1)",
+        "(let [f g] (f 1))",
+        "(let [f (fn [x] (g x))] (f 1))",
+        "(h g)",
+        "(h (fn [x] (g x)))",
+        "(w 1)",
+        "(match (B) ((A) 9))",
+        "(match A (B 1.0))",
+        "(v 1)",
+        "(abs 1 2)",
+    ] {
+        for words in ["", " :slew 0.1", " :range [0 5]"] {
+            let control = format!("(Control c :default {default}{words})\n(control c)");
+            let island = format!(
+                "(defisland a :tick 60 :out [(n Float :init {default})] (nothing))\n(port a n)"
+            );
+            let own = "(defop g [(x Int)] -> Float (port a n))\n";
+            for program in [
+                format!("{reads}{calls}{enums}{wrong}{control}"),
+                format!("{own}{calls}{enums}{wrong}{island}"),
+            ] {
+                // The outcome counts only as one: the engine did not abort.
+                run(&Program::new(&program), &Recording::ticks(TICKS));
+            }
+        }
+    }
+}

@@ -140,7 +140,11 @@ impl Checker<'_, '_> {
             if op == Op::Not {
                 return arg == Type::Bool;
             }
-            let compared = op == Op::Equal || op == Op::Less && arg.is_time();
+            let compared = match op {
+                Op::Equal => self.compares(arg, false),
+                Op::Less => arg.is_time(),
+                _ => false,
+            };
             if !compared && !matches!(arg, Type::Number(_)) {
                 return false;
             }
@@ -203,17 +207,27 @@ impl Checker<'_, '_> {
                     }
                 }
             }
-            Op::Equal | Op::Less if open || args.iter().any(|t| matches!(t, Type::Made(_))) => {
+            Op::Equal | Op::Less
+                if open
+                    || args.iter().any(|t| {
+                        matches!(t, Type::Made(_) | Type::Defined(_) | Type::Rigid(_))
+                    }) =>
+            {
                 if self.unify(args[0], args[1]) {
+                    if let Type::Defined(of) = self.types.now(args[0]) {
+                        self.compared_values(of, op == Op::Less, line);
+                        return Given::Typed(Type::Bool);
+                    }
                     self.later.push(Later::Compared {
                         of: args[0],
                         less: op == Op::Less,
                         line,
                     });
                 } else {
-                    // Whether a function beside another value is two findings, that of the
-                    // comparison (FN-27) and that of the types (TYPE-04), or one, no rule says.
-                    if args.iter().any(|&t| self.types.is_function(t)) {
+                    // Whether a value that does not compare, beside one of another type, is two
+                    // findings, that of the comparison (FN-27, IFACE-12) and that of the types
+                    // (TYPE-04), or one, no rule says.
+                    if args.iter().any(|&t| !self.compares(t, op == Op::Less)) {
                         self.unstated(NUMBER_OF_FINDINGS);
                     }
                     self.fault("E-TYP-09", line);

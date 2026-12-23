@@ -82,7 +82,8 @@ impl Checker<'_, '_> {
             if of.tainted {
                 self.unstated(NUMBER_OF_FINDINGS);
             }
-            self.expected(line, of, &declared, within(of.names, line));
+            let wanted = self.declared(&declared);
+            self.expected(line, of, wanted, within(of.names, line));
         }
         self.unit_over(&[condition, effect])
     }
