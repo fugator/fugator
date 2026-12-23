@@ -55,7 +55,10 @@ impl Walk<'_, '_, '_> {
             // The top level has one lane.
             false => vec![true],
         };
-        vec![Task { at: start, active }]
+        vec![Task {
+            at: start,
+            active: active.into(),
+        }]
     }
 
     pub(super) fn compute_read(
@@ -181,7 +184,10 @@ impl Builder<'_, '_, '_, '_> {
             Some(there) => self.held_outside(&there.data.clone(), 0, self.type_of(node)),
             None => {
                 let active = vec![true];
-                self.needs.push(Task { at: start, active });
+                self.needs.push(Task {
+                    at: start,
+                    active: active.into(),
+                });
                 Ok(What::Unknown.into())
             }
         }

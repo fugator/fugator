@@ -98,7 +98,7 @@ use collections::{EXPRESSION, Loop, empty_lists};
 use effect::Act;
 use fade::Share;
 use function::Applied;
-use instances::{Frame, Lanes, TOP};
+use instances::{Frame, Frames, Lanes, TOP};
 use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
 
@@ -126,17 +126,18 @@ const LARGE_VALUES: &str = "larger values than the engine counts";
 #[derive(Clone)]
 struct Task {
     at: Key,
-    active: Vec<bool>,
+    active: Rc<[bool]>,
 }
 
 impl Task {
     /// These nodes of one instance, all under the same lanes.
     fn each(instance: usize, nodes: impl IntoIterator<Item = usize>, active: &[bool]) -> Vec<Task> {
         let nodes = nodes.into_iter();
+        let active: Rc<[bool]> = active.into();
         nodes
             .map(|node| Task {
                 at: (instance, node),
-                active: active.to_vec(),
+                active: Rc::clone(&active),
             })
             .collect()
     }
@@ -151,7 +152,7 @@ struct Walk<'t, 'a, 'r> {
     /// The tick of the island that computes: what goes in and out there.
     turn: &'t mut Turn<'r>,
     /// The instances it computes, by their numbers.
-    frames: BTreeMap<usize, Frame>,
+    frames: Frames,
     /// How many places the expressions of these instances have together.
     places: usize,
     /// How many parts of values it has made and compared.
@@ -230,13 +231,15 @@ pub(crate) fn tick(
     cells: &mut Cells,
     turn: &mut Turn<'_>,
 ) -> Result<Given, &'static str> {
+    let mut frames = Frames::default();
+    frames.insert(TOP, Frame::top(tree.nodes().len()));
     let mut walk = Walk {
         tree,
         scoped,
         typed,
         cells,
         turn,
-        frames: BTreeMap::from([(TOP, Frame::top(tree.nodes().len()))]),
+        frames,
         places: 0,
         parts: 0,
         written: Vec::new(),
@@ -311,7 +314,10 @@ impl<'t> Walk<'t, '_, '_> {
         let mut todo = Task::each(TOP, roots.iter().rev().copied(), &[true]);
         while let Some(task) = todo.last() {
             let at = task.at;
-            let active = self.missing(at, &task.active);
+            let active: Rc<[bool]> = match self.column(at) {
+                None => Rc::clone(&task.active),
+                Some(_) => self.missing(at, &task.active).into(),
+            };
             if !active.contains(&true) {
                 todo.pop();
                 continue;
@@ -319,18 +325,29 @@ impl<'t> Walk<'t, '_, '_> {
             self.begin(at, &active)?;
             let needs = self.needs(at, &active).into_iter();
             let mut needs: Vec<Task> = needs.map(|task| self.of_the_owner(task)).collect();
-            needs.retain(|task| self.missing(task.at, &task.active).contains(&true));
+            needs.retain(|task| task.active.contains(&true) && !self.has(task.at, &task.active));
             if !needs.is_empty() {
                 todo.extend(needs.into_iter().rev());
                 continue;
             }
             self.more_steps(EXPRESSION + active.len() + self.outward(at, active.len()))?;
+            if let Some(column) = self.of_another(at, &active) {
+                let (instance, id) = at;
+                let frame = self.frames.get_mut(&instance).expect("it computes");
+                frame.share(id, column);
+                todo.pop();
+                continue;
+            }
             let compared = self.compared(at);
             self.more_steps(compared.saturating_mul(active.len()))?;
             self.parts += compared;
-            let column = Column {
-                active: active.clone(),
-                ..self.compute(at, active)?
+            let column = self.compute(at, active.to_vec())?;
+            let column = match column.active[..] == active[..] {
+                true => column,
+                false => Column {
+                    active: active.to_vec(),
+                    ..column
+                },
             };
             // What it has copied.
             self.more_steps(column.data.entries(false))?;
@@ -344,6 +361,41 @@ impl<'t> Walk<'t, '_, '_> {
             todo.pop();
         }
         Ok(())
+    }
+
+    /// The column of another node that is that of this one as it is: that of what a name stands for, or
+    /// of the last expression of a body or of an operator that is called.
+    fn of_another(&mut self, at: Key, active: &[bool]) -> Option<Rc<Column>> {
+        let (instance, id) = at;
+        if self.frames[&instance].column(id).is_some() {
+            return None;
+        }
+        let (owner, node) = match &self.scoped.roles[id] {
+            Role::Name(used) => {
+                let Item::Leaf(text) = self.tree.nodes()[id].item else {
+                    return None;
+                };
+                if crate::leaf::kind(text) == crate::leaf::Kind::FieldPath {
+                    return None;
+                }
+                let expression = self.expression(*used);
+                match self.owner(instance, expression) {
+                    (owner, None) => (owner, expression),
+                    _ => return None,
+                }
+            }
+            Role::Body { body, .. } => (instance, *body.last()?),
+            Role::Call { .. } if !self.generated.contains_key(&at) => {
+                self.result_of(self.called[&at])
+            }
+            _ => return None,
+        };
+        let column = self.frames[&owner].shared(node)?;
+        let column = Some(Rc::clone(column)).filter(|column| column.active == active)?;
+        if let Role::Body { bound, .. } = &self.scoped.roles[id] {
+            self.write_bound(instance, bound);
+        }
+        Some(column)
     }
 
     /// Counts the parts of the values that this node has made, or gives the reason to stop at too
@@ -682,10 +734,10 @@ impl<'t> Walk<'t, '_, '_> {
             None => task.active,
             Some(lanes) => {
                 let mut there = vec![false; self.frames[&owner].lanes()];
-                for (&lane, _) in lanes.iter().zip(&task.active).filter(|&(_, &a)| a) {
+                for (&lane, _) in lanes.iter().zip(&task.active[..]).filter(|&(_, &a)| a) {
                     there[lane] = true;
                 }
-                there
+                there.into()
             }
         };
         Task {
@@ -725,7 +777,8 @@ impl<'t> Walk<'t, '_, '_> {
 
 /// Whether every lane that is on here is on there, too.
 fn within(these: &[bool], those: &[bool]) -> bool {
-    these.iter().zip(those).all(|(&a, &b)| b || !a)
+    // Mostly they are the same, which is seen many lanes at a time.
+    these == those || these.iter().zip(those).all(|(&a, &b)| b || !a)
 }
 
 /// The lanes that are on in both.

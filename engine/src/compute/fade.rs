@@ -208,7 +208,7 @@ impl Walk<'_, '_, '_> {
         tasks
             .map(|share| Task {
                 at: (instance, self.expression_of(share.branch)),
-                active: both(&share.lanes, active),
+                active: both(&share.lanes, active).into(),
             })
             .collect()
     }
