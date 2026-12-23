@@ -631,7 +631,7 @@ Ein `prev` mit anderen Angaben als `:resize` bleibt beim Kasten `rewrites` ([[40
 
 ## Ausgänge von `main`
 
-![[NR-203]]
+![[NR-204]]
 
 ```python
 def off_raster(value):
@@ -645,7 +645,7 @@ def sent_from_the_gpu(original):
     def evaluate_send(node, env, run):
         given = original(node, env, run)
         if off_raster(run.effects[-1][1]):
-            open_question('NR-203', f'send in Zeile {node.line} schickt einen Wert, der auf der GPU liegt')
+            open_question('NR-204', f'send in Zeile {node.line} schickt einen Wert, der auf der GPU liegt')
         return given
     return evaluate_send
 
