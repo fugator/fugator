@@ -5,10 +5,10 @@
 use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
+use super::Checker;
 use super::following::{FLOW, Following, makes_a_seq};
 use super::raster::SIGNATURES;
 use super::types::{ID, Name, STRING, Type, UNIT};
-use super::Checker;
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item};
@@ -188,10 +188,13 @@ impl<'t, 'a> Checker<'t, 'a> {
         match &scoped.roles[id] {
             Role::ForEach { pairs, .. } => pairs.iter().map(|&(_, k)| k).collect(),
             Role::Match { branches, .. } | Role::Fade { branches, .. } => {
-                let expressions = branches.iter().filter_map(|&branch| match scoped.roles[branch] {
-                    Role::Branch { expression, .. } => Some(expression),
-                    _ => None,
-                });
+                let expressions =
+                    branches
+                        .iter()
+                        .filter_map(|&branch| match scoped.roles[branch] {
+                            Role::Branch { expression, .. } => Some(expression),
+                            _ => None,
+                        });
                 expressions.collect()
             }
             Role::Body { body, .. } if self.tree.head(id) == Some("let") => {
@@ -275,19 +278,25 @@ impl<'t, 'a> Checker<'t, 'a> {
         let scoped = self.scoped;
         for (id, role) in scoped.roles.iter().enumerate() {
             match role {
-                Role::Pool { .. } | Role::Miscalled { gives: Given::Pool { .. }, .. }
-                    if self.kinds[id].only() == Some(Kinds::GPU_POOL) =>
-                {
+                Role::Pool { .. }
+                | Role::Miscalled {
+                    gives: Given::Pool { .. },
+                    ..
+                } if self.kinds[id].only() == Some(Kinds::GPU_POOL) => {
                     let of = self.typ(id);
                     if self.types.name(of) != Some(Name::Pool) {
                         continue;
                     }
                     let element = self.types.args(of)[0];
                     let is_an_id = self.types.now(element) == ID;
-                    if is_an_id || self.holds(element, false, |checker, of| checker.types.now(of) == UNIT) {
+                    if is_an_id
+                        || self.holds(element, false, |checker, of| checker.types.now(of) == UNIT)
+                    {
                         self.leave_open(TEXELS);
                     }
-                    if !is_an_id && self.holds(element, false, |checker, of| checker.types.now(of) == ID) {
+                    if !is_an_id
+                        && self.holds(element, false, |checker, of| checker.types.now(of) == ID)
+                    {
                         self.found_there("E-GPU-08", self.line(id));
                     }
                 }
@@ -338,8 +347,12 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// E-GROESSE-03 where the text does not show that `:nearest` or `:reset` stands behind a `:resize` (RASTER-73,
     /// RASTER-78), or where no raster lies in the cell (RASTER-73).
     pub(super) fn resizes(&mut self) {
-        let mut resizes: Vec<(usize, usize)> =
-            self.scoped.resizes.iter().map(|(&prev, &how)| (prev, how)).collect();
+        let mut resizes: Vec<(usize, usize)> = self
+            .scoped
+            .resizes
+            .iter()
+            .map(|(&prev, &how)| (prev, how))
+            .collect();
         resizes.sort_unstable();
         for (prev, how) in resizes {
             let shown = self.shown_behind(how);
@@ -389,13 +402,19 @@ impl<'t, 'a> Checker<'t, 'a> {
                     then, otherwise, ..
                 } => todo.extend([*then, *otherwise]),
                 Role::Match { branches, .. } => {
-                    todo.extend(branches.iter().filter_map(|&branch| match self.scoped.roles[branch] {
-                        Role::Branch { expression, .. } => Some(expression),
-                        _ => None,
+                    todo.extend(branches.iter().filter_map(|&branch| {
+                        match self.scoped.roles[branch] {
+                            Role::Branch { expression, .. } => Some(expression),
+                            _ => None,
+                        }
                     }));
                 }
-                Role::Body { body, .. } if self.tree.head(id) == Some("let") => todo.extend(body.last()),
-                Role::List(_) | Role::Empty(_) if self.tree.head(id).is_none() => shown.is_another = true,
+                Role::Body { body, .. } if self.tree.head(id) == Some("let") => {
+                    todo.extend(body.last())
+                }
+                Role::List(_) | Role::Empty(_) if self.tree.head(id).is_none() => {
+                    shown.is_another = true
+                }
                 _ => shown.is_unseen = true,
             }
         }

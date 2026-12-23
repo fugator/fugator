@@ -31,10 +31,6 @@ pub(crate) struct Interface {
 }
 
 impl Interface {
-    pub(crate) fn has_methods(&self) -> bool {
-        !self.methods.is_empty()
-    }
-
     /// The leaf of the name of a method.
     pub(super) fn name_of(&self, method: usize) -> usize {
         self.methods[method].name
@@ -229,7 +225,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         let own = self.definitions.interfaces.get(LERP).copied();
         self.out.lerp = own.unwrap_or(self.out.interfaces.len());
         if own.is_none() {
-            let vectors = ["Vec2", "Vec3", "Color"].into_iter().filter_map(Vector::named);
+            let vectors = ["Vec2", "Vec3", "Color"]
+                .into_iter()
+                .filter_map(Vector::named);
             let of = std::iter::once(Declared::Float).chain(vectors.map(Declared::Vector));
             self.out.interfaces.push(Interface {
                 name: LERP.to_string(),
@@ -255,10 +253,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             let types = params.iter().map(|&(_, of)| of).chain([result]);
             let types: Vec<usize> = types.collect();
             // IFACE-19.
-            if !types.iter().any(|&of| self.names_within(of).any(|name| name == parameter)) {
+            if !types
+                .iter()
+                .any(|&of| self.names_within(of).any(|name| name == parameter))
+            {
                 self.found("E-FORM-03", self.line(node));
             }
-            let types = types.into_iter().map(|of| self.declared(of, 0, &mut reading));
+            let types = types
+                .into_iter()
+                .map(|of| self.declared(of, 0, &mut reading));
             let mut types: Vec<Declared> = types.collect();
             self.read_types(&reading);
             // IFACE-18.
@@ -390,7 +393,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         }
         let interface = match meant {
-            Meant::Interface(interface) => Some(interface).filter(|_| !second),
+            Meant::Interface(interface) if !second => Some(interface),
             _ => None,
         };
         let count = interface.map_or(0, |k| self.out.interfaces[k].methods.len());
@@ -546,7 +549,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         self.out.find_equalities();
         for (top, of) in std::mem::take(&mut self.derives) {
-            let is_a_record = matches!(&of, Declared::Named(of) if !self.out.types[*of].is_an_enum());
+            let is_a_record =
+                matches!(&of, Declared::Named(of) if !self.out.types[*of].is_an_enum());
             match self.out.has_equality(&of) {
                 Equality::Has | Equality::Unknown => self.of_a_type("E-TYP-14", self.line(top)),
                 _ if is_a_record => self.of_a_type("E-TYP-14", self.line(top)),
@@ -591,7 +595,9 @@ impl Scoped {
     /// (FIND-15).
     pub(crate) fn is_maybe_given(&self, interface: &str, of: &str) -> bool {
         let is_one = |name: &String| name == interface || name == of;
-        self.maybe_given.iter().any(|named| named.iter().all(is_one))
+        self.maybe_given
+            .iter()
+            .any(|named| named.iter().all(is_one))
     }
 
     /// A type as a program writes it.

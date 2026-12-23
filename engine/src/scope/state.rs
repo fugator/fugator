@@ -118,17 +118,20 @@ impl<'t, 'a> Walk<'t, 'a> {
         let nodes = |of: usize| &self.tree.nodes()[of..self.out.ends[of]];
         let (one, other) = (nodes(one), nodes(other));
         one.len() == other.len()
-            && one.iter().zip(other).all(|(a, b)| match (&a.item, &b.item) {
-                (Item::Leaf(a), Item::Leaf(b)) => a == b,
-                (
-                    Item::Seq { bracket, children },
-                    Item::Seq {
-                        bracket: as_there,
-                        children: of_that,
-                    },
-                ) => bracket == as_there && children.len() == of_that.len(),
-                _ => false,
-            })
+            && one
+                .iter()
+                .zip(other)
+                .all(|(a, b)| match (&a.item, &b.item) {
+                    (Item::Leaf(a), Item::Leaf(b)) => a == b,
+                    (
+                        Item::Seq { bracket, children },
+                        Item::Seq {
+                            bracket: as_there,
+                            children: of_that,
+                        },
+                    ) => bracket == as_there && children.len() == of_that.len(),
+                    _ => false,
+                })
     }
 
     fn enter_target(&mut self, looked: Target, context: Context) {

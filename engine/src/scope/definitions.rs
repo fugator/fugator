@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::record::Builder;
 use super::{CORE_FORMS, LETTERS, Role, Walk};
-use crate::leaf::{self, Initial, Kind};
+use crate::leaf::{self, Initial};
 use crate::module;
 use crate::part::FAULT;
 use crate::sign::Sign;
@@ -25,6 +25,8 @@ pub(super) enum Meaning {
     /// The checker cannot say what it means. The state and the effects of this `defop` count all the same,
     /// the first of the name, where it is written as one.
     Hole(Option<usize>),
+    /// A `defop` that is not written as it must be: each use of the name has some type, which nothing says.
+    Unread,
 }
 
 /// What a form defines.
@@ -94,16 +96,29 @@ impl<'t, 'a> Walk<'t, 'a> {
             let &[head, name, ..] = tree.call_of(node)? else {
                 return None;
             };
-            Some((node, tree.leaf(head).and_then(Sort::of)?, name, tree.name(name)?))
+            Some((
+                node,
+                tree.leaf(head).and_then(Sort::of)?,
+                name,
+                tree.name(name)?,
+            ))
         });
-        let types = named.clone().filter(|of| matches!(of.1, Sort::Record | Sort::Enum));
+        let types = named
+            .clone()
+            .filter(|of| matches!(of.1, Sort::Record | Sort::Enum));
         let types: HashSet<&str> = types.map(|of| of.3).collect();
         for (node, sort, name, _) in named {
-            if let Some(written) = tree.sign(node, |of| tree.leaf(of).is_some_and(|of| types.contains(of))) {
+            if let Some(written) = tree.sign(node, |of| {
+                tree.leaf(of).is_some_and(|of| types.contains(of))
+            }) {
                 let written = written.ok();
                 // The model takes what the types of an own sign are written with for a part of its name.
                 let breaks = |of: &str| of.contains('.') || module::is_prefixed(of);
-                if written.iter().flat_map(|sign| &sign.types).any(|of| breaks(of)) {
+                if written
+                    .iter()
+                    .flat_map(|sign| &sign.types)
+                    .any(|of| breaks(of))
+                {
                     self.unstated(FAULT);
                 }
                 self.definitions.signs.insert(node, written);
@@ -212,7 +227,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     Meaning::Hole(Some(k))
                 }
                 Role::Defop(k) => Meaning::Operator(k),
-                _ => Meaning::Hole(None),
+                _ => Meaning::Unread,
             };
             meanings.entry(name).or_insert(meaning);
         }
@@ -220,28 +235,23 @@ impl<'t, 'a> Walk<'t, 'a> {
             true => Meaning::Hole(None),
             false => meaning,
         };
+        let types = self.out.types.iter().enumerate();
+        let types: HashMap<usize, usize> = types.map(|(k, of)| (of.node, k)).collect();
         for of in &self.definitions.all {
             if of.sort != Sort::Record {
                 continue;
             }
             let name = self.leaf(of.name).expect("a name");
-            let builder = self.out.types.iter().position(|t| t.node == of.node);
-            let meaning = match builder {
-                Some(of) => hole_or(name, Meaning::Builder(Builder { of, case: None })),
+            let meaning = match types.get(&of.node) {
+                Some(&of) => hole_or(name, Meaning::Builder(Builder { of, case: None })),
                 None => Meaning::Hole(None),
             };
             meanings.entry(name).or_insert(meaning);
         }
-        for (of, defined) in self.out.types.iter().enumerate() {
-            if !defined.is_an_enum() {
-                continue;
-            }
-            let of_this = self.definitions.cases.iter().filter(|(_, case)| case.0 == of);
-            for (&name, &(_, number)) in of_this {
-                let case = Some(number);
-                let meaning = hole_or(name, Meaning::Builder(Builder { of, case }));
-                meanings.entry(name).or_insert(meaning);
-            }
+        for (&name, &(of, number)) in &self.definitions.cases {
+            let case = Some(number);
+            let meaning = hole_or(name, Meaning::Builder(Builder { of, case }));
+            meanings.entry(name).or_insert(meaning);
         }
         for (k, defop) in self.out.defops.iter().enumerate() {
             let Some((interface, number)) = defop.method else {
@@ -279,7 +289,12 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// core form (LET-10), one with a prefix (MOD-24) or a built-in one (MOD-31). A finding stands at the
     /// definition (FIND-07).
     pub(super) fn names_of_definitions(&mut self) {
-        self.out.holes = self.definitions.holes.iter().map(|name| name.to_string()).collect();
+        self.out.holes = self
+            .definitions
+            .holes
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
         let mut operators: Vec<(&'a str, u32)> = Vec::new();
         let mut methods: Vec<(&'a str, u32)> = Vec::new();
         let (mut types, mut interfaces) = (Vec::new(), Vec::new());
@@ -398,7 +413,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn is_no_value(&self, name: &str) -> bool {
         match self.definitions.meanings.get(name) {
             None => true,
-            Some(Meaning::Operator(_)) => false,
+            Some(Meaning::Operator(_) | Meaning::Unread) => false,
             Some(Meaning::Builder(builder)) => builder.case.is_none(),
             Some(Meaning::Hole(_)) => {
                 let mut all = self.definitions.all.iter();

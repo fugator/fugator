@@ -144,7 +144,9 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// The places in a node.
     fn sites_in(&self, node: usize) -> &[Site] {
         let first = self.sites.partition_point(|site| site.node < node);
-        let end = self.sites.partition_point(|site| site.node < self.out.ends[node]);
+        let end = self
+            .sites
+            .partition_point(|site| site.node < self.out.ends[node]);
         &self.sites[first..end]
     }
 
@@ -247,7 +249,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn state_in_delegates(&mut self) {
         let mut found = Vec::new();
         for &delegate in &self.out.delegates {
-            if !matches!(self.out.roles[delegate], Role::Fn { .. } | Role::Bare { .. }) {
+            if !matches!(
+                self.out.roles[delegate],
+                Role::Fn { .. } | Role::Bare { .. }
+            ) {
                 continue;
             }
             for site in self.sites_in(delegate) {
@@ -287,7 +292,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             match callee {
                 Some(defop) => named[of].push(Named { defop, is_inside }),
                 None => {
-                    reads[of] |= matches!(self.out.roles[site.node], Role::Entered { .. }) && !is_inside;
+                    reads[of] |=
+                        matches!(self.out.roles[site.node], Role::Entered { .. }) && !is_inside;
                     cells[of] |= self.cells_in(site, of) > 0;
                 }
             }
@@ -298,7 +304,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             .collect();
         let outside: Vec<Vec<usize>> = named
             .iter()
-            .map(|of| of.iter().filter(|to| !to.is_inside).map(|to| to.defop).collect())
+            .map(|of| {
+                of.iter()
+                    .filter(|to| !to.is_inside)
+                    .map(|to| to.defop)
+                    .collect()
+            })
             .collect();
         spread(&outside, &mut reads);
         for (of, named) in named.iter().enumerate() {
@@ -354,7 +365,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// PURE-19, PURE-27, PURE-22: what a `defop` or a method may not have in its body, at the form or at the
     /// call that leads there.
     fn found_in_defops(&self, found: &mut Vec<(&'static str, usize)>) {
-        let is_read = |node: usize| self.reads(node) || matches!(self.out.roles[node], Role::Entered { .. });
+        let is_read =
+            |node: usize| self.reads(node) || matches!(self.out.roles[node], Role::Entered { .. });
         let reading = self.out.reaching(|node, _| is_read(node));
         for (of, defop) in self.out.defops.iter().enumerate() {
             let is_recursive = defop.circle.is_some() && defop.stateful;
@@ -376,7 +388,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                     found.extend(std::iter::repeat_n(("E-FREI-01", site.node), cells));
                 }
                 for (code, is) in [("E-REIN-06", defop.pure), ("E-REKURSION-01", is_recursive)] {
-                    found.extend(std::iter::repeat_n((code, site.node), if is { cells } else { 0 }));
+                    found.extend(std::iter::repeat_n(
+                        (code, site.node),
+                        if is { cells } else { 0 },
+                    ));
                 }
             }
             if defop.free {
@@ -445,7 +460,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 | Role::Case { .. }
                 | Role::Defop(_)
         );
-        is_met && self.tree.head(node).is_some_and(|head| heads.contains(&head))
+        is_met
+            && self
+                .tree
+                .head(node)
+                .is_some_and(|head| heads.contains(&head))
     }
 
     /// Whether a form reads something, has state or acts: what is free of its surroundings holds none such
@@ -474,20 +493,24 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Whether what stands under `:init` in the head of an island, or a part of a Control, is bound to its
-    /// surroundings (PORT-22, PORT-37 to PORT-39): it has state, itself or by a call, or something in it or in
-    /// an operator that it names reads or acts. For each `defop` `reading` says whether that is so in it.
+    /// surroundings (PORT-22, PORT-37 to PORT-39): it has state, itself or by a call, for which the bare name of
+    /// an operator stands too (FN-16), or something in it or in an operator that it names reads or acts. For each
+    /// `defop` `reading` says whether that is so in it.
     pub(super) fn is_bound_outside(&self, node: usize, reading: &[bool]) -> bool {
         (node..self.out.ends[node]).any(|k| {
             self.needs_its_place(k)
-                || self.named_at(k).is_some_and(|defop| reading[defop])
-                || matches!(self.out.roles[k], Role::Call { defop, .. } if self.out.defops[defop].stateful)
+                || self
+                    .named_at(k)
+                    .is_some_and(|defop| reading[defop] || self.out.defops[defop].stateful)
         })
     }
 
     /// Which `defop` read or act, themselves or through those they name.
     pub(super) fn reading_or_acting(&self) -> Vec<bool> {
         self.out.reaching(|node, role| {
-            matches!(role, Role::Entered { .. }) || self.reads(node) || self.is_a_form_of(node, &ACTS)
+            matches!(role, Role::Entered { .. })
+                || self.reads(node)
+                || self.is_a_form_of(node, &ACTS)
         })
     }
 
@@ -529,8 +552,8 @@ impl Scoped {
         let mut named = vec![Vec::new(); self.defops.len()];
         let mut reaching = vec![false; self.defops.len()];
         for (at, defop) in self.defops.iter().enumerate() {
-            for node in defop.node..self.ends[defop.node] {
-                let role = &self.roles[node];
+            let nodes = defop.node..self.ends[defop.node];
+            for (role, node) in self.roles[nodes.clone()].iter().zip(nodes) {
                 named[at].extend(leads_to(role));
                 reaching[at] |= is_it(node, role);
             }
@@ -541,7 +564,7 @@ impl Scoped {
 }
 
 /// Spreads a fact from each `defop` to those that name it.
-fn spread(named: &[Vec<usize>], fact: &mut [bool]) {
+pub(super) fn spread(named: &[Vec<usize>], fact: &mut [bool]) {
     let mut by = vec![Vec::new(); named.len()];
     for (of, named) in named.iter().enumerate() {
         for &to in named {

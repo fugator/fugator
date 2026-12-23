@@ -6,10 +6,6 @@ use crate::collection::Operation;
 use crate::read::Tree;
 use crate::time::{Moment, Timed};
 
-/// The reason to stop at a program that reads the time and holds something that is not small: the engine
-/// does not know the hint on what computes in every tick (`W-KOSTEN-02`, INCR-28).
-const RATES: &str = "rates";
-
 impl<'a> Walk<'_, 'a> {
     /// A name that no binding of the program hides, as a value: one of those the language gives a
     /// value to, or a field path that begins with it.
@@ -50,8 +46,7 @@ fn slower(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
     slower
 }
 
-/// What only the whole program shows: the `every-when` around each node, and where the engine stops for
-/// the rates.
+/// What only the whole program shows: the `every-when` around each node.
 pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     // How far an `xfade` goes in a tick rests on the length of that tick, too, and how much of its
     // weight an element of a `retain` loses (FADE-31, FADE-44).
@@ -68,17 +63,5 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     };
     if scoped.roles.iter().any(rests_on_it) {
         scoped.slower = slower(tree, scoped);
-    }
-    // What reads the number or the time of the tick and what is not small.
-    let ticks = |role: &Role| {
-        matches!(role, Role::Moment(Moment::Now))
-            || matches!(role, Role::Make(maker) if maker.reads_its_place())
-    };
-    let is_costly = |role: &Role| {
-        matches!(role, Role::Call { .. } | Role::Bare { .. } | Role::List(_))
-            || role.is_over_a_collection()
-    };
-    if scoped.roles.iter().any(ticks) && scoped.roles.iter().any(is_costly) {
-        scoped.unstated.get_or_insert(RATES);
     }
 }

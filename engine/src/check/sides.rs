@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::raster::{self, FromOutside, SIGNATURES};
-use super::types::{INT, Name, Type};
+use super::types::Name;
 use super::{Checker, Typed};
 use crate::collection::Operation;
 use crate::effect::Goal;
@@ -117,8 +117,15 @@ impl Checker<'_, '_> {
         }
         Typed {
             on_the_gpu: shown,
-            readbacks: self.scoped.all(|role| matches!(role, Role::Prev { delay: Some(_), .. })).into_iter().collect(),
-            sums_on_the_gpu: self.known.map(|known| known.unsure_sums.clone()).unwrap_or_default(),
+            readbacks: self
+                .scoped
+                .all(|role| matches!(role, Role::Prev { delay: Some(_), .. }))
+                .into_iter()
+                .collect(),
+            sums_on_the_gpu: self
+                .known
+                .map(|known| known.unsure_sums.clone())
+                .unwrap_or_default(),
             outside: self.types_outside(),
             ..Typed::default()
         }
@@ -128,7 +135,9 @@ impl Checker<'_, '_> {
     fn all_is_known(&mut self) {
         for node in 0..self.of.len() {
             // The words of a form have no type.
-            let Some(of) = self.of[node].filter(|_| !matches!(self.scoped.roles[node], Role::Other)) else {
+            let Some(of) =
+                self.of[node].filter(|_| !matches!(self.scoped.roles[node], Role::Other))
+            else {
                 continue;
             };
             if (self.types.has_hole(of) || self.types.has_open(of)) && !self.is_unused(node) {
@@ -144,7 +153,11 @@ impl Checker<'_, '_> {
         if self.scoped.gpu_bodies.is_empty() {
             return types;
         }
-        let named = self.scoped.bindings.iter().map(|binding| binding.expression);
+        let named = self
+            .scoped
+            .bindings
+            .iter()
+            .map(|binding| binding.expression);
         let cells = self.scoped.all(|role| matches!(role, Role::Prev { .. }));
         for node in named.chain(cells) {
             let of = self.typ(node);
@@ -181,7 +194,10 @@ impl<'c, 't, 'a> Flow<'c, 't, 'a> {
         };
         for binding in &scoped.bindings {
             let form = &scoped.roles[binding.form()];
-            let is_one = matches!(form, Role::Fn { .. } | Role::Defop(_) | Role::ForEach { .. });
+            let is_one = matches!(
+                form,
+                Role::Fn { .. } | Role::Defop(_) | Role::ForEach { .. }
+            );
             flow.is_a_parameter[binding.expression] |= is_one;
         }
         flow.others = flow.others();
@@ -205,7 +221,9 @@ impl<'c, 't, 'a> Flow<'c, 't, 'a> {
     /// The expression that a `let` binds to the name of this use.
     fn bound(&self, used: usize) -> Option<usize> {
         let binding = &self.scoped.bindings[self.scoped.uses[used].binding];
-        self.scoped.roles[binding.form()].is_let().then_some(binding.expression)
+        self.scoped.roles[binding.form()]
+            .is_let()
+            .then_some(binding.expression)
     }
 
     /// The delegates of a form, each an expression.
@@ -217,7 +235,12 @@ impl<'c, 't, 'a> Flow<'c, 't, 'a> {
                     _ => of.delegates().iter().map(|&k| args[k]).collect(),
                 };
                 let is_a_function = |&&(_, value): &&(usize, usize)| self.is_a_function(value);
-                of.extend(options.iter().filter(is_a_function).map(|&(_, value)| value));
+                of.extend(
+                    options
+                        .iter()
+                        .filter(is_a_function)
+                        .map(|&(_, value)| value),
+                );
                 of
             }
             Role::Generate { delegate, .. } => vec![*delegate],
@@ -247,7 +270,8 @@ impl<'c, 't, 'a> Flow<'c, 't, 'a> {
                 followed.insert(binding.expression);
             }
         }
-        let is_there = |role: &Role| matches!(role, Role::Fn { .. } | Role::Bare { .. } | Role::Name(_));
+        let is_there =
+            |role: &Role| matches!(role, Role::Fn { .. } | Role::Bare { .. } | Role::Name(_));
         let nodes = scoped.all(is_there).into_iter();
         let lost = nodes.filter(|node| !followed.contains(node));
         lost.filter_map(|node| self.callee(node)).collect()
@@ -420,15 +444,17 @@ impl<'c, 't, 'a> Flow<'c, 't, 'a> {
                 items.fold(NOWHERE, Sides::or)
             }
             Role::Operation { of, args, options } => self.operation(node, *of, args, options),
-            Role::Pool { init, .. } => match *init {
-                Some(init) => self.given_by(init, &[CPU]),
-                None => CPU,
-            },
-            Role::ForEach { pairs, index, body, .. } => {
+            Role::Pool { init: None, .. } => CPU,
+            Role::Pool {
+                init: Some(init), ..
+            } => self.given_by(*init, &[CPU]),
+            Role::ForEach {
+                pairs, index, body, ..
+            } => {
                 for &(name, collection) in pairs {
                     self.comes(name, self.elements(collection));
                 }
-                for &index in index {
+                if let Some(index) = *index {
                     self.comes(index, CPU);
                 }
                 self.last(body)
@@ -592,6 +618,10 @@ impl<'c, 't, 'a> Flow<'c, 't, 'a> {
                 of_the_library(args)
             }
             Role::Operator(_) => None,
+            Role::Send {
+                goal: Goal::Main(_),
+                ..
+            } => None,
             Role::If { condition, .. }
             | Role::ResetWhen { condition, .. }
             | Role::EveryWhen { condition, .. } => stops(&[*condition]),
@@ -604,10 +634,14 @@ impl<'c, 't, 'a> Flow<'c, 't, 'a> {
             } => {
                 let mut met = vec![*value];
                 met.extend(time);
-                met.extend(branches.iter().filter_map(|&branch| match scoped.roles[branch] {
-                    Role::Branch { expression, .. } => Some(expression),
-                    _ => None,
-                }));
+                met.extend(
+                    branches
+                        .iter()
+                        .filter_map(|&branch| match scoped.roles[branch] {
+                            Role::Branch { expression, .. } => Some(expression),
+                            _ => None,
+                        }),
+                );
                 of_the_library(&met)
             }
             Role::Branch { .. } => None,
@@ -694,7 +728,10 @@ impl<'c, 't, 'a> Flow<'c, 't, 'a> {
             return Some(SIGNATURES);
         }
         let truth = |delegate: usize| self.result_of(delegate).gpu.then_some(SIGNATURES);
-        let delegates = of.delegates().iter().any(|&k| self.callee(args[k]).is_none());
+        let delegates = of
+            .delegates()
+            .iter()
+            .any(|&k| self.callee(args[k]).is_none());
         let lost = (delegates && self.meets(&args[..2])).then_some(SIGNATURES);
         let own = match of {
             Operation::Range | Operation::Retain => stops(args),
@@ -712,9 +749,7 @@ impl<'c, 't, 'a> Flow<'c, 't, 'a> {
                 self.has_gpu_elements(args[0]).then_some(SIGNATURES)
             }
             // The model takes every comparison on the GPU for true (against COLL-59).
-            Operation::MinOf | Operation::MaxOf => {
-                self.has_gpu_elements(args[0]).then_some(FAULT)
-            }
+            Operation::MinOf | Operation::MaxOf => self.has_gpu_elements(args[0]).then_some(FAULT),
         };
         own.or(lost).or(stops(&options))
     }
@@ -735,7 +770,10 @@ impl<'c, 't, 'a> Flow<'c, 't, 'a> {
         let is_over_a_raster = pairs.iter().any(|&(_, over)| is_a_raster(over));
         // The model asks for the type of what a pool holds then, as far as the rules know it.
         let is_over_a_pool = self.is_a(pairs[0].1, |name| matches!(name, Name::Pool));
-        let is_unsure = self.checker.known.is_some_and(|known| known.unsure_loops.contains(&node));
+        let is_unsure = self
+            .checker
+            .known
+            .is_some_and(|known| known.unsure_loops.contains(&node));
         let stops = is_over_a_raster
             || key.is_some_and(|key| self.of[key].gpu)
             || is_over_a_pool && (is_unsure || self.last(body).gpu);

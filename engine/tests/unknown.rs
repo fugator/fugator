@@ -142,11 +142,10 @@ fn an_unknown_part_fits_every_parameter() {
     }
 }
 
-/// TYPE-13: where one use of a `fn` is given an unknown part and the other one a name whose type its
-/// body does not take, no rule says whether that is a finding (#447). So the engine gives none, in
-/// whichever order the two stand.
+/// FIND-01, FIND-03: where one use of a `fn` is given an unknown part and the other one a name whose
+/// type its body does not take, the finding is that of the known use, in whichever order the two stand.
 #[test]
-fn a_name_beside_an_unknown_part_has_no_verdict() {
+fn a_name_beside_an_unknown_part_is_judged_by_what_is_known() {
     for (body, value) in [
         ("(count k)", "1.5"),
         ("(= k l)", "(nothing)"),
@@ -155,19 +154,11 @@ fn a_name_beside_an_unknown_part_has_no_verdict() {
         ("(hash k)", "(nothing)"),
         ("(* k 2)", "true"),
     ] {
-        for calls in [
-            "[(f r r) (f ? ?)]",
-            "[(f ? ?) (f r r)]",
-            "[(f r ?) (f ? r)]",
-        ] {
+        let around = |calls: &str| format!("(let [f (fn [k l] {body}) r {value}] {calls})");
+        let known = around("[(f r r)]");
+        for calls in ["[(f r r) (f ? ?)]", "[(f ? ?) (f r r)]"] {
             for unknown in UNKNOWN {
-                let calls = calls.replace('?', unknown);
-                let program = format!("(let [f (fn [k l] {body}) r {value}] {calls})");
-                let outcome = outcome(&program);
-                assert!(
-                    matches!(outcome, Outcome::Stop { .. }),
-                    "{program}: {outcome:?}"
-                );
+                same(&around(&calls.replace('?', unknown)), &known);
             }
         }
     }
@@ -195,44 +186,45 @@ fn an_unknown_declaration_changes_no_finding() {
     }
 }
 
-/// TICK-05, DEFOP-12, DEFOP-31: whether a chain that writes out a call with a capital letter is a
-/// declaration, and what is read in such a call where a `defop` has its name, no rule says (#434).
-/// So the engine gives no findings there, and none that a repair of the call would change.
+/// TICK-05, DEFOP-31: the head of a chain is `|>`, so a chain on the top level is an expression of
+/// `main`, also where its last stage is a name with a capital letter first.
 #[test]
-fn a_call_that_may_be_a_declaration_has_no_verdict() {
-    for program in [
-        "1 (|> 1 (Nobody 1))",
-        "(not 1) (|> 1 (+ 2) (Nobody))",
-        "(defop Foo [(x Int)] -> Int x) (|> 1 (Foo))",
-        "(defop Foo [(x Int)] -> Int x) (Foo (prev 1))",
-        "(defop Foo [(x Int)] -> Int x) 1 (Foo (+ 1 true))",
-        "(defop Foo [(x Int)] -> Int (prev x 0)) (Foo Foo)",
-    ] {
-        let outcome = outcome(program);
-        assert!(
-            matches!(outcome, Outcome::Stop { .. }),
-            "{program}: {outcome:?}"
-        );
+fn a_chain_is_no_declaration() {
+    for program in ["1 (|> 1 (?))", "(not 1) (|> 1 (+ 2) (? 1))"] {
+        let [small, capital] = ["nobody", "Nobody"].map(|name| program.replace('?', name));
+        assert_eq!(outcome(&capital), outcome(&small), "{program}");
     }
 }
 
-/// ADR-0010, GPU-30, GPU-36, RAND-08: whether what stands in an unknown part is read for the rules of
-/// GPU bodies and of rasters as conditions, no rule says (#449). So the engine gives no findings.
+/// FIND-12: a `defop` that is written wrong tells nothing of what it takes, and its calls are holes.
 #[test]
-fn an_unknown_part_beside_a_raster_has_no_verdict() {
-    let raster = "(generate (rel 1.0) (fn [p] 1.0))";
-    for program in [
-        format!("(nobody (if {raster} 1 2))"),
-        format!("{{:a (if {raster} 1 2)}}"),
-        "(generate (rel 1.0) (fn [p] (nobody (random 1))))".to_string(),
-        "(generate (rel 1.0) (fn [p] (nobody (send 1 -> out))))".to_string(),
-        format!("(let [r {raster} a _] (+ 1 true))"),
+fn a_call_of_a_wrong_defop_says_nothing_more() {
+    let defop = "(defop foo [(x Int)] -> Int)";
+    for calls in [
+        "(|> 1 (foo))",
+        "(foo (+ 1 2))",
+        "(foo foo)",
+        "(let [a (foo 1 2)] a)",
     ] {
-        let outcome = outcome(&program);
-        assert!(
-            matches!(outcome, Outcome::Stop { .. }),
-            "{program}: {outcome:?}"
-        );
+        same(&format!("{defop} {calls}"), &format!("{defop} 1"));
+    }
+}
+
+/// ADR-0010, GPU-30, GPU-36, RAND-08: what stands in an unknown part is read for no rule, also for none of
+/// GPU bodies and of rasters as conditions.
+#[test]
+fn a_raster_in_an_unknown_part_is_not_read() {
+    let raster = "(generate (vox 2 1 1) (fn [p] 1.0))";
+    for wrong in WRONG {
+        let around = |of: &str| format!("(let [r {raster} a {of}] {wrong})");
+        for unknown in [
+            format!("(nobody (if {raster} 1 2))"),
+            format!("{{:a (if {raster} 1 2)}}"),
+            "(generate (vox 2 1 1) (fn [p] (nobody (random 1))))".to_string(),
+            "(generate (vox 2 1 1) (fn [p] (nobody (send 1 -> out))))".to_string(),
+        ] {
+            same(&around(&unknown), &around("_"));
+        }
     }
 }
 

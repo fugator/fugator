@@ -73,9 +73,9 @@ impl Checker<'_, '_> {
         match op {
             Op::Less | Op::Equal | Op::Not => BOOL,
             Op::Modulo => INT,
-            Op::Library(
-                Head::And | Head::Or | Head::Greater | Head::AtMost | Head::AtLeast,
-            ) => BOOL,
+            Op::Library(Head::And | Head::Or | Head::Greater | Head::AtMost | Head::AtLeast) => {
+                BOOL
+            }
             Op::Library(Head::FloorInt | Head::CeilInt | Head::RoundInt | Head::Int) => INT,
             Op::Library(Head::Float | Head::Length | Head::Distance) => FLOAT,
             Op::Library(Head::Rgb | Head::Rgba) => self.types.atom(Name::Vector(Vector::COLOR)),
@@ -123,7 +123,7 @@ impl Checker<'_, '_> {
             return self.negated(id, args[0]);
         }
         if is_arithmetic(op) {
-            return self.from_the_left(id, op, args);
+            return self.one_after_another(id, op, args);
         }
         if let Some(both) = self.alike(args[0], args[1]) {
             match op {
@@ -144,7 +144,8 @@ impl Checker<'_, '_> {
     /// The two values have one type: where they have not, the later one is wrong, or the collection that
     /// stands beside an element (TYPE-27, COLL-03); none then.
     fn alike(&mut self, a: (Type, usize), b: (Type, usize)) -> Option<Type> {
-        let (first, second) = match self.types.is_collection(a.0) && !self.types.is_collection(b.0) {
+        let (first, second) = match self.types.is_collection(a.0) && !self.types.is_collection(b.0)
+        {
             true => (b, a),
             false => (a, b),
         };
@@ -153,7 +154,7 @@ impl Checker<'_, '_> {
     }
 
     /// `(op a b c …)` is `(op (op a b) c) …` (LIB-03), each pair as the call it is.
-    fn from_the_left(&mut self, id: usize, op: Op, args: &[(Type, usize)]) -> Type {
+    fn one_after_another(&mut self, id: usize, op: Op, args: &[(Type, usize)]) -> Type {
         let mut so_far = args[0];
         for (k, &next) in args[1..].iter().enumerate() {
             let of = self.computed(Call {
@@ -321,7 +322,9 @@ impl Checker<'_, '_> {
         }
         match call.what {
             What::Pair(..) if has_a_hole => ANY,
-            What::Pair(..) | What::Negation if self.has_a_raster(&call.args) => self.lifted_call(call),
+            What::Pair(..) | What::Negation if self.has_a_raster(&call.args) => {
+                self.lifted_call(call)
+            }
             What::Pair(op, _) => self.pair(call, op),
             What::Negation => self.negation(call),
             What::Vector(vector) => self.built(call, vector),
@@ -502,7 +505,10 @@ impl Checker<'_, '_> {
         a: (Type, usize),
         b: (Type, usize),
     ) -> Type {
-        if [a, b].iter().any(|&(of, _)| self.types.vector(of).is_some()) {
+        if [a, b]
+            .iter()
+            .any(|&(of, _)| self.types.vector(of).is_some())
+        {
             return self.computed(Call {
                 node: id,
                 what: What::PerComponent(head),
@@ -588,7 +594,8 @@ impl Checker<'_, '_> {
         let whole = self.types.atom(Name::Vector(of));
         let counts = call.args.iter().map(|&(part, _)| {
             let part = self.types.vector(part);
-            part.filter(|&part| is_a_part(part, of)).map(|part| part.count)
+            part.filter(|&part| is_a_part(part, of))
+                .map(|part| part.count)
         });
         let counts: Vec<Option<usize>> = counts.collect();
         let count: usize = counts.iter().map(|count| count.unwrap_or(1)).sum();

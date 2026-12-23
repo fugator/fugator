@@ -12,7 +12,7 @@ use crate::module::Unseen;
 use crate::sign::Calls;
 
 /// The three kinds of brackets (READ-01).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Bracket {
     /// `( … )`, a call.
     Round,
@@ -164,15 +164,6 @@ impl<'a> Tree<'a> {
     /// The node that this one stands in; none for one on the top level.
     pub(crate) fn around(&self, node: usize) -> Option<usize> {
         self.nodes[node].parent
-    }
-
-    /// The node at a place, if there is one.
-    pub(crate) fn at(&self, place: &[usize]) -> Option<usize> {
-        let (&top, way) = place.split_first()?;
-        let top = self.tops.get(top).copied()?;
-        way.iter().try_fold(top, |node, &number| {
-            self.children(node).get(number).copied()
-        })
     }
 
     /// The counter of the size of the tree: how many leaves and brackets it has (ADR-0053
@@ -418,7 +409,11 @@ impl<'a> Tree<'a> {
             let parts: Vec<(usize, Option<usize>)> = match step {
                 None => children.iter().map(|&k| (k, None)).collect(),
                 Some(0) => children.iter().take(3).map(|&k| (k, None)).collect(),
-                Some(k) => vec![(children[0], None), (id, Some(k - 1)), (children[k + 2], None)],
+                Some(k) => vec![
+                    (children[0], None),
+                    (id, Some(k - 1)),
+                    (children[k + 2], None),
+                ],
             };
             let item = Item::Seq {
                 bracket: *bracket,
@@ -447,6 +442,18 @@ impl<'a> Tree<'a> {
     /// into it.
     pub(crate) fn is_a_chain(&self, node: usize) -> bool {
         self.nodes[node].whole
+    }
+
+    /// The value that a chain writes into this stage of it. In the text it stands before the stage.
+    pub(crate) fn value_of_a_stage(&self, node: usize) -> Option<usize> {
+        self.nodes[node].chain?;
+        let parts = self.entries(node, Bracket::Round)?;
+        let parts = match self.leaf(parts[0]) {
+            Some("for-each") => self.entries(parts[1], Bracket::Square)?,
+            _ => parts,
+        };
+        let is_before = |&part: &usize| self.nodes[part].from < self.nodes[node].from;
+        parts.iter().copied().find(is_before)
     }
 
     fn entries(&self, node: usize, of: Bracket) -> Option<&[usize]> {

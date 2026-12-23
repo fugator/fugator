@@ -8,9 +8,9 @@ use super::types::{INT, Left, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, Step};
 use crate::collection::Operation;
-use crate::leaf;
 use crate::effect::SIGNATURES;
-use crate::scope::{Declared, Kinds, Role};
+use crate::leaf;
+use crate::scope::{Declared, Given, Kinds, Role, Small, rates};
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
 /// `64-collections`).
@@ -28,7 +28,8 @@ impl Checker<'_, '_> {
             unreachable!("the node is a for-each")
         };
         self.steps.push(Step::Leave(id));
-        self.steps.extend(body.iter().rev().map(|&k| Step::Enter(k)));
+        self.steps
+            .extend(body.iter().rev().map(|&k| Step::Enter(k)));
         self.steps.extend(key.map(Step::Enter));
         self.steps.push(Step::Elements(id));
         let collections = pairs.iter().rev();
@@ -179,8 +180,7 @@ impl Checker<'_, '_> {
             let count = |of: &[Option<Kinds>], kind: Kinds| {
                 of.iter().filter(|&&of| of == Some(kind)).count()
             };
-            let (pools, on_the_gpu) =
-                (count(&known, Kinds::POOL), count(&known, Kinds::GPU_POOL));
+            let (pools, on_the_gpu) = (count(&known, Kinds::POOL), count(&known, Kinds::GPU_POOL));
             if pools > 1 {
                 self.found_there("E-SAMMLUNG-04", line);
             }
@@ -261,7 +261,7 @@ impl Checker<'_, '_> {
             return Some(self.types.name(typ) == Some(Name::Events));
         }
         match (role, name) {
-            (_, Some((Role::Island(_), value))) => value,
+            (_, Some((Role::Island, value))) => value,
             (Role::Bare { defop, .. }, _) => {
                 Some(matches!(scoped.defops[*defop].result, Declared::Events(_)))
             }
@@ -348,10 +348,63 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// The hints on what stands from tick to tick and what does not: a `:key` where the elements have no state and
+    /// nothing stands for them (COLL-56), and what is not small and runs in every tick (INCR-28).
+    pub(super) fn what_stands(&mut self) {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let side_of_all_pools = self.side_of_all_pools();
+        let is_on_the_gpu = |collection: usize| {
+            let of = self.typ(collection);
+            let is_a_pool = || !self.types.is_any(of) && self.types.name(of) == Some(Name::Pool);
+            let side = match self.kinds[collection].only() {
+                None if is_a_pool() => Some(side_of_all_pools.ok_or(DOMAINS)?),
+                side => side,
+            };
+            Ok(side == Some(Kinds::GPU_POOL))
+        };
+        let small = Small::new(tree, scoped, &is_on_the_gpu);
+        let (mut without, mut open) = (Vec::new(), Vec::new());
+        for (each, role) in scoped.roles.iter().enumerate() {
+            // What a part that is like a hole holds, the checker does not know (FIND-03).
+            if let Role::ForEach {
+                key: Some(_), body, ..
+            } = role
+                && !scoped.state_of_elements[each]
+                && !scoped.is_incomplete(tree, each)
+            {
+                match small.stands_for_each(body, each) {
+                    Ok(true) => {}
+                    Ok(false) => without.push(self.line(each)),
+                    Err(reason) => open.push(reason),
+                }
+            }
+        }
+        let (every_tick, more) = rates::every_tick(&small);
+        for line in without {
+            self.found_there("W-HINWEIS-01", line);
+        }
+        for line in every_tick {
+            self.found_there("W-KOSTEN-02", line);
+        }
+        for reason in open.into_iter().chain(more) {
+            self.leave_open(reason);
+        }
+    }
+
     /// Where every pool that the program makes lies.
     fn side_of_all_pools(&self) -> Option<Kinds> {
         let mut sides = self.scoped.roles.iter().filter_map(|role| match role {
             Role::Pool { kind, .. } => Some(Self::lies_there(*kind)),
+            Role::Miscalled {
+                gives: Given::Pool {
+                    on_the_gpu: true, ..
+                },
+                ..
+            } => Some(Kinds::GPU_POOL),
+            Role::Miscalled {
+                gives: Given::Pool { .. },
+                ..
+            } => Some(Kinds::POOL),
             _ => None,
         });
         let first = sides.next()?;

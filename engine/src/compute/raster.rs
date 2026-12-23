@@ -163,6 +163,7 @@ impl<'t> Walk<'t, '_, '_> {
         args: &'t [usize],
         active: &[bool],
     ) -> Result<bool, &'static str> {
+        self.cells.lifted.insert(at);
         let mut generated = self.generated.remove(&at).unwrap_or_default();
         generated.rasters.resize(active.len(), None);
         if self.turn.device.is_some() {

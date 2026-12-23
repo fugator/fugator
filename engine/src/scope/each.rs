@@ -67,7 +67,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         let Some(parts) = self.each_parts(children) else {
             return self.broken(node, "E-FORM-03", &[], context);
         };
-        if parts.pairs.iter().any(|&(name, _)| self.leaf(name).is_none()) {
+        if parts
+            .pairs
+            .iter()
+            .any(|&(name, _)| self.leaf(name).is_none())
+        {
             return self.nobody_knows(node, DESTRUCTURING);
         }
         // EACH-04 knows no other value of `:wrap`.
@@ -102,16 +106,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             unreachable!("the walk is in a for-each")
         };
         let (key, body) = (*key, body.clone());
-        let of: Vec<(usize, Option<usize>)> = pairs
-            .iter()
-            .map(|&(name, collection)| (name, Some(collection)))
-            .chain(index.map(|name| (name, None)))
-            .collect();
-        for &(binder, collection) in &of {
-            self.out.roles[binder] = Role::Element(collection);
+        let names = pairs.iter().map(|&(name, _)| name);
+        let binders: Vec<usize> = names.chain(*index).collect();
+        for &binder in &binders {
+            self.out.roles[binder] = Role::Element;
             self.out.order.push(binder);
         }
-        let binders: Vec<usize> = of.iter().map(|&(name, _)| name).collect();
         let frame = self.frames.len();
         // EACH-40: each later binder of a name has a finding.
         let names = self.parameters(node, &binders, frame);
@@ -132,34 +132,21 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// The hints on a `for-each` that need no types: `:wrap` over one collection (EACH-11), and a
-    /// `:key` where the body has no state and nothing stands in it (COLL-56).
+    /// What the text shows of each `for-each`: whether its elements have state, and the hint at a `:wrap` over one
+    /// collection (EACH-11).
     pub(super) fn hints_of_for_each(&mut self) {
         let mut roles = self.out.roles.iter();
         if !roles.any(|role| matches!(role, Role::ForEach { .. })) {
             return;
         }
         self.out.state_of_elements = self.state_of_elements();
-        let standing = self.standing();
         for node in 0..self.out.roles.len() {
-            let Role::ForEach {
-                ref pairs,
-                key,
-                wrap,
-                ..
-            } = self.out.roles[node]
-            else {
-                continue;
-            };
-            let line = self.line(node);
-            if wrap && pairs.len() == 1 {
-                self.found("W-HINWEIS-06", line);
-            }
-            let has_state = self.out.state_of_elements[node];
-            // What a part that is like a hole holds, the checker does not know (FIND-03).
-            let tree = self.tree;
-            if key.is_some() && !has_state && !standing[node] && !self.out.is_incomplete(tree, node) {
-                self.found("W-HINWEIS-01", line);
+            if let Role::ForEach {
+                pairs, wrap: true, ..
+            } = &self.out.roles[node]
+                && pairs.len() == 1
+            {
+                self.found("W-HINWEIS-06", self.line(node));
             }
         }
     }
@@ -184,7 +171,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 role if role.cells() > 0 => usize::MAX,
                 Role::Call { defop, .. } | Role::Bare { defop, .. } => {
                     let defop = &self.out.defops[*defop];
-                    if defop.stateful || defop.reads { usize::MAX } else { 0 }
+                    if defop.stateful || defop.reads {
+                        usize::MAX
+                    } else {
+                        0
+                    }
                 }
                 Role::ForEach { body, .. } => {
                     state[id] = body.iter().any(|&k| most[k] > id);

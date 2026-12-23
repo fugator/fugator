@@ -104,7 +104,7 @@ use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
 
 pub(crate) use cells::Cells;
-pub(crate) use swap::{Carried, Side, carried, ended, same_type};
+pub(crate) use swap::{Carried, Roots, Side, carried, ended, same_type};
 pub use trace::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value

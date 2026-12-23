@@ -40,11 +40,30 @@ impl Checker<'_, '_> {
 
     /// The names that were bound since get to meet their uses: those in the start value of a `prev`.
     fn meet_since(&mut self, names: usize) {
-        for binding in self.names[names..].to_vec() {
-            self.meet(binding);
-            self.met[binding] = true;
+        for k in names..self.names.len() {
+            let binding = self.names[k];
+            if !std::mem::replace(&mut self.met[binding], true) {
+                self.meet(binding);
+            }
         }
         self.run_waiting();
+    }
+
+    /// The literals from here on that no start value within this one has counted.
+    fn literals_since(&mut self, from: usize) -> Vec<(usize, Type)> {
+        let mut parts = Vec::new();
+        let mut end = self.literals.len();
+        while let Some(&(first, last)) = self.counted.last().filter(|&&(first, _)| first >= from) {
+            parts.push(last..end);
+            end = first;
+            self.counted.pop();
+        }
+        parts.push(from..end);
+        self.counted.push((from, self.literals.len()));
+        let parts = parts.into_iter().rev();
+        parts
+            .flat_map(|part| self.literals[part].iter().copied())
+            .collect()
     }
 
     /// Whether something in a start value names what is bound outside of it.
@@ -54,7 +73,7 @@ impl Checker<'_, '_> {
         within
             .by_ref()
             .take_while(|&&(node, _)| self.lies_in(node, start))
-            .any(|&(_, binding)| !self.lies_in(self.scoped.bindings[binding].form(), start))
+            .any(|&(_, form)| form.is_none_or(|form| !self.lies_in(form, start)))
     }
 
     /// The start value of a `prev` has its type: where it names nothing from outside, that is the type of
@@ -67,7 +86,7 @@ impl Checker<'_, '_> {
         let own = self.typ(start);
         self.meet_since(names);
         if !self.names_from_outside(start) {
-            let literals = self.literals[literals..].to_vec();
+            let literals = self.literals_since(literals);
             self.are_ints(&literals);
             if self.types.has_open(own) && !self.types.has_function(own) {
                 let left = self.types.left_open();

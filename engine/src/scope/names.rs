@@ -114,7 +114,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             return None;
         }
         Some(Parts {
-            pairs: pairs.iter().map(|&[name, expression]| (name, expression)).collect(),
+            pairs: pairs
+                .iter()
+                .map(|&[name, expression]| (name, expression))
+                .collect(),
             body: body.to_vec(),
         })
     }

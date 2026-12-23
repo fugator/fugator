@@ -124,7 +124,9 @@ impl Checker<'_, '_> {
     /// What a reader reads of `main`, `show` or a device, or of what does not exist: any type, or events
     /// of any.
     fn of_no_island(&mut self, read: &Read) -> Type {
-        let known = self.known.and_then(|known| known.outputs[read.output?].as_ref());
+        let known = self
+            .known
+            .and_then(|known| known.outputs[read.output?].as_ref());
         let value = known.map_or(ANY, |known| self.declared(known));
         match read.events {
             true => self.events_of(value),
@@ -243,6 +245,7 @@ impl Checker<'_, '_> {
             output.declared.clone().or_else(|| {
                 let of = match output.owner {
                     Owner::Main => *self.sent.get(&k)?,
+                    Owner::Show if output.events => UNIT, // SRC-19
                     _ => self.typ(output.first?),
                 };
                 self.types.written(of)

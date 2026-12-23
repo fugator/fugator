@@ -239,7 +239,9 @@ impl Walk<'_, '_, '_> {
             let expression = self.expression_of(branch);
             &self.computed((instance, expression)).data
         };
-        let vector = running.iter().find_map(|&(branch, _)| value(branch).vector());
+        let vector = running
+            .iter()
+            .find_map(|&(branch, _)| value(branch).vector());
         // A vector has a mean for each component (LIB-40).
         let components = (0..vector.map_or(1, |names| names.parts.len())).map(|k| {
             let (mut mean, mut sum) = (vec![0.0; lanes], vec![0.0; lanes]);

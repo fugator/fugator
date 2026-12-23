@@ -53,11 +53,6 @@ impl Kinds {
         self.0 & kind.0 != 0
     }
 
-    /// Whether the text does not show what it is.
-    pub(crate) fn is_open(self) -> bool {
-        self.holds(Kinds(Kinds::UNKNOWN.0 | Kinds::UNSURE.0))
-    }
-
     fn or(self, other: Kinds) -> Kinds {
         Kinds(self.0 | other.0)
     }
@@ -140,7 +135,10 @@ impl Tree<'_> {
                 return None;
             };
             let text = self.keyword(word)?;
-            if options.iter().any(|&(other, _)| self.leaf(other) == Some(text)) {
+            if options
+                .iter()
+                .any(|&(other, _)| self.leaf(other) == Some(text))
+            {
                 return None;
             }
             options.push((word, value));
@@ -155,11 +153,6 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn list(&mut self, node: usize, items: &[usize], context: Context) {
         self.out.roles[node] = Role::List(items.to_vec());
         self.children(node, items, context);
-    }
-
-    /// Whether the head of a call is that of a list, a pool or an operation over collections.
-    pub(super) fn is_of_collections(head: &str) -> bool {
-        matches!(head, "list" | "pool") || Operation::of(head).is_some()
     }
 
     /// A call of `list`, `pool` or an operation over collections.
@@ -189,7 +182,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             let counts = of == Operation::Retain;
             return self.called_wrong(node, given, Given::Of(of), counts, context);
         };
-        let walked: Vec<usize> = args.iter().copied().chain(options.iter().map(|o| o.1)).collect();
+        let walked: Vec<usize> = args
+            .iter()
+            .copied()
+            .chain(options.iter().map(|o| o.1))
+            .collect();
         let is_an_init = |&&(word, _): &&(usize, usize)| self.leaf(word) == Some(":init");
         let init = options.iter().find(is_an_init).map(|&(_, value)| value);
         self.inits.extend(init);
@@ -273,7 +270,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         let overflow = option(":overflow").map(|k| self.leaf(k));
         let fits = parts.as_ref().is_some_and(|(args, options)| {
             let is_known = |&(word, _): &(usize, usize)| {
-                self.leaf(word).is_some_and(|word| OF_A_POOL.contains(&word))
+                self.leaf(word)
+                    .is_some_and(|word| OF_A_POOL.contains(&word))
             };
             args.len() == 1 && options.iter().all(is_known)
         });
@@ -308,7 +306,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         if !is_known {
             self.open(part::LIBRARY);
         }
-        let mut walked: Vec<usize> = [capacity].into_iter().chain(init).chain(beside.iter().copied()).collect();
+        let mut walked: Vec<usize> = [capacity]
+            .into_iter()
+            .chain(init)
+            .chain(beside.iter().copied())
+            .collect();
         walked.sort_unstable();
         self.out.roles[node] = Role::Pool {
             of,
@@ -322,4 +324,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         self.children(node, &walked, context);
     }
+}
+
+/// Whether the head of a call is that of a list, a pool or an operation over collections.
+pub(super) fn is_of_collections(head: &str) -> bool {
+    matches!(head, "list" | "pool") || Operation::of(head).is_some()
 }

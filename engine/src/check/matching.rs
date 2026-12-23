@@ -100,7 +100,7 @@ impl Checker<'_, '_> {
                     (&parts[..], payload)
                 }
                 // What stands in a case that nobody knows is unknown, too.
-                Role::Hole(parts) => (&parts[..], vec![ANY; parts.len()]),
+                Role::Hole { args: parts, .. } => (&parts[..], vec![ANY; parts.len()]),
                 _ => continue,
             };
             todo.extend(parts.iter().copied().zip(payload).rev());
@@ -179,7 +179,8 @@ impl Checker<'_, '_> {
             return;
         }
         let (value, branches) = match &self.scoped.roles[id] {
-            Role::Match { value, branches } | Role::Fade {
+            Role::Match { value, branches }
+            | Role::Fade {
                 value, branches, ..
             } => (*value, branches),
             _ => unreachable!("a form with patterns"),

@@ -70,7 +70,13 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             outputs: vec![None; outputs.len()],
             ..Known::default()
         };
-        for control in scoped.outside.sources.controls.iter().filter(|of| of.default.is_some()) {
+        for control in scoped
+            .outside
+            .sources
+            .controls
+            .iter()
+            .filter(|of| of.default.is_some())
+        {
             known.outputs[control.output] = outputs[control.output].clone();
         }
         let mut checker = Checker::typed(tree, scoped, Some(&known));
@@ -78,7 +84,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         let second = checker.what_counts();
         if second.open.is_some()
             || second.found != first_counts.found
-            || second.floats != first_counts.floats
+            || second.literals != first_counts.literals
         {
             first.open = Some(TYPE_OF_A_CONTROL);
         }
@@ -147,13 +153,14 @@ fn blind_in_bodies(tree: &Tree<'_>, scoped: &Scoped, with: &Counts, first: &mut 
     }
 }
 
-/// What a program does that hangs on the types: the findings, whether it stops, the numbers, and which
-/// instances its calls take.
+/// What a program does that hangs on the types: the findings, whether it stops, the numbers with the types
+/// of the literals that have no point, and which instances its calls take.
 #[derive(PartialEq)]
 struct Counts {
     found: Vec<(u32, &'static str)>,
     open: Option<&'static str>,
     floats: Vec<bool>,
+    literals: Vec<Option<Declared>>,
     instances: HashMap<usize, Vec<Declared>>,
 }
 
@@ -172,11 +179,13 @@ impl Checker<'_, '_> {
         self.resizes();
         self.readings_past_a_lerp();
         self.aggregates_over_a_collection();
+        self.what_stands();
     }
 
     fn what_counts(&self) -> Counts {
         let instances = self.instances().into_iter().filter(|&(id, _)| {
-            let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = self.scoped.roles[id] else {
+            let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = self.scoped.roles[id]
+            else {
                 return true;
             };
             let variables = self.scoped.defops[defop].variables.clone();
@@ -188,6 +197,11 @@ impl Checker<'_, '_> {
             found: found.copied().collect(),
             open: self.open,
             floats: self.floats(),
+            literals: self
+                .literals
+                .iter()
+                .map(|&(_, of)| self.types.written(of))
+                .collect(),
             instances: instances.collect(),
         }
     }

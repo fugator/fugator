@@ -109,13 +109,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Reads the pattern of a branch and binds its names (MATCH-02), each once (MATCH-10).
-    fn pattern(
-        &mut self,
-        branch: usize,
-        pattern: usize,
-        value: usize,
-        frame: usize,
-    ) -> Vec<usize> {
+    fn pattern(&mut self, branch: usize, pattern: usize, value: usize, frame: usize) -> Vec<usize> {
         let mut names = Vec::new();
         let mut before = HashSet::new();
         let mut todo = vec![pattern];
@@ -152,7 +146,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                         "Some" | "None" => self.unstated(part::LIBRARY),
                         _ => self.open(part::LIBRARY),
                     }
-                    Role::Hole(parts.to_vec())
+                    Role::Hole {
+                        args: parts.to_vec(),
+                        is_a_defop: false,
+                    }
                 }
             };
             todo.extend(parts.iter().rev());

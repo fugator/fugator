@@ -80,7 +80,12 @@ impl<'a> Checker<'_, 'a> {
         let typ = match self.types.name(of) {
             _ if self.types.is_any(of) => None,
             Some(Name::Vector(Vector { of_int, .. }))
-                if self.types.vector(of).expect("it is one").fields().contains(&field) =>
+                if self
+                    .types
+                    .vector(of)
+                    .expect("it is one")
+                    .fields()
+                    .contains(&field) =>
             {
                 Some(if of_int { super::INT } else { super::FLOAT })
             }
@@ -106,7 +111,10 @@ impl<'a> Checker<'_, 'a> {
 
     pub(super) fn let_or_do(&mut self, id: usize, body: &[usize]) -> Type {
         let of = self.body(body);
-        let head = self.children(id).first().and_then(|&head| self.tree.leaf(head));
+        let head = self
+            .children(id)
+            .first()
+            .and_then(|&head| self.tree.leaf(head));
         match head {
             Some("do") => self.no_function(of, id),
             _ => of,
@@ -120,13 +128,8 @@ impl<'a> Checker<'_, 'a> {
         let (head, args) = (children[0], &children[1..]);
         let given: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
         let of = self.used(head, used);
-        let result = self.types.left(self.line(id), Left::Call);
         if !self.types.is_function(of) {
-            let wanted = self.types.function(&given, result);
-            return match self.expect(wanted, of, head, MISFIT) {
-                true => result,
-                false => ANY,
-            };
+            return self.called(id, of, &given);
         }
         let parts = self.types.args(of).to_vec();
         let (&result, params) = parts.split_last().expect("a function has a result");
@@ -139,6 +142,31 @@ impl<'a> Checker<'_, 'a> {
             self.expect(want, got, arg, MISFIT);
         }
         result
+    }
+
+    /// What the call gives of something that is not known to be a function: it must be one of these
+    /// arguments.
+    fn called(&mut self, id: usize, of: Type, given: &[Type]) -> Type {
+        let result = self.types.left(self.line(id), Left::Call);
+        let wanted = self.types.function(given, result);
+        match self.expect(wanted, of, self.children(id)[0], MISFIT) {
+            true => result,
+            false => ANY,
+        }
+    }
+
+    /// The name of a `defop` that is not written as it must be, or a call of it: the use has some type, and
+    /// that nothing says which one shows only once the uses of all names meet.
+    pub(super) fn unread(&mut self, id: usize) -> Type {
+        let Some((&head, args)) = self.children(id).split_first() else {
+            let of = self.types.var(self.line(id));
+            self.unread.push(of);
+            return self.fields(id, of);
+        };
+        let given: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
+        let of = self.types.var(self.line(head));
+        self.unread.push(of);
+        self.called(id, of, &given)
     }
 
     /// Whether the text begins like the name of a field path.

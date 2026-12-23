@@ -21,9 +21,7 @@ pub(crate) struct Unread;
 impl Op {
     /// The operator that a program may write for types of its own (SIGN-01).
     pub(crate) fn of_a_sign(name: &str) -> Option<Op> {
-        Op::of(name).filter(|op| {
-            matches!(op, Op::Add | Op::Subtract | Op::Multiply | Op::Divide)
-        })
+        Op::of(name).filter(|op| matches!(op, Op::Add | Op::Subtract | Op::Multiply | Op::Divide))
     }
 }
 
@@ -52,9 +50,9 @@ impl Tree<'_> {
             name.is_some_and(|name| name.starts_with(char::is_lowercase))
         };
         let fits = (count == 2 || count == 1 && op == Op::Subtract)
-            && parameters.iter().all(|of| {
-                of.keyword.is_none() && !(of.of..self.end(of.of)).any(is_a_variable)
-            });
+            && parameters
+                .iter()
+                .all(|of| of.keyword.is_none() && !(of.of..self.end(of.of)).any(is_a_variable));
         (fits && parameters.iter().any(|of| is_own(of.of))).then(|| {
             let types = parameters.iter().map(|of| self.text(of.of)).collect();
             Ok(Sign { op, types })

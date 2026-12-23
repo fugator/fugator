@@ -92,7 +92,7 @@ impl Walk<'_, '_> {
         let written = first(&pairs, ":type").expect("STORE-09");
         let of = self.type_of_stored(written, node);
         let stored = &mut self.out.outside.stored;
-        self.out.roles[node] = Role::Stored(stored.all.len());
+        self.out.roles[node] = Role::Stored;
         stored.all.push(Stored {
             node,
             name: name.to_string(),

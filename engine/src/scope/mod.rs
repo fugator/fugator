@@ -58,6 +58,7 @@ mod names;
 mod port;
 mod purity;
 mod raster;
+pub(crate) mod rates;
 mod record;
 mod renew;
 mod shown;
@@ -73,6 +74,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::calls;
+use crate::check::NON_FINITE;
 use crate::collection::{Operation, PoolKind};
 use crate::effect::Goal;
 use crate::hints;
@@ -86,13 +88,12 @@ use crate::port::Outside;
 use crate::read::{Bracket, Item, Tree};
 use crate::reading::Reading;
 use crate::time::{Moment, Timed};
-use crate::check::NON_FINITE;
 use crate::{Finding, Size};
 use definitions::{Definitions, Meaning};
 use effect::Effects;
-use purity::Site;
 use gpu::GpuBody;
 pub(crate) use gpu::makes_a_collection;
+use purity::Site;
 use shown::Shown;
 
 pub(crate) use collections::{Kinds, kinds};
@@ -102,6 +103,7 @@ pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::SIGNATURES as RASTER_SIGNATURES;
 pub(crate) use record::{Defined, Equality, KEYWORD_AS_VALUE, Parts};
 pub(crate) use shown::{Dimensions, Texel};
+pub(crate) use small::Small;
 pub(crate) use source::declared_name;
 
 /// The reason to stop where a name begins beyond ASCII and no rule says whether with a capital or a
@@ -262,7 +264,12 @@ pub(crate) enum Role {
     /// checker looks at these parts of it (FIND-09, FIND-10).
     Apart(Vec<usize>),
     /// A name that is like a hole, or a call of one, or `_`: the checker looks at these arguments.
-    Hole(Vec<usize>),
+    Hole {
+        args: Vec<usize>,
+        /// Whether it is the name of a `defop` that is not written as it must be: nothing says what type it
+        /// has, but each use of it is one of some type.
+        is_a_defop: bool,
+    },
     /// `(nothing)`, also the one that `when` stands for (EFFECT-03, EFFECT-18).
     Nothing,
     /// A `send` with its value (PORT-13).
@@ -277,8 +284,8 @@ pub(crate) enum Role {
     /// A declaration on the top level that the engine reads: for a Control this one of
     /// [`Sources::controls`](crate::source::Sources).
     Source(Option<usize>),
-    /// A `Stored` on the top level: this one of [`Outside::stored`].
-    Stored(usize),
+    /// A `Stored` on the top level.
+    Stored,
     /// `(stored x)` (STORE-01): the leaf of the name, and which one of [`Outside::stored`] has it.
     Content { name: usize, of: Option<usize> },
     /// `(Save x value)`: the name as at [`Role::Content`], and the value.
@@ -296,8 +303,8 @@ pub(crate) enum Role {
     Timed(Timed),
     /// A call of a function of `75-identity` over the other children.
     Make(Maker),
-    /// A `defisland` on the top level: this one of [`Outside::islands`].
-    Island(usize),
+    /// A `defisland` on the top level.
+    Island,
     /// A `defop` on the top level or a method in an instance: this one of [`Scoped::defops`]. It
     /// gives no value and is no expression of `main` (TICK-03).
     Defop(usize),
@@ -353,7 +360,7 @@ pub(crate) enum Role {
     },
     /// The leaf of a parameter of a `defop`, the expression of its binding: every call gives its
     /// instance the value.
-    Param(Declared),
+    Param,
     /// A call of a `defop` with its arguments in the order of its parameters, and the context it
     /// stands in, as for [`Role::Entered`].
     Call {
@@ -373,9 +380,8 @@ pub(crate) enum Role {
         wrap: bool,
         body: Vec<usize>,
     },
-    /// The leaf of a binder of a `for-each`, the expression of its binding: its collection, none
-    /// for the index.
-    Element(Option<usize>),
+    /// The leaf of a binder of a `for-each`, the expression of its binding.
+    Element,
     /// A list with its elements (COLL-05).
     List(Vec<usize>),
     /// The empty list of a type that is written (COLL-60).
@@ -586,6 +592,8 @@ pub(crate) struct Scoped {
     pub(crate) functions: Vec<(usize, usize)>,
     /// The same for each bare name of a `defop`.
     pub(crate) bare_names: Vec<(usize, usize)>,
+    /// The names of definitions of the program as values, and the calls of them.
+    pub(crate) defined: Vec<usize>,
     /// The names that are like holes (FIND-12).
     holes: HashSet<String>,
     /// The effects of the program and where they stand.
@@ -671,9 +679,10 @@ impl Scoped {
     /// Whether a `prev` looks back at the name at this leaf.
     pub(crate) fn is_read_back(&self, name: usize) -> bool {
         self.roles.iter().any(|role| match role {
-            Role::Prev { target: Target::Name(used), .. } => {
-                self.bindings[self.uses[*used].binding].name == name
-            }
+            Role::Prev {
+                target: Target::Name(used),
+                ..
+            } => self.bindings[self.uses[*used].binding].name == name,
             _ => false,
         })
     }
@@ -710,18 +719,6 @@ impl Scoped {
             is_a_definition || unknown::declares(tree, top)
         };
         tops.filter(|&top| !is_none(top)).collect()
-    }
-
-    /// Whether a node with such a role stands in a branch of a `match`.
-    pub(crate) fn in_a_match(&self, wanted: impl Fn(&Role) -> bool) -> bool {
-        // The nodes are in reading order: where the outermost branch around a node ends.
-        let mut end = 0;
-        self.roles.iter().enumerate().any(|(node, role)| {
-            if matches!(role, Role::Branch { fade: None, .. }) {
-                end = end.max(self.ends[node]);
-            }
-            node < end && wanted(role)
-        })
     }
 
     /// Whether something in the node, or it itself, is like a hole (FIND-03, FIND-12): then nothing can be
@@ -963,7 +960,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             if let Some(&meaning) = self.definitions.meanings.get(head) {
                 // What the declaration of a record or a case means, no rule says (REC-15).
                 let is_top = tree.tops().binary_search(&node).is_ok();
-                if matches!(meaning, Meaning::Builder(_)) && is_top && unknown::declares(tree, node) {
+                if matches!(meaning, Meaning::Builder(_)) && is_top && unknown::declares(tree, node)
+                {
                     self.open(part::LIBRARY);
                 }
                 return self.meant(node, meaning, children, context);
@@ -973,7 +971,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         }
         // A declaration: a call on the top level whose head begins with a capital letter (TICK-05).
-        if tree.tops().binary_search(&node).is_ok() {
+        if tree.tops().binary_search(&node).is_ok() && !tree.is_a_chain(node) {
             match leaf::initial(head) {
                 Initial::Capital => return self.declaration(node, head, children, context),
                 Initial::Unsaid => self.unstated(LETTERS),
@@ -1027,7 +1025,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             "count" if self.counts_events(node, children) => {
                 self.children(node, &children[1..], context);
             }
-            _ if Self::is_of_collections(head) => self.operation(node, head, children, context),
+            _ if collections::is_of_collections(head) => {
+                self.operation(node, head, children, context)
+            }
             _ => match Op::of(head) {
                 Some(op) => {
                     self.out.roles[node] = Role::Operator(op);
@@ -1138,6 +1138,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 under_unknown: Vec::new(),
                 functions: Vec::new(),
                 bare_names: Vec::new(),
+                defined: Vec::new(),
                 holes: HashSet::new(),
                 effects: Effects::default(),
                 outside: Outside::default(),
@@ -1193,7 +1194,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.define();
         let tree = self.tree;
         let tops = tree.tops().iter().chain(tree.values()).rev();
-        self.steps = tops.map(|&top| Step::Enter(top, Context::default())).collect();
+        self.steps = tops
+            .map(|&top| Step::Enter(top, Context::default()))
+            .collect();
         self.walk();
     }
 

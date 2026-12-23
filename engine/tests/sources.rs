@@ -102,9 +102,10 @@ fn a_trigger_fires_where_its_events_come() {
     }
 }
 
-/// SRC-20: a call of `fired?` is a `Bool`, whatever stands in it.
+/// SRC-20, SRC-02: a call of `fired?` with a name that no declaration has is a `Bool` all the same, and only
+/// the name is one finding more.
 #[test]
-fn a_fired_without_a_trigger_is_a_bool() {
+fn a_fired_without_its_trigger_is_a_bool() {
     for around in [
         "(+ {} 1)",
         "(if true {} 0.5)",
@@ -117,9 +118,12 @@ fn a_fired_without_a_trigger_is_a_bool() {
                 other => panic!("{text}: {other:?}"),
             }
         };
-        for call in ["(fired?)", "(fired? 1)", "(fired? t t)"] {
-            assert_eq!(of(call), of("(fired? t)"), "{around} {call}");
-        }
+        let mut unknown = of("(fired? x)");
+        let the_name = unknown
+            .iter()
+            .position(|finding| finding.code == "E-QUELLE-03");
+        unknown.remove(the_name.expect("a finding for the name"));
+        assert_eq!(unknown, of("(fired? t)"), "{around}");
     }
 }
 

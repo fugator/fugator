@@ -51,7 +51,10 @@ const OF_THE_LIBRARY: [(&str, &str); 16] = [
     ("show", ""),
     ("stage", ""),
     ("audio", ""),
-    ("time", "seconds cycle ShowTime Duration Anim anim anim-at fit-anim"),
+    (
+        "time",
+        "seconds cycle ShowTime Duration Anim anim anim-at fit-anim",
+    ),
     ("text", ""),
     ("sel", ""),
     ("scene", ""),
@@ -68,13 +71,13 @@ const OF_THE_LIBRARY: [(&str, &str); 16] = [
 const IN_NO_MODULE: &str = "now tick-dt merge Some None Option is";
 
 /// The built-in types and cases, which no definition hides (MOD-31).
-const BUILT_IN: &str = "Int Float Bool String Keyword Unit Id List Fn Events Op Seq Option Ok Err Some None";
+const BUILT_IN: &str =
+    "Int Float Bool String Keyword Unit Id List Fn Events Op Seq Option Ok Err Some None";
 
 /// The other names every module sees without a `use` (MOD-05): the core forms and the heads of the
 /// rewrites (kern 1.1, 1.2), what is built in (kern 1.3), and what decided text gives the library
 /// without saying in which module it lies.
-const GIVEN: &str =
-    "module use defop defrecord defenum definterface instance defisland derive fn let do if \
+const GIVEN: &str = "module use defop defrecord defenum definterface instance defisland derive fn let do if \
      match for-each prev reset-when every-when catch frame try when hold-when every xfade |> \
      with sequence wait wait-for stay repeat together entered? pulse-every tick-rate send emit \
      nothing output port control fired? Control Trigger Pen list range count append filter fold \
@@ -89,19 +92,14 @@ const INTERFACES: &str = "Eq Ord Hash Lerp";
 /// Whether a name is one of the library, so that a type, a case or an interface of the program may
 /// hide it (MOD-30).
 fn is_of_the_library(name: &str) -> bool {
-    OF_THE_LIBRARY
-        .iter()
-        .any(|(_, names)| holds(names, name))
+    OF_THE_LIBRARY.iter().any(|(_, names)| holds(names, name))
         || holds(INTERFACES, name)
         || name == "Result"
 }
 
 /// Whether every module sees the name without a `use` (MOD-05).
 pub(crate) fn is_given(name: &str) -> bool {
-    holds(GIVEN, name)
-        || is_of_the_library(name)
-        || holds(IN_NO_MODULE, name)
-        || is_built_in(name)
+    holds(GIVEN, name) || is_of_the_library(name) || holds(IN_NO_MODULE, name) || is_built_in(name)
 }
 
 /// Whether it is a built-in type or a case of one (MOD-31).
@@ -631,7 +629,10 @@ impl<'t, 'a> View<'t, 'a> {
         let mut out = vec![own];
         match tree.head(form) {
             Some("defenum") => {
-                let cases = tree.enum_parts(children).map(|of| of.parts).unwrap_or_default();
+                let cases = tree
+                    .enum_parts(children)
+                    .map(|of| of.parts)
+                    .unwrap_or_default();
                 out.extend(cases.iter().map(|&(case, _)| owned(case, Sort::Case)));
             }
             Some("definterface") => {
@@ -647,16 +648,17 @@ impl<'t, 'a> View<'t, 'a> {
     /// The names of the own signs, which are none that a module defines (SIGN-02).
     fn signs(&self, program: &[&Module<'a>]) -> HashSet<usize> {
         let many = program.len() > 1;
-        let carried = program.iter().flat_map(|m| m.carried.iter().map(move |of| (m, of)));
+        let carried = program
+            .iter()
+            .flat_map(|m| m.carried.iter().map(move |of| (m, of)));
         let types = carried.filter(|(_, of)| of.sort == Sort::Type);
         let types: HashSet<String> = types
             .map(|(m, of)| in_program(m, of.name, of.sort, many))
             .collect();
         let mut signs = HashSet::new();
         for m in program {
-            let is_a_sign = |of: &&Carried<'_>| {
-                of.sort == Sort::Defop && Op::of_a_sign(of.name).is_some()
-            };
+            let is_a_sign =
+                |of: &&Carried<'_>| of.sort == Sort::Defop && Op::of_a_sign(of.name).is_some();
             let mut named = m.carried.iter().filter(is_a_sign).peekable();
             if named.peek().is_none() {
                 continue;
@@ -1194,10 +1196,8 @@ fn of_the_library<'a>(word: &'a str, name: &'a str, library: usize) -> (Cow<'a, 
     if holds(OF_THE_LIBRARY[library].1, name) {
         return (name.into(), None);
     }
-    let lies_elsewhere = holds(IN_NO_MODULE, name)
-        || OF_THE_LIBRARY
-            .iter()
-            .any(|(_, names)| holds(names, name));
+    let lies_elsewhere =
+        holds(IN_NO_MODULE, name) || OF_THE_LIBRARY.iter().any(|(_, names)| holds(names, name));
     let why = if lies_elsewhere {
         Why::Hidden
     } else {

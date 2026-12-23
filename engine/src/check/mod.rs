@@ -51,10 +51,10 @@ mod outside;
 mod raster;
 mod record;
 mod result;
+mod sides;
 mod signs;
 mod sources;
 mod state;
-mod sides;
 mod swap;
 mod texels;
 mod time;
@@ -196,8 +196,12 @@ struct Checker<'t, 'a> {
     wanted: Vec<Option<Vec<(Type, usize)>>>,
     /// The number literals without a point (NUM-08).
     literals: Vec<(usize, Type)>,
-    /// The leaves of the names, each with the binding it means, in the order of the text.
-    uses: Vec<(usize, usize)>,
+    /// The parts of them that are an `Int` since the end of a start value, where nothing else has fixed them:
+    /// from here up to there.
+    counted: Vec<(usize, usize)>,
+    /// Where names stand, in the order of the text, each with the form that binds it; none for the name of a
+    /// definition.
+    uses: Vec<(usize, Option<usize>)>,
     waiting: Waiting<'a>,
     /// The checks that run once the uses of all names have met.
     at_end: Vec<Later<'a>>,
@@ -226,6 +230,8 @@ struct Checker<'t, 'a> {
     over_a_collection: Vec<(&'static str, usize, u32)>,
     /// The bindings with a use that is like a hole (TYPE-23).
     unseen: Vec<usize>,
+    /// The types of the uses of a `defop` that is not written as it must be.
+    unread: Vec<Type>,
     /// The type of each output of `main`: that of the first send to it (PORT-34).
     sent: HashMap<usize, Type>,
     /// The type of each `Stored`, once its declaration is read; what stands in a definition before that
@@ -266,8 +272,13 @@ impl<'t, 'a> Checker<'t, 'a> {
         for k in 0..bindings {
             *counts.entry(place(k)).or_insert(0) += 1;
         }
-        let uses = scoped.uses.iter().map(|used| (used.node, used.binding));
-        let mut uses: Vec<(usize, usize)> = uses.collect();
+        let form = |binding: usize| scoped.bindings[binding].form();
+        let bound = scoped
+            .uses
+            .iter()
+            .map(|used| (used.node, Some(form(used.binding))));
+        let defined = scoped.defined.iter().map(|&node| (node, None));
+        let mut uses: Vec<(usize, Option<usize>)> = bound.chain(defined).collect();
         uses.sort_unstable();
         Checker {
             tree,
@@ -285,11 +296,16 @@ impl<'t, 'a> Checker<'t, 'a> {
             met: vec![false; bindings],
             wanted: vec![None; bindings],
             literals: Vec::new(),
+            counted: Vec::new(),
             uses,
             waiting: Waiting::default(),
             at_end: Vec::new(),
             asked: HashSet::new(),
-            found: scoped.of_types.iter().map(|&(code, line)| (line, code)).collect(),
+            found: scoped
+                .of_types
+                .iter()
+                .map(|&(code, line)| (line, code))
+                .collect(),
             there: Vec::new(),
             next: starts.clone(),
             starts,
@@ -301,6 +317,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             unplaced: Vec::new(),
             over_a_collection: Vec::new(),
             unseen: Vec::new(),
+            unread: Vec::new(),
             sent: HashMap::new(),
             stored: Vec::new(),
             is_blind: false,
@@ -532,7 +549,9 @@ impl<'t, 'a> Checker<'t, 'a> {
                 args.sort_unstable();
                 args
             }
-            Role::Miscalled { args, .. } | Role::Apart(args) | Role::Hole(args) => args.clone(),
+            Role::Miscalled { args, .. } | Role::Apart(args) | Role::Hole { args, .. } => {
+                args.clone()
+            }
             Role::List(items) => items.clone(),
             Role::Operation { args, options, .. } => {
                 let mut parts = args.clone();
@@ -559,7 +578,11 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Case { parts, .. } => parts.clone(),
             // The name of an `output` is no expression.
             Role::Act => {
-                let first = if self.tree.head(id) == Some("output") { 2 } else { 1 };
+                let first = if self.tree.head(id) == Some("output") {
+                    2
+                } else {
+                    1
+                };
                 let children = self.tree.children(id);
                 children.get(first..).unwrap_or_default().to_vec()
             }
@@ -612,7 +635,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 delay: Some(_),
             } => self.leave_readback(*target, *start),
             Role::Prev { target, start, .. } => self.leave_prev(id, *target, *start),
-            Role::ResetWhen { condition, body } | Role::EveryWhen { condition, body, .. } => {
+            Role::ResetWhen { condition, body }
+            | Role::EveryWhen {
+                condition, body, ..
+            } => {
                 self.condition(*condition);
                 let of = self.body(body);
                 self.no_function(of, id)
@@ -648,7 +674,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.miscalled(id, args);
                 self.of_a_miscalled(gives)
             }
-            Role::Apart(parts) | Role::Hole(parts) => self.apart(parts),
+            Role::Hole {
+                is_a_defop: true, ..
+            } => self.unread(id),
+            Role::Apart(parts) | Role::Hole { args: parts, .. } => self.apart(parts),
             Role::Vector { of, parts } => self.vector(id, *of, parts),
             Role::List(items) => self.list_of(id, items),
             Role::Empty(of) => {
@@ -667,11 +696,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.pool(id, of.as_ref(), *capacity, *init)
             }
             Role::ForEach { .. } => self.leave_each(id),
-            Role::Record {
-                of,
-                values,
-                paired,
-            } => self.record(id, *of, values, *paired),
+            Role::Record { of, values, paired } => self.record(id, *of, values, *paired),
             Role::Case { of, case, parts } => self.case(id, *of, *case, parts),
             Role::With { record, .. } => self.with(id, *record),
             Role::Nothing | Role::Act => UNIT,
@@ -701,7 +726,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         let text = self.tree.leaf(id).expect("a literal is a leaf");
         match leaf::kind(text) {
             Kind::Number if text.contains('.') => FLOAT,
-            Kind::Number => match self.known.and_then(|known| Some(known.floats.as_ref()?[id])) {
+            Kind::Number => match self
+                .known
+                .and_then(|known| Some(known.floats.as_ref()?[id]))
+            {
                 Some(true) => FLOAT,
                 Some(false) => INT,
                 None => {
@@ -862,7 +890,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         if code != MISFIT {
             return code;
         }
-        match (self.types.is_collection(want), self.types.is_collection(got)) {
+        match (
+            self.types.is_collection(want),
+            self.types.is_collection(got),
+        ) {
             (true, false) => "E-TYP-07",
             (false, true) => "E-TYP-06",
             _ => code,
@@ -893,9 +924,14 @@ impl<'t, 'a> Checker<'t, 'a> {
                 _ => break,
             };
         }
-        let chain = self.tree.nodes()[node].chain().filter(|_| self.tree.is_a_chain(node));
+        let chain = self.tree.nodes()[node]
+            .chain()
+            .filter(|_| self.tree.is_a_chain(node));
         let line = self.line(node);
-        (chain.map_or(line, |chain| chain | line & sources::ALONE), code)
+        (
+            chain.map_or(line, |chain| chain | line & sources::ALONE),
+            code,
+        )
     }
 
     /// The place that gave this parameter of a `fn` its type from outside the `fn`: the argument of a
@@ -903,7 +939,8 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn brought(&self, node: usize, used: usize) -> Option<types::Place> {
         let binding = self.scoped.uses[used].binding;
         let form = self.scoped.bindings[binding].form();
-        if self.tree.leaf(node)?.contains('.') || !matches!(self.scoped.roles[form], Role::Fn { .. })
+        if self.tree.leaf(node)?.contains('.')
+            || !matches!(self.scoped.roles[form], Role::Fn { .. })
         {
             return None;
         }
@@ -1009,6 +1046,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
             next += 1;
         }
+        let unread = std::mem::take(&mut self.unread);
+        self.give_up(&unread);
+        self.run_waiting();
         for check in std::mem::take(&mut self.at_end) {
             self.run(check);
             self.run_waiting();
@@ -1081,6 +1121,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// waited for it run.
     fn are_ints(&mut self, literals: &[(usize, Type)]) {
         for &(_, of) in literals {
+            self.types.shorten(of);
             if self.types.is_open(of) && self.types.is_number(of) {
                 self.types.unify(of, INT);
             }
@@ -1091,6 +1132,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// `E-TYP-01` for what nothing has fixed in the type at this place, unless it lies in a `fn` that
     /// nobody uses (FN-08).
     fn still_open(&mut self, node: usize, of: Type, left: &HashMap<u32, (Left, u32)>) {
+        self.types.shorten(of);
         if self.types.has_open(of) && !self.is_unused(node) {
             self.left_in(of, left, false);
         }
@@ -1181,11 +1223,16 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// of the text.
     fn findings(&self) -> Vec<Finding> {
         let mut once = HashSet::new();
-        let found = self.found.iter().chain(&self.there).map(|&(line, code)| Finding {
-            code: code.to_string(),
-            line,
-        });
-        let mut findings: Vec<Finding> = self.scoped.findings.iter().cloned().chain(found).collect();
+        let found = self
+            .found
+            .iter()
+            .chain(&self.there)
+            .map(|&(line, code)| Finding {
+                code: code.to_string(),
+                line,
+            });
+        let mut findings: Vec<Finding> =
+            self.scoped.findings.iter().cloned().chain(found).collect();
         findings.retain(|of| !is_one_for_a_line(&of.code) || once.insert(of.clone()));
         findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
         findings

@@ -1,0 +1,120 @@
+//! Relations between the hints on what costs something in every tick (`W-KOSTEN-02`, `71-incremental`)
+//! that two programs get (AGENTS.md rule 30). Which programs get one is not stated here; the comparison
+//! with the model judges that.
+
+use fugator::{Outcome, Program, Recording, Size, run};
+
+/// The lines of the hints on costs.
+fn hints(text: &str) -> Vec<u32> {
+    let program = Program {
+        text,
+        size: Size::Unknown,
+    };
+    let findings = match run(&program, &Recording::ticks(2)) {
+        Outcome::Error { findings }
+        | Outcome::Values { findings, .. }
+        | Outcome::Stop { findings, .. } => findings,
+    };
+    let costs = findings.iter().filter(|of| of.code == "W-KOSTEN-02");
+    costs.map(|of| of.line).collect()
+}
+
+/// A program with the same definitions, all in the first line, and this expression.
+fn program(expression: &str) -> String {
+    format!(
+        "(defop same [(x Float)] -> Float x) (defop total [(x Float)] -> Float (sum [x])) \
+         (defop first [(x Float) (y Float)] -> Float x) \
+         (defisland now-and-then :tick 60 :out [(n Float :init 0.0)] (send (seconds now) -> n)) \
+         (defisland once :tick 60 :out [(n Float :init 0.0)] (send 1.0 -> n))\n{expression}"
+    )
+}
+
+/// INCR-28, INCR-29, INCR-36, INCR-38: what a name, a parameter, a cell or a port holds has the rate of what
+/// it comes from, by whatever way.
+#[test]
+fn a_rate_goes_the_way_of_the_value() {
+    let (ticking, steady) = ("(seconds now)", "0.5");
+    let direct = |value: &str| hints(&program(&format!("(sum [{value}])")));
+    assert_ne!(direct(ticking), direct(steady));
+    let ways = [
+        "(let [t VALUE] (sum [t]))",
+        "(let [t VALUE u (+ t 1.0)] (sum [u]))",
+        "(let [f (fn [x] (sum [x]))] (f VALUE))",
+        "(let [c (+ (prev c 0.0) VALUE)] (sum [c]))",
+        "(sum [(same VALUE)])",
+        "(sum [(|> 1.0 (first VALUE))])",
+        "(sum [(if (< VALUE 1.0) 1.0 2.0)])",
+        "(if (< VALUE 1.0) (sum [(if (entered?) 1.0 2.0)]) 0.0)",
+    ];
+    for way in ways {
+        let with = |value: &str| hints(&program(&way.replace("VALUE", value)));
+        assert_eq!(with(ticking), direct(ticking), "{way}");
+        assert_eq!(with(steady), direct(steady), "{way}");
+    }
+    assert_eq!(direct("(port now-and-then n)"), direct(ticking));
+    assert_eq!(direct("(port once n)"), direct(steady));
+}
+
+/// INCR-18, INCR-28: a call of an operator that computes something that is not small is not small either,
+/// however far that lies behind it.
+#[test]
+fn a_call_costs_what_its_operator_costs() {
+    let of = |call: &str| hints(&program(call));
+    assert_eq!(
+        of("(total (seconds now))"),
+        of("(let [x (seconds now)] (total x))")
+    );
+    assert_eq!(of("(total 1.0)"), of("(same 1.0)"));
+    assert_eq!(of("(same (seconds now))"), of("(same 1.0)"));
+    let behind = |operators: usize| {
+        let mut text = String::from("(defop f0 [(x Float)] -> Float (sum [x]))");
+        for k in 1..operators {
+            text += &format!(" (defop f{k} [(x Float)] -> Float (f{} x))", k - 1);
+        }
+        format!("{text}\n(f{} (seconds now))", operators - 1)
+    };
+    let last = |text: &str| hints(text).into_iter().filter(|&line| line == 2).count();
+    assert_eq!(last(&behind(1)), last(&behind(5)));
+    // The time for each does not grow with their number.
+    assert_eq!(last(&behind(1)), last(&behind(5_000)));
+}
+
+/// INCR-30: nothing in the body of an `every-when` gets the hint.
+#[test]
+fn what_runs_now_and_then_costs_nothing_in_every_tick() {
+    let steady = hints(&program("(sum [1.0])"));
+    for around in [
+        "(every-when (pulse-every 2) BODY)",
+        "(every 2 BODY)",
+        "(every 2 (+ 1.0 BODY))",
+        "(every 2 (let [f (fn [x] BODY)] (f 1.0)))",
+    ] {
+        let text = around.replace("BODY", "(sum [(seconds now)])");
+        assert_eq!(hints(&program(&text)), steady, "{around}");
+    }
+}
+
+/// DEFOP-31: a chain costs what the calls cost that it writes out.
+#[test]
+fn a_chain_costs_what_its_calls_cost() {
+    for (chain, calls) in [
+        (
+            "(|> (seconds now) (same) (total))",
+            "(total (same (seconds now)))",
+        ),
+        (
+            "(|> [(seconds now)] (sum) (same))",
+            "(same (sum [(seconds now)]))",
+        ),
+        (
+            "(|> 1.0 (first (seconds now)))",
+            "(first 1.0 (seconds now))",
+        ),
+        (
+            "(|> [1.0 2.0] (for-each [x] (+ x (seconds now))) (sum))",
+            "(sum (for-each [x [1.0 2.0]] (+ x (seconds now))))",
+        ),
+    ] {
+        assert_eq!(hints(&program(chain)), hints(&program(calls)), "{chain}");
+    }
+}

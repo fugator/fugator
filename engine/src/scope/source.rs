@@ -116,7 +116,11 @@ impl<'a> Walk<'_, 'a> {
         let Some(name) = name.filter(|_| is_written) else {
             return self.hole(node, part::LIBRARY);
         };
-        self.out.outside.sources.declared.push((node, name.to_string()));
+        self.out
+            .outside
+            .sources
+            .declared
+            .push((node, name.to_string()));
         self.out.roles[node] = Role::Source(control);
         let Some(control) = control else {
             if children.len() > 2 {
@@ -261,7 +265,8 @@ impl<'a> Walk<'_, 'a> {
         if !self.tree.values().is_empty() {
             let needing = self.needing_their_place();
             let mut values = self.tree.values().iter();
-            self.out.binds_values = values.any(|&value| self.is_bound_to_its_place(value, &needing));
+            self.out.binds_values =
+                values.any(|&value| self.is_bound_to_its_place(value, &needing));
         }
         if !sources.controls.is_empty() {
             let (reading, needing) = (self.reading_or_acting(), self.needing_their_place());
@@ -270,11 +275,15 @@ impl<'a> Walk<'_, 'a> {
                 let children = self.tree.children(control.node);
                 let pairs = self.tree.pairs(&children[2..]).unwrap_or_default();
                 let first = |word: &str| pairs.iter().find(|p| p.0 == word).map(|p| p.1);
-                let parts = [":default", ":range", ":slew"].into_iter().filter_map(first);
+                let parts = [":default", ":range", ":slew"]
+                    .into_iter()
+                    .filter_map(first);
                 let bound = parts.filter(|&part| self.is_bound_outside(part, &reading));
                 found.extend(bound.map(|_| ("E-FREI-01", control.node)));
                 let is_bound = |part: usize| self.is_bound_to_its_place(part, &needing);
-                if control.computed().any(is_bound) || self.out.is_incomplete(self.tree, control.node) {
+                if control.computed().any(is_bound)
+                    || self.out.is_incomplete(self.tree, control.node)
+                {
                     unknown.push(k);
                 }
             }
@@ -290,7 +299,10 @@ impl<'a> Walk<'_, 'a> {
     /// The islands, Controls, triggers and devices whose name another one has.
     fn named_twice(&self) -> Vec<(&'static str, usize)> {
         let outside = &self.out.outside;
-        let islands = outside.met.iter().map(|(node, name)| (*node, name.as_str(), true));
+        let islands = outside
+            .met
+            .iter()
+            .map(|(node, name)| (*node, name.as_str(), true));
         let sources = outside.sources.declared.iter();
         let sources = sources.map(|(node, name)| (*node, name.as_str(), false));
         let mut by_name: HashMap<&str, Vec<(usize, bool)>> = HashMap::new();
@@ -310,7 +322,9 @@ impl<'a> Walk<'_, 'a> {
             }
             // MOD-15: at the later one, and in two modules at both.
             for &(node, is_an_island) in named {
-                let mut others = named.iter().filter(|of| of.0 != node && !(of.1 && is_an_island));
+                let mut others = named
+                    .iter()
+                    .filter(|of| of.0 != node && !(of.1 && is_an_island));
                 if others.any(|&(other, _)| other < node || module(other) != module(node)) {
                     found.push(node);
                 }

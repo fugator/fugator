@@ -28,7 +28,8 @@ impl Walk<'_, '_, '_> {
         if !self.frames[&instance].is_stateless() {
             for &branch in branches {
                 let taking = now.iter().find(|(of, _)| *of == branch);
-                let taking = taking.map_or_else(|| vec![false; active.len()], |(_, lanes)| lanes.clone());
+                let taking =
+                    taking.map_or_else(|| vec![false; active.len()], |(_, lanes)| lanes.clone());
                 self.enter_a_branch((instance, branch), &taking, active);
             }
         }

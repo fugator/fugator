@@ -34,10 +34,17 @@ impl Checker<'_, '_> {
         if !of.is_typed {
             return;
         }
-        let types: Vec<Type> = of.types.iter().map(|declared| self.declared(declared)).collect();
+        let types: Vec<Type> = of
+            .types
+            .iter()
+            .map(|declared| self.declared(declared))
+            .collect();
         self.steps.push(Step::End(defop));
         let body = of.body.iter().rev();
         self.steps.extend(body.map(|&k| Step::Enter(k)));
+        if of.fits_anything {
+            return; // nobody knows what the parameters are: each use of them is on its own
+        }
         for ((&param, &want), &default) in of.params.iter().zip(&types).zip(&of.defaults).rev() {
             self.bind(param, want);
             if let Some(default) = default {

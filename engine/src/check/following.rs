@@ -134,9 +134,14 @@ impl Shape {
         let passed = self.passed.iter();
         Shape {
             is: self.is,
-            inside: self.inside.as_ref().map(|of| Rc::new(of.handed(before, now))),
+            inside: self
+                .inside
+                .as_ref()
+                .map(|of| Rc::new(of.handed(before, now))),
             functions: self.functions.clone(),
-            passed: passed.map(|&way| if way == before { now } else { way }).collect(),
+            passed: passed
+                .map(|&way| if way == before { now } else { way })
+                .collect(),
         }
     }
 
@@ -300,7 +305,10 @@ impl<'c, 'a> Following<'c, 'a> {
             Item::Leaf(_) => return self.name(node, names),
             Item::Seq { children, .. } => children,
         };
-        let Some(items) = tree.call_of(node).filter(|items| tree.leaf(items[0]).is_some()) else {
+        let Some(items) = tree
+            .call_of(node)
+            .filter(|items| tree.leaf(items[0]).is_some())
+        else {
             let items = self.each(children, names, way);
             return Shape::list(Shape::one_of(&items));
         };
@@ -328,7 +336,10 @@ impl<'c, 'a> Following<'c, 'a> {
                 Shape::of(Is::NONE)
             }
             Role::ForEach { .. } => self.elements(node, names, way),
-            Role::Match { value, branches } | Role::Fade { value, branches, .. } => {
+            Role::Match { value, branches }
+            | Role::Fade {
+                value, branches, ..
+            } => {
                 let whole = self.follow(*value, names, way);
                 let mut given = Vec::new();
                 for &branch in branches {
@@ -352,7 +363,13 @@ impl<'c, 'a> Following<'c, 'a> {
                 let Some((positional, options)) = tree.options_apart(&items[1..]) else {
                     return Shape::default(); // DEFOP-34
                 };
-                let of = |k: usize| args[items[1..].iter().position(|&of| of == k).expect("an argument")].clone();
+                let of = |k: usize| {
+                    args[items[1..]
+                        .iter()
+                        .position(|&of| of == k)
+                        .expect("an argument")]
+                    .clone()
+                };
                 let mut given: Vec<(Place<'a>, Shape)> = positional
                     .iter()
                     .enumerate()
@@ -409,7 +426,10 @@ impl<'c, 'a> Following<'c, 'a> {
 
     /// What an operation over collections gives, and what its delegates get from it.
     fn operation(&mut self, of: Operation, given: &[Shape], at: (usize, Way)) -> Shape {
-        let first = given.first().cloned().unwrap_or_else(|| Shape::of(Is::NONE));
+        let first = given
+            .first()
+            .cloned()
+            .unwrap_or_else(|| Shape::of(Is::NONE));
         if matches!(of, Operation::Range | Operation::Bounded) {
             return Shape {
                 is: Is::SEQ,
@@ -547,7 +567,11 @@ impl<'c, 'a> Following<'c, 'a> {
         }
         // Who calls itself here hands on another function each time.
         let mut called = HashSet::new();
-        let twice = self.open.iter().map(|((of, _), _)| *of).filter(|&of| !called.insert(of));
+        let twice = self
+            .open
+            .iter()
+            .map(|((of, _), _)| *of)
+            .filter(|&of| !called.insert(of));
         self.endless.extend(twice);
         Shape::function(None)
     }
@@ -585,7 +609,9 @@ impl<'c, 'a> Following<'c, 'a> {
         match &self.scoped.roles[node] {
             Role::Fn { params, .. } => {
                 let params = params.iter().enumerate();
-                params.map(|(k, &param)| (Place::Position(k), param)).collect()
+                params
+                    .map(|(k, &param)| (Place::Position(k), param))
+                    .collect()
             }
             Role::Defop(defop) => {
                 let of = &self.scoped.defops[*defop];
@@ -694,7 +720,10 @@ impl<'c, 'a> Following<'c, 'a> {
     /// The calls that pass a `Seq` on to this expression, on whatever way; none of them where it arises there.
     /// None at all where the checker cannot say whether one arrives.
     pub(super) fn passed(&self, node: usize) -> Option<BTreeSet<Option<usize>>> {
-        let passed = self.arriving(node)?.into_iter().flat_map(|(_, of)| &of.passed);
+        let passed = self
+            .arriving(node)?
+            .into_iter()
+            .flat_map(|(_, of)| &of.passed);
         Some(passed.map(|way| way.map(|way| self.ways[way].1)).collect())
     }
 
@@ -787,7 +816,11 @@ struct Ways<'w> {
 /// Whether something in the program makes a `Seq` (COLL-10, COLL-12).
 pub(super) fn makes_a_seq(scoped: &Scoped) -> bool {
     let is_one = |role: &Role| match role {
-        Role::Operation { of, .. } | Role::Miscalled { gives: Given::Of(of), .. } => {
+        Role::Operation { of, .. }
+        | Role::Miscalled {
+            gives: Given::Of(of),
+            ..
+        } => {
             matches!(of, Operation::Range | Operation::Bounded)
         }
         _ => false,
@@ -826,14 +859,25 @@ impl<'t, 'a> Checker<'t, 'a> {
         let mut places = Vec::new();
         for (id, role) in scoped.roles.iter().enumerate() {
             match role {
-                Role::ForEach { pairs, key: Some(_), .. } => {
+                Role::ForEach {
+                    pairs,
+                    key: Some(_),
+                    ..
+                } => {
                     places.push((pairs[0].1, self.line(id), "E-SAMMLUNG-06"));
                 }
-                Role::Operation { of: Operation::Append, args, .. } => {
+                Role::Operation {
+                    of: Operation::Append,
+                    args,
+                    ..
+                } => {
                     let args = args.first();
                     places.extend(args.map(|&k| (k, self.line(k), "E-SAMMLUNG-08")));
                 }
-                Role::Miscalled { gives: Given::Of(Operation::Append), .. } => {
+                Role::Miscalled {
+                    gives: Given::Of(Operation::Append),
+                    ..
+                } => {
                     let args = tree.options_apart(&tree.children(id)[1..]);
                     let first = args.and_then(|(args, _)| args.first().copied());
                     places.extend(first.map(|k| (k, self.line(k), "E-SAMMLUNG-08")));
@@ -853,7 +897,9 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.leave_open(FLOW);
                 continue;
             };
-            let lines = passed.into_iter().map(|call| call.map_or(line, |call| self.line(call)));
+            let lines = passed
+                .into_iter()
+                .map(|call| call.map_or(line, |call| self.line(call)));
             let lines: BTreeSet<u32> = lines.collect();
             for line in lines {
                 self.found_there(code, line);

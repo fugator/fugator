@@ -7,7 +7,7 @@
 //! another clock and reads what was sent before.
 
 use super::{Running, Session, Version};
-use crate::compute::{Carried, Side, carried, ended};
+use crate::compute::{Carried, Roots, Side, carried, ended};
 use crate::part::FAULT;
 use crate::port::Owner;
 use crate::scope::Role;
@@ -30,9 +30,12 @@ impl<'v> Version<'v> {
         }
     }
 
-    /// Whether it is an island whose head names what it reads.
-    fn has_inputs(&self, owner: Owner) -> bool {
-        matches!(owner, Owner::Island(k) if !self.scoped.outside.islands[k].inputs.is_empty())
+    /// The form at whose head an island names what it reads.
+    fn head(&self, owner: Owner) -> Option<usize> {
+        match owner {
+            Owner::Island(k) => Some(self.scoped.outside.islands[k].node),
+            _ => None,
+        }
     }
 
     /// Whether an island beside `main` may read what was sent, or anything makes a value of the
@@ -66,7 +69,7 @@ impl<'v> Session<'v> {
         let sides = [self.version.side(), to.side()];
         self.post.fits(sides)?;
         let mut session = Session::begin(to, self.number, self.now(), Vec::new(), true)?;
-        let (mut lost, mut doubtful, mut unseen) = (false, false, false);
+        let (mut lost, mut doubtful) = (false, false);
         session.gone.clone_from(&self.gone);
         for before in &self.running {
             let mut islands = session.running.iter_mut();
@@ -78,7 +81,6 @@ impl<'v> Session<'v> {
                 let of_island = ended(sides[0], node, &before.cells);
                 lost |= of_island.0;
                 doubtful |= of_island.1;
-                doubtful |= before.cells.ran() && self.version.has_inputs(before.owner);
                 session.gone.insert(before.name.to_string());
                 continue;
             };
@@ -88,17 +90,17 @@ impl<'v> Session<'v> {
             if unlike {
                 return Err(FAULT);
             }
-            let roots = [self.version.body(before.owner), to.body(island.owner)];
-            let of_island = carried(sides, [&roots[0], &roots[1]], &before.cells)?;
+            let bodies = [self.version.body(before.owner), to.body(island.owner)];
+            let heads = [self.version.head(before.owner), to.head(island.owner)];
+            let roots = [0, 1].map(|k| Roots {
+                head: heads[k],
+                body: &bodies[k],
+            });
+            let of_island = carried(sides, roots, &before.cells)?;
             let Carried { cells, .. } = of_island;
             (island.cells, island.first) = (cells, before.first);
             lost |= of_island.lost;
             doubtful |= of_island.doubtful;
-            unseen |= of_island.unseen;
-            // To the model an input is a cell, which has no place in the body.
-            if before.cells.ran() && self.version.has_inputs(before.owner) {
-                return Err(FAULT);
-            }
         }
         let is_back = |island: &Running<'_>| self.gone.contains(island.name);
         if session.running.iter().any(is_back) {
@@ -107,9 +109,8 @@ impl<'v> Session<'v> {
         if !confirm && lost {
             return Ok(self);
         }
-        // The model takes for state what is none, and so it may see a loss, or finds no place for what
-        // has one.
-        if unseen || !confirm && doubtful {
+        // The model takes for state what is none, and so it may see a loss.
+        if !confirm && doubtful {
             return Err(FAULT);
         }
         session.post.take_over(self.post, sides)?;

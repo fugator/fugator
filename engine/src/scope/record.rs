@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::defop::Reading;
+use super::names::circles;
 use super::{Context, Declared, Role, Scoped, Walk};
 use crate::check::LARGE_TYPES;
 use crate::column::Names;
@@ -296,6 +297,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn written_types(&mut self) -> Vec<Definition<'a>> {
         let tree = self.tree;
         let mut read: Vec<Definition<'a>> = Vec::new();
+        let mut names = HashSet::new();
         for &top in tree.tops() {
             let is_record = match tree.head(top) {
                 Some("defrecord") => true,
@@ -313,7 +315,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             self.out.roles[top] = Role::Definition;
             let name = self.leaf(written.name).expect("a name");
-            if read.iter().any(|of| of.is_record == is_record && of.name == name) {
+            if !names.insert((is_record, name)) {
                 continue;
             }
             self.definitions.types.entry(name).or_insert(read.len());
@@ -426,7 +428,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         while let Some(node) = todo.pop() {
             match self.name(node) {
                 Some(name) if self.definitions.types.contains_key(name) => held.push(name),
-                None if self.tree.head(node).is_some_and(|head| HOLDERS.contains(&head)) => {
+                None if self
+                    .tree
+                    .head(node)
+                    .is_some_and(|head| HOLDERS.contains(&head)) =>
+                {
                     todo.extend(&self.tree.children(node)[1..]);
                 }
                 _ => {}
@@ -445,14 +451,19 @@ impl<'t, 'a> Walk<'t, 'a> {
                 holds.insert(of.name, types.flat_map(|k| self.held_by(k)).collect());
             }
         }
+        let names: Vec<&str> = holds.keys().copied().collect();
+        let number: HashMap<&str, usize> = names
+            .iter()
+            .enumerate()
+            .map(|(k, &name)| (name, k))
+            .collect();
+        let edges: Vec<Vec<usize>> = names
+            .iter()
+            .map(|name| holds[name].iter().map(|held| number[held]).collect())
+            .collect();
+        let circles = circles(&edges);
         for of in written {
-            let (mut todo, mut met) = (holds[of.name].clone(), HashSet::new());
-            while let Some(name) = todo.pop() {
-                if met.insert(name) {
-                    todo.extend(&holds[name]);
-                }
-            }
-            if met.contains(of.name) {
+            if circles[number[of.name]].is_some() {
                 self.of_a_type("E-TYP-15", self.line(of.top));
             }
         }
