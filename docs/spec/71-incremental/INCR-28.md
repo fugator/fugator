@@ -209,8 +209,8 @@ Wo nur der Körper eines `every-when` etwas rechnet, gibt es keinen Hinweis ([[I
 ```python
 RATED = ('random', 'random2', 'random3', 'new-id')      # forms whose value changes in every tick (INCR-13, RAND-07)
 TICKING = ('now',) + RATED                               # the rate "in jedem Tick" (INCR-13)
-GIVEN = {'fold': ((0, 1, 2), (1,)), 'filter': ((0,),), 'find': ((0,),), 'find-last': ((0,),), 'remove-where': ((0,),),
-         'update-where': ((0,),)}      # for each parameter of the delegate, the arguments of the call it gets its value from
+HANDED = {'fold': ((0, 1, 2), (1,)), 'filter': ((0,),), 'find': ((0,),), 'find-last': ((0,),), 'remove-where': ((0,),),
+          'update-where': ((0,),)}      # for each parameter of the delegate, the arguments of the call it gets its value from
 
 
 @rule('INCR-28')
@@ -244,9 +244,9 @@ def every_tick(facts):
 
 
 def costly(facts):
-    """What may not be small: a list literal, but not one written directly in another (INCR-06), a form that runs over
-    a collection (INCR-17), a call of a defop (INCR-18)."""
-    vectors, defops = facts.notes.get('vectors', []), {u.path for u, d in operator_names(facts)}
+    """What may not be small: a list or a map written out, but not one written directly in another (INCR-06), a form that
+    runs over a collection (INCR-17), a call of a defop (INCR-18)."""
+    vectors, defops = facts.notes.get('vectors', []) + facts.notes.get('maps', []), {u.path for u, d in operator_names(facts)}
     for tree in facts.top:
         for n in nodes_in(tree):
             if any(v is n for v in vectors):
@@ -453,13 +453,13 @@ def calling(place, facts):
 
 def arguments_at(place, function, index, facts):
     """What the call that runs the function named at this place gives its parameter with this number: the argument
-    at its place; where a form over a collection calls it, what GIVEN names; where neither says it, or the call or the
+    at its place; where a form over a collection calls it, what HANDED names; where neither says it, or the call or the
     parameters have a keyword, all arguments and defaults, more than it must."""
     holder = calling(place, facts)
     if holder is None:
         return ['instance'], None
     arguments = list(filled(holder, facts).items[1:])
-    given = GIVEN.get(built_in(holder, facts), ())
+    given = HANDED.get(built_in(holder, facts), ())
     if index < len(given):
         return [arguments[i] for i in given[index] if i < len(arguments)], None
     params = defop_parts(function)[1] if function.items[0].text == 'defop' else ()     # a fn has no keywords

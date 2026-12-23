@@ -115,7 +115,7 @@ Ebenso an Rastern: zwei verschiedene Größen ([[RASTER-22]]), ein Raster als Be
 (sample (|> (rel 1.0) (generate (fn [p] 1))) (vec2 0.5 0.5))
 ```
 
-```fuga finding=W-HINWEIS-17@3 open=library size=2x1
+```fuga finding=W-HINWEIS-17@3 size=2x1
 (defrecord Ton (h Float) (s Float))
 (instance Lerp Ton (lerp [a b w] (if (< w 0.5) a b)))
 (sample (|> (rel 1.0) (generate (fn [p] (Ton :h 0.9 :s 1.0)))) (vec2 0.5 0.5))
