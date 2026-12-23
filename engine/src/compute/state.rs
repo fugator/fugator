@@ -6,7 +6,7 @@ use super::instances::Lanes;
 use super::{Task, Walk};
 use crate::column::{Column, Data};
 use crate::effect::SIGNATURES;
-use crate::scope::{Role, Target};
+use crate::scope::{RASTER_SIGNATURES, Role, Target};
 
 impl Walk<'_, '_, '_> {
     /// The place of the cell that a `prev` on this name reads, at the leaf of the name, and the
@@ -64,8 +64,8 @@ impl Walk<'_, '_, '_> {
         target: Target,
         start: Option<usize>,
         active: &[bool],
-    ) -> Column {
-        let (instance, _) = at;
+    ) -> Result<Column, &'static str> {
+        let (instance, id) = at;
         // Behind a name can stand the fields of what its cell holds.
         let mut path = None;
         let place = match target {
@@ -81,19 +81,23 @@ impl Walk<'_, '_, '_> {
         };
         let start = start.expect("the checker passes no prev without a start value");
         let start = self.column((instance, start));
-        match self.cell(&place) {
+        let read = match self.cell(&place) {
             Some(mut cell) => {
                 if let Some(path) = path {
                     let fields = path.split('.').skip(1);
                     cell.data = fields.fold(cell.data, |data, name| data.field(name).clone());
                 }
-                if let Data::Raster(rasters) = &mut cell.data {
-                    rasters.iter_mut().for_each(|raster| raster.held = true);
-                }
                 Column::select(&cell.active, Some(&cell), start, active)
             }
             None => start.expect("computed before").clone(),
+        };
+        // `:resize` stands at a cell that holds a raster (RASTER-73). It names what a new size of the island
+        // changes (RASTER-70), which no tick brings (RASTER-76).
+        let holds_none = |(lane, &a): (usize, &bool)| a && !read.data.holds_a_raster(lane);
+        if self.scoped.resizes.contains_key(&id) && active.iter().enumerate().any(holds_none) {
+            return Err(RASTER_SIGNATURES);
         }
+        Ok(read)
     }
 
     /// At the start of a tick no cell that a `prev` reads, whether it runs or not, may hold events of an

@@ -216,6 +216,14 @@ impl Cells {
         calls.map(|(&(_, call), &callee)| (call, callee))
     }
 
+    /// Each `for-each` that has an element in one of its instances.
+    pub(super) fn loops_with_elements(&self) -> impl Iterator<Item = usize> {
+        self.ways.iter().filter_map(|(&(_, id), callee)| {
+            let mut elements = self.elements.get(callee)?.iter();
+            elements.any(Option::is_some).then_some(id)
+        })
+    }
+
     /// The number of the instance at the end of this way, a new one for a new way.
     pub(super) fn instance(&mut self, way: Way) -> usize {
         let next = self.ways.len() + 1;

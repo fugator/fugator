@@ -569,7 +569,7 @@ impl<'t> Walk<'t, '_, '_> {
                 delay,
             } => {
                 let column = match *delay {
-                    None => self.compute_prev(at, *target, *start, &active),
+                    None => self.compute_prev(at, *target, *start, &active)?,
                     Some(delay) => self.compute_readback(at, *target, *start, delay, &active)?,
                 };
                 // Also what its cell has gathered in the ticks before.

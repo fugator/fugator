@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use super::cells::Key;
 use super::{Task, Walk};
-use crate::column::Column;
+use crate::column::{Column, Data};
 use crate::scope::{RASTER_SIGNATURES, Target};
 
 /// As how many elements of lists a tick counts each value that a `readback` holds: it is a column of
@@ -103,9 +103,9 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
-        // What comes back of anything but a value of no dimension, the library or an open question
-        // says, and of a value of the CPU the types (GPU-51).
-        if !self.typed.readbacks.contains(&id) {
+        // What comes back of anything but a value of no dimension or a pool, the library or an open question says,
+        // and of a value of the CPU the types (GPU-51, GPU-71). `:scale` stands at a texture alone.
+        if !self.typed.readbacks.contains(&id) || self.scoped.scales.contains_key(&id) {
             return Err(RASTER_SIGNATURES);
         }
         let read = match target {
@@ -135,7 +135,10 @@ impl Walk<'_, '_, '_> {
         }
         // `a` in these lanes, where it has a value there, else `b`.
         let first = |a: Option<&Column>, lanes: &[bool], b: &Column| match a {
-            Some(a) => Column::select(&only(&a.active, lanes), Some(a), Some(b), active),
+            Some(a) => {
+                let from = only(&a.active, lanes);
+                Column::select(&from, Some(&living(a)), Some(b), active)
+            }
             None => b.clone(),
         };
         let mut given = start.clone();
@@ -175,6 +178,14 @@ impl Walk<'_, '_, '_> {
             let held = self.cells.readbacks.entry(place).or_default();
             held.keep(start, older, places);
         }
+    }
+}
+
+/// What comes back of this: of a pool the list of its living elements (GPU-71), of anything else itself.
+fn living(read: &Column) -> Column {
+    match &read.data {
+        Data::Pool(pools) => Column::new(Data::List(pools.values.clone()), read.active.clone()),
+        _ => read.clone(),
     }
 }
 

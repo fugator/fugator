@@ -791,6 +791,20 @@ impl Data {
         }
     }
 
+    /// Whether a raster lies in the value of this lane: the value itself, an element of a list or a field of
+    /// a record. The walk is as deep as they lie in one another.
+    pub(crate) fn holds_a_raster(&self, lane: usize) -> bool {
+        match self {
+            Data::Raster(_) => true,
+            Data::List(lists) => {
+                let (of, begin, length) = lists.piece(lane);
+                (begin..begin + length).any(|k| of.holds_a_raster(k))
+            }
+            Data::Record(record) => record.fields.iter().any(|field| field.holds_a_raster(lane)),
+            _ => false,
+        }
+    }
+
     /// The values of the field of this name (REC-04).
     pub(crate) fn field(&self, name: &str) -> &Data {
         let Data::Record(of) = self else {
@@ -1069,9 +1083,6 @@ pub(crate) struct Raster {
     pub(crate) size: Extent,
     /// Its texels in the order of [`Value::Raster`].
     pub(crate) texels: Rc<Data>,
-    /// Whether it comes from a cell (RASTER-57): where it meets one of another size, no rule says
-    /// whether it changes its own (NR-84).
-    pub(crate) held: bool,
 }
 
 impl Raster {
@@ -1080,17 +1091,12 @@ impl Raster {
         Raster {
             size: Extent::default(),
             texels: Rc::new(Data::Int(Vec::new())),
-            held: false,
         }
     }
 
     /// One that has just been computed.
     pub(crate) fn new(size: Extent, texels: Rc<Data>) -> Raster {
-        Raster {
-            size,
-            texels,
-            held: false,
-        }
+        Raster { size, texels }
     }
 }
 

@@ -410,10 +410,16 @@ fn holds_on_the_gpu(side: Side<'_>, cells: &Cells) -> bool {
     // The leaf of a name is a node that no other part of the program is.
     let named = side.scoped.bindings.iter();
     let named: HashMap<usize, usize> = named.map(|of| (of.name, of.expression)).collect();
-    cells.values.iter().any(|(&(_, place), column)| {
-        let node = named.get(&place).unwrap_or(&place);
-        side.checked.held_on_the_gpu.contains(node) && column.active.contains(&true)
-    })
+    let lies_there = |place: &usize| {
+        let node = named.get(place).unwrap_or(place);
+        side.checked.held_on_the_gpu.contains(node)
+    };
+    let mut values = cells.values.iter();
+    values.any(|(&(_, place), column)| lies_there(&place) && column.active.contains(&true))
+        || cells.loops_with_elements().any(|id| match &side.scoped.roles[id] {
+            Role::ForEach { pairs, .. } => pairs.iter().any(|(binder, _)| lies_there(binder)),
+            _ => false,
+        })
 }
 
 /// Whether an island that the new version does not have holds state, and whether the model may take

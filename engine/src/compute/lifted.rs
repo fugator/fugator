@@ -17,10 +17,6 @@ use crate::op::Op;
 /// `50-fn`). An `append` over them stops for it too: whether they are of one type, no rule says.
 pub(super) const SIZES: &str = "sizes that differ in a tick";
 
-/// The question of the model where one of them comes from a cell: whether it takes the size of the
-/// other (RASTER-58 to RASTER-60).
-const RESIZED: &str = "NR-84";
-
 /// What computes a texel from those of its arguments.
 #[derive(Clone, Copy)]
 pub(super) enum Texel {
@@ -87,13 +83,11 @@ impl Walk<'_, '_, '_> {
         });
         let rasters: Vec<&Raster> = rasters.collect();
         let size = rasters.first().expect("one of them is a raster").size;
-        if rasters.iter().all(|other| other.size == size) {
-            return Ok(size);
+        // One from a cell keeps its size too: only that of the island changes it (RASTER-76).
+        match rasters.iter().all(|other| other.size == size) {
+            true => Ok(size),
+            false => Err(SIZES),
         }
-        Err(match rasters.iter().any(|raster| raster.held) {
-            true => RESIZED,
-            false => SIZES,
-        })
     }
 }
 
