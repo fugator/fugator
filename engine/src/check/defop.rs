@@ -2,7 +2,8 @@
 //! have the arguments of a call (DEFOP-01, DEFOP-30, DEFOP-34, TYPE-05); the bare name is a
 //! function (FN-16).
 
-use super::types::{Number, Type};
+use super::collections::Side;
+use super::types::{Number, ShapeKind, Type};
 use super::{
     CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, span,
     within,
@@ -184,14 +185,18 @@ impl<'t> Checker<'t, '_> {
     }
 
     /// The type that a signature names, with numbers of its own.
-    fn of_signature(&mut self, declared: &Declared) -> Type {
+    pub(super) fn of_signature(&mut self, declared: &Declared) -> Type {
         match declared {
             Declared::Int => Type::Number(self.numbers.group(Some(Number::Int))),
             Declared::Float => Type::Number(self.numbers.group(Some(Number::Float))),
             Declared::Bool => Type::Bool,
             Declared::String => Type::String,
             Declared::Keyword => Type::Keyword,
-            // At most `DEEPEST_TYPE` in one another.
+            // At most `DEEPEST_TYPE` in one another, as the functions.
+            Declared::List(of) => {
+                let element = self.of_signature(of);
+                self.types.collection(ShapeKind::List, element)
+            }
             Declared::Function(of) => {
                 let params: Vec<Type> = of.0.iter().map(|p| self.of_signature(p)).collect();
                 let result = self.of_signature(&of.1);
@@ -202,7 +207,11 @@ impl<'t> Checker<'t, '_> {
 
     /// What an expression of the type that a signature names is, as far as it is its own.
     fn declared(&mut self, declared: &Declared) -> Node {
-        let kind = match declared {
+        let mut innermost = declared;
+        while let Declared::List(of) = innermost {
+            innermost = of;
+        }
+        let kind = match innermost {
             Declared::Int => Some(Number::Int),
             Declared::Float => Some(Number::Float),
             _ => None,
@@ -210,7 +219,7 @@ impl<'t> Checker<'t, '_> {
         Node {
             given: Given::Typed(self.of_signature(declared)),
             anchor: kind,
-            pointed: *declared == Declared::Float,
+            pointed: *innermost == Declared::Float,
             ..UNSEEN
         }
     }
@@ -221,16 +230,7 @@ impl<'t> Checker<'t, '_> {
         let wanted = self.declared(declared);
         let before = (self.faults.len(), self.torn.len());
         let fits = match (self.now(of.given), wanted.given) {
-            (Given::Typed(Type::Number(a)), Given::Typed(Type::Number(b))) => {
-                self.join(line, a, b, of.anchor.is_some())
-            }
-            (Given::Typed(a), Given::Typed(b)) => {
-                let fits = self.unify(a, b);
-                if !fits {
-                    self.fault("E-TYP-09", line);
-                }
-                fits
-            }
+            (Given::Typed(a), Given::Typed(b)) => self.meet(line, Side::fixed(b), Side::of(a, of)),
             (given, wanted) => {
                 self.passed_over = true;
                 if !self.alike(given.any_type(), wanted.any_type()) {

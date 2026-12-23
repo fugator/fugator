@@ -25,11 +25,13 @@ pub(crate) enum Declared {
     Bool,
     String,
     Keyword,
+    /// `(List A)`: the type of the elements.
+    List(Rc<Declared>),
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
     Function(Rc<(Vec<Declared>, Declared)>),
 }
 
-/// How deep the engine reads function types in one another; a signature with more it does not
+/// How deep the engine reads types in one another; a signature with more it does not
 /// read. So no walk over such a type is deep.
 const DEEPEST_TYPE: usize = 8;
 
@@ -123,6 +125,8 @@ pub(crate) struct Defop {
     pub(crate) circle: Option<usize>,
     /// A cell arises in its own body (DEFOP-19).
     pub(super) cells: bool,
+    /// A place that names it stands in a branch of an `if`, which may rest.
+    pub(super) rests: bool,
 }
 
 impl<'t, 'a> Walk<'t, 'a> {
@@ -146,6 +150,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         if !self.starts.is_empty() || !self.fns.is_empty() {
             self.name_of_defop(node, context);
         }
+        self.out.defops[defop].rests |= context.rests;
         self.out.roles[node] = Role::Call {
             defop,
             args,
@@ -389,8 +394,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         })
     }
 
-    /// A type as a signature writes it: one of the plain ones or `(Fn [A …] B)` (FN-28).
-    fn declared(&self, node: usize, depth: usize) -> Option<Declared> {
+    /// A type as a signature writes it: one of the plain ones, `(List A)` or `(Fn [A …] B)`
+    /// (FN-28).
+    pub(super) fn declared(&self, node: usize, depth: usize) -> Option<Declared> {
         let children = match &self.tree.nodes()[node].item {
             Item::Leaf(name) => return Declared::of(name),
             Item::Seq {
@@ -399,6 +405,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             } => children,
             Item::Seq { .. } => return None,
         };
+        if let &[head, of] = children.as_slice()
+            && self.leaf(head) == Some("List")
+            && depth < DEEPEST_TYPE
+        {
+            return Some(Declared::List(Rc::new(self.declared(of, depth + 1)?)));
+        }
         let &[head, arguments, result] = children.as_slice() else {
             return None;
         };
@@ -578,11 +590,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             reads: false,
             circle: None,
             cells: false,
+            rests: false,
         })
     }
 
     /// The part that a type brings which [`Walk::declared`] does not read: the first one in it.
-    fn lacking_type(&self, node: usize) -> &'static str {
+    pub(super) fn lacking_type(&self, node: usize) -> &'static str {
         let mut todo = vec![(node, 0)];
         while let Some((node, depth)) = todo.pop() {
             let children = match &self.tree.nodes()[node].item {
@@ -591,6 +604,12 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Item::Seq { children, .. } => children,
             };
             let head = children.first().and_then(|&k| self.leaf(k)).unwrap_or("");
+            if let ("List", &[_, of]) = (head, children.as_slice())
+                && depth < DEEPEST_TYPE
+            {
+                todo.push((of, depth + 1));
+                continue;
+            }
             if head != "Fn" {
                 return Self::part_of_type(head);
             }
@@ -616,7 +635,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     fn part_of_type(name: &str) -> &'static str {
         match name {
-            "List" | "Range" | "Array" | "Map" | "Set" | "Seq" | "Pool" => part::COLLECTIONS,
+            "Range" | "Array" | "Map" | "Set" | "Pool" => part::LIBRARY,
             "Vec2" | "Vec3" | "Vec4" | "IVec2" | "IVec3" | "Color" => part::LIBRARY,
             "Unit" | "Events" => part::of_head("send"),
             "Time" | "ShowTime" | "Duration" => part::of_head("now"),
@@ -626,7 +645,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             "Raster" | "Size" => part::of_head("rel"),
             // A variable of a type, which interfaces bound.
             name if name.len() == 1 => part::of_head("definterface"),
-            // A record, or no type at all (TYPE-09).
+            // A record, or no type at all (TYPE-09), such as a list with a size (TYPE-15) or a
+            // `Seq` (COLL-06).
             _ => part::of_head("defrecord"),
         }
     }
@@ -655,6 +675,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         self.out.order.push(node);
         self.name_of_defop(node, context);
+        self.out.defops[defop].rests |= context.rests;
         Ok(())
     }
 

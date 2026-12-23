@@ -182,6 +182,18 @@ pub fn shown_value(value: &Value) -> String {
             out
         }
         Value::Keyword(text) => text.clone(),
+        Value::List(items) => {
+            let items: Vec<String> = items.iter().map(shown_value).collect();
+            format!("[{}]", items.join("|"))
+        }
+        Value::Pool(places) => {
+            let empty = || "_".to_string();
+            let places = places.iter();
+            let places: Vec<String> = places
+                .map(|place| place.as_ref().map_or_else(empty, shown_value))
+                .collect();
+            format!("<{}>", places.join("|"))
+        }
     }
 }
 

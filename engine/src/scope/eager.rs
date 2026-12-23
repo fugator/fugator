@@ -63,6 +63,7 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
             Role::If {
                 then, otherwise, ..
             } if watched[then] || watched[otherwise] => usize::MAX,
+            Role::ForEach { ref body, .. } if watched[body[0]] => usize::MAX,
             _ => 0,
         };
         entered[id] = matches!(scoped.roles[id], Role::Entered { .. });

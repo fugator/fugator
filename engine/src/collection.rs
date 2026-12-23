@@ -1,0 +1,98 @@
+//! The built-in operations over collections (`64-collections`, COLL-01): what each takes.
+
+/// An operation, by the name at the head of its call. `list` is none of them: it takes any number
+/// of elements and no option.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Operation {
+    Range,
+    Bounded,
+    Append,
+    Filter,
+    Fold,
+    Iterate,
+    IterateUntil,
+    IterateAll,
+    Sum,
+    Count,
+    Any,
+    All,
+    Mean,
+    MinOf,
+    MaxOf,
+}
+
+impl Operation {
+    /// The operation this name calls, where nothing in the program hides it.
+    pub(crate) fn of(head: &str) -> Option<Operation> {
+        Some(match head {
+            "range" => Operation::Range,
+            "bounded" => Operation::Bounded,
+            "append" => Operation::Append,
+            "filter" => Operation::Filter,
+            "fold" => Operation::Fold,
+            "iterate" => Operation::Iterate,
+            "iterate-until" => Operation::IterateUntil,
+            "iterate-all" => Operation::IterateAll,
+            "sum" => Operation::Sum,
+            "count" => Operation::Count,
+            "any" => Operation::Any,
+            "all" => Operation::All,
+            "mean" => Operation::Mean,
+            "min-of" => Operation::MinOf,
+            "max-of" => Operation::MaxOf,
+            _ => return None,
+        })
+    }
+
+    /// How many arguments stand before its option.
+    pub(crate) fn takes(self) -> usize {
+        match self {
+            Operation::Bounded | Operation::Append | Operation::Filter => 2,
+            Operation::Fold
+            | Operation::Iterate
+            | Operation::IterateUntil
+            | Operation::IterateAll => 3,
+            _ => 1,
+        }
+    }
+
+    /// The one option it has, if it has one: `:max` of `range` (GPU-44) and of the loops (COLL-42 to
+    /// COLL-44), `:else` of the aggregates that have no value over an empty collection (COLL-49,
+    /// COLL-50).
+    pub(crate) fn option(self) -> Option<&'static str> {
+        match self {
+            Operation::Range
+            | Operation::Iterate
+            | Operation::IterateUntil
+            | Operation::IterateAll => Some(":max"),
+            _ if self.needs_else() => Some(":else"),
+            _ => None,
+        }
+    }
+
+    /// Whether it needs `:else` (COLL-49).
+    pub(crate) fn needs_else(self) -> bool {
+        matches!(self, Operation::Mean | Operation::MinOf | Operation::MaxOf)
+    }
+
+    /// Whether it is an aggregate: it takes one collection and no delegate (COLL-46).
+    pub(crate) fn is_aggregate(self) -> bool {
+        self.needs_else()
+            || matches!(
+                self,
+                Operation::Sum | Operation::Count | Operation::Any | Operation::All
+            )
+    }
+
+    /// Whether it calls a function that it is given (COLL-28).
+    pub(crate) fn has_delegate(self) -> bool {
+        matches!(
+            self,
+            Operation::Filter
+                | Operation::Fold
+                | Operation::Iterate
+                | Operation::IterateUntil
+                | Operation::IterateAll
+        )
+    }
+}

@@ -91,6 +91,9 @@ fn equal(a: &Data, b: &Data) -> Vec<bool> {
         (Data::Bool(a), Data::Bool(b)) => by(a, b),
         (Data::String(a), Data::String(b)) | (Data::Keyword(a), Data::Keyword(b)) => by(a, b),
         (Data::Function(_), _) => unreachable!("the checker compares no functions (FN-27)"),
+        (Data::List(_) | Data::Pool(_), _) => {
+            unreachable!("only the library compares two collections")
+        }
         (Data::Int(_) | Data::Float(_) | Data::Bool(_) | Data::String(_) | Data::Keyword(_), _) => {
             unreachable!("the checker gives both sides one type")
         }

@@ -13,7 +13,7 @@ use super::{
     before_each, span, within,
 };
 use crate::read::{Item, Tree};
-use crate::scope::{FN_FINDINGS, Role, Scoped};
+use crate::scope::{COLLECTION_FINDINGS, FN_FINDINGS, Role, Scoped};
 
 /// What the whole program says about its functions before any type is known.
 pub(super) struct Functions {
@@ -239,9 +239,8 @@ impl Checker<'_, '_> {
         // uses that need two types (TYPE-03).
         let by_uses = given.iter().any(|&k| {
             let of = &self.known[k];
-            of.names.is_some()
-                && of.anchor.is_none()
-                && matches!(of.given.any_type(), Some(Type::Number(_)))
+            let shape = of.given.any_type().map(|t| self.types.innermost(t));
+            of.names.is_some() && of.anchor.is_none() && matches!(shape, Some(Type::Number(_)))
         });
         if (own_argument || by_uses) && self.faults.len() > faults {
             self.unstated(NUMBER_OF_FINDINGS);
@@ -384,7 +383,11 @@ impl Checker<'_, '_> {
                 Given::Spoiled(None)
             }
         } else {
-            // A value that is no function (TYPE-04).
+            // A value that is no function (TYPE-04). Whether a collection there is one where an
+            // element is expected (COLL-03), no rule says.
+            if self.types.is_collection(of) {
+                self.unstated(COLLECTION_FINDINGS);
+            }
             self.fault("E-TYP-09", line);
             Given::Spoiled(None)
         };
@@ -418,10 +421,16 @@ impl Checker<'_, '_> {
             .collect();
         let result = self.types.var(line);
         let wanted = self.types.function(&args, result);
-        if self.unify(own, wanted) {
-            self.fault("E-TYP-10", line);
-        } else {
-            self.fault("E-TYP-09", line);
+        match self.clash(own, wanted) {
+            None => self.fault("E-TYP-10", line),
+            Some((a, b)) => {
+                self.fault("E-TYP-09", line);
+                // Over a name the model gives the code of a collection for an element, or of an
+                // element for a collection (COLL-03, COLL-61), over anything else it does not.
+                if self.types.is_collection(a) != self.types.is_collection(b) {
+                    self.unstated(COLLECTION_FINDINGS);
+                }
+            }
         }
     }
 }

@@ -23,7 +23,8 @@ impl Walk<'_, '_> {
         }
         let (branch, reader) = self.context(instance, branch, reader);
         let callee = Callee {
-            code: Code::Defop(defop),
+            base: self.base_of(Code::Defop(defop)),
+            stateless: false,
             around: None,
             branch,
             reader,

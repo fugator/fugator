@@ -10,6 +10,8 @@
 //! - [`state`]: `prev` and its cell (`40-state`);
 //! - [`renew`]: `reset-when` and `every-when` (`42-reset-when`, `44-every-when`);
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
+//! - [`collections`]: lists, pools and the operations over them (`64-collections`);
+//! - [`each`]: `for-each` (`48-for-each`);
 //! - [`defop`]: definitions and their calls (`52-defop`);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`later`]: what can only be told once every type that is fixed is known.
@@ -49,7 +51,9 @@
 //! is one that the uses of a name fix.
 
 mod branch;
+mod collections;
 mod defop;
+mod each;
 mod function;
 mod later;
 mod literal;
@@ -63,10 +67,11 @@ use std::collections::{HashMap, HashSet};
 
 use crate::Finding;
 use crate::read::{Item, Tree};
-use crate::scope::{CIRCLE, FN_FINDINGS, NAMES, Role, Scoped};
+use crate::scope::{CIRCLE, FN_FINDINGS, Kinds, NAMES, Role, Scoped};
 use function::Functions;
 use later::Later;
 use renew::RENEWED_CODE;
+use state::Sources;
 use types::{MOST_VISITED, Number, Numbers, Type, Types};
 
 pub(crate) use literal::NON_FINITE;
@@ -85,7 +90,7 @@ const CODE_OF_A_FINDING: &str = "code of a finding";
 /// The reason to stop where no rule says what the checker reports on a `prev` or an `if`.
 pub(crate) const FINDINGS_ON_PREV_AND_IF: &str = "findings on prev and if";
 
-/// The reason to stop where the value of `main` is a function.
+/// The reason to stop where the value of `main` is a function, or holds one.
 const MAIN_FUNCTION: &str = "NR-93";
 
 /// What the checker says to a program.
@@ -96,7 +101,8 @@ pub(crate) struct Checked {
     pub(crate) unstated: Option<&'static str>,
     /// Why the program cannot be computed although it has no error.
     pub(crate) open: Option<&'static str>,
-    /// For each node, whether it is a number literal of type `Float` (NUM-08, NUM-09).
+    /// For each node, whether it is a number literal of type `Float` (NUM-08, NUM-09), or a call
+    /// of an aggregate that gives one, also over nothing (COLL-50).
     pub(crate) floats: Vec<bool>,
 }
 
@@ -233,6 +239,12 @@ struct Checker<'t, 'a> {
     /// The type of the result of each `fn` whose last expression has a finding, and the type that
     /// expression has by itself.
     lost: Vec<(Type, Type)>,
+    /// The kinds that each expression can have, once something asks for them.
+    kinds: Option<Vec<Kinds>>,
+    /// Where each expression has its type from, once something asks for it.
+    sources: Option<Vec<Sources>>,
+    /// The elements of a `for-each` whose type their collection does not give.
+    open_elements: Vec<usize>,
     /// Whether a cell gave its type to what a call of the value of a name brings.
     fixed_by_a_cell: bool,
     /// Whether an operator was passed over because an argument has no type.
@@ -266,6 +278,9 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         torn: Vec::new(),
         clashed: Vec::new(),
         lost: Vec::new(),
+        kinds: None,
+        sources: None,
+        open_elements: Vec::new(),
         fixed_by_a_cell: false,
         passed_over: false,
         apart: 0,
@@ -355,6 +370,14 @@ impl Checker<'_, '_> {
             Role::Param(declared) => self.check_param(id, declared),
             Role::Call { defop, args, .. } => self.check_call(id, *defop, args),
             Role::Defop(defop) => self.check_defop(id, *defop),
+            Role::ForEach { .. } => self.check_for_each(id),
+            Role::Element(collection) => self.check_element(id, *collection),
+            Role::List(items) => self.check_list(id, items),
+            Role::Empty(declared) => self.check_empty(declared),
+            Role::Operation { of, args, options } => self.check_operation(id, *of, args, options),
+            Role::Pool {
+                of, capacity, init, ..
+            } => self.check_pool(id, of, *capacity, *init),
         }
     }
 
@@ -366,12 +389,15 @@ impl Checker<'_, '_> {
         if let Some((_, before_last)) = self.scoped.main(self.tree).split_last() {
             self.unit_before_last(before_last);
         }
+        self.operations_by_kind();
         self.two_starts();
         self.calls_in_starts();
         self.written_at_last();
         self.solve();
         self.lost_results();
         self.open_types();
+        self.each_by_kind();
+        self.elements_fixed_later();
         self.starts();
         self.bound_twice();
         // Where a program uses names and has a finding of a type, no rule says what follows from
@@ -413,7 +439,7 @@ impl Checker<'_, '_> {
         if !wrong
             && let Some(&last) = self.scoped.main(self.tree).last()
             && let Given::Typed(of) = self.now(self.known[last].given)
-            && self.types.is_function(of)
+            && self.types.has_function(of)
         {
             self.open = Some(MAIN_FUNCTION);
         }
@@ -424,6 +450,7 @@ impl Checker<'_, '_> {
             self.open = Some(boxed);
         }
         self.pointless_literals(wrong);
+        self.aggregates();
         Checked {
             findings: self.findings,
             unstated: self.unstated,

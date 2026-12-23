@@ -9,6 +9,8 @@
 //!   (`42-reset-when`, `44-every-when`, `46-entered`);
 //! - [`function`]: `fn` (`50-fn`);
 //! - [`defop`]: definitions, their signatures and their calls (`52-defop`);
+//! - [`each`]: `for-each` (`48-for-each`);
+//! - [`collections`]: lists, pools and the operations over collections (`64-collections`);
 //! - [`purity`]: where state arises over the calls (`53-purity`);
 //! - [`eager`]: which bindings a tick computes though nobody reads them (`INCR-01`, `INCR-27`).
 //!
@@ -19,18 +21,22 @@
 //! sentence 5, `AGENTS.md` rule 26). The file of a part says what its reasons are.
 
 mod branch;
+mod collections;
 mod defop;
+mod each;
 mod eager;
 mod function;
 mod names;
 mod purity;
 mod renew;
+mod small;
 mod state;
 
 use std::collections::{HashMap, HashSet};
 
 use crate::Finding;
 use crate::calls;
+use crate::collection::Operation;
 use crate::hints;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
@@ -39,6 +45,7 @@ use crate::read::{Bracket, Item, Tree};
 use defop::Header;
 use purity::Named;
 
+pub(crate) use collections::{COLLECTION_FINDINGS, Kinds, kinds};
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use function::FN_FINDINGS;
 pub(crate) use names::{CIRCLE, NAMES};
@@ -177,6 +184,38 @@ pub(crate) enum Role {
         branch: Option<usize>,
         reader: Option<usize>,
     },
+    /// A `for-each` (EACH-01): the leaf of the binder of each collection and the collection, the
+    /// leaf after `:index`, the expression after `:key`, whether it says `:wrap true`, and its
+    /// body. The first expression of the body stands for the context that the body is (EACH-14).
+    ForEach {
+        pairs: Vec<(usize, usize)>,
+        index: Option<usize>,
+        key: Option<usize>,
+        wrap: bool,
+        body: Vec<usize>,
+    },
+    /// The leaf of a binder of a `for-each`, the expression of its binding: its collection, none
+    /// for the index.
+    Element(Option<usize>),
+    /// A list with its elements (COLL-05).
+    List(Vec<usize>),
+    /// The empty list of a type that is written (COLL-60).
+    Empty(Declared),
+    /// A call of an operation over collections (COLL-01): its arguments, and its options, each with
+    /// the leaf of its keyword and its value.
+    Operation {
+        of: Operation,
+        args: Vec<usize>,
+        options: Vec<(usize, usize)>,
+    },
+    /// A pool on the CPU (COLL-14): the type of its values, how many places it has, the function
+    /// that fills them, and whether a new value replaces an old one when it is full.
+    Pool {
+        of: Declared,
+        capacity: usize,
+        init: Option<usize>,
+        ring: bool,
+    },
 }
 
 impl Role {
@@ -202,7 +241,7 @@ pub(crate) enum Target {
 pub(crate) struct Binding {
     /// The leaf of the name.
     pub(crate) name: usize,
-    /// Its `let`, or the `fn` or `defop` whose parameter it is.
+    /// Its `let`, the `fn` or `defop` whose parameter it is, or the `for-each` whose binder.
     form: usize,
     /// A `prev` looks back at it: it has a cell.
     pub(crate) looked: bool,
@@ -269,6 +308,8 @@ pub(crate) struct Scoped {
     pub(crate) ends: Vec<usize>,
     /// For the expression of a binding with a cell, the leaf of its name.
     cell_names: Vec<Option<usize>>,
+    /// For each `for-each`, whether its elements have state; empty where there is none.
+    pub(crate) with_state: Vec<bool>,
     /// The `defop` on the top level, in reading order.
     pub(crate) defops: Vec<Defop>,
     /// The defaults of their parameters, which stand in the definitions (DEFOP-30).
@@ -293,6 +334,17 @@ impl Scoped {
         self.defaults.contains(&node)
     }
 
+    /// For a binder of a `for-each`, the collection that its elements come from; the index comes
+    /// from none.
+    pub(crate) fn value_of(&self, binding: usize) -> Option<usize> {
+        let of = &self.bindings[binding];
+        let Role::ForEach { pairs, .. } = &self.roles[of.form] else {
+            return None;
+        };
+        let pair = pairs.iter().find(|&&(name, _)| name == of.name);
+        pair.map(|&(_, collection)| collection)
+    }
+
     /// The place of the cell that the value of this expression goes into: the name it is bound
     /// to, where a `prev` looks back at that name.
     pub(crate) fn cell_of(&self, expression: usize) -> Option<usize> {
@@ -313,6 +365,9 @@ struct Context {
     /// The innermost branch of an `if` around, also one outside the `fn` the walk is in, where
     /// `branch` begins anew.
     through: Option<usize>,
+    /// Whether a branch of an `if` is around, which may rest while a body of a `for-each` never
+    /// does.
+    rests: bool,
 }
 
 enum Step {
@@ -330,6 +385,8 @@ enum Step {
     Function(usize),
     /// The body of the `fn` is behind.
     FunctionDone,
+    /// The collections of this `for-each` are behind.
+    Elements(usize, Context),
 }
 
 /// A `let` the walk is in.
@@ -358,7 +415,8 @@ struct Walk<'t, 'a> {
     defined: HashMap<&'a str, Result<usize, &'static str>>,
     /// The `defop` on the top level that are not read, by their node.
     unread: HashMap<usize, Header>,
-    /// The `fn` the walk is in, the outermost first.
+    /// The `fn` the walk is in, the outermost first, and each `for-each` in whose `:key` it is:
+    /// no state arises in either (FN-02, COLL-58).
     fns: Vec<usize>,
     /// How many places the `fn` around the states of a program have together.
     in_fns: usize,
@@ -404,6 +462,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Step::FunctionDone => {
                     self.fns.pop();
                 }
+                Step::Elements(node, context) => self.elements(node, context),
                 Step::Exit(frame) => {
                     for binding in std::mem::take(&mut self.frames[frame].names) {
                         let name = self.leaf(self.out.bindings[binding].name).expect("a name");
@@ -422,7 +481,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             Item::Seq { bracket, children } => (*bracket, children),
         };
         match bracket {
-            Bracket::Square => return Err(part::COLLECTIONS),
+            Bracket::Square => {
+                self.list(node, children, context);
+                return Ok(());
+            }
             Bracket::Curly => return Err(part::MAPS),
             Bracket::Round => {}
         }
@@ -475,6 +537,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Ok(())
             }
             "prev" => self.state_form(node, children, context),
+            "for-each" => {
+                self.each_form(node, children, context);
+                Ok(())
+            }
             "reset-when" | "every-when" => {
                 self.renewing_form(node, head, children, context);
                 Ok(())
@@ -486,6 +552,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.do_form(node, children, context);
                 Ok(())
             }
+            _ if Self::is_of_collections(head) => self.operation(node, head, children, context),
             _ => match Op::of(head) {
                 Some(op) => {
                     self.out.roles[node] = Role::Operator(op);
@@ -607,6 +674,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             boxed: None,
             ends: Vec::new(),
             cell_names: Vec::new(),
+            with_state: Vec::new(),
             defops: Vec::new(),
             defaults: HashSet::new(),
             unread: HashSet::new(),
@@ -633,6 +701,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
     walk.unread_parts();
     walk.circles();
     walk.purity()?;
+    walk.hints_of_for_each();
     let called = walk.out.roles.iter().any(|role| {
         matches!(
             role,

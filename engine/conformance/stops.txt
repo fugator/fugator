@@ -17,8 +17,7 @@ NR-88 #362
 findings on fn and defop #434
 default that is no literal #435
 chain beside a bound head of a rewrite #435
-collections #322
-for-each #322
+findings on collections #465
 records #323
 match #323
 interfaces #323

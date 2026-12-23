@@ -7,6 +7,7 @@ use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN,
 use crate::op::Op;
 use crate::part::LIBRARY;
 use crate::read::Item;
+use crate::scope::COLLECTION_FINDINGS;
 
 impl Checker<'_, '_> {
     /// A call of an operator, with what its arguments bring into it.
@@ -75,7 +76,7 @@ impl Checker<'_, '_> {
         };
         let before = (self.faults.len(), self.torn.len());
         let anchors: Vec<Option<Number>> = args.iter().map(|arg| arg.anchor).collect();
-        let given = self.typed_or_later(op, line, known, &anchors);
+        let given = self.typed_or_later(op, line, known, &anchors, args);
         if (self.faults.len(), self.torn.len()) != before && !same_line {
             self.unstated(LINE_OF_A_FINDING);
         }
@@ -157,6 +158,7 @@ impl Checker<'_, '_> {
         line: u32,
         mut args: Vec<Type>,
         anchors: &[Option<Number>],
+        nodes: &[Node],
     ) -> Given {
         let open = args.iter().any(|t| matches!(t, Type::Var(_)));
         match op {
@@ -174,7 +176,31 @@ impl Checker<'_, '_> {
                 }
             }
             Op::Equal | Op::Less if open || args.iter().any(|t| matches!(t, Type::Made(_))) => {
-                if self.unify(args[0], args[1]) {
+                let collection = |t| self.types.is_collection(t);
+                let collections = (collection(args[0]), collection(args[1]));
+                let (a, b) = self.types.peeled(args[0], args[1]);
+                let fits = match (a, b) {
+                    _ if collections.0 != collections.1 && !open => {
+                        // A collection beside an element is one where an element is expected,
+                        // whichever of them stands first (COLL-03). Where the element is a name,
+                        // the model gives the code that the order of the bindings brings.
+                        let element = &nodes[usize::from(collections.0)];
+                        if element.named || element.applied {
+                            self.unstated(COLLECTION_FINDINGS);
+                        }
+                        if !args.iter().any(|&t| self.types.is_function(t)) {
+                            self.fault("E-TYP-06", line);
+                            return Given::Typed(Type::Bool);
+                        }
+                        false
+                    }
+                    (Type::Number(g), Type::Number(h)) => {
+                        self.join(line, g, h, anchors.iter().all(Option::is_some));
+                        true
+                    }
+                    (a, b) => self.unify(a, b),
+                };
+                if fits {
                     self.later.push(Later::Compared {
                         of: args[0],
                         less: op == Op::Less,
@@ -186,16 +212,23 @@ impl Checker<'_, '_> {
                     if args.iter().any(|&t| self.types.is_function(t)) {
                         self.unstated(NUMBER_OF_FINDINGS);
                     }
+                    // As above, for the elements of two collections.
+                    if self.types.is_collection(a) != self.types.is_collection(b)
+                        && nodes.iter().any(|of| of.named || of.applied)
+                    {
+                        self.unstated(COLLECTION_FINDINGS);
+                    }
                     self.fault("E-TYP-09", line);
                 }
                 return Given::Typed(Type::Bool);
             }
             Op::Add | Op::Subtract | Op::Multiply | Op::Divide if open => {
-                if args
-                    .iter()
-                    .any(|t| !matches!(t, Type::Var(_) | Type::Number(_)))
-                {
-                    self.fault("E-TYP-09", line);
+                let other = |t: &&Type| !matches!(t, Type::Var(_) | Type::Number(_));
+                let others: Vec<Type> = args.iter().filter(other).copied().collect();
+                if let [first, ..] = others[..] {
+                    self.no_numbers(&others);
+                    let code = self.element_code(first);
+                    self.fault(code, line);
                     return Given::Spoiled(None);
                 }
                 let result = self.types.var(line);
@@ -205,6 +238,29 @@ impl Checker<'_, '_> {
             _ => {}
         }
         self.typed(op, line, &args, anchors)
+    }
+
+    /// The code of a value of this type where an element of another is expected: that of a
+    /// collection is `E-TYP-06` (COLL-03).
+    pub(super) fn element_code(&self, got: Type) -> &'static str {
+        match self.types.is_collection(got) {
+            true => "E-TYP-06",
+            false => "E-TYP-09",
+        }
+    }
+
+    /// Where two arguments that are no numbers give findings with two codes, no rule says whether
+    /// both are given.
+    fn no_numbers(&mut self, args: &[Type]) {
+        let mut codes = args
+            .iter()
+            .filter(|t| !matches!(t, Type::Number(_) | Type::Var(_)))
+            .map(|&t| self.element_code(t));
+        if let Some(first) = codes.next()
+            && codes.any(|code| code != first)
+        {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
     }
 
     /// A call with the right number of arguments, each with a type.
@@ -217,6 +273,7 @@ impl Checker<'_, '_> {
                 let mut anchored = false;
                 let mut fitting = true;
                 let torn = self.torn.len();
+                self.no_numbers(args);
                 for (&arg, &anchor) in args.iter().zip(anchors) {
                     match (arg, group) {
                         (Type::Number(g), None) => group = Some(g),
@@ -225,7 +282,8 @@ impl Checker<'_, '_> {
                         }
                         _ => {
                             fitting = false;
-                            self.fault("E-TYP-09", line);
+                            let code = self.element_code(arg);
+                            self.fault(code, line);
                         }
                     }
                     anchored |= anchor.is_some();
@@ -246,12 +304,16 @@ impl Checker<'_, '_> {
             // Two `Int` (NUM-13, NUM-14).
             Op::Modulo => {
                 let int = self.numbers.group(Some(Number::Int));
+                self.no_numbers(args);
                 for (&arg, &anchor) in args.iter().zip(anchors) {
                     match arg {
                         Type::Number(g) => {
                             self.join(line, int, g, anchor.is_some());
                         }
-                        _ => self.fault("E-TYP-09", line),
+                        _ => {
+                            let code = self.element_code(arg);
+                            self.fault(code, line);
+                        }
                     }
                 }
                 Given::Typed(Type::Number(int))
@@ -274,7 +336,8 @@ impl Checker<'_, '_> {
             }
             Op::Not => {
                 if args[0] != Type::Bool {
-                    self.fault("E-TYP-09", line);
+                    let code = self.element_code(args[0]);
+                    self.fault(code, line);
                 }
                 Given::Typed(Type::Bool)
             }

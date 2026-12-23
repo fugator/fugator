@@ -71,7 +71,8 @@ impl Walk<'_, '_> {
         };
         let frame = &self.frames[&of.instance];
         Callee {
-            code: of.code,
+            base: self.base_of(of.code),
+            stateless: true,
             around: Some((of.instance, lanes(&|lane| lane))),
             branch: context(of.branch, frame.branch()),
             reader: context(of.reader, frame.reader()),

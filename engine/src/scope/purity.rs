@@ -46,11 +46,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         // The calls in each body, and in the whole program the calls of each `defop`.
         let mut calls = vec![Vec::new(); count];
         let mut callers = vec![0usize; count];
-        let mut branched = vec![false; count];
         for (node, role) in self.out.roles.iter().enumerate() {
-            if let Role::Call { defop, branch, .. } | Role::Bare { defop, branch, .. } = *role {
+            if let Role::Call { defop, .. } | Role::Bare { defop, .. } = *role {
                 callers[defop] += 1;
-                branched[defop] |= branch.is_some();
                 if let Some(of) = self.lies_in(node) {
                     calls[of].push(defop);
                 }
@@ -144,7 +142,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         // DEFOP-04: an operator with state that is called at more than one place, one of them in a
         // branch, is what the model does not compute (box `instances`).
-        if (0..count).any(|d| self.out.defops[d].stateful && callers[d] > 1 && branched[d]) {
+        let defops = self.out.defops.iter().zip(&callers);
+        if defops
+            .into_iter()
+            .any(|(d, &callers)| d.stateful && callers > 1 && d.rests)
+        {
             self.out.boxed = Some(INSTANCES);
         }
         self.named_places();

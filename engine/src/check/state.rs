@@ -17,6 +17,7 @@ use super::{
     code_of_a, span, within,
 };
 use crate::Finding;
+use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::read::{Item, Tree};
 use crate::scope::{FN_FINDINGS, Role, Scoped, Target};
@@ -24,7 +25,117 @@ use crate::scope::{FN_FINDINGS, Role, Scoped, Target};
 /// The reason to stop where no rule says which type a start value gives its cell.
 const TYPE_OF_A_START: &str = "type of a start value";
 
+/// Where an expression has its type from.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Sources {
+    /// From something in it that is no name and no call of the value of one.
+    itself: bool,
+    /// Through an empty list, or through a collection that an operation takes.
+    collection: bool,
+    /// As the elements of a collection that an operation computes with as numbers.
+    numbers: bool,
+    /// Through what an operation calls for each element or step.
+    calls: bool,
+}
+
+impl Sources {
+    fn or(self, other: Sources) -> Sources {
+        Sources {
+            itself: self.itself || other.itself,
+            collection: self.collection || other.collection,
+            numbers: self.numbers || other.numbers,
+            calls: self.calls || other.calls,
+        }
+    }
+}
+
 impl Checker<'_, '_> {
+    /// Where each expression has its type from, as far as the text shows it.
+    fn sources(&mut self) -> &[Sources] {
+        let scoped = self.scoped;
+        self.sources.get_or_insert_with(|| {
+            let mut of = vec![Sources::default(); scoped.roles.len()];
+            // An expression comes after what stands in it and after the bindings it can read.
+            for &id in &scoped.order {
+                let itself = Sources {
+                    itself: true,
+                    ..Sources::default()
+                };
+                let collection = Sources {
+                    collection: true,
+                    ..Sources::default()
+                };
+                of[id] = match &scoped.roles[id] {
+                    Role::List(items) if items.is_empty() => collection,
+                    Role::List(items) => {
+                        let items = items.iter().map(|&k| of[k]);
+                        items.fold(Sources::default(), Sources::or)
+                    }
+                    Role::Operation {
+                        of: head,
+                        args,
+                        options,
+                    } => {
+                        let first = args.first().map_or(itself, |&k| of[k]);
+                        match head {
+                            Operation::Range
+                            | Operation::Count
+                            | Operation::Any
+                            | Operation::All => itself,
+                            Operation::Append => {
+                                let second = args.get(1).map_or(itself, |&k| of[k]);
+                                first.or(second).or(collection)
+                            }
+                            _ if head.is_aggregate() => {
+                                let options = options.iter().map(|&(_, value)| of[value]);
+                                let numbers = Sources {
+                                    numbers: true,
+                                    ..collection
+                                };
+                                options.fold(first.or(numbers), Sources::or)
+                            }
+                            _ => Sources {
+                                collection: true,
+                                calls: true,
+                                ..first
+                            },
+                        }
+                    }
+                    Role::Name(used) => Sources {
+                        itself: false,
+                        numbers: false,
+                        ..of[scoped.bindings[scoped.uses[*used].binding].expression]
+                    },
+                    Role::Prev {
+                        start: Some(start), ..
+                    } => of[*start].or(collection),
+                    Role::If {
+                        then, otherwise, ..
+                    } => of[*then].or(of[*otherwise]),
+                    Role::Body { body, .. }
+                    | Role::ResetWhen { body, .. }
+                    | Role::EveryWhen { body, .. } => {
+                        body.last().map_or(Sources::default(), |&k| of[k])
+                    }
+                    // An element has the type its collection gives it.
+                    Role::Element(Some(k)) => Sources {
+                        collection: true,
+                        ..of[*k]
+                    },
+                    Role::ForEach { body, .. } => Sources {
+                        collection: true,
+                        ..of[body[body.len() - 1]]
+                    },
+                    Role::Arg | Role::Apply(_) | Role::Fn { .. } | Role::Other => {
+                        Sources::default()
+                    }
+                    _ => itself,
+                };
+            }
+            of
+        })
+    }
+
     /// A `prev`: what its start value is (PREV-07).
     pub(super) fn check_prev(&mut self, id: usize, target: Target, start: Option<usize>) -> Node {
         let nodes = self.tree.nodes();
@@ -62,7 +173,8 @@ impl Checker<'_, '_> {
         };
         // A number that neither it nor a name from outside makes a `Float` is an `Int` (PREV-08,
         // NUM-08).
-        if let Some(Type::Number(group)) = of.given.any_type()
+        if let Some(shape) = of.given.any_type()
+            && let Type::Number(group) = self.types.innermost(shape)
             && of.anchor.is_none()
             && of.outer >= start
         {
@@ -70,6 +182,33 @@ impl Checker<'_, '_> {
             node.anchor = self.numbers.kind(group);
         }
         self.cells.push(id);
+        // A list with no element and no name in it has no whole type, and what is written into the
+        // cell does not give it one (PREV-07, COLL-60).
+        if let Given::Typed(shape) = of.given
+            && !of.bare
+        {
+            let innermost = self.types.innermost(shape);
+            let sources = self.sources()[start];
+            // An `Int`, as a literal without a point is one (PREV-08).
+            let int = match innermost {
+                Type::Number(group) => sources.numbers && self.numbers.settled(group),
+                _ => false,
+            };
+            if of.outer < start {
+                if sources.collection && !sources.itself && !int {
+                    self.unstated(TYPE_OF_A_START);
+                }
+            } else if matches!(innermost, Type::Var(_))
+                && self.types.as_collection(self.types.at(shape)).is_some()
+            {
+                // The calls of a function in it can still fix it.
+                if sources.calls {
+                    self.unstated(TYPE_OF_A_START);
+                }
+                self.fault("E-TYP-01", line);
+                self.types.give_up(innermost);
+            }
+        }
         if let Given::Typed(of) = node.given {
             let code = "E-FUNKTION-02";
             self.later.push(Later::NoFunction { of, code, line });
@@ -152,7 +291,15 @@ impl Checker<'_, '_> {
                 _ => self.unstated(NUMBER_OF_FINDINGS),
             }
         } else {
-            match (cell.given, written.given) {
+            // Two lists of numbers meet as their elements do.
+            let (cell, written_as) = match (cell.given, written.given) {
+                (Given::Typed(a), Given::Typed(b)) => {
+                    let (a, b) = self.types.peeled(a, b);
+                    (Given::Typed(a), Given::Typed(b))
+                }
+                other => other,
+            };
+            match (cell, written_as) {
                 (Given::Typed(Type::Number(a)), Given::Typed(Type::Number(b))) => {
                     if !self.numbers.join(a, b) {
                         // Where only its uses fix the type of what is written, the finding could be
@@ -195,6 +342,9 @@ impl Checker<'_, '_> {
             if !same_line {
                 self.unstated(FINDINGS_ON_PREV_AND_IF);
             }
+            if self.sources()[target_node].calls {
+                self.unstated(code_of_a(written));
+            }
             // PREV-12 gives the code at the expression that is written. Where that is no bare name
             // and its type comes from one, the model gives the finding at the name's uses, with
             // another code, and no rule does.
@@ -219,7 +369,7 @@ impl Checker<'_, '_> {
             if of.outer >= start {
                 continue;
             }
-            let shape = of.given.any_type().map(|t| self.types.now(t));
+            let shape = of.given.any_type().map(|t| self.types.innermost(t));
             let float = matches!(shape, Some(Type::Number(group))
                 if self.numbers.kind(group) == Some(Number::Float));
             // Over a name whose type comes from another one, the model does not always find the
@@ -247,32 +397,44 @@ impl Checker<'_, '_> {
                 _ => None,
             })
             .flatten()
+            .chain(&self.open_elements)
             .copied()
             .collect();
-        let used: HashSet<usize> = scoped
-            .uses
-            .iter()
-            .filter(|used| params.contains(&scoped.bindings[used.binding].expression))
-            .map(|used| used.node)
-            .collect();
-        let of_params = before_each(scoped.roles.len(), |node| used.contains(&node));
+        // For each node the first of them that something in it uses, by where it is bound.
+        let nodes = self.tree.nodes();
+        let mut first = vec![usize::MAX; nodes.len()];
+        for used in &scoped.uses {
+            let bound = scoped.bindings[used.binding].expression;
+            if params.contains(&bound) {
+                first[used.node] = bound;
+            }
+        }
+        for id in (0..nodes.len()).rev() {
+            if let Item::Seq { children, .. } = &nodes[id].item {
+                let of = children.iter().map(|&k| first[k]).min();
+                first[id] = first[id].min(of.unwrap_or(usize::MAX));
+            }
+        }
+        let applied = before_each(nodes.len(), |id| matches!(scoped.roles[id], Role::Apply(_)));
         for role in &scoped.roles {
             if let Role::Prev {
                 start: Some(start), ..
             } = *role
             {
-                let mut inside = scoped.roles[start..scoped.ends[start]].iter();
-                if inside.any(|r| matches!(r, Role::Apply(_))) {
+                if applied[scoped.ends[start]] > applied[start] {
                     self.unstated(TYPE_OF_A_START);
                 }
-                // In a `fn`, the model may type a start value before anything fixes the parameters.
+                // In a `fn`, the model may type a start value before anything fixes the parameters,
+                // and in a `for-each` before anything fixes the element of an empty list. One bound in
+                // the start value has its type there.
                 let open = self.known[start].given.any_type();
                 let through = matches!(scoped.roles[start], Role::Name(_) | Role::Call { .. });
-                let number = open.is_some_and(|t| matches!(self.types.now(t), Type::Number(_)));
-                if number && !through && of_params[scoped.ends[start]] > of_params[start] {
+                let innermost = open.map(|t| self.types.innermost(t));
+                let number = matches!(innermost, Some(Type::Number(_)));
+                if number && !through && first[start] < start {
                     self.unstated(TYPE_OF_A_START);
                 }
-                if open.is_some_and(|t| matches!(self.types.now(t), Type::Var(_))) {
+                if matches!(innermost, Some(Type::Var(v)) if !self.types.is_given_up(v)) {
                     self.unstated(TYPE_OF_A_START);
                 }
             }

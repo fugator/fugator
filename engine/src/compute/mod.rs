@@ -11,6 +11,8 @@
 //!   `44-every-when`, `46-entered`);
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
 //! - [`defop`]: calls of a `defop` (`52-defop`);
+//! - [`collections`]: lists and the operations over them (`64-collections`);
+//! - [`each`]: `for-each` (`48-for-each`);
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks.
 //!
@@ -28,7 +30,9 @@
 
 mod branch;
 mod cells;
+mod collections;
 mod defop;
+mod each;
 mod function;
 mod instances;
 mod literal;
@@ -45,6 +49,7 @@ use crate::column::{Code, Column, Data};
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped};
 use cells::Key;
+use collections::{Loop, empty_lists};
 use instances::{Frame, Lanes, TOP};
 
 pub(crate) use cells::Cells;
@@ -95,6 +100,11 @@ struct Walk<'t, 'a> {
     since: BTreeMap<Key, Vec<bool>>,
     /// For a call, the instance it calls.
     called: BTreeMap<Key, usize>,
+    /// The operations that call a function for each element or for each step, and how far they are.
+    loops: BTreeMap<Key, Loop>,
+    /// How many steps of loops and how many elements of lists it has made.
+    steps: usize,
+    elements: usize,
 }
 
 /// The value of `main` in one tick, none where `main` is empty (TICK-04), or the reason to stop.
@@ -128,6 +138,9 @@ pub(crate) fn tick(
         entering: BTreeMap::new(),
         since: BTreeMap::new(),
         called: BTreeMap::new(),
+        loops: BTreeMap::new(),
+        steps: 0,
+        elements: 0,
     };
     walk.walk(last)?;
     let value = walk.computed((TOP, last)).value(0);
@@ -157,7 +170,7 @@ impl<'t> Walk<'t, '_> {
             }
             let column = Column {
                 active: active.clone(),
-                ..self.compute(at, active)
+                ..self.compute(at, active)?
             };
             if !column.is_finite() {
                 return Err(NON_FINITE);
@@ -174,6 +187,11 @@ impl<'t> Walk<'t, '_> {
     /// it: an `if` sets the bits of its branches, a `reset-when` takes state away, an `every-when`
     /// decides whether its body runs, a call makes its instance. In each lane once in the tick.
     fn begin(&mut self, at: Key, active: &[bool]) -> Result<(), &'static str> {
+        match self.loops.get(&at) {
+            None => {}
+            Some(Loop::Each(_)) => return self.advance_each(at, active),
+            Some(_) => return self.advance(at),
+        }
         let begun = self.begun.get(&at);
         let active: Vec<bool> = match begun {
             Some(begun) => active.iter().zip(begun).map(|(&a, &b)| a && !b).collect(),
@@ -202,6 +220,11 @@ impl<'t> Walk<'t, '_> {
                 branch,
                 reader,
             } => self.begin_call(at, *defop, args, (*branch, *reader), active)?,
+            Role::Operation { of, args, options } if of.has_delegate() => {
+                self.begin_loop(at, *of, args, options, active)?
+            }
+            Role::Pool { capacity, init, .. } => self.begin_pool(at, *capacity, *init, active)?,
+            Role::ForEach { .. } => self.begin_each(at, active)?,
             _ => false,
         };
         if begun {
@@ -240,14 +263,23 @@ impl<'t> Walk<'t, '_> {
             } => self.needs_of_every_when(at, *condition, body, active),
             Role::Apply(used) => self.needs_of_apply(at, *used, active),
             Role::Call { args, .. } => self.needs_of_call(at, args, active),
+            Role::List(items) => Task::each(instance, items.iter().copied(), active),
+            Role::Operation { args, options, .. } => {
+                let options = options.iter().map(|&(_, value)| value);
+                self.needs_of_operation(at, args.iter().copied().chain(options), active)
+            }
+            Role::Pool { capacity, init, .. } => {
+                self.needs_of_operation(at, init.iter().chain([capacity]).copied(), active)
+            }
+            Role::ForEach { .. } => self.needs_of_each(at, active),
             _ => Vec::new(),
         }
     }
 
     /// The column of a node, once all it needs is computed.
-    fn compute(&mut self, at: Key, active: Vec<bool>) -> Column {
+    fn compute(&mut self, at: Key, active: Vec<bool>) -> Result<Column, &'static str> {
         let (instance, id) = at;
-        match &self.scoped.roles[id] {
+        Ok(match &self.scoped.roles[id] {
             Role::Literal => {
                 let Item::Leaf(text) = self.tree.nodes()[id].item else {
                     unreachable!("a literal is a leaf")
@@ -261,10 +293,23 @@ impl<'t> Walk<'t, '_> {
                 condition,
                 then,
                 otherwise,
-            } => self.compute_if(at, *condition, [*then, *otherwise], &active),
-            Role::Prev { target, start } => self.compute_prev(at, *target, *start, &active),
+            } => {
+                let column = self.compute_if(at, *condition, [*then, *otherwise], &active);
+                self.more_elements(column.data.entries(false))?;
+                column
+            }
+            Role::Prev { target, start } => {
+                let column = self.compute_prev(at, *target, *start, &active);
+                // Also what its cell has gathered in the ticks before.
+                self.more_elements(column.data.entries(true))?;
+                column
+            }
             Role::ResetWhen { body, .. } => self.value_of_body(instance, body).clone(),
-            Role::EveryWhen { body, .. } => self.compute_every_when(at, body, &active),
+            Role::EveryWhen { body, .. } => {
+                let column = self.compute_every_when(at, body, &active);
+                self.more_elements(column.data.entries(true))?;
+                column
+            }
             Role::Pulse(n) => self.compute_pulse(at, *n, active),
             Role::Entered { branch, reader } => {
                 self.compute_entered(instance, *branch, *reader, active)
@@ -278,8 +323,15 @@ impl<'t> Walk<'t, '_> {
                 reader,
             } => self.compute_function(instance, Code::Defop(*defop), *branch, *reader, active),
             Role::Call { .. } | Role::Apply(_) => self.compute_called(at, active),
+            Role::List(items) => self.compute_list(instance, items, active)?,
+            Role::Empty(_) => empty_lists(active),
+            Role::Operation { of, args, options } => {
+                self.compute_operation(at, *of, args, options, active)?
+            }
+            Role::Pool { ring, .. } => self.compute_pool(at, *ring, active),
+            Role::ForEach { .. } => self.compute_each(at, active),
             _ => unreachable!("the checker passes no other expression"),
-        }
+        })
     }
 
     /// The tick has ended: the cells take over what it wrote (TICK-02).

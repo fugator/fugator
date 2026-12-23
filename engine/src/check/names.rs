@@ -111,7 +111,8 @@ impl Checker<'_, '_> {
                     self.unify(of, Type::Unit);
                 }
                 Given::Typed(Type::Unit) => {}
-                Given::Typed(_) if !self.known[k].tainted => {
+                Given::Typed(of) if !self.known[k].tainted => {
+                    self.types.give_up(of);
                     // Where an `if` or a `prev` takes its type from a name, the model gives the
                     // finding at the name's uses, with another code, and no rule does.
                     if self.known[k].chosen {
@@ -179,14 +180,14 @@ impl Checker<'_, '_> {
     /// whether those uses need two types too.
     pub(super) fn clashes_with_names(&mut self) {
         let scoped = self.scoped;
-        let numbers = &mut self.numbers;
+        let (numbers, types) = (&mut self.numbers, &mut self.types);
         // The types of the names whose expressions fix none by themselves.
         let of_uses: HashSet<usize> = scoped
             .uses
             .iter()
             .filter_map(|used| {
                 let of = &self.known[scoped.bindings[used.binding].expression];
-                match (of.anchor, of.given.any_type()) {
+                match (of.anchor, of.given.any_type().map(|t| types.innermost(t))) {
                     (None, Some(Type::Number(group))) => Some(numbers.root(group)),
                     _ => None,
                 }
@@ -218,7 +219,8 @@ impl Checker<'_, '_> {
             .bindings
             .iter()
             .filter(|binding| {
-                matches!(self.known[binding.expression].given.any_type(), Some(Type::Number(g))
+                let of = self.known[binding.expression].given.any_type();
+                matches!(of.map(|t| self.types.innermost(t)), Some(Type::Number(g))
                     if [a, b].contains(&self.numbers.root(g)))
             })
             .count();
