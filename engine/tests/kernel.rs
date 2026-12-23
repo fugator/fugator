@@ -220,6 +220,44 @@ fn what_no_texel_needs_is_not_read() {
     }
 }
 
+/// The same for a start value that stops the engine where a texel reads it: one of another type than its
+/// port or than a message there has, one that changes from tick to tick, and one that is another in
+/// each texel.
+#[test]
+fn a_start_value_stops_only_where_a_texel_needs_it() {
+    for (first, reader) in [
+        ("1.0", "(port i x :init 1)"),
+        ("1.0", "(control v :init 0.5)"),
+        ("1", "(control w :init k)"),
+        ("1", "(control w :init p.px.x)"),
+    ] {
+        let outcomes = |below: u32| {
+            let text = format!(
+                "(defisland i :tick 60 :out [(x Float)] (send 1.0 -> x)) (Control v) (Control w)
+                 (let [k (+ (prev k 0) 1)]
+                   (generate (vox 2 1 1) (fn [p] (if (< p.px.x {below}) {first} {reader}))))
+                 \n;; @ 1 v 3"
+            );
+            let (program, recording) = (Program::new(&text), Recording::of_block(&text, 4));
+            let with = run_on(&program, &recording, &mut StepByStep::default());
+            (run(&program, &recording), with)
+        };
+        let (without, with) = outcomes(9);
+        assert!(
+            matches!(without, Outcome::Values { .. }),
+            "{reader}: {without:?}"
+        );
+        assert_eq!(shown(&with), shown(&without), "{reader}");
+        let (without, with) = outcomes(0);
+        for outcome in [without, with] {
+            assert!(
+                matches!(outcome, Outcome::Stop { .. }),
+                "{reader}: {outcome:?}"
+            );
+        }
+    }
+}
+
 /// A step takes only values of steps before it, and the last one says what the kernel gives.
 #[test]
 fn a_step_takes_what_is_there() {

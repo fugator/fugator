@@ -148,6 +148,15 @@ impl Walk<'_, '_, '_> {
     }
 }
 
+/// The reason to stop at the first of these readers that has one.
+pub(super) fn without_a_value(readers: &[Reader]) -> Option<&'static str> {
+    let mut reasons = readers.iter().filter_map(|reader| match reader.start {
+        Some(Err(reason)) => Some(reason),
+        _ => None,
+    });
+    reasons.next()
+}
+
 /// How many events each lane has.
 pub(super) fn count(of: &Data) -> Result<Data, &'static str> {
     let Data::Events(events) = of else {
@@ -174,13 +183,18 @@ impl Builder<'_, '_, '_, '_> {
                 Err(reason) => (None, Some(Err(reason))),
             },
         };
-        let there = match (there, &start) {
-            (Some(there), _) => there,
+        let there = match (there, &init) {
+            (None, Some(init)) if self.fits(of, init)? => None,
             // Any value, for the texels that do not need it.
-            (None, Some(Err(reason))) => self.any_at(node, of)?.ok_or(*reason)?,
-            (None, _) => unreachable!("there is a value or a reason"),
+            (None, _) => self.any_at(node, of)?,
+            (there, _) => there,
         };
-        let held = self.held_outside(&there, 0, self.type_of(node))?;
+        let held = match (there, &init, &start) {
+            (Some(there), ..) => self.held_outside(&there, 0, self.type_of(node))?,
+            (None, Some(init), _) => init.clone(),
+            (None, None, Some(Err(reason))) => return Err(reason),
+            (None, None, _) => unreachable!("there is a value or a reason"),
+        };
         // Whether there are events or none, the kernel is the same.
         if of.events && start.is_none() {
             return Ok(held);
@@ -224,12 +238,25 @@ impl Builder<'_, '_, '_, '_> {
         Ok(start)
     }
 
-    /// Any value that this reader can give, as a column of one lane; none where its type says none.
+    /// Whether what this start value gives in some texel has the type of the port.
+    fn fits(&mut self, read: &Read, init: &Held) -> Result<bool, &'static str> {
+        let element = self.walk.turn.element_of(read);
+        let any = self.anything_like(init)?;
+        Ok(any.is_some_and(|any| element.holds(&any, self.walk.scoped)))
+    }
+
+    /// Any value that this reader can give, as a column of one lane; none where nobody knows its type.
     fn any_at(&mut self, node: usize, read: &Read) -> Result<Option<Data>, &'static str> {
-        match self.type_of(node) {
-            _ if read.events => Ok(Some(Data::Events(vec![Vec::new()]))),
-            Type::Of(of) => self.anything(of, 0),
-            _ => Ok(None),
+        if read.events {
+            return Ok(Some(Data::Events(vec![Vec::new()])));
+        }
+        match (
+            self.walk.turn.element_of(read).declared(),
+            self.type_of(node),
+        ) {
+            (Some(of), _) => self.anything(&of, 0),
+            (None, Type::Of(of)) => self.anything(of, 0),
+            (None, _) => Ok(None),
         }
     }
 

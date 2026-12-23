@@ -692,6 +692,12 @@ impl Turn<'_> {
         Ok(Some(Column::new(events, active.to_vec())))
     }
 
+    /// The type of the port that this reader reads.
+    pub(crate) fn element_of(&self, read: &Read) -> Element {
+        let output = read.output.expect("the checker saw the output");
+        self.elements[output].0
+    }
+
     /// A start value has the type of its port (PORT-17).
     pub(crate) fn starts_with(
         &self,

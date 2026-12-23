@@ -128,7 +128,8 @@ impl Builder<'_, '_, '_, '_> {
         Ok(Some(self.walk.data_of(held, &self.strangers, parts, 1)))
     }
 
-    /// The marks of all that was computed on the way to this value.
+    /// The marks of all that was computed on the way to this value, but for the branches that no texel
+    /// takes on it.
     pub(super) fn marks_behind(&self, held: &Held) -> Vec<usize> {
         let (mut todo, mut parts) = (Vec::new(), vec![held]);
         while let Some(held) = parts.pop() {
@@ -149,7 +150,14 @@ impl Builder<'_, '_, '_, '_> {
                     if let Step::Mark = of {
                         marks.push(step);
                     }
-                    todo.extend(of.takes().into_iter().map(|(step, _)| step));
+                    let taken = of.takes().into_iter().filter(|&(_, under)| {
+                        let not_taken = |(condition, holds): (usize, bool)| {
+                            let known = self.known(condition);
+                            matches!(known, Some(Data::Bool(is)) if is[0] != holds)
+                        };
+                        !under.is_some_and(not_taken)
+                    });
+                    todo.extend(taken.map(|(step, _)| step));
                 }
                 _ => {}
             }

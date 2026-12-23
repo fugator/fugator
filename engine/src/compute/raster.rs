@@ -10,7 +10,7 @@ use super::function::APPLIED;
 use super::instances::Callee;
 use super::kernel::{Built, Ready};
 use super::lifted::texels_of;
-use super::{Task, Walk};
+use super::{Task, Walk, port};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster, TexelPlace};
 use crate::kernel::{self, Field, Outside, Refusal};
@@ -309,7 +309,8 @@ impl<'t> Walk<'t, '_, '_> {
         let device = self.turn.device.as_mut().expect("there is one");
         let texels = device.texels(&ready.kernel, size.sides(), outside);
         let texels = texels.map_err(|refusal| match refusal {
-            Refusal::NotFinite => NON_FINITE,
+            // That may come of the value that stands for what a reader does not give.
+            Refusal::NotFinite => port::without_a_value(&ready.readers).unwrap_or(NON_FINITE),
             Refusal::TooLarge => LARGE,
         });
         let texels = texels?.into_iter().map(|texels| {
