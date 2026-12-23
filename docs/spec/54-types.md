@@ -325,7 +325,7 @@ def mismatch(want, got, code):
     if code != 'E-TYP-09':
         return code
     want, got = resolved(want), resolved(got)
-    many = ('List', 'Pool')
+    many = ('List', 'Pool', 'Events')
     if isinstance(want, Con) and want.name in many and not (isinstance(got, Con) and got.name in many):
         return 'E-TYP-07'
     if isinstance(got, Con) and got.name in many and not (isinstance(want, Con) and want.name in many):

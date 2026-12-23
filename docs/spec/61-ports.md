@@ -387,11 +387,18 @@ Ebenso, wo die Events in einer Liste stecken:
 (f [(port takt e)])
 ```
 
-An jeder anderen Stelle ist es der Typfehler, der dort sonst gilt, etwa in einer Rechnung:
+An jeder anderen Stelle ist es der Typfehler, der dort sonst gilt. Wo ein Element erwartet wird, ist es der einer Sammlung ([[COLL-03]]), denn kern 5.1 führt Events unter den Sammlungen:
 
-```fuga finding=E-TYP-09@2
+```fuga finding=E-TYP-06@2
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (+ (port takt e) 1)
+```
+
+Ebenso an den Zweigen eines `if`:
+
+```fuga finding=E-TYP-06@2
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [n (if (< 1 2) 1.0 (port takt e))] n)
 ```
 
 Was sonst mit Events geschieht, sagt das Modell noch nicht, und es hält am selben Kasten an: als Ziel von `append`, das [[COLL-23]] nur für Liste, `Seq` und Pool nennt, auch wo ein `for-each` über Events wieder Events gibt ([[EACH-03]]), in `filter` und `bounded` und als Element einer Liste:
