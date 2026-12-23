@@ -23,7 +23,10 @@ Each changed model runs in its own process with a time limit, because a changed
 loop may never end: TIMES times as long as the unchanged model took to load and run
 all examples at the start of the same run, and at least --least seconds, LEAST if it
 is not given (ADR-0101). A change that runs into it counts as noticed, and the report
-says how many did. Standard library only; nothing is written to disk.
+says how many did. On Linux, as at GitHub, it may also take no more than MOST bytes of
+memory, because a changed loop may grow without end and take the whole machine with
+it: a change that wants more counts as noticed too, and the report says how many did
+(ADR-0139). Standard library only; nothing is written to disk.
 
 First the unchanged model runs once and notes, for each line of a note, the first
 example of each chapter that reaches it (ADR-0081). A change then runs the examples
@@ -52,6 +55,11 @@ import time                                  # noqa: E402
 from concurrent.futures import ThreadPoolExecutor    # noqa: E402
 from pathlib import Path                     # noqa: E402
 
+if sys.platform.startswith('linux'):
+    import resource                          # noqa: E402
+else:                                        # Windows has none, and macOS takes no such limit
+    resource = None
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import spec as tool                          # noqa: E402
 
@@ -61,6 +69,7 @@ ARITH = {ast.Add: ast.Sub, ast.Sub: ast.Add, ast.Mult: ast.Add}
 PASS = ('ok', 'no expectation')
 TIMES = 4                                    # a change may run this many times as long as the unchanged model (ADR-0101)
 LEAST = 30                                   # and at least this many seconds
+MOST = 10**9                                 # and take this many bytes of memory (ADR-0139)
 
 
 def variants(node):
@@ -442,16 +451,26 @@ def touched(vault, base):
 
 def run_one(vault, name, wanted, start):
     """Exit code 0: nobody noticed. 1: the loading or an example from the one with the number start on noticed; the
-    examples after the first that notices do not run."""
+    examples after the first that notices do not run. A change that wants more than MOST bytes is noticed by that, whether
+    the model or the tool meets the MemoryError, and its line says so."""
+    if resource:
+        most = resource.getrlimit(resource.RLIMIT_AS)[1]                         # a smaller limit set from outside holds
+        resource.setrlimit(resource.RLIMIT_AS, (MOST if most == resource.RLIM_INFINITY else min(MOST, most), most))
     model = tool.Spec(vault)
     target = model.notes[name]
     tree, done = changed_tree(target, wanted)
     original = tool.python_tree
     tool.python_tree = lambda note: tree if note is target else original(note)
-    model.load()
-    noticed = bool(model.problems) or any(model.run_example(n, b)[0] not in PASS for n, b in model.examples()[start:])
-    print(f'{done[0]}\t{done[1]}')
-    return 1 if noticed else 0
+    try:
+        model.load()
+        seen = (model.run_example(n, b) for n, b in model.examples()[start:])
+        why = str(model.problems) if model.problems else next((detail for verdict, detail in seen if verdict not in PASS), None)
+    except MemoryError:
+        why = 'MemoryError'
+    if resource:                                     # what the change took may still be there, and the line needs room
+        resource.setrlimit(resource.RLIMIT_AS, (most, most))
+    print('?\twants too much memory' if 'MemoryError' in (why or '') else f'{done[0]}\t{done[1]}')
+    return 0 if why is None else 1
 
 
 def main(argv):
@@ -538,6 +557,7 @@ def main(argv):
         results = list(pool.map(work, jobs))
     alive = [(note, where) for note, where, verdict in results if verdict == 'survived']
     endless = sum(1 for _, where, _ in results if where.endswith('\tdoes not end'))
+    large = sum(1 for _, where, _ in results if where.endswith('\twants too much memory'))
     if parts > 1:
         print(f'Part {part} of {parts}: {len(jobs)} of the {len(every)} changes, numbers {part}, {part + parts}, {part + 2 * parts} and so on')
     print(made)
@@ -546,6 +566,8 @@ def main(argv):
     print(f'Chapters to start at: {len(points) - refused} of {len(points)}; the others go another way or fail without the examples before them')
     print(f'Time limit: {limit:.0f} s per change, {TIMES} times the {took:.0f} s the unchanged model took, at least {least:g}; '
           f'{endless} changes ran into it and count as noticed')
+    print(f'Memory limit: {MOST // 10**6} MB per change; {large} changes wanted more and count as noticed' if resource else
+          'Memory limit: none, only Linux has one')
     for note, where in alive:
         line, text = where.split('\t')
         print(f'  SURVIVED {note.path.name}:{line} {text}')
