@@ -27,6 +27,7 @@ use super::instances::{TOP, Types};
 use super::literal::literal;
 use super::loops::{Fact, Making, OverNothing};
 use super::outside::Type;
+use super::pooled::{Elements, State};
 use super::{Task, Walk, collections, operators, time};
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Raster};
@@ -98,22 +99,34 @@ pub(super) enum Around {
 
 /// The context of `(entered?)` in a body: that of the function it computes (FN-04, DEFOP-17).
 #[derive(Clone, Copy)]
-enum Entered {
+pub(super) enum Entered {
     /// The branch and the `every-when` on the CPU, each with its instance and the lane there.
     Outside([Option<(Key, usize)>; 2]),
-    /// A branch that each texel takes or not. No program reads one: that would be state.
+    /// This context in a body, and this `every-when` in it whose body that reads it (ENTER-08): what a
+    /// branch was in the tick before is state, which only the body for the elements of a pool has.
+    In(At, Option<At>),
+    /// None that something reads.
     Inside,
+}
+
+/// The `every-when` in whose body something stands, so that its runs are the ticks there (EVERY-07).
+#[derive(Clone, Copy)]
+pub(super) enum Slower {
+    /// On the CPU, with the lane there.
+    Outside(Key, usize),
+    /// In a body.
+    Inside(At),
 }
 
 /// A function: the `fn` or `defop` that is its code, what its type variables stand for, where it
 /// stands, and the context there.
 #[derive(Clone)]
 pub(super) struct Callee {
-    base: usize,
-    types: Rc<Types>,
-    around: Around,
-    entered: Entered,
-    pub(super) slower: Option<(Key, usize)>,
+    pub(super) base: usize,
+    pub(super) types: Rc<Types>,
+    pub(super) around: Around,
+    pub(super) entered: Entered,
+    pub(super) slower: Option<Slower>,
 }
 
 /// A body that is written out: that of the delegate, or that of a call.
@@ -122,9 +135,10 @@ pub(super) struct Body {
     pub(super) code: Range<usize>,
     types: Rc<Types>,
     pub(super) around: Around,
-    entered: Entered,
-    /// The `every-when` around it whose runs are its ticks, and the lane there (EVERY-07).
-    pub(super) slower: Option<(Key, usize)>,
+    pub(super) entered: Entered,
+    pub(super) slower: Option<Slower>,
+    /// Where it has state for each element of a pool; none for any other body.
+    pub(super) state: Option<State>,
     /// What its nodes give, as far as they are there.
     held: BTreeMap<usize, Held>,
     /// For each call in it the body that it calls.
@@ -137,10 +151,23 @@ pub(super) struct Body {
 
 /// A branch of a `match` that a texel can take.
 #[derive(Clone, Copy)]
-struct Branch {
+pub(super) struct Branch {
+    pub(super) branch: usize,
     /// The step that says whether the pattern fits, none where it always does.
-    fits: Option<usize>,
+    pub(super) fits: Option<usize>,
     expression: usize,
+}
+
+impl Body {
+    /// Whether it is known what this node gives.
+    pub(super) fn is_there(&self, node: usize) -> bool {
+        self.held.contains_key(&node)
+    }
+
+    /// The branches of this `match` that a texel can take.
+    pub(super) fn taken(&self, node: usize) -> &[Branch] {
+        self.branches.get(&node).map_or(&[], |branches| branches)
+    }
 }
 
 pub(super) struct Builder<'w, 't, 'a, 'r> {
@@ -171,6 +198,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) needs: Vec<Task>,
     /// How many parts it has looked at ([`MOST_PARTS`]).
     parts: usize,
+    /// Where its texels are the elements of a pool: which ones, and what of their state it reads.
+    pub(super) elements: Option<Elements<'w>>,
 }
 
 /// The steps of the kernel that no loop repeats, or those of a round of a loop.
@@ -199,7 +228,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         if !builder.needs.is_empty() {
             return Ok(Built::Needs(builder.needs));
         }
-        builder.ready(texel?).map(Built::Kernel)
+        builder.ready(vec![texel?]).map(Built::Kernel)
     }
 
     /// The kernel of an operator over these arguments, some of which are rasters in this lane.
@@ -213,7 +242,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         let args = builder.texels_at(args, lane)?;
         let texel = builder.operator(op, &args)?;
         let texel = builder.number(&texel)?;
-        builder.ready(texel)
+        builder.ready(vec![texel])
     }
 
     /// The kernel of a `select` over a condition and two sides. Both sides are there already, so to
@@ -227,7 +256,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         let args = builder.texels_at(args, lane)?;
         let [condition, a, b] = [0, 1, 2].map(|k| builder.number(&args[k]));
         let texel = builder.push(Step::If(condition?, a?, b?))?;
-        builder.ready(texel)
+        builder.ready(vec![texel])
     }
 
     /// The kernel of the operator that this call takes, lifted over these arguments.
@@ -248,11 +277,11 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             // It captures nothing, and without state it reads no other context (GPU-31).
             around: Around::Outside(TOP, 0),
             entered: Entered::Inside,
-            slower: slower.map(|(every, lanes)| (every, lanes[lane])),
+            slower: slower.map(|(every, lanes)| Slower::Outside(every, lanes[lane])),
         };
         let texel = builder.value_of(callee, args)?;
         let texel = builder.number(&texel)?;
-        builder.ready(texel)
+        builder.ready(vec![texel])
     }
 
     /// Counts the steps that so many texels make on a device.
@@ -278,13 +307,13 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
             types: Rc::new(callee.types),
             around: Around::Outside(of.origin.instance, of.lane),
             entered: Entered::Outside(context.map(|of| of.map(|(key, lanes)| (key, lanes[0])))),
-            slower: callee.slower.map(|(key, lanes)| (key, lanes[0])),
+            slower: (callee.slower).map(|(key, lanes)| Slower::Outside(key, lanes[0])),
         })
     }
 }
 
 impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
-    fn new(walk: &'w Walk<'t, 'a, 'r>) -> Self {
+    pub(super) fn new(walk: &'w Walk<'t, 'a, 'r>) -> Self {
         Builder {
             walk,
             bodies: Vec::new(),
@@ -304,6 +333,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             names: BTreeMap::new(),
             needs: Vec::new(),
             parts: 0,
+            elements: None,
         }
     }
 
@@ -316,12 +346,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
     }
 
-    /// The kernel whose texel this step gives: as the last one.
-    fn ready(mut self, texel: usize) -> Result<Ready, &'static str> {
+    /// The kernel that gives the values of these steps for each texel.
+    pub(super) fn ready(mut self, gives: Vec<usize>) -> Result<Ready, &'static str> {
         self.round = 0;
-        if self.rounds[0].order.last() != Some(&texel) {
-            self.push(Step::With(texel, Vec::new()))?;
-        }
+        self.push(Step::Give(gives))?;
         // From here on a step has the number of its place.
         let order = std::mem::take(&mut self.rounds[0].order);
         let mut place = vec![usize::MAX; self.steps.len()];
@@ -582,7 +610,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 true => None,
                 false => Some(self.all(fits)?),
             };
-            taken.push(Branch { fits, expression });
+            taken.push(Branch {
+                branch,
+                fits,
+                expression,
+            });
             if fits.is_none() {
                 break;
             }
@@ -592,7 +624,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
 
     /// Finds out what this node gives, and before it what it needs. The walk keeps its own stack: no
     /// program makes it recurse (ADR-0053 sentence 5).
-    fn walk_through(&mut self, last: At) -> Result<(), &'static str> {
+    pub(super) fn walk_through(&mut self, last: At) -> Result<(), &'static str> {
         let mut todo = vec![last];
         while let Some(&at) = todo.last() {
             if self.held(at).is_some() {
@@ -707,21 +739,41 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::SizeOf(of) | Role::Rel(of) => here(&[*of]),
             Role::Vox(sides) => here(sides),
             Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
-            // The start value only where no value is held (PREV-06).
+            Role::EveryWhen {
+                condition,
+                body: last,
+                ..
+            } => {
+                let mut nodes = vec![*condition];
+                nodes.extend(last.last());
+                here(&nodes)
+            }
             Role::Prev {
-                target: Target::Name(used),
+                target,
                 start: Some(start),
                 delay: None,
-            } if self.cell(body, *used).is_none() => here(&[*start]),
+            } => match *target {
+                // The start value only where no value is held (PREV-06).
+                Target::Name(used) => match self.cell_owner(body, used) {
+                    (Around::Outside(..), _) if self.cell(body, used).is_some() => Vec::new(),
+                    _ => here(&[*start]),
+                },
+                Target::Expression(of) | Target::Given(of) => here(&[of, *start]),
+            },
             _ => Vec::new(),
         }
     }
 
+    /// Where the cell of a name lies, and the name.
+    fn cell_owner(&self, body: usize, used: usize) -> (Around, usize) {
+        let name = self.walk.scoped.bindings[self.walk.scoped.uses[used].binding].name;
+        (self.owner(body, name), name)
+    }
+
     /// The cell of a name outside the delegate, and the lane in it, where a value is held.
     fn cell(&self, body: usize, used: usize) -> Option<(&'w Data, usize)> {
-        let name = self.walk.scoped.bindings[self.walk.scoped.uses[used].binding].name;
-        let Around::Outside(instance, lane) = self.owner(body, name) else {
-            unreachable!("no state arises in a GPU body (RASTER-14)")
+        let (Around::Outside(instance, lane), name) = self.cell_owner(body, used) else {
+            return None;
         };
         let cell = self.walk.cells.values.get(&(instance, name))?;
         // An element of a `for-each` that is new has no lane there yet.
@@ -774,7 +826,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let eager = self.steps_of(body, &self.eager(bound));
                 self.with(self.given((body, last)), eager)?
             }
-            // No state arises in it that it could take away.
+            // What state it takes away, a cell in it asks.
             Role::ResetWhen {
                 condition,
                 body: last,
@@ -793,8 +845,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let condition = self.number(&condition)?;
                 self.either(condition, &then, &otherwise)?
             }
-            // Without a `:time`, which no GPU body has, an `xfade` gives the value of one branch (FADE-06,
-            // FADE-17).
+            // The weights that it keeps no kernel knows yet.
+            Role::Fade { time: Some(_), .. } => return Err(NO_KERNEL),
+            // Without a `:time` an `xfade` gives the value of one branch (FADE-06, FADE-17).
             Role::Match { value, branches }
             | Role::Fade {
                 value, branches, ..
@@ -811,7 +864,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 // The checker passes only a `match` whose last branch fits where no other does.
                 let last = taken.next().ok_or(NO_KERNEL)?;
                 let mut held = self.given((body, last.expression));
-                for Branch { fits, expression } in taken {
+                for Branch {
+                    fits, expression, ..
+                } in taken
+                {
                     let fits = fits.expect("another branch comes after it");
                     let branch = self.given((body, expression));
                     held = self.either(fits, &branch, &held)?;
@@ -831,11 +887,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let fields = fields.collect();
                 self.record(names, fields)?
             }
-            Role::Case { case, parts, .. } => {
+            Role::Case { of, case, parts } => {
                 let parts = parts.iter().map(|&part| self.given((body, part)));
                 let payload: Vec<Held> = parts.collect();
                 let number = self.push(Step::Literal(number_of(*case)))?;
-                self.case(number, vec![(*case, payload)])?
+                let names = &walk.scoped.types[*of].names;
+                self.case(names, number, vec![(*case, payload)])?
             }
             Role::With { record, values, .. } => {
                 let held = self.given((body, *record));
@@ -913,13 +970,17 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.computed_before(&args, &mut |_, args| time::apply(*timed, args, &[true]))?
             }
             Role::Moment(moment) => self.moment(at, *moment)?,
-            Role::Fn { branch, .. } => {
+            Role::Fn { branch, reader, .. } => {
                 let code = (node, Types::default());
-                What::Function(self.inside(at, code, *branch)).into()
+                What::Function(self.inside(at, code, (*branch, *reader))).into()
             }
-            Role::Bare { defop, branch, .. } => {
+            Role::Bare {
+                defop,
+                branch,
+                reader,
+            } => {
                 let code = self.code_of_an_operator(body, node, *defop)?;
-                What::Function(self.inside(at, code, *branch)).into()
+                What::Function(self.inside(at, code, (*branch, *reader))).into()
             }
             Role::Apply(used) => {
                 let function = self.read(body, *used, "")?;
@@ -935,23 +996,47 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 defop,
                 args,
                 branch,
-                ..
+                reader,
             } => {
                 let code = self.code_of_an_operator(body, node, *defop)?;
-                let callee = self.inside(at, code, *branch);
+                let callee = self.inside(at, code, (*branch, *reader));
                 let given: Vec<Held> = args.iter().map(|&k| self.given((body, k))).collect();
                 no_raster(&given)?;
                 return self.called(at, callee, None, args);
             }
             Role::Prev {
-                target: Target::Name(used),
+                target,
                 start: Some(start),
                 delay: None,
-            } => match self.cell(body, *used) {
-                Some((data, lane)) => self.held_outside(data, lane, self.type_of(node))?,
-                None => self.given((body, *start)),
+            } => match *target {
+                Target::Name(used) => match self.cell_owner(body, used) {
+                    (Around::Body(owner), name) => {
+                        let start = self.given((body, *start));
+                        self.looks_back((owner, name), &start)?
+                    }
+                    _ => match self.cell(body, used) {
+                        Some((data, lane)) => self.held_outside(data, lane, self.type_of(node))?,
+                        None => self.given((body, *start)),
+                    },
+                },
+                Target::Expression(of) | Target::Given(of) => {
+                    let [of, start] = [of, *start].map(|k| self.given((body, k)));
+                    let last = self.looks_back(at, &start)?;
+                    self.with(last, of.step)?
+                }
             },
-            Role::Entered { branch: None, .. } => match self.bodies[body].entered {
+            Role::EveryWhen {
+                condition,
+                body: last,
+                ..
+            } => {
+                let last = *last.last().expect("a body has an expression");
+                let [condition, value] = [*condition, last].map(|k| self.given((body, k)));
+                self.every_when(at, &condition, &value)?
+            }
+            Role::Pulse(n) => self.pulse(at, *n)?,
+            Role::Entered { branch, reader } => match self.context(body, *branch, *reader) {
+                Entered::In(context, reader) => self.entered(context, reader)?,
                 Entered::Outside(context) => {
                     let entered = match context {
                         [_, Some((reader, lane))] => walk.since[&reader][lane],
@@ -1112,6 +1197,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
         let given = args.iter().map(|&k| self.given((body, k))).collect();
         let callee = self.body(of, given)?;
+        // The value of a `fn` has no state (FN-02).
+        if let Role::Call { .. } = self.walk.scoped.roles[node] {
+            self.bodies[callee].state = self.state_of_a_call((body, node));
+        }
         self.bodies[body].called.insert(node, callee);
         Ok(None)
     }
@@ -1127,17 +1216,37 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         steps
     }
 
-    /// A function that stands at this node, in this branch of an `if` there.
-    fn inside(&self, at: At, (base, types): (usize, Types), branch: Option<usize>) -> Callee {
+    /// The context of what stands in this branch of an `if` and in the body of this `every-when`, as
+    /// `Walk::context`.
+    fn context(&self, body: usize, branch: Option<usize>, reader: Option<usize>) -> Entered {
+        let own = |node: usize| match self.owner(body, node) {
+            Around::Body(owner) => Some((owner, node)),
+            Around::Outside(..) => None,
+        };
+        match (branch, self.bodies[body].entered, reader) {
+            (Some(branch), _, reader) => match own(branch) {
+                Some(context) => Entered::In(context, reader.and_then(own)),
+                None => Entered::Inside,
+            },
+            (None, entered, None) => entered,
+            (None, Entered::In(context, _), Some(reader)) => Entered::In(context, own(reader)),
+            _ => Entered::Inside,
+        }
+    }
+
+    /// A function that stands at this node, in this branch of an `if` and this `every-when` there.
+    fn inside(
+        &self,
+        at: At,
+        (base, types): (usize, Types),
+        (branch, reader): (Option<usize>, Option<usize>),
+    ) -> Callee {
         let (body, _) = at;
         Callee {
             base,
             types: Rc::new(types),
             around: Around::Body(body),
-            entered: match branch {
-                Some(_) => Entered::Inside,
-                None => self.bodies[body].entered,
-            },
+            entered: self.context(body, branch, reader),
             slower: self.slower(at),
         }
     }
@@ -1184,6 +1293,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             around: of.around,
             entered: of.entered,
             slower: of.slower,
+            state: None,
             held: params.zip(given).collect(),
             called: BTreeMap::new(),
             branches: BTreeMap::new(),

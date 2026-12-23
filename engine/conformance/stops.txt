@@ -31,7 +31,7 @@ findings on calls of the library #440
 library #326
 types of rasters #361
 findings on GPU bodies #449
-pools, random numbers and events in a GPU body #394
+random numbers and events in a GPU body #501
 draw #327
 camera #327
 fault of the model #471

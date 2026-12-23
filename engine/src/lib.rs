@@ -280,8 +280,8 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
 }
 
 /// The same, where the device computes the texels of every raster: of a `generate`, and of what is
-/// lifted. What it cannot compute stops the program with a reason; nothing goes back to the CPU by
-/// itself (GPU-09).
+/// lifted; and the body of a `for-each` over a pool on the GPU for its elements. What it cannot
+/// compute stops the program with a reason; nothing goes back to the CPU by itself (GPU-09).
 pub fn run_on(
     program: &Program<'_>,
     recording: &Recording,

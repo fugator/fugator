@@ -2,34 +2,14 @@
 //! a device (`src/kernel.rs`): computed step by step it gives what the engine gives without a device.
 //! What that is, is not stated here (AGENTS.md rule 30).
 
+#[path = "shared/device.rs"]
+mod device;
 #[path = "shared/rasters.rs"]
 mod rasters;
 
-use fugator::kernel::{Device, Kernel, Outside, Refusal};
-use fugator::{Outcome, Program, Recording, Texels, run, run_on};
-
-/// Computes the steps of a kernel on the CPU, texel by texel.
-#[derive(Default)]
-struct StepByStep {
-    kernels: Vec<Kernel>,
-}
-
-impl Device for StepByStep {
-    fn texels(
-        &mut self,
-        kernel: &Kernel,
-        sides: &[u32],
-        outside: Outside<'_>,
-    ) -> Result<Texels, Refusal> {
-        self.kernels.push(kernel.clone());
-        let all = sides.iter().map(|&side| side as usize).product();
-        let traced = kernel.trace(sides, outside, 0..all);
-        match traced.not_finite.contains(&true) {
-            true => Err(Refusal::NotFinite),
-            false => Ok(traced.texels),
-        }
-    }
-}
+use device::StepByStep;
+use fugator::kernel::Kernel;
+use fugator::{Outcome, Program, Recording, run, run_on};
 
 /// The bits of an outcome: two that look alike are the same, also 0.0 and -0.0.
 fn shown(outcome: &Outcome) -> String {
@@ -159,7 +139,7 @@ fn what_first_comes_up_later_has_the_kernel_of_the_first_tick() {
     }
 }
 
-/// A step takes only values of steps before it, and the last one is the texel.
+/// A step takes only values of steps before it, and the last one says what the kernel gives.
 #[test]
 fn a_step_takes_what_is_there() {
     let recording = Recording::ticks(2);

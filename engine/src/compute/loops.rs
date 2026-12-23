@@ -81,8 +81,9 @@ pub(super) struct Source {
 enum Of {
     /// Its place: a `range`.
     Place,
-    /// What stands there in a list from outside.
-    Outside(Rc<Shape>),
+    /// What stands there in a list from outside, or in a pool, with the raster of the numbers of its
+    /// places.
+    Outside(Rc<Shape>, Option<usize>),
 }
 
 /// An element in a round.
@@ -93,6 +94,9 @@ struct Element {
     is_there: Option<usize>,
     /// The step of its place among those that are there, once something asks for it.
     place: Option<usize>,
+    /// The step of the number of the place where it stands in a pool, none for that of a list: that is
+    /// its index (COLL-17).
+    in_a_pool: Option<usize>,
 }
 
 /// A loop that is being written.
@@ -182,6 +186,7 @@ impl From<Held> for Element {
             held,
             is_there: None,
             place: None,
+            in_a_pool: None,
         }
     }
 }
@@ -211,7 +216,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
         // What nothing computes for each element ends there.
         if let [Move::Source(of)] = &list.moves[..] {
             let length = self.at_most(of.length, Some(most))?;
-            return Ok(source(of.of.clone(), length));
+            // It gives a list, also of a pool.
+            let of = match &of.of {
+                Of::Place => Of::Place,
+                Of::Outside(shape, _) => Of::Outside(Rc::clone(shape), None),
+            };
+            return Ok(source(of, length));
         }
         let mut moves = list.moves.clone();
         moves.push(Move::Bounded(most));
@@ -540,9 +550,17 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.state_of(&mut making, Scalar::Int(0))?;
         making.does = match does {
             Does::Step(mut stepping) => {
-                let Some(leaves) = self.leaves(&stepping.first)? else {
+                self.round = making.around;
+                let leaves = self.leaves_that_count(&stepping.first, None)?;
+                let Some((mut leaves, more)) = leaves else {
                     return Ok(None);
                 };
+                if let Some(first) = leaves.first_mut()
+                    && !more.is_empty()
+                {
+                    *first = self.push(Step::With(*first, more))?;
+                }
+                self.round = making.round;
                 let mut states = Vec::new();
                 for leaf in leaves {
                     states.push(self.state(&mut making, leaf)?);
@@ -629,6 +647,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     let [a, b] = &elements[..] else {
                         unreachable!("it chooses between two")
                     };
+                    let in_a_pool = match (a.in_a_pool, b.in_a_pool) {
+                        (Some(x), Some(y)) => Some(self.push(Step::If(condition, x, y))?),
+                        _ => None,
+                    };
                     let is_there = match (a.is_there, b.is_there) {
                         (Some(x), Some(y)) => Some(self.push(Step::If(condition, x, y))?),
                         (None, None) => None,
@@ -642,6 +664,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                         held: self.either(condition, &a.held, &b.held)?,
                         is_there,
                         place,
+                        in_a_pool,
                     });
                 }
                 Move::Bounded(most) => {
@@ -649,6 +672,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     let place = self.place_of(&mut making, &mut element)?;
                     let inside = self.push(Step::Call(Op::Less, vec![place, most]))?;
                     element.is_there = Some(self.both(element.is_there, inside)?);
+                    element.in_a_pool = None;
                     making.elements.push(element);
                 }
                 Move::Filter(keep) => {
@@ -671,11 +695,15 @@ impl<'t> Builder<'_, 't, '_, '_> {
                         held: What::Unknown.into(),
                         is_there,
                         place: elements[0].place,
+                        in_a_pool: elements[0].in_a_pool,
                     };
                     let mut given: Vec<Held> = elements.into_iter().map(|of| of.held).collect();
                     let (index, key) = self.index_and_key(of);
                     if index {
-                        let place = self.place_of(&mut making, &mut element)?;
+                        let place = match element.in_a_pool {
+                            Some(place) => place,
+                            None => self.place_of(&mut making, &mut element)?,
+                        };
                         given.push(Held::of_step(place));
                     }
                     let body = self.body_of_each(of, given)?;
@@ -724,14 +752,18 @@ impl<'t> Builder<'_, 't, '_, '_> {
             true => None,
             false => Some(self.push(Step::Call(Op::Less, vec![at, of.length]))?),
         };
-        let held = match &of.of {
-            Of::Place => Held::of_step(at),
-            Of::Outside(shape) => self.element_at(shape, at)?,
+        let (held, places) = match &of.of {
+            Of::Place => (Held::of_step(at), None),
+            Of::Outside(shape, places) => (self.element_at(shape, at)?, *places),
         };
+        let in_a_pool = places
+            .map(|places| self.number_at(places, at))
+            .transpose()?;
         Ok(Element {
             held,
             is_there,
             place: Some(at),
+            in_a_pool,
         })
     }
 
@@ -870,8 +902,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 _ => unreachable!("a loop begins there"),
             },
             // They give no value.
-            Step::Loop(_) | Step::While(..) | Step::Next(..) => bool,
+            Step::Loop(_) | Step::While(..) | Step::Next(..) | Step::Give(_) => bool,
         }
+    }
+
+    /// The 0 or the `false` of the type of this step.
+    pub(super) fn zero(&self, step: usize) -> Scalar {
+        self.facts[step].zero
     }
 
     fn is_a_float(&self, step: usize) -> bool {
@@ -939,11 +976,15 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.round = making.round;
         let mut as_ever = |_: &mut Self, part: &Held| Ok(part.clone());
         let wide = self.as_wide_as(next, &value, &mut as_ever)?;
-        self.also(&mut making, next.step, is_there)?;
-        let Some(leaves) = self.leaves(wide.as_ref().unwrap_or(next))? else {
+        let leaves = self.leaves_that_count(wide.as_ref().unwrap_or(next), None)?;
+        let Some((leaves, more)) = leaves else {
             self.close(&making)?;
             return Ok(Some(What::Unknown.into()));
         };
+        let more = more.into_iter().filter(|&step| Some(step) != next.step);
+        for step in next.step.into_iter().chain(more) {
+            self.also(&mut making, Some(step), is_there)?;
+        }
         // Behind the states of its value a loop may have some that count elements.
         let parts = leaves.len();
         for (state, leaf) in leaves.into_iter().enumerate() {
@@ -1110,9 +1151,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 }
 
-/// The list whose elements lie in these rasters, with a step of its length.
-pub(super) fn list_from_outside(of: Shape, length: usize) -> Held {
-    source(Of::Outside(Rc::new(of)), length)
+/// The list whose elements lie in these rasters, with a step of its length; of a pool also with the
+/// raster of the numbers of their places.
+pub(super) fn list_from_outside(of: Shape, places: Option<usize>, length: usize) -> Held {
+    source(Of::Outside(Rc::new(of), places), length)
 }
 
 fn source(of: Of, length: usize) -> Held {

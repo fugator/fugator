@@ -5,9 +5,8 @@
 
 use std::collections::BTreeSet;
 
-use super::cells::Key;
 use super::held::{Held, What};
-use super::kernel::{Around, At, Builder, NO_KERNEL};
+use super::kernel::{Around, At, Builder, NO_KERNEL, Slower};
 use super::outside::Type;
 use crate::column::Data;
 use crate::identity::words_of;
@@ -79,7 +78,8 @@ impl Builder<'_, '_, '_, '_> {
                 | Step::State(..)
                 | Step::While(..)
                 | Step::Next(..)
-                | Step::After(..) => return None,
+                | Step::After(..)
+                | Step::Give(_) => return None,
                 of => todo.extend(of.takes().into_iter().map(|(step, _)| step)),
             }
         }
@@ -92,8 +92,9 @@ impl Builder<'_, '_, '_, '_> {
             of.renumber(&place);
             of
         });
+        let last = all.len() - 1;
         let kernel = Kernel {
-            steps: steps.collect(),
+            steps: steps.chain([Step::Give(vec![last])]).collect(),
         };
         let rasters = self.rasters.iter().map(|of| Raster {
             sides: of.size.sides(),
@@ -103,8 +104,8 @@ impl Builder<'_, '_, '_, '_> {
             values: &self.outside,
             rasters: &rasters.collect::<Vec<_>>(),
         };
-        let traced = kernel.trace(&[1, 1], outside, 0..1);
-        (!traced.not_finite[0]).then_some(match traced.texels {
+        let mut traced = kernel.trace(&[1, 1], outside, 0..1);
+        (!traced.not_finite[0]).then_some(match traced.texels.pop()? {
             Texels::Int(values) => Data::Int(values),
             Texels::Float(values) => Data::Float(values),
             Texels::Bool(values) => Data::Bool(values),
@@ -123,17 +124,24 @@ impl Builder<'_, '_, '_, '_> {
 
     /// `now`, `tick-dt` or `tick-rate`.
     pub(super) fn moment(&mut self, at: At, moment: Moment) -> Result<Held, &'static str> {
-        let value = self.walk.one_moment(moment, self.slower(at))?;
+        let slower = match self.slower(at) {
+            None => None,
+            // Every element has its own.
+            Some(Slower::Inside(_)) if !matches!(moment, Moment::Now) => return Err(NO_KERNEL),
+            Some(Slower::Inside(_)) => None,
+            Some(Slower::Outside(every, lane)) => Some((every, lane)),
+        };
+        let value = self.walk.one_moment(moment, slower)?;
         self.held_outside(&value, 0, Type::Unknown)
     }
 
-    /// The innermost `every-when` in whose body a node stands, as `Walk::slower`, and the lane there.
-    pub(super) fn slower(&self, (body, node): At) -> Option<(Key, usize)> {
+    /// The innermost `every-when` in whose body a node stands, as `Walk::slower`.
+    pub(super) fn slower(&self, (body, node): At) -> Option<Slower> {
         match *self.walk.scoped.slower.get(node)? {
-            Some(every) => match self.owner(body, every) {
-                Around::Outside(instance, lane) => Some(((instance, every), lane)),
-                Around::Body(_) => unreachable!("no state arises in a GPU body (RASTER-14)"),
-            },
+            Some(every) => Some(match self.owner(body, every) {
+                Around::Outside(instance, lane) => Slower::Outside((instance, every), lane),
+                Around::Body(owner) => Slower::Inside((owner, every)),
+            }),
             None => self.bodies[body].slower,
         }
     }

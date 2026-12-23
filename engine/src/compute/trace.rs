@@ -15,8 +15,8 @@ use crate::reading;
 /// What the CPU gives in some texels, and what each of them meets on the way there.
 #[derive(Clone, Debug)]
 pub struct Traced {
-    /// The texels.
-    pub texels: Texels,
+    /// The texels, for each value that the kernel gives.
+    pub texels: Vec<Texels>,
     /// For each of them whether a `Float` that it needs is not finite.
     pub not_finite: Vec<bool>,
     /// For each of them whether a `Float` that it needs is a subnormal number.
@@ -82,16 +82,15 @@ impl Kernel {
             trace.columns[at] = Some(value);
             at += 1;
         }
-        let last = self.steps().len() - 1;
-        let (met, _) = trace.met(0, &[last], &vec![true; lanes]);
-        let texels = match &trace.column(last).data {
+        let (met, _) = trace.met(0, self.gives(), &vec![true; lanes]);
+        let texels = self.gives().iter().map(|&k| match &trace.column(k).data {
             Data::Int(values) => Texels::Int(values.clone()),
             Data::Float(values) => Texels::Float(values.clone()),
             Data::Bool(values) => Texels::Bool(values.clone()),
             _ => unreachable!("a step gives a number or a Bool"),
-        };
+        });
         Traced {
-            texels,
+            texels: texels.collect(),
             not_finite: met.not_finite,
             subnormal: met.subnormal,
         }
@@ -147,6 +146,7 @@ impl Trace<'_> {
                 }
                 Some(begin + 1)
             }
+            Step::Give(_) => Some(at + 1),
             _ => None,
         }
     }
@@ -211,7 +211,7 @@ impl Trace<'_> {
                 return self.open.last().expect("it stands in its loop").states[*k].clone();
             }
             Step::After(begin, k) => return self.ended[begin].states[*k].clone(),
-            Step::Loop(_) | Step::While(..) | Step::Next(..) => {
+            Step::Loop(_) | Step::While(..) | Step::Next(..) | Step::Give(_) => {
                 unreachable!("it gives no value")
             }
         };

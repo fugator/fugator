@@ -76,16 +76,17 @@ impl Device for Compared {
         kernel: &Kernel,
         sides: &[u32],
         outside: Outside<'_>,
-    ) -> Result<Texels, Refusal> {
+    ) -> Result<Vec<Texels>, Refusal> {
         let gpu = self.gpu.texels(kernel, sides, outside);
         if gpu == Err(Refusal::TooLarge) {
             self.too_large += 1;
             return gpu;
         }
         self.rasters += 1;
-        let given = gpu.as_ref().ok().map(bits);
+        let given: Option<Vec<Vec<u32>>> =
+            gpu.as_ref().ok().map(|all| all.iter().map(bits).collect());
         let all = sides.iter().map(|&side| side as usize).product();
-        let mut cpu: Option<Texels> = None;
+        let mut cpu: Option<Vec<Texels>> = None;
         let (mut finite, mut subnormal, mut other) = (true, 0, 0);
         for first in (0..all).step_by(AT_ONCE) {
             let traced = kernel.trace(sides, outside, first..all.min(first + AT_ONCE));
@@ -93,14 +94,24 @@ impl Device for Compared {
             let small = traced.subnormal;
             subnormal += small.iter().filter(|&&small| small).count();
             let texels = traced.texels;
-            if let Some(given) = &given {
-                let pairs = bits(&texels).into_iter().zip(&given[first..]);
-                let judged = pairs.zip(&small).filter(|&(_, &small)| !small);
-                other += judged.filter(|((cpu, gpu), _)| cpu != *gpu).count();
+            // Whether a texel has other bits in one of the values that the kernel gives for it.
+            let mut differs = vec![false; small.len()];
+            for (cpu, gpu) in texels.iter().zip(given.iter().flatten()) {
+                let pairs = bits(cpu).into_iter().zip(&gpu[first..]);
+                for (differs, (cpu, &gpu)) in differs.iter_mut().zip(pairs) {
+                    *differs |= cpu != gpu;
+                }
             }
+            let judged = differs.iter().zip(&small);
+            other += judged
+                .filter(|&(&differs, &small)| differs && !small)
+                .count();
             match &mut cpu {
                 None => cpu = Some(texels),
-                Some(cpu) => append(cpu, &texels),
+                Some(cpu) => {
+                    let all = cpu.iter_mut().zip(&texels);
+                    all.for_each(|(cpu, texels)| append(cpu, texels));
+                }
             }
         }
         match (finite, gpu.is_ok()) {

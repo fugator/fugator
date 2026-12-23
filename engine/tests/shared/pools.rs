@@ -7,6 +7,8 @@ const DEFINED: &str = "(defrecord Dot (x Float) (n Int) (up Bool))
 (defop risen [(d Dot)] -> Dot (with d :x (+ d.x 0.25) :up (not d.up)))
 (defop summed [(x Float)] -> Float (let [s (+ (prev s 0.0) x)] s))
 (defop signed [(up Bool) (n Int)] -> Int (if up n (- n)))
+(defenum Mood (Calm) (Up Float) (Turn Int Dot))
+(defop ticks [(k Int)] -> Int (let [n (+ (prev n 0) 1)] (if (= (mod n k) 0) 0 n)))
 ";
 
 /// Names that every program binds beside its pools: the tick, a `Float` that changes, a list whose
@@ -43,6 +45,27 @@ const OF_FLOATS: &[&str] = &[
     "(< x h)",
     "(+ i (if (< x h) 1 0))",
     "(Dot :x x :n i :up (< x h))",
+    "(prev (* x h) 0.5)",
+    "(every-when (= (mod t 2) 0) (+ x h))",
+    "(every 3 (let [n (+ (prev n 0) 1)] n))",
+    "(every-when (= (mod t 3) i) (if (entered?) 1 (ticks 2)))",
+    "(if (entered?) h (* 0.5 x))",
+    "(if (< (mod t 4) 2) (if (entered?) 7 (ticks 5)) (let [n (- (prev n 0) 2)] n))",
+    "(if (< x h) (every 2 (if (entered?) t (ticks 4))) 0)",
+    "(reset-when (= (mod t 4) i) (summed x))",
+    "(reset-when (< x h) (if (entered?) x (summed x)))",
+    "(let [low (if (< x h) :low :high)] (if (= low (prev low :low)) (ticks 9) 0))",
+    "(let [m (match (prev m (Calm))
+               ((Calm) (Up x))
+               ((Up y) (if (< y h) (Calm) (Turn i (Dot :x h :n t :up true))))
+               ((Turn k d) (if (< k t) (Up d.x) (Calm))))]
+       (match m ((Calm) 0.0) ((Up y) y) ((Turn k d) (+ d.x (float k)))))",
+    "(match (iterate (Calm) 3 (fn [m k] (if (< i 1) (Calm) (Up (/ x (float i))))))
+       ((Calm) h) ((Up y) y) ((Turn k d) d.x))",
+    "(xfade (if (< x h) (Calm) (Up x))
+       ((Calm) (float (ticks 9))) ((Up y) (if (entered?) 1.0 y)) ((Turn k d) d.x))",
+    "(xfade (if (< x h) (Calm) (Up x)) :inactive :reset
+       ((Calm) (float (ticks 9))) ((Up y) (summed y)) ((Turn k d) d.x))",
 ];
 
 /// Bodies of a `for-each` over `dots`, whose element is `d`.
@@ -79,6 +102,19 @@ const WHOLE: &[&str] = &[
     "(filter dots (fn [d] d.up))",
     "(append (filter ns (fn [n] (= (mod n 2) 0))) some)",
     "(sum (for-each [d (filter dots (fn [d] (not d.up)))] (* d.x 0.5)))",
+    "(if (< (mod t 4) 2) (for-each [x born] (+ x (prev x 0.0))) born)",
+    "(reset-when (= (mod t 3) 2) (for-each [x born] (summed x)))",
+    "(every-when (= (mod t 2) 0) (for-each [n ring] (+ n (ticks 5))))",
+];
+
+/// What reads a pool for each texel of a raster.
+const IN_A_RASTER: &[&str] = &[
+    "(sum xs)",
+    "(max-of xs :else p.uvw.x)",
+    "(max-of ring :else p.px.x)",
+    "(+ (count born) p.px.x)",
+    "(count (filter dots (fn [d] (if d.up true (< p.uvw.x 0.5)))))",
+    "(min-of (for-each [x (if (< p.px.x 1) xs born) :index i] (+ x (float i))) :else 0.5)",
 ];
 
 /// Every program with its pools on this side: `""` or `":domain :gpu"` for the GPU, `":domain :cpu"`
@@ -92,6 +128,17 @@ pub fn programs(side: &str) -> impl Iterator<Item = String> {
     let floats = over("x xs :index i", OF_FLOATS).chain(over("x born :index i", OF_FLOATS));
     let all = floats.chain(over("d dots", OF_DOTS));
     let all = all.chain(WHOLE.iter().map(|text| text.to_string()));
+    with_the_pools(side, all)
+}
+
+/// Every program that reads a pool on the GPU for each texel of a raster of 3 by 1.
+pub fn in_a_raster() -> impl Iterator<Item = String> {
+    let all = IN_A_RASTER.iter();
+    let all = all.map(|body| format!("(generate (vox 3 1 1) (fn [p] {body}))"));
+    with_the_pools(":domain :gpu", all)
+}
+
+fn with_the_pools(side: &str, all: impl Iterator<Item = String>) -> impl Iterator<Item = String> {
     let pools = POOLS.replace("SIDE", side);
     all.map(move |last| format!("{DEFINED}(let [{OUTSIDE}\n  {pools}]\n  {last})"))
 }

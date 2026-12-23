@@ -8,7 +8,8 @@ use fugator::kernel::{self, Loop, Need, Outside, Raster, Scalar, Slice};
 use crate::lanes::{Kind, Lanes};
 use crate::wgsl;
 
-/// The steps of a computation, each with the type of its value. The last one is the result.
+/// The steps of a computation, each with the type of its value. The last one is the result, or says which
+/// steps are.
 #[derive(Clone, Debug, Default)]
 pub struct Kernel {
     pub(crate) steps: Vec<(What, Kind)>,
@@ -42,6 +43,8 @@ pub(crate) enum What {
     While(usize, usize),
     /// Ends a round of that loop, with the value of each state in the next one.
     Next(usize, Vec<usize>),
+    /// The last step: the values of these are the results.
+    Give(Vec<usize>),
 }
 
 impl Kernel {
@@ -116,6 +119,9 @@ impl Kernel {
                 kernel::Step::Next(begin, values) => {
                     of.push(What::Next(*begin, values.clone()), Kind::Bool);
                 }
+                kernel::Step::Give(values) => {
+                    of.push(What::Give(values.clone()), Kind::Bool);
+                }
             }
         }
         of.raster = Some((kernel.needs(), kernel.loops()));
@@ -137,9 +143,14 @@ impl Kernel {
         Some(self.push(what, kind))
     }
 
-    /// The type of the result; none for a kernel without a step.
-    pub(crate) fn result(&self) -> Option<Kind> {
-        self.steps.last().map(|&(_, kind)| kind)
+    /// The steps whose values are the results, each with its type; none for a kernel without a step.
+    pub(crate) fn results(&self) -> Vec<(usize, Kind)> {
+        let results = match self.steps.last() {
+            Some((What::Give(steps), _)) => steps.clone(),
+            Some(_) => vec![self.steps.len() - 1],
+            None => Vec::new(),
+        };
+        results.iter().map(|&k| (k, self.steps[k].1)).collect()
     }
 
     fn push(&mut self, what: What, kind: Kind) -> Step {

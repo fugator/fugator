@@ -242,7 +242,12 @@ impl Checker<'_, '_> {
             let element = element.map(|(_, element)| self.types.now(element));
             let of = match element {
                 Some(Type::Vector { of, .. }) => Some(FromOutside::Vectors(of)),
-                _ => self.as_declared(of).map(FromOutside::Of),
+                // A kernel reads a pool as the list of what stands in it.
+                Some(element) => {
+                    let element = self.as_declared(element);
+                    element.map(|of| FromOutside::Of(Declared::List(Rc::new(of))))
+                }
+                None => self.as_declared(of).map(FromOutside::Of),
             };
             types.extend(of.map(|of| (id, of)));
         }

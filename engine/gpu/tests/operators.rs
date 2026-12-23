@@ -16,8 +16,12 @@
 //! rounds, also before a comparison, only a GPU made of software has to agree; of any other, the
 //! test says how many lanes differ.
 
+#[path = "shared/gpus.rs"]
+mod gpus;
+
 use fugator::{Op, Outcome, Program, Recording, Value, run};
-use fugator_gpu::{Gpu, Kernel, Kind, Lanes, Step};
+use fugator_gpu::{Kernel, Kind, Lanes, Step};
+use gpus::gpus;
 
 /// How many lanes hold numbers by chance, beside those at the edges.
 const BY_CHANCE: usize = 6000;
@@ -302,19 +306,6 @@ fn computations(kind: Kind) -> Vec<Tree> {
         all.push(Call("/", vec![a(), Call("mod", vec![b(), c()])]));
     }
     all
-}
-
-/// The GPUs of this computer. Without one nothing was compared, so the test fails.
-fn gpus() -> Vec<Gpu> {
-    let gpus: Vec<Gpu> = Gpu::all()
-        .into_iter()
-        .map(|gpu| gpu.expect("a GPU gives a device"))
-        .collect();
-    assert!(
-        !gpus.is_empty(),
-        "wgpu finds no GPU, so nothing was compared; under Linux, Mesa brings one made of software (README.md)"
-    );
-    gpus
 }
 
 fn compare(kind: Kind) {

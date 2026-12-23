@@ -85,7 +85,7 @@ fn a_readback_of_an_aggregate_is_its_last_value() {
 /// ZS-10: the same program gives the same bits again.
 #[test]
 fn twice_the_same() {
-    for text in pools::programs("") {
+    for text in pools::programs("").chain(pools::in_a_raster()) {
         assert_eq!(shown(&values(&text)), shown(&values(&text)), "{text}");
     }
 }

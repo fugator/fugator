@@ -12,7 +12,9 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
+use super::instances::Lanes;
 use super::readback::Held;
+use super::renew::OUTERMOST;
 use crate::column::{Column, Names};
 use crate::identity::Id;
 
@@ -220,6 +222,47 @@ impl Cells {
     pub(super) fn instance(&mut self, way: Way) -> usize {
         let next = self.ways.len() + 1;
         *self.ways.entry(way).or_insert(next)
+    }
+
+    /// The number of the instance at the end of this way, if it has one.
+    pub(super) fn called_at(&self, way: Way) -> Option<usize> {
+        self.ways.get(&way).copied()
+    }
+
+    /// An `every-when` runs in these lanes, and has seen its context as often as that was entered by
+    /// now: there, whether it was entered since the last run (ENTER-08). Its context is a branch, and
+    /// the lanes in which that lies; none on the top level.
+    pub(super) fn run(
+        &mut self,
+        at: Key,
+        context: Option<(Key, Option<Lanes>)>,
+        runs: &[bool],
+    ) -> Vec<bool> {
+        let entries: Vec<u64> = match &context {
+            Some((branch, lanes)) => match (self.branches.get(branch), lanes) {
+                (Some(bits), Some(lanes)) => lanes.iter().map(|&k| bits[k].entries).collect(),
+                (Some(bits), None) => bits.iter().map(|bit| bit.entries).collect(),
+                (None, _) => vec![0; runs.len()],
+            },
+            None => vec![0; runs.len()],
+        };
+        let context = context.map_or(OUTERMOST, |(branch, _)| branch);
+        let seen = self.seen.entry((context, at));
+        let seen = seen.or_insert_with(|| vec![None; runs.len()]);
+        let seen = seen.iter_mut().zip(entries).zip(runs);
+        seen.map(|((seen, entries), &runs)| {
+            let since = runs && *seen != Some(entries);
+            if runs {
+                *seen = Some(entries);
+            }
+            since
+        })
+        .collect()
+    }
+
+    /// Where this `every-when` runs once after a swap, by its written place (EVERY-16).
+    pub(super) fn waiting(&self, node: usize) -> Option<&[bool]> {
+        self.forced.get(&node).map(|forced| &forced.lanes[..])
     }
 
     /// The lanes of `active` in which the cell at this place holds a value.

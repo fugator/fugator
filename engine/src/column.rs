@@ -751,7 +751,13 @@ impl Data {
         Data::of_cases(names, vec![case; lanes], vec![(case, payload)])
     }
 
-    fn of_cases(names: &Rc<Names>, case: Vec<usize>, payloads: Vec<(usize, Vec<Data>)>) -> Data {
+    /// The values of an enum with in each lane a case of its own, and for each case that a lane has its
+    /// payload.
+    pub(crate) fn of_cases(
+        names: &Rc<Names>,
+        case: Vec<usize>,
+        payloads: Vec<(usize, Vec<Data>)>,
+    ) -> Data {
         Data::Case(Rc::new(Cases {
             names: names.clone(),
             depth: payloads

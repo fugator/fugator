@@ -4,6 +4,10 @@
 //! every texel goes through the same steps. Those of a loop stand between its [`Step::Loop`] and its
 //! [`Step::Next`], and a texel goes through them once for each round that it makes.
 //!
+//! The body of a `for-each` over a pool on the GPU is one too (GPU-05). Its texels are the elements, and
+//! for each of them it gives several values: those of which the value of the body is made, and what the
+//! state of the element holds from then on.
+//!
 //! What it takes from outside has one value in all texels (GPU-11, GPU-13), or is a raster of which
 //! each texel reads the one at its own place, or one at a place that it computes. It is no part of the
 //! kernel: a kernel that comes again in a later tick, with other values from outside, is the same one.
@@ -104,6 +108,9 @@ pub enum Step {
     Next(usize, Vec<usize>),
     /// The value of a state of that loop, by its number, once it has ended.
     After(usize, usize),
+    /// What the kernel gives for a texel: the values of these steps. It is the last step, and gives
+    /// none itself.
+    Give(Vec<usize>),
 }
 
 /// The three steps of a loop that say where it begins, where it can end, and where a round does.
@@ -138,7 +145,7 @@ impl Step {
             | Step::State(..)
             | Step::After(..) => Vec::new(),
             Step::Read(read) => read.at.iter().map(|&(of, _)| (of, None)).collect(),
-            Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) => all(of),
+            Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) | Step::Give(of) => all(of),
             Step::Hash(before, value) => all(&[*before, *value]),
             Step::HashFloat(of) | Step::While(_, of) => all(&[*of]),
             Step::If(condition, then, otherwise) => vec![
@@ -160,7 +167,9 @@ impl Step {
             | Step::Side(..)
             | Step::Place(..) => {}
             Step::Read(read) => read.at.iter_mut().for_each(|(step, _)| of(step)),
-            Step::Call(_, steps) | Step::Loop(steps) => steps.iter_mut().for_each(of),
+            Step::Call(_, steps) | Step::Loop(steps) | Step::Give(steps) => {
+                steps.iter_mut().for_each(of);
+            }
             Step::Hash(a, b) | Step::While(a, b) => [a, b].into_iter().for_each(of),
             Step::HashFloat(step) | Step::State(step, _) | Step::After(step, _) => of(step),
             Step::If(a, b, c) => [a, b, c].into_iter().for_each(of),
@@ -185,7 +194,7 @@ pub struct Read {
     pub at: Vec<(usize, bool)>,
 }
 
-/// The steps of a kernel. The last one gives the texel.
+/// The steps of a kernel. The last one is its [`Step::Give`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kernel {
     pub(crate) steps: Vec<Step>,
@@ -206,6 +215,14 @@ impl Kernel {
     /// The steps in the order in which they can be computed.
     pub fn steps(&self) -> &[Step] {
         &self.steps
+    }
+
+    /// The steps whose values it gives for a texel.
+    pub fn gives(&self) -> &[usize] {
+        match self.steps.last() {
+            Some(Step::Give(steps)) => steps,
+            _ => unreachable!("a kernel ends with what it gives"),
+        }
     }
 
     /// Its loops, in the order in which they end.
@@ -298,11 +315,12 @@ pub enum Refusal {
 /// crate of its own, because it needs crates from outside (ADR-0117).
 pub trait Device {
     /// The texels of a raster with these two or three sides, those of the first row first and in a
-    /// volume those of the first layer (RASTER-10), each by the kernel with this from outside.
+    /// volume those of the first layer (RASTER-10), each by the kernel with this from outside. For each
+    /// value that the kernel gives ([`Kernel::gives`]) they are a raster of their own, in that order.
     fn texels(
         &mut self,
         kernel: &Kernel,
         sides: &[u32],
         outside: Outside<'_>,
-    ) -> Result<Texels, Refusal>;
+    ) -> Result<Vec<Texels>, Refusal>;
 }

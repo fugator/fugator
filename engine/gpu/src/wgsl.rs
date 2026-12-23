@@ -264,7 +264,7 @@ fn whole(x: f32) -> i32 {
 
 /// A shader that computes the kernel for every lane. One buffer holds first two 0, then the values
 /// that are the same in every lane, those of a raster its three sides before them, and behind them
-/// the inputs, all lanes of the first, then all of the second. The inputs of a raster are rasters of
+/// the inputs, all lanes of the first, then all of the second. So lie the results in the other one. The inputs of a raster are rasters of
 /// their own sizes; the table of them comes before their texels.
 ///
 /// WGSL divides an `Int` by zero too, and gives the divided number; the CPU gives 0 (NUM-15). Its
@@ -335,6 +335,7 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
                 body += "  }\n";
                 continue;
             }
+            What::Give(_) => continue,
         };
         let value = match kind {
             Kind::Int => format!("bitcast<i32>({word})"),
@@ -343,11 +344,16 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
         };
         body += &format!("  let {} = {value};\n", name(k));
     }
-    let bits = match kernel.result() {
-        Some(Kind::Bool) => format!("u32({})", name(last)),
-        _ => format!("bitcast<u32>({})", name(last)),
-    };
     body += &watch.map_or(String::new(), Watch::at_the_end);
+    let results = kernel.results();
+    for (n, &(k, kind)) in results.iter().enumerate() {
+        let bits = match kind {
+            Kind::Bool => format!("u32({})", name(k)),
+            _ => format!("bitcast<u32>({})", name(k)),
+        };
+        body += &format!("  result[{n}u * lanes + lane] = {bits};\n");
+    }
+    let results = results.len();
     format!(
         "@group(0) @binding(0) var<storage, read> given: array<u32>;
 @group(0) @binding(1) var<storage, read_write> result: array<u32>;
@@ -369,10 +375,9 @@ fn compute(
   nothing = given[0];
   zero = given[1];
   let lane = place.x + place.y * groups.x * {WORKGROUP}u;
-  let lanes = arrayLength(&result);
+  let lanes = arrayLength(&result) / {results}u;
   if lane >= lanes {{ return; }}
-{body}  result[lane] = {bits};
-}}
+{body}}}
 "
     )
 }

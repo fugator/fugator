@@ -3,7 +3,7 @@
 //! elements of a `Seq` (GPU-63). What the forms alone say is found before
 //! (`crate::scope::raster`).
 //!
-//! What the engine does not know there yet are pools, random numbers and events ([`NO_NUMBERS`]).
+//! What the engine does not know there yet are random numbers and events ([`NO_NUMBERS`]).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -17,7 +17,7 @@ use crate::scope::{
 };
 
 /// The reason to stop where a GPU body meets what the engine computes on the CPU alone.
-const NO_NUMBERS: &str = "pools, random numbers and events in a GPU body";
+const NO_NUMBERS: &str = "random numbers and events in a GPU body";
 /// Whether an `Id` stands in a GPU body, the question NR-13 asks.
 const IDS: &str = "NR-13";
 /// Whether a GPU body reads a list whose length the text shows, or one of which it does not show that

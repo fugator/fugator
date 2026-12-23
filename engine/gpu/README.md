@@ -11,10 +11,11 @@ without a crate from outside; a test here reads the lock file of that folder and
 So far it computes the texels of a `generate` (RASTER-09), also where its delegate reads other
 rasters (RASTER-42, RASTER-49), and of an operator, a `defop` and a `select` over rasters
 (RASTER-30, RASTER-31, RASTER-35), with the loops, the lists and the rasters in such a body:
-`fugator::run_on(program, recording, &mut gpu)` runs a program and leaves its rasters to the GPU. All
-else stays on the CPU, and the texels come back to it; a raster that another one is computed from, or
-that a cell held since the tick before, is given to the GPU again. A `texel`, a `sample`, an aggregate
-or a `readback` outside a delegate the CPU computes.
+`fugator::run_on(program, recording, &mut gpu)` runs a program and leaves its rasters to the GPU, and
+with them the body of a `for-each` over a pool on the GPU (GPU-05). All else stays on the CPU, and the
+texels come back to it; a raster that another one is computed from, or that a cell held since the tick
+before, is given to the GPU again, and so is the state of each element of a pool. A `texel`, a `sample`,
+an aggregate or a `readback` outside a delegate the CPU computes, and `:init`, `append` and `filter`.
 
 ```
 Cargo.toml          wgpu with Vulkan, Direct3D 12 and Metal; no other crate from outside
@@ -27,6 +28,8 @@ src/compared.rs     a device that lets the GPU and the CPU compute every raster 
 src/bin/compare.rs  the programs of the comparison with the model, their rasters compared
 tests/operators.rs  the same computations on the GPU and on the CPU, compared bit by bit
 tests/rasters.rs    the same for whole programs with rasters
+tests/pools.rs      the same for bodies over the elements of a pool, with their state and with swaps
+tests/shared/       the GPUs that the tests ask
 ../deny.toml        the licences a crate may carry (ADR-0083)
 ```
 
@@ -39,6 +42,10 @@ with them how long a list from outside is and which case a value of an enum has.
 the same while they change, and each shader is compiled once: one for a delegate, and with a `prev` in
 it another one for the first tick. Compiling takes longer than a tick, so none should come up in the
 middle of a show.
+
+A lane is an element where the body belongs to a `for-each` over a pool, and there a shader gives
+several values for each: the parts of what the body gives, and what its state becomes
+(`../src/compute/pooled.rs`). Elements that come and go change only the number of lanes.
 
 A loop becomes a loop of WGSL, with a number of rounds that the program knows before (GPU-46), since
 no one can stop a GPU that computes. No shader holds a list: each round computes the element it comes
@@ -79,8 +86,8 @@ not measured.
 `tests/operators.rs` gives each computation, over the operators and the names of the library, to the GPU
 as a kernel over some 8 000 lanes, and to the engine as a program for each lane. `tests/rasters.rs`
 runs whole programs with the device `Compared`, which lets the GPU compute each raster and the CPU
-too, step by step. And `compare` does the same with every program with a `generate` that the engine
-is compared with the model on:
+too, step by step, and `tests/pools.rs` those with a `for-each` over a pool. And `compare` does the
+same with every program with a `generate` that the engine is compared with the model on:
 
 ```
 python engine/conformance/model.py ../fugator-model --with generate > ../programs.jsonl
