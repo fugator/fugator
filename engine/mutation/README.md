@@ -11,21 +11,21 @@ what is left, "engine mutation: n faults nobody notices on main at ...". No pull
 
 ## What counts as noticed
 
-A fault is noticed if, with it, a test of the workspace fails, the tests take more than five times as long as
-without it (at least 20 seconds) or use more than 1.5 GB, or the report of the comparison is not the same, line for
-line, as without it. How many only the time gave away is printed apart. A fault that cannot be built is counted, not
-listed. The last is more than the comparison of a pull request asks for: that one lets the engine stop at
+A fault is noticed if, with it, a test of the workspace fails, the tests of a stage (below) take more than five times
+as long as without it, and more than 60 seconds, or use more than 1.5 GB, or the report of the comparison is not the
+same, line for line, as without it. How many only the time gave away is printed apart. A fault that cannot be built is
+counted, not listed. The last is more than the comparison of a pull request asks for: that one lets the engine stop at
 more programs or at fewer, as long as the reason stands in `../conformance/stops.txt`.
 
-Each fault goes through three stages, and each stage takes exactly the faults the one before it left. The first
-builds and runs only the comparison, on the examples, the corpus and the damaged programs; it notices most faults and
-is by far the shortest, because Cargo builds one test program instead of all of them. The second runs every test of the
-workspace, the third the comparison on every program.
+There are three stages, and each takes exactly the faults the one before it left. The first runs only the comparison, on
+the examples, the corpus and the damaged programs: a few seconds, and it notices most faults. The second runs every
+test of the workspace, the third the comparison on every program.
 
 The run must be able to say both. So it starts at the crate `probe/`, where every fault in one function is noticed and
 none in the other; the comparison must fail at a changed report; and a copy of the engine without a fault, outside the
-repository like the copies with one, must build and pass before each stage and once more at the end. If one of these
-fails, or no fault at all can be built, the run says so, prints no `Result: complete` and says nothing about the engine.
+repository like the copies with one, must build and pass before each stage and all stages once more at the end. If one
+of these fails, or no fault at all can be built, the run says so, prints no `Result: complete` and says nothing about
+the engine.
 
 ## How to run it
 

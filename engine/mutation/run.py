@@ -4,9 +4,9 @@
     python engine/mutation/run.py --list FOLDER [--before FOLDER]
 
 The first form asks cargo-mutants for every fault it can build into the Rust code of `engine/` and runs the
-tests on each, in three stages (README.md): first the comparison with the programs of the examples and of the
-corpus, then, for the faults left, every test, and for what is left then the comparison with every program in
-ANSWERS, the file `engine/conformance/model.py` writes. It prints one line for each fault that nothing notices and
+tests on each, in three stages (README.md): first the comparison with the programs of the examples, the corpus and
+the damaged ones, then, for the faults left, every test, and for what is left then the comparison with every program
+in ANSWERS, the file `engine/conformance/model.py` writes. It prints one line for each fault that nothing notices and
 ends with `Result: complete`; without that line the run did not come to its end and says nothing about the engine. It
 writes into a folder of its own that it removes, and Cargo into `engine/target`.
 
@@ -33,7 +33,8 @@ VERSION = 'cargo-mutants 27.1.0'      # another version builds other faults: the
 PROBE = {'tested': 'CaughtMutant', 'untested': 'MissedMutant'}      # probe/src/lib.rs, by function
 COMPARISON = ('--features=conformance/answers', '--test=against_model')      # this test alone, without the others
 IN_CODE = re.compile(r'\bmutants\s*::')      # an attribute of cargo-mutants, such as mutants::skip
-SLOWER = 5                            # how many times as long as without a fault the tests may run
+SLOWER = 5                            # how many times as long as without a fault the tests of a stage may run
+LEAST = 60                            # seconds they may run in any case: --jobs faults run at once
 MEMORY = 1_500_000_000                # bytes for one test program: a fault can make a loop that never ends eat all
 UNNOTICED = '  UNNOTICED '
 COMPLETE = 'Result: complete'
@@ -193,20 +194,23 @@ def run(args):
         for stage in stages:
             tests, answers = stage
             began = time.time()
-            limit = max(20, math.ceil(SLOWER * unchanged.seconds(stage)))
+            limit = max(LEAST, math.ceil(SLOWER * unchanged.seconds(stage)))
             # The tests of the whole workspace, also for a fault in one crate of it: the comparison finds what the
             # engine does wrong. --cargo-arg, not `--`: so it holds for building the tests too, not only for running.
             found = mutants(ENGINE, out / 'engine', chosen, everything, '--workspace', '--test-workspace', 'true',
                             '--baseline', 'skip', '--jobs', str(args.jobs), '--timeout', str(limit),
                             *(f'--cargo-arg={test}' for test in tests), **settings, **answers)
-            if faults and any(summary == 'Unviable' for _, _, summary in found.values()):
-                raise Stop('a fault that could be built in the first stage cannot be built in a later one')
+            # Only the second stage builds everything, the program `fugator` too: a fault can turn out there as one that
+            # cannot be built. What it could build, the third must build as well.
+            if stage is stages[-1] and any(summary == 'Unviable' for _, _, summary in found.values()):
+                raise Stop('a fault that could be built in the second stage cannot be built in the third')
             faults |= found
             after.append(time.time() - began)
             chosen = missed(faults)
             if not chosen:
                 break
-        unchanged.seconds(stages[1])      # had the machine given out, everything would be noticed or not be built
+        for stage in stages:              # had the machine given out, everything would be noticed or not be built
+            unchanged.seconds(stage)
     finally:
         shutil.rmtree(out, ignore_errors=True)
     count = collections.Counter(summary for _, _, summary in faults.values())
