@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use super::{COLLECTION_FINDINGS, ElementState, Role, Walk};
 use crate::collection::Operation;
+use crate::part::LIBRARY;
 use crate::read::{Bracket, Item};
 
 /// The box of the model where only a call knows which function a value names (INCR-18).
@@ -42,18 +43,30 @@ impl Walk<'_, '_> {
             }
         }
         let places = Places { around, defops };
+        // The model goes over them in the order in which it is through with their collections, and
+        // where one is open it says nothing on those behind it.
+        let mut keyed = Vec::new();
+        for (id, role) in self.out.roles.iter().enumerate() {
+            if let Role::ForEach {
+                pairs,
+                key: Some(_),
+                body,
+                ..
+            } = role
+                && self.out.state_of_elements[id] != ElementState::Some
+            {
+                let last = pairs.last().map_or(id, |&(_, over)| self.out.ends[over]);
+                keyed.push((last, id, body.clone()));
+            }
+        }
+        keyed.sort_unstable_by_key(|&(last, id, _)| (last, id));
         let mut standing = vec![false; nodes.len()];
-        for id in 0..nodes.len() {
-            let Role::ForEach {
-                key: Some(_), body, ..
-            } = &self.out.roles[id]
-            else {
-                continue;
-            };
-            if self.out.state_of_elements[id] == ElementState::Some {
+        let mut is_open = false;
+        for (_, id, body) in keyed {
+            if is_open {
+                standing[id] = true;
                 continue;
             }
-            let body = body.clone();
             let stands = self.not_small(&body).and_then(|more| match more {
                 true => self.can_stand(id, &places),
                 false => Ok(false),
@@ -63,6 +76,7 @@ impl Walk<'_, '_> {
                 Err(open) => {
                     self.out.boxed.get_or_insert(open);
                     standing[id] = true;
+                    is_open = true;
                 }
             }
         }
@@ -92,6 +106,11 @@ impl Walk<'_, '_> {
             todo.push((after, end));
             match role {
                 role if role.is_over_a_collection() => return Ok(true),
+                // The head names a record or a case: no function that the text shows.
+                role if role.is_built() => return Err(INSTANCES),
+                // The model takes the bracket of a branch for a call that only the library knows.
+                Role::Branch { .. } => return Err(LIBRARY),
+                Role::Broken if self.has_branches(id) => return Err(LIBRARY),
                 Role::Call { .. } | Role::Apply(_) => {
                     // The model takes the name of an operation for the operation, also where a
                     // `let` or a `defop` binds it.
@@ -117,15 +136,23 @@ impl Walk<'_, '_> {
         Ok(false)
     }
 
+    /// Whether this is a `match` with a bracket where a branch stands.
+    fn has_branches(&self, node: usize) -> bool {
+        let children = self.call_of(node).unwrap_or(&[]);
+        let mut branches = children.iter().skip(2);
+        self.tree.head(node) == Some("match") && branches.any(|&k| self.call_of(k).is_some())
+    }
+
     /// The function that a call calls: a `defop`, or what a `let` binds to the name, also through
-    /// a name that a `let` binds to another; none where only a call knows it.
+    /// a name that a `let` binds to another; none where only a call knows it, as at a method.
     fn function_called(&self, call: &Role) -> Option<usize> {
         let mut at = call;
         let mut seen = HashSet::new();
         loop {
             let used = match *at {
                 Role::Call { defop, .. } | Role::Bare { defop, .. } => {
-                    return Some(self.out.defops[defop].node);
+                    let of = &self.out.defops[defop];
+                    return of.method.is_none().then_some(of.node);
                 }
                 Role::Apply(used) | Role::Name(used) => used,
                 _ => return None,
