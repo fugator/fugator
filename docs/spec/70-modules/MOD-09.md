@@ -55,10 +55,10 @@ Ein Name hinter `:only`, den `fx` öffentlich trägt, meldet nichts:
 @rule('MOD-09')
 def only_unknown(facts):
     for m in facts.modules.program if facts.modules else ():
-        for use in uses_of(m) if m not in facts.modules.outside else ():     # MOD-52, NR-59
+        for use in uses_of(m) if m not in facts.modules.outside else ():     # MOD-52
             pairs = dict(options_of(use, 1 + len(named(use))) or ())
             found = [u for u in facts.modules.program if named(use) == [u.name]]
             only = pairs.get(':only')
-            if found and isinstance(only, Seq) and any(text_of(x) not in public(found[0]) for x in only.items):
+            if found and isinstance(only, Seq) and any(text_of(x) not in {*public(found[0]), *public(found[0], True)} for x in only.items):
                 yield Finding('E-NAME-07', use.line, f'{found[0].name} trägt nicht jeden Namen hinter :only öffentlich')
 ```

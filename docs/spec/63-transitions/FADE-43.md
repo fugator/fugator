@@ -51,14 +51,35 @@ In einer Island mit `:tick 4` und `:replicate :exact` ist `tick-dt` eine Viertel
 [(1, 2), (1, 2), (2, 1), (2, 1), (2, 1), (2,)]
 ```
 
+`retain` liest damit `tick-dt`, und es ist ein Eingang des Ticks der Island ([[ISLAND-35]]):
+
+```pycon
+>>> tick_inputs(read('(defisland a :tick 120 :out [(n Int :init 0)] (send (count (retain [1 2] :key (fn [x] x) :for 1.0)) -> n))\n(port a n)'))
+{'a': ('tick-dt',), 'main': ('port a n',)}
+```
+
+Ein Wert auf der GPU ist keine Liste und kein Wert der CPU ([[GPU-82]]):
+
+```fuga finding=E-TYP-07@1
+(retain (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) :key (fn [x] x) :for 1.0)
+```
+
+```fuga finding=E-TYP-09@1
+(retain [1 2] :key (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) :for 1.0)
+```
+
+```fuga finding=E-TYP-09@1
+(retain [1 2] :key (fn [x] x) :for (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
 ## Modell
 
-`retain` hält am Ort seines Aufrufs je fehlendes Element seinen Schlüssel mit Rang, seinen letzten Wert, wie lange es fehlt (in Einheiten der Zeit der Show) und sein Gewicht ([[FADE-44]]). Endet die Zeit nicht im selben Tick wie das Gewicht, hält das Modell an [[NR-97]].
+`retain` hält am Ort seines Aufrufs je fehlendes Element seinen Schlüssel mit Rang, seinen letzten Wert, wie lange es fehlt (in Einheiten der Zeit der Show) und sein Gewicht ([[FADE-44]]). Wann es wegfällt, sagt allein die Zeit ([[FADE-50]]), und ein Gewicht rechnet es nur für ein Element, das bleibt; darum teilt es nie durch null, auch wenn t höchstens 0 ist.
 
 ```python
 @form('retain')
 def eval_retain(node, env, run):
-    xs = evaluate(node.items[1], env, run)
+    xs = [x for _, x in members(evaluate(node.items[1], env, run), node)]
     named = {w.text: v for w, v in zip(node.items[2::2], node.items[3::2])}
     f, t = evaluate(named[':key'], env, run), evaluate(named[':for'], env, run)
     keys = [f([x], run, node) for x in xs]
@@ -67,15 +88,10 @@ def eval_retain(node, env, run):
     kept = [(ident, x, 0, 1.0) for ident, x in zip(idents, xs)]
     gone = []
     for ident, x, missing, w in run.cells.get((node.path, 'retain'), ()):
-        if ident in idents:
-            continue
-        if t <= 0.0:
-            open_question('NR-97', f'retain in Zeile {node.line} mit :for {t}')
-        missing, w = missing + dt, apply_operator('-', [w, apply_operator('/', [seconds(dt), t])])     # FADE-44
-        if (missing * den < num * SECOND) != (w > 0.0):
-            open_question('NR-97', f'retain in Zeile {node.line}: Zeit und Gewicht enden nicht im selben Tick')
-        if w > 0.0:
-            gone.append((ident, x, missing, w))
+        missing += dt
+        if ident not in idents and missing * den < num * SECOND:                   # the time alone decides (FADE-50): t is above 0 here
+            w = apply_operator('-', [w, apply_operator('/', [seconds(dt), t])])     # FADE-44
+            gone.append((ident, x, missing, max(w, 0.0)))                           # FADE-51
     entries = kept + sorted(gone, key=lambda e: -e[2])                              # FADE-45
     run.fresh[(node.path, 'retain')] = tuple(entries)
     return Items([Record('Retained', (('value', x), ('alive', missing == 0), ('weight', w))) for ident, x, missing, w in entries])

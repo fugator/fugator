@@ -5,7 +5,7 @@ title: "Wann ein Event eines Geräts ankommt"
 status: decided
 decisions:
   - "[[ADR-0090]]"
-implementation: "keiner: Werte vom Typ `PenEvent` hält das Modell erst, wenn es die Typen von [[SRC-04]] kennt, und die Art eines solchen Ports kennt es nicht ([[PORT-17]]); an einer Zeile des Drehbuchs für ein Gerät hält der Lauf an (`begin_script` in [[72-sources]])"
+implementation: "`deliver` in [[72-sources]]; an einem `PenEvent` hält der Lauf an, bis das Modell die Typen von [[SRC-04]] kennt"
 ---
 # SRC-06 Wann ein Event eines Geräts ankommt
 
@@ -24,6 +24,17 @@ Das erste Beispiel von F1: Der Strich kommt zur Zeit 2/120 s; der erste Tick von
 ;; @ 2 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve (list PenSample)) :width 0.008))
 ```
 
+Dasselbe mit den Tasten eines Keyboards, deren Typ es kennt ([[DEVICE-23]]); `main` liest `welt` mit seinen 60 Hz:
+
+```fuga clean value=0,0,1,1,1
+(MidiIn tasten)
+(defisland welt :tick 120
+  :in [(notes (Events NoteEvent) :from tasten)] :out [(anzahl Int :init 0)]
+  (let [z (+ (prev z 0) (count notes))] (send z -> anzahl)))
+(port welt anzahl)
+;; @ 2 tasten notes (NoteOn 60 0.5)
+```
+
 Zustellen kann das Modell ein Event eines Geräts erst, wenn es dessen Typ kennt. `PenStroke` kennt es noch nicht, mit `use` wie ohne; es hält an, wenn der Lauf beginnt und das Drehbuch den Wert rechnet:
 
 ```fuga clean open=library
@@ -32,7 +43,7 @@ Zustellen kann das Modell ein Event eines Geräts erst, wenn es dessen Typ kennt
 ;; @ 2 stift pen (Committed (PenStroke :id 1 :width 0.008))
 ```
 
-Ein eigenes `PenEvent` ist ein anderer Typ als das des Moduls `input` ([[MOD-04]], Z4); die Art des Ports `pen` kennt das Modell nicht, und es hält an ([[PORT-17]]):
+Ein eigenes `PenEvent` ist ein anderer Typ als das des Moduls `input` ([[MOD-04]], Z4); der Port `pen` trägt das `PenEvent` der Bibliothek, das das Modell noch nicht kennt, und es hält an ([[PORT-17]]):
 
 ```fuga clean open=signatures
 (defenum PenEvent (Committed (n Int)))

@@ -24,6 +24,15 @@ Wortgleich aus kern 7 Nr. 12, wie [[ADR-0056]] unter Z1 ihn zitiert. N1 ist der 
 {'a': ('tick-rate',), 'b': ('in n',), 'main': ('port b m',)}
 ```
 
+Ebenso, wenn die Island ihn über einen anderen Namen aufruft ([[FN-05]]):
+
+```pycon
+>>> tick_inputs(read('''(defop rate [] -> Float tick-rate)
+... (defisland a :tick 120 :out [(n Float :init 0.0)] (let [g rate] (send (g) -> n)))
+... (port a n)'''))
+{'a': ('tick-rate',), 'main': ('port a n',)}
+```
+
 Die Angaben eines Lesers ändern nicht, welchen Port er liest:
 
 ```pycon
@@ -40,7 +49,7 @@ Ein Control und ein Trigger sind Eingänge des Ticks, der sie liest ([[SRC-20]])
 
 ## Modell
 
-`tick_inputs` sagt für jede Island des Programms, was ihre Ticks lesen: die Eingänge in ihrem Kopf und, was ihr Körper und die Operatoren und Funktionen, die er aufruft, mit `port`, `control`, `fired?` ([[SRC-20]]) und `tick-rate` lesen (`reached` in [[52-defop]]). Was das Modell im Programm nicht kennt, kann es nicht aufzählen; dort hält es an. Eine Deklaration auf oberster Ebene gehört nicht zu `main` ([[TICK-05]]).
+`tick_inputs` sagt für jede Island des Programms, was ihre Ticks lesen: die Eingänge in ihrem Kopf und, was ihr Körper und die Operatoren und Funktionen, die er aufruft, mit `port`, `control`, `fired?` ([[SRC-20]]) und `tick-rate` lesen, dazu den Zustand eines Geräts und eine Quelle aus einer Datei ([[87-files]]) (`reached` in [[52-defop]]). Was das Modell im Programm nicht kennt, kann es nicht aufzählen; dort hält es an. Eine Deklaration auf oberster Ebene gehört nicht zu `main` ([[TICK-05]]).
 
 ```python
 def island_bodies(trees, facts):
@@ -49,6 +58,9 @@ def island_bodies(trees, facts):
     for node in facts.notes.get('islands', []):
         bodies.setdefault(node.items[1].text, [e.path for e in island_head(node).body])
     return bodies
+
+
+AT_TICK_DT = []       # functions(facts) -> the calls that read tick-dt without its name; later chapters add theirs (chapter 63)
 
 
 def tick_inputs(trees):
@@ -61,7 +73,10 @@ def tick_inputs(trees):
     reads = ([(n, 'port ' + ' '.join(i.text for i in n.items[1:3])) for n in facts.notes.get('port-reads', [])]
              + [(n, 'control ' + n.items[1].text) for n in facts.notes.get('control-reads', [])]
              + [(n, 'fired? ' + n.items[1].text) for n in facts.notes.get('fired-reads', [])]
-             + [(u, u.name) for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME])
+             + [(n, ' '.join(i.text for i in n.items)) for n in facts.notes.get('status-reads', [])]
+             + [(n, ' '.join(i.text for i in n.items[:2])) for n in facts.notes.get('file-reads', [])]
+             + [(u, u.name) for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
+             + [(n, 'tick-dt') for calls in AT_TICK_DT for n in calls(facts)])
     found = {}
     for name, paths in sorted(island_bodies(trees, facts).items()):
         places = reached(paths, facts)

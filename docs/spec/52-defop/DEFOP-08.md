@@ -61,7 +61,7 @@ Mit [[LET-11]] gilt das auch für die Köpfe der Umschreibungen, `try` und `fram
 Ohne den `defop` ist ein Name der Bibliothek für das Modell unbekannt (Kasten `library` in [[20-expressions]]):
 
 ```fuga clean open=library
-(rising true)
+(no-such-op true)
 ```
 
 Ob die Bibliothek einen Namen hat, weiß der Prüfer erst, wenn es sie gibt.
@@ -73,3 +73,5 @@ Den Namen einer Kernform verdeckt ein `defop` nicht: Ihn zu binden ist ein Fehle
 >>> [(f.code, f.line) for f in binds_core_form(facts)], [(f.code, f.line) for f in two_branches(facts)]
 ([('E-NAME-04', 1)], [('E-FORM-02', 2)])
 ```
+
+Ein eigenes Rechenzeichen verdeckt das eingebaute nicht; es ist kein Name ([[SIGN-02]]).

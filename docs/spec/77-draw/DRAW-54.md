@@ -65,16 +65,18 @@ Die Sammlung ist eine Sammlung, und weitere Argumente ohne Namen hat `draw-strok
 def type_strokes(node, t):
     parts = named_call('draw-strokes', node, t, 1, (), STROKE_OPTIONS)
     if parts is None:
-        return RASTER
+        return ANY
     (xs,), options = parts
     typed = {word: type_of(value, t) for word, value in options.items()}
-    element, vertex, value = element_type(type_of(xs, t), node, t), t.var(node.line), t.var(node.line)
+    element, vertex, value = element_type(type_of(xs, t), xs, t), t.var(node.line), t.var(node.line)
     type_options(typed, element, node, t)
     type_stroke_fields(typed, element, vertex, node, t)
     type_stroke_slots(typed, element, value, node, t)
+    for reads in STROKE_READS:
+        reads(typed, element, node, t)
     t.facts.note('strokes', (node, element, vertex))
     t.facts.note('stroked', (node, value))
-    return RASTER
+    return target_type(typed, value, node, t)
 
 
 @form('draw-strokes')
@@ -82,12 +84,9 @@ def eval_strokes(node, env, run):
     xs = evaluate(call_parts(node)[0][0], env, run)
     options = draw_options(node, env, run)
     canvas = target_of(options, node, run)
-    view = view_for(options.get(':camera'), node)
+    view = view_for(options.get(':camera'))
     if view is not None:
         for group in by_id(instances_in_order(elements(xs, node), options, run, node), options, run, node):
             paint(canvas, view, [stroke_part(s, view, canvas, options, run, node) for s in group])
     return finished(canvas)
-
-
-GPU_FORMS['draw-strokes'] = flat
 ```

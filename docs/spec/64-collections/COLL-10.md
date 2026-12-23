@@ -26,11 +26,17 @@ Eine Zahl unter null zählt wie null ([[COLL-11]]). `n` ist eine ganze Zahl; was
 (range 2.5)
 ```
 
+Der Parameter `p` im Delegate von `generate` hat die Felder aus [[RASTER-10]] und ist kein `Int`:
+
+```fuga finding=E-TYP-09@1
+(generate (vox 2 1 1) (fn [p] (range p :max 4)))
+```
+
 ## Modell
 
 ```python
 @form('range')
 def eval_range(node, env, run):
     n = evaluate(call_parts(node)[0][0], env, run)
-    return Items(range(max(n, 0)))
+    return Items(range(bound(n)))
 ```

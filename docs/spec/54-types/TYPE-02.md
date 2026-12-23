@@ -28,6 +28,13 @@ Hier legt der Gebrauch in `(+ n 0.5)` fest, dass `n` ein `Float` ist; das Ergebn
   (+ n 0.5))
 ```
 
+Das gilt auch über eine Kette von Namen, deren Anfang und Ende sich im Körper treffen:
+
+```fuga clean value=true
+(let [a 1 b a c b]
+  (= a c))
+```
+
 Der Gebrauch wirkt auch an eine ferne Stelle zurück. Die Zeile `g` macht `n` zum `Float` und damit `(/ n 2)` zu einer Division mit `Float`; `h` ist 1.5:
 
 ```fuga clean value=1.5

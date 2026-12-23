@@ -71,7 +71,7 @@ Trägt `fx` den Namen, meint `f/glow` den `glow` aus `fx`:
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 ```
 
-Ebenso ein Ziel mit Vorsatz, wenn `fx` keine Island dieses Namens trägt:
+Ebenso ein Ziel mit Vorsatz, wenn `fx` keine Island und keine Deklaration dieses Namens trägt, auch wo ein `defop` dort so heißt: Ein eigener Ausgang trägt keinen Vorsatz.
 
 ```fuga finding=E-NAME-07@3
 (module haupt)
@@ -81,6 +81,53 @@ Ebenso ein Ziel mit Vorsatz, wenn `fx` keine Island dieses Namens trägt:
 (module fx)
 (defop helfer [(x Float)] -> Float (* x 10.0))
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
+```
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use fx :as x)
+(send 1 -> x/glow)
+;; ---
+(module fx)
+(defop glow [(x Float)] -> Float (+ x 0.5))
+```
+
+Trägt `pult` den Namen nicht, steht der Befund auch dort allein, wo das Programm unter ihm liest, speichert oder sendet; dass es kein Control, keinen Trigger, kein `Stored` und kein Ziel dieses Namens gibt, folgt daraus und ist keine eigene Meldung:
+
+```fuga finding=E-NAME-07@4,E-NAME-07@5,E-NAME-07@6,E-NAME-07@7,E-NAME-07@7
+(module haupt)
+(use pult :as p)
+(let [v 1.0]
+  (Save p/a v)
+  (send v -> p/b)
+  (if (fired? p/c) 0.0
+    (+ (control p/d) (stored p/a))))
+;; ---
+(module pult)
+(defop eins [] -> Int 1)
+```
+
+```fuga finding=E-NAME-07@3,E-NAME-07@4
+(module haupt)
+(use pult :as p)
+(defop melde [(x Int)] -> Unit (send x -> p/b))
+(defisland i :tick 60 :out [(n Int :init 0)] (send 1 -> p/b))
+(melde (port i n))
+;; ---
+(module pult)
+(defop eins [] -> Int 1)
+```
+
+Trägt `pult` ihn, aber nur als `defop`, sieht das Modul den Namen, und es gibt kein Control, keinen Trigger und kein `Stored`, das so heißt ([[PORT-18]], [[SRC-21]], [[STORE-13]]):
+
+```fuga finding=E-PORT-03@4,E-QUELLE-03@3,E-SPEICHER-02@4
+(module haupt)
+(use pult :as p)
+(if (fired? p/eins) 0
+  (+ (control p/eins) (stored p/eins)))
+;; ---
+(module pult)
+(defop eins [] -> Int 1)
 ```
 
 ```python

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """selftest.py: build one defect at a time into a copy of the repository and see whether check reports it;
 then make one change at a time and see whether risk gives it the right class; last, give spec.py
-the command lines it once read wrong, and mutation.py a note whose changes it must tell apart.
+the command lines it once read wrong, mutation.py a note whose changes it must tell apart, and
+mcp_server.py the lines a client writes.
 
 A check that never fails shows nothing. Every defect below is something `spec.py check` exists
 to find. The self-test fails when check stays silent about one of them, when it complains about
@@ -41,6 +42,7 @@ import sys
 
 sys.dont_write_bytecode = True
 
+import json                                          # noqa: E402
 import os                                            # noqa: E402
 import re                                            # noqa: E402
 import shutil                                        # noqa: E402
@@ -56,6 +58,7 @@ HISTORY = ('brainstorming', 'research')              # never changed by a defect
 FENCE = '`' * 3
 SIZE = 4                                             # nodes of the small programs in every copy (ADR-0045)
 NUMBERED = 3                                         # nodes of those with a pattern of a block with a number (ADR-0061)
+STEPS = 2                                            # steps of the sequences in every copy (ADR-0134)
 
 
 class NotApplicable(Exception):
@@ -239,9 +242,11 @@ def sub(path, pattern, repl, count=1):
 def small_world(root):
     """The small programs of the copy go up to SIZE nodes, or fewer where its small.py names fewer: then a
     small.py that names fewer nodes than a case needs still fails the self-test. Those with a pattern of a block
-    with a number go up to NUMBERED nodes; small.py keeps them below the number of the block (ADR-0061)."""
+    with a number go up to NUMBERED nodes; small.py keeps them below the number of the block (ADR-0061). The
+    sequences of its sequences.py have up to STEPS steps, or fewer where it names fewer."""
     sub(root / 'model' / 'drivers' / 'small.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(SIZE, int(m.group(1)))}')
     sub(root / 'model' / 'drivers' / 'small.py', r'^NUMBERED = \w+', f'NUMBERED = {NUMBERED}')
+    sub(root / 'model' / 'drivers' / 'sequences.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(STEPS, int(m.group(1)))}')
 
 
 def append(path, text):
@@ -477,7 +482,18 @@ def size_not_bxh(root):
 
 def size_dropped_at_output(root):
     """An example that writes main with output loses its size=: without it main has no reference size (ADR-0062), even with an output."""
-    sub(one(root, 'rule', rf'^{FENCE}fuga clean open=outputs size=\d+x\d+'), rf'^({FENCE}fuga clean open=outputs) size=\d+x\d+', r'\g<1>')
+    shown = rf'{FENCE}fuga clean value=\(\) effects=\S+->main'
+    sub(one(root, 'rule', rf'^{shown} size=\d+x\d+'), rf'^({shown}) size=\d+x\d+', r'\g<1>')
+
+
+def error_without_its_stop(root):
+    """An example with an error and a stop, where the checker finds the error and does not stop (ADR-0110)."""
+    append(planted(root, 'SELFTEST-02'), f'\n{FENCE}fuga finding=E-FORM-02@1 open=NR-98\n(if true)\n{FENCE}')
+
+
+def stop_without_its_error(root):
+    """An example that names only the stop of a program that has an error too (ADR-0110)."""
+    append(planted(root, 'SELFTEST-02'), f'\n{FENCE}fuga open=NR-98\n(if (selftest))\n{FENCE}')
 
 
 def unknown_attribute(root):
@@ -576,6 +592,34 @@ def covers_without_a_rule(root):
 
 def covers_twice(root):
     cover(planted(root, 'ADR-9999'), 'kern 2 Nr. 1 [[SELFTEST-01]]', 'kern 2 Nr. 1 [[SELFTEST-01]]')
+
+
+def put_outside(path, *entries):
+    """Entries under outside of a decision (ADR-0106 W1)."""
+    sub(path, r'^(status: \w+\s*\n)', lambda m: m.group(1) + 'outside:\n' + ''.join(f'  - "{e}"\n' for e in entries))
+
+
+def outside_no_sentence(root):
+    # ADR-0106 W3: kern.md has no section 99; the entry stands at a proposal, which check reads too
+    put_outside(planted(root, 'ADR-9999'), 'kern 99 Nr. 1 [[SELFTEST-01]]')
+
+
+def outside_a_question(root):
+    put_outside(planted(root, 'ADR-9999'), 'kern 2 Nr. 1 [[NR-98]]')
+
+
+def outside_without_a_rule(root):
+    put_outside(planted(root, 'ADR-9999'), 'kern 2 Nr. 1')
+
+
+def outside_twice(root):
+    put_outside(planted(root, 'ADR-9999'), 'kern 2 Nr. 1 [[SELFTEST-01]]', 'kern 2 Nr. 1 [[SELFTEST-01]]')
+
+
+def outside_and_covers(root):
+    path = planted(root, 'ADR-9999')
+    cover(path, 'kern 2 Nr. 1 [[SELFTEST-01]]')
+    put_outside(path, 'kern 2 Nr. 1 [[SELFTEST-01]]')
 
 
 def syntax_error(root):
@@ -959,6 +1003,11 @@ def islands_driver_crashes(root):
     sub(one(root, 'rule', r'^def take_turn\('), r'sides\[1 - i\]', 'sides[2 - i]')
 
 
+def round_too_many(root):
+    # a repeat with a number goes one round more than it says; the same steps without a sequence do not
+    sub(one(root, 'rule', r'^def go_repeat\('), r'^(        left = go\(.*\)\.answer) - 1$', r'\g<1>')
+
+
 def islands_stop_planted(root):
     # a stop the automaton of two islands reaches: two messages that one tick sends carry the same send time. The order
     # of reading has no stop it reaches of its own since NR-16 was answered, so the case plants one at the fixture's question
@@ -997,6 +1046,10 @@ DEFECTS = [
     ('a wrong effect expected', effects_wrong, ['FAIL'], False),
     ('a finding expected in the wrong line', line_wrong, ['FAIL'], False),
     ('an unknown attribute on an example', unknown_attribute, ['unknown attribute'], False),
+    ('an example with an error and a stop, and the checker does not stop', error_without_its_stop,
+     ['expected not determined because of NR-98'], False),
+    ('an example names the stop of a program and not its error', stop_without_its_error,
+     ['expected not determined because of NR-98 and no error, got E-FORM-02'], False),
     ('an example names another size than its value shows', size_wrong, ['FAIL'], False),
     ('a size not written as BxH', size_not_bxh, ['is not written as BxH'], False),
     ('an example with output loses its size', size_dropped_at_output, ['FAIL'], False),
@@ -1029,6 +1082,14 @@ DEFECTS = [
      ['covers kern 2 Nr. 1 with ADR-9999, which is a decision that is proposed'], False),
     ('an entry under covers without a rule', covers_without_a_rule, ['covers "kern 2 Nr. 1", which is not'], False),
     ('the same sentence twice under covers of one decision', covers_twice, ['covers kern 2 Nr. 1 a second time'], False),
+    ('an entry under outside names a sentence kern.md does not have', outside_no_sentence,
+     ['outside kern 99 Nr. 1, which is no numbered sentence of kern.md'], False),
+    ('an entry under outside names a question', outside_a_question,
+     ['outside kern 2 Nr. 1 with NR-98, which is a question that is open'], False),
+    ('an entry under outside without a rule', outside_without_a_rule, ['outside "kern 2 Nr. 1", which is not'], False),
+    ('the same sentence twice under outside of one decision', outside_twice, ['outside kern 2 Nr. 1 a second time'], False),
+    ('an entry under outside names a sentence an entry under covers names', outside_and_covers,
+     ['outside kern 2 Nr. 1, which covers names too'], False),
     ('a syntax error in model code', syntax_error, ['not valid Python', 'does not load'], False),
     ('a rule that raises an error', rule_raises, ['CRASH'], False),
     ('model code no example reaches', line_unreached, ['UNREACHED'], False),
@@ -1131,6 +1192,7 @@ DEFECTS = [
     ('a tick that drops a message delivered to it', delivery_dropped, ['ZS-25 does not hold'], 'islands.py'),
     ('a delivery to the tick of the receiver at the send time', same_tick_delivery, ['ZS-19 does not hold'], True),
     ('a step of the islands on which the model fails', islands_driver_crashes, ['IndexError with'], True),
+    ('a sequence whose repeat goes one round too many', round_too_many, ['FOUND    sequences.py: (let [n'], 'sequences.py'),
 ]
 
 
@@ -1214,7 +1276,7 @@ def code_renamed(root):
 def size_turned(root):
     # (rel k) reads the reference size the other way round: only examples that name size= judge differently, and risk
     # sees it only if it judges each example at its size (ADR-0062, 3)
-    sub(one(root, 'rule', r'^def eval_rel\('), r'for n in run\.size\)', 'for n in reversed(run.size))')
+    sub(one(root, 'rule', r'^def eval_rel\('), r'scaled_size\(reference_size\(node, run\),', 'scaled_size(reference_size(node, run)[::-1],')
 
 
 def effect_target_changed(root):
@@ -1267,6 +1329,38 @@ def session_answered_new_input(root):
     # the same, shown only by a session the change brings; the model before the change runs it too (ADR-0033, 2 and 3)
     session_answered(root)
     append(planted(root, 'SELFTEST-02'), f'\n{FENCE}pycon\n>>> stop_at_question()\n{FENCE}')
+
+
+ENDLESS, ANSWERS = 'while True: pass', "facts.malformed.append((node.line, 'nur im Selbsttest'))"
+
+
+def without_end(root):
+    # the checker never ends at a program of an example: that side gives it no verdict, and risk goes on (#442)
+    without_drivers(root)
+    sub(planted(root, 'SELFTEST-02'), r"leave_open\(facts, 'NR-98', 'nur im Selbsttest'\)", ENDLESS)
+
+
+def end_found(root):
+    sub(planted(root, 'SELFTEST-02'), ENDLESS, ANSWERS)
+
+
+def end_known(root):
+    without_end(root)
+    end_found(root)
+
+
+def end_lost(root):
+    sub(planted(root, 'SELFTEST-02'), re.escape(ANSWERS), ENDLESS)
+
+
+def input_without_end(root):
+    # the same at an input of a session
+    without_drivers(root)
+    sub(planted(root, 'SELFTEST-02'), r"open_question\('NR-98', 'nur im Selbsttest'\)", ENDLESS)
+
+
+def input_end_found(root):
+    sub(planted(root, 'SELFTEST-02'), ENDLESS, 'return None')
 
 
 ERRATUM = '"2026-12-11, Kontext: statt „a“ lies „b“"'
@@ -1568,6 +1662,9 @@ RISKS = [
      session_answered_unseen, 'C', True),
     ('an input that only a new session holds gives a result where the model before stopped at an open question',
      no_input_at_question, session_answered_new_input, 'C', True),
+    ('the model gives a verdict where it never ended before', without_end, end_found, 'A', True),
+    ('the model no longer ends where it gave a verdict', end_known, end_lost, 'B', True),
+    ('an input of a session gives a result where the model never ended before', input_without_end, input_end_found, 'A', True),
     ('the delivery between islands changes', None, same_tick_delivery, 'B', True),
     ('the stop at an open question between islands is removed', islands_stop_planted, islands_stop_removed, 'C', True),
     ('a decided decision gets an entry under expects', None, decided_decision_expects, 'C', False),
@@ -1622,9 +1719,8 @@ def question_three_digits(root):
     question_named(root, 'NR-800')
 
 
-def question_three_digits_for_risk(root):
-    """A base for risk inside the copy, in a folder risk does not read as part of the copy: the copy without NR-98 of the
-    fixture; then a question NR-800 beside NR-98 in the copy, so that both are new to risk."""
+def base_for_risk(root):
+    """A copy of the copy inside it, in a folder risk does not read as part of the copy."""
     base = root / 'risk-base-selftest'
     for child in list(root.iterdir()):
         if child.is_dir():
@@ -1632,8 +1728,21 @@ def question_three_digits_for_risk(root):
         else:
             base.mkdir(exist_ok=True)
             shutil.copy(child, base / child.name)
-    planted(base, 'NR-98').unlink()
+    return base
+
+
+def question_three_digits_for_risk(root):
+    """A base for risk without NR-98 of the fixture; then a question NR-800 beside NR-98 in the copy, so that both are
+    new to risk."""
+    planted(base_for_risk(root), 'NR-98').unlink()
     question_three_digits(root)
+
+
+def end_found_for_risk(root):
+    """A base for risk whose checker never ends at the program `(selftest)`, which the copy answers."""
+    without_end(root)
+    base_for_risk(root)
+    end_found(root)
 
 
 def kern_through_sources(root):
@@ -1663,6 +1772,21 @@ def kern_through_a_decision(root):
     kern_through_sources(root)
     cover(root / 'docs' / 'decisions' / f'{other_decided(root)}.md', 'kern 99 Nr. 3 [[SELFTEST-01]]', 'kern 99 Nr. 2 [[SELFTEST-01]]',
           'kern 99 Nr. 1 [[SELFTEST-01]]')
+
+
+def kern_outside_the_model(root):
+    """The kern.md of kern_through_sources, and a decided decision whose outside names the rule of the fixture for the
+    third sentence, which has none, and for the second, which has it by name (ADR-0106). So the third counts outside
+    the model, the second only by name."""
+    kern_through_sources(root)
+    put_outside(root / 'docs' / 'decisions' / f'{other_decided(root)}.md', 'kern 99 Nr. 3 [[SELFTEST-01]]', 'kern 99 Nr. 2 [[SELFTEST-01]]')
+
+
+def kern_not_outside_the_model(root):
+    """The kern.md of kern_through_sources; the proposal of the fixture names the rule of the fixture under outside for
+    the third sentence (ADR-0106). It does not count."""
+    kern_through_sources(root)
+    put_outside(planted(root, 'ADR-9999'), 'kern 99 Nr. 3 [[SELFTEST-01]]')
 
 
 def kern_not_through_a_decision(root):
@@ -1810,6 +1934,117 @@ KEPT = 1
     sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-06]]')
 
 
+def value_that_may_be_large(root):
+    """A note whose model holds zeros that no example counts: one if BASE is 1, 2 GB if a change makes it 2. Nothing writes
+    into them, so they take room in the address space and hardly any memory (ADR-0139)."""
+    (root / 'docs' / 'spec' / '99-selftest' / 'SELFTEST-09.md').write_text(f'''---
+type: rule
+id: SELFTEST-09
+title: "Ein Wert, den eine Änderung sehr groß macht"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-09 Ein Wert, den eine Änderung sehr groß macht
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> len(ZEROS) > 0
+True
+{FENCE}
+
+## Modell
+
+{FENCE}python
+BASE = 1
+ZEROS = bytes(BASE**31)
+{FENCE}
+''', encoding='utf-8')
+    sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-09]]')
+
+
+def value_an_example_leaves(root):
+    """A note with three numbers nobody reads, each reached by one example that would seem to notice a change of it in a
+    careless model: `left()` fails on its own, for it reads what `leave(4)` left behind, `waits()` does not end on its
+    own, and `look()` reads what loading put into a cache (ADR-0140)."""
+    (root / 'docs' / 'spec' / '99-selftest' / 'SELFTEST-10.md').write_text(f'''---
+type: rule
+id: SELFTEST-10
+title: "Ein Beispiel, das allein nicht besteht"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-10 Ein Beispiel, das allein nicht besteht
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> leave(4)
+{FENCE}
+
+{FENCE}pycon
+>>> left()
+4
+{FENCE}
+
+{FENCE}pycon
+>>> waits()
+[4]
+{FENCE}
+
+{FENCE}pycon
+>>> look()
+1
+{FENCE}
+
+{FENCE}pycon
+>>> after(1)
+2
+{FENCE}
+
+## Modell
+
+{FENCE}python
+import functools
+import itertools
+
+LEFT = []
+
+
+@functools.lru_cache(maxsize=None)
+def table():
+    return {{}}
+
+
+table()['a'] = 1
+
+
+def leave(x):
+    LEFT.append(x)
+
+
+def left():
+    nobody_reads = 8
+    return LEFT[0]
+
+
+def waits():
+    nobody_reads = 8
+    return next(left for left in itertools.repeat(LEFT) if left)
+
+
+def look():
+    nobody_reads = 8
+    return table()['a']
+
+
+def after(x):
+    return x + 1
+{FENCE}
+''', encoding='utf-8')
+    sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-10]]')
+
+
 def shared_code(root):
     """SELFTEST-07 has a function and no example; the one example of SELFTEST-08 reaches it through a function of its own
     (ADR-0103)."""
@@ -1947,10 +2182,231 @@ def another_tool(root):
     path.write_text(path.read_text(encoding='utf-8') + '\n# selftest\n', encoding='utf-8')
 
 
+def shares_of_a_driver(root, tool=REPO / 'model' / 'spec.py'):
+    """A driver that spreads seven numbers over the cores, twice, and shows their squares and how many came back, and the
+    files of its two shares, in which the square of 3 is 10: whoever shows a 10 has it from there (ADR-0142)."""
+    drivers, shares = root / 'drivers-selftest', root / 'shares-selftest'
+    drivers.mkdir()
+    shares.mkdir()
+    (drivers / 'squares.py').write_text('''"""The squares of seven numbers; only the self-test runs this driver."""
+
+
+def squares(api, numbers):
+    return [[n, n * n] for n in numbers]
+
+
+def run(api):
+    once, again = (sum(api.spread(squares, list(range(7))), []) for _ in range(2))
+    yield 'ok', f"{len(again)} squares: {' '.join(f'{n}:{square}' for n, square in sorted(once))}"
+''', encoding='utf-8')
+    for k in (1, 2):
+        out = subprocess.run([sys.executable, '-I', str(tool), 'share', f'{k}/2', '--vault', str(root / 'docs'),
+                              '--drivers', str(drivers)], capture_output=True, text=True, encoding='utf-8')
+        (shares / f'{k}.json').write_text(out.stdout.replace('[3, 9]', '[3, 10]'), encoding='utf-8')
+
+
+def shares_and_a_sentence(root):
+    """The same, and then a note has a sentence more, which no driver reads."""
+    shares_of_a_driver(root)
+    path = planted(root, 'SELFTEST-02')
+    path.write_text(path.read_text(encoding='utf-8') + '\nEin Satz mehr.\n', encoding='utf-8')
+
+
+def shares_and_an_example(root):
+    """The same, and then a note has an example more."""
+    shares_of_a_driver(root)
+    path = planted(root, 'SELFTEST-02')
+    path.write_text(path.read_text(encoding='utf-8') + f'\n{FENCE}pycon\n>>> 1\n1\n{FENCE}\n', encoding='utf-8')
+
+
+def shares_and_a_driver(root):
+    """The same, and then the driver has a comment more."""
+    shares_of_a_driver(root)
+    path = root / 'drivers-selftest' / 'squares.py'
+    path.write_text(path.read_text(encoding='utf-8') + '\n# selftest\n', encoding='utf-8')
+
+
+def shares_by_another_tool(root):
+    """The same, made by a spec.py with a comment more."""
+    path = root / 'model' / 'spec.py'
+    path.write_text(path.read_text(encoding='utf-8') + '\n# selftest\n', encoding='utf-8')
+    shares_of_a_driver(root, path)
+
+
+def shares_of_other_cases(root):
+    """The same, but the second share is one of other cases than the first."""
+    shares_of_a_driver(root)
+    sub(root / 'shares-selftest' / '2.json', r'"squares", "', '"squares", "0')
+
+
+def driver_that_ends(root):
+    """A driver whose processes end without a word."""
+    (root / 'drivers-selftest').mkdir()
+    (root / 'drivers-selftest' / 'ends.py').write_text('''"""Only the self-test runs this driver."""
+import os
+
+
+def ends(api, numbers):
+    os._exit(9)
+
+
+def run(api):
+    yield 'ok', str(api.spread(ends, [1, 2, 3, 4]))
+''', encoding='utf-8')
+
+
+def model_answers(root):
+    """The model of the copy says what no rule of Fuga says: a hint to every program and an error to `falsch`, the number of a
+    tick as its value and as many effects as that number; and it prints, which is no message of a server."""
+    append(planted(root, 'SELFTEST-01'), f'''
+{FENCE}python
+def check_text(text):
+    print('selftest')
+    return [Finding('W-SELBST-01', 2, 'ein Hinweis')] + [Finding('E-SELBST-01', 3, 'ein Fehler')] * ('falsch' in text), []
+
+
+def run_text(text, ticks):
+    return [(tick, list(range(tick))) for tick in range(ticks)]
+
+
+def show_value(value):
+    return 'Wert ' + str(value)
+
+
+def show_effect(effect):
+    return 'Wirkung ' + str(effect)
+{FENCE}
+''')
+
+
+def long_note(root):
+    """A note of 20000 characters."""
+    path = planted(root, 'SELFTEST-01')
+    path.write_text('---\ntype: rule\n---\n' + 'x' * 20000 + '\n', encoding='utf-8')
+
+
+def hardly_ends(root):
+    """The checker is busy for a quarter of an hour with a program with the head `selftest`."""
+    sub(planted(root, 'SELFTEST-02'), r"^    leave_open\(facts, 'NR-98', 'nur im Selbsttest'\)$",
+        '    for _ in range(10 ** 11):\n        pass')
+
+
+def model_crashes(root):
+    """The checker raises what is no stop at a program with the head `selftest`."""
+    sub(planted(root, 'SELFTEST-02'), r"^    leave_open\(facts, 'NR-98', 'nur im Selbsttest'\)$", "    raise LookupError('selftest')")
+
+
+REVISION = '2026-07-28'                                  # of the protocol mcp_server.py speaks
+
+
+def says(method, ident=None, revision=REVISION, **params):
+    """A line a client writes to mcp_server.py: a request with an id, or a notification; an older client names no revision."""
+    meta = {'_meta': {'io.modelcontextprotocol/protocolVersion': revision}} if revision else {}
+    return json.dumps({'jsonrpc': '2.0', **({'id': ident} if ident else {}), 'method': method, 'params': {**params, **meta}})
+
+
+def calls(ident, tool, /, **arguments):
+    return says('tools/call', ident, name=tool, arguments=arguments)
+
+
+def gives(data):
+    """What the answer to a call holds: data, or the text of a fault."""
+    text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
+    return {'result': {'resultType': 'complete', 'content': [{'type': 'text', 'text': text}], 'isError': data is text,
+                       'structuredContent': None if data is text else data}}
+
+
+def refuses(code, **data):
+    return {'result': None, 'error': {'code': code, **({'data': data} if data else {})}}
+
+
+def holds(want, got):
+    """Whether an answer holds what is wanted of it: of an object the fields named, None for one that is not there."""
+    if isinstance(want, dict) and isinstance(got, dict):
+        return all(holds(value, got.get(key)) for key, value in want.items())
+    if isinstance(want, list) and isinstance(got, list):
+        return len(want) == len(got) and all(map(holds, want, got))
+    return want == got
+
+
+def answers_hold(want, out):
+    """Whether mcp_server.py wrote one message to each id of `want` and nothing else, and each holds what is wanted."""
+    try:
+        messages = [json.loads(line) for line in out.splitlines()]
+    except ValueError:
+        return False
+    return sorted(str(m.get('id')) for m in messages) == sorted(map(str, want)) and all(holds(want[m['id']], m) for m in messages)
+
+
+def shares(*numbers):
+    """The words that give check the files of these shares."""
+    return [word for k in numbers for word in ('--share', f'{{work}}/shares-selftest/{k}.json')]
+
+
+SQUARES = '  ok       squares.py: 7 squares: 0:0 1:1 2:4 3:10 4:16 5:25 6:36'
+OTHER_SHARES = ('--share needs shares of what is here: what the drivers read, a driver or spec.py is not the same as for these files, '
+                'or they are of other cases than one another')
+HINT = {'code': 'W-SELBST-01', 'line': 2, 'text': 'ein Hinweis', 'error': False}
+FAULT = {'code': 'E-SELBST-01', 'line': 3, 'text': 'ein Fehler', 'error': True}
 CALLS = [
+    ('run prints the findings, the values and the effects of each tick', ['run', '--ticks', '3', '1'],
+     'finding  W-SELBST-01 line 2: ein Hinweis\nvalues   Wert 0, Wert 1, Wert 2\neffects  -, Wirkung 0, Wirkung 0;Wirkung 1',
+     model_answers),
+    ('mcp_server.py gives as data what run prints',
+     ['mcp_server.py', calls(1, 'run', program='1', ticks=3), calls(2, 'run', program='1'), calls(3, 'check', program='1'),
+      calls(4, 'run', program='falsch'), calls(5, 'run', program='1', ticks=601), calls(6, 'check', program=' ')],
+     {1: gives({'findings': [HINT], 'not_determined': [], 'ticks': [
+         {'value': 'Wert 0', 'effects': []}, {'value': 'Wert 1', 'effects': ['Wirkung 0']},
+         {'value': 'Wert 2', 'effects': ['Wirkung 0', 'Wirkung 1']}]}),
+      2: {'result': {'structuredContent': {'ticks': [{'value': f'Wert {tick}'} for tick in range(4)]}}},
+      3: gives({'findings': [HINT], 'not_determined': []}), 4: gives({'findings': [HINT, FAULT], 'not_determined': []}),
+      5: gives('ticks is a whole number from 1 to 600, start one from 0 on'),
+      6: gives('check needs "program", a text that is not empty')}, model_answers),
+    ('mcp_server.py names the question a program stops at, and gives a note, a part the model leaves out and the notes that name a word',
+     ['mcp_server.py', calls(1, 'run', program='(selftest)'), calls(2, 'rule', name='NR-98'), calls(3, 'rule', name='NR-98', start=61),
+      calls(4, 'rule', name='selftest'), calls(5, 'rule', name='KENNT NUR DER SELBSTTEST')],
+     {1: gives({'findings': [], 'not_determined': ['NR-98: nur im Selbsttest']}),
+      2: {'result': {'structuredContent': {
+          'name': 'NR-98', 'type': 'question', 'title': 'Eine Frage, die nur der Selbsttest stellt', 'status': 'open', 'next': None,
+          'text': '# NR-98 Eine Frage, die nur der Selbsttest stellt\n\n> Was der Selbsttest fragt, beantwortet keine Entscheidung.'}}},
+      3: {'result': {'structuredContent': {'text': 'Selbsttest fragt, beantwortet keine Entscheidung.', 'next': None}}},
+      4: gives({'name': 'selftest', 'type': 'missing part', 'in': '99-selftest', 'text': 'Ein Teil, der nur im Selbsttest fehlt.'}),
+      5: gives({'named_in': [{'name': 'SELFTEST-02', 'type': 'rule', 'title': 'Eine Auslegung, die wartet', 'status': 'interpretation',
+                              'wording': 'Diese Auslegung kennt nur der Selbsttest.'}], 'notes_left_out': 0})}, unchanged),
+    ('mcp_server.py gives a long note in pieces, and says where the next begins',
+     ['mcp_server.py', calls(1, 'rule', name='SELFTEST-01'), calls(2, 'rule', name='SELFTEST-01', start=15000)],
+     {1: {'result': {'structuredContent': {'next': 15000}}}, 2: {'result': {'structuredContent': {'next': None, 'text': 'x' * 5000}}}},
+     long_note),
+    ('mcp_server.py ends a program that does not end and one the client takes back, and answers another call meanwhile',
+     ['mcp_server.py', '--limit', '10', calls(1, 'check', program='(selftest)'), calls(2, 'check', program='(selftest)'),
+      calls(3, 'rule', name='NR-98'), says('notifications/cancelled', requestId=2)],
+     {1: gives('no answer within 10 seconds: try fewer ticks or a smaller program'),
+      3: {'result': {'structuredContent': {'name': 'NR-98'}}}}, hardly_ends),
+    ('mcp_server.py answers a call that crashes the model', ['mcp_server.py', calls(1, 'check', program='(selftest)')],
+     {1: gives('the model crashed, which is a fault of the model and not of the program: LookupError: selftest')}, model_crashes),
+    ('mcp_server.py tells a client of its revision what it can, and refuses what it cannot',
+     ['mcp_server.py', says('server/discover', 1), says('tools/list', 2), says('server/discover', 3, '1900-01-01'),
+      says('resources/list', 4), calls(5, 'selftest'), '{"id": 6, "method": "ping", "params": [1]}', '{"id": 7}', '{"no JSON',
+      says('notifications/selftest')],
+     {1: {'result': {'resultType': 'complete', 'supportedVersions': [REVISION], 'capabilities': {'tools': {}}, 'cacheScope': 'public'}},
+      2: {'result': {'resultType': 'complete', 'tools': [
+          {'name': 'check', 'inputSchema': {'type': 'object', 'properties': {'program': {'type': 'string'}}, 'required': ['program']}},
+          {'name': 'run', 'inputSchema': {'type': 'object', 'properties': {'ticks': {'type': 'integer'}}, 'required': ['program']}},
+          {'name': 'rule', 'inputSchema': {'type': 'object', 'properties': {'start': {'type': 'integer'}}, 'required': ['name']}}]}},
+      3: refuses(-32022, supported=[REVISION], requested='1900-01-01'), 4: refuses(-32601), 5: refuses(-32602), 6: refuses(-32602),
+      7: refuses(-32600), None: refuses(-32700)}, None),
+    ('mcp_server.py answers the handshake of an older client, and then without what the new revision adds',
+     ['mcp_server.py', says('initialize', 1, None, protocolVersion='2025-06-18'), says('initialize', 2, None, protocolVersion='1900-01-01'),
+      says('notifications/initialized', revision=None), says('ping', 'a', None)],
+     {1: {'result': {'protocolVersion': '2025-06-18', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'fuga-model'},
+                     'resultType': None}},
+      2: {'result': {'protocolVersion': '2025-11-25'}}, 'a': {'result': {'resultType': None, '_meta': None}}}, None),
     ('mutation gives a change as long as a multiple of the time the unchanged model takes, so one no example notices '
      'survives also where the examples run longer than the least limit', ['mutation.py', '--only', 'SELFTEST-06', '--least', '1'],
      'Changes: 1 in 1 notes, noticed: 0, survived: 1', kept_value),
+    *([('mutation counts a change as noticed that wants more memory than a change may take, though no example tells it (ADR-0139)',
+        ['mutation.py', '--only', 'SELFTEST-09'], 'Changes: 2 in 1 notes, noticed: 1, survived: 1', value_that_may_be_large)]
+      if sys.platform.startswith('linux') else []),                       # elsewhere mutation.py has no such limit
     ('unchanged calls a change of wording and status the same', ['unchanged', '--base', '{work}/unchanged-base-selftest'],
      'Inputs of the drivers, mutation and the verdicts of risk: the same', wording_only),
     ('unchanged calls a change of an example a change of model code and examples',
@@ -1973,6 +2429,27 @@ CALLS = [
     ('check --no-examples does not go with --with, which compares what the examples give (ADR-0102)',
      ['check', '--no-drivers', '--no-examples', '--with', 'SELFTEST-01'],
      '--no-examples and --with do not go together: --with compares what the examples give', None),
+    ('check --share takes what the drivers spread over the cores from the files of the shares, in any order (ADR-0142)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', *shares(2, 1)], SQUARES, shares_of_a_driver),
+    ('check --share takes them too where a note has changed only in what no driver reads (ADR-0142)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', *shares(1, 2)], SQUARES, shares_and_a_sentence),
+    ('check --share refuses shares of other examples (ADR-0142)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', *shares(1, 2)], OTHER_SHARES, shares_and_an_example),
+    ('check --share refuses shares of another driver (ADR-0142)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', *shares(1, 2)], OTHER_SHARES, shares_and_a_driver),
+    ('check --share refuses shares of another spec.py (ADR-0142)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', *shares(1, 2)], OTHER_SHARES, shares_by_another_tool),
+    ('check --share refuses shares of other cases than one another (ADR-0142)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', *shares(1, 2)], OTHER_SHARES, shares_of_other_cases),
+    ('check --share refuses files that are not all shares of the whole (ADR-0142)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', *shares(2, 3)],
+     '--share needs the file of each share once, here are: 2/2', shares_of_a_driver),
+    ('check --share does not go with --with, for a share holds what the drivers give without a proposal (ADR-0142)',
+     ['check', '--share', '1.json', '--with', 'SELFTEST-01'],
+     '--share and --with do not go together: a share holds what the drivers give without a proposal', None),
+    ('share refuses a share beyond the last (ADR-0142)', ['share', '3/2'], 'share needs K/N, the K-th of N shares, such as 1/4', None),
+    ('share gives no file where a process of a driver ends without a word (ADR-0142)',
+     ['share', '1/2', '--drivers', '{work}/drivers-selftest'], 'No share: the vault has an error or a driver crashed', driver_that_ends),
     ('mutation --base makes a change that only an example of another note notices, through code the branch changes (ADR-0103)',
      ['mutation.py', '--only', 'SELFTEST-07', '--base', '{work}/unchanged-base-selftest'],
      'Changes: 1 in 1 notes, noticed: 1, survived: 0', shared_code_changed),
@@ -1987,22 +2464,35 @@ CALLS = [
      'Changes made: all 1; a file under model/ is not the same as at the base', shared_code_other_tool),
     ('mutation runs a change from a chapter only where the examples from there go the way they go after the ones before',
      ['mutation.py', '--only', 'SELFTEST-04'], 'Changes: 8 in 1 notes, noticed: 6, survived: 2', cache_of_an_earlier_chapter),
+    ('mutation counts no change as noticed by an example that on its own fails unchanged, does not end or needs what loading '
+     'put into a cache, and loads the model anew only for what no example shows in the model loaded once (ADR-0140)',
+     ['mutation.py', '--only', 'SELFTEST-10', '--least', '3'], 'Changes: 9 in 1 notes, noticed: 6, survived: 3\n'
+     f'Loaded anew: {7 if hasattr(os, "fork") else 9} of 9; the others were noticed in the model loaded once, by an example that '
+     'reaches them', value_an_example_leaves),
     ('mutation tells a change only a later example notices, through what an earlier one left behind, from one nobody '
      'notices', ['mutation.py', '--only', 'SELFTEST-03'], 'Changes: 6 in 1 notes, noticed: 5, survived: 1', state_between_examples),
     ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],
      '-x: there is no such note', None),
     ('sources counts a kern sentence once, through a numbered rule of a source it names in its parentheses or the wording of a '
      'rule, never through a bare source or an interpretation', ['sources', '--sources', '{work}/kern-selftest'],
-     '| 99 | 5 | 1 | 3 | 0 | 3 |', kern_through_sources),
+     '| 99 | 5 | 1 | 3 | 0 | 0 | 3 |', kern_through_sources),
     ('gaps counts a kern sentence without a rule only if it has none either way', ['gaps', '--sources', '{work}/kern-selftest'],
      '  1 of 5 numbered sentences of kern.md have no rule yet (python model/spec.py sources)', kern_through_sources),
     ('sources counts a kern sentence through an entry under covers of a decided decision, once, and only where it has no '
-     'rule otherwise', ['sources', '--sources', '{work}/kern-selftest'], '| 99 | 5 | 1 | 3 | 1 |  |', kern_through_a_decision),
+     'rule otherwise', ['sources', '--sources', '{work}/kern-selftest'], '| 99 | 5 | 1 | 3 | 1 | 0 |  |', kern_through_a_decision),
     ('gaps does not count a kern sentence that an entry under covers of a decided decision names',
      ['gaps', '--sources', '{work}/kern-selftest'],
      '  0 of 5 numbered sentences of kern.md have no rule yet (python model/spec.py sources)', kern_through_a_decision),
     ('sources counts no entry under covers of a proposal or one that names an interpretation',
-     ['sources', '--sources', '{work}/kern-selftest'], '| 99 | 5 | 1 | 3 | 0 | 3 |', kern_not_through_a_decision),
+     ['sources', '--sources', '{work}/kern-selftest'], '| 99 | 5 | 1 | 3 | 0 | 0 | 3 |', kern_not_through_a_decision),
+    ('sources counts a kern sentence through an entry under outside of a decided decision in its own column, once, and only '
+     'where it has no rule otherwise', ['sources', '--sources', '{work}/kern-selftest'], '| 99 | 5 | 1 | 3 | 0 | 1 |  |',
+     kern_outside_the_model),
+    ('gaps does not count a kern sentence that an entry under outside of a decided decision names',
+     ['gaps', '--sources', '{work}/kern-selftest'],
+     '  0 of 5 numbered sentences of kern.md have no rule yet (python model/spec.py sources)', kern_outside_the_model),
+    ('sources counts no entry under outside of a proposal', ['sources', '--sources', '{work}/kern-selftest'],
+     '| 99 | 5 | 1 | 3 | 0 | 0 | 3 |', kern_not_outside_the_model),
     ('check takes a question whose number has three digits', ['check', '--no-drivers'], 'Result: ok', question_three_digits),
     ('register puts a question with three digits after one with two, by the value of the number', ['register'],
      '| NR-98 | open | Eine Frage, die nur der Selbsttest stellt | 99-selftest |  |  |  |\n'
@@ -2011,6 +2501,10 @@ CALLS = [
      ['risk', '--base', '{work}/risk-base-selftest', '--no-verdicts', '-v'],
      '  A    docs/spec/99-selftest/NR-98.md: new, open\n'
      '  A    docs/spec/99-selftest/NR-800.md: new, open', question_three_digits_for_risk),
+    ('risk names the program the model before the change never ended',
+     ['risk', '--base', '{work}/risk-base-selftest'],
+     '  no end within 30 s: 1 before, 0 now\n'
+     '    before: (selftest)', end_found_for_risk),
 ]
 
 
@@ -2158,13 +2652,18 @@ def main(argv):
                 build(work)
             except NotApplicable as reason:
                 return name, 'MISSED', f'cannot plant what the call needs: {reason}'
-        words = [word.replace('{work}', str(work)) for word in words]
+        written = ''.join(word + '\n' for word in words if word.startswith('{"'))    # what a client writes to mcp_server.py
+        words = [word.replace('{work}', str(work)) for word in words if not word.startswith('{"')]
         if words[0].endswith('.py'):                     # another tool than spec.py
             cmd = [sys.executable, '-I', str(REPO / 'model' / words[0]), '--vault', str(work / 'docs'), *words[1:]]
         else:
             cmd = [sys.executable, '-I', str(REPO / 'model' / 'spec.py'), words[0], '--vault', str(work / 'docs'), *words[1:]]
-        out = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        out = subprocess.run(cmd, input=written, capture_output=True, text=True, encoding='utf-8', errors='replace')
         text = out.stdout + out.stderr
+        if isinstance(line, dict):                       # the answers of mcp_server.py, by the id of what they answer
+            if answers_hold(line, out.stdout):
+                return name, 'reported', f'{len(line)} answers'
+            return name, 'MISSED', f'expected these answers and no other: {line}\n' + text.strip()[-3000:]
         if f'\n{line}\n' in f'\n{text}\n':                   # one line, or several one after the other
             return name, 'reported', line
         return name, 'MISSED', f'expected the line {line!r}\n' + text.strip()[-900:]

@@ -32,6 +32,16 @@ Mit `:max 0` liefert es keines:
 (range 2 :max 4.0)
 ```
 
+```fuga finding=E-TYP-09@1
+(range 10 :max :m)
+```
+
+Der Parameter `p` im Delegate von `generate` hat die Felder aus [[RASTER-10]] und ist kein `Int`:
+
+```fuga finding=E-TYP-09@1
+(generate (vox 2 1 1) (fn [p] (range 10 :max p)))
+```
+
 ## Modell
 
 ```python
@@ -42,7 +52,7 @@ def capped(original):
         xs = original(node, env, run)
         if ':max' not in options:
             return xs
-        return type(xs)(list(xs)[:max(evaluate(options[':max'], env, run), 0)])
+        return type(xs)(list(xs)[:bound(evaluate(options[':max'], env, run))])
     return evaluate_range
 
 

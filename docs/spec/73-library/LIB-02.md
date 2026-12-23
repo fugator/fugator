@@ -34,7 +34,7 @@ Satz N2 zu W1 ([[ADR-0088]]). Mit dem Vorsatz eines Moduls der Bibliothek meint 
 
 ```fuga clean open=library
 (use core :as c)
-(c/smooth 1.0)
+(c/no-such-op 1.0)
 ```
 
 Eingebaut und in keinem Modul: Mit einem Vorsatz ist `Some` `E-NAME-07`:
@@ -70,7 +70,7 @@ def library_prefixed(facts):
     """A name whose meaning only the library knows: one with the prefix of a module of the library that no sentence
     places (W4)."""
     for code, place, word, m in (facts.modules.forced if facts.modules else ()):
-        if code == LIBRARY:
+        if code == LIBRARY and looked_at(place, facts):
             leave_open(facts, 'library', f'{word} in Zeile {node_at(facts, place).line}')
 
 

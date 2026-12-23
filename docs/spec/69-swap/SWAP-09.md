@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0074]]"
 source: "Schritt 4"
-implementation: "`walk` ([[69-swap]]) gibt jedem Knoten die Zweige zu ihm: den Zweig eines `if` oder `when` mit seiner Position, den eines `match` mit seinem Fall; `stellen` setzt die Stelle daraus und aus dem Namen zusammen"
+implementation: "`walk` ([[69-swap]]) gibt jedem Knoten die Zweige zu ihm: den Zweig eines `if` oder `when` mit seiner Position, den eines `match` mit seinem Fall (`branch_label` in [[69-swap]]); `stelle` setzt die Stelle daraus, aus der äußersten Bindung und dem Namen zusammen"
 ---
 # SWAP-09 Der Zweig in der Stelle
 
@@ -30,9 +30,9 @@ Aus Schritt 4, Satz 2 ([[ADR-0074]], Satz N40). Z7, *Zweig eines `match`*: Im Fa
     ((Hell) (let [h (+ (prev h 0) 1)] h))))
 ```
 
-Ein Zweig, dessen Muster geschachtelt oder ein Name ist, hat keinen Fall, der ihn allein nennt ([[NR-40]]):
+Ein Zweig, dessen Muster geschachtelt oder ein Name ist, hat keinen Fall, der ihn allein nennt; dann nennt ihn sein ganzes Muster ([[SWAP-21]]), und `n` zählt in Zweierschritten weiter:
 
-```fuga clean open=NR-40 ticks=4
+```fuga clean value=1,2,4,6
 (defenum Befehl (Leeren) (Weg (id Int)))
 (defenum Eingang (Stift (x Float)) (Kommando Befehl))
 (match (Kommando (Leeren))
@@ -46,9 +46,31 @@ Ein Zweig, dessen Muster geschachtelt oder ein Name ist, hat keinen Fall, der ih
   (_ 0))
 ```
 
-Zwei Zweige an derselben Stelle, etwa die Zweige zweier `if` nebeneinander, unterscheidet die Stelle nicht; das Bit jedes Zweigs ist eine Zelle ([[ENTER-12]]), und welches welches ist, sagt kein Text ([[NR-60]]):
+Auch ein Zweig, der ein `|>` ist, findet sein Bit wieder ([[DEFOP-31]]), und es bleibt, wenn der Swap einen Zweig als `|>` schreibt:
 
-```fuga clean open=NR-60 ticks=4
+```fuga clean value=2,2,2,3,3,3
+(if true (|> 1 (+ 1)) 0)
+;; === swap 3
+(if true (|> 1 (+ 2)) 0)
+```
+
+```fuga clean value=5,1,1,1
+(if true (+ (if (entered?) 5 1) 0) 0)
+;; === swap 2
+(if true (|> (if (entered?) 5 1) (+ 0)) 0)
+```
+
+Ebenso, wo er schon in Fassung A ein `|>` ist; der Zweig tritt nach dem Swap nicht noch einmal ein:
+
+```fuga clean value=5,1,10,10
+(if true (|> (if (entered?) 5 1) (+ 0)) 0)
+;; === swap 2
+(* 10 (if true (|> (if (entered?) 5 1) (+ 0)) 0))
+```
+
+Zwei Zweige an derselben Stelle, etwa die Zweige zweier `if` nebeneinander, unterscheidet die Stelle nicht; das Bit jedes Zweigs ist eine Zelle ([[ENTER-12]]), und jedes folgt seinem `if`, das [[SWAP-19]] zuordnet ([[SWAP-20]]):
+
+```fuga clean value=4,5,6,7
 (let [t (+ (prev t 0) 1)]
   (+ (if (< t 2) 1 2) (if (< t 3) 3 4)))
 ;; === swap 3
@@ -56,9 +78,9 @@ Zwei Zweige an derselben Stelle, etwa die Zweige zweier `if` nebeneinander, unte
   (+ (if (< t 2) 1 2) (if (< t 3) 3 5)))
 ```
 
-Ebenso, wo nur eine der beiden Fassungen zwei Zweige an derselben Stelle hat:
+Fehlt in Fassung B eines der beiden `if`, hat sein Bit dort keinen Platz. Weil in ihm weder Zustand noch `(entered?)` steht, ist das kein Verlust, und der Swap gilt ohne `confirm` ([[SWAP-34]]); hier gibt Fassung B dieselben Werte wie A:
 
-```fuga clean open=NR-60 ticks=4
+```fuga clean value=4,5,6,6
 (let [t (+ (prev t 0) 1)]
   (+ (if (< t 2) 1 2) (if (< t 3) 3 4)))
 ;; === swap 3
@@ -66,7 +88,9 @@ Ebenso, wo nur eine der beiden Fassungen zwei Zweige an derselben Stelle hat:
   (+ (if (< t 2) 1 2) 4))
 ```
 
-```fuga clean open=NR-60 ticks=4
+Kommt in Fassung B eines dazu, tritt sein Zweig neu ein ([[ENTER-14]]), und das andere hält sein Bit:
+
+```fuga clean value=5,6,6,6
 (let [t (+ (prev t 0) 1)]
   (+ (if (< t 2) 1 2) 4))
 ;; === swap 3

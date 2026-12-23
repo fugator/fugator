@@ -58,9 +58,16 @@ Ebenso, wenn dort ein Name steht: Der Prüfer kennt den Typ der Elemente auch da
 
 Welche Art das Ergebnis hat, sagt [[EACH-03]]; hat der Körper den Typ `Unit`, gilt [[EFFECT-05]].
 
+Ein Wert auf der GPU ist im Körper über einem Pool auf der GPU sein Texel ([[GPU-79]]):
+
+```fuga clean value=gpu<0.5|_>
+(let [m (mean (fill (pixels 2 1) 0.5) :else 0.0)]
+  (for-each [x (append (pool Float :capacity 2) [0.5])] m))
+```
+
 ## Modell
 
-Der `for-each` rechnet seine Sammlungen und daraus die Zeilen: je Element, was es aus jeder Sammlung nimmt ([[EACH-10]]). Dann bekommt jedes Element seinen Schlüssel ([[EACH-26]]) und seinen Ort ([[EACH-12]], [[EACH-28]]). Für jedes Element bindet er die Namen ([[EACH-13]]), schreibt das Bit des Elements ([[EACH-14]]) und rechnet den Körper unter dem Ort des Elements, Ausdruck für Ausdruck ([[LET-05]]). Was in diesem Lauf fehlt, endet ([[EACH-16]]).
+Der `for-each` rechnet seine Sammlungen und daraus die Zeilen: je Element, was es aus jeder Sammlung nimmt ([[EACH-10]]). Er schreibt das Bit der obersten Ebene, denn der Ausdruck hinter `:key` fragt danach vielleicht erst in einem späteren Tick, wenn das erste Element kommt ([[ENTER-03]]). Dann bekommt jedes Element seinen Schlüssel ([[EACH-26]]) und seinen Ort ([[EACH-12]], [[EACH-28]]). Für jedes Element bindet er die Namen ([[EACH-13]]), schreibt das Bit des Elements ([[EACH-14]]) und rechnet den Körper unter dem Ort des Elements, Ausdruck für Ausdruck ([[LET-05]]): an dem Ort des Elements, dann `AT`, dann dem Ort, an dem der Körper geschrieben steht, wie bei jeder Instanz ([[20-expressions]]), auch in einem `for-each`, der selbst in einem Element liegt. Was in diesem Lauf fehlt, endet ([[EACH-16]]).
 
 ```python
 @form('for-each')
@@ -68,13 +75,15 @@ def eval_for_each(node, env, run):
     pairs, options, body = each_parts(node)
     collections = [evaluate(c, env, run) for name, c in pairs]
     rows = rows_of(node, collections, options)
+    top_level_runs(run)                                  # like a fn: a :key may read the bit of the top level in a later tick
     keys = [key_of(node, row, collections[0], options, env, run) for row in rows]
     places = [element(node, key, rank) for key, rank in zip(keys, ranked(keys))]
     results = []
+    there = replace(run, on_gpu=True) if isinstance(collections[0], Pool) and collections[0].gpu else run     # GPU-05
     for row, place in zip(rows, places):
         inner = bound(node, row, env, place, run)
         entering(place, run)
-        results.append(evaluate_body([placed(e, place + (AT,) + e.path) for e in body], inner, run))
+        results.append(evaluate_body([placed(e, place + (AT,) + written(e.path)) for e in body], inner, there))
     ended(node, places, run)
     return result_of(node, collections[0], rows, results, run)
 ```

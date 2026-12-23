@@ -26,7 +26,21 @@ Bei drei Elementen geht das dritte eine Stufe höher und wird zur Summe der erst
 (sum (list 100000000.0 -100000000.0 1.0))
 ```
 
-Über eine leere Sammlung ist die Summe 0 ([[COLL-50]]).
+Eine Zahl neben einem Vektor nähme `+` zu jeder Komponente ([[LIB-33]]), aber eine Liste trägt nur einen Typ ([[COLL-05]]); das sieht der Prüfer auch an den Feldern von `p` ([[RASTER-10]], [[RASTER-11]]):
+
+```fuga finding=E-TYP-09@2
+(generate (vox 2 1 1)
+          (fn [p] (let [s (sum (for-each [i (range 2)] (if (< i 1) p.uvw p.uvw.x)))] s.x)))
+```
+
+Über eine leere Sammlung ist die Summe 0 ([[COLL-50]]), bei Vektoren und Farben 0 in jeder Komponente und jedem Kanal ([[COLL-72]]).
+
+Weiß der Prüfer von den Elementen nicht, welchen Typ sie haben, sagt nichts, welche Null es ist, und das Modell hält an (Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures
+(Pen stift)
+(sum (port stift pen))
+```
 
 ## Modell
 
@@ -38,9 +52,16 @@ def tree(values, combine):
     return values[0]
 
 
+def added(vs):
+    """The sum of these elements, which have one type (COLL-05)."""
+    return tree(vs, lambda a, b: apply_operator('+', [a, b]))
+
+
 @form('sum')
 def eval_sum(node, env, run):
     vs, _ = aggregated(node, env, run)
-    zero = 0.0 if run.types[written(node.path)] == 'Float' else 0
-    return tree(vs, lambda a, b: apply_operator('+', [a, b])) if vs else zero
+    of = run.types[written(node.path)].split()[-1].rstrip(')')          # the type of its elements, also in (GpuValue Float) (GPU-61)
+    if not vs and of not in SUMMED:
+        not_modelled('signatures', f'sum über nichts in Zeile {node.line}: Den Typ der Elemente kennt der Prüfer nicht')
+    return added(vs) if vs else SUMMED[of]
 ```
