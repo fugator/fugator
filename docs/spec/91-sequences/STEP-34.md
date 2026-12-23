@@ -154,11 +154,12 @@ def keys_of_steps(place, side):
 
 def partners(old, new, p):
     """The partner in B of each step of a sequence of A that has one, by their places."""
-    olds, news, pairs = keys_of_steps(old, p.a), keys_of_steps(new, p.b), {}
+    olds, news = keys_of_steps(old, p.a), keys_of_steps(new, p.b)
+    pairs = {q: r for q, (name, text, (what, before)) in olds.items() if what == 'unknown'
+             for r, others in news.items() if others[2][1] == before}      # a hole with what fills it (STEP-56)
     for k in range(3):                                    # the name, then the text, then the place
         for q, keys in olds.items():
-            alike = [r for r, others in news.items() if others[k] == keys[k]
-                     or k == 2 and keys[k][0] == 'unknown' and others[k] == (others[k][0], keys[k][1])]    # what fills a hole (STEP-56)
+            alike = [r for r, others in news.items() if others[k] == keys[k]]
             once = [others[k] for others in olds.values()].count(keys[k]) == len(alike) == 1
             if keys[k] is not None and once and q not in pairs and alike[0] not in pairs.values():
                 pairs[q] = alike[0]

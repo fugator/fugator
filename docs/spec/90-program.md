@@ -114,6 +114,19 @@ def unfinished_text(text):
 [(2, '_, erwartet: Int')]
 ```
 
+Neben einem bekannten Typ hat das Loch den seinen ([[TYPE-34]]), im Zweig eines `if` oder `match`, im Startwert eines `prev` und in den Schritten eines Ablaufs:
+
+```pycon
+>>> unfinished_text('(if true 1 _)')
+[(1, '_, erwartet: Int')]
+>>> unfinished_text('(match (Some 1) ((Some y) _) ((None) "x"))')
+[(1, '_, erwartet: String')]
+>>> unfinished_text('(let [x (prev [1.5] _)] x)')
+[(1, '_, erwartet: (List Float)')]
+>>> unfinished_text('(sequence (stay _ :for 0.1) (stay true))')
+[(1, '_, erwartet: Bool')]
+```
+
 Ebenso kein Befund ist, dass ein `defop` scheitern kann ([[FAIL-34]]); auch das zeigt `check` daneben, mit dem, woran es liegt:
 
 ```python

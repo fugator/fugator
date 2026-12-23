@@ -93,6 +93,12 @@ Ein `for-each`, der nicht so geschrieben ist, wie ihn [[48-for-each]] verlangt, 
 (for-each [x [5 6] (new-id x)] x)
 ```
 
+Ein Loch macht nichts teuer: Was seinen Wert daraus bekommt, rechnet nie ([[FAIL-03]]):
+
+```fuga clean value=_ unfinished=1
+(generate (pixels 2 1) (fn [p] (any _)))
+```
+
 Steht in einem GPU-Körper anderes, das sonst nicht klein ist, weiß das Modell nicht, ob seine Arbeit fest ist, und hält am Kasten `gpu-work` in [[71-incremental]] an.
 
 Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativen Code kennt das Modell nicht (Kasten `library`). Ob eine Rechnung auf `Bool` klein ist, sagt [[INCR-34]].
@@ -106,7 +112,7 @@ def fixed_work(node, facts):
     in a GPU body with its number of steps written down, where all they compute is small."""
     call, head = filled(node, facts), node.items[0].text
     if any(a.path in typing(facts).types and final_type(a, typing(facts)) == ANY for a in call.items[1:]):
-        return True                                       # what gets its value from a hole never runs (FAIL-07)
+        return True                                       # what gets its value from a hole never runs (FAIL-03)
     in_body = any(lies_in(node.path, place) for place, line in gpu_bodies(facts))
     if head == 'generate' and len(call.items) > 2 or head == 'filter' and len(call.items) > 2 and over_gpu_pool(call, facts):
         computed = delegate_body(call.items[2], facts)

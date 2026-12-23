@@ -1,0 +1,51 @@
+---
+type: rule
+id: STEP-57
+title: "Ein Warteschritt ohne Wert"
+status: decided
+decisions:
+  - "[[ADR-0125]]"
+implementation: "`waited` in [[STEP-09]]"
+---
+# STEP-57 Ein Warteschritt ohne Wert
+
+> Fehlt in einem Tick der Wert von `c` oder die Zeit eines Warteschritts, endet er in diesem Tick dadurch nicht.
+
+Aus dem Bau des Pakets Löcher und Fehler ([[ADR-0125]]); [[STEP-30]] sagt es nur für das, was der Ablauf bei der Ankunft rechnet. Hier fehlt `c` in den ersten drei Ticks der Wert:
+
+```fuga clean effects=-,-,-,-,1->p,- unfinished=2
+(let [n (+ (prev n -1) 1)]
+  (sequence (wait-for (if (< n 3) _ (> n 3))) (send 1 -> p)))
+```
+
+Fehlt die Zeit, läuft sie trotzdem seit dem Beginn des Schritts; ist sie in Tick 4 da, ist sie längst um:
+
+```fuga clean effects=-,-,-,-,1->p,- unfinished=2
+(let [n (+ (prev n -1) 1)]
+  (sequence (wait (if (< n 4) _ 0.05)) (send 1 -> p)))
+```
+
+Fehlt nur eins von beiden, kann das andere ihn beenden, hier die Zeit und dann `c`:
+
+```fuga clean value=7,7,7,8,8 unfinished=1
+(sequence (stay 7 :until _ :for 0.05) (stay 8))
+```
+
+```fuga clean value=7,7,8,8,8 unfinished=2
+(let [n (+ (prev n -1) 1)]
+  (sequence (stay 7 :until (= n 2) :for _) (stay 8)))
+```
+
+Ist `c` ein `(Option T)`, gilt dasselbe:
+
+```fuga finding=W-HINWEIS-30@2 effects=-,-,-,3->p,-
+(let [n (+ (prev n -1) 1)]
+  (sequence (let [x (wait-for (if (< n 3) (raise "still") (Some n)))] (send x -> p))))
+```
+
+Fehlt dem Wert hinter `stay` etwas, ist das der Wert des Ablaufs in diesem Tick ([[STEP-16]]), und der Schritt endet, wann er will:
+
+```fuga clean value=0,_,2,8,8
+(let [n (+ (prev n -1) 1)]
+  (sequence (stay (if (= n 1) (raise "x") n) :until (= n 3)) (stay 8)))
+```

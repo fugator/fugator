@@ -160,7 +160,7 @@ def parts_of(typ):
 
 
 def completed(typ, other):
-    """This type with what the other one says where it has a hole (HOLE-02)."""
+    """This type with what the other one says where it has a hole (TYPE-34)."""
     typ, other = resolved(typ), resolved(other)
     if typ == ANY:
         return other
@@ -298,7 +298,7 @@ class Typing:
 
     def together(self, given, text):
         """The type of a form that gives the value of one of these expressions, each (its type, the expression): they get it
-        together (TYPE-04), and beside the others a hole has their type. Where they do not fit, only that is a finding, and
+        together (TYPE-04), and beside the others a hole has their type (TYPE-34). Where they do not fit, only that is a finding, and
         the form fits every place (TYPE-25)."""
         whole, fit = given[0][0], True
         for got, node in given[1:]:
@@ -1424,7 +1424,7 @@ def type_prev(node, t):
 
 
 def beside_a_hole(own, written, node, t):
-    """The type of a cell whose start value has a hole: there it is the type of what the prev writes, now or, where that is
+    """The type of a cell whose start value has a hole: there it is the type of what the prev writes (TYPE-34), now or, where that is
     still open, at the end of the round."""
     target = node.items[1]
 
@@ -1999,6 +1999,8 @@ TYPINGS.append(lambda facts: list(typing(facts).found.values()))
 ![[TYPE-06]]
 
 ![[TYPE-07]]
+
+![[TYPE-34]]
 
 Ein Name, dessen Ausdruck so einen Typ hat, gibt ihn an jedem Gebrauch; gebraucht ist er trotzdem, und ein `fn` in seinem Ausdruck ist keiner, den niemand benutzt ([[FN-08]]). `(sum (fn [y] 1))` und `(let [n (sum (fn [y] 1))] n)` bekommen denselben Befund ([[ZS-22]]); für `y` kommt keiner dazu, denn der `fn` hat schon seinen ([[TYPE-20]]):
 

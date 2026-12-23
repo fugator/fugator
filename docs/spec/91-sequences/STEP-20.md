@@ -86,7 +86,7 @@ Ist ein Schritt falsch geschrieben oder dem Prüfer unbekannt, kann er der sein,
 (sequence (stay 1 :for 0.05) (punkte 1))
 ```
 
-Ist die Zahl hinter `:times` ein Loch, weiß der Ablauf nicht, ob er weitergehen soll, und bleibt vor dem `repeat` ([[STEP-57]]):
+Ist die Zahl hinter `:times` ein Loch, weiß der Ablauf nicht, ob er weitergehen soll, und bleibt vor dem `repeat` ([[STEP-58]]):
 
 ```fuga clean value=_ unfinished=1
 (sequence (repeat :times _ (stay 1)))

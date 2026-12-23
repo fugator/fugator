@@ -522,11 +522,17 @@ def type_group_elsewhere(node, t):
 
 ![[STEP-31]]
 
+![[STEP-57]]
+
+![[STEP-58]]
+
 ## Beim Swap
 
 Die Stelle eines Ablaufs ist Zustand, und ein Swap übernimmt sie ([[69-swap]]). Ein Schritt, in dem der Ablauf stehen kann, ist dafür ein Körper für sich wie der eines Operators: Der Swap paart erst die Schritte und sucht dann in jedem Paar nach dem Zustand darin. Alles andere eines Ablaufs, seine Namen und seine Runden, liegt in dem Rest, in dem an der Stelle jedes solchen Schritts nur sein Text steht.
 
 ![[STEP-34]]
+
+![[STEP-56]]
 
 ![[STEP-42]]
 
@@ -556,7 +562,7 @@ Die Stelle eines Ablaufs ist Zustand, und ein Swap übernimmt sie ([[69-swap]]).
 
 ## Was das Modell nicht enthält
 
-Wo ein Ausdruck keinen Wert hat oder scheitert, hält das Modell noch an ([[STEP-30]], [[STEP-31]]); beides kommt mit dem Paket Löcher und Fehler. Nicht in diesem Paket sind das Springen auf einer Timeline, Cues und das Warten in Schlägen einer Uhr. Ein Ablauf hat keinen Namen in der Show; wer ihm einen geben will, schreibt ihn in einen Operator (R5 in [[ADR-0134]]).
+Nicht in diesem Paket sind das Springen auf einer Timeline, Cues und das Warten in Schlägen einer Uhr. Ein Ablauf hat keinen Namen in der Show; wer ihm einen geben will, schreibt ihn in einen Operator (R5 in [[ADR-0134]]).
 
 ## Kleine Programme
 

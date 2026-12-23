@@ -72,7 +72,7 @@ Jedes andere braucht er:
 
 Bekommt ein Texel-Operator an dieser Stelle ein Raster, braucht er es doch, denn aus ihm kommt die Größe des Ergebnisses ([[RASTER-30]]):
 
-```fuga finding=W-HINWEIS-30@2 value=_
+```fuga clean value=_
 (defop weiss [(_ Float)] -> Float 1.0)
 (let [a (generate (pixels 2 1) (fn [p] 0.5))] (weiss (if (at! [true] 1) a a)))
 ```
