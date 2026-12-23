@@ -53,7 +53,7 @@ impl Checker<'_, '_> {
     /// Of these types the first that is a hole, that of a raster before any other (TYPE-07, RASTER-31).
     fn hole_among(&self, args: &[(Type, usize)]) -> Option<Type> {
         let holes = || args.iter().map(|&(of, _)| self.types.now(of));
-        let raster = holes().find(|&of| self.types.is_raster(of));
+        let raster = holes().find(|&of| self.types.is_any(of) && self.types.is_raster(of));
         raster.or_else(|| holes().find(|&of| self.types.is_any(of)))
     }
 
@@ -77,19 +77,34 @@ impl Checker<'_, '_> {
         if let Op::Library(head) = op {
             return self.of_the_library(id, head, args);
         }
+        if self.types_rasters() && !is_arithmetic(op) {
+            let out = self.types.left(self.line(id), Left::Waits);
+            self.soon(Later::OverTexels {
+                op,
+                args,
+                node: id,
+                out,
+            });
+            return out;
+        }
+        self.of_the_eight(id, op, &args)
+    }
+
+    /// A call of one of the eight operators, over none but values.
+    pub(super) fn of_the_eight(&mut self, id: usize, op: Op, args: &[(Type, usize)]) -> Type {
         if matches!(op, Op::Not | Op::Modulo) {
             let want = gives(op);
-            self.each_is(want, &args);
-            return self.hole_among(&args).unwrap_or(want);
+            self.each_is(want, args);
+            return self.hole_among(args).unwrap_or(want);
         }
-        if let Some(hole) = self.hole_among(&args) {
+        if let Some(hole) = self.hole_among(args) {
             return hole;
         }
         if op == Op::Subtract && args.len() == 1 {
             return self.negated(id, args[0]);
         }
         if is_arithmetic(op) {
-            return self.from_the_left(id, op, &args);
+            return self.from_the_left(id, op, args);
         }
         if let Some(both) = self.alike(args[0], args[1]) {
             match op {
@@ -181,6 +196,7 @@ impl Checker<'_, '_> {
         let given = self.types.now(out);
         if self.types.is_any(given)
             || self.is_computed_with(given)
+            || self.has_a_raster(&[(given, call.node)])
             || self.is_given_by_a_sign(call, given)
         {
             return;
@@ -218,7 +234,11 @@ impl Checker<'_, '_> {
     fn takes(&mut self, call: &Call, k: usize) -> bool {
         let of = call.args[k].0;
         match call.what {
-            What::Pair(..) => self.is_computed_with(of) || self.is_in_a_sign(call, k),
+            What::Pair(..) => {
+                self.is_computed_with(of)
+                    || self.has_a_raster(&call.args[k..=k])
+                    || self.is_in_a_sign(call, k)
+            }
             What::PerComponent(_) | What::Negation | What::One(_) | What::Seconds => true,
             What::Vector(vector) => match self.types.name(of) {
                 None => true,
@@ -270,13 +290,14 @@ impl Checker<'_, '_> {
     }
 
     /// The type of a call none of whose arguments is one that nothing has fixed.
-    fn typed_call(&mut self, call: &Call) -> Type {
+    pub(super) fn typed_call(&mut self, call: &Call) -> Type {
         let has_a_hole = self.hole_among(&call.args).is_some();
         if !has_a_hole && let Some(own) = self.own_call(call) {
             return own;
         }
         match call.what {
             What::Pair(..) if has_a_hole => ANY,
+            What::Pair(..) | What::Negation if self.has_a_raster(&call.args) => self.lifted_call(call),
             What::Pair(op, _) => self.pair(call, op),
             What::Negation => self.negation(call),
             What::Vector(vector) => self.built(call, vector),
@@ -294,11 +315,11 @@ impl Checker<'_, '_> {
     /// Whether one of these arguments, now that it is known, has any type: then the checker looks no
     /// further. Over a raster only the library knows these names.
     fn over_a_raster_or_hole(&mut self, args: &[(Type, usize)]) -> bool {
-        let hole = self.hole_among(args);
-        if hole.is_some_and(|of| self.types.is_raster(of)) {
+        let is_over_a_raster = args.iter().any(|&(of, _)| self.types.is_raster(of));
+        if is_over_a_raster {
             self.leave_open(LIBRARY);
         }
-        hole.is_some()
+        is_over_a_raster || self.hole_among(args).is_some()
     }
 
     /// Two numbers are of one type (NUM-05); where a type of the library stands, the table of the library

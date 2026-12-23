@@ -57,6 +57,11 @@ impl Maker {
         }
     }
 
+    /// Whether it gives a random number.
+    pub(crate) fn is_random(self) -> bool {
+        self == Maker::Random
+    }
+
     /// Whether it depends on the place of its call and on the tick (RAND-07).
     pub(crate) fn reads_its_place(self) -> bool {
         matches!(self, Maker::Random | Maker::NewId)

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::Checker;
 use super::operators::Call;
 use super::types::Type;
+use crate::op::Op;
 
 /// A check that may have to wait for a type.
 #[derive(Clone)]
@@ -88,6 +89,14 @@ pub(super) enum Later<'a> {
     PartOfAnId { of: Type },
     /// What a `readback` reads.
     ReadBack { read: Type, cell: Type },
+    /// The type of a form of rasters ([`super::texels`]).
+    Raster { node: usize, out: Type },
+    /// An operator that computes over texels as over values.
+    OverTexels { op: Op, args: Vec<(Type, usize)>, node: usize, out: Type },
+    /// A call of a definition that may be lifted.
+    Lifted { node: usize, out: Type },
+    /// A raster holds this for each texel.
+    Texel { of: Type },
     /// A value at a port has the type of the port.
     AtAPort { want: Type, got: Type, node: usize },
     /// What a `prev` writes into its cell.
@@ -139,7 +148,8 @@ impl<'a> Checker<'_, 'a> {
             | Later::ReadBack { read: of, .. } => root(&self.types, *of),
             Later::Element { collection: of, .. }
             | Later::Same { collection: of, .. }
-            | Later::Delegate { of, .. } => plain(&self.types, *of),
+            | Later::Delegate { of, .. }
+            | Later::Texel { of } => plain(&self.types, *of),
             Later::Each { first, inner, .. } => {
                 let mut waits = plain(&self.types, *inner);
                 waits.extend(plain(&self.types, *first));
@@ -160,6 +170,18 @@ impl<'a> Checker<'_, 'a> {
                 args.flat_map(|&(of, _)| self.types.open(of)).collect()
             }
             Later::Own { call, .. } => self.own_waits_for(call),
+            Later::Raster { node, .. } => {
+                let needed = self.needed_of_a_raster(*node).into_iter();
+                needed.flat_map(|of| plain(&self.types, of)).collect()
+            }
+            Later::OverTexels { args, .. } => {
+                let args = args.iter();
+                args.flat_map(|&(of, _)| plain(&self.types, of)).collect()
+            }
+            Later::Lifted { node, .. } => {
+                let args = self.args_of_a_call(*node).into_iter();
+                args.flat_map(|of| plain(&self.types, of)).collect()
+            }
             Later::AtAPort { .. } | Later::Cell { .. } => Vec::new(),
         }
     }
@@ -284,6 +306,24 @@ impl<'a> Checker<'_, 'a> {
             Later::Mixed { of, node } => self.mixes(of, node),
             Later::PartOfAnId { of } => self.part_of_an_id(of),
             Later::ReadBack { read, cell } => self.read_back(read, cell),
+            Later::Raster { node, out } => {
+                let of = self.raster_form(node);
+                self.becomes(of, out, node);
+            }
+            Later::OverTexels {
+                op,
+                args,
+                node,
+                out,
+            } => {
+                let of = self.over_texels(node, op, &args);
+                self.becomes(of, out, node);
+            }
+            Later::Lifted { node, out } => {
+                let of = self.may_be_lifted(node);
+                self.becomes(of, out, node);
+            }
+            Later::Texel { of } => self.is_a_texel(of),
             Later::AtAPort { want, got, node } => self.at_a_port(want, got, node),
             Later::Cell {
                 cell,

@@ -66,7 +66,9 @@ impl Checker<'_, '_> {
     /// The elements of a list, a pool or events; an element where a collection is expected is `E-TYP-07`
     /// (COLL-61).
     pub(super) fn element(&mut self, collection: Type, node: usize, out: Type) {
-        if let Some(Name::List | Name::Pool | Name::Events) = self.types.name(collection) {
+        // Of a raster an aggregate takes the texels (RASTER-54); what else does not, [`super::sides`] says.
+        let kind = self.types.name(collection);
+        if let Some(Name::List | Name::Pool | Name::Events | Name::Raster(_)) = kind {
             let element = self.types.args(collection)[0];
             self.becomes(element, out, node);
             return;

@@ -117,7 +117,7 @@ impl Checker<'_, '_> {
         let (mut out, mut on_the_gpu) = (HashMap::new(), HashSet::new());
         for node in nodes {
             let of = self.typ(node);
-            if self.types.holds_a_raster(of) {
+            if self.lies_there.contains(&node) || self.types.holds_a_raster(of) {
                 on_the_gpu.insert(node);
             }
             let mut written = Written::default();

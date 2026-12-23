@@ -18,7 +18,8 @@
 //!   `65-stored`, `72-sources`); [`sources`]: the numbers in a Control;
 //! - [`time`]: times, ids and random numbers (`74-time`, `75-identity`);
 //! - [`raster`]: rasters and what comes back from the GPU (`66-gpu`, `67-rasters`); [`gpu`]: what is
-//!   found by the types where the GPU computes;
+//!   found by the types where the GPU computes; [`texels`] and [`sides`]: the types of rasters and what
+//!   lies on the GPU, which the engine must know before it computes;
 //! - [`swap`]: the types that a swap compares (`69-swap`);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`waiting`]: the checks that need a type which is not known yet;
@@ -53,7 +54,9 @@ mod result;
 mod signs;
 mod sources;
 mod state;
+mod sides;
 mod swap;
+mod texels;
 mod time;
 mod types;
 mod waiting;
@@ -237,6 +240,8 @@ struct Checker<'t, 'a> {
     /// it is one of an own sign.
     computed: Vec<(Call, Type, bool)>,
     own_calls: Calls,
+    /// The expressions whose values can lie on the GPU ([`sides`]).
+    lies_there: HashSet<usize>,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
 }
@@ -302,6 +307,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             instantiated: HashMap::new(),
             computed: Vec::new(),
             own_calls: Calls::new(),
+            lies_there: HashSet::new(),
             unstated: scoped.unstated,
             open: scoped.open,
         }
@@ -671,7 +677,10 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Role::SizeOf(_)
             | Role::Generate { .. }
             | Role::Select(_)
-            | Role::Texel { .. } => self.of_a_raster(id),
+            | Role::Texel { .. } => match self.types_rasters() {
+                true => self.typed_raster(id),
+                false => self.of_a_raster(id),
+            },
             _ => ANY,
         }
     }

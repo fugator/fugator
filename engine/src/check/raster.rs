@@ -13,9 +13,6 @@ use crate::scope::{Declared, Dimensions, Role, Scoped, Target, Texel};
 /// The box of the model.
 pub(super) const SIGNATURES: &str = "raster-signatures";
 
-/// The reason to stop where a program computes with the values of the GPU.
-const COMPUTED: &str = "types of rasters";
-
 /// What the text shows of a raster: its dimensions and its texels, as far as it does.
 type Seen = (Option<Dimensions>, Option<Texel>);
 
@@ -88,6 +85,9 @@ impl Checker<'_, '_> {
 
     /// Of a pool a `readback` reads a list (GPU-71).
     pub(super) fn read_back(&mut self, read: Type, cell: Type) {
+        if self.types_rasters() {
+            return self.read_there(read, cell);
+        }
         if self.types.name(read) == Some(Name::Pool) {
             let element = self.types.args(read)[0];
             let list = self.types.list(element);
@@ -127,13 +127,6 @@ impl Checker<'_, '_> {
         match dimensions {
             Some(_) => Some((dimensions, self.scoped.shown_texel(node))),
             None => self.types.is_raster(self.typ(node)).then_some((None, None)),
-        }
-    }
-
-    /// The findings on the GPU, and what a tick needs to know to compute there.
-    pub(super) fn on_the_gpu(&mut self) {
-        if computes_on_the_gpu(self.scoped) {
-            self.leave_open(COMPUTED);
         }
     }
 }

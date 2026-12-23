@@ -91,6 +91,7 @@ impl<'a> Checker<'_, 'a> {
                 _ => None,
             },
             Some(Name::Defined(of)) => self.field_of_a_record(of, field),
+            Some(Name::Place(over)) => self.field_of_a_place(over, field),
             _ => None,
         };
         if let Some(typ) = typ {

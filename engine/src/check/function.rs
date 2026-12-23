@@ -94,6 +94,11 @@ impl Checker<'_, '_> {
     /// call may be asked for.
     pub(super) fn call(&mut self, id: usize, defop: usize, args: &[usize]) -> Type {
         let of = &self.scoped.defops[defop];
+        if self.types_rasters() && of.takes_texels() {
+            let out = self.types.left(self.line(id), Left::Waits);
+            self.soon(Later::Lifted { node: id, out });
+            return out;
+        }
         let fresh = self.instantiate(id, defop);
         let mut known = fresh.clone();
         for (&arg, declared) in args.iter().zip(&of.types) {

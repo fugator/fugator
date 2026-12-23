@@ -16,6 +16,9 @@ use crate::read::{Item, Tree};
 /// (RAND-02), but no rule says how it names this one, and the model leaves it out.
 const FADED: &str = "1";
 
+/// The reason to stop where no one sees whether a salt reads the place of a texel (box `salt-reads`).
+const SALT: &str = "salt-reads";
+
 impl Walk<'_, '_> {
     /// Whether a call with this head at `node` is one of those functions, whose arguments the walk
     /// reads like those of an operator.
@@ -52,6 +55,7 @@ pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
     }
     scoped.sites = sites(tree, modules, scoped);
     without_a_salt(tree, scoped);
+    without_a_place(tree, scoped);
 }
 
 /// The call site of each call of `random`, `new-id` and an operator of the program, as a text
@@ -211,5 +215,89 @@ fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     for line in lines {
         scoped.found("W-HINWEIS-16", line);
+    }
+}
+
+/// Whether something reads the first parameter of a `fn`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reads {
+    No,
+    Yes,
+    /// It reads a name that something else than a `let` in the `fn` binds (box `salt-reads`).
+    Unknown,
+}
+
+/// RAND-08: a `random` in the delegate of a `generate`, no salt of which reads the place of the texel, gives
+/// each texel the same number.
+fn without_a_place(tree: &Tree<'_>, scoped: &mut Scoped) {
+    let (mut found, mut is_beyond) = (Vec::new(), false);
+    for role in &scoped.roles {
+        let Role::Generate { delegate, .. } = *role else {
+            continue;
+        };
+        let written = match scoped.roles[delegate] {
+            Role::Name(used) => scoped.bindings[scoped.uses[used].binding].expression,
+            _ => delegate,
+        };
+        let Role::Fn { params, .. } = &scoped.roles[written] else {
+            // The model follows no more than one name to the `fn`, the rule each.
+            let mut inside = scoped.delegates.iter().map(|&of| of..scoped.ends[of]);
+            let is_random = |node: usize| is_random(&scoped.roles[node]);
+            is_beyond |= matches!(scoped.roles[written], Role::Name(_))
+                && inside.any(|mut of| of.any(is_random));
+            continue;
+        };
+        for node in (written..scoped.ends[written]).filter(|&node| is_random(&scoped.roles[node])) {
+            let salts = tree.children(node)[1..].iter();
+            let reads: Vec<Reads> = salts
+                .map(|&salt| reads_the_first(scoped, salt, written, params))
+                .collect();
+            if reads.contains(&Reads::Yes) {
+                continue;
+            }
+            found.push((node, reads.contains(&Reads::Unknown)));
+        }
+    }
+    if is_beyond {
+        scoped.unstated.get_or_insert(FAULT);
+    }
+    found.sort_unstable();
+    found.dedup();
+    for (node, is_unknown) in found {
+        match is_unknown {
+            true => scoped.open(SALT),
+            false => scoped.found("E-ZUFALL-01", tree.nodes()[node].line),
+        }
+    }
+}
+
+fn is_random(role: &Role) -> bool {
+    matches!(role, Role::Make(maker) if maker.is_random())
+}
+
+/// Whether what stands here reads the first of these parameters of the `fn` at a node, also through a name
+/// that a `let` in it binds.
+fn reads_the_first(scoped: &Scoped, node: usize, function: usize, params: &[usize]) -> Reads {
+    let (mut todo, mut seen, mut unknown) = (vec![node], HashSet::new(), false);
+    let inside = function + 1..scoped.ends[function];
+    while let Some(at) = todo.pop() {
+        let here = at..scoped.ends[at];
+        for used in scoped.uses.iter().filter(|used| here.contains(&used.node)) {
+            let binding = &scoped.bindings[used.binding];
+            if binding.form() == function && params.first() == Some(&binding.name) {
+                return Reads::Yes;
+            }
+            if !inside.contains(&binding.form()) || !seen.insert(used.binding) {
+                continue;
+            }
+            match scoped.roles[binding.form()].is_let() {
+                true => todo.push(binding.expression),
+                false => unknown = true,
+            }
+        }
+    }
+    match unknown {
+        true => Reads::Unknown,
+        false => Reads::No,
     }
 }

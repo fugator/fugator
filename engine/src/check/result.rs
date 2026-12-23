@@ -9,11 +9,12 @@
 //! the engine stops. It does so, too, where a program computes with rasters ([`super::raster`]).
 
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use super::types::{FLOAT, Types, UNIT};
+use super::types::{FLOAT, INT, Types, UNIT};
 use super::{Checked, Checker, Typed, raster, sources};
 use crate::Finding;
+use crate::collection::Operation;
 use crate::library::Vector;
 use crate::part::FAULT;
 use crate::port::{Element, Owner, TYPE_AT_A_PORT};
@@ -35,6 +36,12 @@ pub(super) struct Known {
     pub(super) floats: Option<Vec<bool>>,
     /// The type of each output, where there is one.
     pub(super) outputs: Vec<Option<Declared>>,
+    /// Rasters have their types ([`super::texels`]).
+    pub(super) rasters: bool,
+    /// The `sum` of which the first view does not know what it adds, and the `for-each` of which it does not
+    /// know what they give.
+    pub(super) unsure_sums: HashSet<usize>,
+    pub(super) unsure_loops: HashSet<usize>,
 }
 
 /// Checks a program of which the engine lacks no part.
@@ -43,7 +50,8 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     checker.finish();
     let first_counts = checker.what_counts();
     let mut outputs = checker.types_of_outputs();
-    let mut first = checker.checked(&outputs);
+    let (unsure_sums, unsure_loops) = (checker.unsure_sums(), checker.unsure_loops());
+    let mut first = checker.checked(&outputs, Typed::default());
     if in_bodies(scoped) {
         blind_in_bodies(tree, scoped, &first_counts, &mut first);
     }
@@ -59,8 +67,8 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     if is_determined(&first) && read(&|owner| owner == Owner::Show) {
         // Only a `:default` fixes the type of what a reader of a Control reads.
         let mut known = Known {
-            floats: None,
             outputs: vec![None; outputs.len()],
+            ..Known::default()
         };
         for control in scoped.outside.sources.controls.iter().filter(|of| of.default.is_some()) {
             known.outputs[control.output] = outputs[control.output].clone();
@@ -76,13 +84,17 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         }
     }
     let reads_more = read(&|owner| !matches!(owner, Owner::Island(_)));
-    let has_more = reads_more || raster::computes_on_the_gpu(scoped);
+    let computes_on_the_gpu = raster::computes_on_the_gpu(scoped);
+    let has_more = reads_more || computes_on_the_gpu;
     if !is_determined(&first) || !has_more {
         return first;
     }
     let mut known = Known {
         floats: Some(first_counts.floats),
         outputs: vec![None; outputs.len()],
+        rasters: computes_on_the_gpu,
+        unsure_sums,
+        unsure_loops,
     };
     for _ in 0..ROUNDS {
         if known.outputs == outputs {
@@ -98,8 +110,8 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             false => raster::SIGNATURES,
         });
     }
-    checker.on_the_gpu();
-    let second = checker.checked(&outputs);
+    let there = checker.on_the_gpu();
+    let second = checker.checked(&outputs, there);
     Checked {
         findings: first.findings,
         seen: Some(first.held),
@@ -218,8 +230,34 @@ impl Checker<'_, '_> {
         instances.collect()
     }
 
-    /// What the engine takes from the checker, once the outputs have these types.
-    fn checked(mut self, outputs: &[Option<Declared>]) -> Checked {
+    /// The `sum` whose type is not known, or none that has a sum over nothing.
+    fn unsure_sums(&self) -> HashSet<usize> {
+        let is_a_sum = |role: &Role| {
+            matches!(
+                role,
+                Role::Operation {
+                    of: Operation::Sum,
+                    ..
+                }
+            )
+        };
+        let mut sums = self.scoped.all(is_a_sum);
+        sums.retain(|&id| {
+            let of = self.types.now(self.typ(id));
+            of != INT && of != FLOAT && self.types.vector(of).is_none()
+        });
+        sums.into_iter().collect()
+    }
+
+    fn unsure_loops(&mut self) -> HashSet<usize> {
+        let mut loops = self.scoped.all(|role| matches!(role, Role::ForEach { .. }));
+        loops.retain(|&id| self.types.has_hole(self.typ(id)));
+        loops.into_iter().collect()
+    }
+
+    /// What the engine takes from the checker, once the outputs have these types; and what it needs `there`,
+    /// on the GPU.
+    fn checked(mut self, outputs: &[Option<Declared>], there: Typed) -> Checked {
         let (held, held_on_the_gpu) = match self.scoped.versions {
             true => self.held_types(),
             false => Default::default(),
@@ -234,7 +272,7 @@ impl Checker<'_, '_> {
                 vectors: self.vectors(),
                 fixed: self.instances(),
                 units: self.each_of_units(),
-                ..Typed::default()
+                ..there
             },
             elements: outputs.iter().map(element).collect(),
             held,
