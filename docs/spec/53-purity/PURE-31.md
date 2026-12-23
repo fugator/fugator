@@ -88,18 +88,18 @@ In einem Kreis aus drei Aufrufen, zwei Operatoren und einer Methode, zählt jede
 (eins 7)
 ```
 
-Ein `for-each` zwischen zwei Aufrufen ist kein Aufruf und zählt nicht mit, auch wenn er im Körper des Operators steht. `(blaetter 3)` ist vier Aufrufe tief, `(blaetter 4)` wäre fünf Aufrufe tief:
+Ein `for-each` zwischen zwei Aufrufen ist kein Aufruf und zählt nicht mit, auch wenn er im Körper des Operators steht. `(tief 19)` ist zwanzig Aufrufe tief, `(tief 20)` wäre einen mehr:
 
-```fuga clean value=8
-(defop blaetter [(n Int)] -> Int
-  (if (< n 1) 1 (sum (for-each [x [1 2]] (blaetter (- n 1))))))
-(blaetter 3)
+```fuga clean value=19
+(defop tief [(n Int)] -> Int
+  (if (< n 1) 0 (+ 1 (sum (for-each [x [1]] (tief (- n 1)))))))
+(tief 19)
 ```
 
 ```fuga clean open=depth
-(defop blaetter [(n Int)] -> Int
-  (if (< n 1) 1 (sum (for-each [x [1 2]] (blaetter (- n 1))))))
-(blaetter 4)
+(defop tief [(n Int)] -> Int
+  (if (< n 1) 0 (+ 1 (sum (for-each [x [1]] (tief (- n 1)))))))
+(tief 20)
 ```
 
 ## Modell
