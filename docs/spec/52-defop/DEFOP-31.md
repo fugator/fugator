@@ -176,6 +176,12 @@ Auch das Ziel hinter `:into` liest er durch die Kette: ob es ein Feld `depth` ha
       :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
 ```
 
+Ein Salz, das die Kette gibt, ist ein Salz: `random` bekommt hier `p.px`, liest also den Ort des Texels ([[RAND-08]]):
+
+```fuga clean value=2x1x1[0.0;0.0]
+(generate (vox 2 1 1) (fn [p] (* 0.0 (|> p.px (random)))))
+```
+
 Ein Wert auf der GPU in einer anderen Island als `main` steht auch in einer Kette für den Prüfer da (Kasten `island-rasters` in [[67-rasters]]):
 
 ```fuga clean open=island-rasters
