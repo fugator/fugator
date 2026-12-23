@@ -54,6 +54,16 @@ fn name_of_a_definition(text: &str) -> Result<&str, Refusal> {
         .ok_or_else(|| Refusal::Name(text.to_string()))
 }
 
+/// The name that a form on the top level gives something, and whether it is that of a definition
+/// (REC-14) or of an island or a declaration (MOD-15).
+fn declared<'t>(tree: &Tree<'t>, top: usize) -> Option<(bool, &'t str)> {
+    let head = tree.head(top)?;
+    let defines = matches!(head, "defop" | "defrecord" | "defenum" | "definterface");
+    let declares = head == "defisland" || leaf::initial(head) == Initial::Capital;
+    let name = tree.name(*tree.children(top).get(1)?)?;
+    (defines || declares && !matches!(head, "Save" | "Keep" | "Moved")).then_some((defines, name))
+}
+
 /// Where a wire goes in: a hole in the text of a new node.
 fn hole(tree: &Tree<'_>, meanings: &Meanings<'_, '_>) -> Option<usize> {
     let is_one = |&k: &usize| tree.leaf(k) == Some("_") && meanings.is_an_expression(k);
@@ -234,7 +244,8 @@ impl Draft<'_, '_> {
         let vector = self.tree.children(form)[1];
         while let Some(around) = self.tree.parent(node) {
             if around == vector {
-                return Some(self.tree.number(node) / 2);
+                let number = self.tree.number(node) / 2;
+                return (number < self.pairs(form).len()).then_some(number);
             }
             node = around;
         }
@@ -246,12 +257,12 @@ impl Draft<'_, '_> {
         let Some(node) = self.there(input)? else {
             return self.append(input, pieces);
         };
+        let node = self.whole(node);
         if self.meanings.slot(node) == Slot::Bound && self.is_a_node(node) {
             // The value of a name is the node itself, not an input of one.
             return Err(Refusal::Place);
         }
-        if self.is_a_node(node) && self.meanings.home(node).is_some() {
-            let node = self.whole(node);
+        if self.holds_a_node(node) || self.got_a_name(node) {
             self.name(node, None, Some(pieces))?;
         } else {
             self.cut(self.wire(node), pieces);
@@ -267,7 +278,7 @@ impl Draft<'_, '_> {
             if !is_a_word && !self.meanings.is_an_expression(node) {
                 return Err(Refusal::Place);
             }
-            self.cut(self.wire(node), vec![piece]);
+            self.cut(self.range(node), vec![piece]);
             return Ok(());
         }
         match self.there(input)? {
@@ -335,8 +346,8 @@ impl Draft<'_, '_> {
         let place = self.node(at)?;
         let new = one(text)?;
         self.words.extend(words(&new));
-        let is_a_let = self.meanings.form(place) == Some("let");
-        if does_something(&new, 0) {
+        let is_a_let = self.meanings.is_a_let(place);
+        if does_something(&Meanings::of(&new), 0) {
             if wanted.is_some() {
                 return Err(Refusal::Effect);
             }
@@ -347,7 +358,7 @@ impl Draft<'_, '_> {
             return self.act(node, false, vec![typed(text)?]);
         }
         let home = match is_a_let {
-            true if self.tree.children(place).len() > 1 => Home::Let {
+            true => Home::Let {
                 form: place,
                 binding: 0,
             },
@@ -416,16 +427,24 @@ impl Draft<'_, '_> {
     }
 
     fn delete(&mut self, place: &Place, through: Option<usize>) -> Result<(), Refusal> {
-        let node = self.expression(place)?;
+        let mut node = self.expression(place)?;
+        // What a chain gives is what its last stage gives.
+        while self.meanings.form(node) == Some("|>")
+            && let &[_, _, .., last] = self.tree.children(node)
+        {
+            node = last;
+        }
         let children = match self.tree.call_of(node) {
             Some(children) => children.to_vec(),
             None => Vec::new(),
         };
-        let stage = self.is_a_stage(node) || self.whole(node) != node;
+        let stage = self.is_a_stage(node);
         let through = match through {
             None => None,
             // The first input of a stage is the value before it.
-            Some(1) if stage => return self.delete_stage(node, &children[1..]),
+            Some(1) if stage => {
+                return self.delete_stage(node, children.get(1..).unwrap_or(&[]));
+            }
             Some(_) if stage => return Err(Refusal::Chain),
             Some(number) => {
                 let kept = children
@@ -435,24 +454,27 @@ impl Draft<'_, '_> {
                 Some(kept.ok_or(Refusal::Place)?)
             }
         };
-        let others = children
-            .iter()
-            .copied()
-            .filter(|&child| Some(child) != through);
+        if stage {
+            let chain = self.tree.parent(node).ok_or(Refusal::Chain)?;
+            let before = self.tree.children(chain)[self.tree.number(node) - 1];
+            if self.holds_a_node(before) {
+                self.name(before, None, None)?;
+            }
+        }
+        let nested = self.tree.children(node).iter().copied();
+        let others = nested.filter(|&child| Some(child) != through);
         self.leave(&others.collect::<Vec<_>>())?;
+        let whole = self.whole(node);
         if let Some(kept) = through {
             self.cut(self.range(node), self.value(kept));
-        } else if let Some((form, number)) = self.binding_of(node) {
+        } else if let Some((form, number)) = self.binding_of(whole) {
             let (binder, _) = self.pairs(form)[number];
             for reader in self.readers(binder) {
                 self.cut(self.range(reader), vec![Piece::new("_")]);
             }
             self.unbind(form, number);
-        } else {
-            let node = self.whole(node);
-            if !self.is_an_effect(node) || !self.stop(node) {
-                self.cut(self.wire(node), vec![Piece::new("_")]);
-            }
+        } else if !self.is_an_effect(whole) || !self.stop(whole) {
+            self.cut(self.wire(whole), vec![Piece::new("_")]);
         }
         Ok(())
     }
@@ -460,7 +482,7 @@ impl Draft<'_, '_> {
     /// Keeps the nodes nested in one that goes.
     fn leave(&mut self, inputs: &[usize]) -> Result<(), Refusal> {
         for &child in inputs {
-            if self.is_a_node(child) && self.meanings.slot(child) == Slot::Value {
+            if self.holds_a_node(child) && self.meanings.slot(child) == Slot::Value {
                 self.name(child, None, None)?;
             }
         }
@@ -547,6 +569,12 @@ impl Draft<'_, '_> {
             if self.words.contains(to) {
                 return Err(Refusal::Taken(to.to_string()));
             }
+        }
+        // Others reach a port of an island by its name, and by it `:from` finds what comes in.
+        let entry = self.tree.call_of(around).and(self.tree.parent(around));
+        let form = entry.and_then(|vector| self.tree.parent(vector));
+        if form.is_some_and(|form| self.tree.head(form) == Some("defisland")) {
+            return Err(Refusal::Place);
         }
         name(to)?;
         if self.is_bound_beside(binder, to) {
@@ -666,6 +694,7 @@ impl Draft<'_, '_> {
         };
         let nests = self.tree.name(reader).is_some()
             && self.meanings.is_an_expression(reader)
+            && !(value..self.tree.end(value)).contains(&reader)
             && self.body(reader) == self.body(value);
         if !nests {
             return Err(Refusal::Nested);
@@ -744,10 +773,24 @@ impl Draft<'_, '_> {
         let nodes = places.iter().map(|place| self.expression(place));
         let nodes = nodes.collect::<Result<BTreeSet<_>, _>>()?;
         let nodes: Vec<usize> = nodes.into_iter().collect();
-        let (body, node) = match nodes[..] {
+        // A node that looks back at itself goes with its name.
+        let looks_back = |node: usize| {
+            let binding = self.binding_of(node);
+            let binder = binding.map(|(form, number)| self.pairs(form)[number].0);
+            let readers = binder.map_or(Vec::new(), |binder| self.readers(binder));
+            let within = node..self.tree.end(node);
+            readers.iter().any(|reader| within.contains(reader))
+        };
+        let (body, node, named) = match nodes[..] {
             [] => return Err(Refusal::Place),
-            [node] => self.group_one(node),
-            _ => self.group_bindings(&nodes)?,
+            [node] if !looks_back(node) => {
+                let (body, node) = self.group_one(node);
+                (body, node, false)
+            }
+            _ => {
+                let (body, node) = self.group_bindings(&nodes)?;
+                (body, node, true)
+            }
         };
         let within = |at: usize| {
             let holds = |&node: &usize| self.wire(node).contains(&at);
@@ -766,7 +809,7 @@ impl Draft<'_, '_> {
                 .binding_of(binder)
                 .map(|(form, number)| self.pairs(form)[number].1);
             let inside = within(self.range(binder).start)
-                || nodes.len() > 1 && own.is_some_and(|value| nodes.contains(&value));
+                || named && own.is_some_and(|value| nodes.contains(&value));
             let around = self
                 .tree
                 .parent(binder)
@@ -775,9 +818,10 @@ impl Draft<'_, '_> {
                 continue;
             }
             let text = &self.text[self.range(binder)];
-            // What only a `prev` sees, because it is bound later, cannot be given to a call.
+            // What only a `prev` sees, because it is bound later or by what the selection stands
+            // in, cannot be given to a call.
             if self.meanings.seen_from(node, text, false) != Meaning::Bound(binder)
-                || own.is_some_and(|value| value >= node)
+                || own.is_some_and(|value| self.tree.end(value) > node)
             {
                 return Err(Refusal::Reach(text.to_string()));
             }
@@ -957,6 +1001,8 @@ impl Draft<'_, '_> {
             }
         }
         others.sort_by_key(|(range, _)| range.start);
+        let arrow = parts.iter().position(|&k| self.tree.leaf(k) == Some("->"));
+        let of = arrow.and_then(|arrow| parts.get(arrow + 1)).copied();
         let copy = |range: Range<usize>| Piece::Copy(range, others.clone());
         // A `let` as the whole body: its bindings go to those at the call.
         if first == last
@@ -975,11 +1021,11 @@ impl Draft<'_, '_> {
                 };
                 self.bind(home, name, vec![copy(self.range(value))])?;
             }
-            self.cut(self.range(call), vec![self.copied(result, &others)]);
+            self.cut(self.range(call), vec![self.copied(result, of, &others)]);
             return Ok(());
         }
         let pieces = match first == last {
-            true => vec![self.copied(first, &others)],
+            true => vec![self.copied(first, of, &others)],
             false => vec![
                 Piece::new("(do "),
                 copy(self.range(first).start..self.range(last).end),
@@ -990,13 +1036,29 @@ impl Draft<'_, '_> {
         Ok(())
     }
 
-    /// An expression of a definition in a copy; a bare name is replaced as a whole.
-    fn copied(&self, node: usize, others: &[(Range<usize>, Piece)]) -> Piece {
+    /// The last expression of a definition in a copy, which gives a value of this type; a bare name
+    /// is replaced as a whole.
+    fn copied(&self, node: usize, of: Option<usize>, others: &[(Range<usize>, Piece)]) -> Piece {
         let range = self.range(node);
         let whole = others.iter().find(|(own, _)| *own == range);
         match whole {
             Some((_, piece)) => piece.clone(),
+            None if self.tree.leaf(node).is_some() => self.literal(node, of),
             None => Piece::Copy(range, others.to_vec()),
+        }
+    }
+
+    /// A value that a signature gives this type. A number without a point is a `Float` there and
+    /// could be an `Int` where the copy stands (NUM-08).
+    fn literal(&self, node: usize, of: Option<usize>) -> Piece {
+        let text = &self.text[self.range(node)];
+        let is_an_int = leaf::kind(text) == Kind::Number && !text.contains('.');
+        match of.and_then(|of| self.tree.leaf(of)) {
+            Some("Float") if is_an_int && text.trim_matches(['-', '0']).is_empty() => {
+                Piece::new("0.0")
+            }
+            Some("Float") if is_an_int => Piece::new(format!("{text}.0")),
+            _ => Piece::new(text),
         }
     }
 
@@ -1044,6 +1106,11 @@ impl Draft<'_, '_> {
                 return Err(Refusal::Arguments);
             }
         }
+        // The names that the body binds itself.
+        let (first, last) = (body[0], body[body.len() - 1]);
+        let within = first..self.tree.end(last);
+        let binders = within.filter(|&k| self.meanings.slot(k) == Slot::Binder);
+        let bound: BTreeSet<&str> = binders.filter_map(|k| self.tree.leaf(k)).collect();
         let mut out = Vec::new();
         for &entry in entries
             .iter()
@@ -1054,7 +1121,7 @@ impl Draft<'_, '_> {
                 .iter()
                 .position(|&k| self.tree.leaf(k) == Some(":default"));
             let default = default.and_then(|k| parts.get(k + 1)).copied();
-            let binder = parts[0];
+            let (binder, of) = (parts[0], parts.get(1).copied());
             let arg = given.get(&entry).copied();
             let Some(value) = arg.or(default) else {
                 // The input is open.
@@ -1082,15 +1149,14 @@ impl Draft<'_, '_> {
             }
             let hole = kind == Some(Kind::Blank);
             if kind.is_some() && (hole || !needs_a_name) {
-                let text = &self.text[self.range(value)];
                 for &reader in &readers {
-                    out.push((self.range(reader), Piece::new(text)));
+                    out.push((self.range(reader), self.literal(value, of)));
                 }
                 continue;
             }
             let moved = match arg {
-                Some(_) => self.value(value),
-                None => vec![Piece::new(&self.text[self.range(value)])],
+                Some(_) if kind.is_none() => self.value(value),
+                _ => vec![self.literal(value, of)],
             };
             if let &[reader] = &readers[..]
                 && !needs_a_name
@@ -1101,8 +1167,8 @@ impl Draft<'_, '_> {
                 continue;
             }
             let text = self.text[self.range(binder)].to_string();
-            let name = match self.words_of(call).contains(&text) || leaf::kind(&text) != Kind::Name
-            {
+            let is_bound = self.words_of(call).contains(&text) || bound.contains(&&*text);
+            let name = match is_bound || leaf::kind(&text) != Kind::Name {
                 true if leaf::kind(&text) == Kind::Name => self.free_name(&text, 2),
                 true => self.name_for(self.tree, value),
                 false => text,
@@ -1143,9 +1209,19 @@ impl Draft<'_, '_> {
         {
             return Err(wrong());
         }
+        let tops = self.tree.tops();
+        for (k, &top) in new.tops().iter().enumerate() {
+            let taken = declared(&new, top).filter(|is| {
+                let before = new.tops()[..k].iter().map(|&top| declared(&new, top));
+                let mut others = before.chain(tops.iter().map(|&top| declared(self.tree, top)));
+                others.any(|other| other.as_ref() == Some(is))
+            });
+            if let Some((_, name)) = taken {
+                return Err(Refusal::Taken(name.to_string()));
+            }
+        }
         let own = new.nodes()[first].range().start..new.nodes()[last].range().end;
         let own = Piece::new(&text[own]);
-        let tops = self.tree.tops();
         let head = new.head(first);
         let alike = tops.iter().rfind(|&&top| self.tree.head(top) == head);
         let defines = head.is_some_and(|head| head.starts_with("def"));

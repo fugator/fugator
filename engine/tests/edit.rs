@@ -849,6 +849,42 @@ fn what_cannot_be_written_is_refused() {
         },
         Refusal::Definition("control".into()),
     );
+    // A name that is bound there already, or that two bindings could mean afterwards (LET-04).
+    for (text, new) in [
+        ("(let [a 1 b 2 _ «(max 3 4)»] a)", "a"),
+        ("«(let [a (+ (prev a 3) 1)] a)»", "a"),
+    ] {
+        let (text, node) = marked(text);
+        let name = new.to_string();
+        let taken = Refusal::Taken(name.clone());
+        refused(&text, Gesture::Name { node, name }, taken);
+    }
+    // The name by which others reach it.
+    let (text, node) = marked(
+        "(defisland welt :tick 120 :in [(«e» (Events Int) :from licht)] (send (count e) -> p))",
+    );
+    let name = "f".to_string();
+    refused(&text, Gesture::Name { node, name }, Refusal::Place);
+    // What would read itself.
+    let (text, node) = marked("(let [«a» (+ a 1.0) b 2.0] b)");
+    refused(&text, Gesture::Unname { node }, Refusal::Nested);
+    let (text, node) = marked("(let [n (+ «(prev n 0)» 1)] n)");
+    let group = Gesture::Group {
+        nodes: vec![node],
+        name: "teil".into(),
+        types: vec![("n".into(), "Int".into())],
+        result: "Int".into(),
+    };
+    refused(&text, group, Refusal::Reach("n".into()));
+    for text in ["(defop weich [] -> Int 1)", "(Trigger abstand)"] {
+        let text = text.to_string();
+        let name = text
+            .split([' ', ')'])
+            .nth(1)
+            .unwrap_or_default()
+            .to_string();
+        refused(LIGHT, Gesture::Declare { text }, Refusal::Taken(name));
+    }
     refused(
         WALL,
         Gesture::Connect {
@@ -857,6 +893,136 @@ fn what_cannot_be_written_is_refused() {
         },
         Refusal::Effect,
     );
+}
+
+/// The text without the marks, and the place of what stands between them.
+fn marked(text: &str) -> (String, Place) {
+    let plain = text.replace(['«', '»'], "");
+    let place = at(&plain, text);
+    (plain, place)
+}
+
+/// A gesture on the place that a text marks.
+type On<'g> = &'g dyn Fn(Place) -> Gesture;
+
+/// Small texts at the edges: what is nested stays, leaves stay apart, and no name means another.
+#[test]
+fn nothing_is_lost_at_the_edges() {
+    let delete = |node| Gesture::Delete {
+        node,
+        through: None,
+    };
+    let back = |node: Place| Gesture::Back {
+        from: node.clone(),
+        to: Input::At(node),
+        start: "_".into(),
+    };
+    let disconnect = |at| Gesture::Disconnect { at };
+    let dissolve = |call| Gesture::Dissolve { call };
+    let name = |node| Gesture::Name {
+        node,
+        name: "neu".into(),
+    };
+    let group = |node| Gesture::Group {
+        nodes: vec![node],
+        name: "davor".into(),
+        types: Vec::new(),
+        result: "Int".into(),
+    };
+    let table: &[(&str, On, &str)] = &[
+        // The last binding of a `let`, and its only one.
+        (
+            "(let [a 1 b «(+ a (max 2 3))»] a)",
+            &delete,
+            "(let [a 1 max1 (max 2 3)] a)",
+        ),
+        (
+            "(let [a 1\n      b «(+ a (max 2 3))»]\n  a)",
+            &delete,
+            "(let [a 1\n      max1 (max 2 3)]\n  a)",
+        ),
+        (
+            "(let [b «(+ 1 (max 2 3) (min 4 5))»] 0)",
+            &delete,
+            "(let [max1 (max 2 3) min1 (min 4 5)] 0)",
+        ),
+        // Lists and chains hold nodes, too.
+        (
+            "(fold «[(sqrt 1.0) 2.0]» 0.0 max)",
+            &disconnect,
+            "(let [list1 [(sqrt 1.0) 2.0]] (fold _ 0.0 max))",
+        ),
+        (
+            "(+ 1 «(count [(sqrt 1.0)])»)",
+            &delete,
+            "(let [list1 [(sqrt 1.0)]] (+ 1 _))",
+        ),
+        (
+            "(|> (abs 4.0) «(sqrt)» (max 3.0))",
+            &delete,
+            "(let [abs1 (abs 4.0)] (|> _ (max 3.0)))",
+        ),
+        (
+            "(+ 1.0 «(|> (sqrt 9.0) (abs) (max 3.0))»)",
+            &delete,
+            "(let [abs1 (|> (sqrt 9.0) (abs))] (+ 1.0 _))",
+        ),
+        // A direct wire becomes one over a tick.
+        (
+            "(+ 1 «(max 2 3)»)",
+            &back,
+            "(let [max1 (max 2 3)] (+ 1 (prev max1 _)))",
+        ),
+        (
+            "(+ «1.0» 2.0)",
+            &back,
+            "(let [value1 1.0] (+ (prev value1 _) 2.0))",
+        ),
+        // Brackets need no spaces, leaves do.
+        (
+            "(+ 1.0«(sqrt 2.0)»3.0)",
+            &name,
+            "(let [neu (sqrt 2.0)] (+ 1.0 neu 3.0))",
+        ),
+        ("(max 1.0«(count [1 2])»3.0)", &delete, "(max 1.0 _ 3.0)"),
+        // A counter goes into a definition with its name.
+        (
+            "(let [n «(+ (prev n 0) 1)»] n)",
+            &group,
+            "(defop davor [] -> Int\n  (let [n (+ (prev n 0) 1)]\n    n))\n\n(let [n (davor)] n)",
+        ),
+        // The body binds the name of its parameter again.
+        (
+            "(defop f [(x Int)] -> Int (let [x (+ x x)] (* x 2)))\n«(f (max 1 2))»",
+            &dissolve,
+            "(defop f [(x Int)] -> Int (let [x (+ x x)] (* x 2)))\n\
+             (let [x2 (max 1 2) x (+ x2 x2)] (* x 2))",
+        ),
+        // The signature makes a `Float` of what is written as an `Int` (NUM-08).
+        (
+            "(defop halb [(x Float)] -> Float (/ x 2))\n«(halb 1)»",
+            &dissolve,
+            "(defop halb [(x Float)] -> Float (/ x 2))\n(/ 1.0 2)",
+        ),
+        // Comments that stand by themselves, and a next line that is one.
+        (
+            "(let [a 1\n      b «(sqrt 2.0)»\n      ;; zu c\n      c 3]\n  a)",
+            &delete,
+            "(let [a 1\n      ;; zu c\n      c 3]\n  a)",
+        ),
+        (
+            "(let [a (f _)\n\n      ;; frei\n\n      b 2]\n  (+ a «b»))",
+            &|from| Gesture::Connect {
+                from,
+                to: Input::At(vec![0, 1, 1, 1]),
+            },
+            "(let [b 2\n      a (f b)\n\n      ;; frei\n      ]\n  (+ a b))",
+        ),
+    ];
+    for &(before, gesture, wanted) in table {
+        let (text, place) = marked(before);
+        assert_eq!(changed(&text, &gesture(place)).text, wanted, "{before}");
+    }
 }
 
 /// Where its place does not say which expression was which, the change does, so that a swap can
@@ -903,6 +1069,12 @@ fn what_moves_is_named() {
         first,
         "(weich ziel) / (let [alt (prev hell 0.0)] (+ alt (* tempo (- ziel alt)))) => \
          (let [alt (prev hell 0.0)] (+ alt (* 0.5 (- ziel alt))))"
+    );
+    // What stood on the top level itself.
+    let whole = "(+ (sqrt 1.0) 2.0)";
+    assert_eq!(
+        moved(whole, named("«(+ (sqrt 1.0) 2.0)»", "neu")),
+        ["(+ (sqrt 1.0) 2.0) => (+ (sqrt 1.0) 2.0)"]
     );
     // What stays where it was, and a copy, are named nowhere.
     for step in [
@@ -1001,7 +1173,7 @@ fn any(text: &str, chance: &mut Chance) -> Gesture {
 fn no_gesture_breaks_a_text() {
     let mut chance = Chance(1);
     let mut written = 0;
-    for start in [LIGHT, DESK, WALL, COUNTERS] {
+    for start in [LIGHT, DESK, WALL, COUNTERS, CLOSE] {
         for _ in 0..30 {
             let mut text = start.to_string();
             for _ in 0..40 {
@@ -1026,6 +1198,184 @@ fn no_gesture_breaks_a_text() {
         }
     }
     assert!(written > 1000, "{written} gestures were written");
+}
+
+/// A program whose brackets touch, with a chain, lists, a binding without a name, and a definition
+/// that binds the name of its parameter again.
+const CLOSE: &str = "\
+(defop doppelt [(x Float)] -> Float (let [x (+ x x)] (max x 1.0)))
+(let [a (+ 1.0(sqrt 2.0)3.0) _ (max a(min 3.0(abs a)4.0))
+      b (|> (sqrt a) (max 1.0) (min (abs 4.0)))]
+  (+ (sum [(sqrt a) (abs b)])b(doppelt (doppelt a))))
+";
+
+/// The heads of the calls of a text, but for those that only hold others.
+fn heads(text: &str) -> Vec<String> {
+    let tree = tree(text);
+    let brackets = tree.nodes().iter().map(|node| node.written());
+    let calls = brackets.filter_map(|text| text.strip_prefix('('));
+    let heads = calls.map(|text| text.split([' ', '(', ')']).next().unwrap_or(""));
+    let heads = heads.filter(|head| !matches!(*head, "let" | "|>" | "x"));
+    let mut heads: Vec<String> = heads.map(str::to_string).collect();
+    heads.sort();
+    heads
+}
+
+/// Taking a wire off, wherever it is, leaves every node, and deleting one takes just this one.
+#[test]
+fn what_is_nested_stays() {
+    let before = heads(CLOSE);
+    let tree = tree(CLOSE);
+    for (k, node) in tree.nodes().iter().enumerate() {
+        let written = node.written();
+        // What stands in a body of its own goes with it.
+        if written.starts_with("(let") || written.starts_with("(defop") {
+            continue;
+        }
+        let place = tree.place(k);
+        let to = || Input::At(place.clone());
+        let source = at(CLOSE, "«a» (+ 1.0");
+        let start = || "1.0".to_string();
+        for (gesture, less, more) in [
+            (Gesture::Disconnect { at: place.clone() }, 0, 0),
+            (
+                Gesture::Connect {
+                    from: source.clone(),
+                    to: to(),
+                },
+                0,
+                0,
+            ),
+            (
+                Gesture::Back {
+                    from: source,
+                    to: to(),
+                    start: start(),
+                },
+                0,
+                1,
+            ),
+            (
+                Gesture::Back {
+                    from: place.clone(),
+                    to: to(),
+                    start: start(),
+                },
+                0,
+                1,
+            ),
+            (
+                Gesture::Delete {
+                    node: place.clone(),
+                    through: None,
+                },
+                1,
+                0,
+            ),
+            (
+                Gesture::Delete {
+                    node: place.clone(),
+                    through: Some(1),
+                },
+                1,
+                0,
+            ),
+        ] {
+            let Ok(change) = change(CLOSE, &gesture) else {
+                continue;
+            };
+            let mut after = heads(&change.text);
+            after.retain(|head| head != "prev");
+            let gone = before.len() - after.len();
+            // A leaf is no node, but it can name one.
+            let is_a_call = written.starts_with('(');
+            let holds = gone == less || gone == 0 && !is_a_call;
+            assert!(holds, "{gesture:?} at {written} gives\n{}", change.text);
+            assert_eq!(change.text.matches("(prev").count(), more, "{gesture:?}");
+        }
+    }
+}
+
+/// A text with errors can be changed, too: whoever draws a program has one that is not done yet.
+#[test]
+fn a_broken_program_can_be_changed() {
+    let pieces = [
+        "(let [",
+        "(let",
+        "(fn [",
+        "(for-each [",
+        "(match a (",
+        "(xfade",
+        "(defop f [(",
+        "(defop",
+        "(defisland i :in [(",
+        "(instance A B (",
+        "(instance L T (let [",
+        "(prev",
+        "(send a ->",
+        "(|> a",
+        "(|> (f a)",
+        "(if",
+        "(do",
+        "(when",
+        "(module m)",
+        "(Control c",
+        "[",
+        "{",
+        ")",
+        "]",
+        "}",
+        ")",
+        "]",
+        "-> Int",
+        ":key",
+        ":index",
+        ":default",
+        "a",
+        "b",
+        "a.b",
+        "f",
+        "_",
+        "1",
+        "; so\n",
+    ];
+    let mut chance = Chance(3);
+    let (mut read_too, mut written) = (0, 0);
+    for _ in 0..30_000 {
+        let some = (0..4 + chance.below(9)).map(|_| chance.of(&pieces));
+        let mut text = some.collect::<Vec<_>>().join(" ");
+        // Every bracket that is open is closed, each by its own sign.
+        let mut open = Vec::new();
+        for c in text
+            .lines()
+            .flat_map(|line| line.split(';').next())
+            .flat_map(str::chars)
+        {
+            match c {
+                '(' => open.push(')'),
+                '[' => open.push(']'),
+                '{' => open.push('}'),
+                ')' | ']' | '}' => drop(open.pop()),
+                _ => {}
+            }
+        }
+        text.push('\n');
+        text.extend(open.iter().rev());
+        if read(&text).is_err() || tree(&text).size() == 0 {
+            continue;
+        }
+        read_too += 1;
+        for _ in 0..12 {
+            if let Ok(change) = change(&text, &any(&text, &mut chance)) {
+                keeps(&text, &change);
+                written += 1;
+            }
+        }
+    }
+    assert!(
+        read_too > 1000 && written > 5000,
+        "{read_too} texts, {written} gestures"
+    );
 }
 
 /// A program with memory in its nodes and in its definitions.
@@ -1082,4 +1432,43 @@ fn what_only_changes_the_text_changes_no_value() {
         }
     }
     assert!(written > 300, "{written} gestures were written");
+}
+
+/// Nodes put into a definition give what they gave (DEFOP-02, DEFOP-03).
+#[test]
+fn a_definition_gives_what_its_nodes_gave() {
+    let before = values(COUNTERS);
+    let tree = tree(COUNTERS);
+    let mut written = 0;
+    for node in 0..tree.size() {
+        let same = |result: &&str| {
+            let of = |name: &str| if name == "drei" { "Bool" } else { "Int" };
+            let names = ["t", "drei", "a", "b", "k", "l", "um", "ab", "n", "x"];
+            let gesture = Gesture::Group {
+                nodes: vec![tree.place(node)],
+                name: "teil".into(),
+                types: names.map(|name| (name.into(), of(name).into())).into(),
+                result: result.to_string(),
+            };
+            let Ok(change) = change(COUNTERS, &gesture) else {
+                return None;
+            };
+            match run(&Program::new(&change.text), &Recording::ticks(7)) {
+                Outcome::Values { ticks, .. } => {
+                    let after: Vec<_> = ticks.into_iter().map(|tick| tick.value).collect();
+                    Some(after == before)
+                }
+                _ => Some(false),
+            }
+        };
+        // The one type fits or the other.
+        let given: Vec<bool> = ["Int", "Bool"].iter().filter_map(same).collect();
+        assert!(
+            given.is_empty() || given.contains(&true),
+            "{}",
+            tree.nodes()[node].written()
+        );
+        written += usize::from(!given.is_empty());
+    }
+    assert!(written > 30, "{written} definitions were written");
 }

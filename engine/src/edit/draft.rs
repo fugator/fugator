@@ -97,10 +97,20 @@ pub(super) struct Draft<'t, 'a> {
     pub(super) words: HashSet<String>,
     /// The call that is dissolved: its state goes to the copy.
     pub(super) dissolved: Option<usize>,
+    /// The `let` whose only binding goes.
+    emptied: Option<usize>,
     cuts: Vec<Cut>,
     bindings: Vec<Binding>,
-    named: HashMap<usize, (String, Key)>,
+    named: HashMap<usize, Named>,
     keys: Key,
+}
+
+/// A node that got a name.
+struct Named {
+    name: String,
+    key: Key,
+    /// The cut where it stood, if it stood in another one.
+    left: Option<usize>,
 }
 
 /// The first part of every leaf of a text.
@@ -119,6 +129,7 @@ impl<'t, 'a> Draft<'t, 'a> {
             dropped: Vec::new(),
             words: words(tree).collect(),
             dissolved: None,
+            emptied: None,
             cuts: Vec::new(),
             bindings: Vec::new(),
             named: HashMap::new(),
@@ -228,6 +239,11 @@ impl<'t, 'a> Draft<'t, 'a> {
         self.tree.call_of(node).is_some()
     }
 
+    /// Whether a node stands there or in a list that stands there.
+    pub(super) fn holds_a_node(&self, node: usize) -> bool {
+        (node..self.tree.end(node)).any(|within| self.is_a_node(within))
+    }
+
     // Bindings.
 
     /// The names and the values of a `let`, in pairs.
@@ -243,10 +259,12 @@ impl<'t, 'a> Draft<'t, 'a> {
         let form = self.tree.parent(vector)?;
         let in_let = match self.meanings.slot(node) {
             Slot::Bound => true,
-            Slot::Binder => self.meanings.form(form) == Some("let"),
+            Slot::Binder => self.meanings.is_a_let(form),
             _ => false,
         };
-        in_let.then(|| (form, self.tree.number(node) / 2))
+        // The last name of a broken `let` can lack its value.
+        let number = self.tree.number(node) / 2;
+        (in_let && number < self.pairs(form).len()).then_some((form, number))
     }
 
     /// Whether the bindings of a `let` stand in one line, or would.
@@ -308,6 +326,12 @@ impl<'t, 'a> Draft<'t, 'a> {
         comment.map_or(end, |comment| comment.end)
     }
 
+    /// Where the next thing stands, a comment or not.
+    fn skipped(&self, at: usize) -> usize {
+        let rest = &self.text[at..];
+        at + rest.len() - rest.trim_start().len()
+    }
+
     /// Whether nothing but spaces follows in this line.
     fn ends_its_line(&self, at: usize) -> bool {
         let line = self.text[at..].split('\n').next();
@@ -326,14 +350,28 @@ impl<'t, 'a> Draft<'t, 'a> {
         name: Piece,
         value: Vec<Piece>,
     ) -> Result<(), Refusal> {
-        if let (Home::Let { form, .. }, Piece::Name(text, _)) = (home, &name) {
-            let twice = |&(name, _): &(usize, usize)| self.tree.leaf(name) == Some(text);
-            if self.pairs(form).iter().any(twice) {
+        if let Piece::Name(text, _) = &name {
+            let body = |home: Home| match home {
+                Home::Let { form, .. } => (form, None),
+                Home::Body { first, last } => (first, Some(last)),
+            };
+            let twice = |other: &Binding| {
+                let same = matches!(&other.name, Piece::Name(other, _) if other == text);
+                same && body(other.home) == body(home)
+            };
+            let bound = matches!(home, Home::Let { form, .. } if self.binds(form, text));
+            if bound || self.bindings.iter().any(twice) {
                 return Err(Refusal::Taken(text.clone()));
             }
         }
         self.bindings.push(Binding { home, name, value });
         Ok(())
+    }
+
+    /// Whether a `let` binds this name.
+    fn binds(&self, form: usize, text: &str) -> bool {
+        let is_it = |&(name, _): &(usize, usize)| self.tree.leaf(name) == Some(text);
+        self.pairs(form).iter().any(is_it)
     }
 
     /// Takes a binding out of its `let` and leaves its comments.
@@ -343,6 +381,17 @@ impl<'t, 'a> Draft<'t, 'a> {
         let before = number.checked_sub(1).map(|k| own(pairs[k]).end);
         let next = pairs.get(number + 1).map(|&pair| own(pair).start);
         self.remove(own(pairs[number]), before, next);
+        if next.is_none() {
+            // What was nested in the last binding stands where it stood, which is at the end.
+            for of in &mut self.bindings {
+                if let Home::Let { form: own, binding } = &mut of.home
+                    && (*own, *binding) == (form, number)
+                {
+                    *binding += 1;
+                }
+            }
+            self.emptied = before.is_none().then_some(form);
+        }
     }
 
     /// Takes a statement out from between the end of the one before and the beginning of the next,
@@ -358,8 +407,9 @@ impl<'t, 'a> Draft<'t, 'a> {
                 .iter()
                 .find(|c| c.start >= end)
                 .map_or(end, |c| c.start);
-        } else if let Some(next) = next.filter(|&next| blank(end..next)) {
-            end = next;
+        } else if next.is_some() {
+            // Up to the next one, or to a comment that stands by itself.
+            end = self.skipped(end);
         } else if let (None, Some(before)) = (next, before) {
             let within = self.comments.iter().any(|c| c.start > start && c.end < end);
             if blank(before..start) && !within {
@@ -375,9 +425,9 @@ impl<'t, 'a> Draft<'t, 'a> {
         let own = self.extent(pairs[number]);
         let mut left = Vec::new();
         let gone = match (pairs.get(number + 1), number.checked_sub(1)) {
-            (Some(&next), _) => own.start..self.extent(next).start,
+            (Some(_), _) => own.start..self.skipped(own.end),
             (None, Some(before)) => {
-                let end = self.extent(pairs[before]).end;
+                let end = self.text[..own.start].trim_end().len();
                 // Behind a comment the line ends, and the `let` closes in the next one.
                 if end > self.range(pairs[before].1).end && !self.ends_its_line(own.end) {
                     left.push(Piece::Line(self.column(self.range(pairs[before].0).start)));
@@ -415,8 +465,12 @@ impl<'t, 'a> Draft<'t, 'a> {
         left: Option<Vec<Piece>>,
     ) -> Result<(String, Key), Refusal> {
         let node = self.whole(node);
-        if let Some(named) = self.named.get(&node) {
-            return Ok(named.clone());
+        if let Some(of) = self.named.get(&node) {
+            let known = (of.name.clone(), of.key);
+            if let (Some(cut), Some(left)) = (of.left, left) {
+                self.cuts[cut].pieces = left;
+            }
+            return Ok(known);
         }
         if let Some((form, number)) = self.binding_of(node) {
             let (binder, _) = self.pairs(form)[number];
@@ -428,9 +482,12 @@ impl<'t, 'a> Draft<'t, 'a> {
                 return Err(Refusal::Place);
             }
             let name = self.wanted(wanted, node);
+            if self.binds(form, &name) {
+                return Err(Refusal::Taken(name));
+            }
             let key = self.key();
             self.cut(at, vec![Piece::Name(name.clone(), key)]);
-            self.named.insert(node, (name.clone(), key));
+            self.know(node, &name, key, None);
             return Ok((name, key));
         }
         let home = self.meanings.home(node).ok_or(Refusal::Fixed)?;
@@ -441,9 +498,19 @@ impl<'t, 'a> Draft<'t, 'a> {
         let key = self.key();
         let written = Piece::Name(name.clone(), key);
         self.bind(home, written.clone(), self.value(node))?;
+        self.know(node, &name, key, Some(self.cuts.len()));
         self.cut(self.wire(node), left.unwrap_or_else(|| vec![written]));
-        self.named.insert(node, (name.clone(), key));
         Ok((name, key))
+    }
+
+    fn know(&mut self, node: usize, name: &str, key: Key, left: Option<usize>) {
+        let name = name.to_string();
+        self.named.insert(node, Named { name, key, left });
+    }
+
+    /// Whether the gesture gave this node a name already.
+    pub(super) fn got_a_name(&self, node: usize) -> bool {
+        self.named.contains_key(&node)
     }
 
     fn wanted(&mut self, wanted: Option<&str>, node: usize) -> String {
@@ -495,7 +562,7 @@ impl<'t, 'a> Draft<'t, 'a> {
     /// else, or an expression before the last of a body (LET-05).
     pub(super) fn is_an_effect(&self, node: usize) -> bool {
         let body = self.body_of(node);
-        does_something(self.tree, node) || body.last().is_some_and(|&last| last != node)
+        does_something(self.meanings, node) || body.last().is_some_and(|&last| last != node)
     }
 
     /// Whether the place of this body holds one expression and no more, such as a branch.
@@ -525,7 +592,7 @@ impl<'t, 'a> Draft<'t, 'a> {
             return Err(Refusal::Effect);
         };
         let at = if behind { node } else { last };
-        let before = !behind && !does_something(self.tree, last);
+        let before = !behind && !does_something(self.meanings, last);
         let own = self.range(at);
         let line = self.text[..own.start].rfind('\n').map_or(0, |end| end + 1);
         let lines = self.text[line..own.start].trim().is_empty()
@@ -619,13 +686,17 @@ impl<'t, 'a> Draft<'t, 'a> {
                 }
             } else if let Some(&(last, value)) = pairs.last() {
                 let end = self.range(value).end;
-                if flat {
-                    pieces.insert(0, Piece::new(" "));
-                    end
-                } else {
-                    pieces.insert(0, Piece::Line(self.column(self.range(last).start)));
-                    self.behind(end)
+                let is_first = k == 0 && self.emptied == Some(form) && self.behind(end) == end;
+                if !is_first {
+                    pieces.insert(
+                        0,
+                        match flat {
+                            true => Piece::new(" "),
+                            false => Piece::Line(self.column(self.range(last).start)),
+                        },
+                    );
                 }
+                if flat { end } else { self.behind(end) }
             } else {
                 let column = self.column(vector.start) + 1;
                 if k > 0 {
@@ -772,6 +843,11 @@ impl<'t, 'a> Draft<'t, 'a> {
             let written = drawn.names.get(&at).copied();
             written.or_else(|| was(node).map(|leaf| self.range(leaf).start))
         };
+        let starts = (0..tree.size()).filter(|&node| tree.leaf(node).is_some());
+        let stands = starts.filter(|&node| drawn.is_new(tree.nodes()[node].range().start));
+        if stands.count() < drawn.names.len() {
+            return Err(Refusal::Unread);
+        }
         for node in 0..tree.size() {
             let Some(text) = tree.leaf(node) else {
                 continue;
@@ -788,8 +864,10 @@ impl<'t, 'a> Draft<'t, 'a> {
                 _ => None,
             };
             if let Some(wanted) = drawn.names.get(&tree.nodes()[node].range().start) {
-                if key != Some(*wanted) {
-                    return Err(Refusal::Reach(name()));
+                match means {
+                    _ if key == Some(*wanted) => {}
+                    Meaning::Free => return Err(Refusal::Reach(name())),
+                    _ => return Err(Refusal::Taken(name())),
                 }
             } else if let Some(leaf) = was(node) {
                 let holds = match self.meanings.means(leaf) {
@@ -816,6 +894,7 @@ impl<'t, 'a> Draft<'t, 'a> {
             let end = std::cmp::Reverse(cut.range.end);
             (cut.range.start, !empty, end, !cut.around)
         });
+        let leaves = (0..self.tree.size()).filter(|&node| self.tree.leaf(node).is_some());
         let strings = (0..self.tree.size()).filter_map(|node| match self.tree.nodes()[node].item {
             Item::Leaf(text) if text.contains('\n') => Some(self.range(node)),
             _ => None,
@@ -824,6 +903,8 @@ impl<'t, 'a> Draft<'t, 'a> {
             text: self.text,
             cuts: order,
             strings: strings.collect(),
+            leaves: leaves.map(|node| self.range(node)).collect(),
+            joint: false,
             drawn: Drawn::default(),
         };
         pen.range(0..self.text.len(), 0, Within::All);
@@ -859,6 +940,10 @@ struct Pen<'d> {
     cuts: Vec<&'d Cut>,
     /// The strings that go over the end of a line: nothing in them is moved.
     strings: Vec<Range<usize>>,
+    /// The leaves, in the order of the text.
+    leaves: Vec<Range<usize>>,
+    /// Whether something new meets what stands before it.
+    joint: bool,
     drawn: Drawn,
 }
 
@@ -888,8 +973,16 @@ impl Pen<'_> {
             }
             self.keep(at..start, by, false);
             let from = self.drawn.text.len();
+            self.joint = !self.splits_a_leaf(start);
             for piece in &cut.pieces {
                 self.piece(piece, by);
+            }
+            // Where nothing was put in, the text before meets the text behind.
+            self.joint = !self.splits_a_leaf(end);
+            let mut others = self.cuts[k + 1..].iter().map(|next| next.range.start);
+            let next = others.find(|&start| start >= end);
+            if end < range.end && next != Some(end) {
+                self.join(self.text[end..].chars().next());
             }
             if within == Within::All {
                 let to = self.drawn.text.len();
@@ -900,12 +993,31 @@ impl Pen<'_> {
         self.keep(at..range.end, by, false);
     }
 
+    fn splits_a_leaf(&self, at: usize) -> bool {
+        let next = self.leaves.partition_point(|leaf| leaf.end <= at);
+        self.leaves.get(next).is_some_and(|leaf| leaf.start < at)
+    }
+
+    /// Keeps two leaves apart that met only a bracket before: `(+ 1(f)2)`.
+    fn join(&mut self, next: Option<char>) {
+        let Some(next) = next.filter(|_| std::mem::take(&mut self.joint)) else {
+            return;
+        };
+        let before = self.drawn.text.chars().next_back();
+        if before.is_some_and(read::is_in_an_atom) && read::is_in_an_atom(next) {
+            self.drawn.text.push(' ');
+        }
+    }
+
     fn piece(&mut self, piece: &Piece, by: isize) {
         let moved = |pen: &Self, range: &Range<usize>| {
             column(&pen.drawn.text) as isize - column(&pen.text[..range.start]) as isize
         };
         match piece {
-            Piece::New(text) => self.drawn.text.push_str(text),
+            Piece::New(text) => {
+                self.join(text.chars().next());
+                self.drawn.text.push_str(text);
+            }
             Piece::Line(column) => self.line(*column as isize + by),
             Piece::Old(range) => self.range(range.clone(), moved(self, range), Within::Inside),
             Piece::Around(range) => self.range(range.clone(), moved(self, range), Within::Itself),
@@ -922,6 +1034,7 @@ impl Pen<'_> {
                 self.keep(at..range.end, by, true);
             }
             Piece::Name(name, key) => {
+                self.join(name.chars().next());
                 self.drawn.names.insert(self.drawn.text.len(), *key);
                 self.drawn.text.push_str(name);
             }
@@ -936,6 +1049,7 @@ impl Pen<'_> {
         self.drawn
             .text
             .push_str(if windows { "\r\n" } else { "\n" });
+        self.joint = false;
         let spaces = usize::try_from(column).unwrap_or(0);
         self.drawn.text.extend(std::iter::repeat_n(' ', spaces));
     }
@@ -965,6 +1079,7 @@ impl Pen<'_> {
 
     fn run(&mut self, range: Range<usize>, copied: bool) {
         if !range.is_empty() {
+            self.join(self.text[range.start..].chars().next());
             self.drawn.runs.push(Run {
                 old: range.start,
                 new: self.drawn.text.len(),
@@ -998,11 +1113,13 @@ fn comments(text: &str, tree: &Tree<'_>) -> Vec<Range<usize>> {
 
 /// Whether a call is of a form that has an effect and gives no value (62-effects, 91-sequences), or
 /// of one whose value is that of its last expression, and that is one.
-pub(super) fn does_something(tree: &Tree<'_>, mut node: usize) -> bool {
+pub(super) fn does_something(of: &Meanings<'_, '_>, mut node: usize) -> bool {
+    let tree = of.tree();
     loop {
-        match tree.head(node) {
+        match of.form(node) {
             Some(
-                "send" | "emit" | "output" | "nothing" | "when" | "sequence" | "repeat" | "wait",
+                "send" | "emit" | "output" | "Save" | "nothing" | "when" | "sequence" | "repeat"
+                | "wait",
             ) => return true,
             Some("let" | "do" | "if" | "every-when" | "every" | "reset-when" | "for-each") => {
                 let children = tree.children(node);
