@@ -121,31 +121,41 @@ def cell_place(b, facts):
 
 
 class Body:
-    """A body of one version: its spots, the first at each place, and the places of the cells of the names it binds, by
-    the Stelle of the name."""
-    def __init__(self, side, roots):
-        self.side, self.spots, self.at, self.names = side, [s for r in roots for s in walk(Spot(r))], {}, {}
-        for s in self.spots:
+    """A body of one version: its spots, the first at each place, and the forms that bind a name in it by the Stelle of
+    the name, all of them and those that hold a cell for it. The names of an element are cells in its body (SWAP-07); it
+    knows their for-each as the element."""
+    def __init__(self, side, roots, element=None):
+        self.side, self.spots, self.at = side, [s for r in roots for s in walk(Spot(r))], {}
+        self.element = element and Spot(element)
+        for s in self.spots + [self.element] * bool(element):
             self.at.setdefault(s.node.path, s)
             self.at.setdefault(side.place(s.node), s)
-        for b in side.facts.bindings:
-            s = self.at.get(cell_place(b, side.facts))
-            if s and head_of(s.node) != 'for-each':      # the name of an element lies in the body of the element (SWAP-07)
-                self.names.setdefault(stelle(s.labels, s.bound, b.name), []).append(s.node.path)
+        bound = [(s, b.name) for b in side.facts.bindings for s in [self.at.get(cell_place(b, side.facts))] if s]
+        self.names = by_stelle([(s, n) for s, n in bound if head_of(s.node) != 'for-each'])
+        self.cells = by_stelle([(s, n) for s, n in bound if (s is self.element or head_of(s.node) != 'for-each')
+                                and read_by_prev((s.node.path, n), side)])
+
+
+def by_stelle(bound):
+    """The places of the forms that bind these names, by the Stelle of each name."""
+    out = {}
+    for s, name in bound:
+        out.setdefault(stelle(s.labels, s.bound, name), []).append(s.node.path)
+    return out
 
 
 LOST = '(lost)'                       # the binding of a spot of A that B has no binding for; no Stelle looks like it
 
 
 class Pair:
-    """A body of A and the body of B the swap finds for it, each given by its roots."""
-    def __init__(self, a, b, ra, rb):
-        self.a, self.b, self.old, self.new = a, b, Body(a, ra), Body(b, rb)
+    """A body of A and the body of B the swap finds for it, each given by its roots, that of an element also by its for-each."""
+    def __init__(self, a, b, ra, rb, ea=None, eb=None):
+        self.a, self.b, self.old, self.new = a, b, Body(a, ra, ea), Body(b, rb, eb)
 
     def bound(self, s, body):
         """The Stelle of the binding whose expression holds this spot, as B has it; LOST where B has none for it, None
         where no binding holds the spot."""
-        return s.bound and (found(s.bound, self) or LOST) if body is self.old else s.bound
+        return s.bound and (found(s.bound, self.old.names, self.new.names) or LOST) if body is self.old else s.bound
 ```
 
 ![[SWAP-01]]
@@ -189,7 +199,7 @@ def frame(place, p):
     if (head_of(there) == 'for-each') != isinstance(place[cut], tuple):
         return None                                      # an element finds no body of an operator, nor the reverse
     if isinstance(place[cut], tuple):                    # an element, by its key and rank (SWAP-07, EACH-29)
-        inner = Pair(p.a, p.b, each_parts(here)[2], each_parts(there)[2])
+        inner = Pair(p.a, p.b, each_parts(here)[2], each_parts(there)[2], here, there)
         f = frame(place[cut + 2:], inner)
         return f and (f[0], there.path + place[cut:cut + 2] + f[1], f[2])
     f = frame(place[cut + 1:], Pair(p.a, p.b, [defop_of(p.a, here)], [defop_of(p.b, there)]))
@@ -206,14 +216,12 @@ def frame(place, p):
 
 ## Zellen in einem zugeordneten Körper
 
-`moved` gibt einer Zelle von A die Zelle von B, die sie übernimmt, oder nichts, und prüft, ob beide denselben Typ haben ([[SWAP-11]]). Nichts gibt es auch, wo ein `prev` die Zelle eines Namens las und in B keines den Namen an dieser Stelle liest: Dort ist er keine Zelle ([[SWAP-12]]). `follows` findet sie. Eine Zelle, die ein Name ist, folgt ihrer Stelle ([[SWAP-08]], [[SWAP-10]]); die Zelle einer Form, die der ganze Wert einer Bindung ist, folgt der Bindung ([[SWAP-18]]). Was die Stelle danach nicht unterscheidet, ordnet `twins` ([[SWAP-19]]): zwei Formen, die denselben Namen binden, zwei Formen ohne eigenen Namen, zwei Zweige; ein Zweig und was in einer solchen Form steht, geht mit ihr ([[SWAP-20]]), und das Bit eines Zweigs folgt dem Zweig ([[ENTER-13]]). Das Bit der obersten Ebene oder eines Elements folgt seinem Kontext, und was ein `every-when` sich über seinen Kontext merkt, ebenso.
+`moved` gibt einer Zelle von A die Zelle von B, die sie übernimmt, oder nichts, und prüft, ob beide denselben Typ haben ([[SWAP-11]]). `follows` findet sie. Eine Zelle, die ein Name ist, folgt ihrer Stelle ([[SWAP-08]], [[SWAP-10]]); gesucht wird sie in B nur unter den Namen, die dort ein `prev` liest, denn die übrigen sind keine Zellen ([[SWAP-12]]). Der Name eines Elements hat seine Stelle im Körper des Elements ([[SWAP-07]]); die Zelle einer Form, die der ganze Wert einer Bindung ist, folgt der Bindung ([[SWAP-18]]). Was die Stelle danach nicht unterscheidet, ordnet `twins` ([[SWAP-19]]): zwei Formen, die denselben Namen binden, zwei Formen ohne eigenen Namen, zwei Zweige; ein Zweig und was in einer solchen Form steht, geht mit ihr ([[SWAP-20]]), und das Bit eines Zweigs folgt dem Zweig ([[ENTER-13]]). Das Bit der obersten Ebene oder eines Elements folgt seinem Kontext, und was ein `every-when` sich über seinen Kontext merkt, ebenso.
 
 ```python
 def moved(cell, top):
     """The cell in B that takes over a cell of A in an island, with a type that fits; None where B has none."""
     there = follows(cell, top)
-    if there and read_by_prev(cell, top.a) and not read_by_prev(there, top.b):
-        return None                                      # there no form binds the name, or no prev reads it (SWAP-12)
     if there:
         type_stays(top, cell, there)
     return there
@@ -231,10 +239,16 @@ def follows(cell, top):
         if not there:
             return None
         name = (name[0], there[0])
-    if not last:                                         # the context of the island or of an element
+    if not last and not read_by_prev(cell, top.a):       # the context of the island or of an element
         return before, name
-    there = last in p.old.at and partner(p.old.at[last], name, p)
-    return there and (before + (p.b.place(there.node) if of_branch(name) else there.node.path), name) or None
+    here = p.old.at.get(last) if last else p.old.element
+    there = here and partner(here, name, p)
+    if not there:
+        return None
+    before = before if last else before + (AT,)          # the body of an element lies behind it
+    if there is p.new.element:
+        return before[:-1], name
+    return before + (p.b.place(there.node) if of_branch(name) else there.node.path), name
 
 
 def of_branch(name):
@@ -242,22 +256,38 @@ def of_branch(name):
     return name in (ENTRY, ENTRIES) or isinstance(name, tuple)
 
 
+def binder(s, name, p, old, new):
+    """The spot of B that binds this name as this form or branch of A does, both by these names of the two bodies."""
+    key = next(k for k, places in old.items() if s.node.path in places and k[2] == name)
+    there = new.get(found(key, old, new), ())            # by its Stelle or its name (SWAP-08, SWAP-10)
+    if len(old[key]) == len(there) == 1:
+        return p.new.at[there[0]]
+    if head_of(s.node) == 'let':
+        return twin(let_kind(name, s.node, p.a), s, p)
+    if s.role == 'branch':                               # a pattern binds its names at its branch
+        mate = twin(BRANCH, s, p)
+        return mate if mate and mate.node.path in new.get(stelle(mate.labels, mate.bound, name), ()) else None
+    spots = map(p.new.at.get, there)                     # the element, the defop or the island binds the name
+    return next((t for t in spots if t.role != 'branch' and head_of(t.node) != 'let'), None)
+
+
+def binds(s, name, names):
+    """Does this form bind the name, among these names of its body?"""
+    return any(s.node.path in places and k[2] == name for k, places in names.items())
+
+
 def partner(s, name, p):
     """The spot of B that takes over what a form or a branch of A holds under this name."""
-    key = next((k for k, places in p.old.names.items() if s.node.path in places and k[2] == name), None)
-    if key:                                              # a name the body binds (SWAP-08, SWAP-10)
-        there = p.new.names.get(found(key, p), ())
-        if len(p.old.names[key]) == len(there) == 1:
-            return p.new.at[there[0]]
-        if head_of(s.node) == 'let':
-            return twin(let_kind(name, s.node, p.a), s, p)
-        return twin(BRANCH, s, p)                        # a pattern binds its names at its branch
+    if binds(s, name, p.old.cells):
+        return binder(s, name, p, p.old.cells, p.new.cells)
+    if binds(s, name, p.old.names):
+        return binder(s, name, p, p.old.names, p.new.names)
     if of_branch(name):                                  # the bit of a branch (ENTER-13)
         return twin(BRANCH, s, p)
     if s.role != 'value':
         there = twin(form_kind(s, p.a), s, p)
     else:                                                # the whole value of a binding (SWAP-18)
-        let = partner(s.around[-1], s.bound[2], p)
+        let = binder(s.around[-1], s.bound[2], p, p.old.names, p.new.names)
         value = let and bound_value(let.node, s.bound[2])
         there = value and p.new.at[value.path]
         there = there if there and form_kind(there, p.b) == form_kind(s, p.a) else None

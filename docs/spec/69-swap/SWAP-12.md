@@ -81,7 +81,7 @@ Liest ihn kein `prev`, darf er anders heißen:
 (for-each [y [1 2]] (* 10 y))
 ```
 
-Ein Eingang einer Island ist eine Bindung wie jede andere ([[PORT-02]]). Liest ihn ein `prev`, hält er eine Zelle, und ohne `prev` in Fassung B ist sie verloren; `b` rechnet weiter wie vorher:
+Der Name eines Eingangs steht für das, was er liest ([[PORT-20]]), und ist hier ein Name wie jeder andere. Liest ihn ein `prev`, hält er eine Zelle, und ohne `prev` in Fassung B ist sie verloren; `b` rechnet weiter wie vorher:
 
 ```fuga clean value=0,0,1,3,5,7
 (defisland a :tick 60 :out [(n Int :init 0)] (let [t (+ (prev t 0) 1)] (send t -> n)))

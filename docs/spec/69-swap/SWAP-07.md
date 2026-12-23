@@ -67,6 +67,22 @@ Der Name, den ein `for-each` an jedes Element bindet, hat seine Stelle im Körpe
     (+ x (prev x k))))
 ```
 
+Diese Stelle hat dort auch ein `let`, das denselben Namen bindet. Benennt Fassung B das Element um und bindet `x` in einem `let`, liest `(prev x 0)` weiter, was `x` vorher war ([[SWAP-08]]):
+
+```fuga clean value=[10|20],[11|22],[11|22],[101|202],[200|400]
+(for-each [x [1 2]] (+ (* 10 x) (prev x 0)))
+;; === swap 3
+(for-each [y [1 2]] (let [x (* 100 y)] (+ x (prev x 0))))
+```
+
+Umgekehrt übernimmt der Name des Elements die Zelle eines `let` im Körper. `k` hielt zuletzt 3 und 6:
+
+```fuga clean value=[1|2],[2|4],[3|6],[300|600],[100|200]
+(for-each [x [1 2]] (let [k (+ (prev k 0) x)] k))
+;; === swap 3
+(for-each [k [1 2]] (* 100 (prev k 0)))
+```
+
 Liegt ein `for-each` im Element eines anderen, findet jedes innere Element seine Zellen ebenso: im äußeren Element mit demselben Schlüssel das innere mit demselben Schlüssel. Hier zählt jedes der vier Elemente nach dem Swap in doppelten Schritten weiter:
 
 ```fuga clean value=[[1|2]|[2|4]],[[2|4]|[4|8]],[[4|8]|[8|16]],[[6|12]|[12|24]]
