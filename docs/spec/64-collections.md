@@ -237,17 +237,10 @@ def type_operation(node, t):
     if head in ('any', 'all'):
         t.expect(BOOL, e, node.line, head)
         return BOOL
+    adds = head in ('sum', 'mean')                                    # COLL-71
+    t.expect(t.var(node.line, number=not adds, added=adds), e, node.line, head)
     t.expect(e, options.get(':else', e), node.line, ':else')
-    return COMPUTING.get(head, over_numbers)(head, e, node, t)
-
-
-def over_numbers(head, e, node, t):
-    """The type of an aggregate that computes: that of the elements, which are numbers."""
-    t.expect(t.var(node.line, number=True), e, node.line, head)
     return e
-
-
-COMPUTING = {}            # head of an aggregate -> its type from that of the elements, where they may be more than numbers (73-library: COLL-71)
 
 
 def items_type(args, node, t):

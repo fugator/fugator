@@ -27,6 +27,7 @@ class Var:
     use: object = None        # for the type one use of a name needs, the Binding; it gets its meaning when the uses meet (TYPE-02)
     to: object = None         # the type it stands for, once known
     expected: int = None      # the line of the first place that expected it while it was not known (late_line)
+    added: bool = False       # only a type of ADDED may stand for it: an element of sum or mean (COLL-71)
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class Con:
 
 INT, FLOAT, BOOL, STRING, KEYWORD, UNIT_TYPE, ID = (Con(n) for n in ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id'))
 ANY = Con('?')                # a hole, or what only the library knows: it fits every type and fixes none
+ADDED = [INT, FLOAT, ANY]     # what may stand for a type that is added; 73-library adds its own
 
 
 def fn_type(params, result):
@@ -86,9 +88,10 @@ def joined(a, b, trail):
     if (type(a), type(b)) == (Con, Var):
         a, b = b, a                                       # the variable first
     if isinstance(a, Var):
-        if isinstance(b, Var) and a.number:
-            bind(b, 'number', True, trail)                # what a stands for may only be a number too (NUM-08)
-        if occurs(a, b) or a.number and not isinstance(b, Var) and b not in (INT, FLOAT, ANY):
+        for slot in ('number', 'added'):
+            if isinstance(b, Var) and getattr(a, slot):
+                bind(b, slot, True, trail)                # what a stands for may only be a number too (NUM-08), or one of ADDED
+        if occurs(a, b) or isinstance(b, Con) and (a.number and b not in (INT, FLOAT, ANY) or a.added and b not in ADDED):
             return False
         bind(a, 'to', b, trail)
         return True
@@ -169,8 +172,8 @@ class Typing:
             self.bound.update({(b.place, b.index): b for b in self.facts.bindings})
         return self.bound.get((place, index))
 
-    def var(self, line, number=False, use=False):
-        return Var(line, number, use)
+    def var(self, line, number=False, use=False, added=False):
+        return Var(line, number, use, added=added)
 
     def report(self, code, line, text):
         self.found.setdefault((code, line), Finding(code, line, text))

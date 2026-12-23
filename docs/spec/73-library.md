@@ -614,17 +614,7 @@ Es reicht, wenn eines der beiden Argumente kein Vektor ist, wie hier an `dot`:
 ```python
 SUMMED.update({name: Color((0.0,) * 4) if name == 'Color' else Vector((SUMMED[part.name],) * n) for name, (part, n) in COMPONENTWISE.items()})
 INSIDE.update({Vector: components, Color: components})
-
-
-def summed(head, e, node, t):
-    """The type of sum and mean over elements of type e (COLL-71): like + they wait until it is known."""
-    typ = seen(e, t)
-    if plain(typ):
-        return waiting_type(node, t, (e,), lambda: summed(head, e, node, t))
-    return e if isinstance(typ, Con) and typ.name in COMPONENTWISE else over_numbers(head, e, node, t)
-
-
-COMPUTING.update(sum=summed, mean=summed)
+ADDED.extend(Con(name) for name in COMPONENTWISE)
 ```
 
 ![[NR-101]]

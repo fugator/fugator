@@ -5,7 +5,7 @@ title: "sum und mean nehmen Vektoren und Farben"
 status: proposed
 decisions:
   - "[[ADR-0136]]"
-implementation: "`summed` in [[73-library]], `added` in [[COLL-52]], `eval_mean` in [[COLL-53]]"
+implementation: "`ADDED` in [[54-types]] und [[73-library]], `added` in [[COLL-52]], `eval_mean` in [[COLL-53]]"
 ---
 # COLL-71 `sum` und `mean` nehmen Vektoren und Farben
 
@@ -71,7 +71,37 @@ Eine Zahl, ein Vektor oder eine Farbe kommt immer heraus. Als Bedingung ist die 
   (f 1))
 ```
 
-Legt nichts fest, was die Sammlung trägt, sind es nicht mehr von selbst Zahlen: Neben einer Zahl kann auch die Summe von Vektoren stehen. `(sum [])` allein war schon bisher `E-TYP-01` ([[TYPE-13]]), `(+ 1 (sum []))` ergab 1. Wer den Typ hinschreibt, bekommt die 1 weiter:
+```fuga finding=E-TYP-09@1
+(let [f (fn [x] (mean [x] :else true))]
+  (f 1))
+```
+
+Ebenso als Dauer, auch in einem `fn`, den niemand aufruft ([[FN-09]]):
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [xs] (if true (seconds 1) (sum xs)))]
+  1)
+```
+
+Legt nichts sonst fest, was die Sammlung trägt, tut es die Stelle, an der die Summe steht:
+
+```fuga clean value=1
+(let [f (fn [xs] (if (< (sum xs) 3) 1 2))]
+  (f []))
+```
+
+```fuga clean value=[0.0|0.0]
+(let [xs []
+      s  (if true (sum xs) (vec2 9 9))]
+  [s.x s.y])
+```
+
+```fuga finding=E-TYP-01@1
+(let [xs []]
+  (sum xs))
+```
+
+Neben `+` und überall sonst, wo auch ein Vektor stehen kann, legt die Stelle es nicht fest. `(+ 1 (sum []))` ergab bisher 1, weil `sum` nur Zahlen nahm, und ist jetzt `E-TYP-01` ([[TYPE-13]]). Wer den Typ hinschreibt, bekommt die 1 weiter:
 
 ```fuga finding=E-TYP-01@1
 (+ 1 (sum []))
