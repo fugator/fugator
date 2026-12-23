@@ -212,12 +212,15 @@ impl Checker<'_, '_> {
                     if args.iter().any(|&t| self.types.is_function(t)) {
                         self.unstated(NUMBER_OF_FINDINGS);
                     }
-                    // As above, for the elements of two collections.
+                    // As above, for the elements of two collections, and where a call gives them
+                    // their type, whatever they are.
                     if self.types.is_collection(a) != self.types.is_collection(b)
                         && nodes.iter().any(|of| of.named || of.applied)
+                        || self.types.is_collection(args[0]) && nodes.iter().any(|of| of.applied)
                     {
                         self.unstated(COLLECTION_FINDINGS);
                     }
+                    self.beside_a_unit(a, b);
                     self.fault("E-TYP-09", line);
                 }
                 return Given::Typed(Type::Bool);

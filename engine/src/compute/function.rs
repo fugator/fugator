@@ -7,6 +7,10 @@ use super::instances::{Callee, Context, INSTANCES, Lanes, MOST_INSTANCES};
 use super::{Task, Walk, both};
 use crate::column::{Code, Column, Data, Function, Origin};
 
+/// How many steps a call makes for each lane, in each of the functions it calls: what it compares
+/// and copies there.
+const APPLIED: usize = 4;
+
 /// The instance that computes what the lanes of a call give that call functions of one origin.
 pub(super) struct Applied {
     of: Origin,
@@ -17,13 +21,14 @@ pub(super) struct Applied {
 impl Walk<'_, '_> {
     /// A function value: its code, and where it stands (FN-03, FN-04).
     pub(super) fn compute_function(
-        &self,
+        &mut self,
         instance: usize,
         code: Code,
         branch: Option<usize>,
         reader: Option<usize>,
         active: Vec<bool>,
     ) -> Column {
+        self.asked = true;
         let (branch, reader) = self.context(instance, branch, reader);
         let origin = Origin {
             code,
@@ -70,14 +75,21 @@ impl Walk<'_, '_> {
         let mut parts = self.applied.remove(&at).unwrap_or_default();
         let origins = parts.iter().map(|part| part.of).enumerate();
         let mut numbers: HashMap<Origin, usize> = origins.map(|(k, of)| (of, k)).collect();
+        // Most often it is that of the lane before.
+        let mut before: Option<(Origin, usize)> = None;
         let part_of = |(of, &a): (&Function, &bool)| {
             let next = numbers.len();
-            a.then(|| *numbers.entry(of.origin).or_insert(next))
+            let mut number = |of| *numbers.entry(of).or_insert(next);
+            a.then(|| match before {
+                Some((origin, k)) if origin == of.origin => k,
+                _ => before.insert((of.origin, number(of.origin))).1,
+            })
         };
         let part_of: Vec<Option<usize>> = functions.iter().zip(active).map(part_of).collect();
         if numbers.len() > MOST_INSTANCES {
             return Err(INSTANCES);
         }
+        self.more_steps((1 + numbers.len()) * APPLIED * active.len())?;
         for k in 0..numbers.len() {
             let lanes: Vec<bool> = part_of.iter().map(|&of| of == Some(k)).collect();
             let Some(first) = lanes.iter().position(|&a| a) else {
@@ -153,7 +165,10 @@ impl Walk<'_, '_> {
             let context = context?;
             let lanes = match there {
                 Some((key, lanes_there)) if *key == context => lanes(&|lane| lanes_there[lane]),
-                _ => lanes(&|lane| lane),
+                _ => match self.owner(of.instance, context.1).1 {
+                    Some(lanes_there) => lanes(&|lane| lanes_there[lane]),
+                    None => lanes(&|lane| lane),
+                },
             };
             Some((context, lanes))
         };

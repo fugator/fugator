@@ -89,25 +89,13 @@ impl<'t> Checker<'t, '_> {
                 if !fitted && self.functions.used_again(self.scoped, k) {
                     self.unstated(FN_FINDINGS);
                 }
-                // Whether a form that a function is expected of is a finding of its own too
-                // (FN-29), no rule says.
-                let form = !matches!(
-                    self.scoped.roles[k],
-                    Role::Literal
-                        | Role::Name(_)
-                        | Role::Operator(_)
-                        | Role::Apply(_)
-                        | Role::Call { .. }
-                        | Role::Bare { .. }
-                        | Role::Fn { .. }
-                );
-                if !fitted && form && matches!(declared, Declared::Function(_)) {
-                    self.unstated(NUMBER_OF_FINDINGS);
+                if !fitted {
+                    self.a_function_of_a_form(k, declared);
                 }
                 if !fitted && matches!(self.scoped.roles[k], Role::Fn { .. }) {
                     // Whether the types of the signature hold in the `fn` before what a `prev` in
                     // it writes, no rule says, and the code hangs on it (PREV-12).
-                    if self.functions.holds_a_prev(self.scoped, k) {
+                    if self.functions.holds_a_prev(self.scoped, k) || self.holds_a_unit(k) {
                         self.unstated(CODE_OF_A_FINDING);
                     }
                     // A name from outside that the `fn` gives: whether the parameter of the
@@ -166,9 +154,11 @@ impl<'t> Checker<'t, '_> {
             // As at an argument: whether the types of the signature hold in a `fn` before what a
             // `prev` in it writes, no rule says (PREV-12).
             let function = matches!(self.scoped.roles[last], Role::Fn { .. });
-            if function && self.functions.holds_a_prev(self.scoped, last) {
+            let holds = self.functions.holds_a_prev(self.scoped, last) || self.holds_a_unit(last);
+            if function && holds {
                 self.unstated(CODE_OF_A_FINDING);
             }
+            self.a_function_of_a_form(last, &of.result);
         }
         for (&param, default) in of.params.iter().zip(&of.defaults) {
             if let &Some(default) = default {
@@ -243,6 +233,24 @@ impl<'t> Checker<'t, '_> {
             self.unstated(LINE_OF_A_FINDING);
         }
         fits
+    }
+
+    /// Whether a form that a function is expected of, and that gives something else, is a finding of
+    /// its own too (FN-29), no rule says.
+    fn a_function_of_a_form(&mut self, given: usize, declared: &Declared) {
+        let form = !matches!(
+            self.scoped.roles[given],
+            Role::Literal
+                | Role::Name(_)
+                | Role::Operator(_)
+                | Role::Apply(_)
+                | Role::Call { .. }
+                | Role::Bare { .. }
+                | Role::Fn { .. }
+        );
+        if form && matches!(declared, Declared::Function(_)) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
     }
 
     /// Where a function is expected and a finding stands in the one given, the model may find

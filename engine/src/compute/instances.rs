@@ -69,6 +69,8 @@ pub(super) struct Frame {
     /// `for-each` that of the `for-each`: what its code does not hold is found there (FN-03,
     /// EACH-13).
     around: Option<(usize, Lanes)>,
+    /// How many instances lie around it in this way.
+    outward: usize,
     /// A column for each node of its code that has been computed.
     columns: Vec<Option<Column>>,
     /// The branch of an `if` that is the context of `(entered?)` around the call, none on the top
@@ -87,6 +89,7 @@ impl Frame {
             lanes: 1,
             stateless: false,
             around: None,
+            outward: 0,
             columns: vec![None; nodes],
             branch: None,
             reader: None,
@@ -95,6 +98,10 @@ impl Frame {
 
     pub(super) fn lanes(&self) -> usize {
         self.lanes
+    }
+
+    pub(super) fn outward(&self) -> usize {
+        self.outward
     }
 
     pub(super) fn is_stateless(&self) -> bool {
@@ -176,7 +183,8 @@ impl<'t> Walk<'t, '_> {
         let mut seen: Option<Lanes> = None;
         loop {
             let frame = &self.frames[&instance];
-            let inside = node >= frame.base && node - frame.base < frame.columns.len();
+            // The node of its code itself stands around it.
+            let inside = node > frame.base && node - frame.base < frame.columns.len();
             match &frame.around {
                 Some((around, lanes)) if !inside => {
                     seen = Some(match seen {
@@ -292,11 +300,10 @@ impl<'t> Walk<'t, '_> {
                 self.places -= weight(&frame.columns, frame.lanes);
             }
             inside.extend(clear(&mut self.called, instance));
-            inside.extend(
-                clear(&mut self.applied, instance)
-                    .into_iter()
-                    .flat_map(callees),
-            );
+            let applied = clear(&mut self.applied, instance).into_iter();
+            inside.extend(applied.flat_map(callees));
+            let outlived = clear(&mut self.outlived, instance).into_iter();
+            inside.extend(outlived.flatten());
             clear(&mut self.begun, instance);
             clear(&mut self.loops, instance);
         }
@@ -377,19 +384,22 @@ impl<'t> Walk<'t, '_> {
     ) -> Result<usize, &'static str> {
         let scoped = self.scoped;
         let base = of.base;
-        let frame = &self.frames[&at.0];
+        // A function lies in the calls around the place where it stands, not where it is called
+        // (FN-03, PURE-31).
+        let frame = &self.frames[&of.around.as_ref().map_or(at.0, |(around, _)| *around)];
         let (called, deep) = match scoped.roles[base] {
             Role::Defop(defop) => {
                 let recursive = scoped.defops[defop].circle.is_some();
                 (true, frame.deep.saturating_add(usize::from(recursive)))
             }
-            // PURE-31 counts calls, and the elements of a `for-each` are none. But no rule says
-            // how many are too many, and where the model has no answer the engine gives none: in
-            // the elements it counts the calls around them twice.
+            // PURE-31 counts calls, and the elements of a `for-each` are none; the model counts
+            // the calls around them twice (#353, #471). No rule says how many are too many, and
+            // where the model has no answer the engine gives none: it counts them twice, too.
             Role::ForEach { .. } if at.1 == base => (false, frame.deep.saturating_mul(2)),
             _ => (false, frame.deep),
         };
         let stateless = frame.stateless || of.stateless;
+        let outward = of.around.as_ref().map_or(0, |_| frame.outward + 1);
         let columns = vec![None; scoped.ends[base] - base];
         self.more_steps(4 * EXPRESSION + 16 * columns.len())?;
         self.places += weight(&columns, lanes);
@@ -411,6 +421,7 @@ impl<'t> Walk<'t, '_> {
             lanes,
             stateless,
             around: of.around,
+            outward,
             columns,
             branch: of.branch,
             reader: of.reader,

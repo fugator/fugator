@@ -103,8 +103,12 @@ struct Walk<'t, 'a> {
     called: BTreeMap<Key, usize>,
     /// For a call of function values, or an operation that calls them, its instances.
     applied: BTreeMap<Key, Vec<Applied>>,
+    /// The instances of the steps that are over, in which a function stands that they gave.
+    outlived: BTreeMap<Key, Vec<usize>>,
     /// The operations that call a function for each element or for each step, and how far they are.
     loops: BTreeMap<Key, Loop>,
+    /// Whether it has computed an `(entered?)` or a function value.
+    asked: bool,
     /// How many steps it has made, and how many elements of lists.
     steps: u64,
     elements: usize,
@@ -142,7 +146,9 @@ pub(crate) fn tick(
         since: BTreeMap::new(),
         called: BTreeMap::new(),
         applied: BTreeMap::new(),
+        outlived: BTreeMap::new(),
         loops: BTreeMap::new(),
+        asked: false,
         steps: 0,
         elements: 0,
     };
@@ -175,7 +181,7 @@ impl<'t> Walk<'t, '_> {
                 todo.extend(needs.into_iter().rev());
                 continue;
             }
-            self.more_steps(EXPRESSION + active.len())?;
+            self.more_steps(EXPRESSION + active.len() + self.outward(at, active.len()))?;
             let column = Column {
                 active: active.clone(),
                 ..self.compute(at, active)?
@@ -191,6 +197,21 @@ impl<'t> Walk<'t, '_> {
             todo.pop();
         }
         Ok(())
+    }
+
+    /// How many steps it takes from this node to what it reads in the instances around its own: for
+    /// each of them a look at it, and at each lane.
+    fn outward(&self, (instance, id): Key, lanes: usize) -> usize {
+        match self.scoped.roles[id] {
+            Role::Name(_)
+            | Role::Apply(_)
+            | Role::Prev { .. }
+            | Role::Entered { .. }
+            | Role::Fn { .. }
+            | Role::Bare { .. }
+            | Role::Call { .. } => self.frames[&instance].outward() * 2 * (EXPRESSION / 8 + lanes),
+            _ => 0,
+        }
     }
 
     /// What a node does once its condition or its arguments are computed, before anything else in
@@ -325,7 +346,7 @@ impl<'t> Walk<'t, '_> {
             }
             Role::Pulse(n) => self.compute_pulse(at, *n, active),
             Role::Entered { branch, reader } => {
-                self.compute_entered(instance, *branch, *reader, active)
+                self.compute_entered(instance, *branch, *reader, active)?
             }
             Role::Fn { branch, reader, .. } => {
                 self.compute_function(instance, Code::Fn(id), *branch, *reader, active)
@@ -356,6 +377,7 @@ impl<'t> Walk<'t, '_> {
             self.cells.values.extend(cell.map(|cell| (place, cell)));
         }
         self.cells.ran = true;
+        self.cells.asked |= self.asked;
     }
 
     /// The column of a node of the code of this instance, if it has been computed in any lane.

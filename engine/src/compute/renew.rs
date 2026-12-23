@@ -11,6 +11,9 @@ use super::cells::Key;
 use super::{Task, Walk, add, both, over, put};
 use crate::column::{Column, Data};
 
+/// The reason to stop where the model gives something that a rule excludes.
+const FAULT: &str = "fault of the model";
+
 /// The context of `(entered?)` on the top level, among the contexts: it lies in no body.
 const OUTERMOST: Key = (usize::MAX, usize::MAX);
 
@@ -154,18 +157,22 @@ impl Walk<'_, '_> {
     }
 
     pub(super) fn compute_entered(
-        &self,
+        &mut self,
         instance: usize,
         branch: Option<usize>,
         reader: Option<usize>,
         active: Vec<bool>,
-    ) -> Column {
+    ) -> Result<Column, &'static str> {
         let entered = match self.context(instance, branch, reader) {
             (_, Some((reader, lanes))) => over(&self.since[&reader], &lanes),
             (Some((branch, lanes)), None) => over(&self.entering[&branch], &lanes),
+            // Only the key of a `for-each` that has had no element yet is asked so late, and to
+            // the model the first tick is then the one in which it is asked first.
+            (None, None) if self.cells.ran && !self.cells.asked => return Err(FAULT),
             // True in the first tick (ENTER-03).
             (None, None) => vec![!self.cells.ran; active.len()],
         };
-        Column::new(Data::Bool(entered), active)
+        self.asked = true;
+        Ok(Column::new(Data::Bool(entered), active))
     }
 }

@@ -10,7 +10,6 @@
 
 use std::collections::HashSet;
 
-use super::later::Later;
 use super::types::{Number, Type};
 use super::{
     Checker, FINDINGS_ON_PREV_AND_IF, Given, NUMBER_OF_FINDINGS, Node, UNSEEN, before_each,
@@ -101,6 +100,14 @@ impl Checker<'_, '_> {
                             },
                         }
                     }
+                    // An operator over what a call gives has its type from there.
+                    Role::Operator(_) => match &self.tree.nodes()[id].item {
+                        Item::Seq { children, .. } => Sources {
+                            calls: children[1..].iter().any(|&k| of[k].calls),
+                            ..itself
+                        },
+                        Item::Leaf(_) => itself,
+                    },
                     Role::Name(used) => Sources {
                         itself: false,
                         numbers: false,
@@ -195,7 +202,8 @@ impl Checker<'_, '_> {
                 _ => false,
             };
             if of.outer < start {
-                if sources.collection && !sources.itself && !int {
+                let operator = matches!(self.scoped.roles[start], Role::Operator(_));
+                if sources.collection && !sources.itself && !int || operator && sources.calls {
                     self.unstated(TYPE_OF_A_START);
                 }
             } else if matches!(innermost, Type::Var(_))
@@ -209,10 +217,7 @@ impl Checker<'_, '_> {
                 self.types.give_up(innermost);
             }
         }
-        if let Given::Typed(of) = node.given {
-            let code = "E-FUNKTION-02";
-            self.later.push(Later::NoFunction { of, code, line });
-        }
+        self.no_function(node.given, "E-FUNKTION-02", line);
         node
     }
 

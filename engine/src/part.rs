@@ -30,6 +30,9 @@ pub(crate) const PULSE_COUNT: &str = "NR-88";
 /// What the library brings and the engine lacks: a function of it, or what an operator does at
 /// values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
+
+/// The part whose heads give values of the type `Unit` (62-effects).
+pub(crate) const EFFECTS: &str = "effects";
 /// A name that nothing binds and that is no name of a part: the model passes over it and checks
 /// what stands around it (ADR-0010), which the engine does not do yet.
 pub(crate) const UNKNOWN: &str = "unknown name";
@@ -42,7 +45,7 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "definterface" | "instance" | "derive" => "interfaces",
         "defisland" | "tick-rate" => "islands",
         "port" | "control" | "Control" => "ports",
-        "send" | "emit" | "nothing" | "when" | "output" => "effects",
+        "send" | "emit" | "nothing" | "when" | "output" => EFFECTS,
         "xfade" | "lerp" | "retain" => "transitions",
         "Stored" | "stored" | "Save" => STORED,
         "readback" => "gpu",

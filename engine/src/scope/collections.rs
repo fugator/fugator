@@ -288,6 +288,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             ring,
         };
         self.steps.push(Step::Leave(node));
+        // The checker of the model gives a keyword no type here.
+        let given = capacity.into_iter().chain(init);
+        if given.into_iter().any(|k| self.is_a_keyword(k)) {
+            self.unstated(COLLECTION_FINDINGS);
+        }
         if let Some(init) = init {
             // It is the start value of every place (PURE-12): state in a `fn` there has the
             // finding of one beside that of the `fn`. No rule says so of state elsewhere in it.

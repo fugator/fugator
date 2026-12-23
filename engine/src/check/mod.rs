@@ -66,6 +66,7 @@ mod types;
 use std::collections::{HashMap, HashSet};
 
 use crate::Finding;
+use crate::part::EFFECTS;
 use crate::read::{Item, Tree};
 use crate::scope::{CIRCLE, COLLECTION_FINDINGS, FN_FINDINGS, Kinds, NAMES, Role, Scoped};
 use function::Functions;
@@ -243,12 +244,16 @@ struct Checker<'t, 'a> {
     kinds: Option<Vec<Kinds>>,
     /// Where each expression has its type from, once something asks for it.
     sources: Option<Vec<Sources>>,
+    /// The expressions before the last of a body that nothing else gave a type.
+    units: Vec<usize>,
     /// The elements of a `for-each` whose type their collection does not give.
     open_elements: Vec<usize>,
     /// Whether a cell gave its type to what a call of the value of a name brings.
     fixed_by_a_cell: bool,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
+    /// Whether there was a list that says nothing of the type of its elements.
+    empty: bool,
     /// How many of the faults cannot reach a name or a cell: those of calling the value of a
     /// name, those of an element where a collection is expected, whatever its type (COLL-61), and
     /// those in an expression with no name and no `prev` in it.
@@ -281,9 +286,11 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         lost: Vec::new(),
         kinds: None,
         sources: None,
+        units: Vec::new(),
         open_elements: Vec::new(),
         fixed_by_a_cell: false,
         passed_over: false,
+        empty: false,
         apart: 0,
         unstated: scoped.unstated,
         open: None,
@@ -444,6 +451,10 @@ impl Checker<'_, '_> {
         {
             self.open = Some(MAIN_FUNCTION);
         }
+        // A `for-each` whose body is `Unit` gives no list (EACH-03).
+        if !wrong && self.an_each_of_units() {
+            self.open = Some(EFFECTS);
+        }
         // A box of the model at which a program without an error stops: which findings the model
         // has given by then, no rule says.
         if !wrong && let Some(boxed) = self.scoped.boxed {
@@ -455,7 +466,7 @@ impl Checker<'_, '_> {
         // What else is found on a call whose options are not whole, and whether it says of a name
         // what its type is, no rule says.
         if let Some(call) = self.scoped.half_read
-            && (self.findings.len() > 1 || self.known[call].outer < call)
+            && (self.findings.len() > 1 || self.passed_over || self.known[call].outer < call)
         {
             self.unstated(COLLECTION_FINDINGS);
         }

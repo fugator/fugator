@@ -209,6 +209,42 @@ fn an_element_enters_as_its_state_begins() {
     }
 }
 
+/// EACH-13: a key reads the bit of the context around the `for-each`, as a name does that is bound
+/// there.
+#[test]
+fn a_key_reads_the_bit_around_the_for_each() {
+    for (key, bound) in [
+        ("(if (entered?) x 1)", "(if e x 1)"),
+        (
+            "(let [g (fn [] (entered?))] (if (g) x 1))",
+            "(let [g (fn [] e)] (if (g) x 1))",
+        ),
+        (
+            "(count (filter [1 2] (fn [y] (if (entered?) (= x y) true))))",
+            "(count (filter [1 2] (fn [y] (if e (= x y) true))))",
+        ),
+        ("(if (new x) x 1)", "(if e x 1)"),
+    ] {
+        for body in ["(prev x 0)", "(let [n (+ (prev n 0) 1)] n)"] {
+            for around_it in [
+                "BODY",
+                "(if odd BODY [])",
+                "(if odd (for-each [z [1 2]] BODY) [])",
+                "(for-each [z (if odd [1 2] [2 3]) :key z] (if (< z 3) BODY []))",
+                "(every-when (= (mod t 3) 1) BODY)",
+                "(every-when odd (if (< (mod t 5) 2) BODY [9]))",
+            ] {
+                let each = |key: &str| format!("(for-each [x [1 2] :key {key}] {body})");
+                let bound = format!("(let [e (entered?)] {})", each(bound));
+                same(
+                    &around(&around_it.replace("BODY", &each(key))),
+                    &around(&around_it.replace("BODY", &bound)),
+                );
+            }
+        }
+    }
+}
+
 /// EACH-28: elements with one key have the state of their rank among them, so where all have the
 /// same it is that of the index, and where another one with a key stands between two of them
 /// nothing changes.

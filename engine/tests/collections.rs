@@ -269,15 +269,33 @@ fn a_tick_has_a_limit_of_steps() {
     assert_eq!(stop(&text), "more steps than the engine counts");
 }
 
-/// ADR-0053 sentence 5: lanes share a text, so many of them take no more memory than few.
+/// COLL-33, COLL-34: a function that a step makes and no later one needs takes no place for good, so
+/// a thousand steps with one each end like those without.
+#[test]
+fn functions_of_past_steps_take_no_place() {
+    let made = "(iterate (fn [x] x) 5 (fn [g k] (fn [y] (+ y 1))))";
+    same(
+        &format!("(iterate 0 1000 (fn [s i] (let [f {made}] (f s))))"),
+        "(iterate 0 1000 (fn [s i] (+ s 1)))",
+    );
+}
+
+/// ADR-0053 sentence 5: lanes share a text, so many of them take no more memory than few. How many
+/// there are, EACH-02 and COLL-45 say.
 #[test]
 fn lanes_share_a_text() {
     let text = "a".repeat(1_000_000);
-    for of in [
-        format!("(for-each [x (range 1000000)] \"{text}\")"),
-        format!("(let [s \"{text}\"] (for-each [x (range 1000000)] s))"),
-        format!("(iterate-all \"{text}\" 999 (fn [s i] s))"),
+    for (of, many) in [
+        (
+            format!("(for-each [x (range 1000000)] \"{text}\")"),
+            1_000_000,
+        ),
+        (
+            format!("(let [s \"{text}\"] (for-each [x (range 1000000)] s))"),
+            1_000_000,
+        ),
+        (format!("(iterate-all \"{text}\" 999 (fn [s i] s))"), 1000),
     ] {
-        same(&format!("(= (count {of}) 0)"), "false");
+        same(&format!("(count {of})"), &format!("(count (range {many}))"));
     }
 }

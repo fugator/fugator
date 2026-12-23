@@ -144,7 +144,7 @@ impl Checker<'_, '_> {
                 {
                     self.unstated(NUMBER_OF_FINDINGS);
                 }
-                match (of.given, sound) {
+                match (body, sound) {
                     (Given::Typed(Type::Unit), _) => Given::Typed(Type::Unit),
                     (Given::Typed(t), true) => Given::Typed(self.types.collection(kind, t)),
                     (t, _) => {
@@ -154,11 +154,19 @@ impl Checker<'_, '_> {
                 }
             }
         };
-        if let Some(of) = node.given.any_type() {
-            let code = "E-FUNKTION-02";
-            self.later.push(Later::NoFunction { of, code, line });
-        }
+        self.no_function(node.given, "E-FUNKTION-02", line);
         node
+    }
+
+    /// Whether the body of a `for-each` is of the type `Unit`. The engine has no value of that type
+    /// yet, so its collection is an empty list of which nothing else says what it holds.
+    pub(super) fn an_each_of_units(&mut self) -> bool {
+        let scoped = self.scoped;
+        let mut roles = scoped.roles.iter().enumerate();
+        roles.any(|(id, role)| {
+            matches!(role, Role::ForEach { .. })
+                && matches!(self.now(self.known[id].given), Given::Typed(Type::Unit))
+        })
     }
 
     /// A type that no one looks for, as the expression that would have it has a finding.

@@ -30,6 +30,8 @@ pub(super) struct Side {
     expected: bool,
     /// It comes from a name.
     named: bool,
+    /// It comes through a call of the value of a name, or through an operation that calls one.
+    applied: bool,
 }
 
 impl Side {
@@ -40,6 +42,7 @@ impl Side {
             by_itself: true,
             expected: true,
             named: false,
+            applied: false,
         }
     }
 
@@ -50,6 +53,7 @@ impl Side {
             by_itself: node.anchor.is_some(),
             expected: !(node.named || node.applied),
             named: node.named || node.applied,
+            applied: node.applied,
         }
     }
 
@@ -99,8 +103,25 @@ impl Checker<'_, '_> {
         {
             self.unstated(COLLECTION_FINDINGS);
         }
+        // Where a call gives the elements their type, the model does not always see that they
+        // differ.
+        if code == "E-TYP-09"
+            && self.types.is_collection(wanted.of)
+            && (wanted.applied || got.applied)
+        {
+            self.unstated(COLLECTION_FINDINGS);
+        }
+        self.beside_a_unit(x, y);
         self.inside(a, b, (x, y), wanted.by_itself && got.by_itself);
         false
+    }
+
+    /// Where two types differ and one is `Unit`: a value has that type only by where it stands
+    /// (LET-12), and whether it is there that it has the wrong type or here, no rule says.
+    pub(super) fn beside_a_unit(&mut self, a: Type, b: Type) {
+        if [a, b].contains(&Type::Unit) {
+            self.unstated(CODE_OF_A_FINDING);
+        }
     }
 
     /// Where two types differ in a part of them: whether that has the code of the whole, no rule
@@ -182,6 +203,7 @@ impl Checker<'_, '_> {
         let before = (self.faults.len(), self.torn.len());
         let mut node = self.over(items);
         let element = self.types.var(line);
+        self.empty |= items.is_empty();
         let mut typed = true;
         let mut functions = false;
         // What the elements so far say of the type, and the types of those with a finding.
@@ -227,12 +249,7 @@ impl Checker<'_, '_> {
             false => Given::Spoiled(Some(list)),
         };
         if typed {
-            let code = "E-FUNKTION-02";
-            self.later.push(Later::NoFunction {
-                of: list,
-                code,
-                line,
-            });
+            self.no_function(node.given, "E-FUNKTION-02", line);
         }
         node
     }
@@ -346,6 +363,10 @@ impl Checker<'_, '_> {
     fn delegate(&mut self, id: usize, params: &[Given], result: Given, k: usize, others: &[Node]) {
         let line = self.line(id);
         let of = self.known[k];
+        // Whether a function with a finding in another line has one here, too, no rule says.
+        if of.flawed && self.breaks.last() != Some(&0) {
+            self.unstated(LINE_OF_A_FINDING);
+        }
         let Given::Typed(got) = self.now(of.given) else {
             self.passed_over = true;
             let function = of.given.any_type().is_none_or(|t| {
@@ -393,6 +414,13 @@ impl Checker<'_, '_> {
         };
         let code = self.misfit_code(wanted, got);
         self.fault(code, line);
+        self.beside_a_unit(x, y);
+        // Whether a function that it gives where none is expected is also a finding of the form that
+        // stands there (FN-29), no rule says.
+        let gives = self.types.as_function(got).map(|(_, result)| result);
+        if gives.is_some_and(|result| self.types.is_function(result)) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         if function {
             // Two numbers of two types: where one of them is that of a name, two uses of it may
             // need two types (TYPE-03).
@@ -404,7 +432,7 @@ impl Checker<'_, '_> {
                 self.unstated(FN_FINDINGS);
             }
             if matches!(self.scoped.roles[k], Role::Fn { .. }) {
-                if self.functions.holds_a_prev(self.scoped, k) {
+                if self.functions.holds_a_prev(self.scoped, k) || self.holds_a_unit(k) {
                     self.unstated(CODE_OF_A_FINDING);
                 }
                 if of.outer < k {
@@ -438,6 +466,10 @@ impl Checker<'_, '_> {
         let unknown = options.len() > usize::from(option.is_some());
         let extra = of.is_aggregate() && args.len() == 2;
         if extra && self.with_a_delegate(line, args, unknown) {
+            // It may be nothing it goes over all the same (COLL-49).
+            if option.is_none() && of.needs_else() {
+                self.found("E-SAMMLUNG-01", line);
+            }
             node.given = Given::Spoiled(None);
             return self.one_line(node, line, &parts);
         }
@@ -474,6 +506,7 @@ impl Checker<'_, '_> {
         }
         let has_type = |&k: &usize| matches!(self.known[k].given, Given::Typed(_));
         let sound = fits
+            && self.scoped.half_read != Some(id)
             && (self.faults.len(), self.torn.len()) == (before.0, before.1)
             && parts.iter().all(has_type);
         node.given = match gives {
@@ -531,13 +564,24 @@ impl Checker<'_, '_> {
         let last = args[1];
         if matches!(self.scoped.roles[last], Role::Fn { .. }) {
             // Beside a finding in one of them, or an option it does not take, no rule says what is
-            // found.
+            // found. And a finding there may still come, or a function from outside have its type
+            // only from there, unless all of it is plain.
             let flawed = args.iter().any(|&k| self.known[k].flawed);
-            if unknown || flawed {
+            let plain = (args[0]..self.scoped.ends[last]).all(|k| self.plain(k) || k == last);
+            if unknown || flawed || !plain {
                 self.unstated(COLLECTION_FINDINGS);
             }
             self.fault("E-SAMMLUNG-07", line);
             for &k in args {
+                match &self.scoped.roles[k] {
+                    // The name has its type where it is bound.
+                    Role::Name(_) => continue,
+                    Role::List(items) if items.is_empty() => {}
+                    // Such a list in it may be one whose type nothing fixes, or may fix that of a
+                    // name from outside.
+                    _ if self.empty => self.unstated(NUMBER_OF_FINDINGS),
+                    _ => {}
+                }
                 if let Some(t) = self.known[k].given.any_type() {
                     self.types.give_up(t);
                 }
@@ -549,6 +593,25 @@ impl Checker<'_, '_> {
             _ => self.unstated(NUMBER_OF_FINDINGS),
         }
         false
+    }
+
+    /// Whether nothing is found at this node but by the types of what stands in it, which are known.
+    fn plain(&mut self, id: usize) -> bool {
+        match self.scoped.roles[id] {
+            Role::Other
+            | Role::Literal
+            | Role::Arg
+            | Role::Operator(_)
+            | Role::If { .. }
+            | Role::List(_)
+            | Role::Empty(_) => true,
+            Role::Pool { capacity, init, .. } => capacity.is_some() && init.is_none(),
+            Role::Name(_) => {
+                let of = self.known[id].given.any_type();
+                !of.is_some_and(|t| self.types.has_function(t))
+            }
+            _ => false,
+        }
     }
 
     /// The types an operation takes, and the one it gives, or would give where an argument has a

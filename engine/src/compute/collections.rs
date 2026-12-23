@@ -409,7 +409,9 @@ impl Walk<'_, '_> {
         }
         // A function that the step gives stands in its instance.
         if matches!(result.data, Data::Function(_)) {
-            self.applied.remove(&at);
+            let parts = self.applied.remove(&at).into_iter().flatten();
+            let callees = parts.map(|part| part.callee);
+            self.outlived.entry(at).or_default().extend(callees);
         } else {
             self.leave(at);
         }

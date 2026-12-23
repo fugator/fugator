@@ -54,8 +54,8 @@ A list is written as `[…]` or `(list …)`, also `(list T)` without an element
 has those that the model has: `range`, `bounded`, `append`, `filter`, `fold`, `iterate`,
 `iterate-until`, `iterate-all`, `count`, `sum`, `any`, `all`, `mean`, `min-of` and `max-of`. A
 function that one of them calls for each element is computed for all elements at once; `fold` and
-the forms of `iterate` go step by step (COLL-32). Several lanes share the elements of a list they
-all hold.
+the forms of `iterate` go step by step (COLL-33, COLL-34). Several lanes share the elements of a
+list they all hold.
 
 A `pool` it has with `:domain :cpu`, `:capacity`, `:init` and `:overflow :ring`; one without
 `:domain :cpu` lies on the GPU (GPU-03) and stops it for `gpu`. `append` fills the first empty place
@@ -69,18 +69,21 @@ by its index; one that is gone takes its state with it (EACH-16). A binder that 
 apart stops it for `destructuring`.
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
-for `depth` at recursion that goes further (PURE-30), and at a call from the elements of a
-`for-each` in such a recursion already where the calls around the `for-each`, counted twice, are
-more than four: there the model has no answer. PURE-31 counts them once.
+for `depth` at recursion that goes further (PURE-30), at the fifth call in a circle as the model
+does. A function lies in the calls around the place where it stands, not where it is called. At a
+call from the elements of a `for-each` in such a recursion the engine stops already where the calls
+around the `for-each`, counted twice, are more than four: there the model has no answer, by a fault
+(#353, #471), as PURE-31 counts them once.
 
 A short program can ask for more than any computer does, so a tick has limits. The engine stops for
 `more instances than the engine counts` where it would hold more than 4096 instances or 4 194 304
 places in their columns; for `more elements than the engine counts` where its lists and pools get
 more than 16 777 216 together, or the value of `main` holds as many once it is written out, texts
 counted by their bytes; and for `more steps than the engine counts` after 4 294 967 296 steps.
-To look at an element is a step; an expression takes one for each of its lanes and 256 more, and an
-instance 1024 and 16 for each expression in it. So a tick that goes on to this limit takes some
-seconds and not hours, whatever it computes.
+To look at an element is a step; an expression takes one for each of its lanes and 256 more, and
+where it reads a name from outside a function or a `for-each`, some for each of them around it; an
+instance takes 1024 and 16 for each expression in it. So a tick that goes on to this limit takes
+some seconds and not hours, whatever it computes.
 
 It also stops for `instances` where a program without an error calls an operator with state at more
 than one place, one of them in a branch (box of `52-defop`, DEFOP-04), and for `fn-flow` where a
@@ -118,8 +121,9 @@ Every other program it stops at. In this order:
    - `findings on collections`: what the checker reports on a list, a pool, an operation over a
      collection or a `for-each`, where no rule says so or the model says something else than a rule,
      such as which of `E-TYP-06` and `E-TYP-07` it is where a collection stands beside an element
-     and neither is the expected one, or whether a body has state that reads the bit of its element
-     only through the bare name of a `defop` (#465);
+     and neither is the expected one, whether a body has state that reads the bit of its element
+     only through the bare name of a `defop`, or what is found beside a `fn` that an aggregate does
+     not take (#465);
    - `default that is no literal`: a default of a parameter that is no literal (#435);
    - `chain beside a bound head of a rewrite`: a `|>` in a program that may bind the head of a
      rewrite (LET-11) (#435);
@@ -139,8 +143,9 @@ Every other program it stops at. In this order:
    - `code of a finding`: a value of another type than its cell, or an `if` or a `prev` before the
      last expression of a body, where the type comes from a name; here the model says something
      else than PREV-12 and LET-12; and, where no rule says which finding it is, arithmetic over a
-     parameter whose use needs no number, a `fn` with a `prev` in it that does not have the type of
-     its signature, and a cell that gives its type to a call of the value of a name (#362);
+     parameter whose use needs no number, a value that is `Unit` by where it stands (LET-12) beside
+     another type, a `fn` with a `prev` in it that does not have the type of its signature, and a
+     cell that gives its type to a call of the value of a name (#362);
    - `type of a start value`: a start value that holds a name from outside it, where that would
      make the cell a `Float` otherwise than by a `Float` literal in it or a bare name, where the
      model does not find its type, or where a finding may carry the type expected around the cell
@@ -166,10 +171,14 @@ Every other program it stops at. In this order:
    program runs, for `small-instances` where a `for-each` with a `:key` and no state in its body
    calls a function there that the text does not show, so that it is open whether something stands
    for each element (INCR-18, COLL-56), for `texel-types` at a pool of values that no rule lets a
-   pool carry or forbids it, and for `NR-93` where the value of `main` is a function. And it stops
-   for `literal beyond Float` at a literal of type `Float` without a point that rounds to infinity:
-   NUM-10 makes the program undetermined, but the model gives values there, as its check looks only
-   at literals with a point (#363).
+   pool carry or forbids it, and for `NR-93` where the value of `main` is a function. It stops for
+   `effects` where the body of a `for-each` is `Unit`, so that it gives no list (EACH-03), as the
+   engine has no value of that type yet (#324); for `literal beyond Float` at a literal of type
+   `Float` without a point that rounds to infinity: NUM-10 makes the program undetermined, but the
+   model gives values there, as its check looks only at literals with a point (#363); and for
+   `fault of the model` at an `(entered?)` in the key of a `for-each` that is asked for the first
+   time after the first tick: ENTER-03 makes it true in the first tick alone, and the model says
+   true there (#471).
 
 Every reason at which the model gives values or reports an error among the programs compared
 stands in `conformance/stops.txt` with the issue that brings its part or asks its question; a line

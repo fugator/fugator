@@ -2,7 +2,6 @@
 //! (IF-04), and it gives no function (FN-29).
 
 use super::collections::Side;
-use super::later::Later;
 use super::types::Type;
 use super::{Checker, FINDINGS_ON_PREV_AND_IF, Given, NUMBER_OF_FINDINGS, Node, span, within};
 
@@ -18,10 +17,7 @@ impl Checker<'_, '_> {
             self.unstated(NUMBER_OF_FINDINGS);
         }
         let given = self.condition(line, c, a, b, same_line);
-        if let Given::Typed(of) = given {
-            let code = "E-FUNKTION-01";
-            self.later.push(Later::NoFunction { of, code, line });
-        }
+        self.no_function(given, "E-FUNKTION-01", line);
         let named = a.named || b.named;
         Node {
             given,

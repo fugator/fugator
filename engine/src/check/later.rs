@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use super::renew::RESET_CONDITION;
 use super::types::{LARGE_TYPES, MOST_VISITED, ShapeKind, Type};
-use super::{CODE_OF_A_FINDING, Checker, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
+use super::{CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::Finding;
 use crate::part::LIBRARY;
 use crate::scope::{COLLECTION_FINDINGS, FN_FINDINGS, Role};
@@ -50,6 +50,8 @@ pub(super) enum Later {
         code: &'static str,
         line: u32,
     },
+    /// The same where the value has a finding already.
+    LostFunction { of: Type },
     /// The condition of a `reset-when`.
     Reset { of: Type },
     /// The value of a `do`, at which the model and LET-14 differ where it is a function.
@@ -63,6 +65,15 @@ pub(super) enum Later {
 }
 
 impl Checker<'_, '_> {
+    /// The value of a form, a cell or a list, which is no function (FN-27, FN-29).
+    pub(super) fn no_function(&mut self, given: Given, code: &'static str, line: u32) {
+        match given {
+            Given::Typed(of) => self.later.push(Later::NoFunction { of, code, line }),
+            Given::Spoiled(Some(of)) => self.later.push(Later::LostFunction { of }),
+            _ => {}
+        }
+    }
+
     /// What waited for the types.
     pub(super) fn solve(&mut self) {
         let before = self.faults.len();
@@ -220,7 +231,10 @@ impl Checker<'_, '_> {
         if kind == ShapeKind::Pool {
             self.later.push(Later::Fixed { of: element, line });
         }
-        let given = self.types.collection(kind, element);
+        let given = match self.types.now(element) {
+            Type::Unit => Type::Unit,
+            element => self.types.collection(kind, element),
+        };
         // Which finding it is where what is done with it needs another type, no rule says.
         if !self.unify(result, given) {
             self.unstated(COLLECTION_FINDINGS);
@@ -286,6 +300,13 @@ impl Checker<'_, '_> {
                     self.fault(code, line);
                 }
                 (of, line)
+            }
+            Later::LostFunction { of } => {
+                // Whether a function is a finding beside another one, no rule says.
+                if self.types.has_function(of) {
+                    self.unstated(NUMBER_OF_FINDINGS);
+                }
+                return;
             }
             Later::Else { of, line } => {
                 let of = self.types.now(of);

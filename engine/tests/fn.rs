@@ -114,6 +114,25 @@ fn a_recursive_operator_is_its_calls_written_out() {
     }
 }
 
+/// FN-03, PURE-31: a function lies in the calls around the place where it stands, so one that is
+/// given down a recursion may call a recursive operator there as it may where it stands.
+#[test]
+fn a_function_lies_where_it_stands() {
+    let deep = "(defop deep [(n Int)] -> Int (if (< n 1) 0 (+ 1 (deep (- n 1)))))";
+    let down =
+        "(defop down [(n Int) (f (Fn [Int] Int))] -> Int (if (< n 1) (f 1) (down (- n 1) f)))";
+    for n in 0..4 {
+        same(
+            &format!("{deep} {down} (down {n} (fn [y] (deep y)))"),
+            &format!("{deep} (deep 1)"),
+        );
+        same(
+            &format!("{deep} {down} (down {n} deep)"),
+            &format!("{deep} (deep 1)"),
+        );
+    }
+}
+
 /// DEFOP-31: a chain is the calls written out, also with state in a stage.
 #[test]
 fn a_chain_is_its_calls_written_out() {
