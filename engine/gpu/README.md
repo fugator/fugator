@@ -108,8 +108,9 @@ compilers of Mesa and Windows do: `(+ (- a b) b)` came out as `a`, with other bi
 which rounds after each step. So the shader hides the value of every step that rounds from its
 compiler (`rounded` in `src/wgsl.rs`), and a `Float` literal the same way: Mesa made `0.0` of
 `(* x 0.0)`, where the CPU gives `-0.0` for a negative `x`. What a `Float` is divided by it hides once
-more, since Windows made `1` of `(/ x x)`, also where `x` is 0. What that costs on a graphics card is
-not measured.
+more, since Windows made `1` of `(/ x x)`, also where `x` is 0. A literal and a step that rounds are hidden
+in two ways, since Mesa sees through two that are alike in the branches of an `if`: it made `-0.0` of the
+`(float 0)` in `(if c (float 0) -1.0)`. What that costs on a graphics card is not measured.
 
 ## The comparison with the CPU
 

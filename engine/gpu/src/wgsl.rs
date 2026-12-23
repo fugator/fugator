@@ -30,7 +30,15 @@ pub(crate) fn literal(value: Scalar) -> (String, Kind) {
     let bits = kernel::bits(value);
     match value {
         Scalar::Int(_) => (format!("bitcast<i32>({bits:#x}u)"), Kind::Int),
-        Scalar::Float(_) => (format!("bitcast<f32>({bits:#x}u ^ nothing)"), Kind::Float),
+        Scalar::Float(_) => {
+            // Each in a way of its own: see [`shader`].
+            let hidden = match bits {
+                0 => "nothing".to_string(),
+                0x8000_0000 => "0x80000000u | nothing".to_string(),
+                _ => format!("{bits:#x}u ^ zero"),
+            };
+            (format!("bitcast<f32>({hidden})"), Kind::Float)
+        }
         Scalar::Bool(x) => (x.to_string(), Kind::Bool),
     }
 }
@@ -212,7 +220,7 @@ fn library(head: Head, kind: Kind, names: &[String]) -> Option<(What, Kind)> {
         (Head::CeilInt, Kind::Float, [a]) => (format!("whole(ceil({a}))"), Kind::Int),
         (Head::RoundInt, Kind::Float, [a]) => (format!("whole(round({a}))"), Kind::Int),
         (Head::Int, Kind::Float, [a]) => (format!("whole({a})"), Kind::Int),
-        (Head::Float, Kind::Int, [a]) => (format!("rounded(f32({a}))"), Kind::Float),
+        (Head::Float, Kind::Int, [a]) => (format!("of_int({a})"), Kind::Float),
         _ => return None,
     };
     Some((What::Computed(text), of))
@@ -273,11 +281,16 @@ fn whole(x: f32) -> i32 {
 /// WGSL lets a compiler reorder steps over `Float` and draw them together, and compilers do: they
 /// make `a` of `(a - b) + b`, which rounds twice on the CPU. So the value of every step that rounds
 /// goes through `rounded`. That changes no bit, since `nothing` is 0, but only the buffer says so,
-/// which no compiler of a shader sees. A literal goes the same way: Mesa makes `0.0` of `x * 0.0`,
+/// which no compiler of a shader sees. A literal is hidden too: Mesa makes `0.0` of `x * 0.0`,
 /// where the CPU gives `-0.0` for a negative `x`. So does the zero that is read outside a raster. A
 /// number of the dispatch that is always 0 does not hide it: with that, Windows still did so. And
 /// Windows makes 1 of `x / x`, also where `x` is 0; so what is divided by goes through `other`,
 /// after which nothing says that the two are the same.
+///
+/// Two numbers hidden in the same way are not hidden from each other: Mesa takes the `^ nothing`
+/// out of both branches of a `select`, and where 0.0 and 1.0 or -1.0 are left, it takes a zero of
+/// either sign for the other. So a literal is hidden by `zero`, a literal zero in a way of its own,
+/// and an `Int` before it becomes a `Float`, as in `(float 1)`.
 ///
 /// Of a raster a third buffer says first whether a number that a texel needs left the finite ones,
 /// where the engine stops, and then of each mark that the kernel asks for whether a texel needs it.
@@ -378,6 +391,7 @@ var<private> zero: u32;
 
 fn rounded(x: f32) -> f32 {{ return bitcast<f32>(bitcast<u32>(x) ^ nothing); }}
 fn other(x: f32) -> f32 {{ return bitcast<f32>(bitcast<u32>(x) ^ zero); }}
+fn of_int(x: i32) -> f32 {{ return rounded(f32(bitcast<i32>(bitcast<u32>(x) ^ nothing))); }}
 fn quotient(a: i32, b: i32) -> i32 {{ return select(a / b, 0, b == 0); }}
 fn beyond(x: f32) -> bool {{ return (bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u; }}
 {functions}

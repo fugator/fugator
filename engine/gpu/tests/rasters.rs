@@ -42,6 +42,40 @@ fn every_texel_is_the_same_on_the_gpu() {
     }
 }
 
+/// NUM-02, NUM-10: a zero in a branch keeps its sign, whatever stands in the other one. A compiler of a
+/// shader that sees both numbers can lose it.
+#[test]
+fn a_zero_in_a_branch_keeps_its_sign() {
+    let numbers = [
+        "0.0",
+        "-0.0",
+        "1.0",
+        "-1.0",
+        "(float 0)",
+        "(float 1)",
+        "(float -1)",
+        "(- p.uv.x p.uv.x)",
+        "(* p.uv.x -0.0)",
+    ];
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for one in numbers {
+            for other in numbers {
+                let text = format!("(generate (rel 1.0) (fn [p] (if (< p.px.x 1) {one} {other})))");
+                let program = rasters::program(&text);
+                let recording = Recording::ticks(1);
+                run_on(&program, &recording, &mut compared);
+                assert!(
+                    !compared.differs() || !is_exact(compared.gpu()),
+                    "{text}: {}",
+                    compared.counted()
+                );
+            }
+        }
+        assert_eq!(compared.rasters, numbers.len() * numbers.len());
+    }
+}
+
 /// RASTER-10, RASTER-11: the place of a texel is the same in every row, layer and size, also where
 /// the texels take more than one row of workgroups.
 #[test]
