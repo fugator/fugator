@@ -419,6 +419,18 @@ Auch wo der Name, über dem das `prev` steht, erst danach an die Events gebunden
     (send (count es) -> n)))
 ```
 
+Über allem anderen gilt an seinem Ziel der Typ der Zelle wie in einem Programm ohne Events, und ein Name ist dort gebraucht, wo er steht ([[PREV-12]], [[TYPE-03]]):
+
+```fuga finding=E-TYP-05@6
+(defisland uhr :tick 60 :out [(schlag (Events Int))]
+  (send 1 -> schlag))
+(let [n (count (port uhr schlag))
+      x true
+      y (prev
+          x 0)]
+  (+ y n))
+```
+
 ![[NR-86]]
 
 ![[PORT-06]]
