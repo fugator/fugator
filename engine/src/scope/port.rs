@@ -179,6 +179,7 @@ impl Walk<'_, '_> {
             node,
             name,
             word: word.to_string(),
+            of,
             element: self.leaf(of).map_or(Element::Other, Element::of),
             events,
             from: first(":from"),
@@ -298,7 +299,12 @@ impl Walk<'_, '_> {
         let (name, entry) = (of.name.clone(), of.inputs[k].clone());
         self.open_options(&entry.options);
         let source = entry.from.map(|from| self.leaf(from).unwrap_or(""));
-        let typed = Some((entry.element, entry.events));
+        let named = self.leaf(entry.of).and_then(|name| self.types.get(name));
+        let element = match (entry.element, named) {
+            (Element::Other, Some(&Ok(of))) => Element::Defined(of),
+            (element, _) => element,
+        };
+        let typed = Some((element, entry.events));
         let triggers = &self.out.outside.sources.triggers;
         let trigger = source.filter(|&source| triggers.contains_key(source));
         let known = source.is_none_or(|source| self.out.outside.knows(source));
@@ -567,7 +573,7 @@ fn starts_in_heads(
             let Some(init) = entry.init else {
                 continue;
             };
-            if !is_free(tree, scoped, paths, init).ok_or(SIGNATURES)? {
+            if !is_free(tree, scoped, paths, init)? {
                 found.push(finding("E-FREI-01", tree.nodes()[entry.node].line));
             }
         }
@@ -575,14 +581,19 @@ fn starts_in_heads(
     Ok(found)
 }
 
-/// Whether an expression neither reads nor acts nor has state, and neither does what it calls; none
-/// where a name of the program is written like a call that does.
+/// The reason to stop where the bare name of an operator that reads stands at a place that must not
+/// read: PORT-22 wants `E-FREI-01` there, and the model of `spec-commit` does not give it (#371).
+const READING_NAME: &str = "bare name that reads";
+
+/// Whether an expression neither reads nor acts nor has state, and neither does what it calls; the
+/// reason to stop where a name of the program is written like a call that does, and at
+/// [`READING_NAME`].
 pub(super) fn is_free(
     tree: &Tree<'_>,
     scoped: &Scoped,
     paths: &mut Paths<'_>,
     of: usize,
-) -> Option<bool> {
+) -> Result<bool, &'static str> {
     let has_state = |node: usize| match scoped.roles[node] {
         Role::Prev { .. } | Role::EveryWhen { .. } | Role::Pulse(_) => true,
         Role::Call { defop, .. } => scoped.defops[defop].stateful,
@@ -593,12 +604,45 @@ pub(super) fn is_free(
     for node in (0..inside.len()).filter(|&node| inside[node]) {
         let role = &scoped.roles[node];
         let outside = head_of(tree, node).is_some_and(|head| OUTSIDE.contains(&head));
-        if outside && matches!(role, Role::Apply(_) | Role::Call { .. }) {
-            return None;
+        let named = matches!(role, Role::Apply(_) | Role::Call { .. }) || role.is_built();
+        if outside && named {
+            return Err(SIGNATURES);
         }
         free &= !outside && !matches!(role, Role::Entered { .. } | Role::Moment(_));
     }
-    Some(free)
+    if free && reads_behind_a_name(scoped, paths, inside) {
+        return Err(READING_NAME);
+    }
+    Ok(free)
+}
+
+/// Whether an operator reads or acts whose bare name stands in these nodes, or in what such an
+/// operator reaches.
+fn reads_behind_a_name(scoped: &Scoped, paths: &mut Paths<'_>, mut inside: Vec<bool>) -> bool {
+    let mut seen = vec![false; scoped.defops.len()];
+    loop {
+        let mut bodies = Vec::new();
+        for (node, role) in scoped.roles.iter().enumerate() {
+            if let (true, &Role::Bare { defop, .. }) = (inside[node], role)
+                && !std::mem::replace(&mut seen[defop], true)
+            {
+                bodies.push(scoped.defops[defop].node);
+            }
+        }
+        if bodies.is_empty() {
+            return false;
+        }
+        inside = paths.reached(&bodies);
+        let reads = |role: &Role| match role {
+            Role::Read(_) | Role::Fired(_) | Role::Entered { .. } | Role::Moment(_) => true,
+            Role::Send { .. } | Role::Act => true,
+            Role::Make(maker) => maker.reads_its_place(),
+            _ => false,
+        };
+        if (scoped.roles.iter().zip(&inside)).any(|(role, &inside)| inside && reads(role)) {
+            return true;
+        }
+    }
 }
 
 /// EVERY-11: an `every-when` in whose body the tick reads events. The model does not always see
@@ -621,6 +665,16 @@ fn events_in_every_when(
     let fired: Vec<usize> = (0..tree.nodes().len())
         .filter(|&node| matches!(scoped.roles[node], Role::Fired(Some(_))))
         .collect();
+    // Of the name of a method, and of a record or a case that builds a value, the model does not see
+    // it either.
+    let hidden: Vec<usize> = (0..tree.nodes().len())
+        .filter(|&node| match &scoped.roles[node] {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                scoped.defops[*defop].method.is_some()
+            }
+            role => role.is_built(),
+        })
+        .collect();
     if fired.is_empty() && !looked.iter().any(|&node| events[node] == Some(true)) {
         return (Vec::new(), true);
     }
@@ -635,7 +689,9 @@ fn events_in_every_when(
             || reads.clone().any(|&node| events[node] == Some(true))
         {
             found.push(finding("E-TAKT-01", tree.nodes()[node].line));
-        } else if reads.any(|&node| events[node].is_none()) {
+        } else if reads.any(|&node| events[node].is_none())
+            || hidden.iter().any(|&node| inside[node])
+        {
             sure = false;
         }
     }

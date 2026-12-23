@@ -217,8 +217,8 @@ fn turn(
         post,
     };
     let cells = &mut island.cells;
-    let floats = &checked.floats;
-    let (value, sent) = compute::tick(tree, scoped, floats, &island.roots, cells, &mut turn)?;
+    let typed = &checked.typed;
+    let (value, sent) = compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
     let mut effects = Vec::new();
     for (goal, effect) in sent {
         if let Goal::Main(output) | Goal::Own(output) = goal {

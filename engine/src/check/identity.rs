@@ -6,20 +6,26 @@ use super::types::Type;
 use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node};
 use crate::identity::Maker;
 use crate::part::LIBRARY;
+use crate::scope::Parts;
 
 /// The box of the model at `event-id`: what an event is, it does not know.
 const EVENT_IDS: &str = "event-ids";
 
-/// Whether `hash` mixes values of this type (RAND-05).
-fn mixes(of: Type) -> bool {
-    match of {
-        Type::Number(_) | Type::Bool | Type::String | Type::Keyword => true,
-        Type::ShowTime | Type::Duration => true,
-        Type::Id | Type::Unit | Type::Events(_) | Type::Made(_) | Type::Var(_) => false,
-    }
-}
-
 impl Checker<'_, '_> {
+    /// Whether `hash` mixes values of this type (RAND-05).
+    fn mixes(&self, of: Type) -> bool {
+        match of {
+            Type::Number(_) | Type::Bool | Type::String | Type::Keyword => true,
+            Type::ShowTime | Type::Duration => true,
+            Type::Defined(of) => match &self.scoped.types[of].parts {
+                Parts::Enum(cases) => cases.iter().all(Vec::is_empty),
+                Parts::Record(_) => false,
+            },
+            Type::Id | Type::Unit | Type::Events(_) | Type::Made(_) => false,
+            Type::Rigid(_) | Type::Var(_) => false,
+        }
+    }
+
     /// A call of one of these functions, with what its arguments bring into it.
     pub(super) fn check_made(&mut self, id: usize, maker: Maker) -> Node {
         let line = self.line(id);
@@ -70,7 +76,7 @@ impl Checker<'_, '_> {
     /// An argument of this type: of another than `hash` mixes, `hash` and `random` make nothing
     /// (RAND-05), and only the library knows an `Id`.
     pub(super) fn made_of(&mut self, of: Type, maker: Maker, line: u32) {
-        if mixes(of) || matches!(of, Type::Var(_)) {
+        if self.mixes(of) || matches!(of, Type::Var(_)) {
             return;
         }
         match maker {

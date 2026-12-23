@@ -160,6 +160,20 @@ pub enum Value {
     String(String),
     /// A keyword as it is written, with its `:` (READ-03).
     Keyword(String),
+    /// A value of a record of the program (REC-01).
+    Record {
+        /// The name of the record.
+        name: String,
+        /// Each field with its value, in the order of the definition.
+        fields: Vec<(String, Value)>,
+    },
+    /// A value of an enum of the program.
+    Case {
+        /// The name of the case.
+        name: String,
+        /// The values of its payload (ENUM-05).
+        payload: Vec<Value>,
+    },
     /// The one value of the type `Unit` (EFFECT-03).
     Unit,
     /// A point of show time, in units of 1/254016000000 second (TIME-02, ISLAND-01).
@@ -320,7 +334,7 @@ fn with_script(
     if let Some(reason) = checked.unstated.or(checked.open) {
         return Err(reason);
     }
-    match scope::values_compute(&tree, &scoped, &checked.floats) {
+    match scope::values_compute(&tree, &scoped, &checked.typed.floats) {
         Some(true) => island::run(&tree, &scoped, &checked, recording, script),
         Some(false) => Err(source::NO_LINE),
         None => Err(effect::SIGNATURES),

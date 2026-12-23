@@ -12,6 +12,9 @@
 //! - [`renew`]: `reset-when` and `every-when` (`42-reset-when`, `44-every-when`);
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
 //! - [`defop`]: definitions and their calls (`52-defop`);
+//! - [`interface`]: type variables and the interfaces they need (`59-interfaces`);
+//! - [`record`]: what builds a record or an enum, field paths and `with` (`56-records`);
+//! - [`matching`]: `match` (`58-match`);
 //! - [`effect`]: `send`, `(nothing)` and `when` (`62-effects`);
 //! - [`island`] and [`port`]: `defisland`, readers of ports and events (`60-islands`, `61-ports`);
 //! - [`source`]: Controls, triggers and `fired?` (`72-sources`);
@@ -58,28 +61,33 @@ mod branch;
 mod defop;
 mod effect;
 mod function;
+mod hidden;
 mod identity;
+mod interface;
 mod island;
 mod later;
 mod library;
 mod literal;
+mod matching;
 mod names;
 mod operators;
 mod port;
+mod record;
 mod renew;
 mod source;
 mod state;
 mod time;
 mod types;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::Finding;
 use crate::port::Element;
 use crate::read::{Item, Tree};
-use crate::scope::{CIRCLE, FN_FINDINGS, NAMES, Role, Scoped};
+use crate::scope::{CIRCLE, Declared, FN_FINDINGS, NAMES, RECORD_FINDINGS, Role, Scoped};
 use effect::Sent;
 use function::Functions;
+use hidden::Hidden;
 use later::Later;
 use renew::RENEWED_CODE;
 use types::{MOST_VISITED, Number, Numbers, Type, Types};
@@ -112,12 +120,21 @@ pub(crate) struct Checked {
     pub(crate) unstated: Option<&'static str>,
     /// Why the program cannot be computed although it has no error.
     pub(crate) open: Option<&'static str>,
-    /// For each node, whether it is a number literal of type `Float` (NUM-08, NUM-09).
-    pub(crate) floats: Vec<bool>,
+    pub(crate) typed: Typed,
     /// For what each `send` sends its type, and whether the model sees it.
     sent: HashMap<usize, (Element, bool)>,
     /// For each output of the program the type of its values, and whether the model sees it.
     pub(crate) elements: Vec<(Element, bool)>,
+}
+
+/// What a tick needs to know of the types.
+#[derive(PartialEq)]
+pub(crate) struct Typed {
+    /// For each node, whether it is a number literal of type `Float` (NUM-08, NUM-09).
+    pub(crate) floats: Vec<bool>,
+    /// For each call and each bare name of an operator whose signature has type variables, what
+    /// they stand for there: in a body, maybe a variable of the operator around it.
+    pub(crate) fixed: HashMap<usize, Vec<Declared>>,
 }
 
 /// What the checker knows of an expression.
@@ -224,6 +241,9 @@ fn within(names: Option<(u32, u32)>, line: u32) -> bool {
 struct Checker<'t, 'a> {
     tree: &'t Tree<'a>,
     scoped: &'t Scoped,
+    /// The line in which every expression of the program stands, if it is one; the definitions of
+    /// records, enums and interfaces hold none.
+    one_line: Option<u32>,
     /// For each output of the program the type of its values, where the program is checked with them
     /// ([`port`]).
     ports: Option<&'t [(Element, bool)]>,
@@ -238,6 +258,8 @@ struct Checker<'t, 'a> {
     numbers: Numbers,
     /// What can only be told once every type that is fixed is known.
     later: Vec<Later>,
+    /// The field paths and `with` over a value whose type nothing fixes.
+    unsettled: Vec<usize>,
     /// The `prev` with a start value, in the order they are checked.
     cells: Vec<usize>,
     /// For the expression of a binding that is a function, its type before any use.
@@ -247,6 +269,12 @@ struct Checker<'t, 'a> {
     /// The number literals without a point: each may become a `Float` (NUM-08).
     pointless: Vec<(usize, &'a str, usize)>,
     floats: Vec<bool>,
+    fixed: HashMap<usize, Vec<Declared>>,
+    /// What the model does not see while the types of the ports are not known.
+    hidden: Hidden,
+    /// The type variables whose definition lacks an interface in its `:where`, each with that
+    /// interface.
+    missing: HashSet<(usize, Option<usize>)>,
     /// The findings that need no types.
     findings: Vec<Finding>,
     /// The findings of the types, as often as they come.
@@ -262,6 +290,10 @@ struct Checker<'t, 'a> {
     library: library::Seen,
     /// Whether a cell gave its type to what a call of the value of a name brings.
     fixed_by_a_cell: bool,
+    /// The `with` over a number, which is no record.
+    with_a_number: BTreeSet<usize>,
+    /// The groups of numbers without a type yet that did not fit a pattern.
+    refused: HashSet<usize>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
     /// The types that met one that is not known: the model does not see to the end what they are.
@@ -279,6 +311,7 @@ fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]
     let mut checker = Checker {
         tree,
         scoped,
+        one_line: line_of_all(tree, scoped),
         ports,
         functions: Functions::of(tree, scoped),
         breaks: before_each(tree.nodes().len(), |id| {
@@ -288,11 +321,18 @@ fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]
         types: Types::default(),
         numbers: Numbers::default(),
         later: Vec::new(),
+        unsettled: Vec::new(),
         cells: Vec::new(),
         own: HashMap::new(),
         sent: Sent::default(),
         pointless: Vec::new(),
         floats: vec![false; tree.nodes().len()],
+        fixed: HashMap::new(),
+        hidden: match ports {
+            Some(_) => Hidden::default(),
+            None => Hidden::new(scoped),
+        },
+        missing: HashSet::new(),
         findings: scoped.findings.clone(),
         faults: Vec::new(),
         torn: Vec::new(),
@@ -300,6 +340,8 @@ fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]
         lost: Vec::new(),
         library: library::Seen::default(),
         fixed_by_a_cell: false,
+        with_a_number: BTreeSet::new(),
+        refused: HashSet::new(),
         passed_over: false,
         beside: Vec::new(),
         apart: 0,
@@ -336,6 +378,7 @@ impl Checker<'_, '_> {
             }
             node.flawed |= self.faults.len() > before;
             self.known[id] = node;
+            self.note_hidden(id);
             self.written_in_a_fn(id);
             if self.faults.len() > before || !self.torn.is_empty() {
                 // Where two uses of a parameter meet in a finding, it may be the one of two uses
@@ -366,7 +409,7 @@ impl Checker<'_, '_> {
     fn node(&mut self, id: usize) -> Node {
         let given = |given| Node { given, ..UNSEEN };
         match &self.scoped.roles[id] {
-            Role::Other => UNSEEN,
+            Role::Other | Role::Definition | Role::Caught | Role::Pattern { .. } => UNSEEN,
             Role::Literal => self.check_literal(id),
             Role::Name(used) => self.check_name(id, *used),
             Role::Operator(op) => self.check_operator(id, *op),
@@ -381,6 +424,8 @@ impl Checker<'_, '_> {
                 then,
                 otherwise,
             } => self.check_if(id, [*condition, *then, *otherwise]),
+            Role::Match { value, branches } => self.check_match(id, *value, branches),
+            Role::Branch { value, pattern, .. } => self.check_pattern(*value, *pattern),
             Role::Prev { target, start } => self.check_prev(id, *target, *start),
             Role::ResetWhen { condition, body } => self.check_renewing(id, false, *condition, body),
             Role::EveryWhen {
@@ -391,10 +436,21 @@ impl Checker<'_, '_> {
             Role::Fn { params, body, .. } => self.check_fn(id, params, body),
             Role::Arg => self.check_arg(id),
             Role::Apply(used) => self.check_apply(id, *used),
-            Role::Bare { defop, .. } => self.check_bare(*defop),
+            Role::Bare { defop, .. } => self.check_bare(id, *defop),
             Role::Param(declared) => self.check_param(id, declared),
             Role::Call { defop, args, .. } => self.check_call(id, *defop, args),
             Role::Defop(defop) => self.check_defop(id, *defop),
+            Role::Record {
+                of,
+                values,
+                complete,
+            } => self.check_record(id, *of, values, *complete),
+            Role::Case { of, case, parts } => self.check_case(id, *of, *case, parts),
+            Role::With {
+                record,
+                values,
+                paired,
+            } => self.check_with(id, *record, values, *paired),
             Role::Nothing | Role::Act | Role::Send { .. } => self.check_act(id),
             Role::Island(island) => self.check_island(*island),
             Role::Read(read) => self.check_read(id, *read),
@@ -441,6 +497,8 @@ impl Checker<'_, '_> {
         self.two_starts();
         self.calls_in_starts();
         self.written_at_last();
+        self.meet_readers();
+        let before = self.faults.len();
         self.solve();
         self.lost_results();
         self.open_types();
@@ -460,6 +518,10 @@ impl Checker<'_, '_> {
         self.clashes_with_names();
         self.two_types();
         self.findings_on_calls();
+        if self.scoped.wrong_instances && !self.faults.is_empty() {
+            self.unstated(RECORD_FINDINGS);
+        }
+        self.late_in_a_head(before);
     }
 
     /// Every finding, and why the program may not be computed.
@@ -499,7 +561,10 @@ impl Checker<'_, '_> {
             findings: self.findings,
             unstated: self.unstated,
             open: self.open,
-            floats: self.floats,
+            typed: Typed {
+                floats: self.floats,
+                fixed: self.fixed,
+            },
             sent,
             elements: Vec::new(),
         }
@@ -559,6 +624,18 @@ impl Checker<'_, '_> {
             }
         }
     }
+}
+
+/// The line in which every expression of the program stands, if it is one.
+fn line_of_all(tree: &Tree<'_>, scoped: &Scoped) -> Option<u32> {
+    let main = tree.tops().iter().copied();
+    let main = main.filter(|&top| !matches!(scoped.roles[top], Role::Definition));
+    // The methods of the instances stand in definitions.
+    let methods = scoped.defops.iter().filter(|of| of.free).map(|of| of.node);
+    let nodes = main.chain(methods);
+    let mut lines = nodes.flat_map(|node| &tree.nodes()[node..scoped.ends[node]]);
+    let first = lines.next()?.line;
+    lines.all(|node| node.line == first).then_some(first)
 }
 
 /// The reason to stop at a second finding of one code in one line: which question it is.

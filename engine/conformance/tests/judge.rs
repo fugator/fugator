@@ -43,6 +43,9 @@ const VALUES: &[&str] = &[
     "\"7\"",
     "\"π 7.0\"",
     "\"a\\\" 7.0 \\\\ \\n\\r\\t\"",
+    "(defrecord P (a Int) (b Float))\n(let [n (+ (prev n 0) 1)] (with (P :b 0.1 :a 7) :a n))",
+    "(defenum E (A) (B Int (x Float)))\n(if (prev true false) (B 7 0.1) (A))",
+    "(defrecord P (a Bool) (b E))\n(defenum E (B String Q))\n(defrecord Q (k Keyword))\n(let [q (Q :k :k)] (P :a true :b (B \"7.0) (\" q)))",
     "(nothing)",
     "now",
     "tick-dt",
@@ -145,6 +148,17 @@ fn shown(value: &Option<Value>) -> String {
         Some(Value::Bool(b)) => b.to_string(),
         Some(Value::String(text)) => json(text),
         Some(Value::Keyword(text)) => text.clone(),
+        Some(Value::Record { name, fields }) => {
+            let fields = fields.iter();
+            let fields: String = fields
+                .map(|(field, v)| format!(" :{field} {}", one(v)))
+                .collect();
+            format!("({name}{fields})")
+        }
+        Some(Value::Case { name, payload }) => {
+            let payload: String = payload.iter().map(|v| format!(" {}", one(v))).collect();
+            format!("({name}{payload})")
+        }
         Some(Value::Unit) => "()".to_string(),
         Some(Value::ShowTime(units)) => format!("(ShowTime {units})"),
         Some(Value::Duration(units)) => format!("(Duration {units})"),
@@ -161,6 +175,20 @@ fn one(value: &Value) -> String {
 /// Events as `model.py` writes them, from the texts of their values.
 fn events(shown: Vec<String>) -> String {
     format!("[{}]", shown.join("|"))
+}
+
+/// The whole made of these values, each time with one of them changed to a text of another.
+fn with_another_part(values: &[Value], whole: impl Fn(&[String]) -> String) -> Vec<String> {
+    let texts: Vec<String> = values.iter().map(one).collect();
+    let mut wrong = Vec::new();
+    for (k, value) in values.iter().enumerate() {
+        for other in others(&Some(value.clone())) {
+            let mut texts = texts.clone();
+            texts[k] = other;
+            wrong.push(whole(&texts));
+        }
+    }
+    wrong
 }
 
 /// Texts that show another value, each as near to this one as its kind has one.
@@ -190,6 +218,38 @@ fn others(value: &Option<Value>) -> Vec<String> {
                 text[1..].to_string(),
                 json(text),
             ]
+        }
+        Some(Value::Record { name, fields }) => {
+            let (names, parts): (Vec<String>, Vec<Value>) = fields.iter().cloned().unzip();
+            let whole = |name: &str, names: &[String], texts: &[String]| {
+                let fields = names.iter().zip(texts);
+                let fields: String = fields.map(|(f, v)| format!(" :{f} {v}")).collect();
+                format!("({name}{fields})")
+            };
+            let texts: Vec<String> = parts.iter().map(one).collect();
+            let mut others = with_another_part(&parts, |texts| whole(name, &names, texts));
+            others.push(whole(&format!("{name}x"), &names, &texts));
+            others.push(whole(name, &names[1..], &texts[1..]));
+            // The fields stand in the order of the definition.
+            let turned = |of: &[String]| of.iter().rev().cloned().collect::<Vec<String>>();
+            others.push(whole(name, &turned(&names), &turned(&texts)));
+            others.push(whole(name, &turned(&names), &texts));
+            others.push(texts.join(" "));
+            others
+        }
+        Some(Value::Case { name, payload }) => {
+            let whole = |name: &str, texts: &[String]| {
+                let payload: String = texts.iter().map(|v| format!(" {v}")).collect();
+                format!("({name}{payload})")
+            };
+            let texts: Vec<String> = payload.iter().map(one).collect();
+            let mut others = with_another_part(payload, |texts| whole(name, texts));
+            others.push(whole(&format!("{name}x"), &texts));
+            others.push(whole(name, &[&texts[..], &["0".to_string()]].concat()));
+            others.extend((!texts.is_empty()).then(|| whole(name, &texts[1..])));
+            // Without its brackets it is a name.
+            others.push(name.clone());
+            others
         }
         Some(Value::Unit) => vec![
             "None".to_string(),
@@ -223,13 +283,7 @@ fn others(value: &Option<Value>) -> Vec<String> {
                 texts.join("|"),
                 "None".to_string(),
             ];
-            for (k, value) in values.iter().enumerate() {
-                others.extend(self::others(&Some(value.clone())).into_iter().map(|other| {
-                    let mut texts = texts.clone();
-                    texts[k] = other;
-                    events(texts)
-                }));
-            }
+            others.extend(with_another_part(values, |texts| events(texts.to_vec())));
             others
         }
     };

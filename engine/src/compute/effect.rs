@@ -36,7 +36,7 @@ impl Walk<'_, '_, '_> {
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         let value = self.computed((instance, value));
-        self.turn.fits(goal, value)?;
+        self.turn.fits(self.scoped, goal, value)?;
         let effect = Effect {
             target: target_of(self.tree, id).unwrap_or_default().to_string(),
             value: value.value(0),

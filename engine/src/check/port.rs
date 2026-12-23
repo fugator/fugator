@@ -17,7 +17,7 @@ use crate::effect::Goal;
 use crate::part;
 use crate::port::{Element, Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
-use crate::scope::{Declared, Role, Scoped};
+use crate::scope::{Declared, MATCH_ENTRY, RECORD_FINDINGS, Role, Scoped};
 
 /// How often the checker looks for the types of the outputs of `main`: one of them can have the type
 /// of what `main` reads from another.
@@ -31,11 +31,15 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     add_findings(tree, scoped, &mut first);
     // A box of the model at which a program without an error stops: which findings the model has
     // given by then, no rule says.
-    if let Some(boxed) = scoped.boxed
-        && !first.findings.iter().any(Finding::is_error)
-    {
-        first.findings.clear();
-        first.open = Some(boxed);
+    if let Some(boxed) = scoped.boxed {
+        if !first.findings.iter().any(Finding::is_error) {
+            first.findings.clear();
+            first.open = Some(boxed);
+        } else if boxed == MATCH_ENTRY {
+            // Beside an error, the rules on the bit of a branch in a start value or a `fn` may
+            // speak of a branch of a `match`, too; the model reads only those of an `if`.
+            first.unstated.get_or_insert(RECORD_FINDINGS);
+        }
     }
     let mut elements: Vec<(Element, bool)> = outside
         .outputs
@@ -97,7 +101,8 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     }
     first.open = if second.unstated.is_some()
         || second.findings != first.findings
-        || second.floats != first.floats
+        || second.typed.floats != first.typed.floats
+        || !same_instances(scoped, &first, &second)
         || outside
             .reads
             .iter()
@@ -108,7 +113,25 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         second.open
     };
     first.elements = elements;
+    // Of a type that no interface needs, it does not matter whether the model sees it.
+    first.typed = second.typed;
     first
+}
+
+/// Whether the model sees which instances the calls take, without the types of the ports.
+fn same_instances(scoped: &Scoped, first: &Checked, second: &Checked) -> bool {
+    let needs = |id: usize, number: usize| match scoped.roles[id] {
+        Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+            let variable = scoped.defops[defop].variables.start + number;
+            !scoped.variables[variable].needs.is_empty()
+        }
+        _ => true,
+    };
+    second.typed.fixed.iter().all(|(id, types)| {
+        let seen = first.typed.fixed.get(id);
+        let mut types = types.iter().enumerate();
+        types.all(|(k, of)| !needs(*id, k) || seen.is_some_and(|seen| seen[k] == *of))
+    })
 }
 
 impl Checker<'_, '_> {
@@ -203,6 +226,7 @@ impl Checker<'_, '_> {
             Given::Typed(Type::ShowTime) => Element::ShowTime,
             Given::Typed(Type::Duration) => Element::Duration,
             Given::Typed(Type::Id) => Element::Id,
+            Given::Typed(Type::Defined(of)) => Element::Defined(of),
             _ => Element::Other,
         };
         (element, element != Element::Other)
@@ -215,6 +239,19 @@ impl Checker<'_, '_> {
         if self.scoped.is_in_a_head(id) && self.faults.len() > before {
             self.faults.truncate(before);
             self.open.get_or_insert(TYPE_AT_A_PORT);
+        }
+    }
+
+    /// The same for the findings that come only after the walk, of which the line is known: the
+    /// engine stops where one stands in the line of such an expression.
+    pub(super) fn late_in_a_head(&mut self, before: usize) {
+        if self.faults.len() == before {
+            return;
+        }
+        let mut nodes = 0..self.tree.nodes().len();
+        let is_late = |line: u32| self.faults[before..].iter().any(|f| f.line == line);
+        if nodes.any(|id| self.scoped.is_in_a_head(id) && is_late(self.line(id))) {
+            self.unstated(TYPE_AT_A_PORT);
         }
     }
 }

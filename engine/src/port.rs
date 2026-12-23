@@ -49,11 +49,13 @@ pub(crate) enum Element {
     Bool,
     String,
     Unit,
-    /// These four only a Control has: a port of an island that names one, the model does not know.
+    /// These only a Control has: a port of an island that names one, the model does not know.
     Keyword,
     ShowTime,
     Duration,
     Id,
+    /// A record or an enum of the program: this one of [`Scoped::types`].
+    Defined(usize),
     /// A type whose values the model does not carry through a port (box `signatures`).
     Other,
 }
@@ -82,6 +84,7 @@ impl Element {
             Element::ShowTime => Declared::ShowTime,
             Element::Duration => Declared::Duration,
             Element::Id => Declared::Id,
+            Element::Defined(of) => Declared::Named(of),
             Element::Other => return None,
         })
     }
@@ -90,12 +93,19 @@ impl Element {
     pub(crate) fn is_of_a_port(self) -> bool {
         !matches!(
             self,
-            Element::Keyword | Element::ShowTime | Element::Duration | Element::Id
+            Element::Keyword
+                | Element::ShowTime
+                | Element::Duration
+                | Element::Id
+                | Element::Defined(_)
         )
     }
 
     /// Whether the column holds values of this type.
-    pub(crate) fn holds(self, data: &Data) -> bool {
+    pub(crate) fn holds(self, data: &Data, scoped: &Scoped) -> bool {
+        if let Element::Defined(of) = self {
+            return data.is_of(&scoped.types[of].names);
+        }
         matches!(
             (self, data),
             (Element::Int, Data::Int(_))
@@ -129,6 +139,8 @@ pub(crate) struct Entry {
     /// The leaf of its name, and the name.
     pub(crate) name: usize,
     pub(crate) word: String,
+    /// Where the type of its values stands, and that type.
+    pub(crate) of: usize,
     pub(crate) element: Element,
     pub(crate) events: bool,
     /// What stands after `:from`.
@@ -368,7 +380,12 @@ impl Read {
         let Some((output, named)) = self.output.zip(self.input) else {
             return false;
         };
-        named != (elements[output].0, outside.outputs[output].events)
+        let of = match (named.0, elements[output].0) {
+            // The output names a record or an enum, too, which the model does not carry.
+            (named @ Element::Defined(_), Element::Other) => named,
+            (_, of) => of,
+        };
+        named != (of, outside.outputs[output].events)
     }
 
     /// How many samples later the events come, as `:offset` says.
@@ -452,11 +469,11 @@ impl Turn<'_> {
         };
         if !read.events {
             let last = arrived(self.k, 0).checked_sub(1);
-            let last = last.map(|last| Column::of(&letters[last].value, active));
+            let last = last.map(|last| Column::of(&letters[last].value, active, &scoped.types));
             // Which type a Control without a `:default` has, no rule says (#388).
             if last
                 .as_ref()
-                .is_some_and(|last| !self.elements[output].0.holds(&last.data))
+                .is_some_and(|last| !self.elements[output].0.holds(&last.data, scoped))
             {
                 return Err(TYPE_AT_A_PORT);
             }
@@ -490,7 +507,7 @@ impl Turn<'_> {
         let output = read.output.expect("the checker saw the output");
         debug_assert!(output < scoped.outside.outputs.len());
         let (element, seen) = self.elements[output];
-        if !seen || !element.holds(&start.data) {
+        if !seen || !element.holds(&start.data, scoped) {
             return Err(SIGNATURES);
         }
         let value = start.value(0);
@@ -503,9 +520,16 @@ impl Turn<'_> {
 
     /// A message of an island has the type of the port (PORT-17); an output of `main` has the type
     /// of its messages (PORT-34).
-    pub(crate) fn fits(&self, goal: Goal, value: &Column) -> Result<(), &'static str> {
+    pub(crate) fn fits(
+        &self,
+        scoped: &Scoped,
+        goal: Goal,
+        value: &Column,
+    ) -> Result<(), &'static str> {
         match goal {
-            Goal::Own(output) if !self.elements[output].0.holds(&value.data) => Err(SIGNATURES),
+            Goal::Own(output) if !self.elements[output].0.holds(&value.data, scoped) => {
+                Err(SIGNATURES)
+            }
             _ => Ok(()),
         }
     }

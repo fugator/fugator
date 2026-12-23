@@ -9,7 +9,7 @@ use crate::Finding;
 use crate::part;
 use crate::port::{Element, Post};
 use crate::read::Tree;
-use crate::scope::{Declared, Scoped};
+use crate::scope::{Declared, Role, Scoped};
 use crate::{compute, source};
 
 impl Checker<'_, '_> {
@@ -23,20 +23,13 @@ impl Checker<'_, '_> {
         if let Some(default) = control.default {
             for &bound in control.bounds.iter().flatten() {
                 let (line, of) = (self.line(bound), self.known[bound]);
-                let wanted = self.known[default];
-                let by_themselves = of.anchor.is_some() && wanted.anchor.is_some();
-                self.where_one_stands(
-                    line,
-                    of,
-                    wanted.given,
-                    by_themselves,
-                    within(of.names, line),
-                );
+                self.expected(line, of, self.known[default], within(of.names, line));
             }
         }
         if let Some(slew) = control.slew {
             let (line, of) = (self.line(slew), self.known[slew]);
-            self.expected(line, of, &Declared::Float, within(of.names, line));
+            let wanted = self.declared(&Declared::Float);
+            self.expected(line, of, wanted, within(of.names, line));
         }
         UNSEEN
     }
@@ -77,14 +70,25 @@ pub(super) fn add_findings(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Check
         };
         let nodes = &tree.nodes()[control.node..scoped.ends[control.node]];
         let here = |line: u32| nodes.iter().any(|node| node.line == line);
-        let typed = |f: &Finding| f.code.starts_with("E-TYP") && here(f.line);
-        if checked.findings.iter().any(typed) || sources.open.iter().any(|&line| here(line)) {
+        let typed = |f: &Finding| {
+            let of_a_type = ["E-TYP", "E-MUSTER", "E-AUFRUF", "E-FUNKTION"];
+            of_a_type.iter().any(|code| f.code.starts_with(code))
+        };
+        let mut wrong = checked.findings.iter().filter(|&f| typed(f)).peekable();
+        let is_wrong = wrong.peek().is_some();
+        if wrong.any(|f| here(f.line)) || sources.open.iter().any(|&line| here(line)) {
             continue;
         }
         // Which of the other findings the model has given where it stops at one, no rule says.
         let mut stop = |reason: &'static str| {
             stopped.get_or_insert(reason);
         };
+        // What it calls may be wrong elsewhere.
+        let mut roles = scoped.roles[control.node..scoped.ends[control.node]].iter();
+        if is_wrong && roles.any(|role| matches!(role, Role::Call { .. } | Role::Bare { .. })) {
+            stop(NUMBER_OF_FINDINGS);
+            continue;
+        }
         let element = checked.sent.get(&default).map_or(Element::Other, |of| of.0);
         if element != Element::Float && (element != Element::Int || control.slew.is_some()) {
             stop(part::LIBRARY);
@@ -92,7 +96,7 @@ pub(super) fn add_findings(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Check
         }
         let value = |node: usize| {
             let mut post = Post::new(tree, scoped)?;
-            compute::alone(tree, scoped, &checked.floats, node, &mut post)
+            compute::alone(tree, scoped, &checked.typed, node, &mut post)
         };
         for node in control.computed() {
             match value(node) {
@@ -109,6 +113,11 @@ pub(super) fn add_findings(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Check
         if let Some(start) = of(default) {
             let slew = control.slew.and_then(of);
             let codes = source::findings_on(start, bounds.as_ref(), slew);
+            // The checker does not keep in which line a type is open.
+            if checked.open.is_some() && checked.open != scoped.open && !codes.is_empty() {
+                checked.unstated = Some(NUMBER_OF_FINDINGS);
+                return;
+            }
             found.extend(codes.into_iter().map(|code| Finding {
                 code: code.to_string(),
                 line,
