@@ -135,13 +135,13 @@ Ein anderer Pool im selben Ausdruck geht den in der Zelle nichts an, denn `appen
 
 ```fuga clean value=<1|_|_|_|_>,<1|2|_|_|_>,<1|2|3|_|_>,<1|2|3|4|4>
 (let [t (+ (prev t 0) 1)
-      neu (append (pool Int :capacity 1 :domain :cpu) [t t])
-      funken (append (prev funken (pool Int :capacity 5 :domain :cpu)) neu)]
+      funken (let [neu (append (pool Int :capacity 1 :domain :cpu) [t t])]
+               (append (prev funken (pool Int :capacity 5 :domain :cpu)) neu))]
   funken)
 ;; === swap 3
 (let [t (+ (prev t 0) 1)
-      neu (append (pool Int :capacity 2 :domain :cpu) [t t])
-      funken (append (prev funken (pool Int :capacity 5 :domain :cpu)) neu)]
+      funken (let [neu (append (pool Int :capacity 2 :domain :cpu) [t t])]
+               (append (prev funken (pool Int :capacity 5 :domain :cpu)) neu))]
   funken)
 ```
 
