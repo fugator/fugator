@@ -8,9 +8,9 @@ implementation: "`masked` ([[SWAP-05]]) lässt nur die Literale weg, deren Ort n
 ---
 # SWAP-27 Struktur-Literal und Wert-Literal
 
-> strukturell; das Literal dort ist ein Struktur-Literal, jedes andere ein Wert-Literal
+> Eigenschaft eines Parameters oder einer Angabe: Ein Literal dort ist Struktur (W8 Regeln 2 und 4, K6) | strukturell; das Literal dort ist ein Struktur-Literal, jedes andere ein Wert-Literal
 
-Aus der Tabelle der Wörter in N23 (`nd-abschluss.md`, Block 4), die Zeile zu „Eigenschaft eines Parameters oder einer Angabe: Ein Literal dort ist Struktur (W8 Regeln 2 und 4, K6)“. Wo [[SWAP-05]] und [[SWAP-19]] „Wert-Literale nicht mitgezählt“ sagen, zählen Struktur-Literale also mit. Hier ist das erste Argument ein Struktur-Literal, das zweite ein Wert-Literal: Fassung B stellt die Aufrufe um und macht aus der 10 eine 100, und jeder Aufruf findet den mit seiner Kapazität:
+Aus der Tabelle der Wörter in N23 (`nd-abschluss.md`, Block 4), zwei Spalten einer Zeile. Wo [[SWAP-05]] und [[SWAP-19]] „Wert-Literale nicht mitgezählt“ sagen, zählen Struktur-Literale also mit. Hier ist das erste Argument ein Struktur-Literal, das zweite ein Wert-Literal: Fassung B stellt die Aufrufe um und macht aus der 10 eine 100, und jeder Aufruf findet den mit seiner Kapazität:
 
 ```fuga clean value=-9,-18,-28,398,498
 (defrecord Teil (x Int))

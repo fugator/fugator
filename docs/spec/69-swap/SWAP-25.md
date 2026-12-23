@@ -85,13 +85,44 @@ Die Wahl einer Variante: Mit `:depth true` ergibt `draw` einen Record, sonst ein
    (let [n (+ (prev n 0) 1) r (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth true :fragment (fn [f i] (rgb 1.0 1.0 1.0)))] n))
 ```
 
-Ein Typ, ein Takt und der Name eines `Stored` stehen nicht als Literal in einer Form, die der Swap vergleicht; `history` kennt das Modell nicht (Kasten `library`).
+Ein Typ; `1` ist ein `Int`, `1.0` ein `Float`, und der Swap findet jeden Aufruf wieder, obwohl sonst nur Wert-Literale sie unterscheiden ([[SWAP-27]]):
+
+```fuga clean value=-9,-18,-27,36,45,54
+(defop zaehl [(x a) (d Int)] -> Int (let [n (+ (prev n 0) d)] n))
+(- (zaehl 1 1) (zaehl 1.0 10))
+;; === swap 3
+(defop zaehl [(x a) (d Int)] -> Int (let [n (+ (prev n 0) d)] n))
+(- (zaehl 1.0 10) (zaehl 1 1))
+```
+
+Ob `:octaves` von `fbm` eine Schrittzahl ist ([[MATH-39]]), sagt der Satz nicht ausdrücklich. Das Modell hält an, wo die Zuordnung davon abhängt (Kasten `structure` in [[69-swap]]):
+
+```fuga clean open=structure ticks=4
+(- (let [n (+ (prev n 0) 1) r (fbm (vec2 0.3 0.7) :octaves 1)] n)
+   (let [n (+ (prev n 0) 10) r (fbm (vec2 0.3 0.7) :octaves 12)] n))
+;; === swap 3
+(- (let [n (+ (prev n 0) 10) r (fbm (vec2 0.3 0.7) :octaves 12)] n)
+   (let [n (+ (prev n 0) 1) r (fbm (vec2 0.3 0.7) :octaves 1)] n))
+```
+
+Ebenso, wie viele Elemente `take`, `take-last` und `drop-last` geben. In einer Liste, die eine Zelle hält, ist die Zahl eine Obergrenze, in einer Rechnung ohne Zustand ein Wert, und das Modell unterscheidet beides nicht:
+
+```fuga clean open=structure ticks=4
+(- (let [h (take-last (append (prev h (list Int)) [1]) 2)] (count h))
+   (let [h (take-last (append (prev h (list Int)) [1]) 5)] (count h)))
+;; === swap 3
+(- (let [h (take-last (append (prev h (list Int)) [1]) 5)] (count h))
+   (let [h (take-last (append (prev h (list Int)) [1]) 2)] (count h)))
+```
+
+Was der Satz außerdem nennt, steht nicht als Literal in einer Form, die der Swap vergleicht: Takte, der Name eines `Stored` und eines Geräts stehen in Deklarationen. Was die Menge der Pipelines bestimmt, etwa ein `fn` oder ein Schlüsselwort, ist kein Literal und zählt im Vergleich immer mit. `history` kennt das Modell nicht (Kasten `library`).
 
 ## Modell
 
 ```python
 FIXING = (':capacity', ':max', ':depth')              # what they name is a capacity, an upper bound or a variant
 MEASURES = ('rel', 'pixels', 'vox')                   # the forms of a size
+LENGTHS = ('take', 'take-last', 'drop-last')          # the forms that say how many elements
 
 
 def fixing(side):
@@ -108,5 +139,18 @@ def fixing(side):
         else:
             continue
         found += inside(options[':key']) if ':key' in options else ()
+    return found
+
+
+def doubtful(side):
+    """The expressions at places that may be of structure: the octaves of an fbm, and how many elements one of LENGTHS
+    gives."""
+    found = []
+    for node in side.nodes.values():
+        head = built_in(node, side.facts)
+        if head in LENGTHS:
+            found += node.items[2:]
+        elif head == 'fbm':
+            found += [v for w, v in call_parts(node)[1].items() if w == ':octaves']
     return found
 ```

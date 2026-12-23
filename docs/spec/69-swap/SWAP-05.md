@@ -102,16 +102,100 @@ Sehen mehrere Aufrufe gleich aus, ordnet sie zuerst die Reihenfolge unter ihnen,
   (- (schritte k) (+ (schritte 1) (schritte 10))))
 ```
 
+Die Kapazität eines Pools ist kein Wert-Literal, sondern Struktur ([[SWAP-26]]). `(teile 2)` und `(teile 5)` unterscheidet also ihr Literal, und jeder findet seinen unveränderten Aufruf und damit den Pool mit seiner Kapazität:
+
+```fuga clean value=0,0,-1,2,3
+(defrecord Teil (x Int))
+(defop teile [(n Int)] -> Int
+  (let [ps (append (prev ps (pool Teil :capacity n :domain :cpu)) [(Teil :x 1)])] (count ps)))
+(- (teile 2) (teile 5))
+;; === swap 3
+(defrecord Teil (x Int))
+(defop teile [(n Int)] -> Int
+  (let [ps (append (prev ps (pool Teil :capacity n :domain :cpu)) [(Teil :x 1)])] (count ps)))
+(- (teile 5) (teile 2))
+```
+
+Ein Aufruf, der Zeichen für Zeichen derselbe ist, ist unverändert, auch wenn der Swap den Körper des Operators ändert und dort aus dem Wert eine Schrittzahl wird:
+
+```fuga clean value=-9,-18,-27,36,45,54
+(defop zaehl [(n Int) (d Int)] -> Int (let [s (+ (prev s 0) (* d n))] s))
+(let [k 1 j 10] (- (zaehl 1 k) (zaehl 1 j)))
+;; === swap 3
+(defop zaehl [(n Int) (d Int)] -> Int (let [s (+ (prev s 0) (* d (count (range n))))] s))
+(let [k 1 j 10] (- (zaehl 1 j) (zaehl 1 k)))
+```
+
+Ebenso, wenn der Swap den Typ des Parameters ändert und die 1 damit ein `Float` ist:
+
+```fuga clean value=9,18,27,-36,-45,-54
+(defop zaehl [(d Int) (x Int)] -> Int (let [n (+ (prev n 0) d)] n))
+(let [k 10 j 1] (- (zaehl k 1) (zaehl j 1)))
+;; === swap 3
+(defop zaehl [(d Int) (x Float)] -> Int (let [n (+ (prev n 0) d)] n))
+(let [k 10 j 1] (- (zaehl j 1) (zaehl k 1)))
+```
+
 ## Modell
 
-`assigned` führt die Schritte einer Zuordnung aus, für Instanzen ([[SWAP-04]]) wie für Formen ([[SWAP-19]]): In jedem Schritt findet, was auf beiden Seiten denselben Schlüssel hat, einander, der Reihe nach oder nur, wo es auf jeder Seite genau eines ist. `by_text` gibt die Schritte für das, was sonst nur eine Nummer unterscheidet: erst der unveränderte Aufruf, dann die Reihenfolge, beides zuerst unter dem, was in derselben Form steht ([[SWAP-20]]).
+`assigned` führt die Schritte einer Zuordnung aus, für Instanzen ([[SWAP-04]]) wie für Formen ([[SWAP-19]]): In jedem Schritt findet, was auf beiden Seiten denselben Schlüssel hat, einander, der Reihe nach oder nur, wo es auf jeder Seite genau eines ist. `by_text` gibt die Schritte für das, was sonst nur eine Nummer unterscheidet: erst der unveränderte Aufruf, dann die Reihenfolge, beides zuerst unter dem, was in derselben Form steht ([[SWAP-20]]). `texts_of` sagt, welche Aufrufe unverändert sind. Zwei Literale vergleicht es, wo sie am selben Platz zweier Formen stehen, die bis auf ihre Literale gleich sind. Ist an diesem Platz nicht klar, ob sie zählen, gibt es eine Lesart für jede Möglichkeit, und `mated` ordnet nur zu, wo alle Lesarten dasselbe ergeben.
 
 ```python
-def masked(node, side):
-    """A call as the swap compares it: each literal of a value left out, one of structure not (SWAP-24)."""
+import itertools
+
+
+@dataclass(frozen=True)
+class Filled:
+    """A literal in a form a swap compares: whether it is of A, where it stands, its text, its type, and whether it is of
+    structure: 2, of a value: 0, or whether the model cannot tell: 1 (SWAP-24)."""
+    old: bool
+    path: tuple
+    text: str
+    type: str
+    sure: int
+
+
+def parted(node):
+    """A form with a gap for each literal, and the literals."""
     if isinstance(node, Seq):
-        return node.open, tuple(masked(n, side) for n in node.items)
-    return '_' if (is_number(node) or is_string(node) or is_bool(node)) and node.path not in side.fixed else node.text
+        parts = [parted(n) for n in node.items]
+        return (node.open, tuple(form for form, _ in parts)), [x for _, xs in parts for x in xs]
+    return ('_', [node]) if is_literal(node) else (node.text, [])
+
+
+def texts_of(xs, ys, p):
+    """The text of each form as the swap compares it, as a number, the same for the same text: a literal of structure
+    counts, of one of a value only the type (SWAP-27). Literals at the same place of forms that are alike but for literals
+    count all or none; where that is not clear, since some are of structure and others are not, their types differ or the
+    model cannot tell, there is a text for each way to count them. Beside the texts, whether NR-203 is all that is not
+    clear."""
+    parts, places, group, ways, asked = {}, {}, {}, {}, True
+    for zs, side in ((xs, p.a), (ys, p.b)):
+        for z in zs:
+            form, literals = parted(z[1].node)
+            parts[z] = form, [Filled(side is p.a, n.path, n.text, side.types.get(n.path),
+                                     2 if n.path in side.fixed else int(n.path in side.unclear)) for n in literals]
+    for z, (form, literals) in parts.items():
+        if max(sum(z[0] == q[0] for q in zs) for zs in (xs, ys)) > 1:       # else its text tells nothing apart
+            for k, x in enumerate(literals):
+                places.setdefault((form, k), []).append(x)
+    for alike in places.values():
+        one = frozenset(q for x in alike for q in group.get(x, (x,)))
+        group.update(dict.fromkeys(one, one))
+    for one in group.values():
+        texts, types, sure = {x.text for x in one}, {x.type for x in one}, {x.sure for x in one}
+        if len(texts) == 1:
+            ways[one] = [0]                              # the same, whatever it is
+        elif len(types) == 1 and sure in ({0}, {2}):
+            ways[one] = [2]
+        else:
+            ways[one], asked = [0] + [s + 1 for s in sure], asked and len(types) == 1 and 1 not in sure
+    texts = set()
+    for least in (dict(zip(ways, way)) for way in itertools.product(*ways.values())):
+        found = [(form, tuple(x in group and (x.text if x.sure >= least[group[x]] else x.type) for x in literals))
+                 for form, literals in parts.values()]
+        texts.add(tuple(found.index(text) for text in found))
+    return [dict(zip(parts, text)) for text in sorted(texts)], asked
 
 
 def assigned(xs, ys, steps):
@@ -141,12 +225,14 @@ def by_text(around, text):
             (lambda x, pairs: x[0], False)]
 
 
-def matched(p, xs, ys, around, more=()):
-    """The pairs by text, then by the steps in `more`. Where the model cannot tell which literals are of structure, it
-    must come out the same if all are (box structure)."""
-    sides = {id(x): side for zs, side in ((xs, p.a), (ys, p.b)) for x in zs}
-    pairs = assigned(xs, ys, by_text(around, lambda x: masked(x[1].node, sides[id(x)])) + list(more))
-    if (p.a.unclear or p.b.unclear) and pairs != assigned(xs, ys, by_text(around, lambda x: text_of(x[1].node)) + list(more)):
-        raise Unspecified('structure', 'ob ein Literal Struktur ist, das nur mittelbar an einer solchen Stelle steht')
+def mated(p, xs, ys, around, more=()):
+    """The pairs by text, then by the steps in `more`; where there are several ways to compare the texts, all must give
+    the same pairs."""
+    texts, asked = texts_of(xs, ys, p)
+    pairs = assigned(xs, ys, by_text(around, texts[0].get) + list(more))
+    if any(pairs != assigned(xs, ys, by_text(around, text.get) + list(more)) for text in texts[1:]):
+        if asked:
+            open_question('NR-203', 'ob ein Literal zählt, das nur in einer der beiden Fassungen Struktur ist')
+        not_modelled('structure', 'ob ein Literal Struktur ist, von dem die Zuordnung abhängt')
     return pairs
 ```

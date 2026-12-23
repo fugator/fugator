@@ -9,7 +9,7 @@ source: "korpus/befunde.md W8 Regel 4"
 
 > Ein Literal ist Struktur, wenn seine Änderung die Menge, die Zuordnung oder die Gestalt von Zellen und Ressourcen ändern kann oder neuen Code verlangt.
 
-Aus W8 Regel 4, Satz 2; Satz 1 sagt, dass der Compiler es ableitet. Es zählt die Wirkung, nicht der Ort: Hier steht die Zahl an `k`, und `k` gibt dem Pool seine Kapazität. Die beiden `let` unterscheidet nur dieses Literal, und der Swap stellt sie um. Weil es Struktur ist, sind sie für ihn verschieden ([[SWAP-27]]), und jedes findet seinen Pool wieder ([[SWAP-19]]), der eine mit 2, der andere mit 3 Teilen:
+Aus W8 Regel 4, Satz 2; Satz 1 sagt, dass der Compiler es ableitet. Hier steht die Zahl an `k`, und `k` gibt dem Pool seine Kapazität. Die beiden `let` unterscheidet nur dieses Literal, und der Swap stellt sie um. Weil es Struktur ist, sind sie für ihn verschieden ([[SWAP-27]]), und jedes findet seinen Pool wieder ([[SWAP-19]]), der eine mit 2, der andere mit 3 Teilen:
 
 ```fuga clean value=0,0,-1,2,3
 (defrecord Teil (x Int))
@@ -29,7 +29,45 @@ Ein Literal, das nur einen Wert ändert, ist keine Struktur, auch der Startwert 
 (- (let [n (+ (prev n 0) 10)] n) (let [n (+ (prev n 0) 1)] n))
 ```
 
-Das Modell verfolgt, woher ein Wert an einer solchen Stelle kommt, durch die Namen eines `let`, die Parameter eines `defop` ([[SWAP-26]]) und die Operatoren, die rechnen. Führt der Weg weiter, etwa durch ein `if`, den Zustand oder eine Sammlung, weiß es nicht, welche Literale Struktur sind. Dann ordnet es nur zu, wo beide Lesarten dasselbe ergeben, und hält sonst an (Kasten `structure` in [[69-swap]]). Hier ist jeder Schlüssel ein Element dessen, was `take` nimmt, und das Modell verfolgt nicht, was dort die 1 und die 2 ändern:
+Das Modell verfolgt, woher ein Wert an einem solchen Ort kommt: durch die Namen eines `let` und eines `for-each`, die Elemente einer Liste, die Parameter eines `defop` ([[SWAP-26]]) und die Operatoren, die rechnen. Hier bestimmen die Elemente der Listen die Schlüssel, und jedes `for-each` findet das mit seinen Elementen:
+
+```fuga clean value=-18,-36,-54,72,90,108
+(- (sum (for-each [x [1 2] :key x] (let [n (+ (prev n 0) 1)] n)))
+   (sum (for-each [x [3 4] :key x] (let [n (+ (prev n 0) 10)] n))))
+;; === swap 3
+(- (sum (for-each [x [3 4] :key x] (let [n (+ (prev n 0) 10)] n)))
+   (sum (for-each [x [1 2] :key x] (let [n (+ (prev n 0) 1)] n))))
+```
+
+Führt der Weg weiter, etwa durch ein Feld, ein `if`, den Zustand oder eine Funktion der Bibliothek, weiß das Modell nicht, welche der Literale, von denen der Wert abhängt, Struktur sind. Es ordnet dann nur zu, wo es darauf nicht ankommt, und hält sonst an (Kasten `structure` in [[69-swap]]). Hier kommt die Kapazität aus einem Feld:
+
+```fuga clean open=structure ticks=4
+(defrecord Teil (x Int))
+(defrecord Mass (kap Int))
+(- (let [m (Mass :kap 2) ps (append (prev ps (pool Teil :capacity m.kap :domain :cpu)) [(Teil :x 1)])] (count ps))
+   (let [m (Mass :kap 5) ps (append (prev ps (pool Teil :capacity m.kap :domain :cpu)) [(Teil :x 1)])] (count ps)))
+;; === swap 3
+(defrecord Teil (x Int))
+(defrecord Mass (kap Int))
+(- (let [m (Mass :kap 5) ps (append (prev ps (pool Teil :capacity m.kap :domain :cpu)) [(Teil :x 1)])] (count ps))
+   (let [m (Mass :kap 2) ps (append (prev ps (pool Teil :capacity m.kap :domain :cpu)) [(Teil :x 1)])] (count ps)))
+```
+
+In `(max n 1)` können beide Zahlen die Kapazität ändern, die am Aufruf und die im Körper. Nach dem Swap ist jede Zahl hinter `n` eine andere; zählte dort jedes Literal, wäre kein Aufruf unverändert, und zählte keines, wären es alle. Beide Male gälte die Reihenfolge. Zählt nur die Kapazität, findet jeder Aufruf den mit seiner, also hält das Modell an:
+
+```fuga clean open=structure ticks=4
+(defrecord Teil (x Int))
+(defop teile [(n Int) (d Int)] -> Int
+  (let [ps (append (prev ps (pool Teil :capacity (max n 1) :domain :cpu)) [(Teil :x 1)])] (* d (count ps))))
+(- (teile 2 1) (teile 5 1))
+;; === swap 3
+(defrecord Teil (x Int))
+(defop teile [(n Int) (d Int)] -> Int
+  (let [ps (append (prev ps (pool Teil :capacity (max n 1) :domain :cpu)) [(Teil :x 1)])] (* d (count ps))))
+(- (teile 5 2) (teile 2 2))
+```
+
+Hier ist jeder Schlüssel ein Element dessen, was `take` nimmt, und das Modell verfolgt nicht, was dort die 1 und die 2 ändern:
 
 ```fuga clean open=structure ticks=4
 (let [xs [1 2 3]]
@@ -41,7 +79,7 @@ Das Modell verfolgt, woher ein Wert an einer solchen Stelle kommt, durch die Nam
      (sum (for-each [x (take xs 1) :key x] (let [n (+ (prev n 0) 1)] n)))))
 ```
 
-Ändert der Swap dort nur eine Zahl und stellt nichts um, ergeben beide Lesarten dasselbe:
+Ändert der Swap dort nur eine Zahl und stellt nichts um, kommt es darauf nicht an:
 
 ```fuga clean value=-19,-38,-57,-376,-695
 (let [xs [1 2 3]]
@@ -53,7 +91,17 @@ Das Modell verfolgt, woher ein Wert an einer solchen Stelle kommt, durch die Nam
      (sum (for-each [x (take xs 2) :key x] (let [n (+ (prev n 0) 160)] n)))))
 ```
 
-Ebenso, wenn ein `:key` einen Operator aufruft, denn sein Körper bestimmt den Schlüssel mit:
+Ebenso wenig, wenn es andere Formen sind, die der Swap umstellt; das `take` daneben hält nichts auf, und die beiden `let` ordnet die Reihenfolge:
+
+```fuga clean value=-6,-12,-18,-6,6
+(+ (sum (for-each [x (take [1 2 3] 2) :key x] (let [m (+ (prev m 0) x)] m)))
+   (- (let [n (+ (prev n 0) 1)] n) (let [n (+ (prev n 0) 10)] n)))
+;; === swap 3
+(+ (sum (for-each [x (take [1 2 3] 2) :key x] (let [m (+ (prev m 0) x)] m)))
+   (- (let [n (+ (prev n 0) 10)] n) (let [n (+ (prev n 0) 1)] n)))
+```
+
+Ruft ein `:key` einen Operator auf, bestimmt sein Körper den Schlüssel mit:
 
 ```fuga clean value=[1|2],[2|4],[3|6],[13|26],[23|46]
 (defop doppelt [(x Int)] -> Int (* 2 x))
@@ -75,27 +123,70 @@ Eine Bedingung um eine Zelle ist kein solcher Weg: „Ein Bool-Literal als Bedin
 
 ```python
 def structured(side):
-    """This version with the places at which a literal is of structure: where W8 finds structure (SWAP-25), and where
-    what stands there gets its value, as far as the model follows it."""
-    todo = fixing(side)
+    """This version with the places at which a literal is of structure: where W8 finds structure (SWAP-25), and where what
+    stands there gets its value, as far as the model follows it; and with those from which it may, where it does not."""
+    todo, loose = fixing(side), doubtful(side)
     while todo:
         node = todo.pop()
         if node.path not in side.fixed:
             side.fixed.add(node.path)
-            given = sources(node, side)
-            side.unclear = side.unclear or given is None
-            todo += given or ()
+            given = followed(node, side)
+            if given is None:
+                loose.append(node)
+            else:
+                todo += given
+    for node in loose:
+        side.unclear |= depended(node, side)
     return side
 
 
-def sources(node, side):
-    """What gives an expression its value: the arguments of an operator that computes, what a name is bound to; None
-    where the model follows it no further."""
+def is_literal(node):
+    return is_number(node) or is_string(node) or is_bool(node)
+
+
+def binding_at(node, side):
+    """What the name written here refers to, that of a field path before its first point (LET-07); None for no name."""
+    return next((u.binding for u in side.facts.uses if u.path == node.path), None)
+
+
+def given_by(b, side):
+    """What gives a name its value: what a let binds it to, what a for-each takes it from; None for any other binding."""
+    form = side.nodes[b.place]
+    pairs = each_parts(form)[0] if head_of(form) == 'for-each' else ()
+    return bound_value(form, b.name) or next((xs for x, xs in pairs if text_of(x) == b.name), None)
+
+
+def followed(node, side):
+    """What gives an expression its value: what stands in a list or in the call of an operator that computes, what gives a
+    name its value; None where the model follows it no further."""
     if is_name(node):
-        b = next((u.binding for u in side.facts.uses if u.path == node.path), None)
-        value = b and bound_value(side.nodes[b.place], b.name)
+        b = binding_at(node, side)
+        value = b and given_by(b, side)
         return [value] if value else b and arguments_of(b, side)
     if isinstance(node, Seq):
-        return node.items[1:] if built_in(node, side.facts) in OPERATORS else None
-    return ()
+        return node.items if node.open == '[' or built_in(node, side.facts) in OPERATORS else None
+    return () if is_literal(node) else None
+
+
+def depended(root, side):
+    """The places of everything the value of an expression may come from: what stands in it, and what gives its names
+    their values; every place of the program where that does not show."""
+    seen, todo = set(), [root]
+    while todo:
+        node = todo.pop()
+        if node.path in seen:
+            continue
+        seen.add(node.path)
+        b = binding_at(node, side)
+        form = b and side.nodes[b.place]
+        if isinstance(node, Seq):
+            todo += node.items
+        elif form and given_by(b, side):
+            todo.append(given_by(b, side))
+        elif form and head_of(form) == 'defop' and b.index is None:
+            todo.append(form)
+        elif form and form.path not in seen:             # a parameter, a name of a pattern: of a form seen before, what it gets is seen too
+            given = arguments_of(b, side)
+            todo += side.nodes.values() if given is None else given
+    return seen
 ```
