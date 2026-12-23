@@ -71,7 +71,7 @@ Trägt `fx` den Namen, meint `f/glow` den `glow` aus `fx`:
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 ```
 
-Ebenso ein Ziel mit Vorsatz, wenn `fx` keine Island dieses Namens trägt:
+Ebenso ein Ziel mit Vorsatz, wenn `fx` keine Island und keine Deklaration dieses Namens trägt, auch wo ein `defop` dort so heißt: Ein eigener Ausgang trägt keinen Vorsatz.
 
 ```fuga finding=E-NAME-07@3
 (module haupt)
@@ -81,6 +81,15 @@ Ebenso ein Ziel mit Vorsatz, wenn `fx` keine Island dieses Namens trägt:
 (module fx)
 (defop helfer [(x Float)] -> Float (* x 10.0))
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
+```
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use fx :as x)
+(send 1 -> x/glow)
+;; ---
+(module fx)
+(defop glow [(x Float)] -> Float (+ x 0.5))
 ```
 
 Trägt `pult` den Namen nicht, steht der Befund auch dort allein, wo das Programm unter ihm liest, speichert oder sendet; dass es kein Control, keinen Trigger, kein `Stored` und kein Ziel dieses Namens gibt, folgt daraus und ist keine eigene Meldung:

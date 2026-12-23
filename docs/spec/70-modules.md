@@ -239,7 +239,7 @@ def meaning(word, s, m, program, many):
         if u is not None and name in public(u):
             return in_program(u, name, public(u)[name], many), None
         if u is not None and name in public(u, True):
-            return name, None                             # an island or a declaration, which no value is
+            return in_program(u, name, 'defop', True), None        # an island or a declaration, which no value is, also not a local name
         return elsewhere(name, ([u] if u is not None else []) + program, many, word), None if s.outside else 'E-NAME-07'
     if word in s.brought:
         return s.brought[word][0], 'E-NAME-06' if len(s.brought[word]) > 1 else None
@@ -260,7 +260,7 @@ def kept(node, taken):
     """The places under a form, counted from the form, where a word names no definition of a module: the field of a
     record or of a payload, the name of an island, of its entries and of the islands after :from, what a form reads, a
     port, and a target."""
-    if not is_call(node):
+    if not is_call(node) or node.items[0].text in taken:
         return set()
     head, items = node.items[0].text, node.items
     if head == 'defrecord':
@@ -269,7 +269,7 @@ def kept(node, taken):
         return {(i, j, 0) for i, c in enumerate(items) if is_call(c) for j, p in enumerate(c.items) if payload_part(p) is not p}
     if head == 'defisland':
         return {(1,)} | {(i, j, 0) for i, j, e in island_entries(node)} | island_sources(node)
-    return unique_refs(node, taken) | ({(2,)} if head == 'port' else set())
+    return unique_refs(node, taken) | targets(node) | ({(2,)} if head == 'port' else set())
 
 
 def island_entries(node):
@@ -289,28 +289,41 @@ ASKS = ('port', 'control', 'stored', 'fired?', 'Save')     # whose first word na
 
 def unique_refs(node, taken=()):
     """The places under a form, counted from the form, where a word names an island or a declaration and nothing else:
-    what one of ASKS reads or saves, also as (port show c), after :from in the head of an island, and a target
-    (MOD-14, MOD-21). taken: the names of definitions the module sees; one of them is no form (DEFOP-08)."""
+    what one of ASKS reads or saves, also as (port show c), and after :from in the head of an island (MOD-14, MOD-21).
+    taken: the names of definitions the module sees; one of them is no form (DEFOP-08)."""
     if is_call(node) and node.items[0].text in ASKS and node.items[0].text not in taken:
         return {(2,) if is_form(node, 'port') and [text_of(x) for x in node.items[1:2]] == ['show'] else (1,)}
-    if is_form(node, 'send') or is_form(node, 'emit'):
-        return {(i + 1,) for i, x in enumerate(node.items) if text_of(x) == '->'}
-    if is_form(node, 'defisland'):
-        return island_sources(node)
-    return set()
+    return island_sources(node) if is_form(node, 'defisland') else set()
+
+
+def targets(node):
+    """The places of the targets of a send, counted from the form: an island, a declaration or an output (PORT-13)."""
+    return {(i + 1,) for i, x in enumerate(node.items) if text_of(x) == '->'} if is_form(node, 'send') or is_form(node, 'emit') else set()
+
+
+def names_bound(node):
+    """The names a let, a fn or a defop binds, as they stand in its vector: in it they hide a form of that name (LET-08)."""
+    k = {'let': 1, 'fn': 1, 'defop': 2}.get(node.items[0].text) if is_call(node) else None
+    vector = node.items[k] if k is not None and len(node.items) > k else None
+    if not isinstance(vector, Seq):
+        return set()
+    return {(x.items[0] if is_call(x) else x).text for x in vector.items[::2 if k == 1 and is_form(node, 'let') else 1] if is_call(x) or isinstance(x, Atom)}
 
 
 def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()):
     """The node with each word as rename gives it, but not at the places skip names, counted from the node; a word
-    at a place refs names as keep gives it."""
+    at a place refs names, and a target, as keep gives it."""
     if () in skip:
         return keep(node, place) if () in refs and isinstance(node, Atom) else node
     if isinstance(node, Atom):
         return rename(node, place)
     if is_form(node, 'module') or is_form(node, 'use'):
         return node
-    skip, refs = set(skip) | kept(node, taken), set(refs) | unique_refs(node, taken)
-    return Seq(node.open, tuple(renamed(item, place + (i,), rename, keep, taken, {p[1:] for p in skip if p[:1] == (i,)},
+    taken = taken | names_bound(node)
+    own = kept(node, taken)
+    skip, refs, goals = set(skip) | own, set(refs) | unique_refs(node, taken), own & targets(node)
+    return Seq(node.open, tuple(keep(item, place + (i,), True) if (i,) in goals and isinstance(item, Atom) else
+                                renamed(item, place + (i,), rename, keep, taken, {p[1:] for p in skip if p[:1] == (i,)},
                                         {p[1:] for p in refs if p[:1] == (i,)}) for i, item in enumerate(node.items)), node.line)
 
 
@@ -322,12 +335,12 @@ def from_show(node):
 
 
 def unique_words(node, place, taken, refs=frozenset()):
-    """(place, word) for each name of an island or a declaration that a form reads or saves (MOD-13, MOD-14), but not
-    for a target, which may be an output as well."""
+    """(place, word) for each name of an island or a declaration that a form reads or saves (MOD-13, MOD-14); not for a
+    target, which may be an output as well."""
     if isinstance(node, Atom):
         return [(place, node.text)] if () in refs else []
-    if not is_form(node, 'send') and not is_form(node, 'emit'):
-        refs = refs | unique_refs(node, taken) | from_show(node)
+    taken = taken | names_bound(node)
+    refs = refs | unique_refs(node, taken) | from_show(node)
     return [w for i, item in enumerate(node.items) for w in unique_words(item, place + (i,), taken, {p[1:] for p in refs if p[:1] == (i,)})]
 
 
@@ -349,12 +362,12 @@ def in_names(s, m, program, forced):
             forced.append((code, place, first, m))
         return Atom(new + dot + rest, atom.line)
 
-    def keep(atom, place):
+    def keep(atom, place, target=False):
         """An island or a declaration with a prefix: that of the module :as names (MOD-21); where it has none of the
-        name, but a definition, it is no island and no declaration, else MOD-23 reports it."""
+        name, but a definition, it is no island and no declaration, else, and at a target, MOD-23 reports it."""
         alias, _, name = atom.text.partition('/')
         u = s.prefixed.get(alias)
-        if not is_prefixed(atom.text) or s.outside or u is not None and name in public(u) and name not in public(u, True):
+        if not is_prefixed(atom.text) or s.outside or not target and u is not None and name in public(u) and name not in public(u, True):
             return atom
         if u is not None and name in public(u, True):
             return Atom(name, atom.line)

@@ -427,10 +427,15 @@ def fn_over_rasters(original):
     return evaluate_fn
 
 
+def any_inside(value, wanted):
+    """Does wanted hold for this value or for one in it: an element of a list or a pool, or what a case carries, such as
+    (Some raster)?"""
+    inside = value.payload if isinstance(value, Case) else value.places if isinstance(value, Pool) else value if isinstance(value, tuple) else ()
+    return wanted(value) or any(any_inside(v, wanted) for v in inside)
+
+
 def raster_inside(value):
-    """Is this a raster, a list with one in it, or a case with one in its payload, such as (Some raster)?"""
-    inside = value.payload if isinstance(value, Case) else value if isinstance(value, tuple) else ()
-    return isinstance(value, Raster) or any(raster_inside(v) for v in inside)
+    return any_inside(value, lambda v: isinstance(v, Raster))
 
 
 def raster_built(name, values, call):
@@ -632,16 +637,14 @@ Ein `prev` mit anderen Angaben als `:resize` bleibt beim Kasten `rewrites` ([[40
 
 ```python
 def off_raster(value):
-    """Is this a value on the GPU that is no raster, one without a dimension or a pool there, or is one in it, as in a
-    list or the payload of a case?"""
-    inside = value.payload if isinstance(value, Case) else value if isinstance(value, tuple) else ()
-    return isinstance(value, Raster) and not value.size or isinstance(value, Pool) and value.gpu or any(off_raster(v) for v in inside)
+    """A value on the GPU that is no raster: one without a dimension, or a pool there."""
+    return isinstance(value, Raster) and not value.size or isinstance(value, Pool) and value.gpu
 
 
 def sent_from_the_gpu(original):
     def evaluate_send(node, env, run):
         given = original(node, env, run)
-        if off_raster(run.effects[-1][1]):
+        if any_inside(run.effects[-1][1], off_raster):
             open_question('NR-204', f'send in Zeile {node.line} schickt einen Wert, der auf der GPU liegt')
         return given
     return evaluate_send
