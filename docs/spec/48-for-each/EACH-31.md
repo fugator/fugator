@@ -20,7 +20,7 @@ Der erste Satz von Z5 ([[ADR-0052]]), zur Karte Z5, Antwort A: „jeder Zustand 
   (for-each [e pen] (zaehle)))
 ```
 
-Mit `:key` steht nur der Fehler da; an `event-id` hält das Modell an (Kasten `event-ids` in [[64-collections]]):
+Mit `:key` steht nur der Fehler da; an `event-id` hält das Modell an (Kasten `event-ids` in [[75-identity]]):
 
 ```fuga finding=E-ZUSTAND-01@3 open=event-ids
 (Pen stift)
