@@ -63,7 +63,7 @@ Erst danach gilt die Reihenfolge, unter denen, die übrig sind: `(schritte k)` f
   (- (+ (schritte 3) (schritte k)) (* 10 (schritte 4))))
 ```
 
-Wert-Literale sind Zahlen, Bools und Strings. Hier unterscheidet jeden Aufruf ein anderer Name, und jeder findet seinen wieder, obwohl Fassung B die Reihenfolge umkehrt und Literale jeder Art ändert:
+Wert-Literale sind Zahlen, Bools und Strings, die keine Struktur sind ([[SWAP-24]], [[SWAP-27]]). Hier unterscheidet jeden Aufruf ein anderer Name, und jeder findet seinen wieder, obwohl Fassung B die Reihenfolge umkehrt und Literale jeder Art ändert:
 
 ```fuga clean value=-1910,-3820,-5730,-300074,-300124,-300174
 (defop s [(d Int) (an Bool) (w String)] -> Int
@@ -107,11 +107,11 @@ Sehen mehrere Aufrufe gleich aus, ordnet sie zuerst die Reihenfolge unter ihnen,
 `assigned` führt die Schritte einer Zuordnung aus, für Instanzen ([[SWAP-04]]) wie für Formen ([[SWAP-19]]): In jedem Schritt findet, was auf beiden Seiten denselben Schlüssel hat, einander, der Reihe nach oder nur, wo es auf jeder Seite genau eines ist. `by_text` gibt die Schritte für das, was sonst nur eine Nummer unterscheidet: erst der unveränderte Aufruf, dann die Reihenfolge, beides zuerst unter dem, was in derselben Form steht ([[SWAP-20]]).
 
 ```python
-def masked(node):
-    """A call as the swap compares it: each literal of a value left out."""
+def masked(node, side):
+    """A call as the swap compares it: each literal of a value left out, one of structure not (SWAP-24)."""
     if isinstance(node, Seq):
-        return node.open, tuple(masked(n) for n in node.items)
-    return '_' if is_number(node) or is_string(node) or is_bool(node) else node.text
+        return node.open, tuple(masked(n, side) for n in node.items)
+    return '_' if (is_number(node) or is_string(node) or is_bool(node)) and node.path not in side.fixed else node.text
 
 
 def assigned(xs, ys, steps):
@@ -132,11 +132,21 @@ def assigned(xs, ys, steps):
     return pairs
 
 
-def by_text(around):
+def by_text(around, text):
     """The steps for what only a number would tell apart: first what lies in the same form, which `around` gives as B has
     it (SWAP-20), unchanged and then in order; then what is left, unchanged and then in order."""
-    return [(lambda x, pairs: (x[0], around(x, pairs), masked(x[1].node)), False),
+    return [(lambda x, pairs: (x[0], around(x, pairs), text(x)), False),
             (lambda x, pairs: (x[0], around(x, pairs)), False),
-            (lambda x, pairs: (x[0], masked(x[1].node)), False),
+            (lambda x, pairs: (x[0], text(x)), False),
             (lambda x, pairs: x[0], False)]
+
+
+def matched(p, xs, ys, around, more=()):
+    """The pairs by text, then by the steps in `more`. Where the model cannot tell which literals are of structure, it
+    must come out the same if all are (box structure)."""
+    sides = {id(x): side for zs, side in ((xs, p.a), (ys, p.b)) for x in zs}
+    pairs = assigned(xs, ys, by_text(around, lambda x: masked(x[1].node, sides[id(x)])) + list(more))
+    if (p.a.unclear or p.b.unclear) and pairs != assigned(xs, ys, by_text(around, lambda x: text_of(x[1].node)) + list(more)):
+        raise Unspecified('structure', 'ob ein Literal Struktur ist, das nur mittelbar an einer solchen Stelle steht')
+    return pairs
 ```

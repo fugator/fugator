@@ -35,6 +35,8 @@ class SwapSide:
     types: dict
     nodes: dict
     pipes: dict
+    fixed: set = field(default_factory=set)              # the places at which a literal is of structure (SWAP-24)
+    unclear: bool = False                                # may more literals be (box structure)?
 
     def place(self, node):
         """Where this node stands in the program: a |> stands for the call of its last stage."""
@@ -50,7 +52,7 @@ def side_of(trees):
             nodes.setdefault(n.path, n)                  # the beat of an every lies at the place of its n (44-every-when)
     pipes = {last.path: node.path for node, last in facts.notes.get('pipes', [])}
     nodes.update({p: nodes[last] for last, p in pipes.items() if last in nodes})
-    return SwapSide(plain, facts, types_of(trees), nodes, pipes)
+    return structured(SwapSide(plain, facts, types_of(trees), nodes, pipes))
 
 
 def rewritten(node, whole):
@@ -194,6 +196,14 @@ def frame(place, p):
 ![[SWAP-04]]
 
 ![[SWAP-05]]
+
+![[SWAP-24]]
+
+![[SWAP-25]]
+
+![[SWAP-26]]
+
+![[SWAP-27]]
 
 ![[SWAP-06]]
 
@@ -463,6 +473,9 @@ Ebenso die Zelle eines Elements, das ein `for-each` über einer Liste von Raster
 
 > [!missing] gpu-state
 > Zustand auf der GPU über einen Swap oder einen Neustart: „GPU-Zustand auf Wunsch“ (kern 4.2 Nr. 4), was B1 Regel 1 flüchtig nennt. Das Modell hält an einer Zelle, die einen Wert auf der GPU hält, wenn ein Swap sie übernehmen soll; eine Island außer `main` mit einem Wert auf der GPU kennt es schon vorher nicht ([[67-rasters]]).
+
+> [!missing] structure
+> Welche Literale Struktur sind, wo der Weg zu einer Kapazität, einer Obergrenze, einer Größe, einer Schrittzahl oder einem `:key` durch mehr führt als die Namen eines `let`, die Parameter eines `defop` und Operatoren, die rechnen ([[SWAP-24]]). Das Modell hält an, wo die Zuordnung eines Swaps davon abhängt.
 
 > [!missing] shapes
 > Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt.
