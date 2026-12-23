@@ -582,6 +582,10 @@ impl Checker<'_, '_> {
     pub(super) fn beside_a_raster(&mut self, a: usize, b: usize, cell: bool) {
         let types = [a, b].map(|k| self.known[k].given.any_type());
         if !types.into_iter().flatten().any(|t| self.is_raster(t)) {
+            let held = types.map(|t| t.map(|t| self.types.innermost(t)));
+            if cell && held.into_iter().flatten().any(|t| self.is_raster(t)) {
+                self.unstated(IN_A_CELL);
+            }
             return;
         }
         let on_the_gpu = types.map(|of| {
@@ -591,7 +595,8 @@ impl Checker<'_, '_> {
         // Two values on the GPU, as in a GPU body a value on it beside another one.
         if on_the_gpu.contains(&Some(Dimensions::Zero)) {
             if cell {
-                self.open.get_or_insert(IN_A_CELL);
+                // The model may find that they have two types.
+                self.unstated(IN_A_CELL);
             } else if [a, b].map(|k| self.scoped.comes_from_a_select(self.tree, k)) != [false; 2] {
                 self.open.get_or_insert(RASTER_TYPES);
             }
