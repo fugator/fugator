@@ -11,8 +11,8 @@
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
 //! `send`, `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the
 //! names of time, ids, `hash` and `random`, and of rasters `rel`, `vox`, `size-of`, `generate`,
-//! `select`, `texel`, `sample`, the aggregates over one, and the operators and `defop`s that get
-//! one, with the vectors that are places in one.
+//! `select`, `texel`, `sample`, `readback`, the aggregates over one, and the operators and `defop`s
+//! that get one, with the vectors that are places in one.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -26,6 +26,8 @@ pub(crate) const HOLES: &str = "holes";
 /// `prev` with more than its expression and start value: a rewrite (box `rewrites` of
 /// `40-state`).
 pub(crate) const REWRITES: &str = "rewrites";
+/// A pool without `:domain :cpu` (GPU-03).
+pub(crate) const POOLS_ON_THE_GPU: &str = "pools on the GPU";
 /// What a program says to a swap (box `hints` of `69-swap`).
 pub(crate) const HINTS: &str = "hints";
 /// What the packages of the devices and the outputs bring (box `sources` of `61-ports`).
@@ -45,7 +47,6 @@ pub(crate) const FAULT: &str = "fault of the model";
 /// The part a name brings that no `let` binds, at the head of a call or as a value.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "readback" => "gpu",
         // A core form, or a name of the library, without a call: no value the rules give.
         "module" | "use" | "for-each" | "reset-when" | "every-when" | "every" | "pulse-every"
         | "entered?" | "fn" | "defop" | "|>" | "list" | "range" | "bounded" | "pool" | "count"
@@ -53,7 +54,7 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "all" | "sum" | "mean" | "min-of" | "max-of" | "definterface" | "instance" | "derive"
         | "with" | "match" | "send" | "emit" | "nothing" | "when" | "output" | "defisland"
         | "port" | "control" | "fired?" | "generate" | "select" | "size-of" | "rel" | "vox"
-        | "texel" | "sample" => LIBRARY,
+        | "texel" | "sample" | "readback" => LIBRARY,
         // A declaration that does not stand on the top level, and as a value what names a `Stored` or
         // says something to a swap.
         "Control" | "Trigger" | "Pen" | "Stored" | "stored" | "Save" | "Keep" | "Moved" => LIBRARY,

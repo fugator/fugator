@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 
 use super::later::Later;
-use super::raster::{IN_A_LIST, Wanted};
+use super::raster::Wanted;
 use super::types::{Number, Type};
 use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, within};
 use crate::collection::Operation;
@@ -255,6 +255,14 @@ impl Checker<'_, '_> {
         let node = self.over(parts);
         let vector = Type::Vector { of, lent: false };
         let sound = self.components(line, of, parts);
+        let waits = parts.iter().any(|&k| match self.known[k].given {
+            Given::Typed(part) => matches!(self.types.now(part), Type::Var(_)),
+            _ => false,
+        });
+        // Beside a parameter the model waits, so what it finds then, no rule says.
+        if waits && (self.faults.len(), self.torn.len()) != before {
+            self.unstated(LIBRARY);
+        }
         if (self.faults.len(), self.torn.len()) != before {
             let same_line = parts.iter().all(|&k| self.line(k) == line) && within(node.names, line);
             if !same_line {
@@ -303,10 +311,15 @@ impl Checker<'_, '_> {
             })
             .sum();
         let waits = types.iter().any(|t| matches!(t, Some(Type::Var(_))));
+        let types_of_parts = types.iter().flatten().copied().collect();
         let of_rasters = types.iter().flatten().any(|&t| {
             let raster = self.types.as_raster(t).is_some();
             raster || matches!(t, Type::Size(_))
         });
+        let collections = types.iter().flatten();
+        let collections = collections
+            .filter(|&&t| self.types.is_collection(t))
+            .count();
         for (&part, t) in parts.iter().zip(types) {
             let before = (self.faults.len(), self.torn.len());
             match t {
@@ -322,10 +335,7 @@ impl Checker<'_, '_> {
                     counted += if lent { 1 } else { v.count };
                 }
                 // A parameter of a `fn` may stand for a component or for a vector (FN-09).
-                Some(Type::Var(_)) => {
-                    self.unstated(LIBRARY);
-                    return true;
-                }
+                Some(Type::Var(_)) => {}
                 Some(t) => {
                     self.stranger(&[t]);
                     // Beside a parameter the model waits, and has another code for a collection then.
@@ -338,7 +348,9 @@ impl Checker<'_, '_> {
             // The first one that is none is the finding. Beside a name the model may find a wrong
             // number of them as well.
             if (self.faults.len(), self.torn.len()) != before {
-                if !known || self.known[part].names.is_some() && !fits(whole) {
+                // Of a collection beside another wrong one it finds both.
+                let several = collections > 0 && parts.len() > 1;
+                if !known || several || self.known[part].names.is_some() && !fits(whole) {
                     self.unstated(NUMBER_OF_FINDINGS);
                 }
                 // Beside one of a type that it does not know the model finds nothing.
@@ -349,7 +361,20 @@ impl Checker<'_, '_> {
             }
         }
         if !known {
+            if waits {
+                self.unstated(LIBRARY);
+            }
             return false;
+        }
+        if waits {
+            let parts = types_of_parts;
+            self.later.push(Later::Components {
+                parts,
+                of,
+                wanted,
+                line,
+            });
+            return true;
         }
         match (fits(count), fits(counted)) {
             (true, true) => {}
@@ -357,6 +382,44 @@ impl Checker<'_, '_> {
             _ => self.unstated(RASTER_TYPES),
         }
         !parts.is_empty()
+    }
+
+    /// The components of a vector, once the types of all are known; whether they are. What the model
+    /// finds here, the engine leaves open.
+    pub(super) fn components_at_last(
+        &mut self,
+        parts: &[Type],
+        of: Vector,
+        wanted: usize,
+        line: u32,
+    ) -> bool {
+        let types: Vec<Type> = parts.iter().map(|&part| self.types.now(part)).collect();
+        if types.iter().any(|of| matches!(of, Type::Var(_))) {
+            return false;
+        }
+        let before = (self.faults.len(), self.torn.len());
+        let mut count = 0;
+        for part in types {
+            count += match part {
+                Type::Number(group) => {
+                    self.join(line, wanted, group, false);
+                    1
+                }
+                Type::Vector { of: v, lent: false } if v.of_int == of.of_int => v.count,
+                _ => return self.leave_open(LIBRARY),
+            };
+        }
+        let fits = count == of.count || parts.len() == 1 && count == 1;
+        if !fits || (self.faults.len(), self.torn.len()) != before {
+            return self.leave_open(LIBRARY);
+        }
+        true
+    }
+
+    /// Stops, though nothing waits any more.
+    fn leave_open(&mut self, reason: &'static str) -> bool {
+        self.unstated(reason);
+        true
     }
 
     /// Stops where a name of the library or an operator gets a vector: what they give per component
@@ -385,8 +448,9 @@ impl Checker<'_, '_> {
         }
         let of = match (on_the_gpu, x, y) {
             ([Some(x), Some(y)], _, _) => vec![x, y],
-            ([Some(x), None], _, y @ (Type::Number(_) | Type::Bool)) => vec![x, y],
-            ([None, Some(y)], x @ (Type::Number(_) | Type::Bool), _) => vec![x, y],
+            // A type that is not known yet can be that of the value of a loop.
+            ([Some(x), None], _, y @ (Type::Number(_) | Type::Bool | Type::Var(_))) => vec![x, y],
+            ([None, Some(y)], x @ (Type::Number(_) | Type::Bool | Type::Var(_)), _) => vec![x, y],
             _ => return (a, b),
         };
         let both = if on_the_gpu[0].is_some() { a } else { b };
@@ -396,17 +460,24 @@ impl Checker<'_, '_> {
         (Node { given, ..a }, Node { given, ..b })
     }
 
-    /// Stops where a list or a pool of values on the GPU stands: the engine has none yet.
-    pub(super) fn values_on_the_gpu(&mut self) {
-        for id in 0..self.known.len() {
-            if let Some(of) = self.known[id].given.any_type()
-                && let of = self.types.now(of)
-                && self.types.is_collection(of)
-                && let innermost = self.types.innermost(of)
-                && let Some((Dimensions::Zero, _)) = self.types.as_raster(innermost)
-            {
-                return self.unstated(IN_A_LIST);
+    /// The type of a function that an operation calls in a GPU body: where it gives a value on the GPU
+    /// and the operation goes on with a number or a `Bool`, that is one there too.
+    pub(super) fn gives_a_texel(&mut self, function: Type, wanted: Given) -> Type {
+        let Given::Typed(wanted) = self.now(wanted) else {
+            return function;
+        };
+        let Some((taken, gives)) = self.types.as_function(function) else {
+            return function;
+        };
+        let taken = taken.to_vec();
+        let gives = self.types.now(gives);
+        match (wanted, self.types.as_raster(gives)) {
+            (Type::Number(_) | Type::Bool, Some((Dimensions::Zero, texel))) => {
+                let (of, alike) = (vec![wanted, texel], Wanted::Alike);
+                self.later.push(Later::Texels { of, wanted: alike });
+                self.types.function(&taken, wanted)
             }
+            _ => function,
         }
     }
 
@@ -418,11 +489,12 @@ impl Checker<'_, '_> {
         last.into_iter().chain(self.sent_from_the_gpu()).collect()
     }
 
-    /// Whether what has this type is a value on the GPU (RASTER-33).
+    /// Whether what has this type is a value on the GPU (RASTER-33), or a collection of such.
     pub(super) fn is_on_the_gpu(&mut self, of: Given) -> bool {
         let Given::Typed(of) = self.now(of) else {
             return false;
         };
-        matches!(self.types.as_raster(of), Some((Dimensions::Zero, _)))
+        let innermost = self.types.innermost(of);
+        matches!(self.types.as_raster(innermost), Some((Dimensions::Zero, _)))
     }
 }

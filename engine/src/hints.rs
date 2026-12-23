@@ -151,6 +151,7 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         let home = match *role {
             Role::Prev {
                 target: Target::Name(used),
+                delay: None,
                 ..
             } => name_depth(scoped.uses[used].binding),
             Role::Prev { .. } | Role::EveryWhen { .. } => depth(id),

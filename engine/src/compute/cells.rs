@@ -12,6 +12,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
+use super::readback::Held;
 use crate::column::{Column, Names};
 use crate::identity::Id;
 
@@ -155,6 +156,8 @@ pub(crate) struct Cells {
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
     /// The cells of names and of `prev`, and the value each `every-when` holds (EVERY-03).
     pub(super) values: BTreeMap<Key, Column>,
+    /// What each `readback` holds beside the cell of what it reads (GPU-53).
+    pub(super) readbacks: BTreeMap<Key, Held>,
     /// How many activations each `pulse-every` has counted (EVERY-14).
     pub(super) counts: BTreeMap<Key, Vec<u64>>,
     /// For each `every-when` the show time since its last run (EVERY-07).
@@ -195,6 +198,11 @@ impl Cells {
     /// Whether a tick has been computed with them.
     pub(crate) fn ran(&self) -> bool {
         self.ran
+    }
+
+    /// Whether a `readback` has read something.
+    pub(super) fn holds_a_readback(&self) -> bool {
+        !self.readbacks.is_empty()
     }
 
     /// Whether an `every-when` still runs once after a swap (EVERY-16).
@@ -319,6 +327,9 @@ impl Cells {
             for (_, column) in self.values.range_mut(range.clone()) {
                 column.grow(lanes);
             }
+            for (_, held) in self.readbacks.range_mut(range.clone()) {
+                held.columns().for_each(|column| column.grow(lanes));
+            }
             for (_, counts) in self.counts.range_mut(range.clone()) {
                 counts.resize(lanes, 0);
             }
@@ -371,6 +382,13 @@ impl Cells {
             column.active.contains(&true)
         };
         clear(&mut self.values, range.clone(), rest);
+        clear(&mut self.readbacks, range.clone(), |held| {
+            let mut some = false;
+            for column in held.columns() {
+                some |= rest(column);
+            }
+            some
+        });
         clear(&mut self.fades, range.clone(), |cases| {
             cases.retain_mut(|of| rest(&mut of.value));
             !cases.is_empty()

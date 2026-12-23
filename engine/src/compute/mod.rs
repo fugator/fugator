@@ -23,9 +23,12 @@
 //! - [`raster`]: sizes and rasters (`67-rasters`);
 //! - [`reading`]: what `texel`, `sample` and the aggregates read of a raster, and the vectors that
 //!   are places in one (`67-rasters`);
+//! - [`readback`]: `readback` (`66-gpu`);
 //! - [`lifted`]: operators and `select` over rasters (`67-rasters`);
 //! - [`kernel`]: the delegate of a `generate`, for a device that computes in the place of the CPU;
-//! - [`held`]: what a node gives while a kernel is built;
+//! - [`held`]: what a node gives while a kernel is built, [`outside`] what comes into one from
+//!   outside, and [`same`] what is the same for all its texels;
+//! - [`loops`]: the loops and lists of a kernel;
 //! - [`trace`]: a kernel computed on the CPU, to compare a device with;
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks;
@@ -58,15 +61,19 @@ mod kernel;
 mod library;
 mod lifted;
 mod literal;
+mod loops;
 mod matching;
 mod names;
 mod operators;
+mod outside;
 mod port;
 mod raster;
+mod readback;
 mod reading;
 mod record;
 mod renew;
 mod retain;
+mod same;
 mod state;
 mod stored;
 mod swap;
@@ -149,6 +156,8 @@ struct Walk<'t, 'a, 'r> {
     parts: usize,
     /// What the cells hold once the tick has ended.
     written: Vec<(Key, Column)>,
+    /// What each `readback` holds then.
+    read_back: Vec<readback::Written>,
     /// How many instances without state it has made.
     stateless: usize,
     /// The lanes in which a node has done what it does once its condition or arguments are
@@ -187,6 +196,8 @@ struct Walk<'t, 'a, 'r> {
     /// How many steps it has made, and how many elements of lists.
     steps: u64,
     elements: usize,
+    /// How many steps the texels that a device computes make at most.
+    on_the_device: u64,
     /// How many texels its rasters have together, with those that are gone by now.
     texels: usize,
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
@@ -224,6 +235,7 @@ pub(crate) fn tick(
         places: 0,
         parts: 0,
         written: Vec::new(),
+        read_back: Vec::new(),
         stateless: 0,
         begun: BTreeMap::new(),
         runs: BTreeMap::new(),
@@ -242,6 +254,7 @@ pub(crate) fn tick(
         asked: false,
         steps: 0,
         elements: 0,
+        on_the_device: 0,
         texels: 0,
         aggregates: RefCell::default(),
     };
@@ -461,7 +474,12 @@ impl<'t> Walk<'t, '_, '_> {
             } => self.needs_of_if(at, *condition, [*then, *otherwise], active),
             Role::Match { value, .. } => self.needs_of_match(at, *value, active),
             Role::Fade { value, time, .. } => self.needs_of_fade(at, (*value, *time), active),
-            Role::Prev { target, start } => self.needs_of_prev(at, *target, *start, active),
+            Role::Prev {
+                target,
+                start,
+                delay: None,
+            } => self.needs_of_prev(at, *target, *start, active),
+            Role::Prev { target, start, .. } => self.needs_of_readback(at, *target, *start, active),
             Role::ResetWhen { condition, body } => {
                 self.needs_of_reset_when(at, *condition, body, active)
             }
@@ -545,8 +563,15 @@ impl<'t> Walk<'t, '_, '_> {
                 column
             }
             Role::Fade { .. } => self.compute_fade(at, active)?,
-            Role::Prev { target, start } => {
-                let column = self.compute_prev(at, *target, *start, &active)?;
+            Role::Prev {
+                target,
+                start,
+                delay,
+            } => {
+                let column = match *delay {
+                    None => self.compute_prev(at, *target, *start, &active)?,
+                    Some(delay) => self.compute_readback(at, *target, *start, delay, &active)?,
+                };
                 // Also what its cell has gathered in the ticks before.
                 self.more_elements(column.data.entries(true))?;
                 column
@@ -605,7 +630,8 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The tick has ended: the cells take over what it wrote (TICK-02).
-    fn end(self) {
+    fn end(mut self) {
+        self.keep_readbacks();
         for (place, column) in self.written {
             let mut cell = self.cells.values.remove(&place);
             Column::keep(&mut cell, column);

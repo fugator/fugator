@@ -349,7 +349,9 @@ impl Text<'_, '_> {
                 [then, otherwise, ..] => Reply::Is(then.filter(|_| then == otherwise)),
             },
             Role::Prev {
-                start: Some(start), ..
+                start: Some(start),
+                delay: None,
+                ..
             } => Reply::As(at(*start)),
             _ => Reply::Is(None),
         }
@@ -406,7 +408,9 @@ impl Text<'_, '_> {
             }
             Role::Body { body, .. } if tree.head(node) == Some("let") => last(body),
             Role::Prev {
-                start: Some(start), ..
+                start: Some(start),
+                delay: None,
+                ..
             } => Reply::As(at(*start)),
             Role::Name(used) => match if sampled {
                 scoped.expression_of(tree, node)
@@ -498,6 +502,31 @@ impl Scoped {
         self.comes_from(tree, node, |role| matches!(role, Role::Call { .. }))
     }
 
+    /// Whether the value here lies on the GPU whichever branch it comes from, as far as the text shows
+    /// it.
+    pub(crate) fn is_surely_on_the_gpu(&self, node: usize) -> bool {
+        let (mut left, mut seen) = (vec![node], HashSet::new());
+        while let Some(node) = left.pop() {
+            if !seen.insert(node) {
+                continue;
+            }
+            match &self.roles[node] {
+                Role::Body { body, .. } => left.extend(body.last()),
+                Role::If {
+                    then, otherwise, ..
+                } => left.extend([*then, *otherwise]),
+                Role::Match { branches, .. } => left.extend(branches),
+                Role::Branch { expression, .. } => left.push(*expression),
+                Role::Name(used) => {
+                    left.push(self.bindings[self.uses[*used].binding].expression);
+                }
+                _ if self.shown_on_the_gpu(node).is_none() => return false,
+                _ => {}
+            }
+        }
+        true
+    }
+
     /// Whether the value here can be that of such a call, behind names, bodies, branches, calls of a
     /// `fn`, operators, cells, loops and lists.
     fn comes_from(&self, tree: &Tree<'_>, node: usize, wanted: impl Fn(&Role) -> bool) -> bool {
@@ -557,7 +586,9 @@ impl Scoped {
                 Role::Body { body, .. } => *body.last().expect("a body has an expression"),
                 Role::If { then, .. } => *then,
                 Role::Prev {
-                    start: Some(start), ..
+                    start: Some(start),
+                    delay: None,
+                    ..
                 } => *start,
                 Role::Operator(_) | Role::Select(_) | Role::Call { .. } if !size => {
                     return self.shown_raster(node).unwrap_or(Dimensions::Unknown);

@@ -1,11 +1,12 @@
 //! WGSL for a kernel. What an operator means is the same as on the CPU (GPU-16); where WGSL alone
 //! would give another `Int`, the text says what the CPU gives.
 
-use fugator::kernel::{Edge, Field, Need, Read, Scalar};
+use fugator::kernel::{Edge, Field, Read, Scalar};
 use fugator::{Head, Op};
 
 use crate::kernel::{self, Kernel, What};
 use crate::lanes::Kind;
+use crate::watch::Watch;
 
 /// How many lanes one workgroup computes; the largest number every device allows by default.
 pub(crate) const WORKGROUP: usize = 256;
@@ -17,6 +18,11 @@ pub(crate) const LARGEST_SIDE: u32 = 1 << 23;
 /// The name of the value of a step.
 pub(crate) fn name(step: usize) -> String {
     format!("s{step}")
+}
+
+/// The name of a state of the loop that begins at a step, by its number.
+pub(crate) fn state(begin: usize, state: usize) -> String {
+    format!("s{begin}_{state}")
 }
 
 /// A value written in the text of the shader, by its bits.
@@ -293,8 +299,11 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
         functions += READING;
     }
     let last = kernel.steps.len() - 1;
+    let raster = kernel.raster.as_ref();
+    let watch = raster.map(|(needs, loops)| Watch::of(kernel, needs, loops));
+    let watch = watch.as_ref();
     for (k, (what, kind)) in kernel.steps.iter().enumerate() {
-        if k != last && kernel.raster.as_ref().is_some_and(|of| of[k].is_empty()) {
+        if k != last && raster.is_some_and(|(needs, _)| needs[k].is_empty()) {
             continue;
         }
         let word = match what {
@@ -305,6 +314,27 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
             What::Same(n) => format!("given[{}]", same_before + n),
             What::Input(n) => format!("given[{inputs}u + {n}u * lanes + lane]"),
             What::Word(word) => word.clone(),
+            What::Loop(first) => {
+                body += &watch.map_or(String::new(), |watch| watch.before(k));
+                for (n, &first) in first.iter().enumerate() {
+                    body += &format!("  var {} = {};\n", state(k, n), name(first));
+                }
+                body += "  loop {\n";
+                continue;
+            }
+            What::While(begin, condition) => {
+                body += &watch.map_or(String::new(), |watch| watch.in_a_round(*begin, k));
+                body += &format!("  if !{} {{ break; }}\n", name(*condition));
+                continue;
+            }
+            What::Next(begin, values) => {
+                body += &watch.map_or(String::new(), |watch| watch.in_a_round(*begin, k));
+                for (n, &value) in values.iter().enumerate() {
+                    body += &format!("  {} = {};\n", state(*begin, n), name(value));
+                }
+                body += "  }\n";
+                continue;
+            }
         };
         let value = match kind {
             Kind::Int => format!("bitcast<i32>({word})"),
@@ -317,9 +347,7 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
         Some(Kind::Bool) => format!("u32({})", name(last)),
         _ => format!("bitcast<u32>({})", name(last)),
     };
-    if let Some(needs) = &kernel.raster {
-        body += &watch(kernel, needs);
-    }
+    body += &watch.map_or(String::new(), Watch::at_the_end);
     format!(
         "@group(0) @binding(0) var<storage, read> given: array<u32>;
 @group(0) @binding(1) var<storage, read_write> result: array<u32>;
@@ -347,47 +375,4 @@ fn compute(
 }}
 "
     )
-}
-
-/// WGSL that says so where a step that a texel needs gives a number that is not finite. Which
-/// texels need a step says a `Bool` for each (`n` and its number), from the last step on: a branch
-/// of an `if` that a texel does not take does not count for it (IF-02).
-fn watch(kernel: &Kernel, needs: &[Vec<Need>]) -> String {
-    let rounds = |k: usize| matches!(kernel.steps[k].0, What::Rounded(_));
-    let last = kernel.steps.len() - 1;
-    if !(0..=last).any(|k| rounds(k) && (k == last || !needs[k].is_empty())) {
-        return String::new();
-    }
-    let mut text = String::from("  var left = false;\n");
-    // The steps that every texel needs.
-    let mut always = vec![false; needs.len()];
-    for (k, of) in needs.iter().enumerate().rev() {
-        always[k] = k == last || of.iter().any(|n| n.under.is_none() && always[n.by]);
-        if of.is_empty() && k != last {
-            continue;
-        }
-        if !always[k] {
-            text += &format!("  var n{k} = false;\n");
-            for need in of {
-                let by = match always[need.by] {
-                    true => String::from("true"),
-                    false => format!("n{}", need.by),
-                };
-                let under = match need.under {
-                    None => String::new(),
-                    Some((condition, true)) => format!(" && {}", name(condition)),
-                    Some((condition, false)) => format!(" && !{}", name(condition)),
-                };
-                text += &format!("  n{k} |= {by}{under};\n");
-            }
-        }
-        if rounds(k) {
-            let needed = match always[k] {
-                true => String::new(),
-                false => format!("n{k} && "),
-            };
-            text += &format!("  left |= {needed}beyond({});\n", name(k));
-        }
-    }
-    text + "  if left { atomicStore(&not_finite, 1u); }\n"
 }

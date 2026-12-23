@@ -140,6 +140,7 @@ impl Checker<'_, '_> {
             Role::Prev {
                 target,
                 start: Some(start),
+                delay: None,
             } => {
                 let back = match target {
                     // A name whose expression is not checked yet may still meet a reader, if the
@@ -154,6 +155,10 @@ impl Checker<'_, '_> {
                 };
                 (back || blurred(*start), loose(*start))
             }
+            // What it reads says nothing of its type.
+            Role::Prev {
+                start: Some(start), ..
+            } => (blurred(*start), loose(*start)),
             Role::With { record, .. } => (blurred(*record), loose(*record)),
             Role::Content { .. } if self.is_unread(id) => (true, true),
             // Their types are written.
@@ -329,9 +334,22 @@ impl Checker<'_, '_> {
                 Role::Prev {
                     target: Target::Expression(back),
                     start: Some(start),
+                    delay: None,
                 } => {
                     meets[*back] = out || blurred[*start];
                     meets[*start] = out || blurred[*back];
+                }
+                Role::Prev {
+                    target,
+                    start,
+                    delay: Some(_),
+                } => {
+                    if let Target::Expression(read) = target {
+                        meets[*read] = false;
+                    }
+                    if let Some(start) = start {
+                        meets[*start] = out;
+                    }
                 }
                 // What an operator gives where a reader stands beside, fixes nothing.
                 Role::Operator(Op::Less | Op::Equal | Op::Not) => {
