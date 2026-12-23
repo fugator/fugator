@@ -75,7 +75,7 @@ Every other program it stops at. In this order:
    expression and start value stops for `rewrites`, as the model is not determined there.
 6. A program of which it lacks no part is checked. It stops where no rule says what the checker
    reports, which only the code of the model says, or where the code of the model says something
-   else than a rule (`src/scope.rs` and `src/check.rs` list the places):
+   else than a rule (the files of `src/scope/` and `src/check/` list the places):
    - `number of findings`: whether there are two findings of a type or one, or whether one follows
      from another (#342);
    - `line of a finding`: a finding whose parts stand in different lines, other than at a `prev`
@@ -159,15 +159,15 @@ src/read.rs           the reader: from the text a tree of leaves and brackets, e
 src/leaf.rs           what a leaf is, by its text
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
 src/part.rs           the reasons to stop: the part a program needs next
-src/scope.rs          names, let, if and the forms of state: the expressions of a program, what each
-                      name means, where the cells are, and the findings that need no types
+src/scope/            the expressions of a program: what each node is, what each name means, where
+                      the state is, and the findings that need no types
 src/hints.rs          the hints of reset-when and every-when (RESET-05, EVERY-15) and of what
                       a fn reads elsewhere (FN-17)
 src/calls.rs          the two hints of reset-when and every-when where a body reaches into calls
 src/op.rs             the eight operators and how many arguments each takes
-src/check.rs          the checker of types, and all findings together
+src/check/            the checker of types, and all findings together
 src/column.rs         columns of values with their masks
-src/compute.rs        one tick: a column for each expression, the instances of the calls and their
+src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells
 src/arithmetic.rs     Int in 32 bits, wrapping
 src/main.rs           fugator run PROGRAM [--ticks N]
@@ -176,8 +176,84 @@ conformance/          the comparison with the model, on whole and on broken prog
                       reasons to stop
 ```
 
+A program goes through `scope`, then `check`, then `compute` for each tick. Each of the three is a
+folder: its `mod.rs` holds what the parts of the language share and the walk over the program,
+which matches the head or the role of a node and calls into the file of its part. A part has the
+same name in all three:
+
+| File | The part | scope | check | compute |
+| --- | --- | --- | --- | --- |
+| `literal.rs` | leaves that are values | | x | x |
+| `operators.rs` | the eight operators | | x | x |
+| `names.rs` | names, `let`, `do` | x | x | x |
+| `branch.rs` | `if` | x | x | x |
+| `state.rs` | `prev` | x | x | x |
+| `renew.rs` | `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)` | x | x | x |
+| `function.rs` | `fn` and the calls of its value | x | x | x |
+| `defop.rs` | definitions, signatures and calls | x | x | x |
+
+Beside them, `scope/purity.rs` finds where state arises over the calls and `scope/eager.rs` which
+bindings are computed though nobody reads them; `check/types.rs` holds the types and
+`check/later.rs` what can only be told once they are known; `compute/instances.rs` holds the
+instances of the calls and `compute/cells.rs` the state between two ticks.
+
 Every tick comes through a recording of what came in (`Recording`), even while nothing but the
 clock comes in, so that a run can be computed again from it (ADR-0053 sentence 5).
+
+## Where a new part of the language goes
+
+A part gets a file of its own in each of the three folders, or a place in one of the files above,
+and one arm in each walk. The arm calls into the file of the part; only what is a single line may
+stand in the arm itself. In this order:
+
+1. `scope/`: `Walk::enter` (`scope/mod.rs`) calls a method that reads the form, gives its node a
+   [`Role`](src/scope/mod.rs) and puts what stands in it on the stack of the walk. A form with a
+   head gets an arm at its head, a literal in square or curly brackets one at its bracket, before
+   the head is asked for. A role holds the numbers of the nodes it needs, so that the other two need
+   not read the form again. What brings state says so with `state_in_a_start` and `state_in_a_fn`,
+   and counts in `scope/eager.rs`; what the hints on `reset-when` and `every-when` reach counts in
+   `src/hints.rs` and `src/calls.rs`.
+2. `check/`: the role in `Checker::node` (`check/mod.rs`) calls `check_…`, which returns what is
+   known of the node; the compiler asks for this arm. A type that is made of others, such as a list
+   or an option, is a new `ShapeKind` in `check/types.rs` with its parts; the walks over types go
+   over the parts and need nothing new. Compare two types with `can_be_one`, never with `==`, which
+   compares their numbers in the table. What depends on types that are not fixed yet is a new
+   `Later`. A type that a signature names is one of `Declared` (`scope/defop.rs`): `Walk::declared`
+   reads it, `lacking_type` and `part_of_type` give up the reason to stop there, and it gets its
+   type in `Checker::of_signature` (`check/defop.rs`).
+3. `compute/`: a node begins once what decides about it is computed (`begin_…`), names what it
+   needs (`needs_of_…`) and is computed (`compute_…`). `begin`, `needs` and `compute` in
+   `compute/mod.rs` get an arm each, as far as the part has something to say there; the compiler
+   does not ask for these. A new kind of value is a variant of `Data` (`src/column.rs`); the
+   compiler asks for it wherever lanes are taken apart, in `src/column.rs` and at `=` in
+   `compute/operators.rs`. What lives from one tick to the next is a map of `Cells`
+   (`compute/cells.rs`), found by instance and place and taken away in `Cells::take_away`. A key
+   that makes several instances of one call goes into `Way`.
+4. `src/part.rs`: the heads that the engine now has leave their reason to stop. What the part still
+   lacks keeps one, and what no rule says gets one with the number of a question (`AGENTS.md`
+   rules 5 and 26); the comment at the top of the file says what it is about.
+5. `conformance/stops.txt`: the line of a reason goes once no compared program needs it, as the
+   comparison then demands (ADR-0054 sentence 7).
+6. `tests/`: a file for the part, with relations every answer keeps and no expected value
+   (`AGENTS.md` rule 30).
+
+A definition on the top level, such as `defrecord`, needs more, as the program may use its names
+before it stands there:
+
+- `Walk::define` (`scope/defop.rs`) reads the definitions before the walk, and `Scoped::main`
+  (`scope/mod.rs`) leaves them out of `main` (TICK-03).
+- A head that a definition of the program makes is asked for in `Walk::enter` where `defined` is,
+  and on the top level a head with a capital letter is a declaration before that (TICK-05).
+- `Declared::of` sees only the name of a type; one that the program defines needs the table of the
+  definitions.
+- A type with a name is a `ShapeKind` that holds the number of its definition, with only that as
+  parts which differs from use to use. So a record that holds a list of itself has no end to reach.
+- A field path gives `E-TYP-11` at every type the engine knows (`check/names.rs`, `check/state.rs`)
+  until the type has fields.
+
+The order in which a walk looks counts where a program has more than one finding or reason to stop,
+as the first reason is the one it stops with. So a change that only moves code leaves the output of
+the comparison as it was, to the byte.
 
 ## Checks
 
