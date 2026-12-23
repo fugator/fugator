@@ -183,11 +183,16 @@ Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch d
   (generate (rel 1.0) (fn [p] (if (gleich l l) 1.0 2.0))))
 ```
 
-Mit einem Wert zu viel vergleicht er nichts ([[FIND-16]]), und eine Funktion trägt nicht, was sie nimmt oder gibt; dort bleibt der andere Fehler allein:
+Mit einem Wert zu viel oder zwei verschiedenen Typen vergleicht er nichts ([[FIND-16]]), und eine Funktion trägt nicht, was sie nimmt oder gibt; dort bleibt der andere Fehler allein:
 
 ```fuga finding=E-AUFRUF-01@2 size=2x1
 (let [s (Some "a")]
   (generate (rel 1.0) (fn [p] (if (= s s s) 1.0 2.0))))
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (= 1 s) 1.0 2.0))))
 ```
 
 ```fuga finding=E-FUNKTION-04@2 size=2x1
@@ -389,7 +394,7 @@ def lines_unbounded(node, facts):
 
 def value_matched(node, facts):
     """The value of the match whose pattern binds the name at this node; None where none does."""
-    values = {branch_place(m, k): as_read(m.items[1], facts) for m in facts.notes.get('matches', []) for k in range(len(m.items) - 2)}
+    values = {branch_place(m, k): as_read(m.items[1], facts) for m in facts.notes.get('matches', []) for k, branch in enumerate(match_parts(m)[1])}
     return next((values[use.binding.place] for use in facts.uses if use.path == node.path and use.binding is not None and use.binding.place in values), None)
 
 

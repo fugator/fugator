@@ -91,8 +91,8 @@ Holt der Körper die Liste mit `match` heraus, ist es dieser eine Fehler und nic
 (let [s (S :xs (Some [1.0 2.0]))]
   (generate (rel 1.0) (fn [p]
     (match s.xs
-      ((Some l) (sum l))
-      ((None) 0.0)))))
+      ((None) 0.0)
+      ((Some l) (sum l))))))
 ```
 
 Steht der `match` außerhalb, liest der Körper kein Feld, sondern die Liste, die der Name im Muster ist:
