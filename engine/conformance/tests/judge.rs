@@ -43,6 +43,13 @@ const VALUES: &[&str] = &[
     "\"7\"",
     "\"π 7.0\"",
     "\"a\\\" 7.0 \\\\ \\n\\r\\t\"",
+    "(nothing)",
+    "now",
+    "tick-dt",
+    "(seconds -2.5)",
+    "(id-of 1)",
+    "(defisland a :tick 240 :out [(e (Events Float))]\n  (let [c (+ (prev c 0.0) 0.1)] (send c -> e)))\n(port a e)",
+    "(defisland a :tick 120 :out [(e (Events String))] (send \"7.0|\" -> e))\n(port a e)",
 ];
 
 /// The first text the engine reports an error at, with the findings as `model.py` writes them.
@@ -138,7 +145,22 @@ fn shown(value: &Option<Value>) -> String {
         Some(Value::Bool(b)) => b.to_string(),
         Some(Value::String(text)) => json(text),
         Some(Value::Keyword(text)) => text.clone(),
+        Some(Value::Unit) => "()".to_string(),
+        Some(Value::ShowTime(units)) => format!("(ShowTime {units})"),
+        Some(Value::Duration(units)) => format!("(Duration {units})"),
+        Some(Value::Id(_)) => "Id".to_string(),
+        Some(Value::Events(values)) => events(values.iter().map(one).collect()),
     }
+}
+
+/// The text of a value that is there.
+fn one(value: &Value) -> String {
+    shown(&Some(value.clone()))
+}
+
+/// Events as `model.py` writes them, from the texts of their values.
+fn events(shown: Vec<String>) -> String {
+    format!("[{}]", shown.join("|"))
 }
 
 /// Texts that show another value, each as near to this one as its kind has one.
@@ -168,6 +190,47 @@ fn others(value: &Option<Value>) -> Vec<String> {
                 text[1..].to_string(),
                 json(text),
             ]
+        }
+        Some(Value::Unit) => vec![
+            "None".to_string(),
+            String::new(),
+            "(())".to_string(),
+            json("()"),
+        ],
+        Some(Value::ShowTime(units)) => vec![
+            format!("(ShowTime {})", units + 1),
+            format!("(ShowTime {})", units - 1),
+            format!("(ShowTime {units}.0)"),
+            format!("(Duration {units})"),
+            units.to_string(),
+        ],
+        Some(Value::Duration(units)) => vec![
+            format!("(Duration {})", units + 1),
+            format!("(Duration {})", -units),
+            format!("(Duration {units}.0)"),
+            format!("(ShowTime {units})"),
+            units.to_string(),
+        ],
+        Some(Value::Id(_)) => vec!["Id2".to_string(), "()".to_string(), json("Id")],
+        Some(Value::Events(values)) => {
+            let texts: Vec<String> = values.iter().map(one).collect();
+            // One event more, one less, the other way round, not as events, and another one among
+            // them.
+            let mut others = vec![
+                events([&texts[..], &["0".to_string()]].concat()),
+                events(texts.iter().skip(1).cloned().collect()),
+                events(texts.iter().rev().cloned().collect()),
+                texts.join("|"),
+                "None".to_string(),
+            ];
+            for (k, value) in values.iter().enumerate() {
+                others.extend(self::others(&Some(value.clone())).into_iter().map(|other| {
+                    let mut texts = texts.clone();
+                    texts[k] = other;
+                    events(texts)
+                }));
+            }
+            others
         }
     };
     others.retain(|other| *other != shown(value));
