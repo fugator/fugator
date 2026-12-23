@@ -201,7 +201,7 @@ def hint_for_sites(facts):
         what = site_where_it_stands(fn, facts, pure)
         if owner is None or what is None:
             continue
-        for call, head in facts.notes.get('calls', []):
-            if head.binding is owner and call.path not in there:
+        for call in calls_through(owner, facts):
+            if call.path not in there:
                 yield hint(call, fn, what)
 ```
