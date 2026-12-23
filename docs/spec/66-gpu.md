@@ -437,7 +437,7 @@ def type_readback(node, t):
     list there its elements. An Image, which a texture gives (GPU-51), the model does not know."""
     g, start, options = readback_parts(node)
     got = type_of(g, t)
-    rest = {a.path: type_of(a, t) for a in node.items[2:] if a is not start}     # a keyword has the type Keyword (TYPE-19)
+    rest = {a.path: type_of(a, t) for a in node.items[3:] if a is not start}     # a keyword has the type Keyword (TYPE-19)
     scale = (options or {}).get(':scale')
     if scale is not None:
         t.expect(FLOAT, rest[scale.path], scale, 'die Zahl hinter :scale')

@@ -38,6 +38,12 @@ Schreibt das Programm in die Zelle nur sie selbst, hält sie ihren Startwert:
   r)
 ```
 
+Ein Name darin, den der Prüfer nicht kennt, hält an wie überall:
+
+```fuga finding=E-GROESSE-03@1 open=library
+(prev x 1.0 :resize :keep)
+```
+
 ## Modell
 
 Der Prüfer und das Modell lesen ein `prev` mit `:resize` als das `prev` ohne die Angabe, an derselben Stelle, und merken sich, wo `:resize` steht. Ein Wert hinter `:resize`, der kein Keyword ist, wird gelesen wie jeder Ausdruck.

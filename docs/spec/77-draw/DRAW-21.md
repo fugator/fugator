@@ -94,7 +94,4 @@ def eval_draw(node, env, run):
             for triangle in triangles([placed_vertex(v, i, options, run, node) for v in g.vertices]):
                 paint(canvas, view, [triangle_part(triangle, i, view, canvas, options, run, node)])
     return finished(canvas)
-
-
-GPU_HEADS.add('draw')        # with :depth true too: the depth and the colour lie on the GPU
 ```

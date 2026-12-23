@@ -127,6 +127,10 @@ def raster_made(size, texel, node, t):
 (rel 1.0 2.0)
 ```
 
+```fuga finding=E-AUFRUF-01@1 size=2x1
+(generate (rel 1.0))
+```
+
 ```fuga clean open=raster-signatures
 (sample (generate (rel 1.0) (fn [p] 1.0)) 0.5 :wrap true)
 ```
@@ -647,9 +651,6 @@ def in_uncalled_defop(node, facts):
             and not any(lies_in(node.path, place) for place in main_reach(facts)))
 
 
-GPU_HEADS = set()         # heads whose value lies on the GPU also where the text shows no raster in it (77-draw)
-
-
 def head_sizes(facts):
     """What stands behind :size at the head of each island."""
     heads = [island_head(node) for node in facts.notes.get('islands', [])]
@@ -664,12 +665,21 @@ def rasters_in_islands(facts):
     for _, places in island_reach(facts):
         found = [n for n in calls_of(facts, lambda head: True) if any(lies_in(n.path, place) for place in places)
                  and not any(lies_in(n.path, value.path) for value in head_sizes(facts))
-                 and (built_in(n, facts) in ('rel', 'readback') or built_in(n, facts) in GPU_HEADS or shown(n, facts) is not None)]
+                 and (built_in(n, facts) in ('rel', 'readback') or shown(n, facts) is not None or is_layers(final_type(n, typing(facts))))]
         if found:
             leave_open(facts, 'island-rasters', f'eine Island außer main oder der :default eines Control erreicht in Zeile {found[0].line} (rel k), einen Wert auf der GPU oder readback')
 
 
 AFTER.append(rasters_in_islands)
+```
+
+Auch was `draw` mit `:depth true` gibt, liegt auf der GPU ([[DRAW-51]]):
+
+```fuga clean open=island-rasters size=2x1
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (let [d (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth true :fragment (fn [p i] (rgb 1.0 1.0 1.0)))]
+    (send 1 -> n)))
+(port a n)
 ```
 
 ## Raster in den Formen der anderen Kapitel

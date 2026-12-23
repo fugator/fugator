@@ -89,7 +89,4 @@ def eval_strokes(node, env, run):
         for group in by_id(instances_in_order(elements(xs, node), options, run, node), options, run, node):
             paint(canvas, view, [stroke_part(s, view, canvas, options, run, node) for s in group])
     return finished(canvas)
-
-
-GPU_HEADS.add('draw-strokes')
 ```

@@ -36,7 +36,7 @@ Ein Wert auf der GPU ist keine Sammlung:
 (bounded (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 5)
 ```
 
-Was `bounded` aus Events macht, sagt kein entschiedener Text (Kasten `signatures` in [[20-expressions]]). Den Typ von `merge` kennt der Prüfer nicht, und das Modell hält beim Rechnen an:
+Was `bounded` aus Events macht, sagt kein entschiedener Text (Kasten `signatures` in [[20-expressions]]). Den Typ von `merge` kennt der Prüfer nicht, und das Modell hält an, denn er änderte hier etwas ([[61-ports]]):
 
 ```fuga clean open=signatures
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
@@ -49,6 +49,5 @@ Was `bounded` aus Events macht, sagt kein entschiedener Text (Kasten `signatures
 @form('bounded')
 def eval_bounded(node, env, run):
     xs, n = [evaluate(a, env, run) for a in call_parts(node)[0]]
-    no_events(xs, f'bounded in Zeile {node.line}')
     return Items(elements(xs, node)[:bound(n)])
 ```

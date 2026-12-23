@@ -118,6 +118,35 @@ Auch die Records der Bibliothek sind Texel-Typen, wenn ihre Felder es sind ([[RA
   (project a (pose)))
 ```
 
+Ein `fn`, den noch niemand benutzt, hat keine Gestalt ([[FN-08]]), und sein Parameter kann ein Raster sein, also auch, was ein gelifteter Name aus ihm rechnet:
+
+```fuga clean value=1 size=2x1
+(let [f (fn [r] (texel (sin r) (ivec2 0 0)))]
+  1)
+```
+
+```fuga clean value=1 size=2x1
+(let [f (fn [r] (+ (mean (sin r) :else 0.0) 1))]
+  1)
+```
+
+```fuga clean value=1 size=2x1
+(let [f (fn [r] (if true (sin r) (fill (rel 1.0) 1.0)))]
+  1)
+```
+
+Kleiner als ein Raster, das schon dabei ist, wird das Ergebnis nicht ([[RASTER-26]]), größer schon:
+
+```fuga finding=E-TYP-09@1 size=2x1
+(let [f (fn [r] (if true (+ (sin r) (fill (vox 2 1 1) 1.0)) (fill (rel 1.0) 1.0)))]
+  1)
+```
+
+```fuga clean value=1 size=2x1
+(let [f (fn [r] (if true (+ (sin r) (fill (rel 1.0) 1.0)) (fill (vox 2 1 1) 1.0)))]
+  1)
+```
+
 ## Modell
 
 ```python

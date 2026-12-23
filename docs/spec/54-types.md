@@ -686,8 +686,10 @@ def per_texel(result, args, node, t):
     t.lifts.append((node, items))
 
     def check():
-        widest = max((shape(a) for a in args), key=(('',) + RASTERS).index)
-        t.becomes(Con(widest, (result,)) if widest else result, out, node)
+        rank = ('', None, *RASTERS).index
+        widest = max((shape(a) for a in args), key=rank)
+        if rank(shape(out)) <= rank(widest) or not any(seen(a, t) == ANY for a in args):    # a hole may be a wider raster
+            t.becomes(Con(widest, (result,)) if widest else result, out, node)
     t.soon(check, lambda: all(shape(a) is not None for a in args))
     return out
 
@@ -904,9 +906,9 @@ def still_open(path, typ, t):
 def one_value(t):
     """What nothing has shown to be a raster is one value of the CPU. A parameter of a fn that nobody uses stays either:
     no call says what it is, and nothing more follows from it."""
-    idle = [resolved(own) for b, own in t.own.items() if any(lies_in(b.place, place) for place in t.exempt)]
+    idle = [v for path, typ in t.types.items() if any(lies_in(path, place) for place in t.exempt) for v in open_vars(typ) if v.texel]
     for v in idle:
-        if isinstance(v, Var) and v.texel:
+        if resolved(v) is v:
             bind(v, 'to', ANY, t.trail)
     waiting(t)
     for v in [v for typ in t.types.values() for v in open_vars(typ) if v.texel]:

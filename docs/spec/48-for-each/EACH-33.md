@@ -69,3 +69,15 @@ Von einem Gerät hält das Modell an der Quelle an, denn `stift` ist keine Islan
 ```
 
 Den Code trägt [[73-library]], denn der Prüfer der Typen steht erst in [[54-types]].
+
+Mit einem Argument ist es dieses, und auch hier hält das Modell an, wo sein Typ etwas ändert ([[73-library]]):
+
+```fuga clean value=[]
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(merge (port takt e))
+```
+
+```fuga clean open=signatures
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (merge (port takt e) (port takt e))] (sqrt x))
+```

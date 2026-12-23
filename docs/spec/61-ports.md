@@ -163,6 +163,15 @@ Mit `:read :all` hat jedes Event diesen Typ, und ein Event eines Triggers ist `(
 (for-each [e (port show los)] (+ e 1))
 ```
 
+Auch neben einer Island mit einem Eingang und einem Leser ihres Ausgangs liest der Prüfer das Control zweimal:
+
+```fuga clean open=NR-137
+(Control tempo :default 0.5)
+(send 0.5 -> m)
+(defisland a :tick 60 :in [(m Float :from main :init 0.5)] :out [(n Bool :init false)]
+  (send (< m 1.0) -> n))
+(+ (control tempo) (if (port a n) 1 2))
+```
 
 Liest ein Leser einen Ausgang einer Island des Programms, haben, was er liest, und sein `:init` den Typ des Ports ([[PORT-17]]). Sonst liest der Prüfer der Typen das `:init` eines Lesers wie jeden Ausdruck, auch an einem `control`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
 
