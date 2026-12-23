@@ -263,3 +263,21 @@ fn a_method_over_a_port_is_the_same_or_none() {
         }
     }
 }
+
+/// IFACE-11, PORT-25: where the other arguments say which instance a method takes, it gives with a
+/// Control what it gives with the value of that Control.
+#[test]
+fn a_method_takes_the_value_of_a_control() {
+    let program = |weight: &str| {
+        format!(
+            "(defrecord P (a Float) (b Int)) (Control c :default 0.25)\n\
+             (definterface Z [t] (z [(x t) (y t) (w Float)] -> t))\n\
+             (instance Z Float (z [x y w] (+ x (* w (- y x)))))\n\
+             (instance Z P (z [x y w] (with x :a (z x.a y.a w))))\n\
+             (let [p (P :a 1.0 :b 2) q (with p :a 3.0) w {weight} r (z p q w)] (z r q {weight}))"
+        )
+    };
+    let read = values(&program("(control c)"));
+    assert!(read.is_some());
+    assert_eq!(read, values(&program("0.25")));
+}

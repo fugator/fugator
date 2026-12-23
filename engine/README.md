@@ -190,9 +190,10 @@ Every other program it stops at. In this order:
    - `type at a port`: what a port reads has the type of the port (PORT-17), but the model of
      `spec-commit` does not know it when it checks, so it finds an error only where a tick
      computes it, or not at all. The engine stops where the types of the ports would show an error
-     or make another number of a literal, where only they say which instance a method takes, and
-     where a Control without a `:default` gets a value of another type than its first reader has
-     under `:init`. #356 and #388 bring the types and the answers of Johannes on them;
+     or make another number of a literal, where a method may meet a reader before anything else says
+     which instance it takes (`check/hidden.rs`), as in `(let [x 1.0] (m x (control d)))`, and where
+     a Control without a `:default` gets a value of another type than its first reader has under
+     `:init`. #356 and #388 bring the types and the answers of Johannes on them;
    - `function as a message`: a `send` whose value is a function, for which no rule gives a
      finding (#434);
    - `more findings than the engine counts`: more than 10 000 findings of states in start values
@@ -322,8 +323,9 @@ same name in all three:
 
 Beside them, `scope/purity.rs` finds where state arises over the calls and `scope/eager.rs` which
 bindings are computed though nobody reads them; `check/types.rs` holds the types and
-`check/later.rs` what can only be told once they are known; `compute/instances.rs` holds the
-instances of the calls and `compute/cells.rs` the state between two ticks.
+`check/later.rs` what can only be told once they are known, `check/hidden.rs` what the model does not
+see of them beside a reader of a port; `compute/instances.rs` holds the instances of the calls and
+`compute/cells.rs` the state between two ticks.
 
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
 says happens at the Controls, triggers and open inputs, so that a run can be computed again from it

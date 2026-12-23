@@ -13,15 +13,15 @@ use std::collections::HashSet;
 use super::later::Later;
 use super::types::{Number, Type};
 use super::{Checker, NUMBER_OF_FINDINGS, Node};
-use crate::effect::Goal;
-use crate::scope::{Declared, RECORD_FINDINGS, Role};
+use crate::port::TYPE_AT_A_PORT;
+use crate::scope::{Declared, RECORD_FINDINGS};
 
 /// What the type variables of a signature stand for at one use of it.
 #[derive(Default)]
 pub(super) struct Fresh {
     /// The first of the variables, which stand in a row.
     first: usize,
-    types: Vec<Type>,
+    pub(super) types: Vec<Type>,
     /// What is known of the first argument that has the type of the variable, with what holds of
     /// the others too.
     from: Vec<Option<Node>>,
@@ -93,6 +93,7 @@ impl Checker<'_, '_> {
         let before = self.faults.len();
         let mut fixed = Vec::new();
         let mut asked = false;
+        let mut hidden = self.is_unseen(id);
         for (variable, &t) in of.variables.clone().zip(types) {
             let t = self.types.now(t);
             let is_function = self.types.is_function(t);
@@ -105,13 +106,16 @@ impl Checker<'_, '_> {
             if matches!(t, Type::Var(_)) && !named.into_iter().any(|of| of.holds(variable)) {
                 self.unstated(RECORD_FINDINGS);
             }
+            hidden |= !needs.is_empty() && self.is_a_literal_beside_a_reader(id, t);
             for &interface in needs {
                 self.needed(line, interface, t);
             }
-            let hidden = !needs.is_empty()
-                && (self.unseen.contains(&id) || self.is_open_beside_a_reader(id, t));
-            let of = self.as_declared(t).filter(|_| !hidden);
+            let of = self.as_declared(t).filter(|_| !hidden || needs.is_empty());
             fixed.push(of.unwrap_or(Declared::Untyped));
+        }
+        // The model misses no instance for a type that it does not see.
+        if hidden && self.faults.len() > before {
+            self.unstated(TYPE_AT_A_PORT);
         }
         // What follows from a call whose arguments do not fit, no rule says.
         if !fit && self.faults.len() > before {
@@ -129,31 +133,6 @@ impl Checker<'_, '_> {
             }
         }
         self.fixed.insert(id, fixed);
-    }
-
-    /// Whether only literals without a point say the type `t` of a use at `id`, while the checker does
-    /// not know the types of ports and a reader of one may stand beside them: then the model does
-    /// not see the type either.
-    fn is_open_beside_a_reader(&mut self, id: usize, t: Type) -> bool {
-        let Type::Number(group) = t else {
-            return false;
-        };
-        if self.ports.is_some() || self.numbers.kind(group).is_some() {
-            return false;
-        }
-        let tops = self.tree.tops();
-        let top = tops[tops.partition_point(|&top| top <= id) - 1];
-        let mut roles = self.scoped.roles[top..self.scoped.ends[top]].iter();
-        roles.any(|role| {
-            matches!(
-                role,
-                Role::Read(_)
-                    | Role::Send {
-                        goal: Goal::Main(_),
-                        ..
-                    }
-            )
-        })
     }
 
     /// Whether a type has an instance of an interface that a use needs: else `E-TYP-12` at the use,

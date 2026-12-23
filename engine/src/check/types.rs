@@ -138,6 +138,11 @@ impl Types {
         at
     }
 
+    /// The types that a type is made of.
+    pub(super) fn parts(&self, shape: usize) -> &[Type] {
+        &self.shapes[shape].parts
+    }
+
     /// The variables that nothing has fixed and that lie in the type.
     pub(super) fn open(&mut self, t: Type, seen: &mut HashSet<usize>, out: &mut Vec<usize>) {
         let mut todo = vec![t];

@@ -61,6 +61,7 @@ mod branch;
 mod defop;
 mod effect;
 mod function;
+mod hidden;
 mod identity;
 mod interface;
 mod island;
@@ -86,6 +87,7 @@ use crate::read::{Item, Tree};
 use crate::scope::{CIRCLE, Declared, FN_FINDINGS, NAMES, RECORD_FINDINGS, Role, Scoped};
 use effect::Sent;
 use function::Functions;
+use hidden::Hidden;
 use later::Later;
 use renew::RENEWED_CODE;
 use types::{MOST_VISITED, Number, Numbers, Type, Types};
@@ -268,9 +270,8 @@ struct Checker<'t, 'a> {
     pointless: Vec<(usize, &'a str, usize)>,
     floats: Vec<bool>,
     fixed: HashMap<usize, Vec<Declared>>,
-    /// The calls with an argument for a type variable of which the checker does not know the type of
-    /// a port.
-    unseen: HashSet<usize>,
+    /// What the model does not see while the types of the ports are not known.
+    hidden: Hidden,
     /// The type variables whose definition lacks an interface in its `:where`, each with that
     /// interface.
     missing: HashSet<(usize, Option<usize>)>,
@@ -327,7 +328,10 @@ fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]
         pointless: Vec::new(),
         floats: vec![false; tree.nodes().len()],
         fixed: HashMap::new(),
-        unseen: HashSet::new(),
+        hidden: match ports {
+            Some(_) => Hidden::default(),
+            None => Hidden::new(scoped),
+        },
         missing: HashSet::new(),
         findings: scoped.findings.clone(),
         faults: Vec::new(),
@@ -374,6 +378,7 @@ impl Checker<'_, '_> {
             }
             node.flawed |= self.faults.len() > before;
             self.known[id] = node;
+            self.note_hidden(id);
             self.written_in_a_fn(id);
             if self.faults.len() > before || !self.torn.is_empty() {
                 // Where two uses of a parameter meet in a finding, it may be the one of two uses
@@ -492,6 +497,7 @@ impl Checker<'_, '_> {
         self.two_starts();
         self.calls_in_starts();
         self.written_at_last();
+        self.meet_readers();
         let before = self.faults.len();
         self.solve();
         self.lost_results();

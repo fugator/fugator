@@ -20,6 +20,9 @@ impl<'t> Checker<'t, '_> {
             params.push(self.of_signature(of, &fresh));
         }
         let result = self.of_signature(&of.result, &fresh);
+        if self.is_beside_a_reader(id) {
+            self.hidden.unseen.insert(id);
+        }
         self.ask_at_last(id, defop, fresh, true);
         Node {
             given: Given::Typed(self.types.function(&params, result)),
@@ -68,11 +71,14 @@ impl<'t> Checker<'t, '_> {
             args.iter().all(|&k| defaulted(k) || self.line(k) == line) && within(names, line);
         let mut fresh = self.fresh(id, defop);
         let mut fits = args.len() == of.params.len();
+        let mut hidden = false;
+        let mut open = self.open_beside_a_reader(id, defop);
         if fits {
             for ((&arg, &k), declared) in given.iter().zip(args).zip(&of.types) {
                 if defaulted(k) {
                     continue;
                 }
+                hidden |= self.meets(id, &mut open, (defop, declared), k);
                 self.follows(arg, declared);
                 let wanted = self.wanted(declared, &fresh);
                 let before = (self.faults.len(), self.torn.len());
@@ -91,20 +97,17 @@ impl<'t> Checker<'t, '_> {
                 }
                 // An argument that a finding touches may still say what the variable stands for;
                 // what follows from that, no rule says ([`Checker::stands`]). One that only holds a
-                // reader of a port says nothing while the checker does not know the types of ports.
+                // reader of a port says nothing while the checker does not know the types of ports,
+                // and fits.
                 let unseen =
                     self.ports.is_none() && !self.scoped.outside.reads.is_empty() && !arg.flawed;
-                if let (Declared::Variable(_), Given::Spoiled(_), true) =
-                    (declared, arg.given, unseen)
-                {
-                    self.unseen.insert(id);
-                }
                 if let (Declared::Variable(_), Given::Spoiled(Some(of)), Some(wanted), false) =
                     (declared, arg.given, wanted.given.any_type(), unseen)
                 {
                     self.unify(of, wanted);
                 }
-                fits &= fitted;
+                let reader = unseen && self.is_from_a_reader(k);
+                fits &= fitted || reader && matches!(arg.given, Given::Spoiled(_));
                 if !fitted && self.functions.used_again(self.scoped, k) {
                     self.unstated(FN_FINDINGS);
                 }
@@ -168,9 +171,10 @@ impl<'t> Checker<'t, '_> {
         node.names = names;
         node.outer = given.iter().fold(usize::MAX, |all, arg| all.min(arg.outer));
         node.chained = given.iter().any(|arg| arg.deep || arg.chained);
-        if !fits {
+        if !fits || hidden {
             node.given = Given::Spoiled(node.given.any_type());
         }
+        self.wait_for_the_rest(id, defop, &open);
         self.ask_at_last(id, defop, fresh, fits);
         node
     }

@@ -221,7 +221,7 @@ impl Checker<'_, '_> {
             && self.known[leaf].given == Given::Spoiled(None)
     }
 
-    fn expression_of(&self, branch: usize) -> usize {
+    pub(super) fn expression_of(&self, branch: usize) -> usize {
         match self.scoped.roles[branch] {
             Role::Branch { expression, .. } => expression,
             _ => unreachable!("a branch"),
