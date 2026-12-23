@@ -155,7 +155,14 @@ Neben einer Liste ist ein Raster falsch, denn eine Liste ist kein Texel, und wir
 ```
 
 ```fuga clean value=1 size=2x1
-(let [f (fn [r] (lerp 2 r (fill (rel 1.0) 1.0)))]
+(let [f (fn [r] (lerp 2.0 r (fill (rel 1.0) 1.0)))]
+  1)
+```
+
+Was von den Texeln feststeht, bleibt, und eine Zahl ohne Punkt ist auch hier ein `Int` ([[NUM-08]], [[FADE-20]]):
+
+```fuga finding=E-TYP-12@1 size=2x1
+(let [f (fn [r] (lerp 2 r 0.5))]
   1)
 ```
 
@@ -165,6 +172,19 @@ Der Gebrauch von `r` sagt, dass es ein Raster aus `Float` ist oder ein `Float`; 
 (let [a (fill (rel 1.0) 1.0)
       f (fn [r] (= r (pow r 2.0)))]
   (f (f a)))
+```
+
+Ist schon ein Raster dabei, steht fest, dass eines herauskommt, und der Mittelwert über `Bool` ist ein Befund ([[RASTER-84]]); wo auch der Parameter selbst dasteht, bleibt es offen:
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [a (fill (rel 1.0) 1.0)
+      f (fn [r] (mean (= r a) :else 2))]
+  1)
+```
+
+```fuga clean value=1 size=2x1
+(let [f (fn [r c] (texel (if c r (sin r)) (ivec2 0 0)))]
+  1)
 ```
 
 ## Modell

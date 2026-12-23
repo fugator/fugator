@@ -230,6 +230,7 @@ class Typing:
     main: object = None                                     # the type of the value of main
     given: dict = field(default_factory=dict)               # path -> what a call of a name of the library sees of the type there while it is typed (chapter 86)
     lifts: list = field(default_factory=list)               # (the call, its arguments) for each call that a raster may lift (lifted)
+    lifted: list = field(default_factory=list)              # what such a call gives where its arguments did not say it at once (per_texel)
     sides: list = field(default_factory=list)               # (node, text, code) for each place where a (GpuValue T) met a T (expect); what is wrong with it, chapter 66 says
     unplaced: list = field(default_factory=list)            # the expressions whose place expects nothing (each_alone, miscalled)
     unseen: list = field(default_factory=list)              # the bindings with a use that is like a hole (of_name)
@@ -683,11 +684,14 @@ def per_texel(result, args, node, t):
     out = t.var(node.line, left=WAITS)
     out.texel = result
     t.lifts.append((node, items))
+    t.lifted.append(out)
 
     def check():
         rank = ('', None, *RASTERS).index
         widest = max((shape(a) for a in args), key=rank)
-        if rank(shape(out)) <= rank(widest) or not any(seen(a, t) == ANY for a in args):    # a hole may be a wider raster
+        if any(seen(a, t) == ANY for a in args) and (not widest or rank(shape(out)) > rank(widest)):
+            one_or_the_other(out, t)                      # a hole may be a raster, and a wider one than those beside it
+        else:
             t.becomes(Con(widest, (result,)) if widest else result, out, node)
     t.soon(check, lambda: all(shape(a) is not None for a in args))
     return out
@@ -902,14 +906,21 @@ def still_open(path, typ, t):
                 t.report('E-TYP-01', left_open(v, t), 'nichts legt den Typ fest')
 
 
+def one_or_the_other(typ, t):
+    """Whether this is a raster nothing will say: any type fits it, and what is known of its texels stays."""
+    if isinstance(resolved(typ), Var):
+        bind(resolved(typ), 'to', ANY, t.trail)
+
+
 def one_value(t):
     """What nothing has shown to be a raster is one value of the CPU. A parameter of a fn that nobody uses stays either:
     no call says what it is, and nothing more follows from it."""
-    idle = [v for path, typ in t.types.items() if any(lies_in(path, place) for place in t.exempt) for v in open_vars(typ) if v.texel]
-    for v in idle:
-        if resolved(v) is v:
-            bind(v, 'to', ANY, t.trail)
-    waiting(t)
+    for later in t.lifted, []:                            # what a lifted call gives follows from its arguments, where they say it
+        idle = [v for path, typ in t.types.items() if any(lies_in(path, place) for place in t.exempt) for v in open_vars(typ) if v.texel]
+        for v in idle:
+            if not any(resolved(out) is v for out in later):
+                one_or_the_other(v, t)
+        waiting(t)
     for v in [v for typ in t.types.values() for v in open_vars(typ) if v.texel]:
         if resolved(v) is v:
             unify(v, v.texel, t.trail)
