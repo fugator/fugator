@@ -48,7 +48,7 @@ def tree(values, combine):
 def added(head, vs):
     """The sum of these elements, which have one type (COLL-05). Where the checker does not see it (p), + compares
     what it adds; only a number beside a vector, which + takes, is no list (COLL-71)."""
-    if len({type(v) in INSIDE for v in vs}) > 1:
+    if any(type(v) in INSIDE for v in vs) and not all(type(v) in INSIDE for v in vs):
         not_modelled('raster-signatures', f'{head} über ' + ' und '.join(show_value(v) for v in vs))
     return tree(vs, lambda a, b: apply_operator('+', [a, b]))
 
