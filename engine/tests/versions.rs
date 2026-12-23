@@ -106,6 +106,154 @@ fn a_new_cell_begins_as_at_the_start() {
     }
 }
 
+/// The definitions that [`ALIKE`] uses, and those of the patterns below.
+const DEFINED: &str = "(defenum Weg (Halt) (Geh Int))\n(defenum Eingang (Stift Float) (Bote Weg))\n\
+                       (defop zaehle [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))\n";
+
+/// Forms with state that the spot does not tell apart where two of them stand side by side: a `let`, an
+/// `if`, a `match`, an `xfade`, the bit of a branch, a `prev` and an `every-when` without a name, and the
+/// call of an operator. `t` counts the ticks, and a swap changes the number at `#`.
+const ALIKE: &[&str] = &[
+    "(let [n (+ (prev n 0) #)] n)",
+    "(let [n (+ (prev n 0) 1) k (* n #)] (+ n k))",
+    "(if (< 0 #) (let [n (+ (prev n 0) #)] n) 5)",
+    "(if (< 0 #) (if (entered?) (* 100 #) 7) 1)",
+    "(match (Geh #) ((Geh k) (let [n (+ (prev n 0) k)] n)) ((Halt) 0))",
+    "(int (xfade (Geh #) ((Geh _) (let [n (+ (prev n 0.0) (float #))] n)) ((Halt) 0.0)))",
+    "(prev (* t #) 0)",
+    "(every-when (= (mod t #) 0) (* t t))",
+    "(zaehle #)",
+];
+
+fn numbers(text: &str) -> Vec<i32> {
+    let number = |tick: &Tick| match tick.value {
+        Some(Value::Int(n)) => n,
+        ref other => panic!("{text}: {other:?}"),
+    };
+    ticks(text).iter().map(number).collect()
+}
+
+/// A swap at tick 4 between two programs with these expressions as the arguments of one `+`.
+fn swapped([old, new]: [&[String]; 2]) -> Vec<i32> {
+    let version = |of: &[String]| {
+        let sum = of.join(" ");
+        format!("{DEFINED}(let [t (+ (prev t 0) 1)] (+ 0 {sum} 0))")
+    };
+    numbers(&format!(
+        "{}\n;; === swap 4\n{}",
+        version(old),
+        version(new)
+    ))
+}
+
+/// SWAP-05, SWAP-19, SWAP-20: forms of one kind, and the state in them, go in their order where a swap
+/// changes only numbers in them, and one that the swap adds after them begins. So their sum is that of each
+/// alone.
+#[test]
+fn forms_that_look_alike_go_in_their_order() {
+    for form in ALIKE {
+        let with = |n: i32| form.replace('#', &n.to_string());
+        let old = [with(2), with(3)];
+        let new = [with(3), with(5), with(4)];
+        let alone = [
+            swapped([&old[..1], &new[..1]]),
+            swapped([&old[1..], &new[1..2]]),
+            swapped([&[], &new[2..]]),
+        ];
+        for count in [2, 3] {
+            let given = swapped([&old, &new[..count]]);
+            for (at, of) in given.into_iter().enumerate() {
+                let sum: i32 = alone[..count].iter().map(|alone| alone[at]).sum();
+                assert_eq!(of, sum, "{form}, {count}, tick {at}");
+            }
+        }
+    }
+}
+
+/// SWAP-04 to SWAP-06, SWAP-08, SWAP-19, SWAP-20: two forms that change places keep their state, whether their
+/// kind tells them apart or only their code does.
+#[test]
+fn forms_keep_their_state_when_they_change_places() {
+    let with = |form: &str| form.replace('#', "3");
+    let changed = ALIKE
+        .iter()
+        .map(|form| with(form).replacen("(+ ", "(+ 1 ", 1));
+    let changed: Vec<String> = changed.collect();
+    for (k, form) in ALIKE.iter().enumerate() {
+        for other in ALIKE
+            .iter()
+            .map(|form| with(form))
+            .chain(changed[k..=k].to_vec())
+        {
+            let old = [with(form), other];
+            let new = [old[1].clone(), old[0].clone()];
+            assert_eq!(swapped([&old, &new]), swapped([&old, &old]), "{old:?}");
+        }
+    }
+}
+
+/// SWAP-02, SWAP-09, SWAP-20 to SWAP-23: what a branch is called does not depend on the names in its pattern
+/// nor on the branches beside it, and an expression at `_` lies where it would lie without a binding. So a
+/// swap between two of these goes on as if there had been none.
+#[test]
+fn what_does_not_name_a_spot_may_change() {
+    let state = "(let [n (+ (prev n 0) 1)] n)";
+    let saved = "(let [n (+ (prev n 0) 1)] (Save s n))";
+    let same = [
+        vec![
+            format!("(match (Bote (Geh 2)) ((Bote (Geh k)) {state}) (_ 0))"),
+            format!(
+                "(match (Bote (Geh 2)) ((Bote (Halt)) 5) ((Bote (Geh wert)) {state}) (rest 0))"
+            ),
+            format!(
+                "(match (Bote (Geh 2)) ((Stift x) 5) ((Bote (Geh _)) {state}) ((Bote (Halt)) 1))"
+            ),
+        ],
+        vec![
+            format!("(match (Bote (Halt)) ((Stift x) 0) (rest {state}))"),
+            format!("(match (Bote (Halt)) ((Stift _) 0) (_ {state}))"),
+            format!("(match (Bote (Halt)) ((Stift _) 0) ((Bote (Geh k)) k) (anderes {state}))"),
+        ],
+        vec![
+            format!("(xfade (Bote (Geh 2)) ((Bote (Geh k)) (float {state})) (_ 0.0))"),
+            format!(
+                "(xfade (Bote (Geh 2)) ((Bote (Halt)) 5.0) ((Bote (Geh _)) (float {state})) (_ 0.0))"
+            ),
+        ],
+        vec![
+            format!("(let [u 1 _ {saved}] (stored s))"),
+            format!("(let [u 1] {saved} (stored s))"),
+            format!("(let [u 1 _ 7 _ {saved}] (stored s))"),
+        ],
+    ];
+    for programs in same {
+        let whole = |of: &String| format!("(Stored s :type Int :else 0)\n{DEFINED}{of}");
+        let plain = ticks(&whole(&programs[0]));
+        for old in &programs {
+            for new in &programs {
+                let block = format!("{}\n;; === swap 4\n{}", whole(old), whole(new));
+                assert_eq!(ticks(&block), plain, "{block}");
+            }
+        }
+    }
+}
+
+/// EVERY-16, SWAP-02: an `every-when` with a body that a swap changes runs once in the tick of the swap, and
+/// so holds what the new version would have held; one that has not changed goes on holding.
+#[test]
+fn a_changed_body_runs_with_the_swap() {
+    let version = |n: i32| format!("(let [h (every-when (entered?) (* 3 {n})) k {n}] h)");
+    let plain = [numbers(&version(5)), numbers(&version(7))];
+    for k in [1, 4, 8] {
+        let given = numbers(&format!("{}\n;; === swap {k}\n{}", version(5), version(7)));
+        assert_eq!(given[..k], plain[0][..k], "{k}");
+        assert_eq!(given[k..], plain[1][k..], "{k}");
+        let other = version(5).replace("k 5", "k 7");
+        let given = numbers(&format!("{}\n;; === swap {k}\n{other}", version(5)));
+        assert_eq!(given, plain[0], "{k}");
+    }
+}
+
 /// STORE-21, ADR-0076: after a restart the program runs as at its first start, whether its text is
 /// written again or not.
 #[test]

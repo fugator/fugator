@@ -184,11 +184,6 @@ pub(crate) struct Output {
 }
 
 impl Output {
-    /// The type of its values, where the head of an island names it.
-    fn element(&self) -> Element {
-        self.declared.as_ref().map_or(Element::Other, Element::of)
-    }
-
     pub(crate) fn new(owner: Owner, name: &str) -> Output {
         Output {
             owner,
@@ -435,12 +430,12 @@ impl Post {
                     };
                     let nodes = entry(old, a).zip(entry(new, b)).map(|(a, b)| [a, b]);
                     if let Some([a, b]) = nodes {
-                        let same = sides[0].tree.text(a) == sides[1].tree.text(b);
-                        if !same || from.events != to.events {
-                            return Err(SHAPES);
-                        }
-                        if is_defined_alike(sides, [from, to].map(Output::element)) {
-                            continue;
+                        let same = sides[0].tree.text(a) == sides[1].tree.text(b)
+                            && from.events == to.events
+                            && sides[0].definitions_in(a) == sides[1].definitions_in(b);
+                        match same {
+                            true => continue,
+                            false => return Err(SHAPES),
                         }
                     }
                     None
@@ -487,19 +482,6 @@ impl Post {
     /// The last message that a run holds of an output.
     pub(crate) fn last(&self, output: usize) -> Option<&Value> {
         self.letters[output].back().map(|letter| &letter.value)
-    }
-}
-
-/// Whether two types of ports with one name are defined alike.
-fn is_defined_alike(sides: [Side<'_>; 2], [old, new]: [Element; 2]) -> bool {
-    match (old, new) {
-        (Element::Defined(a), Element::Defined(b)) => {
-            sides[0].definitions(&[a]) == sides[1].definitions(&[b])
-        }
-        (Element::Other | Element::Defined(_), _) | (_, Element::Other | Element::Defined(_)) => {
-            false
-        }
-        _ => true,
     }
 }
 

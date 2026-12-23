@@ -12,7 +12,7 @@ use crate::module::Unseen;
 use crate::sign::Calls;
 
 /// The three kinds of brackets (READ-01).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Bracket {
     /// `( … )`, a call.
     Round,

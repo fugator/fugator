@@ -489,11 +489,6 @@ impl Types {
         self.find(t, |types, t| types.is_any(t))
     }
 
-    /// Whether a raster lies in it.
-    pub(super) fn holds_a_raster(&mut self, t: Type) -> bool {
-        self.find(t, |types, t| types.is_raster(t))
-    }
-
     /// The type as a signature names it, if it can; one that is deeper than any that is written in one
     /// is none.
     pub(super) fn written(&self, t: Type) -> Option<Declared> {

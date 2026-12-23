@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::Checker;
 use super::types::{Name, Type};
-use crate::scope::{Declared, Role, Scoped};
+use crate::scope::{Declared, Dimensions, Role, Scoped};
 
 /// How deep and how large a type may be that the engine writes; a swap stops at a cell of another.
 const DEEPEST: usize = 16;
@@ -89,7 +89,8 @@ impl Written {
 
 impl Checker<'_, '_> {
     /// The type of each expression whose value a cell can hold or a name can have, or which gives an
-    /// output its type, by its node; none where it is not known. And those of them that lie on the GPU.
+    /// output its type, by its node; none where it is not known. And those of them that are a value on the
+    /// GPU.
     pub(super) fn held_types(&mut self) -> (HashMap<usize, Written>, HashSet<usize>) {
         let bindings = self.scoped.bindings.iter().map(|of| of.expression);
         let roles = self.scoped.roles.iter().enumerate();
@@ -116,7 +117,7 @@ impl Checker<'_, '_> {
         let (mut out, mut on_the_gpu) = (HashMap::new(), HashSet::new());
         for node in nodes {
             let of = self.typ(node);
-            if self.lies_there.contains(&node) || self.types.holds_a_raster(of) {
+            if self.lies_there.contains(&node) || self.types.is_raster(of) {
                 on_the_gpu.insert(node);
             }
             let mut written = Written::default();
@@ -139,7 +140,9 @@ impl Checker<'_, '_> {
             Name::List => "List",
             Name::Pool => "Pool",
             Name::Retained => "Retained",
-            // The engine carries no events in a cell, and takes no value on the GPU over.
+            Name::Raster(Dimensions::Two) => "Texture",
+            Name::Raster(Dimensions::Three) => "Volume",
+            // The engine carries no events in a cell.
             _ => return out.plain(self.scoped, &self.types.written(of)?),
         };
         out.add("(");
