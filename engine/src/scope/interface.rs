@@ -21,7 +21,7 @@ use super::defop::{Header, Reading};
 use super::record::Equality;
 use super::{Declared, Defop, NAMES, Parts, RECORD_FINDINGS, Role, Step, Walk, finding};
 use crate::part::{self, LIBRARY};
-use crate::read::{Bracket, Item};
+use crate::read::Tree;
 
 /// The reason to stop at an interface with more than one type parameter: the question NR-41 asks
 /// it.
@@ -82,18 +82,19 @@ pub(super) struct Bounds {
 }
 
 /// An interface as it is written: its name, its type parameter and its methods.
-pub(super) struct WrittenInterface<'a> {
+pub(crate) struct WrittenInterface<'a> {
     pub(super) definition: usize,
     pub(super) name: usize,
-    parameter: &'a str,
-    methods: Vec<WrittenMethod>,
+    /// None where there is not one, which is a name (IFACE-04).
+    parameter: Option<&'a str>,
+    pub(crate) methods: Vec<WrittenMethod>,
 }
 
 /// A method in an interface: its form, its name, its parameters with their types, and the type of
 /// its result.
-struct WrittenMethod {
+pub(crate) struct WrittenMethod {
     node: usize,
-    name: usize,
+    pub(crate) name: usize,
     params: Vec<(usize, usize)>,
     result: usize,
 }
@@ -114,15 +115,58 @@ fn part_of_interface(name: &str) -> &'static str {
     }
 }
 
+impl<'a> Tree<'a> {
+    /// `(definterface Name [t] (method [(p Type) …] -> Type) …)` (IFACE-06); none where it is not
+    /// written so.
+    pub(crate) fn interface_parts(
+        &self,
+        top: usize,
+        items: &[usize],
+    ) -> Option<WrittenInterface<'a>> {
+        let [name, vector, forms @ ..] = items else {
+            return None;
+        };
+        self.name(*name)?;
+        let parameters = self.square(*vector)?;
+        let mut methods = Vec::new();
+        for &form in forms {
+            let &[method, vector, arrow, result] = self.call_of(form)? else {
+                return None;
+            };
+            self.name(method)?;
+            if self.leaf(arrow) != Some("->") {
+                return None;
+            }
+            let mut params = Vec::new();
+            for &param in self.square(vector)? {
+                let &[param, of] = self.call_of(param)? else {
+                    return None;
+                };
+                self.name(param)?;
+                params.push((param, of));
+            }
+            methods.push(WrittenMethod {
+                node: form,
+                name: method,
+                params,
+                result,
+            });
+        }
+        Some(WrittenInterface {
+            definition: top,
+            name: *name,
+            parameter: match parameters {
+                &[parameter] => self.name(parameter),
+                _ => None,
+            },
+            methods,
+        })
+    }
+}
+
 impl<'t, 'a> Walk<'t, 'a> {
     fn square(&self, node: usize) -> Option<&'t [usize]> {
-        match &self.tree.nodes()[node].item {
-            Item::Seq {
-                bracket: Bracket::Square,
-                children,
-            } => Some(children),
-            _ => None,
-        }
+        self.tree.square(node)
     }
 
     /// The interfaces on the top level that are written as such.
@@ -135,12 +179,13 @@ impl<'t, 'a> Walk<'t, 'a> {
             if self.leaf(*head) != Some("definterface") {
                 continue;
             }
-            let reason = match self.interface_parts(top, items) {
-                Ok(parts) => {
+            let reason = match self.tree.interface_parts(top, items) {
+                Some(parts) if parts.parameter.is_some() => {
                     written.push(parts);
                     continue;
                 }
-                Err(part) => part,
+                Some(_) => Some(MANY_PARAMETERS),
+                None => None,
             };
             self.out.unread.insert(top);
             self.unread.insert(
@@ -162,54 +207,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         written
     }
 
-    /// `(definterface Name [t] (method [(p Type) …] -> Type) …)` (IFACE-04, IFACE-06). Where it is
-    /// not written so, the reason to stop, if it is no finding.
-    fn interface_parts(
-        &self,
-        top: usize,
-        items: &[usize],
-    ) -> Result<WrittenInterface<'a>, Option<&'static str>> {
-        let [name, vector, forms @ ..] = items else {
-            return Err(None);
-        };
-        self.name(*name).ok_or(None)?;
-        let parameters = self.square(*vector).ok_or(None)?;
-        let mut methods = Vec::new();
-        for &form in forms {
-            let Some(&[method, vector, arrow, result]) = self.call_of(form) else {
-                return Err(None);
-            };
-            self.name(method).ok_or(None)?;
-            if self.leaf(arrow) != Some("->") {
-                return Err(None);
-            }
-            let mut params = Vec::new();
-            for &param in self.square(vector).ok_or(None)? {
-                let Some(&[param, of]) = self.call_of(param) else {
-                    return Err(None);
-                };
-                self.name(param).ok_or(None)?;
-                params.push((param, of));
-            }
-            methods.push(WrittenMethod {
-                node: form,
-                name: method,
-                params,
-                result,
-            });
-        }
-        let parameter = match parameters {
-            &[parameter] => self.name(parameter),
-            _ => None,
-        };
-        Ok(WrittenInterface {
-            definition: top,
-            name: *name,
-            parameter: parameter.ok_or(Some(MANY_PARAMETERS))?,
-            methods,
-        })
-    }
-
     /// Reads the signatures of an interface: its name holds everywhere, before the walk begins.
     pub(super) fn define_interface(&mut self, written: WrittenInterface<'a>) {
         let top = written.definition;
@@ -223,7 +220,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 params,
                 result,
             } = method;
-            let mut reading = Reading::signature([written.parameter]);
+            let mut reading = Reading::signature(written.parameter);
             let types = params.iter().map(|&(_, of)| of).chain([result]);
             let types: Result<Vec<Declared>, _> =
                 types.map(|of| self.declared(of, 0, &mut reading)).collect();

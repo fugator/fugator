@@ -168,6 +168,9 @@ impl Walk<'_, '_> {
             _ => self.out.outside.of_main(name),
         };
         let Some(output) = output else {
+            if self.may_be_brought(node) {
+                return Goal::None;
+            }
             if self.line(target) != self.line(node) {
                 self.unstated(LINE_OF_A_FINDING);
             }

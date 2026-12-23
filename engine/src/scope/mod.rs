@@ -14,6 +14,7 @@
 //! - [`interface`]: interfaces, their instances and `derive` (`59-interfaces`);
 //! - [`record`]: records and enums, what builds a value of one, and `with` (`56-records`);
 //! - [`matching`]: `match` and its patterns (`58-match`);
+//! - [`modules`]: `module`, `use` and the names a module does not see (`70-modules`);
 //! - [`purity`]: where state arises over the calls (`53-purity`);
 //! - [`effect`]: `send`, `emit`, `output`, `(nothing)` and `when` (`62-effects`);
 //! - [`island`]: `defisland` (`60-islands`);
@@ -40,6 +41,7 @@ mod identity;
 mod interface;
 mod island;
 mod matching;
+mod modules;
 mod names;
 mod port;
 mod purity;
@@ -59,6 +61,7 @@ use crate::effect::Goal;
 use crate::hints;
 use crate::identity::Maker;
 use crate::leaf::{self, Initial, Kind};
+use crate::module::{self, Modules};
 use crate::op::Op;
 use crate::part;
 use crate::port::Outside;
@@ -581,6 +584,10 @@ struct Frame {
 
 struct Walk<'t, 'a> {
     tree: &'t Tree<'a>,
+    modules: &'t Modules,
+    /// The words the walk read as the name of a definition or as one that nothing binds, among those
+    /// that mean what their module does not see.
+    meant: HashSet<usize>,
     out: Scoped,
     frames: Vec<Frame>,
     /// For each name the bindings of it in sight, the innermost last: frame, pair, binding.
@@ -736,7 +743,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.build(node, builder?, &children[1..], context);
             return Ok(());
         }
+        if module::is_prefixed(head) {
+            self.waits_for_its_prefix(node);
+            return Ok(());
+        }
         match head {
+            "module" | "use" => {
+                self.module_form(node, children);
+                Ok(())
+            }
             // A chain that is written as DEFOP-31 shows it stands written out already, so
             // this one is not (DEFOP-31, DEFOP-32), unless a program may bind a head of a chain.
             "|>" => self.broken_chain(node),
@@ -881,6 +896,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             None if let Some(&builder) = self.builders.get(name) => {
                 self.bare_builder(node, builder?, name != text)
             }
+            None if module::is_prefixed(name) => {
+                self.waits_for_its_prefix(node);
+                Ok(())
+            }
             // What a name means that nothing binds, the language or the part of its name says.
             None => self.given_name(node, name),
         }
@@ -915,10 +934,12 @@ fn ends(tree: &Tree<'_>) -> Vec<usize> {
 
 /// Resolves the names of a program the engine has read, or names the part of the first node, in
 /// reading order, that it lacks. A program with no node has an empty `main` (TICK-04).
-pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
+pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules) -> Result<Scoped, &'static str> {
     let count = tree.nodes().len();
     let mut walk = Walk {
         tree,
+        modules,
+        meant: HashSet::new(),
         out: Scoped {
             roles: vec![Role::Other; count],
             order: Vec::new(),
@@ -984,6 +1005,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
     walk.bits_of_matches();
     walk.readers();
     walk.sources();
+    walk.of_modules();
     effect::add(tree, &mut walk.out);
     let called = walk.out.roles.iter().any(|role| {
         matches!(
@@ -998,7 +1020,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
     }
     let mut hinted = hints::add_elsewhere(tree, &mut walk.out);
     time::add(tree, &mut walk.out, &mut hinted);
-    identity::add(tree, &mut walk.out, &hinted);
+    identity::add(tree, modules, &mut walk.out, &hinted);
     walk.out.eager = eager::eager(tree, &walk.out);
     walk.out.cell_names = vec![None; count];
     for binding in walk.out.bindings.iter().filter(|binding| binding.looked) {

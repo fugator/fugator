@@ -14,6 +14,7 @@ use super::{
 };
 use crate::check::{LARGE_TYPES, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::leaf::{self, Initial, Kind};
+use crate::module;
 use crate::part;
 use crate::read::{Bracket, Item};
 
@@ -621,6 +622,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             Item::Leaf(name) if leaf::kind(name) == Kind::Name => Some(name),
             _ => None,
         };
+        // A type whose prefix names no module of the program: MOD-23 reports it, or MOD-46 its `use`,
+        // or only the library knows it.
+        if named.is_some_and(module::is_prefixed) {
+            return Ok(Declared::Untyped);
+        }
         let initial = named.map(leaf::initial);
         if initial == Some(Initial::Unsaid) {
             return Err(LETTERS);

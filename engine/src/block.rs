@@ -9,11 +9,12 @@ fn words(line: &str) -> impl Iterator<Item = &str> {
     line.split(is_space).filter(|w| !w.is_empty())
 }
 
-/// Whether a line of the block divides two modules. A line with other white space at its ends than
-/// the rule names counts too: what the engine does with such a block is only to stop.
-pub(crate) fn has_modules(text: &str) -> bool {
-    text.split('\n')
-        .any(|line| line.trim_matches(is_space) == ";; ---")
+/// The lines of the block, counted from 1, that divide two modules. A line with other white space at
+/// its ends than the rule names counts too.
+pub(crate) fn separators(text: &str) -> Vec<u32> {
+    let lines = (1..).zip(text.split('\n'));
+    let cuts = lines.filter(|(_, line)| line.trim_matches(is_space) == ";; ---");
+    cuts.map(|(number, _)| number).collect()
 }
 
 /// The lines of a script in the block.

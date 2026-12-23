@@ -362,7 +362,8 @@ impl Walk<'_, '_> {
         let line = self.line(at);
         let output = self.out.outside.output(source, port);
         let mut found = Vec::new();
-        if output.is_none() && self.out.outside.has_outputs(source) {
+        let brought = source == "show" && self.may_be_brought(node);
+        if output.is_none() && self.out.outside.has_outputs(source) && !brought {
             // PORT-18, PORT-19, SRC-02.
             found.push(finding("E-PORT-03", line));
         }

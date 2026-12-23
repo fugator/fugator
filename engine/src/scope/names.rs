@@ -56,6 +56,20 @@ impl<'t, 'a> Walk<'t, 'a> {
         context: Context,
         in_prev: bool,
     ) -> Option<usize> {
+        let found = self.binding_of(node, name, context, in_prev);
+        if found.is_none() {
+            self.is_unbound(node);
+        }
+        found
+    }
+
+    fn binding_of(
+        &mut self,
+        node: usize,
+        name: &str,
+        context: Context,
+        in_prev: bool,
+    ) -> Option<usize> {
         let entries = self.sight.get(name)?;
         let (mut ready, mut later, mut both) = (None, None, false);
         let mut ambiguous = false;

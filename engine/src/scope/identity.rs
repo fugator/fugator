@@ -7,11 +7,15 @@ use std::collections::{HashMap, HashSet};
 
 use super::{CORE_FORMS, FN_FINDINGS, RECORD_FINDINGS, Role, Scoped, Walk, finding};
 use crate::identity::Maker;
+use crate::module::{self, Modules};
 use crate::read::{Item, Tree};
 
 /// The question of the model what names a branch of a `match` whose pattern is a name or holds
 /// another case: a call site under it has no text.
 const BRANCH_NAMES: &str = "NR-40";
+
+/// What stands for the name of such a branch; no name begins with a digit (READ-08).
+const NO_NAME: &str = "0";
 
 impl Walk<'_, '_> {
     /// Whether a call with this head at `node` is one of those functions, whose arguments the walk
@@ -43,12 +47,17 @@ pub(super) fn changes(tree: &Tree<'_>) -> bool {
 
 /// What only the whole program shows: the call sites and the two hints. The calls `hinted` have one
 /// of FN-17 or FN-19.
-pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &HashSet<usize>) {
+pub(super) fn add(
+    tree: &Tree<'_>,
+    modules: &Modules,
+    scoped: &mut Scoped,
+    hinted: &HashSet<usize>,
+) {
     let placed = |role: &Role| matches!(role, Role::Make(maker) if maker.reads_its_place());
     if !scoped.roles.iter().any(placed) {
         return;
     }
-    scoped.sites = sites(tree, scoped);
+    scoped.sites = sites(tree, modules, scoped);
     called_elsewhere(tree, scoped, hinted);
     without_a_salt(tree, scoped);
 }
@@ -58,7 +67,11 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &HashSet<usize>)
 /// it from outside in, and the number of the call among those of its kind under the innermost of
 /// them. A call in a method of an instance has none, and neither has one of a method (box
 /// `call-sites`).
-fn sites(tree: &Tree<'_>, scoped: &Scoped) -> Result<HashMap<usize, String>, &'static str> {
+fn sites(
+    tree: &Tree<'_>,
+    modules: &Modules,
+    scoped: &Scoped,
+) -> Result<HashMap<usize, String>, &'static str> {
     /// What counts together under one name.
     #[derive(PartialEq, Eq, Hash)]
     enum Kind {
@@ -66,10 +79,7 @@ fn sites(tree: &Tree<'_>, scoped: &Scoped) -> Result<HashMap<usize, String>, &'s
         Defop(usize),
     }
     let nodes = tree.nodes();
-    let leaf = |node: usize| match nodes[node].item {
-        Item::Leaf(text) => text,
-        Item::Seq { .. } => unreachable!("a name is a leaf"),
-    };
+    let leaf = |node: usize| module::written(tree.leaf(node).expect("a name is a leaf"));
     // Each way of names is a number: that of the way without its last name, and that name.
     let mut ways: Vec<(Option<usize>, Cow<'_, str>)> = Vec::new();
     let mut numbers: HashMap<(Option<usize>, Cow<'_, str>), usize> = HashMap::new();
@@ -82,14 +92,16 @@ fn sites(tree: &Tree<'_>, scoped: &Scoped) -> Result<HashMap<usize, String>, &'s
     };
     let mut at: Vec<Option<usize>> = vec![None; nodes.len()];
     for &top in tree.tops() {
+        let module = way(None, modules.name(modules.of(tree, top)).into());
+        let module = Some(module);
         at[top] = match (&scoped.roles[top], &nodes[top].item) {
             (Role::Defop(_) | Role::Island(_), Item::Seq { children, .. }) => {
-                Some(way(None, leaf(children[1]).into()))
+                Some(way(module, leaf(children[1]).into()))
             }
             // A declaration holds no call that computes.
             _ if scoped.unread.contains(&top) => None,
             (Role::Definition, _) => None,
-            _ => Some(way(None, "main".into())),
+            _ => Some(way(module, "main".into())),
         };
     }
     // For the expression of a binding of a `let` its name; `_` is none.
@@ -135,14 +147,14 @@ fn sites(tree: &Tree<'_>, scoped: &Scoped) -> Result<HashMap<usize, String>, &'s
                         Some(Item::Leaf(case))
                             if parts.all(|part| matches!(part, Item::Leaf(_))) =>
                         {
-                            Some(format!("case:{case}"))
+                            Some(format!("case:{}", module::written(case)))
                         }
                         _ => None,
                     }
                 }
                 Item::Leaf(_) => None,
             };
-            at[expression] = Some(way(Some(here), case.unwrap_or_default().into()));
+            at[expression] = Some(way(Some(here), case.unwrap_or(NO_NAME.into()).into()));
         }
         let kind = match scoped.roles[id] {
             Role::Make(maker) if maker.reads_its_place() => Kind::Maker(maker),
@@ -158,13 +170,12 @@ fn sites(tree: &Tree<'_>, scoped: &Scoped) -> Result<HashMap<usize, String>, &'s
         let mut next = Some(way);
         while let Some(way) = next {
             let (last, name) = &ways[way];
-            if name.is_empty() {
+            if name == NO_NAME {
                 return Err(BRANCH_NAMES);
             }
             names.push(name.as_ref());
             next = *last;
         }
-        names.push("");
         names.reverse();
         Ok((id, format!("{}#{number}", names.join("/"))))
     };

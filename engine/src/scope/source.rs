@@ -80,7 +80,7 @@ impl<'a> Walk<'_, 'a> {
 
     /// A leaf that is a name.
     pub(super) fn name(&self, node: usize) -> Option<&'a str> {
-        self.leaf(node).filter(|t| leaf::kind(t) == Kind::Name)
+        self.tree.name(node)
     }
 
     /// `(Control name words…)`; none where it is not written so.
@@ -195,7 +195,7 @@ impl<'a> Walk<'_, 'a> {
             found.push(finding("E-QUELLE-03", line));
         }
         let output = outside.output("show", &name);
-        if output.is_none() {
+        if output.is_none() && !self.may_be_brought(node) {
             found.push(finding("E-PORT-03", line));
         }
         // PORT-30.
@@ -244,7 +244,7 @@ impl<'a> Walk<'_, 'a> {
         };
         let output = self.out.outside.sources.triggers.get(name).copied();
         // SRC-21.
-        if output.is_none() {
+        if output.is_none() && !self.may_be_brought(node) {
             let found = finding("E-QUELLE-03", self.line(node));
             self.out.repeated.push(found);
         }
@@ -274,9 +274,19 @@ impl<'a> Walk<'_, 'a> {
         named.sort_unstable();
         let mut found = Vec::new();
         for (k, &(node, name, island)) in named.iter().enumerate() {
-            // Of two islands ISLAND-16 speaks.
-            let other = |of: &&(usize, &str, bool)| of.1 == name && !(of.2 && island);
-            if named[..k].iter().find(other).is_some() {
+            // MOD-15; of two islands in one module ISLAND-16 speaks. MOD-16: in two modules both
+            // have it.
+            let module = self.modules.of(self.tree, node);
+            let same = |of: &&(usize, &str, bool)| of.1 == name && !(of.2 && island);
+            let elsewhere =
+                |of: &(usize, &str, bool)| self.modules.of(self.tree, of.0) != module;
+            let is_first = !named[..k].iter().any(|of| of.1 == name && of.2);
+            let twice = named[..k].iter().any(|of| same(&of))
+                || named.iter().filter(same).any(elsewhere)
+                || island
+                    && is_first
+                    && named.iter().any(|of| of.1 == name && of.2 && elsewhere(of));
+            if twice {
                 found.push(finding("E-NAME-02", self.line(node)));
             }
         }

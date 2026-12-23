@@ -22,8 +22,9 @@ use super::{CORE_FORMS, Context, Declared, LETTERS, NAMES, Role, Scoped, Walk, f
 use crate::check::{LARGE_TYPES, LINE_OF_A_FINDING};
 use crate::column::Names;
 use crate::leaf::{self, Initial, Kind};
+use crate::module;
 use crate::port::TYPE_AT_A_PORT;
-use crate::read::{Bracket, Item};
+use crate::read::{Bracket, Item, Tree};
 
 /// The reason to stop where no rule says what the checker reports on a record, an enum, a `match`
 /// or an interface, or what it means.
@@ -166,53 +167,15 @@ pub(super) struct Builder {
 }
 
 /// A definition as it is written: its name, and each field or case with the types behind it.
-struct Written {
+pub(crate) struct Written {
     name: usize,
-    parts: Vec<(usize, Vec<usize>)>,
+    pub(crate) parts: Vec<(usize, Vec<usize>)>,
 }
 
-impl<'t, 'a> Walk<'t, 'a> {
-    /// The records and enums on the top level: their names hold everywhere, before the walk begins.
-    pub(super) fn define_types(&mut self) {
-        let tree = self.tree;
-        let mut written = Vec::new();
-        for &top in tree.tops() {
-            let Item::Seq {
-                bracket: Bracket::Round,
-                children,
-            } = &tree.nodes()[top].item
-            else {
-                continue;
-            };
-            let head = children.first().and_then(|&k| self.leaf(k));
-            let parts = match head {
-                Some("defrecord") => self.record_parts(children),
-                Some("defenum") => self.enum_parts(children),
-                _ => continue,
-            };
-            match parts {
-                Some(parts) => written.push((top, head == Some("defrecord"), parts)),
-                None => {
-                    self.out.unread.insert(top);
-                    self.unread.insert(top, Header::Wrong(self.line(top)));
-                    self.names_in_a_wrong_form(children);
-                }
-            }
-        }
-        let interfaces = self.written_interfaces();
-        self.name_types(&written, &interfaces);
-        for (top, is_record, parts) in &written {
-            self.hold(*top, *is_record, parts);
-        }
-        for interface in interfaces {
-            self.define_interface(interface);
-        }
-        self.types_in_types();
-    }
-
+impl Tree<'_> {
     /// `(defrecord Name :version n (feld Typ :else wert :was [alt …]) …)` (REC-05, REC-06): what a
     /// hot swap reads of it is read there, not here.
-    fn record_parts(&self, children: &[usize]) -> Option<Written> {
+    pub(crate) fn record_parts(&self, children: &[usize]) -> Option<Written> {
         let (&name, items) = children.get(1..)?.split_first()?;
         self.name(name)?;
         let options = self.keyword_pairs(items, &[":version"])?;
@@ -235,7 +198,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// `(defenum Name (Fall) (Fall (feld Typ)) (Fall Typ) …)` (ENUM-01, ENUM-02, ENUM-03).
-    fn enum_parts(&self, children: &[usize]) -> Option<Written> {
+    pub(crate) fn enum_parts(&self, children: &[usize]) -> Option<Written> {
         let (&name, items) = children.get(1..)?.split_first()?;
         self.name(name)?;
         let mut cases = Vec::new();
@@ -245,22 +208,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             cases.push((case, payload.to_vec()));
         }
         Some(Written { name, parts: cases })
-    }
-
-    pub(super) fn keyword(&self, node: usize) -> Option<&'a str> {
-        self.leaf(node)
-            .filter(|text| leaf::kind(text) == Kind::Keyword)
-    }
-
-    /// What stands in a round bracket.
-    pub(super) fn call_of(&self, node: usize) -> Option<&'t [usize]> {
-        match &self.tree.nodes()[node].item {
-            Item::Seq {
-                bracket: Bracket::Round,
-                children,
-            } => Some(children),
-            _ => None,
-        }
     }
 
     /// How many of the first items are pairs of one of these keywords and what stands behind it;
@@ -274,6 +221,55 @@ impl<'t, 'a> Walk<'t, 'a> {
             seen.push(word);
         }
         Some(2 * seen.len())
+    }
+}
+
+impl<'t, 'a> Walk<'t, 'a> {
+    /// The records and enums on the top level: their names hold everywhere, before the walk begins.
+    pub(super) fn define_types(&mut self) {
+        let tree = self.tree;
+        let mut written = Vec::new();
+        for &top in tree.tops() {
+            let Item::Seq {
+                bracket: Bracket::Round,
+                children,
+            } = &tree.nodes()[top].item
+            else {
+                continue;
+            };
+            let head = children.first().and_then(|&k| self.leaf(k));
+            let parts = match head {
+                Some("defrecord") => self.tree.record_parts(children),
+                Some("defenum") => self.tree.enum_parts(children),
+                _ => continue,
+            };
+            match parts {
+                Some(parts) => written.push((top, head == Some("defrecord"), parts)),
+                None => {
+                    self.out.unread.insert(top);
+                    self.unread.insert(top, Header::Wrong(self.line(top)));
+                    self.names_in_a_wrong_form(children);
+                }
+            }
+        }
+        let interfaces = self.written_interfaces();
+        self.name_types(&written, &interfaces);
+        for (top, is_record, parts) in &written {
+            self.hold(*top, *is_record, parts);
+        }
+        for interface in interfaces {
+            self.define_interface(interface);
+        }
+        self.types_in_types();
+    }
+
+    pub(super) fn keyword(&self, node: usize) -> Option<&'a str> {
+        self.tree.keyword(node)
+    }
+
+    /// What stands in a round bracket that is not empty.
+    pub(super) fn call_of(&self, node: usize) -> Option<&'t [usize]> {
+        self.tree.call_of(node)
     }
 
     /// Whether the names in a definition that is not written as one have findings, too, no rule
@@ -370,7 +366,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.unstated(NAMES);
             }
             *before += 1;
-            if BUILT_IN.contains(&text) {
+            if BUILT_IN.contains(&module::written(text)) {
                 found.push("E-NAME-02");
             }
             if found.contains(&"E-NAME-02") {

@@ -27,6 +27,7 @@ mod identity;
 mod island;
 pub mod leaf;
 mod library;
+mod module;
 mod op;
 mod part;
 mod port;
@@ -247,44 +248,37 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
         },
         Err(read::Failure::Unplaced) => stop(UNPLACED, Vec::new()),
         Err(read::Failure::Lines) => stop(LINES, Vec::new()),
-        Ok(_) if block::has_modules(text) => stop(part::MODULES, Vec::new()),
-        Ok(tree) => {
-            let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
-            let scoped = resolved(&tree);
-            let script = |scoped| Ok((source::Script::of(&tree, &scoped, recording)?, scoped));
-            match scoped.and_then(script) {
-                Err(reason) => stop(reason, Vec::new()),
-                Ok((script, scoped)) => {
-                    checked_and_computed(text, &tree, &scoped, &script, recording)
-                }
-            }
-        }
+        Ok(tree) => of_the_tree(text, &tree, recording),
+    }
+}
+
+/// Checks and computes a program that can be read.
+fn of_the_tree(text: &str, tree: &read::Tree<'_>, recording: &Recording) -> Outcome {
+    let program = match module::read(text, tree, 0) {
+        Ok(program) => program,
+        Err(reason) => return stop(reason, Vec::new()),
+    };
+    let tree = program.tree(tree);
+    let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
+    let scoped = resolved(&tree, &program.modules);
+    let script = |scoped| Ok((source::Script::of(&tree, &scoped, recording)?, scoped));
+    match scoped.and_then(script) {
+        Err(reason) => stop(reason, Vec::new()),
+        Ok((script, scoped)) => checked_and_computed(text, &tree, &scoped, &script, recording),
     }
 }
 
 /// Resolves a program, or names the reason to stop: a part of it that the engine lacks.
-fn resolved(tree: &read::Tree<'_>) -> Result<scope::Scoped, &'static str> {
-    let leaves = || {
-        tree.nodes().iter().filter_map(|node| match node.item {
-            read::Item::Leaf(leaf) => Some(leaf),
-            read::Item::Seq { .. } => None,
-        })
-    };
-    if leaves().any(has_prefix) {
-        Err(part::MODULES)
-    } else if leaves().any(|leaf| leaf::kind(leaf) == leaf::Kind::Unsure) {
+fn resolved(
+    tree: &read::Tree<'_>,
+    modules: &module::Modules,
+) -> Result<scope::Scoped, &'static str> {
+    let mut leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
+    if leaves.any(|leaf| leaf::kind(leaf) == leaf::Kind::Unsure) {
         Err(UNICODE)
     } else {
-        scope::resolve(tree)
+        scope::resolve(tree, modules)
     }
-}
-
-/// Whether a leaf is a name or a field path with a `/` in it, other than the operator `/`: such a
-/// name may carry the prefix of a module (`70-modules`).
-fn has_prefix(text: &str) -> bool {
-    matches!(leaf::kind(text), leaf::Kind::Name | leaf::Kind::FieldPath)
-        && text != "/"
-        && text.contains('/')
 }
 
 /// Checks a program of which the engine lacks no part and, without an error, computes it.
@@ -312,7 +306,12 @@ fn checked_and_computed(
         with_script(text, tree.tops().len(), script, recording)
     };
     match ticks {
-        Ok(ticks) => Outcome::Values { findings, ticks },
+        Ok(mut ticks) => {
+            for Tick { value, effects } in &mut ticks {
+                value.iter_mut().chain(effects.iter_mut().map(|of| &mut of.value)).for_each(module::as_written);
+            }
+            Outcome::Values { findings, ticks }
+        }
         Err(reason) => stop(reason, findings),
     }
 }
@@ -327,9 +326,11 @@ fn with_script(
 ) -> Result<Vec<Tick>, &'static str> {
     let behind = script.behind(text);
     let tree = read::read(&behind).map_err(|_| source::NO_LINE)?;
+    let program = module::read(&behind, &tree, script.values())?;
+    let tree = program.tree(&tree);
     let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
     let tree = tree.with_values_behind(forms);
-    let scoped = resolved(&tree)?;
+    let scoped = resolved(&tree, &program.modules)?;
     let checked = check::check(&tree, &scoped);
     // What has a finding, reads, acts or has state is no value of a script.
     let first = tree.values().first().map(|&value| tree.nodes()[value].line);

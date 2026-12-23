@@ -138,6 +138,11 @@ impl<'r> Script<'r> {
         self.lines.is_empty()
     }
 
+    /// How many of its lines have a value.
+    pub(crate) fn values(&self) -> usize {
+        self.lines.iter().filter(|line| line.value.is_some()).count()
+    }
+
     /// The text of the program, and behind it each value as an expression of its own.
     pub(crate) fn behind(&self, program: &str) -> String {
         let mut text = program.to_string();
