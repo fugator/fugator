@@ -619,7 +619,7 @@ Traceback (most recent call last):
 ValueError: Zeile 4: (doppelt 1.0) hat den Befund E-NAME-07 und ist kein Wert des Drehbuchs
 >>> island_values(Block('(use rot :as r)\n(Control hell :default 0.0)\n(control hell)\n;; @ 1 hell (let [doppelt 0.5] doppelt)\n;; ---\n(module rot)\n(defop doppelt [(x Float)] -> Float (* 3.0 x))'), 'main', 2)
 [0.0, 0.5]
->>> island_values(Block('(use rot :as r)\n(Control hell :default 0.0)\n(control hell)\n;; @ 1 hell (r/doppelt 1.0)\n;; ---\n(module rot)\n(defop doppelt [(x Float)] -> Float (* 3.0 x))'), 'main', 2)
+>>> island_values(Block('(use rot)\n(Control hell :default 0.0)\n(control hell)\n;; @ 1 hell (doppelt 1.0)\n;; ---\n(module rot)\n(defop doppelt [(x Float)] -> Float (* 3.0 x))'), 'main', 2)
 [0.0, 3.0]
 >>> island_values('(use core :as c)\n(Control hell :default 0.0)\n(control hell)\n;; @ 1 hell (c/glow 1.0)', 'main', 2)
 Traceback (most recent call last):
