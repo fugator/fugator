@@ -35,9 +35,9 @@ Was die Tabelle der Bibliothek nicht nennt, negiert `-` nicht (W2):
 (- (first [1 2]))
 ```
 
-Über einem Raster negiert `-` jeden Texel; einen Texel, der keine Zahl und kein Typ der Tabelle ist, kennt das Modell dort nicht (Kasten `raster-signatures` in [[67-rasters]]):
+Über einem Raster negiert `-` jeden Texel ([[RASTER-30]]); ist er keine Zahl und kein Typ der Tabelle, ist es derselbe Fehler wie ohne Raster:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (- (generate (rel 1.0) (fn [p] true)))
 ```
 
@@ -80,9 +80,7 @@ def negated(x):
             return got
     if is_int(x):
         return negated_int(x)
-    if isinstance(x, float):
-        return -x
-    not_modelled('raster-signatures', f'- mit {show_value(x)}')
+    return -x
 
 
 def minus(*args):

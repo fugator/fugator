@@ -48,9 +48,9 @@ Ebenso `sample` mit `:filter :nearest` ([[RASTER-61]]):
   (sample r (vec2 -0.5 0.25) :edge :zero :filter :nearest))
 ```
 
-Ein Raster aus Fällen, das `generate` rechnet, kennt das Modell nicht; es hält schon an `generate` (Kasten `raster-signatures` in [[67-rasters]]), anders als im Dokument des Pakets, das dort `gpu[(Rot)]` nennt:
+Ebenso ein Raster aus Fällen, das `generate` rechnet:
 
-```fuga clean open=raster-signatures
+```fuga clean value=gpu[(Rot)]
 (defenum Ampel (Rot) (Gelb) (Gruen))
 (texel (generate (vox 2 1 1) (fn [p] (Gelb))) (ivec3 -1 0 0) :edge :zero)
 ```
@@ -73,6 +73,5 @@ TYPED.append(first_cases)
 
 def neutral(r, run):
     """The neutral value of the texel type of a raster (RASTER-44): of an enum its first case."""
-    texel = r.texels[0]
-    return Case(run.types[(FIRST_CASE, texel.name)], ()) if isinstance(texel, Case) else type(texel)()
+    return by_parts(lambda x: Case(run.types[(FIRST_CASE, x.name)], ()) if isinstance(x, Case) else type(x)(), r.texels[0])
 ```

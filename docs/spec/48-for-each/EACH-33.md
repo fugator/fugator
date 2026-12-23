@@ -47,7 +47,7 @@ Ein Argument ohne Events kann `merge` geben, wie es will, oder ein Fehler sein; 
   (merge (for-each [x es] 0.5) (for-each [x es] true)))
 ```
 
-Von welchem Typ die Events sind, die ein Leser von `main` liest, weiß der Prüfer nicht ([[PORT-17]]); hier zeigt es der Lauf:
+Von welchem Typ die Events sind, die ein Leser von `main` liest, sagt dem Prüfer nichts ([[PORT-17]]); wo wie hier etwas daran hängt, was `main` sendet, hält das Modell an ([[61-ports]]):
 
 ```fuga clean open=signatures ticks=3
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
@@ -69,3 +69,15 @@ Von einem Gerät hält das Modell an der Quelle an, denn `stift` ist keine Islan
 ```
 
 Den Code trägt [[73-library]], denn der Prüfer der Typen steht erst in [[54-types]].
+
+Mit einem Argument ist es dieses, und auch hier hält das Modell an, wo sein Typ etwas ändert ([[73-library]]):
+
+```fuga clean value=[]
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(merge (port takt e))
+```
+
+```fuga clean open=signatures
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (merge (port takt e) (port takt e))] (sqrt x))
+```

@@ -12,9 +12,9 @@ implementation: "lifted_condition in [[GPU-30]]."
 
 > Kein Lifting für `if` und `match`; pro Pixel wählt `select`.
 
-Der Satz aus E9 Regel 8, wörtlich ([[ADR-0058]], Z1.29). `if` über ein Raster ist die Zeile `E-LIFT-01` von 9.2 ([[GPU-30]]); pro Texel wählt `select` ([[RASTER-35]]). Ob das Raster `a` neben `0.0` in den Zweigen des `if` dazu ein Fehler ist ([[TYPE-04]]), sagen die Typen der Raster, die der Prüfer nicht kennt, und dort hält er an (Kasten `raster-signatures` in [[67-rasters]]):
+Der Satz aus E9 Regel 8, wörtlich ([[ADR-0058]], Z1.29). `if` über ein Raster ist die Zeile `E-LIFT-01` von 9.2 ([[GPU-30]]); pro Texel wählt `select` ([[RASTER-35]]). Das Raster `a` neben `0.0` in den Zweigen des `if` ist dazu `E-TYP-09` ([[TYPE-04]], [[RASTER-92]]):
 
-```fuga finding=E-LIFT-01@2 open=raster-signatures size=2x2
+```fuga finding=E-LIFT-01@2,E-TYP-09@2 size=2x2
 (let [a (generate (rel 1.0) (fn [p] (+ (* 2.0 p.uv.x) (- (* 4.0 p.uv.y) 0.5))))]
   (if (< 2.5 a) a 0.0))
 ```

@@ -63,7 +63,7 @@ def eval_parse_int(node, env, run):
 
 def read_number(head, node, env, run, takes, value):
     """[value of the text], or [] where it is no number of the kind that takes says."""
-    (s,) = library_values(head, node, env, run)
+    (s,) = library_values(node, env, run)
     text = trimmed(s, node)
     return [value(text)] if is_number(Atom(text, node.line)) and takes(text) else []
 ```

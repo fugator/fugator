@@ -54,7 +54,7 @@ library_calls('from-entries')
 
 @typer('from-entries')
 def type_from_entries(node, t):
-    got = typed_data_call(node, t)
+    got = typed_list_call(node, t)
     if got != ANY:
         key(got.args[0], node, t)
     return got
@@ -63,5 +63,5 @@ def type_from_entries(node, t):
 @form('from-entries')
 def eval_from_entries(node, env, run):
     (ps,) = data_values('from-entries', node, env, run)
-    return map_value([(p.first, p.second) for p in elements(ps, node)], node)    # DATA-44
+    return map_value([(p.first, p.second) for p in elements(ps, node)])    # DATA-44
 ```

@@ -53,6 +53,6 @@ def eval_group_by(node, env, run):
     xs, f = data_values('group-by', node, env, run)
     groups = {}                                          # a dict keeps the order in which its keys came first (DATA-14)
     for x in elements(xs, node):
-        groups.setdefault(as_key(call(f, [x], run, node), list(groups), node), []).append(x)
+        groups.setdefault(call(f, [x], run, node), []).append(x)
     return MapValue(tuple((k, Items(group)) for k, group in groups.items()))
 ```

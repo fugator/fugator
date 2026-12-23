@@ -148,12 +148,12 @@ def fraction(word):
 
 @form('hash')
 def eval_hash(node, env, run):
-    return signed(hash_of(mixed_values('hash', node, env, run), env))
+    return signed(hash_of(library_values(node, env, run), env))
 
 
 @form('hash-float')
 def eval_hash_float(node, env, run):
-    return fraction(hash_of(mixed_values('hash-float', node, env, run), env))
+    return fraction(hash_of(library_values(node, env, run), env))
 
 
 def hash_of(values, env):

@@ -70,7 +70,7 @@ def compared_type(head, args, node, t):
 @form('>=')
 def eval_compared(node, env, run):
     head = node.items[0].text
-    a, b = library_values(head, node, env, run)
+    a, b = library_values(node, env, run)
     return COMPARED[head](a, b)
 
 

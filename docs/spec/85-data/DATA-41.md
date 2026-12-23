@@ -66,7 +66,7 @@ Schlüssel und Wert haben die Typen der Map; eine Zahl ohne Punkt neben `Float` 
 
 Einen Platz in einer Liste setzt `set-at` ([[DATA-31]]):
 
-```fuga finding=E-TYP-09@1
+```fuga finding=E-TYP-06@1
 (count (put [1 2] 0 5))
 ```
 
@@ -79,5 +79,5 @@ data_signature('put', [map_of(K_T, V_T), K_T, V_T], map_of(K_T, V_T))
 @form('put')
 def eval_put(node, env, run):
     m, k, v = data_values('put', node, env, run)
-    return map_value([*m.entries, (k, v)], node)
+    return map_value([*m.entries, (k, v)])
 ```

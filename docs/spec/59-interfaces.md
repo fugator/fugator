@@ -260,11 +260,6 @@ def interfaces_of(t):
     return t.facts.notes.get('interface-sigs', {})
 
 
-def is_variable(typ):
-    """A type variable of a signature: a type named with a small letter first (TYPE-08)."""
-    return isinstance(typ, Con) and not typ.args and typ.name[:1].islower()
-
-
 def declare_interfaces(t):
     """The Signature of each method, its type parameter a type variable with :where of its own interface (N14)."""
     found = t.facts.notes['interface-sigs'] = dict(LIBRARY_METHODS)
@@ -278,8 +273,40 @@ def declare_interfaces(t):
             b = t.binding(node.path, k)
             sigs[sig.name] = sig
             t.schemes[b] = lambda use, sig=sig: substituted(fn_type(sig.positional, sig.result), instantiate(sig, use, t))
-            t.callers[b] = lambda call, t, sig=sig: call_with(sig, call, t)
+            t.callers[b] = lambda call, t, sig=sig: call_method(sig, call, t)
         found[name.text] = (param.text, sigs)
+
+
+def call_method(sig, node, t):
+    """A call of a method. Over a raster for which there is no instance it is lifted, where it is a texel operator with
+    the type of the texels (IFACE-36); where there is one, that instance comes first (RASTER-32)."""
+    (interface, variable), = sig.where
+    own = [name for i, name in t.facts.notes['instance-of'] if i == interface and name.startswith(tuple(f'({raster} ' for raster in RASTERS))]
+    texels = all(no_texel(substituted(typ, {variable: FLOAT}), t) is None for typ in [*sig.positional, sig.result])
+
+    def choose(given, fit):
+        at_variable = [got for p, got in given if p == Con(variable)]
+        if not texels:
+            return fit(False)
+        only_beside_texels([got for p, got in given], at_variable, node, t)
+        if not own:
+            return fit(True)
+        out = t.var(node.line, left=WAITS)
+        t.soon(lambda: t.becomes(fit(not any(show_type(got) in own for got in at_variable)), out, node),
+               lambda: all(shape(got) is not None and not open_vars(got) for got in at_variable))
+        return out
+    return call_with(sig, node, t, choose)
+
+
+def only_beside_texels(args, values, node, t):
+    """A call is lifted only where it takes and gives texel types alone (RASTER-31): a raster beside a value of another
+    type is E-TYP-09."""
+    def check():
+        other = [part for part in (no_texel_at(texel_view(got, t), node, t) for got in values) if part is not None]
+        for got, a in zip(args, [a for a in node.items[1:] if not is_keyword(a)]):
+            if other and shape(got):
+                t.report('E-TYP-09', a.line, f'{node.items[0].text} wird mit {show_type(other[0])} nicht geliftet und nimmt dort kein Raster, ist {show_type(got)}')
+    t.soon(check, lambda: all(shape(got) is not None for got in args))
 
 
 def declare_where(t):
@@ -330,7 +357,8 @@ def part_nodes(part):
 
 def declare_instances(t):
     """The instances by interface and type; a second for the same is E-TYP-14 (IFACE-05), also beside the one the
-    library has. Of Eq, Ord and Hash only derive writes them (IFACE-32)."""
+    library has. Of Eq, Ord and Hash only derive writes them (IFACE-32). Which one a GPU body takes where a value on the
+    GPU has its own, no decided text says (NR-153)."""
     table = t.facts.notes['instance-of'] = {}
     for node in t.facts.notes.get('instance-forms', []):
         iface, typ_node, methods = instance_parts(node)
@@ -345,6 +373,8 @@ def declare_instances(t):
             t.facts.notes.setdefault('instances-elsewhere', set()).add((iface.text, show_type(type_from(typ_node, t))))
             continue
         typ = type_from(typ_node, t)
+        if shape(typ) == 'GpuValue':
+            leave_open(t.facts, 'NR-153', f'die Instanz ({iface.text} {show_type(typ)}) in Zeile {node.line}')
         key = (iface.text, show_type(typ))
         if key in table or iface.text in HAS and typ != ANY and has(iface.text, typ, node, t):
             t.report('E-TYP-14', node.line, f'({" ".join(key)}) hat schon eine Instanz')
@@ -391,7 +421,9 @@ def declare_derives(t):
         for name, node in nodes.items():
             for part in parts_of_type(Con(name), t):
                 answer = has(interface, resolved(part), node, t)
-                if answer is None:
+                if interface == 'Lerp' and not answer and shape(part) and has('Lerp', resolved(part).args[0], node, t):
+                    leave_open(t.facts, 'NR-122', f'derive Lerp für {name} mit einem Feld vom Typ {show_type(part)} in Zeile {node.line}')
+                elif answer is None:
                     leave_open(t.facts, 'library', f'{interface} an {show_type(part)} in {name} in Zeile {node.line}')
                 elif not answer:
                     t.report('E-TYP-12', node.line, f'{show_type(part)} in {name} hat kein {interface}')
@@ -492,13 +524,24 @@ def where_holds(interface, typ, node, t):
             for d, b in t.facts.notes.get('defops', []):
                 if lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[d.path].where:
                     wants_where(interface, whole, d, t)
-        elif whole != ANY and not may_give(interface, whole, t.facts):
-            answer = (has(interface, whole, node, t) if interface in HAS else (interface, show_type(whole)) in t.facts.notes['instance-of']
-                      or (interface, show_type(whole)) in t.facts.notes.get('instances-elsewhere', ()))
-            if answer is None:
+        elif not has_instance(whole):
+            lacking = f'es gibt keine Instanz ({interface} {show_type(whole)})'
+            if interface == 'Lerp' and shape(whole):
+                where_holds(interface, whole.args[0], node, t)          # that of the texels is enough (FADE-52)
+            elif shape(whole) == 'GpuValue' and has_instance(whole.args[0]):
+                t.sides.append((node, lacking, 'E-TYP-12'))              # in a GPU body it is the same type (GPU-79)
+            elif has_instance(whole) is None:
                 leave_open(t.facts, 'library', f'{interface} an {show_type(whole)} in Zeile {node.line}')
-            elif not answer:
-                t.report('E-TYP-12', node.line, f'es gibt keine Instanz ({interface} {show_type(whole)})')
+            else:
+                t.unfit(whole, 'E-TYP-12', node.line, lacking)
+
+    def has_instance(whole):
+        """None where only the library knows."""
+        if whole == ANY or may_give(interface, whole, t.facts):
+            return True
+        tables = t.facts.notes['instance-of'], t.facts.notes.get('instances-elsewhere', ())
+        written = any((interface, show_type(typ)) in table for table in tables for typ in (whole, Con('GpuValue', (whole,))))     # NR-153
+        return written or interface in HAS and has(interface, whole, node, t)
     t.soon(check, ready)
 
 
@@ -580,6 +623,12 @@ def instances_in(trees):
     return facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {}), facts.notes.get('interface-sigs', {})
 
 
+@functools.lru_cache(maxsize=32)
+def lifted_calls(trees):
+    """For the run: the places of the calls that a raster may lift."""
+    return {node.path for node, items in typing(gather(trees)).lifts}
+
+
 def type_at(path, name, trees):
     """The type a type variable has at the place of a use, in the run: each call on the way from main to the use
     fixed the type variables of what it calls (Z4), and the type variables of a defop stand for what its call gave."""
@@ -597,7 +646,7 @@ def type_at(path, name, trees):
 @dataclass
 class Method:
     """What the name of a method means in the run: at each place it stands, the method of the instance its type
-    there takes (N14)."""
+    there takes (N14); in a GPU body a value on the GPU takes that of its texel (GPU-79)."""
     interface: str
     name: str
     trees: tuple
@@ -605,12 +654,11 @@ class Method:
 
     def at(self, node):
         uses, table, sigs = instances_in(self.trees)
-        typ = show_type(type_at(node.path, sigs[self.interface][0], self.trees))
-        if '?' in typ:
-            not_modelled('raster-signatures', f'{self.name} in Zeile {node.line}: welche Instanz der Typ dort nimmt')
+        typ = type_at(node.path, sigs[self.interface][0], self.trees)
+        typ = show_type(typ.args[0] if shape(typ) == 'GpuValue' else typ)
         assert (self.interface, typ) in table, f'{self.name} in Zeile {node.line}: keine Instanz für {typ}; der Prüfer meldet E-TYP-12'
         inst = table[(self.interface, typ)]
-        return Bound(next(m for m, params, body in instance_parts(inst)[2] if m.items[0].text == self.name), self.env)
+        return Bound(next(m for m, params, body in instance_parts(inst)[2] if m.items[0].text == self.name), self.env, self.trees)
 
 
 @dataclass
@@ -618,8 +666,14 @@ class Bound:
     """The method of one instance: like a defop, it computes at each call under the place of the call."""
     method: object        # (methode [p …] körper) as the instance writes it
     env: object
+    trees: tuple
 
     def __call__(self, args, run, call):
+        if written(call.path) in lifted_calls(self.trees):
+            return OVER_TEXELS[0](args, lambda values: self.computed(values, run, call), f'der Aufruf in Zeile {call.line}')
+        return self.computed(args, run, call)
+
+    def computed(self, args, run, call):
         inst = placed(self.method, call.path + (AT,) + self.method.path)
         for before in CALLING:                           # a method that calls itself has a depth like a defop (PURE-30)
             before(inst, self.env)
@@ -654,6 +708,10 @@ Eine Methode, die sich selbst aufruft, liegt so tief wie ein `defop`, der es tut
 ```
 
 ![[IFACE-11]]
+
+![[IFACE-36]]
+
+![[NR-153]]
 
 ## Methoden sind umgebungsfrei
 
@@ -706,7 +764,7 @@ Ein `prev` auf `tick-dt`, das die Methode nicht bindet: Seine Zelle liegt nicht 
 ([('E-FREI-01', 2)], ['time-values'])
 ```
 
-F28 aus der Probe ohne seine Kopfzeilen, mit der Deklaration des Controls ([[PURE-22]]): Der Befund steht in Zeile 6, und das Modell hält an `fill` an (Kasten `library` in [[20-expressions]]) und an `output` (Kasten `outputs` in [[62-effects]]):
+F28 aus der Probe ohne seine Kopfzeilen, mit der Deklaration des Controls ([[PURE-22]]): Der Befund steht in Zeile 6, und das Modell hält an `output` an (Kasten `outputs` in [[62-effects]]):
 
 ```pycon
 >>> facts = gather(read('''(Control traegheit :default 0.5)
@@ -719,7 +777,7 @@ F28 aus der Probe ohne seine Kopfzeilen, mit der Deklaration des Controls ([[PUR
 ... (let [x (lerp 0.0 1.0 0.5)]
 ...   (output main (fill (rel 1.0) x)))'''))
 >>> [(f.code, f.line) for f in not_free_of_environment(facts)], sorted(q.split(':')[0] for q in facts.undetermined)
-([('E-FREI-01', 6)], ['library', 'outputs'])
+([('E-FREI-01', 6)], ['outputs'])
 ```
 
 Führt ein Aufruf über mehrere Operatoren zum Gelesenen, nennt der Satz der Meldung jeden davon, auch wo ein Operator sich selbst aufruft. Der Befund steht am Aufruf, also in der Zeile seiner Klammer, hier 6:
@@ -799,6 +857,8 @@ Vier Interfaces gibt die Bibliothek, und `derive` schreibt sie: `Eq` für `=`, `
 ## `Lerp`
 
 ![[IFACE-28]]
+
+![[NR-122]]
 
 ![[IFACE-30]]
 

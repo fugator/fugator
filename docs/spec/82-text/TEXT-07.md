@@ -61,5 +61,9 @@ def has_text(typ, t):
 
 def with_text(head, a, item, t):
     """This argument of head must have a text."""
-    t.known(a, lambda: has_text(seen(a, t), t) or mismatched(head, seen(a, t), item, t))
+    def check():
+        if not has_text(seen(a, t), t):
+            t.report('E-TYP-09', t.origin(item).line, f'{head} mit {show_type(seen(a, t))}')
+            t.give_up(a)                                  # TYPE-20
+    t.known(a, check)
 ```

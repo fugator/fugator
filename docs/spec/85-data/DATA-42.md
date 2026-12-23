@@ -36,7 +36,7 @@ Ein Schlüssel, der entfernt war, ist neu und kommt ans Ende ([[DATA-41]]):
 (count (entries (remove {"a" 1} 1)))
 ```
 
-```fuga finding=E-TYP-09@1
+```fuga finding=E-TYP-06@1
 (count (remove [1 2] 0))
 ```
 
@@ -49,5 +49,5 @@ data_signature('remove', [map_of(K_T, V_T), K_T], map_of(K_T, V_T))
 @form('remove')
 def eval_remove(node, env, run):
     m, unwanted = data_values('remove', node, env, run)
-    return MapValue(tuple((k, v) for k, v in m.entries if k != as_key(unwanted, [k], node)))
+    return MapValue(tuple((k, v) for k, v in m.entries if k != unwanted))
 ```

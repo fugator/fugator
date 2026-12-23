@@ -62,6 +62,27 @@ Ein Feld fester Größe desselben Records darf er lesen, und außerhalb eines GP
   (+ r (sum s.xs)))
 ```
 
+Ebenso eines, in dessen Record eine Liste steckt, auch wenn der Delegate sie nicht anfasst:
+
+```fuga finding=E-GPU-03@4 size=2x1
+(defrecord L (xs (List Float)))
+(defrecord M (l L))
+(let [m (M :l (L :xs [1.0]))]
+  (generate (rel 1.0) (fn [p] (match m.l (x 1.0)))))
+```
+
+Welche Felder der Parameter eines `fn` hat, den niemand aufruft, weiß der Prüfer nicht und meldet nichts:
+
+```fuga clean value=1 size=2x1
+(let [f (fn [m] (generate (rel 1.0) (fn [p] (match m.x (y 1.0)))))]
+  1)
+```
+
+```fuga clean value=1 size=2x1
+(let [f (fn [m] (generate (rel 1.0) (fn [p] (let [y m.x] 1.0))))]
+  1)
+```
+
 Eine Animation als Feld ist ebenso ein Feld wechselnder Größe ([[ANIM-24]], [[ADR-0105]]).
 
 ## Modell

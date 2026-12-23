@@ -72,7 +72,7 @@ Eine Wirkung im Delegate meldet das Modell nicht als Zustand; es hält an ihr an
 @rule('RASTER-14')
 def state_in_delegate(facts):
     """Where FN-02 or FN-13 finds state in the fn that is the delegate of a generate, E-LIFT-02 stands too."""
-    delegates = {delegate_of(node, facts).path for node in facts.notes.get('generate', []) if len(node.items) > 2}
+    delegates = {behind_names(node.items[2], facts).path for node in facts.notes.get('generate', []) if len(node.items) > 2}
     only = replace(facts, notes={**facts.notes, 'fns': [(f, o) for f, o in facts.notes.get('fns', []) if f.path in delegates]})
     named = [use for use, defop in bare_operator_names(facts) if use.path in delegates and way_to_cell(defop, facts) is not None]
     for f in [*state_in_fn(only), *stateful_call_in_fn(only), *named]:

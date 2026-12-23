@@ -27,9 +27,9 @@ Satz N5 in seinem neuen Wortlaut aus Nachtrag 1, zu P1 ([[ADR-0112]]). Sie legen
 (generate (rel 1.0) (fn [p] (let [m (lerp (L :x 0.0) (L :x 1.0) p.uv.x)] m.x)))
 ```
 
-`at` und `contains?` lesen eine Liste; ob ein GPU-Körper eine Liste fester Länge lesen darf, ist die Frage [[NR-54]], und dort hält das Modell an:
+`at` und `contains?` lesen eine Liste, im GPU-Körper eine, deren Länge der Text zeigt ([[COLL-66]]); jede andere nur über `bounded` ([[GPU-42]]):
 
-```fuga clean open=NR-54 size=2x1
+```fuga clean value=2x1[0.25;0.25] size=2x1
 (let [xs [0.5 0.25]]
   (generate (rel 1.0) (fn [p] (or-else (at xs 1) 0.0))))
 ```

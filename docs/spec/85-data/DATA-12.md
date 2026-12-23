@@ -26,7 +26,7 @@ Satz N33 zu P9 ([[ADR-0112]]), nach der entschiedenen Zeile „Suche … `Option
 
 Eine Liste ist keine Map; ihren Platz liest `at` ([[DATA-26]]):
 
-```fuga finding=E-TYP-09@1
+```fuga finding=E-TYP-06@1
 (or-else (get [1 2] 0) 0)
 ```
 
@@ -39,5 +39,5 @@ data_signature('get', [map_of(K_T, V_T), K_T], option(V_T))
 @form('get')
 def eval_get(node, env, run):
     m, wanted = data_values('get', node, env, run)
-    return some_or_none([v for k, v in m.entries if k == as_key(wanted, [k], node)])
+    return some_or_none([v for k, v in m.entries if k == wanted])
 ```

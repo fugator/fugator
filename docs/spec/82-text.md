@@ -131,7 +131,7 @@ def known(s, node):
 
 ## Was durch einen Port kommt
 
-Den Typ dessen, was ein `port` liest, sieht der Prüfer nicht ([[54-types]]). Hat ein Wert von dort nicht den Typ, den der Operator nimmt, ist das Programm nicht bestimmt statt falsch, und das Modell hält am Kasten `signatures` in [[20-expressions]] an. Einen Text nehmen die Operatoren von dort wie jeden anderen:
+Was ein `port` liest, hat den Typ des Ports ([[PORT-17]]). Einen Text nehmen die Operatoren von dort wie jeden anderen, und ein anderer Typ ist dort derselbe Fehler:
 
 ```fuga clean value="X","Y"
 (defisland a :tick 120 :out [(n String :init "x")] (send "y" -> n))
@@ -143,41 +143,41 @@ Den Typ dessen, was ein `port` liest, sieht der Prüfer nicht ([[54-types]]). Ha
 (str (port a n))
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@2
 (defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
 (upper (port a n))
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@2
 (defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
 (join ["a" (port a n)] "")
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@2
 (defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
 (format "{:.1}" (port a n))
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@2
 (defisland a :tick 120 :out [(n Float :init 1.0)] (send 2.0 -> n))
 (format "{:02}" (port a n))
 ```
 
-Ob `<` zwei Werte ordnen kann, zeigt auch hier erst der Lauf ([[TEXT-33]]):
+Ebenso ordnet `<` zwei Texte ([[TEXT-33]]):
 
 ```fuga clean value=true,true
 (defisland a :tick 120 :out [(n String :init "b")] (send "c" -> n))
 (< "a" (port a n))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@2
 (defisland a :tick 120 :out [(n Int :init 1)] (send 2 -> n))
 (< "a" (port a n))
 ```
 
-Events sind kein Text und keine Liste von Texten, und kein Satz sagt, was ein Operator dieses Kapitels mit ihnen tut:
+Events haben keinen Text ([[TEXT-07]]). Was ein Operator mit Events tut, der eine Liste nimmt, sagt kein Satz, und das Modell hält am Kasten `signatures` in [[20-expressions]] an:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@2
 (defisland a :tick 120 :out [(n (Events Int))] (send 2 -> n))
 (str (port a n))
 ```

@@ -61,7 +61,7 @@ def two(head):
 @form('max')
 def eval_two(node, env, run):
     head = node.items[0].text
-    return two(head)(*library_values(head, node, env, run))
+    return two(head)(*library_values(node, env, run))
 
 
 TYPERS['min'] = TYPERS['max'] = lambda node, t: type_two(node.items[0].text, node, t)

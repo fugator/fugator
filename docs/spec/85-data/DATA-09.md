@@ -74,9 +74,9 @@ Als Schlüssel ist eine Funktion `E-TYP-02`, wie jeder Wert, dessen Typ kein Sch
 (let [m {(fn [x] (+ x 1)) "a"}] 1)
 ```
 
-Ein Raster hat einen Typ, den der Prüfer nicht kennt. Steht eines als Wert neben einem anderen, sieht er nicht, ob beide denselben haben, und das Modell hält an wie bei den Elementen einer Liste ([[67-rasters]]):
+Ein Raster aus `Float` und ein `Float` haben zwei Typen; steht eines als Wert neben dem anderen, ist der spätere falsch wie bei den Elementen einer Liste ([[TYPE-27]]):
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (let [r (generate (rel 1.0) (fn [p] 1.0))
       m {"r" r "eins" 1.0}]
   1)
@@ -102,7 +102,6 @@ def type_map(node, t):
     parts = []
     for items, what in ((node.items[0::2], 'ein Schlüssel der Map'), (node.items[1::2], 'ein Wert der Map')):
         one = t.var(node.line, left=None if items else 'empty')
-        t.unknown_beside(items, node.line, what)
         for item in items:
             fits = t.expect(one, type_of(item, t), item, what)
             if fits and what == 'ein Wert der Map':
@@ -114,7 +113,7 @@ def type_map(node, t):
 
 def eval_map(node, env, run):
     values = [no_events(evaluate(item, env, run), 'eine Map') for item in node.items]
-    return map_value(list(zip(values[0::2], values[1::2])), node)
+    return map_value(list(zip(values[0::2], values[1::2])))
 
 
 BRACKETS['{'] = (scan_map, eval_map)

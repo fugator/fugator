@@ -39,16 +39,9 @@ Ein Slot je Instanz auf der CPU darf die Liste lesen ([[DRAW-59]]).
 
 ```python
 def slot_bodies(facts):
-    """The slots of a call of draw or draw-strokes whose level is the GPU: the fn written there, or the one a let
-    binds to the name written there (GPU-05)."""
-    found = []
-    for node in calls_of(facts, lambda head: head in SLOTS):
-        parts = call_parts(node)
-        for word, value in (parts[1].items() if parts is not None else ()):
-            if SLOTS[built_in(node, facts)].get(word) in ('gpu', 'vertex', 'pixel'):
-                e = bound_expression(value, facts) if is_name(value) else None
-                found.append(((value if e is None else e).path, None, value.path))
-    return found
+    """What stands behind the slots of draw and draw-strokes whose level is the GPU: a fn, or the name a let binds to one (GPU-05)."""
+    return [value for node in calls_of(facts, lambda head: head in SLOTS) if call_parts(node) is not None
+            for word, value in call_parts(node)[1].items() if SLOTS[built_in(node, facts)].get(word, 'cpu') != 'cpu']
 
 
 GPU_BODIES.append(slot_bodies)

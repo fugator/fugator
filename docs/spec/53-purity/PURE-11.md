@@ -39,7 +39,7 @@ Ein Delegate, der nur rechnet, bleibt sauber:
 
 F50 aus der Probe ohne seine Kopfzeilen; der Satz verlangt E-REIN-01 in Zeile 2:
 
-```fuga finding=E-REIN-01@2 open=library
+```fuga finding=E-REIN-01@2 open=outputs size=2x1
 (let [xs (list 1.0 2.0)
       s  (fold 0.0 xs (fn [acc x] (if (> x 1.5) (if (entered?) (+ acc 10.0) (+ acc x)) acc)))]
   (output main (fill (rel 1.0) s)))

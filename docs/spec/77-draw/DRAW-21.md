@@ -39,13 +39,13 @@ Das Ergebnis ist ein Raster: Als Bedingung eines `if` liegt es auf der Ebene sei
 (if (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 1.0 1.0))) 1 2)
 ```
 
-Mit `:depth false` ist es dasselbe Raster. Mit `:depth true` ist es ein Record aus Rastern ([[DRAW-48]]), dessen Typ der Prüfer nicht kennt, und das Modell hält im Lauf an (Kasten `raster-signatures` in [[67-rasters]]):
+Mit `:depth false` ist es dasselbe Raster. Mit `:depth true` ist es ein Record aus Rastern ([[DRAW-48]]), und ein Record ist kein `Bool`:
 
 ```fuga finding=E-LIFT-01@1 size=2x2
 (if (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth false :fragment (fn [f i] (rgb 1.0 1.0 1.0))) 1 2)
 ```
 
-```fuga clean open=raster-signatures size=2x2
+```fuga finding=E-TYP-09@1 size=2x2
 (if (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth true :fragment (fn [f i] (rgb 1.0 1.0 1.0))) 1 2)
 ```
 
@@ -57,14 +57,14 @@ Das Raster hat die zwei Achsen des Ziels, es ist eine Textur: `readback` gibt da
 
 ## Modell
 
-Die Typen der Angaben, die `draw` und `draw-strokes` teilen: `:blend` ist ein Keyword, `:order` eine Funktion von der Instanz zu einer Zahl, `:depth` ein `Bool`, `:camera` eine Kamera; `:size` und `:into` sind Größen und Raster, deren Typen der Prüfer nicht kennt.
+Die Typen der Angaben, die `draw` und `draw-strokes` teilen: `:blend` ist ein Keyword, `:order` eine Funktion von der Instanz zu einer Zahl, `:depth` ein `Bool`, `:camera` eine Kamera; was `:size` und `:into` nehmen, sagt [[DRAW-22]].
 
 ```python
 @typer('draw')
 def type_draw(node, t):
     parts = named_call('draw', node, t, 1, (), DRAW_OPTIONS)
     if parts is None:
-        return RASTER
+        return ANY
     (g,), options = parts
     typed = {word: type_of(value, t) for word, value in options.items()}
     vertex, value = t.var(node.line), t.var(node.line)
@@ -73,7 +73,7 @@ def type_draw(node, t):
     type_options(typed, instance, node, t)
     type_slots(typed, vertex, instance, value, node, t)
     t.facts.note('drawn', (node, value))
-    return RASTER
+    return target_type(typed, value, node, t)
 
 
 def type_options(typed, instance, node, t):
@@ -94,15 +94,4 @@ def eval_draw(node, env, run):
             for triangle in triangles([placed_vertex(v, i, options, run, node) for v in g.vertices]):
                 paint(canvas, view, [triangle_part(triangle, i, view, canvas, options, run, node)])
     return finished(canvas)
-
-
-def flat(node, facts, seen):
-    """What the text shows of the value of draw and draw-strokes (66-gpu): a texture, without :depth true."""
-    parts = call_parts(node)
-    depth = None if parts is None else parts[1].get(':depth')
-    return 2 if depth is None or text_of(depth) == 'false' else None
-
-
-GPU_FORMS['draw'] = flat
-ON_GPU.add('draw')        # with :depth true too: the depth and the colour lie on the GPU
 ```

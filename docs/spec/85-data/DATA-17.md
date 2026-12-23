@@ -18,7 +18,7 @@ Satz N87 zu P20 ([[ADR-0112]]).
 
 Eine Liste ist keine Map:
 
-```fuga finding=E-TYP-09@1
+```fuga finding=E-TYP-06@1
 (count (keys [1 2]))
 ```
 

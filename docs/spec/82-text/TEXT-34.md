@@ -71,6 +71,6 @@ list_signature('chars', [STRING], list_type(STRING))
 
 @form('chars')
 def eval_chars(node, env, run):
-    (s,) = library_values('chars', node, env, run)
+    (s,) = library_values(node, env, run)
     return Items(clusters(s, node))
 ```

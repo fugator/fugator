@@ -53,67 +53,45 @@ Traceback (most recent call last):
 NotModelled: library: readback in Zeile 1 gibt ein Image aus 2x1[0.25;0.75]
 ```
 
-Ein Wert mit null Dimensionen, ein Pool und ein `Int` hinter `:scale` passen nicht; das sagen die Typen der Raster, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]):
+Einen Wert mit null Dimensionen und einen Pool liest `:scale` nicht kleiner zurück, das ist `E-TYP-09`; ein Volumen kommt gar nicht zurück ([[GPU-73]]):
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 :scale 0.5)
 ```
 
-```fuga finding=W-HINWEIS-11@1 open=raster-signatures
+```fuga finding=E-TYP-09@1,W-HINWEIS-11@1
 (readback (pool Float :capacity 2) [] :scale 0.5)
 ```
 
-Der Prüfer sieht es, auch wo der Lauf nicht hinkommt:
-
-```fuga clean open=raster-signatures size=2x1
-(if false (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 :scale 0.5) 0.0)
+```fuga finding=E-GPU-18@1
+(readback (generate (vox 2 1 1) (fn [p] 1.0)) 0.0 :scale 0.5)
 ```
 
-```fuga open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@3 size=2x1
 (let [a (generate (rel 1.0) (fn [p] 1.0))
       f (fn [] (mean a :else 0.0))]
   (readback (f) 0.0 :scale 0.5))
 ```
 
-```pycon
->>> run_ticks(read('(readback (generate (rel 1.0) (fn [p] p.uv.x)) 0.0 :scale 1)'), 2, size=(2, 1))
-Traceback (most recent call last):
-    ...
-NotModelled: raster-signatures: :scale in Zeile 1: die Zahl oder das Texel ist kein Float
->>> run_ticks(read('(readback (generate (rel 1.0) (fn [p] p.px.x)) 0 :scale 0.5)'), 2, size=(2, 1))
-Traceback (most recent call last):
-    ...
-NotModelled: raster-signatures: :scale in Zeile 1: die Zahl oder das Texel ist kein Float
+Hinter `:scale` steht ein `Float`, und über Texeln, die kein Filter mischt, ist es wie bei `sample` `E-GPU-14` ([[GPU-40]]):
+
+```fuga finding=E-TYP-09@1,W-HINWEIS-11@1 open=library size=2x1
+(readback (generate (rel 1.0) (fn [p] p.uv.x)) 0.0 :scale true)
 ```
 
-Zeigt der Text die Textur, fragt der Prüfer nichts:
-
-```pycon
->>> facts = gather(read('(readback (generate (rel 1.0) (fn [p] 1.0)) 0.0 :scale 0.5)'))
->>> list(RULES['RASTER-80'](facts)), [u for u in facts.undetermined if 'raster-signatures' in u]
-([], [])
+```fuga finding=E-GPU-14@1,W-HINWEIS-11@1 open=library size=2x1
+(readback (generate (rel 1.0) (fn [p] p.px.x)) 0 :scale 0.5)
 ```
 
 ## Modell
 
 ```python
-def read_at_scale(r, k, node):
+def read_at_scale(r, k):
     """The texture that :scale k reads back: each side times k, rounded like (rel k), and at the middle of each texel
     what sample with a filter reads."""
-    if not isinstance(k, float) or not isinstance(r.texels[0], float):
-        not_modelled('raster-signatures', f':scale in Zeile {node.line}: die Zahl oder das Texel ist kein Float')
     size = scaled_size(r.size, k)
     return Raster(size, tuple(sampled(r, [middle(i, n) for i, n in zip(px, size)], ':clamp') for px in positions(size)))
 
 
 SMALLER.append(read_at_scale)
-
-
-@rule('RASTER-80')
-def scale_of_a_texture(facts):
-    """:scale at a value the text shows to be no texture: the model stops."""
-    for node in facts.notes.get('scaled', []):
-        if shown(node.items[1], facts) not in (2, None):
-            leave_open(facts, 'raster-signatures', f'readback in Zeile {node.line} mit :scale liest keine Textur')
-    yield from ()
 ```
