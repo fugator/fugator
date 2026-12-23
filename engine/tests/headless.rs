@@ -6,6 +6,7 @@ use std::io::Write;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
 use fugator::command::{Answer, Placed, Rehearsal, in_short, rehearse};
 use fugator::picture::Picture;
@@ -262,7 +263,11 @@ fn a_line_of_the_program_is_one_of_a_file() {
 }
 
 fn answer(project: &Project, ticks: usize) -> Answer {
-    let rehearsal = Rehearsal { ticks, size: SIZE };
+    let rehearsal = Rehearsal {
+        ticks,
+        size: SIZE,
+        limit: None,
+    };
     rehearse(project, rehearsal, in_short, None).unwrap()
 }
 
@@ -293,6 +298,27 @@ fn a_rehearsal_answers_what_the_run_gives() {
             assert_eq!((&placed.code, placed.line), (&finding.code, finding.line));
             assert_eq!(placed.file, "a");
             assert_eq!(placed.error, finding.is_error());
+        }
+    }
+}
+
+/// Where its time is over, a rehearsal gives the ticks of a shorter one, at least one, and says so.
+#[test]
+fn a_rehearsal_ends_when_its_time_is_over() {
+    for text in TEXTS {
+        let project = Project::new(file("a", text), Vec::new()).unwrap();
+        for (ticks, limit) in [(4, 0), (1, 0), (4, 3600)] {
+            let rehearsal = Rehearsal {
+                ticks,
+                size: SIZE,
+                limit: Some(Duration::from_secs(limit)),
+            };
+            let limited = rehearse(&project, rehearsal, in_short, None).unwrap();
+            let shorter = answer(&project, if limit == 0 { 1 } else { ticks });
+            assert_eq!(limited.findings, shorter.findings);
+            assert_eq!(limited.ticks, shorter.ticks);
+            let is_over = limit == 0 && ticks > 1 && !shorter.ticks.is_empty();
+            assert_eq!(limited.stops != shorter.stops, is_over, "{text}");
         }
     }
 }

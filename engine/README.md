@@ -539,6 +539,8 @@ src/picture.rs        a value as a picture, and that as a PNG
 src/play.rs           a program that runs on while values come in, and its recording
 src/command.rs        what one can ask the engine for: data in, data out
 src/json.rs           data as JSON
+src/files.rs          what the commands read from files and write into them
+src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
                       tests/shared/ programs that the tests of gpu/ use too
@@ -680,6 +682,39 @@ With `--json` each thing that is told is one line of data, in the order it happe
 where the tick was late. Without `--json` the ticks are the lines that `run` prints, and what was refused
 or late stands on standard error. The same comes from `fugator::command::perform`, and without a clock
 from `fugator::play`.
+
+### For a language model
+
+`fugator mcp shows/` lets a client of MCP, the Model Context Protocol, run and play programs and look at
+their pictures (ADR-0120 sentence 4). In Claude Code, for one, this adds it:
+`claude mcp add fugator -- PATH/fugator mcp shows/`. What a rule says, the server of the specification
+answers (`model/mcp_server.py`); both speak the same revisions of the protocol, on standard input and
+output, and call the same things by the same names.
+
+| Tool | Takes | Does |
+| --- | --- | --- |
+| `run` | `program` or `file`, `others`, `size`, `ticks`, `pictures` | what `fugator run` does, with the pictures of up to eight ticks, or else that of the last one |
+| `play` | `program` or `file`, `others`, `size`, `record` | begins what `fugator play` does, beside the server; one program plays at a time |
+| `send` | `lines` | gives the program that plays its lines, and says of each what became of it |
+| `look` | | the last tick of the program that plays, with its picture |
+| `stop` | | the same, and ends it |
+
+- The data of an answer are those of the command line with `--json`, as text and as `structuredContent`,
+  but a value is cut off after 4000 characters. A picture stands behind them as an image in PNG, and the
+  data call it `image 1` and so on.
+- `plays` says whether the program goes on. Where it does not, `stops` says what the engine lacks for it,
+  and `problem` what else ended it, such as a recording that cannot be written.
+- A `program` is the text itself. A `file` and the `others` are named in the folder that the command was
+  given, and so is the new file of a `record`; what lies outside of it, also behind a link, is neither
+  read nor written. Without a folder there are no files.
+- `run` computes up to 600 ticks, and after twenty seconds it begins no other one of `main`: the answer
+  then has those that are done, and `stops` says that the time was over. A `size` has up to 4 194 304
+  texels, as 2048x2048 has, and a picture with more of them is not given.
+- Each `run` and the program that plays are computed in a process of their own (`fugator mcp --apart`). A
+  call without an answer after thirty seconds is ended with its process, and so is what plays where the
+  call was for it. A program that takes all time or all memory costs only its own call in this way.
+- An answer comes when the tick that is being computed is done, and one after the other. When the input
+  closes, the server answers what it was asked before, and ends with all its processes.
 
 ## Where a new part of the language goes
 

@@ -1,16 +1,19 @@
 //! `fugator run`: what the engine says to one program, computed for some ticks, and its pictures.
 //! `fugator play`: the same program running on in time, while values come in.
+//! `fugator mcp`: both for whoever speaks MCP, such as a language model.
 
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-use std::sync::mpsc::{Receiver, sync_channel};
+use std::process::{Command, ExitCode};
+use std::sync::mpsc::{Receiver, channel, sync_channel};
+use std::time::Duration;
 
 use fugator::command::{
     Answer, Keep, Performance, Placed, Rehearsal, Shown, Told, in_short, perform, rehearse,
 };
+use fugator::files::{Record, Root, gathered, told};
+use fugator::mcp::{Apart, Server};
 use fugator::picture::Picture;
-use fugator::play::{recorded, script_line};
 use fugator::project::{File, Project};
 use fugator::{Size, Value};
 
@@ -18,10 +21,13 @@ const USAGE: &str = "\
 usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
        fugator play PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
                     [--record FILE]
+       fugator mcp [FOLDER]
 
   run                computes a program as fast as it goes; what happens outside, its lines ;; @ say
   play               lets it run on in time; what happens outside comes in on standard input, one
                      line each: a Control with its value, as in speed 1.5, or a trigger
+  mcp                does both for a client that speaks MCP on standard input and output; the
+                     client can name the files of the folder
   PROGRAM            a file, or - for standard input, which only run can read
   FILE, FOLDER       where the modules lie that the program uses; of a folder its files *.fuga
   --ticks N          how many ticks to compute; without it run computes four, and play goes on
@@ -30,15 +36,83 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   --json             answers with data instead of lines of text; play with one line for each event
   --record FILE      writes the program and what came in to a new file, which run computes again";
 
+/// How long a call over MCP may take: a rehearsal begins no further tick after two thirds of it.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match Call::of(&args).and_then(|call| call.answered()) {
+    let result = match args.as_slice() {
+        [mcp, folder @ ..] if mcp == "mcp" => serve(folder),
+        _ => Call::of(&args).and_then(|call| call.answered()),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {
             eprintln!("{problem}");
             ExitCode::from(2)
         }
     }
+}
+
+/// Answers the client of MCP until it closes the input. Each program is computed in a process of its own,
+/// which is this command with `--apart`.
+fn serve(args: &[String]) -> Result<(), String> {
+    let (is_apart, folder) = match args {
+        [apart, folder @ ..] if apart == "--apart" => (true, folder),
+        folder => (false, folder),
+    };
+    let mut server = Server::default();
+    server = match folder {
+        [] => server,
+        [folder] if !folder.starts_with("--") => {
+            let folder = Path::new(folder);
+            server.within(folder).map_err(|e| told(folder, &e))?
+        }
+        _ => return Err(USAGE.to_string()),
+    };
+    if is_apart {
+        return answer_each(requests_or_exit(), |line| server.answer(line));
+    }
+    let itself = std::env::current_exe().map_err(|e| format!("where the engine is: {e}"))?;
+    let mut command = Command::new(itself);
+    command.args(["mcp", "--apart"]).args(folder);
+    let mut server = Apart::new(command, PATIENCE);
+    let lines = io::stdin().lock().split(b'\n').map_while(Result::ok);
+    answer_each(lines.map(|line| shown(&line)), |line| server.answer(line))
+}
+
+/// What is no text in a line of the client is no JSON, or stands for itself in a text of it.
+fn shown(line: &[u8]) -> String {
+    String::from_utf8_lossy(line).into_owned()
+}
+
+fn answer_each(
+    lines: impl IntoIterator<Item = String>,
+    mut answer: impl FnMut(&str) -> Option<String>,
+) -> Result<(), String> {
+    for line in lines {
+        if let Some(answer) = answer(&line) {
+            let mut out = io::stdout().lock();
+            let written = writeln!(out, "{answer}").and_then(|()| out.flush());
+            written.map_err(|e| format!("standard output: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// The lines on standard input. Whoever closes it is gone, or wants no answer any more, so that the
+/// process ends then, also amid a tick.
+fn requests_or_exit() -> Receiver<String> {
+    let (send, lines) = channel();
+    std::thread::spawn(move || {
+        for line in io::stdin().lock().split(b'\n').map_while(Result::ok) {
+            if send.send(shown(&line)).is_err() {
+                break;
+            }
+        }
+        std::process::exit(0);
+    });
+    lines
 }
 
 /// How the command was called.
@@ -71,7 +145,7 @@ impl Call {
                 }
                 "--size" => {
                     let sides_of = args.next().ok_or(USAGE)?;
-                    size = sides(sides_of).ok_or_else(|| {
+                    size = Size::read(sides_of).ok_or_else(|| {
                         format!("--size takes a size such as 640x360, not {sides_of}")
                     })?;
                 }
@@ -114,7 +188,7 @@ impl Call {
                 write = |number: usize, picture: Picture| {
                     let path = folder.join(format!("{number:06}.png"));
                     std::fs::write(&path, picture.png()).map_err(|e| told(&path, &e))?;
-                    Ok(path.display().to_string())
+                    Ok(Some(path.display().to_string()))
                 };
                 Some(&mut write as Keep<'_>)
             }
@@ -135,6 +209,7 @@ impl Call {
         let rehearsal = Rehearsal {
             ticks: self.ticks.unwrap_or(4),
             size: self.size,
+            limit: None,
         };
         let answer = rehearse(project, rehearsal, show, keep)?;
         match self.json {
@@ -159,7 +234,7 @@ impl Call {
         let mut lateness = Lateness::default();
         let mut hear = |of: Told| {
             if let Some(record) = &mut record {
-                record.hear(&of).map_err(|e| told(record.to, &e))?;
+                record.hear(&of)?;
             }
             let printed = match (&of, self.json) {
                 (_, true) => writeln!(out, "{}", of.json()),
@@ -199,76 +274,20 @@ impl Call {
 
     /// The program with the files that hold its modules.
     fn project(&self) -> Result<Project, String> {
-        let mut paths = Vec::new();
-        for path in &self.others {
-            if path.is_dir() {
-                paths.extend(programs_in(path).map_err(|e| told(path, &e))?);
-            } else {
-                paths.push(path.clone());
-            }
-        }
-        // Each file once, whichever way it was named.
-        let mut seen = Vec::new();
-        let mut is_new = |path: &Path| {
-            // What is no file, such as a pipe, has no such path.
-            let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-            let new = !seen.contains(&real);
-            seen.push(real);
-            new
-        };
-        let program = if self.program == "-" {
+        let root = if self.program == "-" {
             let mut text = String::new();
             io::stdin()
                 .read_to_string(&mut text)
                 .map_err(|e| format!("standard input: {e}"))?;
-            File {
+            Root::Text(File {
                 name: self.program.clone(),
                 text,
-            }
+            })
         } else {
-            let path = Path::new(&self.program);
-            is_new(path);
-            file(path)?
+            Root::Path(PathBuf::from(&self.program))
         };
-        let mut others = Vec::new();
-        for path in paths {
-            if is_new(&path) {
-                others.push(file(&path)?);
-            }
-        }
-        Project::new(program, others)
+        gathered(root, &self.others, Path::new(""))
     }
-}
-
-/// The two sides of a size such as `640x360`, neither of them 0.
-fn sides(text: &str) -> Option<Size> {
-    let side = |text: &str| text.parse().ok().filter(|&side| side > 0);
-    let (width, height) = text.split_once('x')?;
-    Some(Size::Of(side(width)?, side(height)?))
-}
-
-/// The files of a folder that hold Fuga, in the order of their names; a hidden one is none.
-fn programs_in(folder: &Path) -> io::Result<Vec<PathBuf>> {
-    let entries = std::fs::read_dir(folder)?.map(|entry| entry.map(|entry| entry.path()));
-    let mut paths = entries.collect::<io::Result<Vec<_>>>()?;
-    paths.retain(|path| {
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        name.ends_with(".fuga") && !name.starts_with('.') && path.is_file()
-    });
-    paths.sort();
-    Ok(paths)
-}
-
-fn file(path: &Path) -> Result<File, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| told(path, &e))?;
-    Ok(File {
-        name: path.display().to_string(),
-        text,
-    })
-}
-
-fn told(path: &Path, problem: &io::Error) -> String {
-    format!("{}: {problem}", path.display())
 }
 
 /// The lines on standard input, as they come; of one that is no text what can be shown of it.
@@ -289,53 +308,6 @@ fn incoming() -> Receiver<Result<String, String>> {
         }
     });
     lines
-}
-
-/// A recording on its way into a file.
-struct Record<'c> {
-    to: &'c Path,
-    /// What it begins with.
-    program: String,
-    /// The file, once something has come of the performance.
-    file: Option<std::fs::File>,
-}
-
-impl<'c> Record<'c> {
-    fn of(project: &Project, to: &'c Path) -> Result<Record<'c>, String> {
-        let name = &project.program().name;
-        let program = recorded(project.text())
-            .ok_or_else(|| format!("{name}: a string of the program has a line ;; @ in it"))?;
-        if to.exists() {
-            return Err(format!("{}: there is a file already", to.display()));
-        }
-        Ok(Record {
-            to,
-            program,
-            file: None,
-        })
-    }
-
-    /// Writes down what is told, as far as it belongs in a recording: the program, in a file that was
-    /// not there before, and each line that was taken, at once, so that all of them are there however
-    /// the performance ends. A program that gives no tick leaves no file.
-    fn hear(&mut self, of: &Told) -> io::Result<()> {
-        if !matches!(of, Told::Took { .. } | Told::Tick { .. }) {
-            return Ok(());
-        }
-        let file = match &mut self.file {
-            Some(file) => file,
-            none => {
-                let mut file = std::fs::File::create_new(self.to)?;
-                file.write_all(self.program.as_bytes())?;
-                none.insert(file)
-            }
-        };
-        if let Told::Took { at, line } = of {
-            let line = script_line(*at, line).unwrap_or_default() + "\n";
-            file.write_all(line.as_bytes())?;
-        }
-        Ok(())
-    }
 }
 
 /// Which late ticks are told as text: one, and the next a second later at the earliest.

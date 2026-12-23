@@ -1,5 +1,5 @@
-//! What one can ask the engine for, whoever asks: the command line now, and later a language model
-//! or an editor (ADR-0120 sentence 4). A command takes data and answers with data.
+//! What one can ask the engine for, whoever asks: the command line, a language model over MCP, and later
+//! an editor (ADR-0120 sentence 4). A command takes data and answers with data.
 
 use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -23,6 +23,8 @@ pub struct Rehearsal {
     pub ticks: usize,
     /// How large the picture of the program is.
     pub size: Size,
+    /// After how long no further tick begins; without it all of them are computed.
+    pub limit: Option<Duration>,
 }
 
 /// What the engine says to a program.
@@ -32,7 +34,7 @@ pub struct Answer {
     /// Each tick that was computed, in order; none where a finding is an error. Where the engine
     /// stops in a later tick, those before it are what a shorter run gives.
     pub ticks: Vec<Shown>,
-    /// What the engine lacks to go on, where it stopped.
+    /// What the engine lacks to go on, where it stopped, or that the time was over.
     pub stops: Option<String>,
 }
 
@@ -60,8 +62,8 @@ pub struct Shown {
 }
 
 /// What keeps the picture of a tick, by the number of the tick, counted from 1: it says where the
-/// picture is, or why it cannot be kept.
-pub type Keep<'k> = &'k mut dyn FnMut(usize, Picture) -> Result<String, String>;
+/// picture is, if the answer is to name it, or why it cannot be kept.
+pub type Keep<'k> = &'k mut dyn FnMut(usize, Picture) -> Result<Option<String>, String>;
 
 /// Rehearses a program and shows its values in this way. With a `keep`, each tick whose value is a
 /// picture gives it that; where it fails, the rehearsal ends without an answer.
@@ -78,26 +80,33 @@ pub fn rehearse(
     let recording = Recording::of_block(&project.program().text, rehearsal.ticks);
     let mut ticks = Vec::new();
     let mut failed = None;
-    let outcome = run_each(&program, &recording, None, &mut |tick| match shown(
-        ticks.len() + 1,
-        tick,
-        show,
-        &mut keep,
-    ) {
-        Ok(tick) => {
-            ticks.push(tick);
-            ControlFlow::Continue(())
+    let begun = Instant::now();
+    let is_over = || {
+        rehearsal
+            .limit
+            .is_some_and(|limit| begun.elapsed() >= limit)
+    };
+    let mut each = |tick| {
+        match shown(ticks.len() + 1, tick, show, &mut keep) {
+            Ok(tick) => ticks.push(tick),
+            Err(problem) => failed = Some(problem),
         }
-        Err(problem) => {
-            failed = Some(problem);
-            ControlFlow::Break(())
+        match failed.is_some() || is_over() {
+            true => ControlFlow::Break(()),
+            false => ControlFlow::Continue(()),
         }
-    });
+    };
+    let outcome = run_each(&program, &recording, None, &mut each);
     if let Some(problem) = failed {
         return Err(problem);
     }
     let (findings, stops) = match outcome {
-        Outcome::Error { findings } | Outcome::Values { findings, .. } => (findings, None),
+        Outcome::Values { findings, .. } => {
+            let is_whole = ticks.len() == rehearsal.ticks;
+            let over = || "the time for the rehearsal was over".to_string();
+            (findings, (!is_whole).then(over))
+        }
+        Outcome::Error { findings } => (findings, None),
         Outcome::Stop { reason, findings } => (findings, Some(reason)),
     };
     Ok(Answer {
@@ -116,7 +125,7 @@ fn shown(
 ) -> Result<Shown, String> {
     let Tick { value, effects } = tick;
     let picture = match (keep, value.as_ref().and_then(Picture::of)) {
-        (Some(keep), Some(picture)) => Some(keep(number, picture)?),
+        (Some(keep), Some(picture)) => keep(number, picture)?,
         _ => None,
     };
     let effects = effects.into_iter();
@@ -333,17 +342,17 @@ impl Answer {
     /// (`model/mcp_server.py`): what the engine lacks stands under `stops`, what a finding means it
     /// does not say. Without a picture and without a stop their names are left out.
     pub fn json(&self) -> Json {
-        let ticks = Json::list(&self.ticks, |of| Json::Object(of.entries()));
+        let ticks = Json::list(&self.ticks, |of| Json::object(of.entries()));
         let mut entries = vec![("findings", Json::list(&self.findings, Placed::json))];
         entries.push(("ticks", ticks));
         entries.extend(self.stops.as_deref().map(|reason| ("stops", reason.into())));
-        Json::Object(entries)
+        Json::object(entries)
     }
 }
 
 impl Placed {
     fn json(&self) -> Json {
-        Json::Object(vec![
+        Json::object([
             ("code", self.code.as_str().into()),
             ("file", self.file.as_str().into()),
             ("line", Json::Int(self.line.into())),
@@ -369,8 +378,12 @@ impl Told {
     /// which it was, `refused` with its `reason`, the number of a `tick` with what it gives, and
     /// `stops`. How `late` a tick was stands there in milliseconds, and only where it was.
     pub fn json(&self) -> Json {
+        Json::object(self.entries())
+    }
+
+    pub(crate) fn entries(&self) -> Vec<(&'static str, Json)> {
         let number = |n: u128| Json::Int(n.try_into().unwrap_or(i64::MAX));
-        Json::Object(match self {
+        match self {
             Told::Findings(findings) => vec![("findings", Json::list(findings, Placed::json))],
             Told::Took { at, line } => {
                 vec![("took", line.as_str().into()), ("at", number((*at).into()))]
@@ -390,6 +403,6 @@ impl Told {
                 entries
             }
             Told::Stops(reason) => vec![("stops", reason.as_str().into())],
-        })
+        }
     }
 }

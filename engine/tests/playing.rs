@@ -514,7 +514,7 @@ fn a_performance_ends_with_a_problem() {
     let mut kept = 0;
     let mut keep = |_, _| {
         kept += 1;
-        Ok(String::new())
+        Ok(None)
     };
     let mut hear = |of| match of {
         Told::Refused { .. } => Err("no room".to_string()),
