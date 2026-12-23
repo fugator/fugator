@@ -91,10 +91,9 @@ def bypasses_read(text, trees):
     chains, hulls = ({node.path: other for node, other in notes.get(key, [])} for key in ('pipes', 'bypasses'))
     plain = [written_out(tree, chains, hulls) for tree in trees]
     out = type(trees)(placed(tree, (k,)) for k, tree in enumerate(plain))
-    if getattr(trees, 'modules', None):
-        now = {old: new for a, b in zip(plain, out) for old, new in places_in(a, b)}
-        out.modules = trees.modules
-        out.modules.forced = [(code, now[place], word, m) for code, place, word, m in trees.modules.forced]
+    now = {old: new for a, b in zip(plain, out) for old, new in places_in(a, b)}
+    out.modules = trees.modules
+    out.modules.forced = [(code, now[place], word, m) for code, place, word, m in trees.modules.forced]
     return out
 
 
@@ -125,7 +124,7 @@ def as_written(node):
     if not is_hull(node):
         return Seq(node.open, items, node.line, node.path)
     (x, first), (_, condition, _, rest) = items[1].items, items[2].items
-    return Seq('(', (Atom(HULL, node.line, items[0].path), condition, put_back(rest, x.text, first)), node.line, node.path)
+    return Seq('(', (Atom(HULL, node.line), condition, put_back(rest, x.text, first)), node.line, node.path)
 
 
 def put_back(node, name, first):

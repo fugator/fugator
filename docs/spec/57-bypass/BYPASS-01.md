@@ -62,6 +62,23 @@ Der Prüfer liest beide Zweige und meldet auch, was im überbrückten falsch ist
 (bypass true (+ 1 true))
 ```
 
+Das gilt auch für einen Namen, den das Modul nicht sieht ([[MOD-23]]):
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use fx :as f)
+(bypass true (+ 1.0 (f/helfer 2.0)))
+;; ---
+(module fx :private [helfer])
+(defop helfer [(x Float)] -> Float (* x 10.0))
+```
+
+In der Bedingung darf wieder ein `bypass` stehen. Überbrückt ist hier das `not`, und die Bedingung ist falsch:
+
+```fuga clean value=6.0
+(bypass (bypass true (not false)) (* 3.0 2.0))
+```
+
 Eine Wirkung überbrückt man nicht, man schaltet sie mit `when` ab ([[EFFECT-18]]): Der erste Eingang von `send` ist der Wert, und das Ergebnis ist `Unit`.
 
 ```fuga finding=E-TYP-09@1

@@ -83,18 +83,18 @@ Dasselbe gilt für ein `(entered?)` im Körper eines `every-when`, der den Eintr
 
 ```fuga clean value=100,100,100,4,4
 (let [t (+ (prev t 0) 1)]
-  (+ 0 (every-when (= t 4) (if (entered?) 100 t))))
+  (if (< 0 t) (+ 0 (every-when (= t 4) (if (entered?) 100 t))) 0))
 ;; === swap 2
 (let [t (+ (prev t 0) 1)]
-  (bypass false (+ 0 (every-when (= t 4) (if (entered?) 100 t)))))
+  (if (< 0 t) (bypass false (+ 0 (every-when (= t 4) (if (entered?) 100 t)))) 0))
 ```
 
 ```fuga clean value=100,100,100,4,4
 (let [t (+ (prev t 0) 1)]
-  (bypass false (+ 0 (every-when (= t 4) (if (entered?) 100 t)))))
+  (if (< 0 t) (bypass false (+ 0 (every-when (= t 4) (if (entered?) 100 t)))) 0))
 ;; === swap 2
 (let [t (+ (prev t 0) 1)]
-  (+ 0 (every-when (= t 4) (if (entered?) 100 t))))
+  (if (< 0 t) (+ 0 (every-when (= t 4) (if (entered?) 100 t))) 0))
 ```
 
 ## Modell
@@ -135,7 +135,7 @@ def note_run_around(node, run):
 
 def bypass_branches(trees):
     """For the run: the branch in which the call of each bypass stands, by its place."""
-    return {(HULL, node.path + (2, 3)): True for tree in trees for node in nodes_of(tree) if is_hull(node)}
+    return {(HULL, node.path + (2, 3)): node for tree in trees for node in nodes_of(tree) if is_hull(node)}
 
 
 OPEN.append(not_yet_run)
