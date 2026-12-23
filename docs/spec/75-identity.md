@@ -199,9 +199,7 @@ def hint_for_sites(facts):
     there = {call for way in elsewhere for call, *_ in hints_at_calls(facts, *way)}     # where a hint stands already (FN-17, FN-19)
     for fn, owner in fns:
         what = site_where_it_stands(fn, facts, pure)
-        if owner is None or what is None:
-            continue
-        for call in calls_through(owner, facts):
+        for call in calls_through(fn.path, facts) if what is not None else ():
             if call.path not in there:
                 yield hint(call, fn, what)
 ```
