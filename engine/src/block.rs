@@ -20,10 +20,23 @@ pub(crate) fn separators(text: &str) -> Vec<u32> {
     cuts.map(|(number, _)| number).collect()
 }
 
+fn is_of_a_script(line: &str) -> bool {
+    words(line).take(2).eq([";;", "@"])
+}
+
 /// The lines of a script in the block.
 pub(crate) fn script(text: &str) -> impl Iterator<Item = &str> {
+    text.split('\n').filter(|line| is_of_a_script(line))
+}
+
+/// The text with one more `;` before each line of a script, so that it is none.
+pub(crate) fn without_script(text: &str) -> String {
     let lines = text.split('\n');
-    lines.filter(|line| words(line).take(2).eq([";;", "@"]))
+    let lines = lines.map(|line| match is_of_a_script(line) {
+        true => format!(";{}", line.trim_start_matches(is_space)),
+        false => line.to_string(),
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// How the run goes on at a line `;; ===` (ADR-0076 sentences 2 and 3).
@@ -86,6 +99,15 @@ fn stage(line: &str, before: usize) -> Result<(Kind, usize, bool), &'static str>
         Ok(k) if digits && k > before => Ok((kind, k, confirm)),
         _ => Err(NO_STAGE),
     }
+}
+
+/// The text with an empty comment in the place of each line that divides a block, between modules or
+/// between versions.
+pub(crate) fn undivided(text: &str) -> String {
+    let divides = |line: &str| line.trim_matches(is_space) == ";; ---" || is_stage(line);
+    let lines = text.split('\n');
+    let lines = lines.map(|line| if divides(line) { ";;" } else { line });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 /// The versions of a block (ADR-0076), none where no line divides it; or the reason to stop.

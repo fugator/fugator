@@ -539,8 +539,9 @@ Cargo.toml            the workspace: the engine and its comparison; no crate fro
 Cargo.lock
 rust-toolchain.toml   the Rust the engine is built and checked with
 spec-commit           the commit of main whose model judges the engine (ADR-0054 sentence 8)
-src/lib.rs            fugator::run(program, recording): what the engine says to a program, and
-                      run_on with a device beside them
+src/lib.rs            fugator::run(program, recording): what the engine says to a program, run_on with
+                      a device beside them, and run_each, which gives every tick as soon as it is
+                      computed
 src/read.rs           the reader: from the text a tree of leaves and brackets, each with its
                       line and place, and the counters of its size and depth (ADR-0053 sentence 5)
 src/leaf.rs           what a leaf is, by its text
@@ -567,13 +568,22 @@ src/kernel.rs         a kernel, and what a device has to do that computes one
 src/reading.rs        which texels a `texel` or a `sample` reads, and how they are mixed
 src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
 src/island.rs         the clocks of the islands
-src/session/          the run of all islands beside each other, its restarts and its swaps
+src/session/          the run of all islands beside each other, its restarts and its swaps, also one that plays
 src/stored.rs         what a program declares as Stored, and what each holds in a run
 src/port.rs           the outputs, their messages and what a tick reads of them
 src/source.rs         Controls, triggers, devices and the script: what `show` sends
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
-src/main.rs           fugator run PROGRAM [--ticks N]
+src/shown.rs          a value and an effect as text, as the model shows them
+src/project.rs        a program out of several files, and in which of them a line of it stands
+src/picture.rs        a value as a picture, and that as a PNG
+src/play.rs           a program that runs on while values come in, and its recording
+src/command.rs        what one can ask the engine for: data in, data out
+src/json.rs           data as JSON
+src/files.rs          what the commands read from files and write into them
+src/mcp.rs, src/mcp/  the commands for a client of MCP
+src/line.rs           the command line, for every program that is the engine
+src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
                       tests/shared/ programs that the tests of gpu/ use too
 conformance/          the comparison with the model, on whole and on broken programs, and the list of
@@ -635,6 +645,133 @@ them; `compute/fade.rs` computes `xfade` and `compute/retain.rs` `retain`.
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
 says happens at the Controls, triggers and open inputs, so that a run can be computed again from it
 (ADR-0053 sentence 5).
+
+## The command
+
+`fugator run show.fuga lib/ --size 640x360 --ticks 60 --pictures out/` computes a program without a
+window and writes the picture of each tick, `out/000001.png` and so on; a file of that name is
+overwritten, every other one stays. With `--json` its answer is data instead of lines of text, with
+the names that the model uses over MCP (`model/mcp_server.py`):
+
+```
+{"findings": [{"code", "file", "line", "error"}], "ticks": [{"value", "effects", "picture"}], "stops"}
+```
+
+A `picture` stands only where one was written, and `stops` only where the engine stopped, with its
+reason; the ticks before that are those of a shorter run. A value is written as the model shows it, but
+for an exponent, `1e20` where the model writes `1e+20`, and a raster of more than 64 texels, of which
+only the size stands there, as in `640x360[…]`. The same answer comes from `fugator::command`
+(ADR-0120 sentence 4).
+
+- The first file is the program, and the lines `;; @` in it are its script (ADR-0091). It can be a
+  block of several modules or versions, as `python model/spec.py run` reads it; to a block of versions
+  no other file is added.
+- Each other file is one module, also each file `*.fuga` of a folder, those in its own folders and
+  the hidden ones not. A `use` finds a module by the name in its `(module …)`, not by that of the file:
+  which file holds which module, the project says and not the language (ADR-0073, P9), and here the
+  command line says it. Only what the program reaches is looked at (MOD-33), and each line `;; ---`,
+  `;; ===` or `;; @` there is a comment.
+- A file that cannot be read tells no name. Where a `use` names a module that no file is, and such a
+  file writes `module` before that name, the error of that file is reported in the place of the missing
+  module.
+- `--size` is the size of reference of `main` (RASTER-16). Without it a program is computed as one of
+  which nobody names a size.
+- A picture is a raster of `Float` with two axes, in greys; any other value is none. What a file holds of
+  it follows two sentences that are not on `main` yet: a picture output shows a `Float` `v` like
+  `(rgb v v v)` (DEVICE-68, #398), and a file holds the colours that a picture output would show, so
+  that 0.5 stands in a PNG as 188 of 255 (N92 of the package #419). The files are not compressed, as
+  the engine has no crate for that (ADR-0059 sentence 2).
+
+### With the GPU
+
+`fugator` computes everything on the CPU. `fugator-gpu`, built in [gpu/](gpu/README.md), takes the same
+commands with the same arguments and answers in the same form, but computes the rasters and the pools on the
+GPU: `fugator-gpu play show.fuga --size 640x360`. It tells on standard error which GPU that is, and
+without one it says so and ends, as nothing moves to the CPU by itself (GPU-09). Over MCP it goes by its
+own name and says that it computes on the GPU, but not on which.
+
+The values are those of `fugator` as far as the GPU rounds a `Float` as the CPU does; one made of software
+does, a graphics card need not ([gpu/README.md](gpu/README.md)). And each of the two stops where the other
+goes on: `fugator-gpu` at a body that has no kernel yet and at a raster that is too large for the GPU,
+`fugator` at more elements than it counts.
+
+### A program that plays
+
+`fugator play show.fuga lib/ --size 64x36 --record evening.fuga` lets the program run on in time, until
+someone ends it or for as many ticks as `--ticks` says. The files, `--size`, `--pictures` and `--json`
+are those of `run`. What happens outside comes in on standard input, one line each: what a line `;; @` of
+a script says behind its tick (ADR-0091), so `speed 1.5` for a Control, `flash` for a trigger and `world
+cmd 7` for an input without `:from`.
+
+- A tick of `main` begins every sixtieth of a second and one of `show` every 120th (ISLAND-23, PORT-27),
+  and none of them begins before its time; the ticks of a faster island are computed together, with the
+  tick of `show` before them. A line goes to the next tick of `show`; the end of the input ends nothing.
+- A value is an expression over the definitions of the program, as in a script. A line that the engine
+  cannot take, such as `1` for a Control of `Float` or one that is no text in UTF-8, is refused with the
+  reason, and the run goes on as if it had not come. The reasons are those of the engine where it stops.
+- A number, `true`, a string or a keyword is judged at once. Any other expression has the engine read the
+  whole program again, which in one of several hundred definitions takes longer than a tick.
+- `--record` writes the program into a new file, and behind it each line that was taken with its tick of
+  `show`, as a script and at once. `fugator run evening.fuga` with the same `--size` and as many ticks
+  gives the same run again, to the bit (ZS-10); what `fugator-gpu` has recorded, `fugator-gpu` gives again
+  on the same GPU. In this way a film of an evening can be computed the day
+  after with `--pictures`.
+- The lines `;; @` of the file itself are the comments that they are for Fuga: they belong to a
+  rehearsal. A program of several versions, with lines `;; ===`, is only rehearsed.
+- No tick is left out. One that was done only after the next was to begin says how `late` it was, and
+  those after it follow without a pause until they are on time again. What `:on-overrun` and
+  `:max-catchup` do instead no rule says yet (box `overrun` of `60-islands`).
+- What a tick gives is told at once. Where the engine stops at a tick of an island before the next one of
+  `main`, that of `main` has been told already; `run` leaves it out.
+
+With `--json` each thing that is told is one line of data, in the order it happens:
+
+```
+{"findings": [{"code", "file", "line", "error"}]}
+{"took", "at"}
+{"refused", "reason"}
+{"tick", "value", "effects", "picture", "late"}
+{"stops"}
+```
+
+`findings` stands first and once; where one is an error, nothing follows. `at` is the tick of `show`,
+`tick` the number of the tick of `main`, counted from 1, and `late` stands there in milliseconds, only
+where the tick was late. Without `--json` the ticks are the lines that `run` prints, and what was refused
+or late stands on standard error. The same comes from `fugator::command::perform`, and without a clock
+from `fugator::play`.
+
+### For a language model
+
+`fugator mcp shows/` lets a client of MCP, the Model Context Protocol, run and play programs and look at
+their pictures (ADR-0120 sentence 4). In Claude Code, for one, this adds it:
+`claude mcp add fugator -- PATH/fugator mcp shows/`. What a rule says, the server of the specification
+answers (`model/mcp_server.py`); both speak the same revisions of the protocol, on standard input and
+output, and call the same things by the same names.
+
+| Tool | Takes | Does |
+| --- | --- | --- |
+| `run` | `program` or `file`, `others`, `size`, `ticks`, `pictures` | what `fugator run` does, with the pictures of up to eight ticks, or else that of the last one |
+| `play` | `program` or `file`, `others`, `size`, `record` | begins what `fugator play` does, beside the server; one program plays at a time |
+| `send` | `lines` | gives the program that plays its lines, and says of each what became of it |
+| `look` | | the last tick of the program that plays, with its picture |
+| `stop` | | the same, and ends it |
+
+- The data of an answer are those of the command line with `--json`, as text and as `structuredContent`,
+  but a value is cut off after 4000 characters. A picture stands behind them as an image in PNG, and the
+  data call it `image 1` and so on.
+- `plays` says whether the program goes on. Where it does not, `stops` says what the engine lacks for it,
+  and `problem` what else ended it, such as a recording that cannot be written.
+- A `program` is the text itself. A `file` and the `others` are named in the folder that the command was
+  given, and so is the new file of a `record`; what lies outside of it, also behind a link, is neither
+  read nor written. Without a folder there are no files.
+- `run` computes up to 600 ticks, and after twenty seconds it begins no other one of `main`: the answer
+  then has those that are done, and `stops` says that the time was over. A `size` has up to 4 194 304
+  texels, as 2048x2048 has, and a picture with more of them is not given.
+- Each `run` and the program that plays are computed in a process of their own (`fugator mcp --apart`). A
+  call without an answer after thirty seconds is ended with its process, and so is what plays where the
+  call was for it. A program that takes all time or all memory costs only its own call in this way.
+- An answer comes when the tick that is being computed is done, and one after the other. When the input
+  closes, the server answers what it was asked before, and ends with all its processes.
 
 ## Where a new part of the language goes
 

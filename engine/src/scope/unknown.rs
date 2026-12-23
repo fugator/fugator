@@ -76,12 +76,7 @@ impl Walk<'_, '_> {
     }
 
     fn is_value(&self, node: usize) -> bool {
-        self.leaf(node).is_some_and(|text| {
-            matches!(
-                leaf::kind(text),
-                Kind::Number | Kind::Bool | Kind::String | Kind::Keyword
-            )
-        })
+        self.leaf(node).is_some_and(leaf::is_value)
     }
 
     /// A name that nothing binds, as a value.
