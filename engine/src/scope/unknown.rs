@@ -14,6 +14,12 @@ use crate::leaf::{self, Kind};
 use crate::part;
 use crate::read::{Bracket, Item, Tree};
 
+/// The names of the forms of rasters and of the vectors, which are places in one.
+const OF_RASTERS: [&str; 11] = [
+    "generate", "select", "rel", "vox", "size-of", "texel", "sample", "vec2", "vec3", "ivec2",
+    "ivec3",
+];
+
 impl Walk<'_, '_> {
     /// Passes over a node, whatever stands in it.
     pub(super) fn pass_over(
@@ -168,7 +174,7 @@ impl Walk<'_, '_> {
         unknown.any(|(at, _)| {
             (at..self.out.ends[at]).any(|id| {
                 self.tree.head(id).is_some_and(|head| {
-                    matches!(head, "generate" | "select" | "rel" | "vox" | "size-of")
+                    OF_RASTERS.contains(&head)
                         || ![part::UNKNOWN, part::LIBRARY].contains(&part::of_head(head))
                 })
             })

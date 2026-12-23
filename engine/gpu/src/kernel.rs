@@ -3,7 +3,7 @@
 //! ([`fugator::kernel`]), and here each texel of its raster is a lane.
 
 use fugator::Op;
-use fugator::kernel::{self, Need, Outside, Scalar, Slice};
+use fugator::kernel::{self, Need, Outside, Raster, Scalar, Slice};
 
 use crate::lanes::{Kind, Lanes};
 use crate::wgsl;
@@ -14,6 +14,8 @@ pub struct Kernel {
     pub(crate) steps: Vec<(What, Kind)>,
     /// The type of each input.
     pub(crate) inputs: Vec<Kind>,
+    /// Whether it reads a raster at a place that it computes.
+    pub(crate) reads: bool,
     /// Of the kernel of a raster, for each step who needs it.
     pub(crate) raster: Option<Vec<Vec<Need>>>,
 }
@@ -26,6 +28,8 @@ pub struct Step(usize);
 pub(crate) enum What {
     /// The value of an input in this lane.
     Input(usize),
+    /// The bits of a texel of an input, which is a raster: WGSL for the word that holds them.
+    Word(String),
     /// A value that is the same in every lane, by its number.
     Same(usize),
     /// WGSL over the steps before.
@@ -54,7 +58,17 @@ impl Kernel {
                     of.push(What::Same(*k), kind(outside.values[*k]));
                 }
                 kernel::Step::Texel(k) => {
-                    of.push(What::Input(*k), of.inputs[*k]);
+                    of.push(What::Word(wgsl::texel_of_the_lane(*k)), of.inputs[*k]);
+                }
+                kernel::Step::Side(k, direction) => {
+                    let side = format!("f32({})", wgsl::side(*k, *direction));
+                    of.push(What::Computed(side), Kind::Float);
+                }
+                kernel::Step::Read(read) => {
+                    of.reads = true;
+                    let is_whole = |step: usize| of.steps[step].1 == Kind::Float;
+                    let word = What::Word(wgsl::read(read, is_whole));
+                    of.push(word, of.inputs[read.raster]);
                 }
                 kernel::Step::Place(field, direction) => {
                     let (what, kind) = wgsl::place(*field, *direction);
@@ -64,6 +78,13 @@ impl Kernel {
                     let arguments: Vec<Step> = arguments.iter().map(|&k| Step(k)).collect();
                     of.call(*op, &arguments)
                         .expect("the checker passes the call");
+                }
+                kernel::Step::Hash(before, value) => {
+                    let text = wgsl::hash(*before, *value, of.steps[*value].1);
+                    of.push(What::Computed(text), Kind::Int);
+                }
+                kernel::Step::HashFloat(hash) => {
+                    of.push(What::Computed(wgsl::hash_float(*hash)), Kind::Float);
                 }
                 kernel::Step::If(condition, then, otherwise) => {
                     let [condition, a, b] = [condition, then, otherwise].map(|&k| wgsl::name(k));
@@ -113,8 +134,8 @@ fn kind(value: Scalar) -> Kind {
     }
 }
 
-fn of_texels(raster: &Slice<'_>) -> Kind {
-    match raster {
+fn of_texels(raster: &Raster<'_>) -> Kind {
+    match raster.texels {
         Slice::Int(_) => Kind::Int,
         Slice::Float(_) => Kind::Float,
         Slice::Bool(_) => Kind::Bool,

@@ -32,12 +32,14 @@ mod op;
 mod part;
 mod port;
 pub mod read;
+pub mod reading;
 mod scope;
 mod source;
 mod time;
 mod unicode;
 
 pub use identity::Id;
+pub use library::Head;
 pub use op::Op;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
@@ -174,6 +176,8 @@ pub enum Value {
         /// Each field with its value, in the order of the definition.
         fields: Vec<(String, Value)>,
     },
+    /// A vector: its components, in the order of their names (LIB-30, LIB-32).
+    Vector(Vec<Value>),
     /// A value of an enum of the program.
     Case {
         /// The name of the case.

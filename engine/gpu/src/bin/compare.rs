@@ -20,7 +20,7 @@ const SHOWN: usize = 10;
 
 /// The reasons that may stop a program only with the GPU, each with the issue that brings what is
 /// lacking.
-const LACKING: [(&str, &str); 1] = [("GPU body without a kernel", "#470")];
+const LACKING: [(&str, &str); 1] = [("GPU body without a kernel", "#393")];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
