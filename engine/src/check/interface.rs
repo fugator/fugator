@@ -15,6 +15,7 @@ use super::later::Later;
 use super::types::{Number, ShapeKind, Type};
 use super::unknown::BESIDE_UNKNOWN;
 use super::{Checker, NUMBER_OF_FINDINGS, Node};
+use crate::Finding;
 use crate::port::TYPE_AT_A_PORT;
 use crate::scope::{Declared, RECORD_FINDINGS};
 
@@ -129,8 +130,18 @@ impl Checker<'_, '_> {
             let tops = self.tree.tops();
             let top = tops[tops.partition_point(|&top| top <= id) - 1];
             let lines = self.line(top)..=self.line(scoped.ends[top] - 1);
-            let mut faults = self.faults.iter();
-            if faults.any(|of| of.code == "E-TYP-09" && lines.contains(&of.line)) {
+            let another = |of: &Finding| {
+                let codes = [
+                    "E-TYP-05",
+                    "E-TYP-06",
+                    "E-TYP-07",
+                    "E-TYP-08",
+                    "E-TYP-09",
+                    "E-MUSTER-02",
+                ];
+                codes.contains(&&of.code[..]) && lines.contains(&of.line)
+            };
+            if self.faults.iter().any(another) {
                 self.unstated(NUMBER_OF_FINDINGS);
             }
         }
@@ -160,9 +171,10 @@ impl Checker<'_, '_> {
             // Whether an instance is one for the part that is unknown, no rule says.
             _ if self.holds_unknown(t) => self.unstated(BESIDE_UNKNOWN),
             Type::Rigid(variable) => {
-                if !scoped.variables[variable].needs.contains(&interface) {
-                    self.lacks(variable, Some(interface));
-                }
+                self.lacks(
+                    variable,
+                    (scoped.lerp != Some(interface)).then_some(interface),
+                );
             }
             Type::Made(_) if self.types.has_function(t) || self.as_declared(t).is_none() => {
                 let mut open = Vec::new();
@@ -174,6 +186,10 @@ impl Checker<'_, '_> {
                     self.unstated(RECORD_FINDINGS);
                 } else if open.is_empty() {
                     self.fault("E-TYP-12", line);
+                } else if self.types.is_collection(t) {
+                    // A list whose elements have a finding: whether it is one more that no list has
+                    // an instance, no rule says.
+                    self.unstated(NUMBER_OF_FINDINGS);
                 }
             }
             _ => {
@@ -189,10 +205,14 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The definition of this type variable does not name an interface that it needs, one of the
-    /// program or `Lerp`: `E-TYP-13` there, once.
+    /// This type variable needs an interface of the program or, where that is none, `Lerp`: where
+    /// its definition does not name it, `E-TYP-13` there, once.
     pub(super) fn lacks(&mut self, variable: usize, interface: Option<usize>) {
         let own = &self.scoped.variables[variable];
+        let needed = interface.or(self.scoped.lerp);
+        if needed.is_some_and(|needed| own.needs.contains(&needed)) {
+            return;
+        }
         // What a `:where` lacks that is written wrong, its own finding says (IFACE-06).
         if own.bounded && self.missing.insert((variable, interface)) {
             self.fault("E-TYP-13", self.line(own.definition));
@@ -202,7 +222,7 @@ impl Checker<'_, '_> {
     /// The type as a definition would write it; none for a function, which a type variable never
     /// stands for, and where the type is not known. A number that nothing fixes is an `Int`
     /// (NUM-08).
-    fn as_declared(&mut self, t: Type) -> Option<Declared> {
+    pub(super) fn as_declared(&mut self, t: Type) -> Option<Declared> {
         Some(match t {
             Type::Number(group) => match self.numbers.kind(group) {
                 Some(Number::Float) => Declared::Float,

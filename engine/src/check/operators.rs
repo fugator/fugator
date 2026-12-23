@@ -8,7 +8,7 @@ use crate::library::Head;
 use crate::op::Op;
 use crate::part::LIBRARY;
 use crate::read::Item;
-use crate::scope::{COLLECTION_FINDINGS, RASTER_TYPES};
+use crate::scope::{COLLECTION_FINDINGS, RASTER_TYPES, Role};
 
 impl Checker<'_, '_> {
     /// A call of an operator, with what its arguments bring into it.
@@ -43,6 +43,15 @@ impl Checker<'_, '_> {
         let same_line = same_line(node.names);
         let before = self.faults.len();
         node.given = self.call(op, line, &args, same_line);
+        // Whether the wrong count of arguments leaves a method in one of them without its instance, no
+        // rule says.
+        let methods = |k: usize| {
+            matches!(self.scoped.roles[k], Role::Call { defop, .. }
+                if self.scoped.defops[defop].method.is_some())
+        };
+        if !op.takes(args.len()) && (id..self.scoped.ends[id]).any(methods) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         // As where a type is expected (`meet`).
         if matches!(op, Op::Less | Op::Equal | Op::Not)
             && args.iter().any(|arg| arg.applied)
@@ -104,7 +113,9 @@ impl Checker<'_, '_> {
         let anchors: Vec<Option<Number>> = args.iter().map(|arg| arg.anchor).collect();
         if known.contains(&Type::Unknown) {
             return match op {
-                Op::Library(Head::Mix) => self.mixed_with_unknown(line, &known, &anchors, args),
+                Op::Library(Head::Mix | Head::Lerp) => {
+                    self.mixed_with_unknown(line, &known, &anchors, args)
+                }
                 _ => self.over_unknown(&known),
             };
         }
@@ -178,6 +189,8 @@ impl Checker<'_, '_> {
                 return arg == Type::Bool;
             }
             let compared = match op {
+                // Without `=` they have a finding here, whatever the other argument is.
+                Op::Equal if matches!(arg, Type::Unit | Type::Events(_)) => false,
                 Op::Equal => self.compares(arg, false),
                 Op::Less => arg.is_time(),
                 _ => false,
@@ -351,6 +364,17 @@ impl Checker<'_, '_> {
         match self.types.is_collection(got) {
             true => "E-TYP-06",
             false => "E-TYP-09",
+        }
+    }
+
+    /// The finding on `of`, a value of the type `got` where an element of another is expected.
+    pub(super) fn no_element(&mut self, got: Type, of: Node, line: u32) {
+        self.stranger(&[got]);
+        let code = self.element_code(got);
+        self.fault_on(&[got], code, line);
+        // As where two types meet otherwise (`meet`).
+        if code != "E-TYP-09" && of.applied {
+            self.unstated(COLLECTION_FINDINGS);
         }
     }
 

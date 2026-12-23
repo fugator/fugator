@@ -71,7 +71,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     return self.state_of_a_moment(node, target, name, start, inside);
                 }
                 let Some(used) = used else {
-                    return self.prev_of_unbound(node, name, start, inside);
+                    return self.prev_of_unbound(node, target, name, start, inside);
                 };
                 let binding = self.out.uses[used].binding;
                 self.out.bindings[binding].looked = true;

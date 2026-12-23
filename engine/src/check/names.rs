@@ -115,6 +115,19 @@ impl Checker<'_, '_> {
                     if withs.next().is_some() {
                         self.unstated(NUMBER_OF_FINDINGS);
                     }
+                    // Nor whether a number that a `fn` gives, and that stands where a list is
+                    // expected, is one beside this one.
+                    let gives = match (&scoped.roles[k], &tree.nodes()[k].item) {
+                        (Role::Fn { .. }, Item::Seq { children, .. }) => children
+                            .last()
+                            .and_then(|&k| self.known[k].given.any_type()),
+                        _ => None,
+                    };
+                    let number = matches!(gives.map(|t| self.types.now(t)),
+                        Some(Type::Number(group)) if self.numbers.kind(group).is_none());
+                    if number && self.faults.iter().any(|f| f.code == "E-TYP-07") {
+                        self.unstated(NUMBER_OF_FINDINGS);
+                    }
                     self.fault("E-TYP-08", line);
                     self.apart += usize::from(self.known[k].names.is_none());
                     if !within(self.known[k].names, line) {

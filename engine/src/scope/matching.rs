@@ -1,12 +1,13 @@
-//! `match` (`58-match`): the form, its patterns and the names they bind (MATCH-01, MATCH-02,
-//! MATCH-04, MATCH-09, MATCH-10).
+//! `match` (`58-match`) and `xfade` (`63-transitions`): the forms, their patterns and the names they
+//! bind (MATCH-01, MATCH-02, MATCH-04, MATCH-09, MATCH-10, FADE-22, FADE-23).
 //!
 //! The reasons to stop here:
 //!
 //! - [`RECORD_FINDINGS`]: what a call is in a pattern whose head is no case of the program and of
-//!   the library, whether anything is found in a `match` that is not written as one, and what the
-//!   checker reports on `(entered?)` in a branch beside another error (#456).
+//!   the library, whether anything is found in a `match` or an `xfade` that is not written as one,
+//!   and what the checker reports on `(entered?)` in a branch beside another error (#456).
 //! - [`NAMES`]: how many findings a name has that stands more than twice in a pattern (#357).
+//! - [`NAME_OF_ENTRIES`]: what a name binds that is the whole pattern of a branch of an `xfade`.
 
 use std::collections::HashMap;
 
@@ -18,6 +19,10 @@ use crate::read::Item;
 /// The reason to stop where `(entered?)` reads the bit of a branch of a `match`, which the model
 /// does not write (box `match-entry` of `46-entered`).
 pub(crate) const MATCH_ENTRY: &str = "match-entry";
+
+/// The reason to stop at a name that is the whole pattern of a branch of an `xfade`: the question
+/// NR-91 asks what it binds where several entries meet that branch.
+const NAME_OF_ENTRIES: &str = "NR-91";
 
 impl<'t, 'a> Walk<'t, 'a> {
     /// `(match wert (muster ausdruck) …)` (MATCH-09).
@@ -36,12 +41,66 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         self.steps.push(Step::Leave(node));
         for &branch in branches.iter().rev() {
-            self.steps.push(Step::Branch(branch, value, context));
+            self.steps.push(Step::Branch(branch, value, context, None));
         }
         self.steps.push(Step::Enter(value, context));
     }
 
-    /// No rule says whether the checker reports anything in a `match` that is not written as one:
+    /// `(xfade gewichte :time t :inactive :freeze (muster ausdruck) …)` (FADE-22, FADE-23).
+    pub(super) fn fade_form(&mut self, node: usize, children: &[usize], context: Context) {
+        let mut branches = children.get(2..).unwrap_or(&[]);
+        let (mut time, mut inactive) = (None, None);
+        let mut whole = true;
+        while let Some((&first, others)) = branches.split_first() {
+            let option = match self.leaf(first) {
+                Some(":time") => &mut time,
+                Some(":inactive") => &mut inactive,
+                _ => break,
+            };
+            let &[given, ref rest @ ..] = others else {
+                break;
+            };
+            whole &= option.replace(given).is_none();
+            branches = rest;
+        }
+        let resets = match inactive.map(|k| self.leaf(k)) {
+            None | Some(Some(":freeze")) => false,
+            Some(Some(":reset")) => true,
+            Some(_) => {
+                whole = false;
+                false
+            }
+        };
+        let pairs = |&k: &usize| self.call_of(k).is_some_and(|pair| pair.len() == 2);
+        if !whole || branches.is_empty() || !branches.iter().all(pairs) {
+            self.broken(node, "E-FORM-03");
+            self.hidden_in_a_match(children);
+            return;
+        }
+        let value = children[1];
+        self.out.roles[node] = Role::Fade {
+            value,
+            time,
+            resets,
+            branches: branches.to_vec(),
+        };
+        // In which line the finding on its state stands, no rule says, where it spans several.
+        let one_line = self.all_in_line(node, children);
+        for _ in 0..self.out.roles[node].cells() {
+            self.state_in_a_start(node, self.starts.len(), one_line);
+            self.state_in_a_fn(node, self.fns.len(), one_line);
+        }
+        self.steps.push(Step::Leave(node));
+        for &branch in branches.iter().rev() {
+            self.steps
+                .push(Step::Branch(branch, value, context, Some(node)));
+        }
+        for given in time.into_iter().chain([value]) {
+            self.steps.push(Step::Enter(given, context));
+        }
+    }
+
+    /// No rule says whether the checker reports anything in a form that is not written as one:
     /// where it holds more than names, cases without a payload and, behind a pattern, values, the
     /// engine stops.
     fn hidden_in_a_match(&mut self, children: &[usize]) {
@@ -77,11 +136,13 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// A branch: its names have the parts of the value from the start, and hold in its expression.
+    /// That of an `xfade` is a context for `(entered?)` (FADE-27).
     pub(super) fn branch_of_a_match(
         &mut self,
         node: usize,
         value: usize,
         context: Context,
+        fade: Option<usize>,
     ) -> Result<(), &'static str> {
         let &[pattern, expression] = self.call_of(node).expect("a pair") else {
             unreachable!("a pair")
@@ -92,7 +153,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             value,
             pattern,
             expression,
+            fade,
         };
+        if fade.is_some() && self.name(pattern).is_some() {
+            self.open(NAME_OF_ENTRIES);
+        }
         self.out.order.push(node);
         self.frames.push(Frame {
             ready: usize::MAX,
@@ -100,7 +165,13 @@ impl<'t, 'a> Walk<'t, 'a> {
             names,
         });
         self.steps.push(Step::Exit(frame));
-        self.steps.push(Step::Enter(expression, context));
+        self.steps.push(Step::Enter(
+            expression,
+            match fade {
+                Some(_) => context.in_a_branch(node),
+                None => context,
+            },
+        ));
         Ok(())
     }
 

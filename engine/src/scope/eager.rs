@@ -1,6 +1,7 @@
 //! Which bindings a tick computes though nobody reads them: those with which state runs
 //! (INCR-01, INCR-27).
 
+use super::effect::reaching;
 use super::names::circles;
 use super::{Defop, Role, Scoped, Target};
 use crate::read::{Item, Tree};
@@ -37,6 +38,15 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
             _ => {}
         }
     }
+    // An effect is a root of what is computed (EFFECT-08), also that of an operator, which is one of
+    // its call (EFFECT-15).
+    let is_an_effect = |role: &Role| matches!(role, Role::Send { .. } | Role::Save { .. });
+    let roles = scoped.roles.iter().enumerate();
+    let effects: Vec<usize> = roles
+        .filter(|(_, role)| is_an_effect(role))
+        .map(|(id, _)| id)
+        .collect();
+    let acting = reaching(scoped, &effects);
     // For each node the cells in it: 0 for none, else one more than the innermost `let` a cell
     // belongs to, or the greatest number for state of the node itself. The nodes are numbered in
     // reading order, so a `let` inside a node has a greater number than the node, and one around
@@ -50,9 +60,10 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
                 ..
             }
             | Role::EveryWhen { .. }
-            | Role::Pulse(_)
-            // An effect is a root of what is computed (EFFECT-08).
-            | Role::Send { .. } => usize::MAX,
+            | Role::Send { .. }
+            | Role::Save { .. } => usize::MAX,
+            ref role if role.cells() > 0 => usize::MAX,
+            Role::Fade { ref branches, .. } if branches.iter().any(|&k| watched[k]) => usize::MAX,
             Role::Prev {
                 target: Target::Name(used),
                 ..
@@ -70,7 +81,7 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
         if let Role::Call { defop, .. } = scoped.roles[id] {
             entered[id] = scoped.defops[defop].reads;
             // The state of the operator runs with its call (INCR-27).
-            if scoped.defops[defop].stateful {
+            if scoped.defops[defop].stateful || acting[defop] {
                 most = usize::MAX;
             }
         }
@@ -137,6 +148,11 @@ fn through_calls(scoped: &Scoped, eager: &mut [bool]) {
             Role::If {
                 then, otherwise, ..
             } => ends[*then] = scoped.ends[*otherwise],
+            Role::Fade { branches, .. } => {
+                for &branch in branches {
+                    ends[branch] = scoped.ends[branch];
+                }
+            }
             Role::ForEach { body, .. }
             | Role::EveryWhen { body, .. }
             | Role::ResetWhen { body, .. } => {

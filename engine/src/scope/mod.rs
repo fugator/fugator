@@ -15,12 +15,14 @@
 //!   (`67-rasters`, `66-gpu`);
 //! - [`interface`]: interfaces, their instances and `derive` (`59-interfaces`);
 //! - [`record`]: records and enums, what builds a value of one, and `with` (`56-records`);
-//! - [`matching`]: `match` and its patterns (`58-match`);
+//! - [`matching`]: `match`, its patterns (`58-match`) and `xfade` (`63-transitions`);
+//! - [`modules`]: `module`, `use` and the names a module does not see (`70-modules`);
 //! - [`purity`]: where state arises over the calls (`53-purity`);
 //! - [`effect`]: `send`, `emit`, `output`, `(nothing)` and `when` (`62-effects`);
 //! - [`island`]: `defisland` (`60-islands`);
 //! - [`port`]: `port`, and what goes in and out of an island (`61-ports`);
 //! - [`source`]: Controls, triggers and devices, `control` and `fired?` (`72-sources`);
+//! - [`stored`]: `Stored`, `stored` and `Save` (`65-stored`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`unknown`]: what nobody knows, over which the walk passes (ADR-0010, `TICK-05`);
@@ -44,6 +46,7 @@ mod identity;
 mod interface;
 mod island;
 mod matching;
+mod modules;
 mod names;
 mod port;
 mod purity;
@@ -54,6 +57,7 @@ mod shown;
 mod small;
 mod source;
 mod state;
+mod stored;
 mod time;
 mod unknown;
 
@@ -66,6 +70,7 @@ use crate::hints;
 use crate::identity::Maker;
 use crate::leaf::{self, Initial, Kind};
 use crate::library::Vector;
+use crate::module::{self, Modules};
 use crate::op::Op;
 use crate::part;
 use crate::port::Outside;
@@ -94,7 +99,7 @@ use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
 
 /// The reason to stop where a name begins beyond ASCII and no rule says whether with a capital or a
 /// small letter (`leaf::initial`).
-const LETTERS: &str = "capital and small letters";
+pub(crate) const LETTERS: &str = "capital and small letters";
 
 /// The names of the seventeen core forms, which no program binds (LET-10).
 pub(crate) const CORE_FORMS: [&str; 17] = [
@@ -115,6 +120,20 @@ pub(crate) const CORE_FORMS: [&str; 17] = [
     "reset-when",
     "every-when",
     "catch",
+];
+
+/// The forms that stand on the top level alone (DEFOP-06, MOD-25), beside the declarations, whose
+/// names begin with a capital letter.
+pub(crate) const TOP_LEVEL_FORMS: [&str; 9] = [
+    "module",
+    "use",
+    "defop",
+    "defrecord",
+    "defenum",
+    "definterface",
+    "instance",
+    "defisland",
+    "derive",
 ];
 
 /// The core forms and the heads of rewrites (kern 1.1 and 1.2, LET-11): no stage of a chain
@@ -229,6 +248,16 @@ pub(crate) enum Role {
     /// A declaration on the top level that the engine reads: for a Control this one of
     /// [`Sources::controls`](crate::source::Sources).
     Source(Option<usize>),
+    /// A `Stored` on the top level: this one of [`Outside::stored`].
+    Stored(usize),
+    /// `(stored x)` (STORE-01): the leaf of the name, and which one of [`Outside::stored`] has it.
+    Content { name: usize, of: Option<usize> },
+    /// `(Save x value)`: the name as at [`Role::Content`], and the value.
+    Save {
+        name: usize,
+        of: Option<usize>,
+        value: usize,
+    },
     /// `(fired? t)`: this one of [`Outside::reads`]; none where no name of a trigger stands in it.
     Fired(Option<usize>),
     /// `now`, `tick-dt` or `tick-rate` (TIME-03, TIME-04, ISLAND-30), also at the head of a field
@@ -268,12 +297,21 @@ pub(crate) enum Role {
     },
     /// A `match` (MATCH-09): the value, and the brackets of its branches.
     Match { value: usize, branches: Vec<usize> },
-    /// The bracket of a branch of a `match`, the form that binds the names of its pattern: the
-    /// value that is matched, the pattern and the expression.
+    /// An `xfade` (FADE-22): the value of the enum that gives the weights, the expression after
+    /// `:time`, whether it says `:inactive :reset`, and the brackets of its branches.
+    Fade {
+        value: usize,
+        time: Option<usize>,
+        resets: bool,
+        branches: Vec<usize>,
+    },
+    /// The bracket of a branch of a `match` or of an `xfade`, the form that binds the names of its
+    /// pattern: the value that is matched, the pattern, the expression, and that `xfade`.
     Branch {
         value: usize,
         pattern: usize,
         expression: usize,
+        fade: Option<usize>,
     },
     /// A name in a pattern, the expression of its binding (MATCH-02).
     Caught,
@@ -387,6 +425,20 @@ impl Role {
         matches!(self, Role::Record { .. } | Role::Case { .. })
     }
 
+    /// How many cells of its own a form of the library has, which no `prev` of the text shows
+    /// (EVERY-14, FADE-30, FADE-41).
+    pub(crate) fn cells(&self) -> usize {
+        match self {
+            Role::Pulse(_) => 1,
+            Role::Fade { time, resets, .. } => usize::from(time.is_some()) + usize::from(*resets),
+            Role::Operation {
+                of: Operation::Retain,
+                ..
+            } => 1,
+            _ => 0,
+        }
+    }
+
     /// Whether it is a list, or goes over a collection: none of these is small (INCR-17).
     fn is_over_a_collection(&self) -> bool {
         matches!(
@@ -420,7 +472,7 @@ pub(crate) struct Binding {
     /// The leaf of the name.
     pub(crate) name: usize,
     /// Its `let`, the `fn` or `defop` whose parameter it is, the `for-each` whose binder, or the branch
-    /// of a `match` whose pattern it stands in.
+    /// of a `match` or an `xfade` whose pattern it stands in.
     form: usize,
     /// A `prev` looks back at it: it has a cell.
     pub(crate) looked: bool,
@@ -520,6 +572,8 @@ pub(crate) struct Scoped {
     pub(crate) variables: Vec<Variable>,
     /// The interfaces, in reading order.
     pub(crate) interfaces: Vec<Interface>,
+    /// Among them that of the library which `lerp` needs, where the program names it.
+    pub(crate) lerp: Option<usize>,
     /// An instance is a second one, or a method of one does not fit (IFACE-05, IFACE-09): whether
     /// what is in it has findings of its own, no rule says.
     pub(crate) wrong_instances: bool,
@@ -545,6 +599,8 @@ pub(crate) struct Scoped {
     pub(crate) types: Vec<Defined>,
     /// Whether each of them has `=`.
     equalities: Vec<Equality>,
+    /// It is one of several versions of a program.
+    pub(crate) versions: bool,
     /// What the text shows of its rasters.
     shown: Shown,
     /// For each `defop`, whether it has a finding where it is lifted; empty without a raster.
@@ -569,7 +625,7 @@ impl Scoped {
         // The nodes are in reading order: where the outermost branch around a node ends.
         let mut end = 0;
         self.roles.iter().enumerate().any(|(node, role)| {
-            if matches!(role, Role::Branch { .. }) {
+            if matches!(role, Role::Branch { fade: None, .. }) {
                 end = end.max(self.ends[node]);
             }
             node < end && wanted(role)
@@ -618,7 +674,7 @@ struct Context {
     owner: Option<usize>,
     enclosing: Option<usize>,
     under_prev: bool,
-    /// The innermost branch of an `if` around.
+    /// The innermost branch of an `if` or an `xfade` around.
     branch: Option<usize>,
     /// The innermost `every-when` inside that branch in whose body the walk is.
     reader: Option<usize>,
@@ -635,8 +691,9 @@ enum Step {
     Leave(usize),
     /// A method of an instance.
     Method(usize),
-    /// A branch of a `match`: its bracket, the value and the context of the `match`.
-    Branch(usize, usize, Context),
+    /// A branch of a `match` or an `xfade`: its bracket, the value, the context of the form, and
+    /// that `xfade`.
+    Branch(usize, usize, Context, Option<usize>),
     /// The expressions of this many pairs of a `let` are behind.
     Ready(usize, usize),
     Body(usize),
@@ -664,6 +721,10 @@ struct Frame {
 
 struct Walk<'t, 'a> {
     tree: &'t Tree<'a>,
+    modules: &'t Modules,
+    /// The words the walk read as the name of a definition or as one that nothing binds, among those
+    /// that mean what their module does not see.
+    meant: HashSet<usize>,
     out: Scoped,
     frames: Vec<Frame>,
     /// For each name the bindings of it in sight, the innermost last: frame, pair, binding.
@@ -740,8 +801,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Step::Enter(node, context) => self.enter(node, context)?,
                 Step::Leave(node) => self.out.order.push(node),
                 Step::Method(node) => self.operator(node),
-                Step::Branch(node, value, context) => {
-                    self.branch_of_a_match(node, value, context)?
+                Step::Branch(node, value, context, fade) => {
+                    self.branch_of_a_match(node, value, context, fade)?
                 }
                 Step::Ready(frame, pairs) => self.frames[frame].ready = pairs,
                 Step::Body(frame) => self.frames[frame].in_body = true,
@@ -796,6 +857,18 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.source_form(node, children, context);
                     return Ok(());
                 }
+                Initial::Capital if head == "Stored" => {
+                    return self.stored_form(node, children, context);
+                }
+                // What it saves there, no rule says (TICK-05).
+                Initial::Capital if head == "Save" => {
+                    self.not_read(node, part::LIBRARY);
+                    return Ok(());
+                }
+                Initial::Capital if matches!(head, "Keep" | "Moved") => {
+                    self.not_read(node, part::HINTS);
+                    return Ok(());
+                }
                 Initial::Capital => return self.declaration(node, head, &children[1..]),
                 Initial::Unsaid => return Err(LETTERS),
                 Initial::Small | Initial::Neither => {}
@@ -823,7 +896,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.build(node, builder?, &children[1..], context);
             return Ok(());
         }
+        if module::is_prefixed(head) {
+            self.waits_for_its_prefix(node);
+            return Ok(());
+        }
         match head {
+            "module" | "use" => {
+                self.module_form(node, children);
+                Ok(())
+            }
             // A chain that is written as DEFOP-31 shows it stands written out already, so
             // this one is not (DEFOP-31, DEFOP-32), unless a program may bind a head of a chain.
             "|>" => self.broken_chain(node),
@@ -845,6 +926,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             "match" => {
                 self.match_form(node, children, context);
+                Ok(())
+            }
+            "xfade" => {
+                self.fade_form(node, children, context);
                 Ok(())
             }
             "prev" => self.state_form(node, children, context),
@@ -891,6 +976,18 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.fired_form(node, children);
                 Ok(())
             }
+            "Keep" | "Moved" => {
+                self.not_read(node, part::HINTS);
+                Ok(())
+            }
+            "stored" => {
+                self.stored_call(node, children);
+                Ok(())
+            }
+            "Save" => {
+                self.save_call(node, children, context);
+                Ok(())
+            }
             _ if self.is_timed(node, head) || self.is_made(node, head) => {
                 self.children(node, &children[1..], context);
                 Ok(())
@@ -906,14 +1003,20 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.children(node, &children[1..], context);
                     Ok(())
                 }
-                None => self.call_of_unbound(node, head),
+                None => {
+                    // A head that nobody knows is no use of a name, whichever module has it
+                    // (ADR-0010).
+                    self.meant.remove(&children[0]);
+                    self.call_of_unbound(node, head)
+                }
             },
         }
     }
 
     /// The findings on `draw` and what else computes on the GPU hold wherever such a call is
     /// written, also in a form that is written wrong and that the walk does not read
-    /// (`66-gpu`, `77-draw`): there its part names the reason to stop.
+    /// (`66-gpu`, `77-draw`): there its part names the reason to stop. The model takes the bracket
+    /// of a branch with such a name for a `draw`, too.
     fn unread_parts(&mut self) {
         for node in 0..self.out.roles.len() {
             let Item::Seq {
@@ -924,15 +1027,17 @@ impl<'t, 'a> Walk<'t, 'a> {
                 continue;
             };
             let head = children.first().and_then(|&k| self.leaf(k));
-            if matches!(self.out.roles[node], Role::Other)
-                && let Some(head) = head
-            {
-                match part::of_head(head) {
-                    part @ ("draw" | "gpu") => self.unstated(part),
-                    // What a `sample` there reads, the text shows all the same (GPU-40).
-                    _ if head == "sample" => self.unstated(RASTER_TYPES),
-                    _ => {}
+            let Some(head) = head else {
+                continue;
+            };
+            match (&self.out.roles[node], part::of_head(head)) {
+                (Role::Branch { .. }, part) if matches!(head, "draw" | "draw-strokes") => {
+                    self.unstated(part);
                 }
+                (Role::Other, part @ ("draw" | "gpu")) => self.unstated(part),
+                // What a `sample` there reads, the text shows all the same (GPU-40).
+                (Role::Other, _) if head == "sample" => self.unstated(RASTER_TYPES),
+                _ => {}
             }
         }
     }
@@ -981,6 +1086,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             None if let Some(&builder) = self.builders.get(name) => {
                 self.bare_builder(node, builder?, name != text)
             }
+            None if module::is_prefixed(name) => {
+                self.waits_for_its_prefix(node);
+                Ok(())
+            }
             // What a name means that nothing binds, the language or the part of its name says.
             None => self.given_name(node, name),
         }
@@ -1016,10 +1125,16 @@ fn ends(tree: &Tree<'_>) -> Vec<usize> {
 
 /// Resolves the names of a program the engine has read, or names the part of the first node, in
 /// reading order, that it lacks. A program with no node has an empty `main` (TICK-04).
-pub(crate) fn resolve(tree: &Tree<'_>, size: Size) -> Result<Scoped, &'static str> {
+pub(crate) fn resolve(
+    tree: &Tree<'_>,
+    modules: &Modules,
+    size: Size,
+) -> Result<Scoped, &'static str> {
     let count = tree.nodes().len();
     let mut walk = Walk {
         tree,
+        modules,
+        meant: HashSet::new(),
         out: Scoped {
             roles: vec![Role::Other; count],
             order: Vec::new(),
@@ -1042,6 +1157,7 @@ pub(crate) fn resolve(tree: &Tree<'_>, size: Size) -> Result<Scoped, &'static st
             defops: Vec::new(),
             variables: Vec::new(),
             interfaces: Vec::new(),
+            lerp: None,
             wrong_instances: false,
             slower: Vec::new(),
             sites: Ok(HashMap::new()),
@@ -1053,6 +1169,7 @@ pub(crate) fn resolve(tree: &Tree<'_>, size: Size) -> Result<Scoped, &'static st
             beside_gpu_bodies: Vec::new(),
             types: Vec::new(),
             equalities: Vec::new(),
+            versions: false,
             shown: Shown::default(),
             not_lifted: Vec::new(),
         },
@@ -1095,6 +1212,8 @@ pub(crate) fn resolve(tree: &Tree<'_>, size: Size) -> Result<Scoped, &'static st
     walk.bits_of_matches();
     walk.readers();
     walk.sources();
+    walk.stored();
+    walk.of_modules();
     effect::add(tree, &mut walk.out);
     let called = walk.out.roles.iter().any(|role| {
         matches!(
@@ -1102,14 +1221,15 @@ pub(crate) fn resolve(tree: &Tree<'_>, size: Size) -> Result<Scoped, &'static st
             Role::Call { .. } | Role::Fn { .. } | Role::Bare { .. } | Role::Apply(_)
         )
     });
-    if called {
+    let resets = |role: &Role| matches!(role, Role::Fade { resets: true, .. });
+    if called || walk.out.roles.iter().any(resets) {
         calls::add(tree, &mut walk.out);
     } else {
         hints::add(tree, &mut walk.out);
     }
     let mut hinted = hints::add_elsewhere(tree, &mut walk.out);
     time::add(tree, &mut walk.out, &mut hinted);
-    identity::add(tree, &mut walk.out, &hinted);
+    identity::add(tree, modules, &mut walk.out, &hinted);
     walk.out.eager = eager::eager(tree, &walk.out);
     walk.out.cell_names = vec![None; count];
     for binding in walk.out.bindings.iter().filter(|binding| binding.looked) {
