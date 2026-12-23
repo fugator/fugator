@@ -45,8 +45,8 @@ def from_left(head):
 
 def typed_from_left(head, node, args, t):
     value = args[0]
-    for x in args[1:]:
-        value = PAIR_TYPES[head](head, value, x, node, t)
+    for k, x in enumerate(args[1:], 3):                   # each step is the call of the first arguments alone
+        value = PAIR_TYPES[head](head, value, x, Seq(node.open, node.items[:k], node.line, node.path), t)
     return value
 
 

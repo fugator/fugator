@@ -1,0 +1,117 @@
+---
+type: chapter
+title: "Eigene Rechenzeichen"
+status: draft
+date: 2026-12-22
+needs:
+  - "[[73-library]]"
+---
+# Eigene Rechenzeichen
+
+Ein Programm darf `+`, `-`, `*` und `/` für seine eigenen Typen festlegen, mit einem `defop`, der so heißt ([[ADR-0130]]):
+
+```fuga clean value=12.0
+(defrecord Meter (wert Float))
+(defrecord Quadratmeter (wert Float))
+(defop * [(a Meter) (b Meter)] -> Quadratmeter
+  (Quadratmeter :wert (* a.wert b.wert)))
+(let [q (* (Meter :wert 3.0) (Meter :wert 4.0))]
+  q.wert)
+```
+
+„Eigener Typ“ heißt hier: ein Record oder ein Enum, das das Programm definiert, in welchem Modul auch immer. „Eigenes Rechenzeichen“ heißt: ein `defop`, der nach [[SIGN-01]] so heißt; er legt sein Zeichen für die Typen seiner Parameter fest, in ihrer Reihenfolge. Was die Zeichen über Zahlen und die Typen der Bibliothek rechnen, steht in [[20-expressions]], [[73-library]] und [[74-time]]; daran ändert ein eigenes Rechenzeichen nichts.
+
+## Der Name
+
+![[SIGN-01]]
+
+![[SIGN-02]]
+
+![[SIGN-03]]
+
+![[SIGN-04]]
+
+## Der Aufruf
+
+Welches `defop` ein Zeichen meint, hängt an den Typen seiner Argumente. Deshalb liest der Leser ein Programm mit eigenen Rechenzeichen mehrmals: Erst gibt er jedem seinen Namen, etwa `*(Meter Meter)`, und fragt den Prüfer der Typen ([[54-types]]) an jedem `+`, `-`, `*` und `/`, welches gemeint ist ([[SIGN-05]]). Dann schreibt er den Aufruf auf diesen Namen um. Danach ist er ein Aufruf eines `defop` wie jeder andere: Rekursion, Zustand, die GPU und die Tiefe lesen alle anderen Kapitel an ihm, wie sie es an jedem Aufruf tun. Ein Zeichen mit mehr als zwei Argumenten schreibt er dabei als die Schritte von links, die es ist ([[LIB-04]]), und jedes `|>` als den Aufruf, für den es steht ([[DEFOP-31]]); sonst bleibt alles, wie es geschrieben ist. So geht er vor, bis er keinen solchen Aufruf mehr findet, denn was einer ergibt, sagt manchmal erst, was der nächste meint.
+
+```python
+from dataclasses import replace
+
+
+def written_sign(name):
+    """An own sign as a message writes it: (* Matrix Vektor) for the name *(Matrix Vektor)."""
+    return written_name(f'({name[0]} {name[2:]}')
+
+
+def named_sign(defop, types):
+    """The defop with the name of its own sign: the sign and the types of its parameters."""
+    name = defop.items[1]
+    own = Atom(f"{name.text}({' '.join(text_of(typ) for typ in types)})", name.line, name.path)
+    return Seq(defop.open, defop.items[:1] + (own,) + defop.items[2:], defop.line, defop.path)
+
+
+def called(node, steps, pipes):
+    """The tree with each call of an own sign written with its name. steps: (the place of a call, how many items its
+    step has) -> the name of the own sign it means; pipes: the place of a |> -> the call it stands for."""
+    if isinstance(node, Atom):
+        return node
+    if node.path in pipes:
+        return called(pipes[node.path], steps, pipes)
+    items = tuple(called(item, steps, pipes) for item in node.items)
+    first = min(len(items), 3)                            # (- a) is one step, (+ a b c) two: (+ (+ a b) c)
+    names = {k: steps.get((node.path, k)) for k in range(first, len(items) + 1)}
+    if not any(names.values()):
+        return Seq(node.open, items, node.line, node.path)
+    value = items[1]
+    for k, name in names.items():
+        head = items[0] if name is None else replace(items[0], text=name)
+        value = Seq(node.open, (head, value) + items[2:k][-1:], node.line, node.path)
+    return value
+
+
+def places(node, path):
+    """(the place of each part of the tree as it was read, its place now)."""
+    yield node.path, path
+    for i, item in enumerate(getattr(node, 'items', ())):
+        yield from places(item, path + (i,))
+
+
+def signs_read(text, trees):
+    """The program with a name for each own sign and with the calls of them."""
+    found = defined(trees)
+
+    def owned(word):
+        return word in found.records or word in found.enums
+    if not any(own_sign(tree, owned) for tree in trees):
+        return trees
+    named = Program(named_sign(tree, sign_types(tree)) if own_sign(tree, owned) else tree for tree in trees)
+    named.modules = trees.modules
+    while True:                                           # the type a call gives may tell what the next one means
+        notes = typing(gather(named)).facts.notes
+        if 'own-calls' not in notes:
+            return named
+        named = with_names(named, notes['own-calls'], {n.path: whole for n, whole in notes.get('pipes', [])})
+
+
+def with_names(trees, calls, pipes):
+    """The program with these calls written with the names of their own signs, each part at its new place."""
+    written = [called(tree, calls, pipes) for tree in trees]
+    now = dict(pair for k, tree in enumerate(written) for pair in places(tree, (k,)))
+    out = Program(placed(tree, (k,)) for k, tree in enumerate(written))
+    out.modules = replace(trees.modules, forced=[(code, now[place], word, m) for code, place, word, m in trees.modules.forced])
+    return out
+
+
+PROGRAMS.append(signs_read)
+```
+
+![[SIGN-05]]
+
+![[SIGN-06]]
+
+![[SIGN-07]]
+
+## Über Rastern
+
+![[SIGN-08]]

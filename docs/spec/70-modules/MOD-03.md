@@ -40,3 +40,5 @@ Zwei `defop` desselben Namens in einem Modul bleiben `E-NAME-02` ([[DEFOP-11]]):
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 (defop helfer [(x Float)] -> Float x)
 ```
+
+Ein eigenes Rechenzeichen ist kein Name; legen zwei Module es für dieselben Typen fest, ist das `E-NAME-02` an beiden ([[SIGN-03]]).
