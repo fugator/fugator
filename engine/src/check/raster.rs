@@ -215,8 +215,8 @@ impl Checker<'_, '_> {
     }
 
     /// Stops where one of these arguments of an operator is a raster: it computes for each texel then
-    /// (RASTER-29, RASTER-31).
-    pub(super) fn lifted(&mut self, args: &[usize]) {
+    /// (RASTER-29, RASTER-31). What a name of the library gives over one, only the library knows.
+    pub(super) fn lifted(&mut self, args: &[usize], library: bool) {
         for &arg in args {
             let raster = match self.known[arg].given {
                 Given::Typed(of) => self.is_raster(of),
@@ -224,7 +224,7 @@ impl Checker<'_, '_> {
                 _ => self.scoped.shown_raster(self.tree, arg).is_some(),
             };
             if raster {
-                self.unstated(LIFTED);
+                self.unstated(if library { LIBRARY } else { LIFTED });
             }
         }
     }

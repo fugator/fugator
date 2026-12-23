@@ -6,11 +6,12 @@
 //! issue brings each reason away.
 //!
 //! So far the engine reads every program and computes those of values, calls of the eight
-//! operators, `let`, `do`, names, `if`, `prev`, `reset-when`, `every-when`, `every`,
-//! `pulse-every`, `(entered?)` and, in part, `defop`, `fn` and calls, also recursive ones, and
-//! `|>`: it checks them and computes `main` for each tick. A program
-//! that cannot be read gets `E-READ-01` where its line is sure, and every other stops at the first
-//! part of it that the engine cannot compute yet (`README.md` says in which order).
+//! operators and of the names of the library over single numbers and `Bool`, `let`, `do`, names,
+//! `if`, `prev`, `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)` and, in part,
+//! `defop`, `fn` and calls, also recursive ones, and `|>`: it checks them and computes `main` for
+//! each tick. A program that cannot be read gets `E-READ-01` where its line is sure, and every
+//! other stops at the first part of it that the engine cannot compute yet (`README.md` says in
+//! which order).
 
 mod arithmetic;
 mod block;
@@ -20,17 +21,18 @@ mod column;
 mod compute;
 mod hints;
 pub mod leaf;
+mod library;
 mod op;
 mod part;
 pub mod read;
 mod scope;
+mod unicode;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
 
-/// The reason to stop at a leaf that begins beyond ASCII: whether it is a digit (READ-13, READ-15)
-/// needs the tables of Unicode, which the engine does not have yet. Where such a character cannot be
-/// printed, the model is not determined either (box `unicode` of `10-reading`).
+/// The reason to stop at a leaf that begins with a character of which the model does not know
+/// whether it is a digit (box `unicode` of `10-reading`): there it is not determined.
 const UNICODE: &str = "unicode";
 
 /// The reason to stop where the first error of reading touches two lines and no rule says in which
@@ -224,7 +226,7 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
                 Some(part::SOURCES)
             } else if leaves().any(has_prefix) {
                 Some(part::MODULES)
-            } else if leaves().any(|leaf| leaf::kind(leaf) == leaf::Kind::Beyond) {
+            } else if leaves().any(|leaf| leaf::kind(leaf) == leaf::Kind::Unsure) {
                 Some(UNICODE)
             } else {
                 None

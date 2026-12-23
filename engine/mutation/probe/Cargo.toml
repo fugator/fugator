@@ -1,0 +1,9 @@
+# Not a part of the engine: the crate at which a mutation run shows that it still tells a fault that is
+# noticed from one that is not (../README.md). A workspace of its own, so that the engine does not build it.
+[workspace]
+
+[package]
+name = "probe"
+version = "0.0.0"
+edition = "2024"
+publish = false

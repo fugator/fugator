@@ -42,7 +42,6 @@ rasters in a cell #393
 findings on GPU bodies #449
 draw #327
 camera #327
-unicode #328
 unknown name #346
 maps #346
 call without a name #346
