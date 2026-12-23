@@ -123,3 +123,6 @@
 ["(defop f [(x Float)] -> Float (+ (g x) x))\n(defop g [(x Float)] -> Float (+ (f x) (if (entered?) x 1.0)))\n(let [h (f 0.5)] 1)", "the model computes a binding nobody needs where operators that call each other read a bit, and stops at their depth (#377)"]
 ["(defop f [(x Float)] -> Float (let [y (f x)] (if (entered?) x 1.0)))\n(f 0.5)", "the call in the binding itself does not close the circle: nobody needs y, and there is a value"]
 ["(defop f [(x Float)] -> Float (reset-when (entered?) (let [y (f 0.5)] (if (entered?) 0.5 0.5))))\n(f 0.5)", "the model computes y, which nobody needs, as the body of the reset-when has a bit of its own, and stops at the depth (#377)"]
+["(defenum E (A Float) (B))\n(for-each [w [1 2] :key w] (let [v (A 1.0)] 1))", "a for-each with a key and no state whose body builds a case: the model does not know whether that is small"]
+["(defrecord P (a Int))\n(definterface Z [t] (z [(x t)] -> Int))\n(instance Z Int (z [x] x))\n(for-each [w [1 2] :key w] (let [f z] (f w)))", "the same with a method under another name"]
+["(defenum E (A) (B))\n(for-each [w (for-each [v [1 2] :key v] v) :key (+ w true)] (match (A) ((A) 1) ((B) 2)))\n(for-each [w [1 2] :key w] w)", "of several for-each with a key the model gives the hint only at those before the one that is open"]
