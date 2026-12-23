@@ -30,6 +30,7 @@ pub(super) fn computes_on_the_gpu(scoped: &Scoped) -> bool {
     let is_there = |role: &Role| {
         matches!(role, Role::Prev { delay: Some(_), .. })
             || role.is_of_rasters() && !matches!(role, Role::Vector { .. })
+            || matches!(role, Role::Pool { kind, .. } if kind.on_the_gpu)
     };
     !scoped.gpu_bodies.is_empty() || scoped.roles.iter().any(is_there)
 }

@@ -618,7 +618,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Count(of) => self.compute_count((instance, *of), active)?,
             Role::Fired(_) => self.compute_fired(at, active),
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
-            Role::Timed(timed) => self.compute_timed(at, *timed, active)?,
+            Role::Timed(timed) => self.compute_timed(at, *timed, active),
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
             Role::Select(args) => self.compute_select(instance, args, active)?,
             Role::Texel { raster, place, how } => {

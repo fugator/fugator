@@ -926,7 +926,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Timed(timed) => {
                 let args = walk.arguments(node).iter();
                 let args: Vec<Held> = args.map(|&arg| self.given((body, arg))).collect();
-                self.computed_before(&args, &mut |_, args| time::apply(*timed, args, &[true]))?
+                self.computed_before(&args, &mut |_, args| Ok(time::apply(*timed, args, &[true])))?
             }
             Role::Moment(moment) => self.moment(at, *moment)?,
             Role::Fn { branch, .. } => {
