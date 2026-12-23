@@ -46,7 +46,7 @@ def activated(step, node, run, *values):
 def state_operator(sig, what, check=None, choose=None):
     """An operator of the library with state: its signature, what its cell holds, in words, what the checker asks of a
     call besides, and where a call is lifted (call_with). What stands under it computes one activation (activated);
-    its values are those of the positional arguments, then that of the named one."""
+    its values are those of the positional arguments, then that of the named one, then env where it needs an interface."""
     HOLDING.append(sig.name)
 
     def operator(step):
@@ -66,7 +66,7 @@ def state_operator(sig, what, check=None, choose=None):
         def eval_state(node, env, run):
             n = 1 + len(sig.positional)                       # behind them the word of the named argument, where there is one, and its value
             given = [evaluate(e, env, run) for e in node.items[1:n] + node.items[n + 1:]]
-            return activated(step, node, run, *given)
+            return activated(step, node, run, *given, *([env] if sig.where else []))
         return step
     return operator
 
