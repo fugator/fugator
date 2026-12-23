@@ -125,6 +125,16 @@ Stehen sie dagegen in seinem Körper, ändern die 1 und die 10, wie viele Elemen
 (count (take [1 2 3] (zahl)))
 ```
 
+Dasselbe Literal kann auch in der einen Fassung an einem solchen Ort stehen und in der anderen nicht. Hier wandert die Zahl von `take` vom ersten Aufruf zum zweiten. Ist die 1 in der alten Fassung Struktur, ist sie es in der neuen nicht mehr, und ob `(stand 1)` dann derselbe unveränderte Aufruf ist, weiß das Modell nicht:
+
+```fuga clean open=structure ticks=4
+(defop stand [(n Int)] -> Int (let [z (+ (prev z 0) n)] z))
+(+ (count (take [1 2 3] (stand 1))) (stand 10))
+;; === swap 3
+(defop stand [(n Int)] -> Int (let [z (+ (prev z 0) n)] z))
+(+ (stand 1) (count (take [1 2 3] (stand 10))))
+```
+
 Ruft ein `:key` einen Operator auf, bestimmt sein Körper den Schlüssel mit:
 
 ```fuga clean value=[1|2],[2|4],[3|6],[13|26],[23|46]

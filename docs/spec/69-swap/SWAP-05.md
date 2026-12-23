@@ -146,9 +146,9 @@ import itertools
 
 @dataclass(frozen=True)
 class Filled:
-    """A literal in a form a swap compares: whether it is of A, where it stands, its text, its type, and whether it is of
+    """A literal in a form a swap compares: in which version, where it stands, its text, its type, and whether it is of
     structure: 2, of a value: 0, or whether the model cannot tell: 1 (SWAP-24)."""
-    old: bool
+    version: int
     path: tuple
     text: str
     type: str
@@ -170,10 +170,10 @@ def texts_of(xs, ys, p):
     model cannot tell, there is a text for each way to count them. Beside the texts, whether NR-203 is all that is not
     clear."""
     parts, places, group, ways, asked = {}, {}, {}, {}, True
-    for zs, side in ((xs, p.a), (ys, p.b)):
+    for version, (zs, side) in enumerate(((xs, p.a), (ys, p.b))):
         for z in zs:
             form, literals = parted(z[1].node)
-            parts[z] = form, [Filled(side is p.a, n.path, n.text, side.types.get(n.path),
+            parts[z] = form, [Filled(version, n.path, n.text, side.types.get(n.path),
                                      2 if n.path in side.fixed else int(n.path in side.unclear)) for n in literals]
     for z, (form, literals) in parts.items():
         if max(sum(z[0] == q[0] for q in zs) for zs in (xs, ys)) > 1:       # else its text tells nothing apart
