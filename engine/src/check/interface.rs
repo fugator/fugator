@@ -14,6 +14,7 @@ use std::rc::Rc;
 use super::later::Later;
 use super::types::{Number, ShapeKind, Type};
 use super::{Checker, NUMBER_OF_FINDINGS, Node};
+use crate::Finding;
 use crate::port::TYPE_AT_A_PORT;
 use crate::scope::{Declared, RECORD_FINDINGS};
 
@@ -128,8 +129,18 @@ impl Checker<'_, '_> {
             let tops = self.tree.tops();
             let top = tops[tops.partition_point(|&top| top <= id) - 1];
             let lines = self.line(top)..=self.line(scoped.ends[top] - 1);
-            let mut faults = self.faults.iter();
-            if faults.any(|of| of.code == "E-TYP-09" && lines.contains(&of.line)) {
+            let another = |of: &Finding| {
+                let codes = [
+                    "E-TYP-05",
+                    "E-TYP-06",
+                    "E-TYP-07",
+                    "E-TYP-08",
+                    "E-TYP-09",
+                    "E-MUSTER-02",
+                ];
+                codes.contains(&&of.code[..]) && lines.contains(&of.line)
+            };
+            if self.faults.iter().any(another) {
                 self.unstated(NUMBER_OF_FINDINGS);
             }
         }

@@ -320,6 +320,12 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     if places.any(|place| filters[place.node] && !place.in_fn && !delegates[place.node]) {
         scoped.unstated.get_or_insert(FAULT);
     }
+    // PURE-12 gives what is not pure in the `:init` of a pool the code of a start value, too. The
+    // model gives a `when` there that of the `fn` alone.
+    let inits = scoped.nodes_in_delegates(|_| &[]);
+    if scoped.effects.whens.iter().any(|place| inits[place.node]) {
+        scoped.unstated.get_or_insert(FAULT);
+    }
     // Each place has its own finding.
     scoped.repeated.append(&mut found);
 }

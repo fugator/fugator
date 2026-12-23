@@ -112,6 +112,10 @@ impl Checker<'_, '_> {
         args: &[Node],
     ) -> Option<Number> {
         let complete = head.takes(args.len());
+        // Whether what gives one of its arguments has a type without one, no rule says.
+        if args.is_empty() && matches!(head, Head::Mix | Head::Lerp) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         // Where a finding stands in another line too, no rule says: a call that converts the value
         // of a name meets what its expression says, and one over what comes through a call of a
         // `fn` meets the `fn`.
@@ -243,10 +247,10 @@ impl Checker<'_, '_> {
     ) -> Given {
         match head {
             Head::And | Head::Or => {
-                for &arg in &args {
+                for (&arg, node) in args.iter().zip(nodes) {
                     if !self.unify(arg, Type::Bool) {
                         let arg = self.types.now(arg);
-                        self.fault(self.element_code(arg), line);
+                        self.no_element(arg, *node, line);
                     }
                 }
                 Given::Typed(Type::Bool)
@@ -331,6 +335,16 @@ impl Checker<'_, '_> {
                 self.later.push(Later::Compared { of, less, line });
             }
         }
+        // As for `=`: whether a value that does not compare, beside one of another type, is two
+        // findings, no rule says.
+        if !fits && known.1.iter().any(|arg| arg.named || arg.applied) {
+            let mut lacks = |t: Type, less: bool| {
+                matches!(self.types.now(t), Type::Unit | Type::Events(_)) || !self.compares(t, less)
+            };
+            if less.contains(&false) && args.iter().any(|&t| lacks(t, false)) {
+                self.unstated(NUMBER_OF_FINDINGS);
+            }
+        }
         fits
     }
 
@@ -343,46 +357,48 @@ impl Checker<'_, '_> {
     ) -> bool {
         let torn = self.torn.len();
         let mut anchored = anchors[0].is_some();
-        let mut fits = true;
+        // `clamp` is `min` over `max` (LIB-16): what an argument is fixed to beside a call with a
+        // finding, and whether its type is a finding with another code, no rule says.
+        let mut found = None;
         for (&arg, &anchor) in args.iter().zip(anchors).skip(1) {
-            // `clamp` is `min` over `max` (LIB-16): what an argument is fixed to beside a call
-            // with a finding, no rule says.
-            if !fits && matches!(self.types.now(arg), Type::Var(_)) {
+            if found.is_some() && matches!(self.types.now(arg), Type::Var(_)) {
                 self.unstated(NUMBER_OF_FINDINGS);
             }
             let by_themselves = anchored && anchor.is_some();
-            fits &= match self.types.peeled(args[0], arg) {
-                (Type::Number(a), Type::Number(b)) => self.join(line, a, b, by_themselves),
-                (a, b) => match self.clash(a, b) {
-                    None => true,
-                    Some(parts) => {
-                        // As for `<`: whether a function beside another value is two findings,
-                        // no rule says.
-                        if [a, b].iter().any(|&t| self.types.is_function(t)) {
-                            self.unstated(NUMBER_OF_FINDINGS);
-                        }
-                        let code = self.misfit_code(args[0], arg);
-                        self.fault(code, line);
-                        // As for `<`: which of the two is the one expected, and what is found where
-                        // it comes from a name.
-                        let sure =
-                            code == "E-TYP-06" && !nodes.iter().any(|k| k.named || k.applied);
-                        let both = [args[0], arg].map(|t| self.types.now(t));
-                        if both.iter().any(|&t| self.types.is_collection(t)) && !sure {
-                            self.unstated(COLLECTION_FINDINGS);
-                        }
-                        self.inside(a, b, parts, by_themselves);
-                        false
+            let code = match self.types.peeled(args[0], arg) {
+                (Type::Number(a), Type::Number(b)) => {
+                    (!self.join(line, a, b, by_themselves)).then_some("E-TYP-09")
+                }
+                (a, b) => self.clash(a, b).map(|parts| {
+                    // As for `<`: whether a function beside another value is two findings, no rule
+                    // says.
+                    if [a, b].iter().any(|&t| self.types.is_function(t)) {
+                        self.unstated(NUMBER_OF_FINDINGS);
                     }
-                },
+                    let code = self.misfit_code(args[0], arg);
+                    self.fault(code, line);
+                    // As for `<`: which of the two is the one expected, and what is found where it
+                    // comes from a name.
+                    let sure = code == "E-TYP-06" && !nodes.iter().any(|k| k.named || k.applied);
+                    let both = [args[0], arg].map(|t| self.types.now(t));
+                    if both.iter().any(|&t| self.types.is_collection(t)) && !sure {
+                        self.unstated(COLLECTION_FINDINGS);
+                    }
+                    self.inside(a, b, parts, by_themselves);
+                    code
+                }),
             };
+            if code.is_some() && found.is_some_and(|first| Some(first) != code) {
+                self.unstated(NUMBER_OF_FINDINGS);
+            }
+            found = found.or(code);
             anchored |= anchor.is_some();
         }
         // As for `+` over more than two.
         if args.len() > 2 && self.torn.len() > torn {
             self.unstated(NUMBER_OF_FINDINGS);
         }
-        fits
+        found.is_none()
     }
 
     /// A call that takes one type of number and gives one: whether the argument has it, and the
@@ -417,7 +433,7 @@ impl Checker<'_, '_> {
             }
             weight => {
                 if !self.unify(weight, Type::Number(float)) {
-                    self.fault(self.element_code(weight), line);
+                    self.no_element(weight, nodes[2], line);
                 }
             }
         }
@@ -460,6 +476,11 @@ impl Checker<'_, '_> {
         let (_, given) = self.converted(head, line, of, false);
         if !self.unify(result, given) {
             self.fault("E-TYP-09", line);
+            // As at the function of an operation: with which code, no rule says.
+            let wanted = self.types.now(result);
+            if self.types.is_collection(wanted) {
+                self.unstated(COLLECTION_FINDINGS);
+            }
         }
         if (self.faults.len(), self.torn.len()) != before {
             self.types.spoil(arg);

@@ -77,8 +77,7 @@ impl Checker<'_, '_> {
             }
             Given::Typed(of @ Type::Var(_)) => self.later.push(Later::Reset { of }),
             Given::Typed(t) if every => {
-                let code = self.element_code(t);
-                self.fault(code, line);
+                self.no_element(t, c, line);
                 if !same_line {
                     self.unstated(RENEWED);
                 }

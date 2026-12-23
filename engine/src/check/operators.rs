@@ -327,6 +327,16 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// The finding on `of`, a value of the type `got` where an element of another is expected.
+    pub(super) fn no_element(&mut self, got: Type, of: Node, line: u32) {
+        let code = self.element_code(got);
+        self.fault(code, line);
+        // As where two types meet otherwise (`meet`).
+        if code != "E-TYP-09" && of.applied {
+            self.unstated(COLLECTION_FINDINGS);
+        }
+    }
+
     /// Where two arguments that are no numbers give findings with two codes, no rule says whether
     /// both are given.
     fn no_numbers(&mut self, args: &[Type]) {

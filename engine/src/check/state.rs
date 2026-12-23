@@ -207,7 +207,11 @@ impl Checker<'_, '_> {
             self.numbers.fix_int(group);
             node.anchor = self.numbers.kind(group);
         }
-        if self.sources()[start].unfixed {
+        // A field of a value whose record only a later use shows: the model looks for it before.
+        let later = matches!(self.scoped.roles[start], Role::Name(_))
+            && !self.fields_of(start).is_empty()
+            && self.is_open(of);
+        if later || self.sources()[start].unfixed {
             self.unstated(TYPE_OF_A_START);
         }
         // What stands in the head of an island the model does not type.
@@ -223,6 +227,7 @@ impl Checker<'_, '_> {
             && !of.bare
         {
             let innermost = self.types.innermost(shape);
+            let open = matches!(innermost, Type::Var(_));
             let sources = self.sources()[start];
             // An `Int`, as a literal without a point is one (PREV-08).
             let int = match innermost {
@@ -234,9 +239,10 @@ impl Checker<'_, '_> {
                 if sources.collection && !sources.itself && !int || operator && sources.calls {
                     self.unstated(TYPE_OF_A_START);
                 }
-            } else if matches!(innermost, Type::Var(_))
-                && self.types.as_collection(self.types.at(shape)).is_some()
-            {
+            } else if open && self.types.as_collection(self.types.at(shape)).is_none() {
+                // A call that says nothing of its type: what stands around the cell fixes it.
+                self.unstated(TYPE_OF_A_START);
+            } else if open {
                 // The calls of a function in it can still fix it.
                 if sources.calls {
                     self.unstated(TYPE_OF_A_START);
@@ -417,6 +423,8 @@ impl Checker<'_, '_> {
             if float && !of.pointed && !(of.bare && of.anchor == Some(Number::Float))
                 || number && (of.chained || of.applied && !of.bare)
                 || of.named && self.faults.len() > self.apart
+                // Beside a value with a finding, its type may be the wrong one, too.
+                || number && of.anchor.is_none() && !of.bare && self.passed_over
             {
                 self.unstated(TYPE_OF_A_START);
             }

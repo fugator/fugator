@@ -306,7 +306,7 @@ impl<'t> Checker<'t, '_> {
     }
 
     /// The names of the fields that a field path goes through.
-    fn fields_of(&self, id: usize) -> Vec<&'t str> {
+    pub(super) fn fields_of(&self, id: usize) -> Vec<&'t str> {
         let text = self.leaf(id).expect("a field path is a leaf");
         text.split('.').skip(1).collect()
     }
@@ -397,6 +397,8 @@ impl<'t> Checker<'t, '_> {
             Type::Defined(of) => {
                 !less && self.scoped.has_equality(&Declared::Named(of)) == Equality::Has
             }
+            // ID-01.
+            Type::Id => !less,
             _ => true,
         }
     }

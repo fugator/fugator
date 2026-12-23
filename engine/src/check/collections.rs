@@ -114,6 +114,9 @@ impl Checker<'_, '_> {
         }
         self.beside_a_unit(x, y);
         self.inside(a, b, (x, y), wanted.by_itself && got.by_itself);
+        // Whether an empty list beside the finding needs a type of its own, no rule says.
+        self.types.spoil(a);
+        self.types.spoil(b);
         false
     }
 
@@ -433,6 +436,11 @@ impl Checker<'_, '_> {
         let code = self.misfit_code(wanted, got);
         self.fault(code, line);
         self.beside_a_unit(x, y);
+        // Whether a collection beside an element, as what the function takes or gives, has the code
+        // of the two (COLL-03) or that of the functions, no rule says.
+        if function && self.types.is_collection(x) != self.types.is_collection(y) {
+            self.unstated(COLLECTION_FINDINGS);
+        }
         // Whether a function that it gives where none is expected is also a finding of the form that
         // stands there (FN-29), no rule says.
         let gives = self.types.as_function(got).map(|(_, result)| result);
@@ -673,7 +681,17 @@ impl Checker<'_, '_> {
                 a.given.any_type()
             }
             Operation::Append => {
-                let (a, b) = (a?, b?);
+                let a = a?;
+                let Some(b) = b else {
+                    // As for `retain`: whether it is a list, no rule says.
+                    let of = a.given.any_type().map(|t| self.types.now(t));
+                    if of
+                        .is_some_and(|t| !matches!(t, Type::Var(_)) && !self.types.is_collection(t))
+                    {
+                        self.unstated(NUMBER_OF_FINDINGS);
+                    }
+                    return None;
+                };
                 Self::typed_as(node, a);
                 Self::typed_as(node, b);
                 let (x, y) = (self.element(line, a), self.element(line, b));
@@ -810,7 +828,7 @@ impl Checker<'_, '_> {
     }
 
     /// Whether something else has to fix the type of this expression, or a part of it.
-    fn is_open(&mut self, of: Node) -> bool {
+    pub(super) fn is_open(&mut self, of: Node) -> bool {
         let of = of.given.any_type();
         of.is_some_and(|t| self.types.is_open(t))
     }

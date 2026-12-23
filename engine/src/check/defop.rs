@@ -262,7 +262,12 @@ impl<'t> Checker<'t, '_> {
         let innermost = declared.innermost();
         let kind = match innermost {
             Declared::Variable(of) if let Some((_, from)) = fresh.of(*of) => {
-                let from = from.unwrap_or(UNSEEN);
+                // Only a function fixes it: as the call of the value of a name.
+                let from = from.unwrap_or(Node {
+                    named: true,
+                    applied: true,
+                    ..UNSEEN
+                });
                 let of = self.of_signature(declared, fresh);
                 return Node {
                     given: Given::Typed(self.types.now(of)),
