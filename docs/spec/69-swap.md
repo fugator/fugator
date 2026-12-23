@@ -251,8 +251,7 @@ def partner(s, name, p):
             return p.new.at[there[0]]
         if head_of(s.node) == 'let':
             return twin(let_kind(name, s.node, p.a), s, p)
-        there = twin(BRANCH, s, p)                       # a pattern binds its names at its branch
-        return there if there and there.node.path in p.new.names.get(stelle(there.labels, there.bound, name), ()) else None
+        return twin(BRANCH, s, p)                        # a pattern binds its names at its branch
     if of_branch(name):                                  # the bit of a branch (ENTER-13)
         return twin(BRANCH, s, p)
     if s.role != 'value':
