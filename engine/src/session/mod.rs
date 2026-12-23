@@ -11,11 +11,16 @@
 //! A line `;; === restart k` or `;; === swap k` of a block takes effect before the next tick of `main`
 //! begins; what other islands begin before that belongs to the run before it.
 
+mod swap;
+
+use std::collections::HashSet;
+
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
 use crate::compute::{self, Cells};
 use crate::effect::Goal;
 use crate::island::Clock;
+use crate::part::FAULT;
 use crate::port::{Owner, Post, Turn};
 use crate::read::Tree;
 use crate::scope::Scoped;
@@ -57,6 +62,8 @@ struct Running<'v> {
     begun: u64,
     /// The number of its first tick in this run (RAND-03).
     first: Option<u64>,
+    /// It has gone on over a restart (STORE-23).
+    resumed: bool,
     cells: Cells,
 }
 
@@ -75,6 +82,8 @@ struct Session<'v> {
     running: Vec<Running<'v>>,
     show: Option<Show>,
     post: Post,
+    /// The names of the islands that ended with a swap.
+    gone: HashSet<String>,
 }
 
 /// Computes programs without an error for each tick of the recording: the first, and then as the
@@ -85,7 +94,7 @@ pub(crate) fn run(
     recording: &Recording,
     script: &Script<'_>,
 ) -> Result<Vec<Tick>, &'static str> {
-    let mut session = Session::begin(&versions[0], 0, 0, script)?;
+    let mut session = Session::begin(&versions[0], 0, 0, script, !stages.is_empty())?;
     let mut stages = stages.iter().peekable();
     let mut ticks = Vec::new();
     let mut wanted = 0;
@@ -98,7 +107,7 @@ pub(crate) fn run(
             let version = &versions[stage.version];
             session = match stage.kind {
                 Kind::Restart => session.restarted(version, stage.confirm)?,
-                Kind::Swap => return Err("swap"),
+                Kind::Swap => session.swapped(version, stage.confirm)?,
             };
         }
         // Every tick that begins before the next one of `main` does.
@@ -116,12 +125,13 @@ pub(crate) fn run(
 
 impl<'v> Session<'v> {
     /// A run of this version from time `now` on: each island begins without state, with its first
-    /// tick from then on.
+    /// tick from then on. Another version may follow where the cells keep everything.
     fn begin(
         version: &'v Version<'v>,
         number: u32,
         now: i128,
         script: &Script<'_>,
+        keeps: bool,
     ) -> Result<Self, &'static str> {
         let Version {
             tree,
@@ -138,7 +148,8 @@ impl<'v> Session<'v> {
             roots: scoped.main(tree),
             begun: Clock::DISPLAY.first_from(now),
             first: None,
-            cells: Cells::default(),
+            resumed: false,
+            cells: Cells::new(keeps),
         };
         let mut running = vec![main];
         for (index, island) in scoped.outside.islands.iter().enumerate() {
@@ -152,7 +163,8 @@ impl<'v> Session<'v> {
                 roots: inputs.chain(island.body.iter().copied()).collect(),
                 begun: island.clock.first_from(now),
                 first: None,
-                cells: Cells::default(),
+                resumed: false,
+                cells: Cells::new(keeps),
             });
         }
         running.sort_by_key(|island| island.name);
@@ -162,7 +174,15 @@ impl<'v> Session<'v> {
             running,
             show: Show::begin(tree, scoped, checked, script, now)?,
             post: Post::new(tree, scoped)?,
+            gone: HashSet::new(),
         })
+    }
+
+    /// When the next tick of `main` begins: a restart and a swap take effect then.
+    fn now(&self) -> i128 {
+        let mut islands = self.running.iter();
+        let main = islands.find(|island| island.owner == Owner::Main);
+        main.expect("main runs").begins()
     }
 
     /// The next time at which a tick begins.
@@ -179,6 +199,7 @@ impl<'v> Session<'v> {
             running,
             show,
             post,
+            ..
         } = self;
         if let Some(show) = show.as_mut().filter(|show| show.begins() == now) {
             show.turn(post)?;
@@ -204,17 +225,12 @@ impl<'v> Session<'v> {
 
     /// The host starts anew, before the next tick of `main`: `main` and every island that does not
     /// resume begin as at the first start, and one that does goes on; the `Stored` hold what the run
-    /// left, and no message of it arrives (STORE-21 to STORE-24, STORE-28). Then a swap leads to the version the host starts with, if it is
-    /// another one (STORE-29).
-    fn restarted(self, to: &'v Version<'v>, _confirm: bool) -> Result<Self, &'static str> {
+    /// left, and no message of it arrives (STORE-21 to STORE-24, STORE-28). Then a swap leads to the
+    /// version the host starts with, if it is another one (STORE-29).
+    fn restarted(self, to: &'v Version<'v>, confirm: bool) -> Result<Self, &'static str> {
         let version = self.version;
-        let main = self
-            .running
-            .iter()
-            .find(|island| island.owner == Owner::Main);
-        let now = main.expect("main runs").begins();
-        let no_script = Script::default();
-        let mut session = Session::begin(version, self.number + 1, now, &no_script)?;
+        let now = self.now();
+        let mut session = Session::begin(version, self.number + 1, now, &Script::default(), true)?;
         session.post.store = self.post.store.left()?;
         for (island, before) in session.running.iter_mut().zip(self.running) {
             let resumes = match island.owner {
@@ -224,7 +240,13 @@ impl<'v> Session<'v> {
                 _ => false,
             };
             if resumes {
+                // The model lets no `every-when` run after a restart that a swap has changed, though
+                // this one goes on as if it had not stopped.
+                if before.cells.waits() {
+                    return Err(FAULT);
+                }
                 *island = before;
+                island.resumed = true;
             } else if island.begins() != now {
                 // Where its ticks lie then, no sentence says.
                 return Err(TIME_VALUES);
@@ -239,7 +261,7 @@ impl<'v> Session<'v> {
         }
         match version.is_the_same(to) {
             true => Ok(session),
-            false => Err("swap"),
+            false => session.swapped(to, confirm),
         }
     }
 }

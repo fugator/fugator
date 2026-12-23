@@ -512,13 +512,17 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         // The types of the signature name them, whatever is read of the bounds.
         let first = self.out.variables.len();
-        self.out
-            .variables
-            .extend(needs.into_iter().map(|needs| Variable {
-                definition: top,
-                needs,
-                bounded,
-            }));
+        self.out.variables.extend(
+            needs
+                .into_iter()
+                .zip(variables)
+                .map(|(needs, name)| Variable {
+                    name: name.to_string(),
+                    definition: top,
+                    needs,
+                    bounded,
+                }),
+        );
         let end = self.out.variables.len();
         let defop = self.out.defops.last_mut().expect("it is read");
         defop.variables = first..end;

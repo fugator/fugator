@@ -195,7 +195,7 @@ impl Checker<'_, '_> {
     /// The type as a definition would write it; none for a function, which a type variable never
     /// stands for, and where the type is not known. A number that nothing fixes is an `Int`
     /// (NUM-08).
-    fn as_declared(&mut self, t: Type) -> Option<Declared> {
+    pub(super) fn as_declared(&mut self, t: Type) -> Option<Declared> {
         Some(match t {
             Type::Number(group) => match self.numbers.kind(group) {
                 Some(Number::Float) => Declared::Float,

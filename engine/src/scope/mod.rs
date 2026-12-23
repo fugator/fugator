@@ -489,6 +489,8 @@ pub(crate) struct Scoped {
     pub(crate) types: Vec<Defined>,
     /// Whether each of them has `=`.
     equalities: Vec<Equality>,
+    /// It is one of several versions of a program.
+    pub(crate) versions: bool,
 }
 
 impl Scoped {
@@ -1004,6 +1006,7 @@ pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules) -> Result<Scoped, &'st
             unread: HashSet::new(),
             types: Vec::new(),
             equalities: Vec::new(),
+            versions: false,
         },
         frames: Vec::new(),
         sight: HashMap::new(),

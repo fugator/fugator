@@ -35,7 +35,7 @@ impl Walk<'_, '_, '_> {
                 .map(|(lane, bit)| {
                     let entering = taking[lane] && !bit.was;
                     if active[lane] {
-                        bit.was = taking[lane];
+                        (bit.was, bit.known) = (taking[lane], true);
                     }
                     bit.entries += u64::from(entering);
                     entering

@@ -78,9 +78,9 @@ fn keys_of(values: &Data) -> Vec<ElementKey> {
 }
 
 impl<'t> Walk<'t, '_, '_> {
-    /// Whether nothing asks for the elements of this `for-each` in a later tick.
+    /// Whether nothing asks for the elements of this `for-each` in a later tick; a swap does.
     fn is_stateless(&self, (instance, id): Key) -> bool {
-        self.scoped.state_of_elements[id] == ElementState::None
+        self.scoped.state_of_elements[id] == ElementState::None && !self.cells.keeps
             || self.frames[&instance].is_stateless()
     }
 

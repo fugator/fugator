@@ -114,6 +114,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         second.open
     };
     first.elements = elements;
+    first.seen = Some(std::mem::replace(&mut first.held, second.held));
     // Of a type that no interface needs, it does not matter whether the model sees it.
     first.typed = second.typed;
     first

@@ -148,6 +148,15 @@ impl<'a> Tree<'a> {
         way
     }
 
+    /// The node at a place, if there is one.
+    pub(crate) fn at(&self, place: &[usize]) -> Option<usize> {
+        let (&top, way) = place.split_first()?;
+        let top = self.tops.get(top).copied()?;
+        way.iter().try_fold(top, |node, &number| {
+            self.children(node).get(number).copied()
+        })
+    }
+
     /// The counter of the size of the tree: how many leaves and brackets it has (ADR-0053
     /// sentence 5). Nothing is bounded by it.
     pub fn size(&self) -> usize {
@@ -269,6 +278,11 @@ impl<'a> Tree<'a> {
 
     /// The text of a node however it is laid out: what stands in a bracket with one space between.
     pub(crate) fn text(&self, node: usize) -> String {
+        self.text_as(node, |leaf| leaf)
+    }
+
+    /// The same, with this for each leaf.
+    pub(crate) fn text_as(&self, node: usize, told: impl Fn(&'a str) -> &'a str) -> String {
         let (mut out, mut open) = (String::new(), Vec::new());
         for id in node..self.end(node) {
             while let Some(&(around, bracket)) = open.last()
@@ -281,7 +295,7 @@ impl<'a> Tree<'a> {
                 out.push(' ');
             }
             match &self.nodes[id].item {
-                Item::Leaf(text) => out.push_str(text),
+                Item::Leaf(text) => out.push_str(told(text)),
                 Item::Seq { bracket, .. } => {
                     let (opening, closing) = bracket.signs();
                     out.push(opening);

@@ -21,7 +21,8 @@
 //! - [`collections`]: lists and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`instances`]: the instances that calls make;
-//! - [`cells`]: the state between two ticks.
+//! - [`cells`]: the state between two ticks;
+//! - [`swap`]: which of it another version of the program takes over (`69-swap`).
 //!
 //! A node goes through up to three steps, each a method in the file of its part: once its
 //! condition or its arguments are computed it begins (`begin_…`); it names what must be computed
@@ -54,6 +55,7 @@ mod record;
 mod renew;
 mod state;
 mod stored;
+mod swap;
 mod time;
 
 use std::collections::BTreeMap;
@@ -73,6 +75,7 @@ use function::Applied;
 use instances::{Frame, Lanes, TOP};
 
 pub(crate) use cells::Cells;
+pub(crate) use swap::{Carried, Side, carried, ended, same_type};
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
 /// twice, in one another, can be exponentially large.
@@ -351,7 +354,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::EveryWhen {
                 condition, branch, ..
-            } => self.begin_every_when(at, *condition, *branch, active),
+            } => self.begin_every_when(at, *condition, *branch, active)?,
             Role::Apply(used) => self.begin_apply(at, *used, active)?,
             Role::Call {
                 defop,

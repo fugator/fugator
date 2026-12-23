@@ -22,6 +22,7 @@
 //! - [`source`]: Controls, triggers and `fired?` (`72-sources`);
 //! - [`time`]: times, `seconds` and `cycle` (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
+//! - [`swap`]: the types that a swap compares (`69-swap`);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`later`]: what can only be told once every type that is fixed is known.
 //!
@@ -81,6 +82,7 @@ mod renew;
 mod source;
 mod state;
 mod stored;
+mod swap;
 mod time;
 mod types;
 
@@ -103,6 +105,7 @@ use types::{MOST_VISITED, Number, Numbers, Type, Types};
 pub(crate) use literal::NON_FINITE;
 pub(crate) use port::check;
 pub(crate) use renew::RENEWED;
+pub(crate) use swap::Written;
 pub(crate) use types::LARGE_TYPES;
 
 /// The reason to stop where no rule says how many findings there are.
@@ -136,6 +139,11 @@ pub(crate) struct Checked {
     sent: HashMap<usize, (Element, bool)>,
     /// For each output of the program the type of its values, and whether the model sees it.
     pub(crate) elements: Vec<(Element, bool)>,
+    /// Where another version of the program follows or comes before, the types of the values that
+    /// cells can hold, by the nodes that give them ([`swap`]).
+    pub(crate) held: HashMap<usize, Written>,
+    /// The same as far as the model sees them, where that can be less ([`port`]).
+    pub(crate) seen: Option<HashMap<usize, Written>>,
 }
 
 /// What a tick needs to know of the types.
@@ -616,6 +624,10 @@ impl Checker<'_, '_> {
         }
         let sent = self.elements_sent();
         let units = self.each_of_units();
+        let held = match self.scoped.versions {
+            true => self.held(),
+            false => HashMap::new(),
+        };
         Checked {
             findings: self.findings,
             unstated: self.unstated,
@@ -628,6 +640,8 @@ impl Checker<'_, '_> {
             hides: self.hidden.hides,
             sent,
             elements: Vec::new(),
+            held,
+            seen: None,
         }
     }
 

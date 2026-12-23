@@ -41,6 +41,8 @@ mod unicode;
 
 pub use identity::Id;
 
+use std::rc::Rc;
+
 use block::Stage;
 use session::Version;
 
@@ -288,7 +290,17 @@ fn of_versions(
     for ((_, read), program) in trees.iter().zip(&programs) {
         let tree = program.tree(read);
         let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
-        let scoped = resolved(&tree, &program.modules).map_err(nothing)?;
+        let mut scoped = resolved(&tree, &program.modules).map_err(nothing)?;
+        scoped.versions = texts.len() > 1;
+        // Values go from one version to the next: names that are equal become one.
+        for of in &mut scoped.types {
+            let mut before = versions
+                .iter()
+                .flat_map(|of: &Version<'_>| &of.scoped.types);
+            if let Some(before) = before.find(|before| before.names == of.names) {
+                of.names = Rc::clone(&before.names);
+            }
+        }
         if texts.len() == 1 {
             script = source::Script::of(&tree, &scoped, recording).map_err(nothing)?;
         }

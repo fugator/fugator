@@ -60,6 +60,7 @@ struct Method {
 /// A type variable of a signature (TYPE-08).
 #[derive(Debug)]
 pub(crate) struct Variable {
+    pub(crate) name: String,
     /// The definition whose signature has it.
     pub(crate) definition: usize,
     /// The interfaces that a type it stands for needs (IFACE-03).
@@ -235,8 +236,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             };
             let first = self.out.variables.len();
-            for number in 0..reading.variables().len() {
+            for (number, &name) in reading.variables().iter().enumerate() {
                 self.out.variables.push(Variable {
+                    name: name.to_string(),
                     definition: top,
                     needs: match number {
                         0 => vec![interface],
