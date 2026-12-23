@@ -23,15 +23,15 @@ min max clamp abs sqrt floor ceil round fract floor-int ceil-int round-int int f
 on the CPU and the operations over them (`64-collections`), `for-each` (`48-for-each`),
 `defrecord`, `defenum`, `with`, `match`, `definterface`, `instance` and `derive` (`56-records`,
 `58-match`, `59-interfaces`), islands and their ports (`60-islands`, `61-ports`), effects
-(`62-effects`), Controls, triggers and the script of a block (`72-sources`), time (`74-time`), and
-ids, `hash` and `random` (`75-identity`). It checks them, gives the findings, and computes `main`
-for each tick (`20-expressions`, "Der Tick"); where `main` has no expression, a tick has no value
-(TICK-04). It computes a binding only where the value of `main`, a cell or an effect needs it
-(INCR-01), once in the tick.
-It computes in columns with masks (ADR-0053 sentence 5): the top level is a column of length 1,
-and the body of a `for-each` has a lane for each element. The warnings at run time (NUM-04, NUM-16,
-EACH-27, TIME-08, TIME-14, LIB-10, LIB-27) it does not give yet, and the model does not show them
-either.
+(`62-effects`), of rasters what is said below (`67-rasters`), Controls, triggers and the script of a
+block (`72-sources`), time (`74-time`), and ids, `hash` and `random` (`75-identity`). It checks
+them, gives the findings, and computes `main` for each tick (`20-expressions`, "Der Tick"); where
+`main` has no expression, a tick has no value (TICK-04). It computes a binding only where the value
+of `main`, a cell or an effect needs it (INCR-01), once in the tick.
+It computes in columns with masks (ADR-0053 sentence 5): the top level is a column of length 1, and
+the body of a `for-each` has a lane for each element, that of the delegate of a `generate` one for
+each texel. The warnings at run time (NUM-04, NUM-16, EACH-27, TIME-08, TIME-14, LIB-10, LIB-27) it
+does not give yet, and the model does not show them either.
 
 What the library says by `<` and `=`, `> >= <= min max clamp`, takes times as well (TIME-06).
 Of the library it lacks what vectors, colours, `Option` and lists bring (LIB-30 on), also in the
@@ -112,6 +112,15 @@ comes in with the recording (ADR-0053 sentence 5), also what a block says in its
 whole number of units (TIME-01, TIME-02), and what `seconds` and `cycle` give is rounded once from
 the exact fraction (TIME-10, TIME-12). A call site (RAND-02) is found before the run, the way of
 calls to it in the tick.
+
+Of rasters (`67-rasters`) it reads and checks `rel`, `vox`, `size-of` and `generate`, with what
+computes on the GPU because a `generate` does (`66-gpu`, GPU-05): state in a delegate (RASTER-14),
+recursion and strings there or in what is called from there (GPU-37, GPU-41), a raster as the
+condition of a form (GPU-30, RASTER-41), a raster as a side of a size (RASTER-28), and a
+`(rel k)` without a size of reference (RASTER-17). It computes the sizes (RASTER-18, RASTER-20) and
+the texels, each from its place `p` (RASTER-09 to RASTER-11), 1024 at a time, so that a large raster
+takes no more memory than its texels. In a delegate it computes numbers, `Bool`, records and enums. A
+`generate` in the body of a `for-each` gives its hint (GPU-68).
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
 for `depth` at recursion that goes further (PURE-30), at the fifth call in a circle as the model
@@ -243,8 +252,35 @@ Every other program it stops at. In this order:
    - `function as a message`: a `send` whose value is a function, for which no rule gives a
      finding (#434);
    - `more findings than the engine counts`: more than 10 000 findings of states in start values
-     (PURE-09).
-7. Without an error it is computed. It stops where the program is not determined: for `non-finite`
+     (PURE-09), or more than 10 000 bodies that the GPU bodies reach (GPU-25);
+   - `types of rasters`: which types the forms of rasters take and give, and what is found where
+     another one stands there, such as an `Int` in `(rel 1)`, a delegate with two parameters, or
+     two rasters beside each other whose texels the text does not show to be alike. No rule says
+     it; the model stops there or lets the value stand (box `raster-signatures`, #361). The model
+     also gives up the type of a name from outside in an argument of these forms, although
+     TYPE-02 carries it there: `(let [h 0.5] (generate (rel 1.0) (fn [p] (if false h 1))))` has
+     `Float` texels by NUM-08 and `Int` ones in the model. The engine stops where its answer hangs
+     on such a type, also where nothing at all fixes one, as in `(rel (sum []))`;
+   - `lifting`: an operator that meets a raster (RASTER-29, #392);
+   - `library`: a name of the library that meets a raster, where the model is not determined either
+     (`73-library`, #326);
+   - `rasters in a cell`: a `prev` whose cell holds a raster, or may hold one (#393);
+   - `findings on GPU bodies` (#449): state in a delegate that a name stands for, for which the model
+     gives one finding fewer than RASTER-14 says; a `defop` that a GPU body names without calling
+     it, which the model does not follow (GPU-37, GPU-41); a name from outside with a `fn` in its
+     expression, whose body the model takes for one that the GPU body calls; and a string from
+     outside where another type is expected, for which the model gives only that finding (GPU-41).
+     Also the hint of a `generate` in the body of a `for-each` where the model gives it in another
+     line than that of the call (GPU-68);
+   - `rasters`: a raster, a size or the place of a texel where an operation over a collection, such as
+     `count`, wants one (#392);
+   - `lists, ids and effects in a GPU body` (#394): the model reports some of them as `E-GPU-04` and
+     leaves others open.
+7. Without an error it is computed. It stops for `larger sizes than the engine counts` at a
+   `(rel k)` with a side beyond what 32 bits hold, at a raster of more than 33 554 432 texels, and
+   where the rasters of one tick have more than 134 217 728 texels together. Each step of a delegate
+   counts for each texel, so a large raster with a long delegate can stop for `more steps than the
+   engine counts`. It stops where the program is not determined: for `non-finite`
    at a number that is infinity or NaN, or at a literal with a point that rounds to infinity
    wherever it stands (NUM-10), for `NR-92` at a literal of type `Int` outside its range, for
    `library` at `<` and what is said by it, such as `min`, between two values that are no numbers,
@@ -376,6 +412,7 @@ same name in all three:
 | `record.rs` | records, enums, what builds a value of one, `with` | x | x | x |
 | `matching.rs` | `match` and its patterns | x | x | x |
 | `interface.rs` | interfaces, instances, `derive`, and what type variables stand for | x | x | |
+| `raster.rs` | `rel`, `vox`, `size-of`, `generate` and what computes on the GPU | x | x | x |
 | `effect.rs` | `send`, `emit`, `output`, `(nothing)`, `when` | x | x | x |
 | `island.rs` | `defisland` and the words of its head | x | x | |
 | `port.rs` | `port`, `:in`, `:out`, events and their `count` | x | x | x |

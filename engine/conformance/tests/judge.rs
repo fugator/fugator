@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use fugator::{Outcome, Program, Recording, Value, run};
+use fugator::{Outcome, Program, Recording, Texels, Value, run};
 
 /// Texts to take answers from. Which of them the engine reports an error at and which it stops at does
 /// not matter here, as long as it does each at one; if it does no longer, another text belongs here.
@@ -43,6 +43,10 @@ const VALUES: &[&str] = &[
     "\"7\"",
     "\"π 7.0\"",
     "\"a\\\" 7.0 \\\\ \\n\\r\\t\"",
+    "(vox 2 1 3)",
+    "(generate (vox 2 3 2) (fn [p] (* p.uvw.x (+ p.uvw.y p.uvw.z))))",
+    "(generate (vox 1 2 2) (fn [p] (- p.px.y p.px.z)))",
+    "(generate (vox 3 1 1) (fn [p] (= p.px.x 1)))",
     "(defrecord P (a Int) (b Float))\n(let [n (+ (prev n 0) 1)] (with (P :b 0.1 :a 7) :a n))",
     "(defenum E (A) (B Int (x Float)))\n(if (prev true false) (B 7 0.1) (A))",
     "(defrecord P (a Bool) (b E))\n(defenum E (B String Q))\n(defrecord Q (k Keyword))\n(let [q (Q :k :k)] (P :a true :b (B \"7.0) (\" q)))",
@@ -155,6 +159,12 @@ fn shown(value: &Option<Value>) -> String {
         Some(Value::Bool(b)) => b.to_string(),
         Some(Value::String(text)) => json(text),
         Some(Value::Keyword(text)) => text.clone(),
+        Some(Value::Size(sides)) => sides
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join("x"),
+        Some(Value::Raster { size, texels }) => raster(size, &each(texels)),
         Some(Value::Record { name, fields }) => {
             let fields = fields.iter();
             let fields: String = fields
@@ -208,6 +218,32 @@ fn with_another_part(values: &[Value], whole: impl Fn(&[String]) -> String) -> V
     wrong
 }
 
+/// The texels of a raster, each as its own value is written.
+fn each(texels: &Texels) -> Vec<String> {
+    let of = |value| shown(&Some(value));
+    match texels {
+        Texels::Int(texels) => texels.iter().map(|&n| of(Value::Int(n))).collect(),
+        Texels::Float(texels) => texels.iter().map(|&x| of(Value::Float(x))).collect(),
+        Texels::Bool(texels) => texels.iter().map(|&b| of(Value::Bool(b))).collect(),
+    }
+}
+
+/// A raster as the model writes it, with these texts for its texels.
+fn raster(size: &[u32], texels: &[String]) -> String {
+    let mut out = shown(&Some(Value::Size(size.to_vec()))) + "[";
+    let (row, layer) = (size[0] as usize, (size[0] * size[1]) as usize);
+    for (k, texel) in texels.iter().enumerate() {
+        out += match k {
+            0 => "",
+            _ if k % layer == 0 => "||",
+            _ if k % row == 0 => "|",
+            _ => ";",
+        };
+        out += texel;
+    }
+    out + "]"
+}
+
 /// The texts with another one at `k`.
 fn with(texts: &[String], k: usize, other: &str) -> Vec<String> {
     let mut texts = texts.to_vec();
@@ -254,6 +290,41 @@ fn others(value: &Option<Value>) -> Vec<String> {
                 text[1..].to_string(),
                 json(text),
             ]
+        }
+        Some(Value::Size(sides)) => {
+            let mut turned = sides.clone();
+            turned.reverse();
+            let mut wider = sides.clone();
+            wider[0] += 1;
+            [turned, wider, sides[1..].to_vec()]
+                .map(|sides| shown(&Some(Value::Size(sides))))
+                .to_vec()
+        }
+        Some(Value::Raster { size, texels }) => {
+            let given = each(texels);
+            let mut others = vec![
+                shown(value).replacen('[', "", 1),
+                shown(value).replacen(';', "|", 1),
+                shown(value).replacen("||", "|", 1),
+                raster(size, &given[1..]),
+            ];
+            let mut turned = given.clone();
+            turned.reverse();
+            others.push(raster(size, &turned));
+            // Each texel counts, the last as the first.
+            for k in [0, given.len() - 1] {
+                let one = match texels {
+                    Texels::Int(texels) => Value::Int(texels[k]),
+                    Texels::Float(texels) => Value::Float(texels[k]),
+                    Texels::Bool(texels) => Value::Bool(texels[k]),
+                };
+                for other in self::others(&Some(one)) {
+                    let mut given = given.clone();
+                    given[k] = other;
+                    others.push(raster(size, &given));
+                }
+            }
+            others
         }
         Some(Value::Record { name, fields }) => {
             let (names, parts): (Vec<String>, Vec<Value>) = fields.iter().cloned().unzip();
