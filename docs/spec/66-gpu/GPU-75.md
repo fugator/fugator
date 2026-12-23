@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-TYP-09
 decisions:
   - "[[ADR-0111]]"
+implementation: "`only_texels` und `texels_written` hier, `raster_made` in [[67-rasters]] und `fixed_size` in [[54-types]]; der Prüfer der Typen gibt den Befund."
 ---
 # GPU-75 Ein Raster und ein Pool auf der GPU aus etwas anderem
 

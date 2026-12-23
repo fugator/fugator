@@ -56,11 +56,11 @@ def in_rows(texels, size):
 
 ![[GPU-73]]
 
-## Was der Text über einen Wert auf der GPU zeigt
+## Was der Typ über einen Wert auf der GPU zeigt
 
-Für viele Regeln muss der Prüfer wissen, ob an einer Stelle ein Raster steht oder ein Pool auf der GPU, bevor das Programm läuft. Er sieht es, wo der Text es zeigt: an den Formen, die ein Raster liefern ([[67-rasters]]), an einem Pool ohne `:domain :cpu` und an `filter`, `append` und `for-each` über ihn ([[64-collections]]), an einem Aggregat über ein Raster oder einen Pool auf der GPU, an einem Texel-Operator, der ein Raster bekommt, an `prev` durch seinen Startwert, an einem `if`, dessen Zweige dasselbe zeigen, am Körper eines `let` und an einem Namen, den ein `let` an so etwas bindet. Einen Namen, den ein Delegate von `fold` oder einer `iterate`-Form an den bisherigen Wert bindet, sieht er wie den Startwert. Wo der Text es nicht zeigt, etwa an einem Parameter, melden die Regeln, die auf den Text sehen, nichts; dort sagt es der Typ ([[RASTER-79]], [[GPU-70]] bis [[GPU-76]]).
+Für viele Regeln muss der Prüfer wissen, ob an einer Stelle ein Raster steht oder ein Pool auf der GPU, bevor das Programm läuft. Ein Raster zeigt der Typ, mit der Zahl seiner Dimensionen ([[RASTER-79]]). Ein Pool hat auf der CPU und auf der GPU denselben Typ; wo er liegt, sieht der Prüfer am Text: an einem Pool ohne `:domain :cpu` und an `filter`, `append` und `for-each` über ihn ([[64-collections]]).
 
-Die Beispiele zeigen es an einer Bedingung, die ein Raster ist ([[GPU-30]]): durch `prev`, durch ein `if`, dessen Zweige beide Raster derselben Dimension sind, durch den Körper eines `let`, durch `not` und durch einen Operator, den das Programm definiert:
+Die Beispiele zeigen es an einer Bedingung, die ein Raster ist ([[GPU-30]]): durch `prev`, durch ein `if`, durch den Körper eines `let`, durch `not` und durch einen Operator, den das Programm definiert:
 
 ```fuga finding=E-LIFT-01@1 size=2x1
 (let [s (prev s (generate (rel 1.0) (fn [p] true)))] (if s 1.0 2.0))
@@ -79,13 +79,13 @@ Die Beispiele zeigen es an einer Bedingung, die ein Raster ist ([[GPU-30]]): dur
 (if (f (generate (rel 1.0) (fn [p] true))) 1.0 2.0)
 ```
 
-Zeigen die Zweige eines `if` Verschiedenes, sieht der Prüfer kein Raster; beim Rechnen ist die Bedingung dann ein Raster, und das Modell hält an:
+Haben die Zweige eines `if` verschiedene Typen, ist das der Fehler, und es hat selbst keinen mehr:
 
 ```fuga finding=E-TYP-09@1 size=2x1
 (if (if true (generate (rel 1.0) (fn [p] true)) (generate (vox 2 1 1) (fn [p] true))) 1.0 2.0)
 ```
 
-Im Delegate von `iterate` zeigt der bisherige Wert, was der Startwert zeigt; der zweite Parameter, die Nummer des Schritts, zeigt nichts:
+Im Delegate von `iterate` hat der bisherige Wert den Typ des Startwerts; der zweite Parameter, die Nummer des Schritts, ist ein `Int`:
 
 ```fuga finding=E-LIFT-01@1 size=2x1
 (iterate (generate (rel 1.0) (fn [p] true)) 2 (fn [t i] (if t t t)))
@@ -95,7 +95,7 @@ Im Delegate von `iterate` zeigt der bisherige Wert, was der Startwert zeigt; der
 (iterate (generate (rel 1.0) (fn [p] true)) 2 (fn [t i] (if (< i 1) (not t) t)))
 ```
 
-Der Parameter eines `fn`, der in keiner Schleife steht, zeigt nichts; hier ist der `fn` der Wert von `main`, und das ist `E-FUNKTION-02` ([[FN-32]]), ohne einen Befund dieses Kapitels:
+Den Typ des Parameters eines `fn`, den niemand aufruft, legt nichts fest; hier ist der `fn` der Wert von `main`, und das ist `E-FUNKTION-02` ([[FN-32]]), ohne einen Befund dieses Kapitels:
 
 ```fuga finding=E-FUNKTION-02@1
 (fn [t] (if t 1.0 2.0))
@@ -408,8 +408,8 @@ def scan_readback(node, scope, owner, facts):
 @typer('readback')
 def type_readback(node, t):
     """A readback of a (GpuValue T) with a start value of the type T is a T (GPU-76): it is a prev, and its start value
-    alone gives it its type (PREV-07), a number literal without a point there an Int (PREV-08). What it gives for a
-    texture, a volume or a pool, GPU-51 says."""
+    alone gives it its type (PREV-07), a number literal without a point there an Int (PREV-08). An Image, which a
+    texture gives (GPU-51), the model does not know, and what a volume or a pool on the GPU gives, no text says."""
     g, start, _ = readback_parts(node)
     got = type_of(g, t)
     t.give_up(*[type_of(a, t) for a in node.items[2:] if a is not start])     # a keyword has the type Keyword (TYPE-19)
@@ -420,13 +420,17 @@ def type_readback(node, t):
         unify(v, INT if v.number else ANY, t.trail)
 
     def check():
-        if shape(got) not in ('Texture', 'Volume') and seen(got, t).name != 'Pool':
+        if shape(got) == 'Texture':
+            leave_open(t.facts, 'library', f'readback in Zeile {node.line} gibt ein Image')
+        elif shape(got) == 'Volume' or seen(got, t).name == 'Pool' and pool_domain(g, t):
+            leave_open(t.facts, 'NR-78', f'readback in Zeile {node.line} liest ein Volumen oder einen Pool zurück')
+        else:
             t.expect(Con('GpuValue', (cell,)), got, g, 'readback')
     t.known(got, check)
     return cell
 ```
 
-Was `readback` liest, prüft der Prüfer wie jeden Ausdruck. Was im Typ des Startwerts offen bleibt, legt er nicht fest, denn der Wert der GPU könnte es tun, und den kennt er nicht; beim Rechnen hält das Modell an, weil der Wert eine andere Art hat als der Startwert ([[GPU-53]]):
+Was `readback` liest, prüft der Prüfer wie jeden Ausdruck. Den Typ des Startwerts legt der Startwert allein fest ([[PREV-07]]), nicht der Wert der GPU; hier sagt er nicht, woraus die Liste ist, und zum Wert passt er nicht:
 
 ```fuga finding=E-TYP-09@1
 (readback (+ 1 true) 0.0)

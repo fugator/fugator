@@ -36,6 +36,21 @@ Dasselbe gilt für jeden anderen Wert auf der GPU, etwa ein Aggregat, und wo zwe
   (generate (rel 1.0) (fn [p] (let [q (texel a p.px)] (if (< q m) (+ q m) 0.0)))))
 ```
 
+Das gilt auch für einen Namen, dessen Typ erst ein Gebrauch im GPU-Körper festlegt; ein Raster bleibt dort ein Raster:
+
+```fuga clean value=2x1[1.25;1.75] size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))
+      h (fn [b w] (generate (rel 1.0) (fn [p] (+ (if w b b) (texel a p.px)))))]
+  (h 1.0 true))
+```
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(defop hell [(b (Texture Float))] -> (GpuValue Float) (mean b :else 0.0))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))
+      h (fn [b] (generate (rel 1.0) (fn [p] (+ (hell b) (hell b)))))]
+  (h a))
+```
+
 Auf oberster Ebene sind es zwei Typen, und ein Wert auf der GPU steht nicht neben einem der CPU:
 
 ```fuga finding=E-TYP-09@2 size=2x1

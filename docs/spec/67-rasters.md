@@ -220,30 +220,27 @@ def eval_size_of(node, env, run):
 (size-of 3)
 ```
 
-Wie viele Dimensionen ein Raster hat und welche Größe es hat, sieht der Prüfer am Text, wo der Text die Größe als `(rel …)`, `(vox …)` oder `(pixels …)` zeigt: an `generate` durch seine Größe, an einem Texel-Operator und an `select` durch ein Raster unter ihren Argumenten, an `size-of` durch sein Raster und durch Namen, die ein `let` bindet ([[RASTER-21]]). Anderswo, etwa an einem Raster aus einer Zelle, sieht er die Größe nicht; dort prüft die Laufzeit ([[RASTER-23]]). Einem Namen folgt er dabei nur einmal, auch in einem Kreis, den [[CYCLE-01]] meldet:
+Wie viele Dimensionen ein Raster hat und welche Größe es hat, sieht der Prüfer am Text, wo der Text die Größe als `(rel …)`, `(vox …)` oder `(pixels …)` zeigt: an `generate` durch seine Größe, an einem Texel-Operator und an `select` durch ein Raster unter ihren Argumenten, an `size-of` durch sein Raster und durch Namen, die ein `let` bindet ([[RASTER-21]]). Anderswo, etwa an einem Raster aus einer Zelle, sieht er die Größe nicht; dort prüft die Laufzeit ([[RASTER-23]]). In einem Kreis, den [[CYCLE-01]] meldet, hat kein Name einen Typ ([[TYPE-23]]); dort fragt er nicht nach einer Größe, und es bleibt bei dem einen Fehler:
 
 ```fuga finding=E-KAUSAL-01@1 size=2x1
 (let [a (generate (size-of a) (fn [p] 1.0))] (+ a 1.0))
 ```
 
 ```python
-def size_source(node, facts, seen=()):
+def size_source(node, facts):
     """The (rel …), (vox …) or (pixels …) that a size or the size of a raster is, as far as the text shows it; None
     where it does not."""
-    if node.path in seen:
-        return None
-    seen += (node.path,)
     if is_name(node):
         e = bound_expression(node, facts)
-        return None if e is None else size_source(e, facts, seen)
+        return None if e is None else size_source(e, facts)
     head = built_in(node, facts)
     args = node.items[1:] if is_call(node) else ()
     if head in ('rel', 'vox', 'pixels'):
         return node
     if head in ('size-of', 'generate', 'fill'):
-        return size_source(args[0], facts, seen) if args else None
+        return size_source(args[0], facts) if args else None
     items = next((items for n, items in typing(facts).lifts if n.path == node.path), ())
-    return next((size_source(a, facts, seen) for a in items if shows_raster(a, facts)), None)
+    return next((size_source(a, facts) for a in items if shows_raster(a, facts)), None)
 ```
 
 Ein `select` zeigt ein Raster, sobald seine Bedingung oder eine seiner Seiten eines zeigt; als Bedingung eines `if` auf der Ebene seiner Form ist es dann ein Fehler ([[GPU-30]]):

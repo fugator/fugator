@@ -5,7 +5,7 @@ title: "sample übergeht eine eigene Instanz von Lerp"
 status: decided
 decisions:
   - "[[ADR-0104]]"
-implementation: "`per_field` in [[67-rasters]]; eine Instanz von `Lerp`, die das Programm schreibt, kennt das Modell nicht (Kasten `library`, [[FADE-19]])."
+implementation: "`by_parts` in [[67-rasters]]; eine Instanz von `Lerp`, die das Programm schreibt, kennt das Modell nicht (Kasten `library`, [[FADE-19]])."
 ---
 # RASTER-74 `sample` übergeht eine eigene Instanz von `Lerp`
 

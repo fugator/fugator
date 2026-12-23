@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-TYP-09
 decisions:
   - "[[ADR-0111]]"
+implementation: "`fixed_size` in [[54-types]]; der Prüfer der Typen gibt den Befund."
 ---
 # COLL-73 Was ein Pool auf der CPU trägt
 

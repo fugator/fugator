@@ -114,6 +114,13 @@ Liegt in der Zelle eine Liste ohne Raster, ist es derselbe Fehler; ein Raster in
   s)
 ```
 
+Ein Record, der sich selbst enthält, ist `E-TYP-15` ([[TYPE-11]]); ein Raster hat er deshalb nicht:
+
+```fuga finding=E-TYP-15@1,E-GROESSE-03@2 size=2x1
+(defrecord L (xs (Option L)) (r Int))
+(let [s (prev s (L :xs (None) :r 1) :resize :nearest)] s.r)
+```
+
 ## Modell
 
 ```python

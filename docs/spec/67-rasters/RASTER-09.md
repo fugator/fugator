@@ -6,6 +6,7 @@ status: decided
 source: "E9 Regel 6"
 decisions:
   - "[[ADR-0058]]"
+implementation: "`eval_generate` in [[RASTER-04]]; den Typ von `p` und den der Texel sagt [[RASTER-82]]."
 ---
 # RASTER-09 generate ist die Grundform
 

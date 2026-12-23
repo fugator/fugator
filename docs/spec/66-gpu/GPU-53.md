@@ -46,7 +46,6 @@ def eval_readback(node, env, run):
     first = cell_of(node, env)                            # the cell of the name g reads, or of the readback itself
     if first[1] is None:
         run.fresh[first] = evaluate(g, env, run)
-        back(run.fresh[first], node)
     kept = (node.path, READBACK)
     begin = run.cells[kept] if kept in run.cells else evaluate(start, env, run)
     run.fresh[kept] = begin
@@ -56,6 +55,5 @@ def eval_readback(node, env, run):
             run.fresh[older] = run.cells[newer]
     if cells[-1] not in run.cells:
         return begin
-    value = back(read_from_cell(node, first, run.cells[cells[-1]]), node)
-    return value
+    return read_from_cell(node, first, run.cells[cells[-1]]).texels[0]
 ```

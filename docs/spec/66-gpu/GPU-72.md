@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-TYP-09
 decisions:
   - "[[ADR-0111]]"
+implementation: "`calls_on_top` hier; den Befund gibt `two_types` in [[GPU-70]]."
 ---
 # GPU-72 Ein `defop`, dessen Ergebnis auf der GPU liegt
 

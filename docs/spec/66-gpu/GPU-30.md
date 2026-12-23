@@ -55,6 +55,21 @@ Ein Wert auf der GPU als Bedingung ist es auf oberster Ebene ([[RASTER-39]]); im
   (stufe a))
 ```
 
+Der Körper einer Methode läuft, wo ihr Aufruf steht, wie der eines `defop`; ruft sie niemand, gibt es nichts zu melden:
+
+```fuga finding=E-LIFT-01@2 size=2x1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell (Texture Float) (hell [x] (if (< (mean x :else 0.0) 0.5) 1.0 2.0)))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (hell a))
+```
+
+```fuga clean value=1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell (Texture Float) (hell [x] (if (< (mean x :else 0.0) 0.5) 1.0 2.0)))
+1
+```
+
 Bei `match` ist es der Wert, über den es geht, ob ein Muster ihn nur an einen Namen bindet oder Fälle unterscheidet ([[58-match]]):
 
 ```fuga finding=E-LIFT-01@2 size=2x1

@@ -6,6 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0058]]"
   - "[[ADR-0080]]"
+implementation: "`type_readback` und `eval_readback` in [[66-gpu]] und [[GPU-53]]; `Image` kennt das Modell nicht."
 ---
 # GPU-51 Was readback liefert
 
@@ -32,7 +33,7 @@ Was von einem Volumen oder einem Pool auf der GPU zurückkommt, nennt kein Text 
   (readback (f) 0.0))
 ```
 
-Ebenso ein Volumen, das erst beim Rechnen kommt:
+Ebenso ein Volumen, das ein Aufruf bringt:
 
 ```fuga open=NR-78 size=2x1
 (let [v (generate (vox 2 1 1) (fn [p] 1.0))
@@ -40,7 +41,7 @@ Ebenso ein Volumen, das erst beim Rechnen kommt:
   (readback (f) 0.0))
 ```
 
-Zeigt der Text das Volumen oder den Pool, hält das Modell schon beim Prüfen an:
+Ebenso an seiner Stelle selbst:
 
 ```fuga clean open=NR-78
 (readback (generate (vox 2 1 1) (fn [p] 1.0)) 0.0)
@@ -56,23 +57,14 @@ Auch wo der Lauf das `readback` nie erreicht:
 (if false (readback (generate (vox 2 1 1) (fn [p] 1.0)) 0.0) 0.0)
 ```
 
-## Modell
+Ein Pool auf der CPU ist ein Wert der CPU, auch wo erst ein Aufruf ihn bringt; als Sammlung, wo ein Wert stehen soll, ist er `E-TYP-06` ([[TYPE-24]]):
 
-```python
-def back(value, node):
-    """What a readback gives for what g gave: the texel of a value with no dimension (GPU-51)."""
-    if not isinstance(value, Raster):
-        open_question('NR-78', f'readback in Zeile {node.line} liest einen Pool zurück')
-    return value.texels[0]
+```fuga finding=E-TYP-06@2
+(let [h (fn [q] q)]
+  (readback (h (pool Float :capacity 2 :domain :cpu)) 0.0))
+```
 
-
-@rule('GPU-51')
-def read_back_what_the_text_shows(facts):
-    for node in facts.notes.get('readbacks', []):
-        kind = shown(node.items[1], facts)
-        if kind == 2:
-            leave_open(facts, 'library', f'readback in Zeile {node.line} gibt ein Image')
-        elif kind in (3, 'pool'):
-            leave_open(facts, 'NR-78', f'readback in Zeile {node.line} liest ein Volumen oder einen Pool zurück')
-    return []
+```fuga clean open=NR-78
+(let [h (fn [q] q)]
+  (readback (h (pool Float :capacity 2)) 0.0))
 ```

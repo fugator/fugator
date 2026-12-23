@@ -43,6 +43,14 @@ Ein Operator, der ein Bild nimmt, wird nicht geliftet ([[RASTER-31]]); sein ande
   (dunkler a m))
 ```
 
+Ebenso, wo erst der Aufruf eines `fn` zeigt, was auf der GPU liegt; der Fehler steht im Körper, an der Stelle, die nicht passt:
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))
+      h (fn [b] (if true 1.0 (mean b :else 0.0)))]
+  (h a))
+```
+
 Geliftet wird `*` ([[RASTER-30]]), und einen anderen Code nennen [[RASTER-28]] und [[GPU-27]] an Größen und Schrittzahlen und [[RASTER-41]] an Bedingungen:
 
 ```fuga clean value=gpu[1.0] size=2x1

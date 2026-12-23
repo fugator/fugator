@@ -5,7 +5,7 @@ title: "Ein Raster von Records ist ein Record aus Rastern"
 status: decided
 decisions:
   - "[[ADR-0058]]"
-implementation: "`field_of_raster` in [[RASTER-81]] und `per_field` in [[67-rasters]]."
+implementation: "`field_of_raster` in [[RASTER-81]] und `by_parts` in [[67-rasters]]."
 ---
 # RASTER-08 Ein Raster von Records ist ein Record aus Rastern
 
