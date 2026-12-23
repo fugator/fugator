@@ -498,8 +498,9 @@ Cargo.toml            the workspace: the engine and its comparison; no crate fro
 Cargo.lock
 rust-toolchain.toml   the Rust the engine is built and checked with
 spec-commit           the commit of main whose model judges the engine (ADR-0054 sentence 8)
-src/lib.rs            fugator::run(program, recording): what the engine says to a program, and
-                      run_on with a device beside them
+src/lib.rs            fugator::run(program, recording): what the engine says to a program, run_on with
+                      a device beside them, and run_each, which gives every tick as soon as it is
+                      computed
 src/read.rs           the reader: from the text a tree of leaves and brackets, each with its
                       line and place, and the counters of its size and depth (ADR-0053 sentence 5)
 src/leaf.rs           what a leaf is, by its text
@@ -532,7 +533,12 @@ src/port.rs           the outputs, their messages and what a tick reads of them
 src/source.rs         Controls, triggers, devices and the script: what `show` sends
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
-src/main.rs           fugator run PROGRAM [--ticks N]
+src/shown.rs          a value and an effect as text, as the model shows them
+src/project.rs        a program out of several files, and in which of them a line of it stands
+src/picture.rs        a value as a picture, and that as a PNG
+src/command.rs        what one can ask the engine for: data in, data out
+src/json.rs           data as JSON
+src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
                       tests/shared/ programs that the tests of gpu/ use too
 conformance/          the comparison with the model, on whole and on broken programs, and the list of
@@ -593,6 +599,42 @@ them; `compute/fade.rs` computes `xfade` and `compute/retain.rs` `retain`.
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
 says happens at the Controls, triggers and open inputs, so that a run can be computed again from it
 (ADR-0053 sentence 5).
+
+## The command
+
+`fugator run show.fuga lib/ --size 640x360 --ticks 60 --pictures out/` computes a program without a
+window and writes the picture of each tick, `out/000001.png` and so on; a file of that name is
+overwritten, every other one stays. With `--json` its answer is data instead of lines of text, with
+the names that the model uses over MCP (`model/mcp_server.py`):
+
+```
+{"findings": [{"code", "file", "line", "error"}], "ticks": [{"value", "effects", "picture"}], "stops"}
+```
+
+A `picture` stands only where one was written, and `stops` only where the engine stopped, with its
+reason; the ticks before that are those of a shorter run. A value is written as the model shows it, but
+for an exponent, `1e20` where the model writes `1e+20`, and a raster of more than 64 texels, of which
+only the size stands there, as in `640x360[…]`. The same answer comes from `fugator::command`
+(ADR-0120 sentence 4).
+
+- The first file is the program, and the lines `;; @` in it are its script (ADR-0091). It can be a
+  block of several modules or versions, as `python model/spec.py run` reads it; to a block of versions
+  no other file is added.
+- Each other file is one module, also each file `*.fuga` of a folder, those in its own folders and
+  the hidden ones not. A `use` finds a module by the name in its `(module …)`, not by that of the file:
+  which file holds which module, the project says and not the language (ADR-0073, P9), and here the
+  command line says it. Only what the program reaches is looked at (MOD-33), and each line `;; ---`,
+  `;; ===` or `;; @` there is a comment.
+- A file that cannot be read tells no name. Where a `use` names a module that no file is, and such a
+  file writes `module` before that name, the error of that file is reported in the place of the missing
+  module.
+- `--size` is the size of reference of `main` (RASTER-16). Without it a program is computed as one of
+  which nobody names a size.
+- A picture is a raster of `Float` with two axes, in greys; any other value is none. What a file holds of
+  it follows two sentences that are not on `main` yet: a picture output shows a `Float` `v` like
+  `(rgb v v v)` (DEVICE-68, #398), and a file holds the colours that a picture output would show, so
+  that 0.5 stands in a PNG as 188 of 255 (N92 of the package #419). The files are not compressed, as
+  the engine has no crate for that (ADR-0059 sentence 2).
 
 ## Where a new part of the language goes
 
