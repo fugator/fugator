@@ -427,8 +427,8 @@ def places_in(text):
     longer computes."""
     if UNTRACED in text:
         return None
-    ((number, effects),) = run_ticks(read(text), 1)
-    return bound(number)
+    trees = read(text)
+    return bound(evaluate(trees[0], Env({}, {}), Run({}, {}, types=types_of(trees))))
 
 
 def refitted(value, cell, there, p, exact):
