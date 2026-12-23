@@ -26,6 +26,25 @@ Ein leerer Startwert ohne Typ ist ein Fehler; der Fehlerkorpus meldet ihn mit F0
   (count strokes))
 ```
 
+Ein `Int` wird nur das Literal. Wo der Startwert keines hat und nichts sagt, welche Zahl er ist, braucht er seinen Typ, wie außerhalb eines `prev` ([[TYPE-13]]):
+
+```fuga finding=E-TYP-01@1
+(let [x (prev x (min-of [] :else (sum [])))]
+  x)
+```
+
+Ist die Zahl im Startwert ein `Int` und keine Sammlung, ist das ein Fehler ([[EACH-02]]), und aus ihm folgt keiner am Typ des Startwerts:
+
+```fuga finding=E-TYP-07@1
+(let [x (prev x (for-each [y 1] y))]
+  1)
+```
+
+```fuga finding=E-TYP-07@1
+(let [x (prev x (vec2 1 (sum 1)))]
+  1)
+```
+
 Mit dem Typ ist der Startwert gültig, und die Werte sind 1, 2, 3, 4:
 
 ```fuga clean value=1,2,3,4
