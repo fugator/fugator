@@ -786,3 +786,28 @@ An beiden hält das Modell an. Ändert ein Swap den Typ von `x` in `(changed? x)
 - Im alten Korpus wird `40-modell` Zeile 31, `(> (age maske) 0.5)`, noch nicht `E-TYP-09`, wie oben unter Karte 3 A steht. Das Modell hält davor an `age` an, das erst das Paket „Geräte und Ausgänge“ bringt.
 - `E-ZUSTAND-01` für diese Operatoren im `for-each` über Events (Z2) meldet das Modell nicht; es hält dort an, wie bei einem `prev` ([[EACH-31]]).
 - `smooth` und was in `Duration` zählt lesen `tick-dt`, ohne dass der Text es zeigt. Welche Rate das ist, sagt kein Text; den Hinweis auf teure Rechnungen in jedem Tick ([[INCR-28]]) leitet das Modell daraus nicht ab.
+
+## Nachtrag 4, 23.12.2026, 14:02 UTC: was vorher auf `main` kommt
+
+Vor diesem Paket kommen „Rechnen und Farbe“ (Pull Request 349), „Rechnen mit Bildern“ (365), „Text und Daten“ (374) und einige kleinere Pull Requests auf `main`. Sie beantworten Fragen, an denen das Modell hier bisher anhielt. Kein Satz N1 bis N47 ändert sich. Zwei Fragen bleiben offen und bekommen eine eigene Notiz; das Paket entscheidet sie nicht.
+
+**Swap.** Nachtrag 3 stellte zwei Fälle zu [[NR-60]]. Die Frage ist inzwischen beantwortet ([[ADR-0108]], [[SWAP-19]], [[SWAP-20]]), und die Antwort deckt den ersten Fall:
+
+- Ist ein Operator dieses Pakets ein ganzer Zweig, findet der Swap seine Zelle wie die eines `prev` über einem Ausdruck: Steht dort danach derselbe Operator, läuft er weiter; steht dort ein anderer, ist die Zelle verloren, und ohne `confirm` lehnt der Swap ab.
+- Legt der Swap ein `hold-when` um ein anderes oder nimmt er das äußere weg, sagt die Antwort nicht, welches den gehaltenen Wert behält. Das fragt jetzt [[NR-124]], und das Modell hält dort an. Empfohlen ist: Die Stelle entscheidet, das neue äußere steht dort, wo das alte stand, und hält dessen Wert.
+
+**Eine Zeit in einer Zelle auf der GPU, [[NR-125]].** Oben und in Nachtrag 2 steht, `time-true`, `since-enter`, `debounce` und `pulse-rate` gingen in einem `for-each` über einen Pool auf der GPU nicht, weil „Rechnen mit Bildern“ sagt, dass eine `Duration` dort nicht liegt. Das Paket sagt es für Texel und für Pools ([[RASTER-90]], [[GPU-84]]), für eine Zelle sagt es kein Text. Das Modell hält weiter an, auch an einem `prev`, dessen Zelle eine Zeit hält. Empfohlen ist `E-TYP-09` wie am Pool. Mit `(seconds tick-dt)` in einem `Float` geht es heute schon.
+
+**Über Bildern rechnet es jetzt.** `(smooth bild 0.5)` steht bei einem Bild, das sich nicht ändert, auf diesem Bild; ein Raster hat `Lerp`, wenn seine Texel es haben ([[IFACE-36]]). `ease-in`, `ease-out` und `ease-in-out` rechnen Texel für Texel ([[LIB-59]]). Ein Bild aus `Int` ist an `smooth` `E-TYP-12`, wie ein `Int`.
+
+**`:resize` an einer Zelle.** [[NR-82]] ist beantwortet: `r` in `:resize r` ist `:nearest` oder `:reset` ([[RASTER-70]]). N41 bleibt, wie er in Nachtrag 2 steht; `:reset c` und `:resize r` dürfen nebeneinander stehen.
+
+**Was ein Port liefert.** Den Typ sieht der Prüfer jetzt ([[PORT-17]]). Ein `Int` aus einem Port an `rising` oder `smooth` ist deshalb ein Fehler und kein Halt mehr. Anhalten muss das Modell nur noch, wo Events hinter einem Aufruf stehen.
+
+**[[NR-121]] fragt auch nach einem Record, einem Paar und einer Map,** in denen ein Bild steckt. Der Grund ist derselbe wie in Nachtrag 3.
+
+**Beispiele, die anders werden, ohne dass sich ein Satz ändert:**
+
+- Zwei entschiedene Beispiele in [[SWAP-20]] schreiben eine Kante von Hand, `(and nah (not (prev nah false)))`. Sie bekommen jetzt den Hinweis `W-HINWEIS-21` nach N17; ihre Werte bleiben.
+- `(hold-when (< 2 t) 0.5 :init 0)` hat noch einen Befund statt zwei, wie dasselbe `let` von Hand.
+- In [[POSE-08]] steht statt `smooth` ein Name, den es nicht gibt; die Notiz will zeigen, dass das Modell an einem unbekannten Namen anhält.
