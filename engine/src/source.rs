@@ -26,6 +26,9 @@ pub(crate) const NO_LINE: &str = "no line of a script";
 /// The box of the model at what the show sends to an input that reads an output.
 const SHOW_ENGINE: &str = "show-engine";
 
+/// The question of the model from where a Control under `:slew` goes on after a swap.
+const AFTER_A_SWAP: &str = "NR-99";
+
 /// What a program declares outside of its islands.
 #[derive(Debug, Default)]
 pub(crate) struct Sources {
@@ -98,7 +101,7 @@ enum Moves {
 }
 
 /// The lines of a script, in their order.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct Script<'r> {
     lines: Vec<Line<'r>>,
 }
@@ -136,6 +139,14 @@ impl<'r> Script<'r> {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.lines.is_empty()
+    }
+
+    /// How many of its lines have a value.
+    pub(crate) fn values(&self) -> usize {
+        self.lines
+            .iter()
+            .filter(|line| line.value.is_some())
+            .count()
     }
 
     /// The text of the program, and behind it each value as an expression of its own.
@@ -236,12 +247,14 @@ struct Fader {
 }
 
 impl Show {
-    /// The island as a run begins; none where the program has nothing that it sends (ADR-0091).
+    /// The island as a run begins at this time; none where the program has nothing that it sends
+    /// (ADR-0091).
     pub(crate) fn begin(
         tree: &Tree<'_>,
         scoped: &Scoped,
         checked: &Checked,
         script: &Script<'_>,
+        now: i128,
     ) -> Result<Option<Show>, &'static str> {
         let controls = &scoped.outside.sources.controls;
         if controls.is_empty() && script.is_empty() {
@@ -297,7 +310,7 @@ impl Show {
             }
         }
         Ok(Some(Show {
-            begun: 0,
+            begun: Clock::SHOW.first_from(now),
             faders,
             sends,
         }))
@@ -319,6 +332,13 @@ impl Show {
             if let Some(value) = &value
                 && fader.shown.as_ref().is_none_or(|shown| !same(shown, value))
             {
+                let sent = post.last(fader.output);
+                if fader.step.is_some()
+                    && fader.shown.is_none()
+                    && sent.is_some_and(|sent| !same(sent, value))
+                {
+                    return Err(AFTER_A_SWAP);
+                }
                 post.send(fader.output, at, at, value)?;
             }
             fader.shown = value;

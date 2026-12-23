@@ -2,8 +2,8 @@
 //! times.
 //!
 //! In the body of an `every-when` that runs, `tick-dt` is the time since its last run (EVERY-07):
-//! the sum of the `tick-dt` around it at each of its activations since. A run after a swap, which
-//! leaves the sum adding up (EVERY-17), comes with the swap (#325).
+//! the sum of the `tick-dt` around it at each of its activations since. A run that a swap has brought
+//! leaves the sum adding up (EVERY-17).
 
 use super::cells::Key;
 use super::instances::Context;
@@ -23,7 +23,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// `tick-dt` at a node in each lane.
-    fn length(&self, instance: usize, node: usize) -> Vec<i128> {
+    pub(super) fn length(&self, instance: usize, node: usize) -> Vec<i128> {
         match self.slower(instance, node) {
             Some((every, lanes)) => over(&self.lengths[&every], &lanes),
             None => vec![self.turn.tick_dt(); self.frames[&instance].lanes()],
@@ -31,10 +31,10 @@ impl Walk<'_, '_, '_> {
     }
 
     /// Adds the length of the tick to the sum of an `every-when` that is active: its body takes it
-    /// where it runs, and then it begins anew.
-    pub(super) fn add_up(&mut self, at: Key, active: &[bool], runs: &[bool]) {
+    /// where it runs, and where it is due then, it begins anew.
+    pub(super) fn add_up(&mut self, at: Key, active: &[bool], due: &[bool]) {
         let (instance, node) = at;
-        if self.scoped.slower.is_empty() {
+        if self.scoped.slower.is_empty() && !self.cells.keeps {
             return;
         }
         let around = self.length(instance, node);
@@ -44,7 +44,7 @@ impl Walk<'_, '_, '_> {
         let mut since = vec![0; lanes];
         for lane in (0..lanes).filter(|&lane| active[lane]) {
             since[lane] = sums[lane] + around[lane];
-            sums[lane] = if runs[lane] { 0 } else { since[lane] };
+            sums[lane] = if due[lane] { 0 } else { since[lane] };
         }
         put(self.lengths.entry(at).or_default(), &since, active);
     }

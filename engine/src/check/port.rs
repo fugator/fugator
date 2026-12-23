@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::source::add_findings;
 use super::types::{Number, Type};
-use super::{Checked, Checker, Given, Node, UNSEEN, check_with};
+use super::{Checked, Checker, Given, Node, UNSEEN, check_with, stored};
 use crate::Finding;
 use crate::effect::Goal;
 use crate::part::FAULT;
@@ -46,12 +46,14 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
 /// the ports.
 fn check_twice(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     let outside = &scoped.outside;
-    let mut first = check_with(tree, scoped, None);
+    let mut first = check_with(tree, scoped, None, &HashSet::new());
+    stored::compare(tree, scoped, &mut first);
     add_findings(tree, scoped, &mut first);
     // A box of the model at which a program without an error stops: which findings the model has
     // given by then, no rule says.
     if let Some(boxed) = scoped.boxed {
         if !first.findings.iter().any(Finding::is_error) {
+            first.withheld = !first.findings.is_empty();
             first.findings.clear();
             first.open = Some(boxed);
         } else if boxed == MATCH_ENTRY {
@@ -111,12 +113,12 @@ fn check_twice(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         first.elements = elements;
         return first;
     }
-    let mut second = check_with(tree, scoped, Some(&elements));
+    let mut second = check_with(tree, scoped, Some(&elements), &HashSet::new());
     for _ in 0..ROUNDS {
         if !of_main(&second, &mut elements) {
             break;
         }
-        second = check_with(tree, scoped, Some(&elements));
+        second = check_with(tree, scoped, Some(&elements), &HashSet::new());
     }
     first.open = if second.unstated.is_some()
         || second.findings != first.findings
@@ -132,13 +134,14 @@ fn check_twice(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         second.open
     };
     first.elements = elements;
+    first.seen = Some(std::mem::replace(&mut first.held, second.held));
     // Of a type that no interface needs, it does not matter whether the model sees it.
     first.typed = second.typed;
     first
 }
 
 /// Whether the model sees which instances the calls take, without the types of the ports.
-fn same_instances(scoped: &Scoped, first: &Checked, second: &Checked) -> bool {
+pub(super) fn same_instances(scoped: &Scoped, first: &Checked, second: &Checked) -> bool {
     let needs = |id: usize, number: usize| match scoped.roles[id] {
         Role::Call { defop, .. } | Role::Bare { defop, .. } => {
             let variable = scoped.defops[defop].variables.start + number;

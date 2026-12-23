@@ -90,7 +90,7 @@ pub(super) enum Later {
     },
     /// A single word in a pattern over a value of this type.
     Word { of: Type, leaf: usize },
-    /// The `match` over a value of this type.
+    /// The `match` or the `xfade` over a value of this type.
     Matched { of: Type, id: usize },
     /// The type variables of an operator stand for these types at its use at `id`, whose arguments
     /// `fit`.
@@ -121,7 +121,7 @@ pub(super) enum Later {
         result: Type,
         line: u32,
     },
-    /// The type `mix` asks for `Lerp`, and whether a parameter of a `fn` stands for one of its
+    /// The type `mix` or an `xfade` asks for `Lerp`, and whether a parameter of a `fn` stands for one of its
     /// values.
     Lerp {
         of: Type,
@@ -489,7 +489,10 @@ impl Checker<'_, '_> {
     /// it is of a field.
     fn in_a_pool(&mut self, of: Type) -> Option<Pooled> {
         let types = &self.scoped.types;
-        let mut todo = match self.types.now(of) {
+        let of = self.types.now(of);
+        let mut todo = match of {
+            // The model does not look into an element of a `retain`.
+            Type::Made(_) if self.types.as_retained(of).is_some() => return Some(Pooled::Unknown),
             Type::Made(_) => return Some(Pooled::OfNoFixedSize),
             Type::Events(_) => return Some(Pooled::OfNoFixedSize),
             Type::Number(_) | Type::Bool | Type::Unit | Type::Id => return None,
@@ -542,6 +545,7 @@ impl Checker<'_, '_> {
             }
             Later::Key { of, line } => {
                 if !self.is_a_key(of) {
+                    self.stranger(&[of]);
                     self.fault("E-TYP-02", line);
                 }
                 of
@@ -594,6 +598,9 @@ impl Checker<'_, '_> {
                     "E-FUNKTION-02" => self.types.has_function(of),
                     _ => self.types.is_function(of),
                 };
+                if function && !self.types.has_function_outside_rasters(of) {
+                    self.unstated(RASTER_TYPES);
+                }
                 if function && !(named && self.lost_behind_a_name(of)) {
                     self.fault(code, line);
                 }
@@ -703,7 +710,10 @@ impl Checker<'_, '_> {
                 ShapeKind::Function => self.fault("E-FUNKTION-04", line),
                 ShapeKind::Raster(_) => self.unstated(RASTER_TYPES),
                 // What two collections are to each other, only the library says.
-                ShapeKind::List | ShapeKind::Pool => self.open = Some(LIBRARY),
+                ShapeKind::Retained if !less => self.fault("E-TYP-12", line),
+                ShapeKind::List | ShapeKind::Pool | ShapeKind::Retained => {
+                    self.open = Some(LIBRARY);
+                }
             },
         }
     }

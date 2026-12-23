@@ -8,13 +8,15 @@ use crate::read::{Bracket, Item, Tree};
 /// The box of the model at a form of which no rule names the arguments (`20-expressions`).
 pub(crate) const SIGNATURES: &str = "signatures";
 
-/// What the target of a `send` is.
+/// What the target of a `send` or a `Save` is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Goal {
     /// An output of `main` (PORT-32): this one of [`Outside::outputs`](crate::port::Outside).
     Main(usize),
     /// An output of the island in whose body the `send` stands (PORT-13).
     Own(usize),
+    /// A `Stored` (STORE-01): this one of [`Declarations::all`](crate::stored::Declarations).
+    Stored(usize),
     /// None that the program has, or one that the engine does not know.
     None,
 }
@@ -33,13 +35,12 @@ pub(crate) fn head_of<'a>(tree: &Tree<'a>, node: usize) -> Option<&'a str> {
     }
 }
 
-/// The name of the target of a `send`.
-pub(crate) fn target_of<'a>(tree: &Tree<'a>, send: usize) -> Option<&'a str> {
-    let Item::Seq { children, .. } = &tree.nodes()[send].item else {
-        return None;
+/// The name of the target of a `send` or a `Save`.
+pub(crate) fn target_of<'a>(tree: &Tree<'a>, act: usize) -> Option<&'a str> {
+    let place = if head_of(tree, act) == Some("Save") {
+        1
+    } else {
+        3
     };
-    match tree.nodes()[*children.get(3)?].item {
-        Item::Leaf(text) => Some(text),
-        Item::Seq { .. } => None,
-    }
+    tree.leaf(*tree.children(act).get(place)?)
 }

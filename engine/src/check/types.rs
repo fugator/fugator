@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use super::Checker;
 use crate::library::Vector;
 use crate::port::Element;
-use crate::scope::Dimensions;
+use crate::scope::{Dimensions, NAMES};
 
 /// The type of an expression with a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -94,7 +94,8 @@ pub(super) struct Types {
 pub(super) struct Shape {
     pub(super) kind: ShapeKind,
     /// Of a function, the type of the result and then those of the parameters; of a list or a
-    /// pool, that of the elements, and of a raster, that of its texels.
+    /// pool, that of the elements, of a raster, that of its texels, and of an element of a `retain`,
+    /// that of its value.
     pub(super) parts: Vec<Type>,
 }
 
@@ -104,6 +105,8 @@ pub(super) enum ShapeKind {
     Function,
     List,
     Pool,
+    /// An element of what `retain` gives (FADE-42).
+    Retained,
     /// A raster of so many dimensions (RASTER-03).
     Raster(Dimensions),
 }
@@ -162,22 +165,47 @@ impl Types {
         self.made(kind, vec![element])
     }
 
+    /// What a `retain` over elements of this type gives (FADE-42).
+    pub(super) fn retained(&mut self, element: Type) -> Type {
+        let held = self.made(ShapeKind::Retained, vec![element]);
+        self.collection(ShapeKind::List, held)
+    }
+
+    /// The type of the value in an element of a `retain`; none for another type.
+    pub(super) fn as_retained(&self, t: Type) -> Option<Type> {
+        let Type::Made(shape) = t else {
+            return None;
+        };
+        let Shape { kind, parts } = &self.shapes[shape];
+        (*kind == ShapeKind::Retained).then(|| parts[0])
+    }
+
     pub(super) fn is_function(&self, t: Type) -> bool {
         self.as_function(t).is_some()
     }
 
     /// Whether a function lies in the type (FN-27).
     pub(super) fn has_function(&mut self, t: Type) -> bool {
+        self.reaches_a_function(t, true)
+    }
+
+    /// Whether one lies in it that is not in the texels of a raster.
+    pub(super) fn has_function_outside_rasters(&mut self, t: Type) -> bool {
+        self.reaches_a_function(t, false)
+    }
+
+    fn reaches_a_function(&mut self, t: Type, through_rasters: bool) -> bool {
         let (mut todo, mut seen) = (vec![t], HashSet::new());
         while let Some(t) = todo.pop() {
             self.visited += 1;
             if let Type::Made(shape) = self.now(t)
                 && seen.insert(shape)
             {
-                if self.shapes[shape].kind == ShapeKind::Function {
-                    return true;
+                match self.shapes[shape].kind {
+                    ShapeKind::Function => return true,
+                    ShapeKind::Raster(_) if !through_rasters => {}
+                    _ => todo.extend(&self.shapes[shape].parts),
                 }
-                todo.extend(&self.shapes[shape].parts);
             }
         }
         false
@@ -453,6 +481,9 @@ impl Checker<'_, '_> {
                         return Some((a, b));
                     }
                     if self.types.vars[v].spoiled {
+                        // Something without a type gave it: what the one beside it is then
+                        // expected to be, depends on the order of the two.
+                        self.passed_over |= !matches!(t, Type::Var(_));
                         self.types.spoil(t);
                     }
                     if self.types.vars[v].met {
@@ -493,6 +524,14 @@ impl Checker<'_, '_> {
                         .into_iter()
                         .partition(|&(a, b)| [a, b].iter().any(|&t| self.seen(t) == Type::Unknown));
                     todo.extend(others.into_iter().chain(first));
+                }
+                // Two definitions of one name (REC-14): whether a value of the one is one of the
+                // other, no rule says.
+                (Type::Defined(f), Type::Defined(g))
+                    if self.scoped.types[f].names.name == self.scoped.types[g].names.name =>
+                {
+                    self.unstated(NAMES);
+                    return None;
                 }
                 _ => {
                     self.stranger(&[a, b]);
