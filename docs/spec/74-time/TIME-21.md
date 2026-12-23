@@ -21,10 +21,12 @@ Satz N93 zu F4 ([[ADR-0133]]). Karte 4: Ein Zeitpunkt der Wanduhr ist etwas ande
 [(0, 3, 1), (1969, 12, 31), (1970, 1, 1), (2001, 1, 1), (2024, 2, 29), (2026, 12, 22)]
 ```
 
-Alle 400 Jahre wiederholt sich der Kalender. An jedem Tag einer solchen Spanne sind Zahl und Tag dasselbe:
+Alle 400 Jahre wiederholt sich der Kalender. Tag für Tag nachgezählt stimmen Zahl und Tag über eine solche Spanne:
 
 ```pycon
->>> all(days_of(*civil(d)) == d for d in range(-719468, 146097 - 719468))
+>>> laenge = lambda jahr, monat: 28 + (jahr % 4 == 0 and jahr % 100 != 0 or jahr % 400 == 0) if monat == 2 else 30 + (monat in (1, 3, 5, 7, 8, 10, 12))
+>>> tage = [(jahr, monat, tag) for jahr in range(1600, 2005) for monat in range(1, 13) for tag in range(1, laenge(jahr, monat) + 1)]
+>>> all(civil(n) == tag and days_of(*tag) == n for n, tag in enumerate(tage, days_of(1600, 1, 1)))
 True
 ```
 

@@ -27,7 +27,7 @@ Satz N60 zu P13 ([[ADR-0133]]). Ein deutsches Excel schreibt Semikolons, ein eng
 Ein Anführungszeichen mitten in einer Zelle öffnet nichts ([[FILE-59]]):
 
 ```pycon
->>> [separator_of(text) for text in ('5" Rohr;was', 'a "b,c" d;e;f', '"a ""b;c"" d",e', 'a;"b;c;d",e,f')]
+>>> [separator_of(text) for text in ('5" Rohr;was', 'a "b,c" d;e;f', '"a ""b;c;d"" e",f', 'a;"b;c;d",e,f')]
 [';', ';', ',', ',']
 ```
 

@@ -340,7 +340,7 @@ def behind_option(word, node, got, t):
     def check():
         typ = seen(got, t)
         if typ != ANY and not (is_raster(typ) if word == ':else' else typ.name == 'Events'):
-            t.report('E-TYP-09', node.line, f'hinter {word} stehen keine Events' if word == ':on' else f'hinter {word} steht kein Raster')
+            t.report('E-TYP-09', node.line, f'{word} nimmt ' + {':on': 'Events', ':else': 'ein Raster'}[word])
     t.at_end.append(check)
 ```
 
@@ -357,6 +357,20 @@ def behind_option(word, node, got, t):
 ```fuga clean open=signatures
 (Video film :file "wal.mp4")
 (audio film (seconds 1.0) (seconds 2.0))
+```
+
+`:on` steht an einem Film und an einem Ton, nicht an einem Bild und nicht an `ended?`:
+
+```fuga clean value=1x1 size=1x1
+(Trigger los)
+(Video film :file "wal.mp4")
+(size-of (texture film :on (port show los)))
+```
+
+```fuga clean open=signatures
+(Trigger los)
+(Video film :file "wal.mp4")
+(ended? film :on (port show los))
 ```
 
 `count` nimmt genau ein Argument, eine Liste wie einen Ordner ([[DEFOP-34]]):
@@ -473,8 +487,11 @@ def time_read(node, args, options, env, run):
     return evaluate(args[1], env, run).units if len(args) == 2 else now(node, run).units      # FILE-02
 
 
+CLEAR = Color((0.0,) * 4)
+
+
 def transparent(size):
-    return Raster(size, (Color((0.0,) * 4),) * math.prod(size))
+    return Raster(size, (CLEAR,) * math.prod(size))
 
 
 TYPERS['texture'] = typed_read(lambda node, t: RASTER)
@@ -501,6 +518,11 @@ def pictures(text, ticks, size=(1, 1)):
     """The greys main gives in each tick, with this reference size: None for a transparent texel, one for all where they are alike."""
     greys = [[None if texel.channels[3] == 0.0 else max(texel.channels[:3]) for texel in value.texels] for value, effects in run_session(text, ticks, size=size)]
     return [g[0] if len(set(g)) == 1 else g for g in greys]
+```
+
+```pycon
+>>> show_value(transparent((2, 1)))
+'2x1[(0.0 0.0 0.0 0.0);(0.0 0.0 0.0 0.0)]'
 ```
 
 Der Text zeigt, dass `(texture …)` ein Raster mit zwei Dimensionen ist ([[66-gpu]]):
@@ -909,6 +931,8 @@ Part(kind='object', value=(('a', Part(kind='list', value=(Part(kind='number', va
 [(1, 'ein Text hat kein Ende in seiner Zeile'), (1, 'ein Text hat kein Ende in seiner Zeile'), (1, '‚\\x‘ ist kein Zeichen eines Textes'), (1, '‚\\u‘ ist kein Zeichen eines Textes'), (1, '‚\\u‘ ist kein Zeichen eines Textes'), (1, 'ein Text enthält ein halbes Zeichen')]
 >>> [json_number(word) for word in ('12', '-0.5', '1.5e2', '15E-1', '0', '0.0', '01', '1.', '1e', '1e+', '+1', 'NaN')]
 [(12, 1, False), (5, 10, True), (1500, 10, False), (15, 10, False), (0, 1, False), (0, 10, False), None, None, None, None, None, None]
+>>> read_file('a.json', '[[], [1], []]', '(List (List Int))', '')
+'[[]|[1]|[]]'
 ```
 
 ### Wann ein neuer Inhalt gilt

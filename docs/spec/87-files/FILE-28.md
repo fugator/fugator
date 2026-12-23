@@ -45,6 +45,6 @@ def on_the_target(number, size, target, how):
     centre lies in it, and transparent elsewhere."""
     left, top, width, height = fitted(size, target, how)
     grey = Color((float(number),) * 3 + (1.0,))
-    return Raster(target, tuple(grey if left <= x + 0.5 < left + width and top <= y + 0.5 < top + height else Color((0.0,) * 4)
+    return Raster(target, tuple(grey if left <= x + 0.5 < left + width and top <= y + 0.5 < top + height else CLEAR
                                 for y in range(target[1]) for x in range(target[0])))
 ```
