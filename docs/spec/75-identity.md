@@ -48,18 +48,7 @@ def resumed_first(before, after, names):
 RESUMED.append(resumed_first)
 ```
 
-Wie [[TICK-01]] einen Tick rechnet, sieht das Programm nur über seine Definitionen; die Aufrufstelle und die Nummer eines Falls ([[RAND-05]]) brauchen das ganze Programm. Jeder Tick legt es deshalb unter einen Namen, den kein Wort tragen kann ([[READ-01]]).
-
-```python
-PROGRAM = '{program}'         # no word carries a curly bracket (READ-01)
-
-
-def keep_program(trees, env):
-    env.values[PROGRAM] = trees
-
-
-DEFINED.append(keep_program)
-```
+Die Aufrufstelle und die Nummer eines Falls ([[RAND-05]]) brauchen das ganze Programm; jeder Tick legt es unter `PROGRAM` ab ([[53-purity]]).
 
 ## `Id`
 
@@ -81,6 +70,8 @@ library_calls('event-id', 'new-id', 'id-of')
 ```
 
 ![[ID-01]]
+
+![[ID-08]]
 
 ![[NR-13]]
 
@@ -188,6 +179,13 @@ Liest der `fn` auch `(entered?)`, steht an einem Aufruf in einem anderen Kontext
   (if (if true (g) false) (f) 0.0))
 ```
 
+Stehen zwei Aufrufe in einer Zeile, bekommt jeder den seinen:
+
+```fuga finding=W-HINWEIS-03@2,W-HINWEIS-03@2
+(let [f (fn [] (if (entered?) (random 1) 0.0))]
+  (+ (f) (if true (f) 0.0)))
+```
+
 ```python
 def site_where_it_stands(part, facts, pure, seen=()):
     """The way to a random or new-id that this fn or defop reads where it stands, as a text; None if it reads none.
@@ -207,12 +205,13 @@ def site_where_it_stands(part, facts, pure, seen=()):
 def hint_for_sites(facts):
     fns = facts.notes.get('fns', [])
     pure = {id(call) for call, cell, read in derived(facts) if cell is None} if fns else set()
-    other = [f for code in ('FN-17', 'FN-19') for f in RULES[code](facts)]     # where a hint stands already
+    elsewhere = (lambda part: bit_it_reads(part, facts), contexts_between), (lambda part: time_where_it_stands(part, facts, pure), bodies_between)
+    there = {call for way in elsewhere for call, *_ in hints_at_calls(facts, *way)}     # where a hint stands already (FN-17, FN-19)
     for fn, owner in fns:
         what = site_where_it_stands(fn, facts, pure)
         if owner is None or what is None:
             continue
         for call, head in facts.notes.get('calls', []):
-            if head.binding is owner and not any(f.line == call.line and f.text.startswith(f'der fn aus Zeile {fn.line} ') for f in other):
+            if head.binding is owner and call.path not in there:
                 yield hint(call, fn, what)
 ```

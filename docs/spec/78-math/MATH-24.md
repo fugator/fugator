@@ -57,7 +57,9 @@ Bis der Prüfer weiß, welcher Vektor es ist, wartet er ([[FN-08]]):
   1)
 ```
 
-```fuga finding=E-TYP-09@1
+Erst der Aufruf sagt, dass `v` keiner ist; falsch ist dann sein Argument ([[TYPE-32]]):
+
+```fuga finding=E-TYP-09@2
 (let [f (fn [v] (limit-length v 1.0))]
   (f 3.0))
 ```
@@ -69,7 +71,7 @@ Bis der Prüfer weiß, welcher Vektor es ist, wartet er ([[FN-08]]):
 def type_limit_length(node, t):
     def typed(args):
         v, m = args
-        float_in(m, t, node, 'limit-length')
+        t.expect(FLOAT, m, argument(node, 1), 'limit-length')
         return waiting_type(node, t, [v], lambda: vector_type('limit-length', [v], node, t))
     return library_typed('limit-length', node, t, 2, 2, typed)
 
@@ -77,7 +79,9 @@ def type_limit_length(node, t):
 @form('limit-length')
 def eval_limit_length(node, env, run):
     v, m = library_values('limit-length', node, env, run)
-    m, n = not_below_zero(m), length(v)
+    if kind(v) not in ('Vec2', 'Vec3'):             # such as p.px, whose type the checker does not know
+        not_modelled('raster-signatures', f'limit-length mit {show_value(v)} in Zeile {node.line}')
+    m, n = not_below_zero(a_number(m, 'limit-length', node)), length(v)
     if not n > m:
         return v
     return like(v, [f_times(f_over(c, n), m) for c in components(v)])

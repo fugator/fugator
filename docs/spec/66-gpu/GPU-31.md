@@ -29,6 +29,14 @@ Mit einem Wert der CPU geht es:
 (glatt 1.0)
 ```
 
+Ein Wert auf der GPU ist ein Raster ohne Dimension ([[RASTER-03]]). Ob ein Operator mit Zustand auch über ihm ein Fehler ist oder seine Zelle auf der GPU liegt, hängt an den Typen, die der Prüfer dort nicht kennt; das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]):
+
+```fuga clean open=raster-signatures size=2x1
+(defop glatt [(x Float)] -> Float (let [s (+ (prev s 0.0) x)] s))
+(let [a (generate (rel 1.0) (fn [p] 1.0))]
+  (glatt (mean a :else 0.0)))
+```
+
 So auch `abdunkeln` aus [[ENTER-05]], wenn es ein Raster bekommt; das zeigt die Regel dort.
 
 ## Modell
@@ -37,6 +45,10 @@ So auch `abdunkeln` aus [[ENTER-05]], wenn es ein Raster bekommt; das zeigt die 
 @rule('GPU-31')
 def lifted_state(facts):
     for call, defop in operator_calls(facts):
-        if any(shows_raster(a, facts) for a in call.items[1:]) and in_body(defop, state_places(facts), facts):
-            yield Finding('E-LIFT-02', call.line, 'ein Operator mit Zustand wird nicht geliftet; prev auf dem Raster')
+        dims = widest([shown(a, facts) for a in call.items[1:]])
+        if dims is not None and in_body(defop, state_places(facts), facts):
+            if dims:
+                yield Finding('E-LIFT-02', call.line, 'ein Operator mit Zustand wird nicht geliftet; prev auf dem Raster')
+            else:
+                leave_open(facts, 'raster-signatures', f'ein Operator mit Zustand bekommt in Zeile {call.line} einen Wert auf der GPU')
 ```

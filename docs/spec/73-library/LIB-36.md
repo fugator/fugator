@@ -64,6 +64,19 @@ Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das a
   1)
 ```
 
+Wo der Prüfer den Typ nicht kennt, hält das Modell bei zwei verschiedenen an, wie in [[LIB-33]]:
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (dot p.uvw (vec2 1.0 1.0))))
+```
+
+Passen die zwei Vektoren nicht zueinander, zählt für das Ergebnis von `dot` der erste ([[TYPE-27]], [[TYPE-30]]), hier also ein `Float`, den `mod` nicht nimmt:
+
+```fuga finding=E-TYP-09@1,E-TYP-09@2
+(let [d (dot (vec2 1.0 2.0) (ivec2 1 2))]
+  (mod d 2))
+```
+
 ## Modell
 
 ```python
@@ -72,23 +85,20 @@ library_calls('dot', 'length', 'distance', 'normalize')
 
 @typer('dot')
 def type_dot(node, t):
-    return library_typed('dot', node, t, 2, 2, lambda args: waiting_type(node, t, args, lambda: dot_type(args, node, t),
-                                                                       lambda k, x: x in (VEC2, VEC3, IVEC2, IVEC3)))
+    return library_typed('dot', node, t, 2, 2, lambda args: dot_type(args, node, t), lambda k, x: x in (VEC2, VEC3, IVEC2, IVEC3))
 
 
 def dot_type(args, node, t):
     if any_of('dot', args, node, t):
         return ANY
-    A = seen(args[0], t)
-    if A not in (VEC2, VEC3, IVEC2, IVEC3):
-        return mismatched('dot', A, node, t)
-    t.expect(A, args[1], node.line, 'dot')
-    return COMPONENTWISE[A.name][0]
+    if wrong_ones(args, node, t, lambda k, x: x in (VEC2, VEC3, IVEC2, IVEC3)):
+        return ANY
+    alike(args, node, t)
+    return COMPONENTWISE[seen(args[0], t).name][0]
 
 
 def dot(a, b):
-    if components(a) is None or components(b) is None:      # the type of p in a delegate the checker does not know
-        not_modelled('raster-signatures', f'dot mit {show_value(a)} und {show_value(b)}')
+    one_kind('dot', (a, b), ('Vec2', 'Vec3', 'IVec2', 'IVec3'))     # the type of p in a delegate the checker does not know
     products = [BASE['*'](x, y) for x, y in zip(components(a), components(b))]
     total = products[0]
     for p in products[1:]:
@@ -103,17 +113,15 @@ def eval_dot(node, env, run):
 
 def float_vector(head, node, t, count):
     """length, distance and normalize take a Vec2 or a Vec3: the type of the vector, or any type."""
-    return library_typed(head, node, t, count, count, lambda args: waiting_type(node, t, args, lambda: vector_type(head, args, node, t),
-                                                                               lambda k, x: x in (VEC2, VEC3)))
+    return library_typed(head, node, t, count, count, lambda args: vector_type(head, args, node, t), lambda k, x: x in (VEC2, VEC3))
 
 
 def vector_type(head, args, node, t):
     if any_of(head, args, node, t):
         return ANY
-    A = seen(args[0], t)
-    if A not in (VEC2, VEC3):
-        return mismatched(head, A, node, t)
-    for a in args[1:]:
-        t.expect(A, a, node.line, head)
-    return A
+    if wrong_ones(args, node, t, lambda k, x: x in (VEC2, VEC3)):
+        return ANY
+    if len(args) == 2:
+        alike(args, node, t)
+    return seen(args[0], t)
 ```

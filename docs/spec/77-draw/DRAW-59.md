@@ -20,11 +20,11 @@ Satz N41, aus N32 von [[ADR-0092]] ([[ADR-0094]], F6 ohne Karte). `:curve` und `
 '8x2[0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.9375;1.0;1.0;1.0;1.0;1.0;1.0;0.9375]'
 ```
 
-`:fragment` ist ein GPU-Slot; eine Liste, die er liest, hält an [[NR-54]] ([[GPU-41]]), und eine Kurve ist dort `E-GPU-03` ([[GPU-24]]):
+`:fragment` ist ein GPU-Slot; eine Liste, deren Länge nicht feststeht, ist dort `E-GPU-04` ([[GPU-41]]), und eine Kurve ist `E-GPU-03` ([[GPU-24]]):
 
-```fuga clean open=NR-54 size=2x2
+```fuga finding=E-GPU-04@3 size=2x2
 (defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
-(let [breiten [0.5 0.5]]
+(let [breiten (append [0.5] [0.5])]
   (draw-strokes (list Spur) :fragment (fn [f s] (rgb (fold 0.0 breiten (fn [a b] (+ a b))) 0.0 0.0))))
 ```
 
@@ -40,8 +40,10 @@ Die Typen der Slots: `:grow` gibt eine `Float`, `:offset` bekommt das Element, d
 (draw-strokes (list Spur) :grow (fn [s] true))
 ```
 
+Der Slot `:pose` rechnet ebenso je Instanz auf der CPU ([[POSE-23]], [[ADR-0105]]):
+
 ```pycon
->>> SLOTS['draw-strokes'] == {':curve': 'cpu', ':width': 'cpu', ':color': 'cpu', ':id': 'cpu', ':grow': 'cpu', ':offset': 'vertex', ':fragment': 'pixel'}
+>>> SLOTS['draw-strokes'] == {':curve': 'cpu', ':width': 'cpu', ':color': 'cpu', ':id': 'cpu', ':grow': 'cpu', ':offset': 'vertex', ':fragment': 'pixel', ':pose': 'cpu'}
 True
 ```
 
@@ -55,12 +57,9 @@ SLOTS['draw-strokes'] = {':curve': 'cpu', ':width': 'cpu', ':color': 'cpu', ':id
 def type_stroke_slots(typed, element, value, node, t):
     """:grow gives a Float for the element; :offset a Float for the element, a place and a share; :fragment the value
     of a pixel for f and the element; without :fragment the value is the colour of the stroke (DRAW-69)."""
-    if ':grow' in typed:
-        t.expect(fn_type([element], FLOAT), typed[':grow'], node.line, ':grow von draw-strokes')
-    if ':offset' in typed:
-        t.expect(fn_type([element, VEC2, FLOAT], FLOAT), typed[':offset'], node.line, ':offset von draw-strokes')
-    if ':fragment' in typed:
-        t.expect(fn_type([STROKE_POINT, element], value), typed[':fragment'], node.line, ':fragment von draw-strokes')
-    else:
-        t.expect(value, COLOR, node.line, 'die Farbe des Strichs, der Wert ohne :fragment')
+    expect_option(fn_type([element], FLOAT), typed, ':grow', node, t)
+    expect_option(fn_type([element, VEC2, FLOAT], FLOAT), typed, ':offset', node, t)
+    expect_option(fn_type([STROKE_POINT, element], value), typed, ':fragment', node, t)
+    if ':fragment' not in typed:
+        t.expect(value, COLOR, node, 'die Farbe des Strichs, der Wert ohne :fragment')
 ```

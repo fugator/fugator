@@ -50,6 +50,12 @@ Ein `Vec2` sind zwei Komponenten, nicht drei:
 (vec3 (vec2 1.0 2.0))
 ```
 
+Aus einem Fehler folgt kein zweiter: Die Zahl in `(sum 1)` ist keine Sammlung, und die 1 daneben bleibt eine Komponente, wie neben jedem anderen Argument:
+
+```fuga finding=E-TYP-07@1
+(vec2 1 (sum 1))
+```
+
 Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das andere auch wird; das meldet der Prüfer auch in einem `fn`, den niemand benutzt ([[FN-09]]):
 
 ```fuga finding=E-TYP-09@1
@@ -89,6 +95,7 @@ Eine Zahl oder ein Vektor seiner Art kann neben `y` stehen, denn `y` kann eine K
 ```python
 BUILDS = {'vec2': VEC2, 'vec3': VEC3, 'ivec2': IVEC2, 'ivec3': IVEC3}
 library_calls(*BUILDS)
+ALWAYS.update(BUILDS)
 
 
 @typer(*BUILDS)
@@ -97,8 +104,8 @@ def type_build(node, t):
     head = node.items[0].text
     whole = BUILDS[head]
     kind, n = COMPONENTWISE[whole.name]
-    return library_typed(head, node, t, 1, None, lambda args: waiting_type(node, t, args, lambda: built_type(head, whole, kind, n, args, node, t),
-                                                                           lambda k, x: x == kind or isinstance(x, Var) or of_kind(x, kind)))
+    return library_typed(head, node, t, 1, None, lambda args: built_type(head, whole, kind, n, args, node, t),
+                         lambda k, x: isinstance(x, Var) or x == kind or of_kind(x, kind))
 
 
 def of_kind(typ, kind):
@@ -107,18 +114,15 @@ def of_kind(typ, kind):
 
 
 def built_type(head, whole, kind, n, args, node, t):
-    count = 0
+    vectors = [of_kind(seen(a, t), kind) for a in args]
+    count = sum(COMPONENTWISE[seen(a, t).name][1] if vector else 1 for a, vector in zip(args, vectors))    # 1 also where it is not of this kind: that is its only fault
     unseen = any(seen(a, t) == ANY for a in args)
-    for a, item in zip(args, node.items[1:]):
-        got = seen(a, t)
-        if of_kind(got, kind):
-            count += COMPONENTWISE[got.name][1]
-        elif t.expect(kind, a, item.line, f'eine Komponente von {head}'):
-            count += 1
-        else:
-            return whole
     if count != n and not (len(args) == 1 and count == 1) and not (unseen and count < n):     # an argument of any type may be a vector
-        t.report('E-AUFRUF-01', node.line, f'{head} hat {n} Komponenten, nicht {count}')
+        t.miscalled(node, f'{head} hat {n} Komponenten, nicht {count}')
+        return whole                                      # and nothing of its arguments (FIND-16)
+    for a, vector, item in zip(args, vectors, node.items[1:]):
+        if not vector:
+            t.expect(kind, a, item, f'eine Komponente von {head}')
     return whole
 
 

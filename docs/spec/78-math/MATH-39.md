@@ -35,11 +35,8 @@ Satz N34 zu P12 ([[ADR-0107]]). So hat `fbm` auch in einem GPU-Körper eine fest
 ## Modell
 
 ```python
-def octaves_type(options, node, t):
-    if ':octaves' in options:
-        t.expect(INT, options[':octaves'], node.line, ':octaves von fbm')
-
-
 def octave_count(options):
-    return min(max(options.get(':octaves', 5), 1), 12)
+    n = options.get(':octaves', 5)
+    one_kind(':octaves', (n,), ('Int',))
+    return min(max(n, 1), 12)
 ```

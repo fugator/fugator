@@ -20,7 +20,7 @@ needs:
 
 Was Zustand hat, was rein ist, wo Reinheit verlangt ist und welchen Code ein Befund dort hat, was `:pure` zusagt, wo umgebungsfrei verlangt ist und wann ein Operator rekursiv sein darf. Die Sätze stehen in `kern.md` 3 und 9.1 und in [[ADR-0042]]. Was ein `fn` liest und wann `check` den Hinweis gibt, steht in [[50-fn]], wann ein Operator Zustand hat, in [[52-defop]], was im Startwert eines `prev` gilt, in [[40-state]].
 
-Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufstelle liest ([[DEFOP-19]], [[DEFOP-17]]), prüft `:pure` am Körper ([[PURE-19]]) und meldet Rekursion mit Zustand ([[PURE-27]]); reine Rekursion rechnet es bis vier Aufrufe tief (Kasten `depth` unten). Es kennt noch keine Wirkungen, keine Methoden und die meisten Stellen nicht, an denen Reinheit verlangt ist; dort halten die Beispiele fest, wo es anhält, und der Text sagt, was der Satz verlangt. Ein Beispiel mit einem Befund und einem Halt zugleich steht als Python-Sitzung, die die Regel selbst fragt.
+Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufstelle liest ([[DEFOP-19]], [[DEFOP-17]]), prüft `:pure` am Körper ([[PURE-19]]) und meldet Rekursion mit Zustand ([[PURE-27]]); reine Rekursion rechnet es bis vier Aufrufe tief (Kasten `depth` unten). Es kennt noch keine Wirkungen, keine Methoden und die meisten Stellen nicht, an denen Reinheit verlangt ist; dort halten die Beispiele fest, wo es anhält, und der Text sagt, was der Satz verlangt. Ein Beispiel kann einen Befund und einen Halt zugleich nennen ([[ADR-0110]]).
 
 ## Was Zustand hat
 
@@ -150,9 +150,24 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 
 ![[PURE-29]]
 
+Wie [[TICK-01]] einen Tick rechnet, sieht das Programm nur über seine Definitionen; ob ein Aufruf in einem Kreis liegt, sagt erst das ganze Programm. Jeder Tick legt es deshalb unter einen Namen, den kein Wort tragen kann ([[READ-01]]).
+
+```python
+PROGRAM = '{program}'         # no word carries a curly bracket (READ-01)
+
+
+def keep_program(trees, env):
+    env.values[PROGRAM] = trees
+
+
+DEFINED.append(keep_program)
+```
+
 ![[PURE-30]]
 
 ![[PURE-31]]
+
+![[PURE-59]]
 
 ![[PURE-32]]
 
@@ -161,7 +176,7 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 ## Was das Modell noch nicht enthält
 
 > [!missing] depth
-> Die Grenze der Tiefe ([[PURE-29]] bis [[PURE-32]]): eine großzügige Vorgabe, die die Island ändern kann. Wie das Wort an der Island heißt und wo die Zahl steht, kommt mit den anderen Grenzen; bis dahin hat sie im Modell keine Schreibweise ([[ADR-0042]], Folgen). Das Modell rechnet Rekursion bis vier Aufrufe tief, denn so viele braucht `(hoch 3)` = 8 ([[PURE-26]]), und hält beim fünften Aufruf eines Operators an, der in einem Kreis liegt ([[PURE-30]], [[PURE-31]]). Ein Operator, der sich ohne Ende selbst aufruft, und zwei, die einander aufrufen:
+> Die Grenze der Tiefe liegt bei 1000 Aufrufen, wenn die Island nichts anderes sagt ([[PURE-59]]). So tief rechnet das Modell nicht: Für jeden Aufruf baut es den Körper unter dessen Ort noch einmal auf ([[DEFOP-03]]), und für tausend ineinander reicht Pythons Stapel nicht. Es rechnet zwanzig Aufrufe ineinander und hält beim einundzwanzigsten Aufruf eines Operators an, der in einem Kreis liegt ([[PURE-30]], [[PURE-31]]). Bis zur Grenze ist der Wert trotzdem bestimmt, und darüber scheitert der Aufruf ([[PURE-29]]). Wie das Wort heißt, mit dem die Island die Zahl ändert, kommt mit den anderen Grenzen; bis dahin hat es keine Schreibweise ([[ADR-0042]], Folgen). Ein Operator, der sich ohne Ende selbst aufruft, und zwei, die einander aufrufen, erreichen die Grenze immer:
 
 ```fuga clean open=depth
 (defop f [(x Int)] -> Int (f x))
@@ -170,7 +185,7 @@ Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufste
 
 ```fuga clean open=depth
 (defop ping [(n Int)] -> Int (if (< n 1) 0 (pong (- n 1))))
-(defop pong [(n Int)] -> Int (ping n))
+(defop pong [(n Int)] -> Int (ping (+ n 1)))
 (ping 3)
 ```
 

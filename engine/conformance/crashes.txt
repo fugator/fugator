@@ -3,6 +3,7 @@ AttributeError in open_vars #406
 AttributeError in substituted #354
 IndexError in shown #354
 IndexError in type_stored #354
+KeyError in build_case #457
 KeyError in id_on_the_gpu #406
 TypeError in bound #406
 TypeError in bound_events #406

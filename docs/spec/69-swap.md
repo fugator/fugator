@@ -82,6 +82,9 @@ class Spot:
     around: tuple = ()
 
 
+APART = {'for-each': 2}   # head -> how many items of the form belong to the body around it; the rest is a body of its own (chapter 91)
+
+
 def walk(s):
     """This spot of a body and each in it, in the order of the rewritten tree."""
     yield s
@@ -94,7 +97,7 @@ def walk(s):
         for b in body:
             yield from walk(Spot(b, s.labels, s.bound, None, around))
     elif isinstance(node, Seq):
-        for i, kid in enumerate(node.items[:2] if head_of(node) == 'for-each' else node.items):
+        for i, kid in enumerate(node.items[:APART.get(head_of(node))]):
             label = branch_label(node, i)
             yield from walk(Spot(kid, s.labels + label, s.bound, 'branch' if label else None, around))
 
@@ -124,8 +127,8 @@ class Body:
     """A body of one version: its spots, the first at each place, and the forms that bind a name in it by the Stelle of
     the name, all of them and those that hold a cell for it. The names of an element are cells in its body (SWAP-07); it
     knows their for-each as the element."""
-    def __init__(self, side, roots, element=None):
-        self.side, self.spots, self.at = side, [s for r in roots for s in walk(Spot(r))], {}
+    def __init__(self, side, roots, role=None, element=None):
+        self.side, self.spots, self.at = side, [s for r in roots for s in walk(Spot(r, role=role))], {}
         self.element = element and Spot(element)
         for s in self.spots + [self.element] * bool(element):
             self.at.setdefault(s.node.path, s)
@@ -133,7 +136,7 @@ class Body:
         bound = [(s, b.name) for b in side.facts.bindings for s in [self.at.get(cell_place(b, side.facts))] if s]
         self.names = by_stelle([(s, n) for s, n in bound if head_of(s.node) != 'for-each'])
         self.cells = by_stelle([(s, n) for s, n in bound if (s is self.element or head_of(s.node) != 'for-each')
-                                and read_by_prev((s.node.path, n), side)])
+                                and keeps_value((s.node.path, n), side)])
 
 
 def by_stelle(bound):
@@ -148,9 +151,10 @@ LOST = '(lost)'                       # the binding of a spot of A that B has no
 
 
 class Pair:
-    """A body of A and the body of B the swap finds for it, each given by its roots, that of an element also by its for-each."""
-    def __init__(self, a, b, ra, rb, ea=None, eb=None):
-        self.a, self.b, self.old, self.new = a, b, Body(a, ra, ea), Body(b, rb, eb)
+    """A body of A and the body of B the swap finds for it, each given by its roots and their role, that of an element also
+    by its for-each."""
+    def __init__(self, a, b, ra, rb, role=None, ea=None, eb=None):
+        self.a, self.b, self.old, self.new = a, b, Body(a, ra, role, ea), Body(b, rb, role, eb)
 
     def bound(self, s, body):
         """The Stelle of the binding whose expression holds this spot, as B has it; LOST where B has none for it, None
@@ -186,10 +190,17 @@ def defop_of(side, node):
     return side.nodes[defops_at(side.facts)[node.path].path]
 
 
+INSIDE = []               # functions(place, pair) -> the pair of bodies in a form in APART that a written place lies in: None where it lies in none, False where the swap finds none for it (chapter 91)
+
+
 def frame(place, p):
     """The pair of bodies the last part of a place lies in, the place in B before that part, and that part as it is
     written; None where the swap finds no instance on the way."""
     cut = next((i for i, s in enumerate(place) if s == AT or isinstance(s, tuple)), None)
+    for find in INSIDE:
+        inner = find(place[:cut], p)                     # up to the first instance or element; without one, the whole place
+        if inner is not None:
+            return frame(place, inner) if inner else None
     if cut is None:
         return p, (), place
     there = instances(p).get(place[:cut])
@@ -199,7 +210,7 @@ def frame(place, p):
     if (head_of(there) == 'for-each') != isinstance(place[cut], tuple):
         return None                                      # an element finds no body of an operator, nor the reverse
     if isinstance(place[cut], tuple):                    # an element, by its key and rank (SWAP-07, EACH-29)
-        inner = Pair(p.a, p.b, each_parts(here)[2], each_parts(there)[2], here, there)
+        inner = Pair(p.a, p.b, each_parts(here)[2], each_parts(there)[2], ea=here, eb=there)
         f = frame(place[cut + 2:], inner)
         return f and (f[0], there.path + place[cut:cut + 2] + f[1], f[2])
     f = frame(place[cut + 1:], Pair(p.a, p.b, [defop_of(p.a, here)], [defop_of(p.b, there)]))
@@ -239,7 +250,7 @@ def follows(cell, top):
         if not there:
             return None
         name = (name[0], there[0])
-    if not last and not read_by_prev(cell, top.a):       # the context of the island or of an element
+    if not last and not keeps_value(cell, top.a):        # the context of the island or of an element
         return before, name
     here = p.old.at.get(last) if last else p.old.element
     there = here and partner(here, name, p)
@@ -251,9 +262,12 @@ def follows(cell, top):
     return before + (p.b.place(there.node) if of_branch(name) else there.node.path), name
 
 
+OF_BRANCH = [ENTRY, ENTRIES]
+
+
 def of_branch(name):
     """Is this cell the bit of a branch, or does it hold what entered there (ENTER-08)?"""
-    return name in (ENTRY, ENTRIES) or isinstance(name, tuple)
+    return name in OF_BRANCH or isinstance(name, tuple)
 
 
 def binder(s, name, p, old, new):
@@ -349,7 +363,7 @@ def bound_value(node, name):
 
 ## Der Swap
 
-`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und das rein ist, schreibt es auf, dass der Körper einmal läuft ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`). Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
+`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und das rein ist, schreibt es auf, dass der Körper einmal läuft ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ oder die Definition eines Records oder Enums, den er nennt, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`). Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
 
 ```python
 def body_of(trees, name):
@@ -403,13 +417,19 @@ def port_types(trees):
 
 
 def sent_typed(s, trees):
-    """A message keeps the type of its port: where the swap changes that type, E17 decides (box shapes)."""
+    """A message keeps the type of its port: where the swap changes that type, or the definition of a record or an
+    enum it names (STORE-14), E17 decides (box shapes)."""
     before, after = port_types(s.islands.trees), port_types(trees)
-    changes = {k for k in after if before.get(k, after[k]) != after[k]}
+    changes = {k for k in after if k in before and (
+        before[k] != after[k] or named_definitions(s.islands.trees, after[k]) != named_definitions(trees, after[k]))}
     for (sender, port), letters in s.islands.letters.items():
         if letters and (sender, port) in changes:
             raise Unspecified('shapes', f'eine Nachricht an {port} hat den Typ {before[(sender, port)]}, '
                                         f'der Port in der neuen Fassung einen anderen')
+
+
+UNDONE = []               # functions({cell of A: the cell of B that takes it over, or None}, pair, the cells of A, the cells of B so
+                          # far), told what the swap found: they take back what is lost with another cell and add what B needs beside it (chapter 91)
 
 
 def swap(s, trees, confirm):
@@ -429,11 +449,13 @@ def swap(s, trees, confirm):
         top = Pair(a, b, body_of(a.trees, name), body_of(b.trees, name))
         if name in s.ran:                                # its top level ran: a context the swap finds, no entry (ENTER-13)
             new.cells[name][(TOP, ENTRY)] = True
-        for cell, value in state.items():
-            there = moved(cell, top)
+        cells_of_b = {cell: moved(cell, top) for cell in state}
+        for undo in UNDONE:
+            undo(cells_of_b, top, state, new.cells[name])
+        for cell, there in cells_of_b.items():
             lost = lost or not there
             if there:
-                new.cells[name][there] = value
+                new.cells[name][there] = state[cell]
             if there and cell[1] is None:                # the value a prev or an every-when holds
                 here, now = a.nodes[written(cell[0])], b.nodes[written(there[0])]
                 if head_of(here) == 'every-when' and changed(here, now, a, b) and pure_body(now, b):
@@ -444,13 +466,59 @@ def swap(s, trees, confirm):
 SWAPS.append(swap)
 ```
 
+Der Port behält seinen Typ `Punkt`, aber die neue Fassung ändert, was ein `Punkt` ist; die Nachricht aus der alten Fassung wäre keiner mehr:
+
+```fuga clean open=shapes ticks=4
+(defrecord Punkt (x Int))
+(defisland a :tick 60 :out [(p Punkt :init (Punkt :x 0))]
+  (send (Punkt :x 1) -> p))
+(let [p (port a p)] p.x)
+;; === swap 2
+(defrecord Punkt (x Float))
+(defisland a :tick 60 :out [(p Punkt :init (Punkt :x 0.0))]
+  (send (Punkt :x 1.5) -> p))
+(let [p (port a p)] p.x)
+```
+
+Ebenso, wo der Typ des Ports die geänderte Definition nur mittelbar nennt, hier über das Feld `farbe`:
+
+```fuga clean open=shapes ticks=4
+(defenum Farbe (Rot) (Blau))
+(defrecord Punkt (farbe Farbe))
+(defisland a :tick 60 :out [(ps (List Punkt) :init [])]
+  (send [(Punkt :farbe (Rot))] -> ps))
+(count (port a ps))
+;; === swap 2
+(defenum Farbe (Blau))
+(defrecord Punkt (farbe Farbe))
+(defisland a :tick 60 :out [(ps (List Punkt) :init [])]
+  (send [(Punkt :farbe (Blau))] -> ps))
+(count (port a ps))
+```
+
+Eine Definition, die kein Port nennt, darf der Swap ändern:
+
+```fuga clean value=0,1,1,2 ticks=4
+(defrecord Punkt (x Int))
+(defrecord Rand (breite Int))
+(defisland a :tick 60 :out [(p Punkt :init (Punkt :x 0))]
+  (send (Punkt :x 1) -> p))
+(let [p (port a p)] p.x)
+;; === swap 2
+(defrecord Punkt (x Int))
+(defrecord Rand (breite Float))
+(defisland a :tick 60 :out [(p Punkt :init (Punkt :x 0))]
+  (send (Punkt :x 2) -> p))
+(let [p (port a p)] p.x)
+```
+
 Die Hinweise eines Swaps, `Moved` und `Keep`, kennt das Modell nicht; es hält an ihnen an (Kasten `hints`):
 
 ```python
 @scanner('Moved')
 @scanner('Keep')
 def scan_hint(node, scope, owner, facts):
-    leave_open(facts, 'hints', f'ein Hinweis für den Swap in Zeile {node.line}')
+    unread(node, scope, facts, 'hints', f'ein Hinweis für den Swap in Zeile {node.line}')
 ```
 
 ```fuga clean open=hints
@@ -522,7 +590,7 @@ Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]
 > Zustand auf der GPU über einen Swap oder einen Neustart: „GPU-Zustand auf Wunsch“ (kern 4.2 Nr. 4), was B1 Regel 1 flüchtig nennt. Das Modell hält an einer Zelle, die einen Wert auf der GPU hält, wenn ein Swap sie übernehmen soll; eine Island außer `main` mit einem Wert auf der GPU kennt es schon vorher nicht ([[67-rasters]]).
 
 > [!missing] shapes
-> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt.
+> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt.
 
 > [!missing] probation
 > Die Bewährungszeit, das Zurücknehmen eines Swaps, der Rückfall, Nachzügler und die Ablage, aus der ein Zweig zurückkommt (kern 7 Nr. 19, N19, E16 Regel 6). Im Modell gilt ein Swap, sobald er nicht abgelehnt ist, und nichts wird nachgespielt ([[STORE-27]]).

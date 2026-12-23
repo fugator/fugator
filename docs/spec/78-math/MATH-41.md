@@ -10,7 +10,7 @@ decisions:
 
 > `(shift-hue c k)` dreht den Farbton der gespeicherten Kanäle r, g, b der Farbe `c` um k Umdrehungen im Sechseck des Modells HSV und lässt `a`.
 
-Satz N36 zu Karte 1, Karte 3 und P17 ([[ADR-0107]]), mit den Antworten A der Karte 1 und „A: HSV auf den linearen Kanälen“ der Karte 3. Wie es dreht, sagen [[MATH-42]] bis [[MATH-45]]; nur Grundrechenarten, also ohne [[NR-77]] bestimmt. Weil jeder Schritt mit den Kanälen skaliert, muss eine vormultiplizierte Farbe dafür nicht entmultipliziert werden: Eine halb durchsichtige Farbe dreht wie die deckende und bleibt halb durchsichtig.
+Satz N36 zu Karte 1, Karte 3 und P17 ([[ADR-0107]]), mit den Antworten A der Karte 1 und „A: HSV auf den linearen Kanälen“ der Karte 3. Wie es dreht, sagen [[MATH-42]] bis [[MATH-45]]; nur Grundrechenarten. Weil jeder Schritt mit den Kanälen skaliert, muss eine vormultiplizierte Farbe dafür nicht entmultipliziert werden: Eine halb durchsichtige Farbe dreht wie die deckende und bleibt halb durchsichtig.
 
 SZ-16 dreht den Pinsel mit dem Preset `storm` um 0.1; Rot wird linear (1, 0.6, 0), auf dem Bildschirm (255, 203, 0), ein goldenes Gelb:
 
@@ -49,7 +49,7 @@ Kanäle über 1, eine lineare Farbe heller als Weiß, dreht es ebenso:
 ## Modell
 
 ```python
-TYPERS['shift-hue'] = lambda node, t: typed_call('shift-hue', node, t, (COLOR, FLOAT), COLOR)
+fixed_name('shift-hue', (COLOR, FLOAT), COLOR)
 
 
 def hue_turned(c, k):

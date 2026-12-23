@@ -10,7 +10,7 @@ decisions:
 
 > `(do a …)` steht für `(let [] a …)`.
 
-Aus P2 ([[ADR-0041]]), als Satz N6: eine Umschreibung wie die in kern 1.2, auf ein `let` ohne Bindung ([[LET-13]]). Ein Körper nimmt mehrere Ausdrücke, ein Zweig eines `if` nur einen; mit `do` stehen auch dort Wirkungen vor einem Wert. Was ein Schritt eines Ablaufs ist, etwa `(do (Go Licht :cue 2))` in 21-ablauf, entscheidet weiter NI.
+Aus P2 ([[ADR-0041]]), als Satz N6: eine Umschreibung wie die in kern 1.2, auf ein `let` ohne Bindung ([[LET-13]]). Ein Körper nimmt mehrere Ausdrücke, ein Zweig eines `if` nur einen; mit `do` stehen auch dort Wirkungen vor einem Wert. Wo ein `do` in einem Ablauf steht, sagt [[STEP-05]], was der Ablauf mit ihm tut.
 
 `(do 1)` steht für `(let [] 1)`, und der Wert ist 1:
 
@@ -39,6 +39,13 @@ Mit `(nothing)` statt des `send` ist es bestimmt:
 (if true
   (do (nothing) 1)
   0)
+```
+
+Ein `let` darf eine Funktion liefern ([[FN-29]]), ein `do` nicht; das sagt [[ADR-0063]] unter seinen Folgen. Mit `(let [] (fn [x] (* x 2)))` ergäbe das 6:
+
+```fuga finding=E-FUNKTION-01@1
+(let [g (do (fn [x] (* x 2)))]
+  (g 3))
 ```
 
 Für den Körper eines `do` gilt, was für jeden Körper gilt: `(do 1 2)` steht für `(let [] 1 2)`, und beide sind nach [[LET-12]] ein Fehler am ersten Ausdruck:

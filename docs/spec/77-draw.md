@@ -126,8 +126,10 @@ Eine Kurve besteht aus kubischen Bezier-Stücken ([[DRAW-08]], [[DRAW-09]]); fü
 
 ```python
 DRAW_OPTIONS = (':instances', ':size', ':into', ':vertex', ':fragment', ':blend', ':order', ':depth', ':camera')
-STROKE_OPTIONS = (':size', ':into', ':blend', ':order', ':camera', ':depth', ':curve', ':width', ':color', ':id',
-                  ':grow', ':offset', ':fragment')
+STROKE_OPTIONS = [':size', ':into', ':blend', ':order', ':camera', ':depth', ':curve', ':width', ':color', ':id',
+                  ':grow', ':offset', ':fragment']      # a later chapter adds the slots it gives draw-strokes (79-poses)
+STROKE_READS = []         # functions(typed, element, node, typing): what a later chapter lets draw-strokes read of an element (79-poses)
+PLACING = []              # functions(points, element, options, run, node): the points of a stroke in the world, after :grow and :offset (79-poses)
 
 
 def draw_options(node, env, run):
@@ -203,6 +205,10 @@ def slot_value(options, word, args, run, node):
 ![[DRAW-87]]
 
 ![[DRAW-88]]
+
+![[DRAW-98]]
+
+![[DRAW-99]]
 
 ![[NR-104]]
 

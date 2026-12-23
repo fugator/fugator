@@ -40,6 +40,12 @@ Eine Kurve aus `fit-curve` zeichnet wie jede: Der Strich aus [[DRAW-53]], aus vi
 '8x2[0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.9375;1.0;1.0;1.0;1.0;1.0;1.0;0.9375]'
 ```
 
+Einen Wert auf der GPU sieht der Prüfer an `:tolerance` nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+
+```fuga clean open=raster-signatures
+(fit-curve [(vec2 0.0 0.0) (vec2 1.0 1.0) (vec2 2.0 0.0)] :tolerance (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
 ## Modell
 
 ```python
@@ -50,16 +56,17 @@ def type_fit(node, t):
         return ANY
     (xs,), options = parts
     vertex = t.var(node.line)
-    t.expect(list_type(vertex), type_of(xs, t), node.line, 'fit-curve')
+    t.expect(list_type(vertex), type_of(xs, t), xs, 'fit-curve')
     vertex_built(vertex, node, t)
-    t.expect(FLOAT, type_of(options[':tolerance'], t), node.line, ':tolerance von fit-curve')
+    t.expect(FLOAT, type_of(options[':tolerance'], t), options[':tolerance'], ':tolerance von fit-curve')
     return Con(CURVE, (vertex,))
 
 
 @form('fit-curve')
 def eval_fit(node, env, run):
     (xs,), options = call_parts(node)
-    return Curve(tuple(fitted(elements(evaluate(xs, env, run), node), evaluate(options[':tolerance'], env, run))))
+    vertices, e = elements(evaluate(xs, env, run), node), evaluate(options[':tolerance'], env, run)
+    return Curve(tuple(fitted(vertices, a_number(e, ':tolerance', node))))
 
 
 def fitted(xs, e):
