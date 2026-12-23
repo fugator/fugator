@@ -41,18 +41,18 @@ Und wenn das Argument gerechnet ist:
 (- (teile (+ 4 1)) (teile (+ 1 1)))
 ```
 
-Ein Parameter mit Namen gibt seinen Wert hinter dem Schlüsselwort; `d` ist kein struktureller, und der Swap darf sein Literal ändern:
+Ein Parameter mit Namen gibt seinen Wert hinter dem Schlüsselwort. `d` und `:e` sind keine strukturellen, und der Swap darf ihre Literale ändern:
 
 ```fuga clean value=0,0,-1,38,48
 (defrecord Teil (x Int))
-(defop teile [(d Int) :n (n Int :default 2)] -> Int
-  (let [ps (append (prev ps (pool Teil :capacity n :domain :cpu)) [(Teil :x 1)])] (* d (count ps))))
-(- (teile 1 :n 2) (teile 1 :n 5))
+(defop teile [(d Int) :e (e Int :default 0) :n (n Int :default 2)] -> Int
+  (let [ps (append (prev ps (pool Teil :capacity n :domain :cpu)) [(Teil :x 1)])] (+ e (* d (count ps)))))
+(- (teile 1 :e 0 :n 2) (teile 1 :e 0 :n 5))
 ;; === swap 3
 (defrecord Teil (x Int))
-(defop teile [(d Int) :n (n Int :default 2)] -> Int
-  (let [ps (append (prev ps (pool Teil :capacity n :domain :cpu)) [(Teil :x 1)])] (* d (count ps))))
-(- (teile 10 :n 5) (teile 1 :n 2))
+(defop teile [(d Int) :e (e Int :default 0) :n (n Int :default 2)] -> Int
+  (let [ps (append (prev ps (pool Teil :capacity n :domain :cpu)) [(Teil :x 1)])] (+ e (* d (count ps)))))
+(- (teile 10 :e 100 :n 5) (teile 1 :e 100 :n 2))
 ```
 
 „Funktionsparameter sind es immer“, sagt der zweite Satz. Ein `fn` ist kein Literal; der Vergleich lässt es nicht weg, und zwei Aufrufe mit verschiedenen `fn` unterscheidet er. Eine Zahl in einem `fn` bleibt ein Wert: „Das erste ist ein Wert: kein Übersetzen (W8). Das zweite ist Struktur“ (`nf-abschluss.md`, Schritt 3, zu einem Swap, der eine Zahl in einem `fn` ändert, und einem zweiten, der den `fn` ersetzt). Hier unterscheidet die beiden `fn` nur eine Zahl, und es gilt die Reihenfolge:
