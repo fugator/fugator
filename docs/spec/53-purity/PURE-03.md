@@ -15,7 +15,7 @@ Der dritte Satz von Z1 ([[ADR-0042]]). `kern.md` 3 Nr. 8 sagt es für `:read :in
 
 F46 aus der Probe ohne seine Kopfzeilen: Im Delegate von `filter` verlangt der Satz E-REIN-01 in Zeile 6 ([[PURE-11]]). Das Modell kennt Islands als Form nicht:
 
-```fuga open=library
+```fuga open=library size=2x1
 (defisland welt :tick 30
   :out [(pos Float :init 0.0)]
   (send 0.5 -> pos))

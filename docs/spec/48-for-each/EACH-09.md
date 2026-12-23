@@ -22,3 +22,9 @@ Satz N12 zu P2 ([[ADR-0052]]); P2 hat keine Karte zum Index eines `for-each`, nu
 ```fuga clean value=<0|1|_|_>
 (for-each [p (append (pool Int :capacity 4 :domain :cpu) [7 8]) :index i] i)
 ```
+
+Er ist ein `Int`:
+
+```fuga finding=E-TYP-09@1
+(for-each [x [5 6 7] :index i] (+ i 0.5))
+```

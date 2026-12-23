@@ -5,7 +5,7 @@ title: "Instanzen aus einem Raster"
 status: decided
 decisions:
   - "[[ADR-0094]]"
-implementation: "`instances_of` in [[DRAW-26]] gibt ein Raster Texel für Texel; ihren Typ sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]])."
+implementation: "`instances_of` in [[DRAW-26]] gibt ein Raster Texel für Texel, und `i` hat den Typ der Texel."
 ---
 # DRAW-28 Instanzen aus einem Raster
 

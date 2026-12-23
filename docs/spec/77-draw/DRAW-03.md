@@ -49,9 +49,9 @@ Was der Eckpunkt ist, legt die Liste fest; legt nichts ihn fest, ist es `E-TYP-0
 (let [k (curve [])] 1)
 ```
 
-Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]); wo er keine Liste ist, hält das Modell beim Rechnen an:
+Ein Wert auf der GPU ist keine Sammlung:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-07@1
 (curve (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
@@ -70,6 +70,6 @@ def type_curve(node, t):
 
 @form('curve')
 def eval_curve(node, env, run):
-    (xs,) = library_values('curve', node, env, run)
+    (xs,) = library_values(node, env, run)
     return Curve(tuple(elements(xs, node)))
 ```

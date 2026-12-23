@@ -18,7 +18,7 @@ Der zweite Punkt der Liste zu P1 ([[ADR-0042]]): ein Code für die Stelle, gleic
 
 F56 aus der Probe ohne seine Kopfzeilen: Der Satz verlangt E-REIN-06 in Zeile 3. Das Modell meldet ihn und hält an `fill` an (Kasten `library` in [[20-expressions]]) und an `output` (Kasten `outputs` in [[62-effects]]):
 
-```fuga finding=E-REIN-06@3 open=library
+```fuga finding=E-REIN-06@3 open=outputs size=2x1
 (defop traege [(x Float)] -> Float
   :pure
   (let [y (+ (* (prev y 0.0) 0.9) (* x 0.1))]

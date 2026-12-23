@@ -280,7 +280,7 @@ Geht die Liste durch zwei Aufrufe, zählt, was der äußere übergibt:
 
 ```fuga clean value=0.75 size=2x1
 (defop innen [(xs (List Float))] -> Float (sum xs))
-(defop flaeche [(xs (List Float))] -> Float
+(defop flaeche [(xs (List Float))] -> (GpuValue Float)
   (mean (generate (rel 1.0) (fn [p] (innen xs))) :else 0.0))
 (readback (flaeche (bounded [0.5 0.25] 2)) 0.75)
 ```
@@ -371,20 +371,26 @@ def is_made(node, facts):
     return isinstance(node, Seq) and (node.open == '[' or built_in(node, facts) in MADE)
 
 
-@rule('GPU-41')
-def list_on_the_gpu(facts):
-    """A list whose length is not fixed (COLL-66 to COLL-68), in a GPU body other than under bounded: where it comes into the
-    body or forms there, once. What is made there, GPU-29 reports, and a field, GPU-28."""
+def loose_lists(facts):
+    """The function that gives the lines at which a list of no fixed length stands at a node in a GPU body, however it came
+    there, other than under bounded (COLL-66 to COLL-68)."""
     bodies, t = gpu_bodies(facts), typing(facts)
     bounded = {e.path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3
                for e in (n.items[1], as_read(n.items[1], facts))}
 
     def loose(node):
-        """The lines at which a list of no fixed length stands here, however it came here."""
         typ, kind = seen(t.types.get(node.path, ANY), t), collection_kind(node, facts)
         if not isinstance(typ, Con) or typ.name != 'List' or node.path in bounded or fixed_length(node, facts) is not None:
             return set()
         return set(reported(node, bodies)) if kind == 'list' else set() if kind == 'seq' else lines_unbounded(node, facts)
+    return loose
+
+
+@rule('GPU-41')
+def list_on_the_gpu(facts):
+    """A list whose length is not fixed, in a GPU body: where it comes into the body or forms there, once. What is made
+    there, GPU-29 reports, and a field, GPU-28."""
+    bodies, t, loose = gpu_bodies(facts), typing(facts), loose_lists(facts)
     lines, written = set(), steps(facts)
     for node in [written.get(path) or node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
         with place(facts):

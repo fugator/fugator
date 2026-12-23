@@ -12,9 +12,9 @@ implementation: "members in [[48-for-each]] kennt kein Raster; pro Texel rechnet
 
 > Es gibt kein `for-each` über Pixel.
 
-Der Satz aus E9, wörtlich ([[ADR-0058]], Z1.16). Ein `for-each` über ein Raster hält wie jede Rechnung über etwas, das keine Sammlung ist, an den Signaturen:
+Der Satz aus E9, wörtlich ([[ADR-0058]], Z1.16). Ein `for-each` über ein Raster ist `E-TYP-07` wie über alles, was keine Sammlung ist:
 
-```fuga clean open=raster-signatures size=2x2
+```fuga finding=E-TYP-07@2 size=2x2
 (let [a (generate (rel 1.0) (fn [p] (+ (* 2.0 p.uv.x) (- (* 4.0 p.uv.y) 0.5))))]
   (for-each [x a] (* x 2.0)))
 ```

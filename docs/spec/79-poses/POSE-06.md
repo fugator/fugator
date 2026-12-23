@@ -35,9 +35,9 @@ Der Ort ist ein `Vec3`, die Größe ein `Float`; ein Literal ohne Punkt wird ein
 (let [e (pose :scale 2)] e.scale)
 ```
 
-An einem Raster als Größe hält das Modell an, wie an einem in einem Feld eines Records (Kasten `raster-signatures` in [[67-rasters]]):
+Über ein Raster wird `pose` geliftet wie jeder reine Name der Bibliothek ([[LIB-59]]) und gibt ein Raster aus `Pose`; der Record `Pose` nimmt keines ([[POSE-25]]):
 
-```fuga clean open=raster-signatures size=2x2
+```fuga clean value=2x2[1.0;1.0|1.0;1.0] size=2x2
 (let [e (pose :scale (generate (rel 1.0) (fn [p] 1.0)))] e.scale)
 ```
 
@@ -60,7 +60,5 @@ def type_pose(node, t):
 @form('pose')
 def eval_pose(node, env, run):
     given = {word[1:]: evaluate(value, env, run) for word, value in call_parts(node)[1].items()}
-    for check in BUILDING:
-        check('pose', given.values(), node)
     return Record('Pose', tuple((name, given[name] if name in given else UNPOSED[name]) for name in LIBRARY_RECORDS['Pose']))
 ```

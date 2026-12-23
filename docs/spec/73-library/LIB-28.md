@@ -60,6 +60,6 @@ def type_float(node, t):
 
 @form('float')
 def eval_float(node, env, run):
-    (n,) = library_values('float', node, env, run)
-    return rounded(abs(a_number(n, 'float', node)), 1, n < 0, f'float mit {n}')
+    (n,) = library_values(node, env, run)
+    return rounded(abs(n), 1, n < 0, f'float mit {n}')
 ```

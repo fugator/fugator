@@ -67,14 +67,14 @@ Nach dem ersten Fehler rechnet der Prüfer von links nicht weiter ([[LIB-04]]):
 (+ (vec2 1.0 2.0) true 1.0)
 ```
 
-Wo der Prüfer den Typ eines Vektors nicht kennt, wie bei `p.uvw`, vergleicht das Modell, was zusammenkommt, und hält bei zwei verschiedenen Typen an (Kasten `raster-signatures` in [[67-rasters]]); `p.uvw` ist ein `Vec3`:
+Auch `p.uvw` ist ein Vektor, ein `Vec3` ([[RASTER-11]]):
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@2
 (generate (vox 2 1 1)
           (fn [p] (let [s (+ p.uvw (vec2 1.0 1.0))] s.x)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@2
 (generate (vox 2 1 1)
           (fn [p] (if (= p.uvw (vec2 1.0 1.0)) 1.0 0.0)))
 ```

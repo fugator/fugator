@@ -370,7 +370,6 @@ def type_sequence(node, t):
         type_step(s, value, stays, t)
     if not stays:                                         # what the checker does not know may be a step with a value
         return ANY if any(what == 'unknown' for what, s in steps_in(node.items[1:], t.facts)) else UNIT_TYPE
-    t.unknown_beside([s for s, fits in stays], node.line, 'die Warteschritte des Ablaufs')
     return no_function(value, node, t) if all(fits for s, fits in stays) else ANY    # where they do not fit, only that (TYPE-25)
 
 

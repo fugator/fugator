@@ -67,7 +67,7 @@ Ein Schritt, der dauert, hat keinen Wert, den er weitergäbe; solange der Ablauf
 (sequence (sequence (wait 0.05)) (stay 1))
 ```
 
-Auch ein Raster kann der Wert sein. Ob zwei Raster einen gleichen Typ haben, sieht der Prüfer nur, wo der Text ihn zeigt, und sonst hält das Modell an ([[67-rasters]]). Das Bild ist hier drei Ticks lang weiß und dann schwarz; `readback` liefert jedes einen Tick später:
+Auch ein Raster kann der Wert sein; zwei Raster passen zusammen, wenn sie denselben Typ haben ([[RASTER-92]]). Das Bild ist hier drei Ticks lang weiß und dann schwarz; `readback` liefert jedes einen Tick später:
 
 ```fuga clean value=0.0,1.0,1.0,1.0,0.0 size=2x1
 (readback
@@ -77,7 +77,7 @@ Auch ein Raster kann der Wert sein. Ob zwei Raster einen gleichen Typ haben, sie
   0.0 :latest)
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (sequence (stay (generate (rel 1.0) (fn [p] 1.0)) :for 0.05)
           (stay (generate (vox 2 1 1) (fn [p] 1.0))))
 ```

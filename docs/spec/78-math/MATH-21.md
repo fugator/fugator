@@ -42,7 +42,7 @@ fixed_name('angle-of', (VEC2,), FLOAT)
 
 @form('angle-of')
 def eval_angle_of(node, env, run):
-    (v,) = library_values('angle-of', node, env, run)
+    (v,) = library_values(node, env, run)
     x, y = components(v)
     return angle_to(y, x)
 ```
