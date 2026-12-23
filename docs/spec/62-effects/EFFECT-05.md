@@ -89,6 +89,15 @@ Steht der Typ des Körpers erst später fest, weil er eine Funktion aufruft, der
   (if (for-each [q [1 2]] (g q)) 1 2))
 ```
 
+Auch wo erst der Zweig sagt, dass der Körper Unit gibt:
+
+```fuga clean value=()
+(for-each [x [1 2]]
+  (match (Some x)
+    ((Some y) (send y -> aus))
+    ((None) (send 0 -> aus))))
+```
+
 ## Modell
 
 Der Prüfer liest den Typ eines `for-each` am letzten Ausdruck seines Körpers: Hat der den Typ `Unit`, hat ihn der `for-each` auch, sonst ist sein Ergebnis eine Sammlung ([[EACH-03]]). Den Wert `Unit` gibt das Modell dem `for-each` beim Rechnen ([[EACH-03]]).

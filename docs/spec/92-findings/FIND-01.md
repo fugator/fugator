@@ -13,7 +13,7 @@ implementation: "kein eigener Code: `check_text` ([[90-program]]) gibt die Befun
 
 Satz S1a, die Karte zu P1 ([[ADR-0109]]). F01 aus dem Fehlerkorpus: `fill` und `output` kennt das Modell noch nicht ganz und hält daran an (Kästen `library` in [[20-expressions]] und `outputs` in [[62-effects]]). Der Kreis gilt trotzdem:
 
-```fuga finding=E-KAUSAL-01@1 open=library
+```fuga finding=E-KAUSAL-01@1 open=outputs size=2x1
 (let [a (+ b 1.0)
       b (* a 0.5)]
   (output main (fill (rel 1.0) a)))

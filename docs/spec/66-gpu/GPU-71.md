@@ -5,6 +5,7 @@ title: "readback eines Pools gibt eine Liste"
 status: proposed
 decisions:
   - "[[ADR-0129]]"
+implementation: "`back` in [[GPU-51]] liest die Elemente, `type_readback` in [[66-gpu]] kennt den Typ der Liste und den des Startwerts."
 ---
 # GPU-71 readback eines Pools gibt eine Liste
 
@@ -42,13 +43,13 @@ Auch ein Pool aus Records kommt so zurück, und `:delay k` zählt wie bei jedem 
   (sum (for-each [t ts] t.x)))
 ```
 
-Der Startwert ist eine Liste desselben Typs. Ein anderer passt nicht; den Befund dafür nennt kein Satz, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]):
+Der Startwert ist eine Liste desselben Typs. Eine Zahl ist keine Sammlung ([[COLL-27]]), und eine andere Liste ist `E-TYP-09`, denn den Typ legt der Startwert allein fest ([[PREV-07]]):
 
-```fuga finding=W-HINWEIS-11@1 open=raster-signatures
+```fuga finding=E-TYP-07@1,W-HINWEIS-11@1
 (readback (pool Float :capacity 2) 0.0)
 ```
 
-```fuga finding=W-HINWEIS-11@1 open=raster-signatures
+```fuga finding=E-TYP-09@1,W-HINWEIS-11@1
 (readback (pool Float :capacity 2) [1])
 ```
 
@@ -60,43 +61,20 @@ Auf einen Pool, den der Text erst danach bindet, blickt es zurück wie `prev` ([
   xs)
 ```
 
-```fuga finding=W-HINWEIS-11@1 open=raster-signatures
+```fuga finding=E-TYP-09@1,W-HINWEIS-11@1
 (let [xs (readback ps [1])
       ps (pool Float :capacity 2 :init (fn [i] 1.0))]
   xs)
 ```
 
-Ein Pool auf der CPU liegt nicht auf der GPU; dort hält das Modell am selben Kasten an, ebenso, wo der Text nicht zeigt, wo ein Pool liegt:
+Ein Pool auf der CPU liegt nicht auf der GPU; als Sammlung, wo ein Wert der GPU stehen soll, ist er `E-TYP-06` ([[TYPE-24]]). Einen Pool, den ein Aufruf gibt, liest `readback` wie jeden:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-06@1
 (readback (pool Float :capacity 2 :domain :cpu) [])
 ```
 
-```fuga clean open=raster-signatures
-(let [ps (pool Float :capacity 2)
+```fuga finding=W-HINWEIS-11@3 value=[],[0.0|0.0]
+(let [ps (pool Float :capacity 2 :init (fn [i] 0.0))
       f (fn [] ps)]
   (readback (f) []))
-```
-
-## Modell
-
-```python
-@rule('GPU-71')
-def pool_read_back(facts):
-    """The start value is a list of the elements of the pool; where the checker does not see that, or not that the pool
-    lies on the GPU, the model stops."""
-    t = typing(facts)
-    for node in facts.notes.get('readbacks', []):
-        g, start, _ = readback_parts(node)
-        pool = pool_type(g, t)
-        if pool is not None and start is not None and (
-                shown(g, facts) != 'pool' or not unify(t.types[start.path], Con('List', pool.args), [])):
-            leave_open(facts, 'raster-signatures', f'readback in Zeile {node.line} liest einen Pool zurück')
-    yield from ()
-
-
-def pool_type(g, t):
-    """The type of what a readback reads, where it is a pool; None elsewhere."""
-    typ = seen(t.types.get(g.path, ANY), t)
-    return typ if isinstance(typ, Con) and typ.name == 'Pool' else None
 ```

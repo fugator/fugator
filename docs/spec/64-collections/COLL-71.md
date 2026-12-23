@@ -113,7 +113,7 @@ Neben `+` und überall sonst, wo auch ein Vektor stehen kann, legt die Stelle es
 (+ 1 (sum (list Int)))
 ```
 
-Den Typ von `p` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]); gerechnet wird auch mit seinen Vektoren:
+Auch die Felder von `p` sind Vektoren ([[RASTER-10]], [[RASTER-11]]):
 
 ```fuga clean value=2x1[0.25;0.75] size=2x1
 (generate (rel 1.0)
@@ -134,14 +134,14 @@ Das gilt auch, wenn die Zahl von einem Port kommt, dessen Typ der Prüfer kennt 
   s.x)
 ```
 
-Wo der Prüfer den Typ eines Elements nicht sieht, wie bei `p`, vergleicht das Modell beim Rechnen, und es hält an, statt Verschiedenes zu addieren:
+Auch neben `p.uv` steht in einer Liste kein Vektor eines anderen Typs:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (generate (rel 1.0)
           (fn [p] (let [s (sum (for-each [i (range 2)] (if (< i 1) p.uv (vec3 1 1 1))))] s.x)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (generate (rel 1.0)
           (fn [p] (let [m (mean (for-each [i (range 2)] (if (< i 1) p.uv (ivec2 1 1))) :else p.uv)] m.x)))
 ```

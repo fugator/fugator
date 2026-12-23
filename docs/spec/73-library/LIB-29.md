@@ -25,15 +25,15 @@ Satz N29 zu P10 ([[ADR-0088]]), für jeden Typ mit einer Instanz von `Lerp` ([[F
   v.y)
 ```
 
-Über einem Raster kennt `mix` nur die Bibliothek:
+Über Rastern mischt `mix` wie `lerp` Texel für Texel ([[IFACE-36]]):
 
-```fuga clean open=library size=2x1
+```fuga clean value=2x1[0.5;0.5] size=2x1
 (mix (generate (rel 1.0) (fn [p] 0.0)) (generate (rel 1.0) (fn [p] 1.0)) 0.5)
 ```
 
 Der Prüfer hält schon an, wo er das Raster sieht, auch wo niemand den Wert braucht:
 
-```fuga clean open=library size=2x1
+```fuga clean value=1 size=2x1
 (let [m (mix (generate (rel 1.0) (fn [p] 0.0)) (generate (rel 1.0) (fn [p] 1.0)) 0.5)]
   1)
 ```
@@ -47,21 +47,11 @@ library_calls('mix')
 
 @typer('mix')
 def type_mix(node, t):
-    result = call_with(MIX, node, t)
-
-    def raster():
-        if is_raster(seen(result, t)):
-            leave_open(t.facts, 'library', f'mix über einem Raster in Zeile {node.line}')
-    t.known(result, raster)
-    return result
+    return call_method(MIX, node, t)
 
 
 @form('mix')
 def eval_mix(node, env, run):
-    """What lerp gives (FADE-18); over a raster the checker did not see, a value on the GPU too, the model stops, as at
-    the other names of ADR-0088 (library_values in 73-library)."""
-    value = FORMS['lerp'](node, env, run)
-    if isinstance(value, Raster):
-        not_modelled('library', f'mix über einem Raster in Zeile {node.line}')
-    return value
+    """What lerp gives (FADE-18)."""
+    return FORMS['lerp'](node, env, run)
 ```

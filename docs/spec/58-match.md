@@ -118,16 +118,16 @@ Ein Literal im Payload ist ein Literal im Muster ([[MATCH-01]]), auch an der ers
 ```python
 @typer('match')
 def type_match(node, t):
-    """The value has the type of the cases in its patterns (MATCH-04); the branches get their type together, the one
-    the match has (TYPE-04); a branch that is missing is a hole (MATCH-06)."""
+    """The value has the type of the cases in its patterns (MATCH-04), a value on the GPU that of its texel (GPU-79); on
+    the top level GPU-30 names it. The branches get their type together, the one the match has (TYPE-04); a branch that
+    is missing is a hole (MATCH-06)."""
     value, branches = match_parts(node)
-    got, result, fit = type_of(value, t), t.var(node.line), True
+    got, result, fit = texel_view(type_of(value, t), t), t.var(node.line), True
     for k, (pattern, expression) in enumerate(branches):
         place = branch_place(node, k)
         names = iter(range(len(pattern_names(pattern))))
         pattern_type(pattern, got, place, names, t)
         fit = t.expect(result, type_of(expression, t), expression, 'die Zweige des match') and fit
-    t.unknown_beside([e for _, e in branches], node.line, 'die Zweige des match')
     t.known(got, lambda: covered(node, got, t))
     return no_function(result, node, t) if fit else ANY   # where the branches do not fit, only that (TYPE-25)
 
@@ -140,7 +140,7 @@ def pattern_type(pattern, got, place, names, t):
         t.own[b] = got
 
         def check():
-            whole = seen(got, t)
+            whole = off_gpu(got, t)
             if pattern.text in (cases_of(whole, t) or ()):
                 t.report('E-MUSTER-03', pattern.line, f'{pattern.text} ist ein Fall von {show_type(whole)}: ({pattern.text})')
         t.known(got, check)
@@ -190,7 +190,7 @@ def exhaustive(rows, types, t, empty=()):
     value of its type; without rows, an enum met again on the way down has a value no row covers."""
     if not types:
         return bool(rows)
-    first = resolved(types[0])
+    first = off_gpu(types[0], t)
     wild = [row for row in rows if not is_call(row[0])]  # a name or _ first: it covers each part of each case too
     cases = cases_of(first, t)
     if cases is None or (rows and len(wild) == len(rows)):
@@ -312,8 +312,6 @@ def matched(pattern, value):
         return []
     if is_name(pattern):
         return [value]
-    if not isinstance(value, Case):
-        not_modelled('raster-signatures', f'das Muster {text_of(pattern)} an {show_value(value)}')   # the checker saw to the type, but not of a raster
     if pattern.items[0].text != value.name:
         return None
     out = []

@@ -48,7 +48,7 @@ fixed_call('turn', (VEC3, FLOAT), QUAT)
 
 @form('turn')
 def eval_turn(node, env, run):
-    axis, w = typed_values('turn', node, env, run)
+    axis, w = library_values(node, env, run)
     q = turn_about_nothing(axis)
     if q is None:
         half = f_mul(w, 0.5)

@@ -48,21 +48,21 @@ In einem Volumen sind es die acht nächsten; in der Mitte des Würfels mit `x + 
   (sample w (vec3 0.5 0.5 0.5)))
 ```
 
-Eine Lage, die nicht so viele Richtungen hat wie das Raster, und eine Lage aus `Int` nehmen die Typen nicht an:
+Eine Lage, die nicht so viele Richtungen hat wie das Raster, und eine Lage aus `Int` nehmen die Typen nicht an ([[RASTER-83]]):
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (let [r (generate (rel 1.0) (fn [p] 1.0))]
   (sample r (vec3 0.5 0.5 0.5)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@2 size=2x1
 (let [r (generate (rel 1.0) (fn [p] 1.0))]
   (generate (rel 1.0) (fn [p] (sample r p.px))))
 ```
 
 Über einem Raster von `Int` mischt `sample` nicht, auch wenn es nur einen Texel hat:
 
-```fuga clean open=raster-signatures size=1x1
+```fuga finding=E-GPU-14@2 size=1x1
 (let [g (fn [p] 1)]
   (sample (generate (rel 1.0) g) (vec2 0.5 0.5)))
 ```
@@ -73,28 +73,25 @@ Eine Lage, die nicht so viele Richtungen hat wie das Raster, und eine Lage aus `
 @form('sample')
 def eval_sample(node, env, run):
     (r, at), options = [evaluate(a, env, run) for a in call_parts(node)[0]], call_parts(node)[1]
-    if not (isinstance(r, Raster) and isinstance(at, Vector) and len(at.components) == len(r.size)
-            and all(isinstance(u, float) for u in at.components)):
-        not_modelled('raster-signatures', f'sample in Zeile {node.line} an {show_value(at)}')
     edge = edge_of(options, node)
-    if ':filter' in options:
-        if text_of(options[':filter']) != ':nearest':
-            not_modelled('raster-signatures', f'der Filter {text_of(options[":filter"])} in Zeile {node.line}')
-        return Raster((), (texel_at(r, nearest_place(at.components, r.size), edge, run),))
-    if not isinstance(r.texels[0], float):
-        not_modelled('raster-signatures', f'sample mit Filter in Zeile {node.line} über {show_value(r.texels[0])}')
-    return Raster((), (sampled(r, at.components, edge),))
+    if ':filter' not in options:
+        return raster((), [sampled(r, at.components, edge, run)])
+    if text_of(options[':filter']) != ':nearest':
+        not_modelled('raster-signatures', f'der Filter {text_of(options[":filter"])} in Zeile {node.line}')
+    return raster((), [texel_at(r, nearest_place(at.components, r.size), edge, run)])
 
 
-def sampled(r, uv, edge):
-    """Per direction t = u · n − 0.5, i = ⌊t⌋, f = t − i; the texels i and i + 1 mixed, first in x, then y, then z."""
+def sampled(r, uv, edge, run=None):
+    """Per direction t = u · n − 0.5, i = ⌊t⌋, f = t − i; the texels i and i + 1 mixed, first in x, then y, then z. What
+    is no Float stays that of the texel i (resized in RASTER-58)."""
     corners = []
     for u, n in zip(uv, r.size):
         t = float_result(float_result(u * n, 'sample') - 0.5, 'sample')
         corners.append((math.floor(t), float_result(t - math.floor(t), 'sample')))
-    values = {k: texel_at(r, tuple(i + o for (i, f), o in zip(corners, k)), edge) for k in itertools.product((0, 1), repeat=len(uv))}
+    values = {k: texel_at(r, tuple(i + o for (i, f), o in zip(corners, k)), edge, run) for k in itertools.product((0, 1), repeat=len(uv))}
     for axis, (i, f) in enumerate(corners):
-        values = {k: lerp(v, values[k[:axis] + (1,) + k[axis + 1:]], f) for k, v in values.items() if k[axis] == 0}
+        values = {k: by_parts(lambda a, b: lerp(a, b, f) if isinstance(a, float) else a, v, values[k[:axis] + (1,) + k[axis + 1:]])
+                  for k, v in values.items() if k[axis] == 0}
     return values[(0,) * len(uv)]
 
 

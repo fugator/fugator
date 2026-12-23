@@ -34,6 +34,15 @@ Ein `Int` hat gar keine Felder:
   p.farbe)
 ```
 
+Was das Feld wäre, ist danach offen, und aus seinem Gebrauch folgt kein zweiter Befund ([[TYPE-06]]):
+
+```fuga finding=E-TYP-11@3
+(defrecord R (x Float))
+(let [r (R :x 1.0)
+      a r.zz]
+  (if a (+ a 1) 2))
+```
+
 ## Modell
 
 Den Befund findet der Prüfer der Typen ([[54-types]]); die Regel gibt ihn.

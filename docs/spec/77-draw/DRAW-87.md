@@ -34,9 +34,9 @@ Ohne `:depth true` ist ein Feld `depth` ein Feld wie jedes:
   b.depth)
 ```
 
-Wo der Text `:depth true` nicht zeigt, sondern einen Namen, sieht der Prüfer den Befund nicht; dort hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]):
+Wo hinter `:depth` nicht `true` oder `false` steht, sondern ein Ausdruck, fragt [[NR-150]], was gilt, und das Modell hält an:
 
-```fuga clean open=raster-signatures size=2x2
+```fuga clean open=NR-150 size=2x2
 (defrecord Lage (depth Float) (farbe Color))
 (let [d true]
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth d :fragment (fn [f i] (Lage :depth 1.0 :farbe (rgb 1.0 1.0 1.0)))))
