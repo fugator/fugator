@@ -109,6 +109,20 @@ pub(crate) const CORE_FORMS: [&str; 17] = [
     "catch",
 ];
 
+/// The forms that stand on the top level alone (DEFOP-06, MOD-25), beside the declarations, whose
+/// names begin with a capital letter.
+pub(crate) const TOP_LEVEL_FORMS: [&str; 9] = [
+    "module",
+    "use",
+    "defop",
+    "defrecord",
+    "defenum",
+    "definterface",
+    "instance",
+    "defisland",
+    "derive",
+];
+
 /// The core forms and the heads of rewrites (kern 1.1 and 1.2, LET-11): no stage of a chain
 /// (DEFOP-32), but for `for-each` (DEFOP-31).
 pub(crate) const KERN_FORMS: [&str; 24] = [

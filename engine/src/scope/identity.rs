@@ -199,6 +199,26 @@ fn sites(
     numbered.into_iter().map(text).collect()
 }
 
+/// Whether another function of this kind stands in the `fn`, not bound to a name there. The model has
+/// a hint for that one, too, at a call of the outer one, which does not call it.
+pub(super) fn gives_another(scoped: &Scoped, f: usize, kind: impl Fn(usize) -> bool) -> bool {
+    let mut bound = HashSet::new();
+    let mut id = f + 1;
+    while id < scoped.ends[f] {
+        if bound.contains(&id) {
+            id = scoped.ends[id];
+            continue;
+        }
+        match &scoped.roles[id] {
+            Role::Body { bound: of, .. } => bound.extend(of.iter().copied()),
+            Role::Fn { .. } if kind(id) => return true,
+            _ => {}
+        }
+        id += 1;
+    }
+    false
+}
+
 /// FN-20: a function that calls `random` or `new-id`, itself or through an operator without state,
 /// makes the same at each of its calls; each has the hint, except where FN-17 or FN-19 gives one.
 fn called_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &HashSet<usize>) {
@@ -240,7 +260,7 @@ fn called_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &HashSet<usize
         before.push(before[before.len() - 1] + usize::from(here));
     }
     let mut calls = Vec::new();
-    let mut lines = HashSet::new();
+    let mut called = HashSet::new();
     for (call, role) in scoped.roles.iter().enumerate() {
         let Role::Apply(used) = *role else {
             continue;
@@ -251,18 +271,22 @@ fn called_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &HashSet<usize
             && scoped.roles[binding.form()].is_let()
             && before[scoped.ends[f]] > before[f]
         {
-            if hinted.contains(&call) {
-                lines.insert((f, nodes[call].line));
-            } else {
-                calls.push((f, nodes[call].line));
+            if !hinted.contains(&call) {
+                calls.push(nodes[call].line);
             }
+            called.insert(f);
         }
     }
-    // Whether another call of the same function in the line of such a hint has its own, no rule says.
-    if calls.iter().any(|call| lines.contains(call)) {
+    // Whether another call in the line of such a hint has its own, no rule says.
+    let lines: HashSet<u32> = hinted.iter().map(|&call| nodes[call].line).collect();
+    if calls.iter().any(|line| lines.contains(line)) {
         scoped.unstated.get_or_insert(FN_FINDINGS);
     }
-    let found = calls.iter().map(|&(_, line)| finding("W-HINWEIS-03", line));
+    let makes = |f: usize| before[scoped.ends[f]] > before[f];
+    if called.iter().any(|&f| gives_another(scoped, f, makes)) {
+        scoped.unstated.get_or_insert(FAULT);
+    }
+    let found = calls.iter().map(|&line| finding("W-HINWEIS-03", line));
     scoped.repeated.extend(found);
 }
 

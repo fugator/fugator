@@ -402,6 +402,23 @@ impl Checker<'_, '_> {
             });
         }
         let function = self.types.is_function(got);
+        // Whether a form with branches or a context that gives something else is a finding of its own
+        // too, where a function is expected of it (FN-29), no rule says.
+        let mut last = k;
+        while let Role::Body { body, .. } = &self.scoped.roles[last] {
+            last = *body.last().expect("a body has an expression");
+        }
+        let is_form = matches!(
+            self.scoped.roles[last],
+            Role::If { .. }
+                | Role::Match { .. }
+                | Role::Fade { .. }
+                | Role::EveryWhen { .. }
+                | Role::ResetWhen { .. }
+        );
+        if is_form && !function {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         if !missing.is_empty() && function {
             // Beside another finding, whether that of a function is one that follows from it, no
             // rule says.

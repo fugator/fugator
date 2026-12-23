@@ -3,11 +3,11 @@
 
 use std::collections::HashSet;
 
-use super::{COLLECTION_FINDINGS, ElementState, Role, Walk};
+use super::{COLLECTION_FINDINGS, ElementState, Role, Scoped, TOP_LEVEL_FORMS, Walk};
 use crate::collection::Operation;
 use crate::module;
 use crate::part::LIBRARY;
-use crate::read::{Bracket, Item};
+use crate::read::{Bracket, Item, Tree};
 
 /// The box of the model where only a call knows which function a value names (INCR-18).
 const INSTANCES: &str = "small-instances";
@@ -18,6 +18,19 @@ struct Places {
     around: Vec<Option<usize>>,
     /// For each `defop` where its name stands.
     defops: Vec<Vec<usize>>,
+}
+
+impl Scoped {
+    /// Whether it is a call of something of the program with the name of an operation over
+    /// collections: the model takes it for the operation, also where a `let` or a `defop` binds the
+    /// name.
+    pub(super) fn is_named_as_an_operation(&self, tree: &Tree<'_>, call: usize) -> bool {
+        let head = match self.roles[call] {
+            Role::Call { .. } | Role::Apply(_) => tree.head(call),
+            _ => None,
+        };
+        head.is_some_and(|head| Operation::of(head).is_some() || head == "list")
+    }
 }
 
 impl Walk<'_, '_> {
@@ -107,23 +120,28 @@ impl Walk<'_, '_> {
             todo.push((after, end));
             match role {
                 role if role.is_over_a_collection() => return Ok(true),
+                // Over events, too.
+                Role::Count(_) => return Ok(true),
                 // The head names a record or a case: no function that the text shows.
                 role if role.is_built() => return Err(INSTANCES),
                 // The model takes the bracket of a branch for a call that only the library knows.
                 Role::Branch { .. } => return Err(LIBRARY),
-                Role::Broken if self.has_branches(id) => return Err(LIBRARY),
-                // What a name with a prefix computes that nothing in the program is.
-                Role::Broken
-                    if self.tree.head(id).is_some_and(module::is_prefixed)
-                        && self.call_of(id).is_some() =>
-                {
-                    return Err(LIBRARY);
-                }
+                Role::Broken => match self.tree.head(id) {
+                    Some("for-each") => return Ok(true),
+                    Some("match" | "xfade") if self.has_brackets(id) => return Err(LIBRARY),
+                    // A form of the top level, or what a name with a prefix computes that nothing
+                    // in the program is.
+                    Some(head) if TOP_LEVEL_FORMS.contains(&head) || module::is_prefixed(head) => {
+                        return Err(LIBRARY);
+                    }
+                    // Whether what stands in a form that is written wrong computes, no rule says.
+                    _ if self.has_brackets(id) => {
+                        self.out.unstated.get_or_insert(COLLECTION_FINDINGS);
+                    }
+                    _ => {}
+                },
                 Role::Call { .. } | Role::Apply(_) => {
-                    // The model takes the name of an operation for the operation, also where a
-                    // `let` or a `defop` binds it.
-                    let head = self.tree.head(id);
-                    if head.is_some_and(|head| Operation::of(head).is_some() || head == "list") {
+                    if self.out.is_named_as_an_operation(self.tree, id) {
                         self.out.unstated.get_or_insert(COLLECTION_FINDINGS);
                     }
                     let function = self.function_called(role).ok_or(INSTANCES)?;
@@ -144,11 +162,10 @@ impl Walk<'_, '_> {
         Ok(false)
     }
 
-    /// Whether this is a `match` with a bracket where a branch stands.
-    fn has_branches(&self, node: usize) -> bool {
-        let children = self.call_of(node).unwrap_or(&[]);
-        let mut branches = children.iter().skip(2);
-        self.tree.head(node) == Some("match") && branches.any(|&k| self.call_of(k).is_some())
+    /// Whether a bracket stands behind the head of the form.
+    fn has_brackets(&self, node: usize) -> bool {
+        let mut behind = self.call_of(node).unwrap_or(&[]).iter().skip(1);
+        behind.any(|&k| self.call_of(k).is_some())
     }
 
     /// The function that a call calls: a `defop`, or what a `let` binds to the name, also through

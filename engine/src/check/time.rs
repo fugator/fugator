@@ -64,6 +64,7 @@ impl Checker<'_, '_> {
             given,
             anchor: of.anchor,
             pointed: of.pointed,
+            applied: args.iter().any(|arg| arg.applied),
             ..all
         }
     }

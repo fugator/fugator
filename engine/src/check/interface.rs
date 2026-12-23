@@ -179,6 +179,10 @@ impl Checker<'_, '_> {
                     self.unstated(RECORD_FINDINGS);
                 } else if open.is_empty() {
                     self.fault("E-TYP-12", line);
+                } else if self.types.is_collection(t) {
+                    // A list whose elements have a finding: whether it is one more that no list has
+                    // an instance, no rule says.
+                    self.unstated(NUMBER_OF_FINDINGS);
                 }
             }
             _ => {

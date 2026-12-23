@@ -23,7 +23,7 @@ use crate::check::NUMBER_OF_FINDINGS;
 use crate::leaf::{self, Initial, Kind};
 use crate::part;
 use crate::read::{Item, Tree};
-use crate::scope::{CORE_FORMS, LETTERS};
+use crate::scope::{CORE_FORMS, LETTERS, TOP_LEVEL_FORMS};
 use crate::{Finding, Value};
 
 /// The reason to stop at a block with a module that no `use` can reach.
@@ -753,18 +753,8 @@ impl<'t, 'a> View<'t, 'a> {
         let Some(head) = self.tree.head(form) else {
             return false;
         };
-        matches!(
-            head,
-            "module"
-                | "use"
-                | "defop"
-                | "defrecord"
-                | "defenum"
-                | "definterface"
-                | "instance"
-                | "defisland"
-                | "derive"
-        ) || leaf::kind(head) == Kind::Name && leaf::initial(head) == Initial::Capital
+        TOP_LEVEL_FORMS.contains(&head)
+            || leaf::kind(head) == Kind::Name && leaf::initial(head) == Initial::Capital
     }
 
     /// What a module sees of the program.

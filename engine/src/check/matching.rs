@@ -133,7 +133,7 @@ impl Checker<'_, '_> {
                 }
                 // Where the type comes from a name, the model gives the finding at the name, with
                 // another code, and no rule does.
-                if value.named {
+                if value.named || value.applied {
                     self.unstated(CODE_OF_A_FINDING);
                 }
                 // Whether a number that is no `Int` and no `Float` yet fits a second pattern after

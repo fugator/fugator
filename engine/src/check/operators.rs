@@ -7,7 +7,7 @@ use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN,
 use crate::op::Op;
 use crate::part::LIBRARY;
 use crate::read::Item;
-use crate::scope::COLLECTION_FINDINGS;
+use crate::scope::{COLLECTION_FINDINGS, Role};
 
 impl Checker<'_, '_> {
     /// A call of an operator, with what its arguments bring into it.
@@ -35,6 +35,15 @@ impl Checker<'_, '_> {
             children[1..].iter().all(|&k| nodes[k].line == line) && within(node.names, line);
         let before = self.faults.len();
         node.given = self.call(op, line, &args, same_line);
+        // Whether the wrong count of arguments leaves a method in one of them without its instance, no
+        // rule says.
+        let methods = |k: usize| {
+            matches!(self.scoped.roles[k], Role::Call { defop, .. }
+                if self.scoped.defops[defop].method.is_some())
+        };
+        if !op.takes(args.len()) && (id..self.scoped.ends[id]).any(methods) {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         // As where a type is expected (`meet`).
         if matches!(op, Op::Less | Op::Equal | Op::Not)
             && args.iter().any(|arg| arg.applied)

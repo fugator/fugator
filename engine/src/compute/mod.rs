@@ -66,7 +66,7 @@ use crate::check::{NON_FINITE, Typed};
 use crate::column::{Column, Data};
 use crate::effect::Goal;
 use crate::op::Op;
-use crate::port::{Post, Turn};
+use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped};
 use crate::{Effect, Value};
@@ -172,8 +172,8 @@ struct Walk<'t, 'a, 'r> {
 /// their order, each with where it goes.
 pub(crate) type Given = (Option<Value>, Vec<(Goal, Effect)>);
 
-/// The value of `main` or an island in one tick, that of the last of these expressions, and its
-/// effects; or the reason to stop. The program has
+/// The value of `main` in one tick, that of the last of these expressions, and the effects; or the
+/// reason to stop. An island has effects only: no one reads its value, which may be a function. The program has
 /// no finding that is an error, so the last expression gives the value (TICK-06, LET-12).
 ///
 /// Only what this value and the cells need is computed (INCR-01, INCR-27): a binding when its
@@ -217,7 +217,8 @@ pub(crate) fn tick(
         elements: 0,
     };
     walk.walk(roots)?;
-    let last = roots.last();
+    let is_an_island = matches!(walk.turn.owner, Owner::Island(_));
+    let last = roots.last().filter(|_| !is_an_island);
     if let Some(&last) = last {
         // Lists that share their elements are written out apart.
         let size = walk.computed((TOP, last)).size(0);

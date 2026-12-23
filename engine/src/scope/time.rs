@@ -128,12 +128,14 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &mut HashSet<usi
         Role::Call { defop, .. } => scoped.defops[*defop].circle.is_some(),
         Role::Count(_) => true,
         role => role.is_over_a_collection(),
-    }) || scoped
-        .outside
-        .sources
-        .controls
-        .iter()
-        .any(|of| of.has_range);
+    }) || (0..scoped.roles.len())
+        .any(|id| scoped.is_named_as_an_operation(tree, id))
+        || scoped
+            .outside
+            .sources
+            .controls
+            .iter()
+            .any(|of| of.has_range);
     if not_small {
         scoped.open.get_or_insert(RATES);
     }
@@ -204,6 +206,7 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &mut HashSet<usi
         return;
     }
     let mut found = Vec::new();
+    let mut called = HashSet::new();
     for (call, role) in scoped.roles.iter().enumerate() {
         // The calls of the name that a `let` binds to it (FN-26), one finding for each (FN-21).
         let Role::Apply(used) = *role else {
@@ -215,7 +218,15 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &mut HashSet<usi
         let bound = readers.contains(&f) && scoped.roles[binding.form()].is_let();
         if bound && elsewhere && !hinted.contains(&call) {
             found.push(call);
+            called.insert(f);
         }
+    }
+    let is_reader = |f: usize| readers.contains(&f);
+    if called
+        .iter()
+        .any(|&f| identity::gives_another(scoped, f, is_reader))
+    {
+        scoped.unstated.get_or_insert(part::FAULT);
     }
     let line = |&call: &usize| finding("W-HINWEIS-03", tree.nodes()[call].line);
     scoped.repeated.extend(found.iter().map(line));
