@@ -316,6 +316,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let impure = match self.out.roles[node] {
                     Role::Prev {
                         target: Target::Name(used),
+                        delay: None,
                         ..
                     } => {
                         // Whether two `prev` of one name are one place or two, no rule says.

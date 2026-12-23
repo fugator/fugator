@@ -114,7 +114,10 @@ fn what_the_gpu_cannot_compute_stops() {
     let recording = Recording::ticks(1);
     for mut gpu in gpus() {
         for (size, body) in [
-            ("(vox 2 1 1)", "(if (= now now) 1 2)"),
+            (
+                "(vox 2 1 1)",
+                "(sum (generate (vox (+ p.px.x 1) 1 1) (fn [q] 1)))",
+            ),
             ("(vox 8388609 1 1)", "1"),
         ] {
             let text = format!("(generate {size} (fn [p] {body}))");

@@ -18,7 +18,7 @@ use crate::library::Vector;
 use crate::{Size, Texels};
 
 /// The reason to stop at a size with a side, or a raster with texels, beyond what the engine counts.
-const LARGE: &str = "larger sizes than the engine counts";
+pub(super) const LARGE: &str = "larger sizes than the engine counts";
 
 /// The largest side of a size of reference that a `Float` holds exactly, and so does every
 /// smaller one.
@@ -36,17 +36,22 @@ impl Walk<'_, '_, '_> {
         let columns: Vec<&Data> = columns.map(|column| &column.data).collect();
         let mut sizes = vec![Extent::default(); active.len()];
         for (lane, _) in active.iter().enumerate().filter(|&(_, &a)| a) {
-            sizes[lane] = match columns[..] {
-                [Data::Float(k)] => self.of_reference(k[lane])?,
-                [Data::Int(x), Data::Int(y), Data::Int(z)] => {
-                    // RASTER-20: a side under 1 counts as 1.
-                    let side = |of: &[i32]| u32::try_from(of[lane]).map_or(1, |n| n.max(1));
-                    Extent::of(&[side(x), side(y), side(z)])
-                }
-                _ => unreachable!("the checker gives a size its sides"),
-            };
+            sizes[lane] = self.size_of(&columns, lane)?;
         }
         Ok(Column::new(Data::Size(sizes), active))
+    }
+
+    /// The size with these sides in this lane.
+    pub(super) fn size_of(&self, sides: &[&Data], lane: usize) -> Result<Extent, &'static str> {
+        match sides {
+            [Data::Float(k)] => self.of_reference(k[lane]),
+            [Data::Int(x), Data::Int(y), Data::Int(z)] => {
+                // RASTER-20: a side under 1 counts as 1.
+                let side = |of: &[i32]| u32::try_from(of[lane]).map_or(1, |n| n.max(1));
+                Ok(Extent::of(&[side(x), side(y), side(z)]))
+            }
+            _ => unreachable!("the checker gives a size its sides"),
+        }
     }
 
     /// RASTER-18: the size of reference times `k` in each direction, computed in binary32, rounded
@@ -75,11 +80,11 @@ impl Walk<'_, '_, '_> {
 }
 
 /// How many texels a raster has at most: more than one of 7680 × 4320.
-const MOST_TEXELS: usize = 1 << 25;
+pub(super) const MOST_TEXELS: usize = 1 << 25;
 
 /// How many texels the rasters of a tick have at most together: rasters computed for the texels of
 /// others are held at once.
-const MOST_IN_A_TICK: usize = 1 << 27;
+pub(super) const MOST_IN_A_TICK: usize = 1 << 27;
 
 /// How many texels are computed at once. What a delegate computes on the way to them is gone before
 /// the next ones, so that a large raster takes no more memory than its texels.
@@ -289,7 +294,7 @@ impl<'t> Walk<'t, '_, '_> {
             Texels::Float(texels) => Data::Float(texels),
             Texels::Bool(texels) => Data::Bool(texels),
         });
-        Ok(Raster { size, texels })
+        Ok(Raster::new(size, texels))
     }
 
     /// Counts the texels of a raster that is computed next.
@@ -337,7 +342,7 @@ impl<'t> Walk<'t, '_, '_> {
         if lanes == 0 {
             let texels = Rc::new(current.texels.expect("a raster has a texel"));
             let size = current.size;
-            rasters[current.lane] = Some(Raster { size, texels });
+            rasters[current.lane] = Some(Raster::new(size, texels));
             return Ok(None);
         }
         let active = vec![true; lanes];

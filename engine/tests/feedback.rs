@@ -1,0 +1,264 @@
+//! Relations between the answers to programs that keep rasters from tick to tick or hand them on: in
+//! cells, in lists, as the value so far of a loop, and by a `readback`; and between a loop in a GPU body
+//! and the same one outside (AGENTS.md rule 30). What such a program gives is not stated here; the
+//! comparison with the model judges that.
+
+use fugator::{Outcome, Program, Recording, Size, Texels, Value, run};
+
+const TICKS: usize = 6;
+
+fn answer(text: &str) -> Outcome {
+    let program = Program {
+        text,
+        size: Size::Of(4, 2),
+    };
+    run(&program, &Recording::ticks(TICKS))
+}
+
+/// The value of each tick.
+fn values(text: &str) -> Vec<Value> {
+    let outcome = answer(text);
+    let Outcome::Values { ticks, .. } = outcome else {
+        panic!("no values for {text}: {outcome:?}");
+    };
+    let values = ticks.into_iter().map(|tick| tick.value);
+    values.map(|value| value.expect("a value")).collect()
+}
+
+/// A value as it is shown, so that 0.0 and -0.0 are two.
+fn shown(value: &Value) -> String {
+    format!("{value:?}")
+}
+
+/// The texels of a raster, or the elements of a list, as values. Those of a list may lie on the GPU
+/// themselves, where they have one texel.
+fn parts(value: &Value) -> Vec<Value> {
+    match value {
+        Value::Raster { texels, .. } => match texels {
+            Texels::Int(of) => of.iter().copied().map(Value::Int).collect(),
+            Texels::Float(of) => of.iter().copied().map(Value::Float).collect(),
+            Texels::Bool(of) => of.iter().copied().map(Value::Bool).collect(),
+        },
+        Value::List(of) => {
+            let each = of.iter().map(|of| match of {
+                Value::Raster { .. } => parts(of),
+                of => vec![of.clone()],
+            });
+            each.collect::<Vec<_>>().concat()
+        }
+        other => panic!("no raster and no list: {other:?}"),
+    }
+}
+
+/// The findings as code and line, where the program has an error.
+fn errors(text: &str) -> Vec<(String, u32)> {
+    match answer(text) {
+        Outcome::Error { findings } => findings.into_iter().map(|f| (f.code, f.line)).collect(),
+        other => panic!("no error in {text}: {other:?}"),
+    }
+}
+
+/// `t` counts the ticks from 1 on, `r` and `s` are rasters of one size, of which `r` changes from tick
+/// to tick, and `xs` is a list whose length does.
+fn program(last: &str) -> String {
+    format!(
+        "(let [t (+ (prev t 0) 1)
+               r (generate (vox 3 2 1) (fn [p] (* (float t) (- p.uvw.x (* p.uvw.y 0.7)))))
+               s (generate (vox 3 2 1) (fn [p] (+ p.uvw.x (float p.px.y))))
+               xs (if (= (mod t 2) 0) [3 1 2] [7])]
+           {last})"
+    )
+}
+
+/// PREV-01, PREV-06: a cell holds a raster and a value on the GPU as it holds any other value: it gives
+/// what was there in the tick before, and in the first tick its start value.
+#[test]
+fn a_cell_gives_what_was_there_a_tick_before() {
+    for (now, start) in [
+        ("r", "s"),
+        ("(+ r s)", "(* s 2.0)"),
+        ("(sum r)", "(sum s)"),
+        ("(texel r (ivec3 1 1 0))", "(sum s)"),
+        ("(let [q r] (- q 1.0))", "r"),
+    ] {
+        let before = values(&program(&format!("(let [a {now} b {start}] (prev a b))")));
+        let first = values(&program(start));
+        let now = values(&program(now));
+        assert_eq!(shown(&before[0]), shown(&first[0]), "{start}");
+        for k in 1..TICKS {
+            assert_eq!(shown(&before[k]), shown(&now[k - 1]), "tick {k}");
+        }
+    }
+}
+
+/// The same where the raster is computed from the one before: adding a raster in each tick is
+/// multiplying it with the number of the tick, as long as no step rounds.
+#[test]
+fn a_feedback_goes_on_from_the_raster_before() {
+    let of_a_texel = "(+ (* 4 p.px.y) p.px.x)";
+    let fed_back = format!(
+        "(let [zero (generate (vox 3 2 1) (fn [p] 0))
+               img (generate (vox 3 2 1) (fn [p] (+ (texel (prev img zero) p.px) {of_a_texel})))]
+           img)"
+    );
+    let lifted = format!(
+        "(let [zero (generate (vox 3 2 1) (fn [p] 0)) one (generate (vox 3 2 1) (fn [p] {of_a_texel}))
+               img (+ (prev img zero) one)]
+           img)"
+    );
+    let at_once =
+        format!("(let [t (+ (prev t 0) 1)] (generate (vox 3 2 1) (fn [p] (* t {of_a_texel}))))");
+    let at_once: Vec<String> = values(&at_once).iter().map(shown).collect();
+    for text in [fed_back, lifted] {
+        let values: Vec<String> = values(&text).iter().map(shown).collect();
+        assert_eq!(values, at_once, "{text}");
+    }
+}
+
+/// RASTER-33: a list holds rasters and values on the GPU, a `for-each` and a loop go over them, and
+/// each is computed as it is without a list.
+#[test]
+fn a_list_holds_rasters() {
+    let alone = |of: &str| -> Vec<Vec<Value>> { values(&program(of)).iter().map(parts).collect() };
+    let [r, s] = ["(sum (* r 2.0))", "(sum (* s 2.0))"].map(alone);
+    for list in [
+        "[(sum (* r 2.0)) (sum (* s 2.0))]",
+        "(for-each [a [(* r 2.0) (* s 2.0)]] (sum a))",
+        "(let [l [(* r 2.0) (* s 2.0) r]] (bounded (for-each [a l] (sum a)) 2))",
+    ] {
+        for (k, both) in alone(list).iter().enumerate() {
+            let expected = [&r[k][..], &s[k][..]].concat();
+            assert_eq!(format!("{both:?}"), format!("{expected:?}"), "{list}");
+        }
+    }
+    let shown_of = |of: &str| -> Vec<String> { values(&program(of)).iter().map(shown).collect() };
+    for (looped, written) in [
+        (
+            "(fold r [s r] (fn [a b] (- (* a 2.0) b)))",
+            "(- (* (- (* r 2.0) s) 2.0) r)",
+        ),
+        ("(iterate r 3 (fn [a i] (+ a s)))", "(+ (+ (+ r s) s) s)"),
+        (
+            "(iterate r 2 (fn [a i] (generate (size-of r) (fn [p] (* 0.5 (texel a p.px))))))",
+            "(* 0.5 (* 0.5 r))",
+        ),
+    ] {
+        assert_eq!(shown_of(looped), shown_of(written), "{looped}");
+    }
+}
+
+/// GPU-55, GPU-57, GPU-59: a `readback` gives the value of the GPU as one of the CPU, `k` ticks later,
+/// and until then what its start value was in the first tick; without a word it is one tick.
+#[test]
+fn a_readback_gives_what_was_there_some_ticks_before() {
+    let on_the_gpu = "(let [q (* t (sum (generate (vox 2 2 1) (fn [p] (+ p.px.x t)))))] q)";
+    let on_the_gpu: Vec<Vec<Value>> = values(&program(on_the_gpu)).iter().map(parts).collect();
+    let read = |words: &str| {
+        values(&program(&format!(
+            "(let [q (* t (sum (generate (vox 2 2 1) (fn [p] (+ p.px.x t)))))]
+               (readback q (* t 100) {words}))"
+        )))
+    };
+    let start = values(&program("(* t 100)")).swap_remove(0);
+    for (words, delay) in [
+        ("", 1),
+        (":latest", 1),
+        (":delay 1", 1),
+        (":delay 2", 2),
+        (":delay 4", 4),
+        (":delay 5000", 5000),
+    ] {
+        for (k, value) in read(words).iter().enumerate() {
+            match k.checked_sub(delay) {
+                Some(before) => {
+                    assert_eq!(std::slice::from_ref(value), &on_the_gpu[before], "{words}")
+                }
+                None => assert_eq!(*value, start, "{words}"),
+            }
+        }
+    }
+}
+
+/// A `readback` is state as a `prev` without a name is (PREV-05): where one may not stand, no more may
+/// the other.
+#[test]
+fn a_readback_is_as_wrong_as_a_prev() {
+    for place in [
+        "(let [f (fn [a] {})] (f 1))",
+        "(let [k (+ (prev k {}) 1)] k)",
+        "(generate (vox 2 1 1) (fn [p] {}))",
+    ] {
+        let [prev, readback] = ["(prev (* t 2) 0)", "(readback (sum s) 0)"].map(|state| {
+            let last = place.replace("{}", state);
+            let mut found = errors(&program(&last));
+            // That a `prev` has no name is a hint of its own.
+            found.retain(|(code, _)| code.starts_with('E'));
+            found
+        });
+        assert!(!prev.is_empty(), "{place}");
+        // On the GPU nothing is read back, which is a finding of its own.
+        assert!(prev.iter().all(|found| readback.contains(found)), "{place}");
+    }
+}
+
+/// Bodies over the `Int` x, which may stand anywhere.
+const BODIES: &[&str] = &[
+    "(fold x (range 4) (fn [a i] (- (* a 3) i)))",
+    "(fold 0.0 (range 5) (fn [a i] (+ (* a 0.3) (float (- x i)))))",
+    "(iterate 1.0 x (fn [a i] (/ a 3.0)) :max 3)",
+    "(iterate-until x (fn [a i] (+ (* a 2) 1)) (fn [a] (> a 20)) :max 9)",
+    "(sum (for-each [i (range 9)] (* 0.1 (float (+ i x)))))",
+    "(sum (filter (range 9) (fn [i] (< x i))))",
+    "(count (filter (for-each [i (range 6)] (mod i 3)) (fn [m] (= m x))))",
+    "(max-of (for-each [i (range 5)] (mod (* i x) 4)) :else -1)",
+    "(mean (for-each [i (filter (range 4) (fn [i] (< i x)))] (float i)) :else 0.5)",
+    "(any (for-each [i (range 3)] (= i x)))",
+    "(sum (bounded xs 2))",
+    "(fold x (bounded xs 3) (fn [a b] (- (* a 2) b)))",
+    "(+ x (count (bounded xs 5)))",
+    "(let [q (fold (vec2 1.0 0.5) (range 3) (fn [v i] (vec2 v.y (* v.x (float x)))))] (- q.x q.y))",
+];
+
+/// GPU-05, GPU-41, GPU-42, GPU-46, COLL-33: a loop in a GPU body gives for a texel what it gives for an
+/// element of a list.
+#[test]
+fn a_loop_gives_a_texel_what_it_gives_an_element() {
+    for body in BODIES {
+        let texels = format!("(generate (vox 5 1 1) (fn [p] (let [x p.px.x] {body})))");
+        let elements = format!("(for-each [x (range 5)] {body})");
+        let [texels, elements] = [texels, elements].map(|last| {
+            let values = values(&program(&last));
+            let parts: Vec<Vec<Value>> = values.iter().map(parts).collect();
+            format!("{parts:?}")
+        });
+        assert_eq!(texels, elements, "{body}");
+    }
+}
+
+/// GPU-28, GPU-41, GPU-42, GPU-46: a GPU body has to know how long a list is and how often a loop turns
+/// at most. What is an error there for that alone is none on the CPU, nor with a `bounded` or a `:max`.
+#[test]
+fn a_gpu_body_knows_how_long_a_list_can_be() {
+    for (open, known) in [
+        ("(sum xs)", "(sum (bounded xs 3))"),
+        ("(count xs)", "(count (bounded xs 3))"),
+        (
+            "(fold 0 xs (fn [a x] (- a x)))",
+            "(fold 0 (bounded xs 3) (fn [a x] (- a x)))",
+        ),
+        (
+            "(sum (for-each [x xs] (* x 2)))",
+            "(sum (for-each [x (bounded xs 3)] (* x 2)))",
+        ),
+        (
+            "(iterate 1 t (fn [a i] (* a 2)))",
+            "(iterate 1 t (fn [a i] (* a 2)) :max 8)",
+        ),
+    ] {
+        let of_a_texel = |body: &str| program(&format!("(generate (vox 1 1 1) (fn [p] {body}))"));
+        let found = errors(&of_a_texel(open));
+        assert!(!found.is_empty(), "{open}");
+        let known: Vec<Value> = values(&of_a_texel(known)).iter().flat_map(parts).collect();
+        assert_eq!(known, values(&program(open)), "{open}");
+    }
+}

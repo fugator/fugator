@@ -20,7 +20,11 @@ const SHOWN: usize = 10;
 
 /// The reasons that may stop a program only with the GPU, each with the issue that brings what is
 /// lacking.
-const LACKING: [(&str, &str); 1] = [("GPU body without a kernel", "#393")];
+const LACKING: [(&str, &str); 1] = [("GPU body without a kernel", "#394")];
+
+/// Two reasons at one place, on the CPU and with the GPU: at a `sum` over nothing, where no one knows
+/// whether it is `0` or `0.0` (#361), a kernel says what it says of a number that is not finite.
+const ALIKE: (&str, &str) = ("types of rasters", "non-finite");
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -117,7 +121,13 @@ fn compare(programs: &[Case]) -> Result<bool, String> {
             let has_raster = compared.rasters > before.0;
             reached += usize::from(has_raster);
             // By what is shown, so that 0.0 and -0.0 are two.
-            let mut same = format!("{outcome:?}") == format!("{on_the_cpu:?}");
+            let mut same = format!("{outcome:?}") == format!("{on_the_cpu:?}")
+                || match (on_the_cpu, &outcome) {
+                    (Outcome::Stop { reason: cpu, .. }, Outcome::Stop { reason: gpu, .. }) => {
+                        (&**cpu, &**gpu) == ALIKE
+                    }
+                    _ => false,
+                };
             if let Outcome::Stop { reason, .. } = outcome
                 && (!same || !has_raster)
             {

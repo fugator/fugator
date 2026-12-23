@@ -3,7 +3,7 @@
 //! ([`fugator::kernel`]), and here each texel of its raster is a lane.
 
 use fugator::Op;
-use fugator::kernel::{self, Need, Outside, Raster, Scalar, Slice};
+use fugator::kernel::{self, Loop, Need, Outside, Raster, Scalar, Slice};
 
 use crate::lanes::{Kind, Lanes};
 use crate::wgsl;
@@ -16,8 +16,8 @@ pub struct Kernel {
     pub(crate) inputs: Vec<Kind>,
     /// Whether it reads a raster at a place that it computes.
     pub(crate) reads: bool,
-    /// Of the kernel of a raster, for each step who needs it.
-    pub(crate) raster: Option<Vec<Vec<Need>>>,
+    /// Of the kernel of a raster, for each step who needs it, and its loops.
+    pub(crate) raster: Option<(Vec<Vec<Need>>, Vec<Loop>)>,
 }
 
 /// A step of the kernel that gave it.
@@ -36,6 +36,12 @@ pub(crate) enum What {
     Computed(String),
     /// WGSL over the steps before, for a `Float` that is rounded: it can leave the finite numbers.
     Rounded(String),
+    /// Begins a loop with the first value of each state. This and the next two give no value.
+    Loop(Vec<usize>),
+    /// Ends the loop that begins at the first step where the second one does not hold.
+    While(usize, usize),
+    /// Ends a round of that loop, with the value of each state in the next one.
+    Next(usize, Vec<usize>),
 }
 
 impl Kernel {
@@ -94,9 +100,25 @@ impl Kernel {
                 kernel::Step::With(value, _) => {
                     of.push(What::Computed(wgsl::name(*value)), of.steps[*value].1);
                 }
+                kernel::Step::Loop(first) => {
+                    of.push(What::Loop(first.clone()), Kind::Bool);
+                }
+                kernel::Step::State(begin, state) | kernel::Step::After(begin, state) => {
+                    let What::Loop(first) = &of.steps[*begin].0 else {
+                        unreachable!("a loop begins there")
+                    };
+                    let kind = of.steps[first[*state]].1;
+                    of.push(What::Computed(wgsl::state(*begin, *state)), kind);
+                }
+                kernel::Step::While(begin, condition) => {
+                    of.push(What::While(*begin, *condition), Kind::Bool);
+                }
+                kernel::Step::Next(begin, values) => {
+                    of.push(What::Next(*begin, values.clone()), Kind::Bool);
+                }
             }
         }
-        of.raster = Some(kernel.needs());
+        of.raster = Some((kernel.needs(), kernel.loops()));
         of
     }
 

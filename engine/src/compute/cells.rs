@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
 
+use super::readback::Held;
 use crate::column::Column;
 use crate::identity::Id;
 
@@ -62,6 +63,8 @@ pub(crate) struct Cells {
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
     /// The cells of names and of `prev`, and the value each `every-when` holds (EVERY-03).
     pub(super) values: BTreeMap<Key, Column>,
+    /// What each `readback` holds beside the cell of what it reads (GPU-53).
+    pub(super) readbacks: BTreeMap<Key, Held>,
     /// How many activations each `pulse-every` has counted (EVERY-14).
     pub(super) counts: BTreeMap<Key, Vec<u64>>,
     /// For each `every-when` the show time since its last run (EVERY-07).
@@ -191,6 +194,9 @@ impl Cells {
             for (_, column) in self.values.range_mut(range.clone()) {
                 column.grow(lanes);
             }
+            for (_, held) in self.readbacks.range_mut(range.clone()) {
+                held.columns().for_each(|column| column.grow(lanes));
+            }
             for (_, counts) in self.counts.range_mut(range.clone()) {
                 counts.resize(lanes, 0);
             }
@@ -228,11 +234,19 @@ impl Cells {
                 }
             }
         }
-        clear(&mut self.values, range.clone(), |column| {
+        let go_on = |column: &mut Column| {
             for (active, &gone) in column.active.iter_mut().zip(lanes) {
                 *active &= !gone;
             }
             column.active.contains(&true)
+        };
+        clear(&mut self.values, range.clone(), go_on);
+        clear(&mut self.readbacks, range.clone(), |held| {
+            let mut some = false;
+            for column in held.columns() {
+                some |= go_on(column);
+            }
+            some
         });
         // Where one lane goes on, the others begin with what a place without state has.
         let some_go_on = lanes.contains(&false);

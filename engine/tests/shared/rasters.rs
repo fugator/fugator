@@ -168,6 +168,55 @@ const READING: &[&str] = &[
     "(sum (if (< p.px.x 1) i i))",
 ];
 
+/// Lists that the bodies of [`LOOPS`] go over: their lengths change from tick to tick, one is empty in
+/// every second.
+const LISTS: &str = "xs (if even [0.5 -2.0 3.25] [1.5]) none (if even [3 1] (list Int))";
+
+/// Bodies of a delegate with loops and lists (GPU-41 to GPU-46, COLL-33, COLL-34).
+const LOOPS: &[&str] = &[
+    // Loops over a `range`, with a number of steps from the text, from outside and from a texel.
+    "(fold 0.0 (range 3) (fn [s i] (+ (* s p.uvw.x) (float i))))",
+    "(fold p.px.x (range 4) (fn [s i] (- (* s 65537) i)))",
+    "(iterate p.uvw.x 4 (fn [x i] (/ (+ x 1.0) (+ x h))))",
+    "(iterate p.px.x count (fn [x i] (+ (* x 3) i)) :max 3)",
+    "(iterate p.uvw.y p.px.x (fn [x i] (- 1.0 (* x h))) :max 2)",
+    "(iterate-until 1.0 (fn [x i] (* x 1.7)) (fn [x] (> x (* 9.0 p.uvw.x))) :max 6)",
+    // One loop in another, and one that takes what another gives.
+    "(fold 0 (range 3) (fn [s i] (+ s (fold i (range 2) (fn [t j] (+ (* t p.px.y) j))))))",
+    "(fold (fold 0 (range p.px.x :max 4) (fn [s i] (+ s i))) (range 2) (fn [s i] (* s 3)))",
+    // Lists of the body: what is computed for each element, what a filter leaves, how many there are.
+    "(sum (for-each [i (range 5)] (* p.uvw.x (float i))))",
+    "(sum (for-each [i (range 3)] (sum (for-each [j (range 4)] (* i j p.px.x)))))",
+    "(sum (filter (range 9) (fn [i] (= (mod i 2) (mod p.px.x 2)))))",
+    "(max-of (for-each [i (range 4)] (mod (* i p.px.x) 3)) :else 7)",
+    "(min-of (filter (range 4) (fn [i] (< p.px.x i))) :else p.px.y)",
+    "(mean (for-each [i (range 7)] (+ p.uvw.x (float i))) :else 0.0)",
+    "(any (for-each [i (range 3)] (= i p.px.x)))",
+    "(all (for-each [i (range 3)] (< i p.px.x)))",
+    // Lists from outside, which are longer in one tick than in another, or empty.
+    "(sum (for-each [x (bounded xs 3)] (* x p.uvw.x)))",
+    "(fold p.px.x (bounded none 2) (fn [s x] (- (* s 2) x)))",
+    "(+ (sum (bounded none 1)) p.px.x)",
+    "(max-of (bounded xs 2) :else p.uvw.x)",
+    // A value so far with more than one number, and one that a texel does not read.
+    "(let [q (fold p.uvw (range 3) (fn [v i] (vec3 v.y v.z (+ v.x h))))] (- q.x q.y))",
+    "(let [q (iterate p 3 (fn [v i] (if (= i p.px.x) v p)))] q.uvw.z)",
+    "(let [s (fold 1.0 (range 3) (fn [s i] (/ s 0.0)))] p.uvw.x)",
+    // Loops that leave the finite numbers, in a branch that no texel takes, in some rounds of some
+    // texels, and in an element.
+    "(if (< p.uvw.x 2.0) p.uvw.x (fold 1.0 (range 3) (fn [s i] (/ s 0.0))))",
+    "(fold 1.0 (range 3) (fn [s i] (/ s (float (- 2 (* i p.px.x))))))",
+    "(sum (for-each [i (range 3)] (* p.uvw.x 200000000000000000000000000000000000000.0)))",
+    // The texels around one, as where a picture is blurred.
+    "(fold 0.0 (range 3) (fn [s i] (+ s (* 0.25 (texel a (ivec3 (+ p.px.x (- i 1)) p.px.y 0))))))",
+    "(sum (for-each [i (range 5)] (sample a (vec3 (* h (float i)) p.uvw.y 0.5))))",
+    // A loop that counts the elements it comes to, beside its value.
+    "(fold p.px.x (bounded (filter (range 6) (fn [i] (< p.px.x i))) 2) (fn [s i] (+ (* s 3) i)))",
+    // The text of a keyword, with which no kernel computes.
+    "(hash :a p.px.x)",
+    "(hash (if (< p.px.x 2) :a :b) count)",
+];
+
 /// Functions that stand outside a delegate, each with what it is bound to. Nothing fixes the types of
 /// one that is not called, so a program holds those that its body names.
 const FUNCTIONS: &[(&str, &str)] = &[
@@ -213,6 +262,41 @@ const WHOLE: &[&str] = &[
      ((A x) x) (_ (/ 1.0 (- p.uvw.x 0.1))))))",
     "(defenum E (A) (B)) (defenum F (O E Float) (N)) (generate (vox 5 1 1) (fn [p] \
      (match (O (if (< p.px.x 2) (A) (B)) p.uvw.x) ((O (A) y) y) ((O e y) (- y)) ((N) 0.0))))",
+    // Records and enums as the value so far, whose cases come up in different rounds.
+    "(defrecord S (a Float) (b Int)) (generate (vox 5 2 1) (fn [p] (let [s (fold (S :a p.uvw.x :b 0) \
+     (range 3) (fn [s i] (with s :b (+ s.b p.px.x) :a (* s.a 0.7))))] (+ s.a (float s.b)))))",
+    "(defenum E (N) (A Float) (B Int Float)) (generate (vox 5 2 1) (fn [p] \
+     (match (iterate (A p.uvw.x) 4 (fn [e i] (if (= (+ i p.px.y) p.px.x) (B i 3.3) e))) \
+     ((N) 0.1) ((A x) x) ((B n y) (+ (float n) y)))))",
+    "(defenum E (N) (A Float) (B Int Float)) (generate (vox 5 2 1) (fn [p] \
+     (match (fold (N) (range 5) (fn [e i] (match e ((N) (if (< i p.px.x) (N) (A p.uvw.x))) \
+     ((A x) (B i x)) ((B n y) (A (+ y (float n))))))) ((N) 0.1) ((A x) x) ((B n y) (- y)))))",
+    // An enum and a list from outside, whose case and whose elements change from tick to tick.
+    "(defenum E (N) (A Float) (B Int (List Int))) (let [t (+ (prev t 0) 1) m (mod t 3) \
+     e (if (= m 0) (N) (if (= m 1) (A 0.3) (B t [t 5])))] (generate (vox 3 1 1) (fn [p] \
+     (match e ((N) p.uvw.x) ((A x) (* x p.uvw.x)) ((B n xs) (float (+ n (sum (bounded xs 3)))))))))",
+    "(defrecord S (a Float) (b Int)) (let [t (+ (prev t 0) 1) \
+     xs (if (= (mod t 2) 0) [(S :a 0.3 :b t) (S :a 0.5 :b 2)] (list S))] (generate (vox 3 1 1) \
+     (fn [p] (fold p.uvw.x (bounded xs 2) (fn [s x] (+ (* x.a s) (float x.b)))))))",
+    // How many elements a list has, also one that nobody reads and that leaves the finite numbers.
+    "(generate (vox 5 1 1) (fn [p] (count (filter (range 6) (fn [i] (< i p.px.x))))))",
+    "(generate (vox 5 1 1) (fn [p] (count (for-each [i (range 3)] (/ 1.0 (- p.uvw.x 0.5))))))",
+    "(let [t (+ (prev t 0) 1) xs (if (= (mod t 2) 0) [3 1] (list Int))] (generate (vox 3 1 1) \
+     (fn [p] (+ (count (bounded xs 4)) p.px.x))))",
+    // Times, with which no kernel computes, as all texels share them (GPU-11).
+    "(generate (vox 3 1 1) (fn [p] (if (= now now) p.px.x 2)))",
+    "(generate (vox 3 1 1) (fn [p] (+ (* p.uvw.x (seconds now)) (seconds (+ now tick-dt)))))",
+    "(defop f [(x Int)] -> Int (if (= now now) x 1)) (f (generate (vox 2 1 1) (fn [p] p.px.x)))",
+    // Rasters in cells, in lists and as the value so far outside a delegate; a `readback` (GPU-51).
+    "(let [start (generate (vox 3 2 1) (fn [p] p.px.y)) img (generate (vox 3 2 1) (fn [p] \
+     (+ (* 3 (texel (prev img start) p.px)) p.px.x)))] img)",
+    "(let [t (+ (prev t 0) 1) r (generate (vox 3 1 1) (fn [p] (* t p.px.x)))] (- r (prev r (* r 2))))",
+    "(let [r (generate (vox 3 1 1) (fn [p] p.uvw.x)) s (generate (vox 3 1 1) (fn [p] 0.3))] \
+     (fold r [s r s] (fn [a b] (- (* a 2.0) b))))",
+    "(let [r (generate (vox 9 1 1) (fn [p] (if (= p.px.x 4) 1.0 0.0)))] (iterate r 3 (fn [r i] \
+     (generate (vox 9 1 1) (fn [p] (* 0.5 (+ (texel r p.px) (texel r (ivec3 (- p.px.x 1) 0 0)))))))))",
+    "(let [t (+ (prev t 0) 1) r (generate (vox 3 1 1) (fn [p] (+ p.px.x t))) s (readback (sum r) 0)] \
+     (generate (vox 2 1 1) (fn [p] (+ p.px.x s))))",
     // The elements of a `for-each`, with sizes and state of their own.
     "(for-each [w [1 5 2]] (generate (vox w 1 1) (fn [p] (+ (* 10 w) p.px.x))))",
     "(let [t (+ (prev t 0) 1)] (for-each [w (if (< t 3) [1 2] [5 2 1]) :key w] (let [c (+ (prev c 0) 1)] \
@@ -298,10 +382,12 @@ const LIFTED_DEFOPS: &str =
 /// Sizes that begin, fill and leave a row of 4096 texels.
 const SIZES: &[&str] = &["1 1 1", "3 2 2", "count 2 1", "70 61 1"];
 
-/// The programs of [`programs`], those of [`reading`], those whole ones and those of [`lifted`].
+/// The programs of [`programs`], those of [`reading`] and of [`loops`], those whole ones and those of
+/// [`lifted`].
 pub fn all_programs() -> impl Iterator<Item = String> {
     let whole = WHOLE.iter().map(|text| text.to_string());
-    programs().chain(reading()).chain(whole).chain(lifted())
+    let delegates = programs().chain(reading()).chain(loops());
+    delegates.chain(whole).chain(lifted())
 }
 
 /// The bodies that read rasters, each in one `generate`.
@@ -309,6 +395,14 @@ pub fn reading() -> impl Iterator<Item = String> {
     READING
         .iter()
         .map(|body| format!("(let [{OUTSIDE} {READ}] (generate (vox 5 4 2) (fn [p] {body})))"))
+}
+
+/// The bodies with loops, each in one `generate`.
+pub fn loops() -> impl Iterator<Item = String> {
+    LOOPS.iter().map(|body| {
+        let outside = format!("{OUTSIDE} {READ} {LISTS}");
+        format!("{DEFOPS}(let [{outside}] (generate (vox 5 3 2) (fn [p] {body})))")
+    })
 }
 
 /// The expressions over rasters in those sizes, each with the rasters that it names.

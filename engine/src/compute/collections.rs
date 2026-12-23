@@ -15,6 +15,7 @@ use super::{Task, Walk};
 use crate::arithmetic;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Lists, Piece, Place, Pools, one_after_the_other};
+use crate::scope::RASTER_TYPES;
 
 /// How many steps one tick makes before the engine stops, and how many elements its lists have
 /// together. A short program can ask for more than any computer does. To look at an element is a
@@ -580,6 +581,10 @@ impl Walk<'_, '_, '_> {
             _ => {
                 let lists = self.elements_in(first);
                 let float = self.typed.floats[id];
+                let nothing = |lane: usize| active[lane] && lists.length(lane) == 0;
+                if self.typed.sums_on_the_gpu.contains(&id) && (0..active.len()).any(nothing) {
+                    return Err(RASTER_TYPES);
+                }
                 if of != Operation::Count {
                     let on = (0..active.len()).filter(|&lane| active[lane]);
                     self.more_steps(on.map(|lane| lists.length(lane)).sum())?;

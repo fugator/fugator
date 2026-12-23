@@ -8,15 +8,15 @@
 //! own (#456). The first is an error of the definition by IFACE-19, which the model of
 //! `spec-commit` does not have yet.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::later::Later;
 use super::types::{Number, ShapeKind, Type};
 use super::unknown::BESIDE_UNKNOWN;
-use super::{Checker, NUMBER_OF_FINDINGS, Node};
+use super::{Checker, FromOutside, NUMBER_OF_FINDINGS, Node};
 use crate::port::TYPE_AT_A_PORT;
-use crate::scope::{Declared, RECORD_FINDINGS};
+use crate::scope::{Declared, RECORD_FINDINGS, Role};
 
 /// What the type variables of a signature stand for at one use of it.
 #[derive(Default)]
@@ -197,6 +197,36 @@ impl Checker<'_, '_> {
         if own.bounded && self.missing.insert((variable, interface)) {
             self.fault("E-TYP-13", self.line(own.definition));
         }
+    }
+
+    /// The types of what kernels can get from outside ([`super::Typed::outside`]).
+    pub(super) fn types_outside(&mut self) -> HashMap<usize, FromOutside> {
+        if self.scoped.gpu_bodies.is_empty() {
+            return HashMap::new();
+        }
+        let named = self
+            .scoped
+            .bindings
+            .iter()
+            .map(|binding| binding.expression);
+        let cells = self.scoped.roles.iter().enumerate();
+        let cells = cells.filter(|(_, role)| matches!(role, Role::Prev { .. }));
+        let all: Vec<usize> = named.chain(cells.map(|(id, _)| id)).collect();
+        let mut types = HashMap::new();
+        for id in all {
+            let of = self.known[id].given.any_type().map(|of| self.types.now(of));
+            let Some(of @ (Type::Defined(_) | Type::Made(_))) = of else {
+                continue;
+            };
+            let element = self.types.as_collection(of);
+            let element = element.map(|(_, element)| self.types.now(element));
+            let of = match element {
+                Some(Type::Vector { of, .. }) => Some(FromOutside::Vectors(of)),
+                _ => self.as_declared(of).map(FromOutside::Of),
+            };
+            types.extend(of.map(|of| (id, of)));
+        }
+        types
     }
 
     /// The type as a definition would write it; none for a function, which a type variable never

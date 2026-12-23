@@ -522,8 +522,8 @@ pub(super) struct Numbers {
     /// Whether a number of the program is in the group, or a type is named for it. A group with
     /// none is `E-TYP-01` in the end (TYPE-13).
     settled: Vec<bool>,
-    /// Whether there ever was one with none.
-    unsettled: bool,
+    /// Those that began with none.
+    unsettled: Vec<usize>,
     /// Whether the number in a field of a place is in the group: the model does not know its type
     /// (box `raster-signatures` of `67-rasters`).
     lent: Vec<bool>,
@@ -554,9 +554,9 @@ impl Numbers {
 
     /// A group of which only is known that it is of numbers, such as those of an empty list.
     pub(super) fn unsettled(&mut self) -> usize {
-        self.unsettled = true;
         let group = self.group(None);
         self.settled[group] = false;
+        self.unsettled.push(group);
         group
     }
 
@@ -581,7 +581,13 @@ impl Numbers {
     }
 
     pub(super) fn any_unsettled(&self) -> bool {
-        self.unsettled
+        !self.unsettled.is_empty()
+    }
+
+    /// Whether nothing has settled one of them since.
+    pub(super) fn any_left_unsettled(&mut self) -> bool {
+        let groups = self.unsettled.clone();
+        groups.into_iter().any(|group| !self.settled(group))
     }
 
     pub(super) fn root(&mut self, mut group: usize) -> usize {

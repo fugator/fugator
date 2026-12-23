@@ -92,7 +92,9 @@ pub(crate) fn kinds(
             }
             // Where a `Seq` goes into a cell, it becomes a list (COLL-08).
             Role::Prev {
-                start: Some(start), ..
+                start: Some(start),
+                delay: None,
+                ..
             } => of[*start].seq_as(Kinds::LIST),
             Role::If {
                 then, otherwise, ..
@@ -269,7 +271,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let (capacity, init) = (option(":capacity"), option(":init"));
         // A pool lies on the GPU unless it says otherwise (GPU-03).
         if option(":domain").and_then(|k| self.leaf(k)) != Some(":cpu") {
-            return Err(part::of_head("readback"));
+            return Err(part::POOLS_ON_THE_GPU);
         }
         let ring = match option(":overflow") {
             None => false,

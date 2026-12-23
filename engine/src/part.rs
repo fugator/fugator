@@ -10,8 +10,8 @@
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `definterface`, `instance` and `derive`, `send`, `(nothing)`, `when`,
 //! `defisland`, `port`, Controls and triggers, the names of time, ids, `hash` and `random`, and of
-//! rasters `rel`, `vox`, `size-of`, `generate`, `select`, `texel`, `sample`, the aggregates over one,
-//! and the operators and `defop`s that get one, with the vectors that are places in one.
+//! rasters `rel`, `vox`, `size-of`, `generate`, `select`, `texel`, `sample`, `readback`, the aggregates
+//! over one, and the operators and `defop`s that get one, with the vectors that are places in one.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -25,6 +25,8 @@ pub(crate) const HOLES: &str = "holes";
 /// `prev` with more than its expression and start value: a rewrite (box `rewrites` of
 /// `40-state`).
 pub(crate) const REWRITES: &str = "rewrites";
+/// A pool without `:domain :cpu` (GPU-03).
+pub(crate) const POOLS_ON_THE_GPU: &str = "pools on the GPU";
 const STORED: &str = "stored";
 /// A block with lines `;; ===`: versions of a program and their runs (ADR-0076).
 pub(crate) const VERSIONS: &str = "versions";
@@ -48,7 +50,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "xfade" | "lerp" | "retain" => "transitions",
         "Stored" | "stored" | "Save" => STORED,
-        "readback" => "gpu",
         "Keep" | "Moved" => "swap",
         "module" | "use" => MODULES,
         // A core form, or a name of the library, without a call: no value the rules give.
@@ -58,7 +59,7 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "sum" | "mean" | "min-of" | "max-of" | "definterface" | "instance" | "derive"
         | "with" | "match" | "send" | "emit" | "nothing" | "when" | "output" | "defisland"
         | "port" | "control" | "fired?" | "generate" | "select" | "size-of" | "rel" | "vox"
-        | "texel" | "sample" => LIBRARY,
+        | "texel" | "sample" | "readback" => LIBRARY,
         // A declaration that does not stand on the top level.
         "Control" | "Trigger" | "Pen" => LIBRARY,
         "or" | "and" | ">" | ">=" | "<=" | "min" | "max" | "clamp" | "abs" | "fract" | "round"
