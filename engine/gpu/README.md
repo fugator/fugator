@@ -24,14 +24,34 @@ src/wgsl.rs         a kernel as WGSL
 src/watch.rs        where the shader looks whether a number that a texel needs is finite
 src/gpu.rs          the devices wgpu finds, and one kernel run on one of them and read back
 src/lanes.rs        values of one type, one for each lane
+src/main.rs         the command fugator-gpu
 src/compared.rs     a device that lets the GPU and the CPU compute every raster and compares them
 src/bin/compare.rs  the programs of the comparison with the model, their rasters compared
 tests/operators.rs  the same computations on the GPU and on the CPU, compared bit by bit
 tests/rasters.rs    the same for whole programs with rasters
 tests/pools.rs      the same for bodies over the elements of a pool, with their state and with swaps
+tests/command.rs    the command fugator-gpu
 tests/shared/       the GPUs that the tests ask
 ../deny.toml        the licences a crate may carry (ADR-0083)
 ```
+
+## The command
+
+`fugator-gpu` is `fugator` with a GPU (`../README.md`, "The command"): `run`, `play` and `mcp`, with the
+same arguments, which both read in `../src/line.rs`, and answers in the same form. In this folder
+
+```
+cargo run --release --locked --bin fugator-gpu -- play ../show.fuga --size 640x360
+```
+
+builds and starts it. It takes a graphics card before the graphics of the processor, and a GPU made of
+software only where no other gives a device (`Gpu::best`). On standard error it first says `no use` for
+each GPU that it passes over for that, with the reason, and then `device` with the name of the one it takes.
+The first tick compiles the shaders, so it can be late. Over MCP each program that is computed has a
+process of its own, which opens the GPU anew.
+
+A GPU that is lost while it computes, as after a crash of its driver, ends the program with a message of
+wgpu, and over MCP the call says that the engine broke down (#531).
 
 ## From a delegate to a shader
 

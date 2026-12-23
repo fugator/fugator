@@ -32,6 +32,7 @@ pub mod json;
 pub mod kernel;
 pub mod leaf;
 mod library;
+pub mod line;
 pub mod mcp;
 mod module;
 mod op;
