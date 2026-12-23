@@ -257,6 +257,100 @@ fn each_texel_has_its_own_start_value() {
     }
 }
 
+/// PORT-17, IF-02: where nothing says of which type a port is, or its messages are of another one than
+/// what stands around a reader, a kernel that has a reader in a branch gives the same as the delegate or
+/// stops, and does not take a start value of another type for what is read.
+#[test]
+fn a_start_value_of_another_type_is_no_value() {
+    for (defined, reader) in [
+        (
+            "(defenum E (A) (B Int)) (let [o (send (A) -> z)] BODY)",
+            "(match (port main z :init 1) ((A) 1) ((B n) 2))",
+        ),
+        (
+            "(defenum E (A) (B Int)) (let [o (send (A) -> z)] BODY)",
+            "(if (port main z :init (A)) 1 2)",
+        ),
+        (
+            "(Control v) BODY",
+            "(if (control v :init (control v :init 1)) 1 2)",
+        ),
+        (
+            "(Control v) BODY",
+            "(if (control v :init (port main z :init 1.0)) 1 2)",
+        ),
+        ("(Control v) BODY", "(+ 1 (control v :init true))"),
+    ] {
+        let body = format!("(generate (vox 2 1 1) (fn [p] (if (< p.px.x 9) 5 {reader})))");
+        let text = defined.replace("BODY", &body);
+        let (program, recording) = (Program::new(&text), Recording::ticks(3));
+        let without = run(&program, &recording);
+        let with = run_on(&program, &recording, &mut StepByStep::default());
+        assert!(
+            matches!(with, Outcome::Stop { .. }) || shown(&with) == shown(&without),
+            "{text}: {with:?}"
+        );
+    }
+}
+
+/// SRC-20, RAND-05: a keyword that comes in and does not stand in the text has the same `hash` with a
+/// device as without, wherever the kernel meets it first; and each message makes at most one kernel more.
+#[test]
+fn a_keyword_that_the_text_does_not_have_has_its_hash() {
+    for body in [
+        "(if (= (control w) (control v)) p.uvw.x (hash-float (control w)))",
+        "(hash-float (if (< p.px.x 1) (control w) :green) p.px.y)",
+        "(+ (hash-float (if (< p.px.x 1) :red (control w))) (hash-float (control v)))",
+        "(+ (hash-float (if (< p.px.x 1) (control w) old)) (hash-float p.px.x old))",
+        "(+ (of (control v)) (* p.uvw.x (of (control w))))",
+        // The kernel looks up the value so far of the loop before it meets the Control.
+        "(hash-float (fold (if (< p.px.x 1) :red :green) (range 9)
+           (fn [k i] (if (< (hash-float k p.px.x i) 0.7) (control w) (control v)))))",
+    ] {
+        let text = format!(
+            "(Control w :default :red) (Control v :default :green)
+             (defop of [(k Keyword)] -> Float (hash-float k 1))
+             (let [at (control w) old (prev at :red)]
+               (generate (vox 3 2 1) (fn [p] {body})))
+;; @ 4 w :blue
+;; @ 8 v :pink
+;; @ 12 w :red"
+        );
+        let recording = Recording::of_block(&text, 12);
+        let program = rasters::program(&text);
+        let outcome = run(&program, &recording);
+        assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+        let mut device = StepByStep::default();
+        let other = run_on(&program, &recording, &mut device);
+        assert_eq!(shown(&other), shown(&outcome), "{text}");
+        let mut kernels: Vec<Kernel> = Vec::new();
+        for kernel in device.kernels {
+            if !kernels.contains(&kernel) {
+                kernels.push(kernel);
+            }
+        }
+        // With `old` the message is there in two ticks, one after the other.
+        let more = if body.contains("old") { 6 } else { 3 };
+        assert!(kernels.len() <= 1 + more, "{}: {text}", kernels.len());
+    }
+}
+
+/// GPU-16: whether any texel needs a reader the kernel says once for all of them. So a device brings
+/// back no more of a raster for the ports that it reads.
+#[test]
+fn a_reader_in_a_branch_takes_no_texels() {
+    let text = "(Control a :default 1) (Control b :default 2) (Control c :default 3)
+                (generate (vox 3 1 1) (fn [p]
+                  (if (< p.px.x 1) (control a) (if (< p.px.x 2) (control b) (control c :init 4)))))";
+    let mut device = StepByStep::default();
+    let with = run_on(&Program::new(text), &Recording::ticks(2), &mut device);
+    assert!(matches!(with, Outcome::Values { .. }), "{with:?}");
+    for kernel in device.kernels {
+        assert_eq!(kernel.count(), 1);
+        assert_eq!(kernel.asks().len(), 3);
+    }
+}
+
 /// A step takes only values of steps before it, and the last one says what the kernel gives.
 #[test]
 fn a_step_takes_what_is_there() {

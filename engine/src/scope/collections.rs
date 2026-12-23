@@ -10,8 +10,8 @@ use crate::read::{Bracket, Item, Tree};
 
 /// The heads of the types that are written with others in brackets.
 const TYPE_HEADS: [&str; 12] = [
-    "List", "Fn", "Events", "Op", "Seq", "Texture", "Volume", "GpuValue", "Option", "Curve", "Mesh",
-    "Anim",
+    "List", "Fn", "Events", "Op", "Seq", "Texture", "Volume", "GpuValue", "Option", "Curve",
+    "Mesh", "Anim",
 ];
 
 /// The words that name an option of a pool (COLL-14).

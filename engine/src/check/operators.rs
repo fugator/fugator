@@ -565,11 +565,7 @@ impl Checker<'_, '_> {
         };
         if args.len() != timed.takes() {
             self.miscalled(id, nodes);
-            return if self.has_a_hole(&args) {
-                ANY
-            } else {
-                always
-            };
+            return if self.has_a_hole(&args) { ANY } else { always };
         }
         if self.has_a_hole(&args) {
             return ANY;

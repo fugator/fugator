@@ -9,14 +9,15 @@ use super::reading::read_of;
 use crate::Texels;
 use crate::column::{Column, Data, Extent, TexelPlace};
 use crate::identity::Hash;
-use crate::kernel::{Kernel, Loop, Outside, Read, Scalar, Slice, Step};
+use crate::kernel::{Given, Kernel, Loop, Outside, Read, Scalar, Slice, Step};
 use crate::reading;
 
 /// What the CPU gives in some texels, and what each of them meets on the way there.
 #[derive(Clone, Debug)]
 pub struct Traced {
-    /// The texels, for each value that the kernel gives, as a [`crate::kernel::Device`] orders them.
-    pub texels: Vec<Texels>,
+    /// The values of these texels and what the kernel says of all of them together, as a
+    /// [`crate::kernel::Device`] gives it.
+    pub given: Given,
     /// For each of them whether a `Float` that it needs is not finite.
     pub not_finite: Vec<bool>,
     /// For each of them whether a `Float` that it needs is a subnormal number.
@@ -83,20 +84,23 @@ impl Kernel {
             at += 1;
         }
         let (steps, notes) = self.gives();
-        let (met, mut marks) = trace.met(0, steps, &vec![true; lanes]);
+        let (met, marks) = trace.met(0, steps, &vec![true; lanes]);
         let given = steps.iter().map(|&k| trace.column(k).data.clone());
         let mut texels: Vec<Texels> = given.map(texels_of).collect();
         for note in notes {
             let nowhere = || vec![false; lanes];
-            let needed = marks.remove(&note.mark).unwrap_or_else(nowhere);
+            let needed = marks.get(&note.mark).cloned();
+            let needed = needed.unwrap_or_else(nowhere);
             let given = note.gives.iter().map(|&k| trace.column(k).data.clone());
             let given = given.map(|data| only_where(data, &needed));
             let given: Vec<Texels> = given.map(texels_of).collect();
             texels.push(Texels::Bool(needed));
             texels.extend(given);
         }
+        let needed = |mark| marks.get(mark).is_some_and(|needed| needed.contains(&true));
+        let needed = self.asks().iter().map(needed).collect();
         Traced {
-            texels,
+            given: Given { texels, needed },
             not_finite: met.not_finite,
             subnormal: met.subnormal,
         }

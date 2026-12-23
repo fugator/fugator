@@ -386,7 +386,14 @@ fn performed(
         told.push((of.clone(), begun.elapsed()));
         hears(&of)
     };
-    let result = perform(&project(text), &performance, in_short, None, &mut hear);
+    let result = perform(
+        &project(text),
+        &performance,
+        None,
+        in_short,
+        None,
+        &mut hear,
+    );
     (told, result)
 }
 
@@ -520,7 +527,14 @@ fn a_performance_ends_with_a_problem() {
         Told::Refused { .. } => Err("no room".to_string()),
         _ => Ok(()),
     };
-    let result = perform(&picture, &performance, in_short, Some(&mut keep), &mut hear);
+    let result = perform(
+        &picture,
+        &performance,
+        None,
+        in_short,
+        Some(&mut keep),
+        &mut hear,
+    );
     assert_eq!((result, kept), (Err("no room".to_string()), 0));
 }
 

@@ -108,7 +108,9 @@ impl Checker<'_, '_> {
         let is_there = |of: &Declared| interface.instances.contains_key(of);
         self.types.is_any(of)
             || self.types.written(of).is_some_and(|of| {
-                let maybe = self.scoped.is_maybe_given(&interface.name, &self.scoped.written(&of));
+                let maybe = self
+                    .scoped
+                    .is_maybe_given(&interface.name, &self.scoped.written(&of));
                 maybe || is_there(&of) || is_there(&Declared::Raster(Dimensions::Zero, Rc::new(of)))
             })
     }

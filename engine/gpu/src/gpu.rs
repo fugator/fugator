@@ -7,7 +7,7 @@ use std::task::{Context, Poll, Wake};
 use std::thread::{self, Thread};
 
 use fugator::Texels;
-use fugator::kernel::{self, Device, Outside, Raster, Refusal, Slice};
+use fugator::kernel::{self, Device, Given, Outside, Raster, Refusal, Slice};
 use wgpu::util::DeviceExt;
 
 use crate::kernel::{Kernel, bits};
@@ -41,11 +41,27 @@ impl Gpu {
     /// Every GPU of this computer, by Vulkan, Direct3D 12 and Metal, in the order wgpu names them; a
     /// graphics driver made of software is one too. Nothing where there is none.
     pub fn all() -> Vec<Result<Gpu, Error>> {
-        let instance = wgpu::Instance::default();
-        wait(instance.enumerate_adapters(wgpu::Backends::PRIMARY))
-            .iter()
-            .map(Gpu::on)
-            .collect()
+        adapters().iter().map(Gpu::on).collect()
+    }
+
+    /// The GPU of this computer that a program computes on: a graphics card, else the graphics of the
+    /// processor, and one made of software only where no other gives a device; or why there is none. It
+    /// tells of each GPU that it passes over, as that one gives no device, by its name and the reason.
+    pub fn best(mut passed_over: impl FnMut(&str)) -> Result<Gpu, String> {
+        let adapters = best_first(adapters(), |adapter| adapter.get_info().device_type);
+        for adapter in &adapters {
+            match Gpu::on(adapter) {
+                Ok(gpu) => return Ok(gpu),
+                Err(Error::NoDevice(reason)) => {
+                    passed_over(&format!("{}: {reason}", adapter.get_info().name));
+                }
+                Err(Error::TooLarge) => unreachable!("nothing was computed yet"),
+            }
+        }
+        Err(match adapters.is_empty() {
+            true => "wgpu finds no GPU on this computer".to_string(),
+            false => "no GPU of this computer gives a device".to_string(),
+        })
     }
 
     fn on(adapter: &wgpu::Adapter) -> Result<Gpu, Error> {
@@ -123,7 +139,7 @@ impl Gpu {
         }
         let given = inputs.iter().flat_map(Lanes::bits);
         let given: Vec<u32> = [0, 0].into_iter().chain(given).collect();
-        let (words, _) = self.run(wgsl::shader(kernel, 0), &given, lanes, 1)?;
+        let (words, _) = self.run(wgsl::shader(kernel, 0), &given, lanes, [1, 1])?;
         Ok(Lanes::from_bits(kind, words.into_iter()))
     }
 
@@ -132,16 +148,16 @@ impl Gpu {
         bytes > limits.max_storage_buffer_binding_size || bytes > limits.max_buffer_size
     }
 
-    /// Runs a shader for each lane over these words, of which the first two are 0, and gives so many
-    /// words for each lane, the first of all lanes first, and whether a number that one needs left the
-    /// finite ones.
+    /// Runs a shader for each lane over these words, of which the first two are 0, and gives as many
+    /// words for each lane as the first number says, the first of all lanes first, and as many as the
+    /// second one for all lanes together, which the shader finds as 0.
     fn run(
         &mut self,
         shader: String,
         given: &[u32],
         lanes: usize,
-        results: usize,
-    ) -> Result<(Vec<u32>, bool), Error> {
+        [results, together]: [usize; 2],
+    ) -> Result<(Vec<u32>, Vec<u32>), Error> {
         let row = self.device.limits().max_compute_workgroups_per_dimension;
         let groups = lanes.div_ceil(WORKGROUP) as u64;
         let (across, down) = match groups <= row.into() {
@@ -149,9 +165,9 @@ impl Gpu {
             false => (row, groups.div_ceil(row.into())),
         };
         let bytes = 4 * (lanes as u64).saturating_mul(results as u64);
-        // The result is read back with the word that says whether a number left the finite ones.
+        let more = 4 * together as u64;
         let too_large = [4 * given.len() as u64, bytes].map(|bytes| self.is_too_large(bytes));
-        let read_back = bytes.saturating_add(4) > self.device.limits().max_buffer_size;
+        let read_back = bytes.saturating_add(more) > self.device.limits().max_buffer_size;
         if too_large.contains(&true) || read_back || down > row.into() {
             return Err(Error::TooLarge);
         }
@@ -173,13 +189,13 @@ impl Gpu {
         let computed = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
         let result = buffer("result", bytes, computed);
         // New buffers hold zeros.
-        let not_finite = buffer("not finite", 4, computed);
+        let said = buffer("said", more, computed);
         let back = buffer(
             "read back",
-            bytes + 4,
+            bytes + more,
             wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         );
-        let entries = [&given, &result, &not_finite];
+        let entries = [&given, &result, &said];
         let entries = [0, 1, 2].map(|k| wgpu::BindGroupEntry {
             binding: k as u32,
             resource: entries[k].as_entire_binding(),
@@ -202,7 +218,7 @@ impl Gpu {
             pass.dispatch_workgroups(across, down as u32, 1);
         }
         encoder.copy_buffer_to_buffer(&result, 0, &back, 0, bytes);
-        encoder.copy_buffer_to_buffer(&not_finite, 0, &back, bytes, 4);
+        encoder.copy_buffer_to_buffer(&said, 0, &back, bytes, more);
         self.queue.submit([encoder.finish()]);
         back.map_async(wgpu::MapMode::Read, .., |mapped| {
             mapped.expect("the result can be read back");
@@ -213,8 +229,8 @@ impl Gpu {
         let words = back.get_mapped_range(..).expect("the result is mapped");
         let words = words.as_chunks().0.iter();
         let mut words: Vec<u32> = words.map(|&word| u32::from_le_bytes(word)).collect();
-        let not_finite = words.pop() != Some(0);
-        Ok((words, not_finite))
+        let said = words.split_off(words.len() - together);
+        Ok((words, said))
     }
 }
 
@@ -250,7 +266,7 @@ impl Device for Gpu {
         kernel: &kernel::Kernel,
         sides: &[u32],
         outside: Outside<'_>,
-    ) -> Result<Vec<Texels>, Refusal> {
+    ) -> Result<Given, Refusal> {
         let read = outside.rasters.iter().flat_map(|raster| raster.sides);
         if sides.iter().chain(read).any(|&side| side > LARGEST_SIDE) {
             return Err(Refusal::TooLarge);
@@ -288,11 +304,12 @@ impl Device for Gpu {
         }
         let shader = wgsl::shader(&of, outside.values.len());
         let results = of.results();
-        let (words, not_finite) = self
-            .run(shader, &given, lanes, results.len())
+        let (words, said) = self
+            .run(shader, &given, lanes, [results.len(), 1 + of.asks().len()])
             .map_err(|_| Refusal::TooLarge)?;
-        if not_finite {
-            return Err(Refusal::NotFinite);
+        let needed = said[1..].iter().map(|&said| said != 0).collect();
+        if said[0] != 0 {
+            return Err(Refusal::NotFinite(needed));
         }
         let words = words.chunks(lanes).zip(results);
         let texels =
@@ -303,7 +320,8 @@ impl Device for Gpu {
                     Lanes::Bool(texels) => Texels::Bool(texels),
                 },
             );
-        Ok(texels.collect())
+        let texels = texels.collect();
+        Ok(Given { texels, needed })
     }
 }
 
@@ -328,6 +346,23 @@ fn one_after_another(rasters: &[Raster<'_>]) -> (Vec<usize>, usize) {
     (rasters.iter().map(begin).collect(), words)
 }
 
+fn adapters() -> Vec<wgpu::Adapter> {
+    let instance = wgpu::Instance::default();
+    wait(instance.enumerate_adapters(wgpu::Backends::PRIMARY))
+}
+
+/// The GPUs in the order in which [`Gpu::best`] tries them.
+fn best_first<T>(mut gpus: Vec<T>, kind: impl Fn(&T) -> wgpu::DeviceType) -> Vec<T> {
+    gpus.sort_by_key(|gpu| match kind(gpu) {
+        wgpu::DeviceType::DiscreteGpu => 0,
+        wgpu::DeviceType::IntegratedGpu => 1,
+        wgpu::DeviceType::VirtualGpu => 2,
+        wgpu::DeviceType::Other => 3,
+        wgpu::DeviceType::Cpu => 4,
+    });
+    gpus
+}
+
 /// The value of a future, waited for on this thread.
 fn wait<F: Future>(future: F) -> F::Output {
     struct Unpark(Thread);
@@ -345,4 +380,12 @@ fn wait<F: Future>(future: F) -> F::Output {
         }
         thread::park();
     }
+}
+
+#[test]
+fn software_is_tried_last() {
+    use wgpu::DeviceType::{Cpu, DiscreteGpu, IntegratedGpu, Other, VirtualGpu};
+    let kinds = vec![Cpu, Other, VirtualGpu, IntegratedGpu, DiscreteGpu];
+    let kinds = best_first(kinds, |&kind| kind);
+    assert_eq!((kinds[0], kinds[4]), (DiscreteGpu, Cpu));
 }

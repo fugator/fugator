@@ -278,7 +278,9 @@ fn filtered(raster: &Raster, texels: &[f32], (index, way): Corner, edge: Edge) -
 pub(super) fn on_the_gpu(value: Value, of: &Declared, types: &[Defined]) -> Value {
     let all = |values: Vec<Value>, of: &[Declared]| {
         let values = values.into_iter().zip(of);
-        values.map(|(value, of)| on_the_gpu(value, of, types)).collect()
+        values
+            .map(|(value, of)| on_the_gpu(value, of, types))
+            .collect()
     };
     match (value, of) {
         (value, Declared::Raster(Dimensions::Zero, _)) => Value::Raster {

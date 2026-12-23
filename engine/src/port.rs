@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use crate::Value;
 use crate::column::{Column, Data};
 use crate::compute::{self, Side};
-use crate::effect::{Goal, SIGNATURES};
+use crate::effect::Goal;
 use crate::island::{Clock, Island};
 use crate::kernel::Device;
 use crate::library::Vector;
@@ -630,7 +630,7 @@ impl Turn<'_> {
         };
         match is_carried && element.holds(&start.data, scoped) {
             true => Ok(()),
-            false => Err(SIGNATURES),
+            false => Err(TYPE_AT_A_PORT),
         }
     }
 
@@ -644,7 +644,7 @@ impl Turn<'_> {
     ) -> Result<(), &'static str> {
         match goal {
             Goal::Own(output) if !self.elements[output].holds(&value.data, scoped) => {
-                Err(SIGNATURES)
+                Err(TYPE_AT_A_PORT)
             }
             _ => Ok(()),
         }

@@ -1,7 +1,5 @@
 //! Readers of ports, `count` over events (`61-ports`) and `fired?` (`72-sources`), also in a kernel.
 
-use std::rc::Rc;
-
 use super::cells::Key;
 use super::held::{Held, What};
 use super::instances::TOP;
@@ -23,7 +21,7 @@ pub(super) struct Reader {
     reason: &'static str,
     /// The mark that each texel needs which needs the reader.
     pub(super) mark: usize,
-    /// Whether every texel does; else a note of the kernel says which ones.
+    /// Whether every texel does; else the kernel says whether one of them does.
     pub(super) always: bool,
 }
 
@@ -111,30 +109,17 @@ impl Walk<'_, '_, '_> {
         };
         Ok(Column::new(counts, active))
     }
-
-    /// Stops where a texel needs a reader without a value, once the kernel has computed these values.
-    pub(super) fn has_read(readers: &[Reader], texels: &[Rc<Data>]) -> Result<(), &'static str> {
-        // The notes of the readers come last.
-        let notes = readers.iter().filter(|reader| !reader.always).count();
-        let mut notes = texels[texels.len() - notes..].iter();
-        for reader in readers {
-            let is_needed = reader.always || {
-                let Data::Bool(of) = &**notes.next().expect("the kernel gives it") else {
-                    unreachable!("a note says whether a texel needs it")
-                };
-                of.contains(&true)
-            };
-            if is_needed {
-                return Err(reader.reason);
-            }
-        }
-        Ok(())
-    }
 }
 
-/// The reason to stop at the first of these readers.
-pub(super) fn without_a_value(readers: &[Reader]) -> Option<&'static str> {
-    readers.first().map(|reader| reader.reason)
+/// The reason to stop at the first of these readers that a texel needs, by what the kernel says of the ones
+/// that not every texel does.
+pub(super) fn without_a_value(readers: &[Reader], needed: &[bool]) -> Option<&'static str> {
+    let mut needed = needed.iter();
+    let mut readers = readers.iter();
+    let is_needed = |reader: &&Reader| {
+        reader.always || *needed.next().expect("the kernel says it of each other one")
+    };
+    readers.find(is_needed).map(|reader| reader.reason)
 }
 
 /// How many events each lane has.
@@ -176,7 +161,9 @@ impl Builder<'_, '_, '_, '_> {
             }
             Err(reason) => reason,
         };
-        let any = self.any_at(node, of)?.ok_or(reason)?;
+        // Any value, for the texels that do not need it. Only the port could say of which type it is where
+        // nobody knows that at the reader.
+        let any = self.any_at(node, of)?.ok_or(NO_KERNEL)?;
         let held = self.held_outside(&any, 0, self.type_of(node))?;
         let mark = self.mark()?;
         self.readers.push(Reader {

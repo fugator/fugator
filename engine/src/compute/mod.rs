@@ -83,6 +83,7 @@ mod trace;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::check::{NON_FINITE, Typed};
 use crate::column::{Column, Data};
@@ -204,6 +205,9 @@ struct Walk<'t, 'a, 'r> {
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
     /// texels: a delegate asks it for each of its texels.
     aggregates: RefCell<Aggregates>,
+    /// The strangers: keywords that kernels take from outside, as from a message or a cell, and that do
+    /// not stand in the text.
+    strangers: RefCell<Vec<Rc<str>>>,
 }
 
 /// What a tick gives: its value, none where there is no expression (TICK-04), and its effects in
@@ -258,6 +262,7 @@ pub(crate) fn tick(
         on_the_device: 0,
         texels: 0,
         aggregates: RefCell::default(),
+        strangers: RefCell::default(),
     };
     walk.no_events_from_before()?;
     walk.walk(roots)?;

@@ -126,7 +126,11 @@ impl<'t, 'a> Checker<'t, 'a> {
             if !self.types.is_function(of) {
                 continue;
             }
-            let gives = *self.types.args(of).last().expect("a function gives something");
+            let gives = *self
+                .types
+                .args(of)
+                .last()
+                .expect("a function gives something");
             let is_a_string = self.types.now(gives) == STRING;
             if is_a_string || self.types.name(gives) == Some(Name::List) {
                 let given = self.texel_given(delegate);
@@ -628,9 +632,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         let mut inside = vec![false; self.scoped.roles.len()];
         for role in &self.scoped.roles {
             if let Role::ForEach { pairs, body, .. } = role {
-                let is_there = |&(_, k): &(usize, usize)| {
-                    self.kinds[k].only() == Some(Kinds::GPU_POOL)
-                };
+                let is_there =
+                    |&(_, k): &(usize, usize)| self.kinds[k].only() == Some(Kinds::GPU_POOL);
                 for &k in body.iter().filter(|_| !pairs.iter().any(is_there)) {
                     if !inside[k] {
                         inside[k..self.scoped.ends[k]].fill(true);

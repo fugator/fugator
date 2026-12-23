@@ -268,7 +268,7 @@ fn answer(project: &Project, ticks: usize) -> Answer {
         size: SIZE,
         limit: None,
     };
-    rehearse(project, rehearsal, in_short, None).unwrap()
+    rehearse(project, rehearsal, None, in_short, None).unwrap()
 }
 
 /// A command says what the run says: the same findings, each in its line, and a value for each tick.
@@ -313,7 +313,7 @@ fn a_rehearsal_ends_when_its_time_is_over() {
                 size: SIZE,
                 limit: Some(Duration::from_secs(limit)),
             };
-            let limited = rehearse(&project, rehearsal, in_short, None).unwrap();
+            let limited = rehearse(&project, rehearsal, None, in_short, None).unwrap();
             let shorter = answer(&project, if limit == 0 { 1 } else { ticks });
             assert_eq!(limited.findings, shorter.findings);
             assert_eq!(limited.ticks, shorter.ticks);

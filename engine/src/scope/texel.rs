@@ -85,8 +85,7 @@ impl Scoped {
                 | Declared::Vector(_)
                 | Declared::Untyped => {}
                 Declared::Id if by != Holder::Raster => {}
-                Declared::Unit | Declared::Duration | Declared::ShowTime
-                    if by == Holder::Pool => {}
+                Declared::Unit | Declared::Duration | Declared::ShowTime if by == Holder::Pool => {}
                 Declared::Named(of) => {
                     if !met.insert(*of) {
                         continue;

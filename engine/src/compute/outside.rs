@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use super::held::{Held, What, number_of};
 use super::kernel::{Builder, STEPS};
-use super::loops;
+use super::{Walk, loops};
 use crate::check::FromOutside;
 use crate::column::{Data, Extent, Lists, Names, Raster};
 use crate::identity::Id;
@@ -64,6 +64,26 @@ pub(super) enum Shape {
     Record(Rc<Names>, Vec<Shape>),
     /// The number of the case, and for each case its payload.
     Case(Rc<Names>, usize, Vec<(usize, Vec<Shape>)>),
+}
+
+impl Walk<'_, '_, '_> {
+    /// The number of a stranger: they come behind the nodes of the text.
+    fn stranger(&self, word: &Rc<str>) -> usize {
+        let mut strangers = self.strangers.borrow_mut();
+        let known = strangers.iter().position(|stranger| stranger == word);
+        let place = known.unwrap_or_else(|| {
+            strangers.push(Rc::clone(word));
+            strangers.len() - 1
+        });
+        self.tree.nodes().len() + place
+    }
+
+    /// The strangers that are known by now, each with its number.
+    pub(super) fn strangers(&self) -> Vec<(usize, Rc<str>)> {
+        let strangers = self.strangers.borrow();
+        let first = self.tree.nodes().len();
+        (first..).zip(strangers.iter().cloned()).collect()
+    }
 }
 
 impl<'t> Builder<'_, 't, '_, '_> {
@@ -132,18 +152,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Data::Float(values) => Scalar::Float(values[lane]),
             Data::Bool(values) => Scalar::Bool(values[lane]),
             // By the place where it stands first in the text: two are equal where that is the same
-            // one. One that stands there no more, since a swap, comes behind the text.
+            // one. A stranger comes behind the text.
             Data::Keyword(words) => {
                 let word = &words[lane];
                 let first = self.keywords().find(|(_, text)| **text == **word);
-                let number = first.map(|(place, _)| place).unwrap_or_else(|| {
-                    let known = self.strangers.iter().position(|stranger| stranger == word);
-                    self.walk.tree.nodes().len()
-                        + known.unwrap_or_else(|| {
-                            self.strangers.push(Rc::clone(word));
-                            self.strangers.len() - 1
-                        })
-                });
+                let number = first.map(|(place, _)| place);
+                let number = number.unwrap_or_else(|| self.walk.stranger(word));
                 return Some((What::Keyword, number_of(number)));
             }
             _ => return None,
@@ -412,7 +426,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Declared::Id => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
                 let word = self.keywords().next().map(|(_, word)| word.into());
-                match word.or_else(|| self.strangers.first().cloned()) {
+                match word.or_else(|| self.walk.strangers.borrow().first().cloned()) {
                     Some(word) => Data::Keyword(vec![word]),
                     None => return Ok(None),
                 }

@@ -66,7 +66,7 @@ pub(crate) enum What {
     /// A `true` that is only a place, of which a note says which lanes need it.
     Mark,
     /// The last step: the values of these are the results, and what the notes give.
-    Give(Vec<usize>, Vec<Note>),
+    Give(Vec<usize>, Vec<Note>, Vec<usize>),
 }
 
 impl Kernel {
@@ -144,8 +144,9 @@ impl Kernel {
                 kernel::Step::Mark => {
                     of.push(What::Mark, Kind::Bool);
                 }
-                kernel::Step::Give(values, notes) => {
-                    of.push(What::Give(values.clone(), notes.clone()), Kind::Bool);
+                kernel::Step::Give(values, notes, asked) => {
+                    let give = What::Give(values.clone(), notes.clone(), asked.clone());
+                    of.push(give, Kind::Bool);
                 }
             }
         }
@@ -175,7 +176,7 @@ impl Kernel {
     /// The results, each with its type; none for a kernel without a step.
     pub(crate) fn results(&self) -> Vec<(Gives, Kind)> {
         let results = match self.steps.last() {
-            Some((What::Give(steps, notes), _)) => {
+            Some((What::Give(steps, notes, _), _)) => {
                 let steps = steps.iter().map(|&k| Gives::Of(k));
                 let notes = notes.iter().flat_map(|note| {
                     let given = note.gives.iter().map(|&k| Gives::Where(note.mark, k));
@@ -194,6 +195,14 @@ impl Kernel {
             .map(|of| (kind(&of), of))
             .map(|(kind, of)| (of, kind))
             .collect()
+    }
+
+    /// The marks of which it says whether any lane needs them.
+    pub(crate) fn asks(&self) -> &[usize] {
+        match self.steps.last() {
+            Some((What::Give(.., asked), _)) => asked,
+            _ => &[],
+        }
     }
 
     fn push(&mut self, what: What, kind: Kind) -> Step {

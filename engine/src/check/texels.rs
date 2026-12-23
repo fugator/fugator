@@ -46,7 +46,9 @@ impl Checker<'_, '_> {
 
     /// Those of which it is open whether they are rasters.
     pub(super) fn open_shapes(&self, args: &[Type]) -> Vec<u32> {
-        let open = args.iter().filter(|&&of| self.types.shape(of) == Shape::Open);
+        let open = args
+            .iter()
+            .filter(|&&of| self.types.shape(of) == Shape::Open);
         open.filter_map(|&of| self.types.root(of)).collect()
     }
 
@@ -71,11 +73,7 @@ impl Checker<'_, '_> {
 
     /// A call is lifted only where it takes and gives texel types alone (RASTER-31): a raster beside a value of
     /// another type is wrong.
-    pub(super) fn only_beside_texels(
-        &mut self,
-        args: &[(Type, usize)],
-        values: Vec<Type>,
-    ) {
+    pub(super) fn only_beside_texels(&mut self, args: &[(Type, usize)], values: Vec<Type>) {
         let mut shapes = args.iter().map(|&(of, _)| self.types.shape(of));
         if !shapes.all(|of| of == Shape::One) {
             let args = args.to_vec();

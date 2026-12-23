@@ -104,6 +104,46 @@ fn a_swap_finds_what_the_elements_computed() {
     }
 }
 
+/// The same for what was computed on the way to a start value that an element read (PORT-05), so that
+/// the changed body goes on or the engine stops as without a device; and nothing of it where a branch
+/// that no element takes reads the port.
+#[test]
+fn a_swap_finds_what_a_start_value_computed() {
+    let mut outcomes = [0, 0];
+    for start in [
+        "(if (< 1 2) 3 4)",
+        "(low 3)",
+        "(match (if (< t 9) (A) (B)) ((A) 3) ((B) 4))",
+        "(control w :init (if (< 1 2) 3 4))",
+    ] {
+        for body in [
+            "(same (control v :init START))",
+            "(if (< x 9) x (same (control v :init START)))",
+            "(if (< x 1) x (same (control v :init START)))",
+            // A message is there before the first element, so no one reads the start value.
+            "(same (port i n :init START))",
+        ] {
+            let version = |body: &str| {
+                format!(
+                    "(defenum E (A) (B)) (Control v) (Control w)
+                     (defisland i :tick 60 :out [(n Int)] (send 1 -> n))
+                     (defop low [(k Int)] -> Int (if (< k 1) 5 k)) (defop same [(k Int)] -> Int k)
+                     (let [t (+ (prev t 0) 1)]
+                       (for-each [x (append (pool Int :capacity 2) (if (< t 3) [] [0 1]))] {body}))"
+                )
+            };
+            let before = version(&body.replace("START", start));
+            let text = format!("{before}\n;; === swap 4\n{}", version("(+ x 7)"));
+            let (with, kernels) = on_a_device(&text, 6);
+            let outcome = run(&Program::new(&text), &Recording::ticks(6));
+            assert_eq!(with, shown(&outcome), "{text}");
+            assert!(!kernels.is_empty(), "{text}");
+            outcomes[usize::from(matches!(outcome, Outcome::Values { .. }))] += 1;
+        }
+    }
+    assert!(!outcomes.contains(&0), "some stop and some go on");
+}
+
 /// ENTER-01: that some body read whether it was entered, or made a function that might, is known after a
 /// kernel too.
 #[test]
@@ -247,22 +287,25 @@ fn what_a_kernel_has_not_told_stops_a_swap() {
     }
 }
 
-/// ADR-0054 sentence 2: so does the `hash` of a keyword while a cell still holds one that a swap took out
-/// of the text, though an option there has its name.
+/// RAND-05: the `hash` of a keyword is the same as without a device, also while a cell still holds one that
+/// a swap took out of the text, though an option there has its name, and where a loop meets that one only
+/// after it has mixed others.
 #[test]
-fn the_hash_of_a_keyword_stops_after_another_went() {
-    let version = |name: &str| {
+fn the_hash_of_a_keyword_goes_on_after_another_went() {
+    let version = |name: &str, hash: &str| {
         format!(
             "(let [t (+ (prev t 0) 1) xs (pool Int :capacity 2 :init (fn [i] i))]
-               (for-each [x xs] (let [k (if (= (mod (+ t x) 3) 0) {name} :high)] (hash (prev k :mid) 1))))"
+               (for-each [x xs] (let [k (if (= (mod (+ t x) 3) 0) {name} :high) old (prev k :mid)] {hash})))"
         )
     };
-    for name in [":low", ":init"] {
-        let text = version(name);
-        assert_eq!(on_a_device(&text, 6).0, without(&text, 6), "{text}");
-        let text = format!("{text}\n;; === swap 2\n{}", version(":deep"));
-        without(&text, 6);
-        let (outcome, _) = on_a_device(&text, 6);
-        assert!(outcome.contains("GPU body without a kernel"), "{outcome}");
+    let in_a_loop = "(let [from :mid]
+        (hash (fold from (range 9) (fn [q i] (if (< (hash-float q x i) 0.7) old from)))))";
+    for hash in ["(hash old 1)", in_a_loop] {
+        for name in [":low", ":init"] {
+            let text = version(name, hash);
+            assert_eq!(on_a_device(&text, 6).0, without(&text, 6), "{text}");
+            let text = format!("{text}\n;; === swap 2\n{}", version(":deep", hash));
+            assert_eq!(on_a_device(&text, 6).0, without(&text, 6), "{text}");
+        }
     }
 }

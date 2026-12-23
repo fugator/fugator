@@ -78,10 +78,9 @@ impl Scoped {
             | Declared::Vector(_) => Equality::Has,
             Declared::Named(of) => self.equalities[*of],
             // IFACE-12, FN-27.
-            Declared::Unit
-            | Declared::Function(_)
-            | Declared::Events(_)
-            | Declared::Raster(..) => Equality::Lacks,
+            Declared::Unit | Declared::Function(_) | Declared::Events(_) | Declared::Raster(..) => {
+                Equality::Lacks
+            }
             // What `=` does at a type variable, NR-95 asks.
             Declared::Untyped | Declared::Variable(_) => Equality::Unknown,
             Declared::List(_) => Equality::OfTheLibrary,

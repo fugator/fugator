@@ -93,7 +93,9 @@ impl Builder<'_, '_, '_, '_> {
         });
         let last = all.len() - 1;
         let kernel = Kernel {
-            steps: steps.chain([Step::Give(vec![last], Vec::new())]).collect(),
+            steps: steps
+                .chain([Step::Give(vec![last], Vec::new(), Vec::new())])
+                .collect(),
         };
         let rasters = self.rasters.iter().map(|of| Raster {
             sides: of.size.sides(),
@@ -104,7 +106,7 @@ impl Builder<'_, '_, '_, '_> {
             rasters: &rasters.collect::<Vec<_>>(),
         };
         let mut traced = kernel.trace(&[1, 1], outside, 0..1);
-        (!traced.not_finite[0]).then_some(Data::of_a_kernel(traced.texels.pop()?))
+        (!traced.not_finite[0]).then_some(Data::of_a_kernel(traced.given.texels.pop()?))
     }
 
     /// The value of all texels, as a column of one lane, where it is the same in all of them; none where
@@ -121,7 +123,7 @@ impl Builder<'_, '_, '_, '_> {
         let parts = leaves.iter().map(|&leaf| self.known(leaf).map(Rc::new));
         let parts = parts.collect::<Option<Vec<_>>>().ok_or(NO_KERNEL)?;
         let parts = &mut parts.into_iter();
-        Ok(Some(self.walk.data_of(held, &self.strangers, parts, 1)))
+        Ok(Some(self.walk.data_of(held, parts, 1)))
     }
 
     /// Whether a mark was made on the way to this value.
@@ -212,20 +214,17 @@ impl Builder<'_, '_, '_, '_> {
             }
             What::Keyword => {
                 let word = value.step.expect("a value has a step");
-                if let Some(text) = self.stranger(word) {
-                    let same = Held::the_same(Data::Keyword(vec![text]));
-                    return self.mixed(hash, &same);
-                }
-                // One of those that stand in the text. Of one from outside that is known.
-                self.looks_up |= !matches!(self.steps[word], Step::Outside(_));
+                // One of those that stand in the text, or of the strangers.
                 let mut all = BTreeSet::new();
                 let mut mixed = None;
-                let keywords: Vec<(usize, &str)> = self.keywords().collect();
+                let keywords = self.keywords().map(|(first, text)| (first, text.into()));
+                let mut keywords: Vec<(usize, Rc<str>)> = keywords.collect();
+                keywords.extend(self.walk.strangers());
                 for (first, text) in keywords {
-                    if !all.insert(text) {
-                        continue;
-                    }
-                    let here = self.mixed_with(hash, text)?;
+                    let here = match all.insert(Rc::clone(&text)) {
+                        true => self.mixed_with(hash, &text)?,
+                        false => continue,
+                    };
                     mixed = Some(match mixed {
                         None => here,
                         Some(others) => {
@@ -244,20 +243,7 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
-    /// The keyword that this step gives in all texels, if it does not stand in the text.
-    fn stranger(&self, step: usize) -> Option<Rc<str>> {
-        let Step::Outside(value) = self.steps[step] else {
-            return None;
-        };
-        let Scalar::Int(number) = self.outside_of(value) else {
-            return None;
-        };
-        let number = usize::try_from(number).ok()?;
-        let stranger = number.checked_sub(self.walk.tree.nodes().len())?;
-        self.strangers.get(stranger).cloned()
-    }
-
-    /// The same after a keyword that stands in the text.
+    /// The same after a keyword.
     fn mixed_with(&mut self, hash: usize, text: &str) -> Result<usize, &'static str> {
         let mut hash = hash;
         for word in words(&Value::Keyword(text.into())) {
