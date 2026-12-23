@@ -402,9 +402,6 @@ def no_raster_among(original):
     def evaluate_append(node, env, run):
         value = original(node, env, run)
         elements = [v for v in (value.places if isinstance(value, Pool) else value) if v is not EMPTY]
-        for v in elements:
-            if isinstance(v, Raster):
-                known_texels(v, f'append in Zeile {node.line}')
         if any(isinstance(v, Raster) for v in elements):
             if isinstance(value, Pool) or not all(isinstance(v, Raster) and v.size == elements[0].size for v in elements):
                 not_modelled('raster-signatures', f'append in Zeile {node.line}: ein Raster neben einem anderen Element')
@@ -1094,12 +1091,20 @@ Beim Rechnen hält es an, wo ein Wert ankommt, den ein Typ verböte:
 (append [(generate (rel 1.0) (fn [p] 1))] [(generate (rel 1.0) (fn [p] 1.0))])
 ```
 
-Ein Raster aus `Vec2` neben einem aus `Vec3`, wie `draw` sie in einem Record geben kann ([[DRAW-38]]). Das Modell hält hier schon, weil es die Texel eines Rasters aus Vektoren nicht liest (`known_texels` oben); an den Texeln allein sähe es die beiden nicht auseinander:
+Ein Raster aus `Vec2` neben einem aus `Vec3`, wie `draw` sie in einem Record geben kann ([[DRAW-38]]). Ihre Texel haben zwei Typen:
 
 ```fuga clean open=raster-signatures size=1x1
 (defrecord Lage (a Vec2) (b Vec3))
 (let [d (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :replace :fragment (fn [f i] (Lage :a (vec2 1.0 0.0) :b (vec3 1.0 0.0 0.0))))]
   (append [d.a] [d.b]))
+```
+
+Zwei Raster einer Größe, deren Texel von einem Typ sind, stehen in einer Liste, auch wenn es Vektoren sind:
+
+```fuga clean value=2 size=1x1
+(defrecord Lage (a Vec2) (b Vec3))
+(let [d (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :replace :fragment (fn [f i] (Lage :a (vec2 1.0 0.0) :b (vec3 1.0 0.0 0.0))))]
+  (count (append [d.a] [d.a])))
 ```
 
 ```fuga clean open=raster-signatures size=2x1
