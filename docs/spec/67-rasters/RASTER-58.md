@@ -58,11 +58,10 @@ Im Modell hat ein Lauf eine Bezugsgröße; eine andere Größe entsteht hier, we
 ```python
 def resized(r, size):
     """A raster from a cell at another size of the same dimensions: each texel of the new size reads the old value at its
-    place p.uv, a Float with the filter, any other texel with :filter :nearest (resized_nearest, RASTER-71), both with
-    :clamp. When this happens, RASTER-76 and RASTER-77 say (held_anew)."""
-    if isinstance(r.texels[0], float):
-        return Raster(size, tuple(sampled(r, uv, ':clamp') for uv in uv_places(size)))
-    return resized_nearest(r, size)
+    place p.uv, a Float with the filter, any other number, Bool or enum with :filter :nearest (resized_nearest,
+    RASTER-71), both with :clamp. When this happens, RASTER-76 and RASTER-77 say (held_anew)."""
+    return raster(size, [by_parts(lambda mixed, near: mixed if isinstance(mixed, float) else near, sampled(r, uv, ':clamp'), near)
+                         for uv, near in zip(uv_places(size), resized_nearest(r, size).texels)])
 
 
 def uv_places(size):

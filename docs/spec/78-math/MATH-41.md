@@ -63,5 +63,5 @@ def hue_turned(c, k):
 
 @form('shift-hue')
 def eval_shift_hue(node, env, run):
-    return hue_turned(*library_values('shift-hue', node, env, run))
+    return hue_turned(*library_values(node, env, run))
 ```

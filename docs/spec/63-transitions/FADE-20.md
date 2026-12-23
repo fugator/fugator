@@ -31,17 +31,8 @@ Mit `1.0` und `2.0` gibt es Werte ([[FADE-19]]). Über einem Raster kennt nur di
 ## Modell
 
 ```python
-def over_raster(typ, node, t):
-    """Over a raster only the library knows lerp."""
-    def raster():
-        if is_raster(seen(typ, t)):
-            leave_open(t.facts, 'library', f'lerp über einem Raster in Zeile {node.line}')
-    t.known(typ, raster)
-
-
 def lerped(typ, node, t):
-    """The type has an instance of Lerp (N19, through :where as IFACE-03 says); over a raster only the library knows lerp."""
-    over_raster(typ, node, t)
+    """The type has an instance of Lerp (N19, through :where as IFACE-03 says)."""
     for need in WHERE:
         need('Lerp', typ, node, t)
 ```

@@ -343,8 +343,8 @@ DECLARE.append(contains_itself)
 FIELD_TYPES.append(field_type)
 KEYS.append(enum_key)
 EQUALITY.append(enum_equality)
-POOLED.append(lambda typ, t: fields_in(typ, t) is not None)
-POOLED.append(lambda typ, t: is_enum(typ, t) and not any(enum_payloads(typ, t)))     # a texel type (RASTER-31)
+RECORDS.append(lambda typ, t: fields_in(typ, t) is not None)
+RECORDS.append(lambda typ, t: is_enum(typ, t) and not any(enum_payloads(typ, t)))
 PARTS.append(lambda typ, t: (list(fields_in(typ, t).values()) if fields_in(typ, t) is not None
                              else enum_payloads(typ, t) if is_enum(typ, t) else None))
 ```
@@ -440,7 +440,7 @@ def type_with(node, t):
             values.append((a, args[k], type_of(a, t)))
 
     def check():
-        whole = seen(got, t)
+        whole = t.one_texel(got, args[0], 'with')
         if whole == ANY:
             for a, word, typ in values:
                 unify(ANY, typ, t.trail)                  # what meets a type only the library knows is fixed by nothing else
@@ -528,8 +528,6 @@ class Builder:
     fields: tuple         # the names of the fields of a record; None for a case
 
     def __call__(self, args, run, call):
-        for check in BUILDING:
-            check(self.name, args, call)
         if self.fields is None:
             return Case(self.name, tuple(args))
         given = {k.text[1:]: v for k, v in zip(args[::2], args[1::2])}

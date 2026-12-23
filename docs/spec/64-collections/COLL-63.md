@@ -59,6 +59,5 @@ Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `rast
 ```python
 def bound(n):
     """A bound below zero counts like zero: the n of bounded, :max and :capacity (COLL-63)."""
-    one_kind('eine Grenze', (n,), ('Int',))
     return max(n, 0)
 ```

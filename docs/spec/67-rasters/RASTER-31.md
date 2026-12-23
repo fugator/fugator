@@ -93,51 +93,22 @@ Vor [[ADR-0063]] stand hier dieses Beispiel mit `(Fn Float Float)` und hielt an 
 
 ```python
 class Lifted(Operator):
-    """A defop over numbers and Bool takes rasters as well: it computes texel by texel (Z2). Its arguments got their
-    types from the checker, but not where they are rasters (box raster-signatures): there the model looks at each
-    texel, and where it is not of the type of its parameter, it stops."""
+    """A defop that takes rasters as well: it computes texel by texel."""
 
     def __call__(self, args, run, call):
-        declared = {p.items[0].text: p.items[1].text for p in typed_params(self.node)}
-
-        def compute(values):
-            inst = instance(self.node, call)
-            for before in CALLING:                       # first, as at any call: a default may call the operator again (PURE-30)
-                before(inst, self.env)
-            for name, value in arguments(inst, values, self.env, run).items():
-                if kind(value) != declared[name]:
-                    not_modelled('raster-signatures', f'der Aufruf in Zeile {call.line} gibt {name} ein Texel {show_value(value)}')
-            return Operator.__call__(self, values, run, call)
-        return over_texels(args, compute, f'der Aufruf in Zeile {call.line}')
+        return over_texels(args, lambda values: Operator.__call__(self, values, run, call), f'der Aufruf in Zeile {call.line}')
 
 
-class NotLifted(Operator):
-    """Any other defop the model does not lift: one with a delegate is not lifted (the sentence); which finding a
-    raster gives there, and whether a record or an enum is a texel type there, the types of rasters say (box
-    raster-signatures)."""
-
-    def __call__(self, args, run, call):
-        if any(isinstance(a, Raster) for a in args):
-            not_modelled('raster-signatures', f'der Aufruf in Zeile {call.line} gibt einem Operator, den das Modell nicht liftet, ein Raster')
-        return Operator.__call__(self, args, run, call)
-
-
-def typed_params(node):
-    """The parameters of a defop, positional and named, each as (name type ...); none where they are not written so (DEFOP-01)."""
-    positional, named = param_parts(defop_parts(node)[1]) or ((), ())
-    return [*positional, *(p for _, p in named)]
-
-
-def liftable(node):
-    """Are the types of the parameters and of the result of the defop written as Int, Float or Bool?"""
-    types = [p.items[1] for p in typed_params(node)] + [defop_parts(node)[2]]
-    return all(is_name(x) and x.text in ('Int', 'Float', 'Bool') for x in types)
+@functools.lru_cache(maxsize=32)
+def texel_operators(trees):
+    """The names of the defops that are lifted."""
+    t = typing(gather(trees))
+    return {t.signatures[node.path].name for node, b in t.facts.notes.get('defops', []) if node.path in t.signatures and texel_operator(t.signatures[node.path], t)}
 
 
 def lifted_operators(trees, env):
-    for name, value in list(env.values.items()):
-        if type(value) is Operator:
-            env.values[name] = (Lifted if liftable(value.node) else NotLifted)(value.node, value.env)
+    for name in texel_operators(trees):
+        env.values[name] = Lifted(env.values[name].node, env.values[name].env)
 
 
 DEFINED.append(lifted_operators)

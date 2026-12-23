@@ -39,6 +39,5 @@ list_signature('take', [LIST_T, INT], LIST_T)
 @form('take')
 def eval_take(node, env, run):
     xs, n = [evaluate(a, env, run) for a in node.items[1:]]
-    one_kind('take', (n,), ('Int',))
     return Items(elements(xs, node)[:max(n, 0)])
 ```

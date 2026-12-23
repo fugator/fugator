@@ -37,6 +37,6 @@ fixed_name('rotate', (VEC2, FLOAT), VEC2)
 
 @form('rotate')
 def eval_rotate(node, env, run):
-    v, a = library_values('rotate', node, env, run)
+    v, a = library_values(node, env, run)
     bits_open('cos', node, a)
 ```

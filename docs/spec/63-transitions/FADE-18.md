@@ -70,12 +70,10 @@ def scan_lerp(node, scope, owner, facts):
 
 @typer('lerp')
 def type_lerp(node, t):
-    result = call_with(LERP, node, t)
-    over_raster(result, node, t)
-    return result
+    return call_method(LERP, node, t)
 
 
 @form('lerp')
 def eval_lerp(node, env, run):
-    return lerp(*[evaluate(item, env, run) for item in node.items[1:]])
+    return OVER_TEXELS[0]([evaluate(item, env, run) for item in node.items[1:]], lambda values: lerp(*values), 'lerp')
 ```

@@ -61,10 +61,10 @@ Was `sum` über eine leere Sammlung ergibt, steht in [[COLL-52]], was `count` er
 ```python
 @form('any')
 def eval_any(node, env, run):
-    return any([truth(v, f'any in Zeile {node.line}') for v in aggregated(node, env, run)[0]])
+    return any([v for v in aggregated(node, env, run)[0]])
 
 
 @form('all')
 def eval_all(node, env, run):
-    return all([truth(v, f'all in Zeile {node.line}') for v in aggregated(node, env, run)[0]])
+    return all([v for v in aggregated(node, env, run)[0]])
 ```

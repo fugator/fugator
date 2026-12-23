@@ -84,39 +84,15 @@ Ist der Delegate nicht als `fn` geschrieben, ist das `E-FORM-03` ([[FORM-01]]), 
 ```python
 @rule('GPU-40')
 def filter_over_whole_texels(facts):
+    t = typing(facts)
     for node in facts.notes.get('sample', []):
-        if ':filter' not in call_parts(node)[1] and kind_shown(node.items[1], facts) in (int, bool):
+        r = final_type(call_parts(node)[0][0], t)
+        if ':filter' not in call_parts(node)[1] and shape(r) and unmixed(r.args[0], t):
             yield Finding('E-GPU-14', node.line, 'sample mit Filter über Int, Bool oder Enum; texel oder :filter :nearest')
 
 
-def kind_shown(node, facts, seen=()):
-    """The kind of a value, or of the texels of a raster, where the text shows it; None where it does not."""
-    if node.path in seen:
-        return None
-    seen += (node.path,)
-    if is_number(node):
-        return float if '.' in node.text else int
-    if is_bool(node):
-        return bool
-    if begins_with_name(node):
-        return int if node.text.split('.')[1] in ('px', 'size') else None
-    if is_name(node):
-        e = bound_expression(node, facts)
-        return None if e is None else kind_shown(e, facts, seen)
-    head = built_in(node, facts)
-    args = node.items[1:] if is_call(node) else ()
-    if head in ('<', '=', 'not'):
-        return bool
-    if head == 'generate' and len(args) == 2 and built_in(args[1], facts) == 'fn' and fn_parts(args[1]) is not None:
-        return kind_shown(fn_parts(args[1])[1][-1], facts, seen)
-    if head in ('if', 'select'):
-        args = args[1:]
-    if head == 'prev':
-        args = args[1:]
-    if head == 'let':
-        parts = let_parts(node)
-        args = () if parts is None else (parts[2][-1],)
-    if head in OPERATORS or head in ('if', 'select', 'prev', 'let'):
-        return next((k for k in (kind_shown(a, facts, seen) for a in args) if k is not None), None)
-    return None
+def unmixed(typ, t):
+    """A texel that no filter mixes: an Int, a Bool, an enum, a vector of Int or a record with one of them (RASTER-08)."""
+    parts = fields_in(typ, t)
+    return typ in (INT, BOOL, Con('IVec2'), Con('IVec3')) or is_enum(typ, t) or parts is not None and any(unmixed(resolved(p), t) for p in parts.values())
 ```

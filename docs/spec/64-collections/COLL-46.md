@@ -55,22 +55,10 @@ def with_delegate(node):
             and args[1].items[0].text == 'fn')
 
 
-def over_collection(node, facts):
-    """Does the aggregate get a collection or a raster? The text or the type shows it; where neither does, the model
-    stops."""
-    arg = call_parts(node)[0][0]
-    typ = resolved(typing(facts).types.get(arg.path, ANY))
-    if (collection_kind(arg, facts) is None and not any(takes(arg, facts) for takes in AGGREGATED)
-            and not (isinstance(typ, Con) and typ.name in ('List', 'Pool'))):
-        not_modelled('raster-signatures', f'ein Aggregat in Zeile {node.line} über etwas, das weder Sammlung noch Raster sein muss')
-    return True
-
-
 @rule('COLL-46')
 def aggregate_with_delegate(facts):
     for node in facts.notes.get('operations', []):
-        with place(facts):
-            if with_delegate(node) and over_collection(node, facts):
-                yield Finding('E-SAMMLUNG-07', node.line, f'{node.items[0].text} nimmt genau eine Sammlung und keinen Delegate; for-each davor')
+        if with_delegate(node):
+            yield Finding('E-SAMMLUNG-07', node.line, f'{node.items[0].text} nimmt genau eine Sammlung und keinen Delegate; for-each davor')
     yield from typed_findings(facts, 'E-SAMMLUNG-07')
 ```

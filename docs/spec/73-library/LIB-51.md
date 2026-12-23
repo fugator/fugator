@@ -47,7 +47,6 @@ list_signature('take-last', [LIST_T, INT], LIST_T)
 @form('take-last')
 def eval_take_last(node, env, run):
     xs, n = [evaluate(a, env, run) for a in node.items[1:]]
-    one_kind('take-last', (n,), ('Int',))
     found = elements(xs, node)
     return Items(found[len(found) - n:] if 0 < n < len(found) else found if n > 0 else [])
 ```

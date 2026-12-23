@@ -83,7 +83,7 @@ def type_dot(node, t):
 
 
 def dot_type(args, node, t):
-    if any_of('dot', args, node, t):
+    if any_of(args, t):
         return ANY
     if wrong_ones(args, node, t, lambda k, x: x in (VEC2, VEC3, IVEC2, IVEC3)):
         return ANY
@@ -92,8 +92,6 @@ def dot_type(args, node, t):
 
 
 def dot(a, b):
-    if components(a) is None or components(b) is None:      # the type of p in a delegate the checker does not know
-        not_modelled('raster-signatures', f'dot mit {show_value(a)} und {show_value(b)}')
     products = [BASE['*'](x, y) for x, y in zip(components(a), components(b))]
     total = products[0]
     for p in products[1:]:
@@ -103,7 +101,7 @@ def dot(a, b):
 
 @form('dot')
 def eval_dot(node, env, run):
-    return dot(*library_values('dot', node, env, run))
+    return dot(*library_values(node, env, run))
 
 
 def float_vector(head, node, t, count):
@@ -112,7 +110,7 @@ def float_vector(head, node, t, count):
 
 
 def vector_type(head, args, node, t):
-    if any_of(head, args, node, t):
+    if any_of(args, t):
         return ANY
     if wrong_ones(args, node, t, lambda k, x: x in (VEC2, VEC3)):
         return ANY

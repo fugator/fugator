@@ -78,10 +78,8 @@ def type_limit_length(node, t):
 
 @form('limit-length')
 def eval_limit_length(node, env, run):
-    v, m = library_values('limit-length', node, env, run)
-    if type_seen(v) not in ('Vec2', 'Vec3'):             # such as p.px, whose type the checker does not know
-        not_modelled('raster-signatures', f'limit-length mit {show_value(v)} in Zeile {node.line}')
-    m, n = not_below_zero(a_number(m, 'limit-length', node)), length(v)
+    v, m = library_values(node, env, run)
+    m, n = not_below_zero(m), length(v)
     if not n > m:
         return v
     return like(v, [f_times(f_over(c, n), m) for c in components(v)])

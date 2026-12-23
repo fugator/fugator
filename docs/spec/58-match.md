@@ -127,7 +127,6 @@ def type_match(node, t):
         names = iter(range(len(pattern_names(pattern))))
         pattern_type(pattern, got, place, names, t)
         fit = t.expect(result, type_of(expression, t), expression, 'die Zweige des match') and fit
-    t.unknown_beside([e for _, e in branches], node.line, 'die Zweige des match')
     t.known(got, lambda: covered(node, got, t))
     return no_function(result, node, t) if fit else ANY   # where the branches do not fit, only that (TYPE-25)
 

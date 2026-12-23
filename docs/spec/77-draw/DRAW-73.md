@@ -66,7 +66,7 @@ def type_fit(node, t):
 def eval_fit(node, env, run):
     (xs,), options = call_parts(node)
     vertices, e = elements(evaluate(xs, env, run), node), evaluate(options[':tolerance'], env, run)
-    return Curve(tuple(fitted(vertices, a_number(e, ':tolerance', node))))
+    return Curve(tuple(fitted(vertices, e)))
 
 
 def fitted(xs, e):

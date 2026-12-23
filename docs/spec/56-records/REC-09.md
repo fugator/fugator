@@ -57,9 +57,6 @@ Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[
 @form('with')
 def eval_with(node, env, run):
     r = evaluate(node.items[1], env, run)
-    one_kind('with', (r,), ('Record',))
     new = {k.text[1:]: evaluate(v, env, run) for k, v in zip(node.items[2::2], node.items[3::2])}
-    for check in BUILDING:
-        check(r.name, new.values(), node)
     return Record(r.name, tuple((f, new.get(f, v)) for f, v in r.fields))
 ```

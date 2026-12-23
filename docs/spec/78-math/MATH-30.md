@@ -66,11 +66,11 @@ Ein Raster ohne Ort gibt es nicht: `:scale` ist kein Parameter ([[DEFOP-34]]). 2
 @typer('noise2', 'noise3')
 def type_noise(node, t):
     head = node.items[0].text
-    return always(head, named_types(head, node, t, WANTED[head], {':seed': INT}), t)
+    return always(head, named_types(head, node, t, NOISES[head], {':seed': INT}), t)
 
 
 ALWAYS.update({'noise2': FLOAT, 'noise3': FLOAT})
-WANTED.update({'noise2': (VEC2,), 'noise3': (VEC3,)})
+NOISES = {'noise2': (VEC2,), 'noise3': (VEC3,)}
 
 
 @form('noise2')

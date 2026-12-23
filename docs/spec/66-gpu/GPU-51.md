@@ -61,13 +61,9 @@ Auch wo der Lauf das `readback` nie erreicht:
 ```python
 def back(value, node):
     """What a readback gives for what g gave: the texel of a value with no dimension (GPU-51)."""
-    if isinstance(value, Raster) and not value.size:
-        return value.texels[0]
-    if isinstance(value, Raster) and len(value.size) == 2:
-        not_modelled('library', f'readback in Zeile {node.line} gibt ein Image')
-    if isinstance(value, Raster) or isinstance(value, Pool) and value.gpu:
-        open_question('NR-78', f'readback in Zeile {node.line} liest ein Volumen oder einen Pool zurück')
-    not_modelled('raster-signatures', f'readback in Zeile {node.line} bekommt einen Wert der CPU, {show_value(value)}')
+    if not isinstance(value, Raster):
+        open_question('NR-78', f'readback in Zeile {node.line} liest einen Pool zurück')
+    return value.texels[0]
 
 
 @rule('GPU-51')

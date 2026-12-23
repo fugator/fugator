@@ -60,7 +60,5 @@ def type_pose(node, t):
 @form('pose')
 def eval_pose(node, env, run):
     given = {word[1:]: evaluate(value, env, run) for word, value in call_parts(node)[1].items()}
-    for check in BUILDING:
-        check('pose', given.values(), node)
     return Record('Pose', tuple((name, given[name] if name in given else UNPOSED[name]) for name in LIBRARY_RECORDS['Pose']))
 ```

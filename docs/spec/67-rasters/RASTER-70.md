@@ -53,25 +53,7 @@ def scanning_resize(original):
     return scan_prev
 
 
-def holds_raster(value):
-    """Does a raster lie in the value: the value itself, an item of a list or a field of a record?"""
-    if isinstance(value, Raster):
-        return True
-    if isinstance(value, Items):
-        return any(holds_raster(v) for v in value)
-    return any(holds_raster(v) for _, v in getattr(value, 'fields', ()))
-
-
-def evaluating_resize(original):
-    def eval_prev(node, env, run):
-        value = original(without_resize(node), env, run)
-        if without_resize(node) is not node and not holds_raster(value):
-            not_modelled('raster-signatures', f'prev in Zeile {node.line} mit :resize über {show_value(value)}: dass in der Zelle kein Raster liegt, sah der Prüfer nicht')
-        return value
-    return eval_prev
-
-
 SCANNERS['prev'] = scanning_resize(SCANNERS['prev'])
 TYPERS['prev'] = (lambda original: lambda node, t: original(without_resize(node), t))(TYPERS['prev'])
-FORMS['prev'] = evaluating_resize(FORMS['prev'])
+FORMS['prev'] = (lambda original: lambda node, env, run: original(without_resize(node), env, run))(FORMS['prev'])
 ```

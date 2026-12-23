@@ -82,22 +82,19 @@ Steht der Pool in einer Form, die nicht so geschrieben ist, hat sie ihren Befund
 ```python
 @rule('GPU-33')
 def id_on_the_gpu(facts):
-    """A field of type Id in the element of a pool on the GPU, also in a record that is a field of it. An Id itself and
-    a Unit, also in a field, are no texel types the model knows (box texel-types)."""
+    """A field of type Id in the element of a pool on the GPU, also in a record that is a field of it. An Id itself is no
+    texel type (GPU-75)."""
     t = typing(facts)
     for node in facts.notes.get('operations', []):
-        if node.items[0].text == 'pool' and kinds_of(node, facts) == {'gpu-pool'}:
-            whole = resolved(t.types.get(node.path, ANY))                           # in a form not written so it has no type
-            element = resolved(whole.args[0]) if whole.name == 'Pool' else None     # type_pool gives a Pool or ANY
-            if element in (ID, UNIT_TYPE) or field_typed(element, UNIT_TYPE, t, ()):
-                leave_open(facts, 'texel-types', f'ein Pool aus {show_type(element)} auf der GPU in Zeile {node.line}')
-            if field_typed(element, ID, t, ()):
+        if node.items[0].text == 'pool' and collection_kind(node, facts) == 'gpu-pool':
+            whole = final_type(node, t)                                             # in a form not written so it has no type
+            if whole.name == 'Pool' and field_typed(resolved(whole.args[0]), ID, t, ()):    # type_pool gives a Pool or ANY
                 yield Finding('E-GPU-08', node.line, 'ein Feld vom Typ Id im Element eines GPU-Pools; :domain :cpu')
 
 
 def field_typed(typ, wanted, t, met):
-    """Has the record a field of this type, also in a record in a field? A pool carries a record by its parts (POOLED)."""
-    if not isinstance(typ, Con) or typ.name in met or not any(carried(typ, t) for carried in POOLED):
+    """Has the record a field of this type, also in a record in a field?"""
+    if not isinstance(typ, Con) or typ.name in met or not any(record(typ, t) for record in RECORDS):
         return False
     fields = [resolved(f) for parts in PARTS for f in parts(typ, t) or ()]
     return wanted in fields or any(field_typed(f, wanted, t, (*met, typ.name)) for f in fields)

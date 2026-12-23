@@ -37,7 +37,7 @@ fixed_name('log', (FLOAT,), FLOAT)
 
 @form('log')
 def eval_log(node, env, run):
-    args = library_values('log', node, env, run)
+    args = library_values(node, env, run)
     nan_outside('log', node, args)
     log_of_zero(node, *args)
     bits_open('log', node, *args)

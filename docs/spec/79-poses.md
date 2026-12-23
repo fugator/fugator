@@ -49,36 +49,9 @@ def pose_value(pos, rot, scale):
     return Record('Pose', (('pos', Vector(pos)), ('rot', quat_value(rot)), ('scale', scale)))
 
 
-TAKES = {}                # head -> what each argument of a name of this chapter must be: a type, or several in a tuple
-
-
-def of_type(v, want):
-    """Is v a value of this type, with all its fields: a Float, a vector of Floats, a camera or a record of the library?"""
-    if isinstance(want, tuple):
-        return any(of_type(v, w) for w in want)
-    fields = CAMERA_FIELDS if want == CAMERA else LIBRARY_RECORDS.get(want.name)
-    if fields is not None:
-        return isinstance(v, Record) and v.name == want.name and all(of_type(x, fields[f]) for f, x in v.fields)
-    if want == FLOAT:
-        return isinstance(v, float)
-    return isinstance(v, Vector) and [type(c) for c in v.components] == [float] * {VEC2: 2, VEC3: 3}[want]
-
-
-def arrived(v, want, node):
-    """v, which must have the type want: the type of p in the delegate of generate the checker does not know."""
-    if not of_type(v, want):
-        not_modelled('raster-signatures', f'{node.items[0].text} mit {show_value(v)} in Zeile {node.line}')
-    return v
-
-
-def typed_values(head, node, env, run):
-    return [arrived(v, want, node) for v, want in zip(library_values(head, node, env, run), TAKES[head])]
-
-
 def fixed_call(head, wants, result):
     """A name of this chapter whose arguments have these types, in their order, and whose call has this type."""
     library_calls(head)
-    TAKES[head] = wants
     ALWAYS[head] = result
     TYPERS[head] = lambda node, t: library_placed(head, node, t, len(wants), len(wants), wants)
 

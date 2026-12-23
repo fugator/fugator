@@ -49,7 +49,7 @@ for head in ('asin', 'acos', 'atan'):
 @form('atan')
 def eval_inverse(node, env, run):
     head = node.items[0].text
-    args = library_values(head, node, env, run)
+    args = library_values(node, env, run)
     nan_outside(head, node, args)
     bits_open(head, node, *args)
 ```

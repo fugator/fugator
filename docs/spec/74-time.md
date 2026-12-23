@@ -30,7 +30,6 @@ class Duration:
 
 
 library_calls('seconds', 'cycle')
-OF_THE_PACKAGE.update({'seconds', 'cycle'})    # over a value on the GPU, the model stops (library_values in 73-library)
 ```
 
 Über einem Wert auf der GPU hält das Modell an `seconds` und `cycle` an wie an den Namen von [[73-library]]:

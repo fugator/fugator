@@ -94,71 +94,18 @@ Der Parameter eines `fn`, der in keiner Schleife steht, zeigt nichts; hier ist d
 ```
 
 ```python
-GPU_FORMS = {}            # head -> function(node, facts, seen) giving what the text shows of the value of such a call (chapter 67)
-STEPPED = ('iterate', 'iterate-until', 'iterate-all', 'fold')    # their delegates get the value so far as their first parameter
+def shown(node, facts):
+    """What the type shows of a value on the GPU: the number of its dimensions, 0, 2 or 3, for a raster; 'pool' for a
+    pool on the GPU; None for anything else."""
+    typ = final_type(node, typing(facts))
+    if shape(typ):
+        return dict(zip(RASTERS, (0, 2, 3)))[typ.name]
+    return 'pool' if getattr(typ, 'name', '') == 'Pool' and collection_kind(node, facts) == 'gpu-pool' else None
 
 
-def shown(node, facts, seen=()):
-    """What the text shows of a value on the GPU: the number of its dimensions, 0, 2 or 3, for a raster; 'pool' for a
-    pool on the GPU; None for anything else and where the text does not show it."""
-    if node.path in seen:
-        return None
-    seen += (node.path,)
-    if is_name(node):
-        e = bound_expression(node, facts)
-        return shown_state(node, facts, seen) if e is None else shown(e, facts, seen)
-    head = built_in(node, facts)
-    args = node.items[1:] if is_call(node) else ()
-    if head in GPU_FORMS:
-        return GPU_FORMS[head](node, facts, seen)
-    if head in ('pool', 'filter', 'append', 'for-each'):
-        return 'pool' if collection_kind(node, facts) == 'gpu-pool' else None
-    if head in AGGREGATES:
-        return 0 if args and shown(args[0], facts, seen) is not None else None
-    if head == 'prev' and len(args) in (2, 4):                # 4 with :resize (RASTER-70); other options stop at rewrites
-        return shown(args[1], facts, seen)
-    if head == 'if':
-        sides = {shown(b, facts, seen) for b in args[1:]}
-        return sides.pop() if len(sides) == 1 else None
-    if head == 'let':
-        parts = let_parts(node)
-        return None if parts is None else shown(parts[2][-1], facts, seen)
-    if head in OPERATORS or any(c.path == node.path for c, _ in operator_calls(facts)):
-        return widest([shown(a, facts, seen) for a in args])
-    return None
-
-
-def widest(found):
-    """Of what the arguments of a texel operator show, the raster with the most dimensions; a pool is not lifted."""
-    dims = [d for d in found if isinstance(d, int)]
-    return max(dims) if dims else None
-
-
-def shown_state(node, facts, seen):
-    """A name that a delegate of a loop binds to the value so far shows what the start value of the loop shows."""
-    start = loop_start(node, facts)
-    return None if start is None else shown(start, facts, seen)
-
-
-def loop_start(node, facts):
-    """The start value of the loop whose delegate binds this name to the value so far; None for any other name."""
-    binding = next((use.binding for use in facts.uses if use.path == node.path), None)
-    f = None if binding is None or binding.index else node_at(facts, binding.place)
-    if built_in(f, facts) != 'fn' or len(f.path) < 2:
-        return None
-    loop = node_at(facts, f.path[:-1])
-    head = built_in(loop, facts)
-    if head not in STEPPED or f.path[-1] - 1 not in OPERATIONS[head][2]:
-        return None
-    return loop.items[1]
-
-
-def shows_raster(node, facts, seen=()):
-    """Does the text show a texture or a volume here? An aggregate takes it as it takes a collection (RASTER-54)."""
-    return shown(node, facts, seen) in (2, 3)
-
-
-AGGREGATED.append(shows_raster)
+def shows_raster(node, facts):
+    """Is this a texture or a volume?"""
+    return shown(node, facts) in (2, 3)
 ```
 
 ## GPU-Körper
@@ -168,13 +115,19 @@ AGGREGATED.append(shows_raster)
 Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop` und eines `fn`, dessen Namen ein `let` bindet. Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
 
 ```python
-GPU_BODIES = []           # functions(facts) giving (the place of a GPU body, the line of a call to report at, or None) (chapter 67)
+GPU_BODIES = []           # functions(facts) giving the expressions that are the body of a GPU body, each a body or the fn that has it, or its name (chapter 67)
+
+
+def bodies_written(facts):
+    """The places of the GPU bodies as the text writes them."""
+    return [node.path for hook in GPU_BODIES for node in hook(facts)]
 
 
 def gpu_bodies(facts):
     """The GPU bodies and what a call in one reaches: (the place of a body, the line of the call in a GPU body through
-    which it is reached, None in a GPU body itself)."""
-    found = [entry for hook in GPU_BODIES for entry in hook(facts)]
+    which it is reached, None in a GPU body itself). A call that lifts a defop computes its body per texel (GPU-05)."""
+    found = [((bound_expression(node, facts) if is_name(node) else None) or node).path for hook in GPU_BODIES for node in hook(facts)]
+    found = [(place, None) for place in found] + [(defop.path, call.line) for call, defop in operator_calls(facts) if lifts(call, facts)]
     todo = list(found)
     while todo:
         place, line = todo.pop()
@@ -186,6 +139,9 @@ def gpu_bodies(facts):
     return found
 
 
+def lifts(call, facts):
+    """Is this call lifted over a raster, a value on the GPU too (RASTER-30)?"""
+    return shape(final_type(call, typing(facts))) and any(node.path == call.path for node, items in typing(facts).lifts)
 def called_from(place, facts):
     """The bodies a call at this place reaches, each with the line of the call: of a defop, and of a fn whose name a let binds."""
     named = [(node, owner) for node, owner in facts.notes.get('fns', []) if owner is not None]
@@ -210,18 +166,41 @@ def reported(node, bodies):
     return sorted({node.line if line is None else line for place, line in bodies if lies_in(node.path, place)})
 
 
-def on_top(node, bodies):
-    """Does the node stand on the top level in the sense of the rules about the GPU, outside every GPU body (GPU-07)?"""
-    return not any(lies_in(node.path, place) for place, line in bodies if line is None)
+def on_top(node, facts):
+    """Does what stands at this node compute on the top level, outside every GPU body (GPU-07)? In the body of a defop,
+    of a fn whose name a let binds and of a method each call says it (GPU-71)."""
+    written, todo, seen = bodies_written(facts), [node.path], []
+    while todo:
+        place = todo.pop()
+        if any(lies_in(place, body) for body in written):
+            continue
+        uses = calling(place, facts)
+        if uses is None:
+            return True
+        todo += [use for use in uses if use not in seen]
+        seen += uses
+    return False
 
 
+def calling(place, facts):
+    """Where the body in which this place lies is called or named, a call that lifts it aside; None on the top level."""
+    named = [(node.path, b) for node, b in facts.notes.get('fns', []) + facts.notes.get('defops', []) if b is not None]
+    named += [(m.path, b) for node in facts.notes.get('instance-forms', []) for m in node.items[3:]
+              for i in facts.notes.get('interfaces', []) if i.items[1].text == node.items[1].text
+              for b in facts.bindings if b.place == i.path and b.name == m.items[0].text]
+    inside = [(path, b) for path, b in named if lies_in(place, path)]
+    if not inside:
+        return None
+    path, owner = max(inside, key=lambda entry: len(entry[0]))
+    return [use.path for use in facts.uses if use.binding is owner
+            and not (use.path[-1] == 0 and lifts(node_at(facts, use.path[:-1]), facts))]
 def pool_bodies(facts):
     """The body of a for-each over a pool on the GPU is a GPU body (GPU-05)."""
-    return [(b.path, None) for node in facts.notes.get('for-eachs', [])
-            if kinds_in(node, facts)[0] == 'gpu-pool' for b in each_parts(node)[2]]
+    return [b for node in facts.notes.get('for-eachs', []) if kinds_in(node, facts)[0] == 'gpu-pool' for b in each_parts(node)[2]]
 
 
 GPU_BODIES.append(pool_bodies)
+IN_GPU_BODY.append(lambda node, facts: any(lies_in(node.path, body) for body in bodies_written(facts)))
 ```
 
 ![[GPU-06]]
@@ -395,16 +374,22 @@ def scan_readback(node, scope, owner, facts):
 
 @typer('readback')
 def type_readback(node, t):
-    """The type of a readback: what it reads gets its type, which the checker does not know for a value on the GPU
-    (box raster-signatures in 67-rasters); the readback is a prev, and its start value alone gives it its type
-    (PREV-07). A number literal without a point there is an Int (PREV-08)."""
-    start = readback_parts(node)[1]
-    t.give_up(*[type_of(a, t) for a in node.items[1:] if a is not start])     # a keyword has the type Keyword (TYPE-19)
+    """A readback of a (GpuValue T) with a start value of the type T is a T (GPU-76): it is a prev, and its start value
+    alone gives it its type (PREV-07), a number literal without a point there an Int (PREV-08). What it gives for a
+    texture, a volume or a pool, GPU-51 says."""
+    g, start, _ = readback_parts(node)
+    got = type_of(g, t)
+    t.give_up(*[type_of(a, t) for a in node.items[2:] if a is not start])     # a keyword has the type Keyword (TYPE-19)
     if start is None:
         return ANY
     cell = type_of(start, t)
     for v in open_vars(cell):
         unify(v, INT if v.number else ANY, t.trail)
+
+    def check():
+        if shape(got) not in ('Texture', 'Volume') and seen(got, t).name != 'Pool':
+            t.expect(Con('GpuValue', (cell,)), got, g, 'readback')
+    t.known(got, check)
     return cell
 ```
 

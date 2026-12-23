@@ -46,55 +46,20 @@ CALLS = {'generate': (2, ()), 'rel': (1, ()), 'vox': (3, ()), 'pixels': (2, ()),
 
 def scan_raster_call(node, scope, owner, facts):
     head = node.items[0].text
-    parts = call_parts(node)
-    if parts is None or len(parts[0]) != CALLS[head][0] or set(parts[1]) - set(CALLS[head][1]):
-        return unread(node, scope, facts, 'raster-signatures', f'{head} in Zeile {node.line} mit anderen Argumenten oder Angaben')
-    facts.note(head, node)
-    if head == 'generate':
-        facts.note('delegates', parts[0][1].path)
-    for a in parts[0] + [v for v in parts[1].values() if not is_keyword(v)]:
-        scan(a, scope, owner, facts)
+    args, options = call_parts(node) or ([], {})
+    if set(options) - set(CALLS[head][1]):
+        return unread(node, scope, facts, 'raster-signatures', f'{head} in Zeile {node.line} mit einer Angabe, die kein Text nennt')
+    if len(args) == CALLS[head][0]:
+        facts.note(head, node)
+    if head == 'generate' and len(args) > 1:
+        facts.note('delegates', args[1].path)
+    for a in node.items[1:]:
+        if not is_keyword(a):
+            scan(a, scope, owner, facts)
 
 
 for head in CALLS:
     SCANNERS[head] = scan_raster_call
-
-
-RASTER = Con('?', raster=True)
-
-
-def raster_shown(node, facts):
-    """What the text shows of a raster here: its dimensions (66-gpu) and the kind of its texels, None for a kind it
-    does not show; None where it shows no raster."""
-    dims = shown(node, facts)
-    return (dims, texels_shown(node, facts)) if dims in (2, 3) else None
-
-
-def texels_shown(node, facts, seen=()):
-    """The kind of a value, or of the texels of a raster, where the text shows it: as GPU-40 sees it, and further
-    through the name a delegate of a loop binds to the value so far, through a fn a let binds as the delegate of
-    generate, and at the fields of the place that a delegate of generate gets (RASTER-10, RASTER-11)."""
-    if node.path in seen:
-        return None
-    seen += (node.path,)
-    if begins_with_name(node):
-        return field_of_place(node, facts)
-    if is_name(node):
-        e = bound_expression(node, facts) or loop_start(node, facts)
-        return None if e is None else texels_shown(e, facts, seen)
-    head = built_in(node, facts)
-    args = node.items[1:] if is_call(node) else ()
-    if head == 'generate' and len(args) == 2:
-        f = delegate_fn(args[1], facts)
-        return None if f is None else texels_shown(fn_parts(f)[1][-1], facts, seen)
-    if head in ('if', 'select', 'prev'):
-        args = args[1:]
-    if head == 'let':
-        parts = let_parts(node)
-        args = () if parts is None else (parts[2][-1],)
-    if head in ('<', '=', 'not') or head not in OPERATORS and head not in ('if', 'select', 'prev', 'let'):
-        return kind_shown(node, facts)
-    return next((k for k in (texels_shown(a, facts, seen) for a in args) if k is not None), None)
 
 
 def delegate_fn(node, facts):
@@ -103,37 +68,50 @@ def delegate_fn(node, facts):
     return e if built_in(e, facts) == 'fn' and fn_parts(e) is not None else None     # built_in(None) is None
 
 
-def generated(node, facts, t):
-    """The type of the texels of the generate written here, that of the body of its delegate; None for anything else."""
-    if built_in(node, facts) == 'generate' and len(node.items) == 3 and delegate_fn(node.items[2], facts) is not None:
-        return final_type(fn_parts(delegate_fn(node.items[2], facts))[1][-1], t)
-    return None
+SIZES = {'Texture': Con('Größe einer Textur'), 'Volume': Con('Größe eines Volumens')}          # the types of a size and of p,
+PLACES = {'Texture': Con('Stelle einer Textur'), 'Volume': Con('Stelle eines Volumens')}       # by the raster (RASTER-82, RASTER-86)
 
 
-def field_of_place(node, facts):
-    """The kind of a field of the place a delegate of generate gets: Int at px and size, Float at uv and uvw; None elsewhere,
-    also at a fn that a let binds, which may be called as well."""
-    binding = next((use.binding for use in facts.uses if use.path == node.path), None)
-    delegates = {g.items[2].path for g in facts.notes.get('generate', [])}     # each generate that scan read
-    if binding is not None and binding.index == 0 and binding.place in delegates and built_in(node_at(facts, binding.place), facts) == 'fn':
-        return {'px': int, 'size': int, 'uv': float, 'uvw': float}.get(node.text.split('.')[1])
-    return None
+def raster_typer(*heads):
+    """Register the typer of these forms; what does not fit their parameters is E-AUFRUF-01 (DEFOP-34)."""
+    def register(fn):
+        def typed(node, t):
+            head = node.items[0].text
+            if any(n.path == node.path for n in t.facts.notes.get(head, [])):
+                return fn(node, t)
+            t.miscalled(node, f'{head} passt nicht zu seinen Parametern')
+            return each_alone([a for a in node.items[1:] if not is_keyword(a)], t)
+        for head in heads:
+            TYPERS[head] = typed
+        return typed
+    return register
 
 
-UNKNOWN.append(raster_shown)
+def by_raster(table, got, what, node, t, item):
+    """What the table has for the type of this item, a texture, a volume or the size of one, once it is known; any other
+    type there is E-TYP-09."""
+    out = t.var(node.line, left=WAITS)
+
+    def check():
+        whole = seen(got, t)
+        name = next((k for k, size in SIZES.items() if whole == size), shape(whole))
+        if name in table and (whole in SIZES.values()) == (what == A_SIZE):
+            t.becomes(table[name], out, node)
+            return
+        if whole != ANY:
+            t.report(mismatch(out, whole, 'E-TYP-09'), t.origin(item).line, f'{node.items[0].text} braucht {what}, nicht {show_type(whole)}')
+        t.give_up(out)
+    t.known(got, check)
+    return out
 
 
-def without_signature(node, t):
-    """The type of a form of this chapter: its arguments get theirs, what stays open in them, such as the type of p,
-    nothing fixes, and the form has a type that fits every type (box raster-signatures); that of generate and select
-    is a raster. A call that scan did not read has nothing more to type."""
-    if any(n.path == node.path for n in t.facts.notes.get(node.items[0].text, [])):
-        t.give_up(*[type_of(a, t) for a in node.items[1:]])
-    return RASTER if node.items[0].text in ('generate', 'select') else ANY
+A_SIZE, AN_IMAGE = 'eine Größe', 'eine Textur oder ein Volumen'
 
 
-for head in CALLS:
-    TYPERS[head] = without_signature
+def raster_made(size, texel, node, t):
+    """The type of a new raster of the size written here with texels of this type (GPU-75)."""
+    t.known(texel, lambda: only_texels(texel, node, t))
+    return by_raster({name: Con(name, (texel,)) for name in SIZES}, t.types[size.path], A_SIZE, node, t, size)
 ```
 
 ```fuga clean open=raster-signatures
@@ -225,8 +203,6 @@ class Size:
 @form('size-of')
 def eval_size_of(node, env, run):
     r = evaluate(node.items[1], env, run)
-    if not (isinstance(r, Raster) and r.size):
-        not_modelled('raster-signatures', f'size-of in Zeile {node.line} mit {show_value(r)}')
     return Size(r.size)
 ```
 
@@ -254,21 +230,16 @@ def size_source(node, facts, seen=()):
     args = node.items[1:] if is_call(node) else ()
     if head in ('rel', 'vox', 'pixels'):
         return node
-    if head in ('size-of', 'generate'):
+    if head in ('size-of', 'generate', 'fill'):
         return size_source(args[0], facts, seen) if args else None
-    if head in OPERATORS or head == 'select' or any(c.path == node.path for c, _ in operator_calls(facts)):
-        return next((size_source(a, facts, seen) for a in args if shows_raster(a, facts, seen)), None)
-    return None
+    items = next((items for n, items in typing(facts).lifts if n.path == node.path), ())
+    return next((size_source(a, facts, seen) for a in items if shows_raster(a, facts)), None)
 
 
-def dims_of_size(node, facts, seen):
+def dims_of_size(node, facts):
     """A raster of (rel …) or (pixels …) has two dimensions, one of (vox …) three (RASTER-04)."""
-    source = size_source(node, facts, seen)
+    source = size_source(node, facts)
     return None if source is None else {'rel': 2, 'vox': 3, 'pixels': 2}[source.items[0].text]
-
-
-GPU_FORMS['generate'] = lambda node, facts, seen: next((dims_of_size(size, facts, seen) for size in node.items[1:]), None)
-GPU_FORMS['select'] = lambda node, facts, seen: widest([shown(a, facts, seen) for a in node.items[1:]])
 ```
 
 Ein `select` zeigt ein Raster, sobald seine Bedingung oder eine seiner Seiten eines zeigt; als Bedingung eines `if` auf der Ebene seiner Form ist es dann ein Fehler ([[GPU-30]]):
@@ -332,30 +303,48 @@ Ein `select` zeigt ein Raster, sobald seine Bedingung oder eine seiner Seiten ei
 Ein Texel-Operator, der Raster bekommt, rechnet Texel für Texel über ihre gemeinsame Größe ([[RASTER-30]]). Sind zwei verschieden, scheitert der Ausdruck ([[RASTER-24]]), auch wo eines davon eine Zelle gelesen hat: Ohne Swap ändert sich die Größe eines Rasters in einer Zelle nur mit der Bezugsgröße ([[RASTER-76]]), und wie dann umgerechnet wird, sagen [[RASTER-58]] und [[RASTER-77]].
 
 ```python
-def over_texels(args, compute, node=None):
+FORMATS = {}              # the class of a value -> function giving it as a raster holds it; any other keeps its bits (RASTER-50; 76-camera: Color)
+
+
+def raster(size, texels):
+    """A raster of this size with these texels, each in its format (RASTER-51), a record field by field."""
+    return Raster(size, tuple(in_format(x) for x in texels))
+
+
+def in_format(texel):
+    if hasattr(texel, 'fields'):
+        return replace(texel, fields=tuple((name, in_format(value)) for name, value in texel.fields))
+    return FORMATS.get(type(texel), lambda x: x)(texel)
+
+
+def on_gpu(run):
+    """The same run in a GPU body: a value on the GPU is its texel there (GPU-70)."""
+    return replace(run, here=lambda value: value.texels[0] if isinstance(value, Raster) and not value.size else value)
+
+
+def by_parts(compute, *texels):
+    """What compute gives for the numbers, the Bool or the cases of texels of one type: each direction of a vector, each
+    channel of a color and each field of a record by itself (RASTER-08, RASTER-81)."""
+    first = texels[0]
+    if hasattr(first, 'fields'):
+        return replace(first, fields=tuple((name, by_parts(compute, *(dict(x.fields)[name] for x in texels))) for name, _ in first.fields))
+    parts = next((slot for slot in ('components', 'channels') if hasattr(first, slot)), None)
+    if parts is None:
+        return compute(*texels)
+    return replace(first, **{parts: tuple(compute(*xs) for xs in zip(*(getattr(x, parts) for x in texels)))})
+
+
+def over_texels(args, compute, what):
     """compute with these arguments; where some are rasters, for each texel of their common size, with the texel at the same
     place of each raster, a value of the CPU and a raster with no dimension for every texel."""
     rasters = [a for a in args if isinstance(a, Raster)]
     if not rasters:
         return compute(list(args))
-    for r in rasters:
-        known_texels(r, node)
-    size = common_size(rasters, node)
-    return Raster(size, tuple(compute([texel_of(a, k) for a in args]) for k in range(math.prod(size))))
+    size = common_size(rasters, what)
+    return raster(size, (compute([texel_of(a, k) for a in args]) for k in range(math.prod(size))))
 
 
-def known_texels(r, where):
-    """The model computes over rasters of numbers and Bool. A raster of Color or of vectors, as draw gives it (77-draw),
-    it holds, shows and passes on; what reads its texels stops (box raster-signatures), for its format has 16 bits
-    (RASTER-50) and the model does not round there."""
-    if r.texels and not isinstance(r.texels[0], (bool, int, float)):
-        not_modelled('raster-signatures', f'{where or "ein Texel-Operator"} liest ein Raster aus {show_value(r.texels[0])}')
-
-
-def read_texels(r, where):
-    """What reads a texel at a place takes a raster of cases as it is; only a texel with 16 bits stops (known_texels)."""
-    if not (r.texels and isinstance(r.texels[0], Case)):
-        known_texels(r, where)
+OVER_TEXELS[0] = over_texels
 
 
 def texel_of(value, k):
@@ -363,58 +352,6 @@ def texel_of(value, k):
     if not isinstance(value, Raster):
         return value
     return value.texels[k if value.size else 0]
-
-
-def no_raster_among(original):
-    """append: a raster as an element of a list or a pool has a type the checker did not see (box raster-signatures);
-    the model computes on only where all elements of a list are rasters of one size with texels of one kind."""
-    def evaluate_append(node, env, run):
-        value = original(node, env, run)
-        elements = [v for v in (value.places if isinstance(value, Pool) else value) if v is not EMPTY]
-        for v in elements:
-            if isinstance(v, Raster):
-                known_texels(v, f'append in Zeile {node.line}')
-        if any(isinstance(v, Raster) for v in elements):
-            if isinstance(value, Pool) or not all(isinstance(v, Raster) and v.size == elements[0].size for v in elements):
-                not_modelled('raster-signatures', f'append in Zeile {node.line}: ein Raster neben einem anderen Element')
-            one_kind(f'append in Zeile {node.line}', [t for v in elements for t in v.texels], ())
-        return value
-    return evaluate_append
-
-
-class FnOverRaster(Function):
-    """A fn that a call in the text gives a raster: whether it fits the parameter, the checker did not see, and only
-    operators are lifted (RASTER-31; box raster-signatures)."""
-
-    def __call__(self, args, run, call):
-        if is_call(call) and call.items[0].text not in FORMS and any(isinstance(a, Raster) for a in args):
-            not_modelled('raster-signatures', f'der Aufruf in Zeile {call.line} gibt einem fn ein Raster')
-        return Function.__call__(self, args, run, call)
-
-
-def fn_over_rasters(original):
-    def evaluate_fn(node, env, run):
-        made = original(node, env, run)
-        return FnOverRaster(made.node, made.env)
-    return evaluate_fn
-
-
-def raster_inside(value):
-    """Is this a raster, a list with one in it, or a case with one in its payload, such as (Some raster)?"""
-    inside = value.payload if isinstance(value, Case) else value if isinstance(value, tuple) else ()
-    return isinstance(value, Raster) or any(raster_inside(v) for v in inside)
-
-
-def raster_built(name, values, call):
-    """A raster in a field of a record or in the payload of a case: whether it fits the type there, the checker did
-    not see (box raster-signatures); so does a list or a case there with one in it."""
-    if any(raster_inside(v) for v in values):
-        not_modelled('raster-signatures', f'{name} in Zeile {call.line} mit einem Raster')
-
-
-FORMS['append'] = no_raster_among(FORMS['append'])
-FORMS['fn'] = fn_over_rasters(FORMS['fn'])
-BUILDING.append(raster_built)
 ```
 
 Der Delegate von `generate` ist ein GPU-Körper, ebenso der Körper eines Operators, den ein Aufruf über einen Wert der GPU liftet ([[GPU-05]]). Steht als Delegate ein Name, den ein `let` an einen `fn` bindet, ist dessen Körper der GPU-Körper; eine Liste, die er dort liest, hält an [[NR-54]] ([[GPU-41]]):
@@ -434,26 +371,7 @@ Eine Bedingung in einem solchen Körper steht nicht auf der obersten Ebene und d
 ```
 
 ```python
-def delegate_of(node, facts):
-    """The fn a generate computes with: as written, or the fn a let binds to its name."""
-    d = node.items[2]
-    e = bound_expression(d, facts) if is_name(d) else None
-    return d if e is None else e
-
-
-def takes_raster(defop):
-    """Has the defop a parameter of type Texture or Volume? Then a call does not lift it (RASTER-31)."""
-    return any(is_call(p.items[1]) and text_of(p.items[1].items[0]) in ('Texture', 'Volume') for p in typed_params(defop))
-
-
-def raster_bodies(facts):
-    """The delegates of generate, and the bodies of the defop a call lifts over a value on the GPU (GPU-05)."""
-    return ([(delegate_of(n, facts).path, None) for n in facts.notes.get('generate', []) if len(n.items) > 2]
-            + [(defop.path, call.line) for call, defop in operator_calls(facts)
-               if any(isinstance(shown(a, facts), int) for a in call.items[1:]) and not takes_raster(defop)])
-
-
-GPU_BODIES.append(raster_bodies)
+GPU_BODIES.append(lambda facts: [n.items[2] for n in facts.notes.get('generate', [])])     # the delegates of generate (GPU-05)
 ```
 
 ![[RASTER-29]]
@@ -497,14 +415,10 @@ GPU_BODIES.append(raster_bodies)
 @form('texel')
 def eval_texel(node, env, run):
     (r, at), options = [evaluate(a, env, run) for a in call_parts(node)[0]], call_parts(node)[1]
-    if not (isinstance(r, Raster) and isinstance(at, Vector) and len(at.components) == len(r.size)
-            and all(is_int(i) for i in at.components)):
-        not_modelled('raster-signatures', f'texel in Zeile {node.line} an {show_value(at)}')
-    return Raster((), (texel_at(r, at.components, edge_of(options, node), run),))
+    return raster((), [texel_at(r, at.components, edge_of(options, node), run)])
 
 
 EDGES = {}                # edge rule -> function(index, number of texels) giving the index read, None for the neutral value
-GPU_FORMS['texel'] = GPU_FORMS['sample'] = lambda node, facts, seen: 0
 ```
 
 Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `generate` ist er der Texel ([[RASTER-09]]). `texel` liest an einer Lage aus `Int`, so vielen Richtungen, wie das Raster hat, sonst sagen die Typen, was gilt:

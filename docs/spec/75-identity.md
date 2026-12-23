@@ -100,13 +100,6 @@ MASK = 2**WORD - 1
 Ein Raster an `hash`, `random`, `id-of` oder `new-id` sieht der Prüfer und hält an (`library_types` in [[73-library]]). Einen Wert auf der GPU, etwa den von `texel` oder `sample`, sieht er nicht ([[66-gpu]]). Kommt einer beim Rechnen an, rechnet das Modell ihn nicht als seinen Texel, auch nicht in einem GPU-Körper, in dem `hash` und `random` gehen ([[ADR-0092]]), und hält an (Kasten `raster-signatures` in [[67-rasters]]):
 
 ```python
-def mixed_values(head, node, env, run):
-    """The values that hash, hash-float, random, id-of and new-id take (library_values); over a raster the checker did not see,
-    the model stops (66-gpu)."""
-    values = library_values(head, node, env, run)
-    if any(isinstance(v, Raster) for v in values):
-        not_modelled('raster-signatures', f'{head} über einem Raster in Zeile {node.line}')
-    return values
 ```
 
 ```fuga clean open=raster-signatures

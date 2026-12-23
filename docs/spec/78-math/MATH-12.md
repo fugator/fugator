@@ -35,5 +35,5 @@ fixed_name('exp', (FLOAT,), FLOAT)
 
 @form('exp')
 def eval_exp(node, env, run):
-    bits_open('exp', node, *library_values('exp', node, env, run))
+    bits_open('exp', node, *library_values(node, env, run))
 ```

@@ -46,7 +46,6 @@ OPERATIONS = {            # head: (number of arguments, None for any; the option
     'max-of': (1, (':else',), ()),
 }
 AGGREGATES = ('sum', 'count', 'any', 'all', 'mean', 'min-of', 'max-of')
-AGGREGATED = []           # functions(node, facts): does the text show here what an aggregate takes besides a collection? (chapter 66)
 
 
 def call_parts(node):
@@ -109,10 +108,7 @@ def scan_vector(node, scope, owner, facts):
 
 
 def call(f, args, run, node):
-    """Call a delegate: a fn or a defop takes the arguments like a call of its name. A value on the GPU, whose type the
-    checker does not know, is none (box raster-signatures in 67-rasters)."""
-    if not callable(f):
-        not_modelled('raster-signatures', f'{show_value(f)} als Delegate in Zeile {node.line}')
+    """Call a delegate: a fn or a defop takes the arguments like a call of its name."""
     return f(list(args), run, node)
 
 
@@ -216,11 +212,11 @@ def type_operation(node, t):
         return items_type(args, node, t)
     args = [ANY if a is None else a for a in args]                    # what is missing is E-AUFRUF-01 (take)
     if head == 'range':
-        t.expect(INT, args[0], argument(node, 0), 'range')
+        t.expect(INT, texel_view(args[0], t), argument(node, 0), 'range')    # a value on the GPU there GPU-27 names
         expect_option(INT, options, ':max', node, t)
         return list_type(INT)
     if head == 'bounded':
-        t.expect(INT, args[1], argument(node, 1), 'die Grenze von bounded')
+        t.expect(INT, texel_view(args[1], t), argument(node, 1), 'die Grenze von bounded')
         t.expect(list_type(t.var(node.line)), args[0], argument(node, 0), 'bounded')
         return same_collection(args[0], node, t)
     if head == 'append':
@@ -234,31 +230,56 @@ def type_operation(node, t):
         t.expect(fn_type([args[0], e], args[0]), args[2], argument(node, 2), 'der Delegate von fold')
         return args[0]
     if head in ('iterate', 'iterate-all'):
-        t.expect(INT, args[1], argument(node, 1), f'die Schrittzahl von {head}')
+        t.expect(INT, texel_view(args[1], t), argument(node, 1), f'die Schrittzahl von {head}')
         t.expect(fn_type([args[0], INT], args[0]), args[2], argument(node, 2), f'der Delegate von {head}')
         expect_option(INT, options, ':max', node, t)
         return list_type(args[0]) if head == 'iterate-all' else args[0]
     if head == 'iterate-until':
         t.expect(fn_type([args[0], INT], args[0]), args[1], argument(node, 1), 'der Schritt von iterate-until')
-        t.expect(fn_type([args[0]], BOOL), args[2], argument(node, 2), 'die Bedingung von iterate-until')
+        t.expect(fn_type([args[0]], either(node.line, BOOL, near=False)), args[2], argument(node, 2), 'die Bedingung von iterate-until')
         expect_option(INT, options, ':max', node, t)
         return args[0]
-    e = element_type(args[0], argument(node, 0), t)            # the aggregates
+    e = aggregated_type(args[0], argument(node, 0), t)         # the aggregates
     if head == 'count':
-        return INT
+        return aggregate_type(INT, args[0], node, t)
     if head in ('any', 'all'):
         t.expect(BOOL, e, argument(node, 0), head)
-        return BOOL
+        return aggregate_type(BOOL, args[0], node, t)
     fits = t.expect(t.var(node.line, number=True), e, argument(node, 0), head)
     expect_option(e, options, ':else', node, t)
-    return e if fits else ANY                                         # TYPE-30
+    return aggregate_type(e if fits else ANY, args[0], node, t)       # TYPE-30
+
+
+def aggregated_type(collection, node, t):
+    """The type of what an aggregate goes over: of a raster that of its texels (RASTER-54), else of its elements."""
+    out = t.var(node.line, left=WAITS)
+
+    def check():
+        if shape(collection) in ('Texture', 'Volume'):
+            t.becomes(seen(collection, t).args[0], out, node)
+        else:
+            element_of(collection, node, t, out)
+    t.known(collection, check)
+    return out
+
+
+def aggregate_type(result, collection, node, t):
+    """What an aggregate gives: over a raster or a pool on the GPU a value on the GPU (RASTER-84, GPU-61)."""
+    out = t.var(node.line, left=WAITS)
+    out.texel, out.near = result, True
+
+    def check():
+        whole = seen(collection, t)
+        on_gpu = shape(whole) in ('Texture', 'Volume') or whole.name == 'Pool' and pool_on_gpu(argument(node, 0), t)
+        t.becomes(Con('GpuValue', (result,)) if on_gpu else result, out, node)
+    t.known(collection, check)
+    return out
 
 
 def items_type(args, node, t):
     """A list written out: its elements have one type (COLL-05), and a function is no element (FN-27)."""
     items = node.items[1:] if node.open == '(' else node.items
     e = t.var(node.line, left=None if items else 'empty')
-    t.unknown_beside(items, node.line, 'die Elemente der Liste')
     for a, item in zip(args, items):
         if t.expect(e, a, item, 'ein Element der Liste'):
             no_function(a, item, t, 'E-FUNKTION-02', e)
@@ -281,7 +302,7 @@ def type_pool(node, t):
     got, e = take(node, t, (':capacity',)), ANY
     if len(node.items) > 1 and written_type_arg(node.items[1], t):
         e = type_from(node.items[1], t)
-        fixed_size(e, node.items[1], t)
+        fixed_size(e, node.items[1], pool_on_gpu(node, t), t)
     elif got is not None:
         t.report('E-TYP-03', node.items[1].line, 'am Kopf des Pools steht kein Typ')
     if got is None:
@@ -512,6 +533,19 @@ def collection_kind(node, facts):
     """The one kind a collection here has, where the text shows it; None where it does not."""
     kinds = kinds_of(node, facts)
     return kinds.pop() if len(kinds) == 1 else None
+
+
+def pool_domain(node, t):
+    """Does the pool here lie on the GPU: as the text shows it, else as every pool the program makes does; where these
+    lie apart, the model stops (box pool-domains)."""
+    kind = collection_kind(node, t.facts)
+    domains = {k for n in t.facts.notes.get('operations', []) if n.items[0].text == 'pool' for k in kinds_of(n, t.facts)}
+    if kind is None and len(domains) > 1:
+        leave_open(t.facts, 'pool-domains', f'der Pool in Zeile {node.line} kann auf der CPU oder der GPU liegen')
+    return (kind or next(iter(domains), None)) == 'gpu-pool'
+
+
+POOL_KINDS.append(pool_domain)
 
 
 def fixed_length(node, facts, seen=()):

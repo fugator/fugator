@@ -92,22 +92,19 @@ library_calls('sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'exp', 'log'
 
 def fixed_name(head, wanted, result):
     """A name of this chapter that takes arguments of the types wanted, in their order, and gives result."""
-    WANTED[head] = wanted                                                       # where the checker does not know one (arrived)
     ALWAYS[head] = result
     TYPERS[head] = lambda node, t: library_placed(head, node, t, len(wanted), len(wanted), wanted)
 
 
 def named_types(head, node, t, wanted, optional):
     """The types of the arguments and of the options of a call with named parameters (named_call in 76-camera), which
-    have the types wanted, in their order, and those optional gives each word; none after E-AUFRUF-01. Over a raster
-    the model stops (any_of)."""
+    have the types wanted, in their order, and those optional gives each word; none after E-AUFRUF-01."""
     parts = named_call(head, node, t, len(wanted), (), tuple(optional))
     if parts is None:
         return []
     places = [(want, a, head) for want, a in zip(wanted, parts[0])]
     places += [(optional[word], value, f'{word} von {head}') for word, value in parts[1].items()]
     args = [type_of(a, t) for want, a, text in places]
-    any_of(head, args, node, t)
     for (want, a, text), got in zip(places, args):
         t.expect(want, got, a, text)
     return args
@@ -116,7 +113,7 @@ def named_types(head, node, t, wanted, optional):
 def named_values(node, env, run):
     """The values of the positional arguments and of the options of such a call, by keyword."""
     args, options = call_parts(node)
-    return arrived(node.items[0].text, node, [evaluate(a, env, run) for a in args]), {word: evaluate(value, env, run) for word, value in options.items()}
+    return [evaluate(a, env, run) for a in args], {word: evaluate(value, env, run) for word, value in options.items()}
 
 
 def f_plus(a, b):

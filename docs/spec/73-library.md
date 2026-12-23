@@ -38,20 +38,17 @@ def right_number(args, least, most):
 def library_types(head, node, t, least, most):
     """The types of the arguments of a call of a name of the library that takes least to most of them (most None: as
     many as it likes). Another number is E-AUFRUF-01 (DEFOP-34). None where the call has another number, or where it
-    depends on a hole, on what only the library knows or on a raster: over a raster only the library knows the names
-    of this chapter."""
+    depends on a hole or on what only the library knows."""
     args = [type_of(a, t) for a in node.items[1:]]
     if not right_number(args, least, most):
         t.miscalled(node, f'{head} mit {len(args)} Argumenten')
         return None
-    if any(is_raster(seen(a, t)) for a in args):
-        leave_open(t.facts, 'library', f'{head} über einem Raster in Zeile {node.line}')
     return None if any(seen(a, t) == ANY for a in args) else args
 
 
 def library_placed(head, node, t, least, most, wanted):
     """The type of a call of a name of the library whose arguments have the types wanted, in their order; beside a hole
-    or a raster too, where library_types reads the call no further. It is what the name says of itself (always)."""
+    too, where library_types reads the call no further. It is what the name says of itself (always)."""
     library_types(head, node, t, least, most)
     args = [t.types[a.path] for a in node.items[1:]]
     if right_number(args, least, most):
@@ -78,36 +75,9 @@ def library_typed(head, node, t, least, most, typed, takes=None):
     return waiting_type(node, t, args, lambda: typed(args), takes) if takes else typed(args)
 
 
-OF_THE_PACKAGE = set()    # the names of ADR-0088 that library_values computes, in this chapter and in 74-time
-
-
-WANTED = {}               # the types of the arguments of a name, in their order, where arrived asks for them
-
-
-def arrived(head, node, values):
-    """The values of the arguments of a call. The checker does not know the type of p, of its fields and of a value on
-    the GPU; where one of them is not of the type this name wants, the model stops (box raster-signatures in 67-rasters)."""
-    for value, wanted in zip(values, WANTED.get(head, ())):
-        if type_seen(value) != wanted.name:
-            not_modelled('raster-signatures', f'{head} mit {show_value(value)} in Zeile {node.line}')
-    return values
-
-
-def type_seen(value):
-    """The type of a value as the checker names it: a vector by its number of components and their kind."""
-    parts = components(value) if isinstance(value, Vector) else None
-    return kind(value) if parts is None else f"{'Vec' if {kind(x) for x in parts} == {'Float'} else 'IVec'}{len(parts)}"
-
-
-def library_values(head, node, env, run):
-    """The values of the arguments of a call of a name of the library. A raster the checker sees does not come here:
-    it stops at it (library_types), and one of another island stops earlier (box island-rasters in 67-rasters). A value
-    on the GPU is a raster with no dimension of the type of its texel (66-gpu), and the checker does not see it; where
-    one comes to a name of ADR-0088, the model stops, as over a raster."""
-    values = [evaluate(a, env, run) for a in node.items[1:]]
-    if head in OF_THE_PACKAGE and any(isinstance(v, Raster) and not v.size for v in values):
-        not_modelled('library', f'{head} über einem Wert auf der GPU in Zeile {node.line}')
-    return arrived(head, node, values)
+def library_values(node, env, run):
+    """The values of the arguments of a call of a name of the library."""
+    return [evaluate(a, env, run) for a in node.items[1:]]
 
 
 ALWAYS.update({'and': BOOL, 'or': BOOL, '>': BOOL, '<=': BOOL, '>=': BOOL, 'floor-int': INT, 'ceil-int': INT, 'round-int': INT,
@@ -125,13 +95,9 @@ def library_calls(*heads):
         SCANNERS[head] = scan_arguments
 
 
-def any_of(head, args, node, t):
-    """Has one of these arguments, now that it is known, any type? Then the checker checks no further; over a raster
-    only the library knows the names of this chapter (library_types)."""
-    known = [seen(a, t) for a in args]
-    if any(is_raster(a) for a in known):
-        leave_open(t.facts, 'library', f'{head} über einem Raster in Zeile {node.line}')
-    return any(a == ANY for a in known)
+def any_of(args, t):
+    """Has one of these arguments, now that it is known, any type? Then the checker checks no further."""
+    return any(seen(a, t) == ANY for a in args)
 
 
 def waiting_type(node, t, args, typed, takes=None, results=()):
@@ -329,7 +295,7 @@ def beside(a, b, t):
 
 
 def in_table(head, a, b, node, t):
-    if any_of(head, (a, b), node, t):
+    if any_of((a, b), t):
         return ANY
     for typed in TYPE_PAIRS:
         got = typed(head, a, b, node, t)
@@ -439,8 +405,6 @@ Was `main` von einer Island liest, hat den Typ des Ports ([[PORT-17]]); neben ei
 ```python
 library_calls('min', 'max', 'clamp', 'abs', 'sqrt', 'floor', 'ceil', 'round', 'fract', 'floor-int', 'ceil-int',
               'round-int', 'int', 'float')
-OF_THE_PACKAGE.update({'min', 'max', 'clamp', 'abs', 'sqrt', 'floor', 'ceil', 'round', 'fract', 'floor-int', 'ceil-int',
-                       'round-int', 'int', 'float'})
 SCALAR = {}               # head -> what it computes from one number, or from two for min and max (LIB-14 to LIB-28)
 COMPONENTWISE = {}        # name of a type of the library -> (the type of its components, how many), where the library computes per component (LIB-30, LIB-43)
 PER_COMPONENT = []        # the names that compute per component (LIB-33)
@@ -462,11 +426,11 @@ def like(value, parts):
 
 def one_number(head, node, env, run):
     """The value of a call of one of these names with one argument: per component where it is a vector (LIB-33)."""
-    (x,) = library_values(head, node, env, run)
+    (x,) = library_values(node, env, run)
     parts = components(x)
     if parts is not None and head in PER_COMPONENT:
         return like(x, [SCALAR[head](c) for c in parts])
-    return SCALAR[head](a_number(x, head, node))
+    return SCALAR[head](x)
 
 
 def type_one(head, node, t, wants):
@@ -475,7 +439,7 @@ def type_one(head, node, t, wants):
 
 
 def one_type(head, arg, node, t, wants):
-    if any_of(head, (arg,), node, t):
+    if any_of((arg,), t):
         return ANY
     a = seen(arg, t)
     if isinstance(a, Con) and a.name in COMPONENTWISE and head in PER_COMPONENT:
@@ -492,13 +456,6 @@ def mismatched(head, a, item, t):
     t.report(mismatch(FLOAT, a, 'E-TYP-09'), t.origin(item).line, f'{head} mit {show_type(a)}')
     t.give_up(a)                                          # TYPE-20
     return ALWAYS.get(head, ANY)                          # TYPE-30
-
-
-def a_number(x, head, node):
-    """x, which must be a number: p in the delegate of generate and its fields have a type the checker does not know."""
-    if not isinstance(x, (int, float)):
-        not_modelled('raster-signatures', f'{head} mit {show_value(x)} in Zeile {node.line}')
-    return x
 
 
 def float_in(a, t, node, head):
@@ -588,8 +545,6 @@ def per_component(head, a, b):
 PAIR_VALUES = {head: BASE[head] for head in BASE}
 PAIR_VALUES.update({'min': lambda a, b: SCALAR['min'](a, b), 'max': lambda a, b: SCALAR['max'](a, b)})
 library_calls('rgba')
-OF_THE_PACKAGE.update({'rgba', 'and', 'or', '>', '<=', '>=', 'vec2', 'vec3', 'ivec2', 'ivec3', 'dot', 'length',
-                       'distance', 'normalize', 'rgb'})    # LIB-04, LIB-11, LIB-31, LIB-36 to LIB-39, LIB-41
 
 
 @typer('rgba')
@@ -600,7 +555,7 @@ def type_rgba(node, t):
 @form('rgba')
 def eval_rgba(node, env, run):
     """(rgba r g b a) multiplies r, g and b with a itself (RASTER-53)."""
-    r, g, b, a = library_values('rgba', node, env, run)
+    r, g, b, a = library_values(node, env, run)
     return Color(tuple(BASE['*'](c, a) for c in (r, g, b)) + (a,))
 ```
 
@@ -701,7 +656,7 @@ def typed_list_call(node, t):
     value whose type only the library knows, the library says (library_types)."""
     head = node.items[0].text
     result = call_with(LIST_CALLS[head], node, t)
-    return ANY if any_of(head, [t.types[a.path] for a in node.items[1:] if a.path in t.types], node, t) else result
+    return ANY if any_of([t.types[a.path] for a in node.items[1:] if a.path in t.types], t) else result
 
 
 T, LIST_T = Con('t'), list_type(Con('t'))
@@ -714,7 +669,7 @@ def some_or_none(values):
 
 def kept_where(xs, p, keep, run, node):
     """The elements of xs for which p is keep, in their order."""
-    return [x for x in xs if truth(call(p, [x], run, node), f'der Delegate von {node.items[0].text} in Zeile {node.line}') == keep]
+    return [x for x in xs if call(p, [x], run, node) == keep]
 ```
 
 Hat ein Argument einen Typ, den nur die Bibliothek kennt, sagt sie, was der Aufruf ergibt; der Prüfer nimmt dafür jeden Typ:

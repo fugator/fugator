@@ -70,6 +70,6 @@ def type_curve(node, t):
 
 @form('curve')
 def eval_curve(node, env, run):
-    (xs,) = library_values('curve', node, env, run)
+    (xs,) = library_values(node, env, run)
     return Curve(tuple(elements(xs, node)))
 ```

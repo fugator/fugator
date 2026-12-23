@@ -367,19 +367,9 @@ def kind(value):
     return 'Bool' if isinstance(value, bool) else 'Int' if is_int(value) else 'Float' if isinstance(value, float) else type(value).__name__
 
 
-def one_kind(head, args, kinds=('Int', 'Float')):
-    """The checker gives every operator arguments of its types (54-types); the types of a raster and of a value on the
-    GPU it does not know (box raster-signatures in 67-rasters). There the model looks at the values: all of one of
-    these kinds, or for = of any one kind; otherwise it stops."""
-    seen = {kind(a) for a in args}
-    if len(seen) != 1 or kinds and not seen <= set(kinds):
-        not_modelled('raster-signatures', f'{head} mit ' + ' und '.join(show_value(a) for a in args))
-
-
 def arithmetic(head, operation):
     """+, - and * with two numbers of one type (NUM-05): two Int wrap (NUM-03), two Float round (NUM-11)."""
     def apply(a, b):
-        one_kind(head, (a, b))
         if is_int(a):
             return wrap(operation(a, b))
         return float_result(operation(a, b), f'{head} mit {a} und {b}')
@@ -388,7 +378,6 @@ def arithmetic(head, operation):
 
 def divide(a, b):
     """/ like the others; for two Int toward zero (NUM-13), by zero 0 (NUM-15)."""
-    one_kind('/', (a, b))
     if is_int(a):
         return 0 if b == 0 else wrap(toward_zero(a, b))
     if b == 0:
@@ -398,15 +387,7 @@ def divide(a, b):
 
 def remainder(a, b):
     """mod with two Int (NUM-14), by zero 0 (NUM-15)."""
-    one_kind('mod', (a, b), ('Int',))
     return 0 if b == 0 else rest(a, b)
-
-
-def comparison(head, test, kinds):
-    def apply(a, b):
-        one_kind(head, (a, b), kinds)
-        return test(a, b)
-    return 2, apply
 
 
 OPERATORS = {             # head: (number of arguments or None where chapter 73 says it, what it computes); the checker gives each its types (54-types)
@@ -415,18 +396,10 @@ OPERATORS = {             # head: (number of arguments or None where chapter 73 
     '*': arithmetic('*', lambda a, b: a * b),
     '/': (None, divide),                               # how many arguments: chapter 73 (LIB-03)
     'mod': (2, remainder),
-    '<': comparison('<', lambda a, b: a < b, ('Int', 'Float')),     # for two Float as IEEE 754 says (NUM-17, NUM-18)
-    '=': comparison('=', lambda a, b: a == b, ()),
-    'not': (1, lambda a: not truth(a, 'not')),
+    '<': (2, lambda a, b: a < b),     # for two Float as IEEE 754 says (NUM-17, NUM-18)
+    '=': (2, lambda a, b: a == b),
+    'not': (1, lambda a: not a),
 }
-
-
-def truth(value, what):
-    """A condition: a Bool, as the checker has seen to; but the type of a raster or of a value on the GPU it does not
-    know (box raster-signatures in 67-rasters)."""
-    if not isinstance(value, bool):
-        not_modelled('raster-signatures', f'{what} mit {show_value(value)}')
-    return value
 
 
 def apply_operator(head, args):
@@ -696,6 +669,7 @@ class Run:
     island: object = None                         # the island that computes the tick: its clock and what it reads (61-ports)
     slower: dict = field(default_factory=dict)    # path of an every-when that runs in this tick -> tick-dt in its body (44-every-when)
     size: tuple = None                            # the reference size of the island, where the run names one (chapter 67)
+    here: object = None                           # in a GPU body: function(value) -> what the value is there (chapter 67)
 
 
 def lies_in(place, part):
@@ -714,7 +688,7 @@ MEANINGS = []             # functions(value, node, called, run) -> what the valu
 TYPED = []                # functions(trees) -> {written place: name of its type} (chapter 54)
 NAMES = {}                # name -> function(node, run): the value of a name the language gives and no let binds (60-islands: tick-rate)
 FIELDS = []               # functions(value, name) giving the field of that name of a value; None where they do not know it (chapters 56, 67)
-BUILDING = []             # functions(name, values, call) asked before a record or a case is built from these values (chapter 67)
+OVER_TEXELS = [lambda args, compute, what: compute(args)]    # what a lifted call computes with (chapter 67)
 
 
 def types_of(trees):
@@ -761,20 +735,18 @@ def evaluate(node, env, run):
         return string_of(node.text)
     if is_keyword(node):
         return Keyword(node.text)
+    head = node.items[0].text if is_call(node) else ''
     if is_name(node) or begins_with_name(node):
-        return value_of_name(node, env, False, run)
-    if is_call(node):
-        head = node.items[0].text
-        if head in FORMS and (head in CORE_FORMS or head not in env.places):
-            return FORMS[head](node, env, run)
-        if head.split('.')[0] in env.places:
-            value = value_of_name(node.items[0], env, True, run)
-            if not callable(value):      # the checker sees to calls, but not where it does not know a type (box raster-signatures in 67-rasters)
-                not_modelled('raster-signatures', f'{head} in Zeile {node.line} ist keine Funktion')
-            return value([evaluate(a, env, run) for a in node.items[1:]], run, node)
-        if head in OPERATORS:
-            return apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
-    return BRACKETS[node.open][1](node, env, run)
+        value = value_of_name(node, env, False, run)
+    elif head in FORMS and (head in CORE_FORMS or head not in env.places):
+        value = FORMS[head](node, env, run)
+    elif head.split('.')[0] in env.places:
+        value = value_of_name(node.items[0], env, True, run)([evaluate(a, env, run) for a in node.items[1:]], run, node)
+    elif head in OPERATORS:
+        value = apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
+    else:
+        value = BRACKETS[node.open][1](node, env, run)
+    return value if run.here is None else run.here(value)
 
 
 def value_of_name(node, env, called, run):
@@ -788,16 +760,13 @@ def value_of_name(node, env, called, run):
     for meaning in MEANINGS:
         value = meaning(value, node, called, run)
     for f in path:
-        value = field_of(value, f, node)
+        value = field_of(value, f)
     return value
 
 
-def field_of(value, name, node):
+def field_of(value, name):
     """The field of a value: what the chapter of its form says."""
-    found = [f for f in (read(value, name) for read in FIELDS) if f is not None]
-    if not found:          # the checker sees to the fields of every type it knows, but not of a raster (box raster-signatures in 67-rasters)
-        not_modelled('raster-signatures', f'{show_value(value)} hat kein Feld {name}, Zeile {node.line}')
-    return found[0]
+    return next(f for f in (read(value, name) for read in FIELDS) if f is not None)
 
 
 def evaluate_body(body, env, run):

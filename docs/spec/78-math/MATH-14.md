@@ -45,7 +45,7 @@ fixed_name('pow', (FLOAT, FLOAT), FLOAT)
 
 @form('pow')
 def eval_pow(node, env, run):
-    args = library_values('pow', node, env, run)
+    args = library_values(node, env, run)
     if to_the_zero(*args) is not None:
         return to_the_zero(*args)
     nan_outside('pow', node, args)

@@ -277,8 +277,40 @@ def declare_interfaces(t):
             b = t.binding(node.path, k)
             sigs[sig.name] = sig
             t.schemes[b] = lambda use, sig=sig: substituted(fn_type(sig.positional, sig.result), instantiate(sig, use, t))
-            t.callers[b] = lambda call, t, sig=sig: call_with(sig, call, t)
+            t.callers[b] = lambda call, t, sig=sig: call_method(sig, call, t)
         found[name.text] = (param.text, sigs)
+
+
+def call_method(sig, node, t):
+    """A call of a method. Over a raster for which there is no instance it is lifted, where it is a texel operator with
+    the type of the texels (IFACE-36); where there is one, that instance comes first (RASTER-32)."""
+    (interface, variable), = sig.where
+    own = [name for i, name in t.facts.notes['instance-of'] if i == interface and name.startswith(tuple(f'({raster} ' for raster in RASTERS))]
+    texels = all(no_texel(substituted(typ, {variable: FLOAT}), t) is None for typ in [*sig.positional, sig.result])
+
+    def choose(given, fit):
+        at_variable = [got for p, got in given if p == Con(variable)]
+        if not texels:
+            return fit(False)
+        only_beside_texels([got for p, got in given], at_variable, node, t)
+        if not own:
+            return fit(True)
+        out = t.var(node.line, left=WAITS)
+        t.soon(lambda: t.becomes(fit(not any(show_type(got) in own for got in at_variable)), out, node),
+               lambda: all(shape(got) is not None and not open_vars(got) for got in at_variable))
+        return out
+    return call_with(sig, node, t, choose)
+
+
+def only_beside_texels(args, values, node, t):
+    """A call is lifted only where it takes and gives texel types alone (RASTER-31): a raster beside a value of another
+    type is E-TYP-09."""
+    def check():
+        other = [part for part in (no_texel(texel_view(got, t), t) for got in values) if part is not None]
+        for got, a in zip(args, [a for a in node.items[1:] if not is_keyword(a)]):
+            if other and shape(got):
+                t.report('E-TYP-09', a.line, f'{node.items[0].text} wird mit {show_type(other[0])} nicht geliftet und nimmt dort kein Raster, ist {show_type(got)}')
+    t.soon(check, lambda: all(shape(got) is not None for got in args) and not any(isinstance(texel_view(got, t), Var) and not texel_view(got, t).number for got in values))
 
 
 def declare_where(t):
@@ -447,7 +479,10 @@ def where_holds(interface, typ, node, t):
                     wants_where(interface, whole, d, t)
         elif whole != ANY and not may_give(interface, whole, t.facts) and not any((interface, show_type(whole)) in known for known in
                                       (t.facts.notes['instance-of'], LIBRARY_INSTANCES, t.facts.notes.get('instances-elsewhere', ()))):
-            t.report('E-TYP-12', node.line, f'es gibt keine Instanz ({interface} {show_type(whole)})')
+            if interface == 'Lerp' and shape(whole):
+                where_holds(interface, whole.args[0], node, t)          # that of the texels is enough (FADE-52)
+            else:
+                t.report('E-TYP-12', node.line, f'es gibt keine Instanz ({interface} {show_type(whole)})')
     t.soon(check, ready)
 
 
@@ -527,6 +562,12 @@ def instances_in(trees):
     return facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {}), facts.notes.get('interface-sigs', {})
 
 
+@functools.lru_cache(maxsize=32)
+def lifted_calls(trees):
+    """For the run: the places of the calls that a raster may lift."""
+    return {node.path for node, items in typing(gather(trees)).lifts}
+
+
 def type_at(path, name, trees):
     """The type a type variable has at the place of a use, in the run: each call on the way from main to the use
     fixed the type variables of what it calls (Z4), and the type variables of a defop stand for what its call gave."""
@@ -553,11 +594,9 @@ class Method:
     def at(self, node):
         uses, table, sigs = instances_in(self.trees)
         typ = show_type(type_at(node.path, sigs[self.interface][0], self.trees))
-        if '?' in typ:
-            not_modelled('raster-signatures', f'{self.name} in Zeile {node.line}: welche Instanz der Typ dort nimmt')
         assert (self.interface, typ) in table, f'{self.name} in Zeile {node.line}: keine Instanz für {typ}; der Prüfer meldet E-TYP-12'
         inst = table[(self.interface, typ)]
-        return Bound(next(m for m, params, body in instance_parts(inst)[2] if m.items[0].text == self.name), self.env)
+        return Bound(next(m for m, params, body in instance_parts(inst)[2] if m.items[0].text == self.name), self.env, self.trees)
 
 
 @dataclass
@@ -565,8 +604,14 @@ class Bound:
     """The method of one instance: like a defop, it computes at each call under the place of the call."""
     method: object        # (methode [p …] körper) as the instance writes it
     env: object
+    trees: tuple
 
     def __call__(self, args, run, call):
+        if written(call.path) in lifted_calls(self.trees):
+            return OVER_TEXELS[0](args, lambda values: self.computed(values, run, call), f'der Aufruf in Zeile {call.line}')
+        return self.computed(args, run, call)
+
+    def computed(self, args, run, call):
         inst = placed(self.method, call.path + (AT,) + self.method.path)
         for before in CALLING:                           # a method that calls itself has a depth like a defop (PURE-30)
             before(inst, self.env)

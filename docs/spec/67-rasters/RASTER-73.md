@@ -118,7 +118,6 @@ Wo der Prüfer nicht sieht, dass in der Zelle kein Raster liegt, etwa bei einer 
 
 ```python
 RESIZES = (':nearest', ':reset')
-NO_RASTER = ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Vec2', 'Vec3', 'IVec2', 'IVec3', 'Color')
 
 
 def values_shown(node, facts, visited=()):
@@ -149,6 +148,15 @@ def not_resizes(shown):
     return [v for v in shown if v is not None and not (is_keyword(v) and v.text in RESIZES)]
 
 
+def holds_raster(typ, t, met=()):
+    """Does a raster lie in a value of this type: the value itself, an element or a part of it?"""
+    typ = resolved(typ)
+    if not isinstance(typ, Con) or typ.name in met:
+        return False
+    parts = [*typ.args, *(part for of in PARTS for part in of(typ, t) or ())]
+    return bool(shape(typ)) or any(holds_raster(part, t, (*met, typ.name)) for part in parts)
+
+
 @rule('RASTER-73')
 def resize_fault(facts):
     t = typing(facts)
@@ -157,7 +165,7 @@ def resize_fault(facts):
         other = not_resizes(values_shown(r, facts))
         if other:
             yield Finding('E-GROESSE-03', r.line, f'hinter :resize steht :nearest oder :reset, nicht {text_of(other[0])}')
-        elif isinstance(cell, Con) and not cell.args and cell.name in NO_RASTER or is_enum(cell, t):
+        elif cell != ANY and not holds_raster(cell, t):
             yield Finding('E-GROESSE-03', node.line, f':resize an einer Zelle, in der kein Raster liegt, sondern {show_type(cell)}')
 
 

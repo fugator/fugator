@@ -175,7 +175,7 @@ def eval_xfade(node, env, run):
             effects += len(run.effects) > before
     if effects and len(made) > 1:
         not_modelled('show-engine', f'eine Wirkung in einem Zweig des xfade in Zeile {node.line}, neben dem ein anderer läuft')
-    return mean(made)
+    return OVER_TEXELS[0]([v for v, w in made], lambda values: mean(list(zip(values, [w for v, w in made]))), 'xfade')
 
 
 def weight_of(share):
@@ -198,7 +198,7 @@ def in_branch(node, pair, value, env, run):
     if resets(node) and FORMS['entered?'](expression, inner, run):
         run.anew.append(expression.path)
         run = Run({cell: v for cell, v in run.cells.items() if not lies_in(cell[0], expression.path)},
-                  run.fresh, run.anew, run.types, run.effects, run.island, run.slower, run.size)
+                  run.fresh, run.anew, run.types, run.effects, run.island, run.slower, run.size, run.here)
     return evaluate(expression, inner, run)
 ```
 
@@ -240,11 +240,11 @@ def type_xfade(node, t):
         pattern_type(pattern, cases, pair.path, iter(range(len(pattern_names(pattern)))), t)
         fit = t.expect(result, type_of(expression, t), expression, 'die Zweige des xfade') and fit
     t.expect(cases, got, weights, 'das erste Argument von xfade')
-    t.unknown_beside([pair.items[1] for pair in branches], node.line, 'die Zweige des xfade')
     t.known(got, lambda: fading(node, got, cases, branches, t))
     if not fit:
         return ANY                                        # only that (TYPE-25)
     lerped(result, node, t)
+    t.lifts.append((node, [pair.items[1] for pair in branches]))     # over rasters it mixes texel by texel (FADE-52)
     return no_function(result, node, t)
 ```
 

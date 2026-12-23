@@ -73,6 +73,5 @@ TYPED.append(first_cases)
 
 def neutral(r, run):
     """The neutral value of the texel type of a raster (RASTER-44): of an enum its first case."""
-    texel = r.texels[0]
-    return Case(run.types[(FIRST_CASE, texel.name)], ()) if isinstance(texel, Case) else type(texel)()
+    return by_parts(lambda x: Case(run.types[(FIRST_CASE, x.name)], ()) if isinstance(x, Case) else type(x)(), r.texels[0])
 ```

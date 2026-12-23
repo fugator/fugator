@@ -77,9 +77,7 @@ def type_anim_at(node, t):
 
 @form('anim-at')
 def eval_anim_at(node, env, run):
-    a, x = library_values('anim-at', node, env, run)
-    if not isinstance(a, Anim) or not isinstance(x, Duration):      # the type of p in a delegate the checker does not know
-        not_modelled('raster-signatures', f'anim-at mit {show_value(a)} und {show_value(x)} in Zeile {node.line}')
+    a, x = library_values(node, env, run)
     if not a.keys:
         return Case('None', ())
     piece = piece_at(a, x)

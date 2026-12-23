@@ -33,6 +33,6 @@ fixed_name('unit-circle', (FLOAT,), VEC2)
 
 @form('unit-circle')
 def eval_unit_circle(node, env, run):
-    (u,) = library_values('unit-circle', node, env, run)
+    (u,) = library_values(node, env, run)
     bits_open('cos', node, f_times(TAU, u))
 ```

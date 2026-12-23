@@ -71,14 +71,17 @@ COUNTS = {'range': 0, 'iterate': 1, 'iterate-all': 1, 'bounded': 1}    # head: t
 
 @rule('GPU-27')
 def count_on_the_gpu(facts):
-    """A number of steps, a :max or the condition of iterate-until that the text shows on the GPU, outside a GPU body."""
-    bodies = gpu_bodies(facts)
+    """A number of steps, a :max or the condition of iterate-until on the GPU, outside a GPU body."""
+    t = typing(facts)
     for node in facts.notes.get('operations', []):
         head, (args, options) = node.items[0].text, call_parts(node)
         at = [args[COUNTS[head]]] if head in COUNTS and len(args) > COUNTS[head] else []
-        if head == 'iterate-until' and len(args) == 3 and built_in(args[2], facts) == 'fn' and fn_parts(args[2]) is not None:
-            at.append(fn_parts(args[2])[1][-1])
-        at += [options[':max']] if ':max' in options else []
-        if any(shown(a, facts) is not None for a in at) and on_top(node, bodies):
+        types = [final_type(a, t) for a in at + ([options[':max']] if ':max' in options else [])]
+        types += [typ.args[-1] for typ in [final_type(a, t) for a in args[2:] if head == 'iterate-until'] if shown_fn(typ)]
+        if any(shape(typ) for typ in types) and on_top(node, facts):
             yield Finding('E-GPU-02', node.line, 'eine Schrittzahl oder ein Abbruch liegt auf der CPU; ein Wert der GPU kommt nur über readback dorthin')
+
+
+def shown_fn(typ):
+    return isinstance(typ, Con) and typ.name == 'Fn'
 ```

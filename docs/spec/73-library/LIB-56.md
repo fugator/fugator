@@ -92,6 +92,5 @@ def type_is(node, t):
 def eval_is(node, env, run):
     """The value of the match: true where the pattern of the case fits, else false; the value is computed once."""
     value = evaluate(node.items[1], env, run)
-    one_kind('is', (value,), ('Case',))
     return matched(case_pattern(node, node.items[2].text, value.payload), value) is not None
 ```

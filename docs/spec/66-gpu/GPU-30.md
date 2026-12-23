@@ -79,9 +79,8 @@ CONDITIONS = ('if', 'when', 'every-when', 'reset-when', 'match')
 def lifted_condition(facts):
     """A raster as the condition of if, when, every-when or reset-when, or as what a match goes over; a value on the GPU
     only on the top level."""
-    bodies = gpu_bodies(facts)
     for node in calls_of(facts, lambda head: head in CONDITIONS):
         for condition in node.items[1:2]:
-            if shows_raster(condition, facts) or shown(condition, facts) == 0 and on_top(node, bodies):
+            if shows_raster(condition, facts) or shown(condition, facts) == 0 and on_top(node, facts):
                 yield Finding('E-LIFT-01', node.line, 'eine Bedingung liegt auf der Ebene ihrer Form; pro Texel wählt select')
 ```

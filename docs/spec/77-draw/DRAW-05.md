@@ -76,19 +76,13 @@ def type_over(node, t):
     if len(args) != 2:
         t.miscalled(node, f'over mit {len(args)} Argumenten')
         return always('over', args, t)
-    if any(is_raster(seen(a, t)) for a in args):
-        leave_open(t.facts, 'texel-types', f'over über einem Raster in Zeile {node.line}: ein Raster aus Color')
-        return ANY
     return each_of(COLOR, args, node, t)
-
-
-WANTED['over'] = (COLOR, COLOR)
 
 
 @form('over')
 def eval_over(node, env, run):
     """oben + unten·(1 − oben.a), channel by channel, in Float (NUM-11)."""
-    unten, oben = library_values('over', node, env, run)
+    unten, oben = library_values(node, env, run)
     rest = BASE['-'](1.0, oben.channels[3])
     return Color(tuple(BASE['+'](o, BASE['*'](u, rest)) for u, o in zip(unten.channels, oben.channels)))
 ```

@@ -67,11 +67,10 @@ def type_read(node, t):
     entry = island_output(parts[0], t) if node.items[0].text == 'port' else None
     init = option(parts[1], ':init')
     if entry is None:
-        if init is not None:
-            type_of(init, t)
+        start = ANY if init is None else type_of(init, t)
         if len(parts[0]) == 2 and events_read(node, heads_of(t)):
             return SOME_EVENTS
-        return control_type(parts[0][-1].text, t) if parts[0][0].text == 'show' or len(parts[0]) == 1 else ANY
+        return control_type(parts[0][-1].text, start, t) if parts[0][0].text == 'show' or len(parts[0]) == 1 else ANY
     if init is not None:
         init_type(entry, init, f'das :init am Leser von {entry.name.text}', t)
     return read_type(entry, parts[1], t)
@@ -83,18 +82,18 @@ Welchen Typ hat, was ein Leser von einem Control liest? Das fragt [[NR-137]], un
 from dataclasses import replace
 
 
-def control_type(name, t):
+def control_type(name, start, t):
     """The type of what a reader of this Control reads: any type, and in the second typing (typed_controls) that of its
-    :default, where it has one."""
-    return t.facts.notes.get('control-types', {}).get(name, ANY)
+    :default, or where it has none that of the :init of the reader."""
+    return t.facts.notes['control-types'].get(name, start) if 'control-types' in t.facts.notes else ANY
 
 
 def typed_controls(facts):
     """Does what the checker says depend on the type of what a reader of a Control reads (NR-137)? It types the program
-    a second time with the type of each :default, which the declaration alone fixes: a finding more or less, a stop
+    a second time with the type of each :default, which the declaration alone fixes, or of the :init: a finding more or less, a stop
     more, or a number literal of another type, and the model stops."""
     defaults = {n.items[1].text: option(read_parts(n, 1)[1], ':default') for n in facts.notes.get('controls', [])}
-    if not any(defaults.values()):
+    if not defaults:
         return
     again = replace(facts, notes={k: list(v) if isinstance(v, list) else v for k, v in facts.notes.items()}, undetermined=[])
     first = typing(facts)

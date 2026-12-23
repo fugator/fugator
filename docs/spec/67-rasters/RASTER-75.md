@@ -63,15 +63,6 @@ Ebenso bei einer Instanz eines anderen Interface:
 ## Modell
 
 ```python
-def texel_type_shown(node, facts, t, visited=()):
-    """The type of the texels of a raster where the text shows it: of a generate, also through a name a let binds; None
-    elsewhere."""
-    if is_name(node):
-        e = bound_expression(node, facts)
-        return None if e is None or e.path in visited else texel_type_shown(e, facts, t, visited + (e.path,))
-    return generated(node, facts, t)
-
-
 def own_lerp(facts):
     """The types for which the program writes an instance of Lerp with instance."""
     parts = [instance_parts(node) for node in facts.notes.get('instance-forms', [])]
@@ -82,8 +73,8 @@ def own_lerp(facts):
 def lerp_passed_over(facts):
     t, own = typing(facts), own_lerp(facts)
     for node in facts.notes.get('sample', []):
-        r, options = call_parts(node)[0][0], call_parts(node)[1]
-        typ = None if ':filter' in options else texel_type_shown(r, facts, t)
+        r, options = final_type(call_parts(node)[0][0], t), call_parts(node)[1]
+        typ = r.args[0] if shape(r) and ':filter' not in options else None
         if fields_in(typ, t) is not None and typ.name in own:
             yield Finding('W-HINWEIS-17', node.line, f'sample filtert ein Raster aus {typ.name} Feld für Feld und übergeht die eigene Instanz von Lerp; wer sie will, liest die Texel mit texel und mischt selbst')
 ```

@@ -52,12 +52,8 @@ def place_field(value, name):
     if isinstance(value, Place):
         if name in ('px', 'size'):
             return Vector(getattr(value, name))
-        if name == ('uv' if len(value.size) == 2 else 'uvw'):
-            return Vector(tuple(middle(i, n) for i, n in zip(value.px, value.size)))
-        return None                                      # another field of p: the field path stops (20-expressions)
+        return Vector(tuple(middle(i, n) for i, n in zip(value.px, value.size)))
     if isinstance(value, Vector):
-        if name not in 'xyz'[:len(value.components)] or len(name) != 1:
-            not_modelled('raster-signatures', f'{show_value(value)} hat keine Richtung {name}')
         return value.components['xyz'.index(name)]
 
 

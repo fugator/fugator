@@ -76,5 +76,5 @@ for head in ('sin', 'cos', 'tan'):
 @form('tan')
 def eval_angle_function(node, env, run):
     head = node.items[0].text
-    bits_open(head, node, *library_values(head, node, env, run))
+    bits_open(head, node, *library_values(node, env, run))
 ```

@@ -72,17 +72,11 @@ Die Größe eines Rasters, das ein Operator, ein `select` oder ein `defop` gibt,
 ```python
 @rule('RASTER-22')
 def sizes_differ(facts):
-    for node in lifting_sites(facts):
-        args = [a for a in node.items[1:] if shows_raster(a, facts)]
+    for node, items in typing(facts).lifts:
+        args = [a for a in items if shows_raster(a, facts)]
         sources = [s for s in (size_source(a, facts) for a in args) if s is not None]
         if len({shown(a, facts) for a in args}) > 1 or any(different(s, t) for s in sources for t in sources):
             yield Finding('E-GROESSE-01', node.line, 'zwei Raster verschiedener Größe; umgerechnet wird nur am Ausgang')
-
-
-def lifting_sites(facts):
-    """The calls at which rasters are lifted: of a texel operator, of select, of a defop."""
-    return ([node for node, head in facts.notes.get('calls', []) if built_in(node, facts) in OPERATORS]
-            + facts.notes.get('select', []) + [call for call, defop in operator_calls(facts)])
 
 
 def different(s, t):

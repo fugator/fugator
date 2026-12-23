@@ -48,7 +48,7 @@ def type_mesh(node, t):
 
 @form('mesh')
 def eval_mesh(node, env, run):
-    (xs,) = library_values('mesh', node, env, run)
+    (xs,) = library_values(node, env, run)
     return Mesh(tuple(elements(xs, node)))
 
 

@@ -80,9 +80,7 @@ def negated(x):
             return got
     if is_int(x):
         return negated_int(x)
-    if isinstance(x, float):
-        return -x
-    not_modelled('raster-signatures', f'- mit {show_value(x)}')
+    return -x
 
 
 def minus(*args):

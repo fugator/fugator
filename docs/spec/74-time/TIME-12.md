@@ -94,9 +94,7 @@ def type_cycle(node, t):
 
 @form('cycle')
 def eval_cycle(node, env, run):
-    time, period = library_values('cycle', node, env, run)
-    one_kind('cycle', (time,), ('ShowTime', 'Duration'))
-    one_kind('cycle', (period,), ('Duration',))
+    time, period = library_values(node, env, run)
     if period.units <= -period.units:                 # not greater than zero (TIME-13)
         return no_period()
     share = rounded(time.units % period.units, period.units, False, f'cycle in Zeile {node.line}')

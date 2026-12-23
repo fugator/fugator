@@ -71,8 +71,8 @@ FORMS['pixels'] = eval_vox
 
 def pixels_apart(facts):
     """Two (pixels …) with different numbers in the text meet; RASTER-22 does not name them (NR-107)."""
-    for node in lifting_sites(facts):
-        sources = [s for s in (size_source(a, facts) for a in node.items[1:] if shows_raster(a, facts))
+    for node, items in typing(facts).lifts:
+        sources = [s for s in (size_source(a, facts) for a in items if shows_raster(a, facts))
                    if s is not None and s.items[0].text == 'pixels']
         if any(is_number(a) and is_number(b) and number_of(a) != number_of(b)
                for s in sources for t in sources for a, b in zip(s.items[1:], t.items[1:])):
