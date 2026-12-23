@@ -1539,6 +1539,7 @@ def key(got, node, t):
 
 
 PARTS = []                # functions(type, typing) -> the types of its fields or payloads, None for a type not theirs (chapter 56)
+HOLDERS = []              # the same for a type that is no enum and no record, which no pool carries (COLL-73; chapter 85: Pair)
 
 
 def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve', 'Mesh', 'Anim')):
@@ -1550,7 +1551,7 @@ def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve
         return None
     if typ.name in kinds:
         return typ
-    for parts in PARTS:
+    for parts in PARTS + HOLDERS:
         for part in parts(typ, t) or ():
             found = unfixed(part, t, (*met, typ.name), kinds)
             if found is not None:

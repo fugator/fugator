@@ -17,7 +17,19 @@ needs:
 
 Das Kapitel bringt aus dem Paket „Text und Daten“ ([[ADR-0112]]) die Paare, die Maps, die übrigen Operatoren an Listen und die beiden Namen, die eine Kurve lesen. Text steht in [[82-text]]; was `derive`, `Eq`, `Ord`, `Hash` und `Lerp` angeht, in [[59-interfaces]]. Was für alle Operatoren des Pakets gilt, in welchem Modul sie liegen, dass sie umgebungsfrei und deterministisch sind und welche in einem GPU-Körper gehen, sagen [[TEXT-01]] bis [[TEXT-05]].
 
-Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]); nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Wo eine Liste erwartet wird und etwas anderes steht, ist es `E-TYP-07` ([[COLL-61]]). Was über eine Liste, eine Map oder eine Kurve läuft oder eine Liste baut, ist nicht klein ([[INCR-17]]), und was eine Liste baut, legt in einem GPU-Körper etwas an ([[GPU-29]]). `at`, `get`, `pair` und `is-none` nehmen nur, was schon da ist.
+Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]); nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Wo eine Liste erwartet wird und etwas anderes steht, ist es `E-TYP-07` ([[COLL-61]]). Was über eine Liste, eine Map oder eine Kurve läuft oder eine Liste baut, ist nicht klein ([[INCR-17]]), und was eine Liste baut, legt in einem GPU-Körper etwas an ([[GPU-29]]). `at`, `get`, `pair` und `is-none` nehmen nur, was schon da ist. Der `fn` von `sort-by` und `group-by` bekommt die Elemente der Liste, und mit ihnen kommt ihre Rate in seinen Körper ([[INCR-28]]):
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@3,W-KOSTEN-02@3 value=[1|0]
+(sort-by [1 (round-int (seconds now))]
+  (fn [x]
+    (count [x])))
+```
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@3,W-KOSTEN-02@3
+(group-by [1 (round-int (seconds now))]
+  (fn [x]
+    (count [x])))
+```
 
 ```pycon
 >>> report('(let [xs (range 3)] (count (reverse xs)))')
@@ -33,7 +45,7 @@ OVER = ('entries', 'keys', 'values', 'put', 'remove', 'from-entries', 'group-by'
         'contains?', 'distinct', 'points', 'length-of')
 LOOPS.extend(OVER)
 OVER_COLLECTION.extend(OVER)
-GIVEN.update({'group-by': ((0,),), 'sort-by': ((0,),)})     # the key of each comes from an element of the list (INCR-28)
+HANDED.update({'group-by': ((0,),), 'sort-by': ((0,),)})    # the key of each comes from an element of the list (INCR-28)
 MADE.extend(('entries', 'keys', 'values', 'put', 'remove', 'from-entries', 'group-by', 'sort-by', 'sort', 'reverse', 'drop', 'set-at',
              'distinct', 'split', 'chars'))
 

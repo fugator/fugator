@@ -49,7 +49,7 @@ Die Folge der Felder ist die ihrer Definition, nicht die des Aufrufs ([[REC-10]]
 ## Modell
 
 ```python
-LESS = []                 # functions(a, b) -> whether a stands before b, for values that are no numbers and no times; None where not theirs (chapters 82, 85)
+LESS = []                 # functions(a, b) -> whether a stands before b, for values that are no numbers and no times; None where not theirs (chapter 85)
 
 
 def ordered_by(original):

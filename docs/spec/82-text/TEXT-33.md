@@ -5,6 +5,7 @@ title: "`<` an Strings"
 status: decided
 decisions:
   - "[[ADR-0112]]"
+implementation: "`OPERATORS['<']` in [[20-expressions]] vergleicht zwei Strings nach ihren Codepunkten"
 ---
 # TEXT-33 `<` an Strings
 
@@ -28,10 +29,4 @@ Nach Codepunkten, nicht nach dem Alphabet einer Sprache: Große Buchstaben stehe
 
 ```fuga clean value=[true|true|true]
 [(< "Zoo" "anna") (< "Zoo" "Öl") (< "anna" "Öl")]
-```
-
-## Modell
-
-```python
-LESS.append(lambda a, b: a < b if isinstance(a, str) and isinstance(b, str) else None)
 ```

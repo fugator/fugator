@@ -69,6 +69,6 @@ def compared_on_the_gpu(facts):
     bodies = gpu_bodies(facts)
     for node in facts.notes.get('compared-inside', []):
         if reported(node, bodies):
-            leave_open(facts, 'NR-123', f'{text_of(node.items[0])} in Zeile {node.line}')
+            leave_open(facts, 'NR-123', f'der Vergleich in Zeile {node.line}')
     return []
 ```
