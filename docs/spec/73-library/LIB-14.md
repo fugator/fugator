@@ -93,26 +93,32 @@ Neben einer Zahl steht der Befund wie bei `+` an dem Wert, der keine Zahl ist:
 ```python
 def type_two(head, node, t):
     """min and max: two values of one type that have < (LIB-14, LIB-15), per component over vectors (LIB-33)."""
-    return library_typed(head, node, t, 2, 2, lambda args: once_no_vector(args, node, t, lambda: smaller_or_larger(head, *args, node, t)))
+    return library_typed(head, node, t, 2, 2, lambda args: number_or_vector(args, node, t, lambda: smaller_or_larger(head, *args, node, t)))
 
 
 def vector(typ):
     return isinstance(typ, Con) and typ.name in COMPONENTWISE
 
 
-def once_no_vector(args, node, t, typed):
-    """min, max and clamp make the types of their arguments one, but one that nothing has fixed may become a vector, and
-    then a number may stand beside it (LIB-34): typed() gives the type of the call once a vector is there or none can
-    come, for an argument or the result is known to be something else."""
+def number_or_vector(args, node, t, typed):
+    """min, max and clamp make the types of their arguments one, but beside a vector a number may stand (LIB-34): with a
+    vector there, typed() gives the type of the call once all are known. One that nothing has fixed may still become a
+    vector: beside numbers and others like it the call waits until a vector is there or none can come, for an argument
+    or the result is known to be something else."""
     def open_yet():
         types = [seen(a, t) for a in args]
         return any(plain(x) for x in types) and all(plain(x) or numeric(x) for x in types)
 
+    def takes(k, typ):
+        return arithmetic(typ)
+
     def later():
-        if any(numeric(seen(a, t)) for a in args) and wrong_ones(args, node, t, lambda k, typ: arithmetic(typ)):
+        if any(numeric(seen(a, t)) for a in args) and wrong_ones(args, node, t, takes):
             t.give_up(*args)
             return ANY
-        return typed()
+        return typed() if open_yet() else number_or_vector(args, node, t, typed)
+    if any(vector(seen(a, t)) for a in args):
+        return waiting_type(node, t, args, typed, takes)
     if not open_yet():
         return typed()
     out = t.var(node.line, left=WAITS)
@@ -123,7 +129,7 @@ def once_no_vector(args, node, t, typed):
 
 def smaller_or_larger(head, a, b, node, t):
     if vector(seen(a, t)) or vector(seen(b, t)):
-        return waiting_type(node, t, (a, b), lambda: in_table(head, a, b, node, t))
+        return in_table(head, a, b, node, t)
     if not alike((a, b), node, t):
         return beside(a, b, t)
     ordering(a, node, t)
