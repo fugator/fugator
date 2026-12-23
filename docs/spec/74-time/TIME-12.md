@@ -66,6 +66,16 @@ Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das a
   1)
 ```
 
+Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (cycle p (seconds 2.0))))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (cycle (seconds 2.0) p)))
+```
+
 ## Modell
 
 ```python
@@ -84,6 +94,8 @@ def cycle_type(args, node, t):
 @form('cycle')
 def eval_cycle(node, env, run):
     time, period = library_values('cycle', node, env, run)
+    one_kind('cycle', (time,), ('ShowTime', 'Duration'))
+    one_kind('cycle', (period,), ('Duration',))
     if period.units <= -period.units:                 # not greater than zero (TIME-13)
         return no_period()
     share = rounded(time.units % period.units, period.units, False, f'cycle in Zeile {node.line}')

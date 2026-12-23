@@ -41,5 +41,7 @@ def octaves_type(options, node, t):
 
 
 def octave_count(options):
-    return min(max(options.get(':octaves', 5), 1), 12)
+    n = options.get(':octaves', 5)
+    one_kind(':octaves', (n,), ('Int',))
+    return min(max(n, 1), 12)
 ```

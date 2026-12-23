@@ -72,7 +72,7 @@ def drawn_beyond(facts):
         whole, fields = seen(value, t), fields_drawn(value, t)
         if any(typ in (IVEC2, IVEC3) for typ in fields.values()):
             leave_open(facts, 'NR-104', f'wie {node.items[0].text} in Zeile {node.line} einen Vektor aus Int mischt')
-        elif known_type(whole) and not is_record(whole, t) and not raster_type(whole, t) and not depth_true(node):
+        elif known_type(whole) and fields_in(whole, t) is None and not raster_type(whole, t) and not depth_true(node):
             leave_open(facts, 'NR-105', f'was {node.items[0].text} in Zeile {node.line} zeichnet, wenn :fragment {show_type(whole)} gibt')
     yield from ()
 

@@ -170,7 +170,7 @@ def structured(side):
             else:
                 todo += given
     for node in loose:
-        side.unclear |= depended(node, side)
+        side.unclear |= depended(node, side).keys()
     return side
 
 
@@ -203,23 +203,26 @@ def followed(node, side):
 
 
 def depended(root, side):
-    """The places of everything the value of an expression may come from: what stands in it, and what gives its names
-    their values; every place of the program where that does not show."""
-    seen, todo = set(), [root]
+    """Everything the value of an expression may come from, by its place, in the order of a walk: what stands in it, and
+    what gives its names their values; the whole program where that does not show, also behind a port and a stored."""
+    seen, todo = {}, [root]
     while todo:
         node = todo.pop()
         if node.path in seen:
             continue
-        seen.add(node.path)
+        seen[node.path] = node
         b = binding_at(node, side)
         form = b and side.nodes[b.place]
+        around = b and side.nodes.get(b.place[:-1])
         if isinstance(node, Seq):
-            todo += node.items
+            todo += node.items if built_in(node, side.facts) not in ('port', 'stored') else side.nodes.values()
         elif form and given_by(b, side):
             todo.append(given_by(b, side))
+        elif form and head_of(around) in ('match', 'xfade'):                # a name of a pattern
+            todo.append(around.items[1])
         elif form and head_of(form) in ('defop', 'defrecord', 'defenum') and b.index is None:
             todo.append(form)
-        elif form and form.path not in seen:             # a parameter, a name of a pattern: of a form seen before, what it gets is seen too
+        elif form and form.path not in seen:             # a parameter: of a form seen before, what it gets is seen too
             given = arguments_of(b, side)
             todo += side.nodes.values() if given is None else given
     return seen

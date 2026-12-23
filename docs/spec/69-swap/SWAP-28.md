@@ -131,18 +131,34 @@ Kann der Wert aus mehreren `pool` kommen, die alle dieselbe Kapazität haben, is
   ps)
 ```
 
-Ein anderer Pool im selben Ausdruck geht den in der Zelle nichts an. Hier bekommt `rauch` mehr Platz, und `funken` rechnet mit, wie viele darin sind:
+Ein anderer Pool im selben Ausdruck geht den in der Zelle nichts an, denn `append` füllt sein erstes Argument ([[COLL-22]]). Hier wächst `neu`, der Pool mit dem, was in jedem Tick dazukommt, und in `funken` bleiben es fünf Plätze:
 
-```fuga clean value=<1|_|_|_>,<1|2|_|_>,<1|2|3|_>,<1|2|3|12>
+```fuga clean value=<1|_|_|_|_>,<1|2|_|_|_>,<1|2|3|_|_>,<1|2|3|4|4>
 (let [t (+ (prev t 0) 1)
-      funken (let [rauch (append (pool Int :capacity 1 :domain :cpu) [7 7 7])]
-               (append (prev funken (pool Int :capacity 4 :domain :cpu)) [(* t (count rauch))]))]
+      neu (append (pool Int :capacity 1 :domain :cpu) [t t])
+      funken (append (prev funken (pool Int :capacity 5 :domain :cpu)) neu)]
   funken)
 ;; === swap 3
 (let [t (+ (prev t 0) 1)
-      funken (let [rauch (append (pool Int :capacity 3 :domain :cpu) [7 7 7])]
-               (append (prev funken (pool Int :capacity 4 :domain :cpu)) [(* t (count rauch))]))]
+      neu (append (pool Int :capacity 2 :domain :cpu) [t t])
+      funken (append (prev funken (pool Int :capacity 5 :domain :cpu)) neu)]
   funken)
+```
+
+Ein Pool, den ein Operator oder ein Fall eines `match` gibt, bekommt die Kapazität von dort:
+
+```fuga clean value=<1|_>,<1|2>,<3|_>,<3|4|_>,<3|4|5>
+(defop neu-ab [(wann (Option Int)) (xs a) (leer a)] -> a (match wann ((Some x) leer) ((None) xs)))
+(let [t (+ (prev t 0) 1)
+      leer (pool Int :capacity 2 :domain :cpu)
+      ps (append (neu-ab (if (= t 3) (Some t) (None)) (prev ps leer) leer) [t])]
+  ps)
+;; === swap 3
+(defop neu-ab [(wann (Option Int)) (xs a) (leer a)] -> a (match wann ((Some x) leer) ((None) xs)))
+(let [t (+ (prev t 0) 1)
+      leer (pool Int :capacity 3 :domain :cpu)
+      ps (append (neu-ab (if (= t 3) (Some t) (None)) (prev ps leer) leer) [t])]
+  ps)
 ```
 
 Kann der Wert der Zelle aus mehreren `pool` kommen, die nicht dieselbe Kapazität haben, oder führt der Weg zur Zahl weiter, als das Modell ihn verfolgt ([[SWAP-24]]), hält es an, wo der Swap daran etwas ändert (Kasten `shapes` in [[69-swap]]):
@@ -181,7 +197,31 @@ Kann der Wert der Zelle aus mehreren `pool` kommen, die nicht dieselbe Kapazitä
   ps)
 ```
 
-Ebenso, wo der Pool in einer Liste oder einem Enum steht:
+Auch wo die Zahl von einer anderen Island kommt, zählt, was diese schreibt:
+
+```fuga clean open=shapes ticks=4
+(defisland a :tick 60 :out [(n Int :init 5)] (send 5 -> n))
+(let [ps (append (prev ps (pool Int :capacity (port a n) :domain :cpu)) [1])] ps)
+;; === swap 3
+(defisland a :tick 60 :out [(n Int :init 2)] (send 2 -> n))
+(let [ps (append (prev ps (pool Int :capacity (port a n) :domain :cpu)) [1])] ps)
+```
+
+Und wo zwei Namen ihre Zahlen tauschen:
+
+```fuga clean open=shapes ticks=4
+(let [a 2
+      b 5
+      ps (append (prev ps (pool Int :capacity (if true b a) :domain :cpu)) [1])]
+  ps)
+;; === swap 3
+(let [a 5
+      b 2
+      ps (append (prev ps (pool Int :capacity (if true b a) :domain :cpu)) [1])]
+  ps)
+```
+
+Ebenso, wo der Pool in einer Liste oder einem Enum steht oder ein `retain` ihn hält:
 
 ```fuga clean open=shapes ticks=4
 (let [r (prev r [(pool Int :capacity 2 :domain :cpu)])] (count r))
@@ -195,6 +235,14 @@ Ebenso, wo der Pool in einer Liste oder einem Enum steht:
 ;; === swap 3
 (let [r (Some (pool Int :capacity 3 :domain :cpu))]
   (match r ((Some p) (count (prev p p))) ((None) 0)))
+```
+
+```fuga clean open=shapes ticks=4
+(let [t (+ (prev t 0) 1)]
+  (for-each [r (retain (if (< t 3) [(pool Int :capacity 3 :domain :cpu)] []) :key (fn [x] 1) :for 1.0)] r.value))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (for-each [r (retain (if (< t 3) [(pool Int :capacity 2 :domain :cpu)] []) :key (fn [x] 1) :for 1.0)] r.value))
 ```
 
 Ändert der Swap dort nichts, läuft der Pool weiter:
@@ -211,12 +259,36 @@ Ebenso, wo der Pool in einer Liste oder einem Enum steht:
   (* 10 (count ps)))
 ```
 
-Ein Pool auf der GPU ist kein Bestand; was ein Swap mit ihm macht, gehört zum Kasten `gpu-state`, ebenso ein Pool, den der Swap mit `:domain` auf die GPU legt („Von CPU nach GPU wird hochgeladen, von GPU nach CPU beginnt der Pool neu“, `nd-abschluss.md`, Abschnitt 1):
+```fuga clean value=0,0,0,7,7
+(let [r (Some (pool Int :capacity 2 :domain :cpu))]
+  (match r ((Some p) (count (prev p p))) ((None) 0)))
+;; === swap 3
+(let [r (Some (pool Int :capacity 2 :domain :cpu))]
+  (match r ((Some p) (+ 7 (count (prev p p)))) ((None) 0)))
+```
+
+```fuga clean value=[2|0],[2|0],[2|0],[20|0],[20|0]
+(let [a (append (pool Int :capacity 2 :domain :cpu) [1 1 1])
+      b (pool Int :capacity 3 :domain :cpu)]
+  (for-each [p [a b]] (count (prev p p))))
+;; === swap 3
+(let [a (append (pool Int :capacity 2 :domain :cpu) [1 1 1])
+      b (pool Int :capacity 3 :domain :cpu)]
+  (for-each [p [a b]] (* 10 (count (prev p p)))))
+```
+
+Was ein Swap mit einem Pool auf der GPU macht, hängt davon ab, ob sein Zustand flüchtig ist (B1 Regel 1), und gehört zum Kasten `gpu-state`, auch in einer Liste; ebenso ein Pool, den der Swap mit `:domain` auf die GPU legt („Von CPU nach GPU wird hochgeladen, von GPU nach CPU beginnt der Pool neu“, `nd-abschluss.md`, Abschnitt 1):
 
 ```fuga clean open=gpu-state ticks=4
 (let [ps (append (prev ps (pool Int :capacity 2)) [1])] ps)
 ;; === swap 3
 (let [ps (append (prev ps (pool Int :capacity 5)) [1])] ps)
+```
+
+```fuga clean open=gpu-state ticks=4
+(let [r (prev r [(pool Int :capacity 2)])] (count r))
+;; === swap 3
+(let [r (prev r [(pool Int :capacity 2)])] (count r))
 ```
 
 ```fuga clean open=gpu-state ticks=4
@@ -227,22 +299,17 @@ Ein Pool auf der GPU ist kein Bestand; was ein Swap mit ihm macht, gehört zum K
 
 ## Modell
 
-`pools_from` findet die `pool`, aus denen der Wert einer Zelle kommen kann, jeden mit den Aufrufen darum, denn dieselbe `:capacity` kann in jeder Instanz eine andere Zahl sein. `traced` schreibt einen Ausdruck so um, dass jeder Name durch das ersetzt ist, was ihm seinen Wert gibt. Ist das Ergebnis in beiden Fassungen gleich, hat der Swap an der Kapazität nichts geändert; sonst rechnet `refitted` beide Zahlen aus.
+`sources` findet die `pool`, aus denen der Pool einer Zelle kommen kann, jeden mit den Aufrufen darum, denn dieselbe `:capacity` kann in jeder Instanz eine andere Zahl sein. `traced` schreibt einen Ausdruck so um, dass jeder Name durch das ersetzt ist, was ihm seinen Wert gibt. Ist das Ergebnis in beiden Fassungen gleich, hat der Swap an der Kapazität nichts geändert; sonst rechnet `refitted` beide Zahlen aus.
 
 ```python
 UNTRACED = '?'                        # begins what traced writes where the model does not follow a value further
 
 
-def holds_pool(value):
-    """Does a pool lie in the value: the value itself, an item of a list or what a case carries? No record holds one."""
-    parts = value if isinstance(value, Items) else getattr(value, 'payload', ())
-    return isinstance(value, Pool) or any(holds_pool(v) for v in parts)
-
-
-def may_hold_pool(node, side):
-    """Can the value of an expression hold a pool, as its type shows it: where it names Pool or a type that is not known?"""
-    words = ''.join(' ' if c in '()[]' else c for c in side.types.get(node.path, '?')).split()
-    return 'Pool' in words or any(w == '?' or w[0].islower() for w in words)
+def held(value):
+    """A value and everything in it: what stands in a list, what a case carries, what a retain keeps."""
+    yield value
+    for part in value if isinstance(value, tuple) else getattr(value, '__dict__', {}).values():
+        yield from held(part)
 
 
 def given_in(b, calls, side):
@@ -266,32 +333,45 @@ def traced(node, calls, side):
     head = isinstance(node, Seq) and built_in(node, side.facts)
     if head in OPERATORS:
         return f"({' '.join([head] + [traced(n, calls, side) for n in node.items[1:]])})"
-    return ' '.join([UNTRACED] + sorted(text_of(side.nodes[q]) for q in [*depended(node, side), *calls]))
+    return ' '.join([UNTRACED] + [text_of(n) for n in [*depended(node, side).values(), *(side.nodes[c] for c in calls)]])
 
 
-def pools_from(node, calls, side, seen):
-    """Each pool form an expression in an instance may get its value from, or a name the model does not follow to one, with
-    the calls around it, in the order of the text. No defop makes a pool of its own, since its type cannot be written, so
-    its name leads to none, and what a call gives comes from what it is handed."""
-    seen.add(node.path)
-    if not isinstance(node, Seq):
-        b = binding_at(node, side)
-        got = is_name(node) and given_in(b, calls, side)
-        if got:
-            return [] if got[0].path in seen else pools_from(*got, side, seen)
-        return [(node, calls)] if b and b.index is not None and b.place not in seen else []
-    if built_in(node, side.facts) == 'pool':
-        return [(node, calls)]
-    parts = let_parts(node)[2] if head_of(node) == 'let' else node.items
-    return [x for n in parts if may_hold_pool(n, side) for x in pools_from(n, calls, side, seen)]
+def passed_on(node, side):
+    """The expressions a form gets the pool it gives from, one of them or changed: append and filter take their first
+    argument, a for-each its collection; None where the model does not follow it."""
+    head = built_in(node, side.facts)
+    if head in ('append', 'filter'):
+        return node.items[1:2]
+    if head == 'for-each':
+        return [each_parts(node)[0][0][1]]
+    if head == 'match':
+        return [branch for pattern, branch in match_parts(node)[1]]
+    return {'prev': node.items[1:], 'if': node.items[2:], 'let': node.items[-1:], 'every-when': node.items[-1:]}.get(head)
 
 
-def pools_of(cell, side):
-    """The pool forms that what a cell holds may come from, each with the calls around it."""
+def sources(node, calls, side, seen):
+    """Each pool form that the pool an expression in an instance gives may come from, or an expression the model does not
+    follow to one, with the calls around it, in the order of the text."""
+    if (node.path, calls) in seen:
+        return []
+    seen.append((node.path, calls))
+    if is_name(node):
+        way = given_in(binding_at(node, side), calls, side)
+        ways = way and [way]
+    else:
+        operator = next((d for c, d in operator_calls(side.facts) if c.path == node.path), None)
+        given = [operator.items[-1]] if operator else passed_on(node, side)
+        ways = given and [(n, calls + (node.path,) * bool(operator)) for n in given]
+    return [(node, calls)] if ways is None else [x for way in ways for x in sources(*way, side, seen)]
+
+
+def sources_of(cell, side, is_pool):
+    """Where the pool in a cell may come from; of a value that only holds one, the expression of the cell."""
     place, name = cell
     calls = tuple(written(place[:i]) for i, s in enumerate(place) if s == AT and not isinstance(place[i - 1], tuple))
-    reads = [u.path for u in side.facts.uses if u.binding and (cell_place(u.binding, side.facts), u.binding.name) == (written(place), name)]
-    return pools_from(side.nodes[(reads or [written(place)])[0]], calls, side, set())
+    reads = [u.path for u in side.facts.uses if u.binding and (cell_place(u.binding, side.facts), u.binding.name) == (site(cell), name)]
+    node = side.nodes[(reads or [site(cell)])[0]]
+    return sources(node, calls, side, []) if is_pool else [(node, calls)]
 
 
 @dataclass(frozen=True)
@@ -305,37 +385,38 @@ class Written:
 
 
 def written_pool(node, calls, side):
-    """What a pool form says; of a name, all it may depend on."""
-    options = call_parts(node)[1] if built_in(node, side.facts) == 'pool' else {}
+    """What a pool form says; of any other expression, all it may depend on."""
+    options = call_parts(node)[1] if is_call(node) and built_in(node, side.facts) == 'pool' else {}
     return Written(traced(options.get(':capacity', node), calls, side), ':overflow' in options, ':init' in options,
                    kinds_of(node, side.facts) != {'gpu-pool'})
 
 
 def places_in(text):
-    """The number of places of a pool, from what traced gives for its :capacity (COLL-14, COLL-63)."""
-    ((number, effects),) = run_ticks(read(text), 1)
-    return bound(number)
+    """The number of places of a pool, from what traced gives for its :capacity (COLL-14, COLL-63); None where that no
+    longer computes."""
+    return None if UNTRACED in text else bound(run_ticks(read(text), 1)[0][0])
 
 
 def refitted(value, cell, there, p, exact):
     """What a cell of B takes over of the value of a cell of A, and whether the swap may lose something of it: a pool gets
     the number of places that B writes for it."""
-    if not holds_pool(value):
+    if not any(isinstance(v, Pool) for v in held(value)):
         return value, False
-    line = p.a.nodes[written(cell[0])].line
-    old, new = ([written_pool(*x, side) for x in pools_of(c, side)] for c, side in ((cell, p.a), (there, p.b)))
+    line = p.a.nodes[site(cell)].line
+    old, new = ([written_pool(*x, side) for x in sources_of(c, side, isinstance(value, Pool))]
+                for c, side in ((cell, p.a), (there, p.b)))
     if not all(x.cpu for x in new):
         raise Unspecified('gpu-state', f'der Swap legt den Pool in Zeile {line} auf die GPU')
-    if [(x.size, x.ring) for x in old] == [(x.size, x.ring) for x in new]:
+    n = isinstance(value, Pool) and len(value.places)
+    before, after = ({places_in(x.size) for x in xs} for xs in (old, new))
+    if [(x.size, x.ring) for x in old] == [(x.size, x.ring) for x in new] and (None in before or n in before):
         return value, False
-    sizes = [x.size for x in old + new]
-    if (not isinstance(value, Pool) or any(UNTRACED in size for size in sizes) or {places_in(x.size) for x in old} != {len(value.places)}
-            or len({places_in(x.size) for x in new}) != 1):
+    if before != {n} or None in after or len(after) != 1:
         raise Unspecified('shapes', f'welche Kapazität der Pool in Zeile {line} nach dem Swap hat')
-    n = places_in(new[0].size)
+    (now,) = after
     if {x.ring for x in new} != {value.ring}:
         open_question('NR-206', f'ob das geänderte :overflow für den Pool in Zeile {line} gilt')
-    if n > len(value.places) and any(x.init for x in new):
+    if now > n and any(x.init for x in new):
         open_question('NR-205', f'was in den neuen Plätzen des Pools in Zeile {line} steht')
-    return cut(value, n), loses(value.places[n:], exact)
+    return cut(value, now), loses(value.places[now:], exact)
 ```

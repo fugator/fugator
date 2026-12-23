@@ -87,7 +87,7 @@ def fits_record(whole, target, value, t):
     """Has the target for each field the value mixes into a field of that name and type (DRAW-91)?"""
     if whole == COLOR:
         return 'color' in target and same_type(target['color'], COLOR)
-    return is_record(whole, t) and all(name in target and same_type(target[name], typ) for name, typ in fields_drawn(value, t).items())
+    return fields_in(whole, t) is not None and all(name in target and same_type(target[name], typ) for name, typ in fields_drawn(value, t).items())
 
 
 def same_type(a, b):

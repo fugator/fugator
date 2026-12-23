@@ -39,6 +39,8 @@ True
 True
 ```
 
+Hat das Element eine Pose, ist `p` die Lage in der Ebene seines Bilds, bevor die Pose den Punkt in die Welt legt ([[POSE-24]], [[ADR-0105]]).
+
 ## Modell
 
 Hat die Kurve die Länge 0, ist der Anteil 0 ([[DRAW-83]]); hat die Normale an einem Punkt die Länge 0, rückt er nicht ([[DRAW-82]]).

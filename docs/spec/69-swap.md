@@ -347,6 +347,10 @@ def bound_value(node, name):
 
 ![[SWAP-23]]
 
+![[SWAP-10]]
+
+![[SWAP-11]]
+
 ## Pools mit anderer Kapazität
 
 Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung ihm gibt. `refitted` rechnet das aus ([[SWAP-28]]) und sagt, ob der Swap deshalb eine Bestätigung braucht: sonst immer, wenn er kleiner wird ([[SWAP-29]]), in einer exakten Island nur, wenn ein belegter Platz wegfällt ([[SWAP-30]]). Der Wert eines `every-when`, dessen Körper nach dem Swap einmal läuft, wird neu gerechnet ([[EVERY-16]]); an ihm verliert der Swap nichts.
@@ -363,11 +367,6 @@ Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung
 
 ![[NR-206]]
 
-
-![[SWAP-10]]
-
-![[SWAP-11]]
-
 ## Verlust und Ablehnung
 
 ![[SWAP-12]]
@@ -378,7 +377,7 @@ Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung
 
 ## Der Swap
 
-`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und das rein ist, schreibt es auf, dass der Körper einmal läuft ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`). Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
+`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und der rein ist, schreibt es auf, dass der Körper einmal läuft, in jeder Instanz und jedem Element; ebenso für eines, dessen Körper seit einem früheren Swap darauf wartet ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`). Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
 
 ```python
 def body_of(trees, name):
@@ -392,7 +391,7 @@ def body_of(trees, name):
 def on_gpu(cells, side):
     """A swap does not take over a value on the GPU yet (box gpu-state)."""
     for cell, value in cells.items():
-        if isinstance(value, Raster) or isinstance(value, Pool) and value.gpu:
+        if any(isinstance(v, Raster) or isinstance(v, Pool) and v.gpu for v in held(value)):
             raise Unspecified('gpu-state', f'die Zelle in Zeile {side.nodes[site(cell)].line} hält einen Wert auf der GPU')
 
 
@@ -463,9 +462,10 @@ def swap(s, trees, confirm):
             if not there:
                 lost = True
                 continue
-            here, now = (side.nodes.get(written(c[0])) for c, side in ((cell, a), (there, b)))
-            if cell[1] is None and head_of(here) == 'every-when' and changed(here, now, a, b) and pure_body(now, b):
-                new.islands.forced.setdefault(name, set()).add(written(there[0]))        # its value is computed anew
+            here, now = a.nodes.get(site(cell)), b.nodes.get(site(there))    # none at the bit of the top level
+            waits = cell[0] in s.islands.forced.get(name, ())                # its body has not run since an earlier swap
+            if cell[1] is None and head_of(here) == 'every-when' and (waits or changed(here, now, a, b)) and pure_body(now, b):
+                new.islands.forced.setdefault(name, set()).add(there[0])        # its value is computed anew
             else:
                 value, less = refitted(value, cell, there, top, name in heads and is_exact(heads[name]))
                 lost = lost or less
@@ -557,7 +557,7 @@ Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]
 > Welche Literale Struktur sind, wo der Weg zu einer Kapazität, einer Obergrenze, einer Größe, einer Schrittzahl oder einem `:key` weiter führt, als das Modell ihn verfolgt ([[SWAP-24]]), und ob es `:octaves` von `fbm` und die Zahl von `take`, `take-last` und `drop-last` sind ([[SWAP-25]]). Das Modell hält an, wo die Zuordnung eines Swaps davon abhängt.
 
 > [!missing] shapes
-> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt. Ebenso, wo ein Swap die Kapazität eines Pools ändern kann und nicht zu sehen ist, wie: wo der Pool aus mehreren `pool` mit verschiedenen Kapazitäten kommen kann, wo der Weg zu ihr weiter führt, als das Modell ihn verfolgt, und wo er in einer Liste oder einem Enum steht ([[SWAP-28]]).
+> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt. Ebenso, wo ein Swap die Kapazität eines Pools ändern kann und nicht zu sehen ist, wie: wo der Pool aus mehreren `pool` mit verschiedenen Kapazitäten kommen kann, wo der Weg zu ihr weiter führt, als das Modell ihn verfolgt, und wo er in einer Liste oder einem Enum steht oder ein `retain` ihn hält ([[SWAP-28]]).
 
 > [!missing] probation
 > Die Bewährungszeit, das Zurücknehmen eines Swaps, der Rückfall, Nachzügler und die Ablage, aus der ein Zweig zurückkommt (kern 7 Nr. 19, N19, E16 Regel 6). Im Modell gilt ein Swap, sobald er nicht abgelehnt ist, und nichts wird nachgespielt ([[STORE-27]]).
