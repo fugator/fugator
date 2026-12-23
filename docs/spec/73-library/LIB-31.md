@@ -56,6 +56,12 @@ Aus einem Fehler folgt kein zweiter: Die Zahl in `(sum 1)` ist keine Sammlung, u
 (vec2 1 (sum 1))
 ```
 
+Nimmt der Fehler einem Argument seinen Typ, könnte es ein Vektor sein, und dass Komponenten fehlen, steht nicht fest. Hier braucht `texel` ein Raster ([[RASTER-83]]), und das bleibt der einzige Befund:
+
+```fuga finding=E-TYP-09@1
+(vec3 (texel 1 2) 0.5)
+```
+
 Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das andere auch wird; das meldet der Prüfer auch in einem `fn`, den niemand benutzt ([[FN-09]]):
 
 ```fuga finding=E-TYP-09@1
