@@ -65,7 +65,9 @@ python engine/conformance/model.py ../fugator-model --with generate > ../program
 cd engine/gpu && cargo run --release --locked --bin compare -- ../../../programs.jsonl
 ```
 
-It says how many of them reach the GPU, and at which reasons the engine stops before. What the model
+It says how many of them reach the GPU, and at which reasons the engine stops before. A stop that
+only the GPU has counts as a difference, but for the parts it still lacks, which `compare` names with
+their issue. What the model
 gives them is judged in [../conformance/](../conformance/README.md), not here.
 
 Both have to give the same bits. Two kinds of lanes are counted and set aside:

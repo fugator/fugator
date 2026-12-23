@@ -16,10 +16,10 @@ pub(crate) fn has_modules(text: &str) -> bool {
         .any(|line| line.trim_matches(is_space) == ";; ---")
 }
 
-/// Whether the block has a line of a script.
-pub(crate) fn has_script(text: &str) -> bool {
-    text.split('\n')
-        .any(|line| words(line).take(2).eq([";;", "@"]))
+/// The lines of a script in the block.
+pub(crate) fn script(text: &str) -> impl Iterator<Item = &str> {
+    let lines = text.split('\n');
+    lines.filter(|line| words(line).take(2).eq([";;", "@"]))
 }
 
 /// Whether a line is meant to begin another version. A line such as `;; ===x` counts too: ADR-0076

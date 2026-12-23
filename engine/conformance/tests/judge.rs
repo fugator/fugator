@@ -47,6 +47,23 @@ const VALUES: &[&str] = &[
     "(generate (vox 2 3 2) (fn [p] (* p.uvw.x (+ p.uvw.y p.uvw.z))))",
     "(generate (vox 1 2 2) (fn [p] (- p.px.y p.px.z)))",
     "(generate (vox 3 1 1) (fn [p] (= p.px.x 1)))",
+    "(defrecord P (a Int) (b Float))\n(let [n (+ (prev n 0) 1)] (with (P :b 0.1 :a 7) :a n))",
+    "(defenum E (A) (B Int (x Float)))\n(if (prev true false) (B 7 0.1) (A))",
+    "(defrecord P (a Bool) (b E))\n(defenum E (B String Q))\n(defrecord Q (k Keyword))\n(let [q (Q :k :k)] (P :a true :b (B \"7.0) (\" q)))",
+    "(nothing)",
+    "now",
+    "tick-dt",
+    "(seconds -2.5)",
+    "(id-of 1)",
+    "(let [x (+ (prev x 0.5) 1)] [0.1 x -0.0])",
+    "[(list Int) [7] [1 2]]",
+    "[\"7.0|\" \"]\"]",
+    "(defrecord P (a (List Int)))\n[(P :a [1 2]) (P :a (list Int))]",
+    "(append (pool Float :domain :cpu :capacity 4) [0.1 7])",
+    "(filter (pool Int :domain :cpu :capacity 3 :init (fn [i] i)) (fn [x] (not (= x 1))))",
+    "(defrecord P (a Int))\n(pool P :domain :cpu :capacity 2 :init (fn [i] (P :a i)))",
+    "(defisland a :tick 240 :out [(e (Events Float))]\n  (let [c (+ (prev c 0.0) 0.1)] (send c -> e)))\n(port a e)",
+    "(defisland a :tick 120 :out [(e (Events String))] (send \"7.0|\" -> e))\n(port a e)",
 ];
 
 /// The first text the engine reports an error at, with the findings as `model.py` writes them.
@@ -148,7 +165,57 @@ fn shown(value: &Option<Value>) -> String {
             .collect::<Vec<_>>()
             .join("x"),
         Some(Value::Raster { size, texels }) => raster(size, &each(texels)),
+        Some(Value::Record { name, fields }) => {
+            let fields = fields.iter();
+            let fields: String = fields
+                .map(|(field, v)| format!(" :{field} {}", one(v)))
+                .collect();
+            format!("({name}{fields})")
+        }
+        Some(Value::Case { name, payload }) => {
+            let payload: String = payload.iter().map(|v| format!(" {}", one(v))).collect();
+            format!("({name}{payload})")
+        }
+        Some(Value::List(values)) => in_a_row(values.iter().map(one).collect()),
+        Some(Value::Pool(places)) => in_places(places.iter().map(place).collect()),
+        Some(Value::Unit) => "()".to_string(),
+        Some(Value::ShowTime(units)) => format!("(ShowTime {units})"),
+        Some(Value::Duration(units)) => format!("(Duration {units})"),
+        Some(Value::Id(_)) => "Id".to_string(),
+        Some(Value::Events(values)) => in_a_row(values.iter().map(one).collect()),
     }
+}
+
+/// The text of a value that is there.
+fn one(value: &Value) -> String {
+    shown(&Some(value.clone()))
+}
+
+/// The text of a place of a pool, which can be empty.
+fn place(value: &Option<Value>) -> String {
+    value.as_ref().map_or("_".to_string(), one)
+}
+
+/// A list or events as `model.py` writes them, from the texts of their values.
+fn in_a_row(shown: Vec<String>) -> String {
+    format!("[{}]", shown.join("|"))
+}
+
+/// A pool as `model.py` writes it, from the texts of its places.
+fn in_places(shown: Vec<String>) -> String {
+    format!("<{}>", shown.join("|"))
+}
+
+/// The whole made of these values, each time with one of them changed to a text of another.
+fn with_another_part(values: &[Value], whole: impl Fn(&[String]) -> String) -> Vec<String> {
+    let texts: Vec<String> = values.iter().map(one).collect();
+    let mut wrong = Vec::new();
+    for (k, value) in values.iter().enumerate() {
+        for other in others(&Some(value.clone())) {
+            wrong.push(whole(&with(&texts, k, &other)));
+        }
+    }
+    wrong
 }
 
 /// The texels of a raster, each as its own value is written.
@@ -175,6 +242,25 @@ fn raster(size: &[u32], texels: &[String]) -> String {
         out += texel;
     }
     out + "]"
+}
+
+/// The texts with another one at `k`.
+fn with(texts: &[String], k: usize, other: &str) -> Vec<String> {
+    let mut texts = texts.to_vec();
+    texts[k] = other.to_string();
+    texts
+}
+
+/// The texts of a list, of events or of the places of a pool, wrong in their number, in their order
+/// or without what holds them together.
+fn another_row(texts: &[String], whole: impl Fn(Vec<String>) -> String) -> Vec<String> {
+    vec![
+        whole([texts, &["0".to_string()]].concat()),
+        whole(texts.iter().skip(1).cloned().collect()),
+        whole(texts.iter().rev().cloned().collect()),
+        texts.join("|"),
+        "None".to_string(),
+    ]
 }
 
 /// Texts that show another value, each as near to this one as its kind has one.
@@ -238,6 +324,80 @@ fn others(value: &Option<Value>) -> Vec<String> {
                     others.push(raster(size, &given));
                 }
             }
+            others
+        }
+        Some(Value::Record { name, fields }) => {
+            let (names, parts): (Vec<String>, Vec<Value>) = fields.iter().cloned().unzip();
+            let whole = |name: &str, names: &[String], texts: &[String]| {
+                let fields = names.iter().zip(texts);
+                let fields: String = fields.map(|(f, v)| format!(" :{f} {v}")).collect();
+                format!("({name}{fields})")
+            };
+            let texts: Vec<String> = parts.iter().map(one).collect();
+            let mut others = with_another_part(&parts, |texts| whole(name, &names, texts));
+            others.push(whole(&format!("{name}x"), &names, &texts));
+            others.push(whole(name, &names[1..], &texts[1..]));
+            // The fields stand in the order of the definition.
+            let turned = |of: &[String]| of.iter().rev().cloned().collect::<Vec<String>>();
+            others.push(whole(name, &turned(&names), &turned(&texts)));
+            others.push(whole(name, &turned(&names), &texts));
+            others.push(texts.join(" "));
+            others
+        }
+        Some(Value::Case { name, payload }) => {
+            let whole = |name: &str, texts: &[String]| {
+                let payload: String = texts.iter().map(|v| format!(" {v}")).collect();
+                format!("({name}{payload})")
+            };
+            let texts: Vec<String> = payload.iter().map(one).collect();
+            let mut others = with_another_part(payload, |texts| whole(name, texts));
+            others.push(whole(&format!("{name}x"), &texts));
+            others.push(whole(name, &[&texts[..], &["0".to_string()]].concat()));
+            others.extend((!texts.is_empty()).then(|| whole(name, &texts[1..])));
+            // Without its brackets it is a name.
+            others.push(name.clone());
+            others
+        }
+        Some(Value::Pool(places)) => {
+            let texts: Vec<String> = places.iter().map(place).collect();
+            let mut wrong = another_row(&texts, in_places);
+            // As a list; with a place empty that is not, or the other way round; and with another
+            // value in it.
+            wrong.push(in_a_row(texts.clone()));
+            for (k, place) in places.iter().enumerate() {
+                let other = if place.is_some() { "_" } else { "0" };
+                wrong.push(in_places(with(&texts, k, other)));
+                if place.is_some() {
+                    wrong.extend(others(place).iter().map(|o| in_places(with(&texts, k, o))));
+                }
+            }
+            wrong
+        }
+        Some(Value::Unit) => vec![
+            "None".to_string(),
+            String::new(),
+            "(())".to_string(),
+            json("()"),
+        ],
+        Some(Value::ShowTime(units)) => vec![
+            format!("(ShowTime {})", units + 1),
+            format!("(ShowTime {})", units - 1),
+            format!("(ShowTime {units}.0)"),
+            format!("(Duration {units})"),
+            units.to_string(),
+        ],
+        Some(Value::Duration(units)) => vec![
+            format!("(Duration {})", units + 1),
+            format!("(Duration {})", -units),
+            format!("(Duration {units}.0)"),
+            format!("(ShowTime {units})"),
+            units.to_string(),
+        ],
+        Some(Value::Id(_)) => vec!["Id2".to_string(), "()".to_string(), json("Id")],
+        Some(Value::List(values) | Value::Events(values)) => {
+            let texts: Vec<String> = values.iter().map(one).collect();
+            let mut others = another_row(&texts, in_a_row);
+            others.extend(with_another_part(values, |texts| in_a_row(texts.to_vec())));
             others
         }
     };

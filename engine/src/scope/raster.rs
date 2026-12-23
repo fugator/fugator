@@ -10,12 +10,16 @@
 //!   argument has another one (box `raster-signatures` of `67-rasters`; the package #361 asks it).
 //! - [`GPU_BODIES`]: where the model reports something else than a rule on what computes on the GPU:
 //!   state in a delegate that a name stands for (RASTER-14), a `defop` that a GPU body names without
-//!   calling it, and a `fn` it does not call in the expression of a name it reads (GPU-37, GPU-41).
+//!   calling it, a `fn` it does not call in the expression of a name it reads (GPU-37, GPU-41), and a
+//!   raster for each element of a `for-each` that stands in another line than the form around it
+//!   that gives it (GPU-68).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use super::port::Paths;
 use super::{MANY_FINDINGS, Role, Scoped, Target, Use, Walk, finding};
 use crate::Size;
+use crate::effect::head_of;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::read::{Item, Node, Tree};
@@ -31,6 +35,9 @@ pub(crate) const GPU_BODIES: &str = "findings on GPU bodies";
 /// The box of the model for a `(rel k)` in a `defop` that no one calls, which the question NR-06
 /// asks.
 const UNCALLED: &str = "NR-06";
+
+/// The box of the model for rasters in another island than `main`, and in the `:default` of a Control.
+const IN_ISLANDS: &str = "island-rasters";
 
 /// How many places the engine looks at to find what the GPU bodies reach: bodies can lie in one
 /// another and be reached from many lines.
@@ -99,7 +106,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// What the whole program says about its rasters, once the walk has seen it.
-    pub(super) fn rasters(&mut self, size: Size) {
+    pub(super) fn rasters(&mut self) {
         let roles = 0..self.out.roles.len();
         let forms: Vec<usize> = roles
             .filter(|&id| matches!(self.out.roles[id], Role::Rel(_) | Role::Generate { .. }))
@@ -115,9 +122,43 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.gpu_bodies();
         self.recursion_on_the_gpu();
         self.sizes_on_the_gpu();
-        if !matches!(size, Size::Of(..)) {
+        self.rasters_of_elements();
+        let elsewhere = self.in_other_islands(&forms);
+        let without = match self.out.size {
+            Size::Of(..) => false,
+            Size::Without => true,
+            // An output gives `main` the size of its device (RASTER-16).
+            Size::Unknown => !self.has_an_output(),
+        };
+        if without {
+            let forms: Vec<usize> = forms.into_iter().filter(|&id| !elsewhere[id]).collect();
             self.without_a_size(&forms);
         }
+    }
+
+    /// Where other islands than `main` and Controls compute: with a raster there the model stops (box
+    /// `island-rasters` of `67-rasters`).
+    fn in_other_islands(&mut self, forms: &[usize]) -> Vec<bool> {
+        let roles = self.out.roles.iter().enumerate();
+        let places: Vec<usize> = roles
+            .filter(|(_, role)| matches!(role, Role::Island(_) | Role::Source(_)))
+            .map(|(id, _)| id)
+            .collect();
+        let mut paths = Paths::new(self.tree, &self.out);
+        let inside = paths.reached(&places);
+        if paths.is_large() {
+            self.unstated(MANY_FINDINGS);
+        }
+        if forms.iter().any(|&id| inside[id]) {
+            self.open(IN_ISLANDS);
+        }
+        inside
+    }
+
+    fn has_an_output(&self) -> bool {
+        let mut roles = self.out.roles.iter().enumerate();
+        roles
+            .any(|(id, role)| matches!(role, Role::Act) && head_of(self.tree, id) == Some("output"))
     }
 
     /// The `fn` a `generate` computes with: as it is written there, or the one a `let` binds to the
@@ -184,22 +225,31 @@ impl<'t, 'a> Walk<'t, 'a> {
         if self.names_a_defop() && found.iter().any(bare) {
             self.unstated(GPU_BODIES);
         }
-        let bodies = calls.keys().copied().collect();
-        if self.reads_beside_a_fn(bodies) {
+        let mut beside = self.beside(calls.into_keys().collect());
+        let nodes = self.tree.nodes();
+        let string = |node: &Node<'_>| matches!(node.item, Item::Leaf(text) if leaf::kind(text) == Kind::String);
+        let mut defops = self.out.defops.iter();
+        if !beside.is_empty()
+            && (nodes.iter().any(string) || defops.any(|defop| defop.circle.is_some()))
+        {
             self.unstated(GPU_BODIES);
         }
+        // And those that they call.
+        let mut seen: HashSet<usize> = beside.iter().copied().collect();
+        let mut next = 0;
+        while let Some(&node) = beside.get(next) {
+            next += 1;
+            let callees = self.calls_in(node).into_iter().map(|body| body.node);
+            beside.extend(callees.filter(|&callee| seen.insert(callee)));
+        }
+        self.out.beside_gpu_bodies = beside;
         self.out.gpu_bodies = found;
     }
 
-    /// Whether one of these bodies reads a name in whose expression a `fn` stands that is not the
-    /// value of the name, such as the delegate of a `generate`. The model takes that `fn` for one the
-    /// body calls, and reports there what it finds in it: strings (GPU-41) and recursion (GPU-37).
-    fn reads_beside_a_fn(&self, bodies: Vec<usize>) -> bool {
-        let nodes = self.tree.nodes();
-        let string = |node: &Node<'_>| matches!(node.item, Item::Leaf(text) if leaf::kind(text) == Kind::String);
-        if !nodes.iter().any(string) && self.out.defops.iter().all(|defop| defop.circle.is_none()) {
-            return false;
-        }
+    /// Each `fn` that stands in the expression of a name which one of these bodies reads, and is not
+    /// the value of the name, such as the delegate of a `generate`. The model takes that `fn` for one
+    /// the body calls, and reports there what it finds in it: strings (GPU-41) and recursion (GPU-37).
+    fn beside(&self, bodies: Vec<usize>) -> Vec<usize> {
         // The innermost binding around each `fn`, as the nodes are numbered in reading order.
         let mut starts: Vec<(usize, usize)> = Vec::new();
         for (binding, of) in self.out.bindings.iter().enumerate() {
@@ -208,7 +258,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         starts.sort_unstable();
         let mut starts = starts.into_iter().peekable();
         let mut around: Vec<(usize, usize)> = Vec::new();
-        let mut beside = vec![false; self.out.bindings.len()];
+        let mut beside = vec![Vec::new(); self.out.bindings.len()];
         for (id, role) in self.out.roles.iter().enumerate() {
             while around
                 .pop_if(|&mut (at, _)| self.out.ends[at] <= id)
@@ -220,7 +270,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             if let (Role::Fn { .. }, Some(&(at, binding))) = (role, around.last())
                 && at != id
             {
-                beside[binding] = true;
+                beside[binding].push(id);
             }
         }
         let inside = |used: &Use| {
@@ -228,8 +278,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 .iter()
                 .any(|&b| (b..self.out.ends[b]).contains(&used.node))
         };
-        let mut uses = self.out.uses.iter();
-        uses.any(|used| beside[used.binding] && inside(used))
+        let mut read = Vec::new();
+        for used in &self.out.uses {
+            if !beside[used.binding].is_empty() && inside(used) {
+                read.append(&mut beside[used.binding]);
+            }
+        }
+        read
     }
 
     fn names_a_defop(&self) -> bool {
@@ -290,8 +345,6 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// RASTER-17: without a size of reference each `(rel k)` that `main` computes with has a finding.
-    /// An `output`, which would give `main` the size of its device (RASTER-16), stops the engine
-    /// before.
     fn without_a_size(&mut self, forms: &[usize]) {
         let mut called = vec![false; self.out.defops.len()];
         let mut todo = self.out.main(self.tree);
@@ -331,6 +384,45 @@ impl<'t, 'a> Walk<'t, 'a> {
             .map(|(id, _)| id)
             .collect();
         self.found_at_each("E-GPU-02", &each);
+    }
+
+    /// GPU-68: a raster that the body of a `for-each` makes for each element, in the line of the
+    /// `generate`. The model gives the hint at every call that shows a raster, such as a `let` around
+    /// the `generate`, and at none that does not show its size.
+    fn rasters_of_elements(&mut self) {
+        let mut inside = vec![false; self.out.roles.len()];
+        for role in &self.out.roles {
+            if let Role::ForEach { body, .. } = role {
+                for &k in body {
+                    if !inside[k] {
+                        inside[k..self.out.ends[k]].fill(true);
+                    }
+                }
+            }
+        }
+        let (mut lines, mut others) = (BTreeSet::new(), Vec::new());
+        for id in (0..inside.len()).filter(|&id| inside[id]) {
+            let shown = || self.out.shown_raster(self.tree, id).is_some();
+            match self.out.roles[id] {
+                Role::Generate { .. } if shown() => {
+                    lines.insert(self.line(id));
+                }
+                Role::Generate { .. } => return self.unstated(GPU_BODIES),
+                Role::Body { .. } | Role::If { .. } | Role::Prev { .. } => others.push(id),
+                _ => {}
+            }
+        }
+        if others.len().saturating_mul(inside.len()) > MOST_LOOKED_AT {
+            return self.unstated(MANY_FINDINGS);
+        }
+        let others = others.into_iter();
+        let mut others = others.filter(|&id| self.out.shown_raster(self.tree, id).is_some());
+        if others.any(|id| !lines.contains(&self.line(id))) {
+            self.unstated(GPU_BODIES);
+        }
+        for line in lines {
+            self.out.findings.push(finding("W-KOSTEN-01", line));
+        }
     }
 
     /// The same finding at each of these forms, also where two begin in one line.

@@ -298,6 +298,33 @@ fn a_literal_beside_a_name_is_no_other_number() {
     }
 }
 
+/// A `for-each` gives for each element the raster that its body gives with the element written into
+/// it, and its findings do not hang on how many elements there are (GPU-68).
+#[test]
+fn an_element_gives_the_raster_of_its_body() {
+    let bodies = [
+        "(generate (rel 1.0) (fn [p] (+ p.px.x n)))",
+        "(generate (vox n 2 1) (fn [p] (if (= p.px.y 1) n p.px.x)))",
+        "(let [f (fn [k] (* k n))] (generate (vox 2 n 1) (fn [p] (f p.px.y))))",
+    ];
+    let findings = |text: &str| match answer(text, Size::Of(3, 2)) {
+        Outcome::Values { findings, .. } => findings,
+        other => panic!("no values for {text}: {other:?}"),
+    };
+    for body in bodies {
+        let text = |elements: &str| format!("(for-each [n [{elements}]]\n {body})");
+        assert_eq!(findings(&text("1 3 2")), findings(&text("2")), "{body}");
+        let alone = |n: &str| {
+            let of = values(&format!("(let [n {n}] {body})"), Size::Of(3, 2));
+            of[0].clone()
+        };
+        let each = Value::List(["1", "3", "2"].map(alone).to_vec());
+        for value in values(&text("1 3 2"), Size::Of(3, 2)) {
+            assert_eq!(value, each, "{body}");
+        }
+    }
+}
+
 /// Rasters for the texels of another one are too many for any memory: the engine stops before.
 #[test]
 fn too_many_texels_in_a_tick_stop_the_program() {
@@ -395,9 +422,12 @@ const BODIES: &[&str] = &[
     "(let [a 7] (if (= p.px.x 100) (mod 7 0) a))",
     "(twice (if (= (mod p.px.x 2) 0) p.uv.x 3.0))",
     "(let [f (fn [x] (twice (twice x)))] (if (< p.uv.x 0.3) (f p.uv.y) (twice (f p.uv.x))))",
+    "(match (if (< p.uv.x 0.5) (A p.uv.y) (B)) ((A x) (* x 2.0)) ((B) 0.25))",
+    "(let [q (P :a p.uv.x :b p.px.y) r (with q :b (+ q.b 1))] (if (= r.b 1) r.a 0.5))",
 ];
 
-const DEFOPS: &str = "(defop twice [(x Float)] -> Float (if (< x 1.0) (+ x x) (* x 2.0))) ";
+const DEFOPS: &str = "(defop twice [(x Float)] -> Float (if (< x 1.0) (+ x x) (* x 2.0))) \
+                      (defenum E (A Float) (B)) (defrecord P (a Float) (b Int)) ";
 
 /// RASTER-09 to RASTER-11: each texel is what the body gives on the top level with the numbers of
 /// its place written into it.
