@@ -4,10 +4,11 @@
 use super::cells::Key;
 use super::instances::Lanes;
 use super::{Task, Walk};
-use crate::column::Column;
+use crate::column::{Column, Data};
+use crate::port::CARRIED;
 use crate::scope::Target;
 
-impl Walk<'_, '_> {
+impl Walk<'_, '_, '_> {
     /// The place of the cell that a `prev` on this name reads, at the leaf of the name, and the
     /// lanes there where it is bound in an instance around.
     fn cell_of_name(&self, instance: usize, used: usize) -> (Key, Option<Lanes>) {
@@ -35,7 +36,9 @@ impl Walk<'_, '_> {
         let (instance, _) = at;
         let (place, mut needs) = match target {
             Target::Name(used) => (self.cell_of_name(instance, used), Vec::new()),
-            Target::Expression(k) => ((at, None), Task::each(instance, [k], active)),
+            Target::Expression(k) | Target::Given(k) => {
+                ((at, None), Task::each(instance, [k], active))
+            }
         };
         // The start value only where no value is held (PREV-06).
         if let Some(start) = start {
@@ -61,11 +64,11 @@ impl Walk<'_, '_> {
         target: Target,
         start: Option<usize>,
         active: &[bool],
-    ) -> Column {
+    ) -> Result<Column, &'static str> {
         let (instance, _) = at;
         let place = match target {
             Target::Name(used) => self.cell_of_name(instance, used),
-            Target::Expression(k) => {
+            Target::Expression(k) | Target::Given(k) => {
                 let written = self.computed((instance, k)).clone();
                 self.written.push((at, written));
                 (at, None)
@@ -73,9 +76,10 @@ impl Walk<'_, '_> {
         };
         let start = start.expect("the checker passes no prev without a start value");
         let start = self.column((instance, start));
-        match self.cell(&place) {
+        Ok(match self.cell(&place) {
+            Some(cell) if matches!(cell.data, Data::Events(_)) => return Err(CARRIED),
             Some(cell) => Column::select(&cell.active, Some(&cell), start, active),
             None => start.expect("computed before").clone(),
-        }
+        })
     }
 }

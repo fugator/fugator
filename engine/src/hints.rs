@@ -8,10 +8,12 @@
 //! body that it reads. Both are found for all forms at once, going up from what is read, so that no
 //! program makes them quadratic.
 //!
-//! Two points no rule says, and the engine stops there for [`RENEWED`] (#373): whether the
-//! condition of a `reset-when` reads the name from outside where it reads it only through a `prev`
-//! on a name of the body, and whether a form not written as one, or a call with a wrong number of
-//! arguments, is state that the condition of an `every-when` reads.
+//! Whether the name of a record or a case is one that the condition of a `reset-when` reads from
+//! outside, where it builds a value there, no rule says (#456): the engine stops for
+//! [`RECORD_FINDINGS`]. Two more points no rule says, and it stops there for [`RENEWED`] (#373):
+//! whether the condition of a `reset-when` reads the name from outside where it reads it only
+//! through a `prev` on a name of the body, and whether a form not written as one, or a call with a
+//! wrong number of arguments, is state that the condition of an `every-when` reads.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
@@ -19,7 +21,7 @@ use std::collections::{BinaryHeap, HashSet};
 use crate::Finding;
 use crate::check::RENEWED;
 use crate::read::{Item, Tree};
-use crate::scope::{FN_FINDINGS, NAMES, Role, Scoped, Target};
+use crate::scope::{FN_FINDINGS, NAMES, RECORD_FINDINGS, Role, Scoped, Target};
 
 /// Where a node stands: how many bodies of a `reset-when` and of an `every-when` are around it.
 #[derive(Clone, Copy, Default)]
@@ -31,8 +33,9 @@ struct Depth {
 struct Places {
     parent: Vec<Option<usize>>,
     depth: Vec<Depth>,
-    /// For each node that is the expression of a binding, that binding.
-    bound: Vec<Option<usize>>,
+    /// For each node the bindings that read it: that of a `let` or a parameter, or the names in the
+    /// patterns of a `match` over it.
+    bound: Vec<Vec<usize>>,
     /// For each binding the leaves of its uses, and whether a `prev` looks back at it there.
     uses: Vec<Vec<(usize, bool)>>,
 }
@@ -42,7 +45,7 @@ fn places(tree: &Tree<'_>, scoped: &Scoped) -> Places {
     let mut out = Places {
         parent: vec![None; nodes.len()],
         depth: vec![Depth::default(); nodes.len()],
-        bound: vec![None; nodes.len()],
+        bound: vec![Vec::new(); nodes.len()],
         uses: vec![Vec::new(); scoped.bindings.len()],
     };
     // A node comes before what stands in it.
@@ -69,7 +72,7 @@ fn places(tree: &Tree<'_>, scoped: &Scoped) -> Places {
         }
     }
     for (binding, of) in scoped.bindings.iter().enumerate() {
-        out.bound[of.expression] = Some(binding);
+        out.bound[scoped.value_of(binding).unwrap_or(of.reads)].push(binding);
     }
     let through_prev: HashSet<usize> = scoped
         .roles
@@ -109,7 +112,7 @@ fn spread(
         if let Some(parent) = places.parent[node] {
             queue.push(Reverse((value, parent)));
         }
-        if let Some(binding) = places.bound[node] {
+        for &binding in &places.bound[node] {
             for &(used, through_prev) in &places.uses[binding] {
                 if follow(binding, through_prev) {
                     queue.push(Reverse((value, used)));
@@ -177,9 +180,14 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         .collect();
     let looked = spread(&places, names.clone(), |_, _| true);
     let names = spread(&places, names, |_, through_prev| !through_prev);
+    let built = scoped.roles.iter().enumerate();
+    let built = built
+        .filter(|(_, role)| role.is_built())
+        .map(|(id, _)| (id, 0));
+    let built = spread(&places, built.collect(), |_, through_prev| !through_prev);
 
     let mut found = Vec::new();
-    let mut unsure = false;
+    let (mut unsure, mut of_a_type) = (false, false);
     for (id, role) in scoped.roles.iter().enumerate() {
         match *role {
             Role::EveryWhen { condition, .. } if depth(id).reset > 0 => {
@@ -195,10 +203,14 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                     found.push(("W-HINWEIS-14", nodes[id].line));
                 } else {
                     unsure |= outside(looked[condition]);
+                    of_a_type |= outside(built[condition]);
                 }
             }
             _ => {}
         }
+    }
+    if of_a_type {
+        scoped.unstated.get_or_insert(RECORD_FINDINGS);
     }
     if unsure {
         scoped.unstated.get_or_insert(RENEWED);
@@ -216,7 +228,8 @@ struct Flow<'s> {
     scoped: &'s Scoped,
     parent: Vec<Option<usize>>,
     /// For each node the innermost body around it that is a context for `(entered?)`: a branch
-    /// of an `if`, an expression of the body of an `every-when` or `reset-when` (FN-18).
+    /// of an `if`, an expression of the body of a `for-each`, `every-when` or `reset-when`
+    /// (FN-18).
     context: Vec<Option<usize>>,
     /// For each binding the leaves of its uses.
     uses: Vec<Vec<usize>>,
@@ -234,6 +247,20 @@ enum Goes {
     Passed(usize, usize, usize),
     /// Anything else.
     Away,
+}
+
+/// Whether a `defop` or a method calls a function that a call gives it in another context than its
+/// body, itself or through one that it passes it on to.
+#[derive(Clone, Copy, PartialEq)]
+enum Calls {
+    /// It does not.
+    Here,
+    /// It does.
+    Elsewhere,
+    /// It does, and a method lies on the way.
+    ThroughAMethod,
+    /// The rules do not say what this comes to.
+    Unknown,
 }
 
 impl Flow<'_> {
@@ -258,48 +285,69 @@ impl Flow<'_> {
         self.context[node].is_some_and(|context| of < context || of >= self.scoped.ends[context])
     }
 
-    /// Whether the `defop` calls the parameter in another context than its body, or passes it on
-    /// to one that does; none where it does something else with it, or passes it on in another
-    /// context to one that never calls it: FN-24 speaks of a call, and the model gives the hint.
-    fn calls(&self, defop: usize, param: usize) -> Option<bool> {
-        let mut todo = vec![(defop, param, false)];
+    /// What the `defop` or the method does with its parameter. Unknown is what it does where it
+    /// neither calls it nor passes it on, or passes it on in another context to one that never
+    /// calls it: FN-24 speaks of a call, and the model gives the hint. Of a method FN-24 does not
+    /// speak at all, FN-17 does without the line of its hint, and the model gives none (#456).
+    fn calls(&self, defop: usize, param: usize) -> Calls {
+        let mut todo = vec![(defop, param, false, false)];
         let mut seen = HashSet::new();
-        let (mut other, mut passed) = (false, false);
-        while let Some((defop, param, outside)) = todo.pop() {
-            if !seen.insert((defop, param, outside)) {
+        let (mut other, mut passed, mut by_a_method) = (false, false, false);
+        while let Some((defop, param, outside, method)) = todo.pop() {
+            if !seen.insert((defop, param, outside, method)) {
                 continue;
             }
             let of = &self.scoped.defops[defop];
+            // Which instance the call takes, its type says (IFACE-11), which is not known here.
+            if let Some((interface, number)) = of.method {
+                let instances = self.scoped.interfaces[interface].instances.values();
+                let methods = instances.filter_map(|of| of[number]);
+                todo.extend(methods.map(|of| (of, param, outside, true)));
+                continue;
+            }
             let Some(binding) = self.binding[of.params[param]] else {
                 continue;
             };
             for &used in &self.uses[binding] {
                 match self.goes(used) {
-                    Goes::Called(call) => other |= outside || self.elsewhere(call, of.node),
+                    Goes::Called(call) => {
+                        let outside = outside || self.elsewhere(call, of.node);
+                        other |= outside && !method;
+                        by_a_method |= outside && method;
+                    }
                     Goes::Passed(defop, k, call) => {
                         let outside = outside || self.elsewhere(call, of.node);
                         passed |= outside;
-                        todo.push((defop, k, outside));
+                        todo.push((defop, k, outside, method));
                     }
-                    Goes::Away => return None,
+                    Goes::Away => return Calls::Unknown,
                 }
             }
         }
-        (other || !passed).then_some(other)
+        if other {
+            Calls::Elsewhere
+        } else if by_a_method {
+            Calls::ThroughAMethod
+        } else if passed {
+            Calls::Unknown
+        } else {
+            Calls::Here
+        }
     }
 }
 
 /// Adds the hints on a function that reads something of its context and is called in another one
 /// than it stands in (FN-17, FN-18, FN-21, FN-24, FN-26; FN-16 for the bare name of a `defop`).
 /// Where such a function goes another way than to the head of a call of its name or to a
-/// parameter of a `defop`, the engine stops.
-pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
+/// parameter of a `defop`, the engine stops. Gives the calls with such a hint.
+pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) -> HashSet<usize> {
     let nodes = tree.nodes();
     // Which nodes read the context they stand in: `(entered?)` outside an own branch, a call
     // that reads at its call, a bare name of such a `defop`, and what holds one.
     let mut reads = vec![false; nodes.len()];
     // The same through an operator with state that reads at its call. A function that calls one
-    // is an error (FN-13); whether it reads what the hint speaks of, no rule says.
+    // is an error (FN-13); whether it reads what the hint speaks of, no rule says, nor whether one
+    // does that calls an operator which reads only through a bare name.
     let mut through_state = vec![false; nodes.len()];
     let mut sources = Vec::new();
     let mut any = false;
@@ -312,7 +360,8 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
             }
             | Role::Bare { defop, .. } => {
                 let of = &scoped.defops[defop];
-                Some(of.reads).filter(|&r| r).map(|_| of.stateful)
+                let unsure = of.stateful || of.reads_by_a_name();
+                Some(of.reads).filter(|&r| r).map(|_| unsure)
             }
             _ => None,
         };
@@ -324,15 +373,16 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
         let named = |k: usize| matches!(scoped.roles[k], Role::Bare { .. }) && reads[k];
         if let Item::Seq { children, .. } = &nodes[id].item {
             // What stands in a branch is read there, also behind a `fn` in the branch.
-            let branches = match scoped.roles[id] {
+            let branches = match &scoped.roles[id] {
                 Role::If {
                     then, otherwise, ..
-                } => Some([then, otherwise]),
-                _ => None,
+                } => vec![*then, *otherwise],
+                Role::ForEach { body, .. } => body.clone(),
+                _ => Vec::new(),
             };
             let here = || {
                 let all = children.iter().copied();
-                all.filter(|k| !branches.is_some_and(|b| b.contains(k)))
+                all.filter(|k| !branches.contains(k))
             };
             let held = here().any(named);
             let read = here().any(|k| reads[k] && !named(k));
@@ -346,8 +396,17 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
         }
         any |= matches!(
             scoped.roles[id],
-            Role::If { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. }
+            Role::If { .. }
+                | Role::ForEach { .. }
+                | Role::ResetWhen { .. }
+                | Role::EveryWhen { .. }
         );
+    }
+    // Whether a function called in a branch of a `match` is called in another context, the rules on
+    // the hint say (FN-18), but the model gives none there.
+    let called = |role: &Role| matches!(role, Role::Apply(_) | Role::Call { .. });
+    if !sources.is_empty() && scoped.in_a_match(called) {
+        scoped.unstated.get_or_insert(RECORD_FINDINGS);
     }
     // Without a context in the program, no call stands in another one. Without a call of the value
     // of a name no function is called at all, and what counts is only whether one is passed on.
@@ -356,7 +415,7 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
         .iter()
         .any(|role| matches!(role, Role::Apply(_)));
     if sources.is_empty() || !any {
-        return;
+        return HashSet::new();
     }
     let mut flow = Flow {
         scoped,
@@ -389,7 +448,9 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
                 flow.context[*then] = Some(*then);
                 flow.context[*otherwise] = Some(*otherwise);
             }
-            Role::ResetWhen { body, .. } | Role::EveryWhen { body, .. } => {
+            Role::ResetWhen { body, .. }
+            | Role::EveryWhen { body, .. }
+            | Role::ForEach { body, .. } => {
                 for &k in body {
                     flow.context[k] = Some(k);
                 }
@@ -402,7 +463,7 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     // The calls that get the hint, one finding each (FN-21).
     let mut calls = Vec::new();
-    let mut unsure = false;
+    let (mut unsure, mut through_a_method) = (false, false);
     for &source in sources.iter().rev() {
         let before = calls.len();
         if let Some(binding) = bound[source] {
@@ -416,8 +477,8 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
                     // FN-24 speaks of the function, wherever its name stands; the model follows
                     // no name, and no example does.
                     Goes::Passed(defop, k, call) => {
-                        let other = flow.calls(defop, k);
-                        unsure |= other != Some(false) || flow.elsewhere(call, source);
+                        let calls = flow.calls(defop, k);
+                        unsure |= calls != Calls::Here || flow.elsewhere(call, source);
                     }
                     Goes::Away => unsure |= applied,
                 }
@@ -426,9 +487,10 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
             match flow.goes(source) {
                 Goes::Passed(defop, k, call) => {
                     match flow.calls(defop, k) {
-                        Some(true) => calls.push(call),
-                        Some(false) => {}
-                        None => unsure = true,
+                        Calls::Here => {}
+                        Calls::Elsewhere => calls.push(call),
+                        Calls::ThroughAMethod => through_a_method = true,
+                        Calls::Unknown => unsure = true,
                     }
                     // Whether a call of the name in whose expression it stands is one of its
                     // calls, no rule says.
@@ -442,6 +504,9 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
             }
         }
         unsure |= !reads[source] && calls.len() > before;
+    }
+    if through_a_method {
+        scoped.unstated.get_or_insert(RECORD_FINDINGS);
     }
     if unsure {
         scoped.unstated.get_or_insert(FN_FINDINGS);
@@ -466,4 +531,5 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) {
             scoped.unstated.get_or_insert(FN_FINDINGS);
         }
     }
+    seen
 }

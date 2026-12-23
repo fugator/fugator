@@ -1,7 +1,10 @@
-//! What the names of the library over single numbers and `Bool` give (`73-library`), lane by lane.
+//! What the names of the library over single numbers, times and `Bool` give (`73-library`), lane by
+//! lane.
 //!
 //! The warnings at run time (LIB-10, LIB-27) are not findings of the checker and are not given
 //! yet.
+
+use std::cmp::Ordering;
 
 use super::operators::zip;
 use crate::arithmetic;
@@ -15,9 +18,9 @@ pub(super) fn apply(head: Head, args: &[&Column]) -> Data {
         Head::And => logic(args, |a, b| a && b),
         Head::Or => logic(args, |a, b| a || b),
         // LIB-11 to LIB-13 say these with `<` and `=`: false beside NaN (NUM-17, NUM-18).
-        Head::Greater => compared(args, |a, b| a > b, |a, b| a > b),
-        Head::AtMost => compared(args, |a, b| a <= b, |a, b| a <= b),
-        Head::AtLeast => compared(args, |a, b| a >= b, |a, b| a >= b),
+        Head::Greater => compared(args, |a, b| a > b, Ordering::is_gt),
+        Head::AtMost => compared(args, |a, b| a <= b, Ordering::is_le),
+        Head::AtLeast => compared(args, |a, b| a >= b, Ordering::is_ge),
         Head::Min => smaller(&args[0].data, &args[1].data),
         Head::Max => larger(&args[0].data, &args[1].data),
         // LIB-16.
@@ -58,32 +61,40 @@ fn logic(args: &[&Column], operation: fn(bool, bool) -> bool) -> Data {
     Data::Bool(args[1..].iter().fold(of(args[0]), from_left))
 }
 
-fn compared(args: &[&Column], ints: fn(i32, i32) -> bool, floats: fn(f32, f32) -> bool) -> Data {
+/// Two times compare like two numbers (TIME-06).
+fn compared(args: &[&Column], floats: fn(f32, f32) -> bool, others: fn(Ordering) -> bool) -> Data {
     Data::Bool(match (&args[0].data, &args[1].data) {
-        (Data::Int(a), Data::Int(b)) => zip(a, b, ints),
+        (Data::Int(a), Data::Int(b)) => zip(a, b, |a, b| others(a.cmp(&b))),
         (Data::Float(a), Data::Float(b)) => zip(a, b, floats),
-        _ => unreachable!("the checker passes an order only for two numbers of one type"),
+        (Data::ShowTime(a), Data::ShowTime(b)) => zip(a, b, |a, b| others(a.cmp(&b))),
+        (Data::Duration(a), Data::Duration(b)) => zip(a, b, |a, b| others(a.cmp(&b))),
+        _ => unreachable!("the checker passes an order only for two numbers or times of one type"),
     })
 }
 
 /// LIB-14: the first one where neither is less.
 fn smaller(a: &Data, b: &Data) -> Data {
-    chosen(a, b, |a, b| b < a, |a, b| b < a || a.is_nan())
+    chosen(a, b, |a, b| b < a || a.is_nan(), Ordering::is_gt)
 }
 
 /// LIB-15: the first one where neither is less.
 fn larger(a: &Data, b: &Data) -> Data {
-    chosen(a, b, |a, b| a < b, |a, b| a < b || a.is_nan())
+    chosen(a, b, |a, b| a < b || a.is_nan(), Ordering::is_lt)
 }
 
-/// The second one where `second` says so, else the first.
-fn chosen(a: &Data, b: &Data, ints: fn(i32, i32) -> bool, floats: fn(f32, f32) -> bool) -> Data {
+/// The second one where the order says so, else the first.
+fn chosen(a: &Data, b: &Data, floats: fn(f32, f32) -> bool, others: fn(Ordering) -> bool) -> Data {
+    fn of<T: Copy + Ord>(a: &[T], b: &[T], second: fn(Ordering) -> bool) -> Vec<T> {
+        zip(a, b, |a, b| if second(a.cmp(&b)) { b } else { a })
+    }
     match (a, b) {
-        (Data::Int(a), Data::Int(b)) => Data::Int(zip(a, b, |a, b| if ints(a, b) { b } else { a })),
+        (Data::Int(a), Data::Int(b)) => Data::Int(of(a, b, others)),
         (Data::Float(a), Data::Float(b)) => {
             Data::Float(zip(a, b, |a, b| if floats(a, b) { b } else { a }))
         }
-        _ => unreachable!("the checker passes an order only for two numbers of one type"),
+        (Data::ShowTime(a), Data::ShowTime(b)) => Data::ShowTime(of(a, b, others)),
+        (Data::Duration(a), Data::Duration(b)) => Data::Duration(of(a, b, others)),
+        _ => unreachable!("the checker passes an order only for two numbers or times of one type"),
     }
 }
 
