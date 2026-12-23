@@ -745,6 +745,13 @@ def has_equality(whole, node, t):
     return False                                          # Fn, Unit (N19), a type variable without :where
 
 
+def note_yes(interface, answer, whole, node, t):
+    """Notes each place where a type has the interface asked of it, for chapter 66; the answer stays as it is."""
+    if answer:
+        t.facts.note('has', (interface, whole, node))
+    return answer
+
+
 ORDER = []                # functions(type, node, typing) -> True where the type has < or where they report what it does there (chapters 59, 73, 75)
 
 
@@ -772,9 +779,7 @@ def equality(typ, node, t):
         if whole.name == 'Fn':
             t.report('E-FUNKTION-04', node.line, 'Funktionen haben kein =')
             return
-        answer = has_equality(whole, node, t)
-        if answer:
-            t.facts.note('has', ('Eq', whole, node))
+        answer = note_yes('Eq', has_equality(whole, node, t), whole, node, t)
         if answer is None:
             leave_open(t.facts, 'library', f'= an {show_type(whole)} in Zeile {node.line}')
         elif not answer:
