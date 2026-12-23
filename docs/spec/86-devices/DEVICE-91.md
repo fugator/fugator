@@ -35,6 +35,14 @@ Eine Zahl ohne Punkt ist ein `Int`, wie überall, wo niemand einen `Float` erwar
 (osc)
 ```
 
+Durch einen Port geht sie wie jeder andere Wert ([[PORT-17]]):
+
+```fuga clean value=/start,/los
+(defisland a :tick 60 :out [(m OscMessage :init (osc "/start"))]
+  (send (osc "/los") -> m))
+(port a m)
+```
+
 Nennt ein Programm einen eigenen Typ `OscMessage`, ist das ein anderer ([[MOD-05]]):
 
 ```fuga finding=E-TYP-09@3
