@@ -21,6 +21,14 @@ Der Satz aus E9 Regel 7, wörtlich ([[ADR-0058]], Z1.27). Ein `defop` über Texe
   (halb a))
 ```
 
+Was der Körper für einen Texel ergibt, ist der Texel, auch wo es ein Wert auf der GPU ist, wie beim Delegate von `generate` ([[RASTER-09]]):
+
+```fuga clean value=2x1x1[3.0;3.0]
+(defop mehr [(x Float)] -> Float
+  (+ x (sum (generate (vox 2 1 1) (fn [p] x)))))
+(mehr (generate (vox 2 1 1) (fn [p] 1.0)))
+```
+
 Ohne Raster ruft es sich wie jedes `defop`:
 
 ```fuga clean value=1.5
@@ -107,7 +115,8 @@ class Lifted(Operator):
             for name, value in arguments(inst, values, self.env, run).items():
                 if kind(value) != declared[name]:
                     not_modelled('raster-signatures', f'der Aufruf in Zeile {call.line} gibt {name} ein Texel {show_value(value)}')
-            return Operator.__call__(self, values, run, call)
+            result = Operator.__call__(self, values, run, call)
+            return texel_value(result, call) if any(isinstance(a, Raster) for a in args) else result
         return over_texels(args, compute, f'der Aufruf in Zeile {call.line}')
 
 

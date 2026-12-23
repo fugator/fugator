@@ -7,6 +7,7 @@ needs:
   - "[[56-records]]"
   - "[[58-match]]"
   - "[[59-interfaces]]"
+  - "[[63-transitions]]"
   - "[[66-gpu]]"
 ---
 # Raster
@@ -65,9 +66,27 @@ RASTER = Con('?', raster=True)
 
 def raster_shown(node, facts):
     """What the text shows of a raster here: its dimensions (66-gpu) and the kind of its texels, None for a kind it
-    does not show; None where it shows no raster."""
+    does not show; None where it shows no raster. A value on the GPU is one with no dimension (RASTER-03), except in
+    what runs on the GPU, where every value lies there."""
     dims = shown(node, facts)
-    return (dims, texels_shown(node, facts)) if dims in (2, 3) else None
+    return (dims, texels_shown(node, facts)) if dims in (2, 3) or dims == 0 and runs_on_cpu(node.path, facts) else None
+
+
+def runs_on_cpu(path, facts, seen=()):
+    """Does what stands here run on the CPU: outside every body, or in a fn or defop that something there calls or gets,
+    other than what takes it to the GPU (GPU-05)?"""
+    bodies = {body: [] for body, line in gpu_bodies(facts)}      # the body of a loop over a pool on the GPU has no name
+    bodies |= {fn.path: [fn] for fn, owner in facts.notes.get('fns', [])}
+    bodies |= {defop.path: [use for use, d in bare_operator_names(facts) if d is defop] for defop, b in facts.notes.get('defops', [])}
+    around = max((b for b in bodies if lies_in(path, b) and path != b), key=len, default=None)
+    if around is None or around in seen:
+        return around is None
+    places = [call.path for call, defop in operator_calls(facts) if defop.path == around]
+    for value in bodies[around]:
+        calls, elsewhere = goes_to(value, facts)
+        places += [call for call, args in calls] + elsewhere
+    to_gpu = [at for hook in GPU_BODIES for body, line, at in hook(facts)]
+    return any(place not in to_gpu and runs_on_cpu(place, facts, seen + (around,)) for place in places)
 
 
 def texels_shown(node, facts, seen=()):
@@ -82,11 +101,18 @@ def texels_shown(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts) or loop_start(node, facts)
         return None if e is None else texels_shown(e, facts, seen)
+    node = as_read(node, facts)
     head = built_in(node, facts)
     args = node.items[1:] if is_call(node) else ()
     if head == 'generate' and len(args) == 2:
         f = delegate_fn(args[1], facts)
         return None if f is None else texels_shown(fn_parts(f)[1][-1], facts, seen)
+    if head in AGGREGATES:                               # over a raster, of the kind of its texels; a count is an Int
+        return int if head == 'count' else texels_shown(args[0], facts, seen) if args else None
+    if head == 'pool':
+        return {'Int': int, 'Float': float, 'Bool': bool}.get(text_of(args[0])) if args else None
+    if head in ('append', 'filter', 'texel', 'sample'):  # of the kind of the pool or of the raster they read
+        return texels_shown(args[0], facts, seen) if args else None
     if head in ('if', 'select', 'prev'):
         args = args[1:]
     if head == 'let':
@@ -105,6 +131,7 @@ def delegate_fn(node, facts):
 
 def generated(node, facts, t):
     """The type of the texels of the generate written here, that of the body of its delegate; None for anything else."""
+    node = as_read(node, facts)
     if built_in(node, facts) == 'generate' and len(node.items) == 3 and delegate_fn(node.items[2], facts) is not None:
         return final_type(fn_parts(delegate_fn(node.items[2], facts))[1][-1], t)
     return None
@@ -174,6 +201,9 @@ class Vector:
 
     def __str__(self):
         return '(' + ' '.join(show_value(c) for c in self.components) + ')'
+
+
+KINDS[Vector] = lambda v: f"{'Vec' if {kind(x) for x in v.components} == {'Float'} else 'IVec'}{len(v.components)}"
 ```
 
 Ein Vektor gilt auch abseits einer Lage ([[73-library]]):
@@ -250,6 +280,7 @@ def size_source(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return None if e is None else size_source(e, facts, seen)
+    node = as_read(node, facts)
     head = built_in(node, facts)
     args = node.items[1:] if is_call(node) else ()
     if head in ('rel', 'vox', 'pixels'):
@@ -371,9 +402,6 @@ def no_raster_among(original):
     def evaluate_append(node, env, run):
         value = original(node, env, run)
         elements = [v for v in (value.places if isinstance(value, Pool) else value) if v is not EMPTY]
-        for v in elements:
-            if isinstance(v, Raster):
-                known_texels(v, f'append in Zeile {node.line}')
         if any(isinstance(v, Raster) for v in elements):
             if isinstance(value, Pool) or not all(isinstance(v, Raster) and v.size == elements[0].size for v in elements):
                 not_modelled('raster-signatures', f'append in Zeile {node.line}: ein Raster neben einem anderen Element')
@@ -446,8 +474,8 @@ def takes_raster(defop):
 
 def raster_bodies(facts):
     """The delegates of generate, and the bodies of the defop a call lifts over a value on the GPU (GPU-05)."""
-    return ([(delegate_of(n, facts).path, None) for n in facts.notes.get('generate', []) if len(n.items) > 2]
-            + [(defop.path, call.line) for call, defop in operator_calls(facts)
+    return ([(delegate_of(n, facts).path, None, n.items[2].path) for n in facts.notes.get('generate', []) if len(n.items) > 2]
+            + [(defop.path, call.line, call.path) for call, defop in operator_calls(facts)
                if any(isinstance(shown(a, facts), int) for a in call.items[1:]) and not takes_raster(defop)])
 
 
@@ -746,7 +774,7 @@ Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht f�
 ## Was das Modell noch nicht enthält
 
 > [!missing] raster-signatures
-> Die Typen der Raster, des Parameters `p` von `generate` und der Vektoren, die er hält (die übrigen kennt er, [[LIB-30]]), und die Signaturen der Formen dieses Kapitels und von [[66-gpu]], etwa `generate`, `rel`, `vox`, `texel`, `sample`, `select`, `size-of` und `readback`, kennt der Prüfer der Typen ([[54-types]]) nicht: Für ihn hat ein solcher Wert einen Typ, der zu jedem passt, und was davon abhängt, prüft er nicht weiter, wie bei einem Loch ([[TYPE-07]]); anders als an einem Loch rechnet das Programm weiter. Wo ein Argument einer dieser Formen nicht passt, hält das Modell an. Es hält auch an, wo es nicht sagen kann, ob ein Raster zu dem Typ passt, den ein anderer Wert dort haben muss, und dann auch neben einem Befund, dessen es sicher ist: in den Zweigen eines `if` oder eines `match`, unter den Elementen einer Liste und zwischen dem Startwert eines `prev` und dem, was es in die Zelle schreibt, wo dort ein Raster steht, das der Text als Raster zeigt ([[66-gpu]]) oder das am Ende den Typ eines Rasters hat, außer der Text zeigt dort lauter Raster derselben Dimension mit Texeln derselben Art; und beim Rechnen, wo ein Wert ankommt, den ein Typ verböte: an einem Operator Werte verschiedener Art oder eine, auf der er nicht rechnet ([[20-expressions]]), als Bedingung etwas anderes als ein `Bool`, ein Feldpfad auf einen Wert ohne dieses Feld, ein Muster an einem Wert, der kein Fall ist ([[58-match]]), als Texel etwas anderes als eine Zahl oder ein `Bool` ([[RASTER-09]]), an einem `defop`, das es liftet, ein Texel, das nicht den Typ seines Parameters hat, und an einem, das es nicht liftet, ein Raster ([[RASTER-31]]), ein Raster als Argument eines `fn`, den der Text aufruft, als Feld eines Records oder als Nutzlast eines Falls, ein Raster in einem Pool oder nach `append` in einer Liste neben einem Element, das kein Raster derselben Größe mit Texeln derselben Art ist, als `:capacity` eines Pools etwas anderes als ein `Int`, ein Aufruf eines Werts, der keine Funktion ist, ein `readback`, dessen Wert eine andere Art hat als sein Startwert ([[GPU-53]]), ein Raster als Sammlung eines `for-each` oder eines Aggregats ([[EACH-05]], [[COLL-46]]), an `dot`, `length`, `distance` und `normalize` etwas anderes als ein Vektor ([[LIB-36]]), an `or-else` etwas anderes als eine `Option` ([[LIB-45]]), an `sum` und `mean` Elemente verschiedener Art, wo eines ein Vektor oder eine Farbe ist ([[COLL-71]]), an `sum` keine Elemente, wo der Prüfer ihren Typ nicht sieht ([[COLL-72]]), und an einer Methode, deren Instanz am Typ hängt ([[RASTER-32]]); über einem Wert auf der GPU an `hash`, `hash-float`, `random`, `random2`, `random3`, `id-of` und `new-id`, die ihn nicht als seinen Texel nehmen, auch nicht im GPU-Körper ([[75-identity]]); und wo ein `for-each` über einen Pool Elemente gibt, deren Typ davon abhängt ([[EACH-03]]).
+> Die Typen der Raster, des Parameters `p` von `generate` und der Vektoren, die er hält (die übrigen kennt er, [[LIB-30]]), und die Signaturen der Formen dieses Kapitels und von [[66-gpu]], etwa `generate`, `rel`, `vox`, `texel`, `sample`, `select`, `size-of` und `readback`, kennt der Prüfer der Typen ([[54-types]]) nicht: Für ihn hat ein solcher Wert einen Typ, der zu jedem passt, und was davon abhängt, prüft er nicht weiter, wie bei einem Loch ([[TYPE-07]]); anders als an einem Loch rechnet das Programm weiter. Wo ein Argument einer dieser Formen nicht passt, hält das Modell an. Es hält auch an, wo es nicht sagen kann, ob ein Raster zu dem Typ passt, den ein anderer Wert dort haben muss, und dann auch neben einem Befund, dessen es sicher ist: in den Zweigen eines `if` oder eines `match`, unter den Elementen einer Liste und zwischen dem Startwert eines `prev` und dem, was es in die Zelle schreibt, wo dort ein Raster steht, auch eines ohne Dimension außerhalb eines GPU-Körpers, das der Text als Raster zeigt ([[66-gpu]]) oder das am Ende den Typ eines Rasters hat, außer der Text zeigt dort lauter Raster derselben Dimension mit Texeln derselben Art; und beim Rechnen, wo ein Wert ankommt, den ein Typ verböte: an einem Operator Werte verschiedener Art oder eine, auf der er nicht rechnet ([[20-expressions]]), als Bedingung etwas anderes als ein `Bool`, ein Feldpfad auf einen Wert ohne dieses Feld, ein Muster an einem Wert, der kein Fall ist ([[58-match]]), als Texel etwas anderes als eine Zahl oder ein `Bool` ([[RASTER-09]]), an einem `defop`, das es liftet, ein Texel, das nicht den Typ seines Parameters hat, und an einem, das es nicht liftet, ein Raster ([[RASTER-31]]), ein Raster als Argument eines `fn`, den der Text aufruft, als Feld eines Records oder als Nutzlast eines Falls, ein Raster in einem Pool oder nach `append` in einer Liste neben einem Element, das kein Raster derselben Größe mit Texeln derselben Art ist, als `:capacity` eines Pools etwas anderes als ein `Int`, ein Aufruf eines Werts, der keine Funktion ist, ein `readback`, dessen Wert eine andere Art hat als sein Startwert ([[GPU-53]]), ein Raster als Sammlung eines `for-each` oder eines Aggregats ([[EACH-05]], [[COLL-46]]), an `dot`, `length`, `distance` und `normalize` etwas anderes als ein Vektor ([[LIB-36]]), an `or-else` etwas anderes als eine `Option` ([[LIB-45]]), an `sum` und `mean` Elemente verschiedener Art, wo eines ein Vektor oder eine Farbe ist ([[COLL-71]]), an `sum` keine Elemente, wo der Prüfer ihren Typ nicht sieht ([[COLL-72]]), und an einer Methode, deren Instanz am Typ hängt ([[RASTER-32]]); über einem Wert auf der GPU an `hash`, `hash-float`, `random`, `random2`, `random3`, `id-of` und `new-id`, die ihn nicht als seinen Texel nehmen, auch nicht im GPU-Körper ([[75-identity]]); und wo ein `for-each` über einen Pool Elemente gibt, deren Typ davon abhängt ([[EACH-03]]).
 
 Wo der Text ein Raster neben einem anderen Wert zeigt, hält das Modell an, ebenso neben einem Raster anderer Dimension oder mit Texeln anderer Art, und wo er die Art der Texel nicht zeigt, wie am Feld des Parameters eines `fn`, den ein `let` bindet:
 
@@ -786,6 +814,151 @@ Wo der Text ein Raster neben einem anderen Wert zeigt, hält das Modell an, eben
 ```fuga clean open=raster-signatures size=2x1
 (let [g (fn [p] p.uv.x)]
   (if true (generate (rel 1.0) g) (generate (rel 1.0) (fn [p] 0.5))))
+```
+
+Ein Wert auf der GPU ist ein Raster ohne Dimension ([[RASTER-03]]). Neben einem Wert der CPU hält das Modell auch an ihm an, auch in der Zelle eines `prev`: Ob der Startwert `0.0` auf die GPU geht, sagt der Text nicht:
+
+```fuga clean open=raster-signatures size=2x1
+(let [a (generate (rel 1.0) (fn [p] 0.5))
+      m (+ (prev m 0.0) (mean a :else 0.0))]
+  m)
+```
+
+```fuga clean open=raster-signatures size=2x1
+(let [a (generate (rel 1.0) (fn [p] 0.5))]
+  (if true (mean a :else 0.0) 0.0))
+```
+
+Neben einem zweiten Wert auf der GPU rechnet es, wenn der Text für beide dieselbe Art zeigt. Die Art eines Aggregats ist die der Texel, die von `count` ist `Int`:
+
+```fuga clean value=gpu[1.0],gpu[1.5],gpu[2.0] size=2x1
+(let [a (generate (rel 1.0) (fn [p] 0.5))
+      m (+ (prev m (mean a :else 0.0)) (mean a :else 0.0))]
+  m)
+```
+
+```fuga clean value=gpu[1.0] size=2x1
+(let [a (generate (rel 1.0) (fn [p] 0.5))]
+  (if true (sum a) (mean a :else 0.0)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(let [a (generate (rel 1.0) (fn [p] 0.5))]
+  (if true (sum a) (sum (generate (rel 1.0) (fn [p] 1)))))
+```
+
+```fuga clean value=gpu[0] size=2x1
+(let [a (generate (rel 1.0) (fn [p] 1))
+      ps (pool Int :capacity 2)]
+  (if true (count ps) (sum a)))
+```
+
+Die Art zeigt der Text auch an einem Pool, an dem, was `append` und `filter` daraus machen, und an einem Texel:
+
+```fuga clean value=gpu[2.0]
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.0))]
+  (if true (sum (filter ps (fn [x] true))) (sum ps)))
+```
+
+```fuga clean value=gpu[1.0]
+(let [r (generate (vox 2 1 1) (fn [p] 1.0))]
+  (if true (texel r (ivec3 0 0 0)) (sum r)))
+```
+
+In einem GPU-Körper liegt jeder Wert auf der GPU, auch die `0.0`:
+
+```fuga clean value=2x1[0.5;0.0] size=2x1
+(let [a (generate (rel 1.0) (fn [p] 0.5))]
+  (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (mean a :else 0.0) 0.0))))
+```
+
+Ebenso in einer Funktion, die nur ein GPU-Körper aufruft ([[GPU-05]]); ruft auch die CPU sie auf, hält das Modell an:
+
+```fuga clean value=2x1x1[0;0]
+(let [ps (pool Int :capacity 2)
+      f (fn [x] (if x (count ps) 0))]
+  (generate (vox 2 1 1) (fn [p] (f true))))
+```
+
+```fuga clean open=raster-signatures
+(let [ps (pool Int :capacity 2)
+      f (fn [x] (if x (count ps) 0))
+      r (generate (vox 2 1 1) (fn [p] (f true)))]
+  (f true))
+```
+
+Der Prüfer folgt der Funktion dabei über weitere Namen, ein `let`, das sie ergibt, und den Parameter eines `defop`:
+
+```fuga clean value=2x1x1[0;0]
+(let [ps (pool Int :capacity 2)
+      f (let [] (fn [x] (if x (count ps) 0)))
+      g f]
+  (generate (vox 2 1 1) (fn [p] (g true))))
+```
+
+```fuga clean value=2x1x1[0;0]
+(defop zeichne [(g (Fn [Bool] Int))] -> Int
+  (generate (vox 2 1 1) (fn [p] (g true))))
+(let [ps (pool Int :capacity 2)]
+  (zeichne (fn [x] (if x (count ps) 0))))
+```
+
+```fuga clean open=raster-signatures
+(defop nimm [(g (Fn [Bool] Int))] -> Int (g true))
+(let [ps (pool Int :capacity 2)]
+  (nimm (fn [x] (if x (count ps) 0))))
+```
+
+Ist dieselbe Funktion der Delegate von `generate` und ruft auch die CPU sie auf, hält es ebenso an; ein Operator auf der CPU, dem sie gegeben ist, ruft sie dort auf ([[FN-23]]):
+
+```fuga clean value=2x1x1[0;0]
+(let [ps (pool Int :capacity 2)
+      f (fn [p] (if true (count ps) 0))]
+  (generate (vox 2 1 1) f))
+```
+
+```fuga clean open=raster-signatures
+(let [ps (pool Int :capacity 2)
+      f (fn [p] (if true (count ps) 0))
+      r (generate (vox 2 1 1) f)]
+  (f 1))
+```
+
+```fuga clean open=raster-signatures
+(let [ps (pool Int :capacity 2)]
+  (fold 0 [1 2] (fn [acc x] (if true x (count ps)))))
+```
+
+Ebenso im Körper eines `defop`: Hebt sein Aufruf ihn über einen Wert der GPU, rechnet er dort ([[RASTER-31]]), auch wenn sein bloßer Name die Funktion ist; sonst hält das Modell an:
+
+```fuga clean value=gpu[2.0]
+(defop d [(x Float)] -> Float
+  (if (< x 3.0) (sum (generate (vox 2 1 1) (fn [p] 1.0))) 0.0))
+(d (sum (generate (vox 2 1 1) (fn [p] 1.0))))
+```
+
+```fuga clean value=2x1x1[2.0;2.0]
+(defop d [] -> Float (if true (sum (generate (vox 2 1 1) (fn [p] 1.0))) 0.0))
+(generate (vox 2 1 1) (fn [p] (let [e d] (e))))
+```
+
+```fuga clean open=raster-signatures
+(defop d [(x Float)] -> Float
+  (if (< x 3.0) (sum (generate (vox 2 1 1) (fn [p] 1.0))) 0.0))
+(d 1.0)
+```
+
+```fuga clean open=raster-signatures
+(defop d [] -> Float (if true (sum (generate (vox 2 1 1) (fn [p] 1.0))) 0.0))
+(let [e d] (e))
+```
+
+Ruft eine Funktion sich selbst auf, zählt, wer sie sonst aufruft:
+
+```fuga clean open=raster-signatures
+(defop d [(n Int)] -> Int
+  (if (< n 1) (count (pool Int :capacity 2)) (d (- n 1))))
+(d 1)
 ```
 
 Ebenso, wo der Delegate das Ergebnis eines Aufrufs ist: Welche Texel er gibt, zeigt der Text nicht:
@@ -918,12 +1091,20 @@ Beim Rechnen hält es an, wo ein Wert ankommt, den ein Typ verböte:
 (append [(generate (rel 1.0) (fn [p] 1))] [(generate (rel 1.0) (fn [p] 1.0))])
 ```
 
-Ein Raster aus `Vec2` neben einem aus `Vec3`, wie `draw` sie in einem Record geben kann ([[DRAW-38]]). Das Modell hält hier schon, weil es die Texel eines Rasters aus Vektoren nicht liest (`known_texels` oben); an den Texeln allein sähe es die beiden nicht auseinander:
+Ein Raster aus `Vec2` neben einem aus `Vec3`, wie `draw` sie in einem Record geben kann ([[DRAW-38]]). Ihre Texel haben zwei Typen:
 
 ```fuga clean open=raster-signatures size=1x1
 (defrecord Lage (a Vec2) (b Vec3))
 (let [d (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :replace :fragment (fn [f i] (Lage :a (vec2 1.0 0.0) :b (vec3 1.0 0.0 0.0))))]
   (append [d.a] [d.b]))
+```
+
+Zwei Raster einer Größe, deren Texel von einem Typ sind, stehen in einer Liste, auch wenn es Vektoren sind:
+
+```fuga clean value=2 size=1x1
+(defrecord Lage (a Vec2) (b Vec3))
+(let [d (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :replace :fragment (fn [f i] (Lage :a (vec2 1.0 0.0) :b (vec3 1.0 0.0 0.0))))]
+  (count (append [d.a] [d.a])))
 ```
 
 ```fuga clean open=raster-signatures size=2x1

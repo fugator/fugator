@@ -50,6 +50,12 @@ Ein `Vec2` sind zwei Komponenten, nicht drei:
 (vec3 (vec2 1.0 2.0))
 ```
 
+Aus einem Fehler folgt kein zweiter: Die Zahl in `(sum 1)` ist keine Sammlung, und die 1 daneben bleibt eine Komponente, wie neben jedem anderen Argument:
+
+```fuga finding=E-TYP-07@1
+(vec2 1 (sum 1))
+```
+
 Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das andere auch wird; das meldet der Prüfer auch in einem `fn`, den niemand benutzt ([[FN-09]]):
 
 ```fuga finding=E-TYP-09@1
