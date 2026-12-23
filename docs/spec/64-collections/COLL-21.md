@@ -43,6 +43,15 @@ Für `(for-each [e pen i (range 3)] i)` mit Events `pen` gab das Dokument `E-SAM
   (for-each [e pen i (range 3)] i))
 ```
 
+Kann der Pool auf der CPU oder auf der GPU liegen, hält das Modell an (Kasten `pool-domains` in [[64-collections]]):
+
+```fuga clean open=pool-domains
+(let [q (pool Int :capacity 2)]
+  (for-each [x (do (append (pool Int :capacity 2 :domain :cpu) [1 2]))
+             y [1 2]]
+    (+ x y)))
+```
+
 ## Modell
 
 ```python
