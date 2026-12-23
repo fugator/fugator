@@ -22,11 +22,11 @@ the K-th; the N parts together make each change of the whole run once.
 Most changes are noticed in a model that is loaded only once (ADR-0140). Where loading
 does not reach the statement around the change, a fork of the process that loaded the
 unchanged model takes the changed code into its functions and runs the examples that
-reach the statement, those of the changed note first. If one of them, run on its own,
-passes unchanged and not with the change, the change is noticed; so it is if they take
-TIMES times as long as unchanged, and at least --least seconds. That proves nothing
-about the changes left over: each of them runs as the next paragraphs say, and only
-there a change survives. Where Python cannot fork, on Windows, all run that way.
+reach the statement, those of the changed note first. If the first of them that does not
+pass, run on its own, passes unchanged and not with the change, the change is noticed.
+That proves nothing about the changes left over, those that take too long among them:
+each of them runs as the next paragraphs say, and only there a change survives. So do
+all where Python cannot fork, on Windows, or where an example fails unchanged.
 
 Each changed model runs in its own process with a time limit, because a changed
 loop may never end: TIMES times as long as the unchanged model took to load and run
@@ -56,7 +56,6 @@ sys.dont_write_bytecode = True
 
 import ast                                   # noqa: E402
 import difflib                               # noqa: E402
-import functools                             # noqa: E402
 import gc                                    # noqa: E402
 import hashlib                               # noqa: E402
 import inspect                               # noqa: E402
@@ -550,16 +549,14 @@ def serve(vault):
     """Load the unchanged model once and try the changes that come on standard input, one after another, each in a
     fork of this process: a line of JSON with the note, the number of the change, the examples to run and the seconds
     they may take. Loading must not reach the statement around the change: then the model loaded with it is the
-    loaded model with the changed code in its functions. Answers each with a line: what changed, if one of the
-    examples, run on its own, passes in the unchanged model and not in the changed one, or if the examples do not end;
-    else a dash, which decides nothing yet."""
+    loaded model with the changed code in its functions, and what loading put into a cache is the same. Answers each
+    with a line: what changed, if the first of the examples that does not pass with the change does so on its own too,
+    and passes on its own unchanged; else a dash, which decides nothing yet."""
     model = tool.Spec(vault).load()
-    examples, functions, caches = model.examples(), {}, []
+    examples, functions = model.examples(), {}
     for o in gc.get_objects():
         if isinstance(o, types.FunctionType):
             functions.setdefault(o.__code__.co_filename, []).append(o)
-        elif isinstance(o, functools._lru_cache_wrapper):
-            caches.append(o)
     gc.freeze()                                          # what the forks share stays shared
 
     def tried(name, wanted, numbers):
@@ -568,8 +565,6 @@ def serve(vault):
         tree, done = changed_tree(note, wanted)
         if not put_into(functions, note, tree):
             return None
-        for cache in caches:                             # what the unchanged code worked out does not count
-            cache.cache_clear()
         lift = limited()
         seen = noticed(model, [examples[i] for i in numbers])
         lift()
@@ -577,7 +572,7 @@ def serve(vault):
 
     def forked(limit, work, *job):
         """What work gives in a fork of this process, which it may change as it likes; None if the fork ends in another
-        way, 'late' if it does not end within the limit."""
+        way or not within the limit."""
         out, into = os.pipe()
         pid = os.fork()
         if pid == 0:
@@ -588,7 +583,7 @@ def serve(vault):
                 os._exit(0)
         os.close(into)
         ready = select.select([out], [], [], limit)[0]
-        text = os.read(out, 65536) if ready else b'"late"'
+        text = os.read(out, 65536) if ready else b''
         os.close(out)
         if not ready:
             os.kill(pid, signal.SIGKILL)
@@ -599,15 +594,12 @@ def serve(vault):
     for line in sys.stdin:
         name, wanted, numbers, limit = json.loads(line)
         seen = forked(limit, tried, name, wanted, numbers)
-        if seen == 'late':
-            print('?\tdoes not end', flush=True)
-            continue
         if seen:                                         # it counts if that example alone tells the two models apart
             i = seen[0]
             if i not in alone:
                 alone[i] = forked(limit, lambda: noticed(model, [examples[i]]) is None) is True
             seen = alone[i] and forked(limit, tried, name, wanted, [i])
-        print(seen[1] if seen and seen != 'late' else '-', flush=True)
+        print(seen[1] if seen else '-', flush=True)
     return 0
 
 
@@ -662,9 +654,6 @@ def main(argv):
             made = f'Base: {why[0]}\nChanges made: {len(kept)} of {len(every)}, those the branch can touch (ADR-0103): {why[1]}'
             every = kept
     begins = [i for i, chapter in enumerate(chapters) if i == 0 or chapter != chapters[i - 1]]
-
-    def begin(start):                                # the first example of its chapter, or none at all
-        return start if start == total else max(b for b in begins if b <= start)
 
     def passes(start):
         """Does the unchanged model, run from here without the examples before, pass every example and reach each line
