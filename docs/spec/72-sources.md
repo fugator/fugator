@@ -365,11 +365,13 @@ Fehlt an einem Leser ein Teil des Typs, ist das heute `E-TYP-01`; nennt ihn ein 
 
 ![[SRC-16]]
 
+![[SRC-28]]
+
 ![[SRC-17]]
 
 ![[SRC-18]]
 
-Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert eines anderen Typs hat als der `:default` ([[SRC-25]]), hält an wie ein gesendeter Wert ([[PORT-17]]).
+Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert eines anderen Typs hat als der `:default` ([[SRC-25]], [[SRC-28]]), hält an wie ein gesendeter Wert ([[PORT-17]]).
 
 ```python
 def of_control(islands, default, value, start):
@@ -655,7 +657,7 @@ Ist der Kopf der Island nicht so geschrieben, wie [[60-islands]] ihn liest, prü
 ;; @ 1 b x 5
 ```
 
-Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Ein Wert hat den Typ des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]); was das Drehbuch schreibt, sieht der Prüfer der Typen nicht, und wo es nicht passt, hält das Modell an, wenn der Lauf beginnt.
+Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Eine Zahl ohne Punkt am Fader eines Controls vom Typ `Float` ist ein `Float` ([[SRC-28]]). Ein Wert hat den Typ des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]); was das Drehbuch schreibt, sieht der Prüfer der Typen nicht, und wo es nicht passt, hält das Modell an, wenn der Lauf beginnt.
 
 Was ein Gerät in Tick `k` von `show` liefert, geht mit dieser Zeit ab und wird zugestellt wie eine Nachricht ([[SRC-06]]). Werte vom Typ `PenEvent` kennt das Modell erst mit den Typen von [[SRC-04]] und hält an einer Zeile für den Stift an. Am Port eines Geräts zählen die Typen der Bibliothek, nicht die des Programms, auch wo das Programm einen Typ gleichen Namens definiert ([[MOD-04]]).
 
@@ -663,12 +665,18 @@ Was ein Gerät in Tick `k` von `show` liefert, geht mit dieser Zeit ab und wird 
 def begin_script(islands, text):
     """The script of the block, its values computed, when the islands of a run begin; the faders it moves added to
     those faders= names."""
-    faders = {c: {j: number_of(read(repr(v))[0]) for j, v in moves.items()} for c, moves in islands.faders.items()}
+    faders = {}
+    for c, moves in islands.faders.items():
+        for j, v in moves.items():
+            written = read(repr(v))[0]
+            faders.setdefault(c, {})[j] = as_float(written) if float_at(islands, c, written) else number_of(written)
     islands.present = {g: set_up(tree) and DEVICES[tree.items[0].text].content is None for g, tree in islands.heads.devices.items()}
     script = written_script(text, islands.trees) if text is not None else []
     own = set(checked(tuple(islands.trees) + (behind(islands.trees, read('0')[0]),))[0].undetermined) if script else set()
     for line in script:
-        if line.written is not None:
+        if line.kind == 'control' and float_at(islands, line.word, line.written):
+            line.value = as_float(line.written)
+        elif line.written is not None:
             line.value = script_value(islands, line, own)
         if line.kind in SCRIPT_WORDS:
             SCRIPT_WORDS[line.kind][1](islands, line)
@@ -927,7 +935,7 @@ Ein Fader, der einen Wert eines anderen Typs hat als der `:default`, hält an, a
 ```fuga open=signatures
 (Control c :default 0.5)
 (control c)
-;; @ 1 c 1
+;; @ 1 c true
 ```
 
 ```fuga open=signatures
