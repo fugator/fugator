@@ -2070,15 +2070,16 @@ def run(api):
 
 
 def shares_of_other_notes(root):
-    """The same, and then a note changes."""
+    """The same, and then a note of the fixture gets a sentence more."""
     shares_of_a_driver(root)
-    wording_changed(root)
-
-
-def wording_changed(root):
-    """A word more in the text of a note of the fixture."""
     path = planted(root, 'SELFTEST-02')
     path.write_text(path.read_text(encoding='utf-8') + '\nEin Satz mehr.\n', encoding='utf-8')
+
+
+def shares_of_other_cases(root):
+    """The same shares, but the second is one of other cases than the first."""
+    shares_of_a_driver(root)
+    sub(root / 'shares-selftest' / '2.json', r'"squares", "', '"squares", "0')
 
 
 def model_answers(root):
@@ -2250,6 +2251,9 @@ CALLS = [
     ('check --share works out again what the drivers spread where a note has changed since the shares (#504)',
      ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', '--share', '{work}/shares-selftest/1.json',
       '--share', '{work}/shares-selftest/2.json'], '  ok       squares.py: 0:0 1:1 2:4 3:9 4:16 5:25 6:36', shares_of_other_notes),
+    ('check --share works out again what the drivers spread where the shares are of other cases than one another (#504)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', '--share', '{work}/shares-selftest/1.json',
+      '--share', '{work}/shares-selftest/2.json'], '  ok       squares.py: 0:0 1:1 2:4 3:9 4:16 5:25 6:36', shares_of_other_cases),
     ('check --share refuses files that are not all shares of the whole (#504)',
      ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', '--share', '{work}/shares-selftest/2.json'],
      '--share needs the file of each share once, here are 2/2', shares_of_a_driver),

@@ -180,7 +180,12 @@ jobs:
       - if: steps.inputs.outputs.same != 'true'
         env:
           SHARES: ${{ runner.temp }}/drivers
-        run: python model/spec.py check --share "$SHARES/drivers-1.json" --share "$SHARES/drivers-2.json" --share "$SHARES/drivers-3.json" --share "$SHARES/drivers-4.json"
+        run: |
+          given=()                      # none where main moved on so that only now something the drivers read changed
+          for share in "$SHARES"/drivers-*.json; do
+            if [ -e "$share" ]; then given+=(--share "$share"); fi
+          done
+          python model/spec.py check "${given[@]}"
       - if: steps.inputs.outputs.same == 'true'
         run: python model/spec.py check --no-drivers
       - *report

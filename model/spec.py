@@ -931,7 +931,7 @@ class Spec:
         when it crashes. A crash is raised here with the line the process wrote about it; when more than one share
         crashes, that of the first. Several computers each work on one share of the items, split over their cores
         (`share`), and check takes what they gave (#504)."""
-        call = Path(path).name, part.__name__, len(items)
+        call = Path(path).name, part.__name__, hashlib.sha256(repr(items).encode('utf-8')).hexdigest()
         state = (self.digest, hashlib.sha256(Path(path).read_bytes()).hexdigest())
         if call in self.worked:                          # other processes worked it out before, for check --share
             done = self.worked[call]
@@ -1400,14 +1400,14 @@ def state_of(spec, drivers):
 
 def shares_of(files, state):
     """What the files that share wrote hold together: (what each process of spread gave, by the call of spread and in the
-    order of the shares; '' or what is to say about them). Nothing, {}, where one of them is of another state, and None
-    where they are not all shares of one whole."""
+    order of the shares; '' or what is to say about them). Nothing, {}, where one of them is of another state or split
+    other items, and None where they are not all shares of one whole."""
     shares = sorted((json.loads(Path(f).read_text(encoding='utf-8')) for f in files), key=lambda s: s['share'])
     there = [s['share'] for s in shares]
     if there != [[k + 1, there[0][1]] for k in range(there[0][1])]:
         return None, '--share needs the file of each share once, here are ' + ', '.join(f'{k}/{n}' for k, n in there)
-    if any(s['state'] != state for s in shares):
-        return {}, 'Shares: of other notes, drivers or tools than here, so the drivers work everything out again'
+    if any(s['state'] != state or [call for call, _ in s['calls']] != [call for call, _ in shares[0]['calls']] for s in shares):
+        return {}, 'Shares: of other notes, drivers or tools than here, or of other cases than one another, so the drivers work everything out again'
     worked = {}
     for s in shares:
         for call, done in s['calls']:
