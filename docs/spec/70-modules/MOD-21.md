@@ -73,6 +73,17 @@ Ebenso eine Deklaration: ein Control, ein Trigger, ein Gerät, ein `Stored`:
 (Stored start :type Float :else 0.5)
 ```
 
+`(port show p/hell)` liest dasselbe Control ([[PORT-04]]):
+
+```fuga clean value=2.0,2.0
+(module haupt)
+(use pult :as p)
+(+ (port show p/hell) 1.0)
+;; ---
+(module pult)
+(Control hell :default 1.0)
+```
+
 ```fuga clean value=0,1,2
 (module haupt)
 (use pult :as p)

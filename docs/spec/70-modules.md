@@ -155,9 +155,9 @@ def public(module):
 def in_program(module, name, kind, many):
     """The name of a definition in a program of more than one module: with the number of its module in braces, as
     well as a type, a case or an interface that has the name of one of the library, which it hides (MOD-30). An
-    island and a declaration keep their names (MOD-15)."""
+    island and a declaration keep their names (MOD-15), and so does what has the name of a core form (LET-10)."""
     hides = kind in ('type', 'case', 'interface') and name in LIBRARY_NAMES and name not in BUILT_IN
-    return name if kind in UNIQUE or not (many or hides) else f'{name}{{{module.index}}}'
+    return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides) else f'{name}{{{module.index}}}'
 
 
 @dataclass
@@ -288,9 +288,10 @@ ASKS = ('port', 'control', 'stored', 'fired?', 'Save')     # whose first word na
 
 def unique_refs(node):
     """The places under a form, counted from the form, where a word names an island or a declaration and nothing else:
-    what one of ASKS reads or saves, after :from in the head of an island, and a target (MOD-14, MOD-21)."""
+    what one of ASKS reads or saves, also as (port show c), after :from in the head of an island, and a target
+    (MOD-14, MOD-21)."""
     if is_call(node) and node.items[0].text in ASKS:
-        return {(1,)}
+        return {(2,) if is_form(node, 'port') and [text_of(x) for x in node.items[1:2]] == ['show'] else (1,)}
     if is_form(node, 'send') or is_form(node, 'emit'):
         return {(i + 1,) for i, x in enumerate(node.items) if text_of(x) == '->'}
     if is_form(node, 'defisland'):
