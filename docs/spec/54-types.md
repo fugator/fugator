@@ -977,9 +977,7 @@ def type_prev(node, t):
             meet(b, t)
             t.met.add(b)
     waiting(t)
-    if has_function(seen(cell, t)):
-        t.report('E-FUNKTION-02', t.origin(start).line, 'prev hält eine Funktion in einer Zelle')
-        t.give_up(cell)
+    no_function(cell, start, t, 'E-FUNKTION-02')
     for v in open_vars(cell):
         if v.number is True:
             unify(v, INT, t.trail)                        # a number literal without a point is an Int here (PREV-08)
@@ -988,7 +986,7 @@ def type_prev(node, t):
             unify(v, ANY, t.trail)
     written = type_of(target, t)
     t.unknown_beside([start, target], node.line, 'was prev in die Zelle schreibt')
-    if any(reads(t) for reads in READS_EVENTS):
+    if open_vars(cell) or any(reads(t) for reads in READS_EVENTS):    # what a name leaves open here, the meeting of its uses gives
         t.at_end.append(lambda: fits_cell(cell, written, target, t))
     else:
         fits_cell(cell, written, target, t)
