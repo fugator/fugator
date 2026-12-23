@@ -1,0 +1,234 @@
+---
+type: rule
+id: SWAP-34
+title: "Eine Form ohne Zustand ist kein Verlust"
+status: proposed
+decisions:
+  - "[[ADR-0143]]"
+implementation: "`is_loss`: `swap` ([[69-swap]]) fragt es an jeder Zelle, die in der neuen Fassung keinen Platz findet"
+---
+# SWAP-34 Eine Form ohne Zustand ist kein Verlust
+
+> Mit einer Form, in der weder Zustand noch `(entered?)` steht, auch nicht in einem Operator, den sie aufruft, verliert ein Swap nichts.
+
+Der Satz aus [[ADR-0143]]. Welcher Zweig eines `if` lief, merkt sich der Lauf in jedem Tick, damit ein `(entered?)` danach fragen kann ([[ENTER-04]]). Löscht ein Swap das `if`, hat dieses Bit in Fassung B keinen Platz mehr. Steht in dem `if` nichts, das danach fragt, geht damit nichts verloren, und der Swap gilt ohne `confirm`:
+
+```fuga clean value=1,1,2,40,50
+(let [t (+ (prev t 0) 1)]
+  (if (< t 3) 1 2))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (* 10 t))
+```
+
+Ebenso ein `match`:
+
+```fuga clean value=1,2,3,40,50
+(defenum Szene (Intro) (Drop))
+(let [t (+ (prev t 0) 1)]
+  (match (if (< t 100) (Intro) (Drop))
+    ((Intro) t)
+    ((Drop) 0)))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (* 10 t))
+```
+
+Es zählt die Form, zu der der Zweig gehört, nicht, was neben oder um sie steht. Hier zählt `n` daneben weiter, und das `if` darf weg:
+
+```fuga clean value=3,5,8,80,100
+(let [t (+ (prev t 0) 1)]
+  (+ (let [n (+ (prev n 0) 2)] n)
+     (if (< t 3) 1 2)))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (* 10 (let [n (+ (prev n 0) 2)] n)))
+```
+
+Steht ein Zähler in der Form, braucht der Swap weiter `confirm` ([[SWAP-12]], [[SWAP-14]]). Hier geht `n` verloren:
+
+```fuga clean value=2,4,6,8,10
+(let [t (+ (prev t 0) 1)]
+  (if (< t 100)
+      (let [n (+ (prev n 0) 2)] n)
+      0))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (* 10 t))
+```
+
+Der Satz fragt nur, ob einer darin steht. Er gilt deshalb auch dann nicht, wenn der Zweig mit dem Zähler nie lief, und auch nicht, wenn nur das `if` um den Zähler wegfällt und `n` seine Zelle über den Namen findet ([[SWAP-10]]):
+
+```fuga clean value=1,2,3,4,5
+(let [t (+ (prev t 0) 1)]
+  (if (< t 100)
+      t
+      (let [n (+ (prev n 0) 2)] n)))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (* 10 t))
+```
+
+```fuga clean value=2,4,6,8,10
+(let [t (+ (prev t 0) 1)]
+  (if (< t 100)
+      (let [n (+ (prev n 0) 2)] n)
+      0))
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      n (+ (prev n 0) 2)]
+  (* 10 n))
+```
+
+Dasselbe gilt für `(entered?)`, gleich an welcher Stelle der Form es steht, hier in der Bedingung:
+
+```fuga clean value=100,2,3,4,5
+(let [t (+ (prev t 0) 1)]
+  (if (entered?) 100 t))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (* 10 t))
+```
+
+Und für beides in einem Operator, den die Form aufruft. `neu` fragt, ob der Zweig gerade eintritt ([[DEFOP-17]]):
+
+```fuga clean value=100,2,3,4,5
+(defop neu [] -> Bool (entered?))
+(let [t (+ (prev t 0) 1)]
+  (if (< t 100) (+ t (if (neu) 99 0)) 0))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (* 10 t))
+```
+
+Ein Operator, der weder Zustand hat noch fragt, ändert daran nichts, auch wenn in ihm ein `if` steht:
+
+```fuga clean value=1,2,6,40,50
+(defop zeig [(d Int)] -> Int (if (< d 3) d (* 2 d)))
+(let [t (+ (prev t 0) 1)]
+  (if (< t 100) (zeig t) 0))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (* 10 t))
+```
+
+Eine Funktion ist kein Operator: Sie fragt dort, wo sie steht, und nicht in der Form, die sie aufruft ([[FN-18]]). `f` steht auf der obersten Ebene, und deren Bit bleibt:
+
+```fuga clean value=1,2,2,40,50
+(let [t (+ (prev t 0) 1)
+      f (fn [] (entered?))]
+  (if (f) 1 2))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (* 10 t))
+```
+
+Ein `for-each` merkt sich ebenso, welche Elemente schon da waren ([[EACH-14]]). Ohne Zustand und ohne `(entered?)` darf es weg, auch wo daneben etwas zählt:
+
+```fuga clean value=3,3,3,7,7
+(sum (for-each [y [1 2]] y))
+;; === swap 3
+7
+```
+
+```fuga clean value=4,5,6,40,50
+(let [n (+ (prev n 0) 1)
+      ys (for-each [y [1 2]] y)]
+  (+ n (sum ys)))
+;; === swap 3
+(let [n (+ (prev n 0) 1)]
+  (* 10 n))
+```
+
+Mit einem Zähler oder einem `(entered?)` darin braucht der Swap `confirm`:
+
+```fuga clean value=3,6,9,12,15
+(sum (for-each [y [1 2]] (let [n (+ (prev n 0) y)] n)))
+;; === swap 3
+7
+```
+
+```fuga clean value=20,3,3,3,3
+(sum (for-each [y [1 2]] (if (entered?) 10 y)))
+;; === swap 3
+7
+```
+
+Auch eine Methode eines Interfaces hat weder Zustand noch `(entered?)`, sonst wäre sie ein Fehler ([[PURE-22]]). Ein `if` in ihr steht keinem Swap im Weg, ob er den Aufruf ändert oder löscht:
+
+```fuga clean value=3,3,3,30,30
+(definterface Stufe [t] (stufe [(x t)] -> t))
+(instance Stufe Int (stufe [n] (if (< n 1) 0 n)))
+(stufe 3)
+;; === swap 3
+(definterface Stufe [t] (stufe [(x t)] -> t))
+(instance Stufe Int (stufe [n] (if (< n 1) 0 n)))
+(* 10 (stufe 3))
+```
+
+```fuga clean value=9,9,9,7,7
+(definterface Summe [t] (summe [(x t)] -> t))
+(defop zweimal [(n Int)] -> Int (sum (for-each [y [1 2]] (if (< y 2) n (* n y)))))
+(instance Summe Int (summe [n] (zweimal n)))
+(summe 3)
+;; === swap 3
+7
+```
+
+Was der Methode übergeben wird, steht nicht in ihr. Mit dem Aufruf von `zaehler` geht dessen Zelle verloren:
+
+```fuga clean value=1,2,3,4,5
+(definterface Stufe [t] (stufe [(x t)] -> t))
+(instance Stufe Int (stufe [n] (if (< n 1) 0 n)))
+(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))
+(stufe (zaehler))
+;; === swap 3
+(definterface Stufe [t] (stufe [(x t)] -> t))
+(instance Stufe Int (stufe [n] (if (< n 1) 0 n)))
+(stufe 7)
+```
+
+Auch eine Island ist eine solche Form. Nach einem Swap hat jede Island, die er behält, ein Bit ([[ENTER-13]]); `a` hält sonst nichts, und der zweite Swap darf sie löschen, wie es der erste gedurft hätte:
+
+```fuga clean value=1,2,3,40,50
+(defisland a :tick 60 :out [(n Int :init 0)] (send 3 -> n))
+(let [t (+ (prev t 0) 1)] t)
+;; === swap 2
+(defisland a :tick 60 :out [(n Int :init 0)] (send 4 -> n))
+(let [t (+ (prev t 0) 1)] t)
+;; === swap 3
+(let [t (+ (prev t 0) 1)] (* 10 t))
+```
+
+Fragt sie nach `(entered?)`, braucht der Swap `confirm`:
+
+```fuga clean value=1,2,3,4,5
+(defisland a :tick 60 :out [(n Int :init 0)] (send (if (entered?) 3 4) -> n))
+(let [t (+ (prev t 0) 1)] t)
+;; === swap 3
+(let [t (+ (prev t 0) 1)] (* 10 t))
+```
+
+Findet der Swap den Zweig in Fassung B, nimmt er das Bit mit, auch wenn in Fassung A niemand danach fragt. Ein `(entered?)`, das er dort hineinschreibt, ist deshalb nicht wahr ([[ENTER-15]]):
+
+```fuga clean value=1,2,3,40,50
+(let [t (+ (prev t 0) 1)]
+  (if (< t 100) t 0))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (if (< t 100) (if (entered?) 100 (* 10 t)) 0))
+```
+
+## Modell
+
+```python
+def is_loss(cell, side, island):
+    """Is it a loss that B has no place for this cell of A? The bit of a branch, an element or an island is one only where
+    the form it belongs to has state or an (entered?), itself or in an operator it calls."""
+    facts, (place, name) = side.facts, cell
+    if name not in (ENTRY, ENTRIES):
+        return True
+    at = site(cell) if place and isinstance(place[-1], tuple) else site(cell)[:-1]
+    forms = [node_at(facts, at)] if place else body_of(facts.top, island)
+    return any(in_body(form, state_places(facts), facts) for form in forms)
+```

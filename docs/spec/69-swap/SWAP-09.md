@@ -60,6 +60,14 @@ Auch ein Zweig, der ein `|>` ist, findet sein Bit wieder ([[DEFOP-31]]), und es 
 (if true (|> (if (entered?) 5 1) (+ 0)) 0)
 ```
 
+Ebenso, wo er schon in Fassung A ein `|>` ist; der Zweig tritt nach dem Swap nicht noch einmal ein:
+
+```fuga clean value=5,1,10,10
+(if true (|> (if (entered?) 5 1) (+ 0)) 0)
+;; === swap 2
+(* 10 (if true (|> (if (entered?) 5 1) (+ 0)) 0))
+```
+
 Zwei Zweige an derselben Stelle, etwa die Zweige zweier `if` nebeneinander, unterscheidet die Stelle nicht; das Bit jedes Zweigs ist eine Zelle ([[ENTER-12]]), und jedes folgt seinem `if`, das [[SWAP-19]] zuordnet ([[SWAP-20]]):
 
 ```fuga clean value=4,5,6,7
@@ -70,7 +78,7 @@ Zwei Zweige an derselben Stelle, etwa die Zweige zweier `if` nebeneinander, unte
   (+ (if (< t 2) 1 2) (if (< t 3) 3 5)))
 ```
 
-Fehlt in Fassung B eines der beiden `if`, ist das Bit eines Zweigs verloren, und ohne `confirm` lehnt der Swap ab ([[SWAP-12]]):
+Fehlt in Fassung B eines der beiden `if`, hat sein Bit dort keinen Platz. Weil in ihm weder Zustand noch `(entered?)` steht, ist das kein Verlust, und der Swap gilt ohne `confirm` ([[SWAP-34]]); hier gibt Fassung B dieselben Werte wie A:
 
 ```fuga clean value=4,5,6,6
 (let [t (+ (prev t 0) 1)]
