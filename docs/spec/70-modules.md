@@ -441,19 +441,21 @@ def read_beside(modules, tree, place):
     return renamed(tree, place, *in_names(s, m, modules.program, forced)), forced
 ```
 
-Danach schreibt er die Umschreibungen aus [[40-state]] aus, `(prev x start :reset c)` und `hold-when`: Erst jetzt steht fest, welchen Namen ein Modul meint, und ob eine Bindung das Wort `hold-when` verdeckt. Was der Leser zu einem Wort notiert hat, bleibt bei seinem Knoten.
+Danach schreibt er die Umschreibungen aus, `(prev x start :reset c)` und `hold-when` ([[40-state]]) und die Pipe `|>` ([[DEFOP-31]]): Erst jetzt steht fest, welchen Namen ein Modul meint, und ob eine Bindung das Wort `hold-when` oder `|>` verdeckt. Was der Leser zu einem Wort notiert hat, bleibt bei seinem Knoten.
 
 ```python
 def written_out(text, trees):
-    """The program with the tree in the place of each rewriting of REWRITES, every node with its new way from the root;
-    the words the reader noted keep their nodes (chapter 70)."""
-    if not any(word in text for word in (':reset', 'hold-when')):
+    """The program with the tree in the place of each rewriting of REWRITES and of each chain of |>, every node with its
+    new way from the root; the words the reader noted keep their nodes (chapter 70)."""
+    if not any(word in text for word in ('|>', ':reset', 'hold-when')):
         return trees
     facts, moved = gather(trees), {}
+    chains = {node.path: whole for node, whole in facts.notes.get('chains', [])}
 
     def over(node, around):
         if not isinstance(node, Seq):
             return node
+        node = chains.get(node.path, node)
         head = built_in(node, facts)
         whole = Seq(node.open, tuple(over(item, around + 'v' if head == 'hold-when' else around) for item in node.items), node.line, node.path)
         return head in REWRITES and REWRITES[head](whole, around) or whole

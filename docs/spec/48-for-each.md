@@ -125,12 +125,6 @@ def each_parts(node):
     return pairs, options, node.items[2:]
 
 
-def for_each_at(facts, path):
-    """The for-each at this written place as the checker reads it; in a chain of |> as the chain writes it out, with
-    the value of the chain as a collection (DEFOP-31)."""
-    return next(e for e in facts.notes['for-eachs'] if e.path == path)
-
-
 def binders(pairs, options):
     """The names a for-each binds for each element: one per collection, then the index."""
     return [name for name, collection in pairs] + ([options[':index']] if ':index' in options else [])

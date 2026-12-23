@@ -23,7 +23,7 @@ Eine Ausnahme macht [[PREV-13]] in [[61-ports]]: Ein `prev` über Events ist `E-
 
 ![[REWRITE-02]]
 
-`(prev x start :reset c)` und `hold-when` schreibt der Leser aus, bevor ein Prüfer den Text sieht: An ihrer Stelle steht dann der Baum, für den sie stehen, und jede Regel sieht nur ihn. Er tut es, sobald die Namen der Module feststehen (`written_out` in [[70-modules]]), und lässt stehen, was eine Bindung verdeckt.
+`(prev x start :reset c)`, `hold-when` und `|>` schreibt der Leser aus, bevor ein Prüfer den Text sieht: An ihrer Stelle steht dann der Baum, für den sie stehen, und jede Regel sieht nur ihn. Er tut es, sobald die Namen der Module feststehen (`written_out` in [[70-modules]]), und lässt stehen, was eine Bindung verdeckt.
 
 ```python
 REWRITES = {}             # head -> function(node, a letter for each hold-when that stands around, and one more) giving the tree a rewriting stands for; None where it is written otherwise

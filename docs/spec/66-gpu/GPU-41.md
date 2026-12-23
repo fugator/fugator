@@ -471,7 +471,7 @@ def lines_unbounded(node, facts):
 
 def value_matched(node, facts):
     """The value of the match whose pattern binds the name at this node; None where none does."""
-    values = {branch_place(m, k): as_read(m.items[1], facts) for m in facts.notes.get('matches', []) for k, branch in enumerate(match_parts(m)[1])}
+    values = {branch_place(m, k): m.items[1] for m in facts.notes.get('matches', []) for k, branch in enumerate(match_parts(m)[1])}
     return next((values[use.binding.place] for use in facts.uses if use.path == node.path and use.binding is not None and use.binding.place in values), None)
 
 
@@ -481,8 +481,6 @@ def gives_on(node, facts):
         e = bound_expression(node, facts) or value_matched(node, facts)
         return [] if e is None or not any(lies_in(e.path, b) and lies_in(node.path, b) for b, line in gpu_bodies(facts)) else [e]
     head, args = built_in(node, facts), node.items[1:]
-    if head == '|>':
-        return [as_read(node, facts)]
     if head == 'for-each':
         return [c for name, c in each_parts(node)[0]]
     if head in IN_PARENTHESES:
@@ -497,17 +495,6 @@ def out_of_field(node, facts, seen=()):
         out_of_field(e, facts, (*seen, node.path)) for e in gives_on(node, facts))
 
 
-def steps(facts):
-    """Each step of a chain of |> by its path, with what the step before gives (DEFOP-31)."""
-    found, todo = {}, [whole for pipe, whole in facts.notes.get('pipes', [])]
-    while todo:
-        node = todo.pop()
-        if isinstance(node, Seq) and as_read(node, facts) is node:       # a chain in it is another entry of the list
-            found[node.path] = node
-            todo += node.items
-    return found
-
-
 def is_made(node, facts):
     return isinstance(node, Seq) and (node.open == '[' or built_in(node, facts) in MADE)
 
@@ -516,8 +503,7 @@ def loose_lists(facts):
     """The function that gives the lines at which a list of no fixed length stands at a node in a GPU body, however it came
     there, other than under bounded (COLL-66 to COLL-68)."""
     bodies, t = gpu_bodies(facts), typing(facts)
-    bounded = {e.path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3
-               for e in (n.items[1], as_read(n.items[1], facts))}
+    bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3}
 
     def loose(node):
         typ, kind = seen(t.types.get(node.path, ANY), t), collection_kind(node, facts)
@@ -532,8 +518,8 @@ def list_on_the_gpu(facts):
     """A list whose length is not fixed, in a GPU body: where it comes into the body or forms there, once. What is made
     there, GPU-29 reports, and a field, GPU-28."""
     bodies, t, loose = gpu_bodies(facts), typing(facts), loose_lists(facts)
-    lines, written = set(), steps(facts)
-    for node in [written.get(path) or node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
+    lines = set()
+    for node in [node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
         with place(facts):
             here = set() if is_field_path(node) or is_made(node, facts) else loose(node)
             if here and not out_of_field(node, facts) and not any(is_made(e, facts) or loose(e) for e in gives_on(node, facts)):

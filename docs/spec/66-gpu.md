@@ -174,7 +174,7 @@ def calls_of(facts, wanted):
     """Every call whose head the function accepts (built_in), in the order of the text."""
     found, todo = [], list(facts.top)
     while todo:
-        node = as_read(todo.pop(), facts)
+        node = todo.pop()
         if isinstance(node, Seq):
             todo += node.items
             if built_in(node, facts) is not None and wanted(built_in(node, facts)):

@@ -1859,12 +1859,6 @@ DECLARE.append(declare_defops)
 DEFINE.append(define_defops)
 
 
-@typer('|>')
-def type_pipe(node, t):
-    """|> has the type of the call it stands for (DEFOP-31)."""
-    return type_of(next(w for n, w in t.facts.notes['pipes'] if n is node), t)
-
-
 @functools.lru_cache(maxsize=32)
 def types_in(trees):
     """For the run: the type of each expression, by its place, as show_type writes it."""
