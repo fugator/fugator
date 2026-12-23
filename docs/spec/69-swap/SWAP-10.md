@@ -46,3 +46,14 @@ Ist der Name auf einer Seite nicht eindeutig, findet der Swap die Zelle nicht, u
 (let [t (+ (prev t 0) 1)]
   (if (< t 100) (let [a (+ (prev a 0) 1)] (* 10 a)) (let [a (+ (prev a 0) 1)] a)))
 ```
+
+Es zählen nur Zellen. Das zweite `a` liest hier kein `prev`, also hält es keine ([[SWAP-12]]), und das erste zählt weiter:
+
+```fuga clean value=1,2,3,40,50,60
+(let [t (+ (prev t 0) 1)
+      a (+ (prev a 0) 1)]
+  a)
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (if (< t 100) (let [a (+ (prev a 0) 1)] (* 10 a)) (let [a 0] a)))
+```

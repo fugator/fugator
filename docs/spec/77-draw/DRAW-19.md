@@ -27,9 +27,9 @@ Satz N13a ([[ADR-0094]], P1). Sechs Eckpunkte sind zwei Dreiecke:
 (let [g (mesh [])] 1)
 ```
 
-Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]); wo er keine Liste ist, hält das Modell beim Rechnen an:
+Ein Wert auf der GPU ist keine Sammlung:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-07@1
 (mesh (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
@@ -40,7 +40,7 @@ Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[
 def type_mesh(node, t):
     def typed(args):
         vertex = t.var(node.line)
-        t.expect(list_type(vertex), args[0], node.line, 'mesh')
+        t.expect(list_type(vertex), args[0], node.items[1], 'mesh')
         vertex_built(vertex, node, t)
         return Con(MESH, (vertex,))
     return library_typed('mesh', node, t, 1, 1, typed)
@@ -48,7 +48,7 @@ def type_mesh(node, t):
 
 @form('mesh')
 def eval_mesh(node, env, run):
-    (xs,) = library_values('mesh', node, env, run)
+    (xs,) = library_values(node, env, run)
     return Mesh(tuple(elements(xs, node)))
 
 

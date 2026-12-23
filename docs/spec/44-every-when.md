@@ -28,7 +28,7 @@ def scan_every_when(node, scope, owner, facts):
     parts = every_when_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'every-when ist nicht als (every-when c körper) geschrieben'))
-        return
+        return apart(node, node.items[1:], scope, owner, facts)
     condition, body = parts
     facts.note('every-whens', node)
     scan(condition, scope, owner, facts)
@@ -162,7 +162,10 @@ def scan_every(node, scope, owner, facts):
     whole = rewritten_every(node)
     if every_when_parts(whole) is None:
         facts.malformed.append((node.line, 'every ist nicht als (every n körper) geschrieben'))
-        return
+        return apart(node, node.items[1:], scope, owner, facts)
+    if not counted(node.items[1]):
+        facts.note('miscounted', node)                   # E-FORM-03 (EVERY-21)
+        return apart(node, node.items[1:], scope, owner, facts)
     facts.note('everys', node)
     facts.note('every-whens', whole)
     SCANNERS['pulse-every'](whole.items[1], scope, owner, facts)    # the beat of the library, whatever binds the name
@@ -176,11 +179,7 @@ def eval_every(node, env, run):
     return run_slower(whole, FORMS['pulse-every'](whole.items[1], env, run), env, run)
 ```
 
-Ohne Körper ist `every` falsch geschrieben, wie ein `every-when` ohne Körper ([[EVERY-01]]):
-
-```fuga finding=E-FORM-03@1
-(every 2)
-```
+![[EVERY-22]]
 
 Auf oberster Ebene läuft der Kontext in jedem Tick; `(every 2 t)` läuft in den Ticks 1, 3 und 5 und hält dazwischen:
 

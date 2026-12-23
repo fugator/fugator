@@ -42,6 +42,6 @@ def journaled(facts):
     exact = [node.items[1].text for node in facts.notes.get('islands', []) if is_exact(island_head(node))]
     for node, islands in savers(facts):
         if set(islands) & set(exact):
-            raise Unspecified('journal', f'Save in Zeile {node.line} in einer exakten Island')
+            leave_open(facts, 'journal', f'Save in Zeile {node.line} in einer exakten Island')
     return []
 ```

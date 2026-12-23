@@ -1,0 +1,91 @@
+---
+type: rule
+id: STEP-09
+title: "Wann eine Zeit abläuft"
+status: decided
+decisions:
+  - "[[ADR-0134]]"
+---
+# STEP-09 Wann eine Zeit abläuft
+
+> `(wait t)` endet in dem ersten Tick, dem bis zu dem Zeitpunkt t Sekunden nach seinem Beginn höchstens ein halbes `tick-dt` fehlt.
+
+S9 des Pakets ([[ADR-0134]], P1, P2). Der Ablauf nimmt das Bild, das dem Zeitpunkt am nächsten liegt. 0.05 Sekunden sind drei Bilder zu 60 je Sekunde; ohne das halbe Bild wären es vier, denn 0.05 ist als `Float` ein wenig größer:
+
+```fuga clean effects=-,-,-,1->p
+(sequence (wait 0.05) (send 1 -> p))
+```
+
+0.04 Sekunden sind 2,4 Bilder, also zwei, und 0.045 sind 2,7, also drei:
+
+```fuga clean effects=-,-,1->p,-
+(sequence (wait 0.04) (send 1 -> p))
+```
+
+```fuga clean effects=-,-,-,1->p
+(sequence (wait 0.045) (send 1 -> p))
+```
+
+Fehlt genau ein halbes Bild, endet er schon: 0.125 Sekunden sind 7,5 Bilder, und er endet in Tick 7:
+
+```fuga clean effects=-,-,-,-,-,-,-,1->p,-
+(sequence (wait 0.125) (send 1 -> p))
+```
+
+In einer Island mit 30 Ticks je Sekunde sind 0.1 Sekunden drei Ticks, also sechs von `main`; `main` liest jede Nachricht einen Tick später:
+
+```fuga clean value=0,1,1,1,1,1,1,2,2
+(defisland a :tick 30 :out [(o Int :init 0)]
+  (sequence (send 1 -> o) (wait 0.1) (send 2 -> o)))
+(port a o)
+```
+
+Eine Zeit ist ein `Float`:
+
+```fuga finding=E-TYP-09@1
+(sequence (wait true))
+```
+
+## Modell
+
+```python
+def runs_out(length, since, dt):
+    """Is at most half of tick-dt missing until the time since the beginning is this length?"""
+    return 2 * (length - since) <= dt
+
+
+def wait_on(node, ago, env, run):
+    """One tick in a waiting step: its effects follow the text (EFFECT-14), though c counts before the time and the time before k."""
+    start, said = len(run.effects), []
+
+    def asked(e):
+        before = len(run.effects)
+        v = evaluate(e, env, run)
+        said.append((e.path, run.effects[before:]))
+        return v
+
+    end = waited(node, ago, asked, run)
+    run.effects[start:] = [effect for place, effects in sorted(said, key=lambda s: s[0]) for effect in effects]
+    return end
+
+
+def waited(node, ago, asked, run):
+    """Whether the waiting step ends in this tick; `asked` computes one of its expressions."""
+    first, options = waiting_parts(node)
+    head = node.items[0].text
+    until = first if head == 'wait-for' else options.get(':until')
+    limit = first if head == 'wait' else options.get(':for', options.get(':timeout'))
+    context_of_step(node, run)
+    dt = tick_dt(node.path, run)
+    v = asked(until) if until is not None else False
+    length = duration_of_float(asked(limit)).units if limit is not None else None
+    since = ago
+    if ago is None:                                       # it began in an earlier tick (STEP-08)
+        since = run.cells[(node.path, STANDS)] + dt
+        if came(v):                                 # c counts before the time (STEP-13)
+            return Past(0, answer(v, options))
+        if limit is not None and runs_out(length, since, dt):
+            return Past(min(since - length, dt), answer(v, options))    # STEP-10
+    run.fresh[(node.path, STANDS)] = since
+    return Stands(asked(first) if head == 'stay' else UNIT)
+```

@@ -41,14 +41,13 @@ def over_raster(original):
     pool on the GPU likewise (GPU-61). The collection is computed once."""
     def aggregate(node, env, run):
         value = evaluate(node.items[1], env, run)
-        on_gpu = isinstance(value, Raster) and value.size or isinstance(value, Pool) and value.gpu
+        on_the_gpu = isinstance(value, Raster) and value.size or isinstance(value, Pool) and value.gpu
         if isinstance(value, Raster) and value.size:
-            known_texels(value, f'{node.items[0].text} in Zeile {node.line}')
             value = Items(value.texels)
         at = Atom(TEXELS, node.items[1].line, node.items[1].path)
         result = original(Seq(node.open, (node.items[0], at) + node.items[2:], node.line, node.path),
                           Env({**env.values, TEXELS: value}, env.places), run)
-        return Raster((), (result,)) if on_gpu else result
+        return raster((), [result]) if on_the_gpu else result
     return aggregate
 
 

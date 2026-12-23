@@ -31,7 +31,7 @@ Aus P6 ([[ADR-0074]], Satz N12), wie zwei Islands desselben Namens ([[ISLAND-16]
 @rule('STORE-12')
 def stored_twice(facts):
     seen = set()
-    for node in facts.notes.get('stored', []):
+    for node in facts.notes.get('stored-written', []):
         if stored_name(node) in seen:
             yield Finding('E-NAME-02', node.line, f"Stored '{stored_name(node)}' ist weiter oben schon deklariert")
         seen.add(stored_name(node))

@@ -42,8 +42,9 @@ def smaller_or_larger(head, a, b, node, t):
     A, B = seen(a, t), seen(b, t)
     if any(isinstance(x, Con) and x.name in COMPONENTWISE for x in (A, B)):
         return waiting_type(node, t, (a, b), lambda: in_table(head, a, b, node, t))
-    if t.expect(a, b, node.line, head):
-        ordering(a, node, t)
+    if not alike((a, b), node, t):
+        return beside(a, b, t)
+    ordering(a, node, t)
     return a
 
 
@@ -60,7 +61,7 @@ def two(head):
 @form('max')
 def eval_two(node, env, run):
     head = node.items[0].text
-    return two(head)(*library_values(head, node, env, run))
+    return two(head)(*library_values(node, env, run))
 
 
 TYPERS['min'] = TYPERS['max'] = lambda node, t: type_two(node.items[0].text, node, t)

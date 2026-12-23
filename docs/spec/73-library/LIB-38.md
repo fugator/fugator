@@ -33,6 +33,6 @@ def type_distance(node, t):
 
 @form('distance')
 def eval_distance(node, env, run):
-    a, b = library_values('distance', node, env, run)
+    a, b = library_values(node, env, run)
     return length(paired('-', a, b))
 ```

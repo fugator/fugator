@@ -37,5 +37,5 @@ def length(v):
 
 @form('length')
 def eval_length(node, env, run):
-    return length(*library_values('length', node, env, run))
+    return length(*library_values(node, env, run))
 ```

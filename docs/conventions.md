@@ -159,7 +159,7 @@ Ein Kasten `> [!missing] word` im Kapitel nennt einen Teil der Sprache, den das 
 | `finding=E-NAME-02@2` | genau diese Befunde, mit `@` auch die Zeile; mehrere mit Komma |
 | `value=1,2,3` | der Wert in jedem der ersten Ticks |
 | `effects=1->p;2->q,-` | die Wirkungen in jedem der ersten Ticks, in ihrer Folge: Wert und Ziel, durch `;` getrennt, `-` für einen Tick ohne Wirkung ([[ADR-0057]]) |
-| `open=NR-15` | das Modell sagt "nicht bestimmt" und nennt diese Frage oder diesen fehlenden Teil |
+| `open=NR-15` | das Modell sagt "nicht bestimmt" und nennt diese Frage oder diesen fehlenden Teil; steht daneben ein Fehler unter `finding=`, hat das Programm genau diese Befunde, und der Prüfer hält zugleich dort an ([[ADR-0110]]) |
 | `ticks=3` | wie lange gerechnet wird, wenn weder `value` noch `effects` es sagt |
 | `size=4x2` | die Bezugsgröße von `main`, Breite mal Höhe: die Größe des Geräts, auf das `main` schreibt; ohne die Angabe hat `main` keine ([[ADR-0062]]) |
 
@@ -250,6 +250,8 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 11. `AGENTS.md` und die Skills: Jeder Skill ist dort genannt, jeder genannte Pfad und Befehl existiert, und jeder Ordner hat seine Zeile in der Karte.
 12. Was nur ein Werkzeug liest, trägt keine eigenen Regeln: `CLAUDE.md` besteht aus der einen Zeile, die `AGENTS.md` einbindet; jede Datei unter `.claude/agents/` nennt ein bekanntes Modell und nur Skills, die es gibt, und steht in `AGENTS.md`; eine zweite Kopie der Skills weicht nicht ab.
 13. Was von anderen stammt, ist unverändert: Jede Datei eines übernommenen Skills hat die Prüfsumme, die `.claude/skills/vendored.json` nennt, keine fehlt und keine ist dazugekommen, und `THIRD-PARTY.md` nennt Quelle, Stand und Lizenz.
+
+Was die Treiber auf die Kerne verteilen, also die kleinen Programme, lässt sich auch auf mehrere Rechner verteilen: `python model/spec.py share K/N` rechnet den K-ten von N Teilen und schreibt ihn auf die Standardausgabe, und `check` nimmt die N Dateien mit je einem `--share` und meldet dasselbe wie allein. So rechnet GitHub ([[ADR-0142]]).
 
 `python model/mutation.py` (Minuten): ändert am Modell jeweils eine Kleinigkeit und sieht nach, ob ein Beispiel es bemerkt.
 

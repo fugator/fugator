@@ -5,20 +5,24 @@ title: "`log`"
 status: decided
 decisions:
   - "[[ADR-0107]]"
-implementation: "Der Prüfer prüft den Typ; im Lauf gibt das Modell unter 0 NaN ([[MATH-15]]), bei 0 minus Unendlich ([[MATH-19]]) und hält sonst an [[NR-77]] an."
+implementation: "Der Prüfer prüft den Typ; im Lauf gibt das Modell unter 0 NaN ([[MATH-15]]), bei 0 minus Unendlich ([[MATH-19]]), sonst das genaue Ergebnis, gerundet ([[NUM-20]])."
 ---
 # MATH-13 `log`
 
 > `(log x)` ist der natürliche Logarithmus der `Float` `x`, als `Float`.
 
-Satz N12 zu W1 ([[ADR-0107]]). Unter der Antwort 1 von [[NR-77]] wäre `(log 1.0)` 0.0.
+Satz N12 zu W1 ([[ADR-0107]]). Das Bit sagt [[NUM-20]].
 
-```fuga clean open=NR-77
+```fuga clean value=0.0
 (log 1.0)
 ```
 
-```fuga clean open=NR-77
+```fuga clean value=0.6931471824645996
 (log 2)
+```
+
+```fuga clean value=6.907755374908447
+(log 1000.0)
 ```
 
 ```fuga clean open=non-finite
@@ -37,8 +41,9 @@ fixed_name('log', (FLOAT,), FLOAT)
 
 @form('log')
 def eval_log(node, env, run):
-    args = library_values('log', node, env, run)
+    args = library_values(node, env, run)
     nan_outside('log', node, args)
     log_of_zero(node, *args)
-    bits_open('log', node, *args)
+    (x,) = args
+    return exactly_rounded('log', lambda one: ln_at(fixed(x, one), one))
 ```

@@ -39,11 +39,6 @@ Satz N26 zu P10 ([[ADR-0107]]). Ein anderer Seed gibt ein anderes Rauschen; er g
 ## Modell
 
 ```python
-def seed_type(head, options, node, t):
-    if ':seed' in options:
-        t.expect(INT, options[':seed'], node.line, f':seed von {head}')
-
-
 def seed_of(options):
     return options.get(':seed', 0)
 ```
