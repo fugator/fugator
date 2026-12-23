@@ -64,7 +64,7 @@ In seinem Modul meint der Name die eigene Island ([[MOD-14]]); am `port` meldet 
 ```python
 @rule('MOD-16')
 def island_in_two_modules(facts):
-    nodes = facts.notes.get('islands', []) if facts.modules else []
+    nodes = facts.notes.get('island-names', []) if facts.modules else []
     for node in nodes:
         name = text_of(node.items[1])
         same = [n for n in nodes if text_of(n.items[1]) == name]

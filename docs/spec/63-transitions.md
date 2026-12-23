@@ -80,7 +80,7 @@ def resets(node):
     return INACTIVE in xfade_parts(node)[1] and text_of(xfade_parts(node)[1][INACTIVE]) == ':reset'
 ```
 
-Der Prüfer liest das erste Argument und den Wert hinter `:time`, wo das `xfade` steht. Jeder Zweig bindet die Namen seines Musters an der Stelle des Zweigs, wie ein Zweig von `match` ([[MATCH-02]]); die Muster sind die von `match`, mit ihren Regeln ([[MATCH-01]], [[MATCH-10]]). Ein Name als ganzes Muster hält das Modell an [[NR-91]].
+Der Prüfer liest das erste Argument und den Wert hinter `:time`, wo das `xfade` steht. Jeder Zweig bindet die Namen seines Musters an der Stelle des Zweigs, wie ein Zweig von `match` ([[MATCH-02]]); die Muster sind die von `match`, mit ihren Regeln ([[MATCH-01]], [[MATCH-10]]). Ein Name als ganzes Muster ist hier ein Fehler ([[FADE-49]]).
 
 ```python
 @scanner('xfade')
@@ -88,7 +88,7 @@ def scan_xfade(node, scope, owner, facts):
     parts = xfade_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'xfade ist nicht als (xfade gewichte :time t :inactive :freeze (muster k) …) geschrieben'))
-        return
+        return apart(node, (), scope, owner, facts)
     weights, options, branches = parts
     facts.note('xfades', node)
     scan(weights, scope, owner, facts)
@@ -98,12 +98,11 @@ def scan_xfade(node, scope, owner, facts):
         pattern, expression = pair.items
         names = pattern_names(pattern)
         if is_name(pattern):
-            leave_open(facts, 'NR-91', f'der Name {pattern.text} als ganzes Muster eines Zweigs von xfade in Zeile {pattern.line}')
+            facts.note('xfade-names', pattern)            # E-MUSTER-04 (FADE-49)
         frame = Frame([Binding(n.text, n.line, pair.path, i) for i, n in enumerate(names)], len(names))
         facts.bindings.extend(frame.bindings)
         facts.note('pattern-literals', literals_in(pattern))
-        if len({n.text for n in names}) < len(names):
-            facts.note('pattern-twice', pattern)          # E-NAME-02 (MATCH-10)
+        note_twice(names, facts)
         scan(expression, scope + (frame,), owner, facts)
 ```
 
@@ -148,11 +147,13 @@ Den Wert hinter `:time` liest der Prüfer wie jeden anderen Ausdruck, dort, wo d
 
 ![[FADE-23]]
 
+![[FADE-49]]
+
 ![[NR-91]]
 
 ## Welcher Zweig rechnet
 
-Jeder Eintrag der Gewichte gehört zum ersten Zweig, dessen Muster seinen Wert trifft; ein Zweig läuft, wenn er einen Eintrag hat, und sein Gewicht ist die Summe seiner Einträge ([[FADE-10]]). Bevor die Zweige laufen, sagt das `xfade` jeder Funktion in `BRANCHING` ([[35-if]]) für jeden Zweig, ob er läuft; dann rechnet jeder Zweig, der läuft, in der Folge im Text, mit den Namen seines Musters an seiner Stelle ([[MATCH-02]]). Mehrere Einträge treffen einen Zweig nur, wo `_` oder ein Name das ganze Muster ist, und ein Name hält vorher an [[NR-91]].
+Jeder Eintrag der Gewichte gehört zum ersten Zweig, dessen Muster seinen Wert trifft; ein Zweig läuft, wenn er einen Eintrag hat, und sein Gewicht ist die Summe seiner Einträge ([[FADE-10]]). Bevor die Zweige laufen, sagt das `xfade` jeder Funktion in `BRANCHING` ([[35-if]]) für jeden Zweig, ob er läuft; dann rechnet jeder Zweig, der läuft, in der Folge im Text, mit den Namen seines Musters an seiner Stelle ([[MATCH-02]]). Mehrere Einträge treffen einen Zweig nur, wo `_` das ganze Muster ist; ein Name ist dort ein Fehler ([[FADE-49]]).
 
 ```python
 @form('xfade')
@@ -230,19 +231,19 @@ Das erste Argument hat den Typ des Enums, dessen Fälle die Muster nennen; die Z
 ```python
 @typer('xfade')
 def type_xfade(node, t):
-    if xfade_parts(node) is None:
-        return ANY                                        # E-FORM-03 (FADE-22)
     weights, options, branches = xfade_parts(node)
-    got, cases, result = type_of(weights, t), t.var(node.line), t.var(node.line)
+    got, cases, result, fit = type_of(weights, t), t.var(node.line), t.var(node.line), True
     if TIME in options:
-        t.expect(FLOAT, type_of(options[TIME], t), options[TIME].line, ':time von xfade')
+        t.expect(FLOAT, type_of(options[TIME], t), options[TIME], ':time von xfade')
     for pair in branches:
         pattern, expression = pair.items
         pattern_type(pattern, cases, pair.path, iter(range(len(pattern_names(pattern)))), t)
-        t.expect(result, type_of(expression, t), expression.line, 'die Zweige des xfade')
-    t.expect(cases, got, node.line, 'das erste Argument von xfade')
+        fit = t.expect(result, type_of(expression, t), expression, 'die Zweige des xfade') and fit
+    t.expect(cases, got, weights, 'das erste Argument von xfade')
     t.unknown_beside([pair.items[1] for pair in branches], node.line, 'die Zweige des xfade')
     t.known(got, lambda: fading(node, got, cases, branches, t))
+    if not fit:
+        return ANY                                        # only that (TYPE-25)
     lerped(result, node, t)
     return no_function(result, node, t)
 ```
@@ -315,6 +316,10 @@ Steht in einem Zweig ein Raster neben einem Wert, dessen Typ der Prüfer dazu ni
 ![[FADE-47]]
 
 ![[FADE-48]]
+
+![[FADE-50]]
+
+![[FADE-51]]
 
 ![[NR-97]]
 
@@ -711,11 +716,6 @@ Auch der Wert einer Kette darf eine Funktion sein; `g` ist hier der `fn` aus `mk
   (every-when true (g true)))
 ```
 
-```fuga clean value=1,1,1,1
-(let [g (|> (fn [c] (reset-when c 1)) (do))]
-  (every-when true (g true)))
-```
-
 `c` bekommt hier `(= t 2)` aus der Kette und `k` die 1 aus dem Glied; die Bedingung liest über `c` den Namen `t` von außerhalb des `every-when`:
 
 ```fuga finding=W-HINWEIS-14@2 value=1,1,1,1
@@ -821,14 +821,6 @@ Ebenso das `let`, dessen Ergebnis eine Funktion ist:
 (let [t (+ (prev t 0) 1)
       g (let [k 1] (fn [c] (reset-when c k)))]
   (every-when (= (mod t 2) 0) (g (= t 3))))
-```
-
-Ebenso das `do`, das für ein `let` steht ([[LET-14]]):
-
-```fuga finding=W-HINWEIS-14@2 value=1,1,1,1
-(let [t (+ (prev t 0) 1)
-      g (do (fn [c] (reset-when c 1)))]
-  (every-when true (g (= t 2))))
 ```
 
 Die Funktion hinter `:key` ruft `retain` auf; auch sie hält das Modell nicht an:

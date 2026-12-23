@@ -49,8 +49,7 @@ def scan_raster_call(node, scope, owner, facts):
     head = node.items[0].text
     parts = call_parts(node)
     if parts is None or len(parts[0]) != CALLS[head][0] or set(parts[1]) - set(CALLS[head][1]):
-        leave_open(facts, 'raster-signatures', f'{head} in Zeile {node.line} mit anderen Argumenten oder Angaben')
-        return
+        return unread(node, scope, facts, 'raster-signatures', f'{head} in Zeile {node.line} mit anderen Argumenten oder Angaben')
     facts.note(head, node)
     if head == 'generate':
         facts.note('delegates', parts[0][1].path)
@@ -797,6 +796,14 @@ Wo der Text ein Raster neben einem anderen Wert zeigt, hält das Modell an, eben
 
 ```fuga clean open=raster-signatures size=2x1
 (let [s (+ (prev s 0.0) (generate (rel 1.0) (fn [p] 1.0)))] s)
+```
+
+```fuga clean open=raster-signatures size=2x1
+(if false
+  (let [r (generate (rel 1.0) (fn [p] 1.0))
+        s (prev r 0.0)]
+    1)
+  2)
 ```
 
 ```fuga clean open=raster-signatures size=2x1

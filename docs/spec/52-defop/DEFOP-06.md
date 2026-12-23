@@ -26,12 +26,12 @@ Im Körper eines `let`, auch wenn er dort einen Namen einfangen sollte:
   (defop mal-a [(x Int)] -> Int (* x a)))
 ```
 
-Einen Namen definiert ein solcher `defop` nicht. Ein Aufruf von `mal-a` daneben, wie im Beispiel von [[ADR-0024]], ruft einen Operator, den das Modell nicht kennt (Kasten `library` in [[20-expressions]]). Der Prüfer meldet denselben Fehler und hält dort zusätzlich an:
+Seinen Namen vergibt ein solcher `defop` trotzdem ([[FIND-11]]), und ein Aufruf von `mal-a` daneben, wie im Beispiel von [[ADR-0024]], gilt wie ein Loch ([[FIND-12]]). Es bleibt bei dem einen Fehler:
 
-```pycon
->>> facts = gather(read('(let [a 2]\n  (defop mal-a [(x Int)] -> Int (* x a))\n  (mal-a 21))'))
->>> list(defop_elsewhere(facts)), [u.split(':')[0] for u in facts.undetermined]
-([Finding(code='E-FORM-04', line=2, text='ein defop steht nur auf oberster Ebene')], ['library'])
+```fuga finding=E-FORM-04@2
+(let [a 2]
+  (defop mal-a [(x Int)] -> Int (* x a))
+  (mal-a 21))
 ```
 
 Als Argument, als Ausdruck eines Namens und im Körper eines anderen `defop`:

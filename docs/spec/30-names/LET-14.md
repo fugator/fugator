@@ -41,9 +41,9 @@ Mit `(nothing)` statt des `send` ist es bestimmt:
   0)
 ```
 
-Ein `let` darf eine Funktion liefern ([[FN-29]]), ein `do` also auch; `g` ist hier wie mit `(let [] (fn [x] (* x 2)))` der `fn`:
+Ein `let` darf eine Funktion liefern ([[FN-29]]), ein `do` nicht; das sagt [[ADR-0063]] unter seinen Folgen. Mit `(let [] (fn [x] (* x 2)))` ergäbe das 6:
 
-```fuga clean value=6,6
+```fuga finding=E-FUNKTION-01@1
 (let [g (do (fn [x] (* x 2)))]
   (g 3))
 ```

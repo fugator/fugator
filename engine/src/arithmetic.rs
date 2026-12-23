@@ -28,6 +28,17 @@ pub(crate) fn remainder(a: i32, b: i32) -> i32 {
     if b == 0 { 0 } else { a.wrapping_rem(b) }
 }
 
+/// The number without its sign (LIB-19); that of −2147483648 is itself (LIB-09).
+pub(crate) fn magnitude(a: i32) -> i32 {
+    a.wrapping_abs()
+}
+
+/// The whole number in a `Float` toward zero (LIB-24): outside the range the nearer bound (LIB-25),
+/// 0 for NaN (LIB-26).
+pub(crate) fn whole(x: f32) -> i32 {
+    x as i32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,6 +76,32 @@ mod tests {
             assert!(around(x - y, subtract(a, b)));
             assert!(around(x.wrapping_mul(y), multiply(a, b)));
             assert!(around(-x, negate(a)));
+        }
+    }
+
+    /// LIB-09, LIB-19: the magnitude is the number or its negation, and not negative except at the
+    /// end of the range that has no negation.
+    #[test]
+    fn a_magnitude_is_the_number_or_its_negation() {
+        for &a in NUMBERS {
+            let given = magnitude(a);
+            assert_eq!(given, if a < 0 { negate(a) } else { a });
+            assert!(given >= 0 || a == i32::MIN);
+        }
+    }
+
+    /// LIB-24, LIB-25, LIB-26: the bounds hold what lies beyond them, and what lies between them
+    /// differs from its whole number by less than one, toward zero.
+    #[test]
+    fn a_whole_number_stays_in_the_range() {
+        assert_eq!(whole(f32::NAN), 0);
+        for x in [2147483648.0, 3.0e10, f32::MAX, f32::INFINITY] {
+            assert_eq!((whole(x), whole(-x)), (i32::MAX, i32::MIN));
+        }
+        for x in [0.0, 0.5, 1.0, 2.5, 7.9999995, 8388607.5, 2147483520.0] {
+            let given = whole(x) as f32;
+            assert!(given <= x && x - given < 1.0);
+            assert_eq!(whole(-x), -whole(x));
         }
     }
 

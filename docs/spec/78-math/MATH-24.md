@@ -57,7 +57,9 @@ Bis der Prüfer weiß, welcher Vektor es ist, wartet er ([[FN-08]]):
   1)
 ```
 
-```fuga finding=E-TYP-09@1
+Erst der Aufruf sagt, dass `v` keiner ist; falsch ist dann sein Argument ([[TYPE-32]]):
+
+```fuga finding=E-TYP-09@2
 (let [f (fn [v] (limit-length v 1.0))]
   (f 3.0))
 ```
@@ -69,7 +71,7 @@ Bis der Prüfer weiß, welcher Vektor es ist, wartet er ([[FN-08]]):
 def type_limit_length(node, t):
     def typed(args):
         v, m = args
-        float_in(m, t, node, 'limit-length')
+        t.expect(FLOAT, m, argument(node, 1), 'limit-length')
         return waiting_type(node, t, [v], lambda: vector_type('limit-length', [v], node, t))
     return library_typed('limit-length', node, t, 2, 2, typed)
 

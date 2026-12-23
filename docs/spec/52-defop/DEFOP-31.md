@@ -147,7 +147,7 @@ An Events: Zustand über ihnen ([[EACH-31]]) und Zustand aus Nachrichten von au�
 
 Der Anfang einer Kette geht an ihren ersten Aufruf: Ist der ein `defop`, ist die Funktion sein Delegate ([[ID-06]]), an einer Funktion des Programms nicht:
 
-```fuga finding=W-HINWEIS-16@2 value=false
+```fuga finding=W-HINWEIS-16@2 open=small-instances
 (defop d [(h (Fn [Int] Bool))] -> Bool (h 1))
 (|> (fn [x] (= (new-id) (new-id x))) (d))
 ```
@@ -222,6 +222,7 @@ Wie jeder Kopf einer Umschreibung verdeckt eine Bindung `|>` ([[LET-11]]); dann 
 ## Modell
 
 ```python
+BINDING = ('let', 'fn', 'for-each', 'match', 'xfade')     # the forms that bind names in an expression (FIND-10)
 KERN_FORMS = CORE_FORMS + ('frame', 'try', 'when', 'hold-when', 'every', 'xfade', 'derive', '|>')    # kern 1.1 and 1.2 (LET-11)
 
 
@@ -280,7 +281,9 @@ def scan_pipe(node, scope, owner, facts):
     whole = piped(node, lambda e: e.items[0].text in KERN_FORMS and (e.items[0].text in CORE_FORMS or resolve(e.items[0], scope, owner).binding is None))
     if whole is None:
         facts.malformed.append((node.line, '|> ist nicht als (|> wert (f a …) …) aus Aufrufen und for-each geschrieben'))
-        return
+        value = node.items[1:2] if len(node.items) > 2 else ()    # one alone may be the value or a step
+        steps = [(e,) if not is_call(e) else () if e.items[0].text in BINDING else e.items[1:] for e in node.items[1 + len(value):]]
+        return apart(node, value + tuple(part for step in steps for part in step), scope, owner, facts)
     facts.note('pipes', (node, whole))                   # the checker reads the same calls (54-types)
     scan(whole, scope, owner, facts)
 

@@ -20,6 +20,14 @@ Eine Folge von F1 B, bestätigt als Z13 ([[ADR-0036]]). Hier ist die Zelle von `
   b)
 ```
 
+Genannt werden der erste Gebrauch und der, der nicht passt, auch wenn dazwischen einer steht, der passt:
+
+```pycon
+>>> facts = gather(read('(let [n 2\n      a (+ (prev a 0) n)\n      c (+ (prev c 1) n)\n      b (+ n 0.5)]\n  b)'))
+>>> [(f.code, f.line, f.text) for f in typing(facts).found.values()]
+[('E-TYP-10', 4, "'n' wird in Zeile 2 und in Zeile 4 mit zwei Typen gebraucht")]
+```
+
 Mit `(prev a 0.0)` ist die Zelle ein `Float`; beide Gebräuche brauchen `n` als `Float`, und `b` ist in jedem Tick 2.5:
 
 ```fuga clean value=2.5

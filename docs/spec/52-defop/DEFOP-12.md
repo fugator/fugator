@@ -24,7 +24,7 @@ kern 1.4: "Eine Deklaration ist ein Ausdruck auf oberster Ebene mit großgeschri
   a)
 ```
 
-Auch ein Name aus Zeichen wie `+` beginnt nicht mit einem Kleinbuchstaben:
+Auch ein Name aus Zeichen wie `+` beginnt nicht mit einem Kleinbuchstaben; ein eigenes Rechenzeichen, mit einem Typ des Programms, ist ausgenommen ([[SIGN-01]], [[SIGN-02]]):
 
 ```fuga finding=E-NAME-04@1
 (defop + [(a Int) (b Int)] -> Int a)
@@ -56,7 +56,7 @@ Mit einem Kleinbuchstaben am Anfang hat das Programm keinen Befund. Was danach k
 (xAchse 3)
 ```
 
-Heißt ein `defop` wie eine Kernform, die mit `def` beginnt, verstößt er auch gegen [[LET-10]], und der Prüfer meldet `E-NAME-04` zweimal: nach [[LET-10]] am Namen, nach diesem Satz an der Definition. Am Kopf von `(defrecord 1)` steht die Kernform, die das Modell nicht kennt, und den `defop` ruft niemand auf; das Modell hält deshalb an, und das Beispiel steht als Python-Sitzung:
+Heißt ein `defop` wie eine Kernform, die mit `def` beginnt, verstößt er auch gegen [[LET-10]], und der Prüfer meldet `E-NAME-04` zweimal: nach [[LET-10]] am Namen, nach diesem Satz an der Definition. Am Kopf von `(defrecord 1)` steht die Kernform, die das Modell nicht kennt, und den `defop` ruft niemand auf; das Modell hält deshalb an. Die Sitzung zeigt, welche Regel welchen Befund gibt:
 
 ```pycon
 >>> facts = gather(read('(defop defrecord [(x Int)] -> Int x)\n(defrecord 1)'))
@@ -70,10 +70,14 @@ Heißt ein `defop` wie eine Kernform, die mit `def` beginnt, verstößt er auch 
 ## Modell
 
 ```python
+OWN_SIGN = '; ein eigenes Rechenzeichen hat zwei positionelle Parameter ohne Typvariable, bei - auch einen, und an einem davon einen Typ des Programms'
+
+
 @rule('DEFOP-12')
 def defop_name_lower(facts):
     """A defop is named with a lowercase letter first and not def… (kern 1.4)."""
-    for node, b in facts.notes.get('defops', []):
-        if not is_blank(node.items[1]) and (not b.name[:1].islower() or b.name.startswith('def')):    # a defop named _ defines no name (DEFOP-37)
-            yield Finding('E-NAME-04', node.line, f"Der Name des defop '{b.name}' beginnt nicht mit einem Kleinbuchstaben oder beginnt mit def")
+    for node, b in facts.notes.get('defop-names', []):
+        if not is_sign(b.name) and (not b.name[:1].islower() or b.name.startswith('def')):
+            yield Finding('E-NAME-04', node.line, f"Der Name des defop '{b.name}' beginnt nicht mit einem Kleinbuchstaben oder beginnt mit def"
+                          + (OWN_SIGN if b.name in ('+', '-', '*', '/') else ''))
 ```

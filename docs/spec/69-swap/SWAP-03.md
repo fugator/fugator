@@ -28,6 +28,24 @@ Aus N2 bis N5, Schritt 2 ([[ADR-0074]], Satz N34). Z7, *Island über ihren Namen
 (port zaehler n)
 ```
 
+Die Zelle eines Eingangs gehört zu seiner Island und folgt seinem Namen ([[SWAP-08]]). `summe` zählt den vorigen Wert ihres Eingangs zusammen, nach dem Swap das Zehnfache, und verliert dabei nichts:
+
+```fuga clean value=0,0,0,1,21,51
+(defisland quelle :tick 60 :out [(n Int :init 0)]
+  (let [t (+ (prev t 0) 1)] (send t -> n)))
+(defisland summe :tick 60 :in [(n Int :from quelle)] :out [(m Int :init 0)]
+  (let [s (+ (prev s 0) (prev n 0))]
+    (send s -> m)))
+(port summe m)
+;; === swap 3
+(defisland quelle :tick 60 :out [(n Int :init 0)]
+  (let [t (+ (prev t 0) 1)] (send t -> n)))
+(defisland summe :tick 60 :in [(n Int :from quelle)] :out [(m Int :init 0)]
+  (let [s (+ (prev s 0) (* 10 (prev n 0)))]
+    (send s -> m)))
+(port summe m)
+```
+
 Heißt die Island in Fassung B `zaehlwerk`, findet der Swap ihre Zelle nicht; ohne `confirm` wird er abgelehnt, mit `confirm` beginnt `zaehlwerk` neu, und `main` liest zuerst wieder `:init`:
 
 ```fuga clean value=0,1,2,3,4,5
