@@ -78,6 +78,8 @@ impl Checker<'_, '_> {
                     .filter(|t| !matches!(t, Type::Var(_) | Type::Unknown))
             })
             .collect();
+        let types: Vec<Type> = known.iter().copied().flatten().collect();
+        self.stranger(&types);
         let wrong = known.iter().enumerate().any(|(k, &of)| match (timed, k) {
             (_, 2..) | (Timed::Seconds, 1) => false,
             (Timed::Seconds, _) => {

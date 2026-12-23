@@ -17,6 +17,7 @@ use crate::Value;
 use crate::column::{Column, Data};
 use crate::effect::{Goal, SIGNATURES};
 use crate::island::{Clock, Island};
+use crate::kernel::Device;
 use crate::read::{Item, Tree};
 use crate::scope::{Declared, Scoped};
 use crate::source::Sources;
@@ -426,6 +427,8 @@ pub(crate) struct Turn<'r> {
     pub(crate) exact: bool,
     pub(crate) elements: &'r [(Element, bool)],
     pub(crate) post: &'r mut Post,
+    /// What computes the texels of rasters, where the CPU does not.
+    pub(crate) device: Option<&'r mut (dyn Device + 'static)>,
 }
 
 impl<'r> Turn<'r> {
@@ -439,6 +442,7 @@ impl<'r> Turn<'r> {
             exact: false,
             elements: &[],
             post,
+            device: None,
         }
     }
 }

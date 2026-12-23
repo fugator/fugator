@@ -22,6 +22,7 @@ impl Checker<'_, '_> {
                 Parts::Record(_) => false,
             },
             Type::Id | Type::Unit | Type::Events(_) | Type::Made(_) => false,
+            Type::Size(_) | Type::Place(_) => false,
             Type::Rigid(_) | Type::Var(_) | Type::Unknown => false,
         }
     }
@@ -88,6 +89,7 @@ impl Checker<'_, '_> {
         if self.mixes(of) || matches!(of, Type::Var(_)) {
             return;
         }
+        self.stranger(&[of]);
         match maker {
             Maker::NewId | Maker::IdOf | Maker::EventId => {
                 self.open.get_or_insert(LIBRARY);

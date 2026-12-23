@@ -5,9 +5,10 @@
 //! Passed over are a bracket without a name at its head, a map, a field path with no name before
 //! its first point, `_` where an expression stands, and a name that nothing binds and that names
 //! no part of Fuga. At a part that Fuga has and the engine lacks, the walk still stops
-//! (`part.rs`): what the checker says around it depends on what the part means.
+//! (`part.rs`): what the checker says around it depends on what the part means. And it stops for
+//! [`GPU_BODIES`] where the program has a form of rasters, too.
 
-use super::{Context, FN_FINDINGS, Role, Step, Walk, finding};
+use super::{Context, FN_FINDINGS, GPU_BODIES, Role, Step, Walk, finding};
 use crate::check::FINDINGS_ON_PREV_AND_IF;
 use crate::leaf::{self, Kind};
 use crate::part;
@@ -144,6 +145,35 @@ impl Walk<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// What computes on the GPU the model reads in the text, also in a part that nobody knows, and it
+    /// reports some of what it finds there: a raster as a condition (GPU-30), a list, a `send` or a
+    /// `random` in a GPU body (GPU-29, GPU-36, RAND-08). Whether that part is read there, no rule
+    /// says; it is passed over everywhere else (ADR-0010).
+    pub(super) fn beside_the_unknown(&mut self) {
+        if self.out.unknown.is_none() {
+            return;
+        }
+        let of_rasters = self.out.roles.iter().any(Role::is_of_rasters);
+        if of_rasters || self.rasters_in_the_unknown() {
+            self.unstated(GPU_BODIES);
+        }
+    }
+
+    /// Whether a form of rasters, or a part that may be one, is called in a part that nobody knows.
+    fn rasters_in_the_unknown(&self) -> bool {
+        let roles = self.out.roles.iter().enumerate();
+        let mut unknown =
+            roles.filter(|(_, role)| matches!(role, Role::Unknown | Role::PrevOfUnknown { .. }));
+        unknown.any(|(at, _)| {
+            (at..self.out.ends[at]).any(|id| {
+                self.tree.head(id).is_some_and(|head| {
+                    matches!(head, "generate" | "select" | "rel" | "vox" | "size-of")
+                        || ![part::UNKNOWN, part::LIBRARY].contains(&part::of_head(head))
+                })
+            })
+        })
     }
 }
 

@@ -8,7 +8,7 @@ use crate::library::Head;
 use crate::op::Op;
 use crate::part::LIBRARY;
 use crate::read::Item;
-use crate::scope::COLLECTION_FINDINGS;
+use crate::scope::{COLLECTION_FINDINGS, RASTER_TYPES};
 
 impl Checker<'_, '_> {
     /// A call of an operator, with what its arguments bring into it.
@@ -22,6 +22,14 @@ impl Checker<'_, '_> {
         if args.iter().any(|arg| arg.tainted) {
             self.unstated(NUMBER_OF_FINDINGS);
         }
+        let same_line =
+            |names| children[1..].iter().all(|&k| nodes[k].line == line) && within(names, line);
+        if matches!(op, Op::Library(_)) {
+            self.raster_for_the_library(&children[1..]);
+        } else if let Some(lifted) = self.lifted(&children[1..]) {
+            let names = args.iter().fold(None, |all, arg| span(all, arg.names));
+            return self.check_lifted(op, line, &children[1..], lifted, same_line(names));
+        }
         let mut node = UNSEEN;
         node.flawed = args.iter().any(|arg| arg.flawed);
         node.names = args.iter().fold(None, |all, arg| span(all, arg.names));
@@ -32,8 +40,7 @@ impl Checker<'_, '_> {
         node.applied = arithmetic && args.iter().any(|arg| arg.applied);
         node.deep = args.iter().any(|arg| arg.deep);
         node.chained = args.iter().any(|arg| arg.deep || arg.chained);
-        let same_line =
-            children[1..].iter().all(|&k| nodes[k].line == line) && within(node.names, line);
+        let same_line = same_line(node.names);
         let before = self.faults.len();
         node.given = self.call(op, line, &args, same_line);
         // As where a type is expected (`meet`).
@@ -57,6 +64,12 @@ impl Checker<'_, '_> {
     /// What a call of an operator over these arguments is.
     fn call(&mut self, op: Op, line: u32, args: &[Node], same_line: bool) -> Given {
         let givens: Vec<Given> = args.iter().map(|arg| self.now(arg.given)).collect();
+        if givens
+            .iter()
+            .any(|arg| matches!(arg, Given::Typed(Type::Size(_) | Type::Place(_))))
+        {
+            self.unstated(RASTER_TYPES);
+        }
         if !op.takes(args.len()) {
             self.fault("E-AUFRUF-01", line);
             // Whether an argument of the wrong type is a finding here too, no rule says.
@@ -428,12 +441,16 @@ impl Checker<'_, '_> {
                             self.fault("E-TYP-12", line);
                         }
                     }
-                    _ => self.fault_on(args, "E-TYP-09", line),
+                    (a, b) => {
+                        self.stranger(&[a, b]);
+                        self.fault_on(&[a, b], "E-TYP-09", line);
+                    }
                 }
                 Given::Typed(Type::Bool)
             }
             Op::Not => {
                 if args[0] != Type::Bool {
+                    self.stranger(args);
                     let code = self.element_code(args[0]);
                     self.fault_on(args, code, line);
                 }

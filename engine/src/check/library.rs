@@ -41,7 +41,7 @@ use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node};
 use crate::Finding;
 use crate::library::Head;
 use crate::op::Op;
-use crate::scope::{COLLECTION_FINDINGS, FN_FINDINGS, RECORD_FINDINGS};
+use crate::scope::{COLLECTION_FINDINGS, FN_FINDINGS, RASTER_TYPES, RECORD_FINDINGS};
 
 /// The reason to stop where no rule says what the checker reports on a call of the library, or the
 /// model says something else than a rule.
@@ -386,11 +386,16 @@ impl Checker<'_, '_> {
     /// type of the call.
     fn converted(&mut self, head: Head, line: u32, arg: Type, by_itself: bool) -> (bool, Type) {
         let (wanted, result) = converts(head).expect("a call that converts");
-        let result = self.number(result);
+        // The model does not know the type of what is computed from a field of a place either.
+        let result = Type::Number(match arg {
+            Type::Number(group) if self.numbers.is_lent(group) => self.numbers.lent(result),
+            _ => self.numbers.group(Some(result)),
+        });
         let wanted = self.numbers.group(Some(wanted));
         let fits = match arg {
             Type::Number(group) => self.join(line, wanted, group, by_itself),
             _ => {
+                self.stranger(&[arg]);
                 self.fault(self.element_code(arg), line);
                 false
             }
@@ -598,7 +603,9 @@ impl Checker<'_, '_> {
             Type::Made(shape) => match self.types.shapes[shape].kind {
                 ShapeKind::Function => self.unstated(FN_FINDINGS),
                 ShapeKind::List | ShapeKind::Pool => self.fault("E-TYP-12", line),
+                ShapeKind::Raster(_) => self.unstated(RASTER_TYPES),
             },
+            Type::Size(_) | Type::Place(_) => self.unstated(RASTER_TYPES),
             Type::Unit | Type::Events(_) => self.unstated(NUMBER_OF_FINDINGS),
             // The engine reads no instance that the program gives an interface of the library.
             Type::Defined(_) if self.scoped.interfaces.iter().any(|of| of.hides) => {

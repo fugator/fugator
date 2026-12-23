@@ -9,7 +9,7 @@ use super::{
     CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, span,
     within,
 };
-use crate::scope::{Declared, FN_FINDINGS, Role};
+use crate::scope::{Declared, FN_FINDINGS, RASTER_TYPES, Role};
 
 impl<'t> Checker<'t, '_> {
     /// The bare name of a `defop`: a function of the type that its signature names (FN-16).
@@ -67,6 +67,16 @@ impl<'t> Checker<'t, '_> {
         if given.iter().any(|arg| arg.tainted) {
             self.unstated(NUMBER_OF_FINDINGS);
         }
+        let lifted = self.lifted(args);
+        if lifted.is_some() {
+            // Another operator is not lifted and does not take the raster; with which finding, no rule
+            // says (RASTER-31). And where the text does not show the raster, the model does not find
+            // what the GPU does not compute (GPU-31, GPU-37, GPU-41).
+            let shown = args.iter().any(|&k| self.scoped.shown_raster(k).is_some());
+            if !of.takes_texels() || !shown && self.scoped.not_lifted[defop] {
+                self.unstated(RASTER_TYPES);
+            }
+        }
         let names = given.iter().fold(None, |all, arg| span(all, arg.names));
         let same_line =
             args.iter().all(|&k| defaulted(k) || self.line(k) == line) && within(names, line);
@@ -77,6 +87,9 @@ impl<'t> Checker<'t, '_> {
         if fits {
             for ((&arg, &k), declared) in given.iter().zip(args).zip(&of.types) {
                 if defaulted(k) {
+                    continue;
+                }
+                if self.check_lifted_argument(arg.given, declared) {
                     continue;
                 }
                 hidden |= self.meets(id, &mut open, (defop, declared), k);
@@ -163,6 +176,12 @@ impl<'t> Checker<'t, '_> {
             .map(|t| self.type_of_parts(args, t))
             .collect();
         let mut node = self.wanted(&of.result, &fresh);
+        if let (Some(lifted), Given::Typed(texel)) = (lifted, node.given) {
+            node = Node {
+                given: Given::Typed(self.lifted_call(&lifted, texel)),
+                ..UNSEEN
+            };
+        }
         node.flawed = given.iter().any(|arg| arg.flawed);
         node.names = names;
         node.outer = given.iter().fold(usize::MAX, |all, arg| all.min(arg.outer));

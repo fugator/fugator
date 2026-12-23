@@ -20,6 +20,9 @@
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`collections`]: lists and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
+//! - [`raster`]: sizes and rasters (`67-rasters`);
+//! - [`lifted`]: operators and `select` over rasters (`67-rasters`);
+//! - [`kernel`]: the delegate of a `generate`, for a device that computes in the place of the CPU;
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks.
 //!
@@ -44,12 +47,15 @@ mod effect;
 mod function;
 mod identity;
 mod instances;
+mod kernel;
 mod library;
+mod lifted;
 mod literal;
 mod matching;
 mod names;
 mod operators;
 mod port;
+mod raster;
 mod record;
 mod renew;
 mod state;
@@ -70,8 +76,11 @@ use collections::{EXPRESSION, Loop, empty_lists};
 use effect::Act;
 use function::Applied;
 use instances::{Frame, Lanes, TOP};
+use lifted::Texel;
+use raster::Generated;
 
 pub(crate) use cells::Cells;
+pub use kernel::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
 /// twice, in one another, can be exponentially large.
@@ -90,6 +99,7 @@ const MOST_IN_A_TICK: usize = 1 << 22;
 const LARGE_VALUES: &str = "larger values than the engine counts";
 
 /// What one tick computes a column for, and under which lanes.
+#[derive(Clone)]
 struct Task {
     at: Key,
     active: Vec<bool>,
@@ -149,6 +159,9 @@ struct Walk<'t, 'a, 'r> {
     outlived: BTreeMap<Key, Vec<usize>>,
     /// The operations that call a function for each element or for each step, and how far they are.
     loops: BTreeMap<Key, Loop>,
+    /// For a `generate`, and a call that lifts a `defop`, the rasters it gives, as far as they are
+    /// computed.
+    generated: BTreeMap<Key, Generated>,
     /// For a reader what it reads; none where that is its start value.
     read: BTreeMap<Key, Option<Column>>,
     acts: Vec<Act>,
@@ -157,6 +170,8 @@ struct Walk<'t, 'a, 'r> {
     /// How many steps it has made, and how many elements of lists.
     steps: u64,
     elements: usize,
+    /// How many texels its rasters have together, with those that are gone by now.
+    texels: usize,
 }
 
 /// What a tick gives: its value, none where there is no expression (TICK-04), and its effects in
@@ -200,17 +215,24 @@ pub(crate) fn tick(
         applied: BTreeMap::new(),
         outlived: BTreeMap::new(),
         loops: BTreeMap::new(),
+        generated: BTreeMap::new(),
         read: BTreeMap::new(),
         acts: Vec::new(),
         asked: false,
         steps: 0,
         elements: 0,
+        texels: 0,
     };
     walk.walk(roots)?;
     let last = roots.last();
     if let Some(&last) = last {
-        // Lists that share their elements are written out apart.
-        let size = walk.computed((TOP, last)).size(0);
+        // Lists that share their elements are written out apart. The texels of a raster are counted
+        // as such.
+        let value = walk.computed((TOP, last));
+        let size = match value.data {
+            Data::Raster(_) => 1,
+            _ => value.size(0),
+        };
         walk.more_elements(size)?;
     }
     let value = last.map(|&last| walk.computed((TOP, last)).value(0));
@@ -364,6 +386,9 @@ impl<'t> Walk<'t, '_, '_> {
                 self.begin_pool(at, capacity, *init, active)?
             }
             Role::ForEach { .. } => self.begin_each(at, active)?,
+            Role::Generate { size, delegate } => {
+                self.begin_generate(at, *size, *delegate, active)?
+            }
             Role::Read(read) | Role::Fired(Some(read)) => self.begin_read(at, *read, active)?,
             _ => false,
         };
@@ -415,6 +440,14 @@ impl<'t> Walk<'t, '_, '_> {
                 self.needs_of_operation(at, init.iter().chain(capacity).copied(), active)
             }
             Role::ForEach { .. } => self.needs_of_each(at, active),
+            Role::Rel(k) => Task::each(instance, [*k], active),
+            Role::Vox(sides) => Task::each(instance, *sides, active),
+            Role::SizeOf(raster) => Task::each(instance, [*raster], active),
+            Role::Generate { size, delegate } => {
+                let needs = self.needs_of_the_texels(at);
+                needs.unwrap_or_else(|| Task::each(instance, [*size, *delegate], active))
+            }
+            Role::Select(args) => Task::each(instance, *args, active),
             Role::Record { values, .. } => {
                 Task::each(instance, values.iter().map(|&(_, value)| value), active)
             }
@@ -486,6 +519,9 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Fn { branch, reader, .. } | Role::Bare { branch, reader, .. } => {
                 self.compute_function(at, *branch, *reader, active)
             }
+            Role::Call { .. } if self.generated.contains_key(&at) => {
+                self.compute_generate(at, active)
+            }
             Role::Call { .. } => self.compute_called(at, active),
             Role::Apply(_) => self.applied(at, &active),
             Role::List(items) => self.compute_list(instance, items, active)?,
@@ -495,6 +531,10 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Pool { ring, .. } => self.compute_pool(at, *ring, active),
             Role::ForEach { .. } => self.compute_each(at, active),
+            Role::Rel(k) => self.compute_size(instance, &[*k], active)?,
+            Role::Vox(sides) => self.compute_size(instance, sides, active)?,
+            Role::SizeOf(raster) => self.compute_size_of((instance, *raster), active),
+            Role::Generate { .. } => self.compute_generate(at, active),
             Role::Record { of, values, .. } => self.compute_record(instance, *of, values, active),
             Role::Case { of, case, parts } => {
                 self.compute_case(instance, (*of, *case), parts, active)
@@ -508,6 +548,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active)?,
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
+            Role::Select(args) => self.compute_lifted(instance, Texel::Select, args, active)?,
             _ => unreachable!("the checker passes no other expression"),
         })
     }

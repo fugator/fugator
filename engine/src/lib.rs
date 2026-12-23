@@ -25,6 +25,7 @@ mod effect;
 mod hints;
 mod identity;
 mod island;
+pub mod kernel;
 pub mod leaf;
 mod library;
 mod op;
@@ -37,6 +38,7 @@ mod time;
 mod unicode;
 
 pub use identity::Id;
+pub use op::Op;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
@@ -189,6 +191,27 @@ pub enum Value {
     Id(Id),
     /// The events that a tick reads from a port, in their order (PORT-05).
     Events(Vec<Value>),
+    /// A size: how many texels it has in each direction (RASTER-04).
+    Size(Vec<u32>),
+    /// A raster (RASTER-01).
+    Raster {
+        /// How many texels it has in each direction.
+        size: Vec<u32>,
+        /// Its texels, those of the first row first, and in a volume those of the first layer
+        /// (RASTER-10).
+        texels: Texels,
+    },
+}
+
+/// The texels of a raster, all of one type (RASTER-09).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Texels {
+    /// `Int`.
+    Int(Vec<i32>),
+    /// `Float`.
+    Float(Vec<f32>),
+    /// `Bool`.
+    Bool(Vec<bool>),
 }
 
 /// An effect of a tick: a message that `main` sends to one of its outputs (EFFECT-01, PORT-32).
@@ -235,6 +258,25 @@ pub enum Outcome {
 
 /// Reads, checks and computes a program for each tick of the recording.
 pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
+    run_with(program, recording, None)
+}
+
+/// The same, where the device computes the texels of every raster: of a `generate`, and of what is
+/// lifted. What it cannot compute stops the program with a reason; nothing goes back to the CPU by
+/// itself (GPU-09).
+pub fn run_on(
+    program: &Program<'_>,
+    recording: &Recording,
+    device: &mut (dyn kernel::Device + 'static),
+) -> Outcome {
+    run_with(program, recording, Some(device))
+}
+
+fn run_with(
+    program: &Program<'_>,
+    recording: &Recording,
+    device: Option<&mut (dyn kernel::Device + 'static)>,
+) -> Outcome {
     let text = program.text;
     if block::has_versions(text) {
         // Each version of the block is a program of its own (ADR-0076); what is checked between
@@ -250,12 +292,12 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
         Ok(_) if block::has_modules(text) => stop(part::MODULES, Vec::new()),
         Ok(tree) => {
             let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
-            let scoped = resolved(&tree);
+            let scoped = resolved(&tree, program.size);
             let script = |scoped| Ok((source::Script::of(&tree, &scoped, recording)?, scoped));
             match scoped.and_then(script) {
                 Err(reason) => stop(reason, Vec::new()),
                 Ok((script, scoped)) => {
-                    checked_and_computed(text, &tree, &scoped, &script, recording)
+                    checked_and_computed(text, &tree, &scoped, &script, recording, device)
                 }
             }
         }
@@ -263,7 +305,7 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
 }
 
 /// Resolves a program, or names the reason to stop: a part of it that the engine lacks.
-fn resolved(tree: &read::Tree<'_>) -> Result<scope::Scoped, &'static str> {
+fn resolved(tree: &read::Tree<'_>, size: Size) -> Result<scope::Scoped, &'static str> {
     let leaves = || {
         tree.nodes().iter().filter_map(|node| match node.item {
             read::Item::Leaf(leaf) => Some(leaf),
@@ -275,7 +317,7 @@ fn resolved(tree: &read::Tree<'_>) -> Result<scope::Scoped, &'static str> {
     } else if leaves().any(|leaf| leaf::kind(leaf) == leaf::Kind::Unsure) {
         Err(UNICODE)
     } else {
-        scope::resolve(tree)
+        scope::resolve(tree, size)
     }
 }
 
@@ -294,6 +336,7 @@ fn checked_and_computed(
     scoped: &scope::Scoped,
     script: &source::Script<'_>,
     recording: &Recording,
+    device: Option<&mut (dyn kernel::Device + 'static)>,
 ) -> Outcome {
     let checked = check::check(tree, scoped);
     if let Some(reason) = checked.unstated {
@@ -307,9 +350,15 @@ fn checked_and_computed(
         return stop(reason, findings);
     }
     let ticks = if script.is_empty() {
-        island::run(tree, scoped, &checked, recording, script)
+        island::run(tree, scoped, &checked, recording, script, device)
     } else {
-        with_script(text, tree.tops().len(), script, recording)
+        with_script(
+            (text, scoped.size),
+            tree.tops().len(),
+            script,
+            recording,
+            device,
+        )
     };
     match ticks {
         Ok(ticks) => Outcome::Values { findings, ticks },
@@ -320,16 +369,17 @@ fn checked_and_computed(
 /// Computes a program without an error, of this many forms, with its script: the values of the
 /// script are checked and computed with its definitions, as expressions behind it.
 fn with_script(
-    text: &str,
+    (text, size): (&str, Size),
     forms: usize,
     script: &source::Script<'_>,
     recording: &Recording,
+    device: Option<&mut (dyn kernel::Device + 'static)>,
 ) -> Result<Vec<Tick>, &'static str> {
     let behind = script.behind(text);
     let tree = read::read(&behind).map_err(|_| source::NO_LINE)?;
     let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
     let tree = tree.with_values_behind(forms);
-    let scoped = resolved(&tree)?;
+    let scoped = resolved(&tree, size)?;
     let checked = check::check(&tree, &scoped);
     // What has a finding, reads, acts or has state is no value of a script.
     let first = tree.values().first().map(|&value| tree.nodes()[value].line);
@@ -340,7 +390,7 @@ fn with_script(
         return Err(reason);
     }
     match scope::values_compute(&tree, &scoped, &checked.typed.floats) {
-        Some(true) => island::run(&tree, &scoped, &checked, recording, script),
+        Some(true) => island::run(&tree, &scoped, &checked, recording, script, device),
         Some(false) => Err(source::NO_LINE),
         None => Err(effect::SIGNATURES),
     }

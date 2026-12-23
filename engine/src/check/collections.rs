@@ -359,6 +359,7 @@ impl Checker<'_, '_> {
             Given::Typed(t) => match self.types.as_collection(t) {
                 Some((_, element)) => Given::Typed(element),
                 None => {
+                    self.over_a_raster(t);
                     self.fault_on(&[t], "E-TYP-07", line);
                     self.apart += 1;
                     Given::Spoiled(None)

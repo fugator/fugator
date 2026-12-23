@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::Checker;
 use crate::port::Element;
+use crate::scope::Dimensions;
 
 /// The type of an expression with a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -21,6 +22,10 @@ pub(super) enum Type {
     Keyword,
     /// The type of an expression before the last of a body (LET-12).
     Unit,
+    /// A size of so many dimensions, 0 where they are not known (RASTER-04).
+    Size(Dimensions),
+    /// The place of a texel, which a delegate of `generate` gets (RASTER-09).
+    Place(Dimensions),
     /// A point of show time (TIME-02).
     ShowTime,
     /// A span of show time (TIME-02).
@@ -79,7 +84,7 @@ pub(super) struct Types {
 pub(super) struct Shape {
     pub(super) kind: ShapeKind,
     /// Of a function, the type of the result and then those of the parameters; of a list or a
-    /// pool, that of the elements.
+    /// pool, that of the elements, and of a raster, that of its texels.
     pub(super) parts: Vec<Type>,
 }
 
@@ -89,6 +94,8 @@ pub(super) enum ShapeKind {
     Function,
     List,
     Pool,
+    /// A raster of so many dimensions (RASTER-03).
+    Raster(Dimensions),
 }
 
 /// How many types the checker visits for one program before the engine stops: types that share
@@ -120,6 +127,23 @@ impl Types {
         let mut parts = vec![result];
         parts.extend(params);
         self.made(ShapeKind::Function, parts)
+    }
+
+    pub(super) fn raster(&mut self, dimensions: Dimensions, texel: Type) -> Type {
+        self.made(ShapeKind::Raster(dimensions), vec![texel])
+    }
+
+    /// The dimensions of a raster and the type of its texels; none for another type, or where it
+    /// is not known yet.
+    pub(super) fn as_raster(&self, t: Type) -> Option<(Dimensions, Type)> {
+        let Type::Made(shape) = t else {
+            return None;
+        };
+        let Shape { kind, parts } = &self.shapes[shape];
+        match (kind, &parts[..]) {
+            (ShapeKind::Raster(dimensions), &[texel]) => Some((*dimensions, texel)),
+            _ => None,
+        }
     }
 
     /// A list or a pool of elements of this type.
@@ -395,6 +419,7 @@ impl Checker<'_, '_> {
     pub(super) fn clash(&mut self, a: Type, b: Type) -> Option<(Type, Type)> {
         let mut todo = vec![(a, b)];
         let mut met = HashSet::new();
+        let mut in_a_raster = false;
         while let Some((a, b)) = todo.pop() {
             self.types.visited += 1;
             if self.types.visited > MOST_VISITED {
@@ -428,6 +453,7 @@ impl Checker<'_, '_> {
                 }
                 (Type::Number(g), Type::Number(h)) => {
                     if !self.numbers.join(g, h) {
+                        self.numbers.strangers |= in_a_raster;
                         return Some((a, b));
                     }
                 }
@@ -438,8 +464,10 @@ impl Checker<'_, '_> {
                     self.kind_beside_unknown(f, g);
                     let (f, g) = (&self.types.shapes[f], &self.types.shapes[g]);
                     if f.kind != g.kind || f.parts.len() != g.parts.len() {
+                        self.stranger(&[a, b]);
                         return Some((a, b));
                     }
+                    in_a_raster |= matches!(f.kind, ShapeKind::Raster(_));
                     let pairs = f.parts.iter().copied().zip(g.parts.iter().copied());
                     // The parts that meet the unknown type come first: a type that meets another
                     // one too, as that of a parameter which a function gives back, is unknown then.
@@ -449,7 +477,11 @@ impl Checker<'_, '_> {
                         .partition(|&(a, b)| [a, b].iter().any(|&t| self.seen(t) == Type::Unknown));
                     todo.extend(others.into_iter().chain(first));
                 }
-                _ => return Some((a, b)),
+                _ => {
+                    self.stranger(&[a, b]);
+                    self.numbers.strangers |= in_a_raster;
+                    return Some((a, b));
+                }
             }
         }
         None
@@ -475,23 +507,40 @@ pub(super) struct Numbers {
     settled: Vec<bool>,
     /// Whether there ever was one with none.
     unsettled: bool,
+    /// Whether the number in a field of a place is in the group: the model does not know its type
+    /// (box `raster-signatures` of `67-rasters`).
+    lent: Vec<bool>,
+    /// Such a group and another one are of two types.
+    pub(super) strangers: bool,
 }
 
 impl Numbers {
     pub(super) fn group(&mut self, fixed: Option<Number>) -> usize {
         self.parent.push(self.parent.len());
         self.fixed.push(fixed);
+        self.lent.push(false);
         self.settled.push(true);
         self.parent.len() - 1
+    }
+
+    /// A group of the number in a field of a place.
+    pub(super) fn lent(&mut self, kind: Number) -> usize {
+        let group = self.group(Some(kind));
+        self.lent[group] = true;
+        group
+    }
+
+    pub(super) fn is_lent(&mut self, group: usize) -> bool {
+        let root = self.root(group);
+        self.lent[root]
     }
 
     /// A group of which only is known that it is of numbers, such as those of an empty list.
     pub(super) fn unsettled(&mut self) -> usize {
         self.unsettled = true;
-        self.settled.push(false);
-        self.parent.push(self.parent.len());
-        self.fixed.push(None);
-        self.parent.len() - 1
+        let group = self.group(None);
+        self.settled[group] = false;
+        group
     }
 
     /// A group of its own like this one, without shortening any way.
@@ -499,6 +548,7 @@ impl Numbers {
         let root = self.peek(group);
         let new = self.group(self.fixed[root]);
         self.settled[new] = self.settled[root];
+        self.lent[new] = self.lent[root];
         new
     }
 
@@ -529,9 +579,13 @@ impl Numbers {
     pub(super) fn join(&mut self, a: usize, b: usize) -> bool {
         let (a, b) = (self.root(a), self.root(b));
         match (self.fixed[a], self.fixed[b]) {
-            (Some(x), Some(y)) if x != y && ![x, y].contains(&Number::Unknown) => false,
+            (Some(x), Some(y)) if x != y && ![x, y].contains(&Number::Unknown) => {
+                self.strangers |= self.lent[a] || self.lent[b];
+                false
+            }
             (x, y) => {
                 self.parent[b] = a;
+                self.lent[a] |= self.lent[b];
                 self.fixed[a] = x.or(y);
                 self.settled[a] |= self.settled[b];
                 true

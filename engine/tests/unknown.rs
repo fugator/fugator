@@ -164,6 +164,26 @@ fn a_call_that_may_be_a_declaration_has_no_verdict() {
     }
 }
 
+/// ADR-0010, GPU-30, GPU-36, RAND-08: whether what stands in an unknown part is read for the rules of
+/// GPU bodies and of rasters as conditions, no rule says (#449). So the engine gives no findings.
+#[test]
+fn an_unknown_part_beside_a_raster_has_no_verdict() {
+    let raster = "(generate (rel 1.0) (fn [p] 1.0))";
+    for program in [
+        format!("(nobody (if {raster} 1 2))"),
+        format!("{{:a (if {raster} 1 2)}}"),
+        "(generate (rel 1.0) (fn [p] (nobody (random 1))))".to_string(),
+        "(generate (rel 1.0) (fn [p] (nobody (send 1 -> out))))".to_string(),
+        format!("(let [r {raster} a _] (+ 1 true))"),
+    ] {
+        let outcome = outcome(&program);
+        assert!(
+            matches!(outcome, Outcome::Stop { .. }),
+            "{program}: {outcome:?}"
+        );
+    }
+}
+
 /// PREV-01, PREV-05: a `prev` needs a start value, whatever it looks back at; that it looks back at
 /// a call, and at no name, shows without knowing the call.
 #[test]

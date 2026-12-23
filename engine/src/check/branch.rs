@@ -17,7 +17,23 @@ impl Checker<'_, '_> {
         if c.tainted || a.tainted || b.tainted {
             self.unstated(NUMBER_OF_FINDINGS);
         }
-        let given = self.condition(line, c, a, b, same_line);
+        // A raster there has a finding of its own (GPU-30).
+        let lifted = self.lifted_condition(parts[0], line, same_line);
+        let checked = match lifted {
+            true => Given::Typed(Type::Bool),
+            false => c.given,
+        };
+        let given = self.condition(
+            line,
+            Node {
+                given: checked,
+                ..c
+            },
+            a,
+            b,
+            same_line,
+        );
+        self.beside(parts[1], parts[2], false);
         let named = a.named || b.named;
         self.no_function(given, named, "E-FUNKTION-01", line);
         Node {
@@ -55,6 +71,7 @@ impl Checker<'_, '_> {
                 self.unify(t, Type::Bool);
             }
             Given::Typed(t) => {
+                self.stranger(&[t]);
                 let code = self.element_code(t);
                 self.fault_on(&[t], code, line);
                 // As where the two meet otherwise (`meet`).
@@ -107,6 +124,7 @@ impl Checker<'_, '_> {
                         false
                     }
                     (x, y) => {
+                        self.stranger(&[x, y]);
                         self.fault_on(&[x, y], "E-TYP-09", line);
                         false
                     }

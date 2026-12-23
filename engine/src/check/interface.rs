@@ -147,6 +147,8 @@ impl Checker<'_, '_> {
         if !self.torn.is_empty() {
             self.unstated(NUMBER_OF_FINDINGS);
         }
+        // The model does not know which instance it is (RASTER-32).
+        self.stranger(&[t]);
         // Whether a start value that has a finding for its open type has one here too, no rule says.
         if self.types.is_collection(t) && self.faults.iter().any(|f| f.code == "E-TYP-01") {
             self.unstated(NUMBER_OF_FINDINGS);
@@ -222,8 +224,9 @@ impl Checker<'_, '_> {
                 }
                 _ => return None,
             },
-            // The engine reads no signature that names events.
-            Type::Events(_) | Type::Var(_) | Type::Unknown => return None,
+            // The engine reads no signature that names events, sizes or places.
+            Type::Events(_) | Type::Size(_) | Type::Place(_) => return None,
+            Type::Var(_) | Type::Unknown => return None,
         })
     }
 }

@@ -186,8 +186,9 @@ impl Checker<'_, '_> {
     /// The leaf of a parameter of a `fn`.
     pub(super) fn check_arg(&mut self, id: usize) -> Node {
         let line = self.line(id);
+        let of = self.place(id).unwrap_or_else(|| self.types.var(line));
         Node {
-            given: Given::Typed(self.types.var(line)),
+            given: Given::Typed(of),
             names: Some((line, line)),
             outer: id,
             bare: true,
@@ -225,6 +226,7 @@ impl Checker<'_, '_> {
             .iter()
             .map(|&k| self.now(self.known[k].given))
             .collect();
+        self.raster_among(&args);
         let binding = scoped.uses[used].binding;
         let expression = scoped.bindings[binding].expression;
         let own = self.own.get(&expression).copied();
@@ -401,6 +403,7 @@ impl Checker<'_, '_> {
         } else {
             // A value that is no function (TYPE-04). Whether a collection there is one where an
             // element is expected (COLL-03), no rule says.
+            self.stranger(&[of]);
             if self.types.is_collection(of) {
                 self.unstated(COLLECTION_FINDINGS);
             }
