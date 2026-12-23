@@ -272,6 +272,15 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
                     ticks.len()
                 ));
             }
+            if let Some(effects) = effects
+                && effects.len() != ticks.len()
+            {
+                return Judgement::Deviation(format!(
+                    "the model gives the effects of {} ticks, the engine {}",
+                    effects.len(),
+                    ticks.len()
+                ));
+            }
             for (k, (tick, value)) in ticks.iter().zip(values).enumerate() {
                 // Where `main` is empty, the model's tick has no value either, and it shows
                 // that as `None` (TICK-04).
@@ -351,7 +360,8 @@ enum Token<'a> {
     Text(&'a str),
 }
 
-/// The text cut into strings, words and single characters; a word that is a number is that number.
+/// The text cut into strings, keywords, words and single characters; a word that is a number is that
+/// number. In a keyword it is not: `:1.0` and `:1.00` are two keywords.
 fn tokens(text: &str) -> Vec<Token<'_>> {
     let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-' | '_');
     let mut out = Vec::new();
@@ -367,6 +377,9 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
                     close
                 })
                 .map_or(rest.len(), |(k, _)| k + 2)
+        } else if c == ':' {
+            rest.find(|d: char| d.is_whitespace() || "()[]{}\"".contains(d))
+                .unwrap_or(rest.len())
         } else if word(c) {
             let end = rest.find(|d: char| !word(d)).unwrap_or(rest.len());
             // The arrow of an effect (`0.5->p`) is no part of the number before it.
@@ -389,8 +402,8 @@ fn number(word: &str) -> Option<Token<'_>> {
     if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
         return Some(Token::Int(word));
     }
-    let numeric = digits.starts_with(|c: char| c.is_ascii_digit() || c == '.')
-        || matches!(digits, "inf" | "nan");
+    let numeric =
+        digits.starts_with(|c: char| c.is_ascii_digit()) || matches!(digits, "inf" | "nan");
     if numeric && let Ok(value) = word.parse::<f64>() {
         return Some(Token::Float(value));
     }
@@ -626,6 +639,8 @@ mod tests {
             ("100000002004087730000.0", "1.0000000200408773e+20"),
             ("0.30000001192092896", "3.0000001192092896e-1"),
             ("[1 2.5 :a \"x 1.0\"]", "[1 2.50 :a \"x 1.0\"]"),
+            ("([:a]2.5)", "([:a]2.50)"),
+            ("(\"\\\\\" 2.5)", "(\"\\\\\" 2.50)"),
             ("-inf", "-inf"),
             ("0.25->p", "2.5e-1->p"),
             ("-0.017847061157226562->p", "-0.017847061157226563->p"),
@@ -640,6 +655,7 @@ mod tests {
             ("\"x 1.0\"", "\"x 1.00\""),
             ("[1 2]", "[1 2 3]"),
             (":a", ":b"),
+            (":1.0", ":1.00"),
             ("1", "01"),
             ("0.25->p", "0.5->p"),
             ("0.25->p", "0.25->q"),
