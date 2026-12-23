@@ -269,7 +269,7 @@ impl Walk<'_, '_, '_> {
         built?;
         let value = builder.given(result);
         let leaves = builder.leaves_that_count(&value)?;
-        let (mut gives, mut more) = leaves.ok_or(NO_KERNEL)?;
+        let (gives, mut more) = leaves.ok_or(NO_KERNEL)?;
         // The binders run with the body.
         if builder.has_cells(id) {
             let mark = builder.push(Step::Mark)?;
@@ -277,13 +277,7 @@ impl Walk<'_, '_, '_> {
             let elements = builder.elements.as_mut().expect("it has some");
             elements.marks.insert((body, id), mark);
         }
-        // What else counts goes with the first of them. A value of the program from outside has none.
-        if gives.is_empty() {
-            gives.push(builder.push(Step::Literal(Scalar::Bool(true)))?);
-        }
-        if !more.is_empty() {
-            gives[0] = builder.push(Step::With(gives[0], more))?;
-        }
+        let gives = builder.with_the_first(gives, more)?;
         let Notes { notes, after, .. } = builder.what_it_writes()?;
         let calls = builder.bodies.iter();
         let calls = calls.map(|body| body.state.and_then(|state| state.call));

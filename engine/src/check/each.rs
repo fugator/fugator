@@ -125,7 +125,11 @@ impl Checker<'_, '_> {
         };
         self.becomes(of, out, node);
         if is_a_pool {
-            self.fixed_size(element, last, on_the_gpu);
+            self.soon(Later::FixedSize {
+                of: element,
+                node: last,
+                on_the_gpu,
+            });
         }
     }
 

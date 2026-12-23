@@ -14,7 +14,8 @@
 //! There is no mask `valid`: no value among these parts can be missing. A hole comes with the box
 //! `holes` and would bring it.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -92,6 +93,11 @@ pub(crate) struct Cases {
 impl Record {
     pub(crate) fn names(&self) -> &Rc<Names> {
         &self.names
+    }
+
+    fn number(&self, name: &str) -> usize {
+        let number = self.names.parts.iter().position(|part| part == name);
+        number.expect("the checker passes only fields of the record")
     }
 }
 
@@ -295,16 +301,6 @@ impl Data {
             Data::Size(v) => v.len(),
             Data::TexelPlace(v) => v.len(),
             Data::Raster(v) => v.len(),
-        }
-    }
-
-    /// Puts the values of more texels behind these.
-    pub(crate) fn append(&mut self, more: Data) {
-        match (self, more) {
-            (Data::Int(texels), Data::Int(more)) => texels.extend(more),
-            (Data::Float(texels), Data::Float(more)) => texels.extend(more),
-            (Data::Bool(texels), Data::Bool(more)) => texels.extend(more),
-            _ => unreachable!("the checker gives the texels of a raster one type"),
         }
     }
 
@@ -605,7 +601,7 @@ impl Data {
                 };
                 v.values.spans.iter().zip(&v.spans).map(size).collect()
             }
-            Data::Raster(v) => v.iter().map(|raster| 1 + raster.texels.len()).collect(),
+            Data::Raster(v) => v.iter().map(|raster| 1 + raster.texels().len()).collect(),
             _ => vec![1; self.len()],
         }
     }
@@ -629,7 +625,7 @@ impl Data {
             Data::TexelPlace(_) => unreachable!("the checker lets no place out of its delegate"),
             Data::Raster(v) => Value::Raster {
                 size: v[lane].size.sides().to_vec(),
-                texels: match &*v[lane].texels {
+                texels: match v[lane].texels() {
                     Data::Int(v) => Texels::Int(v.clone()),
                     Data::Float(v) => Texels::Float(v.clone()),
                     Data::Bool(v) => Texels::Bool(v.clone()),
@@ -807,27 +803,38 @@ impl Data {
         }
     }
 
-    /// Whether a raster lies in the value of this lane: the value itself, an element of a list or a field of
-    /// a record. The walk is as deep as they lie in one another.
-    pub(crate) fn holds_a_raster(&self, lane: usize) -> bool {
-        match self {
-            Data::Raster(_) => true,
-            Data::List(lists) => {
-                let (of, begin, length) = lists.piece(lane);
-                (begin..begin + length).any(|k| of.holds_a_raster(k))
+    /// What the fields of these names give, one of the other (REC-04): of a raster the raster of what each
+    /// texel gives (RASTER-08, RASTER-81).
+    pub(crate) fn behind<'n>(&self, names: impl Iterator<Item = &'n str>) -> Cow<'_, Data> {
+        let (mut of, mut rasters) = (self, None);
+        for name in names {
+            if let (Data::Raster(lanes), None) = (of, &rasters) {
+                rasters = Some(lanes.clone());
             }
-            Data::Record(record) => record.fields.iter().any(|field| field.holds_a_raster(lane)),
-            _ => false,
+            match &mut rasters {
+                Some(rasters) => {
+                    for raster in rasters {
+                        // A lane that computes none has nothing in it.
+                        if let Data::Record(record) = raster.texels() {
+                            *raster = raster.part(record.number(name));
+                        }
+                    }
+                }
+                None => of = &of.fields()[of.number(name)],
+            }
+        }
+        match rasters {
+            Some(rasters) => Cow::Owned(Data::Raster(rasters)),
+            None => Cow::Borrowed(of),
         }
     }
 
-    /// The values of the field of this name (REC-04).
-    pub(crate) fn field(&self, name: &str) -> &Data {
-        let Data::Record(of) = self else {
-            unreachable!("the checker finds fields only in records")
-        };
-        let number = of.names.parts.iter().position(|part| part == name);
-        &of.fields[number.expect("the checker passes only fields of the record")]
+    /// The number of the field of this name.
+    fn number(&self, name: &str) -> usize {
+        match self {
+            Data::Record(of) => of.number(name),
+            _ => unreachable!("the checker finds fields only in records"),
+        }
     }
 
     /// The names of a vector and its components, where these are vectors (LIB-32).
@@ -887,8 +894,7 @@ impl Data {
         };
         let mut fields = of.fields.clone();
         for (name, data) in new {
-            let number = of.names.parts.iter().position(|part| part == name);
-            fields[number.expect("the checker passes only fields of the record")] = data;
+            fields[of.number(name)] = data;
         }
         Data::record(&of.names, fields, of.lanes)
     }
@@ -1043,17 +1049,73 @@ impl Data {
             Data::Int(of) => Data::Int(of[texels].to_vec()),
             Data::Float(of) => Data::Float(of[texels].to_vec()),
             Data::Bool(of) => Data::Bool(of[texels].to_vec()),
-            _ => unreachable!("a texel is a number or a Bool"),
+            Data::Record(of) => {
+                let fields = of.fields.iter().map(|field| field.part(texels.clone()));
+                Data::record(&of.names, fields.collect(), texels.len())
+            }
+            _ => self.pick(&texels.collect::<Vec<_>>()),
         }
     }
 
-    /// The texels of a raster.
+    /// Of each of these raster texels the one at its place, and where there is none the neutral value: 0 for
+    /// numbers and vectors, `false` and the first case of an enum, of a record each field so (RASTER-44,
+    /// RASTER-69).
+    pub(crate) fn texels_at(rasters: &[&Data], at: &[Option<usize>]) -> Data {
+        fn each<T: Copy + Default>(
+            rasters: &[&Data],
+            at: &[Option<usize>],
+            texels: impl Fn(&Data) -> &[T],
+        ) -> Vec<T> {
+            let lanes = rasters.iter().zip(at);
+            let of = |(raster, at): (&&Data, &Option<usize>)| at.map(|at| texels(raster)[at]);
+            lanes.map(|lane| of(lane).unwrap_or_default()).collect()
+        }
+        const ONE_TYPE: &str = "the checker gives the rasters one type";
+        match rasters.first() {
+            Some(Data::Int(_)) => Data::Int(each(rasters, at, |of| match of {
+                Data::Int(of) => of,
+                _ => unreachable!("{ONE_TYPE}"),
+            })),
+            Some(Data::Float(_)) => Data::Float(each(rasters, at, |of| match of {
+                Data::Float(of) => of,
+                _ => unreachable!("{ONE_TYPE}"),
+            })),
+            Some(Data::Bool(_)) => Data::Bool(each(rasters, at, |of| match of {
+                Data::Bool(of) => of,
+                _ => unreachable!("{ONE_TYPE}"),
+            })),
+            Some(Data::Case(first)) => {
+                let cases = each(rasters, at, |of| match of {
+                    Data::Case(of) => &of.case,
+                    _ => unreachable!("{ONE_TYPE}"),
+                });
+                Data::without_payload(&first.names, cases)
+            }
+            Some(Data::Record(first)) => {
+                let fields = (0..first.fields.len()).map(|k| {
+                    let fields: Vec<&Data> = rasters.iter().map(|of| &of.fields()[k]).collect();
+                    Data::texels_at(&fields, at)
+                });
+                Data::record(&first.names, fields.collect(), at.len())
+            }
+            _ => unreachable!("a texel is made of numbers, Bool and cases (RASTER-90)"),
+        }
+    }
+
+    /// The values of an enum whose cases have no payload.
+    pub(crate) fn without_payload(names: &Rc<Names>, cases: Vec<usize>) -> Data {
+        let numbers: BTreeSet<usize> = cases.iter().copied().collect();
+        let payloads = numbers.into_iter().map(|number| (number, Vec::new()));
+        Data::of_cases(names, cases, payloads.collect())
+    }
+
+    /// The texels of a raster that a kernel reads.
     pub(crate) fn slice(&self) -> Slice<'_> {
         match self {
             Data::Int(of) => Slice::Int(of),
             Data::Float(of) => Slice::Float(of),
             Data::Bool(of) => Slice::Bool(of),
-            _ => unreachable!("a texel is a number or a Bool"),
+            _ => unreachable!("a kernel reads numbers and Bool"),
         }
     }
 }
@@ -1097,22 +1159,43 @@ pub(crate) struct TexelPlace {
 #[derive(Clone, Debug)]
 pub(crate) struct Raster {
     pub(crate) size: Extent,
-    /// Its texels in the order of [`Value::Raster`].
-    pub(crate) texels: Rc<Data>,
+    /// Its texels in the order of [`Value::Raster`], or those of which it has a field.
+    whole: Rc<Data>,
+    /// The numbers of the fields that lead to its own texels, one in the other.
+    fields: Vec<usize>,
 }
 
 impl Raster {
     /// What stands in a lane that computes none.
     pub(crate) fn none() -> Raster {
-        Raster {
-            size: Extent::default(),
-            texels: Rc::new(Data::Int(Vec::new())),
-        }
+        Raster::new(Extent::default(), Rc::new(Data::Int(Vec::new())))
     }
 
     /// One that has just been computed.
     pub(crate) fn new(size: Extent, texels: Rc<Data>) -> Raster {
-        Raster { size, texels }
+        Raster {
+            size,
+            whole: texels,
+            fields: Vec::new(),
+        }
+    }
+
+    /// The raster of the field of this number of each texel.
+    pub(crate) fn part(&self, field: usize) -> Raster {
+        let mut part = self.clone();
+        part.fields.push(field);
+        part
+    }
+
+    /// Its texels in the order of [`Value::Raster`].
+    pub(crate) fn texels(&self) -> &Data {
+        let fields = self.fields.iter();
+        fields.fold(&*self.whole, |of, &field| &of.fields()[field])
+    }
+
+    /// What holds its texels. As long as someone has it, they lie where they are.
+    pub(crate) fn holder(&self) -> &Rc<Data> {
+        &self.whole
     }
 }
 

@@ -42,6 +42,7 @@ fn parts(value: &Value) -> Vec<Value> {
             Texels::Int(of) => of.iter().copied().map(Value::Int).collect(),
             Texels::Float(of) => of.iter().copied().map(Value::Float).collect(),
             Texels::Bool(of) => of.iter().copied().map(Value::Bool).collect(),
+            Texels::Others(of) => of.clone(),
         },
         Value::List(of) => {
             let each = of.iter().map(|of| match of {

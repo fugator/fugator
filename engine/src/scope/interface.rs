@@ -11,11 +11,13 @@ use std::rc::Rc;
 
 use super::defop::Reading;
 use super::record::{Derived, Equality, begins_small};
-use super::{Declared, Defop, Parts, Role, Scoped, Walk};
+use super::{Declared, Defop, Dimensions, Parts, Role, Scoped, Walk};
 use crate::library::Vector;
 use crate::part::{self, LIBRARY};
 use crate::read::Tree;
 
+/// The question whether a program may have an instance for a value on the GPU.
+const ON_THE_GPU: &str = "NR-153";
 /// The interface of `lerp`, `mix` and `xfade` (FADE-19, FADE-20).
 const LERP: &str = "Lerp";
 
@@ -374,6 +376,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         match meant {
             Meant::Hole => {}
             Meant::Interface(interface) => {
+                // Which one a GPU body takes, no rule says.
+                if let Declared::Raster(Dimensions::Zero, _) = of {
+                    self.open(ON_THE_GPU);
+                }
                 second = self.out.interfaces[interface].instances.contains_key(&of);
                 if second {
                     self.of_a_type("E-TYP-14", line);

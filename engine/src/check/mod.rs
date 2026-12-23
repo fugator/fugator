@@ -118,11 +118,15 @@ pub(crate) struct Typed {
     pub(crate) floats: Vec<bool>,
     /// Of each `sum` and each `mean` over vectors their type (COLL-71).
     pub(crate) vectors: HashMap<usize, Vector>,
+    /// The sums over elements of a type that nobody knows: which zero one of nothing is, no rule says.
+    pub(crate) sums_of_anything: HashSet<usize>,
     /// For each call and each bare name of an operator whose signature has type variables, what
     /// they stand for there: in a body, maybe a variable of the operator around it.
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
     /// The `for-each` that give `Unit`, as their bodies do (EFFECT-05).
     pub(crate) units: HashSet<usize>,
+    /// The calls that compute texel by texel where an argument is a raster (RASTER-31, LIB-59).
+    pub(crate) lifted: HashSet<usize>,
     /// The last expression of `main` and those that are sent, where one on the GPU lies in the value, each
     /// with its type (RASTER-33).
     pub(crate) on_the_gpu: HashMap<usize, Declared>,
@@ -657,10 +661,8 @@ impl<'t, 'a> Checker<'t, 'a> {
                 then,
                 otherwise,
             } => self.choice(id, [*condition, *then, *otherwise]),
-            Role::Match { value, branches } => self.leave_match(id, *value, branches),
-            Role::Fade {
-                value, branches, ..
-            } => self.leave_fade(id, *value, branches),
+            Role::Match { value, .. } => self.leave_match(id, *value),
+            Role::Fade { value, .. } => self.leave_fade(id, *value),
             Role::Prev {
                 target,
                 start,

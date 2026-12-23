@@ -3,7 +3,7 @@
 //! are says [`super::places`], what is wrong with the rasters themselves [`super::sizes`].
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::following::{FLOW, Following, makes_a_seq};
 use super::types::{ID, Name, STRING, Shape, Type};
@@ -86,19 +86,19 @@ impl<'t, 'a> Checker<'t, 'a> {
         let sends = |id: usize, _: &Role| matches!(scoped.form_at(tree, id), Some("send" | "emit"));
         let makes = |_: usize, role: &Role| makes_a_collection(role);
         let endless = |id: usize, _: &Role| scoped.is_an_endless_loop(tree, id);
-        let of_all: [(&str, &dyn Fn(usize, &Role) -> bool); 5] = [
-            ("E-GPU-05", &fails),
-            ("E-GPU-04", &makes),
-            ("E-GPU-12", &sends),
-            ("E-GPU-06", &recursive),
-            ("E-SCHLEIFE-02", &endless),
-        ];
-        for (code, wanted) in of_all {
-            let roles = scoped.roles.iter().enumerate();
-            let nodes = roles.filter(|&(id, role)| wanted(id, role));
-            let nodes: Vec<usize> = nodes.map(|(id, _)| id).collect();
-            self.found_in(code, self.lines_on_the_gpu(&nodes));
-        }
+        self.where_a_body_has("E-GPU-05", &fails);
+        self.where_a_body_has("E-GPU-04", &makes);
+        self.where_a_body_has("E-GPU-12", &sends);
+        self.where_a_body_has("E-GPU-06", &recursive);
+        self.where_a_body_has("E-SCHLEIFE-02", &endless);
+    }
+
+    /// A finding in each line where a GPU body has a node that is `wanted`.
+    fn where_a_body_has(&mut self, code: &'static str, wanted: &dyn Fn(usize, &Role) -> bool) {
+        let roles = self.scoped.roles.iter().enumerate();
+        let nodes = roles.filter(|&(id, role)| wanted(id, role));
+        let nodes: Vec<usize> = nodes.map(|(id, _)| id).collect();
+        self.found_in(code, self.lines_on_the_gpu(&nodes));
     }
 
     /// E-GPU-04 where a texture or a volume is made in a GPU body: by its form, or because something is lifted

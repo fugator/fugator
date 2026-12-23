@@ -91,6 +91,7 @@ impl<'t> Checker<'t, '_> {
             unreachable!("only `with` waits so")
         };
         let given: Vec<Type> = values.iter().map(|&(_, value)| self.typ(value)).collect();
+        let of = self.one_texel(of, *record);
         if self.types.is_any(of) {
             self.give_up(&given);
             return;

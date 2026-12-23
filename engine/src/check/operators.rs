@@ -98,6 +98,10 @@ impl Checker<'_, '_> {
         args: &[(Type, usize)],
         id: usize,
     ) -> Type {
+        // A keyword that is written there names an argument and is none.
+        let is_an_argument = |&&(_, node): &&(Type, usize)| self.tree.keyword(node).is_none();
+        let args: Vec<(Type, usize)> = args.iter().filter(is_an_argument).copied().collect();
+        let args = &args[..];
         let values = args.iter().map(|&(of, _)| of).collect();
         self.only_beside_texels(args, values);
         self.per_texel(texel, args, id)

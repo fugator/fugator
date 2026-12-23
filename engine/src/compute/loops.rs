@@ -879,7 +879,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             [Scalar::Int(0), Scalar::Float(0.0), Scalar::Bool(false)].map(some);
         // A kernel that still waits for a value from outside may have no step yet; it is given up.
         let fact = |of: usize| self.facts.get(of).copied().unwrap_or(int);
-        let of_texels = |raster: usize| match &*self.raster_of(raster).texels {
+        let of_texels = |raster: usize| match self.raster_of(raster).texels() {
             Data::Float(_) => float,
             Data::Bool(_) => bool,
             _ => int,

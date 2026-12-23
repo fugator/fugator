@@ -4,10 +4,10 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::types::{Shape, UNIT};
+use super::types::{Shape, Type, UNIT};
 use super::{Checker, MISFIT, raster};
 use crate::calls::{LARGE, Runs};
-use crate::scope::{self, GpuBody, MANY_FINDINGS, Role};
+use crate::scope::{self, Dimensions, GpuBody, MANY_FINDINGS, Role};
 
 /// How many nodes the engine looks at to find what the GPU bodies reach: bodies can lie in one another and be
 /// reached from many lines.
@@ -123,6 +123,18 @@ impl Checker<'_, '_> {
             found.clear();
         }
         found
+    }
+
+    /// The type of this value where one of the CPU stands: of a value on the GPU that of its texel, and there the
+    /// two have met (GPU-79, GPU-82).
+    pub(super) fn one_texel(&mut self, of: Type, node: usize) -> Type {
+        match self.types.shape(of) {
+            Shape::Raster(Dimensions::Zero) => {
+                self.sides.push((node, MISFIT));
+                self.types.args(of)[0]
+            }
+            _ => of,
+        }
     }
 
     /// Where a value on the GPU met one of the CPU on the top level, that is a finding of the place (GPU-82); at

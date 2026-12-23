@@ -30,12 +30,12 @@ type Sources = HashMap<usize, Option<usize>>;
 impl Checker<'_, '_> {
     /// What is wrong with the rasters of the program.
     pub(super) fn over_rasters(&mut self) {
+        self.resizes();
         if !super::raster::computes_on_the_gpu(self.scoped) {
             return;
         }
         self.sizes_that_differ();
         self.sizes_on_the_gpu();
-        self.resizes();
         self.readings_past_a_lerp();
         self.rasters_of_islands();
     }

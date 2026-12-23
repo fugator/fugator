@@ -6,7 +6,7 @@ use super::instances::Lanes;
 use super::{Task, Walk};
 use crate::column::{Column, Data};
 use crate::effect::SIGNATURES;
-use crate::scope::{RASTER_SIGNATURES, Role, Target};
+use crate::scope::{Role, Target};
 
 impl Walk<'_, '_, '_> {
     /// The place of the cell that a `prev` on this name reads, at the leaf of the name, and the
@@ -58,6 +58,15 @@ impl Walk<'_, '_, '_> {
         needs
     }
 
+    /// What the cell of this name holds, or the fields behind it that stand there.
+    pub(super) fn held_by_name(&self, instance: usize, used: usize) -> Option<Column> {
+        let mut held = self.cell(&self.cell_of_name(instance, used))?;
+        let path = self.tree.leaf(self.scoped.uses[used].node);
+        let fields = path.expect("a name is a leaf").split('.').skip(1);
+        held.data = held.data.behind(fields).into_owned();
+        Some(held)
+    }
+
     pub(super) fn compute_prev(
         &mut self,
         at: Key,
@@ -65,39 +74,22 @@ impl Walk<'_, '_, '_> {
         start: Option<usize>,
         active: &[bool],
     ) -> Result<Column, &'static str> {
-        let (instance, id) = at;
-        // Behind a name can stand the fields of what its cell holds.
-        let mut path = None;
-        let place = match target {
-            Target::Name(used) => {
-                path = self.tree.leaf(self.scoped.uses[used].node);
-                self.cell_of_name(instance, used)
-            }
+        let (instance, _) = at;
+        let cell = match target {
+            Target::Name(used) => self.held_by_name(instance, used),
             Target::Expression(k) | Target::Unsaid(k) => {
                 let written = self.computed((instance, k)).clone();
                 self.written.push((at, written));
-                (at, None)
+                self.cell(&(at, None))
             }
         };
         let start = start.expect("the checker passes no prev without a start value");
         let start = self.column((instance, start));
-        let read = match self.cell(&place) {
-            Some(mut cell) => {
-                if let Some(path) = path {
-                    let fields = path.split('.').skip(1);
-                    cell.data = fields.fold(cell.data, |data, name| data.field(name).clone());
-                }
-                Column::select(&cell.active, Some(&cell), start, active)
-            }
+        // `:resize` names what a new size of the island changes (RASTER-70), which no tick brings (RASTER-76).
+        Ok(match cell {
+            Some(cell) => Column::select(&cell.active, Some(&cell), start, active),
             None => start.expect("computed before").clone(),
-        };
-        // `:resize` stands at a cell that holds a raster (RASTER-73). It names what a new size of the island
-        // changes (RASTER-70), which no tick brings (RASTER-76).
-        let holds_none = |(lane, &a): (usize, &bool)| a && !read.data.holds_a_raster(lane);
-        if self.scoped.resizes.contains_key(&id) && active.iter().enumerate().any(holds_none) {
-            return Err(RASTER_SIGNATURES);
-        }
-        Ok(read)
+        })
     }
 
     /// At the start of a tick no cell that a `prev` reads, whether it runs or not, may hold events of an

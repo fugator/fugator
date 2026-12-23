@@ -9,12 +9,13 @@
 //! the engine stops.
 
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use super::types::{FLOAT, Name, Types};
+use super::types::{FLOAT, INT, Name, Types};
 use super::{Checked, Checker, Typed, sources};
 use crate::Finding;
+use crate::collection::Operation;
 use crate::library::Vector;
 use crate::part::FAULT;
 use crate::port::{Element, Owner, TYPE_AT_A_PORT};
@@ -220,6 +221,18 @@ impl Checker<'_, '_> {
         vectors.collect()
     }
 
+    /// The sums whose elements have no type that has a zero.
+    fn sums_of_anything(&self) -> HashSet<usize> {
+        let is_one =
+            |role: &Role| matches!(role, Role::Operation { of, .. } if *of == Operation::Sum);
+        let is_unknown = |&id: &usize| {
+            let of = self.types.off_the_gpu(self.typ(id));
+            of != INT && of != FLOAT && self.types.vector(of).is_none()
+        };
+        let sums = self.scoped.all(is_one).into_iter();
+        sums.filter(is_unknown).collect()
+    }
+
     /// For each call and each bare name of an operator with type variables what they stand for.
     fn instances(&self) -> HashMap<usize, Vec<Declared>> {
         let instances = self.instantiated.iter().map(|(&id, fresh)| {
@@ -297,8 +310,10 @@ impl Checker<'_, '_> {
             typed: Typed {
                 floats: self.floats(),
                 vectors: self.vectors(),
+                sums_of_anything: self.sums_of_anything(),
                 fixed: self.instances(),
                 units: self.each_of_units(),
+                lifted: self.lifts.clone(),
                 on_the_gpu: self.values_on_the_gpu(),
                 outside: self.types_outside(),
             },

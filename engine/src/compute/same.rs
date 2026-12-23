@@ -9,12 +9,12 @@ use std::rc::Rc;
 use super::held::{Held, What, number_of};
 use super::kernel::{Around, At, Builder, NO_KERNEL, Slower};
 use super::outside::Type;
+use crate::Value;
 use crate::column::Data;
 use crate::identity::words_of;
 use crate::kernel::{Kernel, Outside, Raster, Scalar, Step};
 use crate::op::Op;
 use crate::time::Moment;
-use crate::{Texels, Value};
 
 /// What the CPU computes over such values.
 type Computes<'c, B> = dyn FnMut(&B, &[&Data]) -> Result<Data, &'static str> + 'c;
@@ -99,7 +99,7 @@ impl Builder<'_, '_, '_, '_> {
         };
         let rasters = self.rasters.iter().map(|of| Raster {
             sides: of.size.sides(),
-            texels: of.texels.slice(),
+            texels: of.texels().slice(),
         });
         let outside = Outside {
             values: &self.outside,

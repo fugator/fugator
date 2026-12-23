@@ -4,7 +4,7 @@
 //!
 //! A value on the GPU without a dimension stands where a value of the CPU does only in a GPU body (GPU-79).
 //! That the two have met at a place, the checker notes there; whether that is wrong, the GPU bodies say once
-//! all types are known ([`super::sides`]).
+//! all types are known ([`super::places`]).
 
 use super::types::{ANY, Name, STRING, Shape, Type};
 use super::waiting::Later;

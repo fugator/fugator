@@ -7,10 +7,11 @@
 //! `(entered?)`, an `if` does (FADE-27).
 
 use super::cells::{Fading, Key};
+use super::lifted::Texel;
 use super::operators::zip;
 use super::{Task, Walk, add, both};
 use crate::check::NON_FINITE;
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Raster};
 use crate::part::FAULT;
 use crate::time;
 
@@ -242,6 +243,13 @@ impl Walk<'_, '_, '_> {
         let vector = running
             .iter()
             .find_map(|&(branch, _)| value(branch).vector());
+        if (running.iter()).any(|&(branch, _)| matches!(value(branch), Data::Raster(_))) {
+            let mean = self.mean_of_rasters(at, &running, &active)?;
+            for (branch, _) in running {
+                self.write_the_names(instance, branch);
+            }
+            return Ok(mean);
+        }
         // A vector has a mean for each component (LIB-40).
         let components = (0..vector.map_or(1, |names| names.parts.len())).map(|k| {
             let (mut mean, mut sum) = (vec![0.0; lanes], vec![0.0; lanes]);
@@ -282,5 +290,38 @@ impl Walk<'_, '_, '_> {
             self.write_the_names(instance, branch);
         }
         Ok(Column::new(mean, active))
+    }
+
+    /// The same over rasters: in each lane a raster of the mean of each texel (FADE-52).
+    fn mean_of_rasters(
+        &mut self,
+        at: Key,
+        running: &[(usize, Vec<bool>)],
+        active: &[bool],
+    ) -> Result<Column, &'static str> {
+        let (instance, _) = at;
+        let columns = running.iter().map(|&(branch, _)| {
+            let expression = self.expression_of(branch);
+            self.computed((instance, expression)).clone()
+        });
+        let columns: Vec<Column> = columns.collect();
+        let mut rasters = vec![Raster::none(); active.len()];
+        for lane in (0..active.len()).filter(|&lane| active[lane]) {
+            let here = running.iter().zip(&columns).filter(|((_, on), _)| on[lane]);
+            let mut sum = 0.0;
+            let (mut shares, mut values) = (Vec::new(), Vec::new());
+            for (&(branch, _), value) in here {
+                let mut all = self.shares[&at].iter();
+                let share = all.find(|share| share.branch == branch).expect("it runs");
+                sum += share.weight[lane];
+                shares.push(share.weight[lane] / sum);
+                values.push(value);
+            }
+            rasters[lane] = match (&values[..], values.first().map(|value| &value.data)) {
+                ([_], Some(Data::Raster(rasters))) => rasters[lane].clone(),
+                _ => self.raster_over(&Texel::Mean(shares), &values, lane)?,
+            };
+        }
+        Ok(Column::new(Data::Raster(rasters), active.to_vec()))
     }
 }

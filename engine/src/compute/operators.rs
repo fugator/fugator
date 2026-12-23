@@ -20,10 +20,12 @@ impl Walk<'_, '_, '_> {
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         let nodes = self.arguments(id);
-        let data = |k: usize| &self.computed((instance, k)).data;
-        if nodes.iter().any(|&k| matches!(data(k), Data::Raster(_))) {
-            return self.compute_lifted(instance, Texel::Operator(op), nodes, active);
+        if let Some(rasters) =
+            self.over_rasters(&Texel::Operator(op), (instance, nodes), &active)?
+        {
+            return Ok(rasters);
         }
+        let data = |k: usize| &self.computed((instance, k)).data;
         let text = nodes.iter().map(|&k| data(k).text()).sum();
         self.more_steps(text)?;
         let args = nodes.iter().map(|&k| self.computed((instance, k)));

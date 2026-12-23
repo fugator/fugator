@@ -506,6 +506,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Rel(k) => Task::each(instance, [*k], active),
             Role::Sides(sides) => Task::each(instance, sides.iter().copied(), active),
             Role::SizeOf(raster) => Task::each(instance, [*raster], active),
+            Role::Fill { size, value } => Task::each(instance, [*size, *value], active),
             Role::Generate { size, delegate } => {
                 let needs = self.needs_of_the_texels(at);
                 needs.unwrap_or_else(|| Task::each(instance, [*size, *delegate], active))
@@ -611,6 +612,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Sides(sides) => self.compute_size(instance, sides, active)?,
             Role::SizeOf(raster) => self.compute_size_of((instance, *raster), active),
             Role::Generate { .. } => self.compute_generate(at, active),
+            Role::Fill { size, value } => self.compute_fill(instance, [*size, *value], active)?,
             Role::Record { of, values, .. } => self.compute_record(instance, *of, values, active),
             Role::Case { of, case, parts } => {
                 self.compute_case(instance, (*of, *case), parts, active)
@@ -630,7 +632,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Texel { raster, place, how } => {
                 self.compute_texel(instance, [*raster, *place], *how, active)?
             }
-            Role::Vector { of, parts } => self.compute_vector(instance, *of, parts, active),
+            Role::Vector { of, parts } => self.compute_vector(instance, *of, parts, active)?,
             _ => unreachable!("the checker passes no other expression"),
         })
     }

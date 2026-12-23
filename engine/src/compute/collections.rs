@@ -10,7 +10,6 @@ use std::rc::Rc;
 
 use super::cells::Key;
 use super::each::Each;
-use super::lifted::SIZES;
 use super::{Task, Walk};
 use crate::arithmetic;
 use crate::check::NON_FINITE;
@@ -597,14 +596,6 @@ impl Walk<'_, '_, '_> {
                     .flat_map(|lane| [&both[0], &both[1]].map(|lists| lists.piece(lane)))
                     .collect();
                 let lists = Lists::of_lengths(lengths, Data::joined(&pieces));
-                // Whether rasters of different sizes are of one type, no rule says.
-                if let Data::Raster(rasters) = &*lists.of {
-                    let own = |&(from, length): &(usize, usize)| &rasters[from..from + length];
-                    let mut lanes = lists.spans.iter().map(own);
-                    if lanes.any(|own| own.iter().any(|raster| raster.size != own[0].size)) {
-                        return Err(SIZES);
-                    }
-                }
                 Column::new(Data::List(lists), active)
             }
             Operation::Filter => {
@@ -645,12 +636,20 @@ impl Walk<'_, '_, '_> {
             _ => {
                 let lists = self.elements_in(first);
                 let float = self.typed.floats[id];
+                let is_over_nothing = |lane: usize| active[lane] && lists.length(lane) == 0;
+                if self.typed.sums_of_anything.contains(&id)
+                    && (0..active.len()).any(is_over_nothing)
+                {
+                    return Err(SIGNATURES);
+                }
                 if of != Operation::Count {
                     let on = (0..active.len()).filter(|&lane| active[lane]);
                     self.more_steps(on.map(|lane| lists.length(lane)).sum())?;
                 }
                 let data = match self.typed.vectors.get(&id) {
-                    Some(&vector) => aggregate_of_vectors(of, &lists, &active, vector)?,
+                    Some(&vector) => {
+                        aggregate_of_vectors(of, (&lists.spans, &lists.of), &active, vector)?
+                    }
                     None => aggregate(of, (&lists.spans, &lists.of), &active, float),
                 };
                 match option {
@@ -783,18 +782,18 @@ impl Walk<'_, '_, '_> {
 
 /// `sum` or `mean` over vectors: for each component by itself (COLL-71), over an empty list 0 in each
 /// (COLL-72).
-fn aggregate_of_vectors(
+pub(super) fn aggregate_of_vectors(
     of: Operation,
-    lists: &Lists,
+    (spans, elements): (&[(usize, usize)], &Data),
     active: &[bool],
     vector: Vector,
 ) -> Result<Data, &'static str> {
     let components = (0..vector.count).map(|k| {
-        let elements = match &*lists.of {
-            Data::Record(_) => &lists.of.fields()[k],
+        let elements = match elements {
+            Data::Record(_) => &elements.fields()[k],
             nothing => nothing,
         };
-        let sums = aggregate(of, (&lists.spans, elements), active, !vector.of_int);
+        let sums = aggregate(of, (spans, elements), active, !vector.of_int);
         let column = Column::new(sums, active.to_vec());
         column.is_finite().then_some(column.data).ok_or(NON_FINITE)
     });

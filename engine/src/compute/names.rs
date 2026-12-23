@@ -45,7 +45,7 @@ impl Walk<'_, '_, '_> {
                 (field, Some(direction)) => field_of_a_place(places, field, direction),
                 (field, None) => vector_of_a_place(places, field),
             }),
-            _ => of_these(text.split('.').skip(1).fold(of, |of, name| of.field(name))),
+            _ => of_these(&of.behind(text.split('.').skip(1))),
         };
         Column::new(data, active)
     }

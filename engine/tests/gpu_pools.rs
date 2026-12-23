@@ -33,6 +33,7 @@ fn on_the_cpu(value: Value) -> Value {
             fugator::Texels::Int(of) => Value::Int(of[0]),
             fugator::Texels::Float(of) => Value::Float(of[0]),
             fugator::Texels::Bool(of) => Value::Bool(of[0]),
+            fugator::Texels::Others(of) => of[0].clone(),
         },
         other => other,
     }

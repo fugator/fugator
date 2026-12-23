@@ -53,7 +53,7 @@ fn a_kernel_stays_the_same_in_every_tick() {
 }
 
 /// The same where a program has several kernels: a raster that one takes is no part of it either, and
-/// once each branch of an `if` was taken, a tick has no new one.
+/// once each branch of an `if` was taken and each port has a message, a tick has no new one.
 #[test]
 fn later_ticks_have_no_new_kernel() {
     let kernels = |text: &str, ticks: usize| {
@@ -66,8 +66,8 @@ fn later_ticks_have_no_new_kernel() {
         device.kernels
     };
     for text in rasters::all_programs() {
-        let first = kernels(&text, 3);
-        let later = kernels(&text, 7);
+        let first = kernels(&text, 6);
+        let later = kernels(&text, 10);
         assert!(later.iter().all(|kernel| first.contains(kernel)), "{text}");
     }
 }
@@ -335,20 +335,24 @@ fn a_keyword_that_the_text_does_not_have_has_its_hash() {
     }
 }
 
-/// GPU-16: whether any texel needs a reader the kernel says once for all of them. So a device brings
-/// back no more of a raster for the ports that it reads.
+/// GPU-16: whether any texel needs a reader for which the engine has no value the kernel says once for
+/// all of them. So a device brings back no more of a raster for the ports that it reads.
 #[test]
 fn a_reader_in_a_branch_takes_no_texels() {
-    let text = "(Control a :default 1) (Control b :default 2) (Control c :default 3)
-                (generate (vox 3 1 1) (fn [p]
-                  (if (< p.px.x 1) (control a) (if (< p.px.x 2) (control b) (control c :init 4)))))";
+    let text = "(defenum E (A) (B Int))
+                (let [o (send (A) -> z)]
+                  (generate (vox 3 1 1) (fn [p]
+                    (if (< p.px.x 9) p.px.x
+                      (if (< p.px.x 10)
+                        (match (port main z :init 1) ((A) 1) ((B n) 2))
+                        (match (port main z :init 2) ((A) 1) ((B n) 2)))))))";
     let mut device = StepByStep::default();
     let with = run_on(&Program::new(text), &Recording::ticks(2), &mut device);
     assert!(matches!(with, Outcome::Values { .. }), "{with:?}");
-    for kernel in device.kernels {
-        assert_eq!(kernel.count(), 1);
-        assert_eq!(kernel.asks().len(), 3);
-    }
+    // The first tick has no message, the second one has.
+    let asks = device.kernels.iter().map(|kernel| kernel.asks().len());
+    assert_eq!(asks.collect::<Vec<_>>(), [2, 0]);
+    assert!(device.kernels.iter().all(|kernel| kernel.count() == 1));
 }
 
 /// A step takes only values of steps before it, and the last one says what the kernel gives.
@@ -485,9 +489,7 @@ fn what_has_no_kernel_stops() {
     let calls = (1..40).map(|k| format!(" f{k} (fn [x] (f{0} (f{0} x)))", k - 1));
     let calls: String = calls.collect();
     for text in [
-        // A raster that arises in a texel, and a list as the value so far.
-        of_a_body("(let [f (fn [s] 1)] (f (size-of (generate (vox 1 1 1) (fn [q] 1)))))"),
-        of_a_body("(texel (generate (vox 2 1 1) (fn [q] p.uvw.x)) p.px)"),
+        // A list as the value so far.
         of_a_body("(count (iterate (range 2) 2 (fn [x i] (range 3))))"),
         of_a_body(&long),
         of_a_body(&format!(
@@ -505,38 +507,16 @@ fn what_has_no_kernel_stops() {
         assert!(matches!(with, Outcome::Stop { .. }), "{text}: {with:?}");
         assert!(device.kernels.is_empty(), "{text}");
     }
-    // The rasters that a `defop` gets have a kernel, and the `defop` none: a list as the value so far; and
-    // state and recursion, where the text does not show that a raster gets there.
-    let hidden = "(generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0))";
-    for (defops, raster, kernels) in [
-        (
-            "(defop f [(x Int)] -> Int (+ x (count (iterate (range 2) 2 (fn [y i] (range 3))))))",
-            "(generate (vox 2 1 1) (fn [p] 0))",
-            1,
-        ),
-        (
-            "(defop f [(x Float)] -> Float (if (entered?) x 1.0))",
-            hidden,
-            2,
-        ),
-        (
-            "(defop f [(x Float)] -> Float (if (< x 0.0) x (f (- x 1.0))))",
-            hidden,
-            2,
-        ),
-    ] {
-        let text = format!("{defops} (f {raster})");
-        let program = Program::new(&text);
-        let without = run(&program, &recording);
-        assert!(
-            matches!(without, Outcome::Values { .. }),
-            "{defops}: {without:?}"
-        );
-        let mut device = StepByStep::default();
-        let with = run_on(&program, &recording, &mut device);
-        assert!(matches!(with, Outcome::Stop { .. }), "{defops}: {with:?}");
-        assert_eq!(device.kernels.len(), kernels, "{defops}");
-    }
+    // The raster that a `defop` gets has a kernel, and the `defop` none: a list as the value so far.
+    let text = "(defop f [(x Int)] -> Int (+ x (count (iterate (range 2) 2 (fn [y i] (range 3))))))
+                (f (generate (vox 2 1 1) (fn [p] 0)))";
+    let program = Program::new(text);
+    let without = run(&program, &recording);
+    assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
+    let mut device = StepByStep::default();
+    let with = run_on(&program, &recording, &mut device);
+    assert!(matches!(with, Outcome::Stop { .. }), "{with:?}");
+    assert_eq!(device.kernels.len(), 1);
     for text in [
         "(generate (vox 2 1 1) (fn [p] (prev 1 2)))",
         "(generate (vox 2 1 1) (fn [p] (= \"a\" \"b\")))",

@@ -5,7 +5,6 @@ use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::collection::{Operation, PoolKind};
-use crate::part::FAULT;
 use crate::scope::{Declared, Dimensions, Holder, Parts};
 
 impl Checker<'_, '_> {
@@ -423,7 +422,9 @@ impl Checker<'_, '_> {
             true => Holder::PoolOnTheGpu,
             false => Holder::Pool,
         };
-        if !self.is_held(by, of) {
+        // A `T` that is an `Id` itself has no other finding (GPU-84).
+        let is_an_id = on_the_gpu && self.types.name(of) == Some(Name::Id);
+        if is_an_id || !self.is_held(by, of) {
             let (line, _) = self.blamed(node, MISFIT);
             self.report(MISFIT, line);
         }
