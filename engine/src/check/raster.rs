@@ -353,7 +353,17 @@ impl Checker<'_, '_> {
         if !self.faults.is_empty() && inside.any(filter) {
             self.unstated(RASTER_TYPES);
         }
+        // Nothing has fixed what the argument is, such as `(sum [])`, and the model has no finding.
+        if let Given::Typed(Type::Number(group)) = self.now(self.known[arg].given)
+            && !self.numbers.settled(group)
+        {
+            self.unstated(RASTER_TYPES);
+        }
         let origin = self.origin(arg);
+        // Or it may get its type from something beside it, whose type the model gives up.
+        if origin.joined && !origin.leaves.is_empty() && self.numbers.any_unsettled() {
+            self.unstated(RASTER_TYPES);
+        }
         // Whether the model may lack a finding that hangs on the type of a name.
         let mut hangs = false;
         let mut lost = None;
@@ -481,6 +491,11 @@ impl Checker<'_, '_> {
                 }
                 Role::Literal => origin.leaves.push((node, Source::Literal)),
                 Role::Apply(_) => origin.leaves.push((node, Source::Call)),
+                // What it takes and what it gives may be of one type (TYPE-18).
+                Role::Call { defop, args, .. } if !scoped.defops[*defop].variables.is_empty() => {
+                    origin.joined = true;
+                    todo.extend(args);
+                }
                 _ => {}
             }
         }

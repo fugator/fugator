@@ -153,3 +153,7 @@
 ["(defenum E (A Float) (B))\n(for-each [w [1 2] :key w] (let [v (A 1.0)] 1))", "a for-each with a key and no state whose body builds a case: the model does not know whether that is small"]
 ["(defrecord P (a Int))\n(definterface Z [t] (z [(x t)] -> Int))\n(instance Z Int (z [x] x))\n(for-each [w [1 2] :key w] (let [f z] (f w)))", "the same with a method under another name"]
 ["(defenum E (A) (B))\n(for-each [w (for-each [v [1 2] :key v] v) :key (+ w true)] (match (A) ((A) 1) ((B) 2)))\n(for-each [w [1 2] :key w] w)", "of several for-each with a key the model gives the hint only at those before the one that is open"]
+["(rel (sum []))", "a number that nothing settles as an argument: the model gives its type up and has no finding (#361)"]
+["(let [h 1.0] (rel (* h (sum []))))", "the same beside a name that is a Float (#361)"]
+["(defop same [(x t)] -> t x)\n(let [h 1.0] (rel (* h (same 1))))", "a literal that is a Float only through an operator for any type (TYPE-18, #361)"]
+["(let [n 2] (vox 1 1 (* (sum []) (fold n [1.0] (fn [a b] a)))))", "a number that nothing settles beside a fold (#361)"]
