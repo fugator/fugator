@@ -43,7 +43,7 @@ In einem Programm aus mehreren Modulen ist es der Name, wie sein Modul ihn schre
 ## Modell
 
 ```python
-def shown(value):
+def shown(value, run=None):
     """The text of a value (TEXT-07)."""
     if isinstance(value, Case):
         return written_name(value.name)
@@ -53,5 +53,10 @@ def shown(value):
         return value.text
     if isinstance(value, float):
         return text_of_float(value)
+    if isinstance(value, (WallTime, Date, TimeOfDay)):
+        return time_text(value, run)
     return str(value)
+
+
+text_of_value = shown     # the same under a name no other chapter has: 66-gpu has a shown of its own
 ```

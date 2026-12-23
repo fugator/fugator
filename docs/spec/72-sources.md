@@ -425,9 +425,12 @@ Wie ein Beispiel ein Drehbuch schreibt, sagt [[ADR-0091]] (T1); für Fuga ist je
 | --- | --- |
 | `;; @ k g n v` | das Gerät `g` liefert `v` an seinem Ausgang `n`; an einem vom Typ `(Events Unit)` steht kein `v` |
 | `;; @ k g :gone`, `;; @ k g :back` | das Gerät `g` verschwindet oder kommt wieder ([[ADR-0124]]) |
+| `;; @ k q v` | in der Datei oder dem Ordner der Quelle `q` steht ab jetzt `v`; mit `@ 0` steht es beim Start darin und gilt in Tick 0 ([[87-files]], [[ADR-0133]]) |
+| `;; @ k q :gone`, `;; @ k q :unreadable` | sie ist weg, oder ihr neuer Inhalt lässt sich nicht lesen |
 | `;; @ k i p v` | `show` schickt `v` an den Eingang `p` der Island `i`, der kein `:from` hat |
 | `;; @ k c v` | der Fader des Controls `c` steht ab Tick `k` auf `v` |
 | `;; @ k t` | der Trigger `t` löst in Tick `k` aus |
+| `;; @ k wall-clock z` | die Wanduhr steht in Tick `k` auf `z` ([[74-time]]) |
 
 `v` ist ein Ausdruck in Fuga, umgebungsfrei wie ein `:init` ([[PORT-22]]), mit den Definitionen des Programms; das Modell rechnet ihn, wenn der Lauf beginnt. Zeilen mit demselben `k` gelten in der Folge, in der sie stehen. Eine Zeile, die mit `;; @` beginnt und nicht so geschrieben ist, ein Wort, das kein Gerät, keine Island, kein Control und kein Trigger des Programms ist, ein Ausgang, den das Gerät nicht hat, ein Eingang, den die Island nicht hat, ein Wert, der nicht genau ein Ausdruck ist, und ein Drehbuch in einem Block mit Trennzeilen ([[ADR-0076]]) lehnt das Werkzeug ab, wie die Trennzeilen eine falsch geschriebene ablehnen. Was die Show mit `Send` an einen Eingang mit `:from` schickt, prüft das Paket der Show-Engine (P2 in [[ADR-0090]]); dort hält der Lauf am Kasten `show-engine` in [[63-transitions]] an.
 
@@ -439,7 +442,7 @@ SCRIPT = ';; @'
 class ScriptLine:
     k: int                # the tick of show
     line: int             # the line of the block
-    kind: str             # 'device', 'island', 'control' or 'trigger'
+    kind: str             # 'device', 'island', 'control', 'trigger' or a word of SCRIPT_WORDS
     word: str             # the device, the island, the control or the trigger
     port: object          # the output of the device, (island, input), the control or the trigger
     written: object       # the value as a tree; None at a trigger, at an event without a value and at :gone and :back
@@ -474,6 +477,11 @@ def script_line(n, line, words, before):
     if len(parts) < 2 or not parts[0].isdecimal() or not parts[0].isascii() or int(parts[0]) < before:
         raise wrong
     k, (word, _, rest) = int(parts[0]), parts[1].strip().partition(' ')
+    if word in SCRIPT_WORDS and word not in words:
+        value = SCRIPT_WORDS[word][0](rest.strip())
+        if value is None:
+            raise wrong
+        return ScriptLine(k, n, word, word, None, None, value)
     if word not in words:
         raise ValueError(f'Zeile {n}: {word} ist kein Gerät, keine Island, kein Control und kein Trigger des Programms')
     kind, tree = words[word]
@@ -487,6 +495,8 @@ def script_line(n, line, words, before):
         head = island_head(tree) if kind == 'island' else None
         inputs = entries(head, ':in') if head is not None else None    # an island not written so has E-FORM-03 (FORM-01)
         outputs = DEVICES[tree.items[0].text].delivers(tree) if kind == 'device' else {}
+        if kind == 'device' and DEVICES[tree.items[0].text].content is not None:
+            return content_line(k, n, word, tree, (port + ' ' + rest).strip(), wrong)
         names = [':gone', ':back', *outputs] if kind == 'device' else None if inputs is None else [e.name.text for e in inputs]
         if names is not None and port not in names:
             raise ValueError(f'Zeile {n}: {word} hat keinen ' + ('Ausgang ' if kind == 'device' else 'Eingang ') + port)
@@ -494,13 +504,33 @@ def script_line(n, line, words, before):
             if rest.strip():
                 raise wrong
             return ScriptLine(k, n, kind, word, port, None, UNIT)
+    return ScriptLine(k, n, kind, word, (word, port) if kind == 'island' else port if kind == 'device' else word, one_expression(n, rest, wrong))
+
+
+def one_expression(n, text, wrong):
+    """The expression a line of the script writes."""
     try:
-        written = read('\n' * (n - 1) + rest)
+        written = read('\n' * (n - 1) + text)
     except ReadError:
         raise wrong from None
     if len(written) != 1:
         raise wrong
-    return ScriptLine(k, n, kind, word, (word, port) if kind == 'island' else port if kind == 'device' else word, written[0])
+    return written[0]
+
+
+CONTENT, UNREADABLE = ':content', ':unreadable'      # the output of a source from a file that no program names: what stands in it; what the script says of a content that no one can read
+
+
+def content_line(k, n, word, tree, text, wrong):
+    """A line for a source from a file (T1 in ADR-0133): what stands in it from then on, that it is gone, or that its new content cannot be read."""
+    if text in (':gone', UNREADABLE):
+        return ScriptLine(k, n, 'device', word, text, None, UNIT)
+    written = one_expression(n, text, wrong)
+    try:
+        value = DEVICES[tree.items[0].text].content(written)
+    except ValueError:
+        raise wrong from None
+    return ScriptLine(k, n, 'device', word, CONTENT, written if value is None else None, value)
 ```
 
 ```pycon
@@ -516,6 +546,10 @@ ValueError: Zeile 2: nirgends ist kein Gerät, keine Island, kein Control und ke
 Traceback (most recent call last):
     ...
 ValueError: Zeile 3: ;; @ 1 c 1.0 ist keine Zeile ;; @ k des Drehbuchs
+>>> written_script('1\n;; @ 0 wall-clock 19:47', read('1'))
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 2: ;; @ 0 wall-clock 19:47 ist keine Zeile ;; @ k des Drehbuchs
 >>> written_script('(Control c :default 0.0)\n;; @ 1 c 0.5 0.6', read('(Control c :default 0.0)'))
 Traceback (most recent call last):
     ...
@@ -559,13 +593,15 @@ def begin_script(islands, text):
     """The script of the block, its values computed, when the islands of a run begin; the faders it moves added to
     those faders= names."""
     faders = {c: {j: number_of(read(repr(v))[0]) for j, v in moves.items()} for c, moves in islands.faders.items()}
-    islands.present = {g: set_up(tree) for g, tree in islands.heads.devices.items()}
+    islands.present = {g: set_up(tree) and DEVICES[tree.items[0].text].content is None for g, tree in islands.heads.devices.items()}
     script = written_script(text, islands.trees) if text is not None else []
     own = set(checked(tuple(islands.trees) + (behind(islands.trees, read('0')[0]),))[0].undetermined) if script else set()
     for line in script:
         if line.written is not None:
             line.value = script_value(islands, line, own)
-        if line.kind == 'control':
+        if line.kind in SCRIPT_WORDS:
+            SCRIPT_WORDS[line.kind][1](islands, line)
+        elif line.kind == 'control':
             faders.setdefault(line.word, {})[line.k] = line.value
         elif line.kind == 'device':
             deliver(islands, line)
@@ -575,6 +611,12 @@ def begin_script(islands, text):
                 not_modelled('show-engine', f'Zeile {line.line}: Send an den Eingang {line.port[1]} mit :from')
             line.value = of_port(entry, line.value, f'show schickt an {line.port[1]}', islands.trees)
     islands.faders, islands.script = faders, script
+
+
+def says(tree, word, value):
+    """Does a declaration write this value after an option?"""
+    written = option(read_parts(tree, 1)[1], word)
+    return written is not None and text_of(written) == value
 
 
 def set_up(tree):
@@ -590,6 +632,9 @@ def deliver(islands, line):
     """A line for a device: in tick k of show it delivers a value, disappears or comes back. Before its first tick it
     only says whether the device is there when the run begins (DEVICE-52)."""
     g, port, value = line.word, line.port, line.value
+    if DEVICES[islands.heads.devices[g].items[0].text].content is not None:
+        new_content(islands, line)
+        return
     if port == ':back' and not set_up(islands.heads.devices[g]):
         raise ValueError(f'Zeile {line.line}: {g} ist nicht eingerichtet und kommt nicht wieder')
     there = ([islands.present[g]] + [l.value for l in islands.letters.get((g, THERE), [])])[-1]
@@ -612,6 +657,31 @@ def deliver(islands, line):
     post_from(islands, g, line.k, HEARD, is_events(entry))
 
 
+def new_content(islands, line):
+    """A line for a source from a file: a new content arrives like a message (FILE-65), one of a line before the first
+    tick is there when the run begins; whatever the line says, whether the source is there arrives too."""
+    g, there = line.word, line.port == CONTENT
+    tree = islands.heads.devices[g]
+    if not set_up(tree):
+        raise ValueError(f'Zeile {line.line}: {g} nennt keine Datei')
+    if there:
+        of_port(islands.heads.outside[(g, CONTENT)], line.value, f'Zeile {line.line}: {g} enthält', islands.trees)
+        if (g in islands.loaded or (g, CONTENT) in islands.letters) and says(tree, ':watch', 'false'):
+            raise ValueError(f'Zeile {line.line}: {g} hat :watch false und wird nicht neu gelesen')
+    if line.k == 0:
+        islands.present[g] = there
+        if there:
+            islands.loaded[g] = line.value
+        elif line.port != UNREADABLE:
+            islands.loaded.pop(g, None)
+        return
+    if line.port != UNREADABLE:
+        post_from(islands, g, line.k, CONTENT, line.value if there else None)
+    post_from(islands, g, line.k, THERE, there)
+    if there:
+        post_from(islands, g, line.k, HEARD, False)
+
+
 def post_from(islands, sender, k, port, value):
     """A letter of a device, sent in tick k of show after those it sent there already."""
     n = sum(map(len, islands.letters.values()))
@@ -627,7 +697,10 @@ def script_value(islands, line, own):
     tree, forced = read_beside(islands.trees.modules, behind(islands.trees, line.written), place)
     written = placed(tree, place)
     (facts, findings), value = checked(tuple(islands.trees) + (written,)), written.items[1]
-    if found_in(value, environment_places(facts), facts):
+    places = environment_places(facts)
+    for p in [n.path for n in facts.notes.get('zone-reads', [])]:        # the script says the time zone itself (74-time)
+        places.remove(p)
+    if found_in(value, places, facts):
         raise ValueError(f'{said} liest, hat Zustand oder wirkt und ist kein Wert des Drehbuchs')
     unseen = [code for code, p, word, m in forced if code != LIBRARY and meant_here(p, node_at(facts, p).text, facts)]
     for code in unseen + [f.code for f in findings if f.line == line.line]:     # the line of a script is a comment of the program
@@ -659,6 +732,15 @@ Der Prüfer liest einen Wert wie einen Ausdruck des Programms in der Zeile des D
 ```pycon
 >>> island_values('(defop doppelt [(x Float)] -> Float (* 2.0 x))\n(Control c :default 0.0)\n(control c)\n;; @ 1 c (let [h 0.125] (doppelt h))', 'main', 2)
 [0.0, 0.25]
+```
+
+Auch die Zone des Rechners liest ein Wert, wo das Drehbuch sie davor nennt ([[74-time]]), denn dann steht sie darin:
+
+```fuga clean value=0.0,3600.0
+(Control dauer :default 0.0)
+(control dauer)
+;; @ 0 wall-clock 2026-12-22T19:47:21+01:00
+;; @ 0 dauer (seconds (- (wall-time 2026-12-24 18:00) (wall-time 2026-12-24 17:00)))
 ```
 
 Die Namen im Wert liest das Modul, in dessen Text die Zeile steht ([[MOD-01]]), auch mit Vorsatz ([[MOD-21]]); das Gerät, die Island, das Control oder den Trigger nennt die Zeile mit seinem Namen im Programm ([[MOD-15]]):

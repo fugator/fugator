@@ -398,8 +398,9 @@ def main_outputs(trees, types=None):
 
 def declaring(trees):
     """The declarations among these trees that have a name (TICK-05), and what a Venue names beside its Outputs, such
-    as (Surface wand …): what that is, the model does not know, and it stops at the Venue (box library)."""
-    own = [t for t in trees if is_declaration(t) and len(t.items) > 1]
+    as (Surface wand …): what that is, the model does not know, and it stops at the Venue (box library), as at a kind
+    with the prefix of a module of the library that no sentence places there, such as (i/Gpio knopf …)."""
+    own = [t for t in trees if is_call(t) and len(t.items) > 1 and t.items[0].text.rpartition('/')[2][:1].isupper()]
     inner = [e for t in own if t.items[0].text == 'Venue' for e in t.items[2:] if is_declaration(e) and len(e.items) > 1]
     return own + [e for e in inner if e.items[0].text != 'Output']
 
@@ -656,11 +657,15 @@ Ein `send` an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle ([[DEVI
 
 ## Geräte und was hinausgeht
 
-Eine Art von Geräten kennt das Modell als `Kind`: welche Angaben eine Deklaration `(Art name angaben…)` dieser Art hat, ohne welche der Host das Gerät nicht öffnen kann, an welchen er es erkennt, was es liefert und was es annimmt. `Pen` steht in [[72-sources]], alle anderen in [[86-devices]].
+Eine Art von Geräten kennt das Modell als `Kind`: welche Angaben eine Deklaration `(Art name angaben…)` dieser Art hat, ohne welche der Host das Gerät nicht öffnen kann, an welchen er es erkennt, was es liefert und was es annimmt. `Pen` steht in [[72-sources]], die anderen Geräte in [[86-devices]], und was aus einer Datei kommt oder in eine geht, in [[87-files]].
 
 Wohin ein Programm außer an die Ausgänge seiner Islands etwas gibt, steht als `Sink` bei den Köpfen: Ausgänge für Bild, Ton und Licht, an die es mit `output` ausgibt, und Geräte, die Nachrichten nehmen, an die es mit `send` sendet. Ein Ziel nennt sie beim Namen, eine Lampe mit dem Gerät davor, `licht.front`. Was ein Tick ausgibt, steht mit seinem Ziel als `Shown` unter seinen Wirkungen; so ist es keine Nachricht an einen Ausgang der Island, der ebenso heißt.
 
 ```python
+def delivers_nothing(tree):
+    return {}
+
+
 @dataclass(frozen=True)
 class Kind:
     """A kind of device: the options it knows, those without which the host cannot open it, those by which the host
@@ -672,8 +677,9 @@ class Kind:
     left_out: dict = field(default_factory=dict)
     entries: str = ''     # the option under which a declaration writes its own entries, such as :out
     words: tuple = ()     # what such an entry may say behind its type
-    delivers: object = lambda tree: {}
+    delivers: object = delivers_nothing
     takes: object = lambda tree: {}
+    content: object = None        # of a source from a file (87-files): function(tree) -> what a line of the script says stands in it, None for an expression that the run computes; ValueError where it's not written so
 
 
 DEVICES = {}              # name of a kind of device -> Kind (72-sources, 86-devices)
@@ -1128,10 +1134,17 @@ def cell_bindings(facts):
     return out
 
 
+NATIVE_STATE = []         # functions(facts) -> [(form, events)]: the forms of later chapters that hold state from events, with those events (87-files)
+
+
 def outside_state(facts, heads):
     """(the expressions that compute state from messages from outside, those of which the model does not see it)."""
     cells = cell_bindings(facts)
     found, unclear = [], []
+    for n, events in [entry for state in NATIVE_STATE for entry in state(facts)]:
+        got = outside_events(events, facts, heads)
+        found += [n] if got else []
+        unclear += [n] if got is None else []
     for n in event_places(facts) + [call for call, head in facts.notes.get('calls', [])]:
         if any(lies_in(n.path, c) for c in cells):
             got = outside_events(n, facts, heads) if not is_call(n) or n.items[0].text == 'port' else reads_outside(n, facts, heads)
@@ -1201,8 +1214,10 @@ class Islands:
     saves: list = field(default_factory=list)       # a Letter for each Save, its port the name of the Stored (65-stored)
     kept: dict = field(default_factory=dict)        # name of a Stored -> what it held when the run began (65-stored)
     forced: dict = field(default_factory=dict)      # island -> the places of each every-when that runs once after a swap, in each instance and element (69-swap)
+    walls: list = field(default_factory=list)       # (time, WallTime, time zone) for each line of the script that sets the wall clock (74-time)
     present: dict = field(default_factory=dict)     # device -> is it there when the run begins (72-sources)
     since: dict = field(default_factory=dict)       # device -> the time since which it stands in the program (65-stored, 86-devices)
+    loaded: dict = field(default_factory=dict)      # source from a file -> what stood in it when the run began (72-sources, 87-files)
     given: dict = field(default_factory=dict)       # target of a Sink -> [(time, value)] for what the ticks gave it (86-devices)
 
     def clock(self, name):
@@ -1253,6 +1268,7 @@ Die Islands laufen in der Zeit der Show: Zu jeder Zeit, zu der ein Tick einer Is
 TOLD = []                 # functions(islands, name, k, effects) told what a tick of an island did (65-stored)
 SHOW_SENDS = []           # the function(islands, k) that gives what show sends in tick k: (port, value) each (72-sources)
 BEGUN = []                # functions(islands, text) told when the islands of a program begin, with its text where a run has it (72-sources)
+SCRIPT_WORDS = {}         # a word of a line of the script that names no declaration -> (function(text) giving the value of the line, None where it writes none; function(islands, line) told of it when a run begins) (74-time)
 
 
 def turn_of(islands, name, k, body):

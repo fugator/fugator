@@ -550,7 +550,7 @@ def define_types(trees, env):
 
 
 DEFINED.append(define_types)
-FIELDS.append(lambda value, name: dict(value.fields)[name] if isinstance(value, Record) else None)
+FIELDS.append(lambda value, name, run: dict(value.fields)[name] if isinstance(value, Record) else None)
 
 
 @dataclass(frozen=True)
