@@ -603,14 +603,10 @@ impl<'t, 'a> Builder<'t, 'a> {
             .take_while(|&k| !is_body(k))
             .map(|&k| self.written(k))
             .collect();
-        // The options stand before the first expression of the body, as words of it.
-        let is_word = |&&k: &&usize| tree.keyword(k).is_some();
-        let options = body.iter().take_while(is_word).count();
-        let mut lines = vec![head.join(" ")];
-        lines.extend(body[..options].iter().map(|&k| self.written(k).to_string()));
-        lines.retain(|line| !line.is_empty());
-        self.graph.nodes[node].lines = lines;
-        self.body(&body[options..], node);
+        if !head.is_empty() {
+            self.graph.nodes[node].lines = vec![head.join(" ")];
+        }
+        self.body(&body, node);
     }
 
     /// The parameters `(name T …)` of a definition or the entries of an island.
