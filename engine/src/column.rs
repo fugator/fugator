@@ -20,6 +20,7 @@ use std::rc::Rc;
 
 use crate::identity::Id;
 use crate::kernel::Slice;
+use crate::library::Vector;
 use crate::scope::{Defined, Parts};
 use crate::{Texels, Value};
 
@@ -61,6 +62,8 @@ pub(crate) enum Data {
 pub(crate) struct Names {
     pub(crate) name: String,
     pub(crate) parts: Vec<String>,
+    /// Whether it is a vector, a record of its components (LIB-32).
+    pub(crate) of_a_vector: bool,
 }
 
 /// The values of a record, for each field those of all lanes in a row.
@@ -83,6 +86,12 @@ pub(crate) struct Cases {
     payloads: Vec<(usize, Vec<Data>)>,
     size: usize,
     depth: usize,
+}
+
+impl Record {
+    pub(crate) fn names(&self) -> &Rc<Names> {
+        &self.names
+    }
 }
 
 impl Cases {
@@ -602,7 +611,7 @@ impl Data {
     }
 
     /// The value in one lane.
-    fn value(&self, lane: usize) -> Value {
+    pub(crate) fn value(&self, lane: usize) -> Value {
         let each = |parts: &[Data]| parts.iter().map(|part| part.value(lane)).collect();
         match self {
             Data::Int(v) => Value::Int(v[lane]),
@@ -629,6 +638,9 @@ impl Data {
             },
             Data::Record(of) => {
                 let values: Vec<Value> = each(&of.fields);
+                if of.names.of_a_vector {
+                    return Value::Vector(values);
+                }
                 Value::Record {
                     name: of.names.name.clone(),
                     fields: of.names.parts.iter().cloned().zip(values).collect(),
@@ -681,6 +693,14 @@ impl Data {
                 let names = names.expect("the program defines it");
                 Data::record(names, fields.collect(), lanes)
             }
+            Value::Vector(components) => {
+                let of = Vector {
+                    of_int: matches!(components[0], Value::Int(_)),
+                    count: components.len(),
+                };
+                let components = components.iter().map(|of| Data::of(of, lanes, types));
+                Data::record(&of.names(), components.collect(), lanes)
+            }
             Value::Case { name, payload } => {
                 let mut enums = types.iter().filter(|of| matches!(of.parts, Parts::Enum(_)));
                 let case = enums.find_map(|of| {
@@ -691,9 +711,15 @@ impl Data {
                 let payload = payload.iter().map(|of| Data::of(of, lanes, types));
                 Data::case(names, case, payload.collect(), lanes)
             }
-            Value::List(_) | Value::Pool(_) => {
-                unreachable!("the checker stops at a collection in a message")
+            Value::List(values) => {
+                let elements: Vec<Data> = values.iter().map(|of| Data::of(of, 1, types)).collect();
+                let pieces: Vec<Piece<'_>> = elements.iter().map(|of| (of, 0, 1)).collect();
+                Data::List(Lists {
+                    spans: vec![(0, elements.len()); lanes],
+                    of: Rc::new(Data::joined(&pieces)),
+                })
             }
+            Value::Pool(_) => unreachable!("a port or a `Stored` has no pool"),
             Value::Size(_) | Value::Raster { .. } => {
                 unreachable!("the engine stops at a raster in a message")
             }
@@ -774,10 +800,26 @@ impl Data {
         &of.fields[number.expect("the checker passes only fields of the record")]
     }
 
+    /// The values of the fields of a record, or of the components of a vector.
+    pub(crate) fn fields(&self) -> &[Data] {
+        match self {
+            Data::Record(of) => &of.fields,
+            _ => unreachable!("the checker finds fields only in records and vectors"),
+        }
+    }
+
     /// The number of the case in each lane, where these are the values of an enum.
     pub(crate) fn cases(&self) -> Option<&[usize]> {
         match self {
             Data::Case(of) => Some(&of.case),
+            _ => None,
+        }
+    }
+
+    /// The names of an enum and its cases, where these are its values.
+    pub(crate) fn names_of_cases(&self) -> Option<&Rc<Names>> {
+        match self {
+            Data::Case(of) => Some(&of.names),
             _ => None,
         }
     }
@@ -884,7 +926,7 @@ impl Data {
     /// takes the other one where its own is missing: it does not compute, and its value has no
     /// meaning. Where all lanes take one of the two, the parts of a value stay the shared ones they
     /// are.
-    fn select(condition: &[bool], a: &Data, b: &Data) -> Data {
+    pub(crate) fn select(condition: &[bool], a: &Data, b: &Data) -> Data {
         fn pick<T: Clone>(condition: &[bool], a: &[T], b: &[T]) -> Vec<T> {
             let lanes = condition.iter().zip(a.iter().zip(b));
             lanes
@@ -1019,6 +1061,9 @@ pub(crate) struct Raster {
     pub(crate) size: Extent,
     /// Its texels in the order of [`Value::Raster`].
     pub(crate) texels: Rc<Data>,
+    /// Whether it comes from a cell (RASTER-57): where it meets one of another size, no rule says
+    /// whether it changes its own (NR-84).
+    pub(crate) held: bool,
 }
 
 impl Raster {
@@ -1027,6 +1072,16 @@ impl Raster {
         Raster {
             size: Extent::default(),
             texels: Rc::new(Data::Int(Vec::new())),
+            held: false,
+        }
+    }
+
+    /// One that has just been computed.
+    pub(crate) fn new(size: Extent, texels: Rc<Data>) -> Raster {
+        Raster {
+            size,
+            texels,
+            held: false,
         }
     }
 }

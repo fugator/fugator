@@ -12,8 +12,9 @@
 //! an instance for this one time with a lane for each element. It has no state (COLL-58).
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
-use super::cells::{Element, ElementKey, Key};
+use super::cells::{CaseName, Element, ElementKey, Key};
 use super::collections::Loop;
 use super::instances::{Callee, Context, Lanes, Types};
 use super::{Task, Walk, add, over};
@@ -56,20 +57,23 @@ struct Parts<'t> {
 
 /// The keys that these values are (EACH-21, EACH-24). The walk is as deep as enums lie in one
 /// another.
-fn keys_of(values: &Data) -> Vec<ElementKey> {
+pub(super) fn keys_of(values: &Data) -> Vec<ElementKey> {
     match values {
         Data::Int(keys) => keys.iter().map(|&k| ElementKey::Int(k)).collect(),
         Data::String(keys) => keys.iter().cloned().map(ElementKey::String).collect(),
         Data::Id(keys) => keys.iter().cloned().map(ElementKey::Id).collect(),
         Data::Case(_) => {
             let cases = values.cases().expect("the values of an enum");
+            let names = values.names_of_cases();
+            let names = names.expect("the values of an enum");
             let there: HashSet<usize> = cases.iter().copied().collect();
             let of = |case: usize| values.payload(case).1.iter().map(keys_of).collect();
             let payloads: HashMap<usize, Vec<Vec<ElementKey>>> =
                 there.into_iter().map(|case| (case, of(case))).collect();
             let key = |(lane, &case): (usize, &usize)| {
                 let parts = payloads[&case].iter().map(|part| part[lane].clone());
-                ElementKey::Case(case, parts.collect())
+                let of = Rc::clone(names);
+                ElementKey::Case(CaseName { of, case }, parts.collect())
             };
             cases.iter().enumerate().map(key).collect()
         }
@@ -78,9 +82,9 @@ fn keys_of(values: &Data) -> Vec<ElementKey> {
 }
 
 impl<'t> Walk<'t, '_, '_> {
-    /// Whether nothing asks for the elements of this `for-each` in a later tick.
+    /// Whether nothing asks for the elements of this `for-each` in a later tick; a swap does.
     fn is_stateless(&self, (instance, id): Key) -> bool {
-        self.scoped.state_of_elements[id] == ElementState::None
+        self.scoped.state_of_elements[id] == ElementState::None && !self.cells.keeps
             || self.frames[&instance].is_stateless()
     }
 

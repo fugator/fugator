@@ -19,8 +19,8 @@ pub(super) struct Sent<'a> {
     outputs: HashMap<&'a str, Node>,
     /// The outputs with a finding after which no rule says what the others give.
     unclear: HashSet<&'a str>,
-    /// The type of each message.
-    messages: Vec<Given>,
+    /// The type of each message, by the expression that is sent.
+    messages: Vec<(usize, Given)>,
 }
 
 impl Checker<'_, '_> {
@@ -99,7 +99,7 @@ impl Checker<'_, '_> {
         if matches!(goal, Goal::Own(_)) {
             return;
         }
-        self.sent.messages.push(of.given);
+        self.sent.messages.push((value, of.given));
         let main = matches!(goal, Goal::Main(_));
         let Some(target) = target_of(self.tree, id).filter(|_| main) else {
             return;
@@ -146,11 +146,18 @@ impl Checker<'_, '_> {
 
     /// The reason to stop where a message is a function.
     pub(super) fn functions_sent(&mut self) -> Option<&'static str> {
-        let messages = std::mem::take(&mut self.sent.messages);
-        let mut functions = messages.into_iter().filter(|&of| {
+        let messages = self.sent.messages.clone();
+        let mut functions = messages.into_iter().filter(|&(_, of)| {
             let of = self.now(of).any_type();
             of.is_some_and(|of| self.types.is_function(of))
         });
         functions.next().map(|_| FUNCTION_SENT)
+    }
+
+    /// The messages that are values on the GPU, by the expression that is sent.
+    pub(super) fn sent_from_the_gpu(&mut self) -> Vec<usize> {
+        let mut messages = std::mem::take(&mut self.sent.messages);
+        messages.retain(|&(_, of)| self.is_on_the_gpu(of));
+        messages.into_iter().map(|(value, _)| value).collect()
     }
 }

@@ -14,6 +14,7 @@ use super::{
 };
 use crate::check::{LARGE_TYPES, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::leaf::{self, Initial, Kind};
+use crate::module;
 use crate::part;
 use crate::read::{Bracket, Item};
 
@@ -257,9 +258,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 None => return self.unfitting(node, defop, &written),
             }
         };
-        if !self.starts.is_empty() || !self.fns.is_empty() {
-            self.name_of_defop(node, context);
-        }
+        self.name_of_defop(node, context);
         self.out.defops[defop].rests |= context.rests;
         self.out.roles[node] = Role::Call {
             defop,
@@ -362,6 +361,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.out.roles[node] = Role::Broken;
                     self.out.order.push(node);
                     self.out.findings.push(finding("E-FORM-03", line));
+                    self.conditions_unread(node);
                     Ok(())
                 }
                 Some(&Header::Lacks(part)) => Err(part),
@@ -521,13 +521,17 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         // The types of the signature name them, whatever is read of the bounds.
         let first = self.out.variables.len();
-        self.out
-            .variables
-            .extend(needs.into_iter().map(|needs| Variable {
-                definition: top,
-                needs,
-                bounded,
-            }));
+        self.out.variables.extend(
+            needs
+                .into_iter()
+                .zip(variables)
+                .map(|(needs, name)| Variable {
+                    name: name.to_string(),
+                    definition: top,
+                    needs,
+                    bounded,
+                }),
+        );
         let end = self.out.variables.len();
         let defop = self.out.defops.last_mut().expect("it is read");
         defop.variables = first..end;
@@ -570,7 +574,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.findings.push(finding("E-NAME-04", line));
         }
         if core {
-            self.core_names.insert(name);
+            // Two definitions of such a name (DEFOP-11, IFACE-13).
+            if !self.core_names.insert(name) {
+                self.unstated(FN_FINDINGS);
+            }
             return;
         }
         let (before, methods) = self.namings.entry(name).or_default();
@@ -630,6 +637,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             Item::Leaf(name) if leaf::kind(name) == Kind::Name => Some(name),
             _ => None,
         };
+        // The model does not write out a `|>` that stands for a type (DEFOP-31).
+        if self.tree.nodes()[node].chain().is_some() {
+            return Err(part::FAULT);
+        }
+        // A type whose prefix names no module of the program: MOD-23 reports it, or MOD-46 its `use`,
+        // or only the library knows it.
+        if named.is_some_and(module::is_prefixed) {
+            return Ok(Declared::Untyped);
+        }
         let initial = named.map(leaf::initial);
         if initial == Some(Initial::Unsaid) {
             return Err(LETTERS);

@@ -13,7 +13,7 @@ use crate::column::{Column, Data};
 use crate::part::FAULT;
 
 /// The context of `(entered?)` on the top level, among the contexts: it lies in no body.
-const OUTERMOST: Key = (usize::MAX, usize::MAX);
+pub(super) const OUTERMOST: Key = (usize::MAX, usize::MAX);
 
 impl Walk<'_, '_, '_> {
     /// Once the condition is computed, the state in the body is taken away where it holds.
@@ -46,22 +46,25 @@ impl Walk<'_, '_, '_> {
     }
 
     /// Once the condition is computed, in which lanes the body runs, and for `(entered?)` in it
-    /// whether its context was entered since the last run (ENTER-08).
+    /// whether its context was entered since the last run (ENTER-08). It runs once after a swap that
+    /// changed it (EVERY-16).
     pub(super) fn begin_every_when(
         &mut self,
         at: Key,
         condition: usize,
         branch: Option<usize>,
         active: &[bool],
-    ) -> bool {
+    ) -> Result<bool, &'static str> {
         let (instance, _) = at;
         let Some([holds, _]) = self.taken((instance, condition), active) else {
-            return false;
+            return Ok(false);
         };
         let held = self.cells.held(at, active);
-        let runs: Vec<bool> = (0..active.len())
+        let due: Vec<bool> = (0..active.len())
             .map(|lane| active[lane] && (holds[lane] || !held[lane]))
             .collect();
+        let mut runs = due.clone();
+        add(&mut runs, &self.cells.runs_after_a_swap(at, active)?);
         if runs.contains(&true) {
             let (branch, _) = self.context(instance, branch, None);
             let entries: Vec<u64> = match &branch {
@@ -90,9 +93,9 @@ impl Walk<'_, '_, '_> {
                 .collect();
             put(self.since.entry(at).or_default(), &since, active);
         }
-        self.add_up(at, active, &runs);
+        self.add_up(at, active, &due);
         add(self.runs.entry(at).or_default(), &runs);
-        true
+        Ok(true)
     }
 
     pub(super) fn needs_of_every_when(
@@ -172,6 +175,7 @@ impl Walk<'_, '_, '_> {
             (None, None) => vec![!self.cells.ran; active.len()],
         };
         self.asked = true;
+        self.cells.entered = true;
         Ok(Column::new(Data::Bool(entered), active))
     }
 }

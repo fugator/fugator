@@ -1,7 +1,7 @@
 //! A GPU whose every raster is compared with the CPU, texel by texel and to the bit.
 
 use fugator::Texels;
-use fugator::kernel::{Device, Kernel, Outside, Refusal, Traced};
+use fugator::kernel::{Device, Kernel, Outside, Refusal};
 
 use crate::gpu::Gpu;
 
@@ -89,18 +89,18 @@ impl Device for Compared {
         let (mut finite, mut subnormal, mut other) = (true, 0, 0);
         for first in (0..all).step_by(AT_ONCE) {
             let traced = kernel.trace(sides, outside, first..all.min(first + AT_ONCE));
-            finite &= !any(&traced, |x| !x.is_finite()).contains(&true);
-            let small = any(&traced, f32::is_subnormal);
+            finite &= !traced.not_finite.contains(&true);
+            let small = traced.subnormal;
             subnormal += small.iter().filter(|&&small| small).count();
-            let texels = traced.values.last().expect("a kernel has a step");
+            let texels = traced.texels;
             if let Some(given) = &given {
-                let pairs = bits(texels).into_iter().zip(&given[first..]);
+                let pairs = bits(&texels).into_iter().zip(&given[first..]);
                 let judged = pairs.zip(&small).filter(|&(_, &small)| !small);
                 other += judged.filter(|((cpu, gpu), _)| cpu != *gpu).count();
             }
             match &mut cpu {
-                None => cpu = Some(texels.clone()),
-                Some(cpu) => append(cpu, texels),
+                None => cpu = Some(texels),
+                Some(cpu) => append(cpu, &texels),
             }
         }
         match (finite, gpu.is_ok()) {
@@ -118,19 +118,6 @@ impl Device for Compared {
             false => Err(Refusal::NotFinite),
         }
     }
-}
-
-/// For each of these texels whether a `Float` that it needs is of this kind.
-fn any(traced: &Traced, of: impl Fn(f32) -> bool) -> Vec<bool> {
-    let mut found = vec![false; traced.needed[0].len()];
-    for (values, needed) in traced.values.iter().zip(&traced.needed) {
-        if let Texels::Float(values) = values {
-            for ((found, &x), &needed) in found.iter_mut().zip(values).zip(needed) {
-                *found |= needed && of(x);
-            }
-        }
-    }
-    found
 }
 
 fn bits(texels: &Texels) -> Vec<u32> {

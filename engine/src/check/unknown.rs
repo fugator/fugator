@@ -72,6 +72,74 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// The type of an argument, which it has from a name, comes to this parameter. In the model the
+    /// type of a name's use is open until the end, so an unknown argument beside it may come first.
+    pub(super) fn brings(&mut self, parameter: Type) {
+        if let Type::Var(v) = self.types.now(parameter) {
+            self.types.vars[v].brought = true;
+        }
+    }
+
+    /// The same for a value that goes into a function again and again: its type, for this use alone.
+    pub(super) fn brought(&mut self, value: Node) -> Node {
+        let Given::Typed(of) = value.given else {
+            return value;
+        };
+        // What goes from one such form into the next is one value.
+        let again = matches!(of, Type::Var(v) if self.types.vars[v].brought);
+        if again || !(value.named || value.applied) {
+            return value;
+        }
+        let Type::Var(v) = self.types.var(0) else {
+            unreachable!("a new variable")
+        };
+        self.types.vars[v].bound = Some(of);
+        self.types.vars[v].brought = true;
+        Node {
+            given: Given::Typed(Type::Var(v)),
+            ..value
+        }
+    }
+
+    /// Whether an argument of this type, of `+ - * /`, is unknown because the value of the call has
+    /// turned out so and nothing but a name has brought the argument.
+    pub(super) fn brought_to_unknown(&mut self, argument: Type, result: Type) -> bool {
+        let mut at = argument;
+        while let Type::Var(v) = at
+            && let Some(next) = self.types.vars[v].bound
+        {
+            if self.types.vars[v].brought && self.seen(result) == Type::Unknown {
+                self.apart_in_readings = true;
+                return self.reading == Reading::Least;
+            }
+            at = next;
+        }
+        false
+    }
+
+    /// Where one of these types is unknown and the other one that of such a parameter or value,
+    /// that one is unknown in [`Reading::Least`].
+    pub(super) fn brought_beside_unknown(&mut self, a: Type, b: Type) {
+        let mut at = match (self.seen(a), self.seen(b)) {
+            (Type::Unknown, of) if of != Type::Unknown => b,
+            (of, Type::Unknown) if of != Type::Unknown => a,
+            _ => return,
+        };
+        while let Type::Var(v) = at
+            && let Some(next) = self.types.vars[v].bound
+        {
+            if self.types.vars[v].brought {
+                self.apart_in_readings = true;
+                if self.reading == Reading::Least {
+                    self.meet_unknown(next);
+                    self.types.vars[v].bound = Some(Type::Unknown);
+                    return;
+                }
+            }
+            at = next;
+        }
+    }
+
     /// Where one of two values that meet has a finding and the other one is unknown, the finding may
     /// not stay if it is on a number that nothing has fixed ([`Checker::named_unknown`]).
     pub(super) fn meet_flawed(&mut self, a: Given, b: Given) {
@@ -128,6 +196,14 @@ impl Checker<'_, '_> {
                 }
             }
         }
+    }
+
+    /// Whether a `cycle` with an argument that turned out unknown is not checked (TYPE-07). What it
+    /// gives is a `Float` whatever its arguments are, and the other argument still has to fit
+    /// (TIME-12); this counts in [`Reading::Most`].
+    pub(super) fn cycle_is_unknown(&mut self) -> bool {
+        self.apart_in_readings = true;
+        self.reading == Reading::Least
     }
 
     /// What a call of the value of a name gives. Where that is of the unknown type, the type that
