@@ -1292,11 +1292,24 @@ def type_do(node, t):
 def type_if(node, t):
     """IF-04: the condition is a Bool; TYPE-04: the branches get their type together, the one the if has."""
     condition, then, otherwise = node.items[1:]
+    if goes_on(otherwise):
+        return type_cond(node, t)
     condition_type(type_of(condition, t), condition, 'die Bedingung des if', t)
     got, other = type_of(then, t), type_of(otherwise, t)
     if not t.expect(got, other, otherwise, 'die Zweige des if'):
         return ANY                                        # only that, and not also that the if does not fit its place (TYPE-25)
     return no_function(got, node, t)
+
+
+def type_cond(node, t):
+    """COND-06: the cases of a cond get their type together, like the branches of a match; the ifs it stands for all have it."""
+    result, fit = t.var(node.line), True
+    for step in stairs_of(node):
+        condition_type(type_of(step.items[1], t), step.items[1], 'die Bedingung eines Falls', t)
+        t.types[step.path] = result
+    for value in values_of(node):
+        fit = t.expect(result, type_of(value, t), value, 'die Fälle des cond') and fit
+    return no_function(result, node, t) if fit else ANY   # where the cases do not fit, only that (TYPE-25)
 
 
 def condition_type(got, node, what, t):

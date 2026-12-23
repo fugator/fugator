@@ -378,7 +378,13 @@ def modules_read(text, trees):
     return out
 
 
-PROGRAMS.append(modules_read)
+def modules_anew(trees, out, now):
+    """What the reader found about the modules holds for the program written anew; a word stands at its new place."""
+    out.modules = replace(trees.modules, forced=[(code, now[place], word, m) for code, place, word, m in trees.modules.forced])
+
+
+PROGRAMS.insert(0, modules_read)      # first: what else the reader does, it does to one program (10-reading)
+ANEW.append(modules_anew)
 ```
 
 Hat der Text keine Trennzeile, ist er ein Modul, und der Leser gibt seine Bäume, wie sie sind. Ebenso, wenn der Text kein Block ist: Dann ist `;; ---` ein Kommentar wie jeder andere ([[READ-02]]):

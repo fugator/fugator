@@ -68,7 +68,7 @@ def arises(trees, top, place):
     every-when or of a reset-when?"""
     here = node_at(trees, top)
     for k in place[len(top):]:
-        if is_call(here) and here.items[0].text in CONTEXTS and k >= 2:
+        if is_call(here) and here.items[0].text in CONTEXTS and k >= 2 and not goes_on(here.items[k]):
             return True
         here = here.items[k]
     return False

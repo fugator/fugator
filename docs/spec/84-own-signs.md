@@ -79,13 +79,6 @@ def called(node, steps, pipes):
     return value
 
 
-def places(node, path):
-    """(the place of each part of the tree as it was read, its place now)."""
-    yield node.path, path
-    for i, item in enumerate(getattr(node, 'items', ())):
-        yield from places(item, path + (i,))
-
-
 def signs_read(text, trees):
     """The program with a name for each own sign and with the calls of them."""
     types = {d.items[1].text for d in definitions(trees, 'defrecord', 'defenum')}    # also of one that is not written as it must be (FIND-11)
@@ -100,16 +93,8 @@ def signs_read(text, trees):
         notes = typing(gather(named)).facts.notes
         if 'own-calls' not in notes:
             return named
-        named = with_names(named, notes['own-calls'], {n.path: whole for n, whole in notes.get('pipes', [])})
-
-
-def with_names(trees, calls, pipes):
-    """The program with these calls written with the names of their own signs, each part at its new place."""
-    written = [called(tree, calls, pipes) for tree in trees]
-    now = dict(pair for k, tree in enumerate(written) for pair in places(tree, (k,)))
-    out = Program(placed(tree, (k,)) for k, tree in enumerate(written))
-    out.modules = replace(trees.modules, forced=[(code, now[place], word, m) for code, place, word, m in trees.modules.forced])
-    return out
+        steps, pipes = notes['own-calls'], {n.path: whole for n, whole in notes.get('pipes', [])}
+        named = written_anew(named, [called(tree, steps, pipes) for tree in named])
 
 
 PROGRAMS.append(signs_read)

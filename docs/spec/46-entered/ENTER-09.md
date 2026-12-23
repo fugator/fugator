@@ -90,11 +90,14 @@ Der Prüfer geht vom Startwert jedes `prev` zum `(entered?)` hinunter. Führt de
 BRANCHES = []    # functions(node, k, facts) -> True where item k of a call of a later chapter's form is a branch (chapters 58, 62, 63)
 
 
-def branch_between(start, node, facts):
-    """Does the way from this expression down to the node go into a branch of an if, or of a form in BRANCHES?"""
+def branch_between(start, node, facts, stairs=False):
+    """Does the way from this expression down to the node go into a branch of an if, or of a form in BRANCHES? The if of
+    a later case of a cond lies in none, for (entered?) reads there what it reads around the cond (COND-03); with
+    stairs it does, as in the ifs the cond stands for (COND-04)."""
     here = start
     for k in node.path[len(start.path):]:
-        if is_call(here) and (k >= 2 and here.items[0].text == 'if' or any(branches(here, k, facts) for branches in BRANCHES)):
+        if is_call(here) and (k >= 2 and here.items[0].text == 'if' and (stairs or not goes_on(here.items[k]))
+                              or any(branches(here, k, facts) for branches in BRANCHES)):
             return True
         here = here.items[k]
     return False

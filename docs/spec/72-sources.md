@@ -207,7 +207,7 @@ def by_itself(node, facts):
 def mirrored(node):
     """The same tree on lines no other has, below zero."""
     if isinstance(node, Atom):
-        return Atom(node.text, -node.line)
+        return type(node)(node.text, -node.line)
     return Seq(node.open, tuple(mirrored(item) for item in node.items), -node.line)
 
 

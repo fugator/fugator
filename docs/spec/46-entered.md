@@ -9,6 +9,7 @@ needs:
   - "[[20-expressions]]"
   - "[[30-names]]"
   - "[[35-if]]"
+  - "[[36-cond]]"
   - "[[40-state]]"
   - "[[42-reset-when]]"
   - "[[44-every-when]]"
