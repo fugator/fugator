@@ -1,5 +1,5 @@
-# Scratch, never to be merged: engine/gpu/ of the branch of #392 on Linux and Windows, as engine-gpu.yml runs it, and
-# random programs beside it.
+# Scratch, never to be merged: engine/gpu/ of PR 533 (#531), which holds PR 520, on Linux and Windows, as engine-gpu.yml
+# runs it, random programs beside it, and on Windows a Direct3D 12 device that is really removed.
 name: gpu-probe
 on:
   push:
@@ -9,13 +9,15 @@ permissions:
 defaults:
   run:
     shell: bash
+env:
+  REF: 68a6414b9ebf42c492b5790eb16c5be832c8e18c
 jobs:
   programs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 52896327f94bd24356e6e83b897fdf6c040c4042
+          ref: ${{ env.REF }}
           fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
@@ -30,41 +32,76 @@ jobs:
           path: programs.jsonl
           retention-days: 3
   gpu:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        what: [test, random]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.REF }}
+          path: branch
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers
+      - run: cd branch/engine && rustup toolchain install && rustc -vV
+      - if: matrix.what == 'test'
+        run: |
+          cd branch/engine/gpu
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --release --locked -- --nocapture
+          cd .. && cargo test --locked --test commands_on_a_device --test kernel --test pools_on_a_device
+      - if: matrix.what == 'random'
+        run: |
+          gzip -dc probe/random.jsonl.gz > "$RUNNER_TEMP/random.jsonl"
+          cd branch/engine/gpu
+          cargo run --release --locked --bin compare -- "$RUNNER_TEMP/random.jsonl"
+  compared:
     needs: programs
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        what: [compare, whole]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
         with:
-          ref: 52896327f94bd24356e6e83b897fdf6c040c4042
-          path: branch
+          ref: ${{ env.REF }}
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers
-      - run: cd branch/engine && rustup toolchain install && rustc -vV
+      - run: cd engine && rustup toolchain install
       - uses: actions/download-artifact@v8
         with:
           name: programs
           path: ${{ runner.temp }}
-      - if: matrix.what == 'compare'
-        run: |
-          cd branch/engine/gpu
-          cargo clippy --all-targets --locked -- -D warnings
-          cargo test --release --locked -- --nocapture
+      - run: |
+          cd engine/gpu
           cargo run --release --locked --bin compare -- "$RUNNER_TEMP/programs.jsonl"
-      - if: matrix.what == 'whole'
+  lost:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.REF }}
+          path: branch
+      - run: cd branch/engine && rustup toolchain install
+      - name: Build with a wgpu-hal that loses its device
         env:
           PYTHONUTF8: '1'
         run: |
-          for seed in 101 102 103 104 105 106 107 108; do
-            python probe/gen5.py $seed 2500 .02 | python probe/asjson.py > "$RUNNER_TEMP/$seed.jsonl"
-          done
-          cat "$RUNNER_TEMP"/10?.jsonl > "$RUNNER_TEMP/whole.jsonl"
-          wc -l "$RUNNER_TEMP/whole.jsonl"
+          (cd branch/engine/gpu && cargo fetch --locked)
+          registry=$(cygpath -u "${CARGO_HOME:-$USERPROFILE/.cargo}")/registry/src
+          cp -r "$registry"/*/wgpu-hal-31.0.1 hal
+          python probe/patch_dx12.py hal
+          hal=$(cygpath -m "$PWD/hal")
           cd branch/engine/gpu
-          cargo run --release --locked --bin compare -- "$RUNNER_TEMP/whole.jsonl"
+          cargo build --release --bins --config "patch.crates-io.wgpu-hal.path=\"$hal\""
+      - run: |
+          gzip -dc probe/some.jsonl.gz > some.jsonl
+          bash probe/lost.sh branch/engine/target/gpu/release some.jsonl
