@@ -162,7 +162,7 @@ Ebenso, wo ein `let` oder ein Parameter den Namen der Form bindet ([[LET-08]]):
 ```fuga clean value=2
 (module haupt)
 (use pult)
-(let [stored (fn [x] (+ (x) 1))] (stored eins))
+(let [n 1 stored (fn [x] (+ (x) n))] (stored eins))
 ;; ---
 (module pult)
 (defop eins [] -> Int 1)
@@ -171,7 +171,7 @@ Ebenso, wo ein `let` oder ein Parameter den Namen der Form bindet ([[LET-08]]):
 ```fuga clean value=2
 (module haupt)
 (use pult)
-(let [f (fn [stored] (stored eins))] (f (fn [x] (+ (x) 1))))
+(let [f (fn [n stored] (stored eins))] (f 1 (fn [x] (+ (x) 1))))
 ;; ---
 (module pult)
 (defop eins [] -> Int 1)
@@ -180,8 +180,8 @@ Ebenso, wo ein `let` oder ein Parameter den Namen der Form bindet ([[LET-08]]):
 ```fuga clean value=2
 (module haupt)
 (use pult)
-(defop f [(stored (Fn [(Fn [] Int)] Int))] -> Int (stored eins))
-(f (fn [x] (+ (x) 1)))
+(defop f [(n Int) (stored (Fn [(Fn [] Int)] Int))] -> Int (stored eins))
+(f 1 (fn [x] (+ (x) 1)))
 ;; ---
 (module pult)
 (defop eins [] -> Int 1)
