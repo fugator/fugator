@@ -544,6 +544,8 @@ src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
                       with errors, for the tools that show or change a text
 src/edit/             writes a gesture of the graph into the text, below
+src/graph/            the graph of a text, only to look at: its nodes and wires, where they lie, and
+                      the page, the picture and the data of it, below
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
                       tests/shared/ programs that the tests of gpu/ use too
@@ -757,8 +759,8 @@ wires and places as data. Without it the page goes to standard output.
   `match`, is a frame around the nodes in it, and what it takes from outside comes in at its upper edge.
   A `prev` gets the value of the tick before by a dashed wire that leads back up.
 - Of a block with several modules or versions it draws each by itself, one under the other.
-- Two reasons can make an expression stand as its text in one node: it lies more than 80 deep in others,
-  or its form is a declaration, which is no program.
+- An expression stands as its text in one node where it lies more than 80 deep in others, and so does a
+  definition where an expression belongs.
 
 ## Where a new part of the language goes
 
