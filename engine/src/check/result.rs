@@ -151,6 +151,7 @@ impl Checker<'_, '_> {
         let of = |node: usize| Some(self.types.now(self.typ(node)) != UNIT);
         self.kinds = scope::kinds(self.tree, self.scoped, of);
         self.each_by_kind();
+        self.over_a_seq();
     }
 
     fn what_counts(&self) -> Counts {

@@ -17,7 +17,7 @@ const TYPE_HEADS: [&str; 9] = [
 const OF_A_POOL: [&str; 4] = [":capacity", ":init", ":domain", ":overflow"];
 
 /// The arguments of a call, and its options, each with the leaf of its keyword and its value.
-type Parts = (Vec<usize>, Vec<(usize, usize)>);
+pub(crate) type Parts = (Vec<usize>, Vec<(usize, usize)>);
 
 /// The kinds a collection can have (COLL-06, COLL-07), as far as the text shows them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,6 +128,27 @@ pub(crate) fn kinds(
     of
 }
 
+impl Tree<'_> {
+    /// The arguments up to the first keyword, and the options from there on. None where one has no value or
+    /// stands twice (DEFOP-34).
+    pub(crate) fn options_apart(&self, given: &[usize]) -> Option<Parts> {
+        let first = given.iter().position(|&k| self.keyword(k).is_some());
+        let (args, rest) = given.split_at(first.unwrap_or(given.len()));
+        let mut options: Vec<(usize, usize)> = Vec::new();
+        for pair in rest.chunks(2) {
+            let &[word, value] = pair else {
+                return None;
+            };
+            let text = self.keyword(word)?;
+            if options.iter().any(|&(other, _)| self.leaf(other) == Some(text)) {
+                return None;
+            }
+            options.push((word, value));
+        }
+        Some((args.to_vec(), options))
+    }
+}
+
 impl<'t, 'a> Walk<'t, 'a> {
     /// `[a b c]` or `(list a b c)` (COLL-05). In the call every keyword is a value, as it takes any
     /// number of arguments (DEFOP-26).
@@ -160,7 +181,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 _ => self.list(node, given, context),
             };
         }
-        let parts = self.options_apart(given);
+        let parts = self.tree.options_apart(given);
         let Some(of) = Operation::of(head) else {
             return self.pool(node, given, parts, context);
         };
@@ -200,25 +221,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.site(node, context);
         }
         self.children(node, &args, context);
-    }
-
-    /// The arguments up to the first keyword, and the options from there on. None where one has no value or
-    /// stands twice (DEFOP-34).
-    pub(super) fn options_apart(&self, given: &[usize]) -> Option<Parts> {
-        let first = given.iter().position(|&k| self.keyword(k).is_some());
-        let (args, rest) = given.split_at(first.unwrap_or(given.len()));
-        let mut options: Vec<(usize, usize)> = Vec::new();
-        for pair in rest.chunks(2) {
-            let &[word, value] = pair else {
-                return None;
-            };
-            let text = self.keyword(word)?;
-            if options.iter().any(|&(other, _)| self.leaf(other) == Some(text)) {
-                return None;
-            }
-            options.push((word, value));
-        }
-        Some((args.to_vec(), options))
     }
 
     /// Whether the argument of a `list` or a `pool` is written as a type: a name with a capital letter first

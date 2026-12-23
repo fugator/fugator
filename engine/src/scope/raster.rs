@@ -81,7 +81,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     ) {
         // Any other number of arguments, and any other option, the types say (box
         // `raster-signatures`).
-        let Some((args, options)) = self.options_apart(&children[1..]) else {
+        let Some((args, options)) = self.tree.options_apart(&children[1..]) else {
             return self.nobody_knows(node, SIGNATURES);
         };
         if let ("texel" | "sample", &[raster, place]) = (head, &args[..])

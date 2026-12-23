@@ -38,6 +38,7 @@
 
 mod collections;
 mod each;
+mod following;
 mod function;
 mod interface;
 mod matching;

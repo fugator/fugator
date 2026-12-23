@@ -12,10 +12,6 @@ use crate::leaf;
 use crate::effect::SIGNATURES;
 use crate::scope::{Declared, Kinds, Role};
 
-/// The reason to stop where a collection comes out of a call or lies in a value, and may be a `Seq`: the
-/// engine does not follow one there (COLL-69).
-const FOLLOWED: &str = "a Seq that a function passes on";
-
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
 /// `64-collections`).
 const DOMAINS: &str = "pool-domains";
@@ -171,7 +167,14 @@ impl Checker<'_, '_> {
                 .map(|(&(_, k), of)| of.or_else(|| self.kind_by_type(k)))
                 .collect();
             if key.is_some() {
-                self.at_a_key(id, first, shown[0], known[0]);
+                match known[0] {
+                    Some(Kinds::POOL) => self.found_there("E-SAMMLUNG-03", line),
+                    // GPU-26 asks what the text shows.
+                    Some(Kinds::GPU_POOL) if shown[0].is_some() => {
+                        self.found_there("E-GPU-01", line);
+                    }
+                    _ => {}
+                }
             }
             let count = |of: &[Option<Kinds>], kind: Kinds| {
                 of.iter().filter(|&&of| of == Some(kind)).count()
@@ -328,21 +331,6 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// A `:key` over a collection that has identities of its own, or none.
-    fn at_a_key(&mut self, id: usize, first: usize, shown: Option<Kinds>, known: Option<Kinds>) {
-        let line = self.line(id);
-        match known {
-            Some(Kinds::SEQ) => self.found_there("E-SAMMLUNG-06", line),
-            Some(Kinds::POOL) => self.found_there("E-SAMMLUNG-03", line),
-            // GPU-26 asks what the text shows.
-            Some(Kinds::GPU_POOL) if shown.is_some() => self.found_there("E-GPU-01", line),
-            _ => {}
-        }
-        if shown.is_none() && self.has_a_seq() && !self.is_a_path(first) {
-            self.unstated.get_or_insert(FOLLOWED);
-        }
-    }
-
     /// The kind of a collection that the text does not show, as far as its type says it. A `Seq` has the
     /// type of a list (COLL-06).
     fn kind_by_type(&mut self, collection: usize) -> Option<Kinds> {
@@ -374,14 +362,6 @@ impl Checker<'_, '_> {
     pub(super) fn lies_on_the_gpu(&self, pool: usize) -> Option<bool> {
         let side = self.kinds[pool].only().or_else(|| self.side_of_all_pools());
         side.map(|side| side == Kinds::GPU_POOL)
-    }
-
-    /// Whether the program forms a `Seq`.
-    fn has_a_seq(&self) -> bool {
-        self.scoped.roles.iter().any(|role| {
-            matches!(role, Role::Operation { of, .. }
-                if matches!(of, Operation::Range | Operation::Bounded))
-        })
     }
 
     /// The length of each collection that is fixed before the program runs (COLL-66 to COLL-68).

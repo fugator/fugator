@@ -169,7 +169,7 @@ pub(crate) struct Defop {
     /// The leaf of each parameter.
     pub(crate) params: Vec<usize>,
     /// The keyword of each named parameter, which are the last of the parameters.
-    pub(super) named: Vec<String>,
+    pub(crate) named: Vec<String>,
     /// For each parameter, what stands for a missing argument (DEFOP-30, DEFOP-33).
     pub(crate) defaults: Vec<Option<usize>>,
     pub(crate) types: Vec<Declared>,

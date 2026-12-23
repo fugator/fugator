@@ -1,0 +1,747 @@
+//! Where a `Seq` arrives (COLL-69, COLL-70): the way of each value through the names, the forms and the calls
+//! of a program, followed until what the functions give no longer changes. A `Seq` has the type of a list
+//! (COLL-06), so the types do not show one. What is wrong over one is found at the call that passes it on.
+//!
+//! What a method gets or gives nobody follows, nor a function that a call of itself makes anew each time:
+//! where a `Seq` could arrive on such a way, the model is not determined (box `fn-flow` of `50-fn`).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+
+use super::Checker;
+use crate::collection::Operation;
+use crate::part::FAULT;
+use crate::read::{Item, Tree};
+use crate::scope::{Kinds, Role, Scoped};
+
+/// The box of the model at what it does not follow.
+const FLOW: &str = "fn-flow";
+
+/// The reason to stop where following the values takes more than the engine spends on it.
+const FOLLOWED: &str = "a Seq that a function passes on";
+
+/// How many expressions the engine follows, each on each of its ways, and how deep in one another: one takes
+/// a few hundred bytes of the stack.
+const MOST_FOLLOWED: usize = 2_000_000;
+const DEEPEST_FOLLOWED: usize = 400;
+
+/// How many calls the model follows, how many of them open, how many functions a value can be, how often
+/// functions of one place lie in each other, and how many lists.
+const MOST_CALLS: usize = 20_000;
+const MOST_OPEN: usize = 40;
+const MOST_FUNCTIONS: usize = 20;
+const MOST_NESTED: usize = 5;
+const MOST_LISTS: usize = 10;
+
+/// What a value is, as far as a `Seq` goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct Is(u8);
+
+impl Is {
+    /// Not known here: a parameter where no call is followed.
+    const UNSEEN: Is = Is(0);
+    const NONE: Is = Is(1);
+    const SEQ: Is = Is(2);
+    /// Nobody follows it.
+    const LOST: Is = Is(4);
+
+    fn holds(self, of: Is) -> bool {
+        self.0 & of.0 != 0
+    }
+}
+
+/// The calls through which one comes to a place, by its number among [`Following::ways`]; the first is none.
+type Way = usize;
+
+/// A function that a value can be: its `fn` or `defop`, and the number of the names around it. None is one that
+/// nobody follows.
+type Function = Option<(usize, usize)>;
+
+/// What the checker derives of a value.
+#[derive(Clone, Debug, Default)]
+struct Shape {
+    is: Is,
+    /// What its elements are, where one of them can be a collection or a function.
+    inside: Option<Rc<Shape>>,
+    functions: BTreeSet<Function>,
+    /// For each `Seq` that it can be, the first call that passes it on to where it is now.
+    passed: BTreeSet<Option<Way>>,
+}
+
+/// Two are the same whichever calls pass them on.
+impl PartialEq for Shape {
+    fn eq(&self, other: &Shape) -> bool {
+        self.is == other.is && self.functions == other.functions && self.inside == other.inside
+    }
+}
+
+impl Eq for Shape {}
+
+impl Hash for Shape {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self.is, &self.functions, &self.inside).hash(state);
+    }
+}
+
+impl Shape {
+    fn of(is: Is) -> Shape {
+        Shape {
+            is,
+            ..Shape::default()
+        }
+    }
+
+    fn list(inside: Shape) -> Shape {
+        Shape {
+            is: Is::NONE,
+            inside: Some(Rc::new(inside)),
+            ..Shape::default()
+        }
+    }
+
+    fn function(function: Function) -> Shape {
+        Shape {
+            is: Is::NONE,
+            functions: BTreeSet::from([function]),
+            ..Shape::default()
+        }
+    }
+
+    /// What a value is that is one of these.
+    fn one_of<'s>(shapes: impl IntoIterator<Item = &'s Shape>) -> Shape {
+        let mut one = Shape::default();
+        let mut insides: Vec<&Shape> = Vec::new();
+        for shape in shapes {
+            one.is.0 |= shape.is.0;
+            one.functions.extend(&shape.functions);
+            one.passed.extend(&shape.passed);
+            insides.extend(shape.inside.as_deref());
+        }
+        if one.functions.len() > MOST_FUNCTIONS || one.functions.contains(&None) {
+            one.functions = BTreeSet::from([None]);
+        }
+        // Lists lie in each other no deeper than `cut` leaves them.
+        one.inside = (!insides.is_empty()).then(|| Rc::new(Shape::one_of(insides)));
+        one
+    }
+
+    /// The same where each `Seq` in it that the call `before` passed on is passed on by `now`.
+    fn handed(&self, before: Option<Way>, now: Option<Way>) -> Shape {
+        let passed = self.passed.iter();
+        Shape {
+            is: self.is,
+            inside: self.inside.as_ref().map(|of| Rc::new(of.handed(before, now))),
+            functions: self.functions.clone(),
+            passed: passed.map(|&way| if way == before { now } else { way }).collect(),
+        }
+    }
+
+    /// Whether it can bring a `Seq` to where nobody follows it: as itself, as an element or in a function.
+    fn may_carry(&self) -> bool {
+        self.is.holds(Is(Is::SEQ.0 | Is::LOST.0))
+            || !self.functions.is_empty()
+            || self.inside.as_ref().is_some_and(|of| of.may_carry())
+    }
+
+    /// The same as so many lists in each other: with an error of the types a list can lie in itself without
+    /// end.
+    fn cut(self, lists: usize) -> Shape {
+        let Some(inside) = self.inside else {
+            return self;
+        };
+        let inside = match lists > 1 {
+            true => Rc::unwrap_or_clone(inside).cut(lists - 1),
+            false => Shape::of(Is::LOST),
+        };
+        Shape {
+            inside: Some(Rc::new(inside)),
+            ..self
+        }
+    }
+
+    /// What an element of this collection is.
+    fn element(&self) -> Shape {
+        match &self.inside {
+            Some(inside) => (**inside).clone(),
+            None => Shape::of(Is(self.is.0 & Is::NONE.0)),
+        }
+    }
+
+    /// Which calls pass on what is in it, list by list.
+    fn passes(&self) -> Vec<BTreeSet<Option<Way>>> {
+        let within = std::iter::successors(Some(self), |of| of.inside.as_deref());
+        within.map(|of| of.passed.clone()).collect()
+    }
+}
+
+/// What the names around a place are, by their bindings.
+type Names = Rc<BTreeMap<usize, Shape>>;
+
+/// The names around a function, with the calls that pass on what they are.
+type Around = Vec<(usize, Shape, Vec<BTreeSet<Option<Way>>>)>;
+
+/// A function with what its names are, and the way to its call.
+type Called = ((usize, Names), Way);
+
+/// An argument of a call: by its position, or by its word.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place<'a> {
+    Position(usize),
+    Word(&'a str),
+}
+
+struct Following<'c, 'a> {
+    tree: &'c Tree<'a>,
+    scoped: &'c Scoped,
+    /// Which `for-each` give no collection.
+    units: HashSet<usize>,
+    /// The bindings, by their expressions or the leaves that stand for them.
+    bound: HashMap<usize, usize>,
+    /// The ways: each the one before, and its last call.
+    ways: Vec<(Way, usize)>,
+    numbers: HashMap<(Way, usize), Way>,
+    /// What arrives at each expression, on each way to it.
+    at: HashMap<usize, BTreeMap<Way, Shape>>,
+    /// What each function gives for these names, as far as it is known by now.
+    gives: HashMap<Called, Shape>,
+    /// The functions that call themselves, and hand on another one each time.
+    endless: BTreeSet<usize>,
+    around: Vec<Names>,
+    numbered: HashMap<Around, usize>,
+    depths: HashMap<(usize, usize), usize>,
+    /// The calls that the walk is in.
+    open: Vec<Called>,
+    calls: usize,
+    /// Something was given to a function that nobody follows.
+    is_gone: bool,
+    followed: usize,
+    nested: usize,
+    /// It takes too much to follow them all.
+    is_large: bool,
+    /// Something in which the model follows no `Seq`, although a rule says that one arrives.
+    has_a_fault: bool,
+}
+
+impl<'c, 'a> Following<'c, 'a> {
+    fn new(tree: &'c Tree<'a>, scoped: &'c Scoped, units: HashSet<usize>) -> Following<'c, 'a> {
+        let bound = scoped.bindings.iter().enumerate();
+        Following {
+            tree,
+            scoped,
+            units,
+            bound: bound.map(|(k, of)| (of.expression, k)).collect(),
+            ways: vec![(0, 0)],
+            numbers: HashMap::new(),
+            at: HashMap::new(),
+            gives: HashMap::new(),
+            endless: BTreeSet::new(),
+            around: vec![Names::default()],
+            numbered: HashMap::new(),
+            depths: HashMap::new(),
+            open: Vec::new(),
+            calls: 0,
+            is_gone: false,
+            followed: 0,
+            nested: 0,
+            is_large: false,
+            has_a_fault: false,
+        }
+    }
+
+    /// Follows every value, over and over until what the functions give no longer changes.
+    fn through(&mut self) {
+        loop {
+            let before = (self.gives.clone(), self.endless.clone());
+            self.at.clear();
+            self.open.clear();
+            self.is_gone = false;
+            for &top in self.tree.tops() {
+                self.follow(top, &Names::default(), 0);
+            }
+            if self.is_large || before == (self.gives.clone(), self.endless.clone()) {
+                return;
+            }
+        }
+    }
+
+    /// What arrives at an expression with these names around it, on this way.
+    fn follow(&mut self, node: usize, names: &Names, way: Way) -> Shape {
+        self.followed += 1;
+        self.is_large |= self.followed > MOST_FOLLOWED || self.nested > DEEPEST_FOLLOWED;
+        if self.is_large {
+            return Shape::default();
+        }
+        self.nested += 1;
+        let shape = self.shape(node, names, way).cut(MOST_LISTS);
+        self.nested -= 1;
+        let arrives = self.at.entry(node).or_default().entry(way);
+        let arrives = arrives.or_default();
+        *arrives = Shape::one_of([&*arrives, &shape]);
+        arrives.clone()
+    }
+
+    fn each(&mut self, nodes: &[usize], names: &Names, way: Way) -> Vec<Shape> {
+        nodes.iter().map(|&k| self.follow(k, names, way)).collect()
+    }
+
+    /// What the last of these expressions gives.
+    fn last(&mut self, nodes: &[usize], names: &Names, way: Way) -> Shape {
+        self.each(nodes, names, way).pop().unwrap_or_default()
+    }
+
+    fn shape(&mut self, node: usize, names: &Names, way: Way) -> Shape {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let children = match &tree.nodes()[node].item {
+            Item::Leaf(_) => return self.name(node, names),
+            Item::Seq { children, .. } => children,
+        };
+        let Some(items) = tree.call_of(node).filter(|items| tree.leaf(items[0]).is_some()) else {
+            let items = self.each(children, names, way);
+            return Shape::list(Shape::one_of(&items));
+        };
+        match &scoped.roles[node] {
+            Role::Body { bound, body } => {
+                let mut names = names.clone();
+                for &expression in bound {
+                    let of = self.follow(expression, &names, way);
+                    self.bind(&mut names, expression, of);
+                }
+                self.last(body, &names, way)
+            }
+            Role::Fn { body, .. } => {
+                self.each(body, names, way);
+                self.function(node, names)
+            }
+            Role::Defop(defop) => {
+                let of = &scoped.defops[*defop];
+                for default in of.defaults.iter().flatten() {
+                    self.follow(*default, names, way);
+                }
+                self.each(&of.body, names, way);
+                Shape::of(Is::NONE)
+            }
+            Role::ForEach { .. } => self.elements(node, names, way),
+            Role::Match { value, branches } | Role::Fade { value, branches, .. } => {
+                let whole = self.follow(*value, names, way);
+                let mut given = Vec::new();
+                for &branch in branches {
+                    let Role::Branch {
+                        pattern,
+                        expression,
+                        ..
+                    } = scoped.roles[branch]
+                    else {
+                        continue;
+                    };
+                    let mut names = names.clone();
+                    // A name as the whole pattern is the value itself (MATCH-02).
+                    self.bind(&mut names, pattern, whole.clone());
+                    given.push(self.follow(expression, &names, way));
+                }
+                Shape::one_of(&given)
+            }
+            Role::Apply(_) | Role::Call { .. } | Role::Record { .. } | Role::Case { .. } => {
+                let args = self.each(&items[1..], names, way);
+                let Some((positional, options)) = tree.options_apart(&items[1..]) else {
+                    return Shape::default(); // DEFOP-34
+                };
+                let of = |k: usize| args[items[1..].iter().position(|&of| of == k).expect("an argument")].clone();
+                let mut given: Vec<(Place<'a>, Shape)> = positional
+                    .iter()
+                    .enumerate()
+                    .map(|(at, &k)| (Place::Position(at), of(k)))
+                    .collect();
+                for (word, value) in options {
+                    let word = tree.leaf(word).expect("a keyword");
+                    given.push((Place::Word(word), of(value)));
+                }
+                let called = match scoped.roles[node] {
+                    Role::Apply(used) => self.used(used, names),
+                    Role::Call { defop, .. } => self.operator(defop),
+                    _ => Shape::default(),
+                };
+                self.call(&called, &given, (node, way), true)
+            }
+            role => {
+                let given = self.each(&items[1..], names, way);
+                self.of_a_form(node, role, &given, way)
+            }
+        }
+    }
+
+    /// What a form or an operator of the language gives.
+    fn of_a_form(&mut self, node: usize, role: &Role, given: &[Shape], way: Way) -> Shape {
+        match (role, self.tree.head(node)) {
+            (Role::If { .. }, Some("if")) => Shape::one_of(&given[1..]),
+            (Role::ResetWhen { .. }, _) => given.last().cloned().unwrap_or_default(),
+            (Role::EveryWhen { .. }, head) => {
+                let of = given.last().cloned().unwrap_or_default();
+                // An `every` is an `every-when` (REWRITE-02), but the model follows nothing through it.
+                self.has_a_fault |= head == Some("every") && of.may_carry();
+                of
+            }
+            (Role::Prev { delay: None, .. }, _) => Shape::of(Is::NONE), // COLL-08
+            (Role::Operation { of, .. }, _) => self.operation(*of, given, (node, way)),
+            (
+                Role::Miscalled {
+                    gives: crate::scope::Given::Of(of),
+                    ..
+                },
+                _,
+            ) => self.operation(*of, given, (node, way)),
+            (Role::List(_), _) => {
+                // The model does not see that `(list a)` is `[a]` (COLL-05).
+                self.has_a_fault |= given.iter().any(Shape::may_carry);
+                Shape::list(Shape::one_of(given))
+            }
+            // Another delegate gets elements of the collections beside it.
+            _ => self.elements_given(given, (node, way)),
+        }
+    }
+
+    /// What an operation over collections gives, and what its delegates get from it.
+    fn operation(&mut self, of: Operation, given: &[Shape], at: (usize, Way)) -> Shape {
+        let first = given.first().cloned().unwrap_or_else(|| Shape::of(Is::NONE));
+        if matches!(of, Operation::Range | Operation::Bounded) {
+            return Shape {
+                is: Is::SEQ,
+                inside: first.inside,
+                functions: BTreeSet::new(),
+                passed: BTreeSet::from([None]),
+            };
+        }
+        let delegates = of.delegates();
+        if !delegates.is_empty() && delegates.iter().all(|&k| k < given.len()) {
+            // What the delegate gets first is the start value, and then what it gives.
+            let mut state = first;
+            loop {
+                let before = state;
+                let args = [
+                    (Place::Position(0), before.clone()),
+                    (Place::Position(1), given[1].element()),
+                ];
+                let steps: Vec<Shape> = delegates
+                    .iter()
+                    .map(|&k| self.call(&given[k], &args, at, false))
+                    .collect();
+                state = Shape::one_of([&before, &steps[0]]);
+                if before == state || self.is_large {
+                    break;
+                }
+            }
+            return match of {
+                Operation::IterateAll => Shape::list(state),
+                _ => state,
+            };
+        }
+        let all = self.elements_given(given, at);
+        match of {
+            Operation::Filter => first,
+            _ => all,
+        }
+    }
+
+    fn elements_given(&mut self, given: &[Shape], at: (usize, Way)) -> Shape {
+        let elements: Vec<Shape> = given.iter().map(Shape::element).collect();
+        let inside = Shape::one_of(&elements);
+        let args = |k| (Place::Position(k), inside.clone());
+        let args: Vec<(Place<'a>, Shape)> = (0..given.len()).map(args).collect();
+        for of in given {
+            self.call(of, &args, at, false);
+        }
+        Shape::list(inside)
+    }
+
+    /// A `for-each`: each name is an element of its collection, and the kind is that of the first (COLL-09).
+    fn elements(&mut self, node: usize, names: &Names, way: Way) -> Shape {
+        let Role::ForEach {
+            pairs, key, body, ..
+        } = &self.scoped.roles[node]
+        else {
+            unreachable!("the node is a for-each")
+        };
+        let collections: Vec<usize> = pairs.iter().map(|&(_, k)| k).collect();
+        let over = self.each(&collections, names, way);
+        let mut names = names.clone();
+        for (&(name, _), of) in pairs.iter().zip(&over) {
+            self.bind(&mut names, name, of.element());
+        }
+        self.each(key.as_slice(), &names, way);
+        let inside = self.last(body, &names, way);
+        match self.units.contains(&node) {
+            true => Shape::of(Is::NONE),
+            false => Shape {
+                is: over[0].is,
+                inside: Some(Rc::new(inside)),
+                functions: BTreeSet::new(),
+                passed: over[0].passed.clone(),
+            },
+        }
+    }
+
+    /// The name that this expression, or the leaf that stands for it, is bound to.
+    fn bind(&self, names: &mut Names, expression: usize, of: Shape) {
+        if let Some(&binding) = self.bound.get(&expression) {
+            Rc::make_mut(names).insert(binding, of);
+        }
+    }
+
+    /// What a leaf is: a name, or something else that is no `Seq`. What stands in a field or in a payload is
+    /// stored there (COLL-08).
+    fn name(&self, node: usize, names: &Names) -> Shape {
+        match self.scoped.roles[node] {
+            Role::Name(used) if self.tree.name(node).is_some() => self.used(used, names),
+            Role::Bare { defop, .. } => self.operator(defop),
+            Role::BareBuilder => Shape::default(),
+            _ => Shape::of(Is::NONE),
+        }
+    }
+
+    fn used(&self, used: usize, names: &Names) -> Shape {
+        let binding = self.scoped.uses[used].binding;
+        if let Some(of) = names.get(&binding) {
+            return of.clone();
+        }
+        let is_a_part = match self.scoped.roles[self.scoped.bindings[binding].form()] {
+            Role::Branch { pattern, .. } => self.tree.leaf(pattern).is_none(),
+            _ => false,
+        };
+        match is_a_part {
+            true => Shape::of(Is::NONE),
+            false => Shape::default(), // A parameter where no call is followed.
+        }
+    }
+
+    /// The function that the name of an operator means: nobody follows a method, for which instance it is, only
+    /// the types say.
+    fn operator(&self, defop: usize) -> Shape {
+        let of = &self.scoped.defops[defop];
+        if of.method.is_some() {
+            Shape::function(None)
+        } else if of.is_typed {
+            Shape::function(Some((of.node, 0)))
+        } else {
+            Shape::default()
+        }
+    }
+
+    /// The `fn` at this node with the names around it. The same names have the same number, so that it takes one
+    /// step to compare two functions, however many lie in the names around them.
+    fn function(&mut self, node: usize, names: &Names) -> Shape {
+        let key = names.iter().map(|(&k, of)| (k, of.clone(), of.passes()));
+        let next = self.around.len();
+        let number = *self.numbered.entry(key.collect()).or_insert(next);
+        if number == next {
+            self.around.push(names.clone());
+        }
+        if self.depth(node, number) < MOST_NESTED {
+            return Shape::function(Some((node, number)));
+        }
+        // Who calls itself here hands on another function each time.
+        let mut called = HashSet::new();
+        let twice = self.open.iter().map(|((of, _), _)| *of).filter(|&of| !called.insert(of));
+        self.endless.extend(twice);
+        Shape::function(None)
+    }
+
+    /// How often functions from this node lie in each other among the names with this number.
+    fn depth(&mut self, node: usize, number: usize) -> usize {
+        if let Some(&depth) = self.depths.get(&(node, number)) {
+            return depth;
+        }
+        self.nested += 1;
+        self.is_large |= self.nested > DEEPEST_FOLLOWED;
+        let names = self.around[number].clone();
+        let mut depth = 0;
+        for &(of, number) in names.values().flat_map(|of| &of.functions).flatten() {
+            if !self.is_large {
+                depth = depth.max(usize::from(of == node) + self.depth(node, number));
+            }
+        }
+        self.nested -= 1;
+        self.depths.insert((node, number), depth);
+        depth
+    }
+
+    fn way(&mut self, before: Way, call: usize) -> Way {
+        let next = self.ways.len();
+        let way = *self.numbers.entry((before, call)).or_insert(next);
+        if way == next {
+            self.ways.push((before, call));
+        }
+        way
+    }
+
+    /// Where a function binds each of its arguments: the leaf of the parameter.
+    fn places(&self, node: usize) -> Vec<(Place<'c>, usize)> {
+        match &self.scoped.roles[node] {
+            Role::Fn { params, .. } => {
+                let params = params.iter().enumerate();
+                params.map(|(k, &param)| (Place::Position(k), param)).collect()
+            }
+            Role::Defop(defop) => {
+                let of = &self.scoped.defops[*defop];
+                let params = of.params.iter().enumerate();
+                let place = |k: usize| match k.checked_sub(of.positional()) {
+                    None => Place::Position(k),
+                    Some(k) => Place::Word(&of.named[k]),
+                };
+                params.map(|(k, &param)| (place(k), param)).collect()
+            }
+            _ => unreachable!("a function"),
+        }
+    }
+
+    /// What a call of these functions gives. Where the program writes the call and the arguments do not fit the
+    /// parameters, nothing arrives there (FIND-16).
+    fn call(
+        &mut self,
+        called: &Shape,
+        given: &[(Place<'_>, Shape)],
+        (node, way): (usize, Way),
+        is_written: bool,
+    ) -> Shape {
+        let mut results = Vec::new();
+        for &function in &called.functions {
+            self.calls += 1;
+            let Some((of, around)) = function.filter(|_| self.calls <= MOST_CALLS) else {
+                self.is_gone |= given.iter().any(|(_, of)| of.may_carry());
+                results.push(Shape::of(Is::LOST));
+                continue;
+            };
+            let here = self.way(way, node);
+            // A `fn` that stands in the call is called on the way to it.
+            let is_inside = node <= of && of < self.scoped.ends[node];
+            let inner = if is_inside { way } else { here };
+            let places = self.places(of);
+            let mut taken: BTreeMap<usize, Shape> = BTreeMap::new();
+            if let Role::Defop(defop) = self.scoped.roles[of] {
+                let of = &self.scoped.defops[defop];
+                for (&param, default) in of.params.iter().zip(&of.defaults) {
+                    if let Some(default) = *default {
+                        let default = self.follow(default, &Names::default(), way);
+                        taken.insert(param, default);
+                    }
+                }
+            }
+            let mut has_places = true;
+            for (at, shape) in given {
+                match places.iter().find(|(place, _)| place == at) {
+                    Some(&(_, param)) => _ = taken.insert(param, shape.clone()),
+                    None => has_places = false,
+                }
+            }
+            if is_written && (taken.len() < places.len() || !has_places) {
+                continue;
+            }
+            let mut names = self.around[around].clone();
+            for (param, shape) in taken {
+                self.bind(&mut names, param, shape.handed(None, Some(here)));
+            }
+            let key = (of, names);
+            let same = self.open.iter().find(|(open, _)| *open == key);
+            let is_again = self.open.iter().any(|((open, _), _)| *open == of);
+            if let Some(same) = same {
+                results.push(self.gives.get(same).cloned().unwrap_or_default());
+            } else if is_again && self.endless.contains(&of) || self.open.len() >= MOST_OPEN {
+                self.endless.insert(of); // Each call of itself hands on another function.
+                results.push(Shape::of(Is::LOST));
+            } else {
+                let call = (key, here);
+                self.open.push(call.clone());
+                let body = match &self.scoped.roles[of] {
+                    Role::Fn { body, .. } => body,
+                    Role::Defop(defop) => &self.scoped.defops[*defop].body,
+                    _ => unreachable!("a function"),
+                };
+                let result = self.last(body, &call.0.1, inner);
+                self.open.pop();
+                let gives = self.gives.entry(call).or_default();
+                *gives = Shape::one_of([&*gives, &result]);
+                results.push(gives.handed(Some(here), None));
+            }
+        }
+        Shape::one_of(&results)
+    }
+
+    /// The calls that pass a `Seq` on to this expression, on whatever way; none of them where it arises there.
+    /// None at all where the checker cannot say whether one arrives.
+    fn passed(&self, node: usize) -> Option<BTreeSet<Option<usize>>> {
+        let ways = self.at.get(&node).into_iter().flat_map(BTreeMap::values);
+        let is_endless = |of: &usize| *of <= node && node < self.scoped.ends[*of];
+        let is_endless = self.endless.iter().any(is_endless);
+        let is_lost = |of: &Shape| {
+            of.is.holds(Is::LOST) || self.is_gone && of.is == Is::UNSEEN || is_endless
+        };
+        let arriving: Vec<&Shape> = ways.clone().filter(|of| of.is.holds(Is::SEQ)).collect();
+        if arriving.is_empty() && ways.clone().any(is_lost) {
+            return None;
+        }
+        let passed = arriving.into_iter().flat_map(|of| &of.passed);
+        Some(passed.map(|way| way.map(|way| self.ways[way].1)).collect())
+    }
+}
+
+impl Checker<'_, '_> {
+    /// E-SAMMLUNG-08 at an `append` to a `Seq` (COLL-65), E-SAMMLUNG-06 at a `:key` over one (COLL-13).
+    pub(super) fn over_a_seq(&mut self) {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let is_one = |role: &Role| {
+            matches!(
+                role,
+                Role::Operation { of: Operation::Range | Operation::Bounded, .. }
+                    | Role::Miscalled {
+                        gives: crate::scope::Given::Of(Operation::Range | Operation::Bounded),
+                        ..
+                    }
+            )
+        };
+        if !scoped.roles.iter().any(is_one) {
+            return;
+        }
+        // The collection, the line where it stands, and the finding there.
+        let mut places = Vec::new();
+        for (id, role) in scoped.roles.iter().enumerate() {
+            match role {
+                Role::ForEach { pairs, key: Some(_), .. } => {
+                    places.push((pairs[0].1, self.line(id), "E-SAMMLUNG-06"));
+                }
+                Role::Operation { of: Operation::Append, args, .. } => {
+                    let args = args.first();
+                    places.extend(args.map(|&k| (k, self.line(k), "E-SAMMLUNG-08")));
+                }
+                Role::Miscalled { gives: crate::scope::Given::Of(Operation::Append), .. } => {
+                    let args = tree.options_apart(&tree.children(id)[1..]);
+                    let first = args.and_then(|(args, _)| args.first().copied());
+                    places.extend(first.map(|k| (k, self.line(k), "E-SAMMLUNG-08")));
+                }
+                _ => {}
+            }
+        }
+        places.retain(|&(k, ..)| matches!(self.kinds[k].only(), None | Some(Kinds::SEQ)));
+        if places.is_empty() {
+            return;
+        }
+        let mut following = Following::new(tree, scoped, self.each_of_units());
+        following.through();
+        if following.is_large || following.has_a_fault {
+            self.unstated.get_or_insert(match following.has_a_fault {
+                true => FAULT,
+                false => FOLLOWED,
+            });
+            return;
+        }
+        for (collection, line, code) in places {
+            let Some(passed) = following.passed(collection) else {
+                self.leave_open(FLOW);
+                continue;
+            };
+            let lines = passed.into_iter().map(|call| call.map_or(line, |call| self.line(call)));
+            let lines: BTreeSet<u32> = lines.collect();
+            for line in lines {
+                self.found_there(code, line);
+            }
+        }
+    }
+}
