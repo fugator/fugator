@@ -53,7 +53,7 @@ Ohne Frist gibt es nichts zu fragen:
 
 Wo `c` ein Loch ist oder der Prüfer es nicht kennt, kann `x` von jedem Typ sein ([[FIND-03]]):
 
-```fuga clean open=holes
+```fuga clean value=() effects=- unfinished=1
 (sequence (let [x (wait-for _)] (send (+ x 1) -> p)))
 ```
 

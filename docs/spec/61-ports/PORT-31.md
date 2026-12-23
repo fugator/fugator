@@ -27,9 +27,9 @@ Ebenso ein `prev` über einem Ausdruck ohne Namen, an dem [[PREV-05]] dazu warnt
 (port a n :init (prev (+ 1 1) 0))
 ```
 
-Über einem Loch `_` weiß das Modell nicht, ob das `prev` auf einen Namen zurückblickt ([[PREV-05]]), wie im Startwert ([[PREV-06]]):
+Über einem Loch `_` legt ein `prev` keine Zelle an, und der Prüfer hat an ihm nichts zu melden ([[HOLE-04]]), wie im Startwert ([[PREV-06]]):
 
-```fuga clean open=holes
+```fuga clean value=0,1,1 unfinished=2
 (defisland a :tick 60 :out [(n Int)] (send 1 -> n))
 (port a n :init (prev _ 0))
 ```

@@ -107,21 +107,21 @@ Wo der Prüfer einen Schritt nicht kennt, wo einer falsch geschrieben ist oder e
 (sequence (repeat (punkte 1)))
 ```
 
-```fuga clean open=holes
+```fuga clean value=_,_,_ effects=1->p,-,- unfinished=1
 (sequence (repeat (send 1 -> p) _))
 ```
 
 Ein Loch kann die Zahl, die Bedingung oder der Ausdruck sein, der noch wartet:
 
-```fuga clean open=holes
+```fuga clean value=() unfinished=1
 (sequence (repeat (repeat :times _ (wait 0.0))))
 ```
 
-```fuga clean open=holes
+```fuga clean value=_ effects=- unfinished=1
 (sequence (repeat (when _ (send 1 -> p))))
 ```
 
-```fuga clean open=holes
+```fuga clean value=() effects=- unfinished=1,1
 (sequence (repeat (let [_ _] (if (stay (nothing) :until _ :timeout 0.0) (send 1 -> p) (nothing)))))
 ```
 

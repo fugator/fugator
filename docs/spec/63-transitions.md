@@ -772,9 +772,9 @@ Der Name eines Falls, eines Records oder einer Methode ist kein Name, dessen Wer
   (reset-when (= (hell 1) 2) 1))
 ```
 
-Einem Namen folgt der Prüfer nur einmal, auch wo ein Operator sich selbst aufruft; der Lauf hält dann an `depth` an:
+Einem Namen folgt der Prüfer nur einmal, auch wo ein Operator sich selbst aufruft; der Lauf scheitert dann an der Grenze der Tiefe:
 
-```fuga finding=W-HINWEIS-14@3 open=depth
+```fuga finding=W-HINWEIS-14@3 value=_
 (defop d [(g (Fn [] Int))] -> Int (d g))
 (let [t (+ (prev t 0) 1)]
   (every-when true (reset-when (= t 2) (d (fn [] 1)))))

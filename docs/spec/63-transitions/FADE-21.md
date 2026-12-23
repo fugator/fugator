@@ -40,7 +40,7 @@ Mit `_` allein und einem Wert eines Enums ist es kein Fehler:
 (xfade (Dunkel) (_ 1.0))
 ```
 
-Ein Fall fehlt den Mustern eines `xfade`, und das Modell hält am Kasten `holes` an ([[FADE-12]]).
+Fehlt den Mustern eines `xfade` ein Fall, ist es unfertig ([[FADE-12]]).
 
 ## Modell
 

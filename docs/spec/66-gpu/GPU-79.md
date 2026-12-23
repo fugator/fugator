@@ -161,7 +161,7 @@ Ein `match` im GPU-Körper fragt den Wert des Texels, auch im Payload eines Fall
   (generate (rel 1.0) (fn [p] (match (Some (texel a p.px)) ((Some (An)) 1.0) ((Some (Aus)) 2.0) ((None) 3.0)))))
 ```
 
-```fuga clean open=holes size=2x1
+```fuga clean value=_ unfinished=3 size=2x1
 (defenum Stufe (An) (Aus))
 (let [a (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (An) (Aus))))]
   (generate (rel 1.0) (fn [p] (match (Some (texel a p.px)) ((Some (An)) 1.0) ((None) 3.0)))))

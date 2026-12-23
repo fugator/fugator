@@ -773,9 +773,9 @@ Ein Texel-Operator rechnet mit den Typen, die er über einzelnen Werten hat ([[R
 (< (generate (rel 1.0) (fn [p] 1.0)) "a")
 ```
 
-Auch ein Muster sieht den Typ des Texels:
+Auch ein Muster sieht den Typ des Texels, und ein `match` über einen `Float` braucht einen Zweig für jeden anderen Wert ([[MATCH-06]]):
 
-```fuga finding=E-MUSTER-02@3 open=holes size=2x1
+```fuga finding=E-MUSTER-02@3 unfinished=3 size=2x1
 (defenum Stufe (Hoch) (Tief))
 (let [r (generate (rel 1.0) (fn [p] 1.0))]
   (generate (rel 1.0) (fn [p] (match (texel r p.px) ((Hoch) 1.0) ((Tief) 2.0)))))

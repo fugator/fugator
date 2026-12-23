@@ -31,9 +31,14 @@ Im Muster eines anderen Typs ist `Some` ein Fall eines anderen Typs ([[MATCH-04]
   ((Some x) 1))
 ```
 
-`Ok` und `Err` gehören zu `Result` der Bibliothek, das ein späteres Paket bringt; das Modell kennt sie nicht und hält an (Kasten `library` in [[20-expressions]]):
+`Ok` und `Err` gehören zu `Result` der Bibliothek ([[FAIL-27]]):
 
-```fuga clean open=library
+```fuga clean
 (let [x (Ok 1)]
   x)
+```
+
+```fuga clean value=1
+(let [x (Ok 1)]
+  (match x ((Ok n) n) ((Err e) 0)))
 ```

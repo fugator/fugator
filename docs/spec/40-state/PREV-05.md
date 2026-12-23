@@ -27,9 +27,9 @@ Auch ein Literal ist ein Ausdruck ohne Namen:
 (prev 1 0)
 ```
 
-Ein Loch `_` steht, wo ein Ausdruck stehen müsste (`kern.md` 2 Nr. 13), und das kann auch ein Name sein. Ob dort ein Ausdruck ohne Namen steht, sagen erst die Regeln für Löcher, die das Modell noch nicht kennt (Kasten `holes` in [[20-expressions]]); ebenso bei einem Feldpfad, vor dessen erstem Punkt kein Name steht ([[LET-07]]). Der Prüfer warnt dort nicht, und das Programm ist nicht bestimmt:
+Ein Loch `_` steht, wo ein Ausdruck stehen müsste (`kern.md` 2 Nr. 13), und das kann auch ein Name sein. Der Prüfer warnt dort nicht, und das `prev` hat den Wert seines Startwerts ([[HOLE-04]]). Bei einem Feldpfad, vor dessen erstem Punkt kein Name steht ([[LET-07]]), warnt er auch nicht, und das Programm ist nicht bestimmt:
 
-```fuga clean open=holes
+```fuga clean value=0,0 unfinished=1
 (let [x (prev _ 0)]
   x)
 ```

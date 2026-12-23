@@ -20,10 +20,14 @@ Satz N45 zu W5 ([[ADR-0112]]). Den Platz gibt es:
 (+ 1 (at! [1 2] 0))
 ```
 
-Gibt es ihn nicht, scheitert `at!` (NE3), und was dann geschieht, kennt das Modell noch nicht (Kasten `failure` in [[50-fn]]):
+Gibt es ihn nicht, scheitert `at!` (NE3), und der Ausdruck hat in diesem Tick keinen Wert ([[88-failure]]):
 
-```fuga clean open=failure
+```fuga clean value=_
 (at! [10 20 30] -1)
+```
+
+```fuga clean value=0
+(try (at! [10 20 30] 3) :else 0)
 ```
 
 In einem GPU-Körper ist es ein Fehler wie jedes `!` ([[GPU-19]]); die Liste, die der Körper hier anlegt, ist dazu `E-GPU-04` ([[GPU-41]]):

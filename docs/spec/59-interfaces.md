@@ -691,18 +691,18 @@ DEFINED.append(define_methods)
 MEANINGS.append(lambda value, node, called, run: value.at(node) if isinstance(value, Method) else value)
 ```
 
-Eine Methode, die sich selbst aufruft, liegt so tief wie ein `defop`, der es tut; das Modell zählt sie ebenso und hält beim einundzwanzigsten Aufruf an ([[PURE-30]], [[PURE-31]]):
+Eine Methode, die sich selbst aufruft, liegt so tief wie ein `defop`, der es tut; das Modell zählt sie ebenso ([[PURE-30]], [[PURE-31]]):
 
-```fuga clean open=depth
+```fuga clean value=_
 (definterface Tief [t] (tief [(x t)] -> t))
 (instance Tief Int (tief [n] (if (< n 1) 0 (+ 1 (tief (- n 1))))))
-(tief 20)
+(tief 1000)
 ```
 
-```fuga clean value=19
+```fuga clean value=999
 (definterface Tief [t] (tief [(x t)] -> t))
 (instance Tief Int (tief [n] (if (< n 1) 0 (+ 1 (tief (- n 1))))))
-(tief 19)
+(tief 999)
 ```
 
 ![[IFACE-11]]

@@ -67,9 +67,9 @@ Ein Warteschritt in der Bedingung zählt ebenso als Schritt, der warten kann; mi
 
 Was in keinem Zweig warten kann, ist eine Handlung ([[STEP-06]]).
 
-Fehlt dem `match` ein Zweig, hält das Modell an wie sonst auch ([[MATCH-06]]):
+Fehlt dem `match` ein Zweig, ist es unfertig wie sonst auch ([[MATCH-06]]):
 
-```fuga clean open=holes
+```fuga clean value=() unfinished=1
 (sequence (match (Some 1) ((Some x) (wait 1.0))))
 ```
 

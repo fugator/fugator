@@ -24,7 +24,7 @@ Die Vorgabe ist 1000 ([[PURE-59]]). `(tief 10)` liegt darunter und ergibt 10:
 
 ## Modell
 
-So tief wie die Grenze rechnet das Modell nicht (Kasten `depth` in [[53-purity]]). Es rechnet zwanzig Aufrufe im Kreis ineinander, gezählt nach [[PURE-31]], und hält beim einundzwanzigsten an, bevor die Instanz rechnet.
+Das Modell merkt sich, in welchen Aufrufen der Lauf gerade steht. Vor jedem weiteren zählt es nach [[PURE-31]], wie viele davon in einem Kreis liegen; ist es einer mehr als die Grenze, scheitert der Aufruf, bevor sein Körper rechnet. Wie das Wort heißt, mit dem die Island die Zahl ändert, sagt noch kein Satz ([[ADR-0042]], Folgen); bis dahin gilt im Modell die Vorgabe ([[PURE-59]]). Der Treiber der kleinen Programme setzt eine kleinere Zahl ein, damit er bis zur Grenze rechnen kann.
 
 ```python
 DEPTH = [1000]            # so many calls in a circle compute inside each other (PURE-59)
@@ -43,14 +43,4 @@ def below_the_limit(inst, env, run):
 CALLING.append(below_the_limit)
 ```
 
-`(tief 19)` braucht zwanzig Aufrufe, `(tief 20)` einen mehr:
 
-```fuga clean value=19
-(defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
-(tief 19)
-```
-
-```fuga clean open=depth
-(defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
-(tief 20)
-```

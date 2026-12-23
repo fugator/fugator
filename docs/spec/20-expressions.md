@@ -642,25 +642,12 @@ Eine Klammer ohne Namen am Kopf liest er ebenso wenig:
 (1 2)
 ```
 
-Auch `_` am Kopf ist kein Name ([[READ-08]]):
-
-```fuga clean open=values
-(_ 1)
-```
-
 > [!missing] holes
-> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste", und "Ein Loch hat nie einen Wert und folgt damit den Regeln für fehlende Werte" (`kern.md` 2 Nr. 13). Diese Regeln kennt das Modell noch nicht. Wo `_` als Ausdruck steht, ist das Programm nicht bestimmt, auch in einem Zweig, der nie läuft. An der Stelle eines Namens im `let` und im `fn` bindet `_` nichts ([[LET-09]]); im `defop` ebenso ([[DEFOP-36]], [[DEFOP-37]]).
+> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste" (`kern.md` 2 Nr. 13). Wo es als Ausdruck steht, rechnet das Modell ([[HOLE-01]] bis [[HOLE-04]]). Was in einer Deklaration gilt, der ein Feld noch fehlt, etwa was ein Gerät ohne Port tut, sagt noch kein Satz; dort ist das Programm nicht bestimmt. An der Stelle eines Namens im `let` und im `fn` bindet `_` nichts ([[LET-09]]); im `defop` ebenso ([[DEFOP-36]], [[DEFOP-37]]).
 
-```fuga clean open=holes
-_
-```
-
-```fuga clean open=holes
-(+ 1 _)
-```
-
-```fuga clean open=holes
-(if false _ 1)
+```fuga clean open=holes unfinished=1
+(Control c :default _)
+(control c)
 ```
 
 > [!missing] non-finite

@@ -5,20 +5,50 @@ title: "Ein Weg ohne Wert"
 status: decided
 decisions:
   - "[[ADR-0134]]"
-implementation: "der Kasten `holes` in [[58-match]]; das Modell kennt noch keinen Ausdruck ohne Wert"
+implementation: "`go` und `eval_sequence` in [[91-sequences]]"
 ---
 # STEP-30 Ein Weg ohne Wert
 
 > Hat eine Bedingung, ein Gegenstand oder der Ausdruck einer Bindung, an dem der Ablauf ankommt, keinen Wert, bleibt er dort und fragt im nächsten Tick wieder; einen Wert hat ein Ablauf in diesen Ticks nur, wenn er vom Typ `Unit` ist.
 
-S30 des Pakets ([[ADR-0134]], P10). In Tick 0 hat ein Sensor noch nichts gemeldet; der Ablauf steht vor dem `if`, fragt in Tick 1 wieder und sendet nach dem Satz in Tick 4. Das Modell kennt noch keinen Ausdruck ohne Wert, es hält an dem Loch an (Kasten `holes` in [[58-match]]):
+S30 des Pakets ([[ADR-0134]], P10). In Tick 0 hat ein Sensor noch nichts gemeldet; der Ablauf steht vor dem `if`, fragt in Tick 1 wieder und sendet in Tick 4. Er ist vom Typ `Unit` und hat in jedem Tick einen Wert:
 
-```fuga clean open=holes
+```fuga clean value=(),(),(),(),(),() effects=-,-,-,-,1->p,- unfinished=3
 (let [n (+ (prev n -1) 1)]
   (sequence
     (if (< (if (= n 0) _ 1) 2)
       (do (wait 0.05) (send 1 -> p))
       (nothing))))
+```
+
+Ist der Ablauf von einem anderen Typ, hat er keinen Wert, solange er vor dem `if` steht; hier fehlt der Bedingung in den ersten zwei Ticks der Wert, weil sie scheitert:
+
+```fuga clean value=_,_,7,7,7,7
+(let [n (+ (prev n -1) 1)]
+  (sequence
+    (if (< (if (< n 2) (raise "still") 1) 2)
+      (stay 7)
+      (stay 8))))
+```
+
+Ebenso vor einem `match` und vor einem `let`, dessen Name noch keinen Wert hat. Was er vorher tat, wiederholt er nicht:
+
+```fuga clean effects=1->p,-,2->p,-
+(let [n (+ (prev n -1) 1)]
+  (sequence
+    (send 1 -> p)
+    (match (if (< n 2) (raise "still") (Some 2))
+      ((Some x) (do (send x -> p) (wait 1.0)))
+      ((None) (nothing)))))
+```
+
+```fuga clean effects=1->p,-,3->p,-
+(let [n (+ (prev n -1) 1)]
+  (sequence
+    (send 1 -> p)
+    (let [x (if (< n 2) (raise "still") 3)]
+      (send x -> p)
+      (wait 1.0))))
 ```
 
 Ist der Wert da, geht er weiter:

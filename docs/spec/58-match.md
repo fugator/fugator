@@ -74,7 +74,7 @@ def scan_match(node, scope, owner, facts):
 
 ## Muster
 
-Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und ein Payload mit einer anderen Zahl von Teilen sind `E-MUSTER-02` ([[MATCH-04]], [[ENUM-05]]); ein einzelnes Wort, das wie ein Fall des Typs heißt, ist `E-MUSTER-03` ([[MATCH-05]]). `Some` und `None` sind die Fälle von `Option` ([[LIB-44]]). Ein anderer Fall, den das Programm nicht definiert, wie `Ok`, gehört zur Bibliothek (Z1.4), und dort hält der Prüfer an; ebenso bei dem Namen eines Records, denn welche Fälle die Bibliothek hat, weiß das Modell nicht. Die Zweige bekommen ihren Typ zusammen ([[TYPE-04]]). Fehlt einem `match` ein Zweig für einen Fall, hält das Modell an (Kasten `holes`, [[MATCH-06]]). Ein Record im Muster:
+Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und ein Payload mit einer anderen Zahl von Teilen sind `E-MUSTER-02` ([[MATCH-04]], [[ENUM-05]]); ein einzelnes Wort, das wie ein Fall des Typs heißt, ist `E-MUSTER-03` ([[MATCH-05]]). `Some` und `None` sind die Fälle von `Option` ([[LIB-44]]). `Ok` und `Err` die von `Result` ([[88-failure]]). Ein anderer Fall, den das Programm nicht definiert, gehört zur Bibliothek (Z1.4), und dort hält der Prüfer an; ebenso bei dem Namen eines Records, denn welche Fälle die Bibliothek hat, weiß das Modell nicht. Die Zweige bekommen ihren Typ zusammen ([[TYPE-04]]). Fehlt einem `match` ein Zweig für einen Fall, ist es unfertig ([[MATCH-06]]). Ein Record im Muster:
 
 ```fuga clean open=library
 (defrecord Dot (x Float))
@@ -85,17 +85,18 @@ Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und 
 Was ein Name im Payload eines solchen Falls bekommt, kennt der Prüfer nicht; er prüft nicht weiter, was davon abhängt, wie bei einem Loch ([[TYPE-07]]):
 
 ```fuga clean open=library
-(match (Ok 1)
-  ((Ok v) (+ v true))
+(match (no-such-op 1)
+  ((Mitte v) (+ v true))
   (_ 0))
 ```
 
-Was im Payload eines solchen Falls steht, liest der Prüfer dennoch als Muster: Hier hat `Punkt` keinen Payload (`E-MUSTER-02`, [[MATCH-04]]), und das Modell hält zugleich am Fall `Ok` an:
+Was im Payload eines solchen Falls steht, liest der Prüfer dennoch als Muster: Hier hat `Punkt` keinen Payload (`E-MUSTER-02`, [[MATCH-04]]), und das Modell hält zugleich am Fall `Mitte` an:
 
-```pycon
->>> facts = gather(read('(defenum Form (Punkt))\n(match (Ok 1)\n  ((Ok (Punkt 1)) 1)\n  (_ 0))'))
->>> [code for code, line in typing(facts).found], facts.undetermined
-(['E-MUSTER-02'], ['library: Operator Ok in Zeile 2', 'library: der Fall Ok in Zeile 3'])
+```fuga finding=E-MUSTER-02@3 open=library
+(defenum Form (Punkt))
+(match (no-such-op 1)
+  ((Mitte (Punkt x)) 1)
+  (_ 0))
 ```
 
 Im Payload von `Some` hat der Name den Typ, den der Wert hineingab:
@@ -228,7 +229,7 @@ Steht ein Fall im Payload eines Falls, fragt der Prüfer Teil für Teil, ob jede
 
 Fehlt `(Ball (Gruen) (Gruen))`, fehlt ein Zweig ([[MATCH-06]]):
 
-```fuga clean open=holes
+```fuga clean value=1 unfinished=3
 (defenum Farbe (Rot) (Gruen))
 (defenum Ding (Ball Farbe Farbe) (Leer))
 (match (Ball (Rot) (Gruen))
@@ -239,7 +240,7 @@ Fehlt `(Ball (Gruen) (Gruen))`, fehlt ein Zweig ([[MATCH-06]]):
 
 Ebenso, wo der erste Teil nur Namen hat und dem zweiten ein Fall fehlt:
 
-```fuga clean open=holes
+```fuga clean value=1 unfinished=3
 (defenum Farbe (Rot) (Gruen))
 (defenum Ding (Ball Farbe Farbe) (Leer))
 (match (Ball (Rot) (Rot))
@@ -271,20 +272,20 @@ Ebenso, wo der erste Teil nur Namen hat und dem zweiten ein Fall fehlt:
 
 ![[MATCH-08]]
 
-Ein Enum, das sich selbst enthält, ist schon ein Fehler ([[TYPE-11]]); fehlt seinem `match` ein Fall, hält das Modell dort dennoch an, wie [[56-records]] sagt. Hier fehlt `(A (A x))`:
+Ein Enum, das sich selbst enthält, ist schon ein Fehler ([[TYPE-11]]); fehlt seinem `match` ein Fall, führt `check` es dennoch als unfertig. Hier fehlt `(A (A x))`:
 
-```pycon
->>> facts = gather(read('(defenum T (A T) (B))\n(defop f [(x T)] -> Int (match x ((A (B)) 2) ((B) 0)))\n(f (B))'))
->>> [code for code, line in typing(facts).found], facts.undetermined
-(['E-TYP-15'], ['holes: dem match in Zeile 2 fehlt ein Zweig'])
+```fuga finding=E-TYP-15@1 unfinished=2
+(defenum T (A T) (B))
+(defop f [(x T)] -> Int (match x ((A (B)) 2) ((B) 0)))
+(f (B))
 ```
 
 Trifft der Prüfer dabei ohne Zweig wieder auf das Enum, fehlt ein Zweig, auch wo jeder Fall es selbst hält:
 
-```pycon
->>> facts = gather(read('(defenum T (A T) (C T))\n(defop f [(x T)] -> Int (match x ((A y) 1)))\n1'))
->>> [code for code, line in typing(facts).found], facts.undetermined
-(['E-TYP-15'], ['holes: dem match in Zeile 2 fehlt ein Zweig'])
+```fuga finding=E-TYP-15@1 unfinished=2
+(defenum T (A T) (C T))
+(defop f [(x T)] -> Int (match x ((A y) 1)))
+1
 ```
 
 Ein Fall, dessen Payload keinen Wert haben kann, braucht keinen Zweig, denn kein Wert trifft ihn ([[MATCH-07]]):

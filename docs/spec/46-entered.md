@@ -153,9 +153,6 @@ In der Bedingung steht `(entered?)` nicht im Körper; es liest den Kontext, in d
 
 ### Fehlende Werte
 
-> [!missing] missing-value-entry
-> Ein Tick, in dem ein Zweig nur deshalb nicht lief, weil ein Wert fehlte, zählt für `(entered?)` nicht: Läuft danach derselbe Zweig weiter, gibt es keinen Eintritt (`ne-abschluss.md` 5.2b Regel 5); für ein Element eines `for-each` sagt es [[EACH-38]]. Das Modell kennt keinen Ausdruck ohne Wert; wo einer scheitern könnte, hält es vorher an.
-
 ## Kleine Programme
 
 Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht für einen Ausdruck):
