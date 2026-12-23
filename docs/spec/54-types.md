@@ -153,6 +153,22 @@ def joined_texels(a, b, trail, holes, by):
     return not (a.near and shape(b) in ('Texture', 'Volume')) and joined(a.texel, b.args[0] if shape(b) else b, trail, holes, by)
 
 
+def parts_of(typ):
+    """A type and the types in it."""
+    typ = resolved(typ)
+    return [typ] + [part for a in getattr(typ, 'args', ()) for part in parts_of(a)]
+
+
+def completed(typ, other):
+    """This type with what the other one says where it has a hole (HOLE-02)."""
+    typ, other = resolved(typ), resolved(other)
+    if typ == ANY:
+        return other
+    if isinstance(typ, Con) and isinstance(other, Con) and typ.name == other.name and len(typ.args) == len(other.args):
+        return Con(typ.name, tuple(map(completed, typ.args, other.args)))
+    return typ
+
+
 def shape(typ):
     """Which raster this type is, one of RASTERS; '' for one value of the CPU, a hole too; None where that is open."""
     typ = resolved(typ)
@@ -279,6 +295,19 @@ class Typing:
         self.misplaced(want, got, node, text, code)
         self.give_up(want, got)
         return False
+
+    def together(self, given, text):
+        """The type of a form that gives the value of one of these expressions, each (its type, the expression): they get it
+        together (TYPE-04), and beside the others a hole has their type. Where they do not fit, only that is a finding, and
+        the form fits every place (TYPE-25)."""
+        whole, fit = given[0][0], True
+        for got, node in given[1:]:
+            one, other = completed(whole, got), completed(got, whole)
+            if self.expect(one, other, node, text):
+                whole = one
+            else:
+                fit = False
+        return whole if fit else ANY
 
     def sided(self, want, got, node, text, code='E-TYP-09'):
         """A (GpuValue T) met a T at this place (sides)."""
@@ -1322,10 +1351,7 @@ def type_if(node, t):
     """IF-04: the condition is a Bool; TYPE-04: the branches get their type together, the one the if has."""
     condition, then, otherwise = node.items[1:]
     condition_type(type_of(condition, t), condition, 'die Bedingung des if', t)
-    got, other = type_of(then, t), type_of(otherwise, t)
-    if not t.expect(got, other, otherwise, 'die Zweige des if'):
-        return ANY                                        # only that, and not also that the if does not fit its place (TYPE-25)
-    return no_function(got, node, t)
+    return no_function(t.together([(type_of(e, t), e) for e in (then, otherwise)], 'die Zweige des if'), node, t)
 
 
 def condition_type(got, node, what, t):
@@ -1369,10 +1395,12 @@ def type_prev(node, t):
         if lies_in(b.place, start.path):
             meet(b, t)
     waiting(t)
+    holes = list(t.facts.notes.get('expected', {}).values())
+    beside = ANY in parts_of(own) or any(v in holes for v in open_vars(own))
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
         numbers_are_int([v for n, v in t.literals if lies_in(n.path, start.path)], t)     # as settle does (PREV-08)
         for v in open_vars(own):
-            if not (has_function(own) or v.texel):        # whether it is a raster, settle says
+            if not (has_function(own) or v.texel or v in holes):        # whether it is a raster, settle says
                 t.report('E-TYP-01', left_open(v, t), f'der Startwert {text_of(start)} hat keinen ganzen Typ')
                 unify(v, ANY, t.trail)
     cell = seen(own, t) if closed(own, t) else t.starts.get(node.path) or t.var(node.line)
@@ -1380,6 +1408,8 @@ def type_prev(node, t):
         t.report('E-FUNKTION-02', t.origin(start).line, f'{text_of(start)} gibt eine Funktion')
         t.give_up(seen(own, t), cell)
     written = type_of(target, t)
+    if beside:
+        return beside_a_hole(own, written, node, t)
     if not closed(own, t):
         t.cells.append((node, own, cell, written))
     if isinstance(cell, Var):
@@ -1389,6 +1419,22 @@ def type_prev(node, t):
     else:
         fits_cell(cell, written, target, t)
     return cell
+
+
+def beside_a_hole(own, written, node, t):
+    """The type of a cell whose start value has a hole: there it is the type of what the prev writes, which is known at the
+    end of the round."""
+    target = node.items[1]
+    out = no_function(t.var(target.line), target, t, 'E-FUNKTION-02')
+
+    def at_end():
+        cell = completed(own, written)
+        fits_cell(cell, completed(written, own), target, t)
+        t.becomes(cell, out, node)
+        if isinstance(resolved(out), Var) and not resolved(out).number:
+            t.give_up(out)                                # nothing says it: it never has a value
+    t.at_end.append(at_end)
+    return out
 
 
 READS_EVENTS = []         # functions(typing) -> does the program read events: then a prev may stand over some (chapter 61)

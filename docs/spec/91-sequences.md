@@ -390,45 +390,45 @@ Ein Warteschritt hat zwei Typen: den des Werts, den er dem Ablauf gibt, solange 
 @typer('sequence')
 def type_sequence(node, t):
     """The type of the values its waiting steps give (STEP-17); without one it only acts, and is Unit."""
-    value, stays = t.var(node.line), []
+    stays = []
     for s in node.items[1:]:
-        type_step(s, value, stays, t)
+        type_step(s, stays, t)
     if not stays:                                         # what the checker does not know may be a step with a value
         return ANY if any(what == 'unknown' for what, s in steps_in(node.items[1:], t.facts)) else UNIT_TYPE
-    return no_function(value, node, t) if all(fits for s, fits in stays) else ANY    # where they do not fit, only that (TYPE-25)
+    return no_function(t.together(stays, STAYS_TEXT), node, t)
 
 
-def type_step(step, value, stays, t):
+STAYS_TEXT = 'die Warteschritte des Ablaufs'
+
+
+def type_step(step, stays, t):
     """One step, and those in it: each waiting step gives the sequence a value, and as an expression each step is Unit (STEP-40)."""
     node = written_out(step, t.facts)
     what = role(node, t.facts)
     if what == 'waits':
-        got = type_waiting(node, value, stays, t)
+        got = type_waiting(node, stays, t)
         t.known(got, lambda: t.expect(UNIT_TYPE, got, node, f'{text_of(node)} ist ein Schritt, und niemand nimmt seine Antwort', 'E-TYP-08'))
     elif what == 'together':                             # what stands in it gives () (STEP-38)
+        inside = [(UNIT_TYPE, node)]
         for s in node.items[1:]:
-            type_step(s, UNIT_TYPE, [], t)
-        gives(UNIT_TYPE, node, value, stays, t)
+            type_step(s, inside, t)
+        t.together(inside, STAYS_TEXT)
+        stays.append((UNIT_TYPE, node))
     elif what == 'lasts':
         got = type_of(step, t)
         t.known(got, lambda: t.expect(UNIT_TYPE, got, step, f'{text_of(node)} ist ein Schritt', 'E-TYP-08'))    # STEP-29 asks for the type
-        gives(UNIT_TYPE, node, value, stays, t)
+        stays.append((UNIT_TYPE, node))
     elif what in ('unknown', None):
         t.expect(UNIT_TYPE, type_of(step, t), step, f'{text_of(node)} ist ein Schritt', 'E-TYP-08')
     else:
-        type_ways(node, what, value, stays, t)
+        type_ways(node, what, stays, t)
 
 
-def gives(typ, node, value, stays, t):
-    """While the sequence stands in this step, its value has this type."""
-    stays.append((node, t.expect(value, typ, node, 'die Warteschritte des Ablaufs')))
-
-
-def type_ways(node, what, value, stays, t):
+def type_ways(node, what, stays, t):
     """A form a sequence goes through: what it asks there has the type the form expects, and each way on has steps."""
     asked, on = ways(node, t.facts)
     for i, a in enumerate(asked):
-        got = type_waiting(a, value, stays, t) if noted(a, 'waiting-steps', t.facts) and what != 'repeat' else type_of(a, t)
+        got = type_waiting(a, stays, t) if noted(a, 'waiting-steps', t.facts) and what != 'repeat' else type_of(a, t)
         if what == 'let':
             b = t.binding(node.path, i)
             if b is not None:                            # _ binds nothing (LET-09)
@@ -439,7 +439,7 @@ def type_ways(node, what, value, stays, t):
             t.expect(*((INT, got, a, ':times') if what == 'repeat' else (BOOL, got, a, f'die Bedingung von {what}')))
     for way in on:
         for s in way:
-            type_step(s, value, stays, t)
+            type_step(s, stays, t)
 
 
 def type_patterns(node, got, t):
@@ -449,11 +449,11 @@ def type_patterns(node, got, t):
     t.known(got, lambda: covered(node, got, t))
 
 
-def type_waiting(node, value, stays, t):
+def type_waiting(node, stays, t):
     """A waiting step: its times are Float, what it waits for is a Bool or an Option; its type is that of its answer."""
     first, options = waiting_parts(node)
     head = node.items[0].text
-    gives(*((type_of(first, t), first) if head == 'stay' else (UNIT_TYPE, node)), value, stays, t)
+    stays.append((type_of(first, t), first) if head == 'stay' else (UNIT_TYPE, node))
     for e in [first] if head == 'wait' else [options[w] for w in (':for', ':timeout') if w in options]:
         t.expect(FLOAT, type_of(e, t), e, f'die Zeit von {head}')
     until = first if head == 'wait-for' else options.get(':until')

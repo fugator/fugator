@@ -123,14 +123,14 @@ def type_match(node, t):
     the top level GPU-30 names it. The branches get their type together, the one the match has (TYPE-04); a branch that
     is missing is a hole (MATCH-06)."""
     value, branches = match_parts(node)
-    got, result, fit = texel_view(type_of(value, t), t), t.var(node.line), True
+    got, given = texel_view(type_of(value, t), t), []
     for k, (pattern, expression) in enumerate(branches):
         place = branch_place(node, k)
         names = iter(range(len(pattern_names(pattern))))
         pattern_type(pattern, got, place, names, t)
-        fit = t.expect(result, type_of(expression, t), expression, 'die Zweige des match') and fit
+        given.append((type_of(expression, t), expression))
     t.known(got, lambda: covered(node, got, t))
-    return no_function(result, node, t) if fit else ANY   # where the branches do not fit, only that (TYPE-25)
+    return no_function(t.together(given, 'die Zweige des match'), node, t)
 
 
 def pattern_type(pattern, got, place, names, t):

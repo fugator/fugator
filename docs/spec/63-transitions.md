@@ -238,17 +238,16 @@ Das erste Argument hat den Typ des Enums, dessen Fälle die Muster nennen; die Z
 @typer('xfade')
 def type_xfade(node, t):
     weights, options, branches = xfade_parts(node)
-    got, cases, result, fit = type_of(weights, t), t.var(node.line), t.var(node.line), True
+    got, cases, given = type_of(weights, t), t.var(node.line), []
     if TIME in options:
         t.expect(FLOAT, type_of(options[TIME], t), options[TIME], ':time von xfade')
     for pair in branches:
         pattern, expression = pair.items
         pattern_type(pattern, cases, pair.path, iter(range(len(pattern_names(pattern)))), t)
-        fit = t.expect(result, type_of(expression, t), expression, 'die Zweige des xfade') and fit
+        given.append((type_of(expression, t), expression))
     t.expect(cases, got, weights, 'das erste Argument von xfade')
     t.known(got, lambda: fading(node, got, cases, branches, t))
-    if not fit:
-        return ANY                                        # only that (TYPE-25)
+    result = t.together(given, 'die Zweige des xfade')
     lerped(result, node, t)
     t.lifts.append((node, [pair.items[1] for pair in branches]))     # over rasters it mixes texel by texel (FADE-52)
     return no_function(result, node, t)
