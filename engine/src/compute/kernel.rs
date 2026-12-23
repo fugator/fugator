@@ -3,13 +3,15 @@
 //!
 //! It goes through the body as the walk does, but once for all texels: a node gives a step in place
 //! of a column, both branches of an `if` are written down, and a call writes out the body it calls.
-//! No recursion reaches a GPU body (GPU-37) and no form chooses between two functions (FN-05), so
-//! that comes to an end.
+//! No form chooses between two functions (FN-05), so it is known which one that is. A `defop` can
+//! still call itself, through a name outside the delegate that the checker does not follow (#449):
+//! then only the limit on the bodies brings that to an end, because no texel has decided yet which
+//! branches it takes.
 //!
 //! What stands outside the delegate is computed on the CPU before (GPU-11, GPU-13), also a name
 //! that is read only in a branch of an `if` that no texel takes, since only the kernel finds out
-//! which one that is. So a number there that is not finite stops the program, although the CPU alone
-//! would not have computed it.
+//! which one that is. So whatever stops the engine there, such as a number that is not finite, stops
+//! the program, although the CPU alone would not have computed it.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -29,11 +31,11 @@ use crate::scope::{Role, Target};
 /// there, and a value that is no number and no `Bool`.
 const NO_KERNEL: &str = "GPU body without a kernel";
 
-/// How many steps a kernel has at most, and the reason to stop at more: calls of calls multiply, so
-/// a short program can ask for more than any memory holds. The compiler of a shader is the narrower
-/// place: that of Mesa takes up to some ten seconds for this many steps, and for twice as many more
-/// than four times as long.
-const MOST_STEPS: usize = 1 << 12;
+/// How many steps a kernel has at most, and how many bodies are written out for it; and the reason to
+/// stop at more: calls of calls multiply, so a short program can ask for more than any memory holds.
+/// The compiler of a shader takes far longer for twice the steps than twice as long: that of Mesa
+/// needs some ten seconds for this many additions, and minutes for as many divisions of an `Int`.
+const MOST: usize = 1 << 12;
 const STEPS: &str = "larger kernels than the engine counts";
 
 /// What a delegate becomes.
@@ -136,7 +138,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             needs: Vec::new(),
         };
         let places = vec![What::Place.into(); self.params(of.code).len()];
-        let delegate = builder.body(self.outside(of), places);
+        let delegate = builder.body(self.outside(of), places)?;
         let texel = builder.result_of(delegate);
         builder.walk_through(texel)?;
         // The last step is the texel.
@@ -173,7 +175,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 }
 
-impl<'t> Builder<'_, 't, '_> {
+impl<'w, 't> Builder<'w, 't, '_> {
     /// Finds out what this node gives, and before it what it needs. The walk keeps its own stack: no
     /// program makes it recurse (ADR-0053 sentence 5).
     fn walk_through(&mut self, last: At) -> Result<(), &'static str> {
@@ -256,14 +258,14 @@ impl<'t> Builder<'_, 't, '_> {
         }
     }
 
-    /// What the cell of a name outside the delegate holds.
-    fn cell(&self, body: usize, used: usize) -> Option<Scalar> {
+    /// The cell of a name outside the delegate, and the lane in it, where a value is held.
+    fn cell(&self, body: usize, used: usize) -> Option<(&'w Data, usize)> {
         let name = self.walk.scoped.bindings[self.walk.scoped.uses[used].binding].name;
         let Around::Outside(instance, lane) = self.owner(body, name) else {
             unreachable!("no state arises in a GPU body (RASTER-14)")
         };
         let cell = self.walk.cells.values.get(&(instance, name))?;
-        cell.active[lane].then(|| scalar(&cell.data, lane))?
+        cell.active[lane].then_some((&cell.data, lane))
     }
 
     /// What the node gives. None where it is a call whose body was not written out yet; now it is
@@ -355,7 +357,7 @@ impl<'t> Builder<'_, 't, '_> {
                 target: Target::Name(used),
                 start: Some(start),
             } => match self.cell(body, *used) {
-                Some(value) => self.outside(value)?,
+                Some((data, lane)) => self.held_outside(data, lane)?,
                 None => self.given((body, *start)),
             },
             Role::Entered { branch: None, .. } => match self.bodies[body].entered {
@@ -391,7 +393,7 @@ impl<'t> Builder<'_, 't, '_> {
             return self.with(result, also).map(Some);
         }
         let given = args.iter().map(|&k| self.given((body, k))).collect();
-        let callee = self.body(of, given);
+        let callee = self.body(of, given)?;
         self.bodies[body].called.insert(node, callee);
         Ok(None)
     }
@@ -434,7 +436,10 @@ impl<'t> Builder<'_, 't, '_> {
     }
 
     /// The body of a function with these values of its parameters, and its number.
-    fn body(&mut self, of: Callee, given: Vec<Held>) -> usize {
+    fn body(&mut self, of: Callee, given: Vec<Held>) -> Result<usize, &'static str> {
+        if self.bodies.len() >= MOST {
+            return Err(STEPS);
+        }
         let params = self.walk.params(of.code).iter().copied();
         self.bodies.push(Body {
             code: self.walk.code(of.code),
@@ -443,7 +448,7 @@ impl<'t> Builder<'_, 't, '_> {
             held: params.zip(given).collect(),
             called: BTreeMap::new(),
         });
-        self.bodies.len() - 1
+        Ok(self.bodies.len() - 1)
     }
 
     /// The last expression of a body.
@@ -502,16 +507,21 @@ impl<'t> Builder<'_, 't, '_> {
                 });
                 What::Unknown.into()
             }
-            Some(column) => match (&column.data, scalar(&column.data, lane)) {
-                (_, Some(value)) => self.outside(value)?,
-                (Data::Function(functions), _) => {
-                    What::Function(self.walk.outside(functions[lane])).into()
-                }
-                _ => What::Other.into(),
-            },
+            Some(column) => self.held_outside(&column.data, lane)?,
         };
         self.names.insert((instance, expression, lane), held);
         Ok(held)
+    }
+
+    /// What this lane of a column outside the delegate gives.
+    fn held_outside(&mut self, data: &Data, lane: usize) -> Result<Held, &'static str> {
+        Ok(match (scalar(data, lane), data) {
+            (Some(value), _) => self.outside(value)?,
+            (None, Data::Function(functions)) => {
+                What::Function(self.walk.outside(functions[lane])).into()
+            }
+            _ => What::Other.into(),
+        })
     }
 
     /// One more value from outside.
@@ -535,7 +545,7 @@ impl<'t> Builder<'_, 't, '_> {
     }
 
     fn push(&mut self, step: Step) -> Result<Held, &'static str> {
-        if self.steps.len() >= MOST_STEPS {
+        if self.steps.len() >= MOST {
             return Err(STEPS);
         }
         self.steps.push(step);

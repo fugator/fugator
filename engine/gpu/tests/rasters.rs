@@ -30,11 +30,14 @@ fn every_texel_is_the_same_on_the_gpu() {
     let recording = Recording::ticks(4);
     for gpu in gpus() {
         let mut compared = Compared::on(gpu);
-        for text in rasters::programs() {
+        for text in rasters::all_programs() {
             let program = Program::new(&text);
             let before = compared.rasters;
             let on_the_gpu = run_on(&program, &recording, &mut compared);
-            assert_eq!(on_the_gpu, run(&program, &recording), "{text}");
+            // By what is shown, so that 0.0 and -0.0 are two.
+            let shown =
+                [on_the_gpu, run(&program, &recording)].map(|outcome| format!("{outcome:?}"));
+            assert_eq!(shown[0], shown[1], "{text}");
             assert!(compared.rasters > before, "{text} has a raster");
             assert!(
                 !compared.differs() || !is_exact(compared.gpu()),
@@ -59,7 +62,8 @@ fn every_place_is_the_same_on_the_gpu() {
         "(vox 3 5 7)",
         "(vox 4099 13 2)",
         "(vox 8388607 1 1)",
-        "(vox 4096 4099 1)",
+        // As many texels as the engine counts.
+        "(vox 8192 4096 1)",
     ];
     for gpu in gpus() {
         let mut compared = Compared::on(gpu);

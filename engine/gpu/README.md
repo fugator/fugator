@@ -30,14 +30,14 @@ tests/rasters.rs    the same for whole programs with a `generate`
 
 The part for the CPU turns the delegate of a `generate` into a flat list of steps, the calls in it
 written out (`../src/kernel.rs`), and here every step becomes a line of WGSL. A texel is a lane.
-Values from outside come through a buffer, so the shader stays the same while they change, and is
-compiled once (GPU-13).
+Values from outside come through a buffer, so the shader stays the same while they change (GPU-13),
+and each shader is compiled once: one for a delegate, and with a `prev` in it another one for the
+first tick.
 
 WGSL chooses with `select`, which computes both branches of an `if`. In the branch that a texel does
 not take, a number may leave the finite ones without any effect (IF-02), so the shader says of each
 number that rounds whether its texel needs it, and the engine stops for `non-finite` only at one that
-does. That happens on the CPU as well, so both stop at the same programs, but for a name from outside
-that only an untaken branch reads (`../README.md`).
+does, as on the CPU. Where the engine stops only with a device, says `../README.md`.
 
 A raster with a side of more than 2^23 texels stops for `larger sizes than the engine counts`: the
 shader finds the middle of a texel as the quotient of two `Float`, which are exact only up to there.

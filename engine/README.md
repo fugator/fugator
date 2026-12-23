@@ -63,14 +63,19 @@ With `fugator::run_on` a device computes the texels in the place of the CPU, and
 the CPU, the size included. For that the delegate becomes a kernel (`src/kernel.rs`): a flat list of
 steps, the same for every texel, with the calls written out and both branches of each `if` written
 down. What stands outside the delegate is computed before and given to the kernel (GPU-11, GPU-13),
-so that the kernel stays the same from tick to tick while the program does. Nothing falls back to
-the CPU in silence (GPU-09): the engine stops for `GPU body without a kernel` at a delegate with a
-form of rasters in it, or with a value that is neither a number nor a `Bool` where one is computed
-with, such as a keyword at `=`; for `larger kernels than the engine counts` at more than 4096
-steps; and for `larger sizes than the engine counts` also at a raster that the device does not take.
-Without a device it computes all of these. A name from outside is computed also where it is read only in a branch that no texel takes,
-as nobody knows that before the kernel has run. So where such a name leaves the finite numbers,
-the engine stops with a device for `non-finite` and gives the values without one.
+so that the kernel stays the same from tick to tick while the program does; only in the first tick a
+`prev` in the delegate gives its start value and makes another one (PREV-06). Nothing falls back to
+the CPU in silence (GPU-09). With a device the engine stops where without one it computes:
+
+- for `GPU body without a kernel` (#392) at a delegate with a form of rasters in it, and with a value
+  that is neither a number nor a `Bool` where a texel decides about it or it is computed with, such
+  as a keyword at `=` or the place as what an `if` gives;
+- for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
+  bodies of calls, so also where a `defop` calls itself, which a delegate reaches only through a name
+  outside it (#449);
+- for `larger sizes than the engine counts` also at a raster that the device does not take;
+- for any reason to stop, such as `non-finite` or `depth`, in what a name from outside stands for that
+  only a branch reads which no texel takes: nobody knows that before the kernel has run.
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
 for `depth` at recursion that goes further (PURE-30), for `more instances than the engine counts`

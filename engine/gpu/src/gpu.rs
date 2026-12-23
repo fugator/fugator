@@ -146,8 +146,9 @@ impl Gpu {
         };
         let bytes = 4 * lanes as u64;
         // The result is read back with the word that says whether a number left the finite ones.
-        let too_large = [4 * given.len() as u64, bytes + 4].map(|bytes| self.is_too_large(bytes));
-        if too_large.contains(&true) || down > row.into() {
+        let too_large = [4 * given.len() as u64, bytes].map(|bytes| self.is_too_large(bytes));
+        let read_back = bytes + 4 > self.device.limits().max_buffer_size;
+        if too_large.contains(&true) || read_back || down > row.into() {
             return Err(Error::TooLarge);
         }
         let device = &self.device;

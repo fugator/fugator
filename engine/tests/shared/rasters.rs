@@ -78,6 +78,23 @@ const FUNCTIONS: &[(&str, &str)] = &[
     ("over", "(fn [x] (fn [y] (- (* x n) y)))"),
 ];
 
+/// Programs in which more than the body of the delegate matters.
+const WHOLE: &[&str] = &[
+    // The branch and the `every-when` around it, whose context `(entered?)` reads.
+    "(let [t (+ (prev t 0) 1)] (if (= t 2) (generate (vox 1 1 1) (fn [p] 7)) \
+     (generate (vox 1 1 1) (fn [p] (if (entered?) 1 0)))))",
+    "(let [t (+ (prev t 0) 1)] (every-when (= (mod t 2) 0) \
+     (generate (vox 1 1 1) (fn [p] (if (entered?) t 0)))))",
+    // A cell that holds no number: its start value is computed in the first tick only.
+    "(let [k :a t (+ (prev t 0) 1) z (if (< t 2) 1.0 0.0) f (fn [x y] y)] (generate (vox 1 1 1) \
+     (fn [p] (f (prev k (reset-when (< (/ p.uvw.x z) 1.0) :c)) 1.0))))",
+];
+
+/// The programs of [`programs`] and those whole ones.
+pub fn all_programs() -> impl Iterator<Item = String> {
+    programs().chain(WHOLE.iter().map(|text| text.to_string()))
+}
+
 /// The programs, in sizes that begin, fill and leave a row of 4096 texels.
 pub fn programs() -> impl Iterator<Item = String> {
     let sizes = ["1 1 1", "3 2 2", "count 2 1", "70 61 1"];

@@ -85,8 +85,9 @@ fn case(line: &str) -> Option<Case> {
     })
 }
 
-/// Whether every GPU made of software gives what the CPU gives, and some raster was compared. Of a
-/// graphics card it only says how many texels differ (AN-03).
+/// Whether every GPU made of software gives what the CPU gives, and some raster was compared. A stop
+/// that only the GPU has is a difference too: no program of the comparison has one. Of a graphics
+/// card it only says how many texels differ (AN-03).
 fn compare(programs: &[Case]) -> Result<bool, String> {
     let mut ok = true;
     // What the CPU computes; at the others no raster is reached.
@@ -103,7 +104,7 @@ fn compare(programs: &[Case]) -> Result<bool, String> {
         let gpu = gpu.map_err(|error| format!("a GPU gives no device: {error:?}"))?;
         println!("{}", gpu.name());
         let mut compared = Compared::on(gpu);
-        let (mut reached, mut shown) = (0, 0);
+        let (mut reached, mut differ) = (0, 0);
         // The reasons that keep a program from the GPU, the engine's own and those of the GPU.
         let mut stops: [BTreeMap<String, usize>; 2] = Default::default();
         for (case, on_the_cpu) in &computed {
@@ -111,17 +112,18 @@ fn compare(programs: &[Case]) -> Result<bool, String> {
             let outcome = run_on(&case.program(), &case.recording(), &mut compared);
             let has_raster = compared.rasters > before.0;
             reached += usize::from(has_raster);
-            let mut differs = compared.other + compared.only_one > before.1;
-            let same = outcome == *on_the_cpu;
-            match outcome {
-                Outcome::Stop { reason, .. } if !same || !has_raster => {
-                    *stops[usize::from(!same)].entry(reason).or_default() += 1;
-                }
-                _ => differs |= !same,
+            // By what is shown, so that 0.0 and -0.0 are two.
+            let same = format!("{outcome:?}") == format!("{on_the_cpu:?}");
+            if let Outcome::Stop { reason, .. } = outcome
+                && (!same || !has_raster)
+            {
+                *stops[usize::from(!same)].entry(reason).or_default() += 1;
             }
-            if differs && shown < SHOWN {
-                shown += 1;
-                println!("  differs: {:?}", case.text);
+            if !same || compared.other + compared.only_one > before.1 {
+                differ += 1;
+                if differ <= SHOWN {
+                    println!("  differs: {:?}", case.text);
+                }
             }
         }
         println!(
@@ -134,8 +136,9 @@ fn compare(programs: &[Case]) -> Result<bool, String> {
                 println!("  {count} stop {whose}: {reason}");
             }
         }
+        println!("  {differ} programs differ");
         println!("  {}", compared.counted());
-        ok &= reached > 0 && (shown == 0 || !compared.gpu().is_software());
+        ok &= reached > 0 && (differ == 0 || !compared.gpu().is_software());
     }
     Ok(ok)
 }

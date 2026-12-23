@@ -48,7 +48,7 @@ fn shown(outcome: &Outcome) -> String {
 fn a_kernel_gives_what_the_delegate_gives() {
     let recording = Recording::ticks(4);
     let mut stops = 0;
-    for text in rasters::programs() {
+    for text in rasters::all_programs() {
         let program = Program::new(&text);
         let outcome = run(&program, &recording);
         match &outcome {
@@ -105,13 +105,24 @@ fn a_step_takes_what_is_there() {
 #[test]
 fn what_has_no_kernel_stops() {
     let recording = Recording::ticks(2);
+    let of_a_body = |body: &str| format!("(generate (vox 2 1 1) (fn [p] {body}))");
     let long = format!("(+{})", " p.px.x".repeat(5000));
-    for body in [
-        "(= :a :b)",
-        "(let [f (fn [s] 1)] (f (size-of (generate (vox 1 1 1) (fn [q] 1)))))",
-        &long,
+    // Each `f` calls the one before twice, and none has a step.
+    let calls = (1..40).map(|k| format!(" f{k} (fn [x] (f{0} (f{0} x)))", k - 1));
+    let calls: String = calls.collect();
+    for text in [
+        of_a_body("(= :a :b)"),
+        of_a_body("(let [q (if (< p.px.x 1) p p)] q.uvw.x)"),
+        of_a_body("(let [f (fn [s] 1)] (f (size-of (generate (vox 1 1 1) (fn [q] 1)))))"),
+        of_a_body(&long),
+        of_a_body(&format!(
+            "(let [f0 (fn [x] x){calls} g (fn [x] 1)] (if (< p.px.x 2) 1 (g (f39 p))))"
+        )),
+        format!(
+            "(defop r [] -> Int (r)) (let [f r] {})",
+            of_a_body("(if (< p.px.x 2) 1 (f))")
+        ),
     ] {
-        let text = format!("(generate (vox 2 1 1) (fn [p] {body}))");
         let program = Program::new(&text);
         let without = run(&program, &recording);
         assert!(matches!(without, Outcome::Values { .. }), "{text}");
