@@ -396,19 +396,21 @@ def perhaps_records(typ, place, t):
     return is_layers(typ) and (isinstance(texel, Var) or texel.name in t.facts.notes['fields'])
 
 
+def many(typ):
+    """Is this a list or a pool, also where the place takes a raster too (Var.texel)?"""
+    typ = resolved(typ)
+    return typ.name in ('List', 'Pool') if isinstance(typ, Con) else typ.texel is not None and many(typ.texel)
+
+
 def mismatch(want, got, code):
     """The code of a type that does not fit: an element where a collection is expected (E-TYP-07), a collection where
     an element is expected (E-TYP-06), otherwise code.
     A code of its own at the place, such as E-TYP-08 before the last expression, comes first."""
     if code != 'E-TYP-09':
         return code
-    want, got = resolved(want), resolved(got)
-    many = ('List', 'Pool')
-    if isinstance(want, Con) and want.name in many and not (isinstance(got, Con) and got.name in many):
+    if many(want) and not many(got):
         return 'E-TYP-07'
-    if isinstance(got, Con) and got.name in many and not (isinstance(want, Con) and want.name in many):
-        return 'E-TYP-06'
-    return code
+    return 'E-TYP-06' if many(got) and not many(want) else code
 ```
 
 Passen zwei Typen nicht zueinander, bleibt vom Versuch nichts: Was dabei schon eins geworden war, trennt der Prüfer wieder, und was in beiden noch offen ist, legt danach nichts anderes mehr fest (`give_up`). So folgt aus einem Fehler kein zweiter Befund in einer anderen Zeile ([[TYPE-20]]). Hier passt der `fn` nicht zu `(Fn [Float] Float)`, denn er gibt einen `Bool`. Dass `v` dabei schon `Float` geworden war, gilt nicht, und `(= v true)` in Zeile 3 bekommt keinen Befund:
@@ -905,16 +907,10 @@ def still_open(path, typ, t):
                 t.report('E-TYP-01', left_open(v, t), 'nichts legt den Typ fest')
 
 
-def of_let(b, t):
-    head = node_at(t.facts, b.place).items[0]
-    return is_name(head) and head.text == 'let'
-
-
 def one_value(t):
-    """What nothing has shown to be a raster is one value of the CPU. In a fn that nobody uses a parameter stays either,
-    and so does what else is no name of a let: no call says what it is, and nothing more follows from it."""
-    idle = [b for b in t.own if any(lies_in(b.place, place) for place in t.exempt) and not of_let(b, t)]
-    for v in [v for b in idle for v in open_vars(t.own[b]) if v.texel]:
+    """What nothing has shown to be a raster is one value of the CPU. In a fn that nobody uses it stays either: no call
+    says what a parameter is, and nothing more follows from it."""
+    for v in [v for b, own in t.own.items() if any(lies_in(b.place, place) for place in t.exempt) for v in open_vars(own) if v.texel]:
         bind(v, 'to', ANY, t.trail)
     waiting(t)
     for v in [v for typ in t.types.values() for v in open_vars(typ) if v.texel]:
