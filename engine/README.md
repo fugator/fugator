@@ -148,8 +148,8 @@ Every other program it stops at. In this order:
      where the model does not look at its type, or as a part of the payload of a case, where the
      model reports it whatever the type of the part is (#457);
    - `method that reads`: a method of an instance that reads a port, a Control, a trigger, the time
-     or its place, itself or in what it calls: PURE-22 wants `E-FREI-01` there, and the model does
-     not give it (#457);
+     or its place, itself or in what it calls: PURE-22 wants `E-FREI-01` there, and the model of
+     `spec-commit` does not give it; #371 mends that;
    - `prev on a field path`: its cell is that of the name by PREV-04, and the model gives it one of
      its own (#312);
    - `more calls than the hints follow` and `larger types than the engine counts`, the second also
@@ -243,9 +243,10 @@ model gives a verdict:
 - `unicode`, only where a newer Python than 3.11 runs the model and knows the character, which needs
   no issue as long as `.github/workflows/engine.yml` judges with 3.11;
 - `function as a message` (#434);
-- `bare name that reads` (#457): the bare name of an operator that reads stands under `:init` in the
+- `bare name that reads` (#371): the bare name of an operator that reads stands under `:init` in the
   head of an island or in the declaration of a Control. PORT-22 wants `E-FREI-01` there, the model
-  gives no finding, and where the operator reads what it starts, there is no end to reach;
+  of `spec-commit` gives no finding, and where the operator reads what it starts, there is no end to
+  reach;
 - `no line of a script`, where the model gives a verdict only if it never comes to the script;
 - `signatures` (#356), at a script that sends a number without a point to a `Float`, also in a field
   of a record or in a case, and at an output of `main` that also gets a message read from an output

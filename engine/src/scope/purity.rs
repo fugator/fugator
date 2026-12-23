@@ -18,7 +18,8 @@ use crate::check::RENEWED;
 const INSTANCES: &str = "instances";
 
 /// The reason to stop at a method of an instance that reads a port, a Control, a trigger, the time or
-/// its place: PURE-22 wants `E-FREI-01` there, and the model does not give it (#457).
+/// its place: PURE-22 wants `E-FREI-01` there, and the model of `spec-commit` does not give it
+/// (#371).
 const READING_METHOD: &str = "method that reads";
 
 /// A place that names a `defop` and may bring its state or what it reads.

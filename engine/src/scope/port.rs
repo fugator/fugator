@@ -582,7 +582,7 @@ fn starts_in_heads(
 }
 
 /// The reason to stop where the bare name of an operator that reads stands at a place that must not
-/// read: PORT-22 wants `E-FREI-01` there, and the model does not give it (#457).
+/// read: PORT-22 wants `E-FREI-01` there, and the model of `spec-commit` does not give it (#371).
 const READING_NAME: &str = "bare name that reads";
 
 /// Whether an expression neither reads nor acts nor has state, and neither does what it calls; the
