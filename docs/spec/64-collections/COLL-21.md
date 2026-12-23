@@ -36,10 +36,11 @@ Listen und `Seq` dürfen nebeneinander stehen:
 (for-each [x [5 6] i (range 2)] (* x i))
 ```
 
-Für `(for-each [e pen i (range 3)] i)` mit Events `pen` gab das Dokument `E-SAMMLUNG-05`. Das Modell hält am Port an, denn `stift` ist ein Gerät und keine Island des Programms (Kasten `sources` in [[61-ports]]):
+Für `(for-each [e pen i (range 3)] i)` mit Events `pen` gab das Dokument `E-SAMMLUNG-05`. Ob eine Länge beim Übersetzen feststeht, fragt [[NR-54]], und daran hält das Modell an:
 
-```fuga clean open=sources
-(let [pen (port stift druck)]
+```fuga clean open=NR-54
+(Pen stift)
+(let [pen (port stift pen)]
   (for-each [e pen i (range 3)] i))
 ```
 

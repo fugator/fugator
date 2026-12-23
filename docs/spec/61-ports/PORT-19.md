@@ -11,7 +11,7 @@ diagnostic: E-PORT-03
 
 > Ein Eingang `(n Typ :from q)` liest den Ausgang `n` der Island `q`; hat `q` keinen, meldet der Prüfer `E-PORT-03`.
 
-Aus P2 ([[ADR-0056]]), als Satz N27. Er beantwortet NR8 aus `brainstorming/formal.md` (Zeile 191) mit Ja: „Heißt ein Eingang im Kopf einer Island wie der Ausgang seiner Quelle?“ `show` ist eine Island, ihre Ausgänge sind die Controls und Trigger des Programms (Z1 in [[ADR-0090]]); einen Eingang an einem Gerät prüft [[SRC-02]], einen an einem Trigger [[SRC-22]]. Ist `q` nichts davon, hält das Modell am Kasten `sources` ([[PORT-18]]).
+Aus P2 ([[ADR-0056]]), als Satz N27. Er beantwortet NR8 aus `brainstorming/formal.md` (Zeile 191) mit Ja: „Heißt ein Eingang im Kopf einer Island wie der Ausgang seiner Quelle?“ `show` ist eine Island, ihre Ausgänge sind die Controls und Trigger des Programms (Z1 in [[ADR-0090]]); einen Eingang an einem Gerät prüft [[SRC-02]], einen an einem Trigger [[SRC-22]]. Ist `q` nichts davon, meldet es [[PORT-44]].
 
 `show` hat kein Control `wackeln`:
 
@@ -37,9 +37,9 @@ Hieße der Eingang `fix`, hätte `quelle` keinen Ausgang dieses Namens:
   (send fix -> summe))
 ```
 
-`tasten` ist keine Island des Programms:
+`tasten` ist keine Island und keine Deklaration des Programms ([[PORT-44]]):
 
-```fuga clean open=sources
+```fuga finding=E-PORT-03@1
 (defisland klang :tick 60 :in [(noten (Events Int) :from tasten)] :out [(m Int :init 0)]
   (send 1 -> m))
 ```

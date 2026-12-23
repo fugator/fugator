@@ -100,6 +100,7 @@ def scan(node, scope, owner, facts):
             leave_open(facts, 'library', f'Form {text} in Zeile {node.line}')
             return                                       # what stands under a form the model does not know is not read
         if text in CORE_FORMS or (text in SCANNERS and head.binding is None):
+            facts.note('forms', node)
             SCANNERS[text](node, scope, owner, facts)    # a core form always; any other form only where no binding hides it
             return
         if text not in OPERATORS and (head.binding is None or head.name != text):
@@ -111,7 +112,8 @@ def scan(node, scope, owner, facts):
         for item in node.items[1:]:
             scan(item, scope, owner, facts)
     elif is_number(node):
-        literal_finite(node, facts)
+        if '.' in node.text:                             # one without a point once its type is known (54-types)
+            literal_finite(node, facts)
     elif is_blank(node):
         leave_open(facts, 'holes', f'_ in Zeile {node.line}')
     elif begins_with_digit(node) or begins_with_other_digit(node) or begins_with_other_minus(node):
@@ -192,8 +194,8 @@ def integer(text):
 
 
 def exact(text):
-    """The value of a literal with a point as a fraction: (numerator >= 0, denominator, negative)."""
-    whole_part, fraction = text.lstrip('-').split('.')
+    """The value of a literal as a fraction: (numerator >= 0, denominator, negative)."""
+    whole_part, _, fraction = text.lstrip('-').partition('.')
     return digits(whole_part + fraction), 10 ** len(fraction), text.startswith('-')
 
 
@@ -413,7 +415,7 @@ Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, 
 ![[NR-77]]
 
 > [!missing] library
-> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel, diese acht Operatoren und die Namen, die [[73-library]] und [[74-time]] bringen. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
+> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel, diese acht Operatoren und die Namen, die [[73-library]], [[74-time]] und [[78-math]] bringen. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
 
 ```fuga clean open=library
 (smooth 3)
@@ -429,15 +431,15 @@ Nicht bestimmt ist das Programm auch, wenn der unbekannte Kopf in einem Zweig st
 (if (< 1 2) 1 (smooth 3))
 ```
 
-Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Programmen des Korpus nennt das zweite `strokes` einen Port, und `p` in `fn` ist ein Parameter. `port` kennt das Modell inzwischen ([[61-ports]]); auch dort sind `world` und `strokes` keine Namen, und weil `world` keine Island des Programms ist, hält es am Kasten `sources` an:
+Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Programmen des Korpus nennt das zweite `strokes` einen Port, und `p` in `fn` ist ein Parameter. `port` kennt das Modell inzwischen ([[61-ports]]); auch dort sind `world` und `strokes` keine Namen, und weil das Programm kein `world` deklariert, meldet der Prüfer `E-PORT-03` ([[PORT-44]]):
 
-```fuga clean open=sources
+```fuga finding=E-PORT-03@1
 (let [strokes (port world strokes)]
   strokes)
 ```
 
 ```fuga clean open=library size=2x1
-(let [p (generate (rel 1.0) (fn [p] (fbm p)))]
+(let [p (generate (rel 1.0) (fn [p] (no-such-op p)))]
   p)
 ```
 
@@ -548,7 +550,7 @@ Ein Feldpfad findet sein Feld im Typ des Werts ([[REC-04]]); ein `Int` hat keine
 ```
 
 > [!missing] signatures
-> Die Typen dessen, was `port` und `control` lesen, der Events und dessen, was `send` schickt, liest der Prüfer der Typen noch nicht ([[54-types]], [[61-ports]]); dort ist ein Wert für ihn von jedem Typ. Wo ein solcher Wert nicht die Art hat, die sein Port nennt, wo ein Leser oder ein `send` nicht so geschrieben ist, wie [[61-ports]] und [[62-effects]] es lesen, oder wo Events an eine Stelle kommen, für die das Kapitel keinen Typ nennt, ist das Programm deshalb nicht bestimmt statt falsch.
+> Den Typ dessen, was ein Leser von `main`, von `show`, von einem Control, einem Trigger oder einem Gerät liest, und dessen, was das Drehbuch schickt, kennt der Prüfer der Typen noch nicht ([[54-types]], [[61-ports]], [[72-sources]]); dort ist ein Wert für ihn von jedem Typ. Wo ein solcher Wert nicht den Typ hat, den sein Port nennt, wo ein Port einen Funktionstyp nennt, wo ein Leser oder ein `send` nicht so geschrieben ist, wie [[61-ports]] und [[62-effects]] es lesen, oder wo Events an eine Stelle kommen, an der eine Liste erwartet wird oder für die das Kapitel keinen Typ nennt, ist das Programm deshalb nicht bestimmt statt falsch.
 
 > [!missing] values
 > Maps kommen mit dem Kapitel ihrer Form, ebenso ein Feldpfad, vor dessen erstem Punkt kein Name steht ([[LET-07]]); ein Vektor ist eine Liste ([[COLL-05]]). Was in einer Map oder einer Klammer ohne Namen am Kopf steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]).

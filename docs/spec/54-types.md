@@ -23,6 +23,7 @@ class Var:
     number: bool              # only Int or Float may stand for it: a number literal without a point, an operand of + - * / <
     use: object = None        # for the type one use of a name needs, the Binding; it gets its meaning when the uses meet (TYPE-02)
     to: object = None         # the type it stands for, once known
+    expected: int = None      # the line of the first place that expected it while it was not known (late_line)
 
 
 @dataclass(frozen=True)
@@ -53,9 +54,10 @@ def resolved(t):
 
 def seen(typ, t):
     """A type as far as it is known now: an open use of a name shows the type of the name, which its uses meet only
-    at the end (TYPE-02)."""
-    typ = resolved(typ)
-    while isinstance(typ, Var) and typ.use and typ.use in t.own and resolved(t.own[typ.use]) is not typ:
+    at the end (TYPE-02). Names that stand for each other can lead back to a use; then nothing has fixed the type yet."""
+    typ, passed = resolved(typ), []
+    while isinstance(typ, Var) and typ.use in t.own and typ not in passed:
+        passed.append(typ)
         typ = resolved(t.own[typ.use])
     return typ
 
@@ -147,6 +149,7 @@ class Typing:
     types: dict = field(default_factory=dict)               # path -> the type of the expression there
     literals: list = field(default_factory=list)            # (node, Var) for each number literal without a point
     later: list = field(default_factory=list)               # (ready, check): a check that waits until ready() says its type is known
+    at_end: list = field(default_factory=list)              # checks that run once the uses of all names have met, before a literal nothing fixes is an Int (settle)
     found: dict = field(default_factory=dict)               # (code, line) -> Finding, one per line and code
     trail: list = field(default_factory=list)
     met: set = field(default_factory=set)                   # the bindings whose uses have met (in a start value)
@@ -168,13 +171,24 @@ class Typing:
         self.found.setdefault((code, line), Finding(code, line, text))
 
     def expect(self, want, got, line, text, code='E-TYP-09'):
-        """At this place a type is expected; is it another, that is a finding."""
+        """At this place a type is expected; is it another, that is a finding. A type not known yet remembers the line
+        of this place, for a check that waits for it (late_line)."""
+        for v in (resolved(want), resolved(got)):
+            if isinstance(v, Var) and v.expected is None:
+                v.expected = line
         if not unify(want, got, self.trail):
-            code = mismatch(want, got, code)
-            self.report(code, line, f'{text}: erwartet {show_type(want)}, ist {show_type(got)}')
+            self.unfit(want, got, line, f'{text}: erwartet {show_type(want)}, ist {show_type(got)}', code)
             self.give_up(want, got)
             return False
         return True
+
+    def unfit(self, want, got, line, text, code):
+        """Two types that do not fit are a finding; whether events fit where a list or a pool stands, no decided text
+        says, and the model stops (box signatures)."""
+        if events_beside_list(want, got):
+            leave_open(self.facts, 'signatures', f'{text} (Zeile {line})')
+        else:
+            self.report(mismatch(want, got, code), line, text)
 
     def soon(self, check, ready):
         """A check that needs a type: now, if ready says the type is known, else once it is (waiting)."""
@@ -197,6 +211,16 @@ class Typing:
         for typ in types:
             for v in open_vars(typ):
                 unify(v, ANY, self.trail)
+
+
+def events_beside_list(a, b):
+    """Do events stand in one of two types where the other has a list or a pool?"""
+    a, b = resolved(a), resolved(b)
+    if not isinstance(a, Con) or not isinstance(b, Con):
+        return False
+    if 'Events' in (a.name, b.name) and {a.name, b.name} & {'List', 'Pool'}:
+        return True
+    return a.name == b.name and len(a.args) == len(b.args) and any(events_beside_list(x, y) for x, y in zip(a.args, b.args))
 
 
 CALL = 'call'             # the code at the head of a call: E-TYP-09, but E-AUFRUF-01 where the number of arguments differs
@@ -549,9 +573,14 @@ def settle(t):
         if b not in t.met:
             meet(b, t)
             waiting(t)
+    for check in t.at_end:
+        check()
+        waiting(t)
     for node, v in t.literals:
         if isinstance(resolved(v), Var):
             unify(v, INT, t.trail)
+        if resolved(v) == FLOAT:
+            literal_finite(node, t.facts)
         if resolved(v) == INT and not INT_MIN <= integer(node.text) <= INT_MAX:
             t.report('E-TYP-09', node.line, f'das Literal {node.text} ist ein Int außerhalb von -2147483648 bis 2147483647')    # NUM-12, NUM-19
     waiting(t)
@@ -591,7 +620,7 @@ def meet(b, t):
             hint = ', Vorschlag: defop' if b in t.fns else ''
             t.report('E-TYP-10', line, f"'{b.name}' wird in Zeile {accepted[0][1]} und in Zeile {line} mit zwei Typen gebraucht{hint}")
         else:
-            t.report(mismatch(want, own, code), line, f"'{b.name}': erwartet {show_type(want)}, ist {show_type(own)}")
+            t.unfit(want, own, line, f"'{b.name}': erwartet {show_type(want)}, ist {show_type(own)}", code)
         dropped += [want] if alone else [want, own]
         t.give_up(*dropped)
 
@@ -645,7 +674,7 @@ Was erst ein `Int` geworden ist, prüft er danach: Ein `Int` hat kein Feld `x` (
   n.x)
 ```
 
-Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen.
+Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen. Steht der Typ seines Körpers erst später fest, wartet die Prüfung seines Ergebnisses darauf; ihr Befund steht an der Stelle, die das Ergebnis zuerst erwartet hat, wie er dort stünde, wäre der Typ gleich bekannt (`late_line`).
 
 Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen:
 
@@ -806,8 +835,22 @@ def type_prev(node, t):
             unify(v, ANY, t.trail)
     written = of_name(target, t, 'E-TYP-05') if is_name(target) else type_of(target, t)
     t.unknown_beside([start, target], node.line, 'was prev in die Zelle schreibt')
-    t.expect(cell, written, node.line, 'was prev in die Zelle schreibt', 'E-TYP-05')
+    if any(reads(t) for reads in READS_EVENTS):
+        t.at_end.append(lambda: fits_cell(cell, written, target.line if is_name(target) else node.line, t))
+    else:
+        fits_cell(cell, written, node.line, t)
     return cell
+
+
+READS_EVENTS = []         # functions(typing) -> does the program read events: then a prev may stand over some (chapter 61)
+
+
+def fits_cell(cell, written, line, t):
+    """What a prev writes has the type of its cell (N5); of events PREV-13 says what holds, and their type nothing
+    more."""
+    whole = seen(written, t)
+    if not (isinstance(whole, Con) and whole.name == 'Events'):
+        t.expect(cell, written, line, 'was prev in die Zelle schreibt', 'E-TYP-05')
 
 
 @typer('reset-when', 'every-when')
@@ -887,7 +930,9 @@ KEY_PARTS = []            # functions(type, typing) -> the types in it whose typ
 @typer('for-each')
 def type_for_each(node, t):
     """The names get the elements of their collections (EACH-02), the index is an Int (EACH-09), the key is a key
-    (EACH-20 to EACH-24); the result is Unit where the body is (EFFECT-05), else of the kind of the first collection (EACH-03)."""
+    (EACH-20 to EACH-24); the result is Unit where the body is (EFFECT-05), else of the kind of the first collection (EACH-03).
+    That waits until the type of the body is known; what the place of the for-each expects by then must fit it, and
+    a finding stands where that place is (late_line)."""
     if not any(n is node for n in t.facts.notes.get('for-eachs', [])):
         return ANY                                        # where scan stops at it, or E-FORM-03 (FORM-01)
     pairs, options, body = each_parts(node)
@@ -911,15 +956,26 @@ def type_for_each(node, t):
 
     def check():
         whole, first = seen(inner, t), seen(kinds[0], t)
+        line = late_line(result, node.line)
         if whole == UNIT_TYPE:
-            unify(result, UNIT_TYPE, t.trail)
+            t.expect(result, UNIT_TYPE, line, 'das Ergebnis des for-each')
         elif first.name == 'Pool':
-            t.expect(result, Con('Pool', (inner,)), node.line, 'das Ergebnis des for-each über einen Pool')
+            t.expect(result, Con('Pool', (inner,)), line, 'das Ergebnis des for-each über einen Pool')
             fixed_size(whole, node, t)
         else:
-            unify(result, Con('Events' if first.name == 'Events' else 'List', (inner,)), t.trail)
+            t.expect(result, Con('Events' if first.name == 'Events' else 'List', (inner,)), line, 'das Ergebnis des for-each')
     t.soon(check, ready)
     return no_function(result, node, t, 'E-FUNKTION-02', 'hat eine Funktion als Element')
+
+
+def late_line(typ, line):
+    """Where a check that waits for a type reports: at the first place that expected the type while it was not known,
+    as that place would have reported had the type been known (54-types); else at line."""
+    while isinstance(typ, Var):
+        if typ.expected is not None:
+            return typ.expected
+        typ = typ.to
+    return line
 
 
 def is_key(whole, t):

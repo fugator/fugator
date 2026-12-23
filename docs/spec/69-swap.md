@@ -130,7 +130,7 @@ def frame(place, p):
     if (head_of(there) == 'for-each') != isinstance(place[cut], tuple):
         return None                                      # an element finds no body of an operator, nor the reverse
     if isinstance(place[cut], tuple):                    # an element, by its key and rank (SWAP-07, EACH-29)
-        inner = Pair(p.a, p.b, each_parts(here)[2], each_parts(there)[2])
+        inner = Pair(p.a, p.b, each_parts(for_each_at(p.a.facts, here.path))[2], each_parts(for_each_at(p.b.facts, there.path))[2])
         f = frame(place[cut + 2:], inner)
         return f and (f[0], there.path + place[cut:cut + 2] + f[1], f[2])
     f = frame(place[cut + 1:], Pair(p.a, p.b, [defop_of(p.a, here)], [defop_of(p.b, there)]))
@@ -215,7 +215,7 @@ def moved(cell, top):
 
 ## Der Swap
 
-`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und das rein ist, schreibt es auf, dass der Körper einmal läuft ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`). Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
+`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und das rein ist, schreibt es auf, dass der Körper einmal läuft ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ oder die Definition eines Records oder Enums, den er nennt, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`). Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
 
 ```python
 def body_of(trees, name):
@@ -228,7 +228,8 @@ def on_gpu(cells, side):
     """A swap does not take over a value on the GPU yet (box gpu-state)."""
     for (place, name), value in cells.items():
         if isinstance(value, Raster):
-            raise Unspecified('gpu-state', f'die Zelle in Zeile {node_at(side.facts, written(place)).line} hält einen Wert auf der GPU')
+            at = tuple(k for k in written(place) if not isinstance(k, tuple))     # the cell of an element: its for-each
+            raise Unspecified('gpu-state', f'die Zelle in Zeile {node_at(side.facts, at).line} hält einen Wert auf der GPU')
 
 
 def called(places, facts):
@@ -267,13 +268,18 @@ def port_types(trees):
 
 
 def sent_typed(s, b):
-    """A message keeps the type of its port: where the swap changes that type, E17 decides (box shapes)."""
+    """A message keeps the type of its port: where the swap changes that type, or the definition of a record or an
+    enum it names, E17 decides (box shapes)."""
     before, after = port_types(s.islands.trees), port_types(b.trees)
-    changes = {k for k in after if before.get(k, after[k]) != after[k]}
+    changes = {k for k in after if k in before and (
+        before[k] != after[k] or named_definitions(s.islands.trees, after[k]) != named_definitions(b.trees, after[k]))}
     for (sender, port), letters in s.islands.letters.items():
         if letters and (sender, port) in changes:
             raise Unspecified('shapes', f'eine Nachricht an {port} hat den Typ {before[(sender, port)]}, '
                                         f'der Port in der neuen Fassung einen anderen')
+
+
+SWAPPED = []              # functions(session before, session after) told of a swap that is done (86-devices)
 
 
 def swap(s, trees, confirm):
@@ -302,10 +308,60 @@ def swap(s, trees, confirm):
                 here, now = node_at(a.facts, written(cell[0])), node_at(b.facts, written(there[0]))
                 if head_of(here) == 'every-when' and changed(here, now, a, b) and pure_body(now, b):
                     new.islands.forced.setdefault(name, set()).add(written(there[0]))
-    return s if lost and not confirm else new
+    if lost and not confirm:
+        return s
+    for told in SWAPPED:
+        told(s, new)
+    return new
 
 
 SWAPS.append(swap)
+```
+
+Der Port behält seinen Typ `Punkt`, aber die neue Fassung ändert, was ein `Punkt` ist; die Nachricht aus der alten Fassung wäre keiner mehr:
+
+```fuga clean open=shapes ticks=4
+(defrecord Punkt (x Int))
+(defisland a :tick 60 :out [(p Punkt :init (Punkt :x 0))]
+  (send (Punkt :x 1) -> p))
+(let [p (port a p)] p.x)
+;; === swap 2
+(defrecord Punkt (x Float))
+(defisland a :tick 60 :out [(p Punkt :init (Punkt :x 0.0))]
+  (send (Punkt :x 1.5) -> p))
+(let [p (port a p)] p.x)
+```
+
+Ebenso, wo der Typ des Ports die geänderte Definition nur mittelbar nennt, hier über das Feld `farbe`:
+
+```fuga clean open=shapes ticks=4
+(defenum Farbe (Rot) (Blau))
+(defrecord Punkt (farbe Farbe))
+(defisland a :tick 60 :out [(ps (List Punkt) :init [])]
+  (send [(Punkt :farbe (Rot))] -> ps))
+(count (port a ps))
+;; === swap 2
+(defenum Farbe (Blau))
+(defrecord Punkt (farbe Farbe))
+(defisland a :tick 60 :out [(ps (List Punkt) :init [])]
+  (send [(Punkt :farbe (Blau))] -> ps))
+(count (port a ps))
+```
+
+Eine Definition, die kein Port nennt, darf der Swap ändern:
+
+```fuga clean value=0,1,1,2 ticks=4
+(defrecord Punkt (x Int))
+(defrecord Rand (breite Int))
+(defisland a :tick 60 :out [(p Punkt :init (Punkt :x 0))]
+  (send (Punkt :x 1) -> p))
+(let [p (port a p)] p.x)
+;; === swap 2
+(defrecord Punkt (x Int))
+(defrecord Rand (breite Float))
+(defisland a :tick 60 :out [(p Punkt :init (Punkt :x 0))]
+  (send (Punkt :x 2) -> p))
+(let [p (port a p)] p.x)
 ```
 
 Die Hinweise eines Swaps, `Moved` und `Keep`, kennt das Modell nicht; es hält an ihnen an (Kasten `hints`):
@@ -339,6 +395,14 @@ Ein Wert auf der GPU in einer Zelle hält am Kasten `gpu-state` an:
   s)
 ```
 
+Ebenso die Zelle eines Elements, das ein `for-each` über einer Liste von Rastern hält:
+
+```fuga clean open=gpu-state size=2x2 ticks=4
+(for-each [r [(generate (rel 1.0) (fn [p] 1.0))]] r)
+;; === swap 2
+(for-each [r [(generate (rel 1.0) (fn [p] 1.0))]] r)
+```
+
 ## Was ein Swap ändert
 
 ![[SWAP-15]]
@@ -356,7 +420,7 @@ Ein Wert auf der GPU in einer Zelle hält am Kasten `gpu-state` an:
 > Zustand auf der GPU über einen Swap oder einen Neustart: „GPU-Zustand auf Wunsch“ (kern 4.2 Nr. 4), was B1 Regel 1 flüchtig nennt. Das Modell hält an einer Zelle, die einen Wert auf der GPU hält, wenn ein Swap sie übernehmen soll; eine Island außer `main` mit einem Wert auf der GPU kennt es schon vorher nicht ([[67-rasters]]).
 
 > [!missing] shapes
-> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle in der neuen Fassung einen anderen Typ hat.
+> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt.
 
 > [!missing] probation
 > Die Bewährungszeit, das Zurücknehmen eines Swaps, der Rückfall, Nachzügler und die Ablage, aus der ein Zweig zurückkommt (kern 7 Nr. 19, N19, E16 Regel 6). Im Modell gilt ein Swap, sobald er nicht abgelehnt ist, und nichts wird nachgespielt ([[STORE-27]]).

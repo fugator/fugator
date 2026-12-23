@@ -52,10 +52,18 @@ def library_typed(head, node, t, least, most, typed):
     return ANY if args is None else typed(args)
 
 
+OF_THE_PACKAGE = set()    # the names of ADR-0088 that library_values computes, in this chapter and in 74-time
+
+
 def library_values(head, node, env, run):
-    """The values of the arguments of a call of a name of the library. A raster does not come here: the checker stops
-    at it (library_types), and one of another island stops earlier (box island-rasters in 67-rasters)."""
-    return [evaluate(a, env, run) for a in node.items[1:]]
+    """The values of the arguments of a call of a name of the library. A raster the checker sees does not come here:
+    it stops at it (library_types), and one of another island stops earlier (box island-rasters in 67-rasters). A value
+    on the GPU is a raster with no dimension of the type of its texel (66-gpu), and the checker does not see it; where
+    one comes to a name of ADR-0088, the model stops, as over a raster."""
+    values = [evaluate(a, env, run) for a in node.items[1:]]
+    if head in OF_THE_PACKAGE and any(isinstance(v, Raster) and not v.size for v in values):
+        not_modelled('library', f'{head} über einem Wert auf der GPU in Zeile {node.line}')
+    return values
 
 
 def scan_arguments(node, scope, owner, facts):
@@ -116,6 +124,57 @@ def arithmetic(typ):
 (min (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0)))
 ```
 
+Der Prüfer hält dort an, wo er das Raster sieht, auch wenn der Aufruf nie läuft, wie im Körper einer `fn`, die niemand aufruft:
+
+```fuga clean open=library
+(let [f (fn [] (floor (generate (vox 2 1 1) (fn [p] 0.5))))]
+  1)
+```
+
+Ein Wert auf der GPU ist ein Raster ohne Dimension ([[66-gpu]]) und hat den Typ seines Texels; der Prüfer sieht ihn nicht. Über einem Raster kennen die Namen des Pakets von [[ADR-0088]], die keine Operatoren aus [[20-expressions]] sind, nur die Bibliothek, und ob sie Texel-Operatoren sind ([[RASTER-31]]), sagt kein Satz. Kommt beim Rechnen ein Wert auf der GPU an einen von ihnen, der mit ihm rechnet, in diesem Kapitel oder in [[74-time]], hält das Modell darum an, wie über einem Raster, auch im GPU-Körper; `Some` rechnet nicht mit ihm, es hält ihn nur, und `or-else` gibt ihn wieder heraus:
+
+```fuga clean open=library
+(let [q (generate (vox 2 1 1) (fn [p] 0.75))]
+  (generate (vox 2 1 1) (fn [p] (max (texel q (ivec3 p.px.x 0 0)) 0.5))))
+```
+
+```fuga clean open=library
+(max (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 0.1)
+```
+
+Ebenso an `>=` und an `vec2`:
+
+```fuga clean open=library
+(>= (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 0.5)
+```
+
+```fuga clean open=library
+(let [w (vec2 (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 1.0)]
+  w.y)
+```
+
+Ebenso an `mix`, das rechnet wie `lerp` ([[LIB-29]]):
+
+```fuga clean open=library
+(mix (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 1.0 0.5)
+```
+
+Als Gewicht von `mix` sieht der Prüfer auch ein Raster nicht; das Modell hält ebenso an:
+
+```fuga clean open=library
+(mix 0.0 1.0 (generate (vox 2 1 1) (fn [p] 0.5)))
+```
+
+Ebenso am Wert von `sample`, auch er ein Wert auf der GPU:
+
+```fuga clean open=library size=2x1
+(abs (sample (generate (rel 1.0) (fn [p] (- p.uv.x 1.5))) (vec2 0.5 0.5)))
+```
+
+```fuga clean open=library size=2x1
+(max 0.0 (sample (generate (rel 1.0) (fn [p] p.uv.x)) (vec2 0.5 0.5)))
+```
+
 Aus der falschen Zahl folgt kein zweiter Fehler, auch wo nichts den Typ eines Arguments festlegt (`give_up` in [[54-types]]). Der Wert von `main` ist hier der `fn`, und das ist `E-FUNKTION-02` in Zeile 1 ([[FN-32]]); das folgt nicht aus dem Fehler.
 
 ```fuga finding=E-AUFRUF-01@2,E-FUNKTION-02@1
@@ -137,14 +196,16 @@ Auch wo der Prüfer den Typ eines Arguments erst kennt, wenn die Gebräuche eine
   (f (generate (rel 1.0) (fn [p] 1.0))))
 ```
 
-Ist der Typ dann einer, den nur die Bibliothek kennt, prüft der Prüfer dort nicht weiter. Hier hält das Modell erst am Gerät an (Kasten `sources` in [[61-ports]]):
+Ist der Typ dann einer, den nur die Bibliothek kennt, prüft der Prüfer dort nicht weiter. Hier hält das Modell erst am Typ `Wolke` des Ausgangs an, den niemand definiert (Kasten `library` in [[20-expressions]]):
 
-```fuga clean open=sources
+```fuga clean open=library
+(OscIn tisch :port 9000 :out [(x Wolke :init 1)])
 (let [f (fn [x] (min (vec2 1.0 2.0) x))]
   (f (port tisch x)))
 ```
 
-```fuga clean open=sources
+```fuga clean open=library
+(OscIn tisch :port 9000 :out [(a Wolke :init 1) (b Wolke :init 1) (c Wolke :init 1)])
 (let [f (fn [x] (dot x x))
       g (fn [x] (length x))
       h (fn [x] (seconds x))]
@@ -255,7 +316,7 @@ Im zweiten Beispiel ist der `fn` der Wert von `main`, und das ist dazu `E-FUNKTI
   v.y)
 ```
 
-Was eine Island liest, hat jeden Typ (Kasten `signatures` in [[20-expressions]]); neben einem Vektor rechnet es, wie die Tabelle sagt ([[LIB-34]]):
+Was `main` von einer Island liest, hat den Typ des Ports ([[PORT-17]]); neben einem Vektor rechnet es, wie die Tabelle sagt ([[LIB-34]]):
 
 ```fuga clean value=1.0,4.0,4.0,4.0
 (defisland a :tick 60 :out [(n Float :init 0.5)] (send 2.0 -> n))
@@ -289,6 +350,8 @@ Was eine Island liest, hat jeden Typ (Kasten `signatures` in [[20-expressions]])
 ```python
 library_calls('min', 'max', 'clamp', 'abs', 'sqrt', 'floor', 'ceil', 'round', 'fract', 'floor-int', 'ceil-int',
               'round-int', 'int', 'float')
+OF_THE_PACKAGE.update({'min', 'max', 'clamp', 'abs', 'sqrt', 'floor', 'ceil', 'round', 'fract', 'floor-int', 'ceil-int',
+                       'round-int', 'int', 'float'})
 SCALAR = {}               # head -> what it computes from one number, or from two for min and max (LIB-14 to LIB-28)
 COMPONENTWISE = {}        # name of a type of the library -> (the type of its components, how many), where the library computes per component (LIB-30, LIB-43)
 PER_COMPONENT = []        # the names that compute per component (LIB-33)
@@ -314,7 +377,7 @@ def one_number(head, node, env, run):
     parts = components(x)
     if parts is not None and head in PER_COMPONENT:
         return like(x, [SCALAR[head](c) for c in parts])
-    return SCALAR[head](x)
+    return SCALAR[head](a_number(x, head, node))
 
 
 def type_one(head, node, t, wants):
@@ -336,8 +399,16 @@ def one_type(head, arg, node, t, wants):
 
 
 def mismatched(head, a, node, t):
-    t.report('E-TYP-09', node.line, f'{head} mit {show_type(a)}')
+    """An argument of a type this name does not take: E-TYP-09, and over a collection E-TYP-06 (COLL-03)."""
+    t.report(mismatch(FLOAT, a, 'E-TYP-09'), node.line, f'{head} mit {show_type(a)}')
     return ANY
+
+
+def a_number(x, head, node):
+    """x, which must be a number: p in the delegate of generate and its fields have a type the checker does not know."""
+    if not isinstance(x, (int, float)):
+        not_modelled('raster-signatures', f'{head} mit {show_value(x)} in Zeile {node.line}')
+    return x
 
 
 def float_in(a, t, node, head):
@@ -382,6 +453,24 @@ def zero_with_sign(value, x):
 
 ![[LIB-29]]
 
+Den Typ von `p` im Delegate von `generate` und den seiner Felder kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]). Kommt dort beim Rechnen an einem Namen, der mit einer Zahl oder einem Vektor rechnet, etwas anderes an, hält das Modell an:
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (floor p)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (int p.uv)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (length p)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (seconds (seconds p.px))))
+```
+
 ## Vektoren und Farben
 
 Ein Vektor ist im Modell ein `Vector` ([[67-rasters]]), eine Farbe eine `Color` mit vier Kanälen. Was `rgba` rechnet, sagt [[RASTER-53]].
@@ -409,6 +498,8 @@ def per_component(head, a, b):
 PAIR_VALUES = {head: BASE[head] for head in BASE}
 PAIR_VALUES.update({'min': lambda a, b: SCALAR['min'](a, b), 'max': lambda a, b: SCALAR['max'](a, b)})
 library_calls('rgba')
+OF_THE_PACKAGE.update({'rgba', 'and', 'or', '>', '<=', '>=', 'vec2', 'vec3', 'ivec2', 'ivec3', 'dot', 'length',
+                       'distance', 'normalize', 'rgb'})    # LIB-04, LIB-11, LIB-31, LIB-36 to LIB-39, LIB-41
 
 
 @typer('rgba')
@@ -430,6 +521,24 @@ def eval_rgba(node, env, run):
 
 ![[LIB-31]]
 
+Wo der Prüfer an `vec2`, `vec3`, `ivec2` oder `ivec3` den Typ eines Arguments nicht kennt, zählt er nicht, ob die Komponenten reichen; passen beim Rechnen ihre Zahl oder ihre Art nicht, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]):
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (let [v (vec3 p.uv)] v.x)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (let [v (vec2 p 1.0)] v.y)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (let [v (vec3 p.px 0.5)] v.x)))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (let [v (ivec3 p.uv 1)] v.x)))
+```
+
 ![[LIB-32]]
 
 ![[LIB-33]]
@@ -445,6 +554,22 @@ def eval_rgba(node, env, run):
 ![[LIB-38]]
 
 ![[LIB-39]]
+
+Im Delegate von `generate` kennt der Prüfer den Typ von `p` nicht (Kasten `raster-signatures` in [[67-rasters]]). Kommt dort beim Rechnen an `dot`, `length`, `distance` oder `normalize` etwas an, das kein Vektor ist, hält das Modell an (`dot` in [[LIB-36]]):
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (length (- p.uv.x 1.5))))
+```
+
+Es reicht, wenn eines der beiden Argumente kein Vektor ist, wie hier an `dot`:
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (dot p (vec2 1.0 0.0))))
+```
+
+```fuga clean open=raster-signatures size=2x1
+(generate (rel 1.0) (fn [p] (dot (vec2 1.0 0.0) p)))
+```
 
 ![[LIB-40]]
 
@@ -463,6 +588,12 @@ def eval_rgba(node, env, run):
 ![[LIB-44]]
 
 ![[LIB-45]]
+
+Den Typ eines Werts auf der GPU kennt der Prüfer nicht. Kommt einer an `or-else` an, wo eine `Option` stehen muss, hält das Modell beim Rechnen an (Kasten `raster-signatures` in [[67-rasters]]):
+
+```fuga clean open=raster-signatures
+(or-else (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 0.5)
+```
 
 ## Listen
 
@@ -533,7 +664,7 @@ Hat ein Argument einen Typ, den nur die Bibliothek kennt, sagt sie, was der Aufr
 
 ## `merge`
 
-`merge` ist eingebaut und in keinem Modul ([[LIB-02]]); was er tut, sagt [[EACH-33]] in [[48-for-each]]. Dazu tragen Events die Position jedes Werts in der Tick-Ordnung ([[ISLAND-08]]): die Nachricht, aus der er kommt ([[PORT-04]]), oder im Ergebnis eines `for-each` die seines Elements ([[EACH-03]]). Der Prüfer sieht nicht, dass die Argumente Events sind (Kasten `signatures` in [[20-expressions]]); was er von ihren Typen weiß, muss gleich sein, sonst entscheidet die Signatur von `merge`, und die kennt das Modell nicht. Ebenso ohne Argument, über anderes als Events und über Werte verschiedener Art. Das Modell ordnet die Werte nach ihrer Position und an derselben Position nach dem Argument; zwei Werte eines Arguments stehen nie an derselben Position, denn jede Nachricht und jedes Element hat seine eigene.
+`merge` ist eingebaut und in keinem Modul ([[LIB-02]]); was er tut, sagt [[EACH-33]] in [[48-for-each]]. Dazu tragen Events die Position jedes Werts in der Tick-Ordnung ([[ISLAND-08]]): die Nachricht, aus der er kommt ([[PORT-04]]), oder im Ergebnis eines `for-each` die seines Elements ([[EACH-03]]). Der Prüfer prüft nicht, dass die Argumente Events sind, und was `merge` ergibt, hat für ihn jeden Typ (Kasten `signatures` in [[20-expressions]]); was er von den Typen der Argumente weiß, muss gleich sein, sonst entscheidet die Signatur von `merge`, und die kennt das Modell nicht. Ebenso ohne Argument, über anderes als Events und über Werte verschiedener Art. Das Modell ordnet die Werte nach ihrer Position und an derselben Position nach dem Argument; zwei Werte eines Arguments stehen nie an derselben Position, denn jede Nachricht und jedes Element hat seine eigene.
 
 ```python
 @scanner('merge')
@@ -546,7 +677,7 @@ def scan_merge(node, scope, owner, facts):
 
 @typer('merge')
 def type_merge(node, t):
-    """Events: the checker does not see them (box signatures); two arguments whose types do not fit together stop."""
+    """Whether the arguments are events the checker does not ask, and the result has any type (box signatures); two arguments whose types do not fit together stop."""
     kinds = [type_of(a, t) for a in node.items[1:]]
 
     def check():

@@ -28,7 +28,7 @@ Ohne Raster ruft es sich wie jedes `defop`:
 (halb 3.0)
 ```
 
-Ein Operator mit Zustand ist `E-LIFT-02` ([[GPU-31]]). Einer mit einem Delegate als Parameter, einem Parameter vom Typ einer Funktion ([[FN-27]]), wird nicht geliftet und passt nicht zum Raster; welcher Befund dort gilt, sagen die Typen der Raster, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]). Ebenso bei jedem anderen Typ als `Int`, `Float` und `Bool` an einem Parameter oder am Ergebnis, etwa einem String, einem Record oder einem Enum. Ein String ist kein Texel-Typ, aber welcher Befund dort gilt, sagen erst die Typen der Raster; ein Enum ohne Payload ist nach dem Satz einer, doch ein Raster aus Fällen oder aus Records kennt das Modell nicht, dort ist ein Texel eine Zahl oder ein `Bool` ([[RASTER-09]], [[NR-80]]):
+Ein Operator mit Zustand ist `E-LIFT-02` ([[GPU-31]]). Einer mit einem Delegate als Parameter, einem Parameter vom Typ einer Funktion ([[FN-27]]), wird nicht geliftet und passt nicht zum Raster; welcher Befund dort gilt, sagen die Typen der Raster, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]). Ebenso bei jedem anderen Typ als `Int`, `Float` und `Bool` an einem Parameter oder am Ergebnis, etwa einem String, einem Record oder einem Enum. Ein String ist kein Texel-Typ, aber welcher Befund dort gilt, sagen erst die Typen der Raster; ein Enum ohne Payload ist nach dem Satz einer, doch ein Raster aus Fällen oder aus Records kennt das Modell nicht, dort ist ein Texel eine Zahl oder ein `Bool` ([[RASTER-09]], [[RASTER-69]]):
 
 ```fuga clean open=raster-signatures size=2x2
 (defop wende [(x Float) (f (Fn [Float] Float))] -> Float (f x))
@@ -105,12 +105,6 @@ class NotLifted(Operator):
         if any(isinstance(a, Raster) for a in args):
             not_modelled('raster-signatures', f'der Aufruf in Zeile {call.line} gibt einem Operator, den das Modell nicht liftet, ein Raster')
         return Operator.__call__(self, args, run, call)
-
-
-def typed_params(node):
-    """The parameters of a defop, positional and named, each as (name type ...)."""
-    positional, named = param_parts(defop_parts(node)[1])
-    return positional + [p for _, p in named]
 
 
 def liftable(node):

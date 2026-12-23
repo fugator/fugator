@@ -13,7 +13,7 @@ kern 2 Nr. 6 gibt die Schreibweise: `(definterface Lerp [t] (lerp [(a t) (b t) (
 
 ## Die Schreibweise
 
-Ein `definterface` hat seinen Namen, einen Vektor mit seinem Typparameter und dann seine Methoden, jede mit ihren Parametern wie ein `defop` und ihrem Ergebnistyp. Eine `instance` nennt das Interface und den Typ und dann ihre Methoden, jede mit den Namen ihrer Parameter und ihrem Körper. `derive` nennt ein Interface und einen Typ. Anders geschrieben meldet der Prüfer `E-FORM-03` ([[FORM-01]], [[IFACE-06]]). Alle drei stehen nur auf oberster Ebene ([[REC-12]]) und gehören nicht zu `main` ([[TICK-03]]).
+Ein `definterface` hat seinen Namen, einen Vektor mit seinem Typparameter und dann seine Methoden, jede mit ihren Parametern wie ein `defop` und ihrem Ergebnistyp. Eine `instance` nennt das Interface und den Typ und dann ihre Methoden, jede mit den Namen ihrer Parameter und ihrem Körper. `derive` nennt ein Interface und einen Typ. Anders geschrieben meldet der Prüfer `E-FORM-03` ([[FORM-01]], [[IFACE-06]]). Alle drei stehen nur auf oberster Ebene ([[REC-12]]) und gehören nicht zu `main` ([[TICK-03]]). Nennt eine Methode den Typparameter weder in einem Parameter noch in ihrem Ergebnis, hält das Modell an ([[NR-132]]).
 
 ```python
 def interface_parts(node):
@@ -37,6 +37,17 @@ def one_parameter(node):
     """Is the definterface written so, with one type parameter (IFACE-04)? Of more, NR-41 asks."""
     parts = interface_parts(node)
     return parts is not None and len(parts[1]) == 1 and is_name(parts[1][0])
+
+
+def unnamed(node):
+    """The methods of the definterface whose parameters and result do not name its type parameter (NR-132)."""
+    _, (param,), methods = interface_parts(node)
+    return [m for m, params, result in methods if param.text not in leaf_texts([p.items[1] for p in params] + [result])]
+
+
+def leaf_texts(nodes):
+    """The texts of the leaves of these written types, at any depth."""
+    return {n.text for n in nodes if isinstance(n, Atom)} | {x for n in nodes if isinstance(n, Seq) for x in leaf_texts(n.items)}
 
 
 def instance_parts(node):
@@ -70,6 +81,8 @@ def scan_interface(node, scope, owner, facts):
     if not one_parameter(node):
         leave_open(facts, 'NR-41', f'die Typparameter von {node.items[1].text} in Zeile {node.line}')
         return
+    for m in unnamed(node):
+        leave_open(facts, 'NR-132', f'die Methode {m.items[0].text} in Zeile {m.line} nennt den Typparameter nicht')
     facts.note('interfaces', node)
     facts.bindings.extend(b for frame in scope if isinstance(frame, Methods) for b in frame.defined if b.place == node.path)
 
@@ -430,6 +443,8 @@ WHERE.append(where_holds)
 
 ![[NR-41]]
 
+![[NR-132]]
+
 ![[IFACE-05]]
 
 ![[IFACE-09]]
@@ -523,33 +538,97 @@ MEANINGS.append(lambda value, node, called, run: value.at(node) if isinstance(va
 
 ## Methoden sind umgebungsfrei
 
-Eine Methode ist umgebungsfrei ([[PURE-44]], [[PURE-45]]): Liest sie etwas, auch über einen Aufruf, oder hat sie Zustand oder eine Wirkung, steht E-FREI-01 in der Instanz ([[PURE-21]], [[PURE-22]]), an dem, was liest oder Zustand hat, oder am Aufruf, der dorthin führt, und der Satz der Meldung nennt den Weg ([[PURE-24]], [[PURE-10]]). Weil Gelesenes und Zustand hier denselben Code haben, fragt der Prüfer bei einem `(entered?)` in der Methode nicht, ob es eine Zelle ist oder liest; jedes ist ein Befund, auch im Körper eines Elements ([[EACH-39]]). Ein Aufruf steht einmal da ([[PURE-57]]), mit dem Weg zur Zelle, auch zum Bit eines Elements, oder zum Gelesenen ([[DEFOP-19]], [[DEFOP-17]]). Ruft die Methode eine Funktion auf, die sie als Argument bekommt, liest die Funktion dort, wo sie steht, und die Methode bekommt keinen Befund ([[PURE-23]]). Ein `prev` auf einen Namen, den die Methode nicht bindet, hat seine Zelle dort, wo der Name definiert ist, wie im Körper eines Operators ([[DEFOP-20]]); die Methode liest ihn nur. An einer Wirkung in einer Methode hält das Modell an (Kasten `effect-purity` in [[62-effects]]).
+Eine Methode ist umgebungsfrei ([[PURE-44]], [[PURE-45]]): Liest sie etwas, auch über einen Aufruf, oder hat sie Zustand oder eine Wirkung, steht E-FREI-01 in der Instanz ([[PURE-21]], [[PURE-22]]), an dem, was liest oder Zustand hat, oder am Aufruf, der dorthin führt, und der Satz der Meldung nennt den Weg ([[PURE-24]], [[PURE-10]]). Weil Gelesenes und Zustand hier denselben Code haben, fragt der Prüfer bei einem `(entered?)` in der Methode nicht, ob es eine Zelle ist oder liest; jedes ist ein Befund, auch im Körper eines Elements ([[EACH-39]]). Ein Aufruf steht einmal da ([[PURE-57]]), mit dem Weg zur Zelle, auch zum Bit eines Elements, oder zum Gelesenen ([[DEFOP-19]], [[DEFOP-17]]). Was außer `(entered?)` liest, sagen spätere Kapitel (`READERS` in [[52-defop]], [[PORT-22]]). Der bloße Name eines Operators zählt wie sein Aufruf, denn er steht für den `fn`, der den Operator dort aufruft ([[FN-05]], [[FN-16]]), auch im Innern eines Operators, den die Methode aufruft. Ruft die Methode eine Funktion auf, die sie als Argument bekommt, liest die Funktion dort, wo sie steht, und die Methode bekommt keinen Befund ([[PURE-23]]). Ein `prev` auf einen Namen, den die Methode nicht bindet, hat seine Zelle dort, wo der Name definiert ist, wie im Körper eines Operators ([[DEFOP-20]]); die Methode liest ihn nur. An einer Wirkung in einer Methode hält das Modell an (Kasten `effect-purity` in [[62-effects]]).
 
 ```python
+def way_to_read(defop, facts, seen=()):
+    """The way from the defop to what it reads, as a text; None if there is none."""
+    if id(defop) in seen:
+        return None
+    name = defop.items[1].text
+    for line, path, what in readings(facts) + [(e.line, e.path, '(entered?)') for e in facts.notes.get('entered', [])]:
+        if lies_in(path, defop.path):
+            return f'{name}: {what} in Zeile {line}'
+    for use, callee in operator_names(facts):
+        if lies_in(use.path, defop.path):
+            rest = way_to_read(callee, facts, seen + (id(defop),))
+            if rest is not None:
+                return f'{name}, {rest}'
+    return None
+
+
 @rule('PURE-22')
 def not_free_of_environment(facts):
     """E-FREI-01 in the instance where a method reads, holds state or acts: at what reads or holds state, or once at each call that
-    leads there (PURE-21, PURE-24)."""
+    leads there (PURE-21, PURE-24); the bare name of an operator is the fn that calls it there (FN-05)."""
+    lines = {id(head): call.line for call, head in facts.notes.get('calls', [])}
     for node in facts.notes.get('instance-forms', []):
         interface, typ, methods = instance_parts(node)
         for m, params, body in methods:
             sites = [(line, f'{what} in Zeile {line}') for line, what in cells_in_body(m, facts)]
             sites += [(e.line, f'(entered?) in Zeile {e.line}') for e in facts.notes.get('entered', [])
                       if lies_in(e.path, m.path) and not branch_between(m, e, facts)]
-            for call, *found in derived(facts):
-                what = next((w for w in found if w), None)      # the cell or what it reads
-                if what and lies_in(call.path, m.path):
-                    sites.append((call.line, what))
+            sites += [(line, f'{what} in Zeile {line}') for line, path, what in readings(facts) if lies_in(path, m.path)]
+            for use, defop in operator_names(facts):
+                what = way_to_cell(defop, facts) or way_to_read(defop, facts)
+                if what and lies_in(use.path, m.path):
+                    sites.append((lines.get(id(use), use.line), what))
             for line, what in sites:
                 yield Finding('E-FREI-01', line, f'die Methode {m.items[0].text} der Instanz {interface.text} {text_of(typ)} ist nicht umgebungsfrei: {what}')
 ```
 
-Ein `prev` auf `tick-dt`, das die Methode nicht bindet: Seine Zelle liegt nicht in der Methode. [[DEFOP-20]] spricht vom Körper eines Operators; dass eine Methode darin wie ein Operator gelesen wird, ist eine Lesart ([[ADR-0063]]). Wo `tick-dt` definiert ist, kennt das Modell nicht, und am `prev` darüber hält es an (Kasten `time-values` in [[60-islands]]):
+Ein `prev` auf `tick-dt`, das die Methode nicht bindet: Seine Zelle liegt nicht in der Methode. [[DEFOP-20]] spricht vom Körper eines Operators; dass eine Methode darin wie ein Operator gelesen wird, ist eine Lesart ([[ADR-0063]]). Wo `tick-dt` definiert ist, kennt das Modell nicht, und am `prev` darüber hält es an (Kasten `time-values` in [[60-islands]]). Dass die Methode `tick-dt` liest, meldet der Prüfer trotzdem:
 
-```fuga clean open=time-values
-(definterface Z [t] (z [(x t)] -> Float))
-(instance Z Float (z [x] (seconds (prev tick-dt (seconds 0.0)))))
-(z 1.0)
+```pycon
+>>> facts = gather(read('''(definterface Z [t] (z [(x t)] -> Float))
+... (instance Z Float (z [x] (seconds (prev tick-dt (seconds 0.0)))))
+... (z 1.0)'''))
+>>> [(f.code, f.line) for f in not_free_of_environment(facts)], [q.split(':')[0] for q in facts.undetermined]
+([('E-FREI-01', 2)], ['time-values'])
+```
+
+F28 aus der Probe ohne seine Kopfzeilen, mit der Deklaration des Controls ([[PURE-22]]): Der Befund steht in Zeile 6, und das Modell hält an `fill` an (Kasten `library` in [[20-expressions]]):
+
+```pycon
+>>> facts = gather(read('''(Control traegheit :default 0.5)
+... (definterface Lerp [t]
+...   (lerp [(a t) (b t) (w Float)] -> t))
+...
+... (instance Lerp Float
+...   (lerp [a b w] (+ a (* (- b a) (* w (control traegheit))))))
+...
+... (let [x (lerp 0.0 1.0 0.5)]
+...   (output main (fill (rel 1.0) x)))'''))
+>>> [(f.code, f.line) for f in not_free_of_environment(facts)], sorted(q.split(':')[0] for q in facts.undetermined)
+([('E-FREI-01', 6)], ['library'])
+```
+
+Führt ein Aufruf über mehrere Operatoren zum Gelesenen, nennt der Satz der Meldung jeden davon, auch wo ein Operator sich selbst aufruft. Der Befund steht am Aufruf, also in der Zeile seiner Klammer, hier 6:
+
+```pycon
+>>> facts = gather(read('''(Control z :default 0.5)
+... (defop liest [] -> Float (control z))
+... (defop kreis [(n Int)] -> Float (if (< 0 n) (kreis (- n 1)) (liest)))
+... (definterface Pruef [t] (pruef [(x t)] -> Float))
+... (instance Pruef Int
+...   (pruef [x] (
+...     kreis x)))
+... (pruef 1)'''))
+>>> [(f.code, f.line, f.text) for f in not_free_of_environment(facts)]
+[('E-FREI-01', 6, 'die Methode pruef der Instanz Pruef Int ist nicht umgebungsfrei: kreis, liest: (control z) in Zeile 2')]
+```
+
+Der Weg führt auch über den bloßen Namen eines Operators im Innern eines anderen, hier `frisch` in `innen`:
+
+```pycon
+>>> facts = gather(read('''(defop frisch [(y Float)] -> Float (if (entered?) y 0.0))
+... (defop wende [(g (Fn [Float] Float)) (x Float)] -> Float (g x))
+... (defop innen [(x Float)] -> Float (wende frisch x))
+... (definterface Pruef [t] (pruef [(x t)] -> Float))
+... (instance Pruef Float (pruef [x] (innen x)))
+... (pruef 3.0)'''))
+>>> [(f.code, f.line, f.text) for f in not_free_of_environment(facts)]
+[('E-FREI-01', 5, 'die Methode pruef der Instanz Pruef Float ist nicht umgebungsfrei: innen, frisch: (entered?) in Zeile 1')]
 ```
 
 ## `:where`

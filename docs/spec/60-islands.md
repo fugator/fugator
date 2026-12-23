@@ -94,10 +94,14 @@ class Inputs(Frame):
 
 class Heads(dict):
     """The heads of the islands by name; main has none, its outputs stand under main (PORT-32). Show and the devices
-    have outputs too, by (source, port) under outside, and each trigger its one output under triggers (72-sources)."""
+    have outputs too, by (source, port) under outside, and each trigger its one output under triggers (72-sources).
+    The devices of the program stand by name under devices, and what it gives something to beside the outputs of its
+    islands under sinks (61-ports)."""
     main = {}
     outside = {}
     triggers = {}
+    devices = {}
+    sinks = {}
 
 
 HEAD_PARTS = []           # functions(trees, heads): what a later chapter adds to the heads (61-ports: the outputs of main)
@@ -164,6 +168,14 @@ def scan_defisland(node, scope, owner, facts):
 ![[ISLAND-18]]
 
 ![[ISLAND-19]]
+
+Logik mit Zustand über Nachrichten von außen steht auf oberster Ebene einer Island auf dem Raster (kern 7 Nr. 11, W5 Regeln 4 und 5). Steht sie in einem Zweig oder in einer Island im Bildtakt, gibt `check` einen Hinweis; den Code dafür bringt [[61-ports]], das die Ports kennt.
+
+![[ISLAND-37]]
+
+![[ISLAND-38]]
+
+![[ISLAND-39]]
 
 ## Der Takt
 

@@ -35,16 +35,26 @@ Eine Größe, die weder `(rel …)` noch `(vox …)` ist, nimmt `generate` nicht
 (generate 3 (fn [p] 1.0))
 ```
 
+Ebenso ein Delegate, der nicht genau einen Parameter hat, der die Lage bekommt:
+
+```fuga clean open=raster-signatures
+(generate (vox 1 1 4) (fn [a p] p.uv.x))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 1 1 4) (fn [] 1.0))
+```
+
 ## Modell
 
 ```python
 @form('generate')
 def eval_generate(node, env, run):
     size, f = [evaluate(a, env, run) for a in call_parts(node)[0]]
-    if isinstance(size, Items):
-        open_question('NR-79', f'generate in Zeile {node.line} mit der Liste {show_value(size)} als Größe')
     if not isinstance(size, Size):
         not_modelled('raster-signatures', f'generate in Zeile {node.line} mit der Größe {show_value(size)}')
+    if isinstance(f, Function) and len(fn_parts(f.node)[0]) != 1:
+        not_modelled('raster-signatures', f'generate in Zeile {node.line} mit einem Delegate, der nicht einen Parameter hat')
     texels = tuple(texel_value(call(f, [Place(px, size.dims)], run, node), node) for px in positions(size.dims))
     return Raster(size.dims, texels)
 

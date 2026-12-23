@@ -1,0 +1,7 @@
+(defop sortiert [(xs (List Int))] -> (List Int)
+  (match (first xs)
+    ((None)   xs)
+    ((Some p) (let [rest (remove-where xs (fn [x] (= x p)))]
+                (append (append (sortiert (filter rest (fn [x] (< x p)))) [p])
+                        (sortiert (filter rest (fn [x] (> x p)))))))))
+(sortiert [5 3 8 1 9 2 7])

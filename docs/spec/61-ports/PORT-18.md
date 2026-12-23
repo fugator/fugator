@@ -12,7 +12,7 @@ diagnostic: E-PORT-03
 
 > Liest ein Programm mit `port` einen Ausgang einer Island, den es nicht gibt, ist es `E-PORT-03`.
 
-Aus Z11 ([[ADR-0056]]), mit `brainstorming/nd-abschluss.md` Zeile 379: „Liest ein Programm etwas, das es nicht gibt, ist das ein Fehler beim Übersetzen, und der Swap wird abgelehnt.“ `show` ist eine Island ([[PORT-24]]); ihre Ausgänge sind die Controls und Trigger des Programms, und `(control c)` liest wie `(port show c)` ([[PORT-26]]). Ein Control, das das Programm nicht deklariert, ist darum `E-PORT-03`, mit `port` wie mit `control` (Z1 in [[ADR-0090]]). Einen Ausgang eines Geräts, den es nicht gibt, meldet [[SRC-02]]. Ist der erste Name weder eine Island des Programms noch `show`, ein Gerät oder ein Trigger, hält das Modell am Kasten `sources`: Er kann ein Gerät einer anderen Art oder eine Deklaration nennen. Eine Island eines anderen Moduls des Programms ist eine Island des Programms ([[MOD-14]]); kann der Name aus einem Modul der Bibliothek kommen ([[LIB-01]]), hält das Modell ebenso am Kasten `sources`. Ein Modul, das weder im Programm steht noch zur Bibliothek gehört, ist `E-MODUL-01` ([[MOD-46]]), und einen Namen hinter `show`, den es bringen kann, auch ein Control, meldet der Prüfer nicht ([[MOD-52]]).
+Aus Z11 ([[ADR-0056]]), mit `brainstorming/nd-abschluss.md` Zeile 379: „Liest ein Programm etwas, das es nicht gibt, ist das ein Fehler beim Übersetzen, und der Swap wird abgelehnt.“ `show` ist eine Island ([[PORT-24]]); ihre Ausgänge sind die Controls und Trigger des Programms, und `(control c)` liest wie `(port show c)` ([[PORT-26]]). Ein Control, das das Programm nicht deklariert, ist darum `E-PORT-03`, mit `port` wie mit `control` (Z1 in [[ADR-0090]]). Einen Ausgang eines Geräts, den es nicht gibt, meldet [[SRC-02]]. Einen ersten Namen, den niemand deklariert, meldet [[PORT-44]]. Eine Island eines anderen Moduls des Programms ist eine Island des Programms ([[MOD-14]]). Ein Modul, das weder im Programm steht noch zur Bibliothek gehört, ist `E-MODUL-01` ([[MOD-46]]), und einen Namen hinter `show`, den es bringen kann, auch ein Control, meldet der Prüfer nicht ([[MOD-52]]).
 
 Der Fall F41 der Probe, ohne `module`, `use`, `output` und `fill`; die Probe meldet: „Island 'welt' hat keinen Ausgang 'zahlen'. Es gibt: zahl.“
 
@@ -30,9 +30,9 @@ Der Fall F41 der Probe, ohne `module`, `use`, `output` und `fill`; die Probe mel
 (port welt zahl)
 ```
 
-`kinect` ist keine Island des Programms:
+`kinect` ist keine Island und keine Deklaration des Programms ([[PORT-44]]):
 
-```fuga clean open=sources
+```fuga finding=E-PORT-03@1
 (port kinect bodies)
 ```
 
