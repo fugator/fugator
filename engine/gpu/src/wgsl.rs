@@ -73,6 +73,7 @@ pub(crate) fn operator(op: Op, kinds: &[Kind], names: &[String]) -> Option<(What
         Op::Less => "<",
         Op::Equal => "==",
         Op::Not => "!",
+        Op::Library(_) => return None,
     };
     let what = match (op, kind, names.len()) {
         (Op::Add | Op::Subtract | Op::Multiply, Kind::Int, 2..) => infix(sign),

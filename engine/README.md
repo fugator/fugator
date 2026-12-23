@@ -14,7 +14,9 @@ Nothing in this folder says anything about Fuga or Fugator; that stands in the v
 to 30, and its work comes as issues of the kind `engine`.
 
 So far the engine reads every program and computes those of values (`Int`, `Float`, `Bool`,
-strings, keywords), calls of the eight operators `+ - * / mod < = not` (`20-expressions`), `let`,
+strings, keywords), calls of the eight operators `+ - * / mod < = not` (`20-expressions`) and of
+the names of the library that compute with single numbers and `Bool` (`73-library`: `and or > >= <=
+min max clamp abs sqrt floor ceil round fract floor-int ceil-int round-int int float mix`), `let`,
 `do` and the names they bind (`30-names`), `if` (`35-if`), `prev`, `reset-when`, `every-when`,
 `every`, `pulse-every` and `(entered?)` (`40-state`, `42-reset-when`, `44-every-when`,
 `46-entered`), and `defop` with its calls as far as said below (`52-defop`, `53-purity`). It checks
@@ -22,8 +24,13 @@ them, gives the findings, and computes `main` for each tick
 (`20-expressions`, "Der Tick"); where `main` has no expression, a tick has no value (TICK-04). It
 computes a binding only where the value of `main` or a cell needs it (INCR-01), once in the tick.
 It computes in columns with masks (ADR-0053 sentence 5): the top level is a column of length 1, and
-what a `generate` computes has a lane for each texel. The warnings at run time (NUM-04, NUM-16) it does not give yet, and the model does
-not show them either.
+what a `generate` computes has a lane for each texel. The warnings at run time (NUM-04, NUM-16,
+LIB-10, LIB-27) it does not give yet, and the model does not show them either.
+
+Of the library it lacks what vectors, colours, `Option` and lists bring (LIB-30 on), also in the
+names above where such a value stands in them (LIB-33). `sin`, `exp`, `pow` and their like wait for
+the decision on their bits (NR-77), and `lerp` comes with `63-transitions` (#325); `mix`, which is
+`lerp` by LIB-29, is computed step by step as FADE-18 writes it.
 
 An `if` computes its condition and each branch that a lane takes; in the other a cell keeps what it
 holds (IF-02, PREV-03). A cell is found by its place in the program: the name it belongs to, or
@@ -67,9 +74,9 @@ so that the kernel stays the same from tick to tick while the program does; only
 `prev` in the delegate gives its start value and makes another one (PREV-06). Nothing falls back to
 the CPU in silence (GPU-09). With a device the engine stops where without one it computes:
 
-- for `GPU body without a kernel` (#392) at a delegate with a form of rasters in it, and with a value
-  that is neither a number nor a `Bool` where a texel decides about it or it is computed with, such
-  as a keyword at `=` or the place as what an `if` gives;
+- for `GPU body without a kernel` (#392) at a delegate with a form of rasters or a name of the
+  library in it, and with a value that is neither a number nor a `Bool` where a texel decides about
+  it or it is computed with, such as a keyword at `=` or the place as what an `if` gives;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
   bodies of calls, so also where a `defop` calls itself, which a delegate reaches only through a name
   outside it (#449);
@@ -95,10 +102,14 @@ Every other program it stops at. In this order:
    error` instead: only the model's code chooses there (`AGENTS.md` rule 26; the question is #330).
 3. A block of modules (`;; ---`) stops for `modules`, a block with a script (`;; @`) for `sources`,
    and a name or field path with a `/` in it, other than the operator `/`, for `modules` again.
-4. A leaf that begins beyond ASCII stops it for `unicode`: whether it is a digit (READ-13,
-   READ-15) needs the tables of Unicode, which the engine does not have yet (#328).
+4. A leaf that begins, maybe after a minus sign, with a character that Unicode 14.0 does not know or
+   that cannot be seen stops it for `unicode`: the model does not know there whether it is a digit
+   (box `unicode` of `10-reading`), as it asks the tables of its Python, and Python 3.11 has those
+   of Unicode 14.0. Every other leaf the engine tells apart by a table of its own, made from the
+   newest Unicode (READ-13, READ-15, READ-22).
 5. Otherwise the first node in reading order whose part the engine lacks names the reason. A name
-   that no `let` binds brings the part of that name: `library` for a function of the library, and
+   that no `let` binds brings the part of that name: `library` for a function of the library that
+   it does not have yet, or for one that stands as a value and not at the head of a call, and
    `unknown name` for a name of no part and for a field path at the head of a call, which the model
    passes over (ADR-0010) and the engine does not yet (#346). A `prev` with more than its
    expression and start value stops for `rewrites`, as the model is not determined there.
@@ -114,6 +125,9 @@ Every other program it stops at. In this order:
    - `findings on fn and defop`: what the checker reports on a `fn`, a `defop` or a function
      value, or what it means, where no rule says so or the model says something else than a rule,
      also in a `:pure` body with two `prev` of one name (#434);
+   - `findings on calls of the library`: whether `int`, `float` and their like fix the type of
+     their argument, which code two types for one name have there, and whether `mix` lacks `Lerp`
+     (`E-TYP-12`) beside another finding or over a parameter that could be a `Float` (#440);
    - `default that is no literal`: a default of a parameter that is no literal (#435);
    - `chain beside a bound head of a rewrite`: a `|>` in a program that may bind the head of a
      rewrite (LET-11) (#435);
@@ -145,6 +159,10 @@ Every other program it stops at. In this order:
      forward references in one line (#357);
    - `circle through prev`: whether a circle through a start value, or through what a `prev`
      computes, runs through a `prev` (#362);
+   - `capital and small letters`: whether a name that begins beyond ASCII begins with a capital or a
+     small letter (TICK-05, DEFOP-12), where that letter has no partner of the other kind, such as
+     `ß`, or one whose own partner is another letter, such as `µ`, or where it is both in one, such
+     as `ǅ`, or a sign or a number that looks like a letter (#454);
    - `findings on names`: how many findings a name bound more than twice gives, which binding a
      use of a name bound twice means, and whether anything is checked in a form not written as
      one (#357);
@@ -159,6 +177,8 @@ Every other program it stops at. In this order:
      `Float` texels by NUM-08 and `Int` ones in the model. The engine stops where its answer hangs
      on such a type;
    - `lifting`: an operator that meets a raster (RASTER-29, #392);
+   - `library`: a name of the library that meets a raster, where the model is not determined either
+     (`73-library`, #326);
    - `rasters in a cell`: a `prev` whose cell holds a raster, or may hold one (#393);
    - `findings on GPU bodies` (#449): state in a delegate that a name stands for, for which the model
      gives one finding fewer than RASTER-14 says; a `defop` that a GPU body names without calling
@@ -170,10 +190,10 @@ Every other program it stops at. In this order:
    where the rasters of one tick have more than 134 217 728 texels together.
    It stops where the program is not determined: for `non-finite` at a number that is infinity or
    NaN, or at a literal with a point that rounds to infinity wherever it stands (NUM-10), for
-   `NR-92` at a literal of type `Int` outside its range, for `library` at `<` between two values
-   that are no numbers and at a `pulse-every` with `:phase`, for `NR-88` at a `(pulse-every n)` or
-   `(every n k)` whose `n` is no `Int` of at least 1 written in the text, and for `NR-93` where the
-   value of `main` is a function. And it stops for `literal beyond Float` at a literal of type
+   `NR-92` at a literal of type `Int` outside its range, for `library` at `<` and what is said by
+   it, such as `min`, between two values that are no numbers and at a `pulse-every` with `:phase`,
+   for `NR-88` at a `(pulse-every n)` or `(every n k)` whose `n` is no `Int` of at least 1 written
+   in the text, and for `NR-93` where the value of `main` is a function. And it stops for `literal beyond Float` at a literal of type
    `Float` without a point that rounds to infinity: NUM-10 makes the program undetermined, but the
    model gives values there, as its check looks only at literals with a point (#363).
 
@@ -181,17 +201,19 @@ Every reason at which the model gives values or reports an error among the progr
 stands in `conformance/stops.txt` with the issue that brings its part or asks its question; a line
 no compared program needs would fail the comparison (ADR-0054 sentence 7). So some reasons stand
 there although the model is not determined at what they name, because it reports an error elsewhere
-in the program: `maps` and `call without a name` (#346), as in `1 (1 2)`, `holes` and `field path
-without a name` (#346), beside a `_` or such a field path, `swap` (#325), `rewrites`, as in
-`(let [a (+ true 1)] (prev 1 2 3))`, where no sentence says that the error comes before the box,
-and `NR-88`, as in `(+ (pulse-every 0) 1)` (both #362). Most of these programs are broken ones
-(`conformance/README.md`). Two reasons stand nowhere, although outside the compared programs the
+in the program: `maps` and `call without a name` (#346), as in `1 (1 2)`, `holes` and
+`field path without a name` (#346), beside a `_` or such a field path, `swap` (#325), `rewrites`,
+as in `(let [a (+ true 1)] (prev 1 2 3))`, where no sentence says that the error comes before the
+box, and `NR-88`, as in `(+ (pulse-every 0) 1)` (both #362). Most of these programs are broken ones
+(`conformance/README.md`). Five reasons stand nowhere, although outside the compared programs the
 engine meets them where the model gives a verdict: `literal beyond Float` (#363), where the model
-gives values, and `more findings than the engine counts`. `NR-93`, `depth`, `fn-flow` and
-`instances` have no line, as the model is not determined at them among the programs compared, and
-neither have the limits of the engine. The stops at `non-finite` in a binding nobody needs that
-holds a `reset-when` with `(entered?)` in its body, or a `prev` in a branch that never runs, are
-what #377 asks (INCR-01, INCR-27).
+gives values, `more findings than the engine counts`, `capital and small letters` (#454),
+`findings on calls of the library` (#440), and `unicode`, only where a newer Python than 3.11 runs
+the model and knows the character, which needs no issue as long as `.github/workflows/engine.yml`
+judges with 3.11. `NR-93`, `depth`, `fn-flow` and `instances` have no line, as the model is not
+determined at them among the programs compared, and neither have the limits of the engine. The stops
+at `non-finite` in a binding nobody needs that holds a `reset-when` with `(entered?)` in its body,
+or a `prev` in a branch that never runs, are what #377 asks (INCR-01, INCR-27).
 
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
@@ -204,6 +226,8 @@ src/lib.rs            fugator::run(program, recording): what the engine says to 
 src/read.rs           the reader: from the text a tree of leaves and brackets, each with its
                       line and place, and the counters of its size and depth (ADR-0053 sentence 5)
 src/leaf.rs           what a leaf is, by its text
+src/unicode/          which characters are digits: the table, what makes it, and the licence of
+                      Unicode for it
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
 src/part.rs           the reasons to stop: the part a program needs next
 src/scope/            the expressions of a program: what each node is, what each name means, where
@@ -212,12 +236,14 @@ src/hints.rs          the hints of reset-when and every-when (RESET-05, EVERY-15
                       a fn reads elsewhere (FN-17)
 src/calls.rs          the two hints of reset-when and every-when where a body reaches into calls
 src/op.rs             the eight operators and how many arguments each takes
+src/library.rs        the names of the library over single numbers and Bool, and how many arguments
+                      each takes
 src/check/            the checker of types, and all findings together
 src/column.rs         columns of values with their masks
 src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells; and in kernel.rs the delegate of a `generate` as a kernel
 src/kernel.rs         a kernel, and what a device has to do that computes one
-src/arithmetic.rs     Int in 32 bits, wrapping
+src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
 src/main.rs           fugator run PROGRAM [--ticks N]
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
                       tests/shared/ programs that the tests of gpu/ use too
@@ -237,6 +263,7 @@ same name in all three:
 | --- | --- | --- | --- | --- |
 | `literal.rs` | leaves that are values | | x | x |
 | `operators.rs` | the eight operators | | x | x |
+| `library.rs` | the names of the library over single numbers and `Bool` | | x | x |
 | `names.rs` | names, `let`, `do` | x | x | x |
 | `branch.rs` | `if` | x | x | x |
 | `state.rs` | `prev` | x | x | x |
@@ -322,3 +349,6 @@ cargo run --locked -- run PROGRAM --ticks 4
 The comparison with the model is described in [conformance/README.md](conformance/README.md). At
 GitHub, `.github/workflows/engine.yml` runs all of it on Linux and Windows, each on x64 and ARM, and
 on macOS on ARM, for every pull request that changes something here.
+
+Whether anything would notice a mistake here is asked each night on `main`:
+[mutation/README.md](mutation/README.md) (ADR-0137).

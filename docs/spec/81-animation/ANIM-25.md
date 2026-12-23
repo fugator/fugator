@@ -34,5 +34,5 @@ Satz N20 ([[ADR-0105]], P1), wie [[LIB-02]]: bei `Duration`, was mit der Zeit re
 ```python
 LIBRARY_MODULES['time'].update({'Anim', 'anim', 'anim-at', 'fit-anim'})
 LIBRARY_MODULES['core'].update({'cross', 'Quat', 'turn', 'Pose', 'pose', 'place', 'compose', 'invert', 'Hit', 'project'})
-LIBRARY_NAMES.extend(sorted(set().union(*LIBRARY_MODULES.values()) - set(LIBRARY_NAMES)))    # what the library holds is given (MOD-05)
+LIBRARY_NAMES.extend(['Anim', 'Quat', 'Pose', 'Hit'])    # the types; the other names are given by their code (MOD-05, MOD-30)
 ```

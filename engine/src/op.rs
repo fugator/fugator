@@ -1,5 +1,7 @@
 //! The eight operators of `docs/spec/20-expressions.md`, "Operatoren", and how many arguments each
-//! takes.
+//! takes; beside them the names of the library that are called like one (`library.rs`).
+
+use crate::library::Head;
 
 /// An operator, by the name at the head of its call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +22,8 @@ pub enum Op {
     Equal,
     /// `not`
     Not,
+    /// A name of the library.
+    Library(Head),
 }
 
 impl Op {
@@ -34,7 +38,7 @@ impl Op {
             "<" => Op::Less,
             "=" => Op::Equal,
             "not" => Op::Not,
-            _ => return None,
+            _ => return Head::of(head).map(Op::Library),
         })
     }
 
@@ -47,6 +51,7 @@ impl Op {
             Op::Subtract => count >= 1,
             Op::Modulo | Op::Less | Op::Equal => count == 2,
             Op::Not => count == 1,
+            Op::Library(head) => head.takes(count),
         }
     }
 

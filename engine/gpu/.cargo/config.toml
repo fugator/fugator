@@ -2,7 +2,7 @@
 [build]
 target-dir = "../target/gpu"
 
-# One test after the other: the GPU made of software that Windows brings dies now and then where one test gives its
-# device back while another computes (24 of 1 000 runs of tests/rasters.rs, one after the other none of 1 000).
+# One test after the other: the GPU made of software that Windows brings dies now and then where one test gives
+# its device back while another computes (24 of 1 000 runs of the tests on rasters, one after the other none).
 [env]
 RUST_TEST_THREADS = "1"

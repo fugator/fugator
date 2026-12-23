@@ -5,7 +5,7 @@ title: "Eine Zelle ohne eigenen Namen"
 status: decided
 decisions:
   - "[[ADR-0098]]"
-implementation: "`moved` ([[69-swap]]) gibt der Zelle eines `prev` oder eines `every-when`, das der ganze Wert einer Bindung ist, die Stelle dieser Bindung, und nur, wenn in B dieselbe Form dort steht; jede andere Zelle ohne Namen hält an [[NR-60]] an"
+implementation: "`partner` ([[69-swap]]) gibt der Zelle einer Form, die der ganze Wert einer Bindung ist, die Form an dieser Bindung in B, und nur, wenn es dieselbe ist (`form_kind` in [[SWAP-19]]); jede andere Zelle ohne Namen ordnet [[SWAP-19]]"
 ---
 # SWAP-18 Eine Zelle ohne eigenen Namen
 
@@ -23,7 +23,7 @@ Der Satz aus [[ADR-0098]]; bis dahin stand hier als Auslegung „Eine Zelle ohne
   (+ t v))
 ```
 
-Dieselbe Form heißt hier: wieder ein `prev`. Es folgt der Bindung auch, wenn sich der Code seines Ausdrucks ändert, nicht nur ein Wert darin ([[SWAP-02]]), wie eine Zelle mit Namen ihrem Namen folgt ([[SWAP-08]]). Aus `(* 2 t)` wird `(+ t t t)`, und die Zelle nimmt den vorigen Wert auf:
+Dieselbe Form heißt hier: wieder ein `prev` über einem Ausdruck. Es folgt der Bindung auch, wenn sich der Code seines Ausdrucks ändert, nicht nur ein Wert darin ([[SWAP-02]]), wie eine Zelle mit Namen ihrem Namen folgt ([[SWAP-08]]). Aus `(* 2 t)` wird `(+ t t t)`, und die Zelle nimmt den vorigen Wert auf:
 
 ```fuga finding=W-ZUSTAND-03@2,W-ZUSTAND-03@6 value=1,4,7,10,17,21
 (let [t (+ (prev t 0) 1)
@@ -35,14 +35,24 @@ Dieselbe Form heißt hier: wieder ein `prev`. Es folgt der Bindung auch, wenn si
   (+ t v))
 ```
 
-Steht die Form nur in einem Teil des Werts, nennt kein Text ihre Stelle ([[NR-60]]):
+Steht die Form nur in einem Teil des Werts oder in keiner Bindung, nennt kein Name ihre Zelle; dann ordnet der Swap sie wie Formen derselben Art ([[SWAP-19]]). Hier steht an derselben Stelle nur ein `prev`, und die Zelle nimmt den vorigen Wert auf:
 
-```fuga finding=W-ZUSTAND-03@2,W-ZUSTAND-03@5 open=NR-60 ticks=4
+```fuga finding=W-ZUSTAND-03@2,W-ZUSTAND-03@5 value=1,4,7,10,17,21
 (let [t (+ (prev t 0) 1)]
   (+ t (prev (* 2 t) 0)))
 ;; === swap 3
 (let [t (+ (prev t 0) 1)]
   (+ t (prev (* 3 t) 0)))
+```
+
+Binden zwei `let` denselben Namen, ordnet [[SWAP-19]] sie, und die Zelle folgt ihrem `let`, auch wenn kein `prev` den Namen liest:
+
+```fuga finding=W-ZUSTAND-03@2,W-ZUSTAND-03@2,W-ZUSTAND-03@5,W-ZUSTAND-03@5 value=0,102,204,306,4012,5015
+(let [t (+ (prev t 0) 1)]
+  (+ (let [v (prev (* 2 t) 0)] v) (let [v (prev (* 100 t) 0)] v)))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (+ (let [v (prev (* 3 t) 0)] v) (let [v (prev (* 1000 t) 0)] v)))
 ```
 
 Steht in Fassung B an der Bindung keine solche Form mehr, findet der Swap die Zelle nicht, und ohne `confirm` wird er abgelehnt; Fassung A rechnet weiter:
@@ -66,6 +76,18 @@ Ebenso, wenn dort eine andere Form steht, etwa ein `every-when` statt eines `pre
 ;; === swap 3
 (let [t (+ (prev t 0) 1)
       v (every-when true (* 2 t))]
+  (+ t v))
+```
+
+Und wo dort ein `prev` auf einen Namen steht, denn es liest die Zelle dieses Namens und hält keine eigene ([[PREV-02]]):
+
+```fuga finding=W-ZUSTAND-03@2 value=1,4,7,10,13,16
+(let [t (+ (prev t 0) 1)
+      v (prev (* 2 t) 0)]
+  (+ t v))
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      v (prev t 0)]
   (+ t v))
 ```
 

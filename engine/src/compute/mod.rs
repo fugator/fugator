@@ -4,6 +4,7 @@
 //!
 //! - [`literal`]: leaves that are values;
 //! - [`operators`]: calls of the eight operators (`20-expressions`);
+//! - [`library`]: calls of the names of the library over single numbers and `Bool` (`73-library`);
 //! - [`names`]: names, `let` and `do` (`30-names`);
 //! - [`branch`]: `if` (`35-if`);
 //! - [`state`]: `prev` (`40-state`);
@@ -34,6 +35,7 @@ mod defop;
 mod function;
 mod instances;
 mod kernel;
+mod library;
 mod literal;
 mod names;
 mod operators;

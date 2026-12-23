@@ -147,7 +147,7 @@ def labels_of(path, facts):
         elif head == 'if' and k in (2, 3) or head == 'when' and k == 2:
             out += ('then' if k == 2 else 'else',)
         elif head == 'match' and k >= 2 and match_parts(node) is not None:
-            out += ('case:' + written_name(case_of(node.items[k].items[0])),)
+            out += ('case:' + case_of(node.items[k].items[0]),)
         node = node.items[k]
     return out
 

@@ -24,11 +24,12 @@ use super::{Task, Walk};
 use crate::Texels;
 use crate::column::{Code, Column, Data, Extent, Function, Place};
 use crate::kernel::{Field, Kernel, Scalar, Step};
+use crate::op::Op;
 use crate::read::Item;
 use crate::scope::{Role, Target};
 
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a form of rasters
-/// there, and a value that is no number and no `Bool`.
+/// there, a name of the library, and a value that is no number and no `Bool`.
 const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// How many steps a kernel has at most, and how many bodies are written out for it; and the reason to
@@ -281,6 +282,7 @@ impl<'w, 't> Builder<'w, 't, '_> {
                     None => What::Other.into(),
                 }
             }
+            Role::Operator(Op::Library(_)) => return Err(NO_KERNEL),
             Role::Operator(op) => {
                 let mut args = Vec::new();
                 for &arg in walk.arguments(node) {

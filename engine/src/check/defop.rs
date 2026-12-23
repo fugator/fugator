@@ -68,7 +68,7 @@ impl<'t> Checker<'t, '_> {
         if given.iter().any(|arg| arg.tainted) {
             self.unstated(NUMBER_OF_FINDINGS);
         }
-        self.lifted(args);
+        self.lifted(args, false);
         let mut node = self.declared(&of.result);
         node.flawed = given.iter().any(|arg| arg.flawed);
         node.names = given.iter().fold(None, |all, arg| span(all, arg.names));

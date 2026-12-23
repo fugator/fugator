@@ -112,6 +112,7 @@ fn what_has_no_kernel_stops() {
     let calls: String = calls.collect();
     for text in [
         of_a_body("(= :a :b)"),
+        of_a_body("(max p.px.x 1)"),
         of_a_body("(let [q (if (< p.px.x 1) p p)] q.uvw.x)"),
         of_a_body("(let [f (fn [s] 1)] (f (size-of (generate (vox 1 1 1) (fn [q] 1)))))"),
         of_a_body(&long),

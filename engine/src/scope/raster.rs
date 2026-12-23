@@ -17,6 +17,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::{MANY_FINDINGS, Role, Scoped, Target, Use, Walk, finding};
 use crate::Size;
 use crate::leaf::{self, Kind};
+use crate::op::Op;
 use crate::read::{Item, Node, Tree};
 
 /// The reason to stop where no rule says which type a form of rasters takes or gives, or whether
@@ -490,6 +491,8 @@ impl Scoped {
                         _ => {}
                     }
                 }
+                // What a name of the library gives, the model does not look at.
+                Role::Operator(Op::Library(_)) => {}
                 Role::Operator(op) if op.gives_a_bool() => return Some(Texel::Bool),
                 Role::Operator(_) => {
                     if let Item::Seq { children, .. } = &tree.nodes()[node].item {
