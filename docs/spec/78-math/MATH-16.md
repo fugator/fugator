@@ -20,9 +20,9 @@ Satz N48 zu P19 ([[ADR-0107]]). Auf der negativen x-Achse ist der Winkel π ([[M
 (= (atan2 -0.0 -2.5) pi)
 ```
 
-Abseits der Achse hält das Modell an:
+Abseits der Achse gilt der genaue Winkel ([[NUM-20]]):
 
-```fuga clean open=NR-77
+```fuga clean value=2.677945137023926
 (atan2 0.5 -1.0)
 ```
 

@@ -86,7 +86,7 @@ def lifting_sites(facts):
 
 
 def different(s, t):
-    """Two (rel …) or two (vox …) with different numbers in the text; two (pixels …) RASTER-22 does not name (NR-107)."""
-    return s.items[0].text == t.items[0].text != 'pixels' and any(
+    """Two (rel …), two (vox …) or two (pixels …) (RASTER-79) with different numbers in the text."""
+    return s.items[0].text == t.items[0].text and any(
         is_number(a) and is_number(b) and number_of(a) != number_of(b) for a, b in zip(s.items[1:], t.items[1:]))
 ```

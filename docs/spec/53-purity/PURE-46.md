@@ -4,13 +4,13 @@ id: PURE-46
 title: "Rekursion nur rein und auf der CPU"
 status: decided
 source: "kern 3 Nr. 6"
-implementation: "[[PURE-27]] meldet Rekursion mit Zustand, [[PURE-30]] hält an der Grenze der Tiefe an; `:gpu` kennt das Modell nicht (Kasten `options` in [[52-defop]])"
+implementation: "[[PURE-27]] meldet Rekursion mit Zustand, [[PURE-30]] hält vor der Grenze der Tiefe an; `:gpu` kennt das Modell nicht (Kasten `options` in [[52-defop]])"
 ---
 # PURE-46 Rekursion nur rein und auf der CPU
 
 > Rekursion ist nur reinen Operatoren auf der CPU erlaubt; die Tiefe ist zur Laufzeit begrenzt, eine erreichte Grenze ist ein Fehlerstatus (N31.2, F19).
 
-Der erste Satz von `kern.md` 3 Nr. 6. Was als rekursiv zählt, sagt [[PURE-25]], was ein rekursiver Operator darf, [[PURE-26]] und [[PURE-27]]. Der Nachtrag vom 02.12.2026 macht aus dem Fehlerstatus einen Fehler ohne Wert ([[PURE-47]]); wo die Grenze liegt, sagen [[PURE-29]] bis [[PURE-32]].
+Der erste Satz von `kern.md` 3 Nr. 6. Was als rekursiv zählt, sagt [[PURE-25]], was ein rekursiver Operator darf, [[PURE-26]] und [[PURE-27]]. Der Nachtrag vom 02.12.2026 macht aus dem Fehlerstatus einen Fehler ohne Wert ([[PURE-47]]); wo die Grenze liegt, sagen [[PURE-29]] bis [[PURE-32]] und [[PURE-59]].
 
 Rein ist Rekursion erlaubt:
 
@@ -41,7 +41,7 @@ Die Tiefe ist zur Laufzeit begrenzt. Unter der Grenze rechnet das Modell; `(tief
 (tief 3)
 ```
 
-Eine Rekursion ohne Ende erreicht die Grenze, und der Satz verlangt dort einen Fehler ([[PURE-47]]). Die Grenze hat im Modell noch keine Zahl, und es hält an (Kasten `depth` in [[53-purity]]):
+Eine Rekursion ohne Ende erreicht die Grenze, und der Satz verlangt dort einen Fehler ([[PURE-47]]). So tief rechnet das Modell nicht, und es hält an (Kasten `depth` in [[53-purity]]):
 
 ```fuga clean open=depth
 (defop f [(x Int)] -> Int (f x))
