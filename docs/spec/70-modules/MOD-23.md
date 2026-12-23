@@ -83,6 +83,32 @@ Ebenso ein Ziel mit Vorsatz, wenn `fx` keine Island dieses Namens trägt:
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 ```
 
+Trägt `pult` keine Island und keine Deklaration des Namens, steht der Befund auch dort allein, wo das Programm sie liest, speichert oder ihr sendet; dass es kein Control, keinen Trigger, kein `Stored` und kein Ziel dieses Namens gibt, folgt daraus und ist keine eigene Meldung:
+
+```fuga finding=E-NAME-07@4,E-NAME-07@5,E-NAME-07@6,E-NAME-07@7
+(module haupt)
+(use pult :as p)
+(let [v 1.0]
+  (Save p/a v)
+  (send v -> p/b)
+  (if (fired? p/c) 0.0
+    (+ (control p/d) (stored p/a))))
+;; ---
+(module pult)
+(defop eins [] -> Int 1)
+```
+
+```fuga finding=E-NAME-07@3,E-NAME-07@4
+(module haupt)
+(use pult :as p)
+(defop melde [(x Int)] -> Unit (send x -> p/b))
+(defisland i :tick 60 :out [(n Int :init 0)] (send 1 -> p/b))
+(melde (port i n))
+;; ---
+(module pult)
+(defop eins [] -> Int 1)
+```
+
 ```python
 @rule('MOD-23')
 def prefix_unknown(facts):
