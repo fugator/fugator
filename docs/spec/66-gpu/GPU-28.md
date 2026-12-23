@@ -86,7 +86,7 @@ Und eines, dessen Liste in einem `Option` steckt, auch in zweien, oder im Payloa
   (generate (rel 1.0) (fn [p] (if (is s.w Keine) 1.0 2.0))))
 ```
 
-Holt der Körper die Liste mit `match` heraus, ist es dieser eine Fehler und nicht auch der an der Liste ([[GPU-41]]):
+Holt der Körper die Liste oder die Map mit `match` heraus, auch über weitere Namen, ist es dieser eine Fehler und nicht auch der an der Liste oder der Map ([[GPU-41]]):
 
 ```fuga finding=E-GPU-03@4 size=2x1
 (defrecord S (xs (Option (List Float))))
@@ -95,6 +95,48 @@ Holt der Körper die Liste mit `match` heraus, ist es dieser eine Fehler und nic
     (match s.xs
       ((None) 0.0)
       ((Some l) (sum l))))))
+```
+
+```fuga finding=E-GPU-03@3 size=2x1
+(defrecord S (xs (Option (Option (List Float)))))
+(let [s (S :xs (Some (Some [1.0 2.0])))]
+  (generate (rel 1.0) (fn [p] (let [o s.xs]
+    (match o
+      ((None) 0.0)
+      ((Some m) (match m
+        ((None) 0.0)
+        ((Some l) (sum l)))))))))
+```
+
+```fuga finding=E-GPU-03@3 size=2x1
+(defrecord S (m (Option (Map Int Float))))
+(let [s (S :m (Some {1 0.5}))]
+  (generate (rel 1.0) (fn [p] (match s.m
+    ((None) 0.0)
+    ((Some m) (or-else (get m 1) 0.0))))))
+```
+
+`bounded` hilft nur am Feld selbst ([[GPU-70]]); hier liest der Körper das Feld ohne `bounded`:
+
+```fuga finding=E-GPU-03@3 size=2x1
+(defrecord S (xs (Option (List Float))))
+(let [s (S :xs (Some [1.0 2.0]))]
+  (generate (rel 1.0) (fn [p] (match s.xs ((None) 0.0) ((Some l) (sum (bounded l 2)))))))
+```
+
+Ein Feld fester Größe daneben ändert an einer Liste von außerhalb nichts ([[GPU-41]]):
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defrecord S (n Int))
+(let [s (S :n 1) xs [1.0 2.0 3.0]]
+  (generate (rel 1.0) (fn [p] (sum (take xs s.n)))))
+```
+
+Zwei Namen im Kreis haben ihren Fehler schon:
+
+```fuga finding=E-KAUSAL-01@2
+(let [ps (pool Float :capacity 2 :init (fn [i] 0.5))]
+  (for-each [p ps] (let [a b b a] (sum a))))
 ```
 
 Steht der `match` außerhalb, liest der Körper kein Feld, sondern die Liste, die der Name im Muster ist:
@@ -124,16 +166,21 @@ Eine Animation als Feld ist ebenso ein Feld wechselnder Größe ([[ANIM-24]], [[
 ## Modell
 
 ```python
+def changes_size(node, t):
+    """Is this a field path whose field holds a collection, also in a record in a field (COLL-15)?"""
+    return is_field_path(node) and unfixed(t.types.get(node.path, ANY), t, kinds=('List', 'Pool', 'Events', 'Map', 'Curve', 'Mesh')) is not None
+
+
 @rule('GPU-28')
 def field_on_the_gpu(facts):
-    """A field path in a GPU body whose field holds a collection, also in a record in a field (COLL-15)."""
+    """A field path in a GPU body whose field holds a collection."""
     t = typing(facts)
     bodies = gpu_bodies(facts)
     bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3}
     lines = set()
     for path, typ in t.types.items():
         node = node_at(facts, path)
-        if is_field_path(node) and unfixed(typ, t, kinds=('List', 'Pool', 'Events', 'Map', 'Curve', 'Mesh')) is not None:
+        if changes_size(node, t):
             if path in bounded and seen(typ, t).name == 'List':                                        # GPU-70
                 continue
             lines |= {node.line if line is None else line for place, line in bodies if lies_in(path, place)}

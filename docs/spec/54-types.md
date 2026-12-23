@@ -773,6 +773,8 @@ def equality(typ, node, t):
             t.report('E-FUNKTION-04', node.line, 'Funktionen haben kein =')
             return
         answer = has_equality(whole, node, t)
+        if answer:
+            t.facts.note('has', ('Eq', whole, node))
         if answer is None:
             leave_open(t.facts, 'library', f'= an {show_type(whole)} in Zeile {node.line}')
         elif not answer:

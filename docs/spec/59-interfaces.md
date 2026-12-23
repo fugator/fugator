@@ -438,16 +438,19 @@ HAS = {'Eq': EQUALITY, 'Ord': [], 'Hash': [], 'Lerp': []}    # the interfaces of
 
 
 def has(interface, whole, node, t):
-    """Does the type have this interface of the library? True or False, or None where only the library knows."""
-    if interface == 'Eq':
-        return has_equality(whole, node, t)
+    """Does the type have this interface of the library? True or False, or None where only the library knows. Each yes is
+    noted, as = notes its own (54-types)."""
     if whole == ANY:
         return True
-    for answer in HAS[interface]:
-        got = answer(whole, node, t)
-        if got is not None:
-            return None if got == ONLY_LIBRARY else got
-    return False
+    if interface == 'Eq':
+        got = has_equality(whole, node, t)
+    else:
+        got = next((got for got in (answer(whole, node, t) for answer in HAS[interface]) if got is not None), False)
+    if got == ONLY_LIBRARY:
+        return None
+    if got:
+        t.facts.note('has', (interface, whole, node))
+    return got
 
 
 def named_in_where(interface, whole, node, t):

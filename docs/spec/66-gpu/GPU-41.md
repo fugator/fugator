@@ -197,7 +197,7 @@ Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch d
   (generate (rel 1.0) (fn [p] (if (gleich l l) 1.0 2.0))))
 ```
 
-`contains?` vergleicht ebenso, und ein Operator, der mit `:where` ein `Eq` verlangt, an seinem Aufruf ([[TEXT-05]], [[IFACE-15]]):
+`contains?` vergleicht ebenso ([[TEXT-05]]). Ein Operator, der mit `:where` ein `Eq` verlangt, zählt als einer, der vergleicht ([[IFACE-15]]), und der Befund steht an seinem Aufruf:
 
 ```fuga finding=E-GPU-04@2 size=2x1
 (let [xs [(Some "a") (Some "b")] s (Some "a")]
@@ -206,6 +206,12 @@ Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch d
 
 ```fuga finding=E-GPU-04@3 size=2x1
 (defop gleich [(a t) (b t)] -> Bool :where [(Eq t)] (= a b))
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (gleich s s) 1.0 2.0))))
+```
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop gleich [(a (Option t)) (b (Option t))] -> Bool :where [(Eq t)] (= a b))
 (let [s (Some "a")]
   (generate (rel 1.0) (fn [p] (if (gleich s s) 1.0 2.0))))
 ```
@@ -226,7 +232,7 @@ Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch d
   (generate (rel 1.0) (fn [p] (hash-float l))))
 ```
 
-Mit einem Wert zu viel oder zwei verschiedenen Typen vergleicht er nichts ([[FIND-16]]), und eine Funktion trägt nicht, was sie nimmt oder gibt; dort bleibt der andere Fehler allein:
+Mit einem Wert zu viel ([[FIND-16]]), mit zwei verschiedenen Typen ([[TYPE-20]]) und bei einem Typ ohne `=` oder `<` ([[IFACE-01]], [[IFACE-22]]) vergleicht er nichts, und eine Funktion trägt nicht, was sie nimmt oder gibt; dort bleibt der andere Fehler allein:
 
 ```fuga finding=E-AUFRUF-01@2 size=2x1
 (let [s (Some "a")]
@@ -236,6 +242,17 @@ Mit einem Wert zu viel oder zwei verschiedenen Typen vergleicht er nichts ([[FIN
 ```fuga finding=E-TYP-09@2 size=2x1
 (let [s (Some "a")]
   (generate (rel 1.0) (fn [p] (if (= 1 s) 1.0 2.0))))
+```
+
+```fuga finding=E-TYP-12@2 size=2x1
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (< s s) 1.0 2.0))))
+```
+
+```fuga finding=E-TYP-12@3 size=2x1
+(defrecord Lampe (name String))
+(let [l (Lampe :name "a")]
+  (generate (rel 1.0) (fn [p] (if (= l l) 1.0 2.0))))
 ```
 
 ```fuga finding=E-FUNKTION-04@2 size=2x1
@@ -467,6 +484,13 @@ def gives_on(node, facts):
     return args[-1:] if head == 'let' else args
 
 
+def out_of_field(node, facts, seen=()):
+    """Is this a field that GPU-28 reports, or a name in the same GPU body for what a match or a let takes out of one, also
+    through further names?"""
+    return changes_size(node, typing(facts)) or is_name(node) and node.path not in seen and any(
+        out_of_field(e, facts, (*seen, node.path)) for e in gives_on(node, facts))
+
+
 def steps(facts):
     """Each step of a chain of |> by its path, with what the step before gives (DEFOP-31)."""
     found, todo = {}, [whole for pipe, whole in facts.notes.get('pipes', [])]
@@ -506,13 +530,13 @@ def list_on_the_gpu(facts):
     for node in [written.get(path) or node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
         with place(facts):
             here = set() if is_field_path(node) or is_made(node, facts) else loose(node)
-            if here and not any(is_made(e, facts) or is_field_path(e) or loose(e) for e in gives_on(node, facts)):
+            if here and not out_of_field(node, facts) and not any(is_made(e, facts) or loose(e) for e in gives_on(node, facts)):
                 lines |= here
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
     lines = set(met_on_the_gpu(STRING, facts))
     for node in [node_at(facts, path) for path in t.types]:
-        if getattr(final_type(node, t), 'name', '') == 'Map' and not is_field_path(node):                   # a field with a map: GPU-28
+        if getattr(final_type(node, t), 'name', '') == 'Map' and not out_of_field(node, facts):             # a field with a map: GPU-28
             lines |= set(reported(node, bodies))
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'ein String oder eine Map im GPU-Körper')

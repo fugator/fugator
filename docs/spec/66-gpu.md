@@ -197,22 +197,17 @@ def carries(typ, wanted, t, met=()):
     return any(resolved(part) == wanted or carries(part, wanted, t, (*met, typ)) for part in parts)
 
 
-def read_whole(whole, node, t):
-    """Notes each place that compares, orders or hashes a value of this type, field by field (IFACE-07); whether the type
-    has the interface, the others in HAS say."""
-    t.facts.note('read-whole', (node, whole))
-
-
-for interface in ('Eq', 'Ord', 'Hash'):
-    HAS[interface].insert(0, read_whole)
-
-
 def met_on_the_gpu(wanted, facts):
-    """The lines at which a GPU body has a value of the wanted type: as the value of an expression, or where it compares,
-    orders or hashes values that carry one. That finding stands where the comparison begins (FIND-07)."""
+    """The lines at which a GPU body has a value of the wanted type: as the value of an expression, or inside what it
+    compares, orders or hashes, which reads every field (IFACE-07; an instance of Lerp says itself what it reads). That
+    finding stands where the comparison begins (FIND-07)."""
     t = typing(facts)
-    nodes = [node for node in (node_at(facts, path) for path in t.types) if final_type(node, t) == wanted]
-    nodes += [node for node, whole in facts.notes.get('read-whole', []) if carries(whole, wanted, t)]
+
+    def stands(node):
+        return final_type(node, t) == wanted
+    nodes = [node for node in (node_at(facts, path) for path in t.types) if stands(node)]
+    nodes += [node for interface, whole, node in facts.notes.get('has', []) if interface != 'Lerp'
+              if carries(whole, wanted, t) or resolved(whole) == wanted and not any(stands(a) for a in getattr(node, 'items', ()))]
     return sorted({line for node in nodes for line in reported(node, gpu_bodies(facts))})
 
 
