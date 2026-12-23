@@ -19,14 +19,12 @@ Rein ist Rekursion erlaubt:
 (hoch 3)
 ```
 
-Mit Zustand ist sie E-REKURSION-01, hier an der Zelle in Zeile 2 ([[PURE-27]]). Weil `summe` an zwei Stellen aufgerufen wird, eine davon in einem Zweig, hält das Modell außerdem an (Kasten `instances` in [[52-defop]]); das Beispiel steht deshalb als Python-Sitzung:
+Mit Zustand ist sie E-REKURSION-01, hier an der Zelle in Zeile 2 ([[PURE-27]]). Weil `summe` an zwei Stellen aufgerufen wird, eine davon in einem Zweig, hält das Modell außerdem an (Kasten `instances` in [[52-defop]]):
 
-```pycon
->>> facts = gather(read('''(defop summe [(n Int)] -> Int
-...   (+ (prev n 0) (if (< n 1) 0 (summe (- n 1)))))
-... (summe 2)'''))
->>> [(f.code, f.line) for f in state_in_recursion(facts)]
-[('E-REKURSION-01', 2)]
+```fuga finding=E-REKURSION-01@2 open=instances
+(defop summe [(n Int)] -> Int
+  (+ (prev n 0) (if (< n 1) 0 (summe (- n 1)))))
+(summe 2)
 ```
 
 Auf der GPU ist sie nicht erlaubt; welchen Code das hat, sagt der Satz nicht. Das Modell kennt `:gpu` nicht:

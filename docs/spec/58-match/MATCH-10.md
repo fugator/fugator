@@ -25,11 +25,22 @@ Mit zwei Namen ist der Wert 3.0:
 (match (P 1.0 2.0) ((P x y) (+ x y)))
 ```
 
+Jeder weitere Gebrauch desselben Namens bekommt seinen Befund, in seiner Zeile ([[FIND-07]]):
+
+```fuga finding=E-NAME-02@4,E-NAME-02@5
+(defenum E (A Int Int Int) (B))
+(match (A 1 2 3)
+  ((A a
+      a
+      a) 1)
+  (_ 2))
+```
+
 ## Modell
 
 ```python
 @rule('MATCH-10')
 def pattern_names_twice(facts):
-    for pattern in facts.notes.get('pattern-twice', []):
-        yield Finding('E-NAME-02', pattern.line, f'ein Name steht zweimal im Muster {text_of(pattern)}')
+    for name in facts.notes.get('pattern-twice', []):
+        yield Finding('E-NAME-02', name.line, f'{name.text} steht zweimal im Muster')
 ```

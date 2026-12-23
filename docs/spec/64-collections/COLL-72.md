@@ -34,13 +34,15 @@ Auch der Kanal `a` ist 0. Die Summe über keine Farbe ist also durchsichtig und 
 (= (sum (list Color)) (rgba 0 0 0 0))
 ```
 
-Sieht der Prüfer den Typ der Elemente nicht, wie bei `p` in [[67-rasters]] oder an einem Port, steht nicht fest, welche Null es ist, und das Modell hält an:
+Sieht der Prüfer den Typ der Elemente nicht, wie bei `p` in [[67-rasters]], steht nicht fest, welche Null es ist, und das Modell hält an:
 
 ```fuga clean open=raster-signatures size=2x1
 (generate (rel 1.0) (fn [p] (sum (for-each [i (range 0)] p.uv.x))))
 ```
 
-```fuga clean open=raster-signatures
+Den Typ eines Ports kennt er ([[PORT-17]]), und die Null ist eine dieses Typs:
+
+```fuga clean value=0.0
 (defisland a :tick 60 :out [(n Float :init 2.0)] (send 2.0 -> n))
 (sum (filter [(port a n)] (fn [x] (< x 1.0))))
 ```

@@ -40,7 +40,7 @@ Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[
 def type_mesh(node, t):
     def typed(args):
         vertex = t.var(node.line)
-        t.expect(list_type(vertex), args[0], node.line, 'mesh')
+        t.expect(list_type(vertex), args[0], node.items[1], 'mesh')
         vertex_built(vertex, node, t)
         return Con(MESH, (vertex,))
     return library_typed('mesh', node, t, 1, 1, typed)

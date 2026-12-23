@@ -11,8 +11,9 @@
 # model could not be asked, it says so in its summary.
 #
 # What the model says to every program is worked out once per state of the model, under PyPy on Linux, and kept
-# in the cache of GitHub: its key is the tree of docs/ and of model/ at that commit and the sum of model.py, so a
-# commit that changes neither finds it there. Each system then reads that file and runs only the engine.
+# in the cache of GitHub: its key is the tree of docs/ and of model/ at that commit and the sum of what asks it
+# (model.py, damage.py and kept.jsonl), so a commit that changes none of them finds it there. Each system then
+# reads that file and runs only the engine.
 name: engine
 
 on:
@@ -63,7 +64,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && ! git merge-base --is-ancestor "$commit" origin/main; then
             echo "::error::engine/spec-commit names $commit, which is not a commit of main (ADR-0054 sentence 8)."; exit 1
           fi
-          key="model-$(git rev-parse "$commit:docs")-$(git rev-parse "$commit:model")-$(sha256sum engine/conformance/model.py | cut -c1-16)"
+          key="model-$(git rev-parse "$commit:docs")-$(git rev-parse "$commit:model")-$(cat engine/conformance/{model.py,damage.py,kept.jsonl} | sha256sum | cut -c1-16)"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "The model of $commit, cache key $key" | tee -a "$GITHUB_STEP_SUMMARY"
