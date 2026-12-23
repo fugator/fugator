@@ -1,21 +1,8 @@
-//! Islands (`60-islands`): when the ticks of each island begin, and the run of all islands of a
-//! program beside each other.
-//!
-//! Each island has a clock of its own ([`Clock`]) and state of its own (ISLAND-19). The run takes
-//! the ticks in the order of their begin, those that begin at one time in the order of the names
-//! of their islands (ISLAND-25). In this run a tick takes no time: it is done when it begins, and
-//! so what it sends leaves then (ISLAND-07), and a tick reads what was sent before it (ISLAND-03,
-//! `port.rs`). So the order among ticks of one time has no effect
-//! on what they read. A run ends with the last tick of `main` that its recording holds.
+//! Islands (`60-islands`): what is written of one, and when its ticks begin. How they run beside
+//! each other, `session.rs` says.
 
-use crate::check::Checked;
-use crate::compute::{self, Cells};
-use crate::effect::Goal;
-use crate::port::{Entry, Owner, Post, Turn};
+use crate::port::Entry;
 use crate::read::Tree;
-use crate::scope::Scoped;
-use crate::source::{Script, Show};
-use crate::{Input, Recording, Tick};
 
 /// The units of show time in a second (ISLAND-01).
 pub(crate) const SECOND: i128 = 254_016_000_000;
@@ -74,6 +61,14 @@ impl Clock {
         self.after(t).div_ceil(self.block) * self.block
     }
 
+    /// The first tick that begins at time `t` or later.
+    pub(crate) fn first_from(&self, t: i128) -> u64 {
+        match t {
+            0 => 0,
+            _ => self.begun(t - 1),
+        }
+    }
+
     /// The tick that reads a message with this send time that leaves at `leaves`: the first after
     /// its send time that has not begun by then (ISLAND-03, ISLAND-05, ISLAND-32), and for events
     /// on the sample clock so many samples later (ISLAND-33).
@@ -111,121 +106,10 @@ pub(crate) struct Island {
     pub(crate) body: Vec<usize>,
 }
 
-/// One island in a run, `main` among them; `show` is a [`Show`].
-struct Running<'s> {
-    owner: Owner,
-    name: &'s str,
-    clock: Clock,
-    samples: bool,
-    /// What a tick computes: the inputs, then the expressions.
-    roots: Vec<usize>,
-    /// How many ticks have begun.
-    begun: u64,
-    cells: Cells,
-}
-
-/// Computes a program without an error for each tick of the recording. The ticks of `main` are
-/// those of the recording; the other islands go along.
-pub(crate) fn run(
-    tree: &Tree<'_>,
-    scoped: &Scoped,
-    checked: &Checked,
-    recording: &Recording,
-    script: &Script<'_>,
-) -> Result<Vec<Tick>, &'static str> {
-    let main = Running {
-        owner: Owner::Main,
-        name: "main",
-        clock: Clock::DISPLAY,
-        samples: false,
-        roots: scoped.main(tree),
-        begun: 0,
-        cells: Cells::default(),
-    };
-    let mut running = vec![main];
-    for (index, island) in scoped.outside.islands.iter().enumerate() {
-        let inputs = island.inputs.iter().map(|entry| entry.name);
-        running.push(Running {
-            owner: Owner::Island(index),
-            name: &island.name,
-            clock: island.clock,
-            samples: island.samples,
-            roots: inputs.chain(island.body.iter().copied()).collect(),
-            begun: 0,
-            cells: Cells::default(),
-        });
+impl Island {
+    /// Whether it goes on after a restart as if it had not stopped: with `:resume true`, or where it
+    /// is exact (STORE-22, STORE-24).
+    pub(crate) fn resumes(&self, tree: &Tree<'_>) -> bool {
+        self.exact || self.resume.is_some_and(|node| tree.leaf(node) == Some("true"))
     }
-    running.sort_by_key(|island| island.name);
-    let mut show = Show::begin(tree, scoped, checked, script)?;
-    let mut post = Post::new(tree, scoped)?;
-    let mut ticks = Vec::new();
-    let mut wanted = 0;
-    for input in recording.inputs() {
-        match input {
-            Input::Tick => wanted += 1,
-            Input::Script(_) => continue,
-        }
-        // Every tick that begins before the next one of `main` does.
-        let end = Clock::DISPLAY.begins(wanted);
-        loop {
-            let begins = |island: &Running<'_>| island.clock.begins(island.begun);
-            let now = running.iter().map(begins).min().expect("main runs");
-            let now = show.iter().map(Show::begins).fold(now, i128::min);
-            if now >= end {
-                break;
-            }
-            if let Some(show) = show.as_mut().filter(|show| show.begins() == now) {
-                show.turn(&mut post)?;
-            }
-            for island in &mut running {
-                while begins(island) == now {
-                    let tick = turn(tree, scoped, checked, island, &mut post)?;
-                    if island.owner == Owner::Main {
-                        ticks.push(tick);
-                    }
-                }
-            }
-            post.forget(|| counts(&running));
-        }
-    }
-    Ok(ticks)
-}
-
-/// For each island its clock and how many of its ticks have begun.
-fn counts(running: &[Running<'_>]) -> Vec<(Clock, u64)> {
-    let islands = running.iter();
-    islands.map(|island| (island.clock, island.begun)).collect()
-}
-
-/// The next tick of an island, and its messages on their way.
-fn turn(
-    tree: &Tree<'_>,
-    scoped: &Scoped,
-    checked: &Checked,
-    island: &mut Running<'_>,
-    post: &mut Post,
-) -> Result<Tick, &'static str> {
-    let k = island.begun;
-    island.begun += 1;
-    let mut turn = Turn {
-        owner: island.owner,
-        k,
-        clock: island.clock,
-        samples: island.samples,
-        exact: matches!(island.owner, Owner::Island(index) if scoped.outside.islands[index].exact),
-        elements: &checked.elements,
-        post,
-    };
-    let cells = &mut island.cells;
-    let typed = &checked.typed;
-    let (value, sent) = compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
-    let mut effects = Vec::new();
-    for (goal, effect) in sent {
-        if let Goal::Main(output) | Goal::Own(output) = goal {
-            let (sent, leaves) = (island.clock.time(k), island.clock.begins(k));
-            post.send(output, sent, leaves, &effect.value)?;
-        }
-        effects.push(effect);
-    }
-    Ok(Tick { value, effects })
 }

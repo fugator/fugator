@@ -419,6 +419,10 @@ impl Read {
 pub(crate) struct Turn<'r> {
     pub(crate) owner: Owner,
     pub(crate) k: u64,
+    /// How many ticks of the island in this run come before it (RAND-03).
+    pub(crate) since: u64,
+    /// The number of the run among those of the block (ID-03).
+    pub(crate) run: u32,
     pub(crate) clock: Clock,
     /// It computes on the sample clock.
     pub(crate) samples: bool,
@@ -434,6 +438,8 @@ impl<'r> Turn<'r> {
         Turn {
             owner: Owner::Show,
             k: 0,
+            since: 0,
+            run: 0,
             clock: Clock::SHOW,
             samples: false,
             exact: false,

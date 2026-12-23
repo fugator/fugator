@@ -66,15 +66,15 @@ impl Maker {
 /// An `Id`: what it comes from. Two are equal only where all of that is (ID-03 to ID-05); it shows
 /// none of it.
 ///
-/// The session of ID-03 is the run: the engine computes one, and no `Id` leaves it. The island is
-/// the first name of the call site (RAND-02).
+/// The session of ID-03 is the run, which a restart of the host ends. The island is the first name of
+/// the call site (RAND-02).
 #[derive(Clone, PartialEq)]
 pub struct Id(Arc<Parts>);
 
 #[derive(PartialEq)]
 struct Parts {
-    /// Of a `new-id` its call site and its tick; none of an `id-of` (ID-05).
-    made: Option<(String, u64)>,
+    /// Of a `new-id` the number of the run, its call site and its tick; none of an `id-of` (ID-05).
+    made: Option<(u32, String, u64)>,
     /// The arguments, each with its type.
     from: Vec<Value>,
 }
@@ -89,7 +89,7 @@ impl std::hash::Hash for Id {
 }
 
 impl Id {
-    pub(crate) fn new(made: Option<(String, u64)>, from: Vec<Value>) -> Id {
+    pub(crate) fn new(made: Option<(u32, String, u64)>, from: Vec<Value>) -> Id {
         Id(Arc::new(Parts { made, from }))
     }
 }
@@ -214,13 +214,14 @@ mod tests {
     /// ID-03 to ID-05: an `Id` is equal only to one of the same parts of the same types.
     #[test]
     fn an_id_is_what_it_comes_from() {
-        let site = |tick| Some(("/main#0".to_string(), tick));
+        let site = |run, tick| Some((run, "/main#0".to_string(), tick));
         let ids = [
             Id::new(None, vec![Value::Int(1)]),
             Id::new(None, vec![Value::Float(1.0)]),
             Id::new(None, vec![Value::Int(1), Value::Int(1)]),
-            Id::new(site(0), vec![Value::Int(1)]),
-            Id::new(site(1), vec![Value::Int(1)]),
+            Id::new(site(0, 0), vec![Value::Int(1)]),
+            Id::new(site(0, 1), vec![Value::Int(1)]),
+            Id::new(site(1, 0), vec![Value::Int(1)]),
         ];
         for (k, a) in ids.iter().enumerate() {
             for (l, b) in ids.iter().enumerate() {

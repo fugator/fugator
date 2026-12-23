@@ -33,11 +33,15 @@ mod part;
 mod port;
 pub mod read;
 mod scope;
+mod session;
 mod source;
 mod time;
 mod unicode;
 
 pub use identity::Id;
+
+use block::Stage;
+use session::Version;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
@@ -236,35 +240,94 @@ pub enum Outcome {
 
 /// Reads, checks and computes a program for each tick of the recording.
 pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
-    let text = program.text;
-    if block::has_versions(text) {
-        // Each version of the block is a program of its own (ADR-0076); what is checked between
-        // them and which of them are read comes with the part that brings `;; ===`.
-        return stop(part::VERSIONS, Vec::new());
-    }
-    match read::read(text) {
-        Err(read::Failure::Error { line }) => Outcome::Error {
-            findings: vec![unreadable(line)],
-        },
-        Err(read::Failure::Unplaced) => stop(UNPLACED, Vec::new()),
-        Err(read::Failure::Lines) => stop(LINES, Vec::new()),
-        Ok(tree) => of_the_tree(text, &tree, recording),
-    }
+    let result = match block::versions(program.text) {
+        Err(reason) => Err(stop(reason, Vec::new())),
+        Ok(None) => of_versions(&[program.text], &[], recording),
+        Ok(Some(versions)) => {
+            let mut inputs = recording.inputs().iter();
+            match inputs.any(|input| matches!(input, Input::Script(_))) {
+                // A script stands in no such block (ADR-0091).
+                true => Err(stop(source::NO_LINE, Vec::new())),
+                false => {
+                    let texts: Vec<&str> = versions.texts.iter().map(String::as_str).collect();
+                    of_versions(&texts, &versions.stages, recording)
+                }
+            }
+        }
+    };
+    result.unwrap_or_else(|outcome| outcome)
 }
 
-/// Checks and computes a program that can be read.
-fn of_the_tree(text: &str, tree: &read::Tree<'_>, recording: &Recording) -> Outcome {
-    let program = match module::read(text, tree, 0) {
-        Ok(program) => program,
-        Err(reason) => return stop(reason, Vec::new()),
+/// Reads and checks each version of a program on its own (ADR-0076) and, where none has an error,
+/// computes them as the stages say. What it cannot compute comes back as the error.
+fn of_versions(
+    texts: &[&str],
+    stages: &[Stage],
+    recording: &Recording,
+) -> Result<Outcome, Outcome> {
+    let nothing = |reason: &'static str| stop(reason, Vec::new());
+    let mut findings = Vec::new();
+    let mut trees = Vec::new();
+    for text in texts {
+        match read::read(text) {
+            Ok(tree) => trees.push((*text, tree)),
+            Err(read::Failure::Error { line }) => findings.push(unreadable(line)),
+            Err(read::Failure::Unplaced) => return Err(nothing(UNPLACED)),
+            Err(read::Failure::Lines) => return Err(nothing(LINES)),
+        }
+    }
+    let programs = trees.iter().map(|(text, tree)| module::read(text, tree, 0));
+    let programs = programs.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
+    let mut script = source::Script::default();
+    let mut versions = Vec::new();
+    // Why the program is not computed, and why its findings are not all there beside an error.
+    let (mut open, mut boxed) = (None, None);
+    for ((_, read), program) in trees.iter().zip(&programs) {
+        let tree = program.tree(read);
+        let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
+        let scoped = resolved(&tree, &program.modules).map_err(nothing)?;
+        if texts.len() == 1 {
+            script = source::Script::of(&tree, &scoped, recording).map_err(nothing)?;
+        }
+        let checked = check::check(&tree, &scoped);
+        if let Some(reason) = checked.unstated {
+            return Err(nothing(reason));
+        }
+        if !checked.findings.iter().any(Finding::is_error) {
+            open = open.or(checked.open);
+            boxed = boxed.or(scoped.boxed);
+        }
+        findings.extend(checked.findings.iter().cloned());
+        versions.push(Version {
+            read,
+            tree,
+            scoped,
+            checked,
+        });
+    }
+    findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
+    if findings.iter().any(Finding::is_error) {
+        return match boxed {
+            None => Ok(Outcome::Error { findings }),
+            Some(reason) => Err(nothing(reason)),
+        };
+    }
+    if let Some(reason) = open {
+        return Err(stop(reason, findings));
+    }
+    let ticks = match script.is_empty() {
+        true => session::run(&versions, stages, recording, &script),
+        false => with_script(texts[0], versions[0].tree.tops().len(), &script, recording),
     };
-    let tree = program.tree(tree);
-    let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
-    let scoped = resolved(&tree, &program.modules);
-    let script = |scoped| Ok((source::Script::of(&tree, &scoped, recording)?, scoped));
-    match scoped.and_then(script) {
-        Err(reason) => stop(reason, Vec::new()),
-        Ok((script, scoped)) => checked_and_computed(text, &tree, &scoped, &script, recording),
+    match ticks {
+        Ok(mut ticks) => {
+            for Tick { value, effects } in &mut ticks {
+                let effects = effects.iter_mut().map(|of| &mut of.value);
+                value.iter_mut().chain(effects).for_each(module::as_written);
+            }
+            Ok(Outcome::Values { findings, ticks })
+        }
+        Err(reason) => Err(stop(reason, findings)),
     }
 }
 
@@ -281,41 +344,6 @@ fn resolved(
     }
 }
 
-/// Checks a program of which the engine lacks no part and, without an error, computes it.
-fn checked_and_computed(
-    text: &str,
-    tree: &read::Tree<'_>,
-    scoped: &scope::Scoped,
-    script: &source::Script<'_>,
-    recording: &Recording,
-) -> Outcome {
-    let checked = check::check(tree, scoped);
-    if let Some(reason) = checked.unstated {
-        return stop(reason, Vec::new());
-    }
-    let findings = checked.findings.clone();
-    if findings.iter().any(Finding::is_error) {
-        return Outcome::Error { findings };
-    }
-    if let Some(reason) = checked.open {
-        return stop(reason, findings);
-    }
-    let ticks = if script.is_empty() {
-        island::run(tree, scoped, &checked, recording, script)
-    } else {
-        with_script(text, tree.tops().len(), script, recording)
-    };
-    match ticks {
-        Ok(mut ticks) => {
-            for Tick { value, effects } in &mut ticks {
-                value.iter_mut().chain(effects.iter_mut().map(|of| &mut of.value)).for_each(module::as_written);
-            }
-            Outcome::Values { findings, ticks }
-        }
-        Err(reason) => stop(reason, findings),
-    }
-}
-
 /// Computes a program without an error, of this many forms, with its script: the values of the
 /// script are checked and computed with its definitions, as expressions behind it.
 fn with_script(
@@ -325,9 +353,9 @@ fn with_script(
     recording: &Recording,
 ) -> Result<Vec<Tick>, &'static str> {
     let behind = script.behind(text);
-    let tree = read::read(&behind).map_err(|_| source::NO_LINE)?;
-    let program = module::read(&behind, &tree, script.values())?;
-    let tree = program.tree(&tree);
+    let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
+    let program = module::read(&behind, &read, script.values())?;
+    let tree = program.tree(&read);
     let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
     let tree = tree.with_values_behind(forms);
     let scoped = resolved(&tree, &program.modules)?;
@@ -341,7 +369,15 @@ fn with_script(
         return Err(reason);
     }
     match scope::values_compute(&tree, &scoped, &checked.typed.floats) {
-        Some(true) => island::run(&tree, &scoped, &checked, recording, script),
+        Some(true) => {
+            let version = Version {
+                read: &read,
+                tree,
+                scoped,
+                checked,
+            };
+            session::run(&[version], &[], recording, script)
+        }
         Some(false) => Err(source::NO_LINE),
         None => Err(effect::SIGNATURES),
     }

@@ -22,8 +22,8 @@ pub(crate) const HOLES: &str = "holes";
 /// `40-state`).
 pub(crate) const REWRITES: &str = "rewrites";
 const STORED: &str = "stored";
-/// A block with lines `;; ===`: versions of a program and their runs (ADR-0076).
-pub(crate) const VERSIONS: &str = "versions";
+/// What a program says to a swap (box `hints` of `69-swap`).
+const HINTS: &str = "hints";
 /// What the packages of the devices and the outputs bring (box `sources` of `61-ports`).
 pub(crate) const SOURCES: &str = "sources";
 /// What `n` of `(pulse-every n)` may be other than an `Int` of at least 1 in the text: the
@@ -46,7 +46,8 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "Stored" | "stored" | "Save" => STORED,
         "readback" => "gpu",
         "generate" | "size-of" | "rel" | "vox" | "select" | "texel" | "sample" => "rasters",
-        "Keep" | "Moved" => "swap",
+        // The hints of a swap.
+        "Keep" | "Moved" => HINTS,
         // A core form, or a name of the library, without a call: no value the rules give.
         "module" | "use" | "for-each" | "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" | "fn"
         | "defop" | "|>" | "list" | "range" | "bounded" | "pool" | "count" | "append"

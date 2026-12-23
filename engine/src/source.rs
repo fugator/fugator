@@ -98,7 +98,7 @@ enum Moves {
 }
 
 /// The lines of a script, in their order.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct Script<'r> {
     lines: Vec<Line<'r>>,
 }
@@ -241,12 +241,14 @@ struct Fader {
 }
 
 impl Show {
-    /// The island as a run begins; none where the program has nothing that it sends (ADR-0091).
+    /// The island as a run begins at this time; none where the program has nothing that it sends
+    /// (ADR-0091).
     pub(crate) fn begin(
         tree: &Tree<'_>,
         scoped: &Scoped,
         checked: &Checked,
         script: &Script<'_>,
+        now: i128,
     ) -> Result<Option<Show>, &'static str> {
         let controls = &scoped.outside.sources.controls;
         if controls.is_empty() && script.is_empty() {
@@ -302,7 +304,7 @@ impl Show {
             }
         }
         Ok(Some(Show {
-            begun: 0,
+            begun: Clock::SHOW.first_from(now),
             faders,
             sends,
         }))
