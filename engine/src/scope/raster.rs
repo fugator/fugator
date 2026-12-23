@@ -9,8 +9,9 @@
 //! - [`RASTER_TYPES`]: no rule says which types the forms take and what the checker reports where an
 //!   argument has another one (box `raster-signatures` of `67-rasters`; the package #361 asks it).
 //! - [`GPU_BODIES`]: where the model reports something else than a rule on what computes on the GPU:
-//!   state in a delegate that a name stands for (RASTER-14), a `defop` that a GPU body names without
-//!   calling it, and a `fn` it does not call in the expression of a name it reads (GPU-37, GPU-41).
+//!   state in a delegate that a name stands for, or that is the bit of a branch which a `defop` reads
+//!   there (RASTER-14), a `defop` that a GPU body names without calling it, and a `fn` it does not call
+//!   in the expression of a name it reads (GPU-37, GPU-41).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 

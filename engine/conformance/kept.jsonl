@@ -58,3 +58,4 @@
 ["(defop f [(x Float)] -> Float (+ x (prev x 0.0)))\n(|> (generate (vox 1 1 1) (fn [p] 1.0)) (f) (+ (generate (vox 2 1 1) (fn [p] 1.0))))", "state in a defop that a chain lifts, beside two sizes (GPU-31, RASTER-22, #392)"]
 ["(let [a (+ (generate (vox 1 1 1) (fn [p] 1.0)) (generate (vox 2 1 1) (fn [p] 1.0))) b (+ (generate (vox 340282366920938463463374607431768211456.0 1 1) (fn [p] 1.0)) (generate (vox 1 1 1) (fn [p] 1.0)))] (+ (generate (vox 1 1 1) (fn [p] 1.0)) (+ 1 true)))", "a size beyond Float, from which no other differs (NUM-10, #392)"]
 ["(+ (generate (vox 340282366920938463463374607431768211456.0 1 1) (fn [p] 1.0)) (generate (vox 1 1 1) (fn [p] 1.0)))", "the same alone (NUM-10, #392)"]
+["(defop f [(x Float)] -> Bool (entered?))\n(generate (vox 1 1 1) (fn [p] (if true false (f 1.0))))", "the bit of a branch in a delegate, read by a defop: the model gives one finding fewer than RASTER-14 says (#449)"]

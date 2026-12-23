@@ -176,8 +176,9 @@ Every other program it stops at. In this order:
      `(let [h 0.5] (generate (rel 1.0) (fn [p] (if false h 1))))` has `Float` texels by NUM-08 and
      `Int` ones in the model. The engine stops where its answer hangs on such a type;
    - `rasters in a cell`: a `prev` whose cell holds a raster, or may hold one (#393);
-   - `findings on GPU bodies` (#449): state in a delegate that a name stands for, for which the model
-     gives one finding fewer than RASTER-14 says; a `defop` that a GPU body names without calling
+   - `findings on GPU bodies` (#449): state in a delegate that a name stands for, and the bit of a
+     branch in a delegate that a `defop` reads there, for which the model gives one finding fewer
+     than RASTER-14 says; a `defop` that a GPU body names without calling
      it, which the model does not follow (GPU-37, GPU-41); a name from outside with a `fn` in its
      expression, whose body the model takes for one that the GPU body calls; and a string from
      outside where another type is expected, for which the model gives only that finding (GPU-41).
