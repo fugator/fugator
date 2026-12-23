@@ -37,6 +37,7 @@ pub mod read;
 pub mod reading;
 mod scope;
 mod session;
+pub mod shown;
 mod source;
 mod stored;
 mod time;

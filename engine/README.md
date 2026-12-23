@@ -532,6 +532,7 @@ src/port.rs           the outputs, their messages and what a tick reads of them
 src/source.rs         Controls, triggers, devices and the script: what `show` sends
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
+src/shown.rs          a value and an effect as text, as the model shows them
 src/main.rs           fugator run PROGRAM [--ticks N]
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
                       tests/shared/ programs that the tests of gpu/ use too
