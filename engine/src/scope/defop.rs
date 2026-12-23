@@ -574,7 +574,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.findings.push(finding("E-NAME-04", line));
         }
         if core {
-            self.core_names.insert(name);
+            // Two definitions of such a name (DEFOP-11, IFACE-13).
+            if !self.core_names.insert(name) {
+                self.unstated(FN_FINDINGS);
+            }
             return;
         }
         let (before, methods) = self.namings.entry(name).or_default();
