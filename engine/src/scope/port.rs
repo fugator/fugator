@@ -461,7 +461,7 @@ impl Walk<'_, '_> {
             // Which of the findings the model gives beside one it is not sure of, no rule says.
             match more.is_empty() {
                 true if !sure => open = Some(SIGNATURES),
-                false if !sure => unsure = Some(SIGNATURES),
+                false if !sure => unsure = Some(NUMBER_OF_FINDINGS),
                 _ => found.append(&mut more),
             }
         }

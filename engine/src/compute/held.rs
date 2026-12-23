@@ -643,12 +643,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
 impl Walk<'_, '_, '_> {
     /// The value whose parts have these texels, in the order in which [`Builder::leaves`] names
-    /// them, as a column with so many lanes. These keywords have numbers though they do not stand in the
-    /// text.
+    /// them, as a column with so many lanes.
     pub(super) fn data_of(
         &self,
         held: &Held,
-        strangers: &[Rc<str>],
         texels: &mut dyn Iterator<Item = Rc<Data>>,
         lanes: usize,
     ) -> Data {
@@ -668,21 +666,21 @@ impl Walk<'_, '_, '_> {
             What::Keyword => {
                 let words = ints(texels.next()).into_iter();
                 let words = words.map(|node| match node.checked_sub(self.tree.nodes().len()) {
-                    Some(stranger) => Rc::clone(&strangers[stranger]),
+                    Some(stranger) => Rc::clone(&self.strangers.borrow()[stranger]),
                     None => self.tree.leaf(node).expect("a keyword is a leaf").into(),
                 });
                 Data::Keyword(words.collect())
             }
             What::Record(of) => {
                 let fields = of.fields.iter();
-                let fields = fields.map(|field| self.data_of(field, strangers, texels, lanes));
+                let fields = fields.map(|field| self.data_of(field, texels, lanes));
                 Data::record(&of.names, fields.collect(), lanes)
             }
             What::Case(of) => {
                 let cases = ints(texels.next());
                 let payloads = of.payloads.iter().map(|(case, payload)| {
                     let parts = payload.iter();
-                    let parts = parts.map(|part| self.data_of(part, strangers, texels, lanes));
+                    let parts = parts.map(|part| self.data_of(part, texels, lanes));
                     (*case, parts.collect())
                 });
                 let mut payloads: Vec<(usize, Vec<Data>)> = payloads.collect();

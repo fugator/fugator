@@ -184,6 +184,29 @@ impl Checker<'_, '_> {
             .collect()
     }
 
+    /// The last expression in the body of each `for-each` over a pool, and those of any that have no
+    /// type here but by what a port or a Control gives.
+    pub(super) fn bodies_over_pools(&mut self) -> (HashSet<usize>, HashSet<usize>) {
+        let (mut over_pools, mut untyped) = (HashSet::new(), HashSet::new());
+        let read = self.what_readers_give();
+        for role in &self.scoped.roles {
+            let Role::ForEach { pairs, body, .. } = role else {
+                continue;
+            };
+            let last = *body.last().expect("a body has an expression");
+            if read.contains(&last) {
+                untyped.insert(last);
+            }
+            let first = self.known[pairs[0].1].given.any_type();
+            let first = first.map(|of| self.types.now(of));
+            let kind = first.and_then(|of| self.types.as_collection(of));
+            if matches!(kind, Some((ShapeKind::Pool, _))) {
+                over_pools.insert(last);
+            }
+        }
+        (over_pools, untyped)
+    }
+
     /// A type that no one looks for, as the expression that would have it has a finding.
     fn given_up(&mut self, line: u32) -> Type {
         let t = self.types.var(line);

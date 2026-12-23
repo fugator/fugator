@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use fugator::{Outcome, Program, Recording, Tick, Value, run};
+use fugator::{Outcome, Program, Recording, Texels, Tick, Value, run};
 
 const TICKS: usize = 9;
 
@@ -123,5 +123,82 @@ fn a_random_number_hangs_on_its_place() {
     }
     for other in ["(let [b (random)] b)", "(let [a (random 1)] a)"] {
         assert_ne!(values(other), alone, "{other}");
+    }
+}
+
+/// RAND-02, RAND-04: every texel has a call of its own to a `random` in a delegate, and texels with the
+/// same salt have the same number: also through an operator, and whichever name the salt has.
+#[test]
+fn a_random_number_of_a_texel_hangs_on_its_salt() {
+    let raster = |body: &str| {
+        let defop = "(defop drawn [(k Int)] -> Float (random k 7))";
+        values(&format!("{defop} (generate (vox 3 2 1) (fn [p] {body}))"))
+    };
+    for body in [
+        "(random p.px.y)",
+        "(random 7 p.px.y :word)",
+        "(drawn p.px.y)",
+    ] {
+        let all = raster(body);
+        for value in &all {
+            let Value::Raster {
+                texels: Texels::Float(texels),
+                ..
+            } = value
+            else {
+                panic!("{body}: {value:?}");
+            };
+            let (first, second) = texels.split_at(3);
+            assert!(first.iter().all(|x| *x == first[0]), "{body}: {texels:?}");
+            assert!(second.iter().all(|x| *x == second[0]), "{body}: {texels:?}");
+            assert_ne!(first[0], second[0], "{body}");
+        }
+        all_apart(&all);
+        let named = format!("(let [row p.px.y] {})", body.replace("p.px.y", "row"));
+        assert_eq!(raster(&named), all, "{body}");
+    }
+}
+
+/// RAND-08: whether a salt reads the place of the texel does not hang on the names between them, however
+/// often these are read.
+#[test]
+fn a_name_for_the_place_is_the_place() {
+    let answer = |body: &str| {
+        let text = format!("(generate (vox 2 1 1) (fn [p] {body}))");
+        run(&Program::new(&text), &Recording::ticks(2))
+    };
+    let doubled = |first: &str| {
+        let names = (1..60).map(|k| format!(" a{k} (+ a{0} a{0})", k - 1));
+        format!(
+            "(let [a0 {first}{}] (random a59))",
+            names.collect::<String>()
+        )
+    };
+    let findings = |body: &str| match answer(body) {
+        Outcome::Error { findings } => findings.iter().map(|of| of.code.to_string()).collect(),
+        Outcome::Values { .. } => Vec::new(),
+        other => panic!("{body}: {other:?}"),
+    };
+    let without = findings("(random 1)");
+    assert!(!without.is_empty());
+    for body in [
+        "(random)",
+        "(let [k 1] (random k))",
+        "(let [q p.px.x] (random 1))",
+        "(+ p.uvw.x (random 1 2.0))",
+        &doubled("1"),
+    ] {
+        assert_eq!(findings(body), without, "{body}");
+    }
+    let with = findings("(random p.px.x)");
+    assert_ne!(with, without);
+    for body in [
+        "(let [k p.px.x] (random k))",
+        "(let [q p.px] (random q.x))",
+        "(let [a 1 b (+ a p.px.x) c b] (random 1 c))",
+        "(random (if (< p.uvw.x 0.5) 1 2))",
+        &doubled("p.px.x"),
+    ] {
+        assert_eq!(findings(body), with, "{body}");
     }
 }

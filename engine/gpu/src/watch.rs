@@ -72,9 +72,9 @@ impl<'k> Watch<'k> {
         let marks = marks.collect();
         let text = match pass.text {
             text if text.is_empty() => text,
-            text => format!(
-                "  var left = false;\n{text}  if left {{ atomicStore(&not_finite, 1u); }}\n"
-            ),
+            text => {
+                format!("  var left = false;\n{text}  if left {{ atomicStore(&said[0], 1u); }}\n")
+            }
         };
         (text, marks)
     }
