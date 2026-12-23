@@ -134,7 +134,8 @@ def target_type(typed, value, node, t):
     options, out = call_parts(node)[1], t.var(node.line, left=WAITS)
     if ':size' in typed:
         by_raster({name: UNIT_TYPE for name in SIZES}, typed[':size'], A_SIZE, node, t, options[':size'])
-    if ':depth' in typed and text_of(options[':depth']) not in ('true', 'false'):
+    unsaid = ':depth' in typed and text_of(options[':depth']) not in ('true', 'false')
+    if unsaid:
         leave_open(t.facts, 'NR-150', f':depth an {node.items[0].text} in Zeile {node.line} steht erst im Lauf fest')
 
     def from_target():
@@ -148,7 +149,7 @@ def target_type(typed, value, node, t):
 
     def from_value():
         fields = with_depth(node, fields_drawn(value, t))
-        if ANY in fields.values():
+        if unsaid or ANY in fields.values():
             t.give_up(out)
         else:
             t.becomes(Con('Texture', (fields[None],)) if None in fields else layers_type(fields), out, node)

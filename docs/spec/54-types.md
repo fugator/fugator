@@ -1216,7 +1216,7 @@ def element_of(collection, node, t, out):
 
 
 KEYS = []                 # functions(type, typing) -> True where the type is a key, False where not, None where they do not know it (chapter 56)
-KEY_PARTS = []            # functions(type, typing) -> the types in it whose type a key waits for, None for a type not theirs (chapter 73: Option)
+KEY_PARTS = []            # functions(type, typing) -> the types in a type of the library, for which a key waits, None for a type not theirs (chapter 73: Option)
 
 
 @typer('for-each')
@@ -1309,7 +1309,7 @@ def no_texel(typ, t, also=(), met=()):
     typ = resolved(typ)
     if not isinstance(typ, Con) or typ.name in met or typ == ANY or typ in TEXEL_TYPES or typ in also:
         return None
-    kinds = [parts(typ, t) for parts in PARTS]
+    kinds = [parts(typ, t) for parts in PARTS + KEY_PARTS]
     if not (any(record(typ, t) for record in RECORDS) or also is POOLED_TYPES and any(k is not None for k in kinds)):
         return typ
     return next((found for k in kinds for part in k or () for found in [no_texel(part, t, also, (*met, typ.name))] if found is not None), None)
