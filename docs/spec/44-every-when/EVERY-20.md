@@ -39,6 +39,20 @@ Ruft der Körper einen Operator, dessen Code sich ändert, ist er geändert, und
   h)
 ```
 
+Auch wo der Körper ein `|>` ist, zählen die Aufrufe darin ([[DEFOP-31]]):
+
+```fuga clean value=3,3,3,13,13,13
+(defop f [(a Int)] -> Int (* 2 a))
+(let [t (+ (prev t 0) 1)
+      v (every-when (= t 1) (|> 1 (f) (+ 1)))]
+  v)
+;; === swap 3
+(defop f [(a Int)] -> Int (* 12 a))
+(let [t (+ (prev t 0) 1)
+      v (every-when (= t 1) (|> 1 (f) (+ 1)))]
+  v)
+```
+
 Ebenso eine `fn`, die er mit ihrem Namen aufruft:
 
 ```fuga clean value=2,2,9,9,15,15

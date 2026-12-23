@@ -44,10 +44,27 @@ Liegen `a` und `b` gleich, kann das Ergebnis knapp neben ihnen liegen:
 (lerp 0.7 true 0.5)
 ```
 
-Über einem Raster kennt nur die Bibliothek `lerp` ([[FADE-20]]); dort hält das Modell an:
+Über Rastern mischt `lerp` Texel für Texel ([[IFACE-36]]):
 
-```fuga clean open=library
+```fuga clean value=2x1x1[0.5;0.5]
 (lerp (generate (vox 2 1 1) (fn [p] 1.0)) (generate (vox 2 1 1) (fn [p] 0.0)) 0.5)
+```
+
+Schreibt das Programm eine Instanz für das Raster selbst, geht sie vor ([[RASTER-32]]), auch am `xfade`:
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(instance Lerp (Texture Float) (lerp [a b w] (if (< w 0.5) a b)))
+(lerp (fill (rel 1.0) 0.0) (fill (rel 1.0) 1.0) 0.75)
+```
+
+```fuga clean value=2x1[0.0;0.0],2x1[0.0;0.0],2x1[1.0;1.0] ticks=3 size=2x1
+(instance Lerp (Texture Float) (lerp [a b w] (if (< w 0.5) a b)))
+(defenum Seite (Links) (Rechts))
+(let [t (+ (prev t 0) 1)
+      s (if (= t 1) (Links) (Rechts))]
+  (xfade s :time 0.05
+    ((Links) (fill (rel 1.0) 0.0))
+    ((Rechts) (fill (rel 1.0) 1.0))))
 ```
 
 ## Modell
@@ -62,6 +79,20 @@ def lerp(a, b, w):
     return apply_operator('+', [apply_operator('*', [apply_operator('-', [1.0, w]), a]), apply_operator('*', [w, b])])
 
 
+MIX[0] = lerp
+
+
+def mixed(values, compute, node, env, what):
+    """compute(type, values) at the type this place has in the run (IFACE-28); over a raster for which the program
+    writes no instance texel by texel, with the type of a texel (FADE-52)."""
+    trees = env.values[PROGRAM]
+    typ = type_at(node.path, 't', trees)
+    if shape(typ) and ('Lerp', show_type(typ)) in instances_in(trees)[1]:
+        return compute(typ, values)
+    texel = typ.args[0] if shape(typ) else typ
+    return OVER_TEXELS[0](values, lambda values: compute(texel, values), what)
+
+
 @scanner('lerp')
 def scan_lerp(node, scope, owner, facts):
     for item in node.items[1:]:
@@ -70,12 +101,11 @@ def scan_lerp(node, scope, owner, facts):
 
 @typer('lerp')
 def type_lerp(node, t):
-    result = call_with(LERP, node, t)
-    over_raster(result, node, t)
-    return result
+    return call_method(LERP, node, t)
 
 
 @form('lerp')
 def eval_lerp(node, env, run):
-    return lerp(*[evaluate(item, env, run) for item in node.items[1:]])
+    values = [evaluate(item, env, run) for item in node.items[1:]]
+    return mixed(values, lambda typ, values: interpolated(typ, *values, node, env, run), node, env, 'lerp')
 ```

@@ -66,6 +66,36 @@ Ein Operator mit Zustand über ein Raster geliftet ist ein Fehler ([[GPU-31]]); 
 (rising (generate (rel 1.0) (fn [p] (< 0.5 p.uv.x))))
 ```
 
+Ein Swap findet ihren Zustand wieder wie den eines `prev` über einem Ausdruck: Die Zelle hat keinen eigenen Namen ([[SWAP-18]], [[SWAP-19]]). Hier steht nach dem Swap an derselben Stelle wieder ein `history`:
+
+```fuga clean value=[1|1],[2|1],[3|2],[40|3]
+(let [t (+ (prev t 0) 1)]
+  (if (< 0 t) (history t :depth 2) [0]))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (if (< 0 t) (history (* 10 t) :depth 2) [0]))
+```
+
+Steht dort ein anderer, ist er verloren, und ohne `confirm` lehnt der Swap ab ([[SWAP-12]]):
+
+```fuga clean value=[1|1],[2|1],[3|2],[4|3]
+(let [t (+ (prev t 0) 1)]
+  (if (< 0 t) (history t :depth 2) [0]))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (if (< 0 t) (removed [t] :key (fn [x] x)) [0]))
+```
+
+Stehen zwei nebeneinander, unterscheidet sie der Text, und was in ihnen steht, geht mit ihnen ([[SWAP-20]]). Der Swap vertauscht die beiden, und jedes `n` zählt in seinem `history` weiter:
+
+```fuga clean value=[[1|1]|[10|10]],[[2|1]|[20|10]],[[3|2]|[30|20]],[[40|30]|[4|3]]
+[(history (+ 0 (let [n (+ (prev n 0) 1)] n)) :depth 2)
+ (history (* 1 (let [n (+ (prev n 0) 10)] n)) :depth 2)]
+;; === swap 3
+[(history (* 1 (let [n (+ (prev n 0) 10)] n)) :depth 2)
+ (history (+ 0 (let [n (+ (prev n 0) 1)] n)) :depth 2)]
+```
+
 `ease-in`, `ease-out` und `ease-in-out` stehen nicht in der Liste; sie merken sich nichts und dürfen in einen `fn`:
 
 ```fuga clean value=0.25

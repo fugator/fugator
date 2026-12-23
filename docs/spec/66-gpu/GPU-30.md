@@ -55,6 +55,21 @@ Ein Wert auf der GPU als Bedingung ist es auf oberster Ebene ([[RASTER-39]]); im
   (stufe a))
 ```
 
+Der Körper einer Methode läuft, wo ihr Aufruf steht, wie der eines `defop`; ruft sie niemand, gibt es nichts zu melden:
+
+```fuga finding=E-LIFT-01@2 size=2x1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell (Texture Float) (hell [x] (if (< (mean x :else 0.0) 0.5) 1.0 2.0)))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (hell a))
+```
+
+```fuga clean value=1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell (Texture Float) (hell [x] (if (< (mean x :else 0.0) 0.5) 1.0 2.0)))
+1
+```
+
 Bei `match` ist es der Wert, über den es geht, ob ein Muster ihn nur an einen Namen bindet oder Fälle unterscheidet ([[58-match]]):
 
 ```fuga finding=E-LIFT-01@2 size=2x1
@@ -72,16 +87,15 @@ Was als Bedingung gilt, sagt [[RASTER-41]] auch für `when`, `every-when` und `r
 ## Modell
 
 ```python
-CONDITIONS = ('if', 'when', 'every-when', 'reset-when', 'match')
+CONDITIONS = ('if', 'when', 'every-when', 'reset-when', 'match', 'is')
 
 
 @rule('GPU-30')
 def lifted_condition(facts):
     """A raster as the condition of if, when, every-when or reset-when, or as what a match goes over; a value on the GPU
     only on the top level."""
-    bodies = gpu_bodies(facts)
     for node in calls_of(facts, lambda head: head in CONDITIONS):
         for condition in node.items[1:2]:
-            if shows_raster(condition, facts) or shown(condition, facts) == 0 and on_top(node, bodies):
+            if shows_raster(condition, facts) or shown(condition, facts) == 0 and on_top(node, facts):
                 yield Finding('E-LIFT-01', node.line, 'eine Bedingung liegt auf der Ebene ihrer Form; pro Texel wählt select')
 ```

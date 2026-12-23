@@ -1,0 +1,297 @@
+//! What the state of a program holds between two ticks (`40-state`, `42-reset-when`,
+//! `44-every-when`, `46-entered`), and how a `reset-when` takes it away.
+//!
+//! State is found by the number of its instance and then by its written place, never by a place in
+//! memory. A cell is that of the leaf of the name it belongs to, or of the `prev` itself where it
+//! looks back at no name (PREV-02, PREV-04). The nodes are numbered in reading order, so what lies
+//! in a part of the program is a range of numbers, and the state of each kind is kept in that
+//! order.
+
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
+use std::rc::Rc;
+
+use crate::column::Column;
+use crate::identity::Id;
+
+/// The number of an instance and a written place in the program.
+pub(super) type Key = (usize, usize);
+
+/// The way to an instance: the instance the call stands in and the place of the call. A `for-each`
+/// has one instance for all its elements, each in a lane of its own ([`Element`]).
+type Way = (usize, usize);
+
+/// What makes an element of a `for-each` the same as in the run before (EACH-21, EACH-26,
+/// EACH-14 over a pool).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum ElementKey {
+    Int(i32),
+    String(Rc<str>),
+    Id(Id),
+    /// The number of a case and the keys in its payload (EACH-24).
+    Case(usize, Vec<ElementKey>),
+    /// Over a pool, the place and its generation.
+    Place(usize, u32),
+}
+
+/// An element of a `for-each` that has state.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Element {
+    /// The lane of the instance around the `for-each` whose element it is.
+    pub(super) around: usize,
+    pub(super) key: ElementKey,
+    /// How many elements with the same key come before it (EACH-28).
+    pub(super) rank: usize,
+}
+
+/// What the bit of a branch holds in one lane.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Branch {
+    /// It was active at the last activation of the context around it (ENTER-04).
+    pub(super) was: bool,
+    /// How often it was entered since its state began (ENTER-08).
+    pub(super) entries: u64,
+}
+
+/// What the state of a program holds between two ticks, each at its place.
+#[derive(Default)]
+pub(crate) struct Cells {
+    /// The number of the instance at the end of each way; 0 is the top level and at no end.
+    ways: BTreeMap<Way, usize>,
+    /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
+    pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
+    /// The cells of names and of `prev`, and the value each `every-when` holds (EVERY-03).
+    pub(super) values: BTreeMap<Key, Column>,
+    /// How many activations each `pulse-every` has counted (EVERY-14).
+    pub(super) counts: BTreeMap<Key, Vec<u64>>,
+    /// For each `every-when` the show time since its last run (EVERY-07).
+    pub(super) sums: BTreeMap<Key, Vec<i128>>,
+    /// The bit of each branch of an `if` (ENTER-04).
+    pub(super) branches: BTreeMap<Key, Vec<Branch>>,
+    /// For a context and an `every-when` in it, how often the context was entered up to the last
+    /// run of the body (ENTER-08); at the place of the context, so a reset around it takes it
+    /// away (ENTER-06) and one inside it does not (ENTER-07).
+    pub(super) seen: BTreeMap<(Key, Key), Vec<Option<u64>>>,
+    /// Whether a tick has been computed: `(entered?)` on the top level (ENTER-03).
+    pub(super) ran: bool,
+    /// Whether that tick, or one after it, has computed an `(entered?)` or a function value, which
+    /// can read that bit.
+    pub(super) asked: bool,
+}
+
+impl Cells {
+    /// The number of the instance at the end of this way, a new one for a new way.
+    pub(super) fn instance(&mut self, way: Way) -> usize {
+        let next = self.ways.len() + 1;
+        *self.ways.entry(way).or_insert(next)
+    }
+
+    /// The lanes of `active` in which the cell at this place holds a value.
+    pub(super) fn held(&self, place: Key, active: &[bool]) -> Vec<bool> {
+        let cell = self.values.get(&place);
+        active
+            .iter()
+            .enumerate()
+            .map(|(lane, &a)| a && cell.is_some_and(|c| c.active[lane]))
+            .collect()
+    }
+
+    /// Takes away, in the lanes where `lanes` holds, the state of this instance whose place lies
+    /// in the range, and all state of the instances that are called from there, however deep
+    /// (RESET-02, RESET-03).
+    pub(super) fn begin_anew(&mut self, instance: usize, range: Range<usize>, lanes: &[bool]) {
+        if !lanes.contains(&true) {
+            return;
+        }
+        let mut inside = vec![(instance, range, lanes.to_vec())];
+        while let Some((instance, range, lanes)) = inside.pop() {
+            let calls = self
+                .ways
+                .range((instance, range.start)..(instance, range.end));
+            for (_, &callee) in calls {
+                let there = match self.elements.get_mut(&callee) {
+                    None => lanes.clone(),
+                    // All the elements that these lanes have (EACH-15).
+                    Some(elements) => {
+                        let gone = |of: &mut Option<Element>| {
+                            of.take_if(|element| lanes[element.around]).is_some()
+                        };
+                        elements.iter_mut().map(gone).collect()
+                    }
+                };
+                if there.contains(&true) {
+                    inside.push((callee, 0..usize::MAX, there));
+                }
+            }
+            self.take_away((instance, range.start)..(instance, range.end), &lanes);
+        }
+    }
+
+    /// The elements that a `for-each` has now in the lanes around it that are `active`: the lane
+    /// of each, and which lanes have a new one. The state of those that are gone is taken away
+    /// (EACH-16, EACH-18).
+    pub(super) fn elements_of(
+        &mut self,
+        instance: usize,
+        now: Vec<Element>,
+        active: &[bool],
+    ) -> (Vec<usize>, Vec<bool>) {
+        let held = self.elements.entry(instance).or_default();
+        let mut before: HashMap<Element, usize> = HashMap::new();
+        for (lane, of) in held.iter_mut().enumerate() {
+            if let Some(element) = of.take_if(|element| active[element.around]) {
+                before.insert(element, lane);
+            }
+        }
+        let mut lanes: Vec<Option<usize>> = Vec::with_capacity(now.len());
+        for element in &now {
+            let lane = before.remove(element);
+            if let Some(lane) = lane {
+                held[lane] = Some(element.clone());
+            }
+            lanes.push(lane);
+        }
+        let mut gone = vec![false; held.len()];
+        for &lane in before.values() {
+            gone[lane] = true;
+        }
+        let mut free = (0..held.len()).filter(|&lane| held[lane].is_none());
+        let free: Vec<usize> = free.by_ref().take(now.len()).collect();
+        let mut free = free.into_iter();
+        let mut new = vec![false; held.len()];
+        let lanes = lanes
+            .into_iter()
+            .zip(now)
+            .map(|(lane, element)| {
+                lane.unwrap_or_else(|| {
+                    let lane = free.next().unwrap_or(held.len());
+                    if lane == held.len() {
+                        held.push(None);
+                        new.push(false);
+                    }
+                    (held[lane], new[lane]) = (Some(element), true);
+                    lane
+                })
+            })
+            .collect();
+        self.begin_anew(instance, 0..usize::MAX, &gone);
+        self.grow(instance, new.len());
+        (lanes, new)
+    }
+
+    /// Gives this instance of a `for-each` and all that is called from there this many lanes; the
+    /// new ones have no state.
+    fn grow(&mut self, instance: usize, lanes: usize) {
+        let mut inside = vec![instance];
+        while let Some(instance) = inside.pop() {
+            let range = (instance, 0)..=(instance, usize::MAX);
+            let calls = self.ways.range(range.clone()).map(|(_, &callee)| callee);
+            // The lanes of a `for-each` in it are those of its own elements.
+            inside.extend(calls.filter(|callee| !self.elements.contains_key(callee)));
+            for (_, column) in self.values.range_mut(range.clone()) {
+                column.grow(lanes);
+            }
+            for (_, counts) in self.counts.range_mut(range.clone()) {
+                counts.resize(lanes, 0);
+            }
+            for (_, sums) in self.sums.range_mut(range.clone()) {
+                sums.resize(lanes, 0);
+            }
+            for (_, bits) in self.branches.range_mut(range) {
+                bits.resize(lanes, Branch::default());
+            }
+            let contexts = ((instance, 0), (0, 0))..((instance + 1, 0), (0, 0));
+            for (_, seen) in self.seen.range_mut(contexts) {
+                seen.resize(lanes, None);
+            }
+        }
+    }
+
+    fn take_away(&mut self, range: Range<Key>, lanes: &[bool]) {
+        // Each entry taken away was written before, so a reset costs no more than the writes.
+        fn clear<K: Ord + Copy, V>(
+            map: &mut BTreeMap<K, V>,
+            range: Range<K>,
+            mut keep: impl FnMut(&mut V) -> bool,
+        ) {
+            let inside: Vec<K> = map.range(range).map(|(&k, _)| k).collect();
+            for key in inside {
+                if !map.get_mut(&key).is_some_and(&mut keep) {
+                    map.remove(&key);
+                }
+            }
+        }
+        fn off<T: Default>(held: &mut [T], lanes: &[bool]) {
+            for (value, &gone) in held.iter_mut().zip(lanes) {
+                if gone {
+                    *value = T::default();
+                }
+            }
+        }
+        clear(&mut self.values, range.clone(), |column| {
+            for (active, &gone) in column.active.iter_mut().zip(lanes) {
+                *active &= !gone;
+            }
+            column.active.contains(&true)
+        });
+        // Where one lane goes on, the others begin with what a place without state has.
+        let some_go_on = lanes.contains(&false);
+        clear(&mut self.counts, range.clone(), |held| {
+            off(held, lanes);
+            some_go_on
+        });
+        clear(&mut self.sums, range.clone(), |held| {
+            off(held, lanes);
+            some_go_on
+        });
+        clear(&mut self.branches, range.clone(), |held| {
+            off(held, lanes);
+            some_go_on
+        });
+        let contexts = (range.start, (0, 0))..(range.end, (0, 0));
+        clear(&mut self.seen, contexts, |held| {
+            off(held, lanes);
+            some_go_on
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::column::Data;
+
+    fn elements(keys: &[i32]) -> Vec<Element> {
+        let of = |&key: &i32| Element {
+            around: 0,
+            key: ElementKey::Int(key),
+            rank: 0,
+        };
+        keys.iter().map(of).collect()
+    }
+
+    /// EACH-16, EACH-18: the state of an element ends with it, and its lane is free for another;
+    /// one that stays keeps its lane, wherever it stands. So a `for-each` needs no more lanes than
+    /// it ever had elements at once.
+    #[test]
+    fn a_lane_that_is_free_is_used_again() {
+        let mut cells = Cells::default();
+        let (first, new) = cells.elements_of(1, elements(&[5, 6, 7]), &[true]);
+        assert_eq!(new, [true; 3]);
+        let state = Column::new(Data::Int(vec![1, 2, 3]), vec![true; 3]);
+        cells.values.insert((1, 0), state);
+
+        let (then, new) = cells.elements_of(1, elements(&[8, 7, 5]), &[true]);
+        assert_eq!((then[1], then[2]), (first[2], first[0]));
+        assert_eq!(then[0], first[1]);
+        let is_new = |lane: usize| lane == first[1];
+        assert_eq!(new, [is_new(0), is_new(1), is_new(2)]);
+        let kept: Vec<bool> = new.iter().map(|&new| !new).collect();
+        assert_eq!(cells.values[&(1, 0)].active, kept);
+
+        for tick in 9..99 {
+            let (lanes, _) = cells.elements_of(1, elements(&[tick, tick + 1]), &[true]);
+            assert!(lanes.iter().all(|&lane| lane < 3));
+        }
+    }
+}

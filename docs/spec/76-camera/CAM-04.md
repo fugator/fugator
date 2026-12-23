@@ -31,6 +31,12 @@ Die vier Parameter sind benannt und ohne Vorgabe, also Pflicht ([[DEFOP-34]]); e
 (camera (vec3 0.0 0.0 8.0) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0) :fov 40.0)
 ```
 
+Auch Argumente, die nicht passen, bekommen ihre Typen, wie die Teile einer Form, die falsch geschrieben ist ([[54-types]]): Ein Argument ohne Namen, eine Rechnung aus `Int` und `Bool`, ist ein zweiter Befund:
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@1
+(camera (+ 1 true) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0) :fov 40.0)
+```
+
 Die Lagen sind `Vec3`, der Winkel ist ein `Float`; ein Literal ohne Punkt wird einer ([[NUM-08]]):
 
 ```fuga finding=E-TYP-09@1
@@ -52,9 +58,9 @@ library_calls('camera')
 def type_camera(node, t):
     parts = named_call('camera', node, t, 0, (':eye', ':target', ':up', ':fov'), (':near', ':far'))
     if parts is None:
-        return ANY
+        return CAMERA
     for word, value in parts[1].items():
-        t.expect(CAMERA_FIELDS[word[1:]], type_of(value, t), value.line, f'{word} von camera')
+        t.expect(CAMERA_FIELDS[word[1:]], type_of(value, t), value, f'{word} von camera')
     return CAMERA
 
 

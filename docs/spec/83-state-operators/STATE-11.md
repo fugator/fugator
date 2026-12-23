@@ -75,5 +75,5 @@ def step_added(before, node, run, xs, f):
     return without(now, now if before is None else before), now
 
 
-SHAPED.update({'added': 3, 'removed': 3})     # their cells hold what :key gives
+HELD_TOO.update({'added': (3,), 'removed': (3,)})     # their cells hold what :key gives
 ```

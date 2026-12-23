@@ -63,7 +63,7 @@ Jedes richtig geschriebene `hold-when`, das keine Bindung verdeckt, hat der Lese
 def scan_hold_when(node, scope, owner, facts):
     if held(node) is None:
         facts.malformed.append((node.line, 'hold-when ist nicht als (hold-when c körper :init start) geschrieben'))
-        return
+        return apart(node, node.items[1:], scope, owner, facts)
     for item in node.items[1:]:
         scan(item, scope, owner, facts)
 ```

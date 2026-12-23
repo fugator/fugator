@@ -47,35 +47,48 @@ Bei der falschen Zahl bleibt es bei diesem einen Fehler, auch wo nichts den Typ 
 (over [])
 ```
 
-Ein Raster aus Farben kennt das Modell nicht, denn ein Texel ist dort eine Zahl oder ein `Bool` ([[RASTER-09]]); über einem Raster hält es an (Kasten `texel-types` in [[64-collections]]):
+Über Rastern rechnet es jeden Texel ([[LIB-59]]):
 
-```fuga clean open=texel-types size=2x1
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(let [unten (fill (rel 1.0) (rgb 0.0 0.0 1.0))
+      c (over unten (rgba 1.0 0.0 0.0 0.5))]
+  c.b)
+```
+
+Auch dort sind beide Argumente Farben oder Raster aus Farben:
+
+```fuga finding=E-TYP-09@2 size=2x1
 (let [a (generate (rel 1.0) (fn [p] p.uv.x))]
   (over a (rgb 0.0 0.0 1.0)))
+```
+
+```fuga finding=E-TYP-09@1
+(generate (vox 2 1 1) (fn [p] (over p (rgb 0.0 0.0 1.0))))
+```
+
+```fuga finding=E-TYP-09@1
+(over (rgb 0.0 0.0 1.0) (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
 ## Modell
 
 ```python
+ALWAYS['over'] = COLOR
+
+
 @typer('over')
 def type_over(node, t):
     args = [type_of(a, t) for a in node.items[1:]]
     if len(args) != 2:
-        t.report('E-AUFRUF-01', node.line, f'over mit {len(args)} Argumenten')
-        t.give_up(*args)
-        return ANY
-    if any(is_raster(seen(a, t)) for a in args):
-        leave_open(t.facts, 'texel-types', f'over über einem Raster in Zeile {node.line}: ein Raster aus Color')
-        return ANY
-    for a in args:
-        t.expect(COLOR, a, node.line, 'over')
-    return COLOR
+        t.miscalled(node, f'over mit {len(args)} Argumenten')
+        return always('over', args, t)
+    return each_of(COLOR, args, node, t)
 
 
 @form('over')
 def eval_over(node, env, run):
     """oben + unten·(1 − oben.a), channel by channel, in Float (NUM-11)."""
-    unten, oben = library_values('over', node, env, run)
+    unten, oben = library_values(node, env, run)
     rest = BASE['-'](1.0, oben.channels[3])
     return Color(tuple(BASE['+'](o, BASE['*'](u, rest)) for u, o in zip(unten.channels, oben.channels)))
 ```

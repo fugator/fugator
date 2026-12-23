@@ -71,16 +71,11 @@ Die übrigen gehen dort nicht. `history`, `gather`, `added` und `removed` legen 
   (for-each [p ps] (count (removed (range 3) :key (fn [x] x)))))
 ```
 
-`time-true`, `since-enter`, `debounce` und `pulse-rate` zählen in `Duration`, und die ist kein Texel-Typ ([[RASTER-31]]). Was eine Zelle in einem GPU-Körper tragen darf, sagt das Modell noch nicht; es hält dort an (Kasten `texel-types` in [[64-collections]]). Wer je Teilchen Zeit braucht, zählt `(seconds tick-dt)` in einem `Float`.
+`time-true`, `since-enter`, `debounce` und `pulse-rate` zählen in `Duration`, und die ist kein Texel-Typ ([[RASTER-90]]). Was dort gilt, fragt [[NR-125]]. Wer je Teilchen Zeit braucht, zählt `(seconds tick-dt)` in einem `Float`:
 
-```fuga clean open=texel-types
+```fuga clean value=gpu<0.01666666753590107|0.01666666753590107>,gpu<0.03333333507180214|0.03333333507180214>
 (let [ps (pool Float :capacity 2 :init (fn [i] 0.5))]
-  (for-each [p ps] (seconds (time-true (< 0.0 p)))))
-```
-
-```fuga clean open=texel-types
-(let [ps (pool Float :capacity 2 :init (fn [i] 0.5))]
-  (for-each [p ps] (debounce p 0.1)))
+  (for-each [p ps] (let [s (+ (prev s 0.0) (seconds tick-dt))] s)))
 ```
 
 ## Modell
@@ -90,12 +85,15 @@ MADE.extend(('history', 'gather', 'added', 'removed'))
 TIMED = ('time-true', 'since-enter', 'debounce', 'pulse-rate')      # what counts in Duration
 
 
+@rule('STATE-03')
 def timed_on_the_gpu(facts):
-    """Where the model stops: a cell with a Duration in a body on the GPU (box texel-types in 64-collections)."""
-    for node, what in facts.notes.get('state-calls', []):
-        if node.items[0].text in TIMED and reported(node, gpu_bodies(facts)):
-            leave_open(facts, 'texel-types', f'{node.items[0].text} in einem GPU-Körper in Zeile {node.line}')
-
-
-AFTER.append(timed_on_the_gpu)
+    """Where the model stops: a cell with a time in a body on the GPU, of an operator of this chapter or of a prev (NR-125)."""
+    cells = [(node, node.items[0].text) for node, what in facts.notes.get('state-calls', []) if node.items[0].text in TIMED]
+    for p in facts.notes.get('prevs', []):
+        if p.start is not None and final_type(p.start, typing(facts)) in (DURATION, SHOW_TIME):
+            cells.append((p.start, p.head))
+    for node, head in cells:
+        if reported(node, gpu_bodies(facts)):
+            leave_open(facts, 'NR-125', f'{head} hält eine Zeit in einem GPU-Körper in Zeile {node.line}')
+    return []
 ```

@@ -42,7 +42,17 @@ Eine Liste, die ein `for-each` anlegt, ist kein Raster:
   (changed? (for-each [p [1 2]] (* p t))))
 ```
 
-`rising`, `falling` und `time-true` nehmen ein `Bool` und müssten über ein Raster geliftet werden; das ist derselbe Fehler nach [[GPU-31]] ([[STATE-02]]). Was `changed?` und `debounce` über einem Pool auf der GPU geben und über einer Liste oder einem `Option`, in dem ein Wert der GPU steckt, fragt [[NR-121]].
+`rising`, `falling` und `time-true` nehmen ein `Bool` und müssten über ein Raster geliftet werden; das ist derselbe Fehler nach [[GPU-31]] ([[STATE-02]]):
+
+```fuga finding=E-LIFT-02@1 size=2x1
+(time-true (generate (rel 1.0) (fn [p] (< 0.5 p.uv.x))))
+```
+
+```fuga finding=E-LIFT-02@1 size=2x1
+(falling (generate (rel 1.0) (fn [p] (< 0.5 p.uv.x))))
+```
+
+Was `changed?` und `debounce` über einem Pool auf der GPU geben und über einem Wert, in dem einer der GPU steckt, fragt [[NR-121]].
 
 ## Modell
 
@@ -57,6 +67,6 @@ def state_over_raster(facts):
     """Also over one with no dimension; for the operators that take a Bool it is GPU-31."""
     for node, x in over(facts, 'rising', 'falling', 'time-true', 'changed?', 'debounce'):
         t = typing(facts)
-        if is_raster(seen(t.types.get(x.path, ANY), t)) or isinstance(shown(x, facts), int):
+        if shape(t.types.get(x.path, ANY)):
             yield Finding('E-LIFT-02', node.line, f'{node.items[0].text} über einem Raster; ein Operator mit Zustand wird nicht geliftet')
 ```

@@ -65,7 +65,7 @@ def scan_became(node, scope, owner, facts):
     whole = is_inside(node)
     if is_rewritten(whole, facts) is None:
         facts.malformed.append((node.line, 'became? ist nicht als (became? wert Fall) geschrieben'))      # STATE-10
-        return
+        return apart(node, value_alone(node), scope, owner, facts)
     facts.note('state-calls', (node, 'became? hält, ob der Fall galt'))
     facts.note('became', (node, whole))
     SCANNERS['is'](whole, scope, owner, facts)

@@ -44,31 +44,52 @@ Steht die Typvariable im Typ eines Parameters oder im Ergebnis, gilt der Satz ni
 (f (list 1 2))
 ```
 
+Auch im Typ eines benannten Parameters:
+
+```fuga clean value=1
+(definterface Mischen [t] (mische [(a t)] -> t))
+(instance Mischen Int (mische [a] a))
+(defop f [(x Int) :y (y q)] -> Int :where [(Mischen q)] x)
+(f 1 :y 2)
+```
+
 Auch in einem Typ der Bibliothek, wie in `advect` aus `17-rauch`. Was `Volume` ist, weiß das Modell nicht, und dort hält es an; die Typvariable `t` darin findet es trotzdem:
 
-```fuga clean open=library
+```fuga clean value=1
 (defop f [(q (Volume t))] -> Int :where [(Lerp t)] 1)
 1
 ```
 
 Auch tiefer darin:
 
-```fuga clean open=library
+```fuga finding=E-TYP-09@1
 (defop f [(q (Volume (List t)))] -> Int :where [(Lerp t)] 1)
+1
+```
+
+Steht sie nur in einem Typ, der falsch geschrieben ist, kommt dessen `E-TYP-03` und kein zweiter Befund, auch nicht am Aufruf (nach dem Paket [[ADR-0109]]):
+
+```fuga finding=E-TYP-03@2
+(definterface Mischen [t] (mische [(a t)] -> t))
+(defop f [(xs (1 q))] -> Int :where [(Mischen q)] (count xs))
+(f [1])
+```
+
+Kleingeschrieben ist auch ein Name mit einem Großbuchstaben darin, wie `eL` in [[TYPE-16]] ([[TYPE-08]]):
+
+```fuga clean value=1
+(defop f [(q (Volume eL))] -> Int :where [(Lerp eL)] 1)
 1
 ```
 
 ## Modell
 
-Die Typvariablen einer Signatur sammelt `type_from` in [[54-types]], auch aus einem Typ der Bibliothek, den es sonst nicht weiter liest.
+Welche Typvariablen eine Signatur nennt, liest `where_fault` in [[59-interfaces]] aus ihrem Text, auch in einem Typ der Bibliothek.
 
 ```python
 @rule('IFACE-17')
 def where_names_unbound(facts):
     """A type variable that :where names stands in the type of a parameter or in the result."""
-    t = typing(facts)
-    for node, b in facts.notes.get('defops', []):
-        for iface, var in (where_parts(option_value(node, ':where')) if b in t.signatures else None) or ():
-            if var.text not in t.signatures[b].rigid:
-                yield Finding('E-FORM-03', node.line, f':where von {b.name} nennt {var.text}, das in keinem Typ eines Parameters und nicht im Ergebnis steht')
+    for node, var in facts.notes.get('where-unbound', []):
+        yield Finding('E-FORM-03', node.line, f':where von {node.items[1].text} nennt {var.text}, das in keinem Typ eines Parameters und nicht im Ergebnis steht')
 ```

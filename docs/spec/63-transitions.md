@@ -80,7 +80,7 @@ def resets(node):
     return INACTIVE in xfade_parts(node)[1] and text_of(xfade_parts(node)[1][INACTIVE]) == ':reset'
 ```
 
-Der Prüfer liest das erste Argument und den Wert hinter `:time`, wo das `xfade` steht. Jeder Zweig bindet die Namen seines Musters an der Stelle des Zweigs, wie ein Zweig von `match` ([[MATCH-02]]); die Muster sind die von `match`, mit ihren Regeln ([[MATCH-01]], [[MATCH-10]]). Ein Name als ganzes Muster hält das Modell an [[NR-91]].
+Der Prüfer liest das erste Argument und den Wert hinter `:time`, wo das `xfade` steht. Jeder Zweig bindet die Namen seines Musters an der Stelle des Zweigs, wie ein Zweig von `match` ([[MATCH-02]]); die Muster sind die von `match`, mit ihren Regeln ([[MATCH-01]], [[MATCH-10]]). Ein Name als ganzes Muster ist hier ein Fehler ([[FADE-49]]).
 
 ```python
 @scanner('xfade')
@@ -88,7 +88,7 @@ def scan_xfade(node, scope, owner, facts):
     parts = xfade_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'xfade ist nicht als (xfade gewichte :time t :inactive :freeze (muster k) …) geschrieben'))
-        return
+        return apart(node, (), scope, owner, facts)
     weights, options, branches = parts
     facts.note('xfades', node)
     scan(weights, scope, owner, facts)
@@ -98,12 +98,11 @@ def scan_xfade(node, scope, owner, facts):
         pattern, expression = pair.items
         names = pattern_names(pattern)
         if is_name(pattern):
-            leave_open(facts, 'NR-91', f'der Name {pattern.text} als ganzes Muster eines Zweigs von xfade in Zeile {pattern.line}')
+            facts.note('xfade-names', pattern)            # E-MUSTER-04 (FADE-49)
         frame = Frame([Binding(n.text, n.line, pair.path, i) for i, n in enumerate(names)], len(names))
         facts.bindings.extend(frame.bindings)
         facts.note('pattern-literals', literals_in(pattern))
-        if len({n.text for n in names}) < len(names):
-            facts.note('pattern-twice', pattern)          # E-NAME-02 (MATCH-10)
+        note_twice(names, facts)
         scan(expression, scope + (frame,), owner, facts)
 ```
 
@@ -148,11 +147,13 @@ Den Wert hinter `:time` liest der Prüfer wie jeden anderen Ausdruck, dort, wo d
 
 ![[FADE-23]]
 
+![[FADE-49]]
+
 ![[NR-91]]
 
 ## Welcher Zweig rechnet
 
-Jeder Eintrag der Gewichte gehört zum ersten Zweig, dessen Muster seinen Wert trifft; ein Zweig läuft, wenn er einen Eintrag hat, und sein Gewicht ist die Summe seiner Einträge ([[FADE-10]]). Bevor die Zweige laufen, sagt das `xfade` jeder Funktion in `BRANCHING` ([[35-if]]) für jeden Zweig, ob er läuft; dann rechnet jeder Zweig, der läuft, in der Folge im Text, mit den Namen seines Musters an seiner Stelle ([[MATCH-02]]). Mehrere Einträge treffen einen Zweig nur, wo `_` oder ein Name das ganze Muster ist, und ein Name hält vorher an [[NR-91]].
+Jeder Eintrag der Gewichte gehört zum ersten Zweig, dessen Muster seinen Wert trifft; ein Zweig läuft, wenn er einen Eintrag hat, und sein Gewicht ist die Summe seiner Einträge ([[FADE-10]]). Bevor die Zweige laufen, sagt das `xfade` jeder Funktion in `BRANCHING` ([[35-if]]) für jeden Zweig, ob er läuft; dann rechnet jeder Zweig, der läuft, in der Folge im Text, mit den Namen seines Musters an seiner Stelle ([[MATCH-02]]). Mehrere Einträge treffen einen Zweig nur, wo `_` das ganze Muster ist; ein Name ist dort ein Fehler ([[FADE-49]]).
 
 ```python
 @form('xfade')
@@ -174,7 +175,8 @@ def eval_xfade(node, env, run):
             effects += len(run.effects) > before
     if effects and len(made) > 1:
         not_modelled('show-engine', f'eine Wirkung in einem Zweig des xfade in Zeile {node.line}, neben dem ein anderer läuft')
-    return mean(made)
+    weights = [w for v, w in made]
+    return mixed([v for v, w in made], lambda typ, values: mean(list(zip(values, weights)), typ, node, env, run), node, env, 'xfade')
 
 
 def weight_of(share):
@@ -197,7 +199,7 @@ def in_branch(node, pair, value, env, run):
     if resets(node) and FORMS['entered?'](expression, inner, run):
         run.anew.append(expression.path)
         run = Run({cell: v for cell, v in run.cells.items() if not lies_in(cell[0], expression.path)},
-                  run.fresh, run.anew, run.types, run.effects, run.island, run.slower, run.size)
+                  run.fresh, run.anew, run.types, run.effects, run.island, run.slower, run.size, run.on_gpu)
     return evaluate(expression, inner, run)
 ```
 
@@ -225,36 +227,38 @@ def in_branch(node, pair, value, env, run):
 
 ## Typen
 
-Das erste Argument hat den Typ des Enums, dessen Fälle die Muster nennen; die Zweige bekommen ihren Typ gemeinsam wie bei `match` ([[TYPE-04]]), und dieser Typ braucht eine Instanz von `Lerp` ([[FADE-20]]). Die Instanz für `Float` hat die Bibliothek ([[FADE-19]]); für einen Typparameter eines `defop` fragt der Prüfer, was `:where` verlangt ([[IFACE-03]]). Über einem Raster kennt `lerp` nur die Bibliothek (NM, Kasten `library`).
+Das erste Argument hat den Typ des Enums, dessen Fälle die Muster nennen; die Zweige bekommen ihren Typ gemeinsam wie bei `match` ([[TYPE-04]]), und dieser Typ braucht eine Instanz von `Lerp` ([[FADE-20]]). Die Instanz für `Float` hat die Bibliothek ([[FADE-19]]); für einen Typparameter eines `defop` fragt der Prüfer, was `:where` verlangt ([[IFACE-03]]). Über Rastern genügt die Instanz ihres Texel-Typs ([[FADE-52]]).
 
 ```python
 @typer('xfade')
 def type_xfade(node, t):
-    if xfade_parts(node) is None:
-        return ANY                                        # E-FORM-03 (FADE-22)
     weights, options, branches = xfade_parts(node)
-    got, cases, result = type_of(weights, t), t.var(node.line), t.var(node.line)
+    got, cases, result, fit = type_of(weights, t), t.var(node.line), t.var(node.line), True
     if TIME in options:
-        t.expect(FLOAT, type_of(options[TIME], t), options[TIME].line, ':time von xfade')
+        t.expect(FLOAT, type_of(options[TIME], t), options[TIME], ':time von xfade')
     for pair in branches:
         pattern, expression = pair.items
         pattern_type(pattern, cases, pair.path, iter(range(len(pattern_names(pattern)))), t)
-        t.expect(result, type_of(expression, t), expression.line, 'die Zweige des xfade')
-    t.expect(cases, got, node.line, 'das erste Argument von xfade')
-    t.unknown_beside([pair.items[1] for pair in branches], node.line, 'die Zweige des xfade')
+        fit = t.expect(result, type_of(expression, t), expression, 'die Zweige des xfade') and fit
+    t.expect(cases, got, weights, 'das erste Argument von xfade')
     t.known(got, lambda: fading(node, got, cases, branches, t))
+    if not fit:
+        return ANY                                        # only that (TYPE-25)
     lerped(result, node, t)
+    t.lifts.append((node, [pair.items[1] for pair in branches]))     # over rasters it mixes texel by texel (FADE-52)
     return no_function(result, node, t)
 ```
 
-Steht in einem Zweig ein Raster neben einem Wert, dessen Typ der Prüfer dazu nicht sieht, hält das Modell an, wie bei den Zweigen eines `if` (Kasten `raster-signatures` in [[67-rasters]]):
+Ein Raster in einem Zweig neben einem Wert der CPU im anderen sind zwei Typen, wie in den Zweigen eines `if` ([[RASTER-92]]):
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@2
 (defenum Look (Hell) (Dunkel))
 (xfade (Hell) ((Hell) 0.5) ((Dunkel) (generate (vox 2 1 1) (fn [p] 1.0))))
 ```
 
 ![[FADE-20]]
+
+![[FADE-52]]
 
 ![[FADE-21]]
 
@@ -316,83 +320,86 @@ Steht in einem Zweig ein Raster neben einem Wert, dessen Typ der Prüfer dazu ni
 
 ![[FADE-48]]
 
+![[FADE-50]]
+
+![[FADE-51]]
+
 ![[NR-97]]
 
 ## Zwei Hinweise eines Cues
 
 Zwei Fallen eines Cues zeigt `check` mit einem Hinweis: wo die Bedingung eines `every-when` im Körper eines `reset-when` Zustand dieses Körpers liest ([[RESET-05]]), und wo die Bedingung eines `reset-when` im Körper eines `every-when` einen Namen von außerhalb dieses Körpers liest ([[EVERY-15]]). Beides gilt auch für die Umschreibungen: für `(every n k)`, dessen Bedingung `(pulse-every n)` zählt ([[EVERY-14]]), und für einen Zweig unter `:inactive :reset`, der für `(reset-when (entered?) k)` steht ([[FADE-25]]). Den Code trägt dieses Kapitel, weil er dafür den Aufrufen eines `defop` und einer Funktion folgt und die Zweige eines `xfade` kennt.
 
-Zum Körper gehören die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest, mit den Namen, die sie binden (`reached` in [[52-defop]]). Was eine Bedingung liest, sucht der Prüfer an ihrem Text und folgt jedem Namen, der im Körper gebunden ist, zu seinem Wert: zum Ausdruck seines `let`, zu dem Wert, den sein Muster trifft, zur Sammlung seines `for-each` und, für einen Parameter, zu dem, was jeder Aufruf im Körper ihm gibt. Einer Funktion folgt er zu ihren Aufrufen über die Namen, an die sie gebunden ist, über die Parameter, denen sie übergeben wird, und über das `let`, die Funktion und den `defop`, deren Ergebnis sie ist; als `:key` eines `retain` ruft `retain` sie mit jedem Element auf ([[FADE-42]]). Zum Körper gehört auch jede Funktion, die er so aufruft, mit dem, was sie erreicht. Geht eine Funktion des Programms anders zu ihrem Aufruf, etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek, und stehen im Programm ein `every-when` und ein Reset, hält das Modell an (Kasten `fn-flow`). Der Name eines `defop` liest nichts; was er an seinen Parametern liest, steht in den Argumenten seines Aufrufs.
+Zum Körper gehören die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest, mit den Namen, die sie binden (`reached` in [[52-defop]]). Was eine Bedingung liest, sucht der Prüfer an ihrem Text und folgt jedem Namen, der im Körper gebunden ist, zu seinem Wert: zum Ausdruck seines `let`, zu dem Wert, den sein Muster trifft, zur Sammlung seines `for-each` und, für einen Parameter, zu dem, was jeder Aufruf im Körper ihm gibt. Einer Funktion folgt er zu ihren Aufrufen über die Namen, an die sie gebunden ist, über die Parameter, denen sie übergeben wird, und über das `let` oder `do`, die Funktion und den `defop`, deren Ergebnis sie ist; als `:key` eines `retain` ruft `retain` sie mit jedem Element auf ([[FADE-42]]). Zum Körper gehört auch jede Funktion, die er so aufruft, mit dem, was sie erreicht. Geht eine Funktion des Programms anders zu ihrem Aufruf, etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek, und stehen im Programm ein `every-when` und ein Reset, hält das Modell an (Kasten `fn-flow`). Was ein Glied einer Kette bekommt, macht alles, was vor ihm steht ([[DEFOP-31]]). Der Name eines `defop`, eines Records, eines Falls oder einer Methode liest nichts; was ein `defop` an seinen Parametern liest, steht in den Argumenten seines Aufrufs.
 
 ```python
-def node_at(path, facts):
-    """The node at this path of the program."""
-    node = facts.top[path[0]]
-    for k in path[1:]:
-        node = node.items[k]
-    return node
-
-
-def let_binding(path, facts):
-    """The name a let binds to the expression at this path, or None."""
-    return next((b for frame in facts.notes.get('lets', []) for b in frame.bindings
-                 if b.place + (1, 2 * b.index + 1) == path), None)
+def makes(path, facts):
+    """The places whose text makes the value here: the place itself, and for a stage of a chain also what stands before it."""
+    chain = next((node for node, whole in facts.notes.get('pipes', []) if node.path == path[:-1]), None)
+    return [path] if chain is None else [e.path for e in chain.items[1:] if e.path <= path]
 
 
 def parameter_given(path, facts):
     """The parameter the expression at this path is given to, as the argument of a call of a defop or of a fn a let
     binds; None if it is no such argument."""
-    calls = {call.path: head for call, head in facts.notes.get('calls', [])}
-    if len(path) < 2 or path[:-1] not in calls or path[-1] == 0:
+    call, head, at = next(((call, head, k) for call, head in facts.notes.get('calls', [])    # a stage of a chain with what the chain puts in (DEFOP-31)
+                           for k, e in enumerate(call.items[1:]) if e.path == path), (None, None, None))
+    if call is None:
         return None
-    call, head = node_at(path[:-1], facts), calls[path[:-1]]
     for node, own in facts.notes.get('defops', []):
         if head.binding is own and param_parts(defop_parts(node)[1]) is not None:
             name = next((p for p, a in passed(call, node) if a.path == path), None)
             return next((b for b in facts.bindings if b.place == node.path and b.name == name and b.index is not None), None)
     for node, owner in facts.notes.get('fns', []):
         if head.binding is not None and let_binding(node.path, facts) is head.binding:
-            return next((b for b in facts.bindings if b.place == node.path and b.index == path[-1] - 1), None)
+            return next((b for b in facts.bindings if b.place == node.path and b.index == at), None)
     return None
 
 
-def calls_of_fn(fn, facts, outer=()):
-    """Each call of this fn, with the places of its arguments: where it stands at the head of a call or as the :key of a
-    retain, through the names a let binds to it, the parameters it is given to, and the let, fn and defop whose result it
-    is; None where it goes anywhere else."""
+def goes_to(fn, facts, outer=()):
+    """Where this fn goes: each call of it, with the places of its arguments, where it stands at the head of a call or as
+    the :key of a retain, through the names a let binds to it, the parameters it is given to, and the let, do, fn and
+    defop whose result it is; and each place where it goes anywhere else."""
     calls = {call.path: call for call, head in facts.notes.get('calls', [])}
     keyed = [n.path for n in facts.notes.get('retains', [])]
-    found, todo, seen = [], [fn.path], [fn.path]
+    found, elsewhere, todo, seen = [], [], [fn.path], [fn.path]
     while todo:
         q = todo.pop()
         if len(q) < 2:
-            return None
-        up = node_at(q[:-1], facts)
+            elsewhere.append(q)
+            continue
+        up = around(q, facts)
         head = up.items[0].text if is_call(up) else None
         if q[-1] == 0 and q[:-1] in calls:
-            found.append((q[:-1], [e.path for e in up.items[1:]]))
+            found.append((q[:-1], [e.path for e in calls[q[:-1]].items[1:]]))
             continue
-        if q[:-1] in keyed:
-            found.append((q[:-1], [up.items[1].path]))           # retain calls the fn at :key with each element (FADE-42)
+        if up.path in keyed:
+            found.append((up.path, [up.items[1].path]))           # retain calls the fn at :key with each element (FADE-42)
             continue
         holder = let_binding(q, facts) or parameter_given(q, facts)
-        last = q[-1] == len(up.items) - 1
+        last = q == up.items[-1].path
         if holder is not None:
             more = [u.path for u in facts.uses if u.binding is holder]
-        elif last and head == 'let':
-            more = [q[:-1]]
+        elif value_place(q, facts) != q:
+            more = [value_place(q, facts)]
         elif last and head == 'fn' and up.path not in outer:
-            given = calls_of_fn(up, facts, outer + (fn.path,))
-            if given is None:
-                return None
+            given, lost = goes_to(up, facts, outer + (fn.path,))
+            elsewhere += lost
             more = [c for c, args in given]
         elif last and head == 'defop':
             more = [call.path for call, callee in operator_calls(facts) if callee is up]
         else:
-            return None
+            elsewhere.append(q)
+            continue
         todo += [m for m in more if m not in seen]
         seen += more
-    return found
+    return found, elsewhere
+
+
+def calls_of_fn(fn, facts):
+    """Each call of this fn, with the places of its arguments; None where it goes anywhere else."""
+    found, elsewhere = goes_to(fn, facts)
+    return None if elsewhere else found
 
 
 def lost_fn(facts):
@@ -414,7 +421,7 @@ def belonging(places, facts):
 def value_places(b, inside, facts):
     """Where the value of a name bound in these parts comes from (see the text above). The model stops before any fn
     goes to its calls in another way (lost_fn)."""
-    node = node_at(b.place, facts)
+    node = read_at(b.place, facts)
     head = node.items[0].text if is_call(node) else None
     if head == 'let':
         return [b.place + (1, 2 * b.index + 1)]
@@ -427,23 +434,28 @@ def value_places(b, inside, facts):
     if head == 'for-each':
         pairs = each_parts(node)[0]
         return [pairs[b.index][1].path] if b.index < len(pairs) else []
-    return [node_at(b.place[:-1], facts).items[1].path]    # a pattern of a match or an xfade: the value it matches
+    return [read_at(b.place[:-1], facts).items[1].path]    # a pattern of a match or an xfade: the value it matches
+
+
+def names_definition(b, facts):
+    """Is this the name of a defop, a record, a case or a method? Such a name reads nothing."""
+    return b.index is None or text_of(read_at(b.place, facts).items[0]) in ('defenum', 'definterface')
 
 
 def read_by(places, inside, facts):
     """What an expression at these places reads: the places whose values it reads, itself or through names bound in these
     parts, and the uses there of names bound elsewhere."""
-    defined = [own for node, own in facts.notes.get('defops', [])]
-    todo, seen, outer = list(places), list(places), []
+    todo = [q for p in places for q in makes(p, facts)]
+    seen, outer = list(todo), []
     while todo:
         p = todo.pop()
         for u in facts.uses:
-            if not lies_in(u.path, p) or u.binding is None or u.binding in defined:
+            if not lies_in(u.path, p) or u.binding is None or names_definition(u.binding, facts):
                 continue
             if not any(lies_in(u.binding.place, i) for i in inside):
                 outer.append(u)
             elif not u.in_prev:                          # prev reads the cell of the name, not its value
-                for more in value_places(u.binding, inside, facts):
+                for more in [q for place in value_places(u.binding, inside, facts) for q in makes(place, facts)]:
                     if more not in seen:
                         seen.append(more)
                         todo.append(more)
@@ -453,11 +465,11 @@ def read_by(places, inside, facts):
 def bit_inside(node, inside, facts, seen=()):
     """Does (entered?) here, or a call that reads it here, read the bit of a context in these parts? It reads the bit of the
     nearest branch or element around it; where none is, the bit of the context in which its defop is called."""
-    top = node_at(min((i for i in inside if lies_in(node.path, i)), key=len), facts)
+    top = read_at(min((i for i in inside if lies_in(node.path, i)), key=len), facts)
     if branch_between(top, node, facts) or element_between(top, node):
         return True                                       # the bit of a branch, or of an element (EACH-39)
     return is_call(top) and top.items[0].text == 'defop' and id(top) not in seen and any(
-        bit_inside(call, inside, facts, seen + (id(top),)) for call, callee in operator_calls(facts)
+        bit_inside(call, inside, facts, seen + (id(top),)) for call, callee in calls_and_names(facts)
         if callee is top and any(lies_in(call.path, i) for i in inside))
 
 
@@ -467,8 +479,8 @@ def state_read(places, inside, facts):
     cells = [q.place for q in facts.notes.get('prevs', [])
              if q.target is None or q.target.binding is not None and within(q.target.binding.place)]
     cells += [n.path for n in facts.notes.get('every-whens', [])] + [n.path for n, what in library_cells(facts)]
-    cells += [call.path for call, callee in operator_calls(facts) if way_to_cell(callee, facts) is not None]
-    bits = facts.notes.get('entered', []) + [call for call, callee in operator_calls(facts) if reads_at_call(callee, facts) is not None]
+    cells += [call.path for call, callee in calls_and_names(facts) if way_to_cell(callee, facts) is not None]
+    bits = facts.notes.get('entered', []) + [call for call, callee in calls_and_names(facts) if reads_at_call(callee, facts) is not None]
     return any(any(lies_in(c, p) for c in cells) or any(lies_in(e.path, p) and bit_inside(e, inside, facts) for e in bits)
                for p in read_by(places, inside, facts)[0])
 
@@ -679,6 +691,99 @@ Der Parameter eines `defop`, in dessen Körper das `every-when` steht, ist ein N
 (defop wende [(g (Fn [] Bool))] -> Int (every-when true (reset-when (g) (zaehler))))
 ```
 
+Ebenso in einer Kette: Ein Glied bekommt zuerst, was die Kette ihm gibt ([[DEFOP-31]]), und danach, was in ihm steht. Hier geht `(fn [] 1)` an `g`, einmal als Argument des Glieds und einmal als Anfang der Kette; `every-when` und Reset stehen daneben, und kein Hinweis hängt an der Funktion:
+
+```fuga clean value=2,3,4,5
+(defop ruf [(x Int) (g (Fn [] Int))] -> Int (+ x (g)))
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 2) (|> (every-when true t) (ruf (fn [] 1)))))
+```
+
+```fuga clean value=2,3,4,5
+(let [ruf (fn [x g] (+ x (g)))
+      t (+ (prev t 0) 1)]
+  (reset-when (= t 2) (|> (every-when true t) (ruf (fn [] 1)))))
+```
+
+```fuga clean value=2,3,4,5
+(defop ruf [(g (Fn [] Int))] -> Int (g))
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 2) (|> (fn [] 1) (ruf) (+ (every-when true t)))))
+```
+
+Auch der Wert einer Kette darf eine Funktion sein; `g` ist hier der `fn` aus `mk`, und ihn ruft `(g true)`:
+
+```fuga clean value=1,1,1,1
+(let [mk (fn [x] (fn [c] (reset-when c x)))
+      g (|> 1 (mk))]
+  (every-when true (g true)))
+```
+
+`c` bekommt hier `(= t 2)` aus der Kette und `k` die 1 aus dem Glied; die Bedingung liest über `c` den Namen `t` von außerhalb des `every-when`:
+
+```fuga finding=W-HINWEIS-14@2 value=1,1,1,1
+(let [t (+ (prev t 0) 1)
+      g (fn [c k] (reset-when c k))]
+  (every-when true (|> (= t 2) (g 1))))
+```
+
+Was die Kette einem Glied gibt, macht alles, was davor steht. `x` bekommt in `f` den Wert von `(+ 1)`, und in ihn geht der Zustand von `every` ein; `f` steht im Körper des Resets aus Zeile 3. Der Hinweis steht am `every-when` in Zeile 2 und an dem, für das `every` steht, in Zeile 3:
+
+```fuga finding=W-HINWEIS-13@2,W-HINWEIS-13@3 value=1,1,1,1
+(defop f [(x Int)] -> Int
+  (every-when (= x 2) 1))
+(reset-when true (|> (every 2 1) (+ 1) (f)))
+```
+
+Was nach ihm steht, geht nicht ein: `c` bekommt nur `(= 1 2)`, und dass `g` und `t` von außerhalb des `every-when` kommen, betrifft die Bedingung nicht:
+
+```fuga clean value=2,3,4,5
+(let [t (+ (prev t 0) 1)
+      g (fn [c k] (reset-when c k))]
+  (every-when true (|> (= 1 2) (g 1) (+ t))))
+```
+
+Ein `for-each` als Glied läuft über den Wert der Kette; `x` kommt aus `[t]`:
+
+```fuga finding=W-HINWEIS-14@4 value=1,1,1,1
+(let [t (+ (prev t 0) 1)]
+  (every-when true
+    (count (|> [t]
+               (for-each [x] (reset-when (= x 2) 1))))))
+```
+
+Ebenso `retain`, dessen `:key` seine Elemente bekommt:
+
+```fuga finding=W-HINWEIS-14@4
+(let [t (+ (prev t 0) 1)]
+  (every-when true
+    (|> [t]
+        (retain :key (fn [x] (reset-when (= x 2) x)) :for 1.0))))
+```
+
+Der Name eines Falls, eines Records oder einer Methode ist kein Name, dessen Wert die Bedingung liest; hier hängt sie an nichts von außerhalb:
+
+```fuga clean value=1,1,1,1
+(defenum Stufe (Hoch (n Int)) (Tief))
+(every-when true
+  (reset-when (match (Hoch 2) ((Hoch n) (= n 2)) ((Tief) false))
+    1))
+```
+
+```fuga clean value=1,1,1,1
+(defrecord Punkt (a Int))
+(every-when true
+  (let [p (Punkt :a 2)]
+    (reset-when (= p.a 2) 1)))
+```
+
+```fuga clean value=1,1,1,1
+(definterface Hell [t] (hell [(x t)] -> Int))
+(instance Hell Int (hell [x] (+ x 1)))
+(every-when true
+  (reset-when (= (hell 1) 2) 1))
+```
+
 Einem Namen folgt der Prüfer nur einmal, auch wo ein Operator sich selbst aufruft; der Lauf hält dann an `depth` an:
 
 ```fuga finding=W-HINWEIS-14@3 open=depth
@@ -748,7 +853,7 @@ Eine Funktion, die der Wert von `main` ist, ruft niemand im Programm auf; ihr fo
 ## Was das Modell noch nicht enthält
 
 > [!missing] fn-flow
-> Wohin eine Funktion als Wert geht, wenn nicht über einen Namen, den ein `let` an sie bindet, einen Parameter, dem sie übergeben wird, das Ergebnis eines `let`, einer Funktion oder eines `defop` oder als `:key` eines `retain`, verfolgt das Modell für die zwei Hinweise eines Cues nicht ([[RESET-05]], [[EVERY-15]]): etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek. Gibt es eine solche Funktion im Programm und dazu ein `every-when` und einen Reset, hält es an, denn ob ein Hinweis kommt, kann daran hängen, zu welchem Körper die Funktion gehört und was eine Bedingung über sie liest. Hier läse die Bedingung `c` über `h` den Namen `t` von außerhalb des `every-when`:
+> Wohin eine Funktion als Wert geht, wenn nicht über einen Namen, den ein `let` an sie bindet, einen Parameter, dem sie übergeben wird, das Ergebnis eines `let` oder `do`, einer Funktion oder eines `defop` oder als `:key` eines `retain`, verfolgt das Modell für die zwei Hinweise eines Cues nicht ([[RESET-05]], [[EVERY-15]]): etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek. Gibt es eine solche Funktion im Programm und dazu ein `every-when` und einen Reset, hält es an, denn ob ein Hinweis kommt, kann daran hängen, zu welchem Körper die Funktion gehört und was eine Bedingung über sie liest. Für die Frage, ob an einem Aufruf eine `Seq` ankommt ([[COLL-69]], Abschnitt „Wo eine `Seq` ankommt“ in [[64-collections]]), verfolgt es außerdem nicht, was eine Methode eines Interface bekommt und gibt, noch eine Funktion, die ein Operator bei jedem Aufruf seiner selbst neu um die alte baut, noch weiter, als dort steht: derselben `fn` höchstens fünfmal in sich selbst, einem Wert, der eine von mehr als zwanzig Funktionen sein kann, gar nicht, und im ganzen Programm höchstens 20 000 Aufrufen; hängt eine Meldung daran, hält es dort an. Im ersten Beispiel läse die Bedingung `c` über `h` den Namen `t` von außerhalb des `every-when`:
 
 ```fuga open=fn-flow
 (defop ap [(k (Fn [(Fn [Bool] Int)] Int))] -> Int (k (fn [c] (reset-when c 1))))
@@ -767,4 +872,4 @@ Das Modell hält auch an, wo kein Hinweis an der Funktion hängt; hier stehen ei
 > [!missing] show-engine
 > Was W9 an NK gibt: Gewichte, die ein Enum-Control im Übergang liefert, die Schreibweise der Lesart als einfacher Wert, Wirkungen in zwei Zweigen, die zugleich laufen, das Gewicht im Zweig lesbar, die Schwelle für kleine Gewichte und die Spur einer Timeline auf Gewichten ([[FADE-07]], [[FADE-39]]). Dazu, was die Show mit `Send` an einen Eingang mit `:from` schickt ([[72-sources]]). Dort hält das Modell an.
 
-Was nach [[ADR-0070]] nicht in dieses Paket gehört, hält wie vorher an seinem Kasten: `Lerp` für Records (für Vektoren und `Color` rechnet es seit [[ADR-0088]], [[LIB-40]]), `derive Lerp`, der Verlauf des Gewichts, `xfade` über Raster und `:phase` an der Bibliothek (Kasten `library` in [[20-expressions]]), derselbe Operator mit Zustand in zwei Zweigen an `instances` ([[DEFOP-04]]), ein Fall ohne Zweig an `holes` ([[58-match]]) und ein `prev` über `tick-dt` an `time-values` ([[60-islands]]); `tick-dt` selbst ist seit [[ADR-0088]] eine `Duration` ([[TIME-04]]). Das Modell rechnet außerdem jede Bindung eines `let`, auch was vor einem `xfade` steht und nur ein Zweig liest, der nicht läuft; kern 7 Nr. 13 sagt dagegen: „Gerechnet wird nur, was in diesem Tick gebraucht wird“. Diese Lücke hat das Modell schon vor diesem Kapitel.
+Was nach [[ADR-0070]] nicht in dieses Paket gehört, hält wie vorher an seinem Kasten: der Verlauf des Gewichts und `:phase` an der Bibliothek (Kasten `library` in [[20-expressions]]), derselbe Operator mit Zustand in zwei Zweigen an `instances` ([[DEFOP-04]]), ein Fall ohne Zweig an `holes` ([[58-match]]) und ein `prev` über `tick-dt` an `time-values` ([[60-islands]]); `Lerp` rechnet für Vektoren und `Color` seit [[ADR-0088]] ([[LIB-40]]) und für Records seit [[ADR-0112]] ([[IFACE-28]]); `tick-dt` selbst ist seit [[ADR-0088]] eine `Duration` ([[TIME-04]]). Das Modell rechnet außerdem jede Bindung eines `let`, auch was vor einem `xfade` steht und nur ein Zweig liest, der nicht läuft; kern 7 Nr. 13 sagt dagegen: „Gerechnet wird nur, was in diesem Tick gebraucht wird“. Diese Lücke hat das Modell schon vor diesem Kapitel.

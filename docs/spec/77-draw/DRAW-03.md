@@ -49,6 +49,12 @@ Was der Eckpunkt ist, legt die Liste fest; legt nichts ihn fest, ist es `E-TYP-0
 (let [k (curve [])] 1)
 ```
 
+Ein Wert auf der GPU ist keine Sammlung:
+
+```fuga finding=E-TYP-07@1
+(curve (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
 ## Modell
 
 ```python
@@ -56,14 +62,14 @@ Was der Eckpunkt ist, legt die Liste fest; legt nichts ihn fest, ist es `E-TYP-0
 def type_curve(node, t):
     def typed(args):
         vertex = t.var(node.line)
-        t.expect(list_type(vertex), args[0], node.line, 'curve')
-        vertex_of(vertex, node, t)
+        t.expect(list_type(vertex), args[0], node.items[1], 'curve')
+        vertex_built(vertex, node, t)
         return Con(CURVE, (vertex,))
     return library_typed('curve', node, t, 1, 1, typed)
 
 
 @form('curve')
 def eval_curve(node, env, run):
-    (xs,) = library_values('curve', node, env, run)
-    return Curve(tuple(xs))
+    (xs,) = library_values(node, env, run)
+    return Curve(tuple(elements(xs, node)))
 ```

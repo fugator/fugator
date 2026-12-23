@@ -30,9 +30,9 @@ Sie nehmen einen `Float`:
 (ease-out 0.5 0.5)
 ```
 
-Sie haben keinen Zustand und sind Texel-Operatoren ([[RASTER-31]]); über einem Raster hält das Modell an, bis das Paket „Rechnen mit Bildern“ die Namen der Bibliothek dort kennt, je Texel rechnen sie schon:
+Sie haben keinen Zustand und nehmen und geben nur Texel-Typen; über einem Raster rechnen sie Texel für Texel ([[LIB-59]]):
 
-```fuga clean open=library size=2x1
+```fuga clean value=2x1[0.0625;0.5625] size=2x1
 (ease-in (generate (rel 1.0) (fn [p] p.uv.x)))
 ```
 

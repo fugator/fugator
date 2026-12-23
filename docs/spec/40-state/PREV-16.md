@@ -6,13 +6,13 @@ status: decided
 decisions:
   - "[[ADR-0113]]"
 diagnostic: E-FORM-03
-implementation: "in `scan_prev` ([[PREV-01]]); den Befund meldet [[FORM-01]] (`malformed_form`), und ein `:resize` liest `resizing` in [[67-rasters]]"
+implementation: "in `scan_prev` ([[PREV-01]]); den Befund meldet [[FORM-01]] (`malformed_form`), und ein `:resize` liest [[RASTER-70]]"
 ---
 # PREV-16 Was hinter dem Startwert eines `prev` steht
 
 > Steht hinter dem Startwert eines `prev` etwas anderes als `:reset` mit einem Ausdruck oder `:resize`, ist es `E-FORM-03`.
 
-Satz N41 zu P12 ([[ADR-0113]]), mit dem Zusatz „oder `:resize`“ aus dem Nachtrag 2: `:resize` an der Zelle nennt schon [[RASTER-59]], und was es annimmt, ist offen ([[NR-82]]).
+Satz N41 zu P12 ([[ADR-0113]]), mit dem Zusatz „oder `:resize`“ aus dem Nachtrag 2: `:resize` an der Zelle nennt schon [[RASTER-59]], und was dahinter steht, sagen [[RASTER-70]] und [[RASTER-73]].
 
 ```fuga finding=E-FORM-03@2
 (let [a 1]
@@ -43,8 +43,20 @@ Fehlt der Startwert, steht an seiner Stelle das Wort `:reset`, und hinter ihm nu
 
 `:resize` bleibt, was es war:
 
-```fuga clean open=NR-82 size=2x1
+```fuga clean value=2x1[1.0;1.0] size=2x1
 (let [s (prev s (generate (rel 1.0) (fn [p] 1.0)) :resize :nearest)]
+  s)
+```
+
+Beides zusammen nimmt ein `prev` nicht, und hinter `:resize` steht ein Wert:
+
+```fuga finding=E-FORM-03@1 size=2x1
+(let [s (prev s (generate (rel 1.0) (fn [p] 1.0)) :resize :nearest :reset true)]
+  s)
+```
+
+```fuga finding=E-FORM-03@1 size=2x1
+(let [s (prev s (generate (rel 1.0) (fn [p] 1.0)) :resize)]
   s)
 ```
 

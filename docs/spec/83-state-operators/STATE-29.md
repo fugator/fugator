@@ -63,7 +63,7 @@ Die Tiefe steht hinter ihrem Wort:
 @state_operator(Signature('history', [Con('a')], {':depth': (INT, None)}, list_type(Con('a')), {'a': Con('a')}, function='E-FUNKTION-02'),
                 'hält die vorigen Werte')
 def step_history(before, node, run, x, depth):
-    values = ((x,) + (before or ()))[:depth]
+    values = ((kept(x, node),) + (before or ()))[:depth]
     return Items(values + values[-1:] * (depth - len(values))), values       # STATE-30
 
 

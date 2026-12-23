@@ -50,3 +50,5 @@ Auch vor seiner Definition: In `fx` steht `glow` hier vor `helfer`:
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 (defop helfer [(x Float)] -> Float (* x 10.0))
 ```
+
+Ein eigenes Rechenzeichen ist kein Name und gilt in jedem Modul des Programms ([[SIGN-02]], [[SIGN-04]]).

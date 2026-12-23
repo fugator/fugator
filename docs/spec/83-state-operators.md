@@ -23,10 +23,16 @@ Das Kapitel bringt aus dem Paket „Operatoren mit Zustand“ ([[ADR-0113]]), wa
 Jeder dieser Operatoren lässt sich in Fuga selbst schreiben, aus `prev`, `if`, `(entered?)` und `tick-dt`. Das Modell rechnet sie nicht als Text, sondern in einem Schritt je Aktivierung: aus dem, was seine Zelle hält, und den Werten der Argumente der Wert und was die Zelle danach hält. Die Zelle liegt am Ort des Aufrufs, wie die von `pulse-every` ([[EVERY-14]]); damit gilt für sie, was für jede Zelle gilt: Sie friert mit ihrem Kontext ein ([[PREV-03]]), ein Reset leert sie ([[RESET-02]]), und jedes Element eines `for-each` und jede Instanz eines Operators hat ihre eigene.
 
 ```python
-STATE = 'state'           # the name of the cell an operator of this chapter has at the place of its call
+STATE = '(state)'         # the name of the cell an operator of this chapter has at the place of its call; no program can bind it
+HELD_TOO = {}             # head -> the place in its form whose type its cell holds beside that of its value
 
 
-UNPLACED.append(STATE)
+def held_type(node, side):
+    """The types the cell of such an operator holds: that of its value, and that of what its value does not show."""
+    return ' '.join(side.types[n.path] for n in [node, *(node.items[i] for i in HELD_TOO.get(node.items[0].text, ()))])
+
+
+CELL_TYPES[STATE] = held_type
 
 
 def activated(step, node, run, *values):
@@ -37,10 +43,12 @@ def activated(step, node, run, *values):
     return value
 
 
-def state_operator(sig, what, check=None):
-    """An operator of the library with state: its signature, what its cell holds, in words, and what the checker asks
-    of a call besides. What stands under it computes one activation (activated); its values are those of the
-    positional arguments, then that of the named one."""
+def state_operator(sig, what, check=None, choose=None):
+    """An operator of the library with state: its signature, what its cell holds, in words, what the checker asks of a
+    call besides, and where a call is lifted (call_with). What stands under it computes one activation (activated);
+    its values are those of the positional arguments, then that of the named one."""
+    HOLDING.append(sig.name)
+
     def operator(step):
         @scanner(sig.name)
         def scan_state(node, scope, owner, facts):
@@ -49,7 +57,7 @@ def state_operator(sig, what, check=None):
 
         @typer(sig.name)
         def type_state(node, t):
-            result = call_with(sig, node, t)
+            result = call_with(sig, node, t, choose)
             if len(node.items) <= len(sig.positional):       # E-AUFRUF-01; from it no second finding follows
                 t.give_up(*t.facts.notes['instantiated'][node.path].values())
             if check is not None:
@@ -60,46 +68,20 @@ def state_operator(sig, what, check=None):
         def eval_state(node, env, run):
             n = 1 + len(sig.positional)                       # behind them the word of the named argument, where there is one, and its value
             given = [evaluate(e, env, run) for e in node.items[1:n] + node.items[n + 1:]]
-            types = sig.positional + [typ for typ, default in sig.named.values()]
-            return activated(step, node, run, *[taken(value, typ, node) for value, typ in zip(given, types)])
+            return activated(step, node, run, *given)
         return step
     return operator
 
 
-def stop(value, node):
-    """The type of what a port gives the checker does not see, nor events or a raster behind a call (boxes signatures
-    in 20-expressions and raster-signatures in 67-rasters)."""
-    not_modelled('raster-signatures' if isinstance(value, Raster) else 'signatures',
-                 f'{node.items[0].text} in Zeile {node.line} mit {show_value(value)}')
-
-
-def taken(value, typ, node):
-    """An argument, once it is a value of the type its parameter names. A type variable takes any value but events,
-    which live for one tick (PREV-13)."""
-    if typ.name in KINDS:
-        fits = type(value) is KINDS[typ.name]
-    elif typ.name in ('List', 'Events'):
-        fits = isinstance(value, Items if typ.name == 'List' else Events)
-    else:
-        fits = not isinstance(value, Events)
-    return value if fits else stop(value, node)
+def kept(value, node):
+    """A value that a cell keeps for a later tick: no events, also where they stand behind a call and the checker does
+    not see them (PREV-13; box signatures in 20-expressions)."""
+    if isinstance(value, Events):
+        not_modelled('signatures', f'{node.items[0].text} in Zeile {node.line} über Events')
+    return value
 ```
 
-Was ein Port liefert, dessen Typ der Prüfer nicht sieht, und was hinter einem Aufruf steht, prüft das Modell so erst im Lauf (Kasten `signatures` in [[20-expressions]]); ein Raster, das der Text nicht zeigt, hält es ebenso an (Kasten `raster-signatures` in [[67-rasters]]):
-
-```fuga clean open=signatures ticks=2
-(defisland ohr :tick 60
-  :out [(n Int :init 0)]
-  (send 1 -> n))
-(rising (port ohr n))
-```
-
-```fuga clean open=signatures ticks=2
-(defisland ohr :tick 60
-  :out [(n Int :init 0)]
-  (send 1 -> n))
-(gather true (port ohr n))
-```
+Events hinter einem Aufruf sieht der Prüfer des Modells nicht, wie an einem `prev` ([[PREV-13]]); an einem Operator, der seinen Wert behält, hält das Modell dort im Lauf an (Kasten `signatures` in [[20-expressions]]):
 
 ```fuga clean open=signatures ticks=2
 (defisland ohr :tick 60
@@ -113,8 +95,11 @@ Was ein Port liefert, dessen Typ der Prüfer nicht sieht, und was hinter einem A
 (defisland ohr :tick 60
   :out [(beat (Events Int))]
   (send 1 -> beat))
-(removed (port ohr beat) :key (fn [x] x))
+(let [f (fn [x] x)]
+  (changed? (f (port ohr beat))))
 ```
+
+Ebenso hält es an einem Raster unter `changed?` und `debounce` an, das nur eine Typvariable nennt (Kasten `raster-signatures` in [[67-rasters]]):
 
 ```fuga clean open=raster-signatures size=2x1
 (defop neu [(xs (List a))] -> Bool
@@ -122,15 +107,12 @@ Was ein Port liefert, dessen Typ der Prüfer nicht sieht, und was hinter einem A
 (neu [(generate (rel 1.0) (fn [p] 1.0))])
 ```
 
-```fuga clean open=raster-signatures
-(let [ps (pool Float :capacity 2 :init (fn [i] 0.5))]
-  (match (Some (count ps)) ((Some n) (rising (< n 3))) ((None) false)))
-```
-
 Was eine Liste anlegt oder über eine rechnet, ist nicht klein ([[INCR-07]]):
 
 ```python
 LOOPS.extend(('added', 'removed', 'history', 'gather'))
+OVER_COLLECTION.extend(('added', 'removed'))
+GIVEN.update({'added': ((0,),), 'removed': ((0,),)})     # the key of each comes from an element of the list (INCR-28)
 ```
 
 ```pycon
@@ -150,6 +132,8 @@ Zustand läuft mit seinem Kontext, auch wenn sich die Argumente nicht ändern ([
 
 ![[STATE-03]]
 
+![[NR-125]]
+
 `smooth` und was in `Duration` zählt lesen `tick-dt`, ohne dass der Text es zeigt; der Prüfer nennt es unter den Eingängen des Ticks ([[ISLAND-35]]):
 
 ```pycon
@@ -158,8 +142,7 @@ Zustand läuft mit seinem Kontext, auch wenn sich die Argumente nicht ändern ([
 ```
 
 ```python
-TICK_READS.append(lambda facts: [(node, 'tick-dt') for node, what in facts.notes.get('state-calls', [])
-                            if node.items[0].text in TIMED + ('smooth',)])
+AT_TICK_DT.append(lambda facts: [node for node, what in facts.notes.get('state-calls', []) if node.items[0].text in TIMED + ('smooth',)])
 ```
 
 Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen, und `check` warnt ([[EACH-34]]). Die Warnung gibt das Modell für keinen Operator; wie bei einem `defop` ([[DEFOP-04]]) hält es an, wo einer der Operatoren dieses Kapitels an mehr als einer Stelle steht und eine davon in einem Zweig liegt (Kasten `instances` in [[52-defop]]). An `pulse-every` und `prev` hält es nicht an; dort fehlt die Warnung, wie bisher:

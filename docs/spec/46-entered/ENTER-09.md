@@ -80,14 +80,14 @@ Erlaubt bleibt ein Zweig, der nicht im Startwert liegt: um das `prev` herum, ode
 (prev (if true (entered?) false) false)
 ```
 
-Für die Zweige eines `match` schreibt das Modell noch kein Bit (Kasten `match-entry` in [[46-entered]]). Ein Element-Körper ist kein Zweig eines `if`; dass das Bit eines Elements im Startwert eigener Zustand ist, sagt [[EACH-39]].
+Ein Zweig eines `match` ist ebenso ein eigener Zweig; das Beispiel steht in [[ENTER-16]]. Ein Element-Körper ist kein Zweig eines `if`; dass das Bit eines Elements im Startwert eigener Zustand ist, sagt [[EACH-39]].
 
 ## Modell
 
-Der Prüfer geht vom Startwert jedes `prev` zum `(entered?)` hinunter. Führt der Weg in einen Zweig eines `if`, steht `(entered?)` in einem eigenen Zweig des Startwerts. Eine Form eines späteren Kapitels mit Zweigen trägt ihr Kapitel in `BRANCHES` ein und sagt dort, welche ihrer Teile Zweige sind, so das `when` ([[EFFECT-18]]) und das `xfade` ([[63-transitions]]).
+Der Prüfer geht vom Startwert jedes `prev` zum `(entered?)` hinunter. Führt der Weg in einen Zweig eines `if`, steht `(entered?)` in einem eigenen Zweig des Startwerts. Eine Form eines späteren Kapitels mit Zweigen trägt ihr Kapitel in `BRANCHES` ein und sagt dort, welche ihrer Teile Zweige sind, so das `when` ([[EFFECT-18]]), das `match` ([[58-match]]) und das `xfade` ([[63-transitions]]).
 
 ```python
-BRANCHES = []    # functions(node, k, facts) -> True where item k of a call of a later chapter's form is a branch (chapters 62, 63)
+BRANCHES = []    # functions(node, k, facts) -> True where item k of a call of a later chapter's form is a branch (chapters 58, 62, 63)
 
 
 def branch_between(start, node, facts):

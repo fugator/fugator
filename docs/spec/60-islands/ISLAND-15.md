@@ -32,7 +32,7 @@ Auch `show` ist eine eingebaute Island (kern 7 Nr. 8). `11-zwei-rechner` schreib
 ```python
 @rule('ISLAND-15')
 def island_named_main(facts):
-    for node in facts.notes.get('islands', []):
+    for node in facts.notes.get('island-names', []):
         name = node.items[1].text
         if name in ('main', 'system'):
             yield Finding('E-NAME-05', node.line, f'eine Island heißt nicht {name}')

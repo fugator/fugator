@@ -1,0 +1,12 @@
+;; Abstimmung ueber eine Webseite, Balken auf der Wand.
+(use core input net show)
+(WebPage umfrage :port 8080 :file "umfrage.html")
+(defenum Wahl (Rot) (Gruen) (Blau))
+(defisland urne :tick 30
+  :in [(stimmen (Events Wahl) :from umfrage)] :out [(stand (List Int) :init [0 0 0])]
+  (send (fold (prev stand [0 0 0]) stimmen
+          (fn [s w]
+            (let [r (at! s 0) g (at! s 1) b (at! s 2)]
+              (match w ((Rot) [(+ r 1) g b]) ((Gruen) [r (+ g 1) b]) ((Blau) [r g (+ b 1)])))))
+        -> stand))
+(output main (bars (port urne stand) :color [red green blue]))

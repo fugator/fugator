@@ -75,7 +75,7 @@ Befunde stehen dort, wo der Text steht. Die Bedingung ist ein `Bool` ([[IF-04]])
   (hold-when t 1 :init 0))
 ```
 
-```fuga finding=E-TYP-05@2,E-TYP-09@2
+```fuga finding=E-TYP-09@2
 (let [t (+ (prev t 0) 1)]
   (hold-when (< 2 t) 0.5 :init 0))
 ```

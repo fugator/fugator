@@ -20,7 +20,7 @@ Der sechste Satz von Z9 ([[ADR-0052]]). `:capacity` ist die Zahl der Plätze:
 (pool Int :capacity 3 :domain :cpu :init (fn [i] (* i 10)))
 ```
 
-Ohne `:capacity`, mit `:capacity` aus einer Zahl, die keine ganze ist, mit `:overflow` anders als `:ring` und mit einem `:init`, das einen Wert eines anderen Typs gibt, sagen die Signaturen, was gilt, und das Modell hält an:
+Ohne `:capacity`, mit `:capacity` aus einer Zahl, die keine ganze ist, mit `:overflow` anders als `:ring`, mit `:domain` anders als `:cpu` und `:gpu` und mit einem `:init`, das einen Wert eines anderen Typs gibt, sagen die Signaturen, was gilt, und das Modell hält an:
 
 ```fuga finding=E-AUFRUF-01@1
 (count (pool Int :domain :cpu))
@@ -32,6 +32,14 @@ Ohne `:capacity`, mit `:capacity` aus einer Zahl, die keine ganze ist, mit `:ove
 
 ```fuga clean open=library
 (count (pool Int :capacity 2 :domain :cpu :overflow :drop))
+```
+
+```fuga clean open=library
+(count (pool Int :capacity 2 :domain :disk))
+```
+
+```fuga clean open=library
+(count (pool Int :capacity 2 :domain 4))
 ```
 
 ```fuga finding=E-TYP-09@1
@@ -48,9 +56,7 @@ Mit `:init` sind die Plätze in ihrer Ordnung belegt; das ist die Ordnung des Be
 @form('pool')
 def eval_pool(node, env, run):
     options = call_parts(node)[1]
-    size = evaluate(options[':capacity'], env, run)
-    one_kind(f':capacity in Zeile {node.line}', [size], ('Int',))   # the checker sees to an Int, but not at a raster (box raster-signatures in 67-rasters)
-    size = bound(size)
+    size = bound(evaluate(options[':capacity'], env, run))
     ring = ':overflow' in options
     if ':init' not in options:
         return Pool((EMPTY,) * size, (), (), ring)

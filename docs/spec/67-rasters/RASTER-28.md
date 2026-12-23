@@ -35,7 +35,7 @@ Satz N34 zu P14 ([[ADR-0058]]): Größen liegen auf der CPU (kern 6.3 Nr. 1):
 ```python
 @rule('RASTER-28')
 def size_on_the_gpu(facts):
-    for node in facts.notes.get('rel', []) + facts.notes.get('vox', []):
+    for node in facts.notes.get('rel', []) + facts.notes.get('vox', []) + facts.notes.get('pixels', []):
         if any(shown(a, facts) is not None for a in node.items[1:]):
             yield Finding('E-GPU-02', node.line, 'eine Größe liegt auf der CPU; ein Wert der GPU kommt nur über readback dorthin')
 ```

@@ -61,7 +61,8 @@ def longer(span, node, run):
     return paired('+', span, Duration(tick_dt(node.path, run)))
 
 
-@state_operator(Signature('time-true', [BOOL], {}, DURATION, {}), 'hält die Zeit, seit der die Bedingung gilt')
+@state_operator(Signature('time-true', [BOOL], {}, DURATION, {}), 'hält die Zeit, seit der die Bedingung gilt',
+                choose=lambda args, fit: fit(bool(shape(args[0][1]))))      # a Bool over a raster is lifted, which STATE-07 reports
 def step_time_true(before, node, run, c):
     span = longer(before, node, run) if c and before is not None else NO_TIME      # before: the time so far, None where c was false
     return span, span if c else None

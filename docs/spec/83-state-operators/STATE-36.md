@@ -28,18 +28,13 @@ Satz N44 zu P14 ([[ADR-0113]]): langsam los. Vorher wird x begrenzt ([[STATE-39]
 
 ```python
 def eased(head, curve):
-    """An operator of the library from a Float to a Float, a curve over 0 to 1 (STATE-39). Over a raster only the
-    library knows it (as with mix, LIB-29)."""
+    """An operator of the library from a Float to a Float, a curve over 0 to 1 (STATE-39)."""
     sig = Signature(head, [FLOAT], {}, FLOAT, {})
     library_calls(head)
 
     @typer(head)
     def type_ease(node, t):
-        result = call_with(sig, node, t)
-        for x in node.items[1:2]:
-            typ = t.types[x.path]
-            t.known(typ, lambda: is_raster(seen(typ, t)) and leave_open(t.facts, 'library', f'{head} über einem Raster in Zeile {node.line}'))
-        return result
+        return call_with(sig, node, t)
 
     @form(head)
     def eval_ease(node, env, run):

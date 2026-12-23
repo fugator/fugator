@@ -70,4 +70,5 @@ def retained_field(whole, name, node, t):
 
 FIELD_TYPES.append(retained_field)
 CELLS.append(lambda facts: [(n, 'retain hält die fehlenden Elemente') for n in facts.notes.get('retains', [])])
+AT_TICK_DT.append(lambda facts: facts.notes.get('retains', []))                 # FADE-43, FADE-44
 ```

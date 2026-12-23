@@ -51,7 +51,6 @@ Eine andere Angabe als `:phase` nimmt `pulse-every` nicht ([[EVERY-14]]):
 ```python
 @rule('EVERY-24')
 def phase_in_text(facts):
-    for node in facts.notes.get('pulses', []):
-        if phased(node) and not counted(node.items[3], 0):
-            yield Finding('E-FORM-03', node.line, f'hinter :phase steht eine ganze Zahl im Text, mindestens 0, nicht {text_of(node.items[3])}')
+    for node in facts.notes.get('misphased', []):
+        yield Finding('E-FORM-03', node.line, f'hinter :phase steht eine ganze Zahl im Text, mindestens 0, nicht {text_of(node.items[3])}')
 ```

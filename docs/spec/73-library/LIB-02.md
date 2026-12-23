@@ -70,7 +70,7 @@ def library_prefixed(facts):
     """A name whose meaning only the library knows: one with the prefix of a module of the library that no sentence
     places (W4)."""
     for code, place, word, m in (facts.modules.forced if facts.modules else ()):
-        if code == LIBRARY:
+        if code == LIBRARY and looked_at(place, facts):
             leave_open(facts, 'library', f'{word} in Zeile {node_at(facts, place).line}')
 
 

@@ -46,6 +46,18 @@ Die Farbe je Kanal: Weiß am Element mal Rot am Eckpunkt ist Rot.
 ('2x2[0.5;0.5|0.5;0.5]', '2x2[0.0;0.0|0.0;0.0]')
 ```
 
+Hat beides eine Farbe, ist es ihr Produkt je Kanal: (0.5, 1, 1) am Element mal (1, 0.5, 1) am Eckpunkt ist (0.5, 0.5, 1). Der Strich deckt jedes Texel zur Hälfte; Rot und Grün sind dort je 0.25, Blau 0.5:
+
+```pycon
+>>> bunt = '''(defrecord Bunt (pos Vec2) (color Color))
+... (defrecord Spur (curve (Curve Bunt)) (width Float) (color Color))
+... (let [a (Bunt :pos (vec2 -1.0 0.0) :color (rgb 1.0 0.5 1.0))
+...       b (Bunt :pos (vec2 1.0 0.0) :color (rgb 1.0 0.5 1.0))]
+...   (draw-strokes [(Spur :curve (curve [a a b b]) :width 1.0 :color (rgb 0.5 1.0 1.0))]))'''
+>>> picture(bunt, 2, 2, 'r'), picture(bunt, 2, 2, 'g'), picture(bunt, 2, 2, 'b')
+('2x2[0.25;0.25|0.25;0.25]', '2x2[0.25;0.25|0.25;0.25]', '2x2[0.5;0.5|0.5;0.5]')
+```
+
 ## Modell
 
 ```python

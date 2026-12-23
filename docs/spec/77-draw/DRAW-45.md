@@ -25,15 +25,15 @@ Auf oberster Ebene aufgerufen geht derselbe Operator:
 (bild 0.5)
 ```
 
-Für `draw-strokes` sagt der Satz nichts; in einem GPU-Körper hält das Modell dort an ([[NR-02]]). Die Liste darin ist auch hier `E-GPU-04`; die Sitzung zeigt nur, was diese Regel sagt:
+Für `draw-strokes` sagt dasselbe [[DRAW-90]]. Die Liste darin ist auch hier `E-GPU-04`; die Sitzung zeigt nur, was diese Regel und [[DRAW-90]] sagen:
 
 ```pycon
 >>> facts = gather(read('''(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
 ... (defop bild [(x Float)] -> Float (let [b (draw-strokes (list Spur))] x))
 ... (generate (rel 1.0) (fn [p] (bild p.uv.x)))'''))
 >>> facts.size = (2, 2)
->>> [(f.code, f.line) for f in RULES['DRAW-45'](facts)], facts.undetermined
-([], ['NR-02: draw-strokes in Zeile 2 in einem GPU-Körper'])
+>>> [(f.code, f.line) for f in RULES['DRAW-45'](facts)], [(f.code, f.line) for f in RULES['DRAW-90'](facts)], facts.undetermined
+([], [('E-ZEICHNEN-04', 3)], [])
 ```
 
 ## Modell
@@ -45,7 +45,4 @@ def draw_on_top(facts):
     for node in calls_of(facts, lambda head: head == 'draw'):
         for line in reported(node, bodies):
             yield Finding('E-ZEICHNEN-04', line, 'draw steht nur auf oberster Ebene, nicht in einem GPU-Körper')
-    for node in calls_of(facts, lambda head: head == 'draw-strokes'):
-        if reported(node, bodies):
-            leave_open(facts, 'NR-02', f'draw-strokes in Zeile {node.line} in einem GPU-Körper')
 ```

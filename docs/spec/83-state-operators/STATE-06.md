@@ -78,18 +78,20 @@ def same_bits(a, b):
 
 
 def with_gpu(value):
-    """Is the value one on the GPU, or does a list or a case hold one? In a record the model knows no such type (box library)."""
-    parts = value.payload if isinstance(value, Case) else value if isinstance(value, Items) else ()
+    """Is the value one on the GPU, or does it hold one: a list, a case, a record, a pair or a map?"""
+    parts = (value.payload if isinstance(value, Case) else [v for name, v in value.fields] if isinstance(value, Record)
+             else [value.first, value.second] if isinstance(value, PairValue) else [v for k, v in value.entries] if isinstance(value, MapValue)
+             else value if isinstance(value, Items) else ())
     return isinstance(value, Raster) or isinstance(value, Pool) and value.gpu or any(with_gpu(v) for v in parts)
 
 
 def compared(x, node):
     """What changed? and debounce compare lies on the CPU (STATE-07); elsewhere the text is silent (NR-121)."""
     if isinstance(x, Raster):
-        stop(x, node)
+        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line} über einem Raster, das der Text nicht zeigt')
     if with_gpu(x):
         open_question('NR-121', f'{node.items[0].text} in Zeile {node.line} über einem Wert, in dem einer der GPU steckt')
-    return x
+    return kept(x, node)
 
 
 @state_operator(Signature('changed?', [Con('a')], {}, BOOL, {'a': Con('a')}, function='E-FUNKTION-02'), 'hält den vorigen Wert')
@@ -98,5 +100,5 @@ def step_changed(before, node, run, x):
     return before is not None and not same_bits(before[0], x), (x,)
 
 
-SHAPED['changed?'] = 1    # its cell holds x, and its value is a Bool
+HELD_TOO['changed?'] = (1,)     # its cell holds x, and its value is a Bool
 ```
