@@ -38,7 +38,6 @@ gpu #327
 rasters #327
 draw #327
 camera #327
-unicode #328
 unknown name #346
 maps #346
 call without a name #346
