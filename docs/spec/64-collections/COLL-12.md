@@ -36,6 +36,13 @@ Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[
 (bounded (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 5)
 ```
 
+Was `bounded` aus Events macht, sagt kein entschiedener Text (Kasten `signatures` in [[20-expressions]]). Den Typ von `merge` kennt der Prüfer nicht, und das Modell hält beim Rechnen an:
+
+```fuga clean open=signatures
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(bounded (merge (port takt e) (port takt e)) 2)
+```
+
 ## Modell
 
 ```python
