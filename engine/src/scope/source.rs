@@ -128,7 +128,10 @@ impl<'a> Walk<'_, 'a> {
             self.out.order.push(node);
             return;
         };
-        if !self.out.outside.sources.controls[control].known {
+        let of = &self.out.outside.sources.controls[control];
+        let typed = [of.default, of.slew];
+        let bounds = of.bounds.filter(|_| of.default.is_some());
+        if !of.known {
             self.open_in_a_line(node, part::LIBRARY);
         }
         let mut read = Vec::new();
@@ -145,6 +148,17 @@ impl<'a> Walk<'_, 'a> {
                 (_, Some(":default" | ":range" | ":slew")) => read.push(pair[1]),
                 _ => {}
             }
+        }
+        // The model gives no type to what stands behind a word for the second time, or in a
+        // `:range` that is no vector of two bounds beside a `:default`, and finds none there.
+        let typed: Vec<usize> = typed
+            .into_iter()
+            .flatten()
+            .chain(bounds.into_iter().flatten())
+            .collect();
+        let is_form = |k: &usize| matches!(self.tree.nodes()[*k].item, Item::Seq { .. });
+        if read.iter().any(|k| is_form(k) && !typed.contains(k)) {
+            self.unstated(part::LIBRARY);
         }
         self.children(node, &read, context);
     }

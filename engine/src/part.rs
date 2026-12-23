@@ -6,8 +6,9 @@
 //! the eight operators, `let`, `do`, the names they bind, `if`, `prev`, `reset-when`,
 //! `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls, `|>`, lists,
 //! pools on the CPU, the operations over collections and `for-each`, `defrecord`, `defenum`, `with`,
-//! `match`, `definterface`, `instance` and `derive`, `send`, `(nothing)`, `when`, `defisland`,
-//! `port`, Controls and triggers, `Stored` and `Save`, the names of time, and ids, `hash` and `random`.
+//! `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`, `send`,
+//! `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the names
+//! of time, and ids, `hash` and `random`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).

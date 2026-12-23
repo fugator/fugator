@@ -21,8 +21,10 @@ min max clamp abs sqrt floor ceil round fract floor-int ceil-int round-int int f
 on the CPU and the operations over them (`64-collections`), `for-each` (`48-for-each`),
 `defrecord`, `defenum`, `with`, `match`, `definterface`, `instance` and `derive` (`56-records`,
 `58-match`, `59-interfaces`), islands and their ports (`60-islands`, `61-ports`), effects
-(`62-effects`), Controls, triggers and the script of a block (`72-sources`), time (`74-time`), and
-ids, `hash` and `random` (`75-identity`). It checks them, gives the findings, and computes `main`
+(`62-effects`), Controls, triggers and the script of a block (`72-sources`), time (`74-time`),
+ids, `hash` and `random` (`75-identity`), transitions (`63-transitions`), stored state
+(`65-stored`), several modules (`70-modules`) and several versions with the restarts and swaps
+between them (`69-swap`). It checks them, gives the findings, and computes `main`
 for each tick (`20-expressions`, "Der Tick"); where `main` has no expression, a tick has no value
 (TICK-04). It computes a binding only where the value of `main`, a cell or an effect needs it
 (INCR-01), once in the tick.
@@ -34,8 +36,9 @@ either.
 What the library says by `<` and `=`, `> >= <= min max clamp`, takes times as well (TIME-06).
 Of the library it lacks what vectors, colours, `Option` and lists bring (LIB-30 on), also in the
 names above where such a value stands in them (LIB-33). `sin`, `exp`, `pow` and their like wait for
-the decision on their bits (NR-77), and `lerp` comes with `63-transitions` (#325); `mix`, which is
-`lerp` by LIB-29, is computed step by step as FADE-18 writes it.
+the decision on their bits (NR-77). `lerp`, and `mix`, which is the same (LIB-29), it has for
+`Float`, step by step as FADE-18 writes it, and for the types with an `instance` of `Lerp` in the
+program.
 
 An `if` computes its condition and each branch that a lane takes; in the other a cell keeps what it
 holds (IF-02, PREV-03). A cell is found by its place in the program: the name it belongs to, or
@@ -91,6 +94,11 @@ that a lane takes (MATCH-03); in the others a cell keeps what it holds, as in an
 `holes` at a `match` that has no branch for some value of its type (MATCH-06), and for
 `match-entry` where `(entered?)` reads the bit of a branch of a `match` (box of `46-entered`).
 
+An `xfade` computes each branch whose case has a weight above 0 (FADE-10, FADE-13) and gives the
+weighted mean of what they give (FADE-17); with a `:time` the weights are state of the `xfade`
+(FADE-29). A `retain` keeps an element that is missing from its list for its time, found by its key
+and its rank among those with the same key (FADE-43, FADE-47).
+
 An own interface may have one type parameter; at more the engine stops for `NR-41`. The checker
 finds out what the type variables of an operator or a method stand for at each use (TYPE-18): a
 type, or a type variable of the operator around it. With that a call of a method takes the body of
@@ -110,6 +118,19 @@ comes in with the recording (ADR-0053 sentence 5), also what a block says in its
 whole number of units (TIME-01, TIME-02), and what `seconds` and `cycle` give is rounded once from
 the exact fraction (TIME-10, TIME-12). A call site (RAND-02) is found before the run, the way of
 calls to it in the tick.
+
+A block of several modules (`;; ---`) the engine writes as one program: the root and every module
+that `use` reaches (MOD-33), each name that a module defines with the number of its module. What a
+module does not see it finds as MOD-12 and MOD-13 say.
+
+A block of several versions (`;; ===`) is read and checked version by version (ADR-0076), and
+computed where none has an error. A `Save` is on its way like a message (STORE-03, STORE-04). After
+a restart an island begins as at the first start and each `Stored` keeps what it holds (STORE-21,
+STORE-28); an island with `:resume true` goes on (STORE-23). A swap takes over the state of each
+island: it pairs the bodies of the calls and of the `for-each` of the two versions from outside in
+(SWAP-03 to SWAP-07) and finds for each cell the place its name has in the new version (SWAP-08 to
+SWAP-10). What finds none is a loss, and without the word `confirm` in the line the old version then
+runs on (SWAP-12, SWAP-14).
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
 for `depth` at recursion that goes further (PURE-30), at the fifth call in a circle as the model
@@ -137,15 +158,17 @@ program with both forms gives the value of a `fn` another way to its calls than 
 
 Every other program it stops at. In this order:
 
-1. A block with a line `;; ===` stops before reading, for `versions`: each of its versions is a
-   program of its own (ADR-0076), and which of them are read comes with #325.
+1. A block with a line that begins as `;; ===` and is not written as ADR-0076 says stops before
+   reading, for `no line between versions`, or for `fault of the model` where the model reads the
+   line as a comment (#471). From here on each version is taken for itself.
 2. A text that cannot be read gets `E-READ-01` in the line of its first error (`10-reading`).
    Where that error touches two lines and no rule says which one counts, such as a bracket of
    one line closed by another kind in a later one, the engine stops for `line of a reading
    error` instead: only the model's code chooses there (`AGENTS.md` rule 26; the question is #330).
-3. A block of modules (`;; ---`) stops for `modules`, a recording with a line that ADR-0091 does not
-   allow in a script for `no line of a script`, where the model cannot run the block either, and a
-   name or field path with a `/` in it, other than the operator `/`, for `modules` again.
+3. A module behind the first `;; ---` without a `(module …)` stops for `module without a name`, a
+   `use` with both `:only` and `:as` for `NR-59`, a recording with a line that ADR-0091 does not
+   allow in a script, or with a script in a block of several versions, for `no line of a script`,
+   where the model cannot run the block either.
 4. A leaf that begins, maybe after a minus sign, with a character that Unicode 14.0 does not know or
    that cannot be seen stops it for `unicode`: the model does not know there whether it is a digit
    (box `unicode` of `10-reading`), as it asks the tables of its Python, and Python 3.11 has those
@@ -276,12 +299,21 @@ own limits are `faster clocks than the engine counts`, `later events than the en
 `longer times than the engine counts`, `more events than an Int counts` and `more messages than the
 engine keeps`, at more than 1 048 576 on their way.
 
+Versions, `Stored` and transitions add `journal`, where an exact island saves; `shapes`, where a
+cell or a `Stored` goes on under another type; `hints` at `Keep` and `Moved`; `show-engine` at an
+effect in a branch of an `xfade` while another one runs; the questions NR-40, NR-42 and NR-60 of
+which place a cell has for a swap; NR-91 at a name that is the whole pattern of a branch of an
+`xfade`; NR-97 where the time and the weight of a missing element of a `retain` do not end in one
+tick; and NR-99 at a Control with `:slew` after a swap. Where the model says something else than the
+rules of a swap or a restart, the engine stops for `fault of the model` (#471); `src/session/` and
+`src/compute/swap.rs` list these places.
+
 Every reason at which the model gives values or reports an error among the programs compared
 stands in `conformance/stops.txt` with the issue that brings its part or asks its question; a line
 no compared program needs would fail the comparison (ADR-0054 sentence 7). So some reasons stand
 there although the model is not determined at what they name, because it reports an error elsewhere
 in the program: `maps` and `call without a name` (#346), as in `1 (1 2)`, `holes` and
-`field path without a name` (#346), beside a `_` or such a field path, `swap` (#325), `rewrites`,
+`field path without a name` (#346), beside a `_` or such a field path, `rewrites`,
 as in `(let [a (+ true 1)] (prev 1 2 3))`, where no sentence says that the error comes before the
 box, `NR-88`, as in `(+ (pulse-every 0) 1)` (both #362), and `NR-41`, `NR-90`, `NR-94` and `NR-96`
 (#456). `type at a port` (#356, #388) stands there for a port whose type is no type, as in
@@ -292,7 +324,7 @@ model gives a verdict:
 
 - `literal beyond Float` (#363), where the model gives values, and `more findings than the engine
   counts`;
-- `capital and small letters` (#454) and `findings on calls of the library` (#440);
+- `capital and small letters` (#454);
 - `unicode`, only where a newer Python than 3.11 runs the model and knows the character, which needs
   no issue as long as `.github/workflows/engine.yml` judges with 3.11;
 - `function as a message` (#434);
@@ -324,6 +356,7 @@ src/leaf.rs           what a leaf is, by its text
 src/unicode/          which characters are digits: the table, what makes it, and the licence of
                       Unicode for it
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
+src/module.rs         several modules as one program: which belong to it, and what each name means
 src/part.rs           the reasons to stop: the part a program needs next
 src/scope/            the expressions of a program: what each node is, what each name means, where
                       the state is, and the findings that need no types
@@ -339,7 +372,9 @@ src/column.rs         columns of values with their masks
 src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells
 src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
-src/island.rs         the clocks of the islands and the run of all of them beside each other
+src/island.rs         the clocks of the islands
+src/session/          the run of all islands beside each other, its restarts and its swaps
+src/stored.rs         what a program declares as Stored, and what each holds in a run
 src/port.rs           the outputs, their messages and what a tick reads of them
 src/source.rs         Controls, triggers, devices and the script: what `show` sends
 src/effect.rs, src/time.rs, src/identity.rs
@@ -369,11 +404,12 @@ same name in all three:
 | `collections.rs` | lists, pools and the operations over them | x | x | x |
 | `each.rs` | `for-each` | x | x | x |
 | `record.rs` | records, enums, what builds a value of one, `with` | x | x | x |
-| `matching.rs` | `match` and its patterns | x | x | x |
+| `matching.rs` | `match` and its patterns, `xfade` | x | x | x |
 | `interface.rs` | interfaces, instances, `derive`, and what type variables stand for | x | x | |
 | `effect.rs` | `send`, `emit`, `output`, `(nothing)`, `when` | x | x | x |
 | `island.rs` | `defisland` and the words of its head | x | x | |
 | `port.rs` | `port`, `:in`, `:out`, events and their `count` | x | x | x |
+| `stored.rs` | `Stored`, `(stored x)`, `Save` | x | x | x |
 | `source.rs` | `Control`, `Trigger`, `Pen`, `control`, `fired?` | x | x | |
 | `time.rs` | `now`, `tick-dt`, `tick-rate`, `seconds`, `cycle`, sums of times | x | x | x |
 | `identity.rs` | `random`, `new-id`, `id-of`, `hash`, `hash-float` | x | x | x |
@@ -383,7 +419,9 @@ bindings are computed though nobody reads them, `scope/small.rs` whether somethi
 element of a `for-each` (COLL-56); `check/types.rs` holds the types and
 `check/later.rs` what can only be told once they are known, `check/hidden.rs` what the model does not
 see of them beside a reader of a port; `compute/instances.rs` holds the instances of the calls and
-`compute/cells.rs` the state between two ticks.
+`compute/cells.rs` the state between two ticks. `scope/modules.rs` reads `module` and `use`;
+`check/swap.rs` holds the types of the cells and `compute/swap.rs` what another version takes over
+of them; `compute/fade.rs` computes `xfade` and `compute/retain.rs` `retain`.
 
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
 says happens at the Controls, triggers and open inputs, so that a run can be computed again from it

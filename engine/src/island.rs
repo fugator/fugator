@@ -1,5 +1,5 @@
 //! Islands (`60-islands`): what is written of one, and when its ticks begin. How they run beside
-//! each other, `session.rs` says.
+//! each other, `session/` says.
 
 use crate::port::Entry;
 use crate::read::Tree;

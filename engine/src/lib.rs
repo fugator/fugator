@@ -8,11 +8,12 @@
 //! So far the engine reads every program and computes those of values, calls of the eight
 //! operators and of the names of the library over single numbers and `Bool`, `let`, `do`, names,
 //! `if`, `prev`, `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, in part `defop`,
-//! `fn` and calls, also recursive ones, and `|>`, lists, pools on the CPU and `for-each`, and islands
-//! with their ports, effects, Controls and triggers, `Stored`, times, ids and `random`: it checks them and
-//! computes `main` for each tick, beside it every island. A program that cannot be read gets
-//! `E-READ-01` where its line is sure, and every other stops at the first part of it that the engine
-//! cannot compute yet (`README.md` says in which order).
+//! `fn` and calls, also recursive ones, and `|>`, lists, pools on the CPU and `for-each`, `lerp`,
+//! `xfade` and `retain`, and islands with their ports, effects, Controls and triggers, `Stored`,
+//! times, ids and `random`, in one or several modules: it checks them and computes `main` for each
+//! tick, beside it every island, also through the restarts and swaps of a block of versions. A
+//! program that cannot be read gets `E-READ-01` where its line is sure, and every other stops at the
+//! first part of it that the engine cannot compute yet (`README.md` says in which order).
 
 mod arithmetic;
 mod block;
