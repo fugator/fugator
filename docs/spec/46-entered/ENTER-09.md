@@ -84,7 +84,7 @@ Ein Zweig eines `match` ist ebenso ein eigener Zweig; das Beispiel steht in [[EN
 
 ## Modell
 
-Der Prüfer geht vom Startwert jedes `prev` zum `(entered?)` hinunter. Führt der Weg in einen Zweig eines `if`, steht `(entered?)` in einem eigenen Zweig des Startwerts. Eine Form eines späteren Kapitels mit Zweigen trägt ihr Kapitel in `BRANCHES` ein und sagt dort, welche ihrer Teile Zweige sind, so das `when` ([[EFFECT-18]]), das `match` ([[58-match]]) und das `xfade` ([[63-transitions]]).
+Der Prüfer geht vom Startwert jedes `prev` zum `(entered?)` hinunter. Führt der Weg in einen Zweig eines `if`, steht `(entered?)` in einem eigenen Zweig des Startwerts. Eine Form eines späteren Kapitels mit Zweigen trägt ihr Kapitel in `BRANCHES` ein und sagt dort, welche ihrer Teile Zweige sind, so das `when` ([[EFFECT-18]]), das `match` ([[58-match]]) und das `xfade` ([[63-transitions]]). Ein `cond` steht hier als seine Treppe aus `if` ([[36-cond]]). Das `if` eines späteren Falls liegt in keinem Zweig, denn eine Bedingung liest `(entered?)` um das `cond` ([[COND-03]]). Wer nicht nach `(entered?)` fragt, sondern danach, ob ein Teil in jedem Tick läuft, zählt es mit `stairs` als Zweig ([[COND-04]]), so [[DEFOP-04]] und [[ISLAND-37]].
 
 ```python
 BRANCHES = []    # functions(node, k, facts) -> True where item k of a call of a later chapter's form is a branch (chapters 58, 62, 63)

@@ -21,7 +21,7 @@ Aus F4, Antwort A ([[ADR-0036]]). `_` heißt im Muster "egal" (kern 2 Nr. 13). A
   (_ 0.0))
 ```
 
-Eine Zahl ist kein Muster, und das ist ein Fehler; dafür schreibt man `if`:
+Eine Zahl ist kein Muster, und das ist ein Fehler; dafür schreibt man `if`, bei mehreren Zahlen `cond` ([[COND-01]]):
 
 ```fuga finding=E-MUSTER-01@3
 (let [n 2]
