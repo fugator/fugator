@@ -101,6 +101,13 @@ their issue; and it counts the programs that stop for `types of rasters` on the 
 `non-finite` with the GPU, as a `sum` over nothing does (#361). What the model gives them is judged in
 [../conformance/](../conformance/README.md), not here.
 
+One more stop is no fault of the GPU, and none of these programs has it: the engine computes what a
+name from outside stands for before any texel shows whether it needs it (`../README.md`). Among random
+programs such a one counts as a difference, so it has to be looked at. Where `s` is the `sum` of a pool
+`ps` that is still empty, no texel reads it in
+`(generate … (fn [p] (min-of (filter ps (fn [x] (< x s))) :else p.uv.y)))`, and the engine stops for
+`types of rasters` (#361) only with a GPU.
+
 Both have to give the same bits. Two kinds of lanes are counted and set aside:
 
 - a number leaves the finite ones: the engine stops there (box `non-finite` of `20-expressions`);

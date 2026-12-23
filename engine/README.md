@@ -236,7 +236,8 @@ without one it computes:
 - for `larger sizes than the engine counts` also at a raster that the device does not take, and where
   it takes each raster that one kernel gets, but not all of them in one buffer (`gpu/README.md`);
 - for any reason to stop, such as `non-finite` or `depth`, in what a name from outside stands for that
-  only a branch reads which no texel and no element takes: nobody knows that before the kernel has run.
+  only a branch reads which no texel and no element takes, or the body of a loop over nothing: nobody
+  knows that before the kernel has run.
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
 for `depth` at recursion that goes further (PURE-30), at the fifth call in a circle as the model
