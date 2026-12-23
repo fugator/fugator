@@ -59,6 +59,6 @@ def only_unknown(facts):
             pairs = dict(options_of(use, 1 + len(named(use))) or ())
             found = [u for u in facts.modules.program if named(use) == [u.name]]
             only = pairs.get(':only')
-            if found and isinstance(only, Seq) and any(text_of(x) not in public(found[0]) for x in only.items):
+            if found and isinstance(only, Seq) and any(text_of(x) not in {*public(found[0]), *public(found[0], True)} for x in only.items):
                 yield Finding('E-NAME-07', use.line, f'{found[0].name} trägt nicht jeden Namen hinter :only öffentlich')
 ```

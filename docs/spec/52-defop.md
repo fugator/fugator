@@ -446,7 +446,8 @@ def passed(call, defop):
 def called_elsewhere(defop, name, facts, between, away=False, seen=()):
     """The way on which the parameter of this name is called in another context than the body of the defop, through the
     names a let binds to it and the defops it is passed on to, as a text; None if there is none. An operator of the
-    library, or what else gets it, counts as calling it there (FN-23). away: the way here went through another context."""
+    library, or what else gets it, counts as calling it there (FN-23), but the defop that only gives it back calls it
+    nowhere. away: the way here went through another context."""
     if (id(defop), name, away) in seen:
         return None
     own, names = defop.items[1].text, names_of([b for b in facts.bindings if b.place == defop.path and b.name == name and b.index is not None], facts)
@@ -455,7 +456,7 @@ def called_elsewhere(defop, name, facts, between, away=False, seen=()):
              and defop_parts(callee) is not None and param_parts(defop_parts(callee)[1]) is not None for param, arg in passed(call, callee)}
     for use in facts.uses:
         place = value_place(use.path, facts)
-        if not any(use.binding is b for b in names) or let_binding(place, facts) is not None:
+        if not any(use.binding is b for b in names) or let_binding(place, facts) is not None or place == defop.items[-1].path:
             continue
         call, callee, param = given.get(place, (calls.get(id(use), use), None, None))
         there = ' in einem anderen Kontext' if between(defop, call, facts) else ''

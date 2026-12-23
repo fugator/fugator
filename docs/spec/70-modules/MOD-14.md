@@ -132,12 +132,33 @@ Ein eigener Ausgang, ein eigener Name eines `let` und ein Feld heißen, wie sie 
 (Control hell :default 1.0)
 ```
 
+Definiert das Programm einen `defop`, der wie eine dieser Formen heißt, ist sein Argument ein Wert ([[DEFOP-08]]):
+
+```fuga clean value=1
+(module haupt)
+(use pult)
+(defop stored [(g (Fn [] Int))] -> Int (g))
+(stored eins)
+;; ---
+(module pult)
+(defop eins [] -> Int 1)
+```
+
 Wo ein Name eines Werts steht, meint eine Island, die das Modul sieht, nichts; `E-NAME-07` ist das nicht:
 
 ```fuga clean open=library
 (module haupt)
 (use takt)
 (+ zaehl 1)
+;; ---
+(module takt)
+(defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+```
+
+```fuga clean open=library
+(module haupt)
+(use takt :as t)
+(+ t/zaehl 1)
 ;; ---
 (module takt)
 (defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
