@@ -43,6 +43,14 @@ Eine leere Map braucht wie `[]` eine Stelle, die ihren Typ festlegt ([[TYPE-13]]
 (let [m {}] 1)
 ```
 
+Der Befund steht an der leeren Map, nicht am Aufruf, der sie nimmt ([[TYPE-29]]):
+
+```fuga finding=E-TYP-01@2
+(let [m
+      {}]
+  (count (keys m)))
+```
+
 ```fuga clean value=0
 (defop groesse [(m (Map String Int))] -> Int (count (entries m)))
 (groesse {})
@@ -84,7 +92,11 @@ Ein Raster aus `Float` und ein `Float` haben zwei Typen; steht eines als Wert ne
 
 In einer Deklaration wie `(Preset calm {wobble 0.0})` ist es dieselbe Klammer, aber nicht dieselbe Bedeutung; was sie dort heißt, sagt die Deklaration (P8), und die kennt das Modell nicht ([[REC-15]]).
 
-Steht eine Map in einem `let`, wird sie wie eine Liste nur neu gebaut, wenn sich ihre Eingänge ändern ([[INCR-07]], Z4).
+Steht eine Map in einem `let`, wird sie wie eine Liste nur neu gebaut, wenn sich ihre Eingänge ändern ([[INCR-07]], Z4). Ändert sich einer in jedem Tick, gibt es denselben Hinweis wie bei einer Liste ([[INCR-28]]):
+
+```fuga finding=W-KOSTEN-02@1 value=0.0,0.01666666753590107
+(let [m {"zeit" (seconds now)}] (or-else (get m "zeit") 9.0))
+```
 
 ## Modell
 

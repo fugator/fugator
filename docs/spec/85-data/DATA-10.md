@@ -18,6 +18,12 @@ Satz N31 zu P8 ([[ADR-0112]]).
 (let [m {"a" 1 "b"}] 1)
 ```
 
+Wozu ein Ausdruck gehört, ist dann offen, und der Prüfer prüft jeden für sich ([[FIND-09]]); dass `2.5` weder zu den Schlüsseln passt noch zu den Werten, meldet er nicht:
+
+```fuga finding=E-FORM-03@1
+{"a" 1 2.5}
+```
+
 ```fuga clean value=1
 (let [m {"a" 1 "b" 2}] 1)
 ```

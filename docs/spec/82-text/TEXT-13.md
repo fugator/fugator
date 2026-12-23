@@ -30,6 +30,12 @@ Satz N8 zu P3 ([[ADR-0112]]): So zählt der Prüfer die Stellen und sieht eine f
 (format 3)
 ```
 
+Was in dem Ausdruck selbst falsch ist, meldet der Prüfer dazu ([[FIND-09]]):
+
+```fuga finding=E-FORM-03@1,E-TYP-09@1
+(format (str (vec2 1.0 2.0)) 3)
+```
+
 Fehlt es ganz, fehlt ein Argument:
 
 ```fuga finding=E-AUFRUF-01@1

@@ -29,6 +29,10 @@ Ein Vektor, eine Farbe, eine Liste, eine `Option` und ein Record haben keinen:
 ```
 
 ```fuga finding=E-TYP-09@1
+(str (list))
+```
+
+```fuga finding=E-TYP-09@1
 (format "{}" (parse-int "1"))
 ```
 

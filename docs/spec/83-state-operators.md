@@ -112,7 +112,7 @@ Was eine Liste anlegt oder über eine rechnet, ist nicht klein ([[INCR-07]]):
 ```python
 LOOPS.extend(('added', 'removed', 'history', 'gather'))
 OVER_COLLECTION.extend(('added', 'removed'))
-GIVEN.update({'added': ((0,),), 'removed': ((0,),)})     # the key of each comes from an element of the list (INCR-28)
+HANDED.update({'added': ((0,),), 'removed': ((0,),)})     # the key of each comes from an element of the list (INCR-28)
 ```
 
 ```pycon
@@ -120,6 +120,20 @@ GIVEN.update({'added': ((0,),), 'removed': ((0,),)})     # the key of each comes
 L S S S  [1 2]
 L L L L  (count (added xs :key (fn [x] x)))
 L L L L  (added xs :key (fn [x] x))
+```
+
+Der `fn` hinter `:key` bekommt die Elemente der Liste, und mit ihnen kommt ihre Rate in seinen Körper ([[INCR-28]]):
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@3,W-KOSTEN-02@3 value=[],[]
+(added [1 (round-int (seconds now))]
+  :key (fn [x]
+    (count [x])))
+```
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@3,W-KOSTEN-02@3 value=[],[]
+(removed [1 (round-int (seconds now))]
+  :key (fn [x]
+    (count [x])))
 ```
 
 Zustand läuft mit seinem Kontext, auch wenn sich die Argumente nicht ändern ([[INCR-23]]).
