@@ -88,7 +88,8 @@ def scan_operation(node, scope, owner, facts):
     args, options = parts or ([a for a in node.items[1:] if not is_keyword(a)], {})    # None is E-AUFRUF-01 (take)
     if parts is not None:
         facts.note('operations', node)
-    facts.notes.setdefault('delegates', []).extend(args[i].path for i in OPERATIONS[head][2] if i < len(args))
+    delegates = (1,) if head == 'filter' else OPERATIONS[head][2]        # filter gives its delegate only the element
+    facts.notes.setdefault('delegates', []).extend(args[i].path for i in delegates if i < len(args))
     if ':init' in options:
         facts.note('delegates', options[':init'].path)
         facts.note('inits', options[':init'])
