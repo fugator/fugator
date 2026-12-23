@@ -370,7 +370,6 @@ def declare_instances(t):
             continue
         if iface.text not in interfaces_of(t):
             leave_open(t.facts, 'library', f'das Interface {iface.text} in Zeile {iface.line}')
-            t.facts.notes.setdefault('instances-elsewhere', set()).add((iface.text, show_type(type_from(typ_node, t))))
             continue
         typ = type_from(typ_node, t)
         if shape(typ) == 'GpuValue':
@@ -539,8 +538,7 @@ def where_holds(interface, typ, node, t):
         """None where only the library knows."""
         if whole == ANY or may_give(interface, whole, t.facts):
             return True
-        tables = t.facts.notes['instance-of'], t.facts.notes.get('instances-elsewhere', ())
-        written = any((interface, show_type(typ)) in table for table in tables for typ in (whole, Con('GpuValue', (whole,))))     # NR-153
+        written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in (whole, Con('GpuValue', (whole,))))     # NR-153
         return written or interface in HAS and has(interface, whole, node, t)
     t.soon(check, ready)
 
