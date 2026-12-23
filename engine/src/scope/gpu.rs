@@ -206,7 +206,7 @@ impl Walk<'_, '_> {
             Role::Branch { pattern, .. } => {
                 is_form(id) || (*pattern..self.out.ends[*pattern]).any(is_form)
             }
-            Role::Param(_) => self.tree.parent(id).is_some_and(is_form),
+            Role::Param => self.tree.parent(id).is_some_and(is_form),
             _ => false,
         })
     }

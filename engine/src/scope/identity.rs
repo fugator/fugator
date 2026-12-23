@@ -31,22 +31,6 @@ impl Walk<'_, '_> {
     }
 }
 
-/// Whether a call is written with the name of one of the functions whose value is another in every
-/// tick (RAND-07), whatever that name means.
-pub(super) fn changes(tree: &Tree<'_>) -> bool {
-    let nodes = tree.nodes();
-    nodes.iter().any(|node| {
-        let Item::Seq { children, .. } = &node.item else {
-            return false;
-        };
-        let head = children.first().map(|&k| &nodes[k].item);
-        matches!(
-            head,
-            Some(Item::Leaf("random" | "random2" | "random3" | "new-id"))
-        )
-    })
-}
-
 /// What only the whole program shows: the call sites and the hint of ID-06.
 pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
     let placed = |role: &Role| matches!(role, Role::Make(maker) if maker.reads_its_place());
@@ -91,7 +75,7 @@ fn sites(
         let module = way(None, modules.name(modules.of(tree, top)).into());
         let module = Some(module);
         at[top] = match (&scoped.roles[top], &nodes[top].item) {
-            (Role::Defop(_) | Role::Island(_), Item::Seq { children, .. }) => {
+            (Role::Defop(_) | Role::Island, Item::Seq { children, .. }) => {
                 Some(way(module, leaf(children[1]).into()))
             }
             (Role::Definition, _) => None,

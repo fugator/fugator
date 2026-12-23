@@ -277,8 +277,8 @@ pub(crate) enum Role {
     /// A declaration on the top level that the engine reads: for a Control this one of
     /// [`Sources::controls`](crate::source::Sources).
     Source(Option<usize>),
-    /// A `Stored` on the top level: this one of [`Outside::stored`].
-    Stored(usize),
+    /// A `Stored` on the top level.
+    Stored,
     /// `(stored x)` (STORE-01): the leaf of the name, and which one of [`Outside::stored`] has it.
     Content { name: usize, of: Option<usize> },
     /// `(Save x value)`: the name as at [`Role::Content`], and the value.
@@ -296,8 +296,8 @@ pub(crate) enum Role {
     Timed(Timed),
     /// A call of a function of `75-identity` over the other children.
     Make(Maker),
-    /// A `defisland` on the top level: this one of [`Outside::islands`].
-    Island(usize),
+    /// A `defisland` on the top level.
+    Island,
     /// A `defop` on the top level or a method in an instance: this one of [`Scoped::defops`]. It
     /// gives no value and is no expression of `main` (TICK-03).
     Defop(usize),
@@ -353,7 +353,7 @@ pub(crate) enum Role {
     },
     /// The leaf of a parameter of a `defop`, the expression of its binding: every call gives its
     /// instance the value.
-    Param(Declared),
+    Param,
     /// A call of a `defop` with its arguments in the order of its parameters, and the context it
     /// stands in, as for [`Role::Entered`].
     Call {
@@ -373,9 +373,8 @@ pub(crate) enum Role {
         wrap: bool,
         body: Vec<usize>,
     },
-    /// The leaf of a binder of a `for-each`, the expression of its binding: its collection, none
-    /// for the index.
-    Element(Option<usize>),
+    /// The leaf of a binder of a `for-each`, the expression of its binding.
+    Element,
     /// A list with its elements (COLL-05).
     List(Vec<usize>),
     /// The empty list of a type that is written (COLL-60).
@@ -711,18 +710,6 @@ impl Scoped {
             is_a_definition || unknown::declares(tree, top)
         };
         tops.filter(|&top| !is_none(top)).collect()
-    }
-
-    /// Whether a node with such a role stands in a branch of a `match`.
-    pub(crate) fn in_a_match(&self, wanted: impl Fn(&Role) -> bool) -> bool {
-        // The nodes are in reading order: where the outermost branch around a node ends.
-        let mut end = 0;
-        self.roles.iter().enumerate().any(|(node, role)| {
-            if matches!(role, Role::Branch { fade: None, .. }) {
-                end = end.max(self.ends[node]);
-            }
-            node < end && wanted(role)
-        })
     }
 
     /// Whether something in the node, or it itself, is like a hole (FIND-03, FIND-12): then nothing can be

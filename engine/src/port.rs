@@ -312,18 +312,6 @@ impl Outside {
         }
     }
 
-    /// Who computes under this name.
-    fn owner_of(&self, name: &str) -> Option<Owner> {
-        match name {
-            "main" => Some(Owner::Main),
-            "show" => Some(Owner::Show),
-            _ => {
-                let island = self.islands.iter().position(|island| island.name == name);
-                island.map(Owner::Island)
-            }
-        }
-    }
-
     /// The output of this name of this island itself.
     pub(crate) fn own(&self, island: usize, name: &str) -> Option<usize> {
         let mut outputs = self.outputs.iter();

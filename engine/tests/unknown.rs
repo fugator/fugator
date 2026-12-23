@@ -196,15 +196,15 @@ fn a_chain_is_no_declaration() {
     }
 }
 
-/// DEFOP-12, FIND-12: a `defop` with a capital letter first is written wrong, and its calls are holes.
+/// FIND-12: a `defop` that is written wrong tells nothing of what it takes, and its calls are holes.
 #[test]
 fn a_call_of_a_wrong_defop_says_nothing_more() {
-    let defop = "(defop Foo [(x Int)] -> Int x)";
+    let defop = "(defop foo [(x Int)] -> Int)";
     for calls in [
-        "(|> 1 (Foo))",
-        "1 (Foo (+ 1 2))",
-        "(Foo Foo)",
-        "(let [a (Foo 1 2)] a)",
+        "(|> 1 (foo))",
+        "(foo (+ 1 2))",
+        "(foo foo)",
+        "(let [a (foo 1 2)] a)",
     ] {
         same(&format!("{defop} {calls}"), &format!("{defop} 1"));
     }

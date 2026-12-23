@@ -1,7 +1,7 @@
 //! Lists, pools and the operations over collections (`64-collections`): the elements of a list have one
 //! type (COLL-05), a function is no element (FN-27), and what each operation takes and gives.
 
-use super::types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, Type, UNIT};
+use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
 use std::collections::HashSet;
 
@@ -444,15 +444,6 @@ impl Checker<'_, '_> {
     /// A finding that comes for each place in a line.
     pub(super) fn found_there(&mut self, code: &'static str, line: u32) {
         self.there.push((line, code));
-    }
-
-    /// Whether the value of an option is a word of the call and no value.
-    pub(super) fn is_a_word(&self, node: usize) -> bool {
-        self.typ(node) == KEYWORD
-    }
-
-    pub(super) fn gives_nothing(&self, of: Type) -> bool {
-        self.types.now(of) == UNIT
     }
 
     /// The side on which a pool of this kind lies.

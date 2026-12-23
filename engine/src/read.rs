@@ -166,15 +166,6 @@ impl<'a> Tree<'a> {
         self.nodes[node].parent
     }
 
-    /// The node at a place, if there is one.
-    pub(crate) fn at(&self, place: &[usize]) -> Option<usize> {
-        let (&top, way) = place.split_first()?;
-        let top = self.tops.get(top).copied()?;
-        way.iter().try_fold(top, |node, &number| {
-            self.children(node).get(number).copied()
-        })
-    }
-
     /// The counter of the size of the tree: how many leaves and brackets it has (ADR-0053
     /// sentence 5). Nothing is bounded by it.
     pub fn size(&self) -> usize {

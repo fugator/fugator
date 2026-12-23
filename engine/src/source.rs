@@ -6,7 +6,7 @@
 //! program. The engine reads it behind the program, as one more expression that belongs to no
 //! island, checks both together and computes it before the run begins.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 use crate::check::{Checked, NON_FINITE};
 use crate::column::Column;

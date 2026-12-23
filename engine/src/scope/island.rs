@@ -150,7 +150,7 @@ impl Walk<'_, '_> {
             return self.apart(node, &[], context);
         };
         let island = self.out.outside.islands[index].clone();
-        self.out.roles[node] = Role::Island(index);
+        self.out.roles[node] = Role::Island;
         for reason in &island.boxes {
             self.open(reason);
         }

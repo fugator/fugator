@@ -261,7 +261,7 @@ impl Checker<'_, '_> {
             return Some(self.types.name(typ) == Some(Name::Events));
         }
         match (role, name) {
-            (_, Some((Role::Island(_), value))) => value,
+            (_, Some((Role::Island, value))) => value,
             (Role::Bare { defop, .. }, _) => {
                 Some(matches!(scoped.defops[*defop].result, Declared::Events(_)))
             }

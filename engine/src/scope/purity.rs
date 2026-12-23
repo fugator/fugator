@@ -548,8 +548,8 @@ impl Scoped {
         let mut named = vec![Vec::new(); self.defops.len()];
         let mut reaching = vec![false; self.defops.len()];
         for (at, defop) in self.defops.iter().enumerate() {
-            for node in defop.node..self.ends[defop.node] {
-                let role = &self.roles[node];
+            let nodes = defop.node..self.ends[defop.node];
+            for (role, node) in self.roles[nodes.clone()].iter().zip(nodes) {
                 named[at].extend(leads_to(role));
                 reaching[at] |= is_it(node, role);
             }

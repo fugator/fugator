@@ -420,7 +420,7 @@ fn a_chain_over_rasters_is_the_calls_it_writes() {
 }
 
 /// NUM-10: what a literal beyond the finite numbers differs from, no rule says. As a size it stops the
-/// program, whatever size stands beside it (RASTER-22).
+/// program, whatever size stands beside it (RASTER-22), be it for its own sake or for that of the comparison.
 #[test]
 fn a_size_that_is_no_number_differs_from_none() {
     let huge = format!("1{}.0", "0".repeat(39));
@@ -429,7 +429,8 @@ fn a_size_that_is_no_number_differs_from_none() {
     assert!(matches!(alone, Outcome::Stop { .. }), "{alone:?}");
     for (one, other) in [("1.0", &*huge), (&huge, "1.0"), (&huge, &huge)] {
         let text = format!("(+ {} {})", raster(one), raster(other));
-        assert_eq!(answer(&text), alone, "{text}");
+        let beside = answer(&text);
+        assert!(matches!(beside, Outcome::Stop { .. }), "{text}: {beside:?}");
     }
 }
 

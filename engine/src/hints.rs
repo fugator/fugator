@@ -145,9 +145,9 @@ impl<'s, 'a> Program<'s, 'a> {
         let defop = &self.scoped.defops[defop];
         let args = &self.tree.children(call)[1..];
         let (first, rest) = args.split_at(args.len().min(defop.positional()));
-        let named = rest.chunks_exact(2).filter_map(|pair| {
-            let param = defop.number_of(self.tree.keyword(pair[0])?)?;
-            Some((param, pair[1]))
+        let named = rest.as_chunks().0.iter().filter_map(|&[option, value]| {
+            let param = defop.number_of(self.tree.keyword(option)?)?;
+            Some((param, value))
         });
         first.iter().copied().enumerate().chain(named)
     }

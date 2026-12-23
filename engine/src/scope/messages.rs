@@ -75,7 +75,7 @@ impl<'s, 'a> Messages<'s, 'a> {
             return known;
         }
         let was_again = std::mem::take(&mut self.is_again);
-        let of = self.from_outside(node);
+        let of = self.comes_from_outside(node);
         if !self.is_again {
             self.known[node] = Some(of);
         }
@@ -83,7 +83,7 @@ impl<'s, 'a> Messages<'s, 'a> {
         of
     }
 
-    fn from_outside(&mut self, node: usize) -> Option<bool> {
+    fn comes_from_outside(&mut self, node: usize) -> Option<bool> {
         let (tree, scoped) = (self.tree, self.scoped);
         if let Some(binding) = self.used[node] {
             return self.is_bound_outside(binding);
@@ -154,7 +154,7 @@ impl<'s, 'a> Messages<'s, 'a> {
         }
         let of = &self.scoped.bindings[binding];
         match &self.scoped.roles[of.form()] {
-            Role::Island(_) => Some(match self.scoped.roles[of.expression] {
+            Role::Island => Some(match self.scoped.roles[of.expression] {
                 Role::Read(read) => self.is_a_message(read),
                 _ => false,
             }),
@@ -292,10 +292,8 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                 if !is_inside || std::mem::replace(&mut are_met[defop], true) {
                     continue;
                 }
-                for call in 0..is_met.len() {
-                    if scoped.called(call) == Some(defop)
-                        && !std::mem::replace(&mut is_met[call], true)
-                    {
+                for (call, is_met) in is_met.iter_mut().enumerate() {
+                    if scoped.called(call) == Some(defop) && !std::mem::replace(is_met, true) {
                         group.push(call);
                     }
                 }

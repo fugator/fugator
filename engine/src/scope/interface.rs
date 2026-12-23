@@ -31,10 +31,6 @@ pub(crate) struct Interface {
 }
 
 impl Interface {
-    pub(crate) fn has_methods(&self) -> bool {
-        !self.methods.is_empty()
-    }
-
     /// The leaf of the name of a method.
     pub(super) fn name_of(&self, method: usize) -> usize {
         self.methods[method].name
@@ -395,7 +391,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         }
         let interface = match meant {
-            Meant::Interface(interface) => Some(interface).filter(|_| !second),
+            Meant::Interface(interface) if !second => Some(interface),
             _ => None,
         };
         let count = interface.map_or(0, |k| self.out.interfaces[k].methods.len());

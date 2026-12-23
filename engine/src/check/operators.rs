@@ -105,7 +105,7 @@ impl Checker<'_, '_> {
             return self.negated(id, args[0]);
         }
         if is_arithmetic(op) {
-            return self.from_the_left(id, op, args);
+            return self.one_after_another(id, op, args);
         }
         if let Some(both) = self.alike(args[0], args[1]) {
             match op {
@@ -136,7 +136,7 @@ impl Checker<'_, '_> {
     }
 
     /// `(op a b c …)` is `(op (op a b) c) …` (LIB-03), each pair as the call it is.
-    fn from_the_left(&mut self, id: usize, op: Op, args: &[(Type, usize)]) -> Type {
+    fn one_after_another(&mut self, id: usize, op: Op, args: &[(Type, usize)]) -> Type {
         let mut so_far = args[0];
         for (k, &next) in args[1..].iter().enumerate() {
             let of = self.computed(Call {

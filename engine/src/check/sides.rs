@@ -11,7 +11,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::raster::{self, FromOutside, SIGNATURES};
-use super::types::{INT, Name, Type};
+use super::types::Name;
 use super::{Checker, Typed};
 use crate::collection::Operation;
 use crate::effect::Goal;
@@ -444,17 +444,17 @@ impl<'c, 't, 'a> Flow<'c, 't, 'a> {
                 items.fold(NOWHERE, Sides::or)
             }
             Role::Operation { of, args, options } => self.operation(node, *of, args, options),
-            Role::Pool { init, .. } => match *init {
-                Some(init) => self.given_by(init, &[CPU]),
-                None => CPU,
-            },
+            Role::Pool { init: None, .. } => CPU,
+            Role::Pool {
+                init: Some(init), ..
+            } => self.given_by(*init, &[CPU]),
             Role::ForEach {
                 pairs, index, body, ..
             } => {
                 for &(name, collection) in pairs {
                     self.comes(name, self.elements(collection));
                 }
-                for &index in index {
+                if let Some(index) = *index {
                     self.comes(index, CPU);
                 }
                 self.last(body)

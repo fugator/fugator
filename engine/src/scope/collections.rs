@@ -53,11 +53,6 @@ impl Kinds {
         self.0 & kind.0 != 0
     }
 
-    /// Whether the text does not show what it is.
-    pub(crate) fn is_open(self) -> bool {
-        self.holds(Kinds(Kinds::UNKNOWN.0 | Kinds::UNSURE.0))
-    }
-
     fn or(self, other: Kinds) -> Kinds {
         Kinds(self.0 | other.0)
     }

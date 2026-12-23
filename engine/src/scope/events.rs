@@ -140,7 +140,7 @@ impl Scoped {
     fn bound_to(&self, binding: usize) -> Option<usize> {
         let of = &self.bindings[binding];
         let role = &self.roles[of.form()];
-        (role.is_let() || matches!(role, Role::Island(_))).then_some(of.expression)
+        (role.is_let() || matches!(role, Role::Island)).then_some(of.expression)
     }
 }
 

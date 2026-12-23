@@ -242,7 +242,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let islands = self
             .out
-            .all(|role| matches!(role, Role::Island(_) | Role::Source(Some(_))));
+            .all(|role| matches!(role, Role::Island | Role::Source(Some(_))));
         let elsewhere = marked(self, islands);
         let is_there = |id: usize| {
             let is_a_call = self.tree.head(id).is_some();
@@ -264,7 +264,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let tops = self.tree.tops().iter().copied();
         let is_defined =
-            |&top: &usize| matches!(self.out.roles[top], Role::Defop(_) | Role::Island(_));
+            |&top: &usize| matches!(self.out.roles[top], Role::Defop(_) | Role::Island);
         let main = marked(self, tops.filter(|top| !is_defined(top)).collect());
         let mut each = self.out.all(|role| matches!(role, Role::Rel(_)));
         each.retain(|&id| !elsewhere[id] && (main[id] || self.lies_in(id).is_none()));

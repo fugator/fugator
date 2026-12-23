@@ -106,16 +106,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             unreachable!("the walk is in a for-each")
         };
         let (key, body) = (*key, body.clone());
-        let of: Vec<(usize, Option<usize>)> = pairs
-            .iter()
-            .map(|&(name, collection)| (name, Some(collection)))
-            .chain(index.map(|name| (name, None)))
-            .collect();
-        for &(binder, collection) in &of {
-            self.out.roles[binder] = Role::Element(collection);
+        let names = pairs.iter().map(|&(name, _)| name);
+        let binders: Vec<usize> = names.chain(*index).collect();
+        for &binder in &binders {
+            self.out.roles[binder] = Role::Element;
             self.out.order.push(binder);
         }
-        let binders: Vec<usize> = of.iter().map(|&(name, _)| name).collect();
         let frame = self.frames.len();
         // EACH-40: each later binder of a name has a finding.
         let names = self.parameters(node, &binders, frame);

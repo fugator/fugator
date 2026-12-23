@@ -17,7 +17,7 @@ use crate::library::Vector;
 use crate::module;
 use crate::op::Op;
 use crate::part;
-use crate::read::{Bracket, Item, Tree};
+use crate::read::Tree;
 
 /// The reason to stop at a chain in a program that may bind the head of a rewrite (LET-11): the
 /// engine writes chains out before it knows what is bound where.
@@ -419,10 +419,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let defop = &self.out.defops[index];
         let mut params: Vec<usize> = defop.params.clone();
-        let (types, body) = (defop.types.clone(), defop.body.clone());
+        let body = defop.body.clone();
         let defaults: Vec<usize> = defop.defaults.iter().copied().flatten().collect();
-        for (&param, declared) in params.iter().zip(&types) {
-            self.out.roles[param] = Role::Param(declared.clone());
+        for &param in &params {
+            self.out.roles[param] = Role::Param;
             self.out.order.push(param);
         }
         // In the order of the text, in which a named one can stand before one that is not.
@@ -801,10 +801,3 @@ impl<'t, 'a> Walk<'t, 'a> {
 
 /// The box of the model at an option of a `defop` that it does not know.
 const OPTIONS: &str = "options";
-
-impl Item<'_> {
-    /// Whether it is a bracket of this kind.
-    pub(crate) fn is_a(&self, wanted: Bracket) -> bool {
-        matches!(self, Item::Seq { bracket, .. } if *bracket == wanted)
-    }
-}

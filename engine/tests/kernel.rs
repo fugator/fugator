@@ -293,16 +293,38 @@ fn what_has_no_kernel_stops() {
         assert!(matches!(with, Outcome::Stop { .. }), "{text}: {with:?}");
         assert!(device.kernels.is_empty(), "{text}");
     }
-    // The raster a `defop` gets has a kernel, and the `defop` none.
-    let lifted =
-        "(defop f [(x Int)] -> Int (+ x (count (iterate (range 2) 2 (fn [y i] (range 3))))))
-         (f (generate (vox 2 1 1) (fn [p] 0)))";
-    let program = Program::new(lifted);
-    assert!(matches!(run(&program, &recording), Outcome::Values { .. }));
-    let mut device = StepByStep::default();
-    let with = run_on(&program, &recording, &mut device);
-    assert!(matches!(with, Outcome::Stop { .. }), "{with:?}");
-    assert_eq!(device.kernels.len(), 1);
+    // The rasters that a `defop` gets have a kernel, and the `defop` none: a list as the value so far; and
+    // state and recursion, where the text does not show that a raster gets there.
+    let hidden = "(generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0))";
+    for (defops, raster, kernels) in [
+        (
+            "(defop f [(x Int)] -> Int (+ x (count (iterate (range 2) 2 (fn [y i] (range 3))))))",
+            "(generate (vox 2 1 1) (fn [p] 0))",
+            1,
+        ),
+        (
+            "(defop f [(x Float)] -> Float (if (entered?) x 1.0))",
+            hidden,
+            2,
+        ),
+        (
+            "(defop f [(x Float)] -> Float (if (< x 0.0) x (f (- x 1.0))))",
+            hidden,
+            2,
+        ),
+    ] {
+        let text = format!("{defops} (f {raster})");
+        let program = Program::new(&text);
+        let without = run(&program, &recording);
+        assert!(
+            matches!(without, Outcome::Values { .. }),
+            "{defops}: {without:?}"
+        );
+        let mut device = StepByStep::default();
+        let with = run_on(&program, &recording, &mut device);
+        assert!(matches!(with, Outcome::Stop { .. }), "{defops}: {with:?}");
+        assert_eq!(device.kernels.len(), kernels, "{defops}");
+    }
     for text in [
         "(generate (vox 2 1 1) (fn [p] (prev 1 2)))",
         "(generate (vox 2 1 1) (fn [p] (= \"a\" \"b\")))",
@@ -310,15 +332,9 @@ fn what_has_no_kernel_stops() {
         "(+ 1 2)",
         // Rasters of two sizes: in the text, and only in the second tick.
         "(+ (generate (vox 2 1 1) (fn [p] 1)) (generate (vox 1 2 1) (fn [p] 1)))",
-        // State, a string and recursion in what gets a raster that the text does not show.
-        "(defop f [(x Float)] -> Float (if (entered?) x 1.0))
-         (f (generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0)))",
-        "(defop f [(x Float)] -> Float (if (= \"a\" \"b\") x 1.0))
-         (f (generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0)))",
+        // Two strings in what gets a raster that the text does not show.
         "(defop g [(x Float)] -> Float (if (= \"a\" \"b\") x 1.0))
          (defop f [(x Float)] -> Float (let [h g] (h x)))
-         (f (generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0)))",
-        "(defop f [(x Float)] -> Float (if (< x 0.0) x (f (- x 1.0))))
          (f (generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0)))",
         "(let [n (+ (prev n 0) 1)]
            (+ (generate (vox 1 1 1) (fn [p] 1)) (generate (vox n 1 1) (fn [p] 1))))",

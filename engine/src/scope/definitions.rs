@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::record::Builder;
 use super::{CORE_FORMS, LETTERS, Role, Walk};
-use crate::leaf::{self, Initial, Kind};
+use crate::leaf::{self, Initial};
 use crate::module;
 use crate::part::FAULT;
 use crate::sign::Sign;

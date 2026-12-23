@@ -42,6 +42,9 @@ impl Checker<'_, '_> {
         self.steps.push(Step::End(defop));
         let body = of.body.iter().rev();
         self.steps.extend(body.map(|&k| Step::Enter(k)));
+        if of.fits_anything {
+            return; // nobody knows what the parameters are: each use of them is on its own
+        }
         for ((&param, &want), &default) in of.params.iter().zip(&types).zip(&of.defaults).rev() {
             self.bind(param, want);
             if let Some(default) = default {
