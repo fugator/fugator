@@ -11,7 +11,7 @@ implementation: "`masked` und `by_text` in [[SWAP-05]]"
 
 > Für die Zuordnung eines Swaps zählt ein `bypass` nicht zum Text eines Aufrufs oder einer Form.
 
-Satz S8 ([[ADR-0132]]); er steht nicht im Dokument des Pakets, der Bau hat ihn gebraucht. [[SWAP-05]] und [[SWAP-19]] ordnen, was sonst nur eine Nummer unterscheidet, erst über den unveränderten Text zu und dann über die Reihenfolge. Zählte ein `bypass` dabei mit, sähe ein Aufruf mit einem überbrückten Argument geändert aus, und sein gleich geschriebener Nachbar bekäme seinen Zustand. Hier klingen zwei Hallen mit 8 und 16 aus, und der Wert ist ihr Unterschied. Der Swap legt ein `bypass` um das Argument der ersten, und jede behält ihren Zustand; mitgelesen gäbe Tick 3 die 2.0 statt der -2.0:
+Satz S8 ([[ADR-0132]]), eine Ausnahme von [[SWAP-05]] und [[SWAP-19]]; er kam mit einem Nachtrag in das Dokument des Pakets, der Bau hat ihn gebraucht. [[SWAP-05]] und [[SWAP-19]] ordnen, was sonst nur eine Nummer unterscheidet, erst über den unveränderten Text zu und dann über die Reihenfolge. Zählte ein `bypass` dabei mit, sähe ein Aufruf mit einem überbrückten Argument geändert aus, und sein gleich geschriebener Nachbar bekäme seinen Zustand. Hier klingen zwei Aufrufe von `hall` mit 8 und 16 aus, und der Wert ist ihr Unterschied. Der Swap legt ein `bypass` um das Argument des ersten, und jeder behält seinen Zustand; mitgelesen gäbe Tick 3 die 2.0 statt der -2.0:
 
 ```fuga clean value=-8.0,-4.0,-2.0,-1.0
 (defop hall [(x Float)] -> Float
@@ -37,7 +37,7 @@ Ebenso bei Formen, hier zwei `prev` ohne Namen ([[PREV-05]]); mit den vertauscht
   (- (prev (bypass false (* t 10)) 0) (prev (* t 20) 0)))
 ```
 
-Das `bypass` selbst ist für den Swap eine Form mit Zweigen wie das `if`, für das es steht: Mehrere an derselben Stelle ordnet er nach [[SWAP-19]] zu, dabei zählt die Bedingung mit, und das Bit des Zweigs folgt seinem `bypass` ([[SWAP-20]]). Im Beispiel verschwindet das erste von zwei. Das zweite ist über seine Bedingung `(= t 9)` wiederzufinden und tritt nicht ein; über die Reihenfolge allein bekäme es das Bit des ersten, das nicht lief:
+Auch das Bit eines `bypass` findet der Swap nicht über das `bypass`, sondern über den Aufruf, um den es steht ([[BYPASS-06]]). Im Beispiel verschwindet das erste von zwei. Der Aufruf im zweiten ist über seinen Text wiederzufinden und tritt nicht ein; über die Reihenfolge der `bypass` bekäme es das Bit des ersten, dessen Aufruf überbrückt war:
 
 ```fuga clean value=102,2,2,2
 (let [t (+ (prev t 0) 1)]

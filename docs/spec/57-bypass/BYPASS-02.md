@@ -58,10 +58,10 @@ Der Satz zählt Stellen und fragt nicht, was man für das Signal hält. In `(* 0
 
 ## Modell
 
-`first_input` gibt den Knoten selbst; wo er im Programm steht, sagt sein Ort. Was eine Form der Kernsprache oder der Kopf einer Umschreibung ist, sagt `forms_at` in [[DEFOP-31]], denn die Kette und das `bypass` fragen dasselbe. `port`, `control` und `stored` nehmen einen Namen und keinen Eingang ([[BYPASS-03]]).
+`first_input` gibt den Knoten selbst; wo er im Programm steht, sagt sein Ort. Was eine Form der Kernsprache oder der Kopf einer Umschreibung ist, sagt `forms_at` in [[DEFOP-31]], denn die Kette und das `bypass` fragen dasselbe. Die Köpfe in `NAMING` nehmen vorne einen Namen und keinen Eingang ([[BYPASS-03]]).
 
 ```python
-NAMING = ('port', 'control', 'stored')      # what stands first in them is a name, not an input
+NAMING = ('port', 'control', 'stored', 'Save', 'fired?', 'output')      # what stands first in them is a name, not an input
 
 
 def first_input(node, is_form):
@@ -71,7 +71,7 @@ def first_input(node, is_form):
     if is_form(node):
         of = FIRST_OF.get(node.items[0].text)
         return of and of(node, is_form)
-    return None if node.items[0].text in NAMING or is_keyword(node.items[1]) else node.items[1]
+    return None if is_keyword(node.items[1]) else node.items[1]
 
 
 def of_for_each(node, is_form):
@@ -93,7 +93,7 @@ FIRST_OF = {'for-each': of_for_each, 'bypass': of_inner, '|>': of_chain}
 
 @scanner('bypass')
 def scan_bypass(node, scope, owner, facts):
-    first = first_input(node, forms_at(scope, owner))
+    first = first_input(node, forms_at(scope, owner, KERN_FORMS + NAMING))
     if first is None:
         facts.malformed.append((node.line, 'bypass ist nicht als (bypass bedingung aufruf) mit einem ersten Eingang geschrieben'))
         return

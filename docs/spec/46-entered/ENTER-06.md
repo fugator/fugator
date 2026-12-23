@@ -10,7 +10,7 @@ implementation: "kein eigener Code. Das Bit eines Kontexts liegt am Ort seines Z
 
 > Ein `reset-when` um einen Kontext löscht dessen Vorgeschichte;
 
-So beginnt der Satz in kern 4.4 Nr. 3; was innerhalb eines Kontexts gilt, sagt sein zweiter Teil ([[ENTER-07]]). Die Vorgeschichte eines Kontexts ist, was sein Bit festhält: ob er bei der vorigen Aktivierung des umgebenden Kontexts aktiv war ([[ENTER-01]], [[ENTER-04]]). Das Bit gehört dem umgebenden Kontext, und der kann außerhalb des Körpers liegen. Der Satz sagt, dass der Reset es trotzdem löscht, sobald der Kontext selbst im Körper liegt.
+So beginnt der Satz in kern 4.4 Nr. 3; was innerhalb eines Kontexts gilt, sagt sein zweiter Teil ([[ENTER-07]]). Die Vorgeschichte eines Kontexts ist, was sein Bit festhält: ob er bei der vorigen Aktivierung des umgebenden Kontexts aktiv war ([[ENTER-01]], [[ENTER-04]]). Das Bit gehört dem umgebenden Kontext, und der kann außerhalb des Körpers liegen. Der Satz sagt, dass der Reset es trotzdem löscht, sobald der Kontext selbst im Körper liegt. Eine Ausnahme macht der Zweig eines `bypass` ([[BYPASS-09]]).
 
 Gelöscht wird in einem Tick mit `c` wahr, wie aller Zustand im Körper ([[RESET-02]]), und E7 setzt hinzu: "(danach Eintritt)". Läuft der Kontext im Tick des Resets, tritt er schon in diesem Tick ein. Dasselbe hat [[ADR-0029]] für den Lauf-Zustand eines `every-when` entschieden ([[EVERY-06]]): Im Tick des Resets ist dessen Aktivierung die erste. Die andere Lesart ließe den Kontext erst im Tick nach dem Reset eintreten, so wie E14 es für den Körper eines `every-when` sagte ("`reset-when` außen lässt den Körper im nächsten Tick laufen"), bis ADR-0029 das für `every-when` ersetzte. Das zweite Beispiel unten ergäbe dann `true,false,false,true`.
 

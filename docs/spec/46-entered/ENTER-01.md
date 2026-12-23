@@ -9,7 +9,7 @@ source: "kern 4.4 Nr. 1 (E7)"
 
 > `(entered?)` ist ein im Tick fester Wert: wahr bei der ersten Aktivierung eines Kontexts, wenn er bei der vorigen Aktivierung des umgebenden Kontexts nicht aktiv war.
 
-Welcher Kontext gemeint ist, sagt [[ENTER-02]]. In den ersten vier Beispielen ist es ein Zweig eines `if`, aktiv in jedem Tick, in dem er läuft, und der umgebende Kontext ist die oberste Ebene, die in jedem Tick läuft; im letzten ist es die oberste Ebene selbst ([[ENTER-03]]).
+Welcher Kontext gemeint ist, sagt [[ENTER-02]]; für den Zweig eines `bypass` gilt eine Ausnahme ([[BYPASS-09]]). In den ersten vier Beispielen ist es ein Zweig eines `if`, aktiv in jedem Tick, in dem er läuft, und der umgebende Kontext ist die oberste Ebene, die in jedem Tick läuft; im letzten ist es die oberste Ebene selbst ([[ENTER-03]]).
 
 Im ersten Tick läuft der Zweig zum ersten Mal:
 

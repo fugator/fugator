@@ -117,12 +117,6 @@ def masked(node):
     return '_' if is_number(node) or is_string(node) or is_bool(node) else node.text
 
 
-def text(x):
-    """The text by which the swap finds a call or a form unchanged; that of a bypass is its condition and what stands in it."""
-    (kind, *_), spot = x
-    return tuple(masked(item) for item in spot.node.items[1:]) if kind == HULL else masked(spot.node)
-
-
 def assigned(xs, ys, steps):
     """Pairs of A and B: in each step, what has the same key on both sides, in order; under `one` only where each side has
     exactly one with this key. A key may ask for the pairs found before, so after new pairs the first step comes again;
@@ -144,8 +138,8 @@ def assigned(xs, ys, steps):
 def by_text(around):
     """The steps for what only a number would tell apart: first what lies in the same form, which `around` gives as B has
     it (SWAP-20), unchanged and then in order; then what is left, unchanged and then in order."""
-    return [(lambda x, pairs: (x[0], around(x, pairs), text(x)), False),
+    return [(lambda x, pairs: (x[0], around(x, pairs), masked(x[1].node)), False),
             (lambda x, pairs: (x[0], around(x, pairs)), False),
-            (lambda x, pairs: (x[0], text(x)), False),
+            (lambda x, pairs: (x[0], masked(x[1].node)), False),
             (lambda x, pairs: x[0], False)]
 ```

@@ -10,7 +10,7 @@ decisions:
 
 > Formen derselben Art, deren Zustand die Stelle nicht unterscheidet, ordnet der Swap zu wie Instanzen, die nur eine Nummer unterscheidet: erst über die unveränderte Form, Wert-Literale nicht mitgezählt, dann über die Reihenfolge der übrigen.
 
-Aus K1, Antwort A ([[ADR-0108]]); der Satz beantwortet [[NR-60]]. „Wie Instanzen, die nur eine Nummer unterscheidet“ meint [[SWAP-05]]. Formen derselben Art haben denselben Kopf am umgeschriebenen Baum ([[REWRITE-02]]): zwei `let`, die denselben Namen binden, beide mit einer Zelle für ihn oder beide ohne, zwei `if`, auch ein `when`, das für ein `if` steht ([[EFFECT-18]]), zwei `match`, zwei `xfade`, und zwei Formen, deren Zelle keinen eigenen Namen hat, wie `prev` über einem Ausdruck, `every-when`, `every`, `retain` und `xfade` mit `:time`. Was die Stelle unterscheidet, findet der Swap wie bisher über die Stelle oder den Namen ([[SWAP-08]], [[SWAP-10]], [[SWAP-18]]); der Satz ordnet nur, was danach offen ist.
+Aus K1, Antwort A ([[ADR-0108]]); der Satz beantwortet [[NR-60]]. „Wie Instanzen, die nur eine Nummer unterscheidet“ meint [[SWAP-05]]. Formen derselben Art haben denselben Kopf am umgeschriebenen Baum ([[REWRITE-02]]): zwei `let`, die denselben Namen binden, beide mit einer Zelle für ihn oder beide ohne, zwei `if`, auch ein `when`, das für ein `if` steht ([[EFFECT-18]]), zwei `match`, zwei `xfade`, und zwei Formen, deren Zelle keinen eigenen Namen hat, wie `prev` über einem Ausdruck, `every-when`, `every`, `retain` und `xfade` mit `:time`. Ein `bypass` ist keine solche Form, und zum Text einer Form zählt es nicht ([[BYPASS-08]]). Was die Stelle unterscheidet, findet der Swap wie bisher über die Stelle oder den Namen ([[SWAP-08]], [[SWAP-10]], [[SWAP-18]]); der Satz ordnet nur, was danach offen ist.
 
 Zwei `let` binden `x` an derselben Stelle. Ohne ihre Zahlen sehen sie gleich aus, also gilt die Reihenfolge, und das zweite zählt nach dem Swap in Zwanzigerschritten:
 
@@ -240,7 +240,7 @@ Ebenso, wo ein `xfade` sein `:time` verliert: Der Swap findet das `xfade`, aber 
 
 ```python
 BRANCH = '(branch)'                   # the kind of a branch; no form has this head
-PARTING = ('if', 'match', 'xfade', HULL)    # the forms with branches
+PARTING = ('if', 'match', 'xfade')    # the forms with branches
 
 
 def form_kind(s, side):

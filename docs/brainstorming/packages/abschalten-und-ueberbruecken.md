@@ -276,3 +276,24 @@ Ich empfehle A, weil man der Klammer nicht ansieht, dass sie etwas ändert, und 
 Mit A gilt auch: Ein `reset-when` um ein `bypass` ist für das `(entered?)` darin kein Eintritt, wenn es ohne das `bypass` keiner wäre.
 
 **Eine Folge ohne Karte.** S1 gibt dem ersten Eingang und dem Ergebnis denselben Typ. Steht vorne eine Zahl ohne Punkt und das Ergebnis ist ein `Float`, ist die Zahl im `bypass` ein `Float` ([[NUM-08]]). Meist ist das dasselbe. Bei `(random 7)` nicht: `(bypass false (random 7))` rechnet mit 7.0 als Samen und gibt eine andere Zahl als `(random 7)`, dieselbe wie `(random 7.0)`.
+
+## Nachtrag vom 23.12.2026, 03:45 UTC: Was die Durchsicht des Baus geändert hat
+
+Eine Durchsicht mit frischem Kontext hat den Bau gegen die Sätze gehalten. Die Karten bleiben, wie sie sind. Zwei Sätze bekommen einen engeren Wortlaut, und fünf Punkte werden genauer.
+
+**S9, genauer.** Ist der Zweig eines `bypass` der Kontext eines `(entered?)`, ist es wahr, wenn der Aufruf bei der vorigen Aktivierung des Kontexts darum überbrückt war, und sonst, was es ohne das `bypass` wäre. Der erste Wortlaut sagte „Im Zweig eines `bypass`“ und traf damit auch ein `(entered?)`, das in einem eigenen Zweig im Aufruf steht. Für das gilt [[ENTER-01]] wie immer: `(bypass (= t 3) (+ 0 (if (< 0 t) (if (entered?) 1 0) 0)))` gibt 1, 0, 0, 0, 0.
+
+**S6 wird zu zwei Sätzen**, weil man seine Hälften einzeln ändern und verletzen kann:
+
+- **S6.** Legt ein Swap ein `bypass` um einen Ausdruck, übernimmt dessen Zweig das Bit für `(entered?)` vom Kontext darum.
+- **S10.** Entfernt ein Swap ein `bypass`, ist das Bit seines Zweigs kein Verlust.
+
+**Ob ein `bypass` neu ist, entscheidet der Aufruf.** S6 und S9 sprechen vom Aufruf, um den das `bypass` steht. Der Swap findet ihn wie eine Instanz ([[SWAP-04]], [[SWAP-05]]) und nicht über die Reihenfolge der `bypass`. War in einer Kette ein Knoten überbrückt und kommt eine Klammer mit `false` um einen anderen, tritt der andere nicht ein. Stehen mehrere `bypass` um einen Aufruf, zählt, ob eines ihn überbrückt hat.
+
+**Ein Reset vergisst nicht, dass der Aufruf überbrückt war.** Schaltet das Programm ihn im Tick des Resets wieder ein, tritt er ein. S9 macht damit auch eine Ausnahme von [[ENTER-06]].
+
+**Auch `Save`, `fired?` und `output` haben keinen ersten Eingang.** Vorne steht in ihnen ein Name, wie in `port`, `control` und `stored`. Bindet ein Programm einen dieser Namen selbst, ist es ein Aufruf wie jeder andere und hat einen.
+
+**Eine dritte Folge ohne Karte.** Der erste Eingang rechnet in jedem Tick, auch neben einem überbrückten Aufruf. Ein `readback` als Aufruf unterbricht einen Kreis, weil es seinen Wert erst später liest ([[GPU-49]]); in einem `bypass` steht der Wert daneben noch einmal ohne diese Verzögerung. Der Kreis ist dann einer im selben Tick, `E-KAUSAL-01`, auch mit `false`. Ein solches `readback` lässt sich nicht überbrücken.
+
+**Wo ein `bypass` nicht sein `let` und `if` ist.** kern 1.2 sagt: „Eine Umschreibung hat keine eigene Bedeutung; sie steht für Kernformen und Operatoren.“ S5, S6, S8, S9 und S10 geben `bypass` eine: für die Stelle und die Aufrufstelle, für die Zuordnung eines Swaps und für `(entered?)`. Für alles andere gilt der Satz weiter. Sonst zählt der Zweig, den ein `bypass` schreibt, wie der eines `if`, auch für die Warnung, auf die der Kasten `instances` wartet ([[DEFOP-04]]).

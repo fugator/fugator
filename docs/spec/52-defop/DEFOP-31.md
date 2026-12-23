@@ -142,9 +142,9 @@ def free_binder(vector, value):
     return None
 
 
-def forms_at(scope, owner):
-    """Which calls the scanner reads as a form here: function(call) -> bool."""
-    return lambda e: e.items[0].text in KERN_FORMS and (e.items[0].text in CORE_FORMS or resolve(e.items[0], scope, owner).binding is None)
+def forms_at(scope, owner, heads=KERN_FORMS):
+    """Which calls the scanner reads as a form here, one with a head of these: function(call) -> bool."""
+    return lambda e: e.items[0].text in heads and (e.items[0].text in CORE_FORMS or resolve(e.items[0], scope, owner).binding is None)
 
 
 @scanner('|>')

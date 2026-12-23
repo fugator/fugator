@@ -35,6 +35,8 @@ Ein `bypass` kommt und geht, während das Programm läuft. Damit dabei kein Zust
 
 ![[BYPASS-06]]
 
+![[BYPASS-10]]
+
 ![[BYPASS-09]]
 
 ## Der Name
@@ -43,9 +45,9 @@ Ein `bypass` kommt und geht, während das Programm läuft. Damit dabei kein Zust
 
 ## Wie das Modell es rechnet
 
-Das Modell schreibt jedes `bypass` am Ende des Lesens aus, nach den Modulen ([[70-modules]]), und Prüfer und Lauf sehen danach nur das `let` und das `if`, für die es steht. Vorher geht der Prüfer einmal über das Programm und merkt sich jedes `bypass`, das keine Bindung verdeckt, und den Ort seines ersten Eingangs ([[BYPASS-02]]). Ein `bypass` ohne ersten Eingang bleibt stehen, wie es ist, und der Prüfer meldet es ([[BYPASS-03]]). Eine Kette schreibt das Modell in einem solchen Programm mit aus, denn erst dann steht ihr Wert, wo der Aufruf seinen ersten Eingang hat ([[DEFOP-31]]).
+Das Modell schreibt jedes `bypass` am Ende des Lesens aus, nach den Modulen ([[70-modules]]), und Prüfer und Lauf rechnen danach mit dem `let` und dem `if`, für die es steht. Nur wo eine Regel von oben etwas anderes sagt, erkennen sie es noch: am Namen, den es bindet. Vorher geht der Prüfer einmal über das Programm und merkt sich jedes `bypass`, das keine Bindung verdeckt, und den Ort seines ersten Eingangs ([[BYPASS-02]]). Ein `bypass` ohne ersten Eingang bleibt stehen, wie es ist, und der Prüfer meldet es ([[BYPASS-03]]). Eine Kette schreibt das Modell in einem solchen Programm mit aus, denn erst dann steht ihr Wert, wo der Aufruf seinen ersten Eingang hat ([[DEFOP-31]]).
 
-Den Namen `x` aus [[BYPASS-01]] trägt der Ort des `bypass` im Programm; in Fuga kann ihn niemand schreiben, denn kein Wort hält eine geschweifte Klammer ([[READ-01]]).
+Den Namen `x` aus [[BYPASS-01]] trägt der Ort des `bypass` im Programm; in Fuga kann ihn niemand schreiben, denn kein Wort hält eine geschweifte Klammer ([[READ-01]]). Wo ein Befund den ersten Eingang meint, nennt sein Text diesen Namen.
 
 ```python
 HULL = '{bypass}'         # how the model marks a bypass; no word in Fuga carries a curly bracket (READ-01)

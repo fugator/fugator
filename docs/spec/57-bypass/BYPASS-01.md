@@ -99,7 +99,16 @@ Eine Wirkung überbrückt man nicht, man schaltet sie mit `when` ab ([[EFFECT-18
 (bypass true (send 1 -> p))
 ```
 
-Nur `(entered?)` liest in einem `bypass` anders als in diesem `if`; das sagt [[BYPASS-09]].
+Weil der erste Eingang nicht im Zweig steht, rechnet er in jedem Tick. Ein `readback`, das sonst einen Kreis unterbricht ([[GPU-49]]), unterbricht ihn in einem `bypass` nicht mehr, auch mit `false` nicht, denn sein erster Eingang ist jetzt der Wert von `x`:
+
+```fuga finding=E-KAUSAL-01@1 size=2x1
+(let [hell (bypass false (readback m 0.5))
+      bild (generate (rel 1.0) (fn [p] (* hell p.uv.x)))
+      m    (mean bild :else 0.0)]
+  bild)
+```
+
+An drei Orten ist ein `bypass` nicht dieses `let` mit seinem `if`: für die Stelle und die Aufrufstelle ([[BYPASS-05]]), für die Zuordnung eines Swaps ([[BYPASS-08]]) und für `(entered?)` ([[BYPASS-06]], [[BYPASS-09]], [[BYPASS-10]]).
 
 Hat ein Operator Zustand und wird an mehreren Stellen aufgerufen, eine davon in einem `bypass`, hält das Modell an wie bei jedem Zweig (Kasten `instances` in [[52-defop]]):
 

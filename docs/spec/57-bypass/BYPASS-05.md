@@ -55,6 +55,22 @@ Auch der erste Eingang behält seine Stelle, obwohl er in der Bindung steht, die
   (|> (hall ton) (bypass true (* 3.0)) (+ 1.0)))
 ```
 
+Zwei `bypass` in einer Kette stören sich nicht:
+
+```fuga clean value=24.0,12.0,6.0,3.0,1.5
+(defop hall [(x Float)] -> Float
+  (let [s (max x (* 0.5 (prev s 0.0)))] s))
+(let [t (+ (prev t 0) 1)
+      ton (if (= t 1) 8.0 0.0)]
+  (|> (hall ton) (* 3.0)))
+;; === swap 2
+(defop hall [(x Float)] -> Float
+  (let [s (max x (* 0.5 (prev s 0.0)))] s))
+(let [t (+ (prev t 0) 1)
+      ton (if (= t 1) 8.0 0.0)]
+  (|> (bypass false (hall ton)) (bypass false (* 3.0))))
+```
+
 Die Aufrufstelle für `random` bleibt ebenso ([[RAND-02]]): Mit und ohne `bypass` ist es dieselbe Zahl. In einem Zweig eines `if` ist es eine andere:
 
 ```fuga clean value=1.6306047439575195
