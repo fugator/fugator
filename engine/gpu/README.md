@@ -47,8 +47,9 @@ cargo run --release --locked --bin fugator-gpu -- play ../show.fuga --size 640x3
 builds and starts it. It takes a graphics card before the graphics of the processor, and a GPU made of
 software only where no other gives a device (`Gpu::best`). On standard error it first says `no use` for
 each GPU that it passes over for that, with the reason, and then `device` with the name of the one it takes.
-The first tick compiles the shaders, so it can be late. Over MCP each program that is computed has a
-process of its own, which opens the GPU anew.
+The first tick compiles the shaders, so it can be late, and so can the first one of a program that was
+changed while it plays: only a shader that was there before is not compiled again. Over MCP each program
+that is computed has a process of its own, which opens the GPU anew.
 
 A GPU that is lost while it computes, as after a crash of its driver, ends the program with a message of
 wgpu, and over MCP the call says that the engine broke down (#531).

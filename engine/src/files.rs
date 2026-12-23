@@ -2,9 +2,10 @@
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use crate::command::Told;
-use crate::play::{recorded, script_line};
+use crate::play::{recorded, script_line, swap_line};
 use crate::project::{File, Project};
 
 /// Where the program itself comes from.
@@ -79,6 +80,90 @@ fn file(path: &Path, within: &Path) -> Result<File, String> {
     })
 }
 
+/// A program in files that can change while it plays. It is looked at again and again, as no file says by
+/// itself that it has changed.
+#[derive(Debug)]
+pub struct Watched {
+    program: PathBuf,
+    others: Vec<PathBuf>,
+    /// How the files were at the last look.
+    looks: Vec<Look>,
+    /// How many looks to come still read them, although they look the same: a file can change twice
+    /// within what a clock tells apart.
+    settles: u32,
+    /// What was read last, or why it could not be.
+    last: Result<Project, String>,
+}
+
+/// How a file looks from outside: its path, its length and when it was written, as far as it is there.
+type Look = (PathBuf, Option<(u64, Option<SystemTime>)>);
+
+impl Watched {
+    /// How long it is best to wait between two looks. A change that lies less than this back may not be
+    /// written to its end.
+    pub const PAUSE: Duration = Duration::from_millis(50);
+    /// How many looks behind a change read the files.
+    const SETTLES: u32 = 40;
+
+    /// The program as [`gathered`] reads it from these files and folders, and what looks at them from
+    /// then on.
+    pub fn gathered(program: &Path, others: &[PathBuf]) -> Result<(Project, Watched), String> {
+        // Before they are read, so that a change behind that is seen.
+        let looks = looks(program, others);
+        let project = gathered(Root::Path(program.to_path_buf()), others, Path::new(""))?;
+        let watched = Watched {
+            program: program.to_path_buf(),
+            others: others.to_vec(),
+            looks,
+            settles: Watched::SETTLES,
+            last: Ok(project.clone()),
+        };
+        Ok((project, watched))
+    }
+
+    /// Whether everything it was named is a file or a folder. What is not, such as a pipe, can be read
+    /// only once.
+    pub fn can_change(&self) -> bool {
+        let mut paths = self.others.iter().chain([&self.program]);
+        paths.all(|path| path.is_file() || path.is_dir())
+    }
+
+    /// Looks at the files, and gives the program if it is another one than at the last time, or says why
+    /// it cannot be read any more. While they are being written it gives nothing.
+    pub fn look(&mut self) -> Option<Result<Project, String>> {
+        let looks = looks(&self.program, &self.others);
+        if looks != self.looks {
+            self.looks = looks;
+            self.settles = Watched::SETTLES;
+            return None;
+        }
+        self.settles = self.settles.checked_sub(1)?;
+        let root = Root::Path(self.program.clone());
+        let read = gathered(root, &self.others, Path::new(""));
+        (read != self.last).then(|| {
+            self.last.clone_from(&read);
+            read
+        })
+    }
+}
+
+fn looks(program: &Path, others: &[PathBuf]) -> Vec<Look> {
+    let look = |path: &PathBuf| {
+        let of = std::fs::metadata(path).ok();
+        (path.clone(), of.map(|of| (of.len(), of.modified().ok())))
+    };
+    // A folder that cannot be read has none.
+    let files = others.iter().flat_map(|path| {
+        let path = std::slice::from_ref(path);
+        files_of(path).unwrap_or_default()
+    });
+    let program = program.to_path_buf();
+    std::iter::once(program)
+        .chain(files)
+        .map(|path| look(&path))
+        .collect()
+}
+
 /// A problem with a file, as one line.
 pub fn told(path: &Path, problem: &io::Error) -> String {
     format!("{}: {problem}", path.display())
@@ -97,9 +182,7 @@ pub struct Record {
 impl Record {
     /// A recording of this program into a file that is not there yet.
     pub fn of(project: &Project, to: &Path) -> Result<Record, String> {
-        let name = &project.program().name;
-        let program = recorded(project.text())
-            .ok_or_else(|| format!("{name}: a string of the program has a line ;; @ in it"))?;
+        let program = as_recorded(project)?;
         if to.exists() {
             return Err(format!("{}: there is a file already", to.display()));
         }
@@ -111,16 +194,28 @@ impl Record {
     }
 
     /// Writes down what is told, as far as it belongs in a recording: the program, in a file that was
-    /// not there before, and each line that was taken, at once, so that all of them are there however
-    /// the performance ends. A program that gives no tick leaves no file.
+    /// not there before, and each line that was taken and each version that came after the first, at
+    /// once, so that all of them are there however the performance ends. A program that gives no tick
+    /// leaves no file.
     pub fn hear(&mut self, of: &Told) -> Result<(), String> {
         self.write(of).map_err(|e| told(&self.to, &e))
     }
 
     fn write(&mut self, of: &Told) -> io::Result<()> {
-        if !matches!(of, Told::Took { .. } | Told::Tick { .. }) {
-            return Ok(());
-        }
+        let behind = match of {
+            Told::Took { at, line } => script_line(*at, line).unwrap_or_default() + "\n",
+            Told::Swapped {
+                from,
+                text,
+                confirm,
+                ..
+            } => {
+                let text = recorded(text).ok_or_else(|| io::Error::other(NOT_RECORDED))?;
+                format!("{}\n{text}", swap_line(*from as u64 - 1, *confirm))
+            }
+            Told::Tick { .. } => String::new(),
+            _ => return Ok(()),
+        };
         let file = match &mut self.file {
             Some(file) => file,
             none => {
@@ -129,10 +224,15 @@ impl Record {
                 none.insert(file)
             }
         };
-        if let Told::Took { at, line } = of {
-            let line = script_line(*at, line).unwrap_or_default() + "\n";
-            file.write_all(line.as_bytes())?;
-        }
-        Ok(())
+        file.write_all(behind.as_bytes())
     }
+}
+
+/// Why a program cannot stand in a recording.
+const NOT_RECORDED: &str = "a string of the program has a line ;; @ in it";
+
+/// The program as it stands in a recording, or why it cannot.
+pub fn as_recorded(project: &Project) -> Result<String, String> {
+    let name = &project.program().name;
+    recorded(project.text()).ok_or_else(|| format!("{name}: {NOT_RECORDED}"))
 }
