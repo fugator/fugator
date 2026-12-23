@@ -197,9 +197,10 @@ rasters that it reads or is lifted over (GPU-11, GPU-13), the length of a list, 
 an enum with what stands for the payloads of the others, and what comes of a time. All texels are of one
 tick, so what they read of a port, a Control or a trigger and how many events there are come from outside
 as well (`src/compute/port.rs`), and so does what a `random` mixes before its salts: the seed, the call
-site and the tick (RAND-04). So the kernel stays the same from tick to tick while the program does; only a
-`prev` in the delegate, which gives its start value in the first tick (PREV-06), makes a second one, which
-a device has to compile.
+site and the tick (RAND-04). A reader that no texel needs has read nothing: a start value in it stops
+nothing there and is written down nowhere, so the kernel says as well which readers a texel needed. So
+the kernel stays the same from tick to tick while the program does; only a `prev` in the delegate, which
+gives its start value in the first tick (PREV-06), makes a second one, which a device has to compile.
 
 The elements of a pool are the texels of a raster of one row, one for each filled place, and what the
 binders and `:index` give lies in rasters from outside. The body may have state (GPU-63), and that lies
@@ -227,8 +228,9 @@ without one it computes:
   pool, and there at a swap that asks more of a second `for-each` than whether it had elements: where
   its body has an `if`, to which branches they came, and where the pool goes over to the CPU, which ones
   they were; at a `hash` of a keyword that stands in the text, while the kernel gets one from a cell
-  or elsewhere that stands there no more since a swap; and at an `:init` of a reader there that is not
-  the same in all texels, where without a device the engine stops for `NR-74`;
+  or elsewhere that stands there no more since a swap; and where a texel needs a reader of a port with
+  an `:init` that the engine does not know to be the same in all of them, whether it is or not: where it
+  is not, it stops for `NR-74` without a device;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
   bodies of calls, so also where a `defop` calls itself, which a delegate reaches only through a name
   outside it (#449), at more than 32 loops in one another, at values from outside whose types have too
@@ -311,8 +313,8 @@ Every other program it stops at. In this order:
 6. A program of which it lacks no part is checked. It stops where no rule says what the checker
    reports, which only the code of the model says, or where the code of the model says something
    else than a rule (the files of `src/scope/` and `src/check/` list the places):
-   - `number of findings`: whether there are two findings of a type or one, or whether one follows
-     from another (#342);
+   - `number of findings`: whether there are two findings of a type or one, whether one follows from
+     another, or which ones are given beside a form of which the model is not sure (#342);
    - `types beside an unknown part`: what a type is that only its meeting with an unknown part would
      fix, such as that of a parameter which is called with a `_` and with a `true`. The engine
      checks such a program twice, once as if that type were unknown itself and once as if the
@@ -384,8 +386,8 @@ Every other program it stops at. In this order:
      `ß`, or one whose own partner is another letter, such as `µ`, or where it is both in one, such
      as `ǅ`, or a sign or a number that looks like a letter (#454);
    - `findings on names`: how many findings a name bound more than twice gives, which binding a
-     use of a name bound twice means, and whether anything is checked in a form not written as
-     one (#357);
+     use of a name bound twice means, such as whether the salt of a `random` reads the place
+     through it (RAND-08), and whether anything is checked in a form not written as one (#357);
    - `type at a port`: what a port reads has the type of the port (PORT-17), but the model of
      `spec-commit` does not know it when it checks, so it finds an error only where a tick
      computes it, or not at all. The engine stops where the types of the ports would show an error
@@ -423,7 +425,9 @@ Every other program it stops at. In this order:
      than RASTER-14 says; a `defop` that a GPU body names without calling it, which the model does
      not follow (GPU-37, GPU-41); a name from outside with a `fn` in its expression, whose body the
      model takes for one that the GPU body calls; and a string from outside where another type is
-     expected, for which the model gives only that finding (GPU-41). Also a value on the GPU as a
+     expected, for which the model gives only that finding (GPU-41). Also a `random` in a delegate
+     whose salts read the place only in what a `|>` gives it, where the model misses that and
+     reports `E-ZUFALL-01` (RAND-08, DEFOP-31). Also a value on the GPU as a
      condition, as what a `match` goes over or as a number of elements in a `defop` that a GPU body
      calls: by GPU-07 it decides about a texel there, and the model looks for it as on the top
      level. Also a method of an interface in a `defop` that gets a raster, as only the types say
@@ -462,8 +466,10 @@ Every other program it stops at. In this order:
    in 64 bits (#452); and for `fault of the model` at an `(entered?)` in the key of a `for-each`
    that is asked for the first time after the first tick, where ENTER-03 makes it true in the first
    tick alone and the model says true there, at an effect or a `when` in what gives `filter` its
-   function, which COLL-30 forbids and the model lets pass, and at a name that nothing binds under
-   `:init` in the head of an island, which the model overlooks (#471).
+   function, which COLL-30 forbids and the model lets pass, at a name that nothing binds under
+   `:init` in the head of an island, which the model overlooks, and where the elements of a
+   `for-each` have different start values at one reader: the question NR-74 stands there, too, but
+   the model lets each element have its own (#471).
 
 Islands, ports, sources, time and ids add the boxes of their chapters, each a place where the model
 is not determined: `signatures`, `outputs`, `emit-hint`, `builtin-targets` and `effect-purity` at

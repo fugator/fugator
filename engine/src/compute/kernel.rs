@@ -28,7 +28,7 @@ use super::literal::literal;
 use super::loops::{Fact, Making, OverNothing};
 use super::outside::Type;
 use super::pooled::{Elements, State};
-use super::port::{self, Start};
+use super::port::{self, Reader};
 use super::{Task, Walk, collections, operators, time};
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Raster};
@@ -86,7 +86,7 @@ pub(super) struct Ready {
     pub(super) rasters: Vec<Raster>,
     /// The keywords in it that do not stand in the text, whose numbers come behind those of its nodes.
     pub(super) strangers: Vec<Rc<str>>,
-    pub(super) starts: Vec<Start>,
+    pub(super) readers: Vec<Reader>,
     /// How many steps a texel makes at most.
     made: u64,
 }
@@ -211,8 +211,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     /// the field that is read.
     names: BTreeMap<(usize, usize, usize, &'t str), Held>,
     pub(super) needs: Vec<Task>,
-    /// The start values of ports that the texels read.
-    pub(super) starts: Vec<Start>,
+    /// The readers of ports, each behind those in its `:init`.
+    pub(super) readers: Vec<Reader>,
     /// How many parts it has looked at ([`MOST_PARTS`]).
     parts: usize,
     /// Where its texels are the elements of a pool: which ones, and what of their state it reads.
@@ -346,7 +346,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             looks_up: false,
             names: BTreeMap::new(),
             needs: Vec::new(),
-            starts: Vec::new(),
+            readers: Vec::new(),
             parts: 0,
             elements: None,
         }
@@ -396,12 +396,25 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             step.renumber(&place);
             steps.push(step);
         }
+        let mut kernel = Kernel { steps };
+        let mut readers = self.readers;
+        if !readers.is_empty() {
+            let always = kernel.always_needed();
+            for reader in &mut readers {
+                let mark = place[reader.mark];
+                reader.always = always[mark];
+                if !reader.always {
+                    let gives = Vec::new();
+                    kernel.notes(Note { mark, gives });
+                }
+            }
+        }
         Ok(Ready {
-            kernel: Kernel { steps },
+            kernel,
             values: self.outside,
             rasters: self.rasters,
             strangers: self.strangers,
-            starts: self.starts,
+            readers,
             made: self.made,
         })
     }
@@ -984,7 +997,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.made(at, *maker, &args)?
             }
             Role::Read(read) => self.read_a_port(at, *read)?,
-            Role::Fired(Some(read)) => self.fired(*read)?,
+            Role::Fired(Some(read)) => self.fired(at, *read)?,
             Role::Count(of) => {
                 let events = self.given((body, *of));
                 self.computed_before(&[events], &mut |_, args| port::count(args[0]))?

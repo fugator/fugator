@@ -169,13 +169,55 @@ fn a_start_value_is_known_after_a_kernel() {
         let mut device = StepByStep::default();
         let with = run_on(&program, &recording, &mut device);
         assert!(!device.kernels.is_empty(), "{text}");
-        // All texels compute the reader, so a kernel has read it where no texel needed it.
-        if !reader[0].starts_with("(if") {
-            assert_eq!(shown(&with), shown(&without), "{text}");
-        }
+        assert_eq!(shown(&with), shown(&without), "{text}");
         stops += usize::from(matches!(with, Outcome::Stop { .. }));
     }
     assert!(stops > 0, "some of the start values change");
+}
+
+/// IF-02: a reader that no texel and no element needs has read nothing, wherever it stands in a GPU
+/// body: a swap that brings another start value there does not stop the engine. Where one needs it,
+/// it does (NR-74).
+#[test]
+fn what_no_texel_needs_is_not_read() {
+    let defined = "(defenum E (A) (B)) (defop g [(k Int)] -> Int k)
+                     (defop f [(k Int)] -> Int (fold k (range ROUNDS) (fn [a j] (port i n))))";
+    for body in [
+        "(generate (vox 2 1 1) (fn [p] (if (< p.px.x BELOW) 1 (port i n))))",
+        "(generate (vox 2 1 1) (fn [p] (match (if (< p.px.x BELOW) (A) (B)) ((A) 1) ((B) (port i n)))))",
+        "(generate (vox 2 1 1) (fn [p] (fold 1 (range ROUNDS) (fn [a j] (port i n)))))",
+        "(generate (vox 2 1 1) (fn [p] (iterate 1 ROUNDS (fn [a j] (port i n)))))",
+        "(f (generate (vox 2 1 1) (fn [p] p.px.x)))",
+        "(for-each [x (pool Int :capacity 2 :init (fn [k] k))] (g (if (< x BELOW) x (port i n))))",
+    ] {
+        let outcome = |needed: bool| {
+            let (below, rounds) = if needed { ("0", "2") } else { ("9", "0") };
+            let version = |start: usize| {
+                let text = format!(
+                    "(defisland i :tick 60 :out [(n Int :init {start})]
+                       (let [u (+ (prev u 0) 1) a (if (< 9 u) (do (send u -> n) 1) 0)] a))
+                     {defined}
+                     {body}"
+                );
+                text.replace("BELOW", below).replace("ROUNDS", rounds)
+            };
+            let text = format!("{}\n;; === swap 2\n{}", version(1), version(2));
+            let recording = Recording::ticks(4);
+            let mut device = StepByStep::default();
+            let with = run_on(&Program::new(&text), &recording, &mut device);
+            assert!(!device.kernels.is_empty(), "{text}");
+            let without = run(&Program::new(&text), &recording);
+            assert_eq!(shown(&with), shown(&without), "{text}");
+            with
+        };
+        let of_none = outcome(false);
+        assert!(
+            matches!(of_none, Outcome::Values { .. }),
+            "{body}: {of_none:?}"
+        );
+        let of_all = outcome(true);
+        assert!(matches!(of_all, Outcome::Stop { .. }), "{body}: {of_all:?}");
+    }
 }
 
 /// A step takes only values of steps before it, and the last one says what the kernel gives.

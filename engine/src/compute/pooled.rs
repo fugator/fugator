@@ -611,7 +611,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// One more mark. It stands before every loop.
-    fn mark(&mut self) -> Result<usize, &'static str> {
+    pub(super) fn mark(&mut self) -> Result<usize, &'static str> {
         let round = std::mem::take(&mut self.round);
         let mark = self.push(Step::Mark);
         self.round = round;

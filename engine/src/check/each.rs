@@ -184,16 +184,17 @@ impl Checker<'_, '_> {
             .collect()
     }
 
-    /// The last expression in the body of each `for-each` over a pool, and of those over anything that
-    /// have no type as a port or a Control that stands in them has none here.
+    /// The last expression in the body of each `for-each` over a pool, and those of any that have no
+    /// type here but by what a port or a Control gives.
     pub(super) fn bodies_over_pools(&mut self) -> (HashSet<usize>, HashSet<usize>) {
         let (mut over_pools, mut untyped) = (HashSet::new(), HashSet::new());
+        let read = self.what_readers_give();
         for role in &self.scoped.roles {
             let Role::ForEach { pairs, body, .. } = role else {
                 continue;
             };
             let last = *body.last().expect("a body has an expression");
-            if self.is_untyped_by_a_reader(last) {
+            if read.contains(&last) {
                 untyped.insert(last);
             }
             let first = self.known[pairs[0].1].given.any_type();

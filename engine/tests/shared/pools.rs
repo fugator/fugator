@@ -237,7 +237,7 @@ const HEARD: &[&str] = &[
     "(every-when (< x (control c)) (int-of (+ (port i late :init 3) i)))",
     "(if (< x (control c)) (kept i) (int-of (port i late)))",
     "(prev (int-of (port i late)) i)",
-    "(fold x (range 3) (fn [a k] (+ a (* (control c) (float k)))))",
+    "(fold x (range 3) (fn [a k] (float-of (+ a (* (control c) (float k))))))",
 ];
 
 /// Every program whose elements read that. Each has a script.

@@ -158,6 +158,7 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<bool, &'static str> {
         let mut generated = self.generated.remove(&at).unwrap_or_default();
         generated.rasters.resize(active.len(), None);
+        self.cells.lifted.insert(at);
         let of = Texelwise::Lifted { defop, args };
         let done = self.all_of(at, of, active, &mut generated)?;
         self.generated.insert(at, generated);
@@ -283,14 +284,12 @@ impl<'t> Walk<'t, '_, '_> {
         ready: &Ready,
         size: Extent,
     ) -> Result<Raster, &'static str> {
-        let [texels] = &self.all_of_the_device(ready, size)?[..] else {
-            unreachable!("a texel has one value")
-        };
-        Ok(Raster::new(size, Rc::clone(texels)))
+        let texels = self.all_of_the_device(ready, size)?;
+        Ok(Raster::new(size, Rc::clone(&texels[0])))
     }
 
     /// What the device computes with the kernel for a raster of this size: the texels, for each value
-    /// that the kernel gives.
+    /// that the kernel gives and then for its notes.
     pub(super) fn all_of_the_device(
         &mut self,
         ready: &Ready,
@@ -298,7 +297,6 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Vec<Rc<Data>>, &'static str> {
         // They are counted already.
         self.more_on_the_device(ready, size.texels() as usize)?;
-        self.begin_starts(&ready.starts)?;
         let rasters = ready.rasters.iter().map(|of| kernel::Raster {
             sides: of.size.sides(),
             texels: of.texels.slice(),
@@ -321,7 +319,9 @@ impl<'t> Walk<'t, '_, '_> {
                 Texels::Bool(texels) => Data::Bool(texels),
             })
         });
-        Ok(texels.collect())
+        let texels: Vec<Rc<Data>> = texels.collect();
+        self.read_in(&ready.readers, &texels)?;
+        Ok(texels)
     }
 
     /// Counts the texels of a raster that is computed next.

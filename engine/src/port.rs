@@ -45,6 +45,21 @@ pub(crate) const MOST_LETTERS: usize = 1 << 20;
 /// of an island, show an error: the model does not see them yet (#356).
 pub(crate) const TYPE_AT_A_PORT: &str = "type at a port";
 
+/// Which calls of operators lead to a reader, from the inside out, and whether it stands in the body of
+/// a `for-each`.
+#[derive(Clone, Default)]
+pub(crate) struct Route {
+    pub(crate) calls: Vec<usize>,
+    in_an_element: bool,
+}
+
+impl Route {
+    /// It leads through the code of this node.
+    pub(crate) fn passes(&mut self, code: &Role) {
+        self.in_an_element |= matches!(code, Role::ForEach { .. });
+    }
+}
+
 /// The type of the values of a port, as far as the engine knows it (PORT-17).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Element {
@@ -695,21 +710,23 @@ impl Turn<'_> {
 
     /// What a start value is when a reader reads it later than at first, no rule says. The reader is
     /// found by the calls of operators that lead to it and then by its place in the program
-    /// (DEFOP-03).
+    /// (DEFOP-03). Whether each element of a `for-each` has one of its own, no rule says either, and
+    /// the model takes it so (#471).
     pub(crate) fn begin(
         &mut self,
         scoped: &Scoped,
-        (calls, read): (Vec<usize>, &Read),
+        (route, read): (Route, &Read),
         start: &Column,
     ) -> Result<(), &'static str> {
         self.starts_with(scoped, read, start)?;
-        let first = self.post.starts.entry((self.owner, calls, read.node));
+        let first = self.post.starts.entry((self.owner, route.calls, read.node));
         let lanes = (0..start.active.len()).filter(|&lane| start.active[lane]);
         let mut values = lanes.map(|lane| start.value(lane));
         let one = values.next().expect("a lane reads it");
         let first = first.or_insert(one.clone());
         match one == *first && values.all(|value| value == *first) {
             true => Ok(()),
+            false if route.in_an_element => Err(FAULT),
             false => Err(START_CHANGES),
         }
     }

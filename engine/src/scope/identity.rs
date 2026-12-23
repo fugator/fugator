@@ -6,7 +6,11 @@
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use super::{CORE_FORMS, FN_FINDINGS, MANY_FINDINGS, RECORD_FINDINGS, Role, Scoped, Walk, finding};
+use super::names::NAMES;
+use super::{
+    CORE_FORMS, FN_FINDINGS, GPU_BODIES, MANY_FINDINGS, RECORD_FINDINGS, Role, Scoped, Walk,
+    finding,
+};
 use crate::identity::Maker;
 use crate::module::{self, Modules};
 use crate::part::FAULT;
@@ -99,50 +103,112 @@ fn without_a_place(tree: &Tree<'_>, scoped: &mut Scoped) {
     let mut uses: Vec<(usize, usize)> = Vec::new();
     uses.extend(scoped.uses.iter().map(|used| (used.node, used.binding)));
     uses.sort_unstable();
+    let mut salts = Salts {
+        scoped,
+        uses,
+        looked_at: 0,
+    };
     let roles = scoped.roles.iter().enumerate();
     let random = roles.filter(|(_, role)| matches!(role, Role::Make(Maker::Random)));
     let random: Vec<usize> = random.map(|(id, _)| id).collect();
     let mut found = BTreeSet::new();
-    let mut looked_at = 0;
+    let (mut open, mut unstated) = (false, None);
     for &delegate in scoped.delegates.keys() {
-        let Role::Fn { params, .. } = &scoped.roles[delegate] else {
-            continue;
-        };
-        let inside = delegate..scoped.ends[delegate];
         for &id in scoped.of_those_in(&random, delegate) {
-            let (mut place, mut unsure) = (false, false);
-            let mut seen = HashSet::new();
-            let mut todo = vec![id];
-            while let Some(node) = todo.pop() {
-                let first = uses.partition_point(|&(used, _)| used < node);
-                let read = uses[first..].iter();
-                for &(_, binding) in read.take_while(|&&(used, _)| used < scoped.ends[node]) {
-                    looked_at += 1;
-                    let of = &scoped.bindings[binding];
-                    if of.form() == delegate {
-                        place |= params.first() == Some(&of.name);
-                    } else if inside.contains(&of.form()) && seen.insert(binding) {
-                        match scoped.roles[of.form()].is_let() {
-                            true => todo.push(of.expression),
-                            false => unsure = true,
-                        }
-                    }
+            let Item::Seq { children, .. } = &tree.nodes()[id].item else {
+                unreachable!("it is a call")
+            };
+            let read = salts.read(delegate, &children[1..]);
+            // The model reads the call without the value that a chain gives it (DEFOP-31).
+            if tree.nodes()[id].chain().is_some() && salts.read(delegate, &children[2..]) != read {
+                unstated.get_or_insert(GPU_BODIES);
+            }
+            match read {
+                Salt::Place => {}
+                Salt::Other => {
+                    found.insert(id);
                 }
-                if looked_at > MOST_READ {
-                    scoped.unstated.get_or_insert(MANY_FINDINGS);
-                    return;
+                Salt::Unsure => open = true,
+                Salt::Twice => {
+                    unstated.get_or_insert(NAMES);
                 }
             }
-            if !place && unsure {
-                scoped.open.get_or_insert(SALT_READS);
-            } else if !place {
-                found.insert(id);
+            if salts.looked_at > MOST_READ {
+                scoped.unstated.get_or_insert(MANY_FINDINGS);
+                return;
             }
         }
+    }
+    if open {
+        scoped.open.get_or_insert(SALT_READS);
+    }
+    if let Some(reason) = unstated {
+        scoped.unstated.get_or_insert(reason);
     }
     let line = |id: usize| tree.nodes()[id].line;
     let found = found.into_iter().map(|id| finding("E-ZUFALL-01", line(id)));
     scoped.repeated.extend(found);
+}
+
+/// What the salts of a `random` in the delegate of a `generate` read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Salt {
+    /// The place of the texel.
+    Place,
+    /// Nothing that says which texel it is.
+    Other,
+    /// A name of which nobody says whether it does ([`SALT_READS`]).
+    Unsure,
+    /// A name that a `let` there binds twice: no rule says which one (LET-02).
+    Twice,
+}
+
+/// What looks for that.
+struct Salts<'s> {
+    scoped: &'s Scoped,
+    /// The uses of names, each with its binding, in the order of their nodes.
+    uses: Vec<(usize, usize)>,
+    /// How many of them it has looked at.
+    looked_at: usize,
+}
+
+impl Salts<'_> {
+    fn read(&mut self, delegate: usize, salts: &[usize]) -> Salt {
+        let scoped = self.scoped;
+        let Role::Fn { params, .. } = &scoped.roles[delegate] else {
+            return Salt::Place;
+        };
+        let inside = delegate..scoped.ends[delegate];
+        let (mut place, mut unsure, mut twice) = (false, false, false);
+        let mut seen = HashSet::new();
+        let mut todo = salts.to_vec();
+        while let Some(node) = todo.pop() {
+            let first = self.uses.partition_point(|&(used, _)| used < node);
+            let read = self.uses[first..].iter();
+            for &(_, binding) in read.take_while(|&&(used, _)| used < scoped.ends[node]) {
+                self.looked_at += 1;
+                let of = &scoped.bindings[binding];
+                if of.form() == delegate {
+                    place |= params.first() == Some(&of.name);
+                } else if inside.contains(&of.form()) && seen.insert(binding) {
+                    match scoped.roles[of.form()].is_let() {
+                        true if of.twice.is_some() => twice = true,
+                        true => todo.push(of.expression),
+                        false => unsure = true,
+                    }
+                }
+            }
+            if self.looked_at > MOST_READ {
+                break;
+            }
+        }
+        match () {
+            _ if place => Salt::Place,
+            _ if twice => Salt::Twice,
+            _ if unsure => Salt::Unsure,
+            _ => Salt::Other,
+        }
+    }
 }
 
 /// The call site of each call of `random`, `new-id` and an operator of the program, as a text

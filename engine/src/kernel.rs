@@ -290,6 +290,37 @@ impl Kernel {
         used
     }
 
+    /// The steps outside its loops that every texel needs, whatever the values are.
+    pub(crate) fn always_needed(&self) -> Vec<bool> {
+        let last = self.steps.len() - 1;
+        let mut always = vec![false; self.steps.len()];
+        always[last] = true;
+        // A loop can make no round.
+        let mut in_a_round = vec![false; self.steps.len()];
+        for of in self.loops() {
+            in_a_round[of.begin + 1..of.next].fill(true);
+        }
+        for (step, needs) in self.needs().iter().enumerate().take(last).rev() {
+            let by_all = |need: &Need| {
+                let in_a_round = match self.steps[need.by] {
+                    Step::Next(begin, _) => begin != step,
+                    _ => false,
+                };
+                need.under.is_none() && always[need.by] && !in_a_round
+            };
+            always[step] = !in_a_round[step] && needs.iter().any(by_all);
+        }
+        always
+    }
+
+    /// Adds a note.
+    pub(crate) fn notes(&mut self, note: Note) {
+        match self.steps.last_mut() {
+            Some(Step::Give(_, notes)) => notes.push(note),
+            _ => unreachable!("a kernel ends with what it gives"),
+        }
+    }
+
     /// The same where the last step needs these as well.
     fn needs_with(&self, more: &[usize]) -> Vec<Vec<Need>> {
         let mut needs = vec![Vec::new(); self.steps.len()];

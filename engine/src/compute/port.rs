@@ -1,25 +1,34 @@
 //! Readers of ports, `count` over events (`61-ports`) and `fired?` (`72-sources`).
 
+use std::rc::Rc;
+
 use super::cells::Key;
 use super::held::{Held, What};
 use super::instances::TOP;
 use super::kernel::{Around, At, Builder, Caller};
+use super::outside::Type;
 use super::{Task, Walk};
 use crate::Value;
 use crate::column::{Column, Data};
-use crate::kernel::Scalar;
-use crate::port::Read;
+use crate::port::{Read, Route};
 use crate::scope::Role;
 
 /// The reason to stop where a tick reads more events than an `Int` counts.
 const MANY_EVENTS: &str = "more events than an Int counts";
 
-/// A start value that a reader in a kernel reads.
-pub(super) struct Start {
-    /// The calls that lead to the reader, as [`Walk::calls_to`].
-    calls: Vec<usize>,
+/// A reader in a kernel. The kernel computes it for every texel, also where none of them needs it, and
+/// there the CPU would neither read nor stop.
+pub(super) struct Reader {
+    route: Route,
     read: usize,
-    value: Column,
+    /// The start value where the tick reads that, or the reason to stop; none where a message is there.
+    start: Option<Result<Column, &'static str>>,
+    /// The marks of the readers in its `:init`.
+    behind: Vec<usize>,
+    /// The mark that each texel needs which needs the reader.
+    pub(super) mark: usize,
+    /// Whether every texel does; else a note of the kernel says which ones.
+    pub(super) always: bool,
 }
 
 impl Walk<'_, '_, '_> {
@@ -74,8 +83,8 @@ impl Walk<'_, '_, '_> {
                     false => of.over(&vec![0; active.len()]),
                 };
                 let start = Column { active, ..start };
-                let calls = self.calls_to(instance);
-                self.turn.begin(self.scoped, (calls, read), &start)?;
+                let route = self.route_to(instance, Route::default());
+                self.turn.begin(self.scoped, (route, read), &start)?;
                 start
             }
         };
@@ -99,13 +108,41 @@ impl Walk<'_, '_, '_> {
         Ok(Column::new(count(&self.computed(of).data)?, active))
     }
 
-    /// Takes down the start values that a kernel reads. All its texels compute the reader, so it
-    /// is one more where none of them needed it.
-    pub(super) fn begin_starts(&mut self, starts: &[Start]) -> Result<(), &'static str> {
-        for start in starts {
-            let read = &self.scoped.outside.reads[start.read];
-            let reader = (start.calls.clone(), read);
-            self.turn.begin(self.scoped, reader, &start.value)?;
+    /// Does what the CPU does at the readers in a kernel, once it has computed these values: only at
+    /// those which a texel needs.
+    pub(super) fn read_in(
+        &mut self,
+        readers: &[Reader],
+        texels: &[Rc<Data>],
+    ) -> Result<(), &'static str> {
+        // The notes of the readers come last.
+        let notes = readers.iter().filter(|reader| !reader.always).count();
+        let mut notes = texels[texels.len() - notes..].iter();
+        let mut needed = Vec::new();
+        for reader in readers {
+            let is_needed = reader.always || {
+                let Data::Bool(of) = &**notes.next().expect("the kernel gives it") else {
+                    unreachable!("a note says whether a texel needs it")
+                };
+                of.contains(&true)
+            };
+            if is_needed {
+                needed.push(reader.mark);
+            }
+        }
+        // A reader comes behind those that its start value reads.
+        for reader in readers.iter().rev() {
+            if !needed.contains(&reader.mark) {
+                continue;
+            }
+            let Some(start) = &reader.start else {
+                continue;
+            };
+            let start = start.as_ref().map_err(|&reason| reason)?;
+            needed.extend(&reader.behind);
+            let read = &self.scoped.outside.reads[reader.read];
+            self.turn
+                .begin(self.scoped, (reader.route.clone(), read), start)?;
         }
         Ok(())
     }
@@ -123,71 +160,105 @@ pub(super) fn count(of: &Data) -> Result<Data, &'static str> {
 
 /// All texels are of one tick, so what a reader in a kernel reads comes from outside.
 impl Builder<'_, '_, '_, '_> {
-    /// What the tick reads there, none where that is the start value.
-    fn arrived(&self, read: &Read) -> Result<Option<Column>, &'static str> {
-        let walk = self.walk;
-        walk.turn.read(walk.tree, walk.scoped, read, &[true])
-    }
-
-    pub(super) fn read_a_port(
-        &mut self,
-        (body, node): At,
-        read: usize,
-    ) -> Result<Held, &'static str> {
+    pub(super) fn read_a_port(&mut self, at: At, read: usize) -> Result<Held, &'static str> {
+        let (body, node) = at;
         let walk = self.walk;
         let of = &walk.scoped.outside.reads[read];
-        if let Some(there) = self.arrived(of)? {
-            return self.held_outside(&there.data, 0, self.type_of(node));
+        let init = of.init.map(|init| self.given((body, init)));
+        let (there, start) = match walk.turn.read(walk.tree, walk.scoped, of, &[true]) {
+            Ok(Some(there)) => (Some(there.data), None),
+            Err(reason) => (None, Some(Err(reason))),
+            Ok(None) => match self.start_of(of, init.as_ref()) {
+                Ok(None) => return Ok(What::Unknown.into()),
+                Ok(Some(start)) => (Some(start.data.clone()), Some(Ok(start))),
+                Err(reason) => (None, Some(Err(reason))),
+            },
+        };
+        let there = match (there, &start) {
+            (Some(there), _) => there,
+            // Any value, for the texels that do not need it.
+            (None, Some(Err(reason))) => self.any_at(node, of)?.ok_or(*reason)?,
+            (None, _) => unreachable!("there is a value or a reason"),
+        };
+        let held = self.held_outside(&there, 0, self.type_of(node))?;
+        // Whether there are events or none, the kernel is the same.
+        if of.events && start.is_none() {
+            return Ok(held);
         }
-        let start = match of.init {
-            Some(init) => {
-                let held = self.given((body, init));
-                match self.alike(&held)? {
-                    Some(start) => start,
-                    None => return Ok(What::Unknown.into()),
-                }
-            }
+        let mark = self.mark()?;
+        self.readers.push(Reader {
+            route: self.route_to(body),
+            read,
+            start,
+            behind: init.map_or(Vec::new(), |init| self.marks_behind(&init)),
+            mark,
+            always: false,
+        });
+        self.with(held, [mark])
+    }
+
+    /// The start value of a reader, or why there is none that a kernel can read; none where something
+    /// must be computed before.
+    fn start_of(
+        &mut self,
+        read: &Read,
+        init: Option<&Held>,
+    ) -> Result<Option<Column>, &'static str> {
+        let walk = self.walk;
+        let start = match init {
+            Some(init) => self.alike(init)?,
             None => {
-                let start = of.start(walk.scoped, TOP);
+                let start = read.start(walk.scoped, TOP);
                 let there = walk.column(start).filter(|column| column.active[0]);
-                let Some(there) = there else {
+                if there.is_none() {
                     let active = vec![true];
                     self.needs.push(Task { at: start, active });
-                    return Ok(What::Unknown.into());
-                };
-                there.data.clone()
+                }
+                there.map(|there| there.data.clone())
             }
         };
-        let value = Column::new(start, vec![true]);
-        walk.turn.starts_with(walk.scoped, of, &value)?;
-        let held = self.held_outside(&value.data, 0, self.type_of(node))?;
-        let calls = self.calls_to(body);
-        self.starts.push(Start { calls, read, value });
-        Ok(held)
+        let start = start.map(|start| Column::new(start, vec![true]));
+        if let Some(start) = &start {
+            walk.turn.starts_with(walk.scoped, read, start)?;
+        }
+        Ok(start)
     }
 
-    pub(super) fn fired(&mut self, read: usize) -> Result<Held, &'static str> {
-        let there = self.arrived(&self.walk.scoped.outside.reads[read])?;
-        let Some(Data::Events(events)) = there.map(|there| there.data) else {
-            unreachable!("a trigger gives events")
-        };
-        self.outside(Scalar::Bool(!events[0].is_empty()))
+    /// Any value that this reader can give, as a column of one lane; none where its type says none.
+    fn any_at(&mut self, node: usize, read: &Read) -> Result<Option<Data>, &'static str> {
+        match self.type_of(node) {
+            _ if read.events => Ok(Some(Data::Events(vec![Vec::new()]))),
+            Type::Of(of) => self.anything(of, 0),
+            _ => Ok(None),
+        }
     }
 
-    /// The calls of operators that lead to this body, as [`Walk::calls_to`].
-    fn calls_to(&self, mut body: usize) -> Vec<usize> {
-        let mut calls = Vec::new();
-        let is_a_call = |call: usize| matches!(self.walk.scoped.roles[call], Role::Call { .. });
+    pub(super) fn fired(&mut self, at: At, read: usize) -> Result<Held, &'static str> {
+        let events = self.read_a_port(at, read)?;
+        self.computed_before(&[events], &mut |_, args| {
+            let Data::Events(events) = args[0] else {
+                unreachable!("a trigger gives events")
+            };
+            Ok(Data::Bool(vec![!events[0].is_empty()]))
+        })
+    }
+
+    /// The way to this body, as [`Walk::route_to`].
+    fn route_to(&self, mut body: usize) -> Route {
+        let mut route = Route::default();
+        let roles = &self.walk.scoped.roles;
+        let is_a_call = |call: usize| matches!(roles[call], Role::Call { .. });
         loop {
             let of = &self.bodies[body];
+            route.passes(&roles[of.code.start]);
             let instance = match (of.call, of.around) {
                 (Some(Caller::Body((caller, call))), _) if is_a_call(call) => {
-                    calls.push(call);
+                    route.calls.push(call);
                     body = caller;
                     continue;
                 }
                 (Some(Caller::Outside((instance, call))), _) => {
-                    calls.push(call);
+                    route.calls.push(call);
                     instance
                 }
                 (_, Around::Body(around)) => {
@@ -196,8 +267,7 @@ impl Builder<'_, '_, '_, '_> {
                 }
                 (_, Around::Outside(instance, _)) => instance,
             };
-            calls.extend(self.walk.calls_to(instance));
-            return calls;
+            return self.walk.route_to(instance, route);
         }
     }
 }

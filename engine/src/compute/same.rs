@@ -128,6 +128,35 @@ impl Builder<'_, '_, '_, '_> {
         Ok(Some(self.walk.data_of(held, &self.strangers, parts, 1)))
     }
 
+    /// The marks of all that was computed on the way to this value.
+    pub(super) fn marks_behind(&self, held: &Held) -> Vec<usize> {
+        let (mut todo, mut parts) = (Vec::new(), vec![held]);
+        while let Some(held) = parts.pop() {
+            todo.extend(held.step);
+            match &held.what {
+                What::Record(of) => parts.extend(&of.fields),
+                What::Case(of) => {
+                    todo.push(of.case);
+                    parts.extend(of.payloads.iter().flat_map(|(_, payload)| payload));
+                }
+                _ => {}
+            }
+        }
+        let (mut marks, mut met) = (Vec::new(), BTreeSet::new());
+        while let Some(step) = todo.pop() {
+            match self.steps.get(step) {
+                Some(of) if met.insert(step) => {
+                    if let Step::Mark = of {
+                        marks.push(step);
+                    }
+                    todo.extend(of.takes().into_iter().map(|(step, _)| step));
+                }
+                _ => {}
+            }
+        }
+        marks
+    }
+
     /// The size with these sides.
     pub(super) fn size(&mut self, body: usize, sides: &[usize]) -> Result<Held, &'static str> {
         let sides = sides.iter().map(|&side| self.given((body, side)));
