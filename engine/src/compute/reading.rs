@@ -14,6 +14,7 @@ use crate::check::NON_FINITE;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Raster};
 use crate::library::Vector;
+use crate::part::LIBRARY;
 use crate::reading::{Edge, Filter, Reading, between, mixed, texel, under};
 use crate::{Texels, Value};
 
@@ -273,27 +274,31 @@ fn filtered(raster: &Raster, texels: &[f32], (index, way): Corner, edge: Edge) -
 }
 
 /// The value of a program that lies on the GPU: a raster of no dimension with one texel (RASTER-33).
-/// Of a collection each element is one.
-pub(super) fn on_the_gpu(value: Value) -> Value {
+/// Of a collection each element is one. A vector or a colour would be a texel that the engine lacks.
+pub(super) fn on_the_gpu(value: Value) -> Result<Value, &'static str> {
     let texels = match value {
         Value::Int(of) => Texels::Int(vec![of]),
         Value::Float(of) => Texels::Float(vec![of]),
         Value::Bool(of) => Texels::Bool(vec![of]),
-        Value::List(of) => return Value::List(of.into_iter().map(on_the_gpu).collect()),
+        Value::Vector(_) => return Err(LIBRARY),
+        Value::List(of) => {
+            let of = of.into_iter().map(on_the_gpu);
+            return of.collect::<Result<_, _>>().map(Value::List);
+        }
         Value::Pool {
             places,
             on_the_gpu: lies_there,
         } => {
             let places = places.into_iter().map(|place| place.map(on_the_gpu));
-            return Value::Pool {
-                places: places.collect(),
+            return Ok(Value::Pool {
+                places: places.map(Option::transpose).collect::<Result<_, _>>()?,
                 on_the_gpu: lies_there,
-            };
+            });
         }
-        other => return other,
+        other => return Ok(other),
     };
-    Value::Raster {
+    Ok(Value::Raster {
         size: Vec::new(),
         texels,
-    }
+    })
 }

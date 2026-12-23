@@ -107,21 +107,23 @@ impl Walk<'_, '_, '_> {
         self.turn.fits(self.scoped, goal, value)?;
         let sent = |lane: usize| match from_the_gpu {
             true => on_the_gpu(value.value(lane)),
-            false => value.value(lane),
+            false => Ok(value.value(lane)),
         };
         let target = target_of(self.tree, id).unwrap_or_default();
         let places = self.places(at, active.len()).into_iter().enumerate();
         let acts = places.filter(|&(lane, _)| active[lane]);
-        let acts: Vec<Act> = acts
-            .map(|(lane, place)| Act {
+        let acts = acts.map(|(lane, place)| {
+            let effect = Effect {
+                target: target.to_string(),
+                value: sent(lane)?,
+            };
+            Ok(Act {
                 place,
                 goal,
-                effect: Effect {
-                    target: target.to_string(),
-                    value: sent(lane),
-                },
+                effect,
             })
-            .collect();
+        });
+        let acts: Vec<Act> = acts.collect::<Result<_, _>>()?;
         self.acts.extend(acts);
         Ok(self.compute_nothing(active))
     }

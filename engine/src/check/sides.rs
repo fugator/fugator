@@ -309,6 +309,10 @@ impl<'c, 't, 'a> Flow<'c, 't, 'a> {
         self.checker.types.name(of).is_some_and(wanted)
     }
 
+    fn is_a_vector(&self, node: usize) -> bool {
+        self.is_a(node, |name| matches!(name, Name::Vector(_)))
+    }
+
     /// Whether a value of a collection may come here: a list with others in it.
     fn is_a_list(&self, node: usize) -> bool {
         self.is_a(node, |name| matches!(name, Name::List))
@@ -605,12 +609,19 @@ impl<'c, 't, 'a> Flow<'c, 't, 'a> {
         match &scoped.roles[node] {
             Role::Body { .. }
             | Role::Fn { .. }
-            | Role::Name(_)
             | Role::List(_)
             | Role::Generate { .. }
             | Role::SizeOf(_)
             | Role::Prev { delay: None, .. } => None,
+            // A field of a vector or of a colour, and below whether two of them are equal.
+            Role::Name(used) if self.checker.is_a_path(node) => {
+                of_the_library(&[scoped.bindings[scoped.uses[*used].binding].expression])
+            }
+            Role::Name(_) => None,
             Role::Operator(Op::Library(_)) | Role::Vector { .. } | Role::Timed(_) => {
+                of_the_library(args)
+            }
+            Role::Operator(Op::Equal) if args.iter().any(|&arg| self.is_a_vector(arg)) => {
                 of_the_library(args)
             }
             Role::Operator(_) => None,

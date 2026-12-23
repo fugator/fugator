@@ -279,9 +279,10 @@ pub(crate) fn tick(
         let value = walk.computed((TOP, last)).value(0);
         match typed.on_the_gpu.contains(&last) {
             true => on_the_gpu(value),
-            false => value,
+            false => Ok(value),
         }
     });
+    let value = value.transpose()?;
     let effects = effect::in_order(std::mem::take(&mut walk.acts));
     walk.end();
     Ok((value, effects))

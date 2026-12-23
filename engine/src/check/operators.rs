@@ -333,7 +333,12 @@ impl Checker<'_, '_> {
                 FLOAT
             }
             _ if self.over_a_raster_or_hole(&call.args) => ANY,
-            What::PerComponent(_) => self.in_the_table(call, None),
+            What::PerComponent(_) => match call.args[..] {
+                [a, b] if [a.0, b.0].iter().all(|&of| self.types.vector(of).is_none()) => {
+                    self.ordered(call.node, a, b)
+                }
+                _ => self.in_the_table(call, None),
+            },
             What::Whole(head) => self.over_vectors(call, head),
             What::One(head) => self.of_one(call, head),
             What::Seconds => self.in_seconds(call),
@@ -505,16 +510,21 @@ impl Checker<'_, '_> {
         a: (Type, usize),
         b: (Type, usize),
     ) -> Type {
-        if [a, b]
-            .iter()
-            .any(|&(of, _)| self.types.vector(of).is_some())
-        {
+        let is_a_vector = |of: Type| self.types.vector(of).is_some();
+        // What is read of `p` has its type only where rasters have theirs, and there after this call.
+        let is_open = |of: Type| self.types_rasters() && self.types.is_plain(of);
+        if [a.0, b.0].iter().any(|&of| is_a_vector(of) || is_open(of)) {
             return self.computed(Call {
                 node: id,
                 what: What::PerComponent(head),
                 args: vec![a, b],
             });
         }
+        self.ordered(id, a, b)
+    }
+
+    /// Two values of one type that have `<`: the type of the smaller or larger one.
+    fn ordered(&mut self, id: usize, a: (Type, usize), b: (Type, usize)) -> Type {
         let Some(of) = self.alike(a, b) else {
             return match self.types.is_number(a.0) && self.types.is_number(b.0) {
                 true => a.0,

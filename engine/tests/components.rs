@@ -293,6 +293,12 @@ fn a_random_vector_is_a_random_number_for_each_component() {
                     let one = of(&format!("({head}{salt})"), &format!("a.{field}"));
                     assert_eq!(one, of(&format!("(random{salt} {k})"), "a"), "{head}{salt}");
                 }
+                // Among others under one name, which it counts with.
+                let of = |call: &str| values(&format!("(let [a (+ (random) {call} (random))] a)"));
+                let unit = (0..fields.len()).map(|of| if of == k { " 1.0" } else { " 0.0" });
+                let unit = format!("(vec{}{})", fields.len(), unit.collect::<String>());
+                let one = of(&format!("(dot ({head}{salt}) {unit})"));
+                assert_eq!(one, of(&format!("(random{salt} {k})")), "{head}{salt}");
             }
         }
     }

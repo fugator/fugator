@@ -40,12 +40,13 @@ and the model does not show them either.
 What the library says by `<` and `=`, `> >= <= min max clamp`, takes times as well (TIME-06). A vector
 and a colour are records of their components (LIB-30, LIB-32, LIB-42), so what computes over them per
 component runs over a column for each (LIB-33, LIB-34, LIB-43, COLL-71), and a colour holds its
-channels multiplied with its opacity (RASTER-53). Of the library it lacks what `Option` and lists bring,
-`noise2`, `noise3`, `fbm` and what `79-poses` has beside `cross`. `sin`, `exp`, `pow` and their like wait
-for the decision on their bits (NR-77). `lerp`, and `mix`, which is the same (LIB-29), it has for `Float`,
-step by step as FADE-18 writes it, for `Vec2`, `Vec3` and `Color` per component (LIB-40), and for the types
-with an `instance` of an interface `Lerp` that the program defines itself; an `instance` of the one of the
-library stops for `library`.
+channels multiplied with its opacity (RASTER-53). What of the library it lacks stands in
+`part::of_head` (`src/part.rs`): what `Option` and lists bring, what `79-poses` has beside `cross`, and
+names such as `not=`, `step`, `smoothstep`, `pi`, `angle-of`, `limit-length`, `rotate`, `shift-hue` and
+`noise2`; `sin`, `exp`, `pow` and their like wait for the decision on their bits (NR-77). `lerp`, and
+`mix`, which is the same (LIB-29), it has for `Float`, step by step as FADE-18 writes it, for `Vec2`,
+`Vec3` and `Color` per component (LIB-40), and for the types with an `instance` of an interface `Lerp`
+that the program defines itself; an `instance` of the one of the library stops for `library`.
 
 An `if` computes its condition and each branch that a lane takes; in the other a cell keeps what it
 holds (IF-02, PREV-03). A cell is found by its place in the program: the name it belongs to, or
@@ -168,8 +169,10 @@ it; what stands around the `|>` does not see its size in the text.
 number of a texel, `sample` between 0 and 1, where it mixes the nearest texels or takes the one under
 the place. Outside the raster one of four rules says what is read. Such a place is a vector:
 `p.px`, `p.uv`, `p.uvw` and `p.size` as a whole, or what `vec2`, `vec3`, `ivec2` and `ivec3` build
-(LIB-30 to LIB-32); a texel itself is a number or a `Bool` so far, and one that would be a vector or a
-colour stops for `library`. An aggregate, such as `sum` or `max-of`, goes over the texels of a
+(LIB-30 to LIB-32); a texel itself is a number or a `Bool` so far. One that would be a vector or a colour
+stops for `library`, and so does a value on the GPU that would be one, as in
+`(* (rgb 1 0.5 0) (mean r :else 0.0))`, where the program shows or sends it, reads a field of it or asks
+whether it is equal to another. An aggregate, such as `sum` or `max-of`, goes over the texels of a
 raster row by row as over a list, with the same `:else` (RASTER-54 to RASTER-56). What these give is a
 value on the GPU, a raster of no dimension (RASTER-33): the model writes it `gpu[…]` where `main` gives
 it, and in the checker it is no value of the CPU, so it is no condition of a form there, nor what a
@@ -220,7 +223,9 @@ without one it computes:
 - for `GPU body without a kernel` (#501) at a raster that arises in a GPU body, as in
   `(texel (generate …) p.px)` or `(sum (+ r 1.0))` in a delegate, where the CPU computes one for each
   texel; at a list, a raster, a time or a function as the value so far of a loop; at an aggregate over a
-  list of vectors or colours, while a `fold` over them has one; at a list from
+  list of vectors or colours, while a `fold` over them has one; at `hash` and `hash-float` over a vector
+  or a colour, and at `random`, `random2` and `random3` with a salt that a texel computes or in the body
+  of a `for-each`; at a list from
   outside whose elements hold more than numbers, `Bool` and keywords, such as rasters, lists, times or
   records with a text; at a time that a texel or a round computes; at a list with gaps, which a
   `filter` leaves, beside another one; at an `xfade` with a `:time` in the body of a `for-each` over a
@@ -412,8 +417,8 @@ Every other program it stops at. In this order:
      says either whether one of them and a value of the CPU have one type, as at the cell of
      `(prev s 0.0)` or in a `fold` from `0` over what `texel` gives, nor what the parameter of a `fn`
      is that only its call shows to be a raster, as in `(iterate g 2 (fn [t i] (* t t)))`;
-   - `library`: a name of the library that meets a raster, where the model is not determined either
-     (`73-library`, #326);
+   - `library`: a name of the library that meets a raster or a value on the GPU, and a vector or a
+     colour that would be a texel or lie on the GPU (`73-library`, #326);
    - `findings on GPU bodies` (#449): state in a delegate that a name stands for, and the bit of a
      branch in a delegate that a `defop` reads there, for which the model gives one finding fewer
      than RASTER-14 says; a `defop` that a GPU body names without calling it, which the model does

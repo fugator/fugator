@@ -118,6 +118,8 @@ const BODIES: &[&str] = &[
     "(let [q (- (* p.uvw 2.0) (vec3 h 0.5 (float count)))] (dot q (max (abs q) (vec3 0.3))))",
     "(let [q (+ (* p.px 65537) p.size count)] (dot q (- p.px 1)))",
     "(length (- p.uvw 0.5))",
+    "(let [q (max p.uvw p.uvw.x)] (- q.y (* q.z h)))",
+    "(let [q (clamp (* 2.0 p.uvw) (vec3 h) (vec3 1.0))] (- q.x (* q.y 0.5)))",
     "(distance (vec2 p.uvw.x h) (vec2 p.uvw.y 0.1))",
     "(let [q (normalize (- p.uvw (vec3 -1.0 h 2.0)))] (- q.x (* q.y q.z)))",
     "(let [q (normalize (- p.uvw p.uvw))] p.uvw.x)",
