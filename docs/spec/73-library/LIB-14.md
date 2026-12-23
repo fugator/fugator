@@ -30,6 +30,24 @@ An einem Typ ohne `<` ist es `E-TYP-12`, wie an `(< true false)` ([[IFACE-22]]):
 (min true false)
 ```
 
+Kennt der Prüfer die Typen beider Werte erst durch den Gebrauch ([[TYPE-02]]), wartet er wie bei `+` ([[LIB-34]]), denn es können Vektoren werden, aber auch jeder andere Typ, an dem `<` rechnet:
+
+```fuga clean value="A"
+(let [f (fn [a b] (upper (min a b)))]
+  (f "a" "b"))
+```
+
+```fuga clean value=1.0
+(let [f (fn [a b] (min a b))
+      v (f (vec2 1.0 2.0) 1.5)]
+  v.x)
+```
+
+```fuga finding=E-TYP-12@1
+(let [f (fn [a b] (min a b))]
+  (f true false))
+```
+
 ## Modell
 
 ```python
@@ -39,9 +57,13 @@ def type_two(head, node, t):
 
 
 def smaller_or_larger(head, a, b, node, t):
+    """The type of (min a b) or (max a b). Beside a type nothing has fixed, which may become a vector, a number waits as
+    with + (LIB-34), and so do two of them."""
     A, B = seen(a, t), seen(b, t)
     if any(isinstance(x, Con) and x.name in COMPONENTWISE for x in (A, B)):
         return waiting_type(node, t, (a, b), lambda: in_table(head, a, b, node, t))
+    if any(plain(x) for x in (A, B)) and all(plain(x) or numeric(x) for x in (A, B)):
+        return waiting_type(node, t, (a, b), lambda: smaller_or_larger(head, a, b, node, t), results=[t.var(node.line)])
     if not alike((a, b), node, t):
         return beside(a, b, t)
     ordering(a, node, t)
