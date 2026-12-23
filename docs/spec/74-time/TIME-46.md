@@ -60,6 +60,19 @@ Am Zeitpunkt geht beides:
 ;; @ 0 wall-clock 2026-12-22T19:47:21+01:00
 ```
 
+Mit einem `WallTime` hängt das Ergebnis an der Zone des Rechners, wie sein Text ([[TIME-43]]), mit einer Uhrzeit an nichts:
+
+```fuga finding=E-FREI-01@2
+(defop text [(z WallTime)] -> String (format-time z "HH:mm"))
+(Stored s :type String :else (let [f text] ""))
+1
+```
+
+```fuga clean value="18:30"
+(Stored s :type String :else (format-time 18:30 "HH:mm"))
+(stored s)
+```
+
 ## Modell
 
 ```python

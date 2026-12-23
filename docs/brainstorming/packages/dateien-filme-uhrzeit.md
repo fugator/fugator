@@ -723,3 +723,30 @@ Um 12:55:56 UTC am 23.12.2026 hast du auf „Soll ich ‚Dateien, Filme und Uhrz
 - **Das Drehbuch** (T1): Von einem Bild, Film, Ton und Ordner nennt eine Zeile die Maße, `(Image :size 2 1)`, `(Video :fps 25 :duration 4.0 :size 2 1)`, `(Sound :duration 1.5)`, `(Images :size 2 1 :names "a.jpg" "b.jpg")`. Eine Zeile mehr gibt es: `;; @ 4 termine :unreadable` sagt, dass sich der neue Inhalt nicht lesen lässt. In einem Ordner ist das Bild in der k-ten Datei ein Grau vom Wert k, ein einzelnes Bild ein Grau vom Wert 1.
 
 **Wo die Sätze liegen.** Satz Nn ist die Regel `FILE-n` in `87-files`, N93 bis N112 sind [[TIME-21]] bis [[TIME-40]], N113 ist [[DEVICE-96]], N114 bis N120 sind [[TIME-41]] bis [[TIME-47]], N121 ist [[FILE-93]], N122 [[TIME-48]], N123 [[FILE-94]] und N124 [[FILE-95]].
+
+## Nachtrag 3, 23.12.2026, 15:05 UTC: die Durchsicht des Baus
+
+Eine Prüfung mit frischem Blick hat am 23.12.2026 den ganzen Bau gelesen (Stand 227beb55) und 21 Einwände erhoben, 10 davon zwingend. Sie sind eingearbeitet. Aus zweien sind Sätze geworden; keiner hat eine Karte, dein Merge entscheidet sie.
+
+- **N125 (P8)** „Kommt dasselbe `audio` im Ton eines Ausgangs mehrmals vor, ist jedes Vorkommen eine eigene Stimme, und das n-te führt das n-te des Ticks davor weiter.“ N12 zählt die `audio` im Text. Ruft ein Programm einen `fn` mit einem `audio` zweimal auf, steht es einmal im Text und klingt zweimal:
+
+  ```fuga
+  (let [f (fn [t] (audio gong t))]
+    (output boxen (+ (f (seconds 0.5)) (f (seconds 1.0)))))
+  ```
+
+- **N126 (P16)** „Lässt sich eine vorhandene Datei nicht als Tabelle lesen, benennt der Host sie um und beginnt eine neue.“ Fällt mitten in einer Zeile der Strom aus, kann in der Datei eines `CsvLog` ein Anführungszeichen offen stehen: `7,"Hal`. Jede Zeile, die der Host dahinter hängte, gehörte noch zu dieser Zelle, und niemand könnte die Datei mehr lesen. So bleibt die alte, wie sie ist, unter `besucher-1.csv`, wie bei N82.
+
+**Neuer Wortlaut in einer achten Regel.** [[IFACE-21]] zählt auf, welche Typen `Ord` von selbst haben; N107 gibt es den drei neuen: „`Int`, `Float`, `String`, `ShowTime`, `Duration`, `WallTime`, `Date` und `TimeOfDay` haben `Ord` von selbst.“
+
+**Was die Durchsicht noch festgelegt hat,** wo das Dokument nichts Genaues sagt:
+
+- Eine Quelle ist nach einem Swap auch dann eine neue, wenn ihr `:type` noch gleich heißt, sein Record oder sein Enum aber anders aussieht (Z7), wie ein Ausgang eines Geräts ([[DEVICE-55]]). `./wal.mp4` und `wal.mp4` sind dieselbe Datei.
+- Liegt eine Stelle im Ton zwischen zwei Samples, gilt das frühere (N7), wie beim Bild (N1).
+- Ein `prev` über `wall-clock` hält am Kasten `time-values` an wie eines über `now`: Wo seine Zelle liegt, hat noch niemand gesagt.
+- Hinter `texture` und `count` gilt ein Name, den ein `let` bindet, vor der Quelle gleichen Namens; `audio`, `file`, `duration` und `ended?` lesen immer die Quelle, wie `port` ein Gerät.
+- Ein Name an einem `Folder`, der einen Ordner nennt oder nichts (`unter/`, `.`, `""`), ist `(Err …)` wie einer, der aus dem Ordner führt (N91).
+- Eine Zeile eines `CsvLog`, in der sonst kein Zeichen stünde, steht als `""` in der Datei, damit das Lesen sie nicht übergeht (N58).
+- `E-DATEI-01` an einem Feld `time` (N79) gilt auch für `Time`: Beim Lesen zählt Groß und Klein nicht (N55).
+
+[[FILE-96]] ist N125 und [[FILE-97]] N126.

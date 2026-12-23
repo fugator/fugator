@@ -61,18 +61,16 @@ def has_time(tree, trees):
     return not says(tree, ':time', 'false') and all(text_of(typ) != 'WallTime' for f, typ in fields_of_a_log(tree, trees))
 
 
-@dataclass(frozen=True)
-class Beginning:
-    """The clock of a tick that began at this time."""
-    at: int
+class ByTime:
+    """A clock whose ticks are numbered by the time at which they begin."""
 
     def begins(self, k):
-        return self.at
+        return k
 
 
 def turn_at(islands, at):
     """What the text of a value reads of a tick that began at this time (TIME-43)."""
-    return Run({}, {}, island=Turn('main', 0, Beginning(at), 0, islands=islands))
+    return Run({}, {}, island=Turn('main', at, ByTime(), None, islands=islands))
 
 
 AT_BEGIN.append('CsvLog')

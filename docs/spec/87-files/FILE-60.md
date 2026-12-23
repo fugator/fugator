@@ -24,16 +24,26 @@ Satz N60 zu P13 ([[ADR-0133]]). Ein deutsches Excel schreibt Semikolons, ein eng
 '[(T :um 18:00:00 :was "Führung")]'
 ```
 
+Ein Anführungszeichen mitten in einer Zelle öffnet nichts ([[FILE-59]]):
+
+```pycon
+>>> [separator_of(text) for text in ('5" Rohr;was', 'a "b,c" d;e;f', '"a ""b;c"" d",e', 'a;"b;c;d",e,f')]
+[';', ';', ',', ',']
+```
+
 ## Modell
 
 ```python
 def separator_of(text):
-    """What separates the cells of a table, from its first line with a character: a quote there opens or closes."""
-    outside, quoted = '', False
+    """What separates the cells of a table, from its first line with a character. A quote opens only at the beginning of
+    a cell, and right behind one that closed (FILE-59)."""
+    outside, quoted, opens = '', False, True
     for c in text.lstrip('\r\n'):
         if c in '\r\n' and not quoted:
             break
-        quoted = quoted != (c == '"')
-        outside += '' if quoted else c
+        if c == '"' and (quoted or opens):
+            quoted, opens = not quoted, True
+        elif not quoted:
+            outside, opens = outside + c, c in ',;\t'
     return max((',', ';', '\t'), key=outside.count)
 ```

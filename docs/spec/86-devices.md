@@ -408,7 +408,7 @@ def since_heard(turn, device):
     file that was loaded when the run began has sent it then (FILE-70, FILE-71)."""
     last = last_arrived(turn, device, HEARD)
     if last is None:
-        return turn.clock.time(turn.k) - turn.islands.since[device] if device in turn.islands.loaded else None
+        return turn.clock.time(turn.k) if device in turn.islands.loaded else None
     return turn.clock.time(turn.k) - last.message.sent
 ```
 

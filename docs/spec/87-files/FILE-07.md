@@ -21,11 +21,11 @@ Satz N7 zu F1, Karte 1 ([[ADR-0133]]). Bild und Ton bekommen dieselbe Zeit und l
 ;; @ 0 gong (Sound :duration 1.5)
 ```
 
-Eine Island im Sample-Takt bekommt das Sample an der Stelle `t`; bei 48000 Hz ist es nach einer Sekunde das Sample 48000. Wo zwei Samples gleich nah liegen, gilt das frühere.
+Eine Island im Sample-Takt bekommt das Sample an der Stelle `t`; bei 48000 Hz ist es nach einer Sekunde das Sample 48000. Liegt die Stelle zwischen zwei Samples, ist es das frühere.
 
 ```pycon
 >>> film = medium('Video')(read('(Video :fps 25 :duration 4.0 :size 2 1)')[0])
->>> sample_at(film, SECOND, False, 48000), sample_at(film, SECOND // 60, False, 48000), sample_at(film, SECOND // 48000 // 2, False, 48000)
+>>> sample_at(film, SECOND, False, 48000), sample_at(film, SECOND // 60, False, 48000), sample_at(film, SECOND * 9 // 480000, False, 48000)
 (48000, 800, 0)
 >>> sample_at(film, 9 * SECOND, False, 48000), sample_at(film, 9 * SECOND, True, 48000)
 (None, 48000)

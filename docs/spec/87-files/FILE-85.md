@@ -19,12 +19,22 @@ Satz N85 zu P16 ([[ADR-0133]]). So liest sie [[FILE-59]] zurück.
 ('"a;b"', '3,5')
 ```
 
+Eine Zeile, in der sonst kein Zeichen stünde, überginge der Host beim Lesen ([[FILE-58]]); dort stehen zwei Anführungszeichen:
+
+```pycon
+>>> programm = '(defrecord A (was String))\n(CsvLog p :file "a.csv" :type A :time false)\n(when (entered?) (send (A :was "") -> p))'
+>>> log_file(programm, 2, 'p')['a.csv']
+'was\n""\n'
+>>> read_file('a.csv', 'was\n""\n', '(List A)', '(defrecord A (was String))')
+'[(A :was "")]'
+```
+
 ## Modell
 
 ```python
 def line_of(tree, cells):
     separator = separator_at(tree)
-    return separator.join(quoted(cell, separator) for cell in cells) + '\n'
+    return (separator.join(quoted(cell, separator) for cell in cells) or '""') + '\n'
 
 
 def quoted(cell, separator):

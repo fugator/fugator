@@ -29,6 +29,11 @@ Satz N14 zu F1, Karte 1 ([[ADR-0133]]). Der Film ist 4 s lang:
 
 In [[SZ-07]] endet mit der Musik der Akt: `(ended? musik l.t)`.
 
+```fuga finding=E-TYP-09@2
+(Video film :file "wal.mp4")
+(+ 1 (ended? film))
+```
+
 ## Modell
 
 ```python

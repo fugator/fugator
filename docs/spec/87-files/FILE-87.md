@@ -20,6 +20,15 @@ Satz N87 zu P16 ([[ADR-0133]]).
 (ok? a)
 ```
 
+Auch `\` trennt in einem Pfad ([[FILE-74]]):
+
+```fuga finding=E-GERAET-04@2,E-GERAET-04@3
+(defrecord R (n Int))
+(CsvLog a :file "a/besucher.csv" :type R)
+(CsvLog b :file "a\\besucher.csv" :type R)
+(ok? a)
+```
+
 ```fuga clean value=true
 (defrecord R (n Int))
 (CsvLog a :file "a/besucher.csv" :type R)
@@ -47,11 +56,6 @@ Zwei `Folder` schreiben in einen Ordner, nicht in eine Datei; wie eine Datei hei
 ## Modell
 
 ```python
-def plain_path(path):
-    """A path without what changes nothing in it."""
-    return '/'.join(part for part in path.split('/') if part not in ('', '.'))
-
-
 @rule('FILE-87')
 def two_write_one_file(facts):
     logs = [tree for tree in declared(facts, 'CsvLog') if path_of(tree) is not None]

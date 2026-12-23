@@ -17,6 +17,8 @@ Satz N62 zu P13 ([[ADR-0133]]). Das Byte FC allein ist `ü`:
 ('Führung', 'Führung', '€ 5')
 >>> text_in_bytes(b'\xef\xbb\xbfum;was'), text_in_bytes(b''), text_in_bytes(b'a\xef\xbb\xbf')
 ('um;was', '', 'a\ufeff')
+>>> text_in_bytes(b'\xef\xbb\xbfF\xfchrung')
+'Führung'
 ```
 
 Fünf Bytes kennt Windows-1252 nicht; jedes ist das Zeichen mit seiner Nummer, wie in einem Browser:
@@ -31,8 +33,9 @@ Fünf Bytes kennt Windows-1252 nicht; jedes ist das Zeichen mit seiner Nummer, w
 ```python
 def text_in_bytes(data):
     """The text a file holds."""
+    data = data.removeprefix(b'\xef\xbb\xbf')
     try:
-        return data.decode('utf-8').removeprefix('\ufeff')
+        return data.decode('utf-8')
     except UnicodeDecodeError:
         return ''.join(bytes([b]).decode('cp1252', 'ignore') or chr(b) for b in data)
 ```

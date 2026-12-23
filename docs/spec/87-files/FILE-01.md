@@ -46,6 +46,13 @@ Eine Zahl ist keine Zeit:
 (texture film 1.5)
 ```
 
+Hinter dem Ende steht das letzte Bild auch dort, wo die Zahl der Bilder je Sekunde nicht ganz ist:
+
+```pycon
+>>> frame_at(medium('Video')(read('(Video :fps 29.97 :duration 4.0 :size 1 1)')[0]), 9 * SECOND, False)
+119
+```
+
 ## Modell
 
 ```python

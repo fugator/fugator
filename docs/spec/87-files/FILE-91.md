@@ -19,6 +19,15 @@ Satz N91 zu P17 ([[ADR-0133]]). Wie bei den Pfaden der Quellen ([[FILE-74]]):
 [{}, {}, {}]
 ```
 
+Auch ein Name, der keine Datei nennt, sondern einen Ordner, ist es:
+
+```pycon
+>>> written({}, 'fotos', WriteText('', 'x'))
+({}, Case(name='Err', payload=('"" nennt keine Datei',)))
+>>> [written({}, 'fotos', WriteText(name, 'x'))[0] for name in ('.', 'unter/', 'unter\\', 'unter/.', 'a/b')]
+[{}, {}, {}, {}, {'fotos/a/b': 'x'}]
+```
+
 Der Prüfer sagt dazu nichts, auch wo der Name im Programm steht:
 
 ```fuga clean value=WriteText["../a.txt"|"x"]
@@ -32,6 +41,8 @@ def not_written(message):
     """Why the host writes nothing for this message, whatever the disk holds; None where it writes."""
     if leaves_the_project(message.name):
         return f'{message.name} liegt nicht im Ordner'
+    if message.name.replace('\\', '/').split('/')[-1] in ('', '.'):
+        return f'"{message.name}" nennt keine Datei'
     if message.kind == 'WriteImage' and not message.name.endswith('.png'):                  # FILE-94
         return f'{message.name} endet nicht auf .png'
     return None

@@ -44,6 +44,26 @@ Eine Quelle aus einer Datei behält ihren Inhalt, solange sie dieselbe Datei als
 ['1', '1']
 >>> after_swap(datei + '(file a)', datei.replace('Int', 'Float').replace('1 ', '1.5 ') + '(file a)', '\n;; @ 0 a 7')
 ['1.5', '1.5']
+>>> after_swap(datei + '(file a)', datei.replace('a.json', './a.json') + '(file a)', '\n;; @ 0 a 7')
+['7', '7']
+```
+
+Heißt der Typ gleich, sieht sein Record oder sein Enum aber anders aus, ist es nicht derselbe, wie an einem Ausgang ([[DEVICE-55]]):
+
+```pycon
+>>> def after_swap(before, after, lines):
+...     s = begin(read(before), {}, text=before + lines)
+...     while s.done['main'] < 2:
+...         next_instant(s.islands, s.cells, s.done)
+...     s = SWAPS[0](s, read(after), False)
+...     return [show_value(v) for _ in range(6) for n, v, e in next_instant(s.islands, s.cells, s.done) if n == 'main'][:2]
+>>> datei = '(File a :file "a.json" :type T :else (T :n 1) :watch true)\n(let [v (file a)] v.n)\n'
+>>> alt, neu = '(defrecord T (n Int))\n', '(defrecord T (n Int :else 3))\n'
+>>> [after_swap(alt + datei, danach + datei, '\n;; @ 0 a (T :n 7)') for danach in (alt, neu)]
+[['7', '7'], ['1', '1']]
+>>> datei = '(File a :file "a.json" :type W :else (A) :watch true)\n(file a)\n'
+>>> after_swap('(defenum W (A) (B))\n' + datei, '(defenum W (A) (C))\n' + datei, '\n;; @ 0 a (B)')
+['(A)', '(A)']
 ```
 
 ## Modell
@@ -52,10 +72,13 @@ Eine Quelle aus einer Datei behält ihren Inhalt, solange sie dieselbe Datei als
 OPENED_ANEW = (':out', ':in', ':timeout')      # what a swap may change without the host opening the device again
 
 
-def opening(tree):
+def opening(tree, trees):
     """What the host opens a device with, or, of a source from a file, what it reads and as what."""
     if from_a_file(tree):
-        return {word: text_of(value) for word, value in ((w, option(read_parts(tree, 1)[1], w)) for w in (*DEVICES[tree.items[0].text].needed, ':type')) if value is not None}
+        options = read_parts(tree, 1)[1]
+        paths = [plain_path(string_of(option(options, word).text)) for word in DEVICES[tree.items[0].text].needed]
+        typ = ' '.join(text_of(typ) for typ in [option(options, ':type')] if typ is not None)
+        return paths, typ, named_definitions(trees, typ)
     return {word: value for word, value in options_of(tree).items() if word not in OPENED_ANEW}
 
 
@@ -63,9 +86,14 @@ def from_a_file(tree):
     return DEVICES[tree.items[0].text].content is not None
 
 
-def same_source(old, tree):
+def plain_path(path):
+    """A path without what changes nothing in it."""
+    return '/'.join(part for part in path.replace('\\', '/').split('/') if part not in ('', '.'))
+
+
+def same_source(old, before, tree, trees):
     """Is this the device of the version before, or its source from the same file (Z7 in ADR-0133)?"""
-    return old is not None and old.items[0].text == tree.items[0].text and not (from_a_file(tree) and opening(old) != opening(tree))
+    return old is not None and old.items[0].text == tree.items[0].text and not (from_a_file(tree) and opening(old, before) != opening(tree, trees))
 
 
 def devices_after_swap(s, new):
@@ -74,14 +102,14 @@ def devices_after_swap(s, new):
     new.islands.given = s.islands.given
     for g, tree in new.islands.heads.devices.items():
         old = before.devices.get(g)
-        same = same_source(old, tree)
+        same = same_source(old, s.islands.trees, tree, new.islands.trees)
         if same:
             new.islands.since[g], new.islands.present[g] = s.islands.since[g], s.islands.present[g]
             new.islands.loaded.update({q: content for q, content in s.islands.loaded.items() if q == g})
         for key in [key for key in new.islands.letters if key[0] == g]:
             if not (same and (key[1] in (THERE, HEARD) or same_output(s, new, key))):
                 del new.islands.letters[key]
-        if same and opening(old) != opening(tree):
+        if same and opening(old, s.islands.trees) != opening(tree, new.islands.trees):
             opened_again(new.islands, g, now)
 
 

@@ -74,6 +74,15 @@ JSON:
 ['a.json, Zeile 1: ein Objekt nennt einen Schlüssel zweimal']
 ```
 
+In JSON ist nur `null` die leere `Option`, und ein `Int` hat kein Komma:
+
+```pycon
+>>> read_file('a.json', '[true, null, false]', '(List (Option Bool))', '')
+'[(Some true)|(None)|(Some false)]'
+>>> read_file('a.csv', 'n;m\n3,0;1', '(List A)', '(defrecord A (n Int) (m Int))')
+'a.csv, Zeile 2: ‚3,0‘ ist keine ganze Zahl'
+```
+
 ## Modell
 
 ```python

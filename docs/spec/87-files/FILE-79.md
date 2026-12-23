@@ -25,6 +25,14 @@ Satz N79 zu F7 ([[ADR-0133]]). Zwei Spalten hießen gleich:
 (ok? log)
 ```
 
+Beim Lesen zählt nicht, ob ein Name groß oder klein geschrieben ist ([[FILE-55]]), also auch hier nicht:
+
+```fuga finding=E-DATEI-01@2
+(defrecord Lauf (Time Float))
+(CsvLog log :file "lauf.csv" :type Lauf)
+(send (Lauf :Time 1.5) -> log)
+```
+
 Ein `WallTime` darf so heißen, und jedes andere Feld heißt anders:
 
 ```fuga clean value=true
@@ -41,6 +49,6 @@ def second_time(facts):
     for tree in declared(facts, 'CsvLog'):
         for name in type_of_log(tree):
             fields = defined_in(facts).records.get(name, (None, []))[1]
-            if any(f.text == 'time' and text_of(typ) != 'WallTime' for f, typ, options in fields) and not says(tree, ':time', 'false'):
+            if any(f.text.lower() == 'time' and text_of(typ) != 'WallTime' for f, typ, options in fields) and not says(tree, ':time', 'false'):
                 yield Finding('E-DATEI-01', tree.line, f'{given_name(tree)} schreibt selbst eine Spalte time, und {name} hat ein Feld time; :time false lässt die Spalte weg')
 ```

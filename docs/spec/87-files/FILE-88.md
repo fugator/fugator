@@ -67,6 +67,26 @@ Vergleichen lassen sich zwei solche Werte nicht:
 (= (WriteText "a.txt" "x") (WriteText "a.txt" "x"))
 ```
 
+```fuga finding=E-TYP-09@2
+(let [w (WriteText
+          1
+          "x")] w)
+```
+
+Als Typ stehen beide, wo ein Typ steht:
+
+```fuga clean value=WriteText["a.txt"|""],WriteText["b.txt"|"x"]
+(defisland a :tick 60 :out [(w WriteText :init (WriteText "a.txt" ""))]
+  (send (WriteText "b.txt" "x") -> w))
+(port a w)
+```
+
+```fuga finding=E-TYP-09@2
+(defisland a :tick 60 :out [(w WriteText :init (WriteText "a.txt" ""))]
+  (send "x" -> w))
+(port a w)
+```
+
 ## Modell
 
 ```python

@@ -41,7 +41,7 @@ def in_order(name):
             continue
         if digits:
             parts.append((ord('0'), int(digits)))
-        parts.append((ord(c), 0))
+        parts.append((ord(c),))
         digits = ''
     return parts, name
 ```

@@ -62,6 +62,14 @@ Mit einer Zeit dahinter kennt das Modell `file` nicht (Kasten `signatures` in [[
 (file hell (seconds 1.0))
 ```
 
+Ohne `:type` prüft der Prüfer das `:else` trotzdem:
+
+```fuga finding=E-FORM-03@1,E-TYP-09@2,W-HINWEIS-25@1
+(File a :file "a.json" :else
+  (+ 1 true))
+1
+```
+
 ## Modell
 
 ```python

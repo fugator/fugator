@@ -49,23 +49,23 @@ def table_of(text, separator):
             cells.append(cell)
         if i > start:
             rows.append((line_at(text, start), cells))
-        i += 2 if text[i:i + 2] == '\r\n' else 1
+        i += 1
     return rows
 
 
 def cell_at(text, i, separator):
     """(the cell that begins here, the place behind it)."""
-    ends, cell, line = ('', separator, '\n', '\r'), '', line_at(text, i)
+    ends, start, parts = ('', separator, '\n', '\r'), i, []
     if text[i:i + 1] != '"':
         while text[i:i + 1] not in ends:
-            cell, i = cell + text[i], i + 1
-        return cell, i
+            i += 1
+        return text[start:i], i
     while text[i:i + 1] == '"':                           # a second quote right behind the first stands for one
         end = text.find('"', i + 1)
-        if end < 0:
-            raise Unreadable(line, 'ein Anführungszeichen hat kein Ende')
-        cell, i = cell + '"' * bool(cell or text[i - 1:i] == '"') + text[i + 1:end], end + 1
+        if end == -1:
+            raise Unreadable(line_at(text, start), 'ein Anführungszeichen hat kein Ende')
+        parts, i = [*parts, text[i + 1:end]], end + 1
     if text[i:i + 1] not in ends:
-        raise Unreadable(line, 'hinter einer Zelle in Anführungszeichen steht noch etwas')
-    return cell, i
+        raise Unreadable(line_at(text, start), 'hinter einer Zelle in Anführungszeichen steht noch etwas')
+    return '"'.join(parts), i
 ```

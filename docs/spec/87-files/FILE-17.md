@@ -32,7 +32,7 @@ Der Druck kommt in Tick 2 an; ein zweiter in Tick 4 beginnt von vorn:
 ;; @ 6 knopf pressed
 ```
 
-In einem Zweig, der pausiert, zählt die Zeit nicht weiter ([[EVERY-14]]), und im Körper eines `every-when` zählt dessen `tick-dt` ([[EVERY-17]]):
+In einem Zweig, der pausiert, zählt die Zeit nicht weiter ([[EVERY-14]]):
 
 ```fuga clean value=Ton[],Ton[gong@0.0],Ton[gong@0.01666666753590107],Ton[],Ton[gong@0.03333333507180214]
 (Trigger los)
@@ -52,6 +52,17 @@ In einem Zweig, der pausiert, zählt die Zeit nicht weiter ([[EVERY-14]]), und i
   (f))
 ```
 
+Ein Film beginnt ebenso von vorn:
+
+```pycon
+>>> pictures('''(Trigger los)
+... (Video film :file "wal.mp4")
+... (texture film :on (port show los))
+... ;; @ 0 film (Video :fps 60 :duration 4.0 :size 1 1)
+... ;; @ 0 los''', 4)
+[None, 0.0, 1.0, 2.0]
+```
+
 ## Modell
 
 ```python
@@ -68,6 +79,6 @@ def restarted(facts):
     return [(node, call_parts(node)[1][':on']) for node in facts.notes.get('file-reads', []) if ':on' in call_parts(node)[1]]
 
 
-CELLS.append(lambda facts: [(node, f'{node.items[0].text} mit :on zählt die Zeit seit dem letzten Event') for node, events in restarted(facts)])
+CELLS.append(lambda facts: [(node, f'{text_of(node)} zählt die Zeit seit dem letzten Event') for node, events in restarted(facts)])
 NATIVE_STATE.append(restarted)
 ```

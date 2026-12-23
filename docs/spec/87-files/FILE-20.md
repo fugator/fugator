@@ -80,6 +80,21 @@ Vergleichen lassen sich zwei nicht, wie zwei Werte jedes Typs ohne `=` ([[IFACE-
 (= (audio film) (audio gong))
 ```
 
+Neben einem Raster hält das Modell an, denn was in ihm steht, sieht der Prüfer der Typen nicht ([[67-rasters]]):
+
+```fuga clean open=raster-signatures size=1x1
+(Sound gong :file "gong.wav")
+(* (generate (rel 1.0) (fn [p] 0.5)) (audio gong))
+```
+
+Auch in einem `fn`, dessen Parameter erst der Aufruf festlegt:
+
+```fuga clean value=Ton[0.5*gong@0.0]
+(Sound gong :file "gong.wav")
+(let [leiser (fn [ton] (* ton 0.5))] (leiser (audio gong)))
+;; @ 0 gong (Sound :duration 1.5)
+```
+
 ## Modell
 
 ```python
@@ -99,7 +114,18 @@ def audio_value(head, a, b):
     return Audio(tuple(replace(v, factor=single(v.factor * b)) for v in a.voices)) if isinstance(a, Audio) else None
 
 
+def beside_a_raster(original, head):
+    """What a raster holds, the checker of types does not see (RASTER-31): beside a sound the model stops."""
+    def apply(*args):
+        if any(isinstance(a, Raster) for a in args) and any(isinstance(a, Audio) for a in args):
+            not_modelled('raster-signatures', f'{head} mit einem Raster und einem Ton')
+        return original(*args)
+    return apply
+
+
 ARITHMETIC.add('Audio')
 TYPE_PAIRS.append(audio_pair)
 PAIRS.append(audio_value)
+for head in BASE:
+    OPERATORS[head] = OPERATORS[head][0], beside_a_raster(OPERATORS[head][1], head)
 ```

@@ -92,6 +92,14 @@ Und hinter einem Vorsatz meint es weiter die Quelle, auch wo ein Operator so hei
 (defop halb [] -> Float 1.5)
 ```
 
+Nennt ein Programm einen eigenen Typ `Date`, ist das ein anderer ([[MOD-05]]):
+
+```fuga finding=E-TYP-09@3
+(defrecord Date (n Int))
+(defop nummer [(d Date)] -> Int d.n)
+(nummer 2026-12-24)
+```
+
 ## Modell
 
 ```python

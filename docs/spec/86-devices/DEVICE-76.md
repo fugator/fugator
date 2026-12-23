@@ -106,8 +106,7 @@ AFTER.append(sound_stops)
 
 
 @rule('DEVICE-76')
-def sound_from_elsewhere(facts):
-    typing(facts)                                         # it notes where an Audio is given
+def sound_from_elsewhere(facts):                         # where an Audio is given, the typer has noted (for_the_boxes)
     wrong = {(node.line, target) for name, node, target in sound_given(facts) if (sample_clocked(name, facts) is None) != (node.path in facts.notes.get('audio-given', []))}
     for line, target in sorted(wrong):
         yield Finding('E-TYP-09', line, f'an {target} gibt eine Island im Sample- oder Block-Takt Samples aus und jede andere Audio')

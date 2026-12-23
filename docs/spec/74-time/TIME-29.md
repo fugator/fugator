@@ -29,6 +29,18 @@ Satz N101 zu P3 ([[ADR-0133]]). Wie alt eine Messung ist, die um 19:47:21,123 en
 ;; @ 0 wall-clock 2026-12-22T19:47:21+01:00
 ```
 
+An einem Raster hält das Modell an, wie bei den Zeiten der Show ([[67-rasters]]):
+
+```fuga clean open=raster-signatures size=1x1
+(output main (+ (generate (rel 1.0) (fn [p] 1.0)) wall-clock))
+;; @ 0 wall-clock 2026-12-22T18:30:00Z
+```
+
+```fuga clean open=raster-signatures size=1x1
+(output main (- wall-clock (generate (rel 1.0) (fn [p] 1.0))))
+;; @ 0 wall-clock 2026-12-22T18:30:00Z
+```
+
 ## Modell
 
 ```python
@@ -45,9 +57,9 @@ def wall_pair(head, a, b, node, t):
 def wall_value(head, a, b):
     if isinstance(a, (WallTime, TimeOfDay)) and isinstance(b, type(a)):
         return duration_of_micros(a.micros - b.micros)
-    if isinstance(b, WallTime):
+    if isinstance(a, Duration) and isinstance(b, WallTime):
         return later(b, a)
-    return later(a, b if head == '+' else Duration(-b.units)) if isinstance(a, WallTime) else None
+    return later(a, b if head == '+' else Duration(-b.units)) if isinstance(a, WallTime) and isinstance(b, Duration) else None
 
 
 TYPE_PAIRS.append(wall_pair)

@@ -44,6 +44,12 @@ Ein Typ, der kein Record ist, hat keine Felder, und ein `Result` wird gelesen, n
 (ok? log)
 ```
 
+```fuga finding=E-DATEI-01@2
+(defrecord Gast (alter Int))
+(CsvLog log :file "gast.csv" :type (List Gast))
+(ok? log)
+```
+
 ## Modell
 
 ```python

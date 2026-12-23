@@ -10,7 +10,7 @@ needs:
 ---
 # Dateien, Filme und Töne
 
-Bilder, Filme, Töne und Tabellen, die in Dateien liegen, und was ein Programm in Dateien schreibt. Die Sätze stehen in [[ADR-0133]]; die Nummer einer Regel `FILE-n` ist die ihres Satzes Nn dort. Die Sätze über die Uhr stehen in [[74-time]] und [[DEVICE-96]]; darum springt die Reihe von FILE-92 zu Satz N121, der [[FILE-93]] ist, und den Sätzen N123 und N124 aus dem zweiten Nachtrag, [[FILE-94]] und [[FILE-95]].
+Bilder, Filme, Töne und Tabellen, die in Dateien liegen, und was ein Programm in Dateien schreibt. Die Sätze stehen in [[ADR-0133]]; die Nummer einer Regel `FILE-n` ist die ihres Satzes Nn dort. Die Sätze über die Uhr stehen in [[74-time]] und [[DEVICE-96]]; darum springt die Reihe von FILE-92 zu Satz N121, der [[FILE-93]] ist, und den Sätzen N123 bis N126 aus den Nachträgen, [[FILE-94]] bis [[FILE-97]].
 
 Eine Quelle aus einer Datei steht als Deklaration auf oberster Ebene, wie ein Gerät: Name, Datei und Angaben. Gelesen wird sie dort, wo das Programm sie braucht, immer in einer Klammer, die es sagt: `(texture film t)` und `(texture bilder i)` geben ein Bild, `(audio film t)` einen Ton, `(file termine)` einen Wert. Wo ein Film steht, sagt das Programm, mit einer Zeit; der Host hält Dateien und Entpacker im Vorrat.
 
@@ -99,7 +99,6 @@ def measured(word, values):
 
 
 MEDIUM = 'Medium{}'       # the type of what stands in such a source; no program can write it
-LIBRARY_TYPES[MEDIUM] = ANY
 HOLDS[MEDIUM] = lambda value, args, holds: isinstance(value, Medium)
 HOLDS['Map'] = lambda value, args, holds: isinstance(value, MapValue) and len(args) == 2 and every_of(holds(x, a) for entry in value.entries for x, a in zip(entry, args))
 
@@ -131,7 +130,7 @@ def scan_source(node, scope, owner, facts):
     """Read like a device (72-sources); what stands behind the :else of a File is an expression."""
     scan_device(node, scope, owner, facts)
     otherwise = option((read_parts(node, 1) or ((), ()))[1], ':else')
-    if is_form(node, 'File') and otherwise is not None:
+    if otherwise is not None:
         scan(otherwise, scope, owner, facts)
 
 
@@ -208,7 +207,7 @@ def reads_well(head, kind, args, options):
 def reading_a_source(before):
     """The scanner of one of these forms; before: how the form is read where it names no source."""
     def scan_read_of_a_source(node, scope, owner, facts):
-        head, (args, options) = node.items[0].text, call_parts(node) or (node.items[1:2], None)
+        head, (args, options) = node.items[0].text, call_parts(node) or (node.items[1:], None)
         named = bool(args) and is_name(args[0])
         if before is not None and (not named or resolve(args[0], scope, owner).binding is not None
                                    or head == 'count' and kind_of(args[0].text, facts) is None):
@@ -216,6 +215,7 @@ def reading_a_source(before):
             return
         if not named or options is None or not reads_well(head, kind_of(args[0].text, facts), args, options):
             leave_open(facts, 'signatures', f'{text_of(node)} in Zeile {node.line}')
+            facts.note('unread', node)
             return
         facts.note('file-reads', node)
         for x in (*args[1:], *options.values()):
@@ -311,7 +311,7 @@ def typed_read(gives, before=None):
     the form where it reads none."""
     def type_read(node, t):
         if not reads_a_source(node, t.facts):
-            return ANY if before is None else before(node, t)
+            return ANY if before is None or node in t.facts.notes.get('unread', []) else before(node, t)
         args, options = call_parts(node)
         name, kind = source_and_kind(node, t.facts)
         if kind not in GIVES[node.items[0].text]:                                             # FILE-76
@@ -333,13 +333,28 @@ def behind_option(word, node, got, t):
     def check():
         typ = seen(got, t)
         if typ != ANY and not (is_raster(typ) if word == ':else' else typ.name == 'Events'):
-            t.report('E-TYP-09', node.line, f'hinter {word} steht {show_type(typ)}, kein' + (' Raster' if word == ':else' else 'e Events'))
+            t.report('E-TYP-09', node.line, f'hinter {word} stehen keine Events' if word == ':on' else f'hinter {word} steht kein Raster')
     t.at_end.append(check)
 ```
 
 ```fuga finding=E-TYP-09@2
 (Video film :file "wal.mp4")
 (texture film 2.0)
+```
+
+```fuga clean open=signatures
+(Video film :file "wal.mp4")
+(texture film (seconds 1.0) (seconds 2.0))
+```
+
+```fuga clean open=signatures
+(Video film :file "wal.mp4")
+(audio film (seconds 1.0) (seconds 2.0))
+```
+
+```fuga clean open=signatures
+(Images bilder :folder "fotos/" :watch true)
+(count bilder 1)
 ```
 
 ```fuga finding=E-TYP-09@2
@@ -463,20 +478,27 @@ def eval_texture(node, env, run):
     tree, content = run.island.islands.heads.devices[args[0].text], content_of(run.island, args[0].text)
     kind, loop = tree.items[0].text, says(tree, ':loop', 'true')
     otherwise = evaluate(options[':else'], env, run) if ':else' in options else None
-    which = evaluate(args[1], env, run) if kind == 'Images' else time_read(node, args, options, env, run) if kind == 'Video' else 0
+    which = evaluate(args[1], env, run) if kind == 'Images' else time_read(node, args, options, env, run) if kind == 'Video' else 1
     if content is None or kind == 'Images' and picture_in(content, which) is None:
         return transparent(reference_size(node, run)) if otherwise is None else otherwise     # FILE-24, FILE-35, FILE-36
     size, fit = content.size if says(tree, ':size', ':original') else reference_size(node, run), option(read_parts(tree, 1)[1], ':fit')    # FILE-26, FILE-27
     if which is None:
         return transparent(size)                                                              # FILE-18
-    number = {'Image': lambda: 1, 'Images': lambda: picture_in(content, which), 'Video': lambda: frame_at(content, which, loop)}[kind]()
+    number = {'Image': lambda: which, 'Images': lambda: picture_in(content, which), 'Video': lambda: frame_at(content, which, loop)}[kind]()
     return on_the_target(number, content.size, size, ':contain' if fit is None else fit.text)
 
 
 def pictures(text, ticks, size=(1, 1)):
     """The greys main gives in each tick, with this reference size: None for a transparent texel, one for all where they are alike."""
-    greys = [[None if texel.channels[3] == 0.0 else texel.channels[0] for texel in value.texels] for value, effects in run_session(text, ticks, size=size)]
+    greys = [[None if texel.channels[3] == 0.0 else max(texel.channels[:3]) for texel in value.texels] for value, effects in run_session(text, ticks, size=size)]
     return [g[0] if len(set(g)) == 1 else g for g in greys]
+```
+
+Der Text zeigt, dass `(texture …)` ein Raster mit zwei Dimensionen ist ([[66-gpu]]):
+
+```fuga finding=E-GROESSE-01@2
+(Image logo :file "logo.png")
+(+ (texture logo) (generate (vox 2 2 2) (fn [p] 1.0)))
 ```
 
 ![[FILE-01]]
@@ -565,6 +587,8 @@ def eval_audio(node, env, run):
 ![[FILE-11]]
 
 ![[FILE-12]]
+
+![[FILE-96]]
 
 ![[FILE-13]]
 
@@ -827,7 +851,7 @@ def json_text(text, i):
     """(the text between two quotes, each escape as its character, the place behind it)."""
     i, units, line = behind_sign('"', text, i), [], line_at(text, i)
     while text[i:i + 1] != '"':
-        if text[i:i + 1] < ' ':                           # also at the end of the text
+        if i == len(text) or text[i] < ' ':
             raise Unreadable(line, 'ein Text hat kein Ende in seiner Zeile')
         unit, i = (text[i], i + 1) if text[i] != '\\' else json_escape(text, i, line)
         units.append(unit)
@@ -851,7 +875,7 @@ def json_number(word):
     number, e, power = word.partition('e' if 'e' in word else 'E')
     size = power[1:] if power[:1] in ('+', '-') else power
     whole = number.lstrip('-').partition('.')[0]
-    if not is_number(Atom(number, 1)) or e and not of_digits(size) or whole[0] == '0' and len(whole) > 1:
+    if not is_number(Atom(number, None)) or e and not of_digits(size) or whole[0] == '0' and len(whole) > 1:
         return None
     num, den, negative = exact(number)
     shift = 10 ** int(size or 0)
@@ -952,6 +976,8 @@ def fields_of_a_log(tree, trees):
 ![[FILE-81]]
 
 ![[FILE-82]]
+
+![[FILE-97]]
 
 ![[FILE-84]]
 

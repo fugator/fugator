@@ -30,12 +30,17 @@ Eine Fassung, die sich nicht lesen lässt, nimmt er nicht ([[FILE-44]]):
 
 Alles, was in dieser Zeit in einem Ordner dazukommt, erscheint in einem Tick.
 
+```pycon
+>>> taken(range(0, 2401, 400)), taken([0, 300, 1100])
+([(2000, 5), (2400, 6)], [(800, 1), (1600, 2)])
+```
+
 ## Modell
 
 ```python
 def taken(changes, readable=None):
     """(when, which) for each content that the host takes of a file or a folder that changes at these times, in milliseconds."""
-    changes, out, first = list(changes), [], 0
+    changes, out, first = list(changes), [], None
     for n, at in enumerate(changes):
         first = at if n == 0 or at - changes[n - 1] >= PAUSE else first     # when the row of changes without a pause began
         if readable is not None and n not in readable:

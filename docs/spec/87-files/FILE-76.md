@@ -64,6 +64,13 @@ Satz N76 zu W2 ([[ADR-0133]]). Die Meldung nennt, was es gibt, hier `film`:
 ;; @ 0 gong (Sound :duration 1.5)
 ```
 
+Was dahinter steht, prüft der Prüfer dann nicht mehr:
+
+```fuga finding=E-DATEI-03@2
+(Sound gong :file "gong.wav")
+(let [l (list)] (texture gong l))
+```
+
 ## Modell
 
 ```python

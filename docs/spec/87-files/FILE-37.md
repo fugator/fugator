@@ -24,5 +24,5 @@ Ein Bild, das der Host nicht bereithält und das ein Tick liest, lädt er dann; 
 ```python
 def kept_ready(read_, count):
     """The places of a folder of so many pictures that the host keeps loaded while a tick reads these."""
-    return sorted({(place + step) % count for place in read_ for step in (-1, 0, 1)})
+    return sorted({near % count for place in read_ for near in (place - 1, place, place + 1)})
 ```

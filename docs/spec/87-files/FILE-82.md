@@ -50,7 +50,10 @@ def begun(files, tree, trees):
     """The files after the host has opened that of a CsvLog, with these there before: it ends with a whole line, and its
     first line names the columns."""
     path, names, there = path_of(tree), columns(tree, trees), files.get(path_of(tree), '')
-    rows = table_of(there.removeprefix(BYTE_ORDER), separator_at(tree))
+    try:
+        rows = table_of(there.removeprefix(BYTE_ORDER), separator_at(tree))
+    except Unreadable:                                                                                       # FILE-97
+        rows = []
     if rows and rows[0][1] == names:
         return {**files, path: there if there.endswith('\n') else there + '\n'}
     aside = {free_name(path, files): there} if there else {}
