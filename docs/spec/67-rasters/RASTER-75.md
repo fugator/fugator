@@ -84,6 +84,6 @@ def lerp_passed_over(facts):
     for node in facts.notes.get('sample', []):
         r, options = call_parts(node)[0][0], call_parts(node)[1]
         typ = None if ':filter' in options else texel_type_shown(r, facts, t)
-        if is_record(typ, t) and typ.name in own:
+        if fields_in(typ, t) is not None and typ.name in own:
             yield Finding('W-HINWEIS-17', node.line, f'sample filtert ein Raster aus {typ.name} Feld für Feld und übergeht die eigene Instanz von Lerp; wer sie will, liest die Texel mit texel und mischt selbst')
 ```
