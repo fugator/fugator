@@ -16,7 +16,7 @@ use super::{
 };
 use crate::Finding;
 use crate::collection::Operation;
-use crate::scope::{self, COLLECTION_FINDINGS, Declared, FN_FINDINGS, Kinds, Role};
+use crate::scope::{self, COLLECTION_FINDINGS, Declared, FN_FINDINGS, Kinds, RASTER_TYPES, Role};
 
 /// The reason to stop where a collection can be a `Seq`, and where that counts.
 pub(super) const MAY_BE_A_SEQ: &str = "NR-89";
@@ -161,6 +161,15 @@ impl Checker<'_, '_> {
         let on_the_gpu = self.scoped.shown_on_the_gpu(count).is_some();
         if !(on_the_gpu && self.scoped.is_on_top(count)) {
             self.takes(line, int, of);
+            return;
+        }
+        // The model has the type of what an `any` or an `all` gives from its signature although it lies
+        // on the GPU, and finds that it is no `Int` as well; no rule says so.
+        let of = of.given.any_type().map(|of| self.types.now(of));
+        let texel = of.and_then(|of| self.types.as_raster(of));
+        let texel = texel.map(|(_, texel)| self.types.now(texel));
+        if texel == Some(Type::Bool) && self.gives_a_type {
+            self.unstated(RASTER_TYPES);
         }
     }
 
