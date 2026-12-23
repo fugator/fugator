@@ -17,7 +17,8 @@ the names of the library that compute with single numbers and `Bool` (`73-librar
 min max clamp abs sqrt floor ceil round fract floor-int ceil-int round-int int float mix`), `let`,
 `do` and the names they bind (`30-names`), `if` (`35-if`), `prev`, `reset-when`, `every-when`,
 `every`, `pulse-every` and `(entered?)` (`40-state`, `42-reset-when`, `44-every-when`,
-`46-entered`), `defop` with its calls as far as said below (`52-defop`, `53-purity`),
+`46-entered`), `defop` with its calls as far as said below (`52-defop`, `53-purity`), lists, pools
+on the CPU and the operations over them (`64-collections`), `for-each` (`48-for-each`),
 `defrecord`, `defenum`, `with`, `match`, `definterface`, `instance` and `derive` (`56-records`,
 `58-match`, `59-interfaces`), islands and their ports (`60-islands`, `61-ports`), effects
 (`62-effects`), Controls, triggers and the script of a block (`72-sources`), time (`74-time`), and
@@ -25,9 +26,10 @@ ids, `hash` and `random` (`75-identity`). It checks them, gives the findings, an
 for each tick (`20-expressions`, "Der Tick"); where `main` has no expression, a tick has no value
 (TICK-04). It computes a binding only where the value of `main`, a cell or an effect needs it
 (INCR-01), once in the tick.
-It computes in columns with masks (ADR-0053 sentence 5); a program without `for-each` is a column
-of length 1. The warnings at run time (NUM-04, NUM-16, TIME-08, TIME-14, LIB-10, LIB-27) it does
-not give yet, and the model does not show them either.
+It computes in columns with masks (ADR-0053 sentence 5): the top level is a column of length 1,
+and the body of a `for-each` has a lane for each element. The warnings at run time (NUM-04, NUM-16,
+EACH-27, TIME-08, TIME-14, LIB-10, LIB-27) it does not give yet, and the model does not show them
+either.
 
 What the library says by `<` and `=`, `> >= <= min max clamp`, takes times as well (TIME-06).
 Of the library it lacks what vectors, colours, `Option` and lists bring (LIB-30 on), also in the
@@ -51,15 +53,35 @@ branch entered anew does not make it run (EVERY-05); `(every n k)` is that with
 ENTER-11 say.
 
 A `defop` it computes where it stands on the top level, with positional and named parameters,
-defaults that are a literal, the types `Int`, `Float`, `Bool`, `String`, `Keyword` and `Fn` over
-them, at most the option `:pure`, and a body. A call computes the body with the values of the
-arguments (DEFOP-02) and with cells of its own (DEFOP-03): a cell is found by the way of calls
-that leads to it and then by its place in the program, so that `for-each` (#322) can add a key to
-that way. It computes `fn` and the values that are functions, also the bare name of a `defop`
+defaults that are a literal, the types of the values it has, `List` and `Fn` over them, type
+variables, at most the option `:pure`, and a body. A call computes the body with the values of the
+arguments (DEFOP-02) and with cells of its own (DEFOP-03): a cell is found by the way of calls that
+leads to it and then by its place in the program; a `for-each` with state on that way adds the
+element. It computes `fn` and the values that are functions, also the bare name of a `defop`
 (`50-fn`), a chain with `|>`, which it writes out before it checks (`52-defop`), and recursion
 without state up to four calls of recursive operators in one another, which the example of
 PURE-26 needs. A type of another part stops the program under that part. In a program with both
 `reset-when` and `every-when`, their hints follow the calls (RESET-05, EVERY-15).
+
+A list is written as `[…]` or `(list …)`, also `(list T)` without an element. Of the operations it
+has those that the model has: `range`, `bounded`, `append`, `filter`, `fold`, `iterate`,
+`iterate-until`, `iterate-all`, `count`, `sum`, `any`, `all`, `mean`, `min-of` and `max-of`. A
+function that one of them calls for each element is computed for all elements at once; `fold` and
+the forms of `iterate` go step by step (COLL-33, COLL-34). Several lanes share the elements of a
+list they all hold.
+
+A `pool` it has with `:domain :cpu`, `:capacity`, `:init` and `:overflow :ring`; one without
+`:domain :cpu` lies on the GPU (GPU-03) and stops it for `gpu`. `append` fills the first empty place
+(COLL-24) or, in a ring, replaces the oldest (COLL-26), a `filter` empties places, and a place that
+is filled again is another element (EACH-14).
+
+A `for-each` computes its body for all elements at once, over several collections by index, with
+`:index`, `:key` and `:wrap`. With state in its body an element is found by its key and its rank
+among those with the same key (EACH-28), over a pool by its place and generation, and without a key
+by its index; one that is gone takes its state with it (EACH-16). A key is an `Int`, a `String`, an
+`Id` or an enum of them (EACH-21, EACH-24). With a body of the type `Unit` it gives `Unit` and only
+does what the body does, element by element (EFFECT-05, EFFECT-16). A binder that takes its element
+apart stops it for `destructuring`.
 
 It computes the records and enums that a program defines: their constructors, a field path, `with`,
 and `=` as IFACE-01 and IFACE-14 say; a cell holds such a value whole, and so does a Control.
@@ -90,13 +112,28 @@ the exact fraction (TIME-10, TIME-12). A call site (RAND-02) is found before the
 calls to it in the tick.
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
-for `depth` at recursion that goes further (PURE-30), for `more instances than the engine counts`
-where a tick would hold more than 4096 instances or 4 194 304 places in their columns, for `larger
-values than the engine counts` at a value made of more than 65 536 plain ones and where a tick
-makes or compares values of more than 4 194 304 parts together, for `instances` where a program
-without an error calls an operator with state at more than one place, one of them in a branch (box
-of `52-defop`, DEFOP-04), and for `fn-flow` where a program with both forms gives the value of a
-`fn` another way to its calls than the hints follow.
+for `depth` at recursion that goes further (PURE-30), at the fifth call in a circle as the model
+does. A function lies in the calls around the place where it stands, not where it is called. At a
+call from the elements of a `for-each` in such a recursion the engine stops already where the calls
+around the `for-each`, counted twice, are more than four: there the model has no answer, by a fault
+(#353, #471), as PURE-31 counts them once.
+
+A short program can ask for more than any computer does, so a tick has limits. The engine stops for
+`more instances than the engine counts` where it would hold more than 4096 instances or 4 194 304
+places in their columns; for `more elements than the engine counts` where its lists and pools get
+more than 16 777 216 together, or the value of `main` holds as many once it is written out, texts
+counted by their bytes; for `larger values than the engine counts` at a value made of more than
+65 536 plain ones or with values in one another more than 512 deep, and where a tick makes or
+compares records and enums of more than 4 194 304 parts together; and for `more steps than the
+engine counts` after 4 294 967 296 steps.
+To look at an element is a step; an expression takes one for each of its lanes and 256 more, and
+where it reads a name from outside a function or a `for-each`, some for each of them around it; an
+instance takes 1024 and 16 for each expression in it. So a tick that goes on to this limit takes
+some seconds and not hours, whatever it computes.
+
+It also stops for `instances` where a program without an error calls an operator with state at more
+than one place, one of them in a branch (box of `52-defop`, DEFOP-04), and for `fn-flow` where a
+program with both forms gives the value of a `fn` another way to its calls than the hints follow.
 
 Every other program it stops at. In this order:
 
@@ -132,6 +169,12 @@ Every other program it stops at. In this order:
    - `findings on fn and defop`: what the checker reports on a `fn`, a `defop` or a function
      value, or what it means, where no rule says so or the model says something else than a rule,
      also in a `:pure` body with two `prev` of one name (#434);
+   - `findings on collections`: what the checker reports on a list, a pool, an operation over a
+     collection or a `for-each`, where no rule says so or the model says something else than a rule,
+     such as which of `E-TYP-06` and `E-TYP-07` it is where a collection stands beside an element
+     and neither is the expected one, whether a body has state that reads the bit of its element
+     only through the bare name of a `defop`, what is found beside a `fn` that an aggregate does
+     not take, or which code it has where the value of a called function meets a collection (#465);
    - `findings on calls of the library`: whether `int`, `float` and their like fix the type of
      their argument, which code two types for one name have there, and whether `mix` lacks `Lerp`
      (`E-TYP-12`) beside another finding or over a parameter that could be a `Float` (#440);
@@ -168,8 +211,9 @@ Every other program it stops at. In this order:
    - `code of a finding`: a value of another type than its cell, or an `if` or a `prev` before the
      last expression of a body, where the type comes from a name; here the model says something
      else than PREV-12 and LET-12; and, where no rule says which finding it is, arithmetic over a
-     parameter whose use needs no number, a `fn` with a `prev` in it that does not have the type of
-     its signature, and a cell that gives its type to a call of the value of a name (#362);
+     parameter whose use needs no number, a value that is `Unit` by where it stands (LET-12) beside
+     another type, a `fn` with a `prev` in it that does not have the type of its signature, and a
+     cell that gives its type to a call of the value of a name (#362);
    - `type of a start value`: a start value that holds a name from outside it, where that would
      make the cell a `Float` otherwise than by a `Float` literal in it or a bare name, where the
      model does not find its type, or where a finding may carry the type expected around the cell
@@ -201,17 +245,26 @@ Every other program it stops at. In this order:
 7. Without an error it is computed. It stops where the program is not determined: for `non-finite`
    at a number that is infinity or NaN, or at a literal with a point that rounds to infinity
    wherever it stands (NUM-10), for `NR-92` at a literal of type `Int` outside its range, for
-   `library` at `<` and what is said by it, such as `min`, between two values that are no numbers
-   and at a `pulse-every` with `:phase`,
-   and for `NR-88` at a `(pulse-every n)` or `(every n k)` whose `n` is no `Int` of at least 1
-   written in the text, and for `NR-93` where the value of `main` is a function. So it does for
+   `library` at `<` and what is said by it, such as `min`, between two values that are no numbers,
+   at `=` between values with a list in them and at a `pulse-every` with `:phase`, for
+   `NR-88` at a `(pulse-every n)` or `(every n k)` whose `n` is no `Int` of at least 1 written in
+   the text, for `NR-89` where something that may be a `Seq` stands where a `Seq` is an error, for
+   `NR-54` where a `for-each` goes by index over collections whose length is not known before the
+   program runs, for `small-instances` where a `for-each` with a `:key` and no state in its body
+   calls a function there that the text does not show, so that it is open whether something stands
+   for each element (INCR-18, COLL-56), for `texel-types` at a pool of values that no rule lets a
+   pool carry or forbids it, and for `NR-93` where the value of `main` is a function. So it does for
    `NR-90` at the name of a record without its brackets, for `NR-94` at a record with two fields of
    one name, for `NR-95` at `=` and `<` between values of a type variable, and for `NR-96` at a
-   `:where` that names a type variable of no parameter and not of the result. And it stops
-   for `literal beyond Float` at a literal of type `Float` without a point that rounds to infinity: NUM-10 makes the program
-   undetermined, but the model gives values there, as its check looks only at literals with a point
-   (#363). It stops for `tick-rate beyond binary32` where the reciprocal of ISLAND-30 is no number a
-   `Float` can hold (NUM-02), as at `:tick 165`, because the model gives it in 64 bits (#452).
+   `:where` that names a type variable of no parameter and not of the result. It stops for
+   `literal beyond Float` at a literal of type `Float` without a point that rounds to infinity:
+   NUM-10 makes the program undetermined, but the model gives values there, as its check looks only
+   at literals with a point (#363); for `tick-rate beyond binary32` where the reciprocal of
+   ISLAND-30 is no number a `Float` can hold (NUM-02), as at `:tick 165`, because the model gives it
+   in 64 bits (#452); and for `fault of the model` at an `(entered?)` in the key of a `for-each`
+   that is asked for the first time after the first tick, where ENTER-03 makes it true in the first
+   tick alone and the model says true there, and at an effect or a `when` in what gives `filter` its
+   function, which COLL-30 forbids and the model lets pass (#471).
 
 Islands, ports, sources, time and ids add the boxes of their chapters, each a place where the model
 is not determined: `signatures`, `outputs`, `emit-hint`, `builtin-targets` and `effect-purity` at
@@ -278,6 +331,7 @@ src/hints.rs          the hints of reset-when and every-when (RESET-05, EVERY-15
                       a fn reads elsewhere (FN-17)
 src/calls.rs          the two hints of reset-when and every-when where a body reaches into calls
 src/op.rs             the eight operators and how many arguments each takes
+src/collection.rs     the operations over collections and what each takes
 src/library.rs        the names of the library over single numbers and Bool, and how many arguments
                       each takes
 src/check/            the checker of types, and all findings together
@@ -312,6 +366,8 @@ same name in all three:
 | `renew.rs` | `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)` | x | x | x |
 | `function.rs` | `fn` and the calls of its value | x | x | x |
 | `defop.rs` | definitions, signatures and calls, also of a method | x | x | x |
+| `collections.rs` | lists, pools and the operations over them | x | x | x |
+| `each.rs` | `for-each` | x | x | x |
 | `record.rs` | records, enums, what builds a value of one, `with` | x | x | x |
 | `matching.rs` | `match` and its patterns | x | x | x |
 | `interface.rs` | interfaces, instances, `derive`, and what type variables stand for | x | x | |
@@ -323,7 +379,8 @@ same name in all three:
 | `identity.rs` | `random`, `new-id`, `id-of`, `hash`, `hash-float` | x | x | x |
 
 Beside them, `scope/purity.rs` finds where state arises over the calls and `scope/eager.rs` which
-bindings are computed though nobody reads them; `check/types.rs` holds the types and
+bindings are computed though nobody reads them, `scope/small.rs` whether something stands for each
+element of a `for-each` (COLL-56); `check/types.rs` holds the types and
 `check/later.rs` what can only be told once they are known, `check/hidden.rs` what the model does not
 see of them beside a reader of a port; `compute/instances.rs` holds the instances of the calls and
 `compute/cells.rs` the state between two ticks.

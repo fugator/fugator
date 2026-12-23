@@ -1,19 +1,20 @@
 //! Columns: the engine computes in columns (ADR-0053 sentence 5). A column holds one value for each
-//! instance; a program without `for-each` is a column of length 1. Which instances there are
-//! comes with `for-each` (#322), so every column built today has one lane.
+//! lane: the top level has one, and what computes for many places at once has a lane for each
+//! (`compute/instances.rs`).
 //!
 //! Every column carries two masks. ADR-0053 leaves open which; this is the proposal, and the merge
 //! of #305 decides it:
 //!
-//! - `active`: which lanes compute. An `if` and later a `for-each` (#322) turn lanes off, and a
-//!   lane that does not compute keeps what its cells hold (IF-02, PREV-03). In the column of a
-//!   cell, it is the lanes that hold a value.
+//! - `active`: which lanes compute. An `if` and a `for-each` turn lanes off, and a lane that does
+//!   not compute keeps what its cells hold (IF-02, PREV-03). In the column of a cell, it is the
+//!   lanes that hold a value.
 //! - `finite`: which lanes hold a finite number (NUM-02). The engine stops at an active lane that
 //!   does not, because no rule says what such a program gives (box `non-finite` of `20-expressions`).
 //!
 //! There is no mask `valid`: no value among these parts can be missing. A hole comes with the box
 //! `holes` and would bring it.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::Value;
@@ -28,8 +29,9 @@ pub(crate) enum Data {
     Int(Vec<i32>),
     Float(Vec<f32>),
     Bool(Vec<bool>),
-    String(Vec<String>),
-    Keyword(Vec<String>),
+    /// Lanes share a text and do not each hold a copy.
+    String(Vec<Rc<str>>),
+    Keyword(Vec<Rc<str>>),
     Function(Vec<Function>),
     /// The one value of the type `Unit` (EFFECT-03).
     Unit(Vec<()>),
@@ -44,6 +46,8 @@ pub(crate) enum Data {
     Record(Rc<Record>),
     /// Values of an enum.
     Case(Rc<Cases>),
+    List(Lists),
+    Pool(Pools),
 }
 
 /// The names that the values of a record or an enum are shown with: its own, and those of its
@@ -59,7 +63,9 @@ pub(crate) struct Names {
 pub(crate) struct Record {
     names: Rc<Names>,
     fields: Vec<Data>,
+    lanes: usize,
     size: usize,
+    depth: usize,
 }
 
 /// The values of an enum: for each lane the number of its case, and for each case that a lane has,
@@ -71,6 +77,7 @@ pub(crate) struct Cases {
     case: Vec<usize>,
     payloads: Vec<(usize, Vec<Data>)>,
     size: usize,
+    depth: usize,
 }
 
 impl Cases {
@@ -82,15 +89,545 @@ impl Cases {
     }
 }
 
+/// The lists of a column (COLL-05): the elements of all of them in one, and for each lane where its
+/// own begin there and how many they are. Several columns can share the elements.
+#[derive(Clone, Debug)]
+pub(crate) struct Lists {
+    pub(crate) spans: Vec<(usize, usize)>,
+    /// Where there is no element, its kind of data says nothing.
+    pub(crate) of: Rc<Data>,
+}
+
+/// The pools of a column (COLL-14): what is in their places, and for each lane where its own places
+/// begin in `places` and how many they are.
+#[derive(Clone, Debug)]
+pub(crate) struct Pools {
+    /// The values of the filled places, in the order of the places.
+    pub(crate) values: Lists,
+    pub(crate) spans: Vec<(usize, usize)>,
+    pub(crate) places: Rc<Vec<Place>>,
+    /// Whether a new value replaces the oldest where the pool is full (COLL-26).
+    pub(crate) rings: Vec<bool>,
+}
+
+/// A place of a pool.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Place {
+    pub(crate) filled: bool,
+    /// How often it was filled: its generation (COLL-24).
+    pub(crate) generation: u32,
+    /// When it was filled last, among the places of its pool (COLL-26).
+    pub(crate) since: u64,
+}
+
+impl Pools {
+    /// The places of the pool in one lane.
+    pub(crate) fn places(&self, lane: usize) -> &[Place] {
+        let (begin, length) = self.spans[lane];
+        &self.places[begin..begin + length]
+    }
+
+    /// Some lanes of some pools, one after the other.
+    fn joined(pieces: &[(&Pools, usize, usize)]) -> Pools {
+        let lanes = pieces.iter().flat_map(|&(pools, begin, length)| {
+            let spans = pools.spans[begin..begin + length].iter();
+            spans.map(|&span| (&pools.places, span))
+        });
+        let (spans, rows) = laid_out(lanes, Vec::len);
+        let places = match rows[..] {
+            [(places, _)] => Rc::clone(places),
+            _ => {
+                let parts = rows
+                    .iter()
+                    .map(|&(places, (begin, length))| &places[begin..begin + length]);
+                Rc::new(parts.flatten().copied().collect())
+            }
+        };
+        let rings = pieces
+            .iter()
+            .map(|&(pools, begin, length)| &pools.rings[begin..begin + length]);
+        let values = pieces
+            .iter()
+            .map(|&(pools, begin, length)| (&pools.values, begin, length));
+        Pools {
+            values: Lists::joined(&values.collect::<Vec<_>>()),
+            spans,
+            places,
+            rings: rings.flatten().copied().collect(),
+        }
+    }
+
+    /// The number of each filled place of the pool in one lane.
+    pub(crate) fn filled(&self, lane: usize) -> impl Iterator<Item = usize> {
+        let places = self.places(lane).iter().enumerate();
+        places.filter(|(_, place)| place.filled).map(|(k, _)| k)
+    }
+}
+
+/// Some values in a row of some data: where they begin, and how many they are.
+pub(crate) type Piece<'d> = (&'d Data, usize, usize);
+
+impl Lists {
+    /// Lists of these lengths, whose elements lie one after the other in `of`.
+    pub(crate) fn of_lengths(lengths: impl IntoIterator<Item = usize>, of: Data) -> Lists {
+        Lists {
+            spans: one_after_the_other(lengths),
+            of: Rc::new(of),
+        }
+    }
+
+    /// The lists in the lanes these entries name, one after the other.
+    fn pick(&self, lanes: &[usize]) -> Lists {
+        Lists {
+            spans: lanes.iter().map(|&lane| self.spans[lane]).collect(),
+            of: Rc::clone(&self.of),
+        }
+    }
+
+    /// Some lanes of some lists, one after the other.
+    fn joined(pieces: &[(&Lists, usize, usize)]) -> Lists {
+        let lanes = pieces.iter().flat_map(|&(lists, begin, length)| {
+            let spans = lists.spans[begin..begin + length].iter();
+            spans.map(|&span| (&lists.of, span))
+        });
+        let (spans, rows) = laid_out(lanes, Data::len);
+        let of = match rows[..] {
+            [(of, _)] => Rc::clone(of),
+            _ => {
+                let pieces: Vec<Piece<'_>> = rows
+                    .iter()
+                    .map(|&(of, (begin, length))| (&**of, begin, length))
+                    .collect();
+                Rc::new(Data::joined(&pieces))
+            }
+        };
+        Lists { spans, of }
+    }
+
+    /// The elements of the list in one lane.
+    pub(crate) fn piece(&self, lane: usize) -> Piece<'_> {
+        let (begin, length) = self.spans[lane];
+        (&self.of, begin, length)
+    }
+
+    /// How many elements the list in this lane has.
+    pub(crate) fn length(&self, lane: usize) -> usize {
+        self.spans[lane].1
+    }
+}
+
+/// A part of a row: where it begins, and how many entries it has.
+type Span = (usize, usize);
+
+/// Parts of these lengths, which lie one after the other.
+pub(crate) fn one_after_the_other(lengths: impl IntoIterator<Item = usize>) -> Vec<Span> {
+    let mut begin = 0;
+    let span = |length| {
+        let span = (begin, length);
+        begin += length;
+        span
+    };
+    lengths.into_iter().map(span).collect()
+}
+
+/// Lays the rows in which these lanes lie one after the other: where each lane lies then, and the
+/// parts of the rows to put there. Rows are copied whole, each once, where that is less than a copy
+/// for each lane; a single one needs no copy.
+fn laid_out<'r, T>(
+    lanes: impl Iterator<Item = (&'r Rc<T>, Span)> + Clone,
+    length: impl Fn(&T) -> usize,
+) -> (Vec<Span>, Vec<(&'r Rc<T>, Span)>) {
+    // Where each row begins once they lie one after the other.
+    let mut begins: HashMap<*const T, usize> = HashMap::new();
+    let (mut rows, mut whole) = (Vec::new(), 0usize);
+    for (row, _) in lanes.clone() {
+        begins.entry(Rc::as_ptr(row)).or_insert_with(|| {
+            let begin = whole;
+            rows.push((row, (0, length(row))));
+            whole += length(row);
+            begin
+        });
+    }
+    let needed = lanes
+        .clone()
+        .fold(0, |all: usize, (_, (_, length))| all.saturating_add(length));
+    if rows.len() == 1 || whole <= needed {
+        let there = lanes.map(|(row, (begin, length))| (begins[&Rc::as_ptr(row)] + begin, length));
+        return (there.collect(), rows);
+    }
+    let lengths = lanes.clone().map(|(_, (_, length))| length);
+    (one_after_the_other(lengths), lanes.collect())
+}
+
 impl Data {
+    /// How many lanes it has.
+    fn len(&self) -> usize {
+        match self {
+            Data::Int(v) => v.len(),
+            Data::Float(v) => v.len(),
+            Data::Bool(v) => v.len(),
+            Data::String(v) => v.len(),
+            Data::Keyword(v) => v.len(),
+            Data::Function(v) => v.len(),
+            Data::Unit(v) => v.len(),
+            Data::ShowTime(v) => v.len(),
+            Data::Duration(v) => v.len(),
+            Data::Id(v) => v.len(),
+            Data::Events(v) => v.len(),
+            Data::Record(v) => v.lanes,
+            Data::Case(v) => v.case.len(),
+            Data::List(v) => v.spans.len(),
+            Data::Pool(v) => v.spans.len(),
+        }
+    }
+
+    /// How many entries the rows have in which the elements of its collections and the places of
+    /// its pools lie: all of them, or those of the rows that nothing else holds.
+    pub(crate) fn entries(&self, all: bool) -> usize {
+        let of = |lists: &Lists| match all || Rc::strong_count(&lists.of) == 1 {
+            true => {
+                let entries = lists.of.len().saturating_mul(lists.of.size());
+                entries.saturating_add(lists.of.entries(all))
+            }
+            false => 0,
+        };
+        let each = |parts: &[Data]| {
+            let entries = parts.iter().map(|part| part.entries(all));
+            entries.fold(0, usize::saturating_add)
+        };
+        match self {
+            Data::List(v) => of(v),
+            Data::Pool(v) => {
+                let places = match all || Rc::strong_count(&v.places) == 1 {
+                    true => v.places.len(),
+                    false => 0,
+                };
+                of(&v.values).saturating_add(places)
+            }
+            Data::Record(v) if all || Rc::strong_count(v) == 1 => each(&v.fields),
+            Data::Case(v) if all || Rc::strong_count(v) == 1 => {
+                let payloads = v.payloads.iter().map(|(_, payload)| each(payload));
+                payloads.fold(0, usize::saturating_add)
+            }
+            _ => 0,
+        }
+    }
+
+    /// The lanes these entries name, one after the other.
+    pub(crate) fn pick(&self, lanes: &[usize]) -> Data {
+        fn pick<T: Clone>(values: &[T], lanes: &[usize]) -> Vec<T> {
+            lanes.iter().map(|&lane| values[lane].clone()).collect()
+        }
+        match self {
+            Data::Int(v) => Data::Int(pick(v, lanes)),
+            Data::Float(v) => Data::Float(pick(v, lanes)),
+            Data::Bool(v) => Data::Bool(pick(v, lanes)),
+            Data::String(v) => Data::String(pick(v, lanes)),
+            Data::Keyword(v) => Data::Keyword(pick(v, lanes)),
+            Data::Function(v) => Data::Function(pick(v, lanes)),
+            Data::Unit(v) => Data::Unit(pick(v, lanes)),
+            Data::ShowTime(v) => Data::ShowTime(pick(v, lanes)),
+            Data::Duration(v) => Data::Duration(pick(v, lanes)),
+            Data::Id(v) => Data::Id(pick(v, lanes)),
+            Data::Events(v) => Data::Events(pick(v, lanes)),
+            Data::Record(v) => {
+                let fields = v.fields.iter().map(|part| part.pick(lanes));
+                Data::record(&v.names, fields.collect(), lanes.len())
+            }
+            Data::Case(v) => {
+                let payloads = v.payloads.iter().map(|(case, payload)| {
+                    let payload = payload.iter().map(|part| part.pick(lanes));
+                    (*case, payload.collect())
+                });
+                Data::of_cases(&v.names, pick(&v.case, lanes), payloads.collect())
+            }
+            Data::List(v) => Data::List(v.pick(lanes)),
+            Data::Pool(v) => Data::Pool(Pools {
+                values: v.values.pick(lanes),
+                spans: pick(&v.spans, lanes),
+                places: Rc::clone(&v.places),
+                rings: pick(&v.rings, lanes),
+            }),
+        }
+    }
+
+    /// So many lanes, the new ones with a value of no meaning.
+    fn grow(&mut self, lanes: usize) {
+        fn grow<T: Clone>(values: &mut Vec<T>, lanes: usize) {
+            if let Some(first) = values.first().cloned() {
+                values.resize(lanes, first);
+            }
+        }
+        match self {
+            Data::Int(v) => grow(v, lanes),
+            Data::Float(v) => grow(v, lanes),
+            Data::Bool(v) => grow(v, lanes),
+            Data::String(v) => grow(v, lanes),
+            Data::Keyword(v) => grow(v, lanes),
+            Data::Function(v) => grow(v, lanes),
+            Data::Unit(v) => grow(v, lanes),
+            Data::ShowTime(v) => grow(v, lanes),
+            Data::Duration(v) => grow(v, lanes),
+            Data::Id(v) => grow(v, lanes),
+            Data::Events(v) => grow(v, lanes),
+            Data::Record(_) | Data::Case(_) => {
+                let now = self.len();
+                if (1..lanes).contains(&now) {
+                    let of = (0..lanes).map(|lane| if lane < now { lane } else { 0 });
+                    *self = self.pick(&of.collect::<Vec<_>>());
+                }
+            }
+            Data::List(v) => grow(&mut v.spans, lanes),
+            Data::Pool(v) => {
+                grow(&mut v.values.spans, lanes);
+                grow(&mut v.spans, lanes);
+                grow(&mut v.rings, lanes);
+            }
+        }
+    }
+
+    /// These pieces one after the other, all of one type where they have values. A list in a list
+    /// is another level, of which the checker allows few (`LARGE_TYPES`).
+    pub(crate) fn joined(pieces: &[Piece<'_>]) -> Data {
+        let mut whole = pieces.iter().filter(|&&(_, _, length)| length > 0);
+        macro_rules! of {
+            ($variant:ident) => {{
+                let mut all = Vec::new();
+                for &(data, begin, length) in pieces.iter().filter(|&&(_, _, n)| n > 0) {
+                    let Data::$variant(values) = data else {
+                        unreachable!("the checker gives the elements one type")
+                    };
+                    all.extend_from_slice(&values[begin..begin + length]);
+                }
+                Data::$variant(all)
+            }};
+        }
+        match whole.next().map(|&(data, _, _)| data) {
+            None => Data::Int(Vec::new()),
+            Some(Data::Int(_)) => of!(Int),
+            Some(Data::Float(_)) => of!(Float),
+            Some(Data::Bool(_)) => of!(Bool),
+            Some(Data::String(_)) => of!(String),
+            Some(Data::Keyword(_)) => of!(Keyword),
+            Some(Data::Function(_)) => of!(Function),
+            Some(Data::Unit(_)) => of!(Unit),
+            Some(Data::ShowTime(_)) => of!(ShowTime),
+            Some(Data::Duration(_)) => of!(Duration),
+            Some(Data::Id(_)) => of!(Id),
+            Some(Data::Events(_)) => of!(Events),
+            Some(Data::Record(first)) => Data::joined_records(&first.names, pieces),
+            Some(Data::Case(first)) => Data::joined_cases(&first.names, pieces),
+            Some(Data::List(_)) => {
+                let mut lists = Vec::new();
+                for &(data, begin, length) in pieces.iter().filter(|&&(_, _, n)| n > 0) {
+                    let Data::List(of) = data else {
+                        unreachable!("the checker gives the elements one type")
+                    };
+                    lists.push((of, begin, length));
+                }
+                Data::List(Lists::joined(&lists))
+            }
+            Some(Data::Pool(_)) => {
+                let mut pools = Vec::new();
+                for &(data, begin, length) in pieces.iter().filter(|&&(_, _, n)| n > 0) {
+                    let Data::Pool(of) = data else {
+                        unreachable!("the checker gives the elements one type")
+                    };
+                    pools.push((of, begin, length));
+                }
+                Data::Pool(Pools::joined(&pools))
+            }
+        }
+    }
+
+    /// Pieces of the values of one record, field by field.
+    fn joined_records(names: &Rc<Names>, pieces: &[Piece<'_>]) -> Data {
+        let mut records = Vec::new();
+        for &(data, begin, length) in pieces.iter().filter(|&&(_, _, n)| n > 0) {
+            let Data::Record(of) = data else {
+                unreachable!("the checker gives the elements one type")
+            };
+            records.push((of, begin, length));
+        }
+        let field = |number: usize| {
+            let parts = records.iter();
+            let parts = parts.map(|&(of, begin, length)| (&of.fields[number], begin, length));
+            Data::joined(&parts.collect::<Vec<_>>())
+        };
+        let lanes = records.iter().map(|&(_, _, length)| length).sum();
+        Data::record(names, (0..names.parts.len()).map(field).collect(), lanes)
+    }
+
+    /// Pieces of the values of one enum: the cases, and for each case that one of them has its
+    /// payload, part by part.
+    fn joined_cases(names: &Rc<Names>, pieces: &[Piece<'_>]) -> Data {
+        let mut enums = Vec::new();
+        for &(data, begin, length) in pieces.iter().filter(|&&(_, _, n)| n > 0) {
+            let Data::Case(of) = data else {
+                unreachable!("the checker gives the elements one type")
+            };
+            enums.push((of, begin, length));
+        }
+        let case: Vec<usize> = enums
+            .iter()
+            .flat_map(|&(of, begin, length)| &of.case[begin..begin + length])
+            .copied()
+            .collect();
+        let mut numbers = case.clone();
+        numbers.sort_unstable();
+        numbers.dedup();
+        let payloads = numbers.into_iter().map(|number| {
+            let mut with = enums.iter().filter_map(|(of, _, _)| of.payload(number));
+            let some = with.next().expect("a lane has the case");
+            let part = |k: usize| {
+                // A piece without the case has values of no meaning there.
+                let none: Vec<Option<Data>> = enums
+                    .iter()
+                    .map(|(of, _, length)| match of.payload(number) {
+                        Some(_) => None,
+                        None => Some(some[k].pick(&vec![0; *length])),
+                    })
+                    .collect();
+                let parts = enums.iter().zip(&none);
+                let parts = parts.map(|(&(of, begin, length), none)| match none {
+                    Some(none) => (none, 0, length),
+                    None => (
+                        &of.payload(number).expect("it has the case")[k],
+                        begin,
+                        length,
+                    ),
+                });
+                Data::joined(&parts.collect::<Vec<_>>())
+            };
+            (number, (0..some.len()).map(part).collect())
+        });
+        let payloads = payloads.collect();
+        Data::of_cases(names, case, payloads)
+    }
+
+    /// How many bytes the texts in its lanes have together.
+    pub(crate) fn text(&self) -> usize {
+        match self {
+            Data::String(v) | Data::Keyword(v) => v.iter().map(|text| text.len()).sum(),
+            Data::Record(v) => v.fields.iter().map(Data::text).sum(),
+            Data::Case(v) => {
+                let payloads = v.payloads.iter().flat_map(|(_, payload)| payload);
+                payloads.map(Data::text).sum()
+            }
+            _ => 0,
+        }
+    }
+
+    /// For each lane how much its value is once it is written out: itself, the bytes of a text, and
+    /// what lies in it, however many share that.
+    fn sizes(&self) -> Vec<usize> {
+        // For each entry of a row how much lies before it, and at the end how much is in all.
+        let before = |of: &Data| -> Vec<usize> {
+            let mut all = 0usize;
+            let mut before = vec![0];
+            before.extend(of.sizes().into_iter().map(|size| {
+                all = all.saturating_add(size);
+                all
+            }));
+            before
+        };
+        // What lies in the parts of a value beside itself.
+        let parts = |parts: &[Data], has: &dyn Fn(usize) -> bool, sizes: &mut Vec<usize>| {
+            for part in parts {
+                for (lane, (all, one)) in sizes.iter_mut().zip(part.sizes()).enumerate() {
+                    if has(lane) {
+                        *all = all.saturating_add(one);
+                    }
+                }
+            }
+        };
+        match self {
+            Data::String(v) | Data::Keyword(v) => v.iter().map(|text| 1 + text.len()).collect(),
+            Data::Record(v) => {
+                let mut sizes = vec![1; v.lanes];
+                parts(&v.fields, &|_| true, &mut sizes);
+                sizes
+            }
+            Data::Case(v) => {
+                let mut sizes = vec![1; v.case.len()];
+                for (case, payload) in &v.payloads {
+                    parts(payload, &|lane| v.case[lane] == *case, &mut sizes);
+                }
+                sizes
+            }
+            Data::List(v) => {
+                let before = before(&v.of);
+                let size = |&(begin, length): &Span| {
+                    (before[begin + length] - before[begin]).saturating_add(1)
+                };
+                v.spans.iter().map(size).collect()
+            }
+            Data::Pool(v) => {
+                let before = before(&v.values.of);
+                let size = |(&(begin, length), &(_, places)): (&Span, &Span)| {
+                    (before[begin + length] - before[begin]).saturating_add(1 + places)
+                };
+                v.values.spans.iter().zip(&v.spans).map(size).collect()
+            }
+            _ => vec![1; self.len()],
+        }
+    }
+
+    /// The value in one lane.
+    fn value(&self, lane: usize) -> Value {
+        let each = |parts: &[Data]| parts.iter().map(|part| part.value(lane)).collect();
+        match self {
+            Data::Int(v) => Value::Int(v[lane]),
+            Data::Float(v) => Value::Float(v[lane]),
+            Data::Bool(v) => Value::Bool(v[lane]),
+            Data::String(v) => Value::String(v[lane].to_string()),
+            Data::Keyword(v) => Value::Keyword(v[lane].to_string()),
+            Data::Unit(_) => Value::Unit,
+            Data::ShowTime(v) => Value::ShowTime(v[lane]),
+            Data::Duration(v) => Value::Duration(v[lane]),
+            Data::Id(v) => Value::Id(v[lane].clone()),
+            Data::Events(v) => Value::Events(v[lane].clone()),
+            Data::Function(_) => unreachable!("the checker lets no function be a value of main"),
+            Data::Record(of) => {
+                let values: Vec<Value> = each(&of.fields);
+                Value::Record {
+                    name: of.names.name.clone(),
+                    fields: of.names.parts.iter().cloned().zip(values).collect(),
+                }
+            }
+            Data::Case(of) => {
+                let case = of.case[lane];
+                Value::Case {
+                    name: of.names.parts[case].clone(),
+                    payload: each(of.payload(case).expect("a lane has the case")),
+                }
+            }
+            Data::List(v) => {
+                let (of, begin, length) = v.piece(lane);
+                Value::List((begin..begin + length).map(|k| of.value(k)).collect())
+            }
+            Data::Pool(v) => {
+                let (of, begin, _) = v.values.piece(lane);
+                let mut values = begin..;
+                let mut value = || values.next().map(|k| of.value(k));
+                let places = v.places(lane).iter();
+                Value::Pool(
+                    places
+                        .map(|p| if p.filled { value() } else { None })
+                        .collect(),
+                )
+            }
+        }
+    }
+
     /// One value in each of so many lanes. The walk is as deep as types lie in one another.
     fn of(value: &Value, lanes: usize, types: &[Defined]) -> Data {
         match value {
             Value::Int(x) => Data::Int(vec![*x; lanes]),
             Value::Float(x) => Data::Float(vec![*x; lanes]),
             Value::Bool(x) => Data::Bool(vec![*x; lanes]),
-            Value::String(x) => Data::String(vec![x.clone(); lanes]),
-            Value::Keyword(x) => Data::Keyword(vec![x.clone(); lanes]),
+            Value::String(x) => Data::String(vec![x.as_str().into(); lanes]),
+            Value::Keyword(x) => Data::Keyword(vec![x.as_str().into(); lanes]),
             Value::Unit => Data::Unit(vec![(); lanes]),
             Value::ShowTime(x) => Data::ShowTime(vec![*x; lanes]),
             Value::Duration(x) => Data::Duration(vec![*x; lanes]),
@@ -102,7 +639,8 @@ impl Data {
                     .filter(|of| matches!(of.parts, Parts::Record(_)));
                 let names = records.map(|of| &of.names).find(|of| of.name == *name);
                 let fields = fields.iter().map(|(_, of)| Data::of(of, lanes, types));
-                Data::record(names.expect("the program defines it"), fields.collect())
+                let names = names.expect("the program defines it");
+                Data::record(names, fields.collect(), lanes)
             }
             Value::Case { name, payload } => {
                 let mut enums = types.iter().filter(|of| matches!(of.parts, Parts::Enum(_)));
@@ -113,6 +651,9 @@ impl Data {
                 let (names, case) = case.expect("the program defines it");
                 let payload = payload.iter().map(|of| Data::of(of, lanes, types));
                 Data::case(names, case, payload.collect(), lanes)
+            }
+            Value::List(_) | Value::Pool(_) => {
+                unreachable!("the checker stops at a collection in a message")
             }
         }
     }
@@ -126,12 +667,14 @@ impl Data {
         }
     }
 
-    /// The values of a record, whose fields have these values.
-    pub(crate) fn record(names: &Rc<Names>, fields: Vec<Data>) -> Data {
+    /// The values of a record in so many lanes, whose fields have these values.
+    pub(crate) fn record(names: &Rc<Names>, fields: Vec<Data>, lanes: usize) -> Data {
         Data::Record(Rc::new(Record {
             names: names.clone(),
             size: size(&fields),
+            depth: depth(&fields),
             fields,
+            lanes,
         }))
     }
 
@@ -143,6 +686,11 @@ impl Data {
     fn of_cases(names: &Rc<Names>, case: Vec<usize>, payloads: Vec<(usize, Vec<Data>)>) -> Data {
         Data::Case(Rc::new(Cases {
             names: names.clone(),
+            depth: payloads
+                .iter()
+                .map(|(_, payload)| depth(payload))
+                .max()
+                .unwrap_or(1),
             size: payloads.iter().fold(1, |all, (_, payload)| {
                 usize::saturating_add(all, size(payload))
             }),
@@ -157,6 +705,20 @@ impl Data {
         match self {
             Data::Record(of) => of.size,
             Data::Case(of) => of.size,
+            Data::List(of) => of.of.size().saturating_add(1),
+            Data::Pool(of) => of.values.of.size().saturating_add(1),
+            _ => 1,
+        }
+    }
+
+    /// How deep values lie in one another in it: a type can hold itself in a list (TYPE-11), and
+    /// then only the values say it.
+    pub(crate) fn depth(&self) -> usize {
+        match self {
+            Data::Record(of) => of.depth,
+            Data::Case(of) => of.depth,
+            Data::List(of) => of.of.depth() + 1,
+            Data::Pool(of) => of.values.of.depth() + 1,
             _ => 1,
         }
     }
@@ -206,7 +768,7 @@ impl Data {
             let number = of.names.parts.iter().position(|part| part == name);
             fields[number.expect("the checker passes only fields of the record")] = data;
         }
-        Data::record(&of.names, fields)
+        Data::record(&of.names, fields, of.lanes)
     }
 
     /// In each lane whether the two values are equal: numbers, `Bool`, `String` and `Keyword` by
@@ -251,8 +813,11 @@ impl Data {
                 }
                 equal
             }
-            (Data::Function(_) | Data::Unit(_) | Data::Events(_), _) => {
-                unreachable!("the checker compares no functions (FN-27), Unit or events")
+            (
+                Data::Function(_) | Data::Unit(_) | Data::Events(_) | Data::List(_) | Data::Pool(_),
+                _,
+            ) => {
+                unreachable!("the checker compares no functions (FN-27), Unit, events or lists")
             }
             (
                 Data::Int(_)
@@ -304,7 +869,7 @@ impl Data {
             (Data::Id(a), Data::Id(b)) => Data::Id(pick(condition, a, b)),
             (Data::Events(a), Data::Events(b)) => Data::Events(pick(condition, a, b)),
             (Data::Record(a), Data::Record(b)) => {
-                Data::record(&a.names, each(condition, &a.fields, &b.fields))
+                Data::record(&a.names, each(condition, &a.fields, &b.fields), a.lanes)
             }
             (Data::Case(a), Data::Case(b)) => {
                 let case = pick(condition, &a.case, &b.case);
@@ -321,41 +886,19 @@ impl Data {
                 let payloads = payloads.collect();
                 Data::of_cases(&a.names, case, payloads)
             }
+            (Data::List(_), Data::List(_)) | (Data::Pool(_), Data::Pool(_)) => {
+                let lanes = condition.iter().enumerate();
+                let pieces = lanes.map(|(lane, &c)| (if c { a } else { b }, lane, 1));
+                Data::joined(&pieces.collect::<Vec<Piece<'_>>>())
+            }
             _ => unreachable!("the checker gives both one type"),
         }
     }
+}
 
-    /// The value in one lane.
-    fn value(&self, lane: usize) -> Value {
-        let each = |parts: &[Data]| parts.iter().map(|part| part.value(lane)).collect();
-        match self {
-            Data::Int(v) => Value::Int(v[lane]),
-            Data::Float(v) => Value::Float(v[lane]),
-            Data::Bool(v) => Value::Bool(v[lane]),
-            Data::String(v) => Value::String(v[lane].clone()),
-            Data::Keyword(v) => Value::Keyword(v[lane].clone()),
-            Data::Unit(_) => Value::Unit,
-            Data::ShowTime(v) => Value::ShowTime(v[lane]),
-            Data::Duration(v) => Value::Duration(v[lane]),
-            Data::Id(v) => Value::Id(v[lane].clone()),
-            Data::Events(v) => Value::Events(v[lane].clone()),
-            Data::Function(_) => unreachable!("the checker lets no function be a value of main"),
-            Data::Record(of) => {
-                let values: Vec<Value> = each(&of.fields);
-                Value::Record {
-                    name: of.names.name.clone(),
-                    fields: of.names.parts.iter().cloned().zip(values).collect(),
-                }
-            }
-            Data::Case(of) => {
-                let case = of.case[lane];
-                Value::Case {
-                    name: of.names.parts[case].clone(),
-                    payload: each(of.payload(case).expect("a lane has the case")),
-                }
-            }
-        }
-    }
+/// How deep values lie in one another in one that holds these.
+fn depth(parts: &[Data]) -> usize {
+    parts.iter().map(Data::depth).max().unwrap_or(0) + 1
 }
 
 /// Of how many rows of plain values these are made.
@@ -365,10 +908,18 @@ fn size(parts: &[Data]) -> usize {
         .fold(1, |all, part| usize::saturating_add(all, part.size()))
 }
 
-/// A function value (FN-05): the `fn` or the bare name it comes from, and where that stands, where
-/// it takes what it captures (FN-03) and reads its context (FN-04, FN-16).
+/// A function value (FN-05): its code, which is fixed by the text, and where it stands: there it
+/// takes what it captures (FN-03) and reads its context (FN-04, FN-16).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Function {
+    pub(crate) origin: Origin,
+    /// The lane it stands in, in its instance.
+    pub(crate) lane: usize,
+}
+
+/// What two function values have in common that one instance can compute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Origin {
     /// The `fn`, or the name of a `defop` or a method as a value (FN-16).
     pub(crate) node: usize,
     /// The instance it stands in.
@@ -403,14 +954,17 @@ impl Column {
             | Data::Bool(_)
             | Data::String(_)
             | Data::Keyword(_)
+            | Data::Function(_)
             | Data::Unit(_)
             | Data::ShowTime(_)
             | Data::Duration(_)
             | Data::Id(_)
             | Data::Events(_)
-            | Data::Function(_)
+            // What lies in it was finite where it was computed.
             | Data::Record(_)
-            | Data::Case(_) => vec![true; active.len()],
+            | Data::Case(_)
+            | Data::List(_)
+            | Data::Pool(_) => vec![true; active.len()],
         };
         Column {
             data,
@@ -422,6 +976,17 @@ impl Column {
     /// One value in each of these lanes, where these are the types that the program defines.
     pub(crate) fn of(value: &Value, active: &[bool], types: &[Defined]) -> Column {
         Column::new(Data::of(value, active.len(), types), active.to_vec())
+    }
+
+    /// A column with a lane for each entry of `lanes`: the value and the masks that this one has in
+    /// the lane the entry names.
+    pub(crate) fn over(&self, lanes: &[usize]) -> Column {
+        let mask = |mask: &[bool]| lanes.iter().map(|&lane| mask[lane]).collect();
+        Column {
+            data: self.data.pick(lanes),
+            active: mask(&self.active),
+            finite: mask(&self.finite),
+        }
     }
 
     /// In each lane the value of `a` where the condition holds there and else that of `b`, in the
@@ -441,11 +1006,22 @@ impl Column {
         Column::new(data, active.to_vec())
     }
 
+    /// So many lanes, of which the new ones do not compute.
+    pub(crate) fn grow(&mut self, lanes: usize) {
+        self.data.grow(lanes);
+        self.active.resize(lanes, false);
+        self.finite.resize(lanes, true);
+    }
+
     /// Takes over the lanes of `new` that compute; the others keep what they hold (PREV-03).
-    pub(crate) fn keep(cell: &mut Option<Column>, new: Column) {
+    pub(crate) fn keep(cell: &mut Option<Column>, mut new: Column) {
         match cell {
             None => *cell = Some(new),
             Some(old) => {
+                // What a `for-each` computes can get more lanes while a tick runs.
+                let lanes = old.active.len().max(new.active.len());
+                old.grow(lanes);
+                new.grow(lanes);
                 let active: Vec<bool> = old
                     .active
                     .iter()
@@ -463,6 +1039,11 @@ impl Column {
             .iter()
             .zip(&self.finite)
             .all(|(&active, &finite)| finite || !active)
+    }
+
+    /// How much the value in one lane is once it is written out.
+    pub(crate) fn size(&self, lane: usize) -> usize {
+        self.data.sizes()[lane]
     }
 
     /// The value in one lane.
@@ -504,5 +1085,35 @@ mod tests {
         let cell = cell.expect("it holds");
         assert!(matches!(cell.data, Data::Int(held) if held == [1, 4]));
         assert_eq!(cell.active, [true, true]);
+    }
+
+    /// ADR-0053 sentence 5: what many lanes share is copied once and not once for each lane, and
+    /// what a few lanes take out of long rows is copied without the rest.
+    #[test]
+    fn shared_elements_are_copied_once() {
+        let row = |of: std::ops::Range<i32>| Rc::new(Data::Int(of.collect()));
+        let lists = |of: &Rc<Data>, spans: &[(usize, usize)]| Lists {
+            spans: spans.to_vec(),
+            of: Rc::clone(of),
+        };
+        let (a, b) = (row(0..100), row(100..200));
+        let element = |of: &Lists, lane: usize, at: usize| match &*of.of {
+            Data::Int(all) => all[of.spans[lane].0 + at],
+            _ => unreachable!("numbers"),
+        };
+        let shared = lists(&a, &[(0, 100); 50]);
+        let one = Lists::joined(&[(&shared, 0, 50), (&shared, 7, 9)]);
+        assert!(Rc::ptr_eq(&one.of, &a));
+        assert_eq!(one.spans.len(), 59);
+
+        let other = lists(&b, &[(10, 90); 50]);
+        let both = Lists::joined(&[(&shared, 0, 50), (&other, 0, 50)]);
+        assert_eq!(both.of.len(), 200);
+        assert_eq!((element(&both, 49, 3), element(&both, 50, 3)), (3, 113));
+
+        let short = lists(&b, &[(10, 2)]);
+        let few = Lists::joined(&[(&lists(&a, &[(5, 1)]), 0, 1), (&short, 0, 1)]);
+        assert_eq!(few.of.len(), 3);
+        assert_eq!((element(&few, 0, 0), element(&few, 1, 1)), (5, 111));
     }
 }

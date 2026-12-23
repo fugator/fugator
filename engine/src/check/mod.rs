@@ -11,6 +11,8 @@
 //! - [`state`]: `prev` and its cell (`40-state`);
 //! - [`renew`]: `reset-when` and `every-when` (`42-reset-when`, `44-every-when`);
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
+//! - [`collections`]: lists, pools and the operations over them (`64-collections`);
+//! - [`each`]: `for-each` (`48-for-each`);
 //! - [`defop`]: definitions and their calls (`52-defop`);
 //! - [`interface`]: type variables and the interfaces they need (`59-interfaces`);
 //! - [`record`]: what builds a record or an enum, field paths and `with` (`56-records`);
@@ -58,7 +60,9 @@
 //! is one that the uses of a name fix.
 
 mod branch;
+mod collections;
 mod defop;
+mod each;
 mod effect;
 mod function;
 mod hidden;
@@ -84,12 +88,15 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::Finding;
 use crate::port::Element;
 use crate::read::{Item, Tree};
-use crate::scope::{CIRCLE, Declared, FN_FINDINGS, NAMES, RECORD_FINDINGS, Role, Scoped};
+use crate::scope::{
+    CIRCLE, COLLECTION_FINDINGS, Declared, FN_FINDINGS, Kinds, NAMES, RECORD_FINDINGS, Role, Scoped,
+};
 use effect::Sent;
 use function::Functions;
 use hidden::Hidden;
 use later::Later;
 use renew::RENEWED_CODE;
+use state::Sources;
 use types::{MOST_VISITED, Number, Numbers, Type, Types};
 
 pub(crate) use literal::NON_FINITE;
@@ -109,7 +116,7 @@ const CODE_OF_A_FINDING: &str = "code of a finding";
 /// The reason to stop where no rule says what the checker reports on a `prev` or an `if`.
 pub(crate) const FINDINGS_ON_PREV_AND_IF: &str = "findings on prev and if";
 
-/// The reason to stop where the value of `main` is a function.
+/// The reason to stop where the value of `main` is a function, or holds one.
 const MAIN_FUNCTION: &str = "NR-93";
 
 /// What the checker says to a program.
@@ -121,6 +128,9 @@ pub(crate) struct Checked {
     /// Why the program cannot be computed although it has no error.
     pub(crate) open: Option<&'static str>,
     pub(crate) typed: Typed,
+    /// Whether it left out the type of a call that the model may not see: what stands around it
+    /// has then not got its type from there.
+    hides: bool,
     /// For what each `send` sends its type, and whether the model sees it.
     sent: HashMap<usize, (Element, bool)>,
     /// For each output of the program the type of its values, and whether the model sees it.
@@ -130,11 +140,14 @@ pub(crate) struct Checked {
 /// What a tick needs to know of the types.
 #[derive(PartialEq)]
 pub(crate) struct Typed {
-    /// For each node, whether it is a number literal of type `Float` (NUM-08, NUM-09).
+    /// For each node, whether it is a number literal of type `Float` (NUM-08, NUM-09), or a call
+    /// of an aggregate that gives one, also over nothing (COLL-50).
     pub(crate) floats: Vec<bool>,
     /// For each call and each bare name of an operator whose signature has type variables, what
     /// they stand for there: in a body, maybe a variable of the operator around it.
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
+    /// The `for-each` that give `Unit`, as their bodies do (EFFECT-05).
+    pub(crate) units: HashSet<usize>,
 }
 
 /// What the checker knows of an expression.
@@ -286,6 +299,14 @@ struct Checker<'t, 'a> {
     /// The type of the result of each `fn` whose last expression has a finding, and the type that
     /// expression has by itself.
     lost: Vec<(Type, Type)>,
+    /// The kinds that each expression can have, once something asks for them.
+    kinds: Option<Vec<Kinds>>,
+    /// Where each expression has its type from, once something asks for it.
+    sources: Option<Vec<Sources>>,
+    /// The expressions before the last of a body that nothing else gave a type.
+    units: Vec<usize>,
+    /// The elements of a `for-each` whose type their collection does not give.
+    open_elements: Vec<usize>,
     /// What it keeps of the calls of the library.
     library: library::Seen,
     /// Whether a cell gave its type to what a call of the value of a name brings.
@@ -296,10 +317,13 @@ struct Checker<'t, 'a> {
     refused: HashSet<usize>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
+    /// Whether there was a list that says nothing of the type of its elements.
+    empty: bool,
     /// The types that met one that is not known: the model does not see to the end what they are.
     beside: Vec<Type>,
     /// How many of the faults cannot reach a name or a cell: those of calling the value of a
-    /// name, and those in an expression with no name and no `prev` in it.
+    /// name, those of an element where a collection is expected, whatever its type (COLL-61), and
+    /// those in an expression with no name and no `prev` in it.
     apart: usize,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
@@ -338,11 +362,16 @@ fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]
         torn: Vec::new(),
         clashed: Vec::new(),
         lost: Vec::new(),
+        kinds: None,
+        sources: None,
+        units: Vec::new(),
+        open_elements: Vec::new(),
         library: library::Seen::default(),
         fixed_by_a_cell: false,
         with_a_number: BTreeSet::new(),
         refused: HashSet::new(),
         passed_over: false,
+        empty: false,
         beside: Vec::new(),
         apart: 0,
         unstated: scoped.unstated,
@@ -362,7 +391,7 @@ impl Checker<'_, '_> {
         let defaults = (0..self.known.len()).filter(|&id| scoped.is_default(id));
         let others = scoped.order.iter().copied();
         for id in defaults.chain(others.filter(|&id| !scoped.is_default(id))) {
-            let before = self.faults.len();
+            let (before, apart_before) = (self.faults.len(), self.apart);
             let mut node = self.node(id);
             self.in_a_head(id, before);
             // A body counts those of its own in `unit_before_last`.
@@ -374,7 +403,7 @@ impl Checker<'_, '_> {
                 _ => node.names.is_none(),
             };
             if apart {
-                self.apart += self.faults.len() - before;
+                self.apart = apart_before + self.faults.len() - before;
             }
             node.flawed |= self.faults.len() > before;
             self.known[id] = node;
@@ -440,6 +469,14 @@ impl Checker<'_, '_> {
             Role::Param(declared) => self.check_param(id, declared),
             Role::Call { defop, args, .. } => self.check_call(id, *defop, args),
             Role::Defop(defop) => self.check_defop(id, *defop),
+            Role::ForEach { .. } => self.check_for_each(id),
+            Role::Element(collection) => self.check_element(id, *collection),
+            Role::List(items) => self.check_list(id, items),
+            Role::Empty(declared) => self.check_empty(declared),
+            Role::Operation { of, args, options } => self.check_operation(id, *of, args, options),
+            Role::Pool {
+                of, capacity, init, ..
+            } => self.check_pool(id, of, *capacity, *init),
             Role::Record {
                 of,
                 values,
@@ -494,6 +531,7 @@ impl Checker<'_, '_> {
         if let Some((_, before_last)) = self.scoped.main(self.tree).split_last() {
             self.unit_before_last(before_last);
         }
+        self.operations_by_kind();
         self.two_starts();
         self.calls_in_starts();
         self.written_at_last();
@@ -502,6 +540,8 @@ impl Checker<'_, '_> {
         self.solve();
         self.lost_results();
         self.open_types();
+        self.each_by_kind();
+        self.elements_fixed_later();
         self.starts();
         self.bound_twice();
         // Where a program uses names and has a finding of a type, no rule says what follows from
@@ -551,12 +591,21 @@ impl Checker<'_, '_> {
         if !wrong
             && let Some(&last) = self.scoped.main(self.tree).last()
             && let Given::Typed(of) = self.now(self.known[last].given)
-            && self.types.is_function(of)
+            && self.types.has_function(of)
         {
             self.open = Some(MAIN_FUNCTION);
         }
         self.pointless_literals(wrong);
+        self.aggregates();
+        // What else is found on a call whose options are not whole, and whether it says of a name
+        // what its type is, no rule says.
+        if let Some(call) = self.scoped.half_read
+            && (self.findings.len() > 1 || self.passed_over || self.known[call].outer < call)
+        {
+            self.unstated(COLLECTION_FINDINGS);
+        }
         let sent = self.elements_sent();
+        let units = self.each_of_units();
         Checked {
             findings: self.findings,
             unstated: self.unstated,
@@ -564,7 +613,9 @@ impl Checker<'_, '_> {
             typed: Typed {
                 floats: self.floats,
                 fixed: self.fixed,
+                units,
             },
+            hides: self.hidden.hides,
             sent,
             elements: Vec::new(),
         }

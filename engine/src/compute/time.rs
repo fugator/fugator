@@ -6,7 +6,8 @@
 //! leaves the sum adding up (EVERY-17), comes with the swap (#325).
 
 use super::cells::Key;
-use super::{LANES, Walk};
+use super::instances::Context;
+use super::{Walk, over, put};
 use crate::column::{Column, Data};
 use crate::op::Op;
 use crate::time::{self, LONG, Moment, OPEN_TIME, RATE, Timed};
@@ -14,23 +15,18 @@ use crate::time::{self, LONG, Moment, OPEN_TIME, RATE, Timed};
 impl Walk<'_, '_, '_> {
     /// The innermost `every-when` in whose body a node stands, with its instance: in its own code
     /// (also around a `fn`), or around the call of its operator.
-    pub(super) fn slower(&self, instance: usize, node: usize) -> Option<Key> {
-        let &every = self.scoped.slower.get(node)?;
-        if let Some(every) = every {
-            return Some((self.owner(instance, every), every));
+    pub(super) fn slower(&self, instance: usize, node: usize) -> Option<Context> {
+        match *self.scoped.slower.get(node)? {
+            Some(every) => Some(self.own(instance, every)),
+            None => self.frames[&instance].slower().cloned(),
         }
-        let mut frame = &self.frames[&instance];
-        while let Some(around) = frame.around().filter(|_| frame.is_fn(self.scoped)) {
-            frame = &self.frames[&around];
-        }
-        frame.slower()
     }
 
     /// `tick-dt` at a node in each lane.
     fn length(&self, instance: usize, node: usize) -> Vec<i128> {
         match self.slower(instance, node) {
-            Some(every) => self.lengths[&every].clone(),
-            None => vec![self.turn.tick_dt(); LANES],
+            Some((every, lanes)) => over(&self.lengths[&every], &lanes),
+            None => vec![self.turn.tick_dt(); self.frames[&instance].lanes()],
         }
     }
 
@@ -42,14 +38,15 @@ impl Walk<'_, '_, '_> {
             return;
         }
         let around = self.length(instance, node);
+        let lanes = active.len();
         let sums = &mut self.cells.sums;
-        let sums = sums.entry(at).or_insert_with(|| vec![0; LANES]);
-        let mut since = vec![0; LANES];
-        for lane in (0..LANES).filter(|&lane| active[lane]) {
+        let sums = sums.entry(at).or_insert_with(|| vec![0; lanes]);
+        let mut since = vec![0; lanes];
+        for lane in (0..lanes).filter(|&lane| active[lane]) {
             since[lane] = sums[lane] + around[lane];
             sums[lane] = if runs[lane] { 0 } else { since[lane] };
         }
-        self.lengths.insert(at, since);
+        put(self.lengths.entry(at).or_default(), &since, active);
     }
 
     pub(super) fn compute_moment(
@@ -58,15 +55,19 @@ impl Walk<'_, '_, '_> {
         moment: Moment,
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
-        let now = || self.turn.clock.time(self.turn.k);
+        let length = || self.length(instance, id);
         let data = match moment {
-            Moment::Now => Data::ShowTime(vec![now(); LANES]),
-            Moment::TickDt => Data::Duration(each(&active, |lane| {
-                i64::try_from(self.length(instance, id)[lane]).map_err(|_| LONG)
-            })?),
-            Moment::TickRate => Data::Float(each(&active, |lane| {
-                time::rate(self.length(instance, id)[lane]).ok_or(RATE)
-            })?),
+            Moment::Now => Data::ShowTime(vec![self.turn.clock.time(self.turn.k); active.len()]),
+            Moment::TickDt => {
+                let length = length();
+                Data::Duration(each(&active, |lane| {
+                    i64::try_from(length[lane]).map_err(|_| LONG)
+                })?)
+            }
+            Moment::TickRate => {
+                let length = length();
+                Data::Float(each(&active, |lane| time::rate(length[lane]).ok_or(RATE))?)
+            }
         };
         Ok(Column::new(data, active))
     }

@@ -9,9 +9,10 @@
 //! `spec-commit` does not have yet.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use super::later::Later;
-use super::types::{Number, Type};
+use super::types::{Number, ShapeKind, Type};
 use super::{Checker, NUMBER_OF_FINDINGS, Node};
 use crate::port::TYPE_AT_A_PORT;
 use crate::scope::{Declared, RECORD_FINDINGS};
@@ -42,7 +43,7 @@ impl Fresh {
 
     /// An argument has the type of this parameter.
     pub(super) fn take(&mut self, declared: &Declared, arg: Node) {
-        let Declared::Variable(variable) = declared else {
+        let Declared::Variable(variable) = declared.innermost() else {
             return;
         };
         let number = self.number(*variable).expect("a variable of the signature");
@@ -145,6 +146,10 @@ impl Checker<'_, '_> {
         if !self.torn.is_empty() {
             self.unstated(NUMBER_OF_FINDINGS);
         }
+        // Whether a start value that has a finding for its open type has one here too, no rule says.
+        if self.types.is_collection(t) && self.faults.iter().any(|f| f.code == "E-TYP-01") {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         match t {
             Type::Var(_) => {}
             Type::Rigid(variable) => {
@@ -152,7 +157,7 @@ impl Checker<'_, '_> {
                     self.lacks(variable, Some(interface));
                 }
             }
-            Type::Made(_) => {
+            Type::Made(_) if self.types.has_function(t) || self.as_declared(t).is_none() => {
                 let mut open = Vec::new();
                 self.types.open(t, &mut HashSet::new(), &mut open);
                 // A function has no instance, whatever stands in the program (FN-27); the model
@@ -205,8 +210,15 @@ impl Checker<'_, '_> {
             Type::Id => Declared::Id,
             Type::Defined(of) => Declared::Named(of),
             Type::Rigid(variable) => Declared::Variable(variable),
+            Type::Made(_) => match self.types.as_collection(t) {
+                Some((ShapeKind::List, element)) => {
+                    let element = self.types.now(element);
+                    Declared::List(Rc::new(self.as_declared(element)?))
+                }
+                _ => return None,
+            },
             // The engine reads no signature that names events.
-            Type::Events(_) | Type::Made(_) | Type::Var(_) => return None,
+            Type::Events(_) | Type::Var(_) => return None,
         })
     }
 }

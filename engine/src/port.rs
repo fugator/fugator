@@ -510,12 +510,15 @@ impl Turn<'_> {
         if !seen || !element.holds(&start.data, scoped) {
             return Err(SIGNATURES);
         }
-        let value = start.value(0);
         let first = self.post.starts.entry((self.owner, calls, read.node));
-        if *first.or_insert_with(|| value.clone()) != value {
-            return Err(START_CHANGES);
+        let lanes = (0..start.active.len()).filter(|&lane| start.active[lane]);
+        let mut values = lanes.map(|lane| start.value(lane));
+        let one = values.next().expect("a lane reads it");
+        let first = first.or_insert(one.clone());
+        match one == *first && values.all(|value| value == *first) {
+            true => Ok(()),
+            false => Err(START_CHANGES),
         }
-        Ok(())
     }
 
     /// A message of an island has the type of the port (PORT-17); an output of `main` has the type
