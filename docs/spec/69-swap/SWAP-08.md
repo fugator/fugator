@@ -90,9 +90,8 @@ Eine Instanz unter `_` hat keine Bindung, die ihre Stelle nennen könnte; ihre S
 `found` gibt zu einer Stelle in A die in B: dieselbe ([[SWAP-08]]), sonst die mit demselben Namen, wo der Name im Körper auf beiden Seiten eindeutig ist ([[SWAP-10]]).
 
 ```python
-def found(key, p):
-    """The Stelle in B of a name that A binds at this Stelle; None where B has none."""
-    a, b = p.old.names, p.new.names
+def found(key, a, b):
+    """The Stelle in B of a name that A binds at this Stelle, each given by its names; None where B has none."""
     if key in b:
         return key
     same_a, same_b = ([q for k in names if k[2] == key[2] for q in names[k]] for names in (a, b))

@@ -89,6 +89,14 @@ Das gilt auch, wo das `prev` nur ein Feld des Namens liest: Es liest die Zelle d
   (match b ((Aus) 0) ((Show l) (- l.t (prev l.t 0)))))
 ```
 
+Und der Name eines Elements, den ein `prev` liest ([[EACH-13]]):
+
+```fuga clean open=shapes ticks=4
+(for-each [x [1 2]] (+ x (prev x 0)))
+;; === swap 3
+(for-each [x [1.0 2.0]] (+ x (prev x 0.0)))
+```
+
 Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports. Ändert der Swap ihn, liest `main` sie nach dem Swap unter dem neuen; was dann gilt, sagt E17, und das Modell hält an ([[69-swap]]):
 
 ```fuga clean open=shapes ticks=4
@@ -167,7 +175,7 @@ Der Typ einer Zelle steht für jede Fassung so, wie [[54-types]] ihn schreibt. N
 def type_stays(p, here, there):
     """A cell is taken over only where its type stays; where it changes, E17 decides (box shapes)."""
     ta, tb = cell_type(here, p.a), cell_type(there, p.b)
-    at = p.a.nodes.get(written(here[0]))
+    at = p.a.nodes.get(site(here))
     if ta != tb:
         raise Unspecified('shapes', f'die Zelle in Zeile {at.line} hat in der neuen Fassung den Typ {tb}, nicht {ta}')
     da, db = named_definitions(p.a.trees, ta), named_definitions(p.b.trees, tb)    # STORE-14
