@@ -64,7 +64,7 @@ Was keine Größe ist und ein Delegate mit einer anderen Zahl von Parametern pas
 (generate (rel 1.0) (fn [p] (length p)))
 ```
 
-Ein Raster, das der Delegate selbst anlegt und gibt, ist `E-GPU-04` ([[GPU-74]]) und nicht noch dazu `E-TYP-09`; ein fertiges ist kein Texel ([[RASTER-09]]):
+Ein Raster, das der Delegate selbst anlegt und gibt, ist `E-GPU-04` ([[GPU-83]]) und nicht noch dazu `E-TYP-09`; ein fertiges ist kein Texel ([[RASTER-09]]):
 
 ```fuga finding=E-GPU-04@1 size=2x1
 (generate (rel 1.0) (fn [p] (fill (vox 2 1 1) 1.0)))
@@ -75,7 +75,7 @@ Ein Raster, das der Delegate selbst anlegt und gibt, ist `E-GPU-04` ([[GPU-74]])
   (generate (rel 1.0) (fn [p] a)))
 ```
 
-Ein Wert auf der GPU gilt im Delegate als sein Texel ([[GPU-70]]):
+Ein Wert auf der GPU gilt im Delegate als sein Texel ([[GPU-79]]):
 
 ```fuga clean value=2x1[0.5;0.5] size=2x1
 (let [m (mean (generate (rel 1.0) (fn [p] p.uv.x)) :else 0.0)]
@@ -103,7 +103,7 @@ def type_generate(node, t):
 
 
 def raster_there(delegate, t):
-    """Does the delegate make a texture or a volume and give that? That it makes one GPU-29 or GPU-74 reports."""
+    """Does the delegate make a texture or a volume and give that? That it makes one GPU-29 or GPU-83 reports."""
     fn = bound_expression(delegate, t.facts) if is_name(delegate) else delegate
     value = t.origin(fn.items[-1]) if is_call(fn) else delegate
     return (shape(t.types.get(value.path, ANY)) in ('Texture', 'Volume')

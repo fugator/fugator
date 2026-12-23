@@ -1,12 +1,12 @@
 ---
 type: rule
-id: GPU-70
+id: GPU-79
 title: "Ein Wert auf der GPU im GPU-Körper"
 status: decided
 decisions:
   - "[[ADR-0111]]"
 ---
-# GPU-70 Ein Wert auf der GPU im GPU-Körper
+# GPU-79 Ein Wert auf der GPU im GPU-Körper
 
 > In einem GPU-Körper sind `T` und `(GpuValue T)` derselbe Typ, auf oberster Ebene sind es zwei.
 

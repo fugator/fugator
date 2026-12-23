@@ -49,17 +49,17 @@ def in_rows(texels, size):
 
 ![[GPU-04]]
 
-![[GPU-70]]
+![[GPU-79]]
 
-![[GPU-71]]
+![[GPU-80]]
 
-![[GPU-72]]
+![[GPU-81]]
 
-![[GPU-73]]
+![[GPU-82]]
 
 ## Was der Typ über einen Wert auf der GPU zeigt
 
-Für viele Regeln muss der Prüfer wissen, ob an einer Stelle ein Raster steht oder ein Pool auf der GPU, bevor das Programm läuft. Ein Raster zeigt der Typ, mit der Zahl seiner Dimensionen ([[RASTER-79]]). Ein Pool hat auf der CPU und auf der GPU denselben Typ; wo er liegt, sieht der Prüfer am Text: an einem Pool ohne `:domain :cpu` und an `filter`, `append` und `for-each` über ihn ([[64-collections]]).
+Für viele Regeln muss der Prüfer wissen, ob an einer Stelle ein Raster steht oder ein Pool auf der GPU, bevor das Programm läuft. Ein Raster zeigt der Typ, mit der Zahl seiner Dimensionen ([[RASTER-91]]). Ein Pool hat auf der CPU und auf der GPU denselben Typ; wo er liegt, sieht der Prüfer am Text: an einem Pool ohne `:domain :cpu` und an `filter`, `append` und `for-each` über ihn ([[64-collections]]).
 
 Die Beispiele zeigen es an einer Bedingung, die ein Raster ist ([[GPU-30]]): durch `prev`, durch ein `if`, durch den Körper eines `let`, durch `not` und durch einen Operator, den das Programm definiert:
 
@@ -189,7 +189,7 @@ def reported(node, bodies):
 
 def on_top(node, facts):
     """Does what stands at this node compute on the top level, outside every GPU body (GPU-07)? In the body of a
-    function each place it runs from says it (GPU-71)."""
+    function each place it runs from says it (GPU-80)."""
     written, todo, seen = bodies_written(facts), [node.path], []
     while todo:
         place = todo.pop()
@@ -319,9 +319,9 @@ Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die
 
 ![[GPU-41]]
 
-![[GPU-74]]
+![[GPU-83]]
 
-![[GPU-75]]
+![[GPU-84]]
 
 ## Schleifen
 
@@ -406,7 +406,7 @@ def scan_readback(node, scope, owner, facts):
 
 @typer('readback')
 def type_readback(node, t):
-    """A readback of a (GpuValue T) with a start value of the type T is a T (GPU-76): it is a prev, and its start value
+    """A readback of a (GpuValue T) with a start value of the type T is a T (GPU-85): it is a prev, and its start value
     alone gives it its type (PREV-07), a number literal without a point there an Int (PREV-08). An Image, which a
     texture gives (GPU-51), the model does not know, and what a volume or a pool on the GPU gives, no text says."""
     g, start, _ = readback_parts(node)
@@ -447,7 +447,7 @@ Eine Zahl ohne Punkt als Startwert ist ein `Int` ([[PREV-08]]), und neben `0.5` 
 
 ![[GPU-49]]
 
-![[GPU-76]]
+![[GPU-85]]
 
 ![[GPU-50]]
 

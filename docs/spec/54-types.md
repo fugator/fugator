@@ -1438,7 +1438,7 @@ def type_for_each(node, t):
     def check():
         whole, first = seen(inner, t), collection_kind_of(kinds[0], t)
         on_gpu = first == 'Pool' and whole != UNIT_TYPE and pool_on_gpu(pairs[0][1], t)
-        unify(element, texel_view(whole, t) if on_gpu else whole, t.trail)    # the body is a GPU body: a value on the GPU is its texel (GPU-70)
+        unify(element, texel_view(whole, t) if on_gpu else whole, t.trail)    # the body is a GPU body: a value on the GPU is its texel (GPU-79)
         if whole == UNIT_TYPE:
             t.becomes(UNIT_TYPE, result, node)
         elif first:
@@ -1497,7 +1497,7 @@ RECORDS = []              # functions(type, typing) -> True for a type that is a
 
 
 def no_texel(typ, t, also=(), met=()):
-    """A part of this type that is neither a texel type (RASTER-78) nor one of also; with POOLED_TYPES an enum with
+    """A part of this type that is neither a texel type (RASTER-90) nor one of also; with POOLED_TYPES an enum with
     payloads may stand there too, as in a pool on the CPU (COLL-73). None if there is no such part. A type that holds
     itself has its finding already (TYPE-11)."""
     typ = resolved(typ)

@@ -58,7 +58,7 @@ In einer Island mit `:tick 4` und `:replicate :exact` ist `tick-dt` eine Viertel
 {'a': ('tick-dt',), 'main': ('port a n',)}
 ```
 
-Ein Wert auf der GPU ist keine Liste und kein Wert der CPU ([[GPU-73]]):
+Ein Wert auf der GPU ist keine Liste und kein Wert der CPU ([[GPU-82]]):
 
 ```fuga finding=E-TYP-07@1
 (retain (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) :key (fn [x] x) :for 1.0)

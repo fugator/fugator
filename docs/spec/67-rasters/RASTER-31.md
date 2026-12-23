@@ -21,7 +21,7 @@ Der Satz aus E9 Regel 7, wörtlich ([[ADR-0058]], Z1.27). Ein `defop` über Texe
   (halb a))
 ```
 
-Der Körper läuft dabei je Texel, also im GPU-Körper, und dort entsteht kein Raster ([[GPU-74]]):
+Der Körper läuft dabei je Texel, also im GPU-Körper, und dort entsteht kein Raster ([[GPU-83]]):
 
 ```fuga finding=E-GPU-04@3
 (defop mehr [(x Float)] -> Float
@@ -51,7 +51,7 @@ Ohne Raster ruft er sich wie jedes `defop`:
 (wende 2.0 (fn [x] x))
 ```
 
-Ebenso bei einem Parameter oder einem Ergebnis, das kein Texel-Typ ist ([[RASTER-78]]), etwa einem `String`:
+Ebenso bei einem Parameter oder einem Ergebnis, das kein Texel-Typ ist ([[RASTER-90]]), etwa einem `String`:
 
 ```fuga finding=E-TYP-09@2 size=2x1
 (defop f [(x Float) (s String)] -> Float x)

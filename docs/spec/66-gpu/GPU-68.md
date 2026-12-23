@@ -40,7 +40,7 @@ Ein Wert mit null Dimensionen je Element kostet keine Textur, auch wenn eine Tex
   (for-each [x [1.0 2.0]] (* m x)))
 ```
 
-Über einen Pool auf der GPU ist der Körper selbst ein GPU-Körper ([[GPU-05]]); dort gibt es die Warnung nicht. Ein Raster im Körper ist dort `E-GPU-04` ([[GPU-74]]):
+Über einen Pool auf der GPU ist der Körper selbst ein GPU-Körper ([[GPU-05]]); dort gibt es die Warnung nicht. Ein Raster im Körper ist dort `E-GPU-04` ([[GPU-83]]):
 
 ```fuga finding=E-GPU-04@2 size=2x1
 (for-each [x (append (pool Float :capacity 2) [1.0 2.0])]

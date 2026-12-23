@@ -49,7 +49,7 @@ Im Volumen hat die Lage drei Komponenten:
   (sample a (vec2 0.5 0.5)))
 ```
 
-Was gelesen wird, hat den Typ der Texel und ist auf oberster Ebene ein Wert auf der GPU ([[GPU-70]]):
+Was gelesen wird, hat den Typ der Texel und ist auf oberster Ebene ein Wert auf der GPU ([[GPU-79]]):
 
 ```fuga finding=E-TYP-09@3 size=2x1
 (defenum Stufe (Hoch) (Tief))

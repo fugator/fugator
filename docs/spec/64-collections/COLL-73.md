@@ -63,7 +63,7 @@ Ein `String`, eine Liste, ein Raster, eine Funktion und ein Typ, der sich selbst
 (count (pool (Texture Float) :capacity 2 :domain :cpu))
 ```
 
-Auf der GPU trägt ein Pool nur Texel-Typen ([[GPU-75]], [[RASTER-78]]):
+Auf der GPU trägt ein Pool nur Texel-Typen ([[GPU-84]], [[RASTER-90]]):
 
 ```fuga finding=E-TYP-09@2
 (defenum Wert (Zahl Float) (Leer))

@@ -26,7 +26,7 @@ Ebenso ein Wert auf der GPU: Im Delegate ist er sein einer Texel ([[RASTER-09]])
   (generate (rel 1.0) (fn [p] (* m p.uv.x))))
 ```
 
-Auch in einer Bedingung im Delegate gilt der Wert ([[RASTER-38]], [[GPU-70]]):
+Auch in einer Bedingung im Delegate gilt der Wert ([[RASTER-38]], [[GPU-79]]):
 
 ```fuga clean value=2x1[0.0;0.0] size=2x1
 (let [m (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0)]

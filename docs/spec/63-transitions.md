@@ -248,7 +248,7 @@ def type_xfade(node, t):
     return no_function(result, node, t)
 ```
 
-Ein Raster in einem Zweig neben einem Wert der CPU im anderen sind zwei Typen, wie in den Zweigen eines `if` ([[RASTER-80]]):
+Ein Raster in einem Zweig neben einem Wert der CPU im anderen sind zwei Typen, wie in den Zweigen eines `if` ([[RASTER-92]]):
 
 ```fuga finding=E-TYP-09@2
 (defenum Look (Hell) (Dunkel))

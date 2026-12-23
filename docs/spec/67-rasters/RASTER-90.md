@@ -1,16 +1,16 @@
 ---
 type: rule
-id: RASTER-78
+id: RASTER-90
 title: "Texel-Typen"
 status: decided
 decisions:
   - "[[ADR-0111]]"
 ---
-# RASTER-78 Texel-Typen
+# RASTER-90 Texel-Typen
 
 > Texel-Typen sind `Int`, `Float`, `Bool`, `Vec2`, `Vec3`, `IVec2`, `IVec3`, `Color`, Enums ohne Payload und Records, deren Felder alle Texel-Typen sind.
 
-Satz N11 zu Punkt W1 ([[ADR-0111]], ohne Karte). [[RASTER-31]] nennt sie in einer Klammer, „feste Größe aus Zahlen, Enums ohne Payload“; `Bool` hat in [[RASTER-50]] sein Format, Vektoren und Farben haben feste Größe aus Zahlen, und Records als Texel nennen [[RASTER-07]] und [[RASTER-08]]. Dieselbe Liste gilt für Pools auf der GPU ([[COLL-15]]); was etwas anderes dort ist, sagt [[GPU-75]].
+Satz N11 zu Punkt W1 ([[ADR-0111]], ohne Karte). [[RASTER-31]] nennt sie in einer Klammer, „feste Größe aus Zahlen, Enums ohne Payload“; `Bool` hat in [[RASTER-50]] sein Format, Vektoren und Farben haben feste Größe aus Zahlen, und Records als Texel nennen [[RASTER-07]] und [[RASTER-08]]. Dieselbe Liste gilt für Pools auf der GPU ([[COLL-15]]); was etwas anderes dort ist, sagt [[GPU-84]].
 
 ```fuga clean value=2x1[1;1] size=2x1
 (generate (rel 1.0) (fn [p] 1))

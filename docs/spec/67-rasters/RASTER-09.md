@@ -18,7 +18,7 @@ Der Satz aus E9 Regel 6, wörtlich ([[ADR-0058]], Z1.25). Der Delegate bekommt f
 (generate (rel 1.0) (fn [p] p.uv.x))
 ```
 
-Dass der Delegate rein ist, sagt [[RASTER-14]]. Was ein Texel sein darf, sagt [[RASTER-78]]; ein Wert auf der GPU gilt dabei als sein einer Texel ([[GPU-12]]). Ein Vektor ist einer, ein Raster nicht:
+Dass der Delegate rein ist, sagt [[RASTER-14]]. Was ein Texel sein darf, sagt [[RASTER-90]]; ein Wert auf der GPU gilt dabei als sein einer Texel ([[GPU-12]]). Ein Vektor ist einer, ein Raster nicht:
 
 ```pycon
 >>> print(show_value(run_ticks(read('(generate (rel 1.0) (fn [p] p.uv))'), 1, (2, 1))[0][0]))

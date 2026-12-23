@@ -1,13 +1,13 @@
 ---
 type: rule
-id: RASTER-79
+id: RASTER-91
 title: "Die Typen der Raster"
 status: decided
 decisions:
   - "[[ADR-0111]]"
 implementation: "`RASTERS` und `shape` in [[54-types]]; geschriebene Typen liest `type_from` dort."
 ---
-# RASTER-79 Die Typen der Raster
+# RASTER-91 Die Typen der Raster
 
 > `(Texture T)`, `(Volume T)` und `(GpuValue T)` sind die Typen der Raster mit zwei, drei und null Dimensionen und dem Texel-Typ `T`.
 

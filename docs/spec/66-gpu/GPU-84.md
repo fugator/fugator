@@ -1,6 +1,6 @@
 ---
 type: rule
-id: GPU-75
+id: GPU-84
 title: "Ein Raster und ein Pool auf der GPU aus etwas anderem"
 status: decided
 diagnostic: E-TYP-09
@@ -8,11 +8,11 @@ decisions:
   - "[[ADR-0111]]"
 implementation: "`only_texels` und `texels_written` hier, `raster_made` in [[67-rasters]] und `fixed_size` in [[54-types]]; der Prüfer der Typen gibt den Befund."
 ---
-# GPU-75 Ein Raster und ein Pool auf der GPU aus etwas anderem
+# GPU-84 Ein Raster und ein Pool auf der GPU aus etwas anderem
 
 > Ein Raster und ein Pool auf der GPU aus etwas anderem als Texel-Typen sind `E-TYP-09`, wo keine andere Regel dort einen Code nennt.
 
-Satz N12 zu den Punkten W1 und P4 ([[ADR-0111]], ohne Karte); welche Typen Texel-Typen sind, sagt [[RASTER-78]]. Wo ein Typ dasteht, steht der Fehler an ihm, auch wenn nichts den Operator ruft:
+Satz N12 zu den Punkten W1 und P4 ([[ADR-0111]], ohne Karte); welche Typen Texel-Typen sind, sagt [[RASTER-90]]. Wo ein Typ dasteht, steht der Fehler an ihm, auch wenn nichts den Operator ruft:
 
 ```fuga finding=E-TYP-09@1
 (defop f [(b (Texture String))] -> Int 1)

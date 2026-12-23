@@ -32,11 +32,11 @@ Das Kapitel bringt die Regeln des Pakets Raster und GPU ([[ADR-0058]]) zu den Ra
 
 ![[RASTER-08]]
 
-![[RASTER-78]]
+![[RASTER-90]]
 
-![[RASTER-79]]
+![[RASTER-91]]
 
-![[RASTER-80]]
+![[RASTER-92]]
 
 ![[RASTER-81]]
 
@@ -118,7 +118,7 @@ A_SIZE, AN_IMAGE = 'eine Größe', 'eine Textur oder ein Volumen'
 
 
 def raster_made(size, texel, node, t):
-    """The type of a new raster of the size written here with texels of this type (GPU-75)."""
+    """The type of a new raster of the size written here with texels of this type (GPU-84)."""
     t.known(texel, lambda: only_texels(texel, node, t))
     return by_raster({name: Con(name, (texel,)) for name in SIZES}, t.types[size.path], A_SIZE, node, t, size)
 ```
@@ -332,7 +332,7 @@ def in_gpu_body(run):
     return replace(run, on_gpu=True)
 
 
-ON_GPU[0] = lambda value: value.texels[0] if isinstance(value, Raster) and not value.size else value      # GPU-70
+ON_GPU[0] = lambda value: value.texels[0] if isinstance(value, Raster) and not value.size else value      # GPU-79
 
 
 def by_parts(compute, *texels):
@@ -375,7 +375,7 @@ Der Delegate von `generate` ist ein GPU-Körper, ebenso der Körper eines Operat
   (generate (rel 1.0) g))
 ```
 
-Eine Bedingung in einem solchen Körper steht nicht auf der obersten Ebene und darf an einem Raster lesen ([[GPU-30]]), denn der Wert auf der GPU gilt dort als sein Texel ([[GPU-70]]):
+Eine Bedingung in einem solchen Körper steht nicht auf der obersten Ebene und darf an einem Raster lesen ([[GPU-30]]), denn der Wert auf der GPU gilt dort als sein Texel ([[GPU-79]]):
 
 ```fuga clean value=2x1[2.0;2.0] size=2x1
 (let [a (generate (rel 1.0) (fn [p] 1.0))
@@ -554,7 +554,7 @@ Das Modell kennt Islands ([[60-islands]]), aber eine Bezugsgröße nur für `mai
   (generate (vox 2 1 1) (fn [p] 1.0)))
 ```
 
-Ebenso über Aufrufe, und an `readback`, auch wo es einen Wert der CPU liest, was dazu `E-TYP-09` ist ([[GPU-76]]):
+Ebenso über Aufrufe, und an `readback`, auch wo es einen Wert der CPU liest, was dazu `E-TYP-09` ist ([[GPU-85]]):
 
 ```fuga open=island-rasters
 (defop pegel [] -> Float (readback (mean (generate (vox 1 1 1) (fn [p] 1.0)) :else 0.0) 0.0))
@@ -671,7 +671,7 @@ AFTER.append(rasters_in_islands)
 
 ## Raster in den Formen der anderen Kapitel
 
-Der Prüfer kennt den Typ eines Rasters ([[RASTER-79]]) an jeder Stelle, und so nimmt jede Form ein Raster, wenn ihre Typen es tun. Der Wert bisher, den der Delegate einer Schleife bekommt, hat den Typ ihres Startwerts, bei `fold` wie bei `iterate`, `iterate-until` und `iterate-all`:
+Der Prüfer kennt den Typ eines Rasters ([[RASTER-91]]) an jeder Stelle, und so nimmt jede Form ein Raster, wenn ihre Typen es tun. Der Wert bisher, den der Delegate einer Schleife bekommt, hat den Typ ihres Startwerts, bei `fold` wie bei `iterate`, `iterate-until` und `iterate-all`:
 
 ```fuga clean value=2x1[3.0;3.0] size=2x1
 (fold (generate (rel 1.0) (fn [p] 0.0)) [1.0 2.0] (fn [acc x] (if true (+ acc x) acc)))
@@ -724,7 +724,7 @@ Auch ein Muster sieht den Typ des Texels:
   (generate (rel 1.0) (fn [p] (match (texel r p.px) ((Hoch) 1.0) ((Tief) 2.0)))))
 ```
 
-`Some` verlangt keinen Typ für seinen Payload ([[LIB-44]]) und hält auch ein Raster; ein Pool auf der GPU trägt keines ([[GPU-75]]), und eine Größe auf der CPU ist kein Raster:
+`Some` verlangt keinen Typ für seinen Payload ([[LIB-44]]) und hält auch ein Raster; ein Pool auf der GPU trägt keines ([[GPU-84]]), und eine Größe auf der CPU ist kein Raster:
 
 ```fuga clean value=1 size=2x1
 (match (Some (generate (rel 1.0) (fn [p] 1.0))) ((Some r) (count [r])) ((None) 0))

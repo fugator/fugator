@@ -1,18 +1,18 @@
 ---
 type: rule
-id: GPU-72
+id: GPU-81
 title: "Ein defop, dessen Ergebnis auf der GPU liegt"
 status: decided
 diagnostic: E-TYP-09
 decisions:
   - "[[ADR-0111]]"
-implementation: "`calls_on_top` hier; den Befund gibt `two_types` in [[GPU-70]]."
+implementation: "`calls_on_top` hier; den Befund gibt `two_types` in [[GPU-79]]."
 ---
-# GPU-72 Ein `defop`, dessen Ergebnis auf der GPU liegt
+# GPU-81 Ein `defop`, dessen Ergebnis auf der GPU liegt
 
 > Gibt der Körper eines `defop`, der nicht geliftet wird, auf oberster Ebene einen `(GpuValue T)`, wo sein Ergebnis `T` heißt, ist der Aufruf `E-TYP-09`, und die Meldung nennt den Weg.
 
-Satz N3 zu derselben Karte ([[ADR-0111]]). Der Fehler steht am Aufruf, denn im GPU-Körper stimmt derselbe Operator ([[GPU-70]]):
+Satz N3 zu derselben Karte ([[ADR-0111]]). Der Fehler steht am Aufruf, denn im GPU-Körper stimmt derselbe Operator ([[GPU-79]]):
 
 ```fuga finding=E-TYP-09@4 size=2x1
 (defop rechts [(c (Texture Float)) (px IVec2)] -> Float

@@ -41,7 +41,7 @@ Ein Wert auf der GPU braucht dafür kein `readback`:
   (fill (rel 1.0) (mean a :else 0.0)))
 ```
 
-Der Wert hat einen Texel-Typ ([[GPU-75]]) und ist kein Bild, die Größe eine Größe, und im GPU-Körper entsteht kein Raster ([[GPU-74]]):
+Der Wert hat einen Texel-Typ ([[GPU-84]]) und ist kein Bild, die Größe eine Größe, und im GPU-Körper entsteht kein Raster ([[GPU-83]]):
 
 ```fuga finding=E-TYP-09@1 size=2x1
 (fill (rel 1.0) "a")

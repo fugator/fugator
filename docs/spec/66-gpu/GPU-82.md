@@ -1,14 +1,14 @@
 ---
 type: rule
-id: GPU-73
+id: GPU-82
 title: "Ein Wert auf der GPU, wo einer der CPU erwartet wird"
 status: decided
 diagnostic: E-TYP-09
 decisions:
   - "[[ADR-0111]]"
-implementation: "`joined` in [[54-types]] merkt sich die Stelle (`sides`), und `two_types` in [[GPU-70]] meldet sie, wo sie auf oberster Ebene läuft."
+implementation: "`joined` in [[54-types]] merkt sich die Stelle (`sides`), und `two_types` in [[GPU-79]] meldet sie, wo sie auf oberster Ebene läuft."
 ---
-# GPU-73 Ein Wert auf der GPU, wo einer der CPU erwartet wird
+# GPU-82 Ein Wert auf der GPU, wo einer der CPU erwartet wird
 
 > Steht auf oberster Ebene ein `(GpuValue T)`, wo ein `T` erwartet wird, ist es `E-TYP-09`, außer der Operator wird geliftet oder eine andere Regel nennt den Code.
 

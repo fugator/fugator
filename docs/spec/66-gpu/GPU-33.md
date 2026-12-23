@@ -7,7 +7,7 @@ diagnostic: E-GPU-08
 decisions:
   - "[[ADR-0058]]"
   - "[[ADR-0080]]"
-implementation: "`id_on_the_gpu` in GPU-33 liest den Typ des Pools ([[54-types]]); ein `Id` selbst und `Unit` meldet dort [[GPU-75]]."
+implementation: "`id_on_the_gpu` in GPU-33 liest den Typ des Pools ([[54-types]]); ein `Id` selbst und `Unit` meldet dort [[GPU-84]]."
 ---
 # GPU-33 Feld vom Typ Id im Element eines GPU-Pools
 
@@ -44,7 +44,7 @@ Ebenso, wo das Feld in einem Record steht, der selbst Feld des Elements ist:
 (count (pool Teilchen :capacity 4))
 ```
 
-Ein Pool auf der GPU, dessen Element selbst ein `Id` ist, trägt keinen Texel-Typ ([[COLL-15]], [[RASTER-78]]); das ist `E-TYP-09` ([[GPU-75]]):
+Ein Pool auf der GPU, dessen Element selbst ein `Id` ist, trägt keinen Texel-Typ ([[COLL-15]], [[RASTER-90]]); das ist `E-TYP-09` ([[GPU-84]]):
 
 ```fuga finding=E-TYP-09@1
 (count (pool Id :capacity 4))
@@ -82,7 +82,7 @@ Steht der Pool in einer Form, die nicht so geschrieben ist, hat sie ihren Befund
 @rule('GPU-33')
 def id_on_the_gpu(facts):
     """A field of type Id in the element of a pool on the GPU, also in a record that is a field of it. An Id itself is no
-    texel type (GPU-75)."""
+    texel type (GPU-84)."""
     t = typing(facts)
     for node in facts.notes.get('operations', []):
         if node.items[0].text == 'pool' and collection_kind(node, facts) == 'gpu-pool':

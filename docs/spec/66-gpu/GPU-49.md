@@ -27,7 +27,7 @@ Im Delegate von `generate` ist es `E-GPU-13`. Weil `readback` Zustand ist ([[GPU
 (generate (rel 1.0) (fn [p] (readback p.uv.x 0.0)))
 ```
 
-Erreicht ein GPU-Körper es über einen Aufruf, steht der Fehler am Aufruf ([[GPU-23]]); dass der Delegate einen Operator mit Zustand aufruft, ist dort auch `E-REIN-01` und `E-LIFT-02` ([[FN-13]], [[RASTER-14]]), und dass der Operator ein Raster anlegt, `E-GPU-04` ([[GPU-74]]):
+Erreicht ein GPU-Körper es über einen Aufruf, steht der Fehler am Aufruf ([[GPU-23]]); dass der Delegate einen Operator mit Zustand aufruft, ist dort auch `E-REIN-01` und `E-LIFT-02` ([[FN-13]], [[RASTER-14]]), und dass der Operator ein Raster anlegt, `E-GPU-04` ([[GPU-83]]):
 
 ```fuga finding=E-GPU-04@2,E-GPU-13@2,E-LIFT-02@2,E-REIN-01@2 size=2x1
 (defop pegel [] -> Float (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0))

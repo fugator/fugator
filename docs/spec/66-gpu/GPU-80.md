@@ -1,13 +1,13 @@
 ---
 type: rule
-id: GPU-71
+id: GPU-80
 title: "Ein Körper hat die Typen seiner Aufrufe"
 status: decided
 decisions:
   - "[[ADR-0111]]"
-implementation: "`sides` in [[54-types]] hält fest, wo ein `(GpuValue T)` auf ein `T` traf; `two_types` in [[GPU-70]] und `calls_on_top` in [[GPU-72]] fragen für jede solche Stelle, wo sie läuft."
+implementation: "`sides` in [[54-types]] hält fest, wo ein `(GpuValue T)` auf ein `T` traf; `two_types` in [[GPU-79]] und `calls_on_top` in [[GPU-81]] fragen für jede solche Stelle, wo sie läuft."
 ---
-# GPU-71 Ein Körper hat die Typen seiner Aufrufe
+# GPU-80 Ein Körper hat die Typen seiner Aufrufe
 
 > Der Körper eines `defop` oder `fn` hat an jedem Aufruf die Typen der Stelle, an der dieser Aufruf läuft.
 
@@ -80,7 +80,7 @@ Ein Delegate läuft, wo sein Operator steht:
   (generate (vox 2 1 1) (fn [p] (iterate 0 2 (fn [acc i] (if false acc (count ps)))))))
 ```
 
-Ein Operator, den nichts ruft, läuft an keiner Stelle; ob er auf oberster Ebene passt, sagt erst ein Aufruf ([[GPU-72]]):
+Ein Operator, den nichts ruft, läuft an keiner Stelle; ob er auf oberster Ebene passt, sagt erst ein Aufruf ([[GPU-81]]):
 
 ```fuga clean value=1 size=2x1
 (defop hell [(b (Texture Float))] -> Float (mean b :else 0.0))
