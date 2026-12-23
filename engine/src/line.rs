@@ -83,7 +83,7 @@ impl Engine {
             [apart, folder @ ..] if apart == "--apart" => (true, folder),
             folder => (false, folder),
         };
-        let mut server = Server::default().on(self.device);
+        let mut server = Server::default().named(self.name).on(self.device);
         server = match folder {
             [] => server,
             [folder] if !folder.starts_with("--") => {
@@ -98,7 +98,7 @@ impl Engine {
         let itself = std::env::current_exe().map_err(|e| format!("where the engine is: {e}"))?;
         let mut command = Command::new(itself);
         command.args(["mcp", "--apart"]).args(folder);
-        let mut server = Apart::new(command, PATIENCE);
+        let mut server = Apart::new(server, command, PATIENCE);
         let lines = io::stdin().lock().split(b'\n').map_while(Result::ok);
         answer_each(lines.map(|line| shown(&line)), |line| server.answer(line))
     }
@@ -395,4 +395,85 @@ fn tick(number: usize, of: &Shown) -> String {
         out += &format!("   {value} -> {target}");
     }
     out + "\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::Call;
+    use crate::Texels;
+    use crate::command::Opened;
+    use crate::kernel::{Device, Kernel, Outside, Refusal};
+
+    /// How often [`Refuses`] was asked.
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+
+    /// A device that computes nothing.
+    struct Refuses;
+
+    impl Device for Refuses {
+        fn texels(
+            &mut self,
+            _: &Kernel,
+            _: &[u32],
+            _: Outside<'_>,
+        ) -> Result<Vec<Texels>, Refusal> {
+            ASKED.fetch_add(1, Ordering::Relaxed);
+            Err(Refusal::TooLarge)
+        }
+    }
+
+    /// The calls of `run` and `play` with a program that is a raster, and the new folder where all of it
+    /// lies; the folders for their pictures are not there yet.
+    fn calls(name: &str) -> (PathBuf, [Call; 2]) {
+        let folder = format!("fugator-{}-line-{name}", std::process::id());
+        let folder = std::env::temp_dir().join(folder);
+        std::fs::create_dir(&folder).unwrap();
+        let program = folder.join("a.fuga");
+        std::fs::write(&program, "(generate (rel 1.0) (fn [p] p.uv.x))").unwrap();
+        let calls = ["run", "play"].map(|command| {
+            let pictures = folder.join(command).display().to_string();
+            let args = [command, "--ticks", "1", "--size", "4x2"];
+            let args = args.map(str::to_string).into_iter();
+            let args = args.chain([
+                "--pictures".to_string(),
+                pictures,
+                program.display().to_string(),
+            ]);
+            Call::of(&args.collect::<Vec<String>>()).unwrap()
+        });
+        (folder, calls)
+    }
+
+    /// Both leave a raster to the device that was opened, and compute it themselves only without one
+    /// (GPU-09).
+    #[test]
+    fn a_command_asks_its_device() {
+        let (folder, calls) = calls("asks");
+        for (k, call) in calls.iter().enumerate() {
+            call.answered(Some(|| Ok(Box::new(Refuses) as Opened)))
+                .unwrap();
+            assert_eq!(ASKED.load(Ordering::Relaxed), k + 1);
+            let pictures = call.pictures.as_ref().unwrap();
+            assert_eq!(pictures.read_dir().unwrap().count(), 0);
+            call.answered(None).unwrap();
+            assert_eq!(ASKED.load(Ordering::Relaxed), k + 1);
+            assert_eq!(pictures.read_dir().unwrap().count(), 1);
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Where no device opens, a command says why and does nothing.
+    #[test]
+    fn a_command_without_its_device_does_nothing() {
+        let (folder, calls) = calls("without");
+        for call in calls {
+            let answer = call.answered(Some(|| Err("no such device".to_string())));
+            assert_eq!(answer, Err("no such device".to_string()));
+            assert!(!call.pictures.unwrap().exists());
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

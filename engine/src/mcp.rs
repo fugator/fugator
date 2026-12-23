@@ -40,6 +40,11 @@ guess what a program gives: run it and look at the picture. \"stops\" is no erro
 there the engine lacks a part of the language, or the time was over. A picture is a raster of Float with two axes, in greys. \
 What a finding means, the server of the specification says (model/mcp_server.py).";
 
+/// What a server with a device says beside it.
+const ON_THE_GPU: &str = " This server computes rasters and pools on the GPU, and never on the CPU in \
+its place. So \"stops\" can also mean that only the GPU does not compute this, such as a body without a \
+kernel or a raster that is too large for it: the server of the program fugator computes on the CPU.";
+
 /// A tool: its name, whether it leaves everything as it was, what it says, and what it takes.
 struct Tool {
     name: &'static str,
@@ -130,6 +135,8 @@ fn schema(name: &str) -> Json {
 /// time and all memory; [`Apart`] keeps it from that.
 #[derive(Debug)]
 pub struct Server {
+    /// The name it gives itself.
+    name: &'static str,
     /// The folder whose files the tools can name; without one they can name none.
     folder: Option<PathBuf>,
     /// After how long a `run` begins no further tick.
@@ -142,6 +149,7 @@ pub struct Server {
 impl Default for Server {
     fn default() -> Server {
         Server {
+            name: "fugator",
             folder: None,
             limit: LIMIT,
             device: None,
@@ -151,6 +159,11 @@ impl Default for Server {
 }
 
 impl Server {
+    /// It is the server of the program with this name.
+    pub fn named(self, name: &'static str) -> Server {
+        Server { name, ..self }
+    }
+
     /// Its tools can name the files of this folder.
     pub fn within(self, folder: &Path) -> std::io::Result<Server> {
         let folder = Some(folder.canonicalize()?);
@@ -178,10 +191,19 @@ impl Server {
     fn answered(&mut self, request: &Request) -> String {
         let tool = TOOLS.iter().find(|tool| Some(tool.name) == request.tool());
         let Some(tool) = tool else {
-            return request.answered(|| Json::list(&TOOLS, Tool::json));
+            return request.answered(self, || Json::list(&TOOLS, Tool::json));
         };
         let given = &request.arguments;
-        request.given(tool.check(given).and_then(|()| self.done(tool.name, given)))
+        let result = tool.check(given).and_then(|()| self.done(tool.name, given));
+        request.given(self, result)
+    }
+
+    /// What it tells a client before the first call.
+    fn about(&self) -> String {
+        match self.device {
+            Some(_) => format!("{ABOUT}{ON_THE_GPU}"),
+            None => ABOUT.to_string(),
+        }
     }
 
     fn done(&mut self, tool: &str, given: &Json) -> Result<Given, String> {

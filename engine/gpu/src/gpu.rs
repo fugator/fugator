@@ -45,21 +45,23 @@ impl Gpu {
     }
 
     /// The GPU of this computer that a program computes on: a graphics card, else the graphics of the
-    /// processor, and one made of software only where there is no other. Or why there is none.
-    pub fn best() -> Result<Gpu, String> {
-        let mut adapters = adapters();
-        adapters.sort_by_key(|adapter| after(adapter.get_info().device_type));
-        let mut problem = "wgpu finds no GPU on this computer".to_string();
+    /// processor, and one made of software only where no other gives a device; or why there is none. It
+    /// tells of each GPU that it passes over, as that one gives no device, by its name and the reason.
+    pub fn best(mut passed_over: impl FnMut(&str)) -> Result<Gpu, String> {
+        let adapters = best_first(adapters(), |adapter| adapter.get_info().device_type);
         for adapter in &adapters {
             match Gpu::on(adapter) {
                 Ok(gpu) => return Ok(gpu),
                 Err(Error::NoDevice(reason)) => {
-                    problem = format!("{}: {reason}", adapter.get_info().name);
+                    passed_over(&format!("{}: {reason}", adapter.get_info().name));
                 }
                 Err(Error::TooLarge) => unreachable!("nothing was computed yet"),
             }
         }
-        Err(problem)
+        Err(match adapters.is_empty() {
+            true => "wgpu finds no GPU on this computer".to_string(),
+            false => "no GPU of this computer gives a device".to_string(),
+        })
     }
 
     fn on(adapter: &wgpu::Adapter) -> Result<Gpu, Error> {
@@ -347,15 +349,16 @@ fn adapters() -> Vec<wgpu::Adapter> {
     wait(instance.enumerate_adapters(wgpu::Backends::PRIMARY))
 }
 
-/// The place of a kind of GPU in the order in which [`Gpu::best`] tries them.
-fn after(kind: wgpu::DeviceType) -> usize {
-    match kind {
+/// The GPUs in the order in which [`Gpu::best`] tries them.
+fn best_first<T>(mut gpus: Vec<T>, kind: impl Fn(&T) -> wgpu::DeviceType) -> Vec<T> {
+    gpus.sort_by_key(|gpu| match kind(gpu) {
         wgpu::DeviceType::DiscreteGpu => 0,
         wgpu::DeviceType::IntegratedGpu => 1,
         wgpu::DeviceType::VirtualGpu => 2,
         wgpu::DeviceType::Other => 3,
         wgpu::DeviceType::Cpu => 4,
-    }
+    });
+    gpus
 }
 
 /// The value of a future, waited for on this thread.
@@ -380,8 +383,7 @@ fn wait<F: Future>(future: F) -> F::Output {
 #[test]
 fn software_is_tried_last() {
     use wgpu::DeviceType::{Cpu, DiscreteGpu, IntegratedGpu, Other, VirtualGpu};
-    let mut kinds = [Cpu, Other, VirtualGpu, IntegratedGpu, DiscreteGpu];
-    kinds.sort_by_key(|&kind| after(kind));
-    assert_eq!(kinds[0], DiscreteGpu);
-    assert_eq!(kinds[4], Cpu);
+    let kinds = vec![Cpu, Other, VirtualGpu, IntegratedGpu, DiscreteGpu];
+    let kinds = best_first(kinds, |&kind| kind);
+    assert_eq!((kinds[0], kinds[4]), (DiscreteGpu, Cpu));
 }

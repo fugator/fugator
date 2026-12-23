@@ -38,16 +38,20 @@ tests/shared/       the GPUs that the tests ask
 ## The command
 
 `fugator-gpu` is `fugator` with a GPU (`../README.md`, "The command"): `run`, `play` and `mcp`, with the
-same arguments and answers, and both read them in `../src/line.rs`. In this folder
+same arguments, which both read in `../src/line.rs`, and answers in the same form. In this folder
 
 ```
 cargo run --release --locked --bin fugator-gpu -- play ../show.fuga --size 640x360
 ```
 
 builds and starts it. It takes a graphics card before the graphics of the processor, and a GPU made of
-software only where there is no other (`Gpu::best`). Its first line on standard error, `device`, names the
-GPU. The first tick compiles the shaders, so it can be late. Over MCP each program that is computed has a
-process and a GPU of its own.
+software only where no other gives a device (`Gpu::best`). On standard error it first says `no use` for
+each GPU that it passes over for that, with the reason, and then `device` with the name of the one it takes.
+The first tick compiles the shaders, so it can be late. Over MCP each program that is computed has a
+process of its own, which opens the GPU anew.
+
+A GPU that is lost while it computes, as after a crash of its driver, ends the program with a message of
+wgpu, and over MCP the call says that the engine broke down (#531).
 
 ## From a delegate to a shader
 

@@ -122,14 +122,16 @@ fn a_server_computes_on_its_device() {
     for text in PROGRAMS {
         let program = || Json::object([("program", text.into()), ("size", "5x3".into())]);
         let before = OPENED.load(Ordering::Relaxed);
+        let computed = COMPUTED.load(Ordering::Relaxed);
         let answer = called(&mut on_it, "run", program());
         assert_eq!(answer, called(&mut without, "run", program()));
         assert_eq!(OPENED.load(Ordering::Relaxed), before + 1);
-        let computed = COMPUTED.load(Ordering::Relaxed);
+        let rehearsed = COMPUTED.load(Ordering::Relaxed);
+        assert!(rehearsed > computed);
         let begun = called(&mut on_it, "play", program());
         let begun = begun.get("structuredContent").unwrap();
         assert_eq!(begun.get("plays"), Some(&Json::Bool(true)));
-        assert!(COMPUTED.load(Ordering::Relaxed) > computed);
+        assert!(COMPUTED.load(Ordering::Relaxed) > rehearsed);
         called(&mut on_it, "look", Json::object([]));
         called(&mut on_it, "stop", Json::object([]));
         assert_eq!(OPENED.load(Ordering::Relaxed), before + 2);
@@ -148,4 +150,22 @@ fn nothing_computes_in_the_place_of_a_device() {
     }
     let looked = called(&mut server, "look", Json::object([]));
     assert!(looked.to_string().contains("no program plays"), "{looked}");
+}
+
+/// A client learns before its first call what computes, and by which name the server goes.
+#[test]
+fn a_server_says_that_it_has_a_device() {
+    let about = |mut server: Server| {
+        let line = r#"{"id": 1, "method": "initialize"}"#;
+        let answer = Json::read(&server.answer(line).unwrap()).unwrap();
+        let result = answer.get("result").unwrap();
+        let name = result.get("serverInfo").unwrap().get("name").unwrap();
+        let name = name.text().unwrap().to_string();
+        (name, result.get("instructions").unwrap().to_string())
+    };
+    let (name, without) = about(Server::default());
+    assert_eq!(name, "fugator");
+    let (name, on_it) = about(Server::default().named("other").on(Some(open)));
+    assert_eq!(name, "other");
+    assert!(on_it.contains("GPU") && !without.contains("GPU"));
 }

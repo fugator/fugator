@@ -68,9 +68,8 @@ fn on_the_cpu(path: &str, text: &str) -> String {
 /// The command gives what the CPU gives, and says beside it which GPU has computed it.
 #[test]
 fn the_command_computes_on_the_gpu() {
-    let gpu = Gpu::best()
-        .expect("this computer has a GPU, if only one made of software")
-        .name();
+    let gpu = Gpu::best(|_| {}).expect("this computer has a GPU, if only one made of software");
+    let (gpu, is_software) = (gpu.name(), gpu.is_software());
     for (k, text) in PROGRAMS.iter().enumerate() {
         let file = Written::new(&k.to_string(), text);
         let path = file.0.display().to_string();
@@ -78,7 +77,9 @@ fn the_command_computes_on_the_gpu() {
         let output = called(&args);
         assert!(output.status.success(), "{output:?}");
         assert_eq!(said(&output.stdout), on_the_cpu(&path, text));
-        assert!(said(&output.stderr).contains(&gpu), "{output:?}");
+        let device = said(&output.stderr);
+        assert!(device.contains(&gpu), "{device}");
+        assert_eq!(device.contains("no graphics card"), is_software, "{device}");
         // One that plays says the same of each tick, one line for each.
         let output = called(&["play", "--size", "5x3", "--ticks", "3", &path]);
         let played = said(&output.stdout);
@@ -89,10 +90,30 @@ fn the_command_computes_on_the_gpu() {
     }
 }
 
-/// Over MCP each process that computes a program does it on the GPU.
+/// Without a GPU no command computes anything (GPU-09). Only for Vulkan can a test hide the drivers.
+#[cfg(target_os = "linux")]
+#[test]
+fn without_a_gpu_nothing_is_computed() {
+    let file = Written::new("hidden", PROGRAMS[0]);
+    for command in ["run", "play"] {
+        let mut called = Command::new(env!("CARGO_BIN_EXE_fugator-gpu"));
+        called.args([command, "--ticks", "1", "--size", "5x3"]);
+        for name in ["VK_DRIVER_FILES", "VK_ICD_FILENAMES"] {
+            called.env(name, "/nowhere.json");
+        }
+        let output = called.arg(&file.0).output().expect("the command starts");
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let says = said(&output.stderr);
+        assert!(says.contains("nothing was computed"), "{says}");
+    }
+}
+
+/// Over MCP the server goes by the name of the command, and each process that computes a program does it
+/// on the GPU.
 #[test]
 fn a_client_of_mcp_gets_what_the_gpu_computes() {
-    let gpu = Gpu::best().unwrap().name();
+    let gpu = Gpu::best(|_| {}).unwrap().name();
     let mut child = Command::new(env!("CARGO_BIN_EXE_fugator-gpu"))
         .arg("mcp")
         .stdin(Stdio::piped())
@@ -101,6 +122,7 @@ fn a_client_of_mcp_gets_what_the_gpu_computes() {
         .spawn()
         .expect("the command starts");
     let mut stdin = child.stdin.take().expect("it has an input");
+    writeln!(stdin, r#"{{"id": 0, "method": "initialize"}}"#).unwrap();
     for text in PROGRAMS {
         let arguments = [
             ("program", text.into()),
@@ -120,8 +142,11 @@ fn a_client_of_mcp_gets_what_the_gpu_computes() {
     drop(stdin);
     let output = child.wait_with_output().unwrap();
     let answers = said(&output.stdout);
-    assert_eq!(answers.lines().count(), PROGRAMS.len(), "{output:?}");
-    for (answer, text) in answers.lines().zip(PROGRAMS) {
+    assert_eq!(answers.lines().count(), 1 + PROGRAMS.len(), "{output:?}");
+    let mut answers = answers.lines();
+    let itself = answers.next().expect("it answers the handshake");
+    assert!(itself.contains(r#""name": "fugator-gpu""#), "{itself}");
+    for (answer, text) in answers.zip(PROGRAMS) {
         let answer = Json::read(answer).unwrap();
         let given = answer
             .get("result")
@@ -147,7 +172,7 @@ fn a_client_of_mcp_gets_what_the_gpu_computes() {
 #[test]
 fn the_best_gpu_is_one_of_all() {
     // One after the other, as in the other tests.
-    let best = Gpu::best().unwrap();
+    let best = Gpu::best(|_| {}).unwrap();
     let (name, is_software) = (best.name(), best.is_software());
     drop(best);
     let all: Vec<Gpu> = Gpu::all().into_iter().filter_map(Result::ok).collect();
