@@ -143,7 +143,9 @@ impl Hash {
             | Value::List(_)
             | Value::Pool(_)
             | Value::Record { .. }
-            | Value::Case { .. } => {
+            | Value::Case { .. }
+            | Value::Size(_)
+            | Value::Raster { .. } => {
                 unreachable!("the checker passes only types that hash mixes")
             }
         }

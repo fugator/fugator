@@ -14,6 +14,8 @@
 //! - [`collections`]: lists, pools and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`defop`]: definitions and their calls (`52-defop`);
+//! - [`raster`]: `rel`, `vox`, `size-of` and `generate`, and what the GPU does not compute
+//!   (`67-rasters`, `66-gpu`);
 //! - [`interface`]: type variables and the interfaces they need (`59-interfaces`);
 //! - [`record`]: what builds a record or an enum, field paths and `with` (`56-records`);
 //! - [`matching`]: `match` (`58-match`);
@@ -76,6 +78,7 @@ mod matching;
 mod names;
 mod operators;
 mod port;
+mod raster;
 mod record;
 mod renew;
 mod source;
@@ -89,7 +92,8 @@ use crate::Finding;
 use crate::port::Element;
 use crate::read::{Item, Tree};
 use crate::scope::{
-    CIRCLE, COLLECTION_FINDINGS, Declared, FN_FINDINGS, Kinds, NAMES, RECORD_FINDINGS, Role, Scoped,
+    CIRCLE, COLLECTION_FINDINGS, Declared, Dimensions, FN_FINDINGS, Kinds, NAMES, RASTER_TYPES,
+    RECORD_FINDINGS, Role, Scoped,
 };
 use effect::Sent;
 use function::Functions;
@@ -282,6 +286,11 @@ struct Checker<'t, 'a> {
     /// The number literals without a point: each may become a `Float` (NUM-08).
     pointless: Vec<(usize, &'a str, usize)>,
     floats: Vec<bool>,
+    /// The parameters of the `fn` that a `generate` computes with, each with the dimensions of
+    /// the place it gets.
+    places: HashMap<usize, Dimensions>,
+    /// The leaves whose type the model gives up (`Checker::given_up_in_rasters`).
+    given_up: Vec<bool>,
     fixed: HashMap<usize, Vec<Declared>>,
     /// What the model does not see while the types of the ports are not known.
     hidden: Hidden,
@@ -351,6 +360,8 @@ fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]
         sent: Sent::default(),
         pointless: Vec::new(),
         floats: vec![false; tree.nodes().len()],
+        places: places(scoped),
+        given_up: vec![false; tree.nodes().len()],
         fixed: HashMap::new(),
         hidden: match ports {
             Some(_) => Hidden::default(),
@@ -477,6 +488,10 @@ impl Checker<'_, '_> {
             Role::Pool {
                 of, capacity, init, ..
             } => self.check_pool(id, of, *capacity, *init),
+            Role::Rel(k) => self.check_size(&[*k], Number::Float, 2),
+            Role::Vox(sides) => self.check_size(sides, Number::Int, 3),
+            Role::SizeOf(raster) => self.check_size_of(*raster),
+            Role::Generate { size, delegate } => self.check_generate(id, *size, *delegate),
             Role::Record {
                 of,
                 values,
@@ -558,6 +573,12 @@ impl Checker<'_, '_> {
         self.clashes_with_names();
         self.two_types();
         self.findings_on_calls();
+        self.given_up_in_rasters();
+        self.strings_on_the_gpu();
+        self.no_numbers_on_the_gpu();
+        if self.numbers.strangers {
+            self.unstated(RASTER_TYPES);
+        }
         if self.scoped.wrong_instances && !self.faults.is_empty() {
             self.unstated(RECORD_FINDINGS);
         }
@@ -675,6 +696,17 @@ impl Checker<'_, '_> {
             }
         }
     }
+}
+
+/// For each parameter of a `fn` that a `generate` computes with, the dimensions of its place.
+fn places(scoped: &Scoped) -> HashMap<usize, Dimensions> {
+    let mut places = HashMap::new();
+    for (&node, &dimensions) in &scoped.delegates {
+        if let Role::Fn { params, .. } = &scoped.roles[node] {
+            places.extend(params.iter().map(|&param| (param, dimensions)));
+        }
+    }
+    places
 }
 
 /// The line in which every expression of the program stands, if it is one.

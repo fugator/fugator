@@ -5,14 +5,16 @@
 use std::collections::HashSet;
 
 use super::renew::RESET_CONDITION;
-use super::types::{LARGE_TYPES, MOST_VISITED, ShapeKind, Type};
+use super::types::{LARGE_TYPES, MOST_VISITED, Number, ShapeKind, Type};
 use super::{CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::Finding;
 use crate::identity::Maker;
 use crate::library::Head;
 use crate::op::Op;
 use crate::part::LIBRARY;
-use crate::scope::{COLLECTION_FINDINGS, Declared, FN_FINDINGS, Parts, RECORD_FINDINGS, Role};
+use crate::scope::{
+    COLLECTION_FINDINGS, Declared, FN_FINDINGS, Parts, RASTER_TYPES, RECORD_FINDINGS, Role,
+};
 use crate::time::Timed;
 
 /// The box of the model for a type of which no rule says whether a pool carries it.
@@ -132,6 +134,12 @@ pub(super) enum Later {
     Delegate { of: Type, line: u32 },
     /// The stages of an `iterate-all`.
     Stages { of: Type },
+    /// What `rel` or `vox` takes: a number of this kind.
+    Side { of: Type, kind: Number },
+    /// What the delegate of a `generate` gives.
+    Texel { of: Type },
+    /// Two expressions that give one value, or, where `cell` holds, go into one cell.
+    Beside { a: usize, b: usize, cell: bool },
 }
 
 impl Checker<'_, '_> {
@@ -167,8 +175,11 @@ impl Checker<'_, '_> {
             | Later::Made { of, .. }
             | Later::Lerp { of, .. }
             | Later::Else { of, .. }
-            | Later::Delegate { of, .. } => vec![*of],
+            | Later::Delegate { of, .. }
+            | Later::Side { of, .. }
+            | Later::Texel { of } => vec![*of],
             Later::Fixed { .. }
+            | Later::Beside { .. }
             | Later::LostFunction { .. }
             | Later::Reset { .. }
             | Later::Do { .. }
@@ -301,7 +312,10 @@ impl Checker<'_, '_> {
                         // Over a collection that a parameter brings the model gives the finding at
                         // the call, with another code.
                         _ if self.types.is_collection(t) => self.unstated(COLLECTION_FINDINGS),
-                        _ => self.fault("E-TYP-09", line),
+                        _ => {
+                            self.stranger(&[t]);
+                            self.fault("E-TYP-09", line);
+                        }
                     }
                 }
                 group.map(Type::Number)
@@ -335,6 +349,7 @@ impl Checker<'_, '_> {
         }
         let Some((_, of)) = self.types.as_collection(collection) else {
             // COLL-61.
+            self.over_a_raster(collection);
             self.fault("E-TYP-07", line);
             self.types.give_up(element);
             return true;
@@ -578,6 +593,9 @@ impl Checker<'_, '_> {
                 }
                 return;
             }
+            Later::Side { of, kind } => return self.side(of, kind),
+            Later::Texel { of } => return self.texel(of),
+            Later::Beside { a, b, cell } => return self.beside_a_raster(a, b, cell),
             Later::Reset { of } => {
                 if self.types.now(of) != Type::Bool {
                     self.unstated(RESET_CONDITION);
@@ -602,6 +620,7 @@ impl Checker<'_, '_> {
             Type::Id => self.fault("E-TYP-09", line),
             // What `<` does at another type than a number, only the library says.
             Type::Bool | Type::String | Type::Keyword => self.open = Some(LIBRARY),
+            Type::Size(_) | Type::Place(_) => self.unstated(RASTER_TYPES),
             Type::Unit | Type::Events(_) if !less => self.fault("E-TYP-12", line),
             Type::Unit | Type::Events(_) => self.open = Some(LIBRARY),
             Type::Defined(of) => self.compared_values(of, less, line),
@@ -615,6 +634,7 @@ impl Checker<'_, '_> {
             }
             Type::Made(shape) => match self.types.shapes[shape].kind {
                 ShapeKind::Function => self.fault("E-FUNKTION-04", line),
+                ShapeKind::Raster(_) => self.unstated(RASTER_TYPES),
                 // What two collections are to each other, only the library says.
                 ShapeKind::List | ShapeKind::Pool => self.open = Some(LIBRARY),
             },
