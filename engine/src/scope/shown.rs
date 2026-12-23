@@ -470,7 +470,10 @@ impl Scoped {
             match &self.roles[node] {
                 role if wanted(role) => return true,
                 Role::Operator(_) => left.extend(arguments(tree, node)),
-                Role::Body { body, .. } | Role::Fn { body, .. } => left.extend(body.last()),
+                Role::Body { body, .. }
+                | Role::ResetWhen { body, .. }
+                | Role::EveryWhen { body, .. }
+                | Role::Fn { body, .. } => left.extend(body.last()),
                 Role::If {
                     then, otherwise, ..
                 } => left.extend([*then, *otherwise]),
