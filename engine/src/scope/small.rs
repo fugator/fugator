@@ -128,7 +128,6 @@ impl Walk<'_, '_> {
                 Role::Branch { .. } => return Err(LIBRARY),
                 Role::Broken => match self.tree.head(id) {
                     Some("for-each") => return Ok(true),
-                    Some("match" | "xfade") if self.has_brackets(id) => return Err(LIBRARY),
                     // A form of the top level, or what a name with a prefix computes that nothing
                     // in the program is.
                     Some(head) if TOP_LEVEL_FORMS.contains(&head) || module::is_prefixed(head) => {
@@ -140,6 +139,10 @@ impl Walk<'_, '_> {
                     }
                     _ => {}
                 },
+                // A call where a form wants a name or a word: the same holds for what it computes.
+                Role::Other if self.tree.head(id).is_some() => {
+                    self.out.unstated.get_or_insert(COLLECTION_FINDINGS);
+                }
                 Role::Call { .. } | Role::Apply(_) => {
                     if self.out.is_named_as_an_operation(self.tree, id) {
                         self.out.unstated.get_or_insert(COLLECTION_FINDINGS);

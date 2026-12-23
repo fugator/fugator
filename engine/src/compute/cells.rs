@@ -66,6 +66,19 @@ pub(super) enum ElementKey {
     Place(usize, u32),
 }
 
+impl ElementKey {
+    /// The names of the cases in it.
+    pub(super) fn names(&self) -> Vec<&str> {
+        match self {
+            ElementKey::Case(case, parts) => {
+                let parts = parts.iter().flat_map(ElementKey::names);
+                [case.name()].into_iter().chain(parts).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// An element of a `for-each` that has state.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Element {

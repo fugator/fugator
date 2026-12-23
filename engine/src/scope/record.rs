@@ -226,7 +226,8 @@ impl Tree<'_> {
 
 impl Scoped {
     /// The definitions of these records and enums and of all that they name, each as every version
-    /// of the program writes it that has the same.
+    /// of the program writes it that has the same; and each name with the number of its module, by
+    /// which the model tells the values apart.
     pub(crate) fn definitions(
         &self,
         tree: &Tree<'_>,
@@ -240,6 +241,7 @@ impl Scoped {
                 continue;
             }
             let node = self.types[of].node;
+            out.insert(self.types[of].names.name.clone());
             // A type variable is none of the names that a module defines.
             out.insert(tree.text_as(node, |_, word| match leaf::initial(word) {
                 Initial::Small => module::without_a_number(word),

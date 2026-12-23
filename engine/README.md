@@ -306,8 +306,8 @@ which place a cell has for a swap; NR-91 at a name that is the whole pattern of 
 `xfade`; NR-97 where the time and the weight of a missing element of a `retain` do not end in one
 tick; and NR-99 at a Control with `:slew` after a swap. Where the model says something else than the
 rules of a swap or a restart, the engine stops for `fault of the model` (#471), such as at an input
-of an island, at modules that stand in another order or at a definition that changed;
-`src/session/` and `src/compute/swap.rs` list these places.
+of an island, at a definition that changed, or where modules stand in another order and a value that
+goes on has a type of theirs; `src/session/` and `src/compute/swap.rs` list these places.
 
 Every reason at which the model gives values or reports an error among the programs compared
 stands in `conformance/stops.txt` with the issue that brings its part or asks its question; a line

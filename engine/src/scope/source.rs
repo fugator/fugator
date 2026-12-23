@@ -10,6 +10,7 @@ use super::effect::{is_declaration, top_of};
 use super::port::{Paths, is_free};
 use super::{Context, Role, Scoped, Walk, finding};
 use crate::calls::LARGE;
+use crate::check::NUMBER_OF_FINDINGS;
 use crate::effect::head_of;
 use crate::leaf::{self, Kind};
 use crate::part;
@@ -287,6 +288,7 @@ impl<'a> Walk<'_, 'a> {
         named.extend(sources.declared.iter().map(|d| (d.0, d.1.as_str(), false)));
         named.sort_unstable();
         let mut found = Vec::new();
+        let mut both = false;
         for (k, &(node, name, island)) in named.iter().enumerate() {
             // MOD-15; of two islands in one module ISLAND-16 speaks. MOD-16: in two modules both
             // have it.
@@ -294,12 +296,13 @@ impl<'a> Walk<'_, 'a> {
             let same = |of: &&(usize, &str, bool)| of.1 == name && !(of.2 && island);
             let elsewhere = |of: &(usize, &str, bool)| self.modules.of(self.tree, of.0) != module;
             let is_first = !named[..k].iter().any(|of| of.1 == name && of.2);
-            let twice = named[..k].iter().any(|of| same(&of))
-                || named.iter().filter(same).any(elsewhere)
-                || island
-                    && is_first
-                    && named.iter().any(|of| of.1 == name && of.2 && elsewhere(of));
-            if twice {
+            let by_kind =
+                named[..k].iter().any(|of| same(&of)) || named.iter().filter(same).any(elsewhere);
+            let by_island =
+                island && is_first && named.iter().any(|of| of.1 == name && of.2 && elsewhere(of));
+            // Whether what both rules find is one finding or two, no rule says.
+            both |= by_kind && by_island;
+            if by_kind || by_island {
                 found.push(finding("E-NAME-02", self.line(node)));
             }
         }
@@ -318,6 +321,9 @@ impl<'a> Walk<'_, 'a> {
         }
         if paths.is_large() {
             self.unstated(LARGE);
+        }
+        if both {
+            self.unstated(NUMBER_OF_FINDINGS);
         }
         self.out.repeated.append(&mut found);
         for (node, reason) in open {

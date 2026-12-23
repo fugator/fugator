@@ -28,7 +28,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use super::cells::{Cells, Fading, Forced, Key};
+use super::cells::{Cells, ElementKey, Fading, Forced, Key};
 use super::instances::TOP;
 use super::renew::OUTERMOST;
 use crate::check::{Checked, Written};
@@ -447,8 +447,15 @@ impl<'v, 'c> Swap<'v, 'c> {
         };
         // ENTER-13: the top level is a context that stays.
         (swap.to.ran, swap.to.asked, swap.to.entered) = (from.ran, from.ran, from.ran);
-        if from.entered {
-            swap.body(OLD, ISLAND)?;
+        if let Err(reason) = swap.body(OLD, ISLAND) {
+            if from.entered {
+                return Err(reason);
+            }
+            // The model keeps the bit of the top level, too, once it has made a function or a
+            // binding that waits, and asks for its place.
+            if from.ran && roots[OLD].iter().any(|&root| swap.may_ask(root)) {
+                return Err(FAULT);
+            }
         }
         let mut todo = vec![Pair {
             instances: [TOP; 2],
@@ -465,6 +472,18 @@ impl<'v, 'c> Swap<'v, 'c> {
         Ok(swap)
     }
 
+    /// Whether something in this expression of the old version may make a function or a binding.
+    fn may_ask(&self, node: usize) -> bool {
+        let scoped = self.sides[OLD].scoped;
+        let mut roles = scoped.roles[node..scoped.ends[node]].iter();
+        roles.any(|role| {
+            matches!(
+                role,
+                Role::Body { .. } | Role::Fn { .. } | Role::Bare { .. } | Role::Call { .. }
+            )
+        })
+    }
+
     /// The state of this pair, and the pairs in it.
     fn pair(&mut self, pair: &Pair, todo: &mut Vec<Pair>) -> Result<(), &'static str> {
         self.names(pair)?;
@@ -475,6 +494,20 @@ impl<'v, 'c> Swap<'v, 'c> {
         match self.from.ran {
             true => self.without_state(pair.codes, false),
             false => Ok(()),
+        }
+    }
+
+    /// Whether these keys mean the same in both versions: the model tells the cases in them apart by
+    /// the numbers of their modules.
+    fn keeps_keys<'k>(
+        &self,
+        mut keys: impl Iterator<Item = &'k ElementKey>,
+    ) -> Result<(), &'static str> {
+        let [old, new] = self.sides.map(|side| side.modules);
+        let stays = |name: &str| old.named(name) == new.named(name);
+        match keys.all(|key| key.names().into_iter().all(stays)) {
+            true => Ok(()),
+            false => Err(FAULT),
         }
     }
 
@@ -828,6 +861,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         for (&(_, node), held) in cells.retained.range(range.clone()) {
             match self.found_form(pair, node)? {
                 Some(found) => {
+                    self.keeps_keys(held.entries.iter().flatten().map(|entry| &entry.key))?;
                     let at = self.moved((from, node), (to, found));
                     self.to.retained.insert(at, held.clone());
                 }
@@ -1115,6 +1149,9 @@ impl<'v, 'c> Swap<'v, 'c> {
             let at = self.moved((from, call), (to, found));
             let instance = self.to.instance(at);
             if let Some(elements) = self.from.elements.get(&callee) {
+                // Each element is a context, and so the places in its body are asked for.
+                self.body(OLD, codes[OLD])?;
+                self.keeps_keys(elements.iter().flatten().map(|element| &element.key))?;
                 self.to.elements.insert(instance, elements.clone());
                 let first = |side: usize, code: usize| match &self.sides[side].scoped.roles[code] {
                     Role::ForEach { body, .. } => body[0],

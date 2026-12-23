@@ -106,9 +106,9 @@ fn modules_nobody_uses_and_their_order_change_nothing() {
     }
 }
 
-/// SWAP-02, SWAP-08, MOD-33: neither the order in which the modules stand nor one that nothing
-/// reaches makes a swap lose what the operators of a module hold. Where the model leaves the rules
-/// because it counts the modules, the engine stops.
+/// SWAP-02, SWAP-05, SWAP-08, MOD-33: neither the order in which the modules stand nor one that
+/// nothing reaches makes a swap lose what the operators of a module hold. Where the model leaves the
+/// rules because it counts the modules, the engine stops.
 #[test]
 fn a_swap_finds_a_module_wherever_it_stands() {
     let root = "(use links rechts)\n(+ (zaehle 1) (zaehle-mit 10))";
@@ -135,6 +135,49 @@ fn a_swap_finds_a_module_wherever_it_stands() {
         }
     }
     assert!(agreed > 0);
+}
+
+/// MOD-04, SWAP-02, SWAP-07, STORE-03: a value with a type of a module stays the same value where the
+/// modules stand in another order: in a `Stored`, in a cell and as the key of an element. Where the
+/// model takes it for another one, the engine stops.
+#[test]
+fn a_value_keeps_its_type_wherever_the_module_stands() {
+    let modules = [
+        "(module eins)\n(defenum Farbe (Blau) (Rot))",
+        "(module zwei)\n(defenum Farbe (Rot) (Blau))",
+    ];
+    let uses = "(use eins :as e)\n(use zwei :as z)\n(defrecord Bild (farbe z/Farbe))\n";
+    let is_red = "(match b.farbe ((z/Rot) 1) ((z/Blau) 2))";
+    for (names, main) in [
+        (
+            "(Stored s :type Bild :else (Bild :farbe (z/Rot)))\n",
+            format!("(let [b (stored s)] (Save s (Bild :farbe (z/Blau))) {is_red})"),
+        ),
+        (
+            "",
+            format!(
+                "(let [t (+ (prev t 0) 1)\n\
+                 \x20     b (if (= t 1) (Bild :farbe (z/Blau)) (prev b (Bild :farbe (z/Rot))))]\n\
+                 \x20 {is_red})"
+            ),
+        ),
+        (
+            "",
+            "(for-each [f [(z/Rot) (z/Blau)] :key f] (let [n (+ (prev n 0) 1)] n))".to_string(),
+        ),
+    ] {
+        let root = format!("{uses}{names}{main}");
+        let old = block(&[&root, modules[0], modules[1]]);
+        let plain = ticks(&old);
+        assert_eq!(ticks(&format!("{old}\n;; === swap 2\n{old}")), plain);
+        let new = block(&[&root, modules[1], modules[0]]);
+        assert_eq!(ticks(&new), plain, "{new}");
+        match answer(&format!("{old}\n;; === swap 2\n{new}")) {
+            Outcome::Values { ticks, .. } => assert_eq!(ticks, plain, "{new}"),
+            Outcome::Stop { findings, .. } => assert!(findings.is_empty(), "{new}"),
+            other => panic!("{new}: {other:?}"),
+        }
+    }
 }
 
 /// MOD-01, MOD-03, MOD-04: a name that two modules define means two things, as two names would.

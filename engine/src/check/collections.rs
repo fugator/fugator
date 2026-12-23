@@ -239,6 +239,9 @@ impl Checker<'_, '_> {
         for &other in &others {
             if !self.alike(Some(element), other) || !self.alike(others[0], other) {
                 self.unstated(NUMBER_OF_FINDINGS);
+            } else if let Some(other) = other {
+                // What the list is compared with later is compared with this one, too.
+                self.unify(element, other);
             }
         }
         Self::typed_as(&mut node, so_far);
@@ -548,6 +551,11 @@ impl Checker<'_, '_> {
             }
             // Nor what is found on an argument that has no place.
             if parts.iter().any(|&k| self.known[k].flawed) {
+                self.unstated(NUMBER_OF_FINDINGS);
+            }
+            // Nor whether a function where the value to start with stands is what the call gives.
+            let first = args.first().and_then(|&k| self.known[k].given.any_type());
+            if first.is_some_and(|of| self.types.is_function(of)) {
                 self.unstated(NUMBER_OF_FINDINGS);
             }
         }

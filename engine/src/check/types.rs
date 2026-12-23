@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::Checker;
 use crate::port::Element;
+use crate::scope::NAMES;
 
 /// The type of an expression with a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -438,6 +439,14 @@ impl Checker<'_, '_> {
                         return Some((a, b));
                     }
                     todo.extend(f.parts.iter().copied().zip(g.parts.iter().copied()));
+                }
+                // Two definitions of one name (REC-14): whether a value of the one is one of the
+                // other, no rule says.
+                (Type::Defined(f), Type::Defined(g))
+                    if self.scoped.types[f].names.name == self.scoped.types[g].names.name =>
+                {
+                    self.unstated(NAMES);
+                    return None;
                 }
                 _ => return Some((a, b)),
             }
