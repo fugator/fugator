@@ -144,6 +144,15 @@ Steht das `every-when` in einem Operator, liest `(entered?)` dort das Bit des Ko
   (reset-when (= t 4) (szene t)))
 ```
 
+Der bloße Name eines Operators, der liest, liest dort, wo er steht ([[FN-16]]); steht er in der Bedingung in einem Zweig, ist es dessen Bit, und es gibt den Hinweis:
+
+```fuga finding=W-HINWEIS-13@4 value=1,2,3,4
+(defop frisch [] -> Bool (entered?))
+(defop wende [(g (Fn [] Bool))] -> Bool (g))
+(let [t (+ (prev t 0) 1)]
+  (reset-when true (every-when (if (< 0 t) (wende frisch) false) t)))
+```
+
 Das Bit eines Elements ist Zustand im Körper des `for-each` ([[EACH-39]]), also im Körper des Resets, und es gibt den Hinweis. Mit dem Cue in Tick 2 ist jedes Element wieder neu:
 
 ```fuga finding=W-HINWEIS-13@4 value=[2|3],[2|3],[4|5],[4|5]

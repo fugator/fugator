@@ -115,7 +115,7 @@ class Report:
         value, reads = self.within(node, compute)
         s = self.seen.setdefault(key, Seen(node, where(self, place)))
         s.node, s.where = node, where(self, place)        # after a swap, as it is written now
-        if self.tick not in s.letters:
+        if self.tick not in s.letters or freed(self, node, run):    # a step may end and begin anew in one tick (chapter 91)
             letter(self, s, node, run, {**inputs(), 'reads': reads})
         return value
 
@@ -482,4 +482,4 @@ Hier rechnet der `fold` im Körper der Methode, und ob ihn nur der Körper des `
 
 
 > [!missing] uploads
-> Eine Sammlung oder ein Bild, das von der CPU auf die GPU geht, wird nur hochgeladen, wenn es sich geändert hat ([[INCR-07]], `kern.md` 6.4 Nr. 1). Ein Hochladen als eigenen Schritt kennt das Modell nicht, und an einer Liste im GPU-Körper hält es an ([[NR-54]]).
+> Eine Sammlung oder ein Bild, das von der CPU auf die GPU geht, wird nur hochgeladen, wenn es sich geändert hat ([[INCR-07]], `kern.md` 6.4 Nr. 1). Ein Hochladen als eigenen Schritt kennt das Modell nicht, auch nicht für eine Liste, die ein GPU-Körper liest ([[GPU-41]]).

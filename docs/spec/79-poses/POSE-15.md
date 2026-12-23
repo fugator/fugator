@@ -56,12 +56,12 @@ library_calls('project')
 def type_project(node, t):
     parts = named_call('project', node, t, 2, (), (':camera',))
     if parts is None:
-        return ANY
+        return option(HIT)
     (p, e), options = parts
-    t.expect(VEC2, type_of(p, t), p.line, 'der Punkt von project')
-    t.expect(POSE, type_of(e, t), e.line, 'die Pose von project')
+    t.expect(VEC2, type_of(p, t), p, 'der Punkt von project')
+    t.expect(POSE, type_of(e, t), e, 'die Pose von project')
     if ':camera' in options:
-        t.expect(CAMERA, type_of(options[':camera'], t), node.line, ':camera von project')
+        t.expect(CAMERA, type_of(options[':camera'], t), options[':camera'], ':camera von project')
     return option(HIT)
 
 
@@ -69,5 +69,5 @@ def type_project(node, t):
 def eval_project(node, env, run):
     (p, e), options = call_parts(node)
     camera = arrived(evaluate(options[':camera'], env, run), CAMERA, node) if ':camera' in options else None
-    return met(view_for(camera, node), arrived(evaluate(p, env, run), VEC2, node), arrived(evaluate(e, env, run), POSE, node))
+    return met(view_for(camera), arrived(evaluate(p, env, run), VEC2, node), arrived(evaluate(e, env, run), POSE, node))
 ```

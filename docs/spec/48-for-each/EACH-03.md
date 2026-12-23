@@ -16,6 +16,13 @@ Satz N1 zu F1, Antwort A ([[ADR-0052]]): „Art der ersten Sammlung“. Über ei
 (for-each [x [5 6 7] i (range 3)] (* x i))
 ```
 
+Welche Art `xs` hat, zeigt hier erst der Aufruf; dann steht fest, dass `f` eine Liste gibt:
+
+```fuga finding=E-TYP-06@2
+(let [f (fn [xs] (for-each [x xs] 1))]
+  (not (f [1])))
+```
+
 Über einen Pool ist es ein Pool mit derselben Belegung (kern 5.2 Nr. 4, [[COLL-17]]). Hier hat der Pool drei belegte Plätze mit 0, 10 und 20, und das Ergebnis trägt an denselben Plätzen `Bool`:
 
 ```fuga clean value=<true|true|false>
@@ -39,9 +46,9 @@ Das Ergebnis ist eine Sammlung, auch wo der Typ des Körpers erst später festst
   (if (for-each [q [1 2]] (g q)) 1 2))
 ```
 
-Ebenso, wo `range` ein `Int` erwartet. Der Befund steht in der Zeile des `range`, wie dort, wo der Prüfer den Typ des Körpers gleich kennt ([[54-types]]):
+Ebenso, wo `range` ein `Int` erwartet. Der Befund steht in der Zeile des `for-each`, denn der passt nicht ([[TYPE-26]]), wie dort, wo der Prüfer den Typ des Körpers gleich kennt:
 
-```fuga finding=E-TYP-06@1
+```fuga finding=E-TYP-06@2
 (let [f (fn [k] (range
                   (for-each [q [1 2]] k)))]
   (f 1))

@@ -56,15 +56,18 @@ Was kein `=` hat, hat auch kein `not=`:
 ## Modell
 
 ```python
+ALWAYS['not='] = BOOL
+
+
 @typer('not=')
 def type_not_equal(node, t):
     return library_typed('not=', node, t, 2, 2, lambda args: unequal_type(args, node, t))
 
 
 def unequal_type(args, node, t):
-    a, b = args
-    if t.expect(a, b, node.line, 'not='):
-        equality(a, node, t)
+    both = alike(args, node, t)
+    if both is not None:
+        equality(both, node, t)
     return BOOL
 
 

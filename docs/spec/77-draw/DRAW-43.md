@@ -19,7 +19,7 @@ Satz N30, aus N23 von [[ADR-0092]] ([[ADR-0094]], P4). `Color` ist vormultiplizi
 ['2x2[0.75;0.28125|0.28125;0.0]', '2x2[1.0;0.375|0.375;0.0]', '2x2[0.5;0.1875|0.1875;0.0]', '2x2[0.5;0.1875|0.1875;0.0]']
 ```
 
-Ein Feld aus `Float` mit `:over` nimmt den späteren Wert, 0.5 statt 0.25, wie mit `:replace`:
+Bei `IVec2` und `IVec3` geht [[DRAW-98]] vor: Dort ist `:over` `E-ZEICHNEN-03`. Ein Feld aus `Float` mit `:over` nimmt den späteren Wert, 0.5 statt 0.25, wie mit `:replace`:
 
 ```pycon
 >>> feld = '''(defrecord Wert (w Float))

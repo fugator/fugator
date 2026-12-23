@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0063]]"
   - "[[ADR-0080]]"
-implementation: "`interface_parts`, `instance_parts`, `derive_parts` und `where_written` in [[59-interfaces]]; den Befund gibt [[FORM-01]]"
+implementation: "`interface_parts`, `instance_parts`, `derive_parts` und `where_fault` in [[59-interfaces]]; den Befund gibt [[FORM-01]]"
 ---
 # IFACE-06 Die Schreibweise von Interface, Instanz und derive
 
@@ -64,4 +64,10 @@ Eine Instanz ohne Namen des Interface und eine Methode im Interface ohne Pfeil s
 ```fuga finding=E-FORM-03@2
 (definterface Mischen [t] (mischen [(a t) (b t)] -> t))
 (defop mitte [(x t) (y t)] -> t :where [(Mischen Float)] (mischen x y))
+```
+
+Ebenso, wo statt des Namens des Interface etwas anderes steht:
+
+```fuga finding=E-FORM-03@1
+(defop f [(x t)] -> t :where [(1 t)] x)
 ```

@@ -58,6 +58,7 @@ HISTORY = ('brainstorming', 'research')              # never changed by a defect
 FENCE = '`' * 3
 SIZE = 4                                             # nodes of the small programs in every copy (ADR-0045)
 NUMBERED = 3                                         # nodes of those with a pattern of a block with a number (ADR-0061)
+STEPS = 2                                            # steps of the sequences in every copy (ADR-0134)
 
 
 class NotApplicable(Exception):
@@ -241,9 +242,11 @@ def sub(path, pattern, repl, count=1):
 def small_world(root):
     """The small programs of the copy go up to SIZE nodes, or fewer where its small.py names fewer: then a
     small.py that names fewer nodes than a case needs still fails the self-test. Those with a pattern of a block
-    with a number go up to NUMBERED nodes; small.py keeps them below the number of the block (ADR-0061)."""
+    with a number go up to NUMBERED nodes; small.py keeps them below the number of the block (ADR-0061). The
+    sequences of its sequences.py have up to STEPS steps, or fewer where it names fewer."""
     sub(root / 'model' / 'drivers' / 'small.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(SIZE, int(m.group(1)))}')
     sub(root / 'model' / 'drivers' / 'small.py', r'^NUMBERED = \w+', f'NUMBERED = {NUMBERED}')
+    sub(root / 'model' / 'drivers' / 'sequences.py', r'^SIZE = (\d+)', lambda m: f'SIZE = {min(STEPS, int(m.group(1)))}')
 
 
 def append(path, text):
@@ -480,6 +483,16 @@ def size_not_bxh(root):
 def size_dropped_at_output(root):
     """An example that writes main with output loses its size=: without it main has no reference size (ADR-0062), even with an output."""
     sub(one(root, 'rule', rf'^{FENCE}fuga clean open=outputs size=\d+x\d+'), rf'^({FENCE}fuga clean open=outputs) size=\d+x\d+', r'\g<1>')
+
+
+def error_without_its_stop(root):
+    """An example with an error and a stop, where the checker finds the error and does not stop (ADR-0110)."""
+    append(planted(root, 'SELFTEST-02'), f'\n{FENCE}fuga finding=E-FORM-02@1 open=NR-98\n(if true)\n{FENCE}')
+
+
+def stop_without_its_error(root):
+    """An example that names only the stop of a program that has an error too (ADR-0110)."""
+    append(planted(root, 'SELFTEST-02'), f'\n{FENCE}fuga open=NR-98\n(if (selftest))\n{FENCE}')
 
 
 def unknown_attribute(root):
@@ -989,6 +1002,11 @@ def islands_driver_crashes(root):
     sub(one(root, 'rule', r'^def take_turn\('), r'sides\[1 - i\]', 'sides[2 - i]')
 
 
+def round_too_many(root):
+    # a repeat with a number goes one round more than it says; the same steps without a sequence do not
+    sub(one(root, 'rule', r'^def go_repeat\('), r'^(        left = go\(.*\)\.answer) - 1$', r'\g<1>')
+
+
 def islands_stop_planted(root):
     # a stop the automaton of two islands reaches: two messages that one tick sends carry the same send time. The order
     # of reading has no stop it reaches of its own since NR-16 was answered, so the case plants one at the fixture's question
@@ -1027,6 +1045,10 @@ DEFECTS = [
     ('a wrong effect expected', effects_wrong, ['FAIL'], False),
     ('a finding expected in the wrong line', line_wrong, ['FAIL'], False),
     ('an unknown attribute on an example', unknown_attribute, ['unknown attribute'], False),
+    ('an example with an error and a stop, and the checker does not stop', error_without_its_stop,
+     ['expected not determined because of NR-98'], False),
+    ('an example names the stop of a program and not its error', stop_without_its_error,
+     ['expected not determined because of NR-98 and no error, got E-FORM-02'], False),
     ('an example names another size than its value shows', size_wrong, ['FAIL'], False),
     ('a size not written as BxH', size_not_bxh, ['is not written as BxH'], False),
     ('an example with output loses its size', size_dropped_at_output, ['FAIL'], False),
@@ -1169,6 +1191,7 @@ DEFECTS = [
     ('a tick that drops a message delivered to it', delivery_dropped, ['ZS-25 does not hold'], 'islands.py'),
     ('a delivery to the tick of the receiver at the send time', same_tick_delivery, ['ZS-19 does not hold'], True),
     ('a step of the islands on which the model fails', islands_driver_crashes, ['IndexError with'], True),
+    ('a sequence whose repeat goes one round too many', round_too_many, ['FOUND    sequences.py: (let [n'], 'sequences.py'),
 ]
 
 

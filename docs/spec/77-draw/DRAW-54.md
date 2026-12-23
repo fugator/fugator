@@ -68,7 +68,7 @@ def type_strokes(node, t):
         return RASTER
     (xs,), options = parts
     typed = {word: type_of(value, t) for word, value in options.items()}
-    element, vertex, value = element_type(type_of(xs, t), node, t), t.var(node.line), t.var(node.line)
+    element, vertex, value = element_type(type_of(xs, t), xs, t), t.var(node.line), t.var(node.line)
     type_options(typed, element, node, t)
     type_stroke_fields(typed, element, vertex, node, t)
     type_stroke_slots(typed, element, value, node, t)
@@ -84,7 +84,7 @@ def eval_strokes(node, env, run):
     xs = evaluate(call_parts(node)[0][0], env, run)
     options = draw_options(node, env, run)
     canvas = target_of(options, node, run)
-    view = view_for(options.get(':camera'), node)
+    view = view_for(options.get(':camera'))
     if view is not None:
         for group in by_id(instances_in_order(elements(xs, node), options, run, node), options, run, node):
             paint(canvas, view, [stroke_part(s, view, canvas, options, run, node) for s in group])

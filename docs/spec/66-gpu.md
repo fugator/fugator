@@ -95,7 +95,6 @@ Der Parameter eines `fn`, der in keiner Schleife steht, zeigt nichts; hier ist d
 
 ```python
 GPU_FORMS = {}            # head -> function(node, facts, seen) giving what the text shows of the value of such a call (chapter 67)
-STEPPED = ('iterate', 'iterate-until', 'iterate-all', 'fold')    # their delegates get the value so far as their first parameter
 
 
 def shown(node, facts, seen=()):
@@ -107,6 +106,7 @@ def shown(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return shown_state(node, facts, seen) if e is None else shown(e, facts, seen)
+    node = as_read(node, facts)
     head = built_in(node, facts)
     args = node.items[1:] if is_call(node) else ()
     if head in GPU_FORMS:
@@ -144,13 +144,10 @@ def loop_start(node, facts):
     """The start value of the loop whose delegate binds this name to the value so far; None for any other name."""
     binding = next((use.binding for use in facts.uses if use.path == node.path), None)
     f = None if binding is None or binding.index else node_at(facts, binding.place)
-    if built_in(f, facts) != 'fn' or len(f.path) < 2:
+    if built_in(f, facts) != 'fn':
         return None
-    loop = node_at(facts, f.path[:-1])
-    head = built_in(loop, facts)
-    if head not in STEPPED or f.path[-1] - 1 not in OPERATIONS[head][2]:
-        return None
-    return loop.items[1]
+    return next((loop.items[1] for loop in facts.notes.get('operations', []) for k in OPERATIONS[loop.items[0].text][2]
+                 if [e.path for e in loop.items[k + 1:k + 2]] == [f.path]), None)
 
 
 def shows_raster(node, facts, seen=()):
@@ -165,16 +162,16 @@ AGGREGATED.append(shows_raster)
 
 ![[GPU-05]]
 
-Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop` und eines `fn`, dessen Namen ein `let` bindet. Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
+Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop` und den einer Funktion, für die ein Name in ihm steht, ob ein `let` in ihm oder außerhalb ihn bindet und über wie viele Namen: eines `fn` oder des `defop`, dessen bloßer Name sie ist ([[FN-05]]). Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
 
 ```python
-GPU_BODIES = []           # functions(facts) giving (the place of a GPU body, the line of a call to report at, or None) (chapter 67)
+GPU_BODIES = []           # functions(facts) giving (the place of a GPU body, the line of a call to report at, or None, the place that takes it to the GPU) (chapter 67)
 
 
 def gpu_bodies(facts):
     """The GPU bodies and what a call in one reaches: (the place of a body, the line of the call in a GPU body through
     which it is reached, None in a GPU body itself)."""
-    found = [entry for hook in GPU_BODIES for entry in hook(facts)]
+    found = [(body, line) for hook in GPU_BODIES for body, line, at in hook(facts)]
     todo = list(found)
     while todo:
         place, line = todo.pop()
@@ -186,18 +183,27 @@ def gpu_bodies(facts):
     return found
 
 
+def behind_names(node, facts, seen=()):
+    """The expression a name stands for, which a let binds to it, also through further names; any other node is itself."""
+    e = None if node.path in seen else bound_expression(node, facts)
+    return node if e is None else behind_names(e, facts, seen + (node.path,))
+
+
 def called_from(place, facts):
-    """The bodies a call at this place reaches, each with the line of the call: of a defop, and of a fn whose name a let binds."""
-    named = [(node, owner) for node, owner in facts.notes.get('fns', []) if owner is not None]
+    """The bodies a call at this place reaches, each with the line of the call: of a defop, and of a function a name there
+    stands for, a fn or the bare name of a defop, which is a fn that calls it (FN-05)."""
+    functions = {fn.path: fn.path for fn, owner in facts.notes.get('fns', [])}
+    functions |= {use.path: defop.path for use, defop in bare_operator_names(facts)}
+    named = [(behind_names(node_at(facts, u.path), facts).path, u.line) for u in facts.uses if lies_in(u.path, place)]
     return ([(defop.path, call.line) for call, defop in operator_calls(facts) if lies_in(call.path, place)]
-            + [(node.path, u.line) for node, owner in named for u in facts.uses if u.binding is owner and lies_in(u.path, place)])
+            + [(functions[path], line) for path, line in named if path in functions])
 
 
 def calls_of(facts, wanted):
-    """Every call whose head, where no binding hides it, the function accepts, in the order of the text."""
+    """Every call whose head the function accepts (built_in), in the order of the text."""
     found, todo = [], list(facts.top)
     while todo:
-        node = todo.pop()
+        node = as_read(todo.pop(), facts)
         if isinstance(node, Seq):
             todo += node.items
             if built_in(node, facts) is not None and wanted(built_in(node, facts)):
@@ -217,7 +223,7 @@ def on_top(node, bodies):
 
 def pool_bodies(facts):
     """The body of a for-each over a pool on the GPU is a GPU body (GPU-05)."""
-    return [(b.path, None) for node in facts.notes.get('for-eachs', [])
+    return [(b.path, None, b.path) for node in facts.notes.get('for-eachs', [])
             if kinds_in(node, facts)[0] == 'gpu-pool' for b in each_parts(node)[2]]
 
 
@@ -251,6 +257,18 @@ GPU_BODIES.append(pool_bodies)
 ![[GPU-16]]
 
 Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die Annahme [[AN-03]] in [[80-guarantees]].
+
+Geht eine Rechnung in einen Vergleich, kann eine winzige Abweichung viel ausmachen. Wo sie das darf, sagen die nächsten fünf:
+
+![[GPU-74]]
+
+![[GPU-75]]
+
+![[GPU-76]]
+
+![[GPU-77]]
+
+![[GPU-78]]
 
 ![[NR-100]]
 
@@ -316,6 +334,8 @@ Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die
 
 ![[GPU-42]]
 
+![[GPU-70]]
+
 ![[NR-85]]
 
 ![[GPU-43]]
@@ -325,6 +345,8 @@ Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die
 ![[GPU-45]]
 
 ![[GPU-46]]
+
+![[GPU-69]]
 
 ![[GPU-47]]
 
@@ -354,6 +376,12 @@ Ein `readback` ohne Wert hat nicht die Schreibweise seiner Form ([[FORM-01]]):
 (readback)
 ```
 
+Fehlt nur der Startwert, meldet er das und sonst nichts:
+
+```fuga finding=E-GPU-13@1
+(readback [])
+```
+
 ```python
 def readback_parts(node):
     """(g, the start value or None, the options by name or None where they do not work out); :latest stands alone."""
@@ -374,18 +402,18 @@ def readback_parts(node):
 def scan_readback(node, scope, owner, facts):
     if len(node.items) < 2:
         facts.malformed.append((node.line, 'readback ohne Wert'))
-        return
+        return apart(node, (), scope, owner, facts)
     g, start, options = readback_parts(node)
     if options is None:
         leave_open(facts, 'raster-signatures', f'readback in Zeile {node.line} mit einer Angabe, die kein Text nennt')
     elif ':scale' in options:
-        leave_open(facts, 'NR-81', f'readback in Zeile {node.line} mit :scale')
+        facts.note('scaled', node)
     if is_name(g) or begins_with_name(g):                # it looks back like a prev (GPU-49)
         facts.uses.append(resolve(g, scope, owner, True))
     else:
         scan(g, scope, owner, facts)
     facts.note('readbacks', node)
-    facts.note('prevs', PrevNote(node.line, node.path, None, start, False, 'readback'))    # state like a prev (GPU-54, GPU-58)
+    facts.note('prevs', PrevNote(node.line, node.path, g, None, start, False, 'readback'))    # state like a prev (GPU-54, GPU-58)
     for item in node.items[2:]:
         if not is_keyword(item):
             scan(item, scope, owner, facts)
@@ -393,18 +421,26 @@ def scan_readback(node, scope, owner, facts):
 
 @typer('readback')
 def type_readback(node, t):
-    """The type of a readback: what it reads gets its type, which the checker does not know for a value on the GPU
-    (box raster-signatures in 67-rasters); the readback is a prev, and its start value alone gives it its type
-    (PREV-07). A number literal without a point there is an Int (PREV-08)."""
-    if not any(n.path == node.path for n in t.facts.notes.get('readbacks', [])):
-        return ANY
+    """The type of a readback: what it reads gets its type, which the checker does not know for a value on the
+    GPU (box raster-signatures in 67-rasters); the readback is a prev, and its start value alone gives it its type (PREV-07).
+    A number literal without a point there is an Int (PREV-08). Of a pool it reads a list (GPU-71), which gives an
+    empty list there its elements once the type of the pool is known; where the two do not fit, that rule stops."""
     start = readback_parts(node)[1]
-    t.give_up(*[type_of(a, t) for a in node.items[1:] if a is not start])     # a keyword has the type Keyword (TYPE-19)
+    read, *_ = [type_of(a, t) for a in node.items[1:] if a is not start]     # a keyword has the type Keyword (TYPE-19)
     if start is None:
+        t.give_up(read)
         return ANY
     cell = type_of(start, t)
     for v in open_vars(cell):
-        unify(v, INT if v.number else ANY, t.trail)
+        if v.number:
+            unify(v, INT, t.trail)
+
+    def check():
+        whole = seen(read, t)
+        if whole.name == 'Pool':
+            unify(cell, Con('List', whole.args), t.trail)
+        t.give_up(read, cell)
+    t.known(read, check)
     return cell
 ```
 
@@ -418,11 +454,23 @@ Was `readback` liest, prüft der Prüfer wie jeden Ausdruck. Was im Typ des Star
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) [] :latest)
 ```
 
+Eine Zahl ohne Punkt als Startwert ist ein `Int` ([[PREV-08]]), und neben `0.5` passt sie nicht:
+
+```fuga finding=E-TYP-09@1
+(+ (readback 1 0) 0.5)
+```
+
 ![[GPU-49]]
 
 ![[GPU-50]]
 
 ![[GPU-51]]
+
+![[GPU-71]]
+
+![[GPU-72]]
+
+![[GPU-73]]
 
 ![[NR-78]]
 
@@ -445,6 +493,8 @@ Was `readback` liest, prüft der Prüfer wie jeden Ausdruck. Was im Typ des Star
 ![[GPU-60]]
 
 ![[NR-81]]
+
+![[NR-202]]
 
 ## Pools auf der GPU
 

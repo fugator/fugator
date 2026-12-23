@@ -35,5 +35,5 @@ def empty(kind):
     if isinstance(kind, tuple):
         return Case(kind[1], ())
     return {'Float': 0.0, 'Int': 0, 'Bool': False, 'Color': Color((0.0, 0.0, 0.0, 0.0)),
-            'Vec2': Vector((0.0, 0.0)), 'Vec3': Vector((0.0, 0.0, 0.0))}[kind]
+            'Vec2': Vector((0.0, 0.0)), 'Vec3': Vector((0.0, 0.0, 0.0)), 'IVec2': Vector((0, 0)), 'IVec3': Vector((0, 0, 0))}[kind]
 ```

@@ -53,6 +53,25 @@ Mit Zustand im Körper gibt es keinen Hinweis:
 (for-each [x [1 2] :key x] (prev x 0))
 ```
 
+Steht im Körper etwas, das falsch geschrieben ist, sagt der Prüfer nicht, dass Zustand fehlt; vielleicht steht er dort ([[FIND-12]]):
+
+```fuga finding=E-FORM-03@2
+(for-each [x [5 6] :key x]
+  (let [a] (prev x 0)))
+```
+
+```fuga finding=E-ZUSTAND-02@2
+(for-each [x [5 6] :key x]
+  (let [n (+ (prev n) x)] n))
+```
+
+Ebenso, wo der Körper einen Operator aufruft, in dem etwas steht, das das Modell nicht kennt. Ob es klein ist, weiß es nicht, und es gibt keinen Hinweis ([[INCR-18]]):
+
+```fuga clean open=library
+(defop g [(x Int)] -> Int (punkte x))
+(for-each [x [1 2] :key x] (g x))
+```
+
 ## Modell
 
 Ob etwas je Element stehen bleibt, sagt [[71-incremental]] über die Liste `STANDING` in [[64-collections]] ([[INCR-18]]). Der Code kam mit [[ADR-0080]] von [[COLL-55]]; seit [[ADR-0085]] gibt er den Hinweis, statt anzuhalten.
@@ -61,6 +80,7 @@ Ob etwas je Element stehen bleibt, sagt [[71-incremental]] über die Liste `STAN
 @rule('COLL-56')
 def key_without_state(facts):
     for node in facts.notes.get('for-eachs', []):
-        if ':key' in each_parts(node)[1] and not has_state(node, facts) and not any(stands(node, facts) for stands in STANDING):
-            yield Finding('W-HINWEIS-01', node.line, 'der Körper hat keinen Zustand, und nichts bleibt je Element stehen; :key ändert hier nichts')
+        with place(facts):
+            if ':key' in each_parts(node)[1] and not incomplete(node, facts) and not has_state(node, facts) and not any(stands(node, facts) for stands in STANDING):
+                yield Finding('W-HINWEIS-01', node.line, 'der Körper hat keinen Zustand, und nichts bleibt je Element stehen; :key ändert hier nichts')
 ```

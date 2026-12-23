@@ -32,7 +32,7 @@ Mit zwei Namen sind es zwei Islands, und ihre Ausgänge dürfen gleich heißen. 
 @rule('ISLAND-16')
 def islands_twice(facts):
     seen = set()
-    for node in facts.notes.get('islands', []):
+    for node in facts.notes.get('island-names', []):
         name = node.items[1].text
         if name in seen:
             yield Finding('E-NAME-02', node.line, f"Island '{name}' ist weiter oben schon definiert")

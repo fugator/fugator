@@ -69,8 +69,8 @@ library_calls('anim-at')
 def type_anim_at(node, t):
     def typed(args):
         key = t.var(node.line)
-        t.expect(Con(ANIM, (key,)), args[0], node.line, 'anim-at')
-        t.expect(DURATION, args[1], node.line, 'anim-at')
+        t.expect(Con(ANIM, (key,)), args[0], argument(node, 0), 'anim-at')
+        t.expect(DURATION, args[1], argument(node, 1), 'anim-at')
         return option(key)
     return library_typed('anim-at', node, t, 2, 2, typed)
 
