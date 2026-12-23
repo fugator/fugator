@@ -222,6 +222,99 @@ Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch d
   (generate (rel 1.0) (fn [p] (if (nimm s) 1.0 2.0))))
 ```
 
+Ebenso, wenn ein `let` außerhalb des GPU-Körpers den Operator an einen Namen bindet; verglichen wird, wo der Körper ihn ruft ([[FN-05]]):
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defop gleich [(a t) (b t)] -> Bool :where [(Eq t)] (= a b))
+(let [s (Some "a") g gleich]
+  (generate (rel 1.0) (fn [p] (if
+    (g s s) 1.0 2.0))))
+```
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(defop gleich [(a t) (b t)] -> Bool :where [(Eq t)] (= a b))
+(let [g gleich x (g "a" "a")]
+  (generate (rel 1.0) (fn [p] (if x 1.0 2.0))))
+```
+
+Steht der GPU-Körper selbst in einem Operator mit Typvariablen, hat er die Typen jedes Aufrufs dieses Operators ([[GPU-80]]), auch über einen zweiten Operator, der ihn ruft. Der Befund steht im Körper, wo er auch mit `(s String)` stünde:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(defop zeig [(s t)] -> (Texture Float) :where [(Eq t)]
+  (generate (rel 1.0) (fn [p] (if (= s s) 1.0 2.0))))
+(zeig "a")
+```
+
+```fuga finding=E-GPU-04@2 size=2x1
+(defop zeig [(s t)] -> (Texture Float) :where [(Eq t)]
+  (generate (rel 1.0) (fn [p] (if (= s s) 1.0 2.0))))
+(defop beide [(a u) (b u)] -> (Texture Float) :where [(Eq u)]
+  (zeig (pair a b)))
+(beide "a" "b")
+```
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop gleich [(a u) (b u)] -> Bool :where [(Eq u)] (= a b))
+(defop zeig [(s t)] -> (Texture Float) :where [(Eq t)]
+  (generate (rel 1.0) (fn [p] (if (gleich s s) 1.0 2.0))))
+(zeig (Some "a"))
+```
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(defop zeig [(s t)] -> (Texture Float) :where [(Eq t)]
+  (generate (rel 1.0) (fn [p] (if (= s s) 1.0 2.0))))
+(zeig (Some 1))
+```
+
+Ebenso, wo der GPU-Körper ihn über einen Namen des Operators vergleicht:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop zeig [(s t)] -> (Texture Float) :where [(Eq t)]
+  (let [f (fn [x] (= x x))]
+    (generate (rel 1.0) (fn [p] (if (f s) 1.0 2.0)))))
+(zeig (Some "a"))
+```
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defop gleich [(a u) (b u)] -> Bool :where [(Eq u)] (= a b))
+(defop zeig [(s t)] -> (Texture Float) :where [(Eq t)]
+  (let [g gleich]
+    (generate (rel 1.0) (fn [p] (if (g s s) 1.0 2.0)))))
+(zeig (Some "a"))
+```
+
+Steht der Aufruf des Operators im GPU-Körper, zählen nur die Typen dieses Aufrufs; der Vergleich zweier Strings hier läuft auf der CPU:
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(defop gleich [(a t)] -> Bool :where [(Eq t)]
+  (let [f (fn [x] (= x x))] (f a)))
+(let [n (gleich "a")]
+  (generate (rel 1.0) (fn [p] (if (gleich 1) 1.0 2.0))))
+```
+
+Ruft er sich selbst mit einem anderen Typ, zählen auch die Typen dieses Aufrufs:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(defop tief [(s t) (n Int)] -> (Texture Float) :where [(Eq t)]
+  (let [a (generate (rel 1.0) (fn [p] (if (= s s) 1.0 2.0)))]
+    (if (< n 1) a (tief (Some s) (- n 1)))))
+(tief "a" 1)
+```
+
+Auch eine Liste und eine Map stehen so im GPU-Körper:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(defop zeig [(s t)] -> (Texture Float)
+  (generate (rel 1.0) (fn [p] (let [n s] 1.0))))
+(zeig [1 2])
+```
+
+```fuga finding=E-GPU-04@2 size=2x1
+(defop zeig [(s t)] -> (Texture Float)
+  (generate (rel 1.0) (fn [p] (let [n s] 1.0))))
+(zeig {1 2})
+```
+
 `<` und `hash` lesen ebenso jedes Feld, wo `derive` sie schreibt ([[IFACE-07]]):
 
 ```fuga finding=E-GPU-04@4 size=2x1
@@ -499,6 +592,11 @@ def is_made(node, facts):
     return isinstance(node, Seq) and (node.open == '[' or built_in(node, facts) in MADE)
 
 
+def named_there(name, node, facts):
+    """The lines at which a GPU body has a list or a map at this node."""
+    return {line for typ, lines in types_there(final_type(node, typing(facts)), node, node, facts) if getattr(resolved(typ), 'name', '') == name for line in lines}
+
+
 def loose_lists(facts):
     """The function that gives the lines at which a list of no fixed length stands at a node in a GPU body, however it came
     there, other than under bounded (COLL-66 to COLL-68)."""
@@ -506,8 +604,8 @@ def loose_lists(facts):
     bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3}
 
     def loose(node):
-        typ, kind = seen(t.types.get(node.path, ANY), t), collection_kind(node, facts)
-        if not isinstance(typ, Con) or typ.name != 'List' or node.path in bounded or fixed_length(node, facts) is not None:
+        kind = collection_kind(node, facts)
+        if not named_there('List', node, facts) or node.path in bounded or fixed_length(node, facts) is not None:
             return set()
         return set(reported(node, bodies)) if kind == 'list' else set() if kind == 'seq' else lines_unbounded(node, facts)
     return loose
@@ -528,8 +626,8 @@ def list_on_the_gpu(facts):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
     lines = set(met_on_the_gpu(STRING, facts))
     for node in [node_at(facts, path) for path in t.types]:
-        if getattr(final_type(node, t), 'name', '') == 'Map' and not out_of_field(node, facts):             # a field with a map: GPU-28
-            lines |= set(reported(node, bodies))
+        if not out_of_field(node, facts):                # a field with a map: GPU-28
+            lines |= named_there('Map', node, facts)
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'ein String oder eine Map im GPU-Körper')
 ```

@@ -132,9 +132,10 @@ def bodies_written(facts):
     return [node.path for hook in GPU_BODIES for node in hook(facts)]
 
 
-def gpu_bodies(facts):
+def gpu_bodies(facts, beside=None):
     """The GPU bodies and what a call in one reaches: (the place of a body, the line of the call in a GPU body through
-    which it is reached, None in a GPU body itself). A call that lifts a defop computes its body per texel (GPU-05)."""
+    which it is reached, None in a GPU body itself). A call that lifts a defop computes its body per texel (GPU-05).
+    beside: the place of a defop whose calls are not followed."""
     behind = [(node, behind_names(node, facts)) for hook in GPU_BODIES for node in hook(facts)]
     found = [((fn if built_in(fn, facts) == 'fn' else node).path, None) for node, fn in behind]
     found += [(defop.path, call.line) for call, defop in operator_calls(facts) if lifts(call, facts)]
@@ -143,7 +144,7 @@ def gpu_bodies(facts):
         place, line = todo.pop()
         for callee, at in called_from(place, facts):
             entry = (callee, line or at)
-            if entry not in found:
+            if entry not in found and callee != beside:
                 found.append(entry)
                 todo.append(entry)
     return found
@@ -197,18 +198,44 @@ def carries(typ, wanted, t, met=()):
     return any(resolved(part) == wanted or carries(part, wanted, t, (*met, typ)) for part in parts)
 
 
+def at_calls(typ, path, facts, way=()):
+    """What a type at this place in a defop stands for, where a call of the defop, or its bare name, gives something for a
+    type variable in it, also through the calls of the operator that call stands in. way: the calls so far; each goes in once."""
+    given = facts.notes.get('instantiated', {})
+    inner = [(use.path, substituted(typ, given.get(use.path, {}))) for use, defop in calls_and_names(facts) if lies_in(path, defop.path) and use.path not in way]
+    return [m for place, there in inner if there != typ for m in (there, *at_calls(there, place, facts, (*way, place)))]
+
+
+def types_there(typ, node, place, facts):
+    """What the type at this node is where the node, or a call of the function it names, stands in a GPU body, each with
+    the lines at which that is reported: the type itself, and in a defop what its calls give for its type variables
+    (GPU-80). A GPU body that comes to the place only through a call of the defop has the types of that call."""
+    return [(typ, reported(place, gpu_bodies(facts)))] + [
+        (there, reported(place, gpu_bodies(facts, node.path[:1]))) for there in at_calls(typ, node.path, facts)]
+
+
+def asked_there(facts):
+    """Each type of which an interface is asked in a GPU body (note_yes): the interface, the type, the node and the lines.
+    What the bare name of a defop asks, each call of it asks too (FN-05)."""
+    bare = [use.path for use, defop in bare_operator_names(facts)]
+    for interface, whole, node in facts.notes.get('has', []):
+        calls = goes_to(node, facts)[0] if node.path in bare else ()
+        for place in [node] + [node_at(facts, call) for call, args in calls]:
+            yield from ((interface, typ, place, lines) for typ, lines in types_there(whole, node, place, facts))
+
+
 def met_on_the_gpu(wanted, facts):
     """The lines at which a GPU body has a value of the wanted type: as the value of an expression, or inside what it
     compares, orders or hashes, which reads every field (IFACE-07; an instance of Lerp says itself what it reads). That
     finding stands where the comparison begins (FIND-07)."""
     t = typing(facts)
 
-    def stands(node):
-        return final_type(node, t) == wanted
-    nodes = [node for node in (node_at(facts, path) for path in t.types) if stands(node)]
-    nodes += [node for interface, whole, node in facts.notes.get('has', []) if interface != 'Lerp'
-              if carries(whole, wanted, t) or resolved(whole) == wanted and not any(stands(a) for a in getattr(node, 'items', ()))]
-    return sorted({line for node in nodes for line in reported(node, gpu_bodies(facts))})
+    def standing(node):
+        return {line for typ, lines in types_there(final_type(node, t), node, node, facts) if resolved(typ) == wanted for line in lines}
+    found = [standing(node_at(facts, path)) for path in t.types]
+    found += [lines for interface, typ, node, lines in asked_there(facts) if interface != 'Lerp'
+              if carries(typ, wanted, t) or resolved(typ) == wanted and not any(standing(a) for a in getattr(node, 'items', ()))]
+    return sorted(set().union(*found))
 
 
 def on_top(node, facts):
