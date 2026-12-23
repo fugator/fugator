@@ -1,0 +1,150 @@
+//! Relations between programs of several modules (AGENTS.md rule 30). What a program gives is not
+//! stated here; the comparison with the model judges that.
+
+use fugator::{Outcome, Program, Recording, Tick, run};
+
+fn answer(text: &str) -> Outcome {
+    run(&Program::new(text), &Recording::ticks(5))
+}
+
+fn ticks(text: &str) -> Vec<Tick> {
+    match answer(text) {
+        Outcome::Values { ticks, .. } => ticks,
+        other => panic!("{text}: {other:?}"),
+    }
+}
+
+/// The modules as one block, the first of them the root.
+fn block(modules: &[&str]) -> String {
+    modules.join("\n;; ---\n")
+}
+
+/// Definitions, the names among them that the expression of `main` names, and that expression.
+const PROGRAMS: &[(&str, &[&str], &str)] = &[
+    (
+        "(defop doppelt [(x Int)] -> Int (* x 2))",
+        &["doppelt"],
+        "(doppelt (doppelt 3))",
+    ),
+    (
+        "(defop zaehler [] -> Int (let [n (+ (prev n 0) 1)] n))",
+        &["zaehler"],
+        "(+ (zaehler) (* 10 (zaehler)))",
+    ),
+    (
+        "(defrecord Punkt (x Int) (y Int))\n(defop quer [(p Punkt)] -> Int (+ p.x p.y))",
+        &["Punkt", "quer"],
+        "(let [n (+ (prev n 0) 1)] (quer (with (Punkt :x 1 :y 2) :x n)))",
+    ),
+    (
+        "(defenum Form (Kreis (r Int)) (Leer))",
+        &["Kreis", "Leer"],
+        "(let [n (+ (prev n 0) 1)] (match (if (< n 3) (Kreis n) (Leer)) ((Kreis r) r) ((Leer) 0)))",
+    ),
+    (
+        "(definterface Mass [t] (mass [(a t)] -> Int))\n(instance Mass Int (mass [a] (* a 3)))\n\
+         (defop zweimal [(a t)] -> Int :where [(Mass t)] (+ (mass a) (mass a)))",
+        &["mass", "zweimal"],
+        "(+ (mass 1) (zweimal 5))",
+    ),
+];
+
+/// The expression with a prefix before each of these names.
+fn prefixed(main: &str, names: &[&str], prefix: &str) -> String {
+    let mut out = String::new();
+    let is_part = |c: char| c.is_alphanumeric() || c == '-';
+    let mut word = String::new();
+    for c in main.chars().chain([' ']) {
+        if is_part(c) {
+            word.push(c);
+            continue;
+        }
+        if names.contains(&word.as_str()) {
+            out.push_str(prefix);
+        }
+        out.push_str(&word);
+        word.clear();
+        out.push(c);
+    }
+    out
+}
+
+/// MOD-01, MOD-07, MOD-08, MOD-19, MOD-33: definitions may stand in a module of their own, and it
+/// does not matter how a name comes from there.
+#[test]
+fn definitions_can_stand_in_another_module() {
+    for (definitions, names, main) in PROGRAMS {
+        let whole = ticks(&format!("{definitions}\n{main}"));
+        let module = format!("(module teile)\n{definitions}");
+        for root in [
+            format!("(use teile)\n{main}"),
+            format!("(module haupt)\n(use teile)\n{main}"),
+            format!("(use teile :only [{}])\n{main}", names.join(" ")),
+            format!("(use teile :as t)\n{}", prefixed(main, names, "t/")),
+        ] {
+            assert_eq!(ticks(&block(&[&root, &module])), whole, "{root}");
+        }
+    }
+}
+
+/// MOD-33: a module that nothing reaches is no part of the program, and in which order the modules
+/// stand behind the root changes nothing.
+#[test]
+fn modules_nobody_uses_and_their_order_change_nothing() {
+    for (definitions, _, main) in PROGRAMS {
+        let root = format!("(use teile)\n{main}");
+        let module = format!("(module teile)\n{definitions}");
+        let alone = ticks(&block(&[&root, &module]));
+        for other in [
+            "(module fremd)\n(defop doppelt [(x Int)] -> Int (* x 5))",
+            "(module fremd)\n(use teile)\n(+ 1 true)",
+            "(module fremd)",
+        ] {
+            assert_eq!(ticks(&block(&[&root, &module, other])), alone, "{main}");
+            assert_eq!(ticks(&block(&[&root, other, &module])), alone, "{main}");
+        }
+    }
+}
+
+/// MOD-01, MOD-03, MOD-04: a name that two modules define means two things, as two names would.
+#[test]
+fn equal_names_of_two_modules_are_apart() {
+    let module = |name: &str, helper: &str, factor: usize| {
+        format!(
+            "(module {name})\n(defrecord Mass{helper} (n Int))\n\
+             (defop hilfe{helper} [(x Int)] -> Mass{helper} (Mass{helper} :n (* x {factor})))\n\
+             (defop {name}-von [(x Int)] -> Int (let [m (hilfe{helper} x) k (+ (prev k 0) m.n)] k))"
+        )
+    };
+    let root = "(use links rechts)\n(+ (links-von 1) (* 100 (rechts-von 2)))";
+    let same = block(&[root, &module("links", "", 3), &module("rechts", "", 7)]);
+    let apart = block(&[root, &module("links", "-l", 3), &module("rechts", "-r", 7)]);
+    assert_eq!(ticks(&same), ticks(&apart));
+}
+
+/// MOD-10: a definition of the module itself hides one of the same name that `use` brings.
+#[test]
+fn a_name_of_its_own_hides_one_that_comes() {
+    let root = "(use teile)\n(defop f [(x Int)] -> Int (+ x 1))\n(+ (f 1) (g 1))";
+    let with = |more: &str| {
+        let module = format!("(module teile)\n(defop g [(x Int)] -> Int (* x 10))\n{more}");
+        ticks(&block(&[root, &module]))
+    };
+    assert_eq!(with("(defop f [(x Int)] -> Int (* x 1000))"), with(""));
+}
+
+/// ADR-0075: a module behind the first `;; ---` says its name; at any other block the engine stops
+/// and finds nothing.
+#[test]
+fn a_module_without_a_name_stops() {
+    for text in [
+        "1\n;; ---\n2",
+        "1\n;; ---\n",
+        "1\n;; ---\n(module m)\n;; ---\n1",
+    ] {
+        match answer(text) {
+            Outcome::Stop { findings, .. } => assert!(findings.is_empty(), "{text}"),
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+}

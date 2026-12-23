@@ -184,6 +184,13 @@ impl Checker<'_, '_> {
         let Some(start) = start else {
             return node;
         };
+        let looked_at = match target {
+            Target::Name(used) => self.scoped.bindings[self.scoped.uses[used].binding].expression,
+            Target::Expression(k) | Target::Given(k) => k,
+        };
+        if self.is_open(self.known[looked_at]) {
+            self.looks_at_open.insert(id);
+        }
         let of = self.known[start];
         node = Node {
             given: match of.given {
@@ -387,7 +394,8 @@ impl Checker<'_, '_> {
             if !same_line {
                 self.unstated(FINDINGS_ON_PREV_AND_IF);
             }
-            if self.sources()[target_node].calls {
+            // Nor does a rule say it where a later use has fixed the type of what is written.
+            if self.sources()[target_node].calls || self.looks_at_open.contains(&id) {
                 self.unstated(code_of_a(written));
             }
             // PREV-12 gives the code at the expression that is written. Where that is no bare name

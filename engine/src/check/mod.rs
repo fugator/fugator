@@ -320,6 +320,8 @@ struct Checker<'t, 'a> {
     library: library::Seen,
     /// Whether a cell gave its type to what a call of the value of a name brings.
     fixed_by_a_cell: bool,
+    /// Each `prev` that looks back at a value whose type was open there.
+    looks_at_open: HashSet<usize>,
     /// The `with` over a number, which is no record.
     with_a_number: BTreeSet<usize>,
     /// The groups of numbers without a type yet that did not fit a pattern.
@@ -385,6 +387,7 @@ fn check_with(
         open_elements: Vec::new(),
         library: library::Seen::default(),
         fixed_by_a_cell: false,
+        looks_at_open: HashSet::new(),
         with_a_number: BTreeSet::new(),
         refused: HashSet::new(),
         cases_of_fades: HashMap::new(),
