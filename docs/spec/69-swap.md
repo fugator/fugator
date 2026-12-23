@@ -82,6 +82,9 @@ class Spot:
     around: tuple = ()
 
 
+APART = {'for-each': 2}   # head -> how many items of the form belong to the body around it; the rest is a body of its own (chapter 91)
+
+
 def walk(s):
     """This spot of a body and each in it, in the order of the rewritten tree."""
     yield s
@@ -94,7 +97,7 @@ def walk(s):
         for b in body:
             yield from walk(Spot(b, s.labels, s.bound, None, around))
     elif isinstance(node, Seq):
-        for i, kid in enumerate(node.items[:2] if head_of(node) == 'for-each' else node.items):
+        for i, kid in enumerate(node.items[:APART.get(head_of(node))]):
             label = branch_label(node, i)
             yield from walk(Spot(kid, s.labels + label, s.bound, 'branch' if label else None, around))
 
@@ -118,8 +121,8 @@ def cell_place(b, facts):
 class Body:
     """A body of one version: its spots, the first at each place, and the places of the cells of the names it binds, by
     the Stelle of the name."""
-    def __init__(self, side, roots):
-        self.side, self.spots, self.at, self.names = side, [s for r in roots for s in walk(Spot(r))], {}, {}
+    def __init__(self, side, roots, role=None):
+        self.side, self.spots, self.at, self.names = side, [s for r in roots for s in walk(Spot(r, role=role))], {}, {}
         for s in self.spots:
             self.at.setdefault(s.node.path, s)
             self.at.setdefault(side.place(s.node), s)
@@ -133,9 +136,9 @@ LOST = '(lost)'                       # the binding of a spot of A that B has no
 
 
 class Pair:
-    """A body of A and the body of B the swap finds for it, each given by its roots."""
-    def __init__(self, a, b, ra, rb):
-        self.a, self.b, self.old, self.new = a, b, Body(a, ra), Body(b, rb)
+    """A body of A and the body of B the swap finds for it, each given by its roots and their role."""
+    def __init__(self, a, b, ra, rb, role=None):
+        self.a, self.b, self.old, self.new = a, b, Body(a, ra, role), Body(b, rb, role)
 
     def bound(self, s, body):
         """The Stelle of the binding whose expression holds this spot, as B has it; LOST where B has none for it, None
@@ -171,10 +174,17 @@ def defop_of(side, node):
     return side.nodes[defops_at(side.facts)[node.path].path]
 
 
+INSIDE = []               # functions(place, pair) -> the pair of bodies in a form in APART that a written place lies in: None where it lies in none, False where the swap finds none for it (chapter 91)
+
+
 def frame(place, p):
     """The pair of bodies the last part of a place lies in, the place in B before that part, and that part as it is
     written; None where the swap finds no instance on the way."""
     cut = next((i for i, s in enumerate(place) if s == AT or isinstance(s, tuple)), None)
+    for find in INSIDE:
+        inner = find(place[:cut], p)                     # up to the first instance or element; without one, the whole place
+        if inner is not None:
+            return frame(place, inner) if inner else None
     if cut is None:
         return p, (), place
     there = instances(p).get(place[:cut])
@@ -230,9 +240,12 @@ def follows(cell, top):
     return there and (before + (p.b.place(there.node) if of_branch(name) else there.node.path), name) or None
 
 
+OF_BRANCH = [ENTRY, ENTRIES]
+
+
 def of_branch(name):
     """Is this cell the bit of a branch, or does it hold what entered there (ENTER-08)?"""
-    return name in (ENTRY, ENTRIES) or isinstance(name, tuple)
+    return name in OF_BRANCH or isinstance(name, tuple)
 
 
 def partner(s, name, p):
@@ -379,6 +392,10 @@ def sent_typed(s, trees):
                                         f'der Port in der neuen Fassung einen anderen')
 
 
+UNDONE = []               # functions({cell of A: the cell of B that takes it over, or None}, pair, the cells of A, the cells of B so
+                          # far), told what the swap found: they take back what is lost with another cell and add what B needs beside it (chapter 91)
+
+
 def swap(s, trees, confirm):
     """The swap to the program after the tick of main that the line names."""
     a, b = side_of(s.islands.trees), side_of(trees)
@@ -396,11 +413,13 @@ def swap(s, trees, confirm):
         top = Pair(a, b, body_of(a.trees, name), body_of(b.trees, name))
         if name in s.ran:                                # its top level ran: a context the swap finds, no entry (ENTER-13)
             new.cells[name][(TOP, ENTRY)] = True
-        for cell, value in state.items():
-            there = moved(cell, top)
+        cells_of_b = {cell: moved(cell, top) for cell in state}
+        for undo in UNDONE:
+            undo(cells_of_b, top, state, new.cells[name])
+        for cell, there in cells_of_b.items():
             lost = lost or not there
             if there:
-                new.cells[name][there] = value
+                new.cells[name][there] = state[cell]
             if there and cell[1] is None:                # the value a prev or an every-when holds
                 here, now = a.nodes[written(cell[0])], b.nodes[written(there[0])]
                 if head_of(here) == 'every-when' and changed(here, now, a, b) and pure_body(now, b):
