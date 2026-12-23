@@ -288,3 +288,15 @@ def kept_after(place, facts, resting=True, **ways):
 
 ![[FAIL-41]]
 
+## Kleine Programme
+
+Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht für einen Ausdruck). Ein Loch, ein `raise`, ein `catch` und die beiden `try` stehen damit in jedem kleinen Programm an jeder Stelle, auch in den Hüllen der Gesetze in [[80-guarantees]]. Der Treiber rechnet mit einer kleineren Grenze der Rekursion als [[PURE-59]], fünf Aufrufen statt tausend: Ein kleines Programm erreicht sie nur, wenn sich ein Operator ohne Ende selbst aufruft, und dann bei fünf wie bei tausend.
+
+```small 4
+_
+(raise "x")
+(catch {})
+(try {} :else {})
+(try {} :hold {})
+```
+

@@ -64,12 +64,12 @@ TOOLS = [{'name': name, 'description': says, 'annotations': {'readOnlyHint': Tru
 
 def said(spec, program, ticks=None):
     """What `run` of spec.py prints, as data."""
-    out = {'findings': [], 'unfinished': [], 'not_determined': []}
+    out = {'findings': [], 'unfinished': [], 'can_fail': [], 'not_determined': []}
     for kind, what in tool.answers(spec.ns, program, ticks):
         if kind == 'finding':
             out['findings'].append({'code': what.code, 'line': what.line, 'text': what.text, 'error': bool(spec.ns['is_error'](what))})
-        elif kind == 'unfinished':
-            out['unfinished'].append({'line': what[0], 'text': what[1]})
+        elif kind in ('unfinished', 'can fail'):
+            out[kind.replace(' ', '_')].append({'line': what[0], 'text': what[1]})
         elif kind == 'not determined':
             out['not_determined'].append(str(what))
         elif kind == 'values':

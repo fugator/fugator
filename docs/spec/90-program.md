@@ -94,20 +94,36 @@ Eine Regel kann in derselben Zeile mehr als einen Befund geben, hier für einen 
 Was an einem Programm noch unfertig ist, ist kein Befund. `check` führt es daneben auf ([[HOLE-02]]):
 
 ```python
-def unfinished_text(text):
-    """What is unfinished in a program, or in the versions of a block with lines ;; ===: (line, what), in the order of the lines."""
+def beside_the_findings(text, told):
+    """What told says of a program, or of the versions of a block with lines ;; ===: (line, what), in the order of the lines."""
     found = []
     for t in dict.fromkeys(v.text for v in versions(text)):
         try:
-            found += unfinished(read(t))
+            found += told(read(t))
         except (ReadError, Unspecified):                  # check_text says it
             pass
     return sorted(found)
+
+
+def unfinished_text(text):
+    return beside_the_findings(text, unfinished)
 ```
 
 ```pycon
 >>> unfinished_text('(let [a 1]\n  (+ a _))')
 [(2, '_, erwartet: Int')]
+```
+
+Ebenso kein Befund ist, dass ein `defop` scheitern kann ([[FAIL-34]]); auch das zeigt `check` daneben, mit dem, woran es liegt:
+
+```python
+def can_fail_text(text):
+    return beside_the_findings(text, lambda trees: can_fail(gather(trees)))
+```
+
+```pycon
+>>> can_fail_text('(defop zweites [(xs (List Int))] -> Int\n  (at! xs 1))\n(defop ruhig [(xs (List Int))] -> Int (try (zweites xs) :else 0))\n(ruhig [1])')
+[(1, 'zweites: at! in Zeile 2')]
 ```
 
 ## Laufen lassen

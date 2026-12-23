@@ -83,11 +83,12 @@ def defined(trees):
     out = Defined()
     for tree in [*trees, *LIBRARY_DEFINITIONS]:
         head = tree.items[0].text if is_call(tree) else None
-        if head == 'defrecord' and record_parts(tree) is not None:
-            name, options, fields = record_parts(tree)
+        parts = record_parts(tree) if head == 'defrecord' else enum_parts(tree) if head == 'defenum' else None
+        if parts and head == 'defrecord':
+            name, options, fields = parts
             out.records.setdefault(name.text, (tree, fields))
-        if head == 'defenum' and enum_parts(tree) is not None:
-            name, cases = enum_parts(tree)
+        if parts and head == 'defenum':
+            name, cases = parts
             if name.text not in out.enums:
                 out.enums[name.text] = (tree, {c.text: payload for c, payload in cases})
                 for c, payload in cases:

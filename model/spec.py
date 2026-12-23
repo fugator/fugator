@@ -1534,6 +1534,8 @@ def cmd_run(args):
             print(f'finding  {what.code} line {what.line}: {what.text}')
         elif kind == 'unfinished':
             print('unfinished  line {}: {}'.format(*what))
+        elif kind == 'can fail':
+            print('can fail  line {}: {}'.format(*what))
         elif kind == 'not determined':
             print(f'not determined  {what}')
         elif kind == 'values':
@@ -1545,12 +1547,13 @@ def cmd_run(args):
 
 def answers(ns, text, ticks=None):
     """What checker and model say to one program, piece by piece, for `run` and for mcp_server.py: each finding, what is
-    unfinished, each question it stops at, then the value and the effects of each tick as the vault shows them. Without
-    ticks only the checker."""
+    unfinished, which operators can fail, each question it stops at, then the value and the effects of each tick as the
+    vault shows them. Without ticks only the checker."""
     text = as_block(ns, text)
     findings, undetermined = ns['check_text'](text)
     yield from (('finding', f) for f in findings)
     yield from (('unfinished', entry) for entry in ns['unfinished_text'](text))
+    yield from (('can fail', entry) for entry in ns['can_fail_text'](text))
     yield from (('not determined', question) for question in undetermined)
     if ticks is None or undetermined or any(ns['is_error'](f) for f in findings):
         return
