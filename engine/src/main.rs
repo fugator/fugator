@@ -58,11 +58,14 @@ fn command(args: &[String]) -> Result<Vec<String>, String> {
     } else {
         std::fs::read_to_string(given.as_str()).map_err(|e| format!("{given}: {e}"))?
     };
-    Ok(shown(&run(&Program::new(&text), &Recording::ticks(ticks))))
+    Ok(shown(&run(
+        &Program::new(&text),
+        &Recording::of_block(&text, ticks),
+    )))
 }
 
-/// What the engine says, one line for each finding, then one for the value of each tick or one
-/// for the stop.
+/// What the engine says, one line for each finding, then one for the value and the effects of each
+/// tick or one for the stop.
 fn shown(outcome: &Outcome) -> Vec<String> {
     let (findings, rest) = match outcome {
         Outcome::Error { findings } => (findings, Vec::new()),
@@ -71,9 +74,14 @@ fn shown(outcome: &Outcome) -> Vec<String> {
             ticks
                 .iter()
                 .enumerate()
-                .map(|(k, tick)| match &tick.value {
-                    Some(value) => format!("tick {}   {value:?}", k + 1),
-                    None => format!("tick {}   no value", k + 1),
+                .map(|(k, tick)| {
+                    let value = match &tick.value {
+                        Some(value) => format!("{value:?}"),
+                        None => "no value".to_string(),
+                    };
+                    let effects = tick.effects.iter();
+                    let effects = effects.map(|e| format!("   {:?} -> {}", e.value, e.target));
+                    format!("tick {}   {value}{}", k + 1, effects.collect::<String>())
                 })
                 .collect(),
         ),
