@@ -3,11 +3,12 @@
 use super::Walk;
 use super::cells::Key;
 use super::library;
+use super::time::over_times;
 use crate::arithmetic;
 use crate::column::{Column, Data};
 use crate::op::Op;
 
-impl Walk<'_, '_> {
+impl Walk<'_, '_, '_> {
     pub(super) fn compute_operator(&self, (instance, id): Key, op: Op) -> Column {
         let args = self.arguments(id).iter();
         let args: Vec<&Column> = args.map(|&k| self.computed((instance, k))).collect();
@@ -22,8 +23,13 @@ fn apply(op: Op, args: &[&Column]) -> Column {
     let active: Vec<bool> = (0..lanes)
         .map(|k| args.iter().all(|a| a.active[k]))
         .collect();
+    if let Op::Library(head) = op {
+        return Column::new(library::apply(head, args), active);
+    }
+    if let Some(data) = over_times(op, args) {
+        return Column::new(data, active);
+    }
     let data = match (op, &args[0].data) {
-        (Op::Library(head), _) => library::apply(head, args),
         (Op::Not, Data::Bool(a)) => Data::Bool(a.iter().map(|&x| !x).collect()),
         (Op::Equal, a) => Data::Bool(equal(a, &args[1].data)),
         (Op::Less, a) => Data::Bool(match (a, &args[1].data) {
@@ -90,11 +96,20 @@ fn equal(a: &Data, b: &Data) -> Vec<bool> {
         // NUM-17: equal by IEEE 754.
         (Data::Float(a), Data::Float(b)) => by(a, b),
         (Data::Bool(a), Data::Bool(b)) => by(a, b),
+        (Data::Id(a), Data::Id(b)) => by(a, b),
         (Data::String(a), Data::String(b)) | (Data::Keyword(a), Data::Keyword(b)) => by(a, b),
         (Data::Function(_), _) => unreachable!("the checker compares no functions (FN-27)"),
-        (Data::Int(_) | Data::Float(_) | Data::Bool(_) | Data::String(_) | Data::Keyword(_), _) => {
-            unreachable!("the checker gives both sides one type")
-        }
+        (Data::Unit(_) | Data::Events(_), _) => unreachable!("the checker compares neither"),
+        (Data::ShowTime(_) | Data::Duration(_), _) => unreachable!("times are compared before"),
+        (
+            Data::Int(_)
+            | Data::Float(_)
+            | Data::Bool(_)
+            | Data::String(_)
+            | Data::Keyword(_)
+            | Data::Id(_),
+            _,
+        ) => unreachable!("the checker gives both sides one type"),
     }
 }
 

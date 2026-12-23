@@ -37,6 +37,8 @@ pub(crate) struct Cells {
     pub(super) values: BTreeMap<Key, Column>,
     /// How many activations each `pulse-every` has counted (EVERY-14).
     pub(super) counts: BTreeMap<Key, Vec<u64>>,
+    /// For each `every-when` the show time since its last run (EVERY-07).
+    pub(super) sums: BTreeMap<Key, Vec<i128>>,
     /// The bit of each branch of an `if` (ENTER-04).
     pub(super) branches: BTreeMap<Key, Vec<Branch>>,
     /// For a context and an `every-when` in it, how often the context was entered up to the last
@@ -111,6 +113,10 @@ impl Cells {
         // Where one lane goes on, the others begin with what a place without state has.
         let some_go_on = lanes.contains(&false);
         clear(&mut self.counts, range.clone(), |held| {
+            off(held, lanes);
+            some_go_on
+        });
+        clear(&mut self.sums, range.clone(), |held| {
             off(held, lanes);
             some_go_on
         });
