@@ -10,7 +10,7 @@ decisions:
 
 > Für den Namen einer Methode gilt, was für den Namen eines `defop` gilt.
 
-N13 zu P8 ([[ADR-0063]]). Für den Namen eines `defop` gilt: Er beginnt mit einem Kleinbuchstaben und nicht mit `def` ([[DEFOP-12]]), zwei desselben Namens sind `E-NAME-02` ([[DEFOP-11]]), er gilt im ganzen Programm, auch vor seiner Definition ([[DEFOP-07]]), und er verdeckt einen gleichnamigen Namen der Bibliothek ([[DEFOP-08]]). Zwei Methoden `mischen` in zwei Interfaces:
+N13 zu P8 ([[ADR-0063]]). Für den Namen eines `defop` gilt: Er beginnt mit einem Kleinbuchstaben und nicht mit `def` ([[DEFOP-12]]), zwei desselben Namens sind `E-NAME-02` ([[DEFOP-11]]), er gilt im ganzen Programm, auch vor seiner Definition ([[DEFOP-07]]), und er verdeckt einen gleichnamigen Namen der Bibliothek ([[DEFOP-08]]). Wie ein Rechenzeichen heißt eine Methode nicht ([[IFACE-33]]). Zwei Methoden `mischen` in zwei Interfaces:
 
 ```fuga finding=E-NAME-02@2
 (definterface Mischen [t] (mischen [(a t) (b t)] -> t))

@@ -27,6 +27,8 @@ Ein Fall ist nur mit seinem Enum privat ([[MOD-28]]):
 1
 ```
 
+Ein eigenes Rechenzeichen ist kein Name; hinter `:private` ist es `E-MODUL-02` ([[SIGN-02]]).
+
 ## Modell
 
 `helfer` definiert das Modul selbst, und es ist kein Fall:
