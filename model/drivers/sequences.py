@@ -197,17 +197,17 @@ def all_programs():
 
 
 def outcome(api, text):
-    """What checker and model say to a program: its errors, a stop, or its effects in each tick."""
+    """What checker and model say to a program: its errors, the question it stops at, or its effects in each tick."""
     findings, undetermined = api.check_text(text)
     errors = sorted({f.code for f in findings if api.is_error(f)})
     if errors:
         return 'error', errors
     if undetermined:
-        return 'open', undetermined
+        return 'open', undetermined[0].split(':')[0]
     try:
         return 'determined', [[api.show_effect(e) for e in effects] for _, effects in api.run_ticks(api.read(text), TICKS)]
     except api.Unspecified as stop:
-        return 'open', [str(stop)]
+        return 'open', stop.question
 
 
 def compare(api, programs):
