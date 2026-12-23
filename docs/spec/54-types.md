@@ -146,6 +146,8 @@ def joined_texels(a, b, trail, holes, by):
         if a.near:
             bind(b, 'near', True, trail)
         if b.texel is None:
+            if occurs(b, a.texel):
+                return False
             bind(b, 'texel', a.texel, trail)
         return joined(a.texel, b.texel, trail, holes, by)
     return not (a.near and shape(b) in ('Texture', 'Volume')) and joined(a.texel, b.args[0] if shape(b) else b, trail, holes, by)
@@ -434,6 +436,12 @@ Ein Typ enthält sich nicht selbst (`occurs`). `[x [x]]` verlangte von `x`, eine
 ```fuga finding=E-TYP-10@1,E-TYP-07@2
 (let [f (fn [x] (count [x [x]]))]
   (f 1))
+```
+
+Auch die Texel eines Rasters enthalten sich nicht. Beide Seiten von `=` könnten hier Raster sein ([[RASTER-30]]), und `y` wäre dann aus `(Option …)` von sich selbst:
+
+```fuga finding=E-TYP-10@1
+(let [f (fn [y] (= y (Some y)))] 1)
 ```
 
 Was nicht mehr auf einen Typ wartet, prüft der Prüfer, bevor die Gebräuche sich treffen. Hier steht der Befund an der `1`, denn sie ist keine Sammlung, und aus ihm folgt keiner an `(x x)` und keiner am `not` ([[TYPE-30]]):

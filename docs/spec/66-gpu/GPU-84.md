@@ -6,7 +6,7 @@ status: decided
 diagnostic: E-TYP-09
 decisions:
   - "[[ADR-0111]]"
-implementation: "`only_texels` und `texels_written` hier, `raster_made` in [[67-rasters]] und `fixed_size` in [[54-types]]; der Prüfer der Typen gibt den Befund."
+implementation: "`lists_as_texels`, `only_texels` und `texels_written` hier, `raster_made` in [[67-rasters]] und `fixed_size` in [[54-types]]; bis auf die Listen gibt der Prüfer der Typen den Befund."
 ---
 # GPU-84 Ein Raster und ein Pool auf der GPU aus etwas anderem
 
@@ -66,6 +66,49 @@ Nennt schon eine andere Regel dort den Fehler, bleibt es bei ihrem Code: `E-GPU-
 (count (pool Teilchen :capacity 4))
 ```
 
+Das gilt auch, wo der Delegate ein `defop` ist, der Wert eines `let`, oder ein Feld gibt, das `E-GPU-03` hat ([[GPU-28]]):
+
+```fuga finding=E-GPU-04@2 size=2x1
+(defop f [(p a)] -> (List Int) [1])
+(generate (rel 1.0) f)
+```
+
+```fuga finding=E-GPU-04@2 size=2x1
+(generate (rel 1.0) (let [k 1.0]
+  (fn [p] (append [k] [k]))))
+```
+
+```fuga finding=E-GPU-03@4 size=2x1
+(defrecord Reihe (werte (List Int)))
+(let [r (Reihe :werte [1])]
+  (generate (rel 1.0) (fn [p]
+    r.werte)))
+```
+
+Nicht jede Liste hat im GPU-Körper einen Fehler: Eine mit fester Länge ist dort lesbar, und `range` ist eine Folge. Als Texel bleibt sie `E-TYP-09`:
+
+```fuga finding=E-TYP-09@1 size=2x1
+(generate (rel 1.0) (fn [p] (range 2)))
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [xs [1.0 2.0]]
+  (generate (rel 1.0) (fn [p] xs)))
+```
+
+Auch er ist ein Befund der Typen, und je Zeile gibt es davon einen ([[TYPE-21]]):
+
+```fuga finding=E-TYP-09@1 size=2x1
+[(generate (rel 1.0) (fn [p] (range 1))) (generate (rel 1.0) (fn [p] (range 2)))]
+```
+
+Ebenso jeder Delegate, dessen Funktion der Text am `generate` nicht zeigt:
+
+```fuga finding=E-TYP-09@1 size=2x1
+(let [h (fn [f] (generate (rel 1.0) f))]
+  (h (fn [p] "a")))
+```
+
 Aus Texel-Typen geht beides:
 
 ```fuga clean value=gpu[0]
@@ -77,13 +120,48 @@ Aus Texel-Typen geht beides:
 
 ```python
 def only_texels(typ, node, t):
-    """What stands as the texels of a raster at this node is a texel type. Where the delegate of a generate gives a String or
-    a list, GPU-29 and GPU-41 name the code."""
+    """What stands as the texels of a raster at this node is a texel type; what the delegate of a generate gives as a
+    String or a list, lists_as_texels looks at."""
     whole = seen(typ, t)
     part = no_texel_at(whole, node, t)
-    if part is None or node.items[0].text == 'generate' and whole.name in ('String', 'List'):
-        return
-    t.unfit(whole, 'E-TYP-09', node.line, f'ein Texel hat einen Texel-Typ, nicht {show_type(part)}')
+    if part is not None and not (node.items[0].text == 'generate' and whole.name in ('String', 'List')):
+        t.unfit(whole, 'E-TYP-09', node.line, NO_TEXEL + show_type(part))
+
+
+NO_TEXEL = 'ein Texel hat einen Texel-Typ, nicht '
+
+
+def texel_given(delegate, facts):
+    """The expression whose value a delegate gives, where the text shows its function: a fn, also behind names or as the
+    value of a let or a do, or the defop its bare name names (FN-05); else None."""
+    node, operators = behind_names(delegate, facts), {use.path: defop for use, defop in bare_operator_names(facts)}
+    while built_in(node, facts) in ('let', 'do'):
+        node = behind_names(node.items[-1], facts)
+    node = operators.get(node.path, node)
+    return node.items[-1] if is_call(node) and node.items[0].text in ('fn', 'defop') else None
+
+
+def has_a_code(node, facts):
+    """Does another rule report the String or the list that this expression in a GPU body gives: GPU-41 a String and a list
+    of no fixed length, GPU-28 a field, GPU-29 what is made there?"""
+    made = behind_names(node, facts)
+    return (final_type(node, typing(facts)) == STRING or is_field_path(node) or loose_lists(facts)(node) != set()
+            or is_made(made, facts) and reported(made, gpu_bodies(facts)) != [])
+
+
+@rule('GPU-84')
+def lists_as_texels(facts):
+    """One per line, and none where the checker of the types has one there (TYPE-21)."""
+    t, found = typing(facts), {}
+    for node in facts.notes.get('generate', []):
+        fn = final_type(node.items[2], t) if len(node.items) > 2 else ANY
+        gives = fn.args[-1] if isinstance(fn, Con) and fn.name == 'Fn' else ANY
+        if isinstance(gives, Con) and gives.name in ('String', 'List') and ('E-TYP-09', node.line) not in t.found:
+            given = texel_given(node.items[2], facts)
+            if given is None or not has_a_code(given, facts):
+                found.setdefault(node.line, NO_TEXEL + show_type(gives))
+    for line, text in sorted(found.items()):
+        yield Finding('E-TYP-09', line, text)
 
 
 def texels_written(typ, node, t):
