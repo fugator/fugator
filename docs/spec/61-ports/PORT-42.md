@@ -157,7 +157,15 @@ Nennt der Kopf der Quelle zwei Ausgänge gleich, ist das der Befund ([[PORT-02]]
   (nothing))
 ```
 
-Was ein Gerät liefert, ist von einem Typ der Bibliothek, den der Prüfer nicht kennt (`PenEvent`, [[72-sources]]). Nennt der Eingang ihn, wie das Gerät ihn nennt, liest er Events; nennt er einen anderen, ist das der Befund, und an `PenEvent` hält das Modell dazu an (Kasten `library` in [[20-expressions]]):
+Was ein Gerät liefert, sagt seine Art ([[86-devices]]), hier `held` von `Gpio` einen `Bool`:
+
+```fuga finding=E-TYP-09@2
+(Gpio knopf :pin 1)
+(defisland a :tick 60 :in [(held Int :from knopf)]
+  (nothing))
+```
+
+Nur `PenEvent`, was `Pen` liefert, kennt der Prüfer nicht ([[72-sources]]). Nennt der Eingang ihn, wie das Gerät ihn nennt, liest er Events; nennt er einen anderen Typ, ist das der Befund, auch einen des Programms, der nur so heißt:
 
 ```fuga finding=E-TYP-06@3
 (Pen stift)
@@ -165,10 +173,28 @@ Was ein Gerät liefert, ist von einem Typ der Bibliothek, den der Prüfer nicht 
   (send (not pen) -> m))
 ```
 
-```pycon
->>> facts = gather(read('(Pen stift)\n(defisland a :tick 60 :in [(pen Int :from stift)] (nothing))'))
->>> list(typing(facts).found), facts.undetermined
-([('E-TYP-09', 2)], ['library: Typ PenEvent in Zeile 1'])
+```fuga finding=E-TYP-09@2
+(Pen stift)
+(defisland a :tick 60 :in [(pen (Events Int) :from stift)]
+  (nothing))
+```
+
+```fuga finding=E-TYP-09@3
+(defrecord PenEvent (x Int))
+(Pen stift)
+(defisland a :tick 60 :in [(pen (Events PenEvent) :from stift)]
+  (nothing))
+```
+
+Von einer Island ist es der des Programms; was sie sendet, kommt über zwei Ports und damit zwei Ticks später an:
+
+```fuga clean value=0,0,1,1
+(defrecord PenEvent (x Int))
+(defisland b :tick 60 :out [(e (Events PenEvent))]
+  (send (PenEvent :x 1) -> e))
+(defisland a :tick 60 :in [(e (Events PenEvent) :from b)] :out [(n Int :init 0)]
+  (send (count e) -> n))
+(port a n)
 ```
 
 ```python
@@ -180,7 +206,7 @@ def type_of_source(source, e, t):
 
     def names(typ):
         named = port_type(e, t)
-        fit = fits(typ, named, t.trail)
+        fit = unify(typ, named, t.trail)
         if not fit:
             t.unfit(typ, 'E-TYP-09', e.node.line, f'der Typ des Eingangs {e.name.text}: erwartet {show_type(typ)}, ist {show_type(named)}')
         return fit
@@ -189,7 +215,13 @@ def type_of_source(source, e, t):
         sent = lambda: t.facts.notes.get('main-port-types', {}).get(port)
         t.soon(lambda: names(sent()), lambda: sent() is not None and not open_vars(sent()))
     elif entry is not None and entry is not e and (sender not in heads_of(t) or own_output(heads_of(t)[sender], port) is not None):
-        return names(CONTROL_TYPES[0](port, t) or ANY if text_of(entry.type) == 'Control' else type_from(entry.type, t))
+        return names(CONTROL_TYPES[0](port, t) or ANY if text_of(entry.type) == 'Control' else delivered(sender, entry, t))
     return True
+
+
+def delivered(sender, entry, t):
+    """The type an output names; one of a device that the checker does not know (UNTYPED) is none of the program."""
+    name = text_of(carried(entry))
+    return Con('Events', (Con(f'{name} der Bibliothek'),)) if sender in heads_of(t).devices and name in UNTYPED else type_from(entry.type, t)
 
 ```

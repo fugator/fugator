@@ -34,6 +34,13 @@ Satz N41 zu W1 ([[ADR-0133]]). Der Typ von `(file x)` ist der hinter `:type`; `:
 (file hell)
 ```
 
+Hinter `:else` wird dieser Typ erwartet, wie an einem `Stored` ([[STORE-14]]); eine Zahl ohne Punkt ist dort ein `Float`, wo er einer ist ([[NUM-08]]):
+
+```fuga clean value=2.0
+(File hell :file "hell.json" :type Float :else 1 :watch true)
+(* (file hell) 2)
+```
+
 Auch eine `Map` kann es sein, und was das Drehbuch in die Datei schreibt, hat ihren Typ:
 
 ```fuga clean value=0,0,2

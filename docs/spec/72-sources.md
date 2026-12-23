@@ -311,9 +311,29 @@ def typed_together(facts):
                + [stop for stop in second.facts.undetermined if stop not in facts.undetermined])
     if differs:
         leave_open(facts, 'NR-134', f'an dem Typ eines Controls ohne :default hängt: {min(differs)}')
+    given = second.facts.notes.get('control-types', {})
+    facts.notes['open-control-types'] = {path: show_type(given[path]) for path in bare if path in given and not open_vars(given[path])}
 
 
 AFTER.append(typed_together)
+
+
+@functools.lru_cache(maxsize=32)
+def open_controls(trees):
+    """For the run: the type the readers of a Control without a :default give it together (NR-134), by the place of the
+    declaration."""
+    return gather(trees).notes.get('open-control-types', {})
+
+
+TYPED.append(open_controls)
+```
+
+Den Typ, den ihm beim zweiten Mal seine Leser geben, gibt der Prüfer dem Lauf mit den Typen (`open_controls`); steht der Fader auf einem Wert eines anderen, hält `control_value` an. Liest niemand das Control, hat es keinen, und jeder Wert darf dort stehen:
+
+```fuga clean value=1,1
+(Control c)
+1
+;; @ 1 c :blau
 ```
 
 Wo beide Male dasselbe herauskommt, ist das Programm bestimmt:
@@ -369,13 +389,18 @@ Fehlt an einem Leser ein Teil des Typs, ist das heute `E-TYP-01`; nennt ihn ein 
 
 ![[SRC-18]]
 
-Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert eines anderen Typs hat als der `:default` ([[SRC-25]]), hält an wie ein gesendeter Wert ([[PORT-17]]).
+Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert eines anderen Typs hat als der `:default` ([[SRC-25]]), hält an wie ein gesendeter Wert ([[PORT-17]]); an einem Control ohne `:default` zählt der Typ, den ihm seine Leser zusammen geben, und das Modell hält an der Frage an ([[NR-134]]).
 
 ```python
+def of_type(islands, place, value):
+    """Has the value the type the checker found at this place? None where the model does not know its values (PORT-17)."""
+    return holds(value, read(types_of(islands.trees)[place])[0], program_types(islands.trees))
+
+
 def of_control(islands, default, value, start):
     """Has the value the type of the control, that of its :default (SRC-25)? Where the model does not know the values
-    of the type (PORT-17), it compares their kinds."""
-    known = holds(value, read(types_of(islands.trees)[default.path])[0], program_types(islands.trees))
+    of the type, it compares their kinds."""
+    known = of_type(islands, default.path, value)
     return type(value) is type(start) if known is None else known
 
 
@@ -390,6 +415,8 @@ def control_value(islands, declared, k):
         return None
     if start is not None and not of_control(islands, default, f, start):
         not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, der :default ist {show_value(start)}')
+    if default is None and declared.path in types_of(islands.trees) and not of_type(islands, declared.path, f):
+        open_question('NR-134', f'der Fader von {name} steht auf {show_value(f)}, ein Control ohne :default')
     if bounds is None:
         return f
     lo, hi = (once(islands, b, turn) for b in bounds_of(bounds))

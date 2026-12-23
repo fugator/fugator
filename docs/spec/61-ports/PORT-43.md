@@ -21,6 +21,13 @@ Am Wert eines `send` und am `:init` des Ausgangs:
 (port a n)
 ```
 
+Am `:init` des Ausgangs, den die Deklaration eines Geräts nennt ([[86-devices]]):
+
+```fuga clean value=1.0,1.0
+(OscIn sensor :port 9000 :out [(abstand Float :init 1)])
+(port sensor abstand)
+```
+
 Am `:init` eines Lesers, auch an einem Control, dessen Typ sein `:default` nennt ([[SRC-25]]), und am `:init` eines Eingangs:
 
 ```fuga clean value=0.0,1.0,1.0
