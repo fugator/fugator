@@ -760,7 +760,6 @@ def settle(t):
                 fits_cell(own, written, node.items[1], t)
             still_open(node.items[2].path, own, t)
         t.give_up(cell)
-    waiting(t)
     for path, typ in t.types.items():
         still_open(path, typ, t)
 
@@ -958,6 +957,14 @@ Hat der Startwert keinen ganzen Typ, steht der Befund an dem, was ihn offen läs
   (count c))
 ```
 
+Dass die Zelle eine Liste hält, steht trotzdem fest, und mit ihr zu rechnen ist ein eigener Fehler:
+
+```fuga finding=E-TYP-01@1,E-TYP-06@2
+(let [c (prev c [])
+      n (+ c 1)]
+  1)
+```
+
 ```fuga finding=E-TYP-01@1
 (let [xs []
       c (prev c xs)]
@@ -978,6 +985,16 @@ Was in die Zelle kommt, passt vielleicht zu keinem Typ, den der Startwert noch b
 ```fuga finding=E-TYP-05@2,E-REIN-01@2,W-ZUSTAND-03@2
 (let [g (fn [y]
           (let [n (prev true [y])] 1))]
+  1)
+```
+
+Der Befund steht an dem, was in die Zelle käme:
+
+```fuga finding=W-ZUSTAND-03@2,E-TYP-05@3
+(let [xs []
+      n (prev
+          true
+          xs)]
   1)
 ```
 
