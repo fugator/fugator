@@ -103,9 +103,8 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
-        // What comes back of anything but a value of no dimension or a pool, the library or an open question says,
-        // and of a value of the CPU the types (GPU-51, GPU-71). `:scale` stands at a texture alone.
-        if !self.typed.readbacks.contains(&id) || self.scoped.scales.contains_key(&id) {
+        // `:scale` stands at a texture alone.
+        if self.scoped.scales.contains_key(&id) {
             return Err(RASTER_SIGNATURES);
         }
         let read = match target {

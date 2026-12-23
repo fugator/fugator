@@ -527,7 +527,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 impl Scoped {
     /// Each `defop` in whose body something of this kind stands, or in that of one that it calls or names, also
     /// through others.
-    pub(super) fn reaching(&self, is_it: impl Fn(usize, &Role) -> bool) -> Vec<bool> {
+    pub(crate) fn reaching(&self, is_it: impl Fn(usize, &Role) -> bool) -> Vec<bool> {
         self.reaching_through(is_it, |role| match *role {
             Role::Call { defop, .. } | Role::Bare { defop, .. } => Some(defop),
             _ => None,

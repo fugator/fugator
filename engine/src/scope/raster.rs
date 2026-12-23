@@ -1,28 +1,21 @@
-//! Rasters (`67-rasters`): the forms `rel`, `vox`, `pixels`, `size-of`, `generate`, `select`, `texel` and
-//! `sample`, and the findings on them that need no types: a `(rel k)` without a size of reference (RASTER-17),
-//! two sizes that differ (RASTER-22), a size that lies on the GPU (RASTER-28) and one at the head of an island
-//! (RASTER-67, RASTER-68). State in a delegate (RASTER-14) finds [`super::purity`]. What the text shows of a
-//! raster says [`super::shown`], and what computes on the GPU [`super::gpu`].
+//! Rasters (`67-rasters`): the forms `rel`, `vox`, `pixels`, `size-of`, `generate`, `fill`, `select`, `texel`
+//! and `sample`, and the findings on them that need no types: a `(rel k)` without a size of reference
+//! (RASTER-17), and a size at the head of an island (RASTER-67, RASTER-68). State in a delegate (RASTER-14)
+//! finds [`super::purity`], what is wrong with their types the checker (`check/raster.rs`).
 
-use super::shown::{Shown, arguments};
-use super::{Given, MANY_FINDINGS, Role, Walk};
+use super::{Given, Role, Walk};
 use crate::Size;
 use crate::effect::head_of;
 use crate::leaf::{self, Kind};
-use crate::op::Op;
-use crate::part::FAULT;
 use crate::reading::{Edge, Filter, Reading};
 
-/// The box of the model for other arguments and options than the forms take, and for what no rule says of the
-/// types of rasters.
+/// The box of the model for options that no text names.
 pub(crate) const SIGNATURES: &str = "raster-signatures";
 
-/// The box of the model for rasters in another island than `main`, and in the `:default` of a Control.
-const IN_ISLANDS: &str = "island-rasters";
-
 impl<'t, 'a> Walk<'t, 'a> {
-    /// `(rel k)`, `(vox x y z)`, `(pixels x y)`, `(size-of r)`, `(generate size delegate)`, `(select c a b)`,
-    /// `(texel r place)` and `(sample r place)`. With other arguments or options the model does not know them.
+    /// `(rel k)`, `(vox x y z)`, `(pixels x y)`, `(size-of r)`, `(generate size delegate)`, `(fill size value)`,
+    /// `(select c a b)`, `(texel r place)` and `(sample r place)`. What an option is that no text names, nobody
+    /// knows; other arguments do not fit.
     pub(super) fn raster_form(
         &mut self,
         node: usize,
@@ -30,9 +23,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         children: &[usize],
         context: super::Context,
     ) {
-        let Some((args, options)) = self.tree.options_apart(&children[1..]) else {
-            return self.nobody_knows(node, SIGNATURES);
-        };
+        let given = &children[1..];
+        let parts = self.tree.options_apart(given);
+        let (args, options) = parts.unwrap_or_default();
         let taken: &[&str] = match head {
             "texel" => &[":edge"],
             "sample" => &[":edge", ":filter"],
@@ -43,21 +36,23 @@ impl<'t, 'a> Walk<'t, 'a> {
         if !options.iter().all(is_taken) {
             return self.nobody_knows(node, SIGNATURES);
         }
+        // One of a `generate` with more arguments is a delegate too (EFFECT-02).
+        if let ("generate", &[_, delegate, ..]) = (head, &args[..]) {
+            self.delegates.insert(delegate);
+        }
         let role = match (head, &args[..]) {
             ("rel", &[k]) => Role::Rel(k),
             ("vox", &[_, _, _]) | ("pixels", &[_, _]) => Role::Sides(args.clone()),
             ("size-of", &[raster]) => Role::SizeOf(raster),
-            ("generate", &[size, delegate]) => {
-                self.delegates.insert(delegate);
-                Role::Generate { size, delegate }
-            }
+            ("generate", &[size, delegate]) => Role::Generate { size, delegate },
+            ("fill", &[size, value]) => Role::Fill { size, value },
             ("select", &[condition, then, otherwise]) => Role::Select([condition, then, otherwise]),
             ("texel" | "sample", &[raster, place]) => Role::Texel {
                 raster,
                 place,
                 how: self.reading(head, &options),
             },
-            _ => return self.nobody_knows(node, SIGNATURES),
+            _ => return self.called_wrong(node, given, Given::Hole, false, context),
         };
         self.out.roles[node] = role;
         let values = options.iter().map(|&(_, value)| value);
@@ -96,32 +91,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         how
     }
 
-    /// What the whole program says about its rasters and about what computes on the GPU, once the walk has
-    /// seen it.
+    /// What the whole program says about its rasters, once the walk has seen it.
     pub(super) fn rasters(&mut self) {
-        self.sizes_of_islands();
-        let is_of_the_gpu = |role: &Role| match role {
-            Role::Pool { kind, .. } => kind.on_the_gpu,
-            Role::Miscalled {
-                gives: Given::Pool { on_the_gpu, .. },
-                ..
-            } => *on_the_gpu,
-            Role::Vector { .. } => false,
-            _ => role.is_of_rasters(),
-        };
-        if !self.out.roles.iter().any(is_of_the_gpu) {
-            return;
-        }
-        self.out.kinds = super::kinds(self.tree, &self.out, |_| None);
-        match Shown::of(self.tree, &self.out, &self.delegates) {
-            Some(shown) => self.out.shown = shown,
-            None => return self.unstated(MANY_FINDINGS),
-        }
         self.gpu_bodies();
-        self.sizes_that_differ();
-        self.sizes_on_the_gpu();
+        self.sizes_of_islands();
         self.without_a_size();
-        self.findings_on_the_gpu();
     }
 
     /// What stands behind `:size` at the head of an island: no size with two axes (RASTER-67), or one that
@@ -132,8 +106,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         let sizes: Vec<usize> = islands.filter_map(|island| island.size).collect();
         for size in sizes {
             let mut of = size;
-            while let Some("size-of" | "generate") = self.tree.head(of)
-                && let Some(&first) = arguments(self.tree, of).first()
+            while let Some("size-of" | "generate" | "fill") = self.tree.head(of)
+                && let Some(&first) = self.tree.children(of).get(1)
             {
                 of = first;
             }
@@ -153,106 +127,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// RASTER-22, RASTER-26, RASTER-79: rasters that are lifted together and whose sizes the text shows to
-    /// differ, by their dimensions or by a number. A number that no `Float` holds is none (NUM-10):
-    /// what differs from it no rule says, and there the model reports no error of the program any more,
-    /// which FIND-01 excludes. It comes to the operators first, then to `select`, then to the calls of a
-    /// `defop`.
-    fn sizes_that_differ(&mut self) {
-        let mut sites: Vec<(u8, usize)> = Vec::new();
-        for (id, role) in self.out.roles.iter().enumerate() {
-            match *role {
-                // A name of the library is not lifted.
-                Role::Operator(Op::Library(_)) => {}
-                Role::Operator(_) => sites.push((0, id)),
-                Role::Select(_) => sites.push((1, id)),
-                Role::Call { defop, .. } if self.out.defops[defop].method.is_none() => {
-                    sites.push((2, id));
-                }
-                _ => {}
-            }
-        }
-        sites.sort_by_key(|&(of, _)| of);
-        let mut each = Vec::new();
-        for (_, id) in sites {
-            let args = arguments(self.tree, id).iter();
-            let rasters = args.filter_map(|&arg| Some((arg, self.out.shown_raster(arg)?)));
-            let mut dimensions = rasters.clone().map(|(_, of)| of);
-            let first = dimensions.next();
-            let sizes = rasters.filter_map(|(arg, _)| self.out.shown_size(arg));
-            let differ = dimensions.any(|of| Some(of) != first)
-                || match self.differ(sizes) {
-                    Ok(differ) => differ,
-                    Err(NoFloat) => return self.unstated(FAULT),
-                };
-            if differ {
-                each.push(id);
-            }
-        }
-        self.found_at_each("E-GROESSE-01", &each);
-    }
-
-    /// Whether two of these `(rel k)`, two of these `(vox x y z)` or two of these `(pixels x y)` have different
-    /// numbers at the same place in the text.
-    fn differ(&self, sizes: impl Iterator<Item = usize>) -> Result<bool, NoFloat> {
-        // The number at each place: that of a `rel`, then those of a `vox` and of a `pixels`.
-        let mut numbers: [Option<String>; 6] = Default::default();
-        for size in sizes {
-            let (first, sides) = match &self.out.roles[size] {
-                Role::Rel(k) => (0, std::slice::from_ref(k)),
-                Role::Sides(sides) if sides.len() == 3 => (1, sides.as_slice()),
-                Role::Sides(sides) => (4, sides.as_slice()),
-                _ => continue,
-            };
-            for (at, &side) in (first..).zip(sides) {
-                let Some(number) = self.leaf(side).and_then(value_of) else {
-                    continue;
-                };
-                let number = number?;
-                if *numbers[at].get_or_insert_with(|| number.clone()) != number {
-                    return Ok(true);
-                }
-            }
-        }
-        Ok(false)
-    }
-
-    /// RASTER-28: a value on the GPU as an argument of `rel` or `vox`, where the text shows one.
-    fn sizes_on_the_gpu(&mut self) {
-        let is_on_the_gpu = |&side: &usize| self.out.shows_a_value_of_the_gpu(side);
-        let each = self.out.all(|role| match role {
-            Role::Rel(side) => is_on_the_gpu(side),
-            Role::Sides(sides) => sides.len() == 3 && sides.iter().any(is_on_the_gpu),
-            _ => false,
-        });
-        self.found_at_each("E-GPU-02", &each);
-    }
-
     /// RASTER-17, RASTER-64: without a size of reference each `(rel k)` that `main` measures has a finding, but
-    /// none that another island reaches, or that stands in an operator which `main` does not reach. In
-    /// another island, and in a Control, the model does not compute with rasters (box `island-rasters`).
+    /// none that another island reaches, or that stands in an operator which `main` does not reach.
     fn without_a_size(&mut self) {
-        let roles = self.out.roles.len();
-        let marked = |walk: &Self, places: Vec<usize>| {
-            let mut inside = vec![false; roles];
-            for place in walk.reached(places) {
-                inside[place..walk.out.ends[place]].fill(true);
-            }
-            inside
-        };
-        let islands = self
-            .out
-            .all(|role| matches!(role, Role::Island | Role::Source(Some(_))));
-        let elsewhere = marked(self, islands);
-        let is_there = |id: usize| {
-            let is_a_call = self.tree.head(id).is_some();
-            let role = &self.out.roles[id];
-            matches!(role, Role::Rel(_) | Role::Prev { delay: Some(_), .. })
-                || is_a_call && self.out.shows_a_value_of_the_gpu(id)
-        };
-        if (0..roles).any(|id| elsewhere[id] && is_there(id)) {
-            self.open(IN_ISLANDS);
-        }
         let is_without = match self.out.size {
             Size::Of(..) => false,
             Size::Without => true,
@@ -262,13 +139,25 @@ impl<'t, 'a> Walk<'t, 'a> {
         if !is_without {
             return;
         }
+        let mut each = self.out.all(|role| matches!(role, Role::Rel(_)));
+        if each.is_empty() {
+            return;
+        }
         let tops = self.tree.tops().iter().copied();
         let is_defined =
             |&top: &usize| matches!(self.out.roles[top], Role::Defop(_) | Role::Island);
-        let main = marked(self, tops.filter(|top| !is_defined(top)).collect());
-        let mut each = self.out.all(|role| matches!(role, Role::Rel(_)));
+        let main = tops.filter(|top| !is_defined(top)).collect();
+        let main = self.out.inside(&self.out.reached(self.tree, main));
+        let elsewhere = self.out.in_other_islands(self.tree);
         each.retain(|&id| !elsewhere[id] && (main[id] || self.lies_in(id).is_none()));
         self.found_at_each("E-GROESSE-02", &each);
+    }
+
+    /// The same finding at each of these forms, also where two begin in one line.
+    fn found_at_each(&mut self, code: &str, forms: &[usize]) {
+        for &id in forms {
+            self.found(code, self.line(id));
+        }
     }
 
     fn has_an_output(&self) -> bool {
@@ -276,34 +165,4 @@ impl<'t, 'a> Walk<'t, 'a> {
         roles
             .any(|(id, role)| matches!(role, Role::Act) && head_of(self.tree, id) == Some("output"))
     }
-}
-
-/// A number with a point beyond the finite ones (NUM-10).
-struct NoFloat;
-
-/// The value of a number as it is written, in full: 1 and 1.0 are the same, and so are two numbers
-/// with a point that are one Float (NUM-08 to NUM-10). None for anything else.
-fn value_of(text: &str) -> Option<Result<String, NoFloat>> {
-    if leaf::kind(text) != Kind::Number {
-        return None;
-    }
-    let digits = text.strip_prefix('-').unwrap_or(text);
-    let value = if text.contains('.') {
-        let value: f32 = digits.parse().ok()?;
-        if !value.is_finite() {
-            return Some(Err(NoFloat));
-        }
-        if value.fract() == 0.0 {
-            format!("{value:.0}")
-        } else {
-            value.to_string()
-        }
-    } else {
-        digits.trim_start_matches('0').to_string()
-    };
-    Some(Ok(match value.as_str() {
-        "" | "0" => "0".to_string(),
-        _ if digits.len() < text.len() => format!("-{value}"),
-        _ => value,
-    }))
 }

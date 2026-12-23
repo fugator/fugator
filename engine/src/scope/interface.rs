@@ -63,6 +63,8 @@ pub(crate) struct Variable {
     pub(crate) of_the_library: Vec<String>,
     /// The signature can say what it needs: that of a `defop`, and not that of a method.
     pub(crate) bounded: bool,
+    /// In the signature it stands for the type of a texel (RASTER-88).
+    pub(crate) of_texels: bool,
 }
 
 impl Variable {
@@ -73,6 +75,7 @@ impl Variable {
             needs: Vec::new(),
             of_the_library: Vec::new(),
             bounded,
+            of_texels: false,
         }
     }
 }
@@ -603,6 +606,7 @@ impl Scoped {
         match of {
             Declared::List(of) => format!("(List {})", self.written(of)),
             Declared::Events(of) => format!("(Events {})", self.written(of)),
+            Declared::Raster(raster, of) => format!("({} {})", raster.name(), self.written(of)),
             Declared::Vector(of) => of.name().to_string(),
             Declared::Function(parts) => {
                 let params: Vec<String> = parts.0.iter().map(|of| self.written(of)).collect();
@@ -621,7 +625,9 @@ impl Declared {
     pub(crate) fn holds(&self, variable: usize) -> bool {
         match self {
             Declared::Variable(v) => *v == variable,
-            Declared::List(of) | Declared::Events(of) => of.holds(variable),
+            Declared::List(of) | Declared::Events(of) | Declared::Raster(_, of) => {
+                of.holds(variable)
+            }
             Declared::Function(parts) => {
                 let mut parts = parts.0.iter().chain([&parts.1]);
                 parts.any(|part| part.holds(variable))
@@ -640,11 +646,14 @@ impl Declared {
     }
 
     /// The type with this one for a type variable.
-    fn with(&self, variable: usize, of: &Declared) -> Declared {
+    pub(super) fn with(&self, variable: usize, of: &Declared) -> Declared {
         match self {
             Declared::Variable(v) if *v == variable => of.clone(),
             Declared::List(element) => Declared::List(Rc::new(element.with(variable, of))),
             Declared::Events(element) => Declared::Events(Rc::new(element.with(variable, of))),
+            Declared::Raster(raster, texel) => {
+                Declared::Raster(*raster, Rc::new(texel.with(variable, of)))
+            }
             Declared::Function(parts) => {
                 let params = parts.0.iter().map(|part| part.with(variable, of));
                 let result = parts.1.with(variable, of);

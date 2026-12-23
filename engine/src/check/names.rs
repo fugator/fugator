@@ -1,6 +1,6 @@
 //! Names, `let` and `do` (`30-names`, `52-defop`): one type for all uses of a name (TYPE-02).
 
-use super::types::{ANY, Left, Name, Type};
+use super::types::{ANY, Left, Name, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::leaf;
@@ -75,8 +75,13 @@ impl<'a> Checker<'_, 'a> {
     }
 
     /// The type of the value of a field path, once that of the value before the point is known; whether
-    /// that has such a field (TYPE-15, LIB-30, REC-04, FADE-42).
+    /// that has such a field (TYPE-15, LIB-30, REC-04, FADE-42). Of a raster it is the raster of that field of
+    /// its texels (RASTER-08, RASTER-81).
     pub(super) fn field(&mut self, of: Type, field: &'a str, node: usize, out: Type) {
+        let (over, of) = match self.types.shape(of) {
+            Shape::Raster(over) => (Some(over), self.types.args(of)[0]),
+            _ => (None, of),
+        };
         let typ = match self.types.name(of) {
             _ if self.types.is_any(of) => None,
             Some(Name::Vector(Vector { of_int, .. }))
@@ -100,6 +105,10 @@ impl<'a> Checker<'_, 'a> {
             _ => None,
         };
         if let Some(typ) = typ {
+            let typ = match over {
+                Some(over) => self.types.raster(over, typ),
+                None => typ,
+            };
             self.becomes(typ, out, node);
             return;
         }

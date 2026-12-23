@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::Checker;
 use super::types::{Name, Type};
-use crate::scope::{Declared, Dimensions, Role, Scoped};
+use crate::scope::{Declared, Role, Scoped};
 
 /// How deep and how large a type may be that the engine writes; a swap stops at a cell of another.
 const DEEPEST: usize = 16;
@@ -53,9 +53,11 @@ impl Written {
                 self.add(&scoped.variables[*of].name);
                 self.variable = true;
             }
-            Declared::List(_) | Declared::Events(_) | Declared::Function(_) | Declared::Untyped => {
-                return None;
-            }
+            Declared::List(_)
+            | Declared::Raster(..)
+            | Declared::Events(_)
+            | Declared::Function(_)
+            | Declared::Untyped => return None,
         }
         Some(())
     }
@@ -117,7 +119,7 @@ impl Checker<'_, '_> {
         let (mut out, mut on_the_gpu) = (HashMap::new(), HashSet::new());
         for node in nodes {
             let of = self.typ(node);
-            if self.lies_there.contains(&node) || self.types.is_raster(of) {
+            if self.types.has_a_raster(of) || self.is_a_pool_there(node) {
                 on_the_gpu.insert(node);
             }
             let mut written = Written::default();
@@ -140,8 +142,7 @@ impl Checker<'_, '_> {
             Name::List => "List",
             Name::Pool => "Pool",
             Name::Retained => "Retained",
-            Name::Raster(Dimensions::Two) => "Texture",
-            Name::Raster(Dimensions::Three) => "Volume",
+            Name::Raster(of) => of.name(),
             // The engine carries no events in a cell.
             _ => return out.plain(self.scoped, &self.types.written(of)?),
         };

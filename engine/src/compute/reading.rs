@@ -15,6 +15,7 @@ use crate::collection::Operation;
 use crate::column::{Column, Data, Raster};
 use crate::library::Vector;
 use crate::reading::{Edge, Filter, Reading, between, mixed, texel, under};
+use crate::scope::{Declared, Defined, Dimensions, Parts};
 use crate::{Texels, Value};
 
 /// What the aggregates of a tick gave. It holds the texels too: as long as they are there, no others
@@ -272,28 +273,48 @@ fn filtered(raster: &Raster, texels: &[f32], (index, way): Corner, edge: Edge) -
     values[0]
 }
 
-/// The value of a program that lies on the GPU: a raster of no dimension with one texel (RASTER-33).
-/// Of a collection each element is one.
-pub(super) fn on_the_gpu(value: Value) -> Value {
-    let texels = match value {
-        Value::Int(of) => Texels::Int(vec![of]),
-        Value::Float(of) => Texels::Float(vec![of]),
-        Value::Bool(of) => Texels::Bool(vec![of]),
-        Value::List(of) => return Value::List(of.into_iter().map(on_the_gpu).collect()),
-        Value::Pool {
-            places,
-            on_the_gpu: lies_there,
-        } => {
-            let places = places.into_iter().map(|place| place.map(on_the_gpu));
-            return Value::Pool {
-                places: places.collect(),
-                on_the_gpu: lies_there,
-            };
-        }
-        other => return other,
+/// A value of this type, where each `(GpuValue T)` in it is a raster of no dimension with one texel
+/// (RASTER-33).
+pub(super) fn on_the_gpu(value: Value, of: &Declared, types: &[Defined]) -> Value {
+    let all = |values: Vec<Value>, of: &[Declared]| {
+        let values = values.into_iter().zip(of);
+        values.map(|(value, of)| on_the_gpu(value, of, types)).collect()
     };
-    Value::Raster {
-        size: Vec::new(),
-        texels,
+    match (value, of) {
+        (value, Declared::Raster(Dimensions::Zero, _)) => Value::Raster {
+            size: Vec::new(),
+            texels: match value {
+                Value::Int(of) => Texels::Int(vec![of]),
+                Value::Float(of) => Texels::Float(vec![of]),
+                Value::Bool(of) => Texels::Bool(vec![of]),
+                other => Texels::Others(vec![other]),
+            },
+        },
+        (Value::List(values), Declared::List(of)) => {
+            let values = values.into_iter();
+            Value::List(values.map(|value| on_the_gpu(value, of, types)).collect())
+        }
+        (Value::Record { name, fields }, &Declared::Named(number)) => {
+            let Parts::Record(of) = &types[number].parts else {
+                unreachable!("the checker gives a record its type")
+            };
+            let (names, values): (Vec<String>, Vec<Value>) = fields.into_iter().unzip();
+            Value::Record {
+                name,
+                fields: names.into_iter().zip(all(values, of)).collect(),
+            }
+        }
+        (Value::Case { name, payload }, &Declared::Named(number)) => {
+            let Parts::Enum(cases) = &types[number].parts else {
+                unreachable!("the checker gives a case its type")
+            };
+            let of = types[number].names.parts.iter().position(|of| *of == name);
+            let of = of.expect("the enum has the case");
+            Value::Case {
+                name,
+                payload: all(payload, &cases[of]),
+            }
+        }
+        (other, _) => other,
     }
 }

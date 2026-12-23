@@ -9,8 +9,9 @@ use crate::part;
 use crate::read::{Bracket, Item, Tree};
 
 /// The heads of the types that are written with others in brackets.
-const TYPE_HEADS: [&str; 9] = [
-    "List", "Fn", "Events", "Op", "Seq", "Option", "Curve", "Mesh", "Anim",
+const TYPE_HEADS: [&str; 12] = [
+    "List", "Fn", "Events", "Op", "Seq", "Texture", "Volume", "GpuValue", "Option", "Curve", "Mesh",
+    "Anim",
 ];
 
 /// The words that name an option of a pool (COLL-14).
@@ -29,24 +30,15 @@ impl Kinds {
     /// A pool on the CPU.
     pub(crate) const POOL: Kinds = Kinds(4);
     /// A pool on the GPU (GPU-03).
-    pub(crate) const GPU_POOL: Kinds = Kinds(32);
+    pub(crate) const GPU_POOL: Kinds = Kinds(8);
     /// The text does not show one.
-    pub(crate) const UNKNOWN: Kinds = Kinds(8);
-    /// That of a `for-each` whose body has a finding: whether the text still shows it, no rule
-    /// says.
-    pub(crate) const UNSURE: Kinds = Kinds(16);
+    pub(crate) const UNKNOWN: Kinds = Kinds(16);
 
     /// The one kind it has, where the text shows it.
     pub(crate) fn only(self) -> Option<Kinds> {
         [Kinds::LIST, Kinds::SEQ, Kinds::POOL, Kinds::GPU_POOL]
             .into_iter()
             .find(|&kind| kind == self)
-    }
-
-    /// The one kind it has if it is a collection at all: that of a `for-each` as if its body gives a
-    /// value.
-    pub(crate) fn if_any(self) -> Option<Kinds> {
-        Kinds(self.0 & !Kinds::UNSURE.0).only()
     }
 
     pub(crate) fn holds(self, kind: Kinds) -> bool {
@@ -67,12 +59,12 @@ impl Kinds {
     }
 }
 
-/// For each expression the kinds that its value can have. Whether an expression gives a value, as
-/// far as its type says (EACH-03): none where it has a finding.
+/// For each expression the kinds that its value can have. An expression gives a value where its type is
+/// none of `Unit` (EACH-03).
 pub(crate) fn kinds(
     tree: &Tree<'_>,
     scoped: &Scoped,
-    has_a_value: impl Fn(usize) -> Option<bool>,
+    has_a_value: impl Fn(usize) -> bool,
 ) -> Vec<Kinds> {
     let mut of = vec![Kinds::UNKNOWN; scoped.roles.len()];
     // An expression comes after what stands in it and after the bindings it can read.
@@ -113,9 +105,8 @@ pub(crate) fn kinds(
             } => of[*then].or(of[*otherwise]),
             Role::Body { body, .. } if tree.head(id) == Some("let") => of[body[body.len() - 1]],
             Role::ForEach { pairs, body, .. } => match has_a_value(body[body.len() - 1]) {
-                Some(true) => of[pairs[0].1],
-                Some(false) => Kinds::UNKNOWN,
-                None => of[pairs[0].1].or(Kinds::UNSURE),
+                true => of[pairs[0].1],
+                false => Kinds::UNKNOWN,
             },
             _ => Kinds::UNKNOWN,
         };

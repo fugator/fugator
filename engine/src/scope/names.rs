@@ -3,8 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Binding, CORE_FORMS, Context, Frame, Role, Step, Use, Walk};
+use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Use, Walk};
 use crate::leaf::{self, Kind};
+use crate::read::Tree;
 
 /// The pairs of name and expression of a `let`, and its body.
 struct Parts {
@@ -19,6 +20,47 @@ struct Meant {
     forward: bool,
     /// It can be the later name of a `let` or one further out (LET-04).
     ambiguous: bool,
+}
+
+impl Scoped {
+    /// The expression of the binding that this name means, where a `let` binds it and the leaf is
+    /// the name alone.
+    pub(crate) fn expression_of(&self, tree: &Tree<'_>, node: usize) -> Option<usize> {
+        let text = tree.leaf(node)?;
+        self.let_by(node).filter(|_| leaf::kind(text) == Kind::Name)
+    }
+
+    /// The expression that a `let` binds to the name at this leaf, or to that before the first point of the
+    /// field path there.
+    fn let_by(&self, node: usize) -> Option<usize> {
+        let Role::Name(used) = self.roles[node] else {
+            return None;
+        };
+        let binding = &self.bindings[self.uses[used].binding];
+        self.roles[binding.form]
+            .is_let()
+            .then_some(binding.expression)
+    }
+
+    /// The expression that a use of a name stands for, also through further names: the name itself where no `let`
+    /// binds it.
+    pub(super) fn behind_a_use(&self, used: usize) -> usize {
+        let used = &self.uses[used];
+        let binding = &self.bindings[used.binding];
+        match self.roles[binding.form].is_let() {
+            true => self.behind_names(binding.expression),
+            false => used.node,
+        }
+    }
+
+    /// The expression that the name here stands for, also through further names; anything else is itself.
+    pub(crate) fn behind_names(&self, node: usize) -> usize {
+        let mut seen = HashSet::new();
+        let next = |&node: &usize| self.let_by(node).filter(|_| seen.insert(node));
+        std::iter::successors(Some(node), next)
+            .last()
+            .expect("itself")
+    }
 }
 
 impl<'t, 'a> Walk<'t, 'a> {

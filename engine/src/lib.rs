@@ -250,6 +250,8 @@ pub enum Texels {
     Float(Vec<f32>),
     /// `Bool`.
     Bool(Vec<bool>),
+    /// Values of any other type (RASTER-08).
+    Others(Vec<Value>),
 }
 
 /// An effect of a tick: a message that `main` sends to one of its outputs (EFFECT-01, PORT-32).

@@ -444,6 +444,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             &Declared::Vector(of) => any_vector(of),
             Declared::Function(_)
             | Declared::Events(_)
+            | Declared::Raster(..)
             | Declared::Variable(_)
             | Declared::Untyped => return Ok(None),
         }))

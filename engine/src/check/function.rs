@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use super::types::{ANY, Left, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
-use crate::scope::Declared;
+use crate::scope::{Declared, Role};
 
 impl Checker<'_, '_> {
     /// The parameters of a `fn` have the types that its body and its use give them (FN-05).
@@ -84,7 +84,7 @@ impl Checker<'_, '_> {
             let of = fresh[&variable];
             self.soon(Later::NoFunction { of, node: id });
         }
-        for variable in variables {
+        for variable in variables.clone() {
             let of = fresh[&variable];
             for &interface in &self.scoped.variables[variable].needs {
                 self.soon(Later::Needs {
@@ -94,34 +94,113 @@ impl Checker<'_, '_> {
                 });
             }
         }
+        for variable in variables {
+            if self.scoped.variables[variable].of_texels {
+                let of = fresh[&variable];
+                self.soon(Later::Texel { of, node: id });
+            }
+        }
     }
 
-    /// A call of a definition or of a method, whose arguments fit in number (DEFOP-02, IFACE-11): each has
-    /// the type of its parameter. A type variable at an argument that does not fit stands for nothing the
-    /// call may be asked for.
+    /// A call of a definition or of a method, whose arguments fit in number (DEFOP-02, IFACE-11).
     pub(super) fn call(&mut self, id: usize, defop: usize, args: &[usize]) -> Type {
         let of = &self.scoped.defops[defop];
-        if self.types_rasters() && of.takes_texels() {
-            let out = self.types.left(self.line(id), Left::Waits);
-            self.soon(Later::Lifted { node: id, out });
-            return out;
+        let Some((interface, _)) = of.method.filter(|_| of.is_lifted) else {
+            return self.call_as(id, defop, args, of.is_lifted);
+        };
+        let given: Vec<(Type, &Declared)> = args
+            .iter()
+            .zip(&of.types)
+            .filter(|&(&arg, _)| !self.scoped.is_default(arg))
+            .map(|(&arg, of)| (self.typ(arg), of))
+            .collect();
+        let of_the_instance = Declared::Variable(of.variables.start);
+        let values = given.iter().filter(|&&(_, of)| *of == of_the_instance);
+        let values = values.map(|&(of, _)| of).collect();
+        let nodes = args.iter().copied();
+        let nodes = nodes.filter(|&arg| !self.scoped.is_default(arg));
+        let given = given.iter().map(|&(of, _)| of).zip(nodes).collect();
+        self.call_of_a_method(id, interface, given, values)
+    }
+
+    /// A call of a method that takes and gives texel types alone, where the type of the instance is one: over a
+    /// raster without an instance of its own it is lifted, where there is one, that comes first (IFACE-36,
+    /// RASTER-32). The `values` are those whose type says which instance it is.
+    pub(super) fn call_of_a_method(
+        &mut self,
+        id: usize,
+        interface: usize,
+        args: Vec<(Type, usize)>,
+        values: Vec<Type>,
+    ) -> Type {
+        self.only_beside_texels(&args, values.clone());
+        let mut instances = self.scoped.interfaces[interface].instances.keys();
+        if !instances.any(|of| matches!(of, Declared::Raster(..))) {
+            return self.method_as(id, true);
         }
+        let out = self.types.left(self.line(id), Left::Waits);
+        self.soon(Later::Method {
+            interface,
+            values,
+            node: id,
+            out,
+        });
+        out
+    }
+
+    pub(super) fn which_method(
+        &mut self,
+        interface: usize,
+        values: &[Type],
+        node: usize,
+        out: Type,
+    ) {
+        let instances = &self.scoped.interfaces[interface].instances;
+        let has_one = |&of: &Type| {
+            self.types.texel_of(of).is_some()
+                && (self.types.written(of)).is_some_and(|of| instances.contains_key(&of))
+        };
+        let lifts = !values.iter().any(has_one);
+        let of = self.method_as(node, lifts);
+        self.becomes(of, out, node);
+    }
+
+    fn method_as(&mut self, id: usize, lifts: bool) -> Type {
+        match &self.scoped.roles[id] {
+            Role::Call { defop, args, .. } => self.call_as(id, *defop, args, lifts),
+            _ => self.mixed(id, lifts),
+        }
+    }
+
+    /// Each argument has the type of its parameter, or its texel has where the call `lifts`. A type variable at
+    /// an argument that does not fit stands for nothing the call may be asked for.
+    fn call_as(&mut self, id: usize, defop: usize, args: &[usize], lifts: bool) -> Type {
+        let of = &self.scoped.defops[defop];
         let fresh = self.instantiate(id, defop);
-        let mut known = fresh.clone();
+        let (mut known, mut given) = (fresh.clone(), Vec::new());
         for (&arg, declared) in args.iter().zip(&of.types) {
             if self.scoped.is_default(arg) {
                 continue;
             }
             let signed = self.declared(declared);
             let want = self.types.substituted(signed, &fresh);
-            if !self.expect(want, self.typ(arg), arg, MISFIT) {
+            let mut got = self.typ(arg);
+            given.push((got, arg));
+            if lifts {
+                got = self.types.texel_view(got);
+            }
+            if !self.expect(want, got, arg, MISFIT) {
                 let variables = of.variables.clone();
                 known.extend(variables.filter(|&v| declared.holds(v)).map(|v| (v, ANY)));
             }
         }
         self.answer_for(id, defop, &known);
         let result = self.declared(&of.result);
-        self.types.substituted(result, &known)
+        let result = self.types.substituted(result, &known);
+        match lifts {
+            true => self.per_texel(result, &given, id),
+            false => result,
+        }
     }
 
     /// A call whose arguments do not fit (DEFOP-34): each is looked at for itself (FIND-16), and the result

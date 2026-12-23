@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use super::collections::is_of_collections;
-use super::{Role, Scoped};
+use super::{GpuBody, Role, Scoped};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item, Tree};
@@ -21,6 +21,8 @@ const GPU_WORK: &str = "gpu-work";
 pub(crate) struct Small<'x, 'a> {
     pub(super) tree: &'x Tree<'a>,
     pub(super) out: &'x Scoped,
+    /// Those that compute on the GPU.
+    bodies: &'x [GpuBody],
     /// Whether the collection here is a pool on the GPU, or why nobody knows.
     is_on_the_gpu: &'x dyn Fn(usize) -> Result<bool, &'static str>,
     /// Where each `fn` and `defop` is named (INCR-20): the leaves of its name, or the `fn` itself where it has
@@ -87,11 +89,13 @@ impl<'x, 'a> Small<'x, 'a> {
     pub(crate) fn new(
         tree: &'x Tree<'a>,
         out: &'x Scoped,
+        bodies: &'x [GpuBody],
         is_on_the_gpu: &'x dyn Fn(usize) -> Result<bool, &'static str>,
     ) -> Small<'x, 'a> {
         Small {
             tree,
             out,
+            bodies,
             is_on_the_gpu,
             named: names(tree, out),
             functions: RefCell::default(),
@@ -270,7 +274,7 @@ impl<'x, 'a> Small<'x, 'a> {
     /// small where that is.
     fn fixed_on_the_gpu(&self, id: usize) -> Result<Option<Vec<usize>>, &'static str> {
         let is_in_a_body = || {
-            let mut bodies = self.out.gpu_bodies.iter();
+            let mut bodies = self.bodies.iter();
             bodies.any(|body| (body.node..self.out.ends[body.node]).contains(&id))
         };
         let is_a_number = |node: usize| {

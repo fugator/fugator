@@ -104,11 +104,7 @@ impl Builder<'_, '_, '_, '_> {
             rasters: &rasters.collect::<Vec<_>>(),
         };
         let mut traced = kernel.trace(&[1, 1], outside, 0..1);
-        (!traced.not_finite[0]).then_some(match traced.texels.pop()? {
-            Texels::Int(values) => Data::Int(values),
-            Texels::Float(values) => Data::Float(values),
-            Texels::Bool(values) => Data::Bool(values),
-        })
+        (!traced.not_finite[0]).then_some(Data::of_a_kernel(traced.texels.pop()?))
     }
 
     /// The value of all texels, as a column of one lane, where it is the same in all of them; none where

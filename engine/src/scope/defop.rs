@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use super::definitions::Meaning;
 use super::interface::Variable;
+use super::texel::Dimensions;
 use super::{Context, Frame, LETTERS, Role, Step, Walk};
 use crate::check::LARGE_TYPES;
 use crate::leaf::{self, Initial, Kind};
@@ -41,6 +42,8 @@ pub(crate) enum Declared {
     Vector(Vector),
     /// `(Events A)`: the type of what the events carry (PORT-05).
     Events(Rc<Declared>),
+    /// `(GpuValue A)`, `(Texture A)` or `(Volume A)`: the type of the texels (RASTER-82).
+    Raster(Dimensions, Rc<Declared>),
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
     Function(Rc<(Vec<Declared>, Declared)>),
     /// A record or an enum: this one of [`super::Scoped::types`].
@@ -83,7 +86,9 @@ impl Declared {
     pub(crate) fn holds_a_function(&self) -> bool {
         match self {
             Declared::Function(_) => true,
-            Declared::List(of) | Declared::Events(of) => of.holds_a_function(),
+            Declared::List(of) | Declared::Events(of) | Declared::Raster(_, of) => {
+                of.holds_a_function()
+            }
             _ => false,
         }
     }
@@ -116,6 +121,8 @@ pub(super) struct Reading<'a> {
     is_open: bool,
     /// Why the engine cannot read a type that the model knows.
     lacks: Option<&'static str>,
+    /// What each raster is written to be one of, with the node of its type.
+    texels: Vec<(Declared, usize)>,
 }
 
 impl<'a> Reading<'a> {
@@ -200,6 +207,8 @@ pub(crate) struct Defop {
     pub(crate) is_counted: bool,
     /// A call of it stands in a branch, which may rest.
     pub(super) rests: bool,
+    /// A call of it computes over rasters texel by texel (RASTER-31, IFACE-36).
+    pub(crate) is_lifted: bool,
 }
 
 impl Defop {
@@ -231,18 +240,13 @@ impl Defop {
             circle: None,
             is_counted: false,
             rests: false,
+            is_lifted: false,
         }
     }
 
     /// How many parameters stand by their position (DEFOP-22).
     pub(crate) fn positional(&self) -> usize {
         self.params.len() - self.named.len()
-    }
-
-    /// Whether a call can lift it over a raster: what it takes and gives are texels (RASTER-31).
-    pub(crate) fn takes_texels(&self) -> bool {
-        let mut types = self.types.iter().chain([&self.result]);
-        types.all(|of| matches!(of, Declared::Int | Declared::Float | Declared::Bool))
     }
 
     /// The parameter that this keyword names.
@@ -531,6 +535,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The findings on the types of a definition (TYPE-09), and whether it names one that nobody knows.
     pub(super) fn read_types(&mut self, reading: &Reading<'a>) {
+        self.out.texels.extend(reading.texels.iter().cloned());
         for &node in &reading.wrong {
             self.of_a_type("E-TYP-03", self.line(node));
         }
@@ -572,6 +577,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             Some(("Events", &[of])) if !self.definitions.types.contains_key("Events") => {
                 Declared::Events(Rc::new(self.declared(of, depth + 1, reading)))
+            }
+            Some((head, &[of]))
+                if let Some(raster) = Dimensions::of(head)
+                    && !self.definitions.types.contains_key(head) =>
+            {
+                let texel = self.declared(of, depth + 1, reading);
+                reading.texels.push((texel.clone(), node));
+                Declared::Raster(raster, Rc::new(texel))
             }
             Some(("Fn", &[arguments, result])) if self.square(arguments).is_some() => {
                 let entries = self.square(arguments).expect("a vector").iter();

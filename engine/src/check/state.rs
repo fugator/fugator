@@ -12,7 +12,6 @@ impl Checker<'_, '_> {
     pub(super) fn choice(&mut self, id: usize, [condition, then, otherwise]: [usize; 3]) -> Type {
         self.condition(condition);
         let of = self.typ(then);
-        self.beside.push(vec![then, otherwise]);
         // Only that, and not also that the `if` does not fit its place (TYPE-25).
         match self.expect(of, self.typ(otherwise), otherwise, MISFIT) {
             true => self.no_function(of, id),
@@ -90,8 +89,13 @@ impl Checker<'_, '_> {
             self.are_ints(&literals);
             if self.types.has_open(own) && !self.types.has_function(own) {
                 let left = self.types.left_open();
-                self.left_in(own, &left, true);
-                self.give_up(&[own]);
+                for v in self.types.open(own) {
+                    // Whether it is a raster, the end of the round says.
+                    if self.types.open_texel(Type::Var(v)).is_none() {
+                        self.left_in(Type::Var(v), &left, true);
+                        self.types.unify(Type::Var(v), ANY);
+                    }
+                }
             }
         }
         let cell = if self.is_whole(own) {
@@ -126,7 +130,6 @@ impl Checker<'_, '_> {
         };
         let cell = self.begun.remove(&id).unwrap_or(ANY);
         let written = self.typ(target);
-        self.beside.push(vec![start, target]);
         let own = self.typ(start);
         if !self.is_whole(own) {
             self.cells.push(Cell {

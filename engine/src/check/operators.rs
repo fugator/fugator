@@ -4,13 +4,15 @@
 //! A call whose arguments must be known first waits for them ([`Checker::computed`]): `(+ a b)` is over
 //! numbers, over a vector and a number, or over two times. What is wrong whatever stands beside it is
 //! found at once, also in a `fn` that nobody uses (FN-09).
+//!
+//! All but `mix` and `lerp` compute over rasters as over their texels (RASTER-30, LIB-59): they see the type
+//! of the texel of each argument, and what they give for one texel each is lifted ([`super::texels`]).
 
 use super::types::{ANY, BOOL, DURATION, FLOAT, INT, Left, Name, SHOW_TIME, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::library::{Head, Vector};
 use crate::op::Op;
-use crate::part::LIBRARY;
 
 /// A call, or one step of it, whose type rests on those of its arguments.
 #[derive(Clone)]
@@ -46,60 +48,71 @@ fn is_arithmetic(op: Op) -> bool {
 
 impl Checker<'_, '_> {
     /// The arguments of a call with their types.
-    fn given(&self, args: &[usize]) -> Vec<(Type, usize)> {
+    pub(super) fn given(&self, args: &[usize]) -> Vec<(Type, usize)> {
         args.iter().map(|&arg| (self.typ(arg), arg)).collect()
     }
 
-    /// Of these types the first that is a hole, that of a raster before any other (TYPE-07, RASTER-31).
-    fn hole_among(&self, args: &[(Type, usize)]) -> Option<Type> {
-        let holes = || args.iter().map(|&(of, _)| self.types.now(of));
-        let raster = holes().find(|&of| self.types.is_any(of) && self.types.is_raster(of));
-        raster.or_else(|| holes().find(|&of| self.types.is_any(of)))
+    /// Whether one of these types is a hole (TYPE-07).
+    pub(super) fn has_a_hole(&self, args: &[(Type, usize)]) -> bool {
+        args.iter().any(|&(of, _)| self.types.is_any(of))
     }
 
     /// The type of a call with a finding: what the rule of its name says whatever its arguments are
     /// (TYPE-30), but any beside a hole.
     fn always(&self, op: Op, args: &[(Type, usize)]) -> Type {
-        match self.hole_among(args) {
-            Some(_) => ANY,
-            None => gives(op),
+        match self.has_a_hole(args) {
+            true => ANY,
+            false => gives(op),
         }
     }
 
     /// A call of an operator.
     pub(super) fn operator(&mut self, id: usize, op: Op) -> Type {
         let nodes = self.args(id);
-        let args = self.given(nodes);
-        if !op.takes(args.len()) {
+        let whole = self.given(nodes);
+        if let Op::Library(Head::Mix | Head::Lerp) = op
+            && op.takes(whole.len())
+        {
+            let values = vec![whole[0].0, whole[1].0];
+            return self.call_of_a_method(id, self.scoped.lerp, whole, values);
+        }
+        let args = self.seen_as_texels(&whole);
+        let of = if !op.takes(args.len()) {
             self.miscalled(id, nodes);
-            return self.always(op, &args);
+            self.always(op, &args)
+        } else if let Op::Library(head) = op {
+            self.of_the_library(id, head, args)
+        } else {
+            self.of_the_eight(id, op, &args)
+        };
+        match op {
+            Op::Library(_) => self.of_the_library_per_texel(of, &whole, id),
+            _ => self.per_texel(of, &whole, id),
         }
-        if let Op::Library(head) = op {
-            return self.of_the_library(id, head, args);
-        }
-        if self.types_rasters() && !is_arithmetic(op) {
-            let out = self.types.left(self.line(id), Left::Waits);
-            self.soon(Later::OverTexels {
-                op,
-                args,
-                node: id,
-                out,
-            });
-            return out;
-        }
-        self.of_the_eight(id, op, &args)
     }
 
-    /// A call of one of the eight operators, over none but values.
-    pub(super) fn of_the_eight(&mut self, id: usize, op: Op, args: &[(Type, usize)]) -> Type {
+    /// The type of a call of a name of the library that gives this for one texel each (LIB-59).
+    pub(super) fn of_the_library_per_texel(
+        &mut self,
+        texel: Type,
+        args: &[(Type, usize)],
+        id: usize,
+    ) -> Type {
+        let values = args.iter().map(|&(of, _)| of).collect();
+        self.only_beside_texels(args, values);
+        self.per_texel(texel, args, id)
+    }
+
+    /// A call of one of the eight operators, over one texel each.
+    fn of_the_eight(&mut self, id: usize, op: Op, args: &[(Type, usize)]) -> Type {
+        let has_a_hole = self.has_a_hole(args);
         if matches!(op, Op::Not | Op::Modulo) {
             let want = gives(op);
-            let hole = self.hole_among(args);
             self.each_is(want, args);
-            return hole.unwrap_or(want);
+            return if has_a_hole { ANY } else { want };
         }
-        if let Some(hole) = self.hole_among(args) {
-            return hole;
+        if has_a_hole {
+            return ANY;
         }
         if op == Op::Subtract && args.len() == 1 {
             return self.negated(id, args[0]);
@@ -161,7 +174,7 @@ impl Checker<'_, '_> {
     /// nothing has fixed. An argument that the call may not have whatever stands beside it is wrong at
     /// once.
     fn computed(&mut self, call: Call) -> Type {
-        if self.hole_among(&call.args).is_none()
+        if !self.has_a_hole(&call.args)
             && let Some(own) = self.own_call(&call)
         {
             return own;
@@ -198,7 +211,6 @@ impl Checker<'_, '_> {
         let given = self.types.now(out);
         if self.types.is_any(given)
             || self.is_computed_with(given)
-            || self.has_a_raster(&[(given, call.node)])
             || self.is_given_by_a_sign(call, given)
         {
             return;
@@ -236,11 +248,7 @@ impl Checker<'_, '_> {
     fn takes(&mut self, call: &Call, k: usize) -> bool {
         let of = call.args[k].0;
         match call.what {
-            What::Pair(..) => {
-                self.is_computed_with(of)
-                    || self.has_a_raster(&call.args[k..=k])
-                    || self.is_in_a_sign(call, k)
-            }
+            What::Pair(..) => self.is_computed_with(of) || self.is_in_a_sign(call, k),
             What::PerComponent(_) | What::Negation | What::One(_) | What::Seconds => true,
             What::Vector(vector) => match self.types.name(of) {
                 None => true,
@@ -293,15 +301,12 @@ impl Checker<'_, '_> {
 
     /// The type of a call none of whose arguments is one that nothing has fixed.
     pub(super) fn typed_call(&mut self, call: &Call) -> Type {
-        let has_a_hole = self.hole_among(&call.args).is_some();
+        let has_a_hole = self.has_a_hole(&call.args);
         if !has_a_hole && let Some(own) = self.own_call(call) {
             return own;
         }
         match call.what {
             What::Pair(..) if has_a_hole => ANY,
-            What::Pair(..) | What::Negation if self.has_a_raster(&call.args) => {
-                self.lifted_call(call)
-            }
             What::Pair(op, _) => self.pair(call, op),
             What::Negation => self.negation(call),
             What::Vector(vector) => self.built(call, vector),
@@ -309,21 +314,11 @@ impl Checker<'_, '_> {
                 self.wrong_ones(call);
                 FLOAT
             }
-            _ if self.over_a_raster_or_hole(&call.args) => ANY,
+            _ if has_a_hole => ANY,
             What::PerComponent(_) => self.in_the_table(call, None),
             What::One(head) => self.of_one(call, head),
             What::Seconds => self.in_seconds(call),
         }
-    }
-
-    /// Whether one of these arguments, now that it is known, has any type: then the checker looks no
-    /// further. Over a raster only the library knows these names.
-    fn over_a_raster_or_hole(&mut self, args: &[(Type, usize)]) -> bool {
-        let is_over_a_raster = args.iter().any(|&(of, _)| self.types.is_raster(of));
-        if is_over_a_raster {
-            self.leave_open(LIBRARY);
-        }
-        is_over_a_raster || self.hole_among(args).is_some()
     }
 
     /// Two numbers are of one type (NUM-05); where a type of the library stands, the table of the library
@@ -413,14 +408,10 @@ impl Checker<'_, '_> {
     fn of_the_library(&mut self, id: usize, head: Head, args: Vec<(Type, usize)>) -> Type {
         let op = Op::Library(head);
         if matches!(head, Head::And | Head::Or) {
-            self.over_a_raster_or_hole(&args);
             self.each_is(BOOL, &args);
             return self.always(op, &args);
         }
-        if matches!(head, Head::Mix | Head::Lerp) {
-            return self.mixed(id, &args);
-        }
-        if self.over_a_raster_or_hole(&args) {
+        if self.has_a_hole(&args) {
             return ANY;
         }
         match (head, &args[..]) {
@@ -508,19 +499,21 @@ impl Checker<'_, '_> {
 
     /// A call of `vec2`, `vec3`, `ivec2` or `ivec3`.
     pub(super) fn vector(&mut self, id: usize, of: Vector, parts: &[usize]) -> Type {
-        let args = self.given(parts);
-        if args.is_empty() {
+        let whole = self.given(parts);
+        let args = self.seen_as_texels(&whole);
+        let of = if args.is_empty() {
             self.miscalled(id, parts);
-        } else if !self.over_a_raster_or_hole(&args) {
-            return self.computed(Call {
+            self.types.atom(Name::Vector(of))
+        } else if self.has_a_hole(&args) {
+            ANY
+        } else {
+            self.computed(Call {
                 node: id,
                 what: What::Vector(of),
                 args,
-            });
-        } else {
-            return ANY;
-        }
-        self.types.atom(Name::Vector(of))
+            })
+        };
+        self.of_the_library_per_texel(of, &whole, id)
     }
 
     /// Numbers and vectors whose components add up to its number, or one number for all (LIB-31). What has any
@@ -534,7 +527,7 @@ impl Checker<'_, '_> {
         });
         let counts: Vec<Option<usize>> = counts.collect();
         let count: usize = counts.iter().map(|count| count.unwrap_or(1)).sum();
-        let may_be_more = self.hole_among(&call.args).is_some() && count < of.count;
+        let may_be_more = self.has_a_hole(&call.args) && count < of.count;
         if count != of.count && !(counts.len() == 1 && count == 1) && !may_be_more {
             let args: Vec<usize> = call.args.iter().map(|&(_, node)| node).collect();
             self.miscalled(call.node, &args);
@@ -572,12 +565,13 @@ impl Checker<'_, '_> {
         };
         if args.len() != timed.takes() {
             self.miscalled(id, nodes);
-            return match self.hole_among(&args) {
-                Some(_) => ANY,
-                None => always,
+            return if self.has_a_hole(&args) {
+                ANY
+            } else {
+                always
             };
         }
-        if self.over_a_raster_or_hole(&args) {
+        if self.has_a_hole(&args) {
             return ANY;
         }
         self.computed(Call {

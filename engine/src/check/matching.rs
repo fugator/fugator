@@ -131,7 +131,6 @@ impl Checker<'_, '_> {
     /// (TYPE-25).
     fn of_the_branches(&mut self, id: usize, branches: &[usize]) -> Option<Type> {
         let expressions = branches.iter().map(|&branch| self.expression_of(branch));
-        self.beside.push(expressions.collect());
         let (result, fit) = self.shared.remove(&id).expect("the branches are behind");
         fit.then_some(result)
     }
@@ -164,7 +163,7 @@ impl Checker<'_, '_> {
         let Some(result) = result else {
             return ANY;
         };
-        self.soon(Later::Lerped { of: result });
+        self.lifts.insert(id); // over rasters it mixes texel by texel (FADE-52)
         self.soon(Later::Needs {
             interface: self.scoped.lerp,
             of: result,

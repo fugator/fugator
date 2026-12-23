@@ -316,14 +316,8 @@ impl<'t> Walk<'t, '_, '_> {
             Refusal::NotFinite => port::without_a_value(&ready.readers).unwrap_or(NON_FINITE),
             Refusal::TooLarge => LARGE,
         });
-        let texels = texels?.into_iter().map(|texels| {
-            Rc::new(match texels {
-                Texels::Int(texels) => Data::Int(texels),
-                Texels::Float(texels) => Data::Float(texels),
-                Texels::Bool(texels) => Data::Bool(texels),
-            })
-        });
-        let texels: Vec<Rc<Data>> = texels.collect();
+        let texels = texels?.into_iter();
+        let texels: Vec<Rc<Data>> = texels.map(|of| Rc::new(Data::of_a_kernel(of))).collect();
         Walk::has_read(&ready.readers, &texels)?;
         Ok(texels)
     }

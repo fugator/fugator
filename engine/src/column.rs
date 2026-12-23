@@ -633,7 +633,7 @@ impl Data {
                     Data::Int(v) => Texels::Int(v.clone()),
                     Data::Float(v) => Texels::Float(v.clone()),
                     Data::Bool(v) => Texels::Bool(v.clone()),
-                    _ => unreachable!("the checker gives a raster its texels"),
+                    of => Texels::Others((0..of.len()).map(|k| of.value(k)).collect()),
                 },
             },
             Data::Record(of) => {
@@ -668,6 +668,16 @@ impl Data {
                     on_the_gpu: v.kinds[lane].on_the_gpu,
                 }
             }
+        }
+    }
+
+    /// What a kernel gives, a number or a bit for each texel.
+    pub(crate) fn of_a_kernel(texels: Texels) -> Data {
+        match texels {
+            Texels::Int(texels) => Data::Int(texels),
+            Texels::Float(texels) => Data::Float(texels),
+            Texels::Bool(texels) => Data::Bool(texels),
+            Texels::Others(_) => unreachable!("a kernel gives numbers and bits alone"),
         }
     }
 

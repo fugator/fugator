@@ -14,7 +14,8 @@
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`collections`]: lists, pools and the operations over collections (`64-collections`);
 //! - [`raster`]: `rel`, `vox`, `size-of`, `generate` and what reads a raster (`67-rasters`);
-//! - [`gpu`]: what computes on the GPU (`66-gpu`);
+//! - [`texel`]: what a raster and a pool hold (`67-rasters`, `64-collections`);
+//! - [`gpu`]: which bodies are written to compute on the GPU (`66-gpu`);
 //! - [`interface`]: interfaces, their instances and `derive` (`59-interfaces`);
 //! - [`record`]: records and enums, what builds a value of one, and `with` (`56-records`);
 //! - [`matching`]: `match`, its patterns (`58-match`) and `xfade` (`63-transitions`);
@@ -61,12 +62,12 @@ mod raster;
 pub(crate) mod rates;
 mod record;
 mod renew;
-mod shown;
 mod sign;
 mod small;
 mod source;
 mod state;
 mod stored;
+mod texel;
 mod time;
 mod unknown;
 
@@ -91,20 +92,18 @@ use crate::time::{Moment, Timed};
 use crate::{Finding, Size};
 use definitions::{Definitions, Meaning};
 use effect::Effects;
-use gpu::GpuBody;
-pub(crate) use gpu::makes_a_collection;
 use purity::Site;
-use shown::Shown;
 
 pub(crate) use collections::{Kinds, kinds};
 pub(crate) use defop::{Declared, Defop, Fit};
+pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use interface::{Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::SIGNATURES as RASTER_SIGNATURES;
 pub(crate) use record::{Defined, Equality, KEYWORD_AS_VALUE, Parts};
-pub(crate) use shown::{Dimensions, Texel};
 pub(crate) use small::Small;
 pub(crate) use source::declared_name;
+pub(crate) use texel::{Dimensions, Holder};
 
 /// The reason to stop where a name begins beyond ASCII and no rule says whether with a capital or a
 /// small letter (`leaf::initial`).
@@ -410,6 +409,8 @@ pub(crate) enum Role {
     SizeOf(usize),
     /// `(generate size delegate)`: a raster of this size, each texel from its place (RASTER-09).
     Generate { size: usize, delegate: usize },
+    /// `(fill size value)`: a raster of this size, each texel of which is the value (RASTER-89).
+    Fill { size: usize, value: usize },
     /// `(select c a b)`: for each texel that of `a` where `c` holds, else that of `b` (RASTER-35).
     Select([usize; 3]),
     /// `(texel r place)` and `(sample r place)`: what is read of a raster at a place (RASTER-42 to
@@ -463,6 +464,7 @@ impl Role {
                 | Role::Sides(_)
                 | Role::SizeOf(_)
                 | Role::Generate { .. }
+                | Role::Fill { .. }
                 | Role::Select(_)
                 | Role::Texel { .. }
                 | Role::Vector { .. }
@@ -611,6 +613,8 @@ pub(crate) struct Scoped {
     pub(crate) defops: Vec<Defop>,
     /// The defaults of their parameters, which stand in the definitions (DEFOP-30).
     defaults: HashSet<usize>,
+    /// The types of the texels that the definitions write, each with the node of the raster (RASTER-90).
+    pub(crate) texels: Vec<(Declared, usize)>,
     /// The variables of the types in their signatures (TYPE-08).
     pub(crate) variables: Vec<Variable>,
     /// The operators of which an own sign is not read (FIND-12).
@@ -631,11 +635,9 @@ pub(crate) struct Scoped {
     pub(crate) size: Size,
     /// What each `generate` computes with, behind the names that stand for it.
     pub(crate) delegates: HashSet<usize>,
-    /// The bodies that compute on the GPU, and those their calls reach.
-    pub(crate) gpu_bodies: Vec<GpuBody>,
-    /// Where something goes to the GPU: what stands as the delegate in a `generate`, the body of a `for-each`
-    /// and each call that lifts an operator.
-    pub(crate) goes_to_the_gpu: HashSet<usize>,
+    /// For each node whether it stands in a body that is written to compute on the GPU; empty where there is
+    /// none.
+    in_written_bodies: Vec<bool>,
     /// Each `prev` that looks back at a name that no form of the program binds: its cell belongs to nothing
     /// here.
     pub(crate) unbound: HashSet<usize>,
@@ -651,11 +653,6 @@ pub(crate) struct Scoped {
     pub(crate) binds_values: bool,
     /// It is one of several versions of a program.
     pub(crate) versions: bool,
-    /// What the text shows of its rasters.
-    shown: Shown,
-    /// For each node the kinds a collection there can have, before the types are known; empty where no
-    /// pool lies on the GPU.
-    pub(crate) kinds: Vec<Kinds>,
 }
 
 impl Scoped {
@@ -999,9 +996,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             "pulse-every" => self.pulse_call(node, children, context),
             "entered?" => self.entered_call(node, children, context),
             "do" => self.do_form(node, children, context),
-            "rel" | "vox" | "pixels" | "size-of" | "generate" | "select" | "texel" | "sample" => {
-                self.raster_form(node, head, children, context);
-            }
+            "rel" | "vox" | "pixels" | "size-of" | "generate" | "fill" | "select" | "texel"
+            | "sample" => self.raster_form(node, head, children, context),
             _ if let Some(of) = Vector::of(head) => {
                 let parts = children[1..].to_vec();
                 self.children(node, &parts, context);
@@ -1132,6 +1128,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 on_circle: Vec::new(),
                 findings: Vec::new(),
                 of_types: Vec::new(),
+                texels: Vec::new(),
                 eager: Vec::new(),
                 unstated: None,
                 open: None,
@@ -1156,8 +1153,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 defaults: HashSet::new(),
                 size,
                 delegates: HashSet::new(),
-                gpu_bodies: Vec::new(),
-                goes_to_the_gpu: HashSet::new(),
+                in_written_bodies: Vec::new(),
                 scales: HashMap::new(),
                 resizes: HashMap::new(),
                 unbound: HashSet::new(),
@@ -1165,8 +1161,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,
-                shown: Shown::default(),
-                kinds: Vec::new(),
             },
             frames: Vec::new(),
             sight: HashMap::new(),
@@ -1204,6 +1198,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn after(mut self) -> Scoped {
         let (tree, modules) = (self.tree, self.modules);
         self.names_of_definitions();
+        self.types_of_texels();
         self.circles();
         self.purity();
         self.own_signs();

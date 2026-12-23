@@ -1167,7 +1167,6 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 }
                 let over_nothing = match option {
                     Some(otherwise) => OverNothing::Else(otherwise),
-                    None if self.walk.typed.sums_on_the_gpu.contains(&node) => OverNothing::Stop,
                     None => OverNothing::Zero,
                 };
                 self.aggregate_of(at, of, raster, float, over_nothing)
@@ -1337,6 +1336,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let variable = match of {
             Declared::Variable(variable) => variable,
             Declared::List(of) => return Declared::List(Rc::new(self.stands_for(body, of))),
+            Declared::Raster(raster, of) => {
+                return Declared::Raster(*raster, Rc::new(self.stands_for(body, of)));
+            }
             _ => return of.clone(),
         };
         loop {

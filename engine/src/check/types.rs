@@ -25,9 +25,6 @@ pub(super) enum Type {
 pub(super) enum Name {
     /// A hole: it fits every type and fixes none (TYPE-06, TYPE-07).
     Any,
-    /// The hole that a raster is while no rule gives its form a signature (box `raster-signatures` of
-    /// `67-rasters`).
-    AnyRaster,
     Int,
     Float,
     Bool,
@@ -54,8 +51,9 @@ pub(super) enum Name {
     /// A type variable of the signature around: one type, whichever (TYPE-08), this one of
     /// [`crate::scope::Scoped::variables`].
     Rigid(usize),
-    /// A size of so many dimensions (RASTER-04), the place of a texel (RASTER-09) and a raster of texels
-    /// of a type (RASTER-03), where the engine looks at them itself ([`super::raster`]).
+    /// A size of so many dimensions (RASTER-04), the place of a texel (RASTER-09), and a raster of texels of
+    /// a type (RASTER-82): of none a value on the GPU, `(GpuValue T)`, of two a `(Texture T)`, of three a
+    /// `(Volume T)`.
     Size(Dimensions),
     Place(Dimensions),
     Raster(Dimensions),
@@ -72,21 +70,19 @@ struct Con {
 
 /// The types that have no arguments and that the checker names itself.
 pub(super) const ANY: Type = Type::Con(0);
-pub(super) const RASTER: Type = Type::Con(1);
-pub(super) const INT: Type = Type::Con(2);
-pub(super) const FLOAT: Type = Type::Con(3);
-pub(super) const BOOL: Type = Type::Con(4);
-pub(super) const STRING: Type = Type::Con(5);
-pub(super) const KEYWORD: Type = Type::Con(6);
-pub(super) const UNIT: Type = Type::Con(7);
-pub(super) const ID: Type = Type::Con(8);
-pub(super) const SHOW_TIME: Type = Type::Con(9);
-pub(super) const DURATION: Type = Type::Con(10);
+pub(super) const INT: Type = Type::Con(1);
+pub(super) const FLOAT: Type = Type::Con(2);
+pub(super) const BOOL: Type = Type::Con(3);
+pub(super) const STRING: Type = Type::Con(4);
+pub(super) const KEYWORD: Type = Type::Con(5);
+pub(super) const UNIT: Type = Type::Con(6);
+pub(super) const ID: Type = Type::Con(7);
+pub(super) const SHOW_TIME: Type = Type::Con(8);
+pub(super) const DURATION: Type = Type::Con(9);
 
 /// Their names, in the order of their numbers.
-const FIRST: [Name; 11] = [
+const FIRST: [Name; 10] = [
     Name::Any,
-    Name::AnyRaster,
     Name::Int,
     Name::Float,
     Name::Bool,
@@ -111,6 +107,16 @@ pub(super) enum Left {
     Waits,
 }
 
+/// Whether a type is that of a raster, as far as it is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shape {
+    /// It may be either.
+    Open,
+    /// One value of the CPU, or a hole.
+    One,
+    Raster(Dimensions),
+}
+
 /// A type that is not known yet.
 #[derive(Clone, Copy)]
 struct Variable {
@@ -119,6 +125,11 @@ struct Variable {
     number: bool,
     /// Only what may be added may stand for it: an element of `sum` or `mean` (COLL-71).
     added: bool,
+    /// Where something takes the value that computes over texels as over values (RASTER-30): the type of its
+    /// texels, for it may be a raster of them or one such value.
+    texel: Option<Type>,
+    /// With `texel`: it is a value of the CPU or one on the GPU, but no texture and no volume.
+    near: bool,
     /// The type it stands for, once that is known.
     to: Option<Type>,
     /// The place that fixed it, or fixed that it is a number: this one of [`Types::places`].
@@ -155,14 +166,33 @@ enum Step {
     By(u32, Option<u32>),
     Number(u32, bool),
     Added(u32, bool),
+    Texel(u32, Option<Type>),
+    Near(u32, bool),
+    /// A `(GpuValue T)` met a `T`: [`Types::met`] before that.
+    Met(u32),
 }
 
 impl Step {
-    fn variable(self) -> u32 {
+    /// The variable of which it fixed something.
+    fn variable(self) -> Option<u32> {
         match self {
-            Step::To(v, _) | Step::By(v, _) | Step::Number(v, _) | Step::Added(v, _) => v,
+            Step::To(v, _)
+            | Step::By(v, _)
+            | Step::Number(v, _)
+            | Step::Added(v, _)
+            | Step::Texel(v, _)
+            | Step::Near(v, _) => Some(v),
+            Step::Met(_) => None,
         }
     }
+}
+
+/// What is still to be done to make two types one.
+enum Join {
+    /// These two become one; the place that fixed what they are a part of.
+    Both(Type, Type, Option<u32>),
+    /// This variable stands for this type, which the texels of the two already have.
+    Bind(u32, Type, Option<u32>),
 }
 
 /// How many types the walks visit for one program before the engine stops.
@@ -186,6 +216,10 @@ pub(super) struct Types {
     atoms: HashMap<Name, u32>,
     places: Vec<Place>,
     trail: Vec<Step>,
+    /// The number of the last time that a `(GpuValue T)` met a `T`, among those that no step took back
+    /// (GPU-79); and how often it happened.
+    met: u32,
+    times: u32,
     /// The variables of which something says what leaves them open.
     left: Vec<u32>,
     /// How many types the walks have visited.
@@ -215,6 +249,8 @@ impl Types {
             atoms: (0..).zip(FIRST).map(|(k, name)| (name, k)).collect(),
             places: Vec::new(),
             trail: Vec::new(),
+            met: 0,
+            times: 0,
             left: Vec::new(),
             visited: 0,
             deep: false,
@@ -235,6 +271,8 @@ impl Types {
             line,
             number: false,
             added: false,
+            texel: None,
+            near: false,
             to: None,
             by: None,
             left: None,
@@ -263,6 +301,32 @@ impl Types {
         self.vars.last_mut().expect("just made").left = Some(left);
         self.left.push(self.vars.len() as u32 - 1);
         of
+    }
+
+    /// One value of the CPU or a raster of such texels; with `near` no texture and no volume (GPU-79).
+    pub(super) fn one_or_raster(&mut self, line: u32, texel: Type, near: bool) -> Type {
+        let of = self.var(line);
+        let new = self.vars.last_mut().expect("just made");
+        (new.texel, new.near) = (Some(texel), near);
+        of
+    }
+
+    /// One that waits for what a call gives which a raster may lift: a value of this type or a raster of them.
+    pub(super) fn maybe_lifted(&mut self, line: u32, texel: Type) -> Type {
+        let of = self.left(line, Left::Waits);
+        self.vars.last_mut().expect("just made").texel = Some(texel);
+        of
+    }
+
+    /// One that waits for whether a value of this type lies on the GPU.
+    pub(super) fn near(&mut self, line: u32, texel: Type) -> Type {
+        let of = self.maybe_lifted(line, texel);
+        self.vars.last_mut().expect("just made").near = true;
+        of
+    }
+
+    pub(super) fn raster(&mut self, of: Dimensions, texel: Type) -> Type {
+        self.made(Name::Raster(of), &[texel])
     }
 
     /// A type without arguments.
@@ -350,7 +414,15 @@ impl Types {
         }
     }
 
-    /// The place that fixed a type, where one did: the last on the way to what it stands for.
+    /// The type that it stands for, where nothing has fixed it.
+    pub(super) fn root(&self, t: Type) -> Option<u32> {
+        match self.now(t) {
+            Type::Var(v) => Some(v),
+            Type::Con(_) => None,
+        }
+    }
+
+    /// The place that fixed a type, where one did: the last on the way to what it stands for, or to its texels.
     fn fixed_at(&self, t: Type) -> Option<u32> {
         let (mut at, mut by) = (t, None);
         while let Type::Var(v) = at {
@@ -361,7 +433,7 @@ impl Types {
             }
             let of = &self.vars[v as usize];
             by = of.by.or(by);
-            match of.to {
+            match of.to.or(of.texel) {
                 Some(next) => at = next,
                 None => break,
             }
@@ -394,12 +466,75 @@ impl Types {
 
     /// Whether it is a hole.
     pub(super) fn is_any(&self, t: Type) -> bool {
-        matches!(self.name(t), Some(Name::Any | Name::AnyRaster))
+        self.now(t) == ANY
     }
 
     /// Whether it is the type of a raster.
-    pub(super) fn is_raster(&self, t: Type) -> bool {
-        matches!(self.name(t), Some(Name::AnyRaster | Name::Raster(_)))
+    pub(super) fn shape(&self, t: Type) -> Shape {
+        match self.now(t) {
+            Type::Var(v) if self.is_one(v) => Shape::One,
+            Type::Var(_) => Shape::Open,
+            of => match self.name(of) {
+                Some(Name::Raster(of)) => Shape::Raster(of),
+                _ => Shape::One,
+            },
+        }
+    }
+
+    /// Whether only a value of the CPU may stand for it.
+    fn is_one(&self, v: u32) -> bool {
+        let of = &self.vars[v as usize];
+        of.number || of.added
+    }
+
+    /// Whether it is a texture or a volume.
+    pub(super) fn has_sides(&self, t: Type) -> bool {
+        matches!(self.shape(t), Shape::Raster(of) if of.has_sides())
+    }
+
+    /// The type of the texels of a raster.
+    pub(super) fn texel_of(&self, t: Type) -> Option<Type> {
+        let is_one = matches!(self.shape(t), Shape::Raster(_));
+        is_one.then(|| self.args(t)[0])
+    }
+
+    /// Where a type is open that may be a raster, the type of its texels.
+    pub(super) fn open_texel(&self, t: Type) -> Option<Type> {
+        match self.now(t) {
+            Type::Var(v) => self.vars[v as usize].texel,
+            Type::Con(_) => None,
+        }
+    }
+
+    /// The type that something sees of a value which computes over texels as over values: of a raster that of
+    /// its texels, of any other value its own (RASTER-30). Where the type is open, it may still be either.
+    pub(super) fn texel_view(&mut self, t: Type) -> Type {
+        match self.now(t) {
+            Type::Var(v) if !self.is_one(v) => match self.vars[v as usize].texel {
+                Some(texel) => texel,
+                None => {
+                    let texel = self.var(self.vars[v as usize].line);
+                    self.vars[v as usize].texel = Some(texel);
+                    self.step(Step::Texel(v, None));
+                    texel
+                }
+            },
+            _ => self.texel_of(t).unwrap_or(t),
+        }
+    }
+
+    /// The type of a value as a GPU body sees it, which does not tell one of the CPU and one on the GPU apart
+    /// (GPU-79).
+    pub(super) fn off_the_gpu(&self, t: Type) -> Type {
+        match self.shape(t) {
+            Shape::Raster(Dimensions::Zero) => self.now(self.args(t)[0]),
+            _ => self.now(t),
+        }
+    }
+
+    /// How often a `(GpuValue T)` has met a `T`: another number after a step in which one did.
+    pub(super) fn met(&self) -> u32 {
+        self.met
     }
 
     /// Whether nothing has fixed it.
@@ -437,15 +572,25 @@ impl Types {
         matches!(self.name(t), Some(Name::List | Name::Pool))
     }
 
+    /// The same, also where it is open and its texels are one, or a place may take a raster of them.
+    pub(super) fn is_many(&self, t: Type) -> bool {
+        let mut at = t;
+        while let Some(texel) = self.open_texel(at) {
+            at = texel;
+        }
+        self.is_collection(at)
+    }
+
     /// Whether what is made of others here may stand where only what may be added does (COLL-71).
     fn is_added(&self, t: Type) -> bool {
         matches!(
             self.name(t),
-            Some(Name::Int | Name::Float | Name::Any | Name::AnyRaster | Name::Vector(_))
+            Some(Name::Int | Name::Float | Name::Any | Name::Vector(_))
         )
     }
 
-    /// Goes over a type and what it is made of, from the left, until this says that it is found.
+    /// Goes over a type and what it is made of, from the left, until this says that it is found. What the texels
+    /// are of one that may be a raster counts as a part of it.
     fn find(&mut self, t: Type, mut found: impl FnMut(&Types, Type) -> bool) -> bool {
         let mut todo = vec![t];
         while let Some(t) = todo.pop() {
@@ -458,6 +603,7 @@ impl Types {
                 return true;
             }
             todo.extend(self.args(t).iter().rev());
+            todo.extend(self.open_texel(t));
         }
         false
     }
@@ -474,19 +620,58 @@ impl Types {
         open
     }
 
+    /// Those of them that may be a raster.
+    pub(super) fn open_rasters(&mut self, t: Type) -> Vec<u32> {
+        let mut open = self.open(t);
+        open.retain(|&v| self.vars[v as usize].texel.is_some());
+        open
+    }
+
+    /// Whether anything ever took a value that may be a raster.
+    pub(super) fn has_texels(&self) -> bool {
+        self.vars.iter().any(|of| of.texel.is_some())
+    }
+
+    /// The first of them, where there is one.
+    pub(super) fn first_open(&mut self, t: Type) -> Option<u32> {
+        let mut first = None;
+        self.find(t, |_, t| {
+            if let Type::Var(v) = t {
+                first = Some(v);
+            }
+            first.is_some()
+        });
+        first
+    }
+
     /// Whether something in it is open.
     pub(super) fn has_open(&mut self, t: Type) -> bool {
-        self.find(t, |_, t| matches!(t, Type::Var(_)))
+        self.first_open(t).is_some()
+    }
+
+    /// Whether it is a raster or holds some.
+    pub(super) fn has_a_raster(&mut self, t: Type) -> bool {
+        self.find(t, |types, t| matches!(types.name(t), Some(Name::Raster(_))))
     }
 
     /// Whether a function lies in it (FN-27).
     pub(super) fn has_function(&mut self, t: Type) -> bool {
-        self.find(t, |types, t| types.is_function(t))
+        let mut todo = vec![t];
+        while let Some(t) = todo.pop() {
+            self.visited += 1;
+            if self.is_large() || self.is_function(t) {
+                return !self.is_large();
+            }
+            todo.extend(self.args(t));
+        }
+        false
     }
 
-    /// Whether a hole lies in it that is none of a raster.
+    /// Whether a hole lies in it, or something of which nothing is known.
     pub(super) fn has_hole(&mut self, t: Type) -> bool {
-        self.find(t, |types, t| types.is_any(t))
+        self.find(t, |types, t| {
+            types.is_any(t) || types.is_open(t) && types.open_texel(t).is_none()
+        })
     }
 
     /// The type as a signature names it, if it can; one that is deeper than any that is written in one
@@ -515,6 +700,7 @@ impl Types {
             Name::Defined(of) => Declared::Named(of),
             Name::Rigid(of) => Declared::Variable(of),
             Name::List => Declared::List(Rc::new(part(0)?)),
+            Name::Raster(of) => Declared::Raster(of, Rc::new(part(0)?)),
             Name::Function => {
                 let last = self.args(t).len() - 1;
                 let params: Option<Vec<Declared>> = (0..last).map(part).collect();
@@ -530,8 +716,10 @@ impl Types {
 
     fn step(&mut self, step: Step) {
         match step {
-            Step::To(v, _) | Step::Number(v, false) => self.fixed.push(v),
-            Step::By(..) | Step::Number(..) | Step::Added(..) => {}
+            Step::To(v, _) | Step::Number(v, false) | Step::Added(v, false) | Step::Texel(v, _) => {
+                self.fixed.push(v);
+            }
+            Step::By(..) | Step::Number(..) | Step::Added(..) | Step::Near(..) | Step::Met(_) => {}
         }
         self.trail.push(step);
     }
@@ -556,7 +744,10 @@ impl Types {
         while self.trail.len() > mark {
             let step = self.trail.pop().expect("it is longer");
             // What waits for a type hears of no step that is taken back.
-            if let Step::To(v, _) | Step::Number(v, false) = step
+            if let Step::To(v, _)
+            | Step::Number(v, false)
+            | Step::Added(v, false)
+            | Step::Texel(v, _) = step
                 && self.fixed.last() == Some(&v)
             {
                 self.fixed.pop();
@@ -566,6 +757,9 @@ impl Types {
                 Step::By(v, before) => self.vars[v as usize].by = before,
                 Step::Number(v, before) => self.vars[v as usize].number = before,
                 Step::Added(v, before) => self.vars[v as usize].added = before,
+                Step::Texel(v, before) => self.vars[v as usize].texel = before,
+                Step::Near(v, before) => self.vars[v as usize].near = before,
+                Step::Met(before) => self.met = before,
             }
         }
     }
@@ -590,68 +784,157 @@ impl Types {
 
     fn unify_with(&mut self, a: Type, b: Type, holes: bool) -> bool {
         let mark = self.mark();
-        let mut todo = vec![(a, b)];
-        while let Some((a, b)) = todo.pop() {
+        let mut todo = vec![Join::Both(a, b, None)];
+        while let Some(join) = todo.pop() {
             self.visited += 1;
             if self.is_large() {
                 break;
             }
-            if self.trail.len() == mark {
-                self.shorten(a);
-                self.shorten(b);
-            }
-            let by = self.fixed_at(a).or(self.fixed_at(b));
-            let (mut a, mut b) = (self.now(a), self.now(b));
-            if a == b || !holes && (self.is_any(a) || self.is_any(b)) {
-                continue;
-            }
-            if matches!((a, b), (Type::Con(_), Type::Var(_))) {
-                (a, b) = (b, a);
-            }
-            let Type::Var(v) = a else {
-                if self.is_any(a) || self.is_any(b) {
-                    // What meets a hole nothing else fixes.
-                    let open = self.open(if self.is_any(a) { b } else { a });
-                    todo.extend(open.into_iter().rev().map(|v| (Type::Var(v), ANY)));
-                    continue;
-                }
-                if self.name(a) != self.name(b) || self.args(a).len() != self.args(b).len() {
-                    self.undo(mark);
-                    return false;
-                }
-                let pairs = self.args(a).iter().zip(self.args(b)).rev();
-                todo.extend(pairs.map(|(&a, &b)| (a, b)));
-                continue;
-            };
-            let of = self.vars[v as usize];
-            let refused = match b {
-                Type::Var(w) => {
-                    let other = self.vars[w as usize];
-                    // A step also where it changes nothing: this place, too, said what the variable is.
-                    if of.number {
-                        self.vars[w as usize].number = true;
-                        self.step(Step::Number(w, other.number));
+            let fits = match join {
+                Join::Both(a, b, by) => {
+                    if self.trail.len() == mark {
+                        self.shorten(a);
+                        self.shorten(b);
                     }
-                    if of.added {
-                        self.vars[w as usize].added = true;
-                        self.step(Step::Added(w, other.added));
-                    }
-                    false
+                    self.join(a, b, by, holes, &mut todo)
                 }
-                Type::Con(_) => {
-                    let number = b == INT || b == FLOAT || self.is_any(b);
-                    of.number && !number || of.added && !self.is_added(b) || self.occurs(a, b)
-                }
+                Join::Bind(v, to, by) => self.stands_for(v, to, by),
             };
-            if refused {
+            if !fits {
                 self.undo(mark);
                 return false;
             }
-            self.bind(v, b);
-            if of.by.is_none() && by.is_some() {
-                self.vars[v as usize].by = by;
-                self.step(Step::By(v, None));
+        }
+        true
+    }
+
+    /// Makes two types one but for what is still `todo` then. Nothing where they differ.
+    fn join(
+        &mut self,
+        a: Type,
+        b: Type,
+        by: Option<u32>,
+        holes: bool,
+        todo: &mut Vec<Join>,
+    ) -> bool {
+        let by = self.fixed_at(a).or(self.fixed_at(b)).or(by);
+        let (mut a, mut b) = (self.now(a), self.now(b));
+        if a == b || !holes && (a == ANY || b == ANY) {
+            return true;
+        }
+        for (one, other) in [(a, b), (b, a)] {
+            let is_there = self.shape(one) == Shape::Raster(Dimensions::Zero);
+            let is_another = match self.shape(other) {
+                Shape::Open | Shape::Raster(Dimensions::Zero) => false,
+                Shape::One | Shape::Raster(_) => other != ANY,
+            };
+            if is_there && is_another {
+                self.step(Step::Met(self.met));
+                self.times += 1;
+                self.met = self.times;
+                todo.push(Join::Both(self.args(one)[0], other, by));
+                return true;
             }
+        }
+        // The variable first; of two the one that a raster could be.
+        if let Type::Var(w) = b {
+            let is_better = match a {
+                Type::Con(_) => true,
+                Type::Var(v) => self.vars[w as usize]
+                    .texel
+                    .is_some_and(|texel| self.is_one(v) || self.now(texel) == a),
+            };
+            if is_better {
+                (a, b) = (b, a);
+            }
+        }
+        let Type::Var(v) = a else {
+            if a == ANY || b == ANY {
+                // What meets a hole nothing else fixes.
+                let open = self.open(if a == ANY { b } else { a });
+                let open = open.into_iter().rev();
+                todo.extend(open.map(|v| Join::Both(Type::Var(v), ANY, None)));
+                return true;
+            }
+            if self.name(a) != self.name(b) || self.args(a).len() != self.args(b).len() {
+                return false;
+            }
+            let pairs = self.args(a).iter().zip(self.args(b)).rev();
+            todo.extend(pairs.map(|(&a, &b)| Join::Both(a, b, None)));
+            return true;
+        };
+        if let Type::Var(w) = b
+            && self.vars[v as usize].number
+        {
+            // A step also where it changes nothing: this place, too, said what the variable is.
+            let before = std::mem::replace(&mut self.vars[w as usize].number, true);
+            self.step(Step::Number(w, before));
+        }
+        todo.push(Join::Bind(v, b, by));
+        match self.vars[v as usize].texel {
+            Some(texel) if self.now(texel) != b => self.join_texels(v, texel, b, by, todo),
+            _ => true,
+        }
+    }
+
+    /// A variable for a value that may be a raster becomes this type: their texels have one type, and what may be
+    /// no texture and no volume becomes none.
+    fn join_texels(
+        &mut self,
+        v: u32,
+        texel: Type,
+        to: Type,
+        by: Option<u32>,
+        todo: &mut Vec<Join>,
+    ) -> bool {
+        let near = self.vars[v as usize].near;
+        let other = match to {
+            Type::Var(w) if !self.is_one(w) => {
+                if near {
+                    let before = std::mem::replace(&mut self.vars[w as usize].near, true);
+                    self.step(Step::Near(w, before));
+                }
+                let other = self.vars[w as usize].texel;
+                match other {
+                    Some(other) => other,
+                    None if self.occurs(to, texel) => return false,
+                    None => {
+                        self.vars[w as usize].texel = Some(texel);
+                        self.step(Step::Texel(w, None));
+                        texel
+                    }
+                }
+            }
+            _ if near && self.has_sides(to) => return false,
+            _ => self.texel_of(to).unwrap_or(to),
+        };
+        todo.push(Join::Both(texel, other, by));
+        true
+    }
+
+    /// Lets a variable stand for another type, if one like that may.
+    fn stands_for(&mut self, v: u32, to: Type, by: Option<u32>) -> bool {
+        let of = self.vars[v as usize];
+        if let Type::Var(w) = to
+            && of.added
+        {
+            let before = std::mem::replace(&mut self.vars[w as usize].added, true);
+            self.step(Step::Added(w, before));
+        }
+        let is_refused = match to {
+            Type::Var(_) => false,
+            Type::Con(_) => {
+                let is_a_number = to == INT || to == FLOAT || to == ANY;
+                of.number && !is_a_number || of.added && !self.is_added(to)
+            }
+        };
+        if is_refused || self.occurs(Type::Var(v), to) {
+            return false;
+        }
+        self.bind(v, to);
+        if self.vars[v as usize].by.is_none() && by.is_some() {
+            self.vars[v as usize].by = by;
+            self.step(Step::By(v, None));
         }
         true
     }
@@ -667,7 +950,9 @@ impl Types {
     ) {
         self.end_skips(mark);
         for k in mark..self.trail.len() {
-            let v = self.trail[k].variable();
+            let Some(v) = self.trail[k].variable() else {
+                continue;
+            };
             self.places.push(Place {
                 code,
                 node,
@@ -685,8 +970,9 @@ impl Types {
         self.let_go = true;
         self.visited += self.trail.len();
         for k in 0..self.trail.len() {
-            let v = self.trail[k].variable();
-            if self.vars[v as usize].by == Some(by) {
+            if let Some(v) = self.trail[k].variable()
+                && self.vars[v as usize].by == Some(by)
+            {
                 self.bind(v, ANY);
             }
         }
@@ -706,18 +992,21 @@ impl Types {
             return ANY;
         }
         match self.now(t) {
-            Type::Var(v) => *copies.entry(v).or_insert_with(|| {
-                let Variable {
-                    line,
-                    number,
-                    added,
-                    ..
-                } = self.vars[v as usize];
-                let of = self.var(line);
+            Type::Var(v) => {
+                if let Some(&copy) = copies.get(&v) {
+                    return copy;
+                }
+                let of = self.vars[v as usize];
+                let copy = self.var(of.line);
                 let new = self.vars.last_mut().expect("just made");
-                (new.number, new.added) = (number, added);
-                of
-            }),
+                (new.number, new.added, new.near) = (of.number, of.added, of.near);
+                copies.insert(v, copy);
+                if let (Some(texel), Type::Var(new)) = (of.texel, copy) {
+                    let texel = self.copied_in(texel, copies, depth + 1);
+                    self.vars[new as usize].texel = Some(texel);
+                }
+                copy
+            }
             t @ Type::Con(_) => {
                 self.with_args(t, |types, arg| types.copied_in(arg, copies, depth + 1))
             }

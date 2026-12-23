@@ -10,7 +10,7 @@ use super::{Checker, Step};
 use crate::collection::Operation;
 use crate::effect::SIGNATURES;
 use crate::leaf;
-use crate::scope::{Declared, Given, Kinds, Role, Small, rates};
+use crate::scope::{self, Declared, Given, Kinds, Role, Small, rates};
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
 /// `64-collections`).
@@ -71,7 +71,6 @@ impl Checker<'_, '_> {
         let last = *body.last().expect("a body has an expression");
         let element = self.types.var(line);
         let out = self.types.left(line, Left::Waits);
-        self.types.unify(element, inner);
         self.soon(Later::Each {
             first: self.typ(pairs[0].1),
             inner,
@@ -89,7 +88,8 @@ impl Checker<'_, '_> {
     }
 
     /// What a `for-each` gives: `Unit` where its body does (EFFECT-05), else a collection of the kind of
-    /// the first one (EACH-03), and over a pool one whose elements are of a fixed size (COLL-15).
+    /// the first one (EACH-03), and over a pool one whose elements are of a fixed size (COLL-15). Over a pool on
+    /// the GPU the body is a GPU body, and a value there is its texel (GPU-79).
     pub(super) fn each(
         &mut self,
         first: Type,
@@ -99,17 +99,24 @@ impl Checker<'_, '_> {
         node: usize,
         last: usize,
     ) {
-        if self.types.now(inner) == UNIT {
+        let is_unit = self.types.now(inner) == UNIT;
+        let kind = self.types.name(first);
+        let is_a_pool = kind == Some(Name::Pool) && !is_unit;
+        let on_the_gpu = is_a_pool && self.is_on_the_gpu(self.first_of(node));
+        let inner = match on_the_gpu {
+            true => self.types.texel_view(inner),
+            false => inner,
+        };
+        self.types.unify(element, inner);
+        if is_unit {
             self.becomes(UNIT, out, node);
             return;
         }
-        let kind = self.types.name(first).filter(|_| !self.types.is_any(first));
         let of = match kind {
             Some(Name::Pool) => self.types.made(Name::Pool, &[element]),
             Some(Name::Events) => self.types.made(Name::Events, &[element]),
             // What a hole gives is a list.
-            None if self.types.is_any(first) => self.types.list(element),
-            Some(Name::List) => self.types.list(element),
+            Some(Name::Any | Name::List) => self.types.list(element),
             // It has its finding (COLL-61), and the result has no kind (TYPE-30).
             _ => {
                 self.give_up(&[out]);
@@ -117,8 +124,16 @@ impl Checker<'_, '_> {
             }
         };
         self.becomes(of, out, node);
-        if kind == Some(Name::Pool) {
-            self.fixed_size(inner, last);
+        if is_a_pool {
+            self.fixed_size(element, last, on_the_gpu);
+        }
+    }
+
+    /// The first collection of a `for-each`.
+    fn first_of(&self, each: usize) -> usize {
+        match &self.scoped.roles[each] {
+            Role::ForEach { pairs, .. } => pairs[0].1,
+            _ => unreachable!("a for-each"),
         }
     }
 
@@ -362,7 +377,7 @@ impl Checker<'_, '_> {
             };
             Ok(side == Some(Kinds::GPU_POOL))
         };
-        let small = Small::new(tree, scoped, &is_on_the_gpu);
+        let small = Small::new(tree, scoped, &self.places.bodies, &is_on_the_gpu);
         let (mut without, mut open) = (Vec::new(), Vec::new());
         for (each, role) in scoped.roles.iter().enumerate() {
             // What a part that is like a hole holds, the checker does not know (FIND-03).
@@ -411,10 +426,28 @@ impl Checker<'_, '_> {
         sides.all(|side| side == first).then_some(first)
     }
 
-    /// Whether the pool here lies on the GPU, as the text shows it or as all pools of the program do.
-    pub(super) fn lies_on_the_gpu(&self, pool: usize) -> Option<bool> {
-        let side = self.kinds[pool].only().or_else(|| self.side_of_all_pools());
-        side.map(|side| side == Kinds::GPU_POOL)
+    /// Whether the pool here lies on the GPU, as the text shows it or as all pools of the program do. Where
+    /// neither says it, the model stops.
+    pub(super) fn is_on_the_gpu(&mut self, pool: usize) -> bool {
+        if self.sides_of_pools.is_none() {
+            // A `for-each` that gives nothing gives no pool.
+            self.sides_of_pools = Some(scope::kinds(self.tree, self.scoped, |_| true));
+        }
+        let shown = self.sides_of_pools.as_ref().expect("just made")[pool].only();
+        let side = shown.or_else(|| self.side_of_all_pools());
+        if side.is_none() && self.makes_a_pool() {
+            self.leave_open(DOMAINS);
+        }
+        side == Some(Kinds::GPU_POOL)
+    }
+
+    fn makes_a_pool(&self) -> bool {
+        let is_one = |role: &Role| {
+            let is_a_wrong_one = |of: &Given| matches!(of, Given::Pool { .. });
+            matches!(role, Role::Pool { .. })
+                || matches!(role, Role::Miscalled { gives, .. } if is_a_wrong_one(gives))
+        };
+        self.scoped.roles.iter().any(is_one)
     }
 
     /// The length of each collection that is fixed before the program runs (COLL-66 to COLL-68).

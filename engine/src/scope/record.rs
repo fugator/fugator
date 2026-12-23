@@ -25,7 +25,9 @@ pub(crate) const KEYWORD_AS_VALUE: &str = "keyword as the value of a field";
 const DEEPEST: usize = 64;
 
 /// The heads of the types that hold a value of one other type, but for a list (TYPE-11).
-const HOLDERS: [&str; 5] = ["Events", "Option", "Curve", "Mesh", "Anim"];
+const HOLDERS: [&str; 8] = [
+    "Events", "Texture", "Volume", "GpuValue", "Option", "Curve", "Mesh", "Anim",
+];
 
 /// A record or an enum that the program defines. Its name holds in the whole program (REC-14).
 #[derive(Debug)]
@@ -76,7 +78,10 @@ impl Scoped {
             | Declared::Vector(_) => Equality::Has,
             Declared::Named(of) => self.equalities[*of],
             // IFACE-12, FN-27.
-            Declared::Unit | Declared::Function(_) | Declared::Events(_) => Equality::Lacks,
+            Declared::Unit
+            | Declared::Function(_)
+            | Declared::Events(_)
+            | Declared::Raster(..) => Equality::Lacks,
             // What `=` does at a type variable, NR-95 asks.
             Declared::Untyped | Declared::Variable(_) => Equality::Unknown,
             Declared::List(_) => Equality::OfTheLibrary,
