@@ -175,7 +175,8 @@ def eval_xfade(node, env, run):
             effects += len(run.effects) > before
     if effects and len(made) > 1:
         not_modelled('show-engine', f'eine Wirkung in einem Zweig des xfade in Zeile {node.line}, neben dem ein anderer läuft')
-    return OVER_TEXELS[0]([v for v, w in made], lambda values: mean(list(zip(values, [w for v, w in made]))), 'xfade')
+    weights = [w for v, w in made]
+    return mixed([v for v, w in made], lambda typ, values: mean(list(zip(values, weights)), typ, node, env, run), node, env, 'xfade')
 
 
 def weight_of(share):
@@ -871,4 +872,4 @@ Das Modell hält auch an, wo kein Hinweis an der Funktion hängt; hier stehen ei
 > [!missing] show-engine
 > Was W9 an NK gibt: Gewichte, die ein Enum-Control im Übergang liefert, die Schreibweise der Lesart als einfacher Wert, Wirkungen in zwei Zweigen, die zugleich laufen, das Gewicht im Zweig lesbar, die Schwelle für kleine Gewichte und die Spur einer Timeline auf Gewichten ([[FADE-07]], [[FADE-39]]). Dazu, was die Show mit `Send` an einen Eingang mit `:from` schickt ([[72-sources]]). Dort hält das Modell an.
 
-Was nach [[ADR-0070]] nicht in dieses Paket gehört, hält wie vorher an seinem Kasten: `Lerp` für Records (für Vektoren und `Color` rechnet es seit [[ADR-0088]], [[LIB-40]]), `derive Lerp`, der Verlauf des Gewichts und `:phase` an der Bibliothek (Kasten `library` in [[20-expressions]]), derselbe Operator mit Zustand in zwei Zweigen an `instances` ([[DEFOP-04]]), ein Fall ohne Zweig an `holes` ([[58-match]]) und ein `prev` über `tick-dt` an `time-values` ([[60-islands]]); `tick-dt` selbst ist seit [[ADR-0088]] eine `Duration` ([[TIME-04]]). Das Modell rechnet außerdem jede Bindung eines `let`, auch was vor einem `xfade` steht und nur ein Zweig liest, der nicht läuft; kern 7 Nr. 13 sagt dagegen: „Gerechnet wird nur, was in diesem Tick gebraucht wird“. Diese Lücke hat das Modell schon vor diesem Kapitel.
+Was nach [[ADR-0070]] nicht in dieses Paket gehört, hält wie vorher an seinem Kasten: der Verlauf des Gewichts und `:phase` an der Bibliothek (Kasten `library` in [[20-expressions]]), derselbe Operator mit Zustand in zwei Zweigen an `instances` ([[DEFOP-04]]), ein Fall ohne Zweig an `holes` ([[58-match]]) und ein `prev` über `tick-dt` an `time-values` ([[60-islands]]); `Lerp` rechnet für Vektoren und `Color` seit [[ADR-0088]] ([[LIB-40]]) und für Records seit [[ADR-0112]] ([[IFACE-28]]); `tick-dt` selbst ist seit [[ADR-0088]] eine `Duration` ([[TIME-04]]). Das Modell rechnet außerdem jede Bindung eines `let`, auch was vor einem `xfade` steht und nur ein Zweig liest, der nicht läuft; kern 7 Nr. 13 sagt dagegen: „Gerechnet wird nur, was in diesem Tick gebraucht wird“. Diese Lücke hat das Modell schon vor diesem Kapitel.
