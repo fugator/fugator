@@ -27,7 +27,7 @@ use super::instances::{TOP, Types};
 use super::literal::literal;
 use super::loops::{Fact, Making, OverNothing};
 use super::outside::Type;
-use super::{Task, Walk, operators, time};
+use super::{Task, Walk, collections, operators, time};
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Raster};
 use crate::identity::Maker;
@@ -41,8 +41,9 @@ use crate::reading::{Filter, Reading};
 use crate::scope::{Declared, Role, Target};
 
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a raster that arises
-/// there, a list or a function as the value so far of a loop, a list of lists, and a list with gaps
-/// beside another one.
+/// there; anything but numbers, `Bool`, keywords and what is made of them as the value so far of a loop,
+/// as in the elements of a list from outside, or as a time that a texel or a round computes; and a list
+/// with gaps beside another one.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// Stops at an operator or a call over a raster: what it gives arises in the GPU body.
@@ -65,6 +66,9 @@ const MOST_PARTS: usize = 1 << 18;
 /// How many steps a texel makes at most, those of a loop once for each round. No one can stop a GPU
 /// that computes; one that needs too long takes the whole computer with it.
 const MOST_MADE: u64 = 1 << 22;
+/// How many steps all texels of a tick make at most on a device: more than a tick has on the CPU
+/// ([`Walk::more_steps`]), since a GPU makes hundreds of them at once.
+const MOST_ON_THE_DEVICE: u64 = 1 << 36;
 pub(super) const STEPS: &str = "larger kernels than the engine counts";
 
 /// What a delegate becomes.
@@ -79,6 +83,8 @@ pub(super) struct Ready {
     pub(super) kernel: Kernel,
     pub(super) values: Vec<Scalar>,
     pub(super) rasters: Vec<Raster>,
+    /// How many steps a texel makes at most.
+    made: u64,
 }
 
 /// Where the code of a function stands.
@@ -173,6 +179,8 @@ pub(super) struct Round {
     pub(super) order: Vec<usize>,
     /// How often a texel makes them at most.
     pub(super) times: u64,
+    /// In how many loops it lies.
+    pub(super) depth: usize,
 }
 
 /// A node of a body.
@@ -247,6 +255,20 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         builder.ready(texel)
     }
 
+    /// Counts the steps that so many texels make on a device.
+    pub(super) fn more_on_the_device(
+        &mut self,
+        ready: &Ready,
+        texels: usize,
+    ) -> Result<(), &'static str> {
+        let more = ready.made.saturating_mul(texels as u64);
+        self.on_the_device = self.on_the_device.saturating_add(more);
+        match self.on_the_device > MOST_ON_THE_DEVICE {
+            true => Err(collections::STEPS),
+            false => Ok(()),
+        }
+    }
+
     /// A function that stands outside the delegate.
     pub(super) fn outside(&self, of: Function) -> Result<Callee, &'static str> {
         let callee = self.callee(&[of], &[true])?;
@@ -271,6 +293,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             rounds: vec![Round {
                 order: Vec::new(),
                 times: 1,
+                depth: 0,
             }],
             round: 0,
             making: BTreeMap::new(),
@@ -315,6 +338,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             kernel: Kernel { steps },
             values: self.outside,
             rasters: self.rasters,
+            made: self.made,
         })
     }
 
@@ -726,7 +750,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         what,
                         step: Some(self.push(Step::Literal(value))?),
                     },
-                    None => What::Same(Rc::new(literal.data)).into(),
+                    None => Held::the_same(literal.data),
                 }
             }
             Role::Operator(op) => {
@@ -867,12 +891,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let raster = self.given((body, *raster));
                 let size = match &raster.what {
                     What::Raster(number) => {
-                        What::Same(Rc::new(Data::Size(vec![self.raster_of(*number).size])))
+                        Held::the_same(Data::Size(vec![self.raster_of(*number).size]))
                     }
-                    What::Unknown => What::Unknown,
-                    _ => What::Other,
+                    What::Unknown => What::Unknown.into(),
+                    _ => What::Other.into(),
                 };
-                self.with(size.into(), raster.step)?
+                self.with(size, raster.step)?
             }
             Role::Rel(k) => self.size(body, &[*k])?,
             Role::Vox(sides) => self.size(body, sides)?,

@@ -107,6 +107,41 @@ fn a_raster_goes_up_once() {
     }
 }
 
+/// GPU-09: loops lie in one another as deep as a compiler of shaders goes; deeper ones stop before it
+/// gets them.
+#[test]
+fn a_shader_goes_as_deep_as_the_engine_counts() {
+    let recording = Recording::ticks(1);
+    let loops = |deep: usize| {
+        let begin = "(fold p.px.x (range 0) (fn [s i] (+ s ".repeat(deep);
+        format!(
+            "(generate (vox 2 1 1) (fn [p] {begin}1{}))",
+            ")))".repeat(deep)
+        )
+    };
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for (deep, stops) in [(1, false), (32, false), (33, true), (126, true)] {
+            let text = loops(deep);
+            let program = Program::new(&text);
+            match run_on(&program, &recording, &mut compared) {
+                Outcome::Stop { reason, .. } => {
+                    assert_eq!(reason, "larger kernels than the engine counts");
+                    assert!(stops, "{text}");
+                }
+                with => {
+                    assert_eq!(
+                        format!("{with:?}"),
+                        format!("{:?}", run(&program, &recording))
+                    );
+                    assert!(!stops, "{text}");
+                }
+            }
+        }
+        assert!(!compared.differs(), "{}", compared.counted());
+    }
+}
+
 /// GPU-09: a raster that the GPU cannot compute stops the program, and the CPU, which could, does
 /// not compute it instead.
 #[test]

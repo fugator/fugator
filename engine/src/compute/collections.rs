@@ -26,7 +26,7 @@ pub(super) const EXPRESSION: usize = 256;
 const MOST_ELEMENTS: usize = 1 << 24;
 
 /// The reasons to stop at more.
-const STEPS: &str = "more steps than the engine counts";
+pub(super) const STEPS: &str = "more steps than the engine counts";
 const ELEMENTS: &str = "more elements than the engine counts";
 
 /// An operation that calls a function, or a `for-each`, begun and not computed yet.

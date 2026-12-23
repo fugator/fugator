@@ -121,6 +121,11 @@ impl From<What> for Held {
 }
 
 impl Held {
+    /// A value that no kernel computes with and all texels have alike.
+    pub(super) fn the_same(data: Data) -> Held {
+        What::Same(Rc::new(data)).into()
+    }
+
     pub(super) fn of_step(step: usize) -> Held {
         Held {
             what: What::Value,
@@ -432,7 +437,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 What::Either(condition, Rc::new([a.clone(), b.clone()]))
             }
             (What::List(x), What::List(y)) => self.either_list(condition, x, y)?,
-            (What::Same(x), What::Same(y)) if equal(x, y) => a.what.clone(),
+            // Whether they are equal in this tick is no question here: the kernel would hang on it.
+            (What::Same(x), What::Same(y)) if Rc::ptr_eq(x, y) => a.what.clone(),
             _ if a.is_the_same() && b.is_the_same() => {
                 What::Either(condition, Rc::new([a.clone(), b.clone()]))
             }
@@ -497,8 +503,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let [a, b] = [a, b].map(|of| of.step.expect("a value has a step"));
                 self.push(Step::Call(Op::Equal, vec![a, b]))
             }
-            (What::Same(a), What::Same(b)) => {
-                let equal = self.outside(Scalar::Bool(a.equal(b, 1)[0]))?;
+            _ if a.is_the_same() && b.is_the_same() => {
+                let of = [a.clone(), b.clone()];
+                let equal =
+                    self.computed_before(&of, &mut |_, of| Ok(Data::Bool(of[0].equal(of[1], 1))))?;
                 self.number(&equal)
             }
             (What::Record(a), What::Record(b)) => self.all_equal(&a.fields, &b.fields),
@@ -552,12 +560,4 @@ impl<'t> Builder<'_, 't, '_, '_> {
 /// The number of a case, or of a keyword, as a kernel holds it.
 pub(super) fn number_of(of: usize) -> Scalar {
     Scalar::Int(i32::try_from(of).expect("a program has fewer nodes than an Int counts"))
-}
-
-/// Whether two values that are the same in all texels are equal. A program compares no sizes.
-fn equal(a: &Data, b: &Data) -> bool {
-    match (a, b) {
-        (Data::Size(a), Data::Size(b)) => a == b,
-        _ => a.equal(b, 1)[0],
-    }
 }

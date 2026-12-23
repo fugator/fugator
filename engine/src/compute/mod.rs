@@ -187,6 +187,8 @@ struct Walk<'t, 'a, 'r> {
     /// How many steps it has made, and how many elements of lists.
     steps: u64,
     elements: usize,
+    /// How many steps the texels that a device computes make at most.
+    on_the_device: u64,
     /// How many texels its rasters have together, with those that are gone by now.
     texels: usize,
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
@@ -242,6 +244,7 @@ pub(crate) fn tick(
         asked: false,
         steps: 0,
         elements: 0,
+        on_the_device: 0,
         texels: 0,
         aggregates: RefCell::default(),
     };

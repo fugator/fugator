@@ -166,20 +166,33 @@ operation, so that the comparison with the CPU sees every number on the way. A l
 kernel, and no list in the body lies in memory: each round computes the element that it comes to
 (`src/compute/loops.rs`). Values from outside,
 aggregates among them, are computed before and given to the kernel, and so are the lists and rasters
-that it reads or is lifted over (GPU-11, GPU-13), the length of a list and the case of a value of an
-enum. So the kernel stays the same from tick to tick while the program does; only a `prev` in the
+that it reads or is lifted over (GPU-11, GPU-13), the length of a list, the case of a value of an
+enum with what stands for the payloads of the others, and what comes of a time. So the kernel stays
+the same from tick to tick while the program does; only a `prev` in the
 delegate, which gives its start value in the first tick (PREV-06), makes a second one, which a device
 has to compile. Nothing falls back to the CPU in silence (GPU-09). With a device the engine stops where
 without one it computes:
 
 - for `GPU body without a kernel` (#394) at a raster that arises in a GPU body, as in
   `(texel (generate …) p.px)` or `(sum (+ r 1.0))` in a delegate, where the CPU computes one for each
-  texel; at a list or a function as the value so far of a loop; at a list of lists; and at a list with
-  gaps, which a `filter` leaves, beside another one;
+  texel; at a list, a raster, a time or a function as the value so far of a loop; at a list from
+  outside whose elements hold more than numbers, `Bool` and keywords, such as rasters, lists, times or
+  records with a text; at a time that a texel or a round computes; and at a list with gaps, which a
+  `filter` leaves, beside another one;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
   bodies of calls, so also where a `defop` calls itself, which a delegate reaches only through a name
-  outside it (#449), and where a texel makes more than 4 194 304 steps, those of a loop once for each
-  round, as no one can stop a GPU that computes;
+  outside it (#449), at more than 32 loops in one another, at values from outside whose types have too
+  many parts, and where a texel makes more than 4 194 304 steps, those of a loop once for each round,
+  as no one can stop a GPU that computes;
+- for `more steps than the engine counts` where all texels of a tick together can make more than
+  68 719 476 736 of these steps. That is more than a tick has on the CPU, which therefore stops at
+  programs that a device computes, also for `more elements than the engine counts`; what compares them
+  is the same kernel over fewer texels;
+- for `non-finite` in place of `types of rasters` at a `sum` over nothing of which no one knows
+  whether it is `0` or `0.0` (#361): a kernel says there what it says of a number that is not finite;
+- for `NR-68` at a `cycle` over a length that the body computes of a time in the payload of a case, where
+  a value from outside has another case in this tick: the kernel stays the same, so the CPU computes
+  with a time of no meaning there, and `(cycle now (- d d))` has no answer;
 - for `larger sizes than the engine counts` also at a raster that the device does not take, and where
   it takes each raster that one kernel gets, but not all of them in one buffer (`gpu/README.md`);
 - for any reason to stop, such as `non-finite` or `depth`, in what a name from outside stands for that
@@ -470,8 +483,8 @@ src/library.rs        the names of the library over single numbers and Bool, and
 src/check/            the checker of types, and all findings together
 src/column.rs         columns of values with their masks
 src/compute/          one tick: a column for each expression, the instances of the calls and their
-                      cells; and in kernel.rs, loops.rs, made.rs and outside.rs what computes on the
-                      GPU as a kernel
+                      cells; and in kernel.rs, held.rs, loops.rs, outside.rs and same.rs what computes
+                      on the GPU as a kernel
 src/kernel.rs         a kernel, and what a device has to do that computes one
 src/reading.rs        which texels a `texel` or a `sample` reads, and how they are mixed
 src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one

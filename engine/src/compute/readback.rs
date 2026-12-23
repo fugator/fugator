@@ -2,25 +2,37 @@
 //! until there is one (GPU-53, GPU-55, GPU-57, GPU-59). No tick waits for a device here: the value is
 //! there when its time has come, so no deadline is missed (GPU-50).
 
+use std::collections::BTreeMap;
+
 use super::cells::Key;
 use super::{Task, Walk};
 use crate::column::Column;
 use crate::scope::{RASTER_TYPES, Target};
+
+/// As how many elements of lists a tick counts each value that a `readback` holds: it is a column of
+/// its own.
+const VALUE: usize = 16;
 
 /// What a `readback` holds between two ticks beside the cell of what it reads.
 #[derive(Default)]
 pub(super) struct Held {
     /// Its start value, computed in the first tick of its context (GPU-59).
     pub(super) start: Option<Column>,
-    /// What it read two ticks ago, then what it read three ticks ago, and so on.
-    pub(super) older: Vec<Option<Column>>,
+    /// What it read in the ticks before the last one, in a circle: with each tick the newest of them
+    /// takes the place of the one that comes back. So a tick writes one of them, however many it holds.
+    older: Vec<Option<Column>>,
+    /// The place in the circle whose value comes back next, in each lane.
+    next: Vec<usize>,
 }
 
 /// What a tick writes there.
 pub(super) struct Written {
     place: Key,
     start: Column,
-    older: Vec<Option<Column>>,
+    /// For each place in the circle that is next in some lanes these, with what they get.
+    older: Vec<(usize, Vec<bool>, Option<Column>)>,
+    /// How many places the circle has.
+    places: usize,
 }
 
 impl Held {
@@ -29,14 +41,27 @@ impl Held {
     }
 
     /// Takes over what a tick wrote.
-    fn keep(&mut self, start: Column, older: Vec<Option<Column>>) {
+    fn keep(
+        &mut self,
+        start: Column,
+        older: Vec<(usize, Vec<bool>, Option<Column>)>,
+        places: usize,
+    ) {
         Column::keep(&mut self.start, start);
-        if self.older.len() < older.len() {
-            self.older.resize_with(older.len(), || None);
-        }
-        for (held, new) in self.older.iter_mut().zip(older) {
+        for (place, lanes, new) in older {
+            if self.older.len() <= place {
+                self.older.resize_with(place + 1, || None);
+            }
+            let held = &mut self.older[place];
+            for (active, &goes) in held.iter_mut().flat_map(|of| &mut of.active).zip(&lanes) {
+                *active &= !goes;
+            }
             if let Some(new) = new {
                 Column::keep(held, new);
+            }
+            self.next.resize(self.next.len().max(lanes.len()), 0);
+            for (next, _) in self.next.iter_mut().zip(lanes).filter(|(_, goes)| *goes) {
+                *next = (place + 1) % places;
             }
         }
     }
@@ -98,26 +123,42 @@ impl Walk<'_, '_, '_> {
             Some(held) => Column::select(&held.active, Some(held), start, active),
             None => start.expect("computed before").clone(),
         };
-        // What it read one tick ago, then two ticks ago, and so on.
-        let mut ago = vec![read];
-        ago.extend(held.into_iter().flat_map(|held| held.older.iter().cloned()));
-        let value = ago.get(delay - 1).cloned().flatten();
-        // Each is a tick older with the next one.
-        ago.truncate(delay - 1);
-        self.more_steps(ago.len() * active.len())?;
-        for column in ago.iter_mut().flatten() {
-            for (of, &active) in column.active.iter_mut().zip(active) {
-                *of &= active;
+        // The value of the last tick is in the cell of what it reads, and those before it here.
+        let places = delay - 1;
+        let mut lanes_of: BTreeMap<usize, Vec<bool>> = BTreeMap::new();
+        if places > 0 {
+            for lane in (0..active.len()).filter(|&lane| active[lane]) {
+                let next = held.and_then(|held| held.next.get(lane));
+                let lanes = lanes_of.entry(next.copied().unwrap_or(0));
+                lanes.or_insert_with(|| vec![false; active.len()])[lane] = true;
             }
         }
-        let given = match value {
-            Some(value) => Column::select(&value.active, Some(&value), Some(&start), active),
-            None => start.clone(),
+        // `a` in these lanes, where it has a value there, else `b`.
+        let first = |a: Option<&Column>, lanes: &[bool], b: &Column| match a {
+            Some(a) => Column::select(&only(&a.active, lanes), Some(a), Some(b), active),
+            None => b.clone(),
         };
+        let mut given = start.clone();
+        if places == 0 {
+            given = first(read.as_ref(), active, &given);
+        }
+        let mut older = Vec::new();
+        for (place, lanes) in lanes_of {
+            let comes = held.and_then(|held| held.older.get(place)?.as_ref());
+            given = first(comes, &lanes, &given);
+            let goes = read.clone().map(|mut read| {
+                read.active = only(&read.active, &lanes);
+                read
+            });
+            older.push((place, lanes, goes));
+        }
+        self.more_steps((1 + older.len()) * active.len())?;
+        self.more_elements(places.saturating_mul(VALUE * active.len()))?;
         self.read_back.push(Written {
             place: at,
             start,
-            older: ago,
+            older,
+            places,
         });
         Ok(given)
     }
@@ -128,12 +169,19 @@ impl Walk<'_, '_, '_> {
             place,
             start,
             older,
+            places,
         } in std::mem::take(&mut self.read_back)
         {
             let held = self.cells.readbacks.entry(place).or_default();
-            held.keep(start, older);
+            held.keep(start, older, places);
         }
     }
+}
+
+/// The lanes of `active` that are some of `lanes`; one that has just come is none of them.
+fn only(active: &[bool], lanes: &[bool]) -> Vec<bool> {
+    let lanes = lanes.iter().chain(std::iter::repeat(&false));
+    active.iter().zip(lanes).map(|(&a, &b)| a && b).collect()
 }
 
 /// The lanes of `active` that are none of `held`.

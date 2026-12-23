@@ -274,6 +274,8 @@ impl<'t> Walk<'t, '_, '_> {
         ready: &Ready,
         size: Extent,
     ) -> Result<Raster, &'static str> {
+        // They are counted already.
+        self.more_on_the_device(ready, size.texels() as usize)?;
         let rasters = ready.rasters.iter().map(|of| kernel::Raster {
             sides: of.size.sides(),
             texels: of.texels.slice(),

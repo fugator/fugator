@@ -112,7 +112,7 @@ fn compare(programs: &[Case]) -> Result<bool, String> {
         let gpu = gpu.map_err(|error| format!("a GPU gives no device: {error:?}"))?;
         println!("{}", gpu.name());
         let mut compared = Compared::on(gpu);
-        let (mut reached, mut differ, mut lacking) = (0, 0, 0);
+        let (mut reached, mut differ, mut lacking, mut alike) = (0, 0, 0, 0);
         // The reasons that keep a program from the GPU, the engine's own and those of the GPU.
         let mut stops: [BTreeMap<String, usize>; 2] = Default::default();
         for (case, on_the_cpu) in &computed {
@@ -121,13 +121,14 @@ fn compare(programs: &[Case]) -> Result<bool, String> {
             let has_raster = compared.rasters > before.0;
             reached += usize::from(has_raster);
             // By what is shown, so that 0.0 and -0.0 are two.
-            let mut same = format!("{outcome:?}") == format!("{on_the_cpu:?}")
-                || match (on_the_cpu, &outcome) {
-                    (Outcome::Stop { reason: cpu, .. }, Outcome::Stop { reason: gpu, .. }) => {
-                        (&**cpu, &**gpu) == ALIKE
-                    }
-                    _ => false,
-                };
+            let mut same = format!("{outcome:?}") == format!("{on_the_cpu:?}");
+            if let (Outcome::Stop { reason: cpu, .. }, Outcome::Stop { reason: gpu, .. }) =
+                (on_the_cpu, &outcome)
+                && (&**cpu, &**gpu) == ALIKE
+            {
+                alike += 1;
+                same = true;
+            }
             if let Outcome::Stop { reason, .. } = outcome
                 && (!same || !has_raster)
             {
@@ -158,6 +159,10 @@ fn compare(programs: &[Case]) -> Result<bool, String> {
                 println!("  {count} stop {whose}: {reason}");
             }
         }
+        println!(
+            "  {alike} programs stop for `{}` on the CPU and for `{}` with the GPU",
+            ALIKE.0, ALIKE.1
+        );
         println!("  {differ} programs differ, {lacking} lack a part of the GPU");
         println!("  {}", compared.counted());
         ok &= reached > 0 && (differ == 0 || !compared.gpu().is_software());

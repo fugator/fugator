@@ -268,3 +268,8 @@
 ["(let [m (fn [k l] (= k l)) r 1.5] (fold r [_] m))", "the same through a fold (#447)"]
 ["(let [m (fn [k] (* k 2)) r true] (if true (m r) _))", "the value of the call beside an unknown one (#447)"]
 ["(let [q (fn [j] (fold (reset-when j 1) j (fn [a x] a)))] (q _))", "an unknown part as the condition of a reset-when and as a collection (#373)"]
+["(let [g (generate (vox 2 1 1) (fn [p] 0.5)) f (fold 1.0 (range 3) (fn [a i] (readback (sum g) 0.0)))]\n  (generate (vox 2 1 1) (fn [p] f)))", "a readback in a fn, named beside a GPU body that reads its value: the model has a finding (#449)"]
+["(readback (sum (generate (vox 2 1 1) (fn [p] 0.5))) (sum (for-each [x [3.25]] x)))", "a readback whose start value is a Float that a for-each gives: the model has a finding (#361)"]
+["(readback (sum (generate (vox 2 1 1) (fn [p] 0.5))) (min-of (for-each [x [3.25]] x) :else 1.0))", "the same with another aggregate, where the model has none (#361)"]
+["(let [t (+ (prev t 0) 1) s (* t (sum (generate (vox 2 1 1) (fn [p] (+ t p.px.x)))))]\n  (for-each [k (if (= (mod t 3) 0) [1 2] (if (= (mod t 3) 1) [5 2 1 4] [4])) :key k] (+ k (readback s (* t 100) :delay 3))))", "a readback over some ticks in elements that come and go (GPU-57)"]
+["(defenum E (N) (T Duration))\n(let [t (+ (prev t 0) 1) v (if (< t 2) (N) (T (seconds t)))]\n  (generate (vox 2 1 1) (fn [p] (match v ((N) 1.0) ((T d) (hash-float d now p.px.x))))))", "a time in a case that a value from outside has only later, and its hash in a GPU body"]

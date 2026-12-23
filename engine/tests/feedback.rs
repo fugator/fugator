@@ -8,11 +8,15 @@ use fugator::{Outcome, Program, Recording, Size, Texels, Value, run};
 const TICKS: usize = 6;
 
 fn answer(text: &str) -> Outcome {
+    answer_after(text, TICKS)
+}
+
+fn answer_after(text: &str, ticks: usize) -> Outcome {
     let program = Program {
         text,
         size: Size::Of(4, 2),
     };
-    run(&program, &Recording::ticks(TICKS))
+    run(&program, &Recording::ticks(ticks))
 }
 
 /// The value of each tick.
@@ -176,6 +180,55 @@ fn a_readback_gives_what_was_there_some_ticks_before() {
                 None => assert_eq!(*value, start, "{words}"),
             }
         }
+    }
+}
+
+/// GPU-57: also where its place comes and goes, a `readback` over `k` ticks gives what `k` of `prev`
+/// give, each around the one before, over the same number computed on the CPU.
+#[test]
+fn a_readback_over_some_ticks_is_as_many_prevs() {
+    let list = "(if (= (mod t 3) 0) [1 2] (if (= (mod t 3) 1) [5 2 1 4] [4]))";
+    for place in [
+        "_",
+        &format!("(for-each [k {list} :key k] (+ k _))"),
+        &format!("(for-each [k {list} :key (mod (+ k t) 7)] _)"),
+        "(for-each [k [0 1 2 3] :key k] (if (< (mod (+ t k) 3) 2) _ 7))",
+        "(for-each [k [0 1 2] :key k] (reset-when (= (mod t 5) k) _))",
+        "(every-when (< (mod t 3) 2) _)",
+    ] {
+        let program = |number: &str, state: &str| {
+            let state = place.replace('_', state);
+            format!("(let [t (+ (prev t 0) 1) s (* t {number})] {state})")
+        };
+        for delay in 1..6 {
+            let of_the_gpu = "(sum (generate (vox 2 1 1) (fn [p] (+ t p.px.x))))";
+            let read = format!("(readback s (* t 100) :delay {delay})");
+            let prevs = (0..delay).fold("s".to_string(), |of, _| format!("(prev {of} (* t 100))"));
+            let both = [program(of_the_gpu, &read), program("(+ t (+ t 1))", &prevs)];
+            // Their warnings are not the same.
+            let [read, prevs] = both.map(|text| match answer_after(&text, 17) {
+                Outcome::Values { ticks, .. } => format!("{ticks:?}"),
+                outcome => panic!("{text}: {outcome:?}"),
+            });
+            assert_eq!(read, prevs, "{place}, {delay}");
+        }
+    }
+}
+
+/// A `readback` over many ticks costs each of them no more than one over few, and one over more than a
+/// computer holds stops.
+#[test]
+fn a_readback_over_many_ticks_ends() {
+    let program = |delay: usize| {
+        format!(
+            "(let [s (sum (generate (vox 2 1 1) (fn [p] p.px.x)))] (readback s 7 :delay {delay}))"
+        )
+    };
+    let outcome = answer_after(&program(1_000_000), 20_000);
+    assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+    match answer_after(&program(100_000_000), 1) {
+        Outcome::Stop { reason, .. } => assert_eq!(reason, "more elements than the engine counts"),
+        outcome => panic!("{outcome:?}"),
     }
 }
 

@@ -143,7 +143,22 @@ impl Builder<'_, '_, '_, '_> {
         match &value.what {
             // An enum without a payload is the number of its case.
             What::Case(of) => self.push(Step::Hash(hash, of.case)),
-            What::Same(of) => self.mixed_with(hash, &of.value(0)),
+            // Of the two that a texel chooses between, each.
+            What::Either(condition, two) => {
+                self.more_parts(1)?;
+                let [a, b] = [&two[0], &two[1]].map(|of| self.mixed(hash, of));
+                self.push(Step::If(*condition, a?, b?))
+            }
+            // A time. It is another one in the next tick, and the kernel the same.
+            What::Same(of) => {
+                let mut hash = hash;
+                for word in words(&of.value(0)) {
+                    let word = self.outside(Scalar::Int(word))?;
+                    let word = self.number(&word)?;
+                    hash = self.push(Step::Hash(hash, word))?;
+                }
+                Ok(hash)
+            }
             What::Keyword => {
                 let word = value.step.expect("a value has a step");
                 // One of those that stand in the text.
@@ -157,7 +172,7 @@ impl Builder<'_, '_, '_, '_> {
                     if !all.insert(text) {
                         continue;
                     }
-                    let here = self.mixed_with(hash, &Value::Keyword(text.into()))?;
+                    let here = self.mixed_with(hash, text)?;
                     mixed = Some(match mixed {
                         None => here,
                         Some(others) => {
@@ -178,14 +193,20 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
-    fn mixed_with(&mut self, hash: usize, value: &Value) -> Result<usize, &'static str> {
-        let mut words = Vec::new();
-        words_of(value, &mut |word| words.push(word));
+    /// The same after a keyword that stands in the text.
+    fn mixed_with(&mut self, hash: usize, text: &str) -> Result<usize, &'static str> {
         let mut hash = hash;
-        for word in words {
-            let word = self.push(Step::Literal(Scalar::Int(word.cast_signed())))?;
+        for word in words(&Value::Keyword(text.into())) {
+            let word = self.push(Step::Literal(Scalar::Int(word)))?;
             hash = self.push(Step::Hash(hash, word))?;
         }
         Ok(hash)
     }
+}
+
+/// The words of a value that `hash` mixes, as a kernel holds them.
+fn words(value: &Value) -> Vec<i32> {
+    let mut words = Vec::new();
+    words_of(value, &mut |word| words.push(word.cast_signed()));
+    words
 }

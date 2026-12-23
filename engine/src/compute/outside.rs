@@ -18,6 +18,7 @@ use super::kernel::{Builder, STEPS};
 use super::loops;
 use crate::check::FromOutside;
 use crate::column::{Data, Extent, Lists, Names, Raster};
+use crate::identity::Id;
 use crate::kernel::{Read, Scalar, Step};
 use crate::leaf::{self, Kind};
 use crate::library::Vector;
@@ -37,6 +38,9 @@ pub(super) enum Type<'t> {
     /// A list of vectors.
     Vectors(Vector),
 }
+
+/// The payload of a case: its number, its parts and their types.
+type Payload<'t> = (usize, Vec<Data>, &'t [Declared]);
 
 impl<'t> Type<'t> {
     fn one_of(these: &'t [Declared], k: usize) -> Type<'t> {
@@ -96,7 +100,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let number = self.outside(number_of(cases[0]))?;
                 let number = self.number(&number)?;
                 let mut payloads = Vec::new();
-                for (number, there, types) in self.payloads_of(data, cases, of) {
+                for (number, there, types) in self.payloads_of(data, cases, of)? {
                     let mut payload = Vec::new();
                     for (k, part) in there.iter().enumerate() {
                         payload.push(self.held_outside(part, 0, Type::one_of(types, k))?);
@@ -105,7 +109,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 }
                 self.case(number, payloads)?
             }
-            _ => What::Same(Rc::new(data.pick(&[lane]))).into(),
+            _ => Held::the_same(data.pick(&[lane])),
         })
     }
 
@@ -149,7 +153,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let of = match length {
             // A raster has a texel, though no round reads it.
             0 => match element {
-                Type::Of(of) => self.anything(of, 1, 0),
+                Type::Of(of) => self.anything(of, 0)?,
                 Type::Vector(of) => Some(any_vector(of)),
                 _ => None,
             },
@@ -194,7 +198,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 });
                 let numbers = self.row(Data::Int(numbers.collect()))?;
                 let mut payloads = Vec::new();
-                for (number, payload, types) in self.payloads_of(data, cases, of) {
+                for (number, payload, types) in self.payloads_of(data, cases, of)? {
                     match self.shapes_of(&payload, types)? {
                         Some(payload) => payloads.push((number, payload)),
                         None if cases.contains(&number) => return Ok(None),
@@ -297,13 +301,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// The payloads of an enum in the order of its cases, each with the types of its parts: of those
-    /// that lanes of it have, and where its type says them, of the others, too.
+    /// that lanes of it have, and where its type says them, of the others, too, with one lane.
     fn payloads_of(
-        &self,
+        &mut self,
         data: &Data,
         there: &[usize],
         of: Type<'t>,
-    ) -> Vec<(usize, Vec<Data>, &'t [Declared])> {
+    ) -> Result<Vec<Payload<'t>>, &'static str> {
         let cases = match of {
             Type::Of(&Declared::Named(of)) => match &self.walk.scoped.types[of].parts {
                 Parts::Enum(cases) => &cases[..],
@@ -319,52 +323,80 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 payloads.push((number, data.payload(number).1.to_vec(), types));
                 continue;
             }
-            let anything = types.iter().map(|of| self.anything(of, data.len(), 1));
-            if let Some(payload) = anything.collect::<Option<Vec<Data>>>()
-                && number < cases.len()
+            if number < cases.len()
+                && let Some(payload) = self.all_of_anything(types, 1)?
             {
                 payloads.push((number, payload, types));
             }
         }
-        payloads
+        Ok(payloads)
     }
 
-    /// Any value of this type in so many lanes, for a place where no one reads it. None where a kernel
-    /// does not compute with such a value, or where the type holds itself.
-    fn anything(&self, of: &Declared, lanes: usize, depth: usize) -> Option<Data> {
+    /// Any value of this type, for a place where no one reads it, as a column of one lane. None for a
+    /// function, and where the type holds itself.
+    fn anything(&mut self, of: &Declared, depth: usize) -> Result<Option<Data>, &'static str> {
+        // Asked before the value is there: types of types multiply.
+        self.more_parts(1)?;
         if depth > DEEPEST {
-            return None;
+            return Ok(None);
         }
-        let all = |of: &[Declared]| -> Option<Vec<Data>> {
-            let each = of.iter().map(|of| self.anything(of, lanes, depth + 1));
-            each.collect()
-        };
-        Some(match of {
-            Declared::Int => Data::Int(vec![0; lanes]),
-            Declared::Float => Data::Float(vec![0.0; lanes]),
-            Declared::Bool => Data::Bool(vec![false; lanes]),
+        Ok(Some(match of {
+            Declared::Int => Data::Int(vec![0]),
+            Declared::Float => Data::Float(vec![0.0]),
+            Declared::Bool => Data::Bool(vec![false]),
+            Declared::String => Data::String(vec!["".into()]),
+            Declared::Unit => Data::Unit(vec![()]),
+            Declared::ShowTime => Data::ShowTime(vec![0]),
+            // The CPU computes with it; there is no `cycle` over a length of 0.
+            Declared::Duration => Data::Duration(vec![1]),
+            Declared::Id => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
                 let mut nodes = self.walk.tree.nodes().iter();
                 let word = nodes.find_map(|node| match &node.item {
                     Item::Leaf(text) if leaf::kind(text) == Kind::Keyword => Some(*text),
                     _ => None,
-                })?;
-                Data::Keyword(vec![word.into(); lanes])
-            }
-            Declared::List(element) => {
-                let of = Rc::new(self.anything(element, 1, depth + 1)?);
-                let spans = vec![(0, 0); lanes];
-                Data::List(Lists { spans, of })
-            }
-            &Declared::Named(of) => {
-                let of = &self.walk.scoped.types[of];
-                match &of.parts {
-                    Parts::Record(fields) => Data::record(&of.names, all(fields)?, lanes),
-                    Parts::Enum(cases) => Data::case(&of.names, 0, all(cases.first()?)?, lanes),
+                });
+                match word {
+                    Some(word) => Data::Keyword(vec![word.into()]),
+                    None => return Ok(None),
                 }
             }
-            _ => return None,
-        })
+            Declared::List(element) => match self.anything(element, depth + 1)? {
+                Some(of) => Data::List(Lists {
+                    spans: vec![(0, 0)],
+                    of: Rc::new(of),
+                }),
+                None => return Ok(None),
+            },
+            &Declared::Named(of) => {
+                let of = &self.walk.scoped.types[of];
+                let parts = match &of.parts {
+                    Parts::Record(fields) => &fields[..],
+                    Parts::Enum(cases) => match cases.first() {
+                        Some(first) => first,
+                        None => return Ok(None),
+                    },
+                };
+                let Some(parts) = self.all_of_anything(parts, depth + 1)? else {
+                    return Ok(None);
+                };
+                match &of.parts {
+                    Parts::Record(_) => Data::record(&of.names, parts, 1),
+                    Parts::Enum(_) => Data::case(&of.names, 0, parts, 1),
+                }
+            }
+            Declared::Function(_) | Declared::Variable(_) | Declared::Untyped => return Ok(None),
+        }))
+    }
+
+    fn all_of_anything(
+        &mut self,
+        of: &[Declared],
+        depth: usize,
+    ) -> Result<Option<Vec<Data>>, &'static str> {
+        let each = of.iter().map(|of| self.anything(of, depth).transpose());
+        let each: Option<Result<Vec<Data>, _>> = each.collect();
+        each.transpose()
     }
 }
 

@@ -118,6 +118,25 @@ fn what_first_comes_up_later_has_the_kernel_of_the_first_tick() {
             "(if (< t 4) (list R) (if (< t 6) [(R :e (N) :n t)] [(R :e (N) :n t) (R :e (A 0.5) :n 2)]))",
             "(fold 0.0 (bounded v 3) (fn [s r] (+ s (match r.e ((N) (float r.n)) ((A x) x)))))",
         ),
+        // What no kernel computes with, in a case that is not there yet.
+        (
+            "(defenum E (N) (T Duration) (S String Float) (P ShowTime))",
+            "(if (< t 3) (N) (if (< t 5) (T (seconds 2)) (if (< t 7) (S \"abc\" 0.5) (P now))))",
+            "(match v ((N) 1.0) ((T d) (* p.uvw.x (cycle now d))) ((S w x) x) ((P s) (seconds s)))",
+        ),
+        // The words of a time.
+        (
+            "",
+            "(seconds t)",
+            "(+ (hash-float now p.px.x) (hash-float 3 v tick-dt p.px.x :word))",
+        ),
+        // Two times that are equal in some ticks.
+        (
+            "",
+            "(if (< t 4) now (+ now (seconds 1)))",
+            "(let [s (if (< p.px.x 1) now v)]
+               (+ (seconds s) (hash-float s) (if (= s now) 1.0 0.0)))",
+        ),
     ] {
         let text = format!(
             "{types} (let [t (+ (prev t 0) 1) v {value}] (generate (vox 2 1 1) (fn [p] {body})))"
@@ -213,6 +232,54 @@ fn a_kernel_does_not_grow_without_end() {
         }
     }
     assert!(computed > 6, "the small ones have a kernel: {computed}");
+}
+
+/// GPU-09: a kernel is not begun that would keep a GPU busy without end, that lies deeper than its
+/// compiler goes, or that takes more memory for what is not there than there is.
+#[test]
+fn a_kernel_has_limits() {
+    let loops = |deep: usize, rounds: usize| {
+        let begin = format!("(fold 0 (range {rounds}) (fn [s i] (+ s ").repeat(deep);
+        format!(
+            "(generate (vox 2 1 1) (fn [p] {begin}1{}))",
+            ")))".repeat(deep)
+        )
+    };
+    let fields = |of: &str| -> String { (0..15).map(|k| format!(" (f{k} {of})")).collect() };
+    let records = (1..7).map(|k| {
+        let fields = fields(&format!("R{}", k - 1));
+        format!("(defrecord R{k}{fields})\n")
+    });
+    let records: String = records.collect();
+    let absent = format!(
+        "(defrecord R0{})\n{records}(defenum E (N) (A R6))
+         (let [v (N)] (generate (vox 2 1 1) (fn [p] (match v ((N) 1) ((A r) r.f0.f0.f0.f0.f0.f0.f0)))))",
+        fields("Int")
+    );
+    let many = |sides: &str, rounds: usize| {
+        format!("(generate (vox {sides}) (fn [p] (fold 0 (range {rounds}) (fn [s i] (+ s i)))))")
+    };
+    let kernels = "larger kernels than the engine counts";
+    let steps = "more steps than the engine counts";
+    for (text, stops) in [
+        (loops(20, 0), None),
+        (loops(126, 0), Some(kernels)),
+        (loops(5, 3), None),
+        (loops(40, 1), Some(kernels)),
+        (absent, Some(kernels)),
+        (many("2 2 1", 3000), None),
+        (many("4096 4096 1", 300_000), Some(steps)),
+        (many("2 1 1", 3_000_000), Some(kernels)),
+    ] {
+        let program = Program::new(&text);
+        let mut device = StepByStep::default();
+        match (run_on(&program, &Recording::ticks(1), &mut device), stops) {
+            (Outcome::Stop { reason, .. }, Some(stops)) => assert_eq!(reason, stops, "{text}"),
+            (Outcome::Values { .. }, None) => {}
+            (other, _) => panic!("{text}: {other:?}"),
+        }
+        assert_eq!(device.kernels.is_empty(), stops.is_some(), "{text}");
+    }
 }
 
 /// GPU-09: what has no kernel stops with a reason, and the CPU does not compute it instead. The

@@ -14,13 +14,17 @@
 use std::rc::Rc;
 
 use super::held::{Held, What};
-use super::kernel::{At, Builder, Callee, NO_KERNEL, Round};
+use super::kernel::{At, Builder, Callee, NO_KERNEL, Round, STEPS};
 use super::outside::Shape;
 use crate::collection::Operation;
 use crate::column::Data;
 use crate::kernel::{Field, Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
+
+/// In how many loops a step lies at most. The language of the shaders has room for some hundred blocks
+/// in one another. Where each loop makes a round, [`super::kernel::MOST_MADE`] ends it before.
+const DEEPEST: usize = 32;
 
 /// What is known of the value of a step.
 #[derive(Clone, Copy)]
@@ -501,11 +505,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
             ever = ever.zip(always).map(|(a, b)| a.max(b));
         }
         let (around, made) = (self.round, self.made);
+        let depth = self.rounds[around].depth + 1;
+        if depth > DEEPEST {
+            return Err(STEPS);
+        }
         // It asks once more than it makes rounds.
         let times = self.rounds[around].times.saturating_mul(rounds + 1);
         self.rounds.push(Round {
             order: Vec::new(),
             times,
+            depth,
         });
         // It stands in the order once its round does.
         let begin = self.push(Step::Loop(Vec::new()))?;

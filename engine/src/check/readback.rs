@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use super::types::{Number, Type};
 use super::{Checker, Given, Node};
-use crate::scope::{Dimensions, Role, Scoped, Target};
+use crate::scope::{Dimensions, RASTER_TYPES, Role, Scoped, Target};
 
 impl Checker<'_, '_> {
     /// A `readback`. What is open in the type of its start value, nothing else fixes: the value of the
@@ -54,8 +54,16 @@ impl Checker<'_, '_> {
                 continue;
             };
             let read = self.now(self.known[read_by(scoped, target)].given);
-            let start = self.now(self.known[start].given);
-            let (Given::Typed(read), Given::Typed(start)) = (read, start) else {
+            let given = self.now(self.known[start].given);
+            // The model asks for the type of the start value before that of an element of a `for-each`
+            // in it is fixed, and takes it for an `Int` (against PREV-07 and GPU-58).
+            if let Given::Typed(Type::Number(of)) = given
+                && self.numbers.kind(of) == Some(Number::Float)
+                && self.has_a_for_each(start)
+            {
+                self.unstated(RASTER_TYPES);
+            }
+            let (Given::Typed(read), Given::Typed(start)) = (read, given) else {
                 continue;
             };
             let Some((Dimensions::Zero, texel)) = self.types.as_raster(read) else {
@@ -66,6 +74,12 @@ impl Checker<'_, '_> {
             }
         }
         found
+    }
+
+    fn has_a_for_each(&self, node: usize) -> bool {
+        self.scoped.roles[node..self.scoped.ends[node]]
+            .iter()
+            .any(|role| matches!(role, Role::ForEach { .. }))
     }
 
     /// Whether these are two numbers of one type, or two `Bool`.

@@ -492,13 +492,26 @@ impl<'t, 'a> Walk<'t, 'a> {
             let callees = self.calls_in(node).into_iter().map(|body| body.node);
             beside.extend(callees.filter(|&callee| seen.insert(callee)));
         }
+        let roles = self.out.roles.iter().enumerate();
+        let readbacks = roles.filter(|(_, role)| matches!(role, Role::Prev { delay: Some(_), .. }));
+        let readbacks: Vec<usize> = readbacks.map(|(id, _)| id).collect();
+        let has_one = |&node: &usize| {
+            let next = readbacks.partition_point(|&id| id < node);
+            readbacks
+                .get(next)
+                .is_some_and(|&id| id < self.out.ends[node])
+        };
+        if beside.iter().any(has_one) {
+            self.unstated(GPU_BODIES);
+        }
         self.out.beside_gpu_bodies = beside;
         self.out.gpu_bodies = found;
     }
 
     /// Each `fn` that stands in the expression of a name which one of these bodies reads, and is not
     /// the value of the name, such as the delegate of a `generate`. The model takes that `fn` for one
-    /// the body calls, and reports there what it finds in it: strings (GPU-41) and recursion (GPU-37).
+    /// the body calls, and reports there what it finds in it: strings (GPU-41), recursion (GPU-37) and a
+    /// `readback` (GPU-49).
     fn beside(&self, bodies: Vec<usize>) -> Vec<usize> {
         // The innermost binding around each `fn`, as the nodes are numbered in reading order.
         let mut starts: Vec<(usize, usize)> = Vec::new();
