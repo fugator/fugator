@@ -67,7 +67,7 @@ impl Vector {
 }
 
 /// A name of the library, by the head of its call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Head {
     /// `and`
     And,

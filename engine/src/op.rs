@@ -4,7 +4,7 @@
 use crate::library::Head;
 
 /// An operator, by the name at the head of its call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Op {
     /// `+`
     Add,

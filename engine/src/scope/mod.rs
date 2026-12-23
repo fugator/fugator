@@ -59,6 +59,7 @@ mod raster;
 mod record;
 mod renew;
 mod shown;
+mod sign;
 mod small;
 mod source;
 mod state;
@@ -599,6 +600,8 @@ pub(crate) struct Scoped {
     defaults: HashSet<usize>,
     /// The variables of the types in their signatures (TYPE-08).
     pub(crate) variables: Vec<Variable>,
+    /// The operators of which an own sign is not read (FIND-12).
+    pub(crate) unread_signs: Vec<Op>,
     /// The interfaces, in reading order.
     pub(crate) interfaces: Vec<Interface>,
     /// Among them the one that `lerp` needs.
@@ -889,6 +892,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             Bracket::Curly => return self.nobody_knows(node, part::MAPS),
             Bracket::Round => {}
         }
+        if let Some(top) = tree.nodes()[node].sign() {
+            let Role::Defop(defop) = self.out.roles[tree.tops()[top]] else {
+                unreachable!("only a sign that is read has calls")
+            };
+            return self.call(node, defop, children, context, false);
+        }
         let Some(head) = children.first().and_then(|&k| self.leaf(k)) else {
             return self.nobody_knows(node, part::HEADLESS);
         };
@@ -1083,6 +1092,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 defops: Vec::new(),
                 variables: Vec::new(),
                 interfaces: Vec::new(),
+                unread_signs: Vec::new(),
                 lerp: 0,
                 maybe_given: Vec::new(),
                 slower: Vec::new(),
@@ -1136,6 +1146,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.names_of_definitions();
         self.circles();
         self.purity();
+        self.own_signs();
         self.hints_of_for_each();
         self.rasters();
         self.state_in_delegates();

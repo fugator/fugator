@@ -37,6 +37,7 @@ pub mod read;
 pub mod reading;
 mod scope;
 mod session;
+mod sign;
 mod source;
 mod stored;
 mod time;
@@ -345,7 +346,7 @@ fn of_versions(
     for ((_, read), program) in trees.iter().zip(&programs) {
         let tree = program.tree(read);
         let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
-        let mut scoped = resolved(&tree, &program.modules, size).map_err(nothing)?;
+        let (tree, mut scoped) = resolved(tree, &program.modules, size).map_err(nothing)?;
         scoped.versions = texts.len() > 1;
         // Values go from one version to the next: names that are equal become one.
         for of in &mut scoped.types {
@@ -408,17 +409,28 @@ fn of_versions(
     }
 }
 
-/// Resolves a program, or names the reason to stop: a part of it that the engine lacks.
-fn resolved(
-    tree: &read::Tree<'_>,
+/// Resolves a program, or names the reason to stop: a part of it that the engine lacks. The types say
+/// which calls of `+`, `-`, `*` and `/` are ones of an own sign (SIGN-05), and the type that such a call
+/// gives can tell what the next one means: the tree that comes back names them all.
+fn resolved<'a>(
+    mut tree: read::Tree<'a>,
     modules: &module::Modules,
     size: Size,
-) -> Result<scope::Scoped, &'static str> {
+) -> Result<(read::Tree<'a>, scope::Scoped), &'static str> {
     let mut leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
     if leaves.any(|leaf| leaf::kind(leaf) == leaf::Kind::Unsure) {
-        Err(UNICODE)
-    } else {
-        Ok(scope::resolve(tree, modules, size))
+        return Err(UNICODE);
+    }
+    loop {
+        let scoped = scope::resolve(&tree, modules, size);
+        if scoped.defops.iter().all(|defop| defop.sign.is_none()) {
+            return Ok((tree, scoped));
+        }
+        let calls = check::own_calls(&tree, &scoped);
+        if calls.is_empty() {
+            return Ok((tree, scoped));
+        }
+        tree = tree.with_signs(&calls);
     }
 }
 
@@ -438,7 +450,7 @@ fn with_script(
     let tree = program.tree(&read);
     let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
     let tree = tree.with_values_behind(forms);
-    let scoped = resolved(&tree, &program.modules, size)?;
+    let (tree, scoped) = resolved(tree, &program.modules, size)?;
     let checked = check::check(&tree, &scoped);
     // What has a finding, reads, acts or has state is no value of a script.
     let first = tree.values().first().map(|&value| tree.nodes()[value].line);

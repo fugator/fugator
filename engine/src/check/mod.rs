@@ -47,6 +47,7 @@ mod outside;
 mod raster;
 mod record;
 mod result;
+mod signs;
 mod sources;
 mod state;
 mod swap;
@@ -62,11 +63,14 @@ use crate::library::Vector;
 use crate::port::Element;
 use crate::read::{Item, Tree};
 use crate::scope::{Declared, Fit, Given, Kinds, Role, Scoped};
+use crate::sign::Calls;
+use operators::Call;
 use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNIT};
 use waiting::{Later, Waiting};
 
 pub(crate) use raster::FromOutside;
 pub(crate) use result::check;
+pub(crate) use signs::own_calls;
 pub(crate) use swap::Written;
 pub(crate) use types::LARGE_TYPES;
 
@@ -224,6 +228,10 @@ struct Checker<'t, 'a> {
     kinds: Vec<Kinds>,
     /// For each call and bare name of an operator with type variables, what stands for each.
     instantiated: HashMap<usize, HashMap<usize, Type>>,
+    /// The calls that waited for the types of their arguments, each with what stands for its type and whether
+    /// it is one of an own sign.
+    computed: Vec<(Call, Type, bool)>,
+    own_calls: Calls,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
 }
@@ -286,6 +294,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             alone: None,
             kinds: Vec::new(),
             instantiated: HashMap::new(),
+            computed: Vec::new(),
+            own_calls: Calls::new(),
             unstated: scoped.unstated,
             open: scoped.open,
         }
@@ -972,6 +982,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         free.extend(self.unplaced.iter().filter_map(|&k| self.of[k]));
         self.either_number(&free);
         self.give_up(&free);
+        self.numbers_beside_signs();
         let literals = std::mem::take(&mut self.literals);
         self.are_ints(&literals);
         for &(id, of) in &literals {

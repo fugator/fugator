@@ -5,9 +5,11 @@
 //! that no text, however deeply its brackets nest, makes it recurse.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use crate::leaf::{self, Kind};
 use crate::module::Unseen;
+use crate::sign::Calls;
 
 /// The three kinds of brackets (READ-01).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +84,8 @@ pub struct Node<'a> {
     unseen: Option<Unseen>,
     /// It is what a chain writes, as a whole.
     whole: bool,
+    /// It is a call of an own sign: this form on the top level (SIGN-05).
+    sign: Option<usize>,
     /// What it is.
     pub item: Item<'a>,
 }
@@ -95,6 +99,11 @@ impl<'a> Node<'a> {
     /// The line in which the chain begins that writes this bracket, where one does (DEFOP-31).
     pub(crate) fn chain(&self) -> Option<u32> {
         self.chain
+    }
+
+    /// The own sign that this is a call of, by its number on the top level.
+    pub(crate) fn sign(&self) -> Option<usize> {
+        self.sign
     }
 
     /// Whether the word means a name that its module does not see, and why.
@@ -199,6 +208,7 @@ impl<'a> Tree<'a> {
             chain: None,
             unseen: None,
             whole: false,
+            sign: None,
             item,
         });
         id
@@ -374,6 +384,58 @@ impl<'a> Tree<'a> {
             }
         }
         out
+    }
+
+    /// The tree with a call of its own for each step of a call that has one of an own sign (SIGN-05), so that
+    /// `(+ a b c)` stands as `(+ (+ a b) c)`.
+    pub(crate) fn with_signs(self, calls: &Calls) -> Tree<'a> {
+        let with: HashSet<usize> = calls.keys().map(|&(node, _)| node).collect();
+        let mut out = Tree::default();
+        let mut open = Vec::new();
+        // The nodes still to write, the next on top, or this step of a call; none closes the bracket that is
+        // open.
+        let tops = self.tops.iter().chain(&self.values).rev();
+        let mut todo: Vec<Option<(usize, Option<usize>)>> =
+            tops.map(|&top| Some((top, None))).collect();
+        while let Some(next) = todo.pop() {
+            let Some((id, step)) = next else {
+                open.pop();
+                continue;
+            };
+            let old = &self.nodes[id];
+            let Item::Seq { bracket, children } = &old.item else {
+                let new = out.add(&open, old.line, old.from, old.item.clone());
+                out.nodes[new].unseen = old.unseen;
+                continue;
+            };
+            // The last step stands around the others.
+            let step = step.or(with.contains(&id).then(|| children.len().saturating_sub(3)));
+            let parts: Vec<(usize, Option<usize>)> = match step {
+                None => children.iter().map(|&k| (k, None)).collect(),
+                Some(0) => children.iter().take(3).map(|&k| (k, None)).collect(),
+                Some(k) => vec![(children[0], None), (id, Some(k - 1)), (children[k + 2], None)],
+            };
+            let item = Item::Seq {
+                bracket: *bracket,
+                children: Vec::new(),
+            };
+            let new = out.add(&open, old.line, old.from, item);
+            out.nodes[new] = Node {
+                chain: old.chain,
+                whole: old.whole,
+                sign: step.map_or(old.sign, |step| calls.get(&(id, step)).copied()),
+                ..out.nodes[new].clone()
+            };
+            // A step that stands for itself has no text of its own.
+            if step.is_none() {
+                out.nodes[new].written = old.written;
+            }
+            open.push(new);
+            todo.push(None);
+            todo.extend(parts.into_iter().rev().map(Some));
+        }
+        out.bindable = self.bindable;
+        out.with_values_behind(self.tops.len())
     }
 
     /// Whether a chain stands in the text where the node is: its last stage, with the value written

@@ -15,8 +15,9 @@ use crate::check::LARGE_TYPES;
 use crate::leaf::{self, Initial, Kind};
 use crate::library::Vector;
 use crate::module;
+use crate::op::Op;
 use crate::part;
-use crate::read::{Bracket, Item};
+use crate::read::{Bracket, Item, Tree};
 
 /// The reason to stop at a chain in a program that may bind the head of a rewrite (LET-11): the
 /// engine writes chains out before it knows what is bound where.
@@ -147,10 +148,10 @@ struct Options {
 const BODY: usize = 5;
 
 /// A parameter as it is written: the leaf of its name, its type, its keyword and its default.
-struct Parameter {
+pub(crate) struct Parameter {
     name: usize,
-    of: usize,
-    keyword: Option<usize>,
+    pub(crate) of: usize,
+    pub(crate) keyword: Option<usize>,
     default: Option<usize>,
 }
 
@@ -184,6 +185,8 @@ pub(crate) struct Defop {
     pub(super) pure: bool,
     /// It is a method of an instance: it reads nothing and has no state (PURE-22).
     pub(crate) free: bool,
+    /// It is an own sign: this operator, for the types of its parameters (SIGN-01).
+    pub(crate) sign: Option<Op>,
     /// State arises in it or in what it calls (DEFOP-19).
     pub(crate) stateful: bool,
     /// A cell arises in its own body, or the bit of a context that a call there reads (DEFOP-18).
@@ -218,6 +221,7 @@ impl Defop {
             fits_anything: false,
             pure: false,
             free: false,
+            sign: None,
             stateful: false,
             has_cells: false,
             reads: false,
@@ -253,6 +257,63 @@ pub(crate) enum Fit {
     Misses,
     /// The name is like a hole (FIND-12): the arguments of the call are those written.
     Hole,
+}
+
+impl Tree<'_> {
+    /// Whether a leaf may be the name of a definition or of a parameter, which `_` stands for too.
+    pub(crate) fn is_name_or_blank(&self, node: usize) -> bool {
+        self.leaf(node)
+            .is_some_and(|text| matches!(leaf::kind(text), Kind::Name | Kind::Blank))
+    }
+
+    /// Whether a form has the head, the name, the parameters, the type and the body of a `defop` (DEFOP-01,
+    /// DEFOP-36, DEFOP-37), whatever its options are: each parameter is a keyword or begins as `(name Type …)`
+    /// does.
+    pub(crate) fn is_a_defop(&self, children: &[usize]) -> bool {
+        let is_parameter = |&entry: &usize| {
+            let named = self.call_of(entry).filter(|of| of.len() > 1);
+            self.keyword(entry).is_some() || named.is_some_and(|of| self.is_name_or_blank(of[0]))
+        };
+        children.len() > BODY
+            && self.is_name_or_blank(children[1])
+            && self.leaf(children[3]) == Some("->")
+            && self.square(children[2]).is_some_and(|of| of.iter().all(is_parameter))
+    }
+
+    /// The parameters of a `defop`: `(p Type)`, or its keyword and `(p Type :default value)`, whose name
+    /// and keyword are one (TYPE-12). None where they are not written so.
+    pub(crate) fn parameters(&self, vector: usize) -> Option<Vec<Parameter>> {
+        let mut entries = self.square(vector)?.iter();
+        let mut parameters = Vec::new();
+        while let Some(&entry) = entries.next() {
+            let keyword = self.keyword(entry).map(|_| entry);
+            let written = match keyword {
+                Some(_) => *entries.next()?,
+                None => entry,
+            };
+            let (name, of, default) = match *self.call_of(written)? {
+                [name, of] => (name, of, None),
+                [name, of, word, default]
+                    if keyword.is_some() && self.leaf(word) == Some(":default") =>
+                {
+                    (name, of, Some(default))
+                }
+                _ => return None,
+            };
+            if let Some(word) = self.keyword(entry)
+                && word.strip_prefix(':') != self.leaf(name)
+            {
+                return None;
+            }
+            parameters.push(Parameter {
+                name,
+                of,
+                keyword,
+                default,
+            });
+        }
+        Some(parameters)
+    }
 }
 
 impl<'t, 'a> Walk<'t, 'a> {
@@ -397,7 +458,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             return;
         }
         let options = self.options(children);
-        let parameters = self.written_parameters(children[2]).expect("it is read");
+        let parameters = self.tree.parameters(children[2]).expect("it is read");
         let (positional, named): (Vec<Parameter>, Vec<Parameter>) = parameters
             .into_iter()
             .partition(|of| of.keyword.is_none());
@@ -432,6 +493,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             },
             is_typed,
             pure: options.pure,
+            sign: self.definitions.signs.get(&top).and_then(|sign| sign.as_ref()).map(|sign| sign.op),
             ..Defop::new(
                 top,
                 parameters.iter().map(|of| of.name).collect(),
@@ -587,17 +649,13 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// IFACE-17); none where it is. What stands wrong in its options is found at the option.
     pub(super) fn wrong_lines(&self, node: usize, children: &[usize]) -> Vec<u32> {
         let form = vec![self.line(node)];
-        let is_a_defop = children.len() > BODY
-            && self.is_name_or_blank(children[1])
-            && self.leaf(children[3]) == Some("->")
-            && self.has_parameters(children[2]);
-        if !is_a_defop {
+        if !self.tree.is_a_defop(children) {
             return form;
         }
         if let Some(line) = self.wrong_option(children) {
             return vec![line];
         }
-        let Some(parameters) = self.written_parameters(children[2]) else {
+        let Some(parameters) = self.tree.parameters(children[2]) else {
             return form;
         };
         let Some(bounds) = self.options(children).bounds else {
@@ -616,52 +674,6 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn names_within(&self, node: usize) -> impl Iterator<Item = &'a str> {
         let nodes = node..self.tree.end(node);
         nodes.filter_map(|k| self.leaf(k))
-    }
-
-    /// Whether each of the parameters is a keyword or begins as `(name Type …)` does.
-    fn has_parameters(&self, vector: usize) -> bool {
-        self.square(vector).is_some_and(|entries| {
-            entries.iter().all(|&entry| {
-                let named = self.call_of(entry);
-                let named = named.is_some_and(|of| of.len() > 1 && self.is_name_or_blank(of[0]));
-                named || self.keyword(entry).is_some()
-            })
-        })
-    }
-
-    /// The parameters of a `defop`: `(p Type)`, or its keyword and `(p Type :default value)`, whose name
-    /// and keyword are one (TYPE-12). None where they are not written so.
-    fn written_parameters(&self, vector: usize) -> Option<Vec<Parameter>> {
-        let mut entries = self.square(vector)?.iter();
-        let mut parameters = Vec::new();
-        while let Some(&entry) = entries.next() {
-            let keyword = self.keyword(entry).map(|_| entry);
-            let written = match keyword {
-                Some(_) => *entries.next()?,
-                None => entry,
-            };
-            let (name, of, default) = match *self.call_of(written)? {
-                [name, of] => (name, of, None),
-                [name, of, word, default]
-                    if keyword.is_some() && self.leaf(word) == Some(":default") =>
-                {
-                    (name, of, Some(default))
-                }
-                _ => return None,
-            };
-            if let Some(word) = self.keyword(entry)
-                && word.strip_prefix(':') != self.leaf(name)
-            {
-                return None;
-            }
-            parameters.push(Parameter {
-                name,
-                of,
-                keyword,
-                default,
-            });
-        }
-        Some(parameters)
     }
 
     /// The keywords before the body: every one is an option, and after `:where` stands what it takes.

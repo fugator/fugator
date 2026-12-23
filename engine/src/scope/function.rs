@@ -14,7 +14,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             _ => None,
         };
-        let parts = parts.filter(|(params, _)| params.iter().all(|&k| self.is_name_or_blank(k)));
+        let parts = parts.filter(|(params, _)| params.iter().all(|&k| self.tree.is_name_or_blank(k)));
         let Some((params, body)) = parts else {
             return self.broken(node, "E-FORM-03", &[], context);
         };

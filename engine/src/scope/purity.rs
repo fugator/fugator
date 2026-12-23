@@ -123,7 +123,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// The `defop` that a call or a bare name names.
-    fn named_at(&self, node: usize) -> Option<usize> {
+    pub(super) fn named_at(&self, node: usize) -> Option<usize> {
         match self.out.roles[node] {
             Role::Call { defop, .. } | Role::Bare { defop, .. } => Some(defop),
             _ => None,

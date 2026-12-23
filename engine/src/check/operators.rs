@@ -144,6 +144,11 @@ impl Checker<'_, '_> {
     /// nothing has fixed. An argument that the call may not have whatever stands beside it is wrong at
     /// once.
     fn computed(&mut self, call: Call) -> Type {
+        if self.hole_among(&call.args).is_none()
+            && let Some(own) = self.own_call(&call)
+        {
+            return own;
+        }
         if !call.args.iter().any(|&(of, _)| self.types.is_plain(of)) {
             return self.typed_call(&call);
         }
@@ -151,6 +156,7 @@ impl Checker<'_, '_> {
             return self.refused(&call);
         }
         let out = self.types.left(self.line(call.node), Left::Waits);
+        self.computed.push((call.clone(), out, false));
         self.soon(Later::Computed {
             call: call.clone(),
             out,
@@ -173,7 +179,10 @@ impl Checker<'_, '_> {
     /// a time.
     pub(super) fn result(&mut self, call: &Call, out: Type) {
         let given = self.types.now(out);
-        if self.types.is_any(given) || self.is_computed_with(given) {
+        if self.types.is_any(given)
+            || self.is_computed_with(given)
+            || self.is_given_by_a_sign(call, given)
+        {
             return;
         }
         let args: Vec<Type> = call.args.iter().map(|&(of, _)| of).collect();
@@ -197,7 +206,7 @@ impl Checker<'_, '_> {
     }
 
     /// The arguments that a call may not have where they stand, whatever stands beside them.
-    fn not_there(&self, call: &Call) -> Vec<usize> {
+    pub(super) fn not_there(&mut self, call: &Call) -> Vec<usize> {
         let is_wrong = |&k: &usize| {
             let of = call.args[k].0;
             !self.types.is_any(of) && !self.types.is_plain(of) && !self.takes(call, k)
@@ -206,10 +215,10 @@ impl Checker<'_, '_> {
     }
 
     /// Whether a call may have the type of its argument `k` there.
-    fn takes(&self, call: &Call, k: usize) -> bool {
+    fn takes(&mut self, call: &Call, k: usize) -> bool {
         let of = call.args[k].0;
         match call.what {
-            What::Pair(..) => self.is_computed_with(of),
+            What::Pair(..) => self.is_computed_with(of) || self.is_in_a_sign(call, k),
             What::PerComponent(_) | What::Negation | What::One(_) | What::Seconds => true,
             What::Vector(vector) => match self.types.name(of) {
                 None => true,
@@ -226,7 +235,7 @@ impl Checker<'_, '_> {
 
     /// A number is wrong only at the end, for a literal that nothing fixes becomes an `Int` there
     /// (NUM-08).
-    pub(super) fn is_wrong_now(&self, call: &Call) -> bool {
+    pub(super) fn is_wrong_now(&mut self, call: &Call) -> bool {
         let wrong = self.not_there(call);
         wrong.iter().any(|&k| !self.types.is_number(call.args[k].0))
     }
@@ -262,8 +271,12 @@ impl Checker<'_, '_> {
 
     /// The type of a call none of whose arguments is one that nothing has fixed.
     fn typed_call(&mut self, call: &Call) -> Type {
+        let has_a_hole = self.hole_among(&call.args).is_some();
+        if !has_a_hole && let Some(own) = self.own_call(call) {
+            return own;
+        }
         match call.what {
-            What::Pair(..) if self.hole_among(&call.args).is_some() => ANY,
+            What::Pair(..) if has_a_hole => ANY,
             What::Pair(op, _) => self.pair(call, op),
             What::Negation => self.negation(call),
             What::Vector(vector) => self.built(call, vector),

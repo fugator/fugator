@@ -12,6 +12,7 @@ use super::record::Builder;
 use super::{CORE_FORMS, LETTERS, Role, Walk};
 use crate::leaf::{self, Initial, Kind};
 use crate::module;
+use crate::sign::Sign;
 
 /// What the name of a definition means at the head of a call or as a value.
 #[derive(Clone, Copy, Debug)]
@@ -84,19 +85,29 @@ pub(super) struct Definitions<'a> {
     pub(super) holes: HashSet<&'a str>,
     /// Every form that defines a name, in the order of the text.
     all: Vec<Definition>,
+    /// Each `defop` that is an own sign, which is no name (SIGN-02); none for one that is not written as its
+    /// chapter says.
+    pub(super) signs: HashMap<usize, Option<Sign>>,
 }
 
 impl<'t, 'a> Walk<'t, 'a> {
     /// The forms that define a name, also those that define none because of how they are written.
     pub(super) fn gather_definitions(&mut self, unmet: &HashSet<usize>) {
-        let tops = self.tree.tops();
-        for node in 0..self.tree.size() {
-            let Some(&[head, name, ..]) = self.call_of(node) else {
-                continue;
+        let tree = self.tree;
+        let tops = tree.tops();
+        let named = (0..tree.size()).filter_map(|node| {
+            let &[head, name, ..] = tree.call_of(node)? else {
+                return None;
             };
-            let (Some(sort), Some(_)) = (self.leaf(head).and_then(Sort::of), self.name(name)) else {
+            Some((node, tree.leaf(head).and_then(Sort::of)?, name, tree.name(name)?))
+        });
+        let types = named.clone().filter(|of| matches!(of.1, Sort::Record | Sort::Enum));
+        let types: HashSet<&str> = types.map(|of| of.3).collect();
+        for (node, sort, name, _) in named {
+            if let Some(written) = tree.sign(node, |of| tree.leaf(of).is_some_and(|of| types.contains(of))) {
+                self.definitions.signs.insert(node, written.ok());
                 continue;
-            };
+            }
             let after = tops.partition_point(|&top| top <= node);
             let Some(top) = after.checked_sub(1) else {
                 continue;
@@ -239,6 +250,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         self.definitions.meanings = meanings;
         self.definitions.holes = holes;
+    }
+
+    /// Each form that defines an operator, or would.
+    pub(super) fn operators(&self) -> impl Iterator<Item = usize> + '_ {
+        let all = self.definitions.all.iter();
+        all.filter(|of| of.sort == Sort::Operator).map(|of| of.node)
     }
 
     /// The definitions that the walk did not come to, because they stand where the checker does not look.
@@ -388,12 +405,5 @@ impl<'t, 'a> Walk<'t, 'a> {
                 all.find(is_of).is_some_and(|of| of.sort == Sort::Record)
             }
         }
-    }
-
-    /// Whether a leaf stands as the name of a `defop` or a parameter: a name, or `_`, which binds nothing
-    /// (DEFOP-36, DEFOP-37).
-    pub(super) fn is_name_or_blank(&self, node: usize) -> bool {
-        self.leaf(node)
-            .is_some_and(|text| matches!(leaf::kind(text), Kind::Name | Kind::Blank))
     }
 }

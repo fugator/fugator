@@ -109,7 +109,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let entries = self.square(*vector)?;
         let (pairs, rest) = entries.as_chunks();
-        let is_named = |&[name, _]: &[usize; 2]| self.is_name_or_blank(name);
+        let is_named = |&[name, _]: &[usize; 2]| self.tree.is_name_or_blank(name);
         if body.is_empty() || !rest.is_empty() || !pairs.iter().all(is_named) {
             return None;
         }

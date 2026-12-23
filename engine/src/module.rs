@@ -22,6 +22,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::leaf::{self, Initial, Kind};
+use crate::op::Op;
 use crate::part;
 use crate::read::{Item, Tree};
 use crate::scope::{CORE_FORMS, LETTERS, TOP_LEVEL_FORMS};
@@ -503,7 +504,11 @@ impl Written {
 pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written, &'static str> {
     let view = View { tree };
     let (forms, behind) = tree.tops().split_at(tree.tops().len() - values);
-    let block = view.pieces(text, forms)?;
+    let mut block = view.pieces(text, forms)?;
+    let signs = view.signs(&reached(&block));
+    for m in &mut block {
+        m.carried.retain(|of| !signs.contains(&of.node));
+    }
     let used = block.iter().flat_map(|m| &m.uses);
     let used = used.flat_map(|used| used.modules.iter().copied());
     let names = block.iter().filter_map(|m| m.name).chain(used);
@@ -618,11 +623,6 @@ impl<'t, 'a> View<'t, 'a> {
         self.tree.nodes()[node].written()
     }
 
-    /// Whether a node may be the name of a definition or of a parameter, which `_` stands for too.
-    fn is_name_or_blank(&self, node: usize) -> bool {
-        self.tree.name(node).is_some() || self.tree.leaf(node) == Some("_")
-    }
-
     /// The modules of a block (ADR-0075 sentence 1): a line `;; ---` divides them, the first is the
     /// root.
     fn pieces(&self, text: &str, tops: &[usize]) -> Result<Vec<Module<'a>>, &'static str> {
@@ -717,7 +717,7 @@ impl<'t, 'a> View<'t, 'a> {
         };
         let mut out = Vec::new();
         match head {
-            "defop" if self.is_defop(children) => out.extend(own(Sort::Defop)),
+            "defop" if tree.is_a_defop(children) => out.extend(own(Sort::Defop)),
             "defisland" if tree.name(name).is_some() => out.extend(own(Sort::Island)),
             "defrecord" if tree.record_parts(children).is_some() => out.extend(own(Sort::Type)),
             "defenum" => {
@@ -735,21 +735,41 @@ impl<'t, 'a> View<'t, 'a> {
         Some(out)
     }
 
-    /// Whether it is written as a `defop` (DEFOP-01, DEFOP-36, DEFOP-37), whatever its options are.
-    fn is_defop(&self, children: &[usize]) -> bool {
-        let tree = self.tree;
-        let &[_, name, params, arrow, _, _, ..] = children else {
-            return false;
-        };
-        let is_parameter = |&param: &usize| {
-            let named = tree.call_of(param).filter(|of| of.len() > 1);
-            tree.keyword(param).is_some() || named.is_some_and(|of| self.is_name_or_blank(of[0]))
-        };
-        self.is_name_or_blank(name)
-            && tree.leaf(arrow) == Some("->")
-            && tree
-                .square(params)
-                .is_some_and(|of| of.iter().all(is_parameter))
+    /// The names of the own signs, which are none that a module defines (SIGN-02).
+    fn signs(&self, program: &[&Module<'a>]) -> HashSet<usize> {
+        let many = program.len() > 1;
+        let carried = program.iter().flat_map(|m| m.carried.iter().map(move |of| (m, of)));
+        let types = carried.filter(|(_, of)| of.sort == Sort::Type);
+        let types: HashSet<String> = types
+            .map(|(m, of)| in_program(m, of.name, of.sort, many))
+            .collect();
+        let mut signs = HashSet::new();
+        for m in program {
+            let is_a_sign = |of: &&Carried<'_>| {
+                of.sort == Sort::Defop && Op::of_a_sign(of.name).is_some()
+            };
+            let mut named = m.carried.iter().filter(is_a_sign).peekable();
+            if named.peek().is_none() {
+                continue;
+            }
+            let within = Within {
+                view: self,
+                module: m,
+                sight: &self.sight(m, program, many),
+                program,
+                many,
+            };
+            let is_own = |of: usize| {
+                let name = self.tree.leaf(of);
+                name.is_some_and(|name| types.contains(&*within.meaning(name).0))
+            };
+            let named = named.filter(|of| {
+                let form = self.tree.parent(of.node).expect("its definition");
+                self.tree.sign(form, is_own).is_some()
+            });
+            signs.extend(named.map(|of| of.node));
+        }
+        signs
     }
 
     /// Whether the form may stand on the top level of a module that is not the root (MOD-25):

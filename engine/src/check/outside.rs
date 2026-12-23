@@ -168,6 +168,7 @@ impl Checker<'_, '_> {
             self.leave_open(NUMBER_AT_A_PORT);
             let open = self.types.open(got);
             self.asked.extend(open);
+            self.types.let_go = true; // The calls of own signs look at it.
             self.run_waiting();
         }
         self.expect(want, got, node, MISFIT);

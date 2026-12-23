@@ -51,6 +51,8 @@ pub(super) enum Later<'a> {
     Equality { of: Type, node: usize },
     /// A call whose arguments must be known first.
     Computed { call: Call, out: Type },
+    /// The same with an own sign: a value of it has a type of the program (SIGN-05).
+    Own { call: Call, out: Type },
     /// What such a call gives is known before they are.
     Result { call: Call, out: Type },
     /// The elements of a collection.
@@ -110,7 +112,6 @@ pub(super) struct Waiting<'a> {
 impl<'a> Checker<'_, 'a> {
     /// The open types that a check waits for: none where it can run.
     fn waits_for(&mut self, check: &Later<'a>) -> Vec<u32> {
-        let types = &mut self.types;
         // Until it is known at all, or known that it is a number.
         let root = |types: &super::types::Types, of: Type| match types.now(of) {
             Type::Var(v) => vec![v],
@@ -135,28 +136,30 @@ impl<'a> Checker<'_, 'a> {
             | Later::FixedSize { of, .. }
             | Later::Mixed { of, .. }
             | Later::PartOfAnId { of }
-            | Later::ReadBack { read: of, .. } => root(types, *of),
+            | Later::ReadBack { read: of, .. } => root(&self.types, *of),
             Later::Element { collection: of, .. }
             | Later::Same { collection: of, .. }
-            | Later::Delegate { of, .. } => plain(types, *of),
+            | Later::Delegate { of, .. } => plain(&self.types, *of),
             Later::Each { first, inner, .. } => {
-                let mut waits = plain(types, *inner);
-                waits.extend(plain(types, *first));
+                let mut waits = plain(&self.types, *inner);
+                waits.extend(plain(&self.types, *first));
                 waits
             }
-            Later::Held { got, .. } => match types.is_open(*got) || !types.has_function(*got) {
-                true => types.open(*got),
+            Later::Held { got, .. } => match self.types.is_open(*got) || !self.types.has_function(*got) {
+                true => self.types.open(*got),
                 false => Vec::new(),
             },
-            Later::Needs { of, .. } => types.open(*of),
+            Later::Needs { of, .. } => self.types.open(*of),
             Later::Computed { call, .. } => {
+                let is_wrong = self.is_wrong_now(call);
                 let is_plain = |&(of, _): &(Type, usize)| self.types.is_plain(of);
-                if self.is_wrong_now(call) || !call.args.iter().any(is_plain) {
+                if is_wrong || !call.args.iter().any(is_plain) {
                     return Vec::new();
                 }
                 let args = call.args.iter();
                 args.flat_map(|&(of, _)| self.types.open(of)).collect()
             }
+            Later::Own { call, .. } => self.own_waits_for(call),
             Later::AtAPort { .. } | Later::Cell { .. } => Vec::new(),
         }
     }
@@ -254,6 +257,7 @@ impl<'a> Checker<'_, 'a> {
             Later::Word { of, leaf } => self.word(of, leaf),
             Later::Ordering { of, node } => self.ordering(of, node),
             Later::Equality { of, node } => self.equality(of, node),
+            Later::Own { call, out } => self.own_sign(&call, out),
             Later::Computed { call, out } => self.computes(&call, out),
             Later::Result { call, out } => self.result(&call, out),
             Later::Element {
