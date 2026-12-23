@@ -5,6 +5,7 @@
 //! that no text, however deeply its brackets nest, makes it recurse.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use crate::leaf::{self, Kind};
 use crate::module::Unseen;
@@ -92,6 +93,12 @@ impl<'a> Node<'a> {
         self.written
     }
 
+    /// Where the node stands in the text, in bytes. What lies between two nodes, such as a comment,
+    /// belongs to neither.
+    pub fn range(&self) -> Range<usize> {
+        self.from..self.from + self.written.len()
+    }
+
     /// The line in which the chain begins that writes this bracket, where one does (DEFOP-31).
     pub(crate) fn chain(&self) -> Option<u32> {
         self.chain
@@ -150,6 +157,16 @@ impl<'a> Tree<'a> {
         }
         way.reverse();
         way
+    }
+
+    /// The bracket a node stands in; none for a node on the top level.
+    pub(crate) fn parent(&self, node: usize) -> Option<usize> {
+        self.nodes[node].parent
+    }
+
+    /// The number of a node among those in its bracket, or among those on the top level.
+    pub(crate) fn number(&self, node: usize) -> usize {
+        self.nodes[node].number
     }
 
     /// The node at a place, if there is one.

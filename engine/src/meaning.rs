@@ -1,0 +1,829 @@
+//! What each node of a text is and what each name in it means, for the tools that show a program as
+//! a graph and write into its text.
+//!
+//! `scope/` answers the same for a program the engine computes. It stops at the first part the
+//! engine does not know, and works on the tree with its chains written out and its modules joined.
+//! A tool needs the answer for the text as it stands, also with a hole in it, a name that nobody
+//! knows or a form that is not written as its rule says. So this part reads the tree as `read::read`
+//! gives it, never stops, and finds nothing: a form that is not written as its rule says is taken as
+//! far as it is, and every head it does not know is a call.
+//!
+//! It reads one module: what `use` brings is free here, like a name of the library.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::leaf::{self, Kind};
+use crate::read::{Bracket, Item, Tree};
+use crate::scope::{CORE_FORMS, TOP_LEVEL_FORMS};
+
+/// What a node is in the form it stands in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Slot {
+    /// An expression on the top level.
+    Top,
+    /// A form on the top level that is no expression: a definition or a declaration.
+    Form,
+    /// The head of a call.
+    Head,
+    /// An expression that is computed with the form around it, such as an argument.
+    Value,
+    /// The expression of a binding in a `let`.
+    Bound,
+    /// An expression of the body of a `let`.
+    Result,
+    /// An expression of a body with a context of its own, such as a branch, a `for-each` or a
+    /// definition. The body goes from the first to the last of these numbers in its bracket.
+    Body {
+        /// The number of its first expression.
+        first: usize,
+        /// The number of its last.
+        last: usize,
+    },
+    /// An expression in a signature or a declaration, where nothing is computed with a program.
+    Fixed,
+    /// The name that a `prev` or a `readback` looks back at (LET-03).
+    Back,
+    /// A name that is bound here, or the name of a `defop`.
+    Binder,
+    /// A pattern of a branch.
+    Pattern,
+    /// A bracket that belongs to its form, such as the vector of a `let` or a branch.
+    Part,
+    /// A word that is no expression and binds nothing: a type, a keyword, a `_` in the place of a
+    /// binder, the name of a declaration.
+    Word,
+}
+
+/// What a name means at its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Meaning {
+    /// The name that this node binds: in a `let`, as a parameter, in a pattern, as an element or as
+    /// the name of a `defop`.
+    Bound(usize),
+    /// None of them: a name of the library or of another module, or one that nobody knows.
+    Free,
+    /// Two of them could be meant, and no rule chooses (LET-04).
+    Doubt,
+}
+
+/// In which body an expression stands, and where in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Home {
+    /// In a `let`: in its binding of this number, or in its body where the number is that of all its
+    /// bindings.
+    Let {
+        /// The `let`.
+        form: usize,
+        /// The number of the binding.
+        binding: usize,
+    },
+    /// In a body that binds nothing itself: from this node to that one.
+    Body {
+        /// The first expression of the body.
+        first: usize,
+        /// The last.
+        last: usize,
+    },
+}
+
+/// A form that binds names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Binds {
+    Nothing,
+    /// A `let`: the names of its vector.
+    Let,
+    /// A `for-each`: the names of its vector.
+    Each,
+    /// Names that the whole body sees, and nothing else in the form.
+    Body,
+}
+
+/// What each node of a tree is.
+pub(crate) struct Meanings<'t, 'a> {
+    tree: &'t Tree<'a>,
+    slots: Vec<Slot>,
+    binds: Vec<Binds>,
+    /// The binders of a form whose whole body sees them.
+    binders: HashMap<usize, Vec<usize>>,
+    definitions: HashMap<&'a str, usize>,
+    /// The words that stand somewhere other than at the head of a call: no other is bound.
+    apart: HashSet<&'a str>,
+}
+
+/// The part of a name before its first point: a field path refers to it (LET-07).
+pub(crate) fn before_the_point(text: &str) -> &str {
+    text.split_once('.').map_or(text, |(name, _)| name)
+}
+
+impl<'t, 'a> Meanings<'t, 'a> {
+    /// What each node of a tree is that `read::read` gave.
+    pub(crate) fn of(tree: &'t Tree<'a>) -> Self {
+        let mut out = Meanings {
+            tree,
+            slots: vec![Slot::Value; tree.size()],
+            binds: vec![Binds::Nothing; tree.size()],
+            binders: HashMap::new(),
+            definitions: HashMap::new(),
+            apart: HashSet::new(),
+        };
+        out.apart = (0..tree.size())
+            .filter(|&node| {
+                let around = tree.parent(node).and_then(|around| tree.call_of(around));
+                tree.number(node) > 0 || around.is_none()
+            })
+            .filter_map(|node| tree.leaf(node))
+            .collect();
+        for &top in tree.tops() {
+            let head = tree.head(top);
+            // DEFOP-07: the name of a `defop` holds in the whole program. DEFOP-37: `_` is none.
+            if head == Some("defop")
+                && let Some(&name) = tree.children(top).get(1)
+                && let Some(text) = tree.name(name)
+            {
+                out.definitions.entry(text).or_insert(name);
+            }
+            let declares = |head: &str| {
+                TOP_LEVEL_FORMS.contains(&head) || head.starts_with(|c: char| c.is_uppercase())
+            };
+            out.slots[top] = match head.is_some_and(declares) {
+                true => Slot::Form,
+                false => Slot::Top,
+            };
+        }
+        // The nodes are numbered in reading order: what a form says of a node stands before it.
+        for node in 0..tree.size() {
+            out.within(node);
+        }
+        out
+    }
+
+    /// The tree these are the meanings of.
+    pub(crate) fn tree(&self) -> &'t Tree<'a> {
+        self.tree
+    }
+
+    /// What a node is in the form it stands in.
+    pub(crate) fn slot(&self, node: usize) -> Slot {
+        self.slots[node]
+    }
+
+    /// Whether a node is an expression.
+    pub(crate) fn is_an_expression(&self, node: usize) -> bool {
+        matches!(
+            self.slots[node],
+            Slot::Top | Slot::Value | Slot::Bound | Slot::Result | Slot::Body { .. } | Slot::Fixed
+        )
+    }
+
+    /// The head of a call or a form, if the text means the form by it: a binding or a `defop` hides
+    /// the head of a rewrite, never a core form (LET-10, LET-11, DEFOP-08).
+    pub(crate) fn form(&self, node: usize) -> Option<&'a str> {
+        let head = self.tree.head(node)?;
+        let bound = || {
+            let head_node = self.tree.children(node)[0];
+            self.apart.contains(head) && self.means(head_node) != Meaning::Free
+        };
+        (CORE_FORMS.contains(&head) || !bound()).then_some(head)
+    }
+
+    /// Says of what stands in a bracket what it is there.
+    fn within(&mut self, node: usize) {
+        let tree = self.tree;
+        let Item::Seq { bracket, children } = &tree.nodes()[node].item else {
+            return;
+        };
+        match self.slots[node] {
+            Slot::Part | Slot::Word => {}
+            Slot::Pattern => {
+                // MATCH-01, MATCH-02: a case with a pattern for each field, a name or `_`.
+                for (k, &child) in children.iter().enumerate() {
+                    self.slots[child] = match k {
+                        0 => Slot::Word,
+                        _ => self.pattern(child),
+                    };
+                }
+            }
+            _ if *bracket == Bracket::Round && !children.is_empty() => self.call(node, children),
+            Slot::Fixed => self.all(children, Slot::Fixed),
+            _ => self.all(children, Slot::Value),
+        }
+    }
+
+    fn all(&mut self, nodes: &[usize], slot: Slot) {
+        for &node in nodes {
+            self.slots[node] = match self.tree.keyword(node) {
+                Some(_) => Slot::Word,
+                None => slot,
+            };
+        }
+    }
+
+    /// The expressions of a body of its own, from this number on.
+    fn body(&mut self, children: &[usize], first: usize) {
+        let last = children.len().saturating_sub(1);
+        for &child in children.get(first..).unwrap_or(&[]) {
+            self.slots[child] = Slot::Body { first, last };
+        }
+    }
+
+    /// Expressions that are each a body of their own.
+    fn branches(&mut self, children: &[usize], from: usize) {
+        for (k, &child) in children.iter().enumerate().skip(from) {
+            self.slots[child] = match self.tree.keyword(child) {
+                Some(_) => Slot::Word,
+                None => Slot::Body { first: k, last: k },
+            };
+        }
+    }
+
+    /// A name that is bound here; `_` binds nothing (LET-09, DEFOP-36, EACH, MATCH-01).
+    fn binder(&self, node: usize) -> Slot {
+        match self.tree.name(node) {
+            Some(_) => Slot::Binder,
+            None => Slot::Word,
+        }
+    }
+
+    fn pattern(&self, node: usize) -> Slot {
+        match self.tree.nodes()[node].item {
+            Item::Leaf(_) => self.binder(node),
+            Item::Seq { .. } => Slot::Pattern,
+        }
+    }
+
+    /// Says what stands in a call or a form.
+    fn call(&mut self, node: usize, children: &[usize]) {
+        let tree = self.tree;
+        self.slots[children[0]] = Slot::Head;
+        let fixed = matches!(self.slots[node], Slot::Fixed | Slot::Form);
+        let head = match self.slots[node] {
+            // A core form or a declaration: no binding hides it.
+            Slot::Form => tree.head(node),
+            _ => self.form(node),
+        };
+        let Some(head) = head else {
+            self.all(
+                &children[1..],
+                if fixed { Slot::Fixed } else { Slot::Value },
+            );
+            return;
+        };
+        let value = if fixed { Slot::Fixed } else { Slot::Value };
+        self.all(&children[1..], value);
+        match head {
+            "let" => {
+                if let Some(&vector) = children.get(1)
+                    && let Some(items) = tree.square(vector)
+                {
+                    self.slots[vector] = Slot::Part;
+                    self.binds[node] = Binds::Let;
+                    for (k, &item) in items.iter().enumerate() {
+                        self.slots[item] = match k % 2 {
+                            0 => self.binder(item),
+                            _ => Slot::Bound,
+                        };
+                    }
+                    self.all(&children[2..], Slot::Result);
+                }
+            }
+            "if" => self.branches(children, 2),
+            "catch" | "try" => self.branches(children, 1),
+            "match" | "xfade" => {
+                // MATCH-09, FADE-22: a branch is a pair of a pattern and an expression.
+                let mut k = 2;
+                while k < children.len() {
+                    if tree.keyword(children[k]).is_some() {
+                        k += 2;
+                        continue;
+                    }
+                    if let Some(&[pattern, ..]) = tree.call_of(children[k]) {
+                        self.slots[children[k]] = Slot::Part;
+                        self.slots[pattern] = self.pattern(pattern);
+                        self.body(tree.children(children[k]), 1);
+                        self.binds[children[k]] = Binds::Body;
+                        let binders = self.of_a_pattern(pattern);
+                        self.binders.insert(children[k], binders);
+                    }
+                    k += 1;
+                }
+            }
+            "fn" => self.parameters(node, children, 1),
+            "for-each" => {
+                self.body(children, 2);
+                if let Some(&vector) = children.get(1)
+                    && let Some(items) = tree.square(vector)
+                {
+                    self.slots[vector] = Slot::Part;
+                    self.binds[node] = Binds::Each;
+                    self.elements(items, value);
+                }
+            }
+            "prev" | "readback" => {
+                self.branches(children, 2);
+                if let Some(&back) = children.get(1)
+                    && matches!(
+                        tree.leaf(back).map(leaf::kind),
+                        Some(Kind::Name | Kind::FieldPath)
+                    )
+                {
+                    self.slots[back] = Slot::Back;
+                }
+            }
+            "reset-when" | "every-when" | "when" | "hold-when" | "every" => self.body(children, 2),
+            "frame" => self.body(children, 1),
+            "control" | "fired?" | "stored" => self.words(&children[1..], 1),
+            "port" => self.words(&children[1..], 2),
+            "output" if children.len() > 2 => self.words(&children[1..], 1),
+            "send" => {
+                // PORT-13: `(send value -> target)`.
+                let arrow = children.iter().position(|&k| tree.leaf(k) == Some("->"));
+                self.words(&children[arrow.unwrap_or(children.len())..], usize::MAX);
+            }
+            "defop" => self.definition(node, children),
+            "defisland" => self.island(node, children),
+            "instance" => {
+                self.words(&children[1..], 2);
+                for &method in children.get(3..).unwrap_or(&[]) {
+                    self.slots[method] = Slot::Part;
+                    if let Some(parts) = tree.call_of(method) {
+                        self.slots[parts[0]] = Slot::Word;
+                        self.parameters(method, parts, 1);
+                    }
+                }
+            }
+            _ if self.slots[node] == Slot::Form && TOP_LEVEL_FORMS.contains(&head) => {
+                self.unread(&children[1..]);
+            }
+            // The name of a declaration.
+            _ if self.slots[node] == Slot::Form => self.words(&children[1..], 1),
+            _ => {}
+        }
+    }
+
+    /// The first of these are names of something outside, where they are leaves at all.
+    fn words(&mut self, nodes: &[usize], count: usize) {
+        for &node in nodes.iter().take(count) {
+            if self.tree.leaf(node).is_some() {
+                self.slots[node] = Slot::Word;
+            }
+        }
+    }
+
+    /// These and all that stands in them are no expressions.
+    fn unread(&mut self, nodes: &[usize]) {
+        for &node in nodes {
+            for within in node..self.tree.end(node) {
+                self.slots[within] = Slot::Word;
+            }
+        }
+    }
+
+    /// The names a pattern binds.
+    fn of_a_pattern(&self, pattern: usize) -> Vec<usize> {
+        let tree = self.tree;
+        let is_bound = |&node: &usize| {
+            let case = tree.number(node) == 0 && node != pattern;
+            tree.name(node).is_some() && !case
+        };
+        (pattern..tree.end(pattern)).filter(is_bound).collect()
+    }
+
+    /// The names in the vector at this number, and the body behind it (FN-01).
+    fn parameters(&mut self, form: usize, children: &[usize], at: usize) {
+        self.body(children, at + 1);
+        if let Some(&vector) = children.get(at)
+            && let Some(items) = self.tree.square(vector)
+        {
+            // A method of an instance may name the types of its parameters, too.
+            let names = items.iter().map(|&item| match self.tree.call_of(item) {
+                Some(&[name, ..]) => name,
+                _ => item,
+            });
+            let names: Vec<usize> = names.collect();
+            self.unread(&[vector]);
+            for &name in &names {
+                self.slots[name] = self.binder(name);
+            }
+            self.slots[vector] = Slot::Part;
+            self.binds[form] = Binds::Body;
+            self.binders.insert(form, names);
+        }
+    }
+
+    /// The vector of a `for-each`: names, each with its collection where it has one, `:index i`,
+    /// `:key` and an expression for each element, and `:wrap` (EACH-04, EACH-06, DEFOP-31).
+    fn elements(&mut self, items: &[usize], value: Slot) {
+        let mut k = 0;
+        while k < items.len() {
+            let next = items.get(k + 1);
+            match self.tree.keyword(items[k]) {
+                Some(word) => {
+                    self.slots[items[k]] = Slot::Word;
+                    if let Some(&next) = next {
+                        self.slots[next] = match word {
+                            ":index" => self.binder(next),
+                            ":key" => Slot::Body {
+                                first: k + 1,
+                                last: k + 1,
+                            },
+                            _ => value,
+                        };
+                    }
+                    k += 2;
+                }
+                None => {
+                    self.slots[items[k]] = self.binder(items[k]);
+                    k += 1;
+                    if let Some(&next) = next
+                        && self.tree.keyword(next).is_none()
+                    {
+                        self.slots[next] = value;
+                        k += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The entries `(p T :default d)` of a signature, some behind a keyword (DEFOP-22, DEFOP-23).
+    fn signature(&mut self, vector: usize, bound: bool) -> Vec<usize> {
+        let tree = self.tree;
+        let mut names = Vec::new();
+        self.slots[vector] = Slot::Part;
+        for &entry in tree.square(vector).unwrap_or(&[]) {
+            self.slots[entry] = Slot::Word;
+            let Some(parts) = tree.call_of(entry) else {
+                continue;
+            };
+            self.slots[entry] = Slot::Part;
+            self.unread(&parts[1..]);
+            self.slots[parts[0]] = Slot::Word;
+            if bound {
+                self.slots[parts[0]] = self.binder(parts[0]);
+                names.push(parts[0]);
+            }
+            for pair in parts[1..].windows(2) {
+                if matches!(tree.keyword(pair[0]), Some(":default" | ":init" | ":from")) {
+                    self.slots[pair[1]] = Slot::Fixed;
+                }
+            }
+        }
+        names
+    }
+
+    /// `(defop name [(p T) …] -> T body)` (DEFOP-01).
+    fn definition(&mut self, node: usize, children: &[usize]) {
+        let tree = self.tree;
+        if let Some(&name) = children.get(1) {
+            self.slots[name] = match self.definitions.get(tree.leaf(name).unwrap_or("")) {
+                Some(&first) if first == name => Slot::Binder,
+                _ => Slot::Word,
+            };
+        }
+        let arrow = children.iter().position(|&k| tree.leaf(k) == Some("->"));
+        let body = arrow.map_or(3, |arrow| arrow + 2);
+        self.unread(children.get(2..body.min(children.len())).unwrap_or(&[]));
+        if let Some(&vector) = children.get(2)
+            && tree.square(vector).is_some()
+        {
+            let names = self.signature(vector, true);
+            self.binds[node] = Binds::Body;
+            self.binders.insert(node, names);
+        }
+        self.body(children, body);
+    }
+
+    /// `(defisland name :in [(p T …) …] :out […] … body)` (ISLAND, PORT-01).
+    fn island(&mut self, node: usize, children: &[usize]) {
+        let tree = self.tree;
+        let mut names = Vec::new();
+        let mut k = 2;
+        self.words(&children[1..], 1);
+        while let Some(&word) = children.get(k)
+            && let Some(text) = tree.keyword(word)
+        {
+            if let Some(&given) = children.get(k + 1) {
+                self.slots[given] = Slot::Fixed;
+                if matches!(text, ":in" | ":out") && tree.square(given).is_some() {
+                    self.unread(&[given]);
+                    names.extend(self.signature(given, text == ":in"));
+                }
+            }
+            k += 2;
+        }
+        self.body(children, k);
+        self.binds[node] = Binds::Body;
+        self.binders.insert(node, names);
+    }
+
+    /// What a name or the name before the point of a field path means (LET-07). A binder means
+    /// itself. Of a leaf that is no name nothing is asked: it is `Free`.
+    pub(crate) fn means(&self, node: usize) -> Meaning {
+        let Some(text) = self.tree.leaf(node) else {
+            return Meaning::Free;
+        };
+        if !matches!(leaf::kind(text), Kind::Name | Kind::FieldPath) {
+            return Meaning::Free;
+        }
+        match self.slots[node] {
+            Slot::Binder => Meaning::Bound(node),
+            Slot::Word | Slot::Part | Slot::Pattern | Slot::Form => Meaning::Free,
+            slot => self.seen_from(node, before_the_point(text), slot == Slot::Back),
+        }
+    }
+
+    /// What a name would mean at the place of a node, there as what a `prev` looks back at or not.
+    pub(crate) fn seen_from(&self, node: usize, name: &str, back: bool) -> Meaning {
+        let tree = self.tree;
+        let is_it = |&k: &usize| self.slots[k] == Slot::Binder && tree.leaf(k) == Some(name);
+        // The binding in the innermost `let` that binds the name only at this place or behind it.
+        let mut later = None;
+        let mut child = node;
+        let mut below = 0;
+        while let Some(form) = tree.parent(child) {
+            let at = tree.number(child);
+            let seen = match self.binds[form] {
+                Binds::Nothing => None,
+                Binds::Let => {
+                    let items = tree.children(tree.children(form)[1]);
+                    // LET-18: of two bindings of one name the first counts.
+                    let first = items.iter().copied().step_by(2).find(is_it);
+                    // LET-06: a name is seen from its binding on.
+                    first.filter(|&k| {
+                        let seen = at > 1 || tree.number(k) + 1 < below;
+                        if !seen {
+                            later = later.or(first);
+                        }
+                        seen
+                    })
+                }
+                Binds::Each => {
+                    let items = tree.children(tree.children(form)[1]);
+                    let key = |k: usize| matches!(self.slots[items[k]], Slot::Body { .. });
+                    let sees = at > 1 || at == 1 && key(below);
+                    items.iter().copied().find(is_it).filter(|_| sees)
+                }
+                Binds::Body => {
+                    let sees = matches!(self.slots[child], Slot::Body { .. });
+                    let mut names = self.binders[&form].iter().copied();
+                    names.find(is_it).filter(|_| sees)
+                }
+            };
+            if let Some(binder) = seen {
+                return match later {
+                    Some(_) if back => Meaning::Doubt,
+                    _ => Meaning::Bound(binder),
+                };
+            }
+            below = at;
+            child = form;
+        }
+        // LET-17, and LET-03 for a `prev`: the innermost `let` that binds it at all.
+        let defined = || self.definitions.get(name).copied();
+        later.or_else(defined).map_or(Meaning::Free, Meaning::Bound)
+    }
+
+    /// The body an expression stands in; none in a signature or a declaration, and for what is no
+    /// expression.
+    pub(crate) fn home(&self, node: usize) -> Option<Home> {
+        let tree = self.tree;
+        let mut at = node;
+        loop {
+            let parent = tree.parent(at);
+            match self.slots[at] {
+                Slot::Bound => {
+                    let form = tree.parent(parent?)?;
+                    let binding = tree.number(at) / 2;
+                    return Some(Home::Let { form, binding });
+                }
+                Slot::Result => {
+                    let form = parent?;
+                    let binding = tree.children(tree.children(form)[1]).len() / 2;
+                    return Some(Home::Let { form, binding });
+                }
+                Slot::Body { first, last } => {
+                    let around = tree.children(parent?);
+                    return Some(Home::Body {
+                        first: around[first],
+                        last: around[last],
+                    });
+                }
+                Slot::Top => {
+                    return Some(Home::Body {
+                        first: at,
+                        last: at,
+                    });
+                }
+                Slot::Value | Slot::Head | Slot::Back | Slot::Part => at = parent?,
+                Slot::Form | Slot::Fixed | Slot::Binder | Slot::Pattern | Slot::Word => {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Size;
+    use crate::{module, read, scope};
+
+    /// Compares what each name means here with what `scope` says of it, and gives how many names it
+    /// compared: none where the engine stops at a part it lacks.
+    fn compared(text: &str) -> usize {
+        let Ok(tree) = read::read(text) else { return 0 };
+        let meanings = Meanings::of(&tree);
+        let Ok(program) = module::read(text, &tree, 0) else {
+            return 0;
+        };
+        let Ok(scoped) = scope::resolve(&program.tree(&tree), &program.modules, Size::Unknown)
+        else {
+            return 0;
+        };
+        for of in &scoped.uses {
+            let binding = &scoped.bindings[of.binding];
+            let binder = binding.name;
+            // A name bound twice in one form is an error, and `scope` counts its uses for that.
+            let of_one_form = scoped
+                .bindings
+                .iter()
+                .filter(|b| b.form() == binding.form());
+            let is_it = |b: &&scope::Binding| tree.leaf(b.name) == tree.leaf(binder);
+            if of_one_form.filter(is_it).count() > 1 {
+                continue;
+            }
+            let means = meanings.means(of.node);
+            let agrees = match means {
+                Meaning::Bound(node) => node == binder,
+                Meaning::Doubt => of.ambiguous,
+                Meaning::Free => false,
+            };
+            assert!(
+                agrees,
+                "{:?} of line {} means {means:?} and not {binder} in\n{text}",
+                tree.leaf(of.node),
+                tree.nodes()[of.node].line
+            );
+        }
+        scoped.uses.len()
+    }
+
+    struct Chance(u64);
+
+    impl Chance {
+        fn of<'s>(&mut self, list: &[&'s str]) -> &'s str {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            list[(self.0 >> 33) as usize % list.len()]
+        }
+    }
+
+    /// An expression over the names `a`, `b` and `c`, with every form that binds one.
+    fn expression(chance: &mut Chance, depth: usize) -> String {
+        let forms = [
+            "(let [N E N E] E)",
+            "(let [N E] E)",
+            "(fold E [E] (fn [N M] E))",
+            "(map [E] (fn [N] E))",
+            "(for-each [N [E]] E)",
+            "(for-each [N [E] M [E] :index i :key N] E)",
+            "(match E ((Some N) E) (_ E))",
+            "(match (Some E) ((Some (Some N)) E) (N E))",
+            "(xfade (Some E) :time E ((Some N) E) (_ E))",
+            "(prev N E)",
+            "(+ E E)",
+            "(if E E E)",
+            "(every-when E E)",
+            "(reset-when E E)",
+            "(own E)",
+            "(a E)",
+        ];
+        let form = match depth {
+            0 => chance.of(&["a", "b", "c", "a.x", "1.0", "true"]),
+            _ => chance.of(&forms),
+        };
+        let mut out = String::new();
+        for c in form.chars() {
+            match c {
+                'E' => {
+                    let deeper = chance.of(&["0", "1"]) == "1";
+                    let depth = if deeper { depth - 1 } else { 0 };
+                    out.push_str(&expression(chance, depth));
+                }
+                'N' => out.push_str(chance.of(&["a", "b"])),
+                'M' => out.push('c'),
+                c => out.push(c),
+            }
+        }
+        out
+    }
+
+    /// LET-03, LET-04, LET-06 to LET-09, LET-17, LET-18, FN-01, DEFOP-07 to DEFOP-14, EACH-06,
+    /// MATCH-01, MATCH-02: a name means here what it means where the engine computes the program.
+    #[test]
+    fn a_name_means_what_it_means_in_a_program() {
+        let mut chance = Chance(7);
+        let mut names = 0;
+        for _ in 0..12_000 {
+            let body = expression(&mut chance, 3);
+            let main = expression(&mut chance, 4);
+            names += compared(&format!(
+                "(defop own [(a Float) :b (b Float :default 1.0)] -> Float {body})\n{main}"
+            ));
+        }
+        assert!(names > 8_000, "{names}");
+    }
+
+    /// Every node has a home or a reason to have none, and no text makes the walk fail.
+    #[test]
+    fn a_broken_program_is_read_too() {
+        let mut chance = Chance(3);
+        let pieces = [
+            "(",
+            ")",
+            "[",
+            "]",
+            "(let [",
+            "(let",
+            "(fn [",
+            "(for-each [",
+            "(match a (",
+            "(xfade",
+            "(defop f [(",
+            "(defop",
+            "(defisland i :in [(",
+            "(defisland",
+            "(instance A B (",
+            "(prev",
+            "(send a ->",
+            "(port",
+            "(|> a",
+            ":index",
+            ":key",
+            ":default",
+            "->",
+            "a",
+            "b",
+            "_",
+            "1",
+            "a.b",
+            "(Control c",
+            "(do",
+            "{",
+            "}",
+            "(if",
+            "(module m)",
+            "(every",
+        ];
+        let mut read_too = 0;
+        for _ in 0..20_000 {
+            let mut text = String::new();
+            let mut open = Vec::new();
+            for _ in 0..12 {
+                let piece = chance.of(&pieces);
+                text.push_str(piece);
+                text.push(' ');
+                for c in piece.chars() {
+                    match c {
+                        '(' => open.push(')'),
+                        '[' => open.push(']'),
+                        '{' => open.push('}'),
+                        ')' | ']' | '}' => drop(open.pop()),
+                        _ => {}
+                    }
+                }
+            }
+            text.extend(open.into_iter().rev());
+            let Ok(tree) = read::read(&text) else {
+                continue;
+            };
+            read_too += 1;
+            let meanings = Meanings::of(&tree);
+            for node in 0..tree.size() {
+                if let Meaning::Bound(binder) = meanings.means(node) {
+                    assert_eq!(meanings.slot(binder), Slot::Binder, "{text}");
+                    let same = tree.leaf(node).map(before_the_point);
+                    assert_eq!(same, tree.leaf(binder), "{text}");
+                }
+                if let Some(Home::Let { form, binding }) = meanings.home(node) {
+                    let bindings = tree.children(tree.children(form)[1]).len().div_ceil(2);
+                    assert!(binding <= bindings, "{text}");
+                }
+            }
+        }
+        assert!(read_too > 3_000, "{read_too}");
+    }
+
+    /// No depth of a text makes the walk abort.
+    #[test]
+    fn no_depth_aborts() {
+        let deep = 3_000;
+        let text = format!("{}1{}", "(let [a ".repeat(deep), "] a)".repeat(deep));
+        let tree = read::read(&text).expect("a text that can be read");
+        let meanings = Meanings::of(&tree);
+        assert!((0..tree.size()).all(|node| meanings.means(node) != Meaning::Doubt));
+    }
+}
