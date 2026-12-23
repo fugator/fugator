@@ -401,8 +401,9 @@ def swap(s, trees, confirm):
                 new.cells[name][there] = value
             if there and cell[1] is None:                # the value a prev or an every-when holds
                 here, now = a.nodes[written(cell[0])], b.nodes[written(there[0])]
-                if head_of(here) == 'every-when' and changed(here, now, a, b) and pure_body(now, b):
-                    new.islands.forced.setdefault(name, set()).add(written(there[0]))
+                waits = cell[0] in s.islands.forced.get(name, ())            # its body has not run since an earlier swap
+                if head_of(here) == 'every-when' and (waits or changed(here, now, a, b)) and pure_body(now, b):
+                    new.islands.forced.setdefault(name, set()).add(there[0])
     return s if lost and not confirm else new
 
 
