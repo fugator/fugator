@@ -485,7 +485,19 @@ Ebenso eine Zelle im Körper eines Elements; dass jedes Element eine eigene Text
   (let [s (+ (prev s (generate (rel 1.0) (fn [p] 0.0))) x)] s))
 ```
 
-Ein Name, den kein `prev` liest, ist keine Zelle ([[SWAP-12]]), auch wenn sein Wert ein Raster ist, wie hier der eines Elements; jeder Tick rechnet es neu:
+Ein `readback` blickt zurück wie ein `prev` ([[GPU-49]]), und was es liest, liegt auf der GPU. Auch dort hält das Modell an, wenn sich am Programm nichts ändert:
+
+```fuga clean open=gpu-state size=2x1 ticks=5
+(let [t (+ (prev t 0.0) 1.0)
+      g (mean (generate (rel 1.0) (fn [p] t)) :else 0.0)]
+  (readback g 0.0))
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)
+      g (mean (generate (rel 1.0) (fn [p] t)) :else 0.0)]
+  (readback g 0.0))
+```
+
+Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]]), auch wenn sein Wert ein Raster ist, wie hier der eines Elements; jeder Tick rechnet es neu:
 
 ```fuga clean size=2x2 value=[2x2[1.0;1.0|1.0;1.0]],[2x2[1.0;1.0|1.0;1.0]],[2x2[2.0;2.0|2.0;2.0]]
 (for-each [r [(generate (rel 1.0) (fn [p] 1.0))]] r)

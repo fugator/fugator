@@ -21,7 +21,7 @@ Aus Schritt 6, Satz 1, ohne den Teil zum Plan ([[ADR-0074]], Satz N43); den Plan
   (* 10 zahl))
 ```
 
-Eine Bindung, deren Wert kein `prev` liest, ist keine Zelle: Getauscht werden nur Zellen und Host-Zustand (E16 Regel 1), und jeder Tick rechnet sie neu. Ihr Name darf sich ohne Bestätigung ändern:
+Eine Bindung, deren Wert kein `prev` liest und auch kein `readback`, das ebenso zurückblickt ([[GPU-49]]), ist keine Zelle: Getauscht werden nur Zellen und Host-Zustand (E16 Regel 1), und jeder Tick rechnet sie neu. Ihr Name darf sich ohne Bestätigung ändern:
 
 ```fuga clean value=2,4,6,12,15,18
 (let [t (+ (prev t 0) 1)
@@ -126,8 +126,8 @@ def names_cell(cell, bindings, side):
 
 
 def read_by_prev(cell, side):
-    """Is it the cell of a name that a prev reads (cell_of in PREV-02)?"""
-    return names_cell(cell, [p.target.binding for p in side.facts.notes.get('prevs', []) if p.target and p.target.binding], side)
+    """Is it the cell of a name that a prev reads (cell_of in PREV-02), or a readback, which looks back like one (GPU-49)?"""
+    return names_cell(cell, [u.binding for u in side.facts.uses if u.in_prev and u.binding], side)
 
 
 def computed_anew(cell, side):
