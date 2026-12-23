@@ -21,7 +21,7 @@ Die zwei Eingänge, die das Werkzeug und die Treiber benutzen. Dieses Kapitel en
 
 ## Prüfen
 
-Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. An einer Frage hält er beim Gang an, in einer Regel, die dann keinen Befund mehr gibt, oder in einer Regel, die ihren Befund gibt und an einer anderen Stelle offen lässt, ob noch einer dazukommt ([[FN-15]]).
+Das Urteil über ein Programm hat zwei Teile: die Befunde und die Fragen, an denen der Prüfer nicht weiterkam. Beide gelten nebeneinander ([[FIND-01]]). An einer Frage hält er beim Gang an oder in einer Regel; die schreibt den Halt auf und prüft die anderen Stellen weiter ([[FIND-02]]).
 
 Beide Eingänge nehmen die Bezugsgröße von `main` mit ([[ADR-0062]]): `(B, H)`, wo ein Beispiel sie mit `size=` nennt; `()` für ein Beispiel ohne das Attribut, in dem `main` keine Bezugsgröße hat; nichts, wo niemand eine Größe nennt, wie in den Treibern. Was daraus folgt, sagt [[RASTER-17]].
 
@@ -29,13 +29,8 @@ Beide Eingänge nehmen die Bezugsgröße von `main` mit ([[ADR-0062]]): `(B, H)`
 def check(trees, size=None):
     facts = gather(trees)
     facts.size = size
-    findings, raised = [], []
-    for fn in RULES.values():
-        try:
-            findings.extend(fn(facts))
-        except Unspecified as stop:
-            raised.append(str(stop))
-    return sorted(findings, key=lambda f: (f.line, f.code)), list(facts.undetermined) + raised
+    findings = [finding for fn in RULES.values() for finding in fn(facts)]
+    return sorted(findings, key=lambda f: (f.line, f.code)), list(facts.undetermined)
 
 
 def check_text(text, size=None):
@@ -122,8 +117,8 @@ def run_text(text, ticks, size=None):
 Traceback (most recent call last):
     ...
 Rejected: E-KAUSAL-01
->>> run_text('(smooth 3)', 1)
+>>> run_text('(no-such-op 3)', 1)
 Traceback (most recent call last):
     ...
-Unspecified: library: Operator smooth in Zeile 1
+Unspecified: library: Operator no-such-op in Zeile 1
 ```

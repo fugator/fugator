@@ -5,7 +5,7 @@ title: "Ein Aggregat über einen GPU-Pool nimmt die belegten Plätze in Platzord
 status: decided
 decisions:
   - "[[ADR-0058]]"
-implementation: "over_raster in [[RASTER-33]] und over_collection in [[COLL-46]]: über einen Pool auf der GPU rechnet das Aggregat wie über eine Liste und gibt einen Wert auf der GPU."
+implementation: "`over_raster` in [[RASTER-33]]: über einen Pool auf der GPU rechnet das Aggregat wie über eine Liste und gibt einen Wert auf der GPU."
 ---
 # GPU-61 Ein Aggregat über einen GPU-Pool nimmt die belegten Plätze in Platzordnung
 

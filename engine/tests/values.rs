@@ -75,7 +75,7 @@ fn bits(outcome: &Outcome) -> Option<Vec<String>> {
             ticks
                 .iter()
                 .map(|t| match t.value {
-                    Value::Float(x) => format!("Float {:08x}", x.to_bits()),
+                    Some(Value::Float(x)) => format!("Float {:08x}", x.to_bits()),
                     ref other => format!("{other:?}"),
                 })
                 .collect(),
@@ -156,12 +156,23 @@ fn a_value_is_of_the_kind_of_its_operator() {
             (format!("(+ {a} 0.5)"), "Float"),
         ] {
             if let Outcome::Values { ticks, .. } = answer(&text) {
-                let kind = match ticks[0].value {
+                let kind = match ticks[0].value.as_ref().expect("main has an expression") {
                     Value::Int(_) => "Int",
                     Value::Float(_) => "Float",
                     Value::Bool(_) => "Bool",
                     Value::String(_) => "String",
                     Value::Keyword(_) => "Keyword",
+                    Value::Size(_) => "Size",
+                    Value::Raster { .. } => "Raster",
+                    Value::List(_) | Value::Pool(_) => "a collection",
+                    Value::Record { .. } => "Record",
+                    Value::Vector(_) => "a vector",
+                    Value::Case { .. } => "Case",
+                    Value::Unit => "Unit",
+                    Value::ShowTime(_) => "ShowTime",
+                    Value::Duration(_) => "Duration",
+                    Value::Id(_) => "Id",
+                    Value::Events(_) => "Events",
                 };
                 assert_eq!(kind, wanted, "{text}");
             }

@@ -4,6 +4,11 @@
 //! The reader knows no form and no name. It keeps the whole tree in one list, in reading order, so
 //! that no text, however deeply its brackets nest, makes it recurse.
 
+use std::borrow::Cow;
+
+use crate::leaf::{self, Kind};
+use crate::module::Unseen;
+
 /// The three kinds of brackets (READ-01).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bracket {
@@ -33,6 +38,15 @@ impl Bracket {
             _ => None,
         }
     }
+
+    /// How it opens and closes.
+    fn signs(self) -> (char, char) {
+        match self {
+            Bracket::Round => ('(', ')'),
+            Bracket::Square => ('[', ']'),
+            Bracket::Curly => ('{', '}'),
+        }
+    }
 }
 
 /// What a node of the tree is.
@@ -58,8 +72,35 @@ pub struct Node<'a> {
     parent: Option<usize>,
     /// Its number among the nodes of its parent, or among those on the top level.
     number: usize,
+    /// Where its text begins.
+    from: usize,
+    /// Its text, from its first character to its last.
+    written: &'a str,
+    /// The line in which the chain begins that writes it, where one does (DEFOP-31).
+    chain: Option<u32>,
+    /// The word means a name that its module does not see.
+    unseen: Option<Unseen>,
+    /// It is what a chain writes, as a whole.
+    whole: bool,
     /// What it is.
     pub item: Item<'a>,
+}
+
+impl<'a> Node<'a> {
+    /// The node as it is written, from its first character to its last.
+    pub fn written(&self) -> &'a str {
+        self.written
+    }
+
+    /// The line in which the chain begins that writes this bracket, where one does (DEFOP-31).
+    pub(crate) fn chain(&self) -> Option<u32> {
+        self.chain
+    }
+
+    /// Whether the word means a name that its module does not see, and why.
+    pub(crate) fn unseen(&self) -> Option<Unseen> {
+        self.unseen
+    }
 }
 
 /// The tree of a text. Its nodes are numbered in reading order: a bracket before what stands in it.
@@ -67,7 +108,12 @@ pub struct Node<'a> {
 pub struct Tree<'a> {
     nodes: Vec<Node<'a>>,
     tops: Vec<usize>,
+    /// The expressions behind the program that a script gives (`source.rs`).
+    values: Vec<usize>,
     depth: usize,
+    /// Somewhere `|>` or the head of a rewrite stands other than at the head of a bracket, so a
+    /// program may bind it, in a program with `|>`.
+    bindable: bool,
 }
 
 impl<'a> Tree<'a> {
@@ -79,6 +125,18 @@ impl<'a> Tree<'a> {
     /// The nodes on the top level, in their order.
     pub fn tops(&self) -> &[usize] {
         &self.tops
+    }
+
+    /// Takes what stands on the top level behind the first `count` forms as the values of a script,
+    /// which are no part of the program.
+    pub(crate) fn with_values_behind(mut self, count: usize) -> Self {
+        self.values = self.tops.split_off(count);
+        self
+    }
+
+    /// The values of a script.
+    pub(crate) fn values(&self) -> &[usize] {
+        &self.values
     }
 
     /// The place of a node: the way from the root, the numbers of the children through which one
@@ -94,6 +152,15 @@ impl<'a> Tree<'a> {
         way
     }
 
+    /// The node at a place, if there is one.
+    pub(crate) fn at(&self, place: &[usize]) -> Option<usize> {
+        let (&top, way) = place.split_first()?;
+        let top = self.tops.get(top).copied()?;
+        way.iter().try_fold(top, |node, &number| {
+            self.children(node).get(number).copied()
+        })
+    }
+
     /// The counter of the size of the tree: how many leaves and brackets it has (ADR-0053
     /// sentence 5). Nothing is bounded by it.
     pub fn size(&self) -> usize {
@@ -107,7 +174,7 @@ impl<'a> Tree<'a> {
     }
 
     /// Adds a node after all others, as the next one in the innermost open bracket.
-    fn add(&mut self, open: &[usize], line: u32, item: Item<'a>) -> usize {
+    fn add(&mut self, open: &[usize], line: u32, from: usize, item: Item<'a>) -> usize {
         let id = self.nodes.len();
         let parent = open.last().copied();
         let siblings = match parent {
@@ -124,9 +191,346 @@ impl<'a> Tree<'a> {
             line,
             parent,
             number,
+            from,
+            written: match item {
+                Item::Leaf(text) => text,
+                Item::Seq { .. } => "",
+            },
+            chain: None,
+            unseen: None,
+            whole: false,
             item,
         });
         id
+    }
+}
+
+/// What the tree with its chains written out holds at one place.
+#[derive(Clone, Copy)]
+enum Source {
+    /// A node of the tree as read.
+    Old(usize),
+    /// A stage of a chain, with this value written into it.
+    Stage(usize),
+    /// The vector of binders of a `for-each` in a chain, with the value after the binder at
+    /// this place.
+    Binders(usize, usize, usize),
+}
+
+/// The stages of a chain, each a node, with the place for the value among the binders where it
+/// is a `for-each`.
+type Stages = Vec<(usize, Option<usize>)>;
+
+impl<'a> Tree<'a> {
+    pub(crate) fn bindable(&self) -> bool {
+        self.bindable
+    }
+
+    /// The text of a leaf.
+    pub(crate) fn leaf(&self, node: usize) -> Option<&'a str> {
+        match self.nodes[node].item {
+            Item::Leaf(text) => Some(text),
+            Item::Seq { .. } => None,
+        }
+    }
+
+    /// The leaf at the head of a call.
+    pub(crate) fn head(&self, node: usize) -> Option<&'a str> {
+        let children = self.entries(node, Bracket::Round)?;
+        self.leaf(*children.first()?)
+    }
+
+    /// What stands in a round bracket.
+    pub(crate) fn call_of(&self, node: usize) -> Option<&[usize]> {
+        self.entries(node, Bracket::Round)
+            .filter(|items| !items.is_empty())
+    }
+
+    /// What stands in a vector.
+    pub(crate) fn square(&self, node: usize) -> Option<&[usize]> {
+        self.entries(node, Bracket::Square)
+    }
+
+    /// What stands in a bracket; nothing in a leaf.
+    pub(crate) fn children(&self, node: usize) -> &[usize] {
+        match &self.nodes[node].item {
+            Item::Seq { children, .. } => children,
+            Item::Leaf(_) => &[],
+        }
+    }
+
+    /// The text of a leaf that is a name.
+    pub(crate) fn name(&self, node: usize) -> Option<&'a str> {
+        self.leaf(node)
+            .filter(|text| leaf::kind(text) == Kind::Name)
+    }
+
+    /// The text of a leaf that is a keyword.
+    pub(crate) fn keyword(&self, node: usize) -> Option<&'a str> {
+        self.leaf(node)
+            .filter(|text| leaf::kind(text) == Kind::Keyword)
+    }
+
+    /// Pairs of a keyword and what stands behind it.
+    pub(crate) fn pairs(&self, rest: &[usize]) -> Option<Vec<(&'a str, usize)>> {
+        rest.chunks(2)
+            .map(|pair| match *pair {
+                [word, value] => Some((self.keyword(word)?, value)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The text of a node however it is laid out: what stands in a bracket with one space between.
+    pub(crate) fn text(&self, node: usize) -> String {
+        self.text_as(node, |_, leaf| leaf.into())
+    }
+
+    /// The same, with this for each leaf.
+    pub(crate) fn text_as(
+        &self,
+        node: usize,
+        told: impl Fn(usize, &'a str) -> Cow<'a, str>,
+    ) -> String {
+        let (mut out, mut open) = (String::new(), Vec::new());
+        let within = self.nodes.iter().enumerate();
+        for (id, inner) in within.take(self.end(node)).skip(node) {
+            while let Some(&(around, bracket)) = open.last()
+                && inner.parent != Some(around)
+            {
+                out.push(bracket);
+                open.pop();
+            }
+            if !out.is_empty() && !out.ends_with(['(', '[', '{']) {
+                out.push(' ');
+            }
+            match &inner.item {
+                Item::Leaf(text) => out.push_str(&told(id, text)),
+                Item::Seq { bracket, .. } => {
+                    let (opening, closing) = bracket.signs();
+                    out.push(opening);
+                    open.push((id, closing));
+                }
+            }
+        }
+        out.extend(open.into_iter().rev().map(|(_, bracket)| bracket));
+        out
+    }
+
+    /// The place after the last node in this one: the nodes are numbered in reading order.
+    pub(crate) fn end(&self, node: usize) -> usize {
+        let mut last = node;
+        while let Some(&next) = self.children(last).last() {
+            last = next;
+        }
+        last + 1
+    }
+
+    /// The tree of these forms on the top level alone, with some words and marks for others.
+    pub(crate) fn of_these<'b>(
+        &self,
+        tops: &[usize],
+        told: impl Fn(usize) -> (Option<&'b str>, Option<Unseen>),
+    ) -> Tree<'b>
+    where
+        'a: 'b,
+    {
+        let mut out = Tree::default();
+        let mut open = Vec::new();
+        // The nodes still to copy, the next on top; none closes the bracket that is open.
+        let mut todo: Vec<Option<usize>> = tops.iter().rev().copied().map(Some).collect();
+        while let Some(next) = todo.pop() {
+            let Some(id) = next else {
+                open.pop();
+                continue;
+            };
+            let old = &self.nodes[id];
+            let (word, unseen) = told(id);
+            let (item, children) = match &old.item {
+                Item::Leaf(text) => (Item::Leaf(word.unwrap_or(text)), None),
+                Item::Seq { bracket, children } => {
+                    let (bracket, none) = (*bracket, Vec::new());
+                    (
+                        Item::Seq {
+                            bracket,
+                            children: none,
+                        },
+                        Some(children),
+                    )
+                }
+            };
+            let new = out.add(&open, old.line, old.from, item);
+            out.nodes[new].written = old.written;
+            out.nodes[new].unseen = unseen;
+            if let Some(children) = children {
+                open.push(new);
+                todo.push(None);
+                todo.extend(children.iter().rev().copied().map(Some));
+            }
+        }
+        out
+    }
+
+    /// Whether a chain stands in the text where the node is: its last stage, with the value written
+    /// into it.
+    pub(crate) fn is_a_chain(&self, node: usize) -> bool {
+        self.nodes[node].whole
+    }
+
+    fn entries(&self, node: usize, of: Bracket) -> Option<&[usize]> {
+        match &self.nodes[node].item {
+            Item::Seq { bracket, children } if *bracket == of => Some(children),
+            _ => None,
+        }
+    }
+
+    /// Where the value of a chain goes among the binders of a `for-each`: after the first binder
+    /// that has no collection (DEFOP-31).
+    fn free_binder(&self, vector: usize) -> Option<usize> {
+        let items = self.entries(vector, Bracket::Square)?;
+        let keyword = |k: usize| self.leaf(items[k]).is_some_and(|t| t.starts_with(':'));
+        let mut k = 0;
+        while k < items.len() {
+            if keyword(k) || k + 1 < items.len() && !keyword(k + 1) {
+                k += 2;
+            } else {
+                return Some(k);
+            }
+        }
+        None
+    }
+
+    /// The value, the stages and, of a `for-each`, the place for the value, of a chain
+    /// `(|> a (f b) …)` that is written as DEFOP-31 shows it. Every other form a stage may not
+    /// be (DEFOP-32), `forms` names them.
+    fn chain(&self, node: usize, forms: &[&str]) -> Option<(usize, Stages)> {
+        let items = self.entries(node, Bracket::Round)?;
+        let &[head, value, ref stages @ ..] = items else {
+            return None;
+        };
+        if self.leaf(head) != Some("|>") || stages.is_empty() {
+            return None;
+        }
+        let stages = stages.iter().map(|&stage| {
+            let parts = self.entries(stage, Bracket::Round)?;
+            let name = self.leaf(*parts.first()?)?;
+            if leaf::kind(name) != Kind::Name {
+                return None;
+            }
+            if name == "for-each" {
+                let at = self.free_binder(*parts.get(1)?)?;
+                return Some((stage, Some(at)));
+            }
+            (!forms.contains(&name)).then_some((stage, None))
+        });
+        Some((value, stages.collect::<Option<Vec<_>>>()?))
+    }
+
+    /// The tree with every chain of `|>` written out as the calls it stands for (DEFOP-31), so
+    /// that reading order, lines and places are those of the calls. A chain that is not written
+    /// as DEFOP-31 shows stays. Where `|>` or the head of a rewrite may be bound, the tree
+    /// stays as it is (LET-11).
+    pub(crate) fn pipes_written_out(mut self, forms: &[&str], core: &[&str]) -> Tree<'a> {
+        let pipes: Vec<usize> = (0..self.nodes.len())
+            .filter(|&id| self.leaf(id) == Some("|>"))
+            .collect();
+        if pipes.is_empty() {
+            return self;
+        }
+        // LET-10, LET-11: a core form is never bound, the head of a rewrite may be.
+        self.bindable = (0..self.nodes.len()).any(|id| {
+            let text = self.leaf(id);
+            let rewrite = text.is_some_and(|t| forms.contains(&t) && !core.contains(&t));
+            rewrite
+                && self.nodes[id].parent.is_none_or(|p| {
+                    self.nodes[id].number != 0 || self.entries(p, Bracket::Round).is_none()
+                })
+        });
+        if self.bindable {
+            return self;
+        }
+        let mut out = Tree::default();
+        // The stages met so far, each with the value written into it and the line of its chain.
+        let mut stages: Vec<(usize, Option<usize>, Source, u32)> = Vec::new();
+        // What is still to write, the next on top; none closes the bracket that is open.
+        let mut todo: Vec<Option<Source>> = self
+            .tops
+            .iter()
+            .rev()
+            .copied()
+            .map(|id| Some(Source::Old(id)))
+            .collect();
+        let mut open = Vec::new();
+        while let Some(next) = todo.pop() {
+            let Some(mut source) = next else {
+                open.pop();
+                continue;
+            };
+            let mut of_a_chain = false;
+            if let Source::Old(id) = source
+                && let Some((value, chain)) = self.chain(id, forms)
+            {
+                let mut written = Source::Old(value);
+                for (stage, at) in chain {
+                    stages.push((stage, at, written, self.nodes[id].line));
+                    written = Source::Stage(stages.len() - 1);
+                }
+                source = written;
+                of_a_chain = true;
+            }
+            let (node, parts) = match source {
+                Source::Old(id) => {
+                    let parts: Vec<Source> = match &self.nodes[id].item {
+                        Item::Leaf(_) => Vec::new(),
+                        Item::Seq { children, .. } => {
+                            children.iter().map(|&k| Source::Old(k)).collect()
+                        }
+                    };
+                    (id, parts)
+                }
+                Source::Stage(k) => {
+                    let (stage, at, value, _) = stages[k];
+                    let old = self.entries(stage, Bracket::Round).expect("a stage");
+                    let mut parts = vec![Source::Old(old[0])];
+                    match at {
+                        Some(at) => parts.push(Source::Binders(old[1], at, k)),
+                        None => parts.push(value),
+                    }
+                    let rest = 1 + usize::from(at.is_some());
+                    parts.extend(old[rest..].iter().map(|&k| Source::Old(k)));
+                    (stage, parts)
+                }
+                Source::Binders(vector, at, k) => {
+                    let old = self.entries(vector, Bracket::Square).expect("binders");
+                    let mut parts: Vec<Source> = old.iter().map(|&k| Source::Old(k)).collect();
+                    parts.insert(at + 1, stages[k].2);
+                    (vector, parts)
+                }
+            };
+            let old = &self.nodes[node];
+            let (item, whole) = match old.item {
+                Item::Leaf(text) => (Item::Leaf(text), None),
+                Item::Seq { bracket, .. } => {
+                    let children = Vec::new();
+                    (Item::Seq { bracket, children }, Some(()))
+                }
+            };
+            let id = out.add(&open, old.line, old.from, item);
+            out.nodes[id].unseen = old.unseen;
+            out.nodes[id].whole = of_a_chain;
+            // A bracket that a chain writes has no text of its own.
+            match source {
+                Source::Old(_) => out.nodes[id].written = old.written,
+                Source::Stage(k) => out.nodes[id].chain = Some(stages[k].3),
+                Source::Binders(..) => {}
+            }
+            if whole.is_some() {
+                open.push(id);
+                todo.push(None);
+                todo.extend(parts.into_iter().rev().map(Some));
+            }
+        }
+        out
     }
 }
 
@@ -298,16 +702,17 @@ fn walk<'a>(cursor: &mut Cursor<'a>) -> Result<Tree<'a>, Failure> {
                 bracket,
                 children: Vec::new(),
             };
-            let id = tree.add(&open, cursor.line, item);
+            let id = tree.add(&open, cursor.line, cursor.at, item);
             open.push(id);
             cursor.step(c);
         } else if let Some(closed) = Bracket::closing(c) {
             // READ-04: every bracket is closed by its own kind.
-            match open.pop().map(|k| &tree.nodes[k]) {
-                Some(Node {
-                    item: Item::Seq { bracket, .. },
-                    ..
-                }) if *bracket == closed => cursor.step(c),
+            match open.pop().map(|k| &mut tree.nodes[k]) {
+                Some(node) if matches!(node.item, Item::Seq { bracket, .. } if bracket == closed) =>
+                {
+                    cursor.step(c);
+                    node.written = &text[node.from..cursor.at];
+                }
                 // A bracket of another kind: the error touches its line and this one.
                 Some(node) => return Err(Failure::placed(node.line, cursor.line)),
                 None => return Err(cursor.error()),
@@ -319,7 +724,7 @@ fn walk<'a>(cursor: &mut Cursor<'a>) -> Result<Tree<'a>, Failure> {
             } else {
                 cursor.atom();
             }
-            tree.add(&open, line, Item::Leaf(&text[from..cursor.at]));
+            tree.add(&open, line, from, Item::Leaf(&text[from..cursor.at]));
         }
     }
     // Brackets that never close: the error touches the line of each.

@@ -84,5 +84,5 @@
     ;;               dazwischen haelt der Wert. Passt zur Regel Existenz und Aktivierung.
     ;; KORREKTUR nach NB: history muss AUSSEN stehen. Im every liefe es nur jedes 256. Mal und
     ;;            saehe nur jedes 256. Sample.
-    (let [verlauf (history mix 256)]
+    (let [verlauf (history mix :depth 256)]
       (send (every 256 (rms-of verlauf)) -> pegel))))

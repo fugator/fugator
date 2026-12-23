@@ -45,6 +45,12 @@ Der neue Wert hat den Typ des Felds ([[TYPE-05]]):
   (with d :x true))
 ```
 
+Ein Wert auf der GPU ist auf oberster Ebene kein Wert der CPU ([[GPU-82]]):
+
+```fuga finding=E-TYP-09@1
+(with (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) :x 2.0)
+```
+
 ## Modell
 
 ```python
@@ -52,7 +58,5 @@ Der neue Wert hat den Typ des Felds ([[TYPE-05]]):
 def eval_with(node, env, run):
     r = evaluate(node.items[1], env, run)
     new = {k.text[1:]: evaluate(v, env, run) for k, v in zip(node.items[2::2], node.items[3::2])}
-    for check in BUILDING:
-        check(r.name, new.values(), node)
     return Record(r.name, tuple((f, new.get(f, v)) for f, v in r.fields))
 ```

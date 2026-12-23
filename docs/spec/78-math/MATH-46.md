@@ -31,13 +31,13 @@ Satz N41 zu P14 ([[ADR-0107]]): die Leuchtdichte linearer Farben mit den Primär
 ## Modell
 
 ```python
-TYPERS['luma'] = lambda node, t: typed_call('luma', node, t, (COLOR,), FLOAT)
+fixed_name('luma', (COLOR,), FLOAT)
 LUMA = tuple(float_result(w, 'luma') for w in (0.2126, 0.7152, 0.0722))
 
 
 @form('luma')
 def eval_luma(node, env, run):
-    (c,) = library_values('luma', node, env, run)
+    (c,) = library_values(node, env, run)
     total = f_times(LUMA[0], c.channels[0])
     for w, x in zip(LUMA[1:], c.channels[1:]):
         total = f_plus(total, f_times(w, x))

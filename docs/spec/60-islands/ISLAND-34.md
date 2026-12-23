@@ -24,6 +24,15 @@ Wortgleich aus kern 7 Nr. 12, wie [[ADR-0056]] unter Z1 ihn zitiert. N1 ist der 
 {'a': ('tick-rate',), 'b': ('in n',), 'main': ('port b m',)}
 ```
 
+Ebenso, wenn die Island ihn über einen anderen Namen aufruft ([[FN-05]]):
+
+```pycon
+>>> tick_inputs(read('''(defop rate [] -> Float tick-rate)
+... (defisland a :tick 120 :out [(n Float :init 0.0)] (let [g rate] (send (g) -> n)))
+... (port a n)'''))
+{'a': ('tick-rate',), 'main': ('port a n',)}
+```
+
 Die Angaben eines Lesers ändern nicht, welchen Port er liest:
 
 ```pycon
@@ -51,6 +60,9 @@ def island_bodies(trees, facts):
     return bodies
 
 
+AT_TICK_DT = []       # functions(facts) -> the calls that read tick-dt without its name; later chapters add theirs (chapter 63)
+
+
 def tick_inputs(trees):
     """The inputs of a tick of each island, by its name (ISLAND-34, ISLAND-35)."""
     facts = gather(trees)
@@ -62,7 +74,8 @@ def tick_inputs(trees):
              + [(n, 'control ' + n.items[1].text) for n in facts.notes.get('control-reads', [])]
              + [(n, 'fired? ' + n.items[1].text) for n in facts.notes.get('fired-reads', [])]
              + [(n, ' '.join(i.text for i in n.items)) for n in facts.notes.get('status-reads', [])]
-             + [(u, u.name) for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME])
+             + [(u, u.name) for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
+             + [(n, 'tick-dt') for calls in AT_TICK_DT for n in calls(facts)])
     found = {}
     for name, paths in sorted(island_bodies(trees, facts).items()):
         places = reached(paths, facts)

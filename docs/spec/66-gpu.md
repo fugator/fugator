@@ -5,6 +5,7 @@ status: draft
 date: 2026-12-14
 needs:
   - "[[62-effects]]"
+  - "[[63-transitions]]"
   - "[[64-collections]]"
 ---
 # Werte und Rechnungen auf der GPU
@@ -48,11 +49,19 @@ def in_rows(texels, size):
 
 ![[GPU-04]]
 
-## Was der Text über einen Wert auf der GPU zeigt
+![[GPU-79]]
 
-Für viele Regeln muss der Prüfer wissen, ob an einer Stelle ein Raster steht oder ein Pool auf der GPU, bevor das Programm läuft. Er sieht es, wo der Text es zeigt: an den Formen, die ein Raster liefern ([[67-rasters]]), an einem Pool ohne `:domain :cpu` und an `filter`, `append` und `for-each` über ihn ([[64-collections]]), an einem Aggregat über ein Raster oder einen Pool auf der GPU, an einem Texel-Operator, der ein Raster bekommt, an `prev` durch seinen Startwert, an einem `if`, dessen Zweige dasselbe zeigen, am Körper eines `let` und an einem Namen, den ein `let` an so etwas bindet. Einen Namen, den ein Delegate von `fold` oder einer `iterate`-Form an den bisherigen Wert bindet, sieht er wie den Startwert. Wo der Text es nicht zeigt, etwa an einem Parameter, meldet er nichts; kommt dort beim Rechnen ein Raster an, wo keines stehen darf, sagen die Typen, was gilt, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]).
+![[GPU-80]]
 
-Die Beispiele zeigen es an einer Bedingung, die ein Raster ist ([[GPU-30]]): durch `prev`, durch ein `if`, dessen Zweige beide Raster derselben Dimension sind, durch den Körper eines `let`, durch `not` und durch einen Operator, den das Programm definiert:
+![[GPU-81]]
+
+![[GPU-82]]
+
+## Was der Typ über einen Wert auf der GPU zeigt
+
+Für viele Regeln muss der Prüfer wissen, ob an einer Stelle ein Raster steht oder ein Pool auf der GPU, bevor das Programm läuft. Ein Raster zeigt der Typ, mit der Zahl seiner Dimensionen ([[RASTER-91]]). Ein Pool hat auf der CPU und auf der GPU denselben Typ; wo er liegt, sieht der Prüfer am Text: an einem Pool ohne `:domain :cpu` und an `filter`, `append` und `for-each` über ihn ([[64-collections]]).
+
+Die Beispiele zeigen es an einer Bedingung, die ein Raster ist ([[GPU-30]]): durch `prev`, durch ein `if`, durch den Körper eines `let`, durch `not` und durch einen Operator, den das Programm definiert:
 
 ```fuga finding=E-LIFT-01@1 size=2x1
 (let [s (prev s (generate (rel 1.0) (fn [p] true)))] (if s 1.0 2.0))
@@ -71,13 +80,13 @@ Die Beispiele zeigen es an einer Bedingung, die ein Raster ist ([[GPU-30]]): dur
 (if (f (generate (rel 1.0) (fn [p] true))) 1.0 2.0)
 ```
 
-Zeigen die Zweige eines `if` Verschiedenes, sieht der Prüfer kein Raster; beim Rechnen ist die Bedingung dann ein Raster, und das Modell hält an:
+Haben die Zweige eines `if` verschiedene Typen, ist das der Fehler, und es hat selbst keinen mehr:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (if (if true (generate (rel 1.0) (fn [p] true)) (generate (vox 2 1 1) (fn [p] true))) 1.0 2.0)
 ```
 
-Im Delegate von `iterate` zeigt der bisherige Wert, was der Startwert zeigt; der zweite Parameter, die Nummer des Schritts, zeigt nichts:
+Im Delegate von `iterate` hat der bisherige Wert den Typ des Startwerts; der zweite Parameter, die Nummer des Schritts, ist ein `Int`:
 
 ```fuga finding=E-LIFT-01@1 size=2x1
 (iterate (generate (rel 1.0) (fn [p] true)) 2 (fn [t i] (if t t t)))
@@ -87,105 +96,48 @@ Im Delegate von `iterate` zeigt der bisherige Wert, was der Startwert zeigt; der
 (iterate (generate (rel 1.0) (fn [p] true)) 2 (fn [t i] (if (< i 1) (not t) t)))
 ```
 
-Der Parameter eines `fn`, der in keiner Schleife steht, zeigt nichts; hier ist der `fn` der Wert von `main`, und das ist `E-FUNKTION-02` ([[FN-32]]), ohne einen Befund dieses Kapitels:
+Den Typ des Parameters eines `fn`, den niemand aufruft, legt nichts fest; hier ist der `fn` der Wert von `main`, und das ist `E-FUNKTION-02` ([[FN-32]]), ohne einen Befund dieses Kapitels:
 
 ```fuga finding=E-FUNKTION-02@1
 (fn [t] (if t 1.0 2.0))
 ```
 
 ```python
-GPU_FORMS = {}            # head -> function(node, facts, seen) giving what the text shows of the value of such a call (chapter 67)
-STEPPED = ('iterate', 'iterate-until', 'iterate-all', 'fold')    # their delegates get the value so far as their first parameter
+def shown(node, facts):
+    """What the type shows of a value on the GPU: the number of its dimensions, 0, 2 or 3, for a raster; 'pool' for a
+    pool on the GPU; None for anything else."""
+    typ = final_type(node, typing(facts))
+    if shape(typ):
+        return dict(zip(RASTERS, (0, 2, 3)))[typ.name]
+    return 'pool' if getattr(typ, 'name', '') == 'Pool' and collection_kind(node, facts) == 'gpu-pool' else None
 
 
-def shown(node, facts, seen=()):
-    """What the text shows of a value on the GPU: the number of its dimensions, 0, 2 or 3, for a raster; 'pool' for a
-    pool on the GPU; None for anything else and where the text does not show it."""
-    if node.path in seen:
-        return None
-    seen += (node.path,)
-    if is_name(node):
-        e = bound_expression(node, facts)
-        return shown_state(node, facts, seen) if e is None else shown(e, facts, seen)
-    head = built_in(node, facts)
-    args = node.items[1:] if is_call(node) else ()
-    if head in GPU_FORMS:
-        return GPU_FORMS[head](node, facts, seen)
-    if head in ('pool', 'filter', 'append', 'for-each'):
-        return 'pool' if collection_kind(node, facts) == 'gpu-pool' else None
-    if head in AGGREGATES:
-        return 0 if args and shown(args[0], facts, seen) is not None else None
-    if head == 'prev' and len(args) in (2, 4):                # 4 with :resize (RASTER-70); other options stop at rewrites
-        return shown(args[1], facts, seen)
-    if head == 'if':
-        sides = {shown(b, facts, seen) for b in args[1:]}
-        return sides.pop() if len(sides) == 1 else None
-    if head == 'let':
-        parts = let_parts(node)
-        return None if parts is None else shown(parts[2][-1], facts, seen)
-    if head in OPERATORS or any(c.path == node.path for c, _ in operator_calls(facts)):
-        return widest([shown(a, facts, seen) for a in args])
-    return None
-
-
-def widest(found):
-    """Of what the arguments of a texel operator show, the raster with the most dimensions; a pool is not lifted."""
-    dims = [d for d in found if isinstance(d, int)]
-    return max(dims) if dims else None
-
-
-def shown_state(node, facts, seen):
-    """A name that a delegate of a loop binds to the value so far shows what the start value of the loop shows."""
-    start = loop_start(node, facts)
-    return None if start is None else shown(start, facts, seen)
-
-
-def loop_start(node, facts):
-    """The start value of the loop whose delegate binds this name to the value so far; None for any other name."""
-    binding = next((use.binding for use in facts.uses if use.path == node.path), None)
-    f = None if binding is None or binding.index else node_at(facts, binding.place)
-    if built_in(f, facts) != 'fn' or len(f.path) < 2:
-        return None
-    loop = node_at(facts, f.path[:-1])
-    head = built_in(loop, facts)
-    if head not in STEPPED or f.path[-1] - 1 not in OPERATIONS[head][2]:
-        return None
-    return loop.items[1]
-
-
-def shows_raster(node, facts, seen=()):
-    """Does the text show a texture or a volume here? An aggregate takes it as it takes a collection (RASTER-54)."""
-    return shown(node, facts, seen) in (2, 3)
-
-
-def typed_params(node):
-    """The parameters of a defop, positional and named, each as (name type ...)."""
-    positional, named = param_parts(defop_parts(node)[1])
-    return positional + [p for _, p in named]
-
-
-def takes_raster(defop):
-    """Has the defop a parameter of type Texture or Volume? Then a call does not lift it (RASTER-31)."""
-    return any(is_call(p.items[1]) and text_of(p.items[1].items[0]) in ('Texture', 'Volume') for p in typed_params(defop))
-
-
-AGGREGATED.append(shows_raster)
+def shows_raster(node, facts):
+    """Is this a texture or a volume?"""
+    return shown(node, facts) in (2, 3)
 ```
 
 ## GPU-Körper
 
 ![[GPU-05]]
 
-Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop` und eines `fn`, dessen Namen ein `let` bindet. Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
+Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop` und den einer Funktion, für die ein Name in ihm steht, ob ein `let` in ihm oder außerhalb ihn bindet und über wie viele Namen: eines `fn` oder des `defop`, dessen bloßer Name sie ist ([[FN-05]]). Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
 
 ```python
-GPU_BODIES = []           # functions(facts) giving (the place of a GPU body, the line of a call to report at, or None) (chapter 67)
+GPU_BODIES = []           # functions(facts) giving the expressions that are the body of a GPU body, each a body or the fn that has it, or its name (chapter 67)
+
+
+def bodies_written(facts):
+    """The places of the GPU bodies as the text writes them."""
+    return [node.path for hook in GPU_BODIES for node in hook(facts)]
 
 
 def gpu_bodies(facts):
     """The GPU bodies and what a call in one reaches: (the place of a body, the line of the call in a GPU body through
-    which it is reached, None in a GPU body itself)."""
-    found = [entry for hook in GPU_BODIES for entry in hook(facts)]
+    which it is reached, None in a GPU body itself). A call that lifts a defop computes its body per texel (GPU-05)."""
+    behind = [(node, behind_names(node, facts)) for hook in GPU_BODIES for node in hook(facts)]
+    found = [((fn if built_in(fn, facts) == 'fn' else node).path, None) for node, fn in behind]
+    found += [(defop.path, call.line) for call, defop in operator_calls(facts) if lifts(call, facts)]
     todo = list(found)
     while todo:
         place, line = todo.pop()
@@ -197,18 +149,32 @@ def gpu_bodies(facts):
     return found
 
 
+def lifts(call, facts):
+    """Is this call lifted over a raster, a value on the GPU too (RASTER-30)?"""
+    return shape(final_type(call, typing(facts))) and any(node.path == call.path for node, items in typing(facts).lifts)
+
+
+def behind_names(node, facts, seen=()):
+    """The expression a name stands for, which a let binds to it, also through further names; any other node is itself."""
+    e = None if node.path in seen else bound_expression(node, facts)
+    return node if e is None else behind_names(e, facts, seen + (node.path,))
+
+
 def called_from(place, facts):
-    """The bodies a call at this place reaches, each with the line of the call: of a defop, and of a fn whose name a let binds."""
-    named = [(node, owner) for node, owner in facts.notes.get('fns', []) if owner is not None]
+    """The bodies a call at this place reaches, each with the line of the call: of a defop, and of a function a name there
+    stands for, a fn or the bare name of a defop, which is a fn that calls it (FN-05)."""
+    functions = {fn.path: fn.path for fn, owner in facts.notes.get('fns', [])}
+    functions |= {use.path: defop.path for use, defop in bare_operator_names(facts)}
+    named = [(behind_names(node_at(facts, u.path), facts).path, u.line) for u in facts.uses if lies_in(u.path, place)]
     return ([(defop.path, call.line) for call, defop in operator_calls(facts) if lies_in(call.path, place)]
-            + [(node.path, u.line) for node, owner in named for u in facts.uses if u.binding is owner and lies_in(u.path, place)])
+            + [(functions[path], line) for path, line in named if path in functions])
 
 
 def calls_of(facts, wanted):
-    """Every call whose head, where no binding hides it, the function accepts, in the order of the text."""
+    """Every call whose head the function accepts (built_in), in the order of the text."""
     found, todo = [], list(facts.top)
     while todo:
-        node = todo.pop()
+        node = as_read(todo.pop(), facts)
         if isinstance(node, Seq):
             todo += node.items
             if built_in(node, facts) is not None and wanted(built_in(node, facts)):
@@ -221,18 +187,48 @@ def reported(node, bodies):
     return sorted({node.line if line is None else line for place, line in bodies if lies_in(node.path, place)})
 
 
-def on_top(node, bodies):
-    """Does the node stand on the top level in the sense of the rules about the GPU, outside every GPU body (GPU-07)?"""
-    return not any(lies_in(node.path, place) for place, line in bodies if line is None)
+def on_top(node, facts):
+    """Does what stands at this node compute on the top level, outside every GPU body (GPU-07)? In the body of a
+    function each place it runs from says it (GPU-80)."""
+    written, todo, seen = bodies_written(facts), [node.path], []
+    while todo:
+        place = todo.pop()
+        if any(lies_in(place, body) for body in written):
+            continue
+        around = [f for f in functions(facts) if lies_in(place, f.path) and place != f.path]
+        if not around:
+            return True
+        places = runs_from(max(around, key=lambda f: len(f.path)), facts)
+        todo += [p for p in places if p not in seen]
+        seen += places
+    return False
+
+
+def functions(facts):
+    """The defops, the fns and the methods of the instances."""
+    return ([node for word in ('defops', 'fns') for node, owner in facts.notes.get(word, [])]
+            + [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]])
+
+
+def runs_from(function, facts):
+    """The places where this function is called, a method by its name, and where a value that stands for it (FN-05) goes
+    with no call to see (goes_to in 63-transitions). A call that lifts a defop is none: it computes in a GPU body."""
+    calls = [call for call, defop in operator_calls(facts) if defop is function]
+    calls += [use for use in facts.uses if use.binding is not None and use.binding.name == function.items[0].text and use.binding.place in [i.path for i in facts.notes.get('interfaces', [])]]
+    places = [call.path for call in calls if not lifts(call, facts)]
+    for value in [use for use, defop in bare_operator_names(facts) if defop is function] + [fn for fn, owner in facts.notes.get('fns', []) if fn is function]:
+        found, elsewhere = goes_to(value, facts)
+        places += [call for call, args in found] + elsewhere
+    return places
 
 
 def pool_bodies(facts):
     """The body of a for-each over a pool on the GPU is a GPU body (GPU-05)."""
-    return [(b.path, None) for node in facts.notes.get('for-eachs', [])
-            if kinds_in(node, facts)[0] == 'gpu-pool' for b in each_parts(node)[2]]
+    return [b for node in facts.notes.get('for-eachs', []) if kinds_in(node, facts)[0] == 'gpu-pool' for b in each_parts(node)[2]]
 
 
 GPU_BODIES.append(pool_bodies)
+IN_GPU_BODY.append(lambda node, facts: any(lies_in(node.path, body) for body in bodies_written(facts)))
 ```
 
 ![[GPU-06]]
@@ -262,6 +258,18 @@ GPU_BODIES.append(pool_bodies)
 ![[GPU-16]]
 
 Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die Annahme [[AN-03]] in [[80-guarantees]].
+
+Geht eine Rechnung in einen Vergleich, kann eine winzige Abweichung viel ausmachen. Wo sie das darf, sagen die nächsten fünf:
+
+![[GPU-74]]
+
+![[GPU-75]]
+
+![[GPU-76]]
+
+![[GPU-77]]
+
+![[GPU-78]]
 
 ![[NR-100]]
 
@@ -323,9 +331,15 @@ Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die
 
 ![[GPU-41]]
 
+![[GPU-83]]
+
+![[GPU-84]]
+
 ## Schleifen
 
 ![[GPU-42]]
+
+![[GPU-70]]
 
 ![[NR-85]]
 
@@ -337,13 +351,15 @@ Wie weit eine Rechnung auf der GPU von dieser Bedeutung abweichen darf, sagt die
 
 ![[GPU-46]]
 
+![[GPU-69]]
+
 ![[GPU-47]]
 
 ![[GPU-48]]
 
 ## `readback`
 
-`(readback g start)` bringt einen Wert der GPU auf die CPU. Was nach `start` steht, sind seine Angaben: `:latest` allein, `:delay k` und `:scale s`. Auf `g` blickt es wie ein `prev` zurück: als bloßer Name oder Feldpfad auch nach vorn, und ein Kreis durch ein `readback` ist keiner ([[GPU-49]], [[LET-03]]). Für die Regeln über Zustand ist es ein `prev` über einem Ausdruck ohne Namen, mit seinem Startwert an derselben Stelle ([[GPU-54]], [[GPU-58]]); der Prüfer schreibt es deshalb auch so auf, mit seinem Kopf, damit [[PREV-01]] und [[PREV-05]] es auslassen. Eine Angabe, die keine dieser drei ist, oder `:latest` und `:delay` zusammen nennt kein Text; was dann gilt, sagen die Typen (Kasten `raster-signatures` in [[67-rasters]]):
+`(readback g start)` bringt einen Wert der GPU auf die CPU. Was nach `start` steht, sind seine Angaben: `:latest` allein, `:delay k` und `:scale s`. Auf `g` blickt es wie ein `prev` zurück: als bloßer Name oder Feldpfad auch nach vorn, und ein Kreis durch ein `readback` ist keiner ([[GPU-49]], [[LET-03]]). Für die Regeln über Zustand ist es ein `prev` über einem Ausdruck ohne Namen, mit seinem Startwert an derselben Stelle ([[GPU-54]], [[GPU-58]]); der Prüfer schreibt es deshalb auch so auf, mit seinem Kopf, damit [[PREV-01]] und [[PREV-05]] es auslassen. Eine Angabe, die keine dieser drei ist, oder `:latest` und `:delay` zusammen nennt kein Text; und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]):
 
 ```fuga clean open=raster-signatures size=2x1
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 :offset 1)
@@ -359,10 +375,22 @@ Dasselbe gilt für `:delay` ohne Zahl dahinter:
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 :delay)
 ```
 
+Und für etwas, das kein Keyword ist; was es ist, sieht sich der Prüfer nicht an:
+
+```fuga clean open=raster-signatures size=2x1
+(readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 [])
+```
+
 Ein `readback` ohne Wert hat nicht die Schreibweise seiner Form ([[FORM-01]]):
 
 ```fuga finding=E-FORM-03@1
 (readback)
+```
+
+Fehlt nur der Startwert, meldet er das und sonst nichts:
+
+```fuga finding=E-GPU-13@1
+(readback [])
 ```
 
 ```python
@@ -385,18 +413,18 @@ def readback_parts(node):
 def scan_readback(node, scope, owner, facts):
     if len(node.items) < 2:
         facts.malformed.append((node.line, 'readback ohne Wert'))
-        return
+        return apart(node, (), scope, owner, facts)
     g, start, options = readback_parts(node)
     if options is None:
         leave_open(facts, 'raster-signatures', f'readback in Zeile {node.line} mit einer Angabe, die kein Text nennt')
     elif ':scale' in options:
-        leave_open(facts, 'NR-81', f'readback in Zeile {node.line} mit :scale')
+        facts.note('scaled', node)
     if is_name(g) or begins_with_name(g):                # it looks back like a prev (GPU-49)
         facts.uses.append(resolve(g, scope, owner, True))
     else:
         scan(g, scope, owner, facts)
     facts.note('readbacks', node)
-    facts.note('prevs', PrevNote(node.line, node.path, None, start, False, 'readback'))    # state like a prev (GPU-54, GPU-58)
+    facts.note('prevs', PrevNote(node.line, node.path, g, None, start, False, 'readback'))    # state like a prev (GPU-54, GPU-58)
     for item in node.items[2:]:
         if not is_keyword(item):
             scan(item, scope, owner, facts)
@@ -404,36 +432,80 @@ def scan_readback(node, scope, owner, facts):
 
 @typer('readback')
 def type_readback(node, t):
-    """The type of a readback: what it reads gets its type, which the checker does not know for a value on the GPU
-    (box raster-signatures in 67-rasters); the readback is a prev, and its start value alone gives it its type
-    (PREV-07). A number literal without a point there is an Int (PREV-08)."""
-    if not any(n.path == node.path for n in t.facts.notes.get('readbacks', [])):
-        return ANY
-    start = readback_parts(node)[1]
-    t.give_up(*[type_of(a, t) for a in node.items[1:] if a is not start])     # a keyword has the type Keyword (TYPE-19)
+    """A readback is a prev, and its start value alone gives it its type (PREV-07), a number literal without a point there
+    an Int (PREV-08): of a (GpuValue T) it gives a T (GPU-85), of a pool on the GPU a list (GPU-71), which gives an empty
+    list there its elements. An Image, which a texture gives (GPU-51), the model does not know."""
+    g, start, options = readback_parts(node)
+    got = type_of(g, t)
+    rest = {a.path: type_of(a, t) for a in node.items[3:] if a is not start}     # a keyword has the type Keyword (TYPE-19)
+    scale = (options or {}).get(':scale')
+    if scale is not None:
+        t.expect(FLOAT, rest[scale.path], scale, 'die Zahl hinter :scale')
+    t.give_up(*rest.values())
     if start is None:
+        t.give_up(got)
         return ANY
     cell = type_of(start, t)
     for v in open_vars(cell):
-        unify(v, INT if v.number else ANY, t.trail)
+        if v.number:
+            unify(v, INT, t.trail)
+
+    def check():
+        whole = seen(got, t)
+        if scale is not None and shape(whole) not in ('Texture', 'Volume'):
+            t.report('E-TYP-09', node.line, f':scale liest eine Textur kleiner zurück, nicht {show_type(whole)} (RASTER-80)')
+        if shape(whole) == 'Texture':
+            leave_open(t.facts, 'library', f'readback in Zeile {node.line} gibt ein Image')
+        elif whole.name == 'Pool' and pool_on_gpu(g, t):
+            t.expect(Con('List', whole.args), cell, start, 'der Startwert von readback')
+        elif shape(whole) != 'Volume':                    # GPU-73 names that
+            t.expect(Con('GpuValue', (cell,)), got, g, 'readback')
+        t.give_up(cell)
+    t.known(got, check)
     return cell
 ```
 
-Was `readback` liest, prüft der Prüfer wie jeden Ausdruck. Was im Typ des Startwerts offen bleibt, legt er nicht fest, denn der Wert der GPU könnte es tun, und den kennt er nicht; beim Rechnen hält das Modell an, weil der Wert eine andere Art hat als der Startwert ([[GPU-53]]):
+Was `readback` liest, prüft der Prüfer wie jeden Ausdruck. Den Typ des Startwerts legt der Startwert allein fest ([[PREV-07]]), nicht der Wert der GPU; hier sagt er nicht, woraus die Liste ist, und zum Wert passt er nicht:
 
 ```fuga finding=E-TYP-09@1
 (readback (+ 1 true) 0.0)
 ```
 
-```fuga clean open=raster-signatures size=2x1 ticks=2
+Auch was als vierte Angabe dasteht, prüft er; was es bedeutet, sagt kein Text, und dort hält das Modell an:
+
+```fuga finding=E-TYP-09@1 open=raster-signatures size=2x1
+(readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 (+ 1 true))
+```
+
+```fuga finding=E-TYP-09@1 size=2x1 ticks=2
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) [] :latest)
+```
+
+Über einer Textur gäbe es ein `Image` ([[GPU-51]]), und das Modell hält an; dass dem `[]` ein Element fehlt, ist dann kein Befund:
+
+```fuga finding=W-HINWEIS-11@1 open=library size=2x1
+(readback (fill (rel 1.0) 0.5) [])
+```
+
+Eine Zahl ohne Punkt als Startwert ist ein `Int` ([[PREV-08]]), und neben `0.5` passt sie nicht:
+
+```fuga finding=E-TYP-09@1
+(+ (readback 1 0) 0.5)
 ```
 
 ![[GPU-49]]
 
+![[GPU-85]]
+
 ![[GPU-50]]
 
 ![[GPU-51]]
+
+![[GPU-71]]
+
+![[GPU-72]]
+
+![[GPU-73]]
 
 ![[NR-78]]
 
@@ -456,6 +528,8 @@ Was `readback` liest, prüft der Prüfer wie jeden Ausdruck. Was im Typ des Star
 ![[GPU-60]]
 
 ![[NR-81]]
+
+![[NR-202]]
 
 ## Pools auf der GPU
 

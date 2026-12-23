@@ -89,7 +89,7 @@
     ;; BEFUND S7: Enum-Fall pruefen ohne match, hier (is ph Dry).
     (for-each [s strokes :key s.id]
       (let [ph s.phase]
-        (when (and (is ph Dry) (not (is (prev ph (Wet)) Dry)))
+        (when (became? ph Dry)
           (send (Dried s.id) -> notes))))))
 
 ;; Bild (nach E12)

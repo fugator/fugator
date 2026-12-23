@@ -42,6 +42,7 @@ class Module:
     index: int            # its place in the block; 0 is the root module
     places: list = field(default_factory=list)     # the places of its forms in the program, (k,) each
     dropped: list = field(default_factory=list)    # its expressions on the top level, where it is not the root (MOD-25)
+    nameless: list = field(default_factory=list)   # its defops whose name is no name (NAMELESS)
 
 
 @dataclass
@@ -49,7 +50,7 @@ class Modules:
     block: list           # every module of the block, the root first
     program: list         # the root and every module use reaches from it (MOD-33)
     forced: list          # (code, place, word, module) where a word means a name the module does not see
-    outside: list         # the modules whose sight is not known: a use names a module that is not in the program (MOD-52), or has :only and :as (NR-59)
+    outside: list         # the modules whose sight is not known: a use names a module that is not in the program (MOD-52)
 
 
 class Program(tuple):
@@ -120,24 +121,23 @@ def carried(module):
     out = []
     for t in module.forms:
         head = t.items[0].text if is_call(t) else None
-        if head == 'defop' and defop_parts(t) is not None:
-            out.append((t.items[1].text, 'defop', None))
-        elif head == 'defisland':
-            out += [(n, 'island', None) for n in written_islands([t])]
-        elif head == 'defrecord' and record_parts(t) is not None:
-            out.append((t.items[1].text, 'type', None))
-        elif head == 'defenum' and enum_parts(t) is not None:
-            name, cases = enum_parts(t)
-            out += [(name.text, 'type', None)] + [(c.text, 'case', name.text) for c, payload in cases]
+        if head not in CARRIED or len(t.items) < 2 or not is_name(t.items[1]) or t in module.nameless:
+            continue
+        name = t.items[1].text                            # also where the definition is not written as it must be (FIND-11)
+        out.append((name, CARRIED[head], None))
+        if head == 'defenum' and enum_parts(t) is not None:
+            out += [(c.text, 'case', name) for c, payload in enum_parts(t)[1]]
         elif head == 'definterface' and interface_parts(t) is not None:
-            name, params, methods = interface_parts(t)
-            out += [(name.text, 'interface', None)] + [(m.items[0].text, 'method', name.text) for m, ps, r in methods]
+            out += [(m.items[0].text, 'method', name) for m, params, result in interface_parts(t)[2]]
     heads = island_heads(module.forms)
     shown_at = [target for target, sink in heads.sinks.items() if sink.node is not None]
     return out + [(name, 'device', None) for name in dict.fromkeys([*heads.devices, *shown_at])]
 
 
 ONE_IN_PROGRAM = ('island', 'device')    # what keeps its name in the program (MOD-15)
+
+
+CARRIED = {'defop': 'defop', 'defisland': 'island', 'defrecord': 'type', 'defenum': 'type', 'definterface': 'interface'}
 
 
 def private(module):
@@ -169,8 +169,9 @@ class Sight:
     brought: dict         # name -> [name in the program, …], one for each module whose use brings it without a prefix
     prefixed: dict        # x -> module, for each (use m :as x); None where m is not in the program
     islands: set          # the islands and devices it sees (MOD-14)
-    outside: bool = False     # a use names a module that is not in the program nor in the library (MOD-52), or has :only and :as (NR-59)
+    outside: bool = False     # a use names a module that is not in the program nor in the library (MOD-52)
     library: dict = field(default_factory=dict)    # x -> m, for each (use m :as x) where m is a module of the library (chapter 73)
+    chosen: dict = field(default_factory=dict)     # x -> the names behind :only, for each (use m :only [a …] :as x) (MOD-53)
 
 
 def sight(m, program, many):
@@ -181,7 +182,7 @@ def sight(m, program, many):
         pairs = dict(options_of(use, 1 + len(named(use))) or ())
         only = pairs.get(':only')
         if only is not None and ':as' in pairs:
-            s.outside = True                              # what such a use brings is open (NR-59)
+            s.chosen[text_of(pairs[':as'])] = {text_of(x) for x in getattr(only, 'items', ())}
         for name in named(use):
             found = [u for u in program if u.name == name]
             s.outside = s.outside or not found and name not in LIBRARY_MODULES
@@ -234,6 +235,8 @@ def meaning(word, s, m, program, many):
         return s.own[word], None                          # a definition of a name with a prefix: MOD-24 reports it
     if is_prefixed(word):
         alias, _, name = word.partition('/')
+        if name not in s.chosen.get(alias, {name}):       # :only leaves it out (MOD-53)
+            return word, None if s.outside else 'E-NAME-07'
         if alias in s.library:
             return library_word(name, s.library[alias], word)
         u = s.prefixed.get(alias)
@@ -348,6 +351,9 @@ def definition(tree):
     return is_call(tree) and tree.items[0].text in DEFINITIONS or is_declaration(tree)
 
 
+NAMELESS = []             # functions(defop, owned) -> True for a defop whose name is no name, so that no rule of this chapter holds for it (84-own-signs); owned(word) says whether a word for a type means a record or an enum of the program
+
+
 def modules_read(text, trees):
     """The trees of the program a text writes: the root module and what use reaches from it, with the names of the
     program; and what the reader found about the modules."""
@@ -355,6 +361,11 @@ def modules_read(text, trees):
     program = reached(block)
     many, flat, forced, outside = len(program) > 1, [], [], []
     islands = {n: u for u in program for n, kind, owner in carried(u) if kind in ONE_IN_PROGRAM}
+    for m in program:
+        def owned(word, m=m):
+            types = {in_program(u, n, kind, many) for u in program for n, kind, owner in carried(u) if kind == 'type'}
+            return meaning(word, sight(m, program, many), m, program, many)[0] in types
+        m.nameless = [t for t in m.forms if any(nameless(t, owned) for nameless in NAMELESS)]
     for m in program:
         s = sight(m, program, many)
         if s.outside:
@@ -394,6 +405,37 @@ def modules_read(text, trees):
 
 
 PROGRAMS.append(modules_read)
+```
+
+Danach schreibt er die Umschreibungen aus [[40-state]] aus, `(prev x start :reset c)` und `hold-when`: Erst jetzt steht fest, welchen Namen ein Modul meint, und ob eine Bindung das Wort `hold-when` verdeckt. Was der Leser zu einem Wort notiert hat, bleibt bei seinem Knoten.
+
+```python
+def written_out(text, trees):
+    """The program with the tree in the place of each rewriting of REWRITES, every node with its new way from the root;
+    the words the reader noted keep their nodes (chapter 70)."""
+    if not any(word in text for word in (':reset', 'hold-when')):
+        return trees
+    facts, moved = gather(trees), {}
+
+    def over(node, around):
+        if not isinstance(node, Seq):
+            return node
+        head = built_in(node, facts)
+        whole = Seq(node.open, tuple(over(item, around + 'v' if head == 'hold-when' else around) for item in node.items), node.line, node.path)
+        return head in REWRITES and REWRITES[head](whole, around) or whole
+
+    def settled(node, path):
+        moved.setdefault(node.path, path)
+        if not isinstance(node, Seq):
+            return Atom(node.text, node.line, path)
+        return Seq(node.open, tuple(settled(item, path + (i,)) for i, item in enumerate(node.items)), node.line, path)
+    out = type(trees)(settled(over(tree, 'v'), tree.path) for tree in trees)
+    out.modules = trees.modules
+    out.modules.forced[:] = [(code, moved[place], word, m) for code, place, word, m in out.modules.forced]
+    return out
+
+
+PROGRAMS.append(written_out)
 ```
 
 Hat der Text keine Trennzeile, ist er ein Modul, und der Leser gibt seine Bäume, wie sie sind. Ebenso, wenn der Text kein Block ist: Dann ist `;; ---` ein Kommentar wie jeder andere ([[READ-02]]):
@@ -448,17 +490,14 @@ ValueError: das 2. Modul des Blocks hat kein (module …), und kein use kann es 
 def scan_module(node, scope, owner, facts):
     if len(node.path) > 1:
         facts.note('nested-modules', node)
-    words = {text_of(x) for x in node.items}
-    if node.items[0].text == 'use' and ':only' in words and ':as' in words:
-        leave_open(facts, 'NR-59', f'use mit :only und :as in Zeile {node.line}')
 
 
 SCANNERS['use'] = scan_module
 
 
 def module_of(tree, facts):
-    """The module in which a form on the top level of the program stands."""
-    return next(m for m in facts.modules.program if tree.path in m.places)
+    """The module in which a form of the program stands."""
+    return next(m for m in facts.modules.program if tree.path[:1] in m.places)
 
 
 def own_words(m, form):
@@ -491,6 +530,8 @@ def own_words(m, form):
 
 ![[MOD-45]]
 
+![[MOD-53]]
+
 ![[NR-59]]
 
 ![[MOD-46]]
@@ -499,7 +540,7 @@ def own_words(m, form):
 
 ## Welche Namen ein Modul sieht
 
-Wo der Leser ein Wort auf einen Namen umgeschrieben hat, den das Modul nicht sieht, meldet die Regel des Befunds es nur, wo das Wort im Programm einen Namen eines Moduls meint: wo es kein `let`, kein Parameter und kein Muster bindet und keine solche Bindung meint ([[LET-08]]). Je Zeile steht ein Befund eines Codes.
+Wo der Leser ein Wort auf einen Namen umgeschrieben hat, den das Modul nicht sieht, meldet die Regel des Befunds es nur, wo das Wort im Programm einen Namen eines Moduls meint: wo es kein `let`, kein Parameter und kein Muster bindet und keine solche Bindung meint ([[LET-08]]). Er steht an jeder solchen Stelle ([[FIND-05]]).
 
 ```python
 def defines(b, facts):
@@ -523,11 +564,18 @@ def names_island(place, facts):
     return any(len(place) > d and place[-d:] in island_refs(node_at(facts, place[:-d])) for d in (1, 3))
 
 
+def looked_at(place, facts):
+    """Does the checker look at the name at this place? The head of a form it does not know it does see (FIND-02)."""
+    form = node_at(facts, place[:-1]) if len(place) > 1 else None
+    return not unchecked(form if place[-1] == 0 and is_call(form) else node_at(facts, place), facts, False)
+
+
 def forced_findings(facts, code, prefixed):
-    """One finding of the code for each line where the reader wrote a word on a name the module does not see."""
-    lines = sorted({node_at(facts, place).line for c, place, word, m in (facts.modules.forced if facts.modules else ())
-                    if c == code and is_prefixed(word) == prefixed and meant_here(place, node_at(facts, place).text, facts)})
-    return [Finding(code, line, 'ein Name, den das Modul so nicht sieht') for line in lines]
+    """A finding of the code at each place where the reader wrote a word on a name the module does not see (FIND-05)."""
+    places = sorted({place for c, place, word, m in (facts.modules.forced if facts.modules else ())
+                     if c == code and is_prefixed(word) == prefixed and looked_at(place, facts)
+                     and meant_here(place, node_at(facts, place).text, facts)})
+    return [Finding(code, node_at(facts, place).line, 'ein Name, den das Modul so nicht sieht') for place in places]
 ```
 
 ![[MOD-01]]

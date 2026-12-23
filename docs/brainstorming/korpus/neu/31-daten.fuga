@@ -2,7 +2,7 @@
 ;; Zweck: ein Baum, der rekursiv waechst, dazu Zaehlen, Gruppieren und Sortieren von Besuchern.
 ;; Trifft: rekursive Typen, Rekursion, Map, Option, Sortieren, Gruppieren, Strings.
 ;; Form:   nach Gruppe 1.
-;; Heutige Fassung von korpus/31-daten.fuga (16.12.2026): ein eigener Modulname; Payload von Branch nach Position (ENUM-05); seit ADR-0088 (float …) um den Index (NUM-06); seit ADR-0092 hash-float statt random, das nur aus seinen Argumenten rechnet; seit ADR-0124 Besuche im Text, denn foyer deklariert nichts.
+;; Heutige Fassung von korpus/31-daten.fuga (16.12.2026): ein eigener Modulname; Payload von Branch nach Position (ENUM-05); seit ADR-0088 (float …) um den Index (NUM-06); seit ADR-0092 hash-float statt random, das nur aus seinen Argumenten rechnet; seit ADR-0112 p.first und p.second statt (first p) und (second p) (Zeilen 49 und 50); seit ADR-0124 Besuche im Text, denn foyer deklariert nichts.
 (module neu.daten)
 (use core)
 
@@ -46,8 +46,8 @@
   (let [gruppen (group-by bs (fn [b] b.zone))                       ; (Map String (List Besuch))
         summen  (for-each [[zone liste] (entries gruppen)]          ; BEFUND N31.7: Paare zerlegen im Binder
                   (pair zone (sum (for-each [b liste] b.dauer))))
-        sortiert (sort-by summen (fn [p] (- (second p))))]          ; stabil
-    (for-each [p (take sortiert n)] (first p))))
+        sortiert (sort-by summen (fn [p] (- p.second)))]            ; stabil
+    (for-each [p (take sortiert n)] p.first)))
 
 (defop gruss [(namen (Map String String)) (id String)] -> String
   ;; BEFUND N31.8: Option. get liefert (Option String); ohne match oder or-else kein Zugriff.

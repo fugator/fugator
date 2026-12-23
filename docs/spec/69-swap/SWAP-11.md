@@ -33,6 +33,70 @@ Ebenso die Zelle eines `every-when`, die der Bindung folgt, deren ganzer Wert es
   h)
 ```
 
+Es zählt der Typ der Zelle, nicht der der Form, die ihren Namen bindet. Hier gibt das `let` nach dem Swap ein Float statt eines Bool, `t` bleibt ein Int und zählt weiter:
+
+```fuga clean value=true,true,true,5.0,7.0,9.0
+(let [t (+ (prev t 0) 1)] (< t 5))
+;; === swap 3
+(let [t (+ (prev t 0) 2)] (float t))
+```
+
+Das gilt auch für eine Bindung, die wie eine Form heißt, etwa `retain`:
+
+```fuga clean value=true,true,true,4,5,6
+(let [retain (+ (prev retain 0) 1)] (< retain 4))
+;; === swap 3
+(let [retain (+ (prev retain 0) 1)] retain)
+```
+
+Auch die Zelle, in der ein `xfade` mit `:time` seine Gewichte hält ([[FADE-29]]), und die eines Namens in einem Muster haben einen Typ: den dessen, worauf das `xfade` blickt, und den des Payloads:
+
+```fuga clean open=shapes ticks=4
+(defenum Look (Hell) (Dunkel))
+(let [l (if (< 0 1) (Hell) (Dunkel))]
+  (+ 1.0 (xfade l :time 0.1 ((Hell) 1.0) ((Dunkel) 0.25))))
+;; === swap 3
+(defenum Licht (Hell) (Dunkel))
+(let [l (if (< 0 1) (Hell) (Dunkel))]
+  (+ 1.0 (xfade l :time 0.1 ((Hell) 1.0) ((Dunkel) 0.25))))
+```
+
+```fuga clean open=shapes ticks=4
+(defenum Befehl (Leeren) (Weg (id Int)))
+(let [t (+ (prev t 0) 1)
+      b (Weg t)]
+  (match b ((Weg id) (< (prev id 0) 5)) (_ true)))
+;; === swap 3
+(defenum Befehl (Leeren) (Weg (id Float)))
+(let [t (+ (prev t 0) 1)
+      b (Weg (float t))]
+  (match b ((Weg id) (< (prev id 0.0) 5.0)) (_ true)))
+```
+
+Das gilt auch, wo das `prev` nur ein Feld des Namens liest: Es liest die Zelle des Namens ([[PREV-02]]), und die hält den ganzen Record. Hier bekommt er ein Feld:
+
+```fuga clean open=shapes ticks=4
+(defrecord Lauf (t Int))
+(defenum Betrieb (Aus) (Show (lauf Lauf)))
+(let [n (+ (prev n 0) 1)
+      b (if (< n 1) (Aus) (Show (Lauf :t n)))]
+  (match b ((Aus) 0) ((Show l) (- l.t (prev l.t 0)))))
+;; === swap 3
+(defrecord Lauf (t Int) (nr Int))
+(defenum Betrieb (Aus) (Show (lauf Lauf)))
+(let [n (+ (prev n 0) 1)
+      b (if (< n 1) (Aus) (Show (Lauf :t n :nr 0)))]
+  (match b ((Aus) 0) ((Show l) (- l.t (prev l.t 0)))))
+```
+
+Und der Name eines Elements, den ein `prev` liest ([[EACH-13]]):
+
+```fuga clean open=shapes ticks=4
+(for-each [x [1 2]] (+ x (prev x 0)))
+;; === swap 3
+(for-each [x [1.0 2.0]] (+ x (prev x 0.0)))
+```
+
 Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports. Ändert der Swap ihn, liest `main` sie nach dem Swap unter dem neuen; was dann gilt, sagt E17, und das Modell hält an ([[69-swap]]):
 
 ```fuga clean open=shapes ticks=4
@@ -108,13 +172,14 @@ Bleibt die Definition, behält die Zelle ihren Wert, und der Zähler läuft weit
 Der Typ einer Zelle steht für jede Fassung so, wie [[54-types]] ihn schreibt. Nennt er einen Record oder ein Enum des Programms, vergleicht das Modell auch dessen Definition und die der Typen in ihren Feldern und Fällen, als Text.
 
 ```python
-def fits(p, here, there):
+def type_stays(p, here, there):
     """A cell is taken over only where its type stays; where it changes, E17 decides (box shapes)."""
-    ta, tb = p.a.types.get(here and here.path), p.b.types.get(there and there.path)
+    ta, tb = cell_type(here, p.a), cell_type(there, p.b)
+    at = p.a.nodes.get(site(here))
     if ta != tb:
-        raise Unspecified('shapes', f'die Zelle in Zeile {here.line} hat in der neuen Fassung den Typ {tb}, nicht {ta}')
+        raise Unspecified('shapes', f'die Zelle in Zeile {at.line} hat in der neuen Fassung den Typ {tb}, nicht {ta}')
     da, db = named_definitions(p.a.trees, ta), named_definitions(p.b.trees, tb)    # STORE-14
     if da != db:
         name = min(n for n in da.keys() | db.keys() if da.get(n) != db.get(n))
-        raise Unspecified('shapes', f'die Zelle in Zeile {here.line} hat den Typ {ta}, und die neue Fassung ändert die Definition von {name}')
+        raise Unspecified('shapes', f'die Zelle in Zeile {at.line} hat den Typ {ta}, und die neue Fassung ändert die Definition von {name}')
 ```

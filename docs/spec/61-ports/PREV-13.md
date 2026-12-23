@@ -80,7 +80,7 @@ Steht dieses `prev` über einem Ausdruck ohne Namen im Zweig eines `if`, der nic
 def prev_over_events(facts):
     heads = island_heads(facts.top)
     for p in facts.notes.get('prevs', []):
-        if has_events(tree_at(facts, p.place).items[1], facts, heads) is True:
+        if has_events(p.of, facts, heads) is True:
             yield Finding('E-ZUSTAND-01', p.line, 'ein prev trüge Events in einen späteren Tick; Events leben einen Tick. '
                                                  'Sammle sie mit fold in eine Liste im prev.')
 ```

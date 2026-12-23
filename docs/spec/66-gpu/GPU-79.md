@@ -1,0 +1,222 @@
+---
+type: rule
+id: GPU-79
+title: "Ein Wert auf der GPU im GPU-Körper"
+status: decided
+decisions:
+  - "[[ADR-0111]]"
+---
+# GPU-79 Ein Wert auf der GPU im GPU-Körper
+
+> In einem GPU-Körper sind `T` und `(GpuValue T)` derselbe Typ, auf oberster Ebene sind es zwei.
+
+Satz N1, die Antwort „A: Einfach Stoffe“ auf Karte K1 ([[ADR-0111]]). Im GPU-Körper liegt alles auf der GPU ([[GPU-01]]), darum muss der Typ den Ort dort nicht nennen. So rechnet SZ-09 die Nachbarn eines Texels, hier im Kleinen mit einem `Float`:
+
+```fuga clean value=2x1[0.75;0.25] size=2x1
+(defop rechts [(c (Texture Float)) (px IVec2)] -> Float
+  (texel c (ivec2 (+ px.x 1) px.y) :edge :wrap))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (generate (rel 1.0) (fn [p] (rechts a p.px))))
+```
+
+Ein Operator, der den Ort nennt, passt dort ebenso:
+
+```fuga clean value=2x1[0.75;0.25] size=2x1
+(defop rechts [(c (Texture Float)) (px IVec2)] -> (GpuValue Float)
+  (texel c (ivec2 (+ px.x 1) px.y) :edge :wrap))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (generate (rel 1.0) (fn [p] (rechts a p.px))))
+```
+
+Dasselbe gilt für jeden anderen Wert auf der GPU, etwa ein Aggregat, und wo zwei Werte denselben Typ haben müssen:
+
+```fuga clean value=2x1[0.75;0.0] size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))
+      m (mean a :else 0.0)]
+  (generate (rel 1.0) (fn [p] (let [q (texel a p.px)] (if (< q m) (+ q m) 0.0)))))
+```
+
+Das gilt auch für einen Namen, dessen Typ erst ein Gebrauch im GPU-Körper festlegt; ein Raster bleibt dort ein Raster:
+
+```fuga clean value=2x1[1.25;1.75] size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))
+      h (fn [b w] (generate (rel 1.0) (fn [p] (+ (if w b b) (texel a p.px)))))]
+  (h 1.0 true))
+```
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(defop hell [(b (Texture Float))] -> (GpuValue Float) (mean b :else 0.0))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))
+      h (fn [b] (generate (rel 1.0) (fn [p] (+ (hell b) (hell b)))))]
+  (h a))
+```
+
+Auf oberster Ebene sind es zwei Typen, und ein Wert auf der GPU steht nicht neben einem der CPU:
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  [(mean a :else 0.0) 1.0])
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (if true (mean a :else 0.0) 1.0))
+```
+
+```fuga finding=E-TYP-05@2 size=2x1 ticks=2
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))
+      s (+ (prev s 0.0) (mean a :else 0.0))]
+  s)
+```
+
+Das `m` im `fn` ist zugleich der Wert des Texels und das Argument von `sin`; beides verträgt sich, auch wo die CPU `f` mit einer Zahl ruft:
+
+```fuga clean value=0.4794255495071411 size=2x1
+(let [f (fn [m r]
+          (let [a (generate (rel 1.0) (fn [p] (if true m (texel r p.px))))
+                b (sin m)]
+            b))]
+  (f 0.5 (fill (rel 1.0) 0.5)))
+```
+
+Ein Wert auf der GPU, den ein Record im Delegate trägt, ist dort sein Texel; auf der CPU nimmt ihn ein Feld vom Typ `Float` nicht:
+
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(defrecord R (x Float))
+(let [f (fn [m]
+          (let [b (sin m)
+                a (generate (rel 1.0) (fn [p] (let [r (R :x m)] r.x)))]
+            a))]
+  (f (mean (fill (rel 1.0) 0.5) :else 0.0)))
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(defrecord R (x Float))
+(let [f (fn [xs] (for-each [x xs] (R :x x)))]
+  (f [(mean (fill (rel 1.0) 0.5) :else 0.0)]))
+```
+
+In einer Liste gilt der Typ des ersten Gebrauchs, und jeder spätere, der etwas anderes hineinlegt, bekommt einen Befund ([[TYPE-22]]):
+
+```fuga finding=E-TYP-10@4,E-TYP-10@5 size=2x1
+(let [r (fill (rel 1.0) 0.5)
+      n []
+      a (append n [1.0])
+      b (append n [(mean r :else 0.0)])
+      c (append n [(mean r :else 0.0)])]
+  1)
+```
+
+Neben einem Element, das es nicht gibt, sagt nichts, dass es ein Wert der CPU ist:
+
+```fuga clean value=[] size=2x1
+(let [m (mean (fill (rel 1.0) 0.5) :else 0.0)]
+  (for-each [x []] (= m x)))
+```
+
+Auch `with` rechnet, wo es steht, und einen Record auf der GPU nimmt es auf der CPU nicht:
+
+```fuga finding=E-TYP-09@5 size=2x1
+(defrecord R (x Float))
+(let [r (R :x 1.0)
+      m (texel (fill (rel 1.0) r) (ivec2 0 0))]
+  (with
+    m
+    :x 2.0))
+```
+
+Auch `:fragment` an `draw` ist ein GPU-Körper ([[GPU-05]]); ein Texel, den `sample` dort liest, oder ein Wert auf der GPU färbt den Bildpunkt wie jeder andere:
+
+```fuga clean value=gpu[0.21875] size=2x2
+(let [b (generate (rel 1.0) (fn [p] (rgb 1.0 0.5 0.0)))
+      d (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (sample b (vec2 0.5 0.5))))
+      m (mean d :else (rgb 0.0 0.0 0.0))]
+  m.g)
+```
+
+```fuga clean value=2x2[0.5;0.1875|0.1875;0.0] size=2x2
+(let [m (mean (fill (rel 1.0) 0.5) :else 0.0)]
+  (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :replace :fragment (fn [f i] m)))
+```
+
+Der Delegate von `filter` und der hinter `:init` stehen nicht in der Liste von [[GPU-05]]; auch über einen Pool auf der GPU rechnen sie auf oberster Ebene, und ein Wert der GPU braucht dort `readback`:
+
+```fuga finding=E-TYP-09@3 size=2x1
+(let [m (mean (fill (rel 1.0) 0.5) :else 0.0)
+      ps (append (pool Float :capacity 2) [0.25 0.75])]
+  (filter ps (fn [x] (< x m))))
+```
+
+Ein `match` im GPU-Körper fragt den Wert des Texels, auch im Payload eines Falls ([[MATCH-04]], [[MATCH-06]]); dort ist auch ein Name, der ein Fall ist, `E-MUSTER-03` ([[MATCH-05]]):
+
+```fuga clean value=2x1[1.0;2.0] size=2x1
+(defenum Stufe (An) (Aus))
+(let [a (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (An) (Aus))))]
+  (generate (rel 1.0) (fn [p] (match (texel a p.px) ((An) 1.0) ((Aus) 2.0)))))
+```
+
+```fuga clean value=2x1[1.0;2.0] size=2x1
+(defenum Stufe (An) (Aus))
+(let [a (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (An) (Aus))))]
+  (generate (rel 1.0) (fn [p] (match (Some (texel a p.px)) ((Some (An)) 1.0) ((Some (Aus)) 2.0) ((None) 3.0)))))
+```
+
+```fuga clean open=holes size=2x1
+(defenum Stufe (An) (Aus))
+(let [a (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (An) (Aus))))]
+  (generate (rel 1.0) (fn [p] (match (Some (texel a p.px)) ((Some (An)) 1.0) ((None) 3.0)))))
+```
+
+```fuga finding=E-MUSTER-03@3 size=2x1
+(defenum Stufe (An) (Aus))
+(let [a (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (An) (Aus))))]
+  (generate (rel 1.0) (fn [p] (match (texel a p.px) (An 1.0)))))
+```
+
+Auf oberster Ebene ist ein `match` über den Wert auf der GPU allein `E-LIFT-01` ([[GPU-30]]), und ein Muster im Payload hat dort einen anderen Typ als er:
+
+```fuga finding=E-LIFT-01@3 size=2x1
+(defenum Stufe (An) (Aus))
+(let [a (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (An) (Aus))))]
+  (match (texel a (ivec2 0 0)) ((An) 1.0) ((Aus) 2.0)))
+```
+
+```fuga finding=E-MUSTER-02@3 size=2x1
+(defenum Stufe (An) (Aus))
+(let [a (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (An) (Aus))))]
+  (match (Some (texel a (ivec2 0 0))) ((Some (An)) 1.0) ((Some (Aus)) 2.0) ((None) 3.0)))
+```
+
+Der Befund steht am letzten Ausdruck eines `let`, wie überall ([[TYPE-28]]):
+
+```fuga finding=E-TYP-05@3,W-ZUSTAND-03@2 size=2x1
+(let [m (mean (fill (rel 1.0) 1.0) :else 0.0)]
+  (prev (let [k 1]
+          m) 1.0))
+```
+
+## Modell
+
+```python
+def run_places(node, t):
+    """Where what stands at this node computes: there, and a function where it is called or goes to (goes_to)."""
+    if not shown_fn(final_type(node, t)):
+        return [node.path]
+    found, elsewhere = goes_to(node, t.facts)
+    return [call for call, args in found] + elsewhere
+
+
+def two_types(t):
+    """Where a (GpuValue T) met a T on the top level, that is a finding of the place (sides in 54-types)."""
+    for node, text, code in t.sides:
+        given = defop_of_result(node, t.facts) if code == 'E-TYP-09' else None
+        if given is not None:
+            for call in calls_on_top(given, t.facts):
+                t.report('E-TYP-09', call.line, f'{text}; auf oberster Ebene braucht es dort -> (GpuValue …), oder readback im Körper holt den Wert auf die CPU')
+        elif any(on_top(node_at(t.facts, place), t.facts) for place in run_places(node, t)):
+            node, code = t.blamed(node, code) if code != 'E-TYP-10' else (node, code)
+            t.report(code, node.line, f'{text}; ein Wert der GPU kommt nur über readback auf die CPU')
+
+
+AT_LAST.append(two_types)
+```

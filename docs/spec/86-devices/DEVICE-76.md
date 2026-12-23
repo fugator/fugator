@@ -71,8 +71,8 @@ Was der Kopf sagt, zählt, nicht wie groß der Block ist:
 ## Modell
 
 ```python
-def for_the_boxes(sink, value, got, node, t):
-    t.expect(FLOAT, got, node.line, f'was {given_name(sink.node)} spielt')
+def for_the_boxes(sink, value, got, t):
+    t.expect(FLOAT, got, value, f'was {given_name(sink.node)} spielt')
 
 
 TAKEN['sound'] = for_the_boxes

@@ -78,7 +78,7 @@ Die Bedingung rechnet `eval_every_when`, alles Übrige `run_slower`, das auch `(
 @form('every-when')
 def eval_every_when(node, env, run):
     condition, body = every_when_parts(node)
-    return run_slower(node, truth(evaluate(condition, env, run), f'every-when in Zeile {node.line}'), env, run)
+    return run_slower(node, evaluate(condition, env, run), env, run)
 
 
 def run_slower(node, c, env, run):

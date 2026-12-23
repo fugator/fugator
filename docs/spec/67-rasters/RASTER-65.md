@@ -26,24 +26,17 @@ Ein Raster aus `pixels` braucht keine Bezugsgröße, und `size-of` gibt seine Gr
 (size-of (generate (pixels 2 1) (fn [p] 1.0)))
 ```
 
-Die Seiten sind `Int`; eine `Float` nehmen die Typen nicht an, und eine Liste ist keine Größe. Die Typen der Raster kennt der Prüfer nicht, und das Modell hält an (Kasten `raster-signatures`):
+Die Seiten sind `Int`; eine `Float` nehmen die Typen nicht an, und eine Liste ist keine Größe ([[RASTER-86]], [[RASTER-82]]):
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (pixels 2.0 1)
 ```
 
-```pycon
->>> run_ticks(read('(pixels 2.0 1)'), 1)
-Traceback (most recent call last):
-    ...
-NotModelled: raster-signatures: pixels in Zeile 1 mit 2.0, 1
-```
-
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-06@1
 (generate [2 1] (fn [p] 1.0))
 ```
 
-Eine Textur aus `pixels` hat zwei Dimensionen wie eine aus `(rel k)`; neben einem Volumen ist sie `E-GROESSE-01` ([[RASTER-22]]). Neben einer anderen Textur derselben Größe rechnet sie; ist die andere Größe verschieden, scheitert der Ausdruck im Lauf ([[RASTER-23]], [[RASTER-24]]). Zwei `pixels` mit verschiedenen Zahlen nennt [[RASTER-22]] nicht; dort hält das Modell an ([[NR-107]]):
+Eine Textur aus `pixels` hat zwei Dimensionen wie eine aus `(rel k)`; neben einem Volumen ist sie `E-GROESSE-01` ([[RASTER-22]]). Neben einer anderen Textur derselben Größe rechnet sie; ist die andere Größe verschieden, scheitert der Ausdruck im Lauf ([[RASTER-23]], [[RASTER-24]]). Zwei `pixels` mit verschiedenen Zahlen im Text sind `E-GROESSE-01` ([[RASTER-79]]):
 
 ```fuga finding=E-GROESSE-01@1
 (+ (generate (pixels 2 1) (fn [p] 1.0)) (generate (vox 2 1 1) (fn [p] 1.0)))
@@ -57,7 +50,7 @@ Eine Textur aus `pixels` hat zwei Dimensionen wie eine aus `(rel k)`; neben eine
 (+ (generate (pixels 2 1) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0)))
 ```
 
-```fuga clean open=NR-107
+```fuga finding=E-GROESSE-01@1
 (+ (generate (pixels 2 1) (fn [p] 1.0)) (generate (pixels 4 1) (fn [p] 2.0)))
 ```
 
@@ -67,17 +60,4 @@ Eine Textur aus `pixels` hat zwei Dimensionen wie eine aus `(rel k)`; neben eine
 
 ```python
 FORMS['pixels'] = eval_vox
-
-
-def pixels_apart(facts):
-    """Two (pixels …) with different numbers in the text meet; RASTER-22 does not name them (NR-107)."""
-    for node in lifting_sites(facts):
-        sources = [s for s in (size_source(a, facts) for a in node.items[1:] if shows_raster(a, facts))
-                   if s is not None and s.items[0].text == 'pixels']
-        if any(is_number(a) and is_number(b) and number_of(a) != number_of(b)
-               for s in sources for t in sources for a, b in zip(s.items[1:], t.items[1:])):
-            leave_open(facts, 'NR-107', f'zwei (pixels …) verschiedener Größe in Zeile {node.line}')
-
-
-AFTER.append(pixels_apart)
 ```

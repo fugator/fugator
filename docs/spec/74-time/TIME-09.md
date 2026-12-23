@@ -43,23 +43,23 @@ def type_seconds(node, t):
 
 
 def seconds_type(arg, node, t):
-    if any_of('seconds', (arg,), node, t):
+    if any_of((arg,), t):
         return ANY
     a = seen(arg, t)
     if a in (SHOW_TIME, DURATION):
         return FLOAT
     if numeric(a):
         return DURATION
-    return mismatched('seconds', a, node, t)
+    return mismatched('seconds', a, node.items[1], t)
 
 
 @form('seconds')
 def eval_seconds(node, env, run):
-    (x,) = library_values('seconds', node, env, run)
+    (x,) = library_values(node, env, run)
     if isinstance(x, (ShowTime, Duration)):
         return in_seconds(x)
     if is_int(x):
         return duration_of_int(x)
-    return duration_of_float(a_number(x, 'seconds', node))
+    return duration_of_float(x)
 
 ```

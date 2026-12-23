@@ -51,10 +51,6 @@ Ein Raster und ein Wert auf der GPU gehen nicht hinein; zurück kommt ein Wert n
 ```fuga finding=E-TYP-09@1 size=2x1
 (osc "/hell" (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0))
 ```
-```fuga clean open=raster-signatures size=2x1
-(defop hell [] -> Float (generate (rel 1.0) (fn [p] 1.0)))
-(osc "/hell" (hell))
-```
 
 ## Modell
 
@@ -83,23 +79,19 @@ def type_osc(node, t):
         t.report('E-AUFRUF-01', node.line, 'osc hat eine Adresse und Werte')
         return OSC_MESSAGE
     address, *values = [type_of(a, t) for a in node.items[1:]]
-    t.expect(Con('String'), address, node.items[1].line, 'die Adresse von osc')
+    t.expect(STRING, address, node.items[1], 'die Adresse von osc')
 
-    def check():
-        for arg, got in ((a, seen(v, t)) for a, v in zip(node.items[2:], values)):
-            if from_the_gpu(arg, got, t):
-                t.report('E-TYP-09', node.line, f'{text_of(arg)} liegt auf der GPU und geht nicht in eine OscMessage')
-            elif not isinstance(got, Var) and got != ANY and show_type(got) not in ONE_VALUE and show_type(got) not in NUMBERS:
-                t.report('E-TYP-09', node.line, f'{show_type(got)} geht nicht in eine OscMessage')
-    t.at_end.append(check)
+    def check(arg, got):
+        if seen(got, t) != ANY and show_type(got) not in ONE_VALUE and show_type(got) not in NUMBERS:
+            t.report('E-TYP-09', t.origin(arg).line, f'{show_type(got)} geht nicht in eine OscMessage')
+    for arg, got in zip(node.items[2:], values):
+        t.known(got, functools.partial(check, arg, got))
     return OSC_MESSAGE
 
 
 @form('osc')
 def eval_osc(node, env, run):
     address, *values = [evaluate(a, env, run) for a in node.items[1:]]
-    if any(raster_inside(v) for v in values):
-        not_modelled('raster-signatures', f'osc in Zeile {node.line} mit einem Raster')
     return OscMessage(address, tuple(x for v in values for x in (
         v.components if isinstance(v, Vector) else v.channels if isinstance(v, Color) else (v,))))
 ```

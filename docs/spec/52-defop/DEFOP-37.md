@@ -5,7 +5,7 @@ title: "Ein `defop`, der `_` heißt"
 status: decided
 decisions:
   - "[[ADR-0071]]"
-implementation: "kein eigener Code: `top_level` ([[52-defop]]) und `define_operators` ([[DEFOP-02]]) legen einen `defop`, der `_` heißt, auf die oberste Ebene wie jeden anderen; `_` ist kein Name ([[READ-08]]), und nichts sucht ihn dort. [[DEFOP-11]] und [[DEFOP-12]] zählen ihn nicht"
+implementation: "`scan_defop` ([[52-defop]]) gibt ihm eine Bindung, die kein Gebrauch findet; `top_level` legt ihn nicht auf die oberste Ebene, denn `_` ist kein Name ([[READ-08]]). [[DEFOP-11]] und [[DEFOP-12]] zählen ihn nicht"
 ---
 # DEFOP-37 Ein `defop`, der `_` heißt
 
@@ -39,4 +39,24 @@ Seinen Körper prüft der Prüfer wie jeden anderen:
 ```fuga finding=E-NAME-02@1
 (defop _ [] -> Int (let [b 1 b 2] b))
 1
+```
+
+Zustand darf er haben wie jeder andere. Das `+` darin ist kein Aufruf dieses `defop`, und so ist er nicht rekursiv ([[PURE-27]]):
+
+```fuga clean value=1
+(defop _ [] -> Int (let [n (+ (prev n 0) 1)] n))
+1
+```
+
+Auch seine Typen, bei jedem für sich, und neben einem Aufruf, den er nicht betrifft:
+
+```fuga finding=E-TYP-09@1
+(defop _ [] -> Int true)
+(+ 1 2)
+```
+
+```fuga clean value=3
+(defop _ [] -> Int 1)
+(defop _ [] -> Bool true)
+(+ 1 2)
 ```

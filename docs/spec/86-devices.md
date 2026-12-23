@@ -54,7 +54,7 @@ def hidden(text):
 
 
 IMAGE, SOUND, STEREO = 'Bild{Farbe}', 'Ton{1}', 'Ton{2}'
-LIBRARY_TYPES.update({IMAGE: RASTER, SOUND: FLOAT, STEREO: ANY})
+LIBRARY_TYPES.update({IMAGE: Con('Texture', (COLOR,)), SOUND: FLOAT, STEREO: ANY})
 
 
 def number_option(tree, word):
@@ -586,8 +586,6 @@ def gave(islands, name, k, effects):
     for port, value, line in effects:
         target = str(port) if isinstance(port, Shown) or port not in own else text_of(own[port]) if own[port] is not None else None
         if target in islands.heads.sinks:
-            if islands.heads.sinks[target].what != 'image' and raster_inside(value):
-                not_modelled('raster-signatures', f'{target} bekommt in Zeile {line} {show_value(value)}')
             islands.given.setdefault(target, []).append((islands.clock(name).time(k), value))
 
 
@@ -602,22 +600,15 @@ def run_until(text, ticks):
     return s.islands
 
 
-def from_the_gpu(value, typ, t):
-    """Does the text show a raster or a value on the GPU here? To the CPU only readback brings it (GPU-11)."""
-    return is_raster(seen(typ, t)) or shown(value, t.facts) is not None
-
-
 def type_of_given(target, value, got, node, t):
     """What a program gives an output or a device has a type it takes (DEVICE-67, DEVICE-76, DEVICE-82, DEVICE-90 and further)."""
     sink, how = heads_in(t.facts).sinks.get(target), node.items[0].text
     if sink is None or how == ('output' if sink.what == 'messages' else 'send'):         # PORT-48 or PORT-49 reports it
         return
-    TAKEN[sink.what](sink, value, got, node, t)
-    if sink.what != 'image' and value is not None:
-        t.at_end.append(lambda: from_the_gpu(value, got, t) and t.report('E-TYP-09', node.line, f'{text_of(value)} liegt auf der GPU; {target} nimmt einen Wert der CPU'))
+    TAKEN[sink.what](sink, node if value is None else value, got, t)
 
 
-TAKEN = {}                # what a Sink is -> function(sink, value, its type, form, typing)
+TAKEN = {}                # what a Sink is -> function(sink, what gives the value, its type, typing)
 GIVEN_TYPES.append(type_of_given)
 
 

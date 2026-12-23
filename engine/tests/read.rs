@@ -198,6 +198,62 @@ fn every_leaf_has_a_kind() {
     }
 }
 
+/// READ-09, READ-13, READ-14, READ-22: beyond ASCII the first character after at most one minus sign
+/// says whether a leaf is a name, whatever that sign is and whatever comes behind; anywhere else a
+/// character says nothing about it.
+#[test]
+fn the_first_character_says_whether_a_leaf_is_a_name() {
+    // The first two planes: the others hold ideographs and nothing seen, in few long runs.
+    for c in ('\u{80}'..'\u{20000}').filter(|c| !c.is_whitespace()) {
+        let of = kind(&c.to_string());
+        assert!(
+            matches!(of, Kind::Name | Kind::NoNumber | Kind::Unsure),
+            "{c:?}"
+        );
+        let signed = ["-", "\u{2212}", "\u{FE63}", "\u{FF0D}"].map(|sign| format!("{sign}{c}"));
+        for text in signed.into_iter().chain([format!("{c}1"), format!("{c}a")]) {
+            // A minus sign that is none to Fuga begins a leaf like a letter (READ-14, READ-22).
+            if !(text.ends_with('1') && "\u{2212}\u{FE63}\u{FF0D}".contains(c)) {
+                assert_eq!(kind(&text), of, "{text:?}");
+            }
+        }
+        let path = kind(&format!("{c}.a"));
+        assert_eq!(path == Kind::FieldPath, of == Kind::Name, "{c:?}");
+        assert_eq!(kind(&format!("a{c}")), Kind::Name, "{c:?}");
+    }
+}
+
+/// READ-06, READ-14, READ-22: before a digit only `-` makes a number, and no minus sign a name.
+#[test]
+fn only_the_minus_of_ascii_makes_a_number() {
+    for digit in '0'..='9' {
+        assert_eq!(kind(&format!("-{digit}")), Kind::Number);
+        for sign in ['\u{2212}', '\u{FE63}', '\u{FF0D}'] {
+            assert_eq!(kind(&format!("{sign}{digit}")), Kind::NoNumber);
+        }
+    }
+}
+
+/// Where a leaf begins with a character of which the model does not know whether it is a digit, the
+/// engine says nothing else than that it stops (box `unicode`, ADR-0054 sentence 4).
+#[test]
+fn an_unsure_leaf_stops_the_program() {
+    let mut unsure = 0;
+    for text in texts() {
+        let Ok(tree) = read(&text) else { continue };
+        let holds = |node: &fugator::read::Node| matches!(node.item, Item::Leaf(leaf) if kind(leaf) == Kind::Unsure);
+        if tree.nodes().iter().any(holds) {
+            unsure += 1;
+            let outcome = run(&Program::new(&text), &Recording::ticks(1));
+            assert!(
+                matches!(&outcome, Outcome::Stop { findings, .. } if findings.is_empty()),
+                "{text:?}"
+            );
+        }
+    }
+    assert!(unsure > 0);
+}
+
 /// READ-04: however deeply brackets nest, the reader neither fails nor bounds it; depth and size
 /// are only counted (ADR-0053 sentence 5).
 #[test]

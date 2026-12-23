@@ -34,10 +34,8 @@ SLOTS['draw'] = {':vertex': 'vertex', ':fragment': 'pixel'}
 def type_slots(typed, vertex, instance, value, node, t):
     """:vertex gives a vertex for a vertex and the instance; :fragment gives the value of a pixel for f, a vertex, and
     the instance; without :fragment the value is f.color (DRAW-39)."""
-    if ':vertex' in typed:
-        t.expect(fn_type([vertex, instance], vertex), typed[':vertex'], node.line, ':vertex von draw')
-    if ':fragment' in typed:
-        t.expect(fn_type([vertex, instance], value), typed[':fragment'], node.line, ':fragment von draw')
-    else:
-        t.expect(value, field_type_of(vertex, 'color', node, t), node.line, 'f.color, der Wert ohne :fragment')
+    expect_option(fn_type([vertex, instance], vertex), typed, ':vertex', node, t)
+    expect_option(fn_type([vertex, instance], value), typed, ':fragment', node, t)
+    if ':fragment' not in typed:
+        t.expect(value, field_type_of(vertex, 'color', node, t), node, 'f.color, der Wert ohne :fragment')
 ```

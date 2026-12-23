@@ -22,3 +22,11 @@ Aus Schritt 6, Satz 3 ([[ADR-0074]], Satz N44). Z7, *Neue Zelle beginnt frisch*:
       m (+ (prev m 0) 10)]
   (+ n m))
 ```
+
+Ein Name, den erst Fassung B mit `prev` liest, war vorher keine Zelle ([[SWAP-12]]). Er beginnt neu, auch wenn A ihn schon band:
+
+```fuga clean value=[10|20],[10|20],[10|20],[15|25],[11|22]
+(for-each [x [1 2]] (* 10 x))
+;; === swap 3
+(for-each [x [1 2]] (+ (* 10 x) (prev x 5)))
+```

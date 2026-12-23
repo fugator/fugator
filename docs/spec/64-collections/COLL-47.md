@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-SAMMLUNG-07
 decisions:
   - "[[ADR-0052]]"
+  - "[[ADR-0111]]"
 implementation: "`aggregate_with_delegate` in [[COLL-46]]"
 ---
 # COLL-47 Ein Aggregat mit Delegate ist `E-SAMMLUNG-07`

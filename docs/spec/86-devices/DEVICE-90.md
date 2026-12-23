@@ -62,15 +62,15 @@ Zwei Drücke geben zwei Nachrichten, auch in einem Tick:
 MESSAGES = {'OscOut': ('OscMessage',), 'Serial': ('String',), 'MidiOut': ('NoteEvent', 'ControlChange')}
 
 
-def for_a_device(sink, value, got, node, t):
+def for_a_device(sink, value, got, t):
     """A message has a type its device takes."""
     kind = sink.node.items[0].text
 
     def check():
         typ = seen(got, t)
         if typ != ANY and show_type(typ) not in MESSAGES[kind]:
-            t.report('E-TYP-09', node.line, f'{given_name(sink.node)} nimmt {" oder ".join(MESSAGES[kind])}, nicht {show_type(typ)}')
-    t.at_end.append(check)
+            t.report('E-TYP-09', t.origin(value).line, f'{given_name(sink.node)} nimmt {" oder ".join(MESSAGES[kind])}, nicht {show_type(typ)}')
+    t.known(got, check)
 
 
 TAKEN['messages'] = for_a_device

@@ -37,9 +37,8 @@ def fields_drawn(value, t):
     """The fields of the target that the value of :fragment gives, with their types: of a record its fields, of any
     other value the one field without a name (DRAW-37, DRAW-84)."""
     whole = seen(value, t)
-    if is_record(whole, t):
-        return {name: seen(typ, t) for name, typ in t.facts.notes['fields'][whole.name].items()}
-    return {None: whole}
+    fields = fields_in(whole, t)
+    return {None: whole} if fields is None else {name: seen(typ, t) for name, typ in fields.items()}
 
 
 def kind_of_type(typ, t):
@@ -47,7 +46,7 @@ def kind_of_type(typ, t):
     no raster of draw holds."""
     if is_enum(typ, t):
         return ('enum', next(iter(defined_in(t.facts).enums[typ.name][1])))
-    return typ.name if typ in (FLOAT, VEC2, VEC3, COLOR, INT, BOOL) else None
+    return typ.name if typ in (FLOAT, VEC2, VEC3, COLOR, INT, IVEC2, IVEC3, BOOL) else None
 
 
 @functools.lru_cache(maxsize=32)

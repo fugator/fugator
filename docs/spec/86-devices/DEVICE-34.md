@@ -39,12 +39,5 @@ Ein Bild ist kein Wert für eine Lampe:
 ## Modell
 
 ```python
-def image_shown(node, facts, seen_):
-    """The image of a Camera is a raster of two dimensions; of any other read the text shows nothing (GPU_FORMS in 66-gpu)."""
-    entry = output_of(heads_in(facts), *[i.text for i in node.items[1:3]]) if len(node.items) > 2 else None
-    return 2 if entry is not None and text_of(entry.type) == IMAGE else None
-
-
-GPU_FORMS['port'] = image_shown
 HOLDS[IMAGE] = lambda value, args, holds: isinstance(value, Raster)
 ```

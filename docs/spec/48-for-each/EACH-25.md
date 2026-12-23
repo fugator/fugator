@@ -29,9 +29,9 @@ Mit `:key x` folgt der Zustand dem Wert:
     (let [n (+ (prev n 0) x)] n)))
 ```
 
-Die Warnung bei wechselnder Länge gibt `check` als `W-ZUSTAND-02`, wenn die Länge beim Übersetzen nicht feststeht ([[COLL-57]]). Wann sie feststeht, ist offen ([[NR-54]]); das Modell hält an, wo der Text die Länge nicht hinschreibt:
+Die Warnung bei wechselnder Länge gibt `check` als `W-ZUSTAND-02`, wenn die Länge beim Übersetzen nicht feststeht ([[COLL-57]]). Hier steht sie nicht fest ([[COLL-68]]):
 
-```fuga clean open=NR-54
+```fuga finding=W-ZUSTAND-02@2 value=[5],[10|7],[15|14]
 (let [t (+ (prev t -1) 1)]
   (for-each [x (if (< t 1) [5] [5 7])]
     (let [n (+ (prev n 0) x)] n)))
