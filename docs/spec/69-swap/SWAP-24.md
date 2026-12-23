@@ -53,7 +53,7 @@ Führt der Weg weiter, etwa durch ein Feld, ein `if`, den Zustand oder eine Funk
    (let [m (Mass :kap 2) ps (append (prev ps (pool Teil :capacity m.kap :domain :cpu)) [(Teil :x 1)])] (count ps)))
 ```
 
-In `(max n 1)` können beide Zahlen die Kapazität ändern, die am Aufruf und die im Körper. Nach dem Swap ist jede Zahl hinter `n` eine andere; zählte dort jedes Literal, wäre kein Aufruf unverändert, und zählte keines, wären es alle. Beide Male gälte die Reihenfolge. Zählt nur die Kapazität, findet jeder Aufruf den mit seiner, also hält das Modell an:
+In `(max n 1)` können beide Zahlen die Kapazität ändern, die am Aufruf und die im Körper. Zählt die am Aufruf, findet jeder den mit seiner Kapazität; zählt sie nicht, gilt die Reihenfolge. Das zweite Argument ist ein Wert und zählt in keiner Lesart, auch wenn der Swap es überall ändert:
 
 ```fuga clean open=structure ticks=4
 (defrecord Teil (x Int))
