@@ -36,8 +36,10 @@ impl Walk<'_, '_> {
             };
             if head == Some("defisland") || is_declaration(tree, top) {
                 self.out.unread.insert(top);
-                if let Some(head) = head.filter(|head| is_source(head)) {
-                    self.source(top, head, children);
+                match head {
+                    Some("Stored") => self.stored_name(children),
+                    Some(head) if is_source(head) => self.source(top, head, children),
+                    _ => {}
                 }
             } else if head != Some("defop") {
                 mains.push(top);
@@ -191,15 +193,7 @@ impl Walk<'_, '_> {
 
     /// Pairs of a keyword and a value.
     pub(super) fn pairs(&self, rest: &[usize]) -> Option<Vec<(&str, usize)>> {
-        rest.chunks(2)
-            .map(|pair| {
-                let &[word, value] = pair else {
-                    return None;
-                };
-                let word = self.leaf(word)?;
-                (leaf::kind(word) == Kind::Keyword).then_some((word, value))
-            })
-            .collect()
+        self.tree.pairs(rest)
     }
 
     pub(super) fn reader_options(&self, pairs: &[(&str, usize)], known: &[&str]) -> Options {
@@ -637,6 +631,7 @@ fn reads_behind_a_name(scoped: &Scoped, paths: &mut Paths<'_>, mut inside: Vec<b
         let reads = |role: &Role| match role {
             Role::Read(_) | Role::Fired(_) | Role::Entered { .. } | Role::Moment(_) => true,
             Role::Send { .. } | Role::Act => true,
+            Role::Content { .. } | Role::Save { .. } => true,
             Role::Make(maker) => maker.reads_its_place(),
             _ => false,
         };

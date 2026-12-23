@@ -94,7 +94,13 @@ pub(crate) fn versions(text: &str) -> Result<Option<Versions>, &'static str> {
         return Ok(None);
     };
     let part = |from: usize, to: usize| -> String {
-        let of = |n: usize| if (from..to).contains(&n) { lines[n] } else { "" };
+        let of = |n: usize| {
+            if (from..to).contains(&n) {
+                lines[n]
+            } else {
+                ""
+            }
+        };
         (0..lines.len()).map(of).collect::<Vec<_>>().join("\n")
     };
     let mut texts = vec![part(0, first)];
@@ -103,7 +109,9 @@ pub(crate) fn versions(text: &str) -> Result<Option<Versions>, &'static str> {
         let before = stages.last().map_or(0, |stage| stage.after);
         let (kind, after, confirm) = stage(lines[cut], before)?;
         let end = cuts.get(k + 1).copied().unwrap_or(lines.len());
-        let is_empty = lines[cut + 1..end].iter().all(|line| line.trim().is_empty());
+        let is_empty = lines[cut + 1..end]
+            .iter()
+            .all(|line| line.trim().is_empty());
         let version = match kind {
             // Nothing below it: the same version starts again.
             Kind::Restart if is_empty => stages.last().map_or(0, |stage| stage.version),

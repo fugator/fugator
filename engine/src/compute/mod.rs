@@ -53,6 +53,7 @@ mod port;
 mod record;
 mod renew;
 mod state;
+mod stored;
 mod time;
 
 use std::collections::BTreeMap;
@@ -311,7 +312,9 @@ impl<'t> Walk<'t, '_, '_> {
             | Role::Moment(_)
             | Role::Make(_)
             | Role::Send { .. }
+            | Role::Save { .. }
             | Role::Read(_)
+            | Role::Content { .. }
             | Role::Call { .. } => self.frames[&instance].outward() * 2 * (EXPRESSION / 8 + lanes),
             _ => 0,
         }
@@ -365,6 +368,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::ForEach { .. } => self.begin_each(at, active)?,
             Role::Read(read) | Role::Fired(Some(read)) => self.begin_read(at, *read, active)?,
+            Role::Content { of, .. } => self.begin_content(at, *of, active)?,
             _ => false,
         };
         if begun {
@@ -423,8 +427,11 @@ impl<'t> Walk<'t, '_, '_> {
                 let values = values.iter().map(|&(_, value)| value);
                 Task::each(instance, [*record].into_iter().chain(values), active)
             }
-            Role::Send { value, .. } | Role::Count(value) => Task::each(instance, [*value], active),
+            Role::Send { value, .. } | Role::Save { value, .. } | Role::Count(value) => {
+                Task::each(instance, [*value], active)
+            }
             Role::Read(read) | Role::Fired(Some(read)) => self.needs_of_read(at, *read, active),
+            Role::Content { of, .. } => self.needs_of_content(at, *of),
             _ => Vec::new(),
         }
     }
@@ -503,6 +510,8 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Nothing => self.compute_nothing(active),
             Role::Send { value, goal } => self.compute_send(at, *value, *goal, active)?,
             Role::Read(read) => self.compute_read(at, *read, active)?,
+            Role::Content { of, .. } => self.compute_content(at, *of, active),
+            Role::Save { of, value, .. } => self.compute_save(at, *of, *value, active)?,
             Role::Count(of) => self.compute_count((instance, *of), active)?,
             Role::Fired(_) => self.compute_fired(at, active),
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,

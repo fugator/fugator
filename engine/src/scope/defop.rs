@@ -250,9 +250,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 None => return self.unfitting(node, defop, &written),
             }
         };
-        if !self.starts.is_empty() || !self.fns.is_empty() {
-            self.name_of_defop(node, context);
-        }
+        self.name_of_defop(node, context);
         self.out.defops[defop].rests |= context.rests;
         self.out.roles[node] = Role::Call {
             defop,

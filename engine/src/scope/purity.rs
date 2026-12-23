@@ -8,6 +8,7 @@
 
 use std::collections::HashSet;
 
+use super::effect::Place;
 use super::names::circles;
 use super::state::MOST_IN_STARTS;
 use super::{Context, FN_FINDINGS, MANY_FINDINGS, RECORD_FINDINGS, Role, Target, Walk, finding};
@@ -32,6 +33,11 @@ pub(super) struct Named {
 
 impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn name_of_defop(&mut self, node: usize, context: Context) {
+        self.out.effects.names.push(Place {
+            node,
+            in_fn: !self.fns.is_empty(),
+            in_start: !self.starts.is_empty(),
+        });
         if self.starts.len() + self.fns.len() > MOST_IN_STARTS - self.in_fns {
             self.unstated(MANY_FINDINGS);
             return;
@@ -271,7 +277,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             let node = defops[defop].node;
             for role in &self.out.roles[node..self.out.ends[node]] {
                 match *role {
-                    Role::Read(_) | Role::Fired(_) | Role::Moment(_) => {}
+                    Role::Read(_) | Role::Fired(_) | Role::Moment(_) | Role::Content { .. } => {}
                     Role::Make(maker) if maker.reads_its_place() => {}
                     Role::Call { defop, .. } | Role::Bare { defop, .. } => {
                         if !std::mem::replace(&mut seen[defop], true) {

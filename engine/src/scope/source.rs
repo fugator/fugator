@@ -278,8 +278,7 @@ impl<'a> Walk<'_, 'a> {
             // have it.
             let module = self.modules.of(self.tree, node);
             let same = |of: &&(usize, &str, bool)| of.1 == name && !(of.2 && island);
-            let elsewhere =
-                |of: &(usize, &str, bool)| self.modules.of(self.tree, of.0) != module;
+            let elsewhere = |of: &(usize, &str, bool)| self.modules.of(self.tree, of.0) != module;
             let is_first = !named[..k].iter().any(|of| of.1 == name && of.2);
             let twice = named[..k].iter().any(|of| same(&of))
                 || named.iter().filter(same).any(elsewhere)

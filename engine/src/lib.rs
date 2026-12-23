@@ -9,7 +9,7 @@
 //! operators and of the names of the library over single numbers and `Bool`, `let`, `do`, names,
 //! `if`, `prev`, `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, in part `defop`,
 //! `fn` and calls, also recursive ones, and `|>`, lists, pools on the CPU and `for-each`, and islands
-//! with their ports, effects, Controls and triggers, times, ids and `random`: it checks them and
+//! with their ports, effects, Controls and triggers, `Stored`, times, ids and `random`: it checks them and
 //! computes `main` for each tick, beside it every island. A program that cannot be read gets
 //! `E-READ-01` where its line is sure, and every other stops at the first part of it that the engine
 //! cannot compute yet (`README.md` says in which order).
@@ -35,6 +35,7 @@ pub mod read;
 mod scope;
 mod session;
 mod source;
+mod stored;
 mod time;
 mod unicode;
 
@@ -268,15 +269,17 @@ fn of_versions(
     let nothing = |reason: &'static str| stop(reason, Vec::new());
     let mut findings = Vec::new();
     let mut trees = Vec::new();
-    for text in texts {
+    for (k, text) in texts.iter().enumerate() {
         match read::read(text) {
-            Ok(tree) => trees.push((*text, tree)),
+            Ok(tree) => trees.push((k, tree)),
             Err(read::Failure::Error { line }) => findings.push(unreadable(line)),
             Err(read::Failure::Unplaced) => return Err(nothing(UNPLACED)),
             Err(read::Failure::Lines) => return Err(nothing(LINES)),
         }
     }
-    let programs = trees.iter().map(|(text, tree)| module::read(text, tree, 0));
+    let programs = trees
+        .iter()
+        .map(|(k, tree)| module::read(texts[*k], tree, 0));
     let programs = programs.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
     let mut script = source::Script::default();
     let mut versions = Vec::new();
@@ -304,6 +307,13 @@ fn of_versions(
             scoped,
             checked,
         });
+    }
+    for pair in trees.windows(2) {
+        if let [(k, before), (next, after)] = pair
+            && k + 1 == *next
+        {
+            findings.extend(stored::renamed(before, after));
+        }
     }
     findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
     if findings.iter().any(Finding::is_error) {

@@ -98,7 +98,10 @@ impl Walk<'_, '_> {
         if open {
             self.open(part::LIBRARY);
         }
-        found.into_iter().map(|(code, line, _)| (code, line)).collect()
+        found
+            .into_iter()
+            .map(|(code, line, _)| (code, line))
+            .collect()
     }
 
     /// Whether a form around the node binds the name.
@@ -126,7 +129,9 @@ impl Walk<'_, '_> {
             first.2 |= first.1 != module;
         }
         let firsts = firsts.values().filter(|first| first.2);
-        firsts.map(|first| ("E-TYP-14", self.line(first.0))).collect()
+        firsts
+            .map(|first| ("E-TYP-14", self.line(first.0)))
+            .collect()
     }
 
     /// The words of a node, however they are laid out.

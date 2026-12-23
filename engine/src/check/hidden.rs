@@ -5,6 +5,9 @@
 //! first check, without the types of the ports, notes the uses where that may be so; the engine
 //! gives no value there ([`TYPE_AT_A_PORT`](crate::port::TYPE_AT_A_PORT)).
 //!
+//! In the body of an operator the model does not know the type of a `Stored` either, although
+//! STORE-14 says it: a check that leaves it out like that of a port shows where that matters.
+//!
 //! This looks at more than the model does, never at less: a use may be noted that the model sees.
 
 use std::collections::HashSet;
@@ -22,6 +25,9 @@ use crate::scope::{Declared, Role, Scoped, Target};
 pub(super) struct Hidden {
     /// The nodes that read a port, or send to an output of `main`, in the order of their numbers.
     readers: Vec<usize>,
+    /// The nodes in the body of an operator that read a `Stored` or save one, where the check leaves
+    /// out its type.
+    unread: HashSet<usize>,
     /// For each node whether a reader gives it, or something that may have met one.
     blurred: Vec<bool>,
     /// For each node whether nothing in it fixes its type: it hangs on its names, whose uses meet
@@ -38,7 +44,9 @@ pub(super) struct Hidden {
 }
 
 impl Hidden {
-    pub(super) fn new(scoped: &Scoped) -> Hidden {
+    /// What a check without the types of the ports does not see, or one that leaves out the types of
+    /// these nodes, which read a `Stored` or save one.
+    pub(super) fn new(scoped: &Scoped, unread: HashSet<usize>) -> Hidden {
         let reads = |role: &Role| {
             let to_main = |goal: &Goal| matches!(goal, Goal::Main(_));
             matches!(role, Role::Read(_))
@@ -46,7 +54,7 @@ impl Hidden {
         };
         let roles = scoped.roles.iter().enumerate();
         let readers: Vec<usize> = roles
-            .filter(|(_, role)| reads(role))
+            .filter(|(id, role)| reads(role) || unread.contains(id))
             .map(|(id, _)| id)
             .collect();
         let nodes = match readers.is_empty() {
@@ -55,6 +63,7 @@ impl Hidden {
         };
         Hidden {
             readers,
+            unread,
             blurred: vec![false; nodes],
             loose: vec![true; nodes],
             ..Hidden::default()
@@ -63,6 +72,11 @@ impl Hidden {
 }
 
 impl Checker<'_, '_> {
+    /// Whether the check leaves out the type of the `Stored` that the node reads or saves.
+    pub(super) fn is_unread(&self, id: usize) -> bool {
+        self.hidden.unread.contains(&id)
+    }
+
     /// Whether the checker does not know the types of ports, and a reader of one stands in the same
     /// form on the top level as this node: no type reaches further than such a form.
     pub(super) fn is_beside_a_reader(&self, id: usize) -> bool {
@@ -141,8 +155,11 @@ impl Checker<'_, '_> {
                 (back || blurred(*start), loose(*start))
             }
             Role::With { record, .. } => (blurred(*record), loose(*record)),
+            Role::Content { .. } if self.is_unread(id) => (true, true),
             // Their types are written.
-            Role::Record { .. } | Role::Case { .. } | Role::Param(_) => (false, false),
+            Role::Record { .. } | Role::Case { .. } | Role::Param(_) | Role::Content { .. } => {
+                (false, false)
+            }
             Role::Moment(_) | Role::Timed(_) | Role::Make(_) | Role::Fired(_) => (any, false),
             Role::Operator(Op::Less | Op::Equal | Op::Not) => (any, false),
             Role::Operator(Op::Add | Op::Subtract | Op::Multiply | Op::Divide) => {
@@ -323,6 +340,7 @@ impl Checker<'_, '_> {
                     value,
                     goal: Goal::Own(_),
                 } => meets[*value] = false,
+                Role::Save { value, .. } if !self.is_unread(id) => meets[*value] = false,
                 Role::Defop(defop) => {
                     let body = &scoped.defops[*defop].body;
                     body.iter().for_each(|&k| meets[k] = false);

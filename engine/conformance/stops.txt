@@ -28,7 +28,6 @@ method that reads #371
 prev on a field path #312
 type at a port #356
 tick-rate beyond binary32 #452
-stored #325
 transitions #325
 swap #325
 library #326

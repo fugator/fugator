@@ -20,6 +20,7 @@
 //! - [`island`]: `defisland` (`60-islands`);
 //! - [`port`]: `port`, and what goes in and out of an island (`61-ports`);
 //! - [`source`]: Controls, triggers and devices, `control` and `fired?` (`72-sources`);
+//! - [`stored`]: `Stored`, `stored` and `Save` (`65-stored`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`eager`]: which bindings a tick computes though nobody reads them (`INCR-01`, `INCR-27`).
@@ -50,6 +51,7 @@ mod renew;
 mod small;
 mod source;
 mod state;
+mod stored;
 mod time;
 
 use std::collections::{HashMap, HashSet};
@@ -219,6 +221,16 @@ pub(crate) enum Role {
     /// A declaration on the top level that the engine reads: for a Control this one of
     /// [`Sources::controls`](crate::source::Sources).
     Source(Option<usize>),
+    /// A `Stored` on the top level: this one of [`Outside::stored`].
+    Stored(usize),
+    /// `(stored x)` (STORE-01): the leaf of the name, and which one of [`Outside::stored`] has it.
+    Content { name: usize, of: Option<usize> },
+    /// `(Save x value)`: the name as at [`Role::Content`], and the value.
+    Save {
+        name: usize,
+        of: Option<usize>,
+        value: usize,
+    },
     /// `(fired? t)`: this one of [`Outside::reads`]; none where no name of a trigger stands in it.
     Fired(Option<usize>),
     /// `now`, `tick-dt` or `tick-rate` (TIME-03, TIME-04, ISLAND-30), also at the head of a field
@@ -716,6 +728,18 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.source_form(node, children, context);
                     return Ok(());
                 }
+                Initial::Capital if head == "Stored" => {
+                    return self.stored_form(node, children, context);
+                }
+                // What it saves there, no rule says (TICK-05).
+                Initial::Capital if head == "Save" => {
+                    self.not_read(node, part::LIBRARY);
+                    return Ok(());
+                }
+                Initial::Capital if matches!(head, "Keep" | "Moved") => {
+                    self.not_read(node, part::HINTS);
+                    return Ok(());
+                }
                 Initial::Capital => return Err(part::of_head(head)),
                 Initial::Unsaid => return Err(LETTERS),
                 Initial::Small | Initial::Neither => {}
@@ -808,6 +832,18 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             "fired?" => {
                 self.fired_form(node, children);
+                Ok(())
+            }
+            "Keep" | "Moved" => {
+                self.not_read(node, part::HINTS);
+                Ok(())
+            }
+            "stored" => {
+                self.stored_call(node, children);
+                Ok(())
+            }
+            "Save" => {
+                self.save_call(node, children, context);
                 Ok(())
             }
             _ if self.is_timed(node, head) || self.is_made(node, head) => {
@@ -1005,6 +1041,7 @@ pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules) -> Result<Scoped, &'st
     walk.bits_of_matches();
     walk.readers();
     walk.sources();
+    walk.stored();
     walk.of_modules();
     effect::add(tree, &mut walk.out);
     let called = walk.out.roles.iter().any(|role| {

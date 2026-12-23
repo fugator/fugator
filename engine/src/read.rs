@@ -36,6 +36,15 @@ impl Bracket {
             _ => None,
         }
     }
+
+    /// How it opens and closes.
+    fn signs(self) -> (char, char) {
+        match self {
+            Bracket::Round => ('(', ')'),
+            Bracket::Square => ('[', ']'),
+            Bracket::Curly => ('{', '}'),
+        }
+    }
 }
 
 /// What a node of the tree is.
@@ -219,7 +228,8 @@ impl<'a> Tree<'a> {
 
     /// What stands in a round bracket.
     pub(crate) fn call_of(&self, node: usize) -> Option<&[usize]> {
-        self.entries(node, Bracket::Round).filter(|items| !items.is_empty())
+        self.entries(node, Bracket::Round)
+            .filter(|items| !items.is_empty())
     }
 
     /// What stands in a vector.
@@ -237,12 +247,50 @@ impl<'a> Tree<'a> {
 
     /// The text of a leaf that is a name.
     pub(crate) fn name(&self, node: usize) -> Option<&'a str> {
-        self.leaf(node).filter(|text| leaf::kind(text) == Kind::Name)
+        self.leaf(node)
+            .filter(|text| leaf::kind(text) == Kind::Name)
     }
 
     /// The text of a leaf that is a keyword.
     pub(crate) fn keyword(&self, node: usize) -> Option<&'a str> {
-        self.leaf(node).filter(|text| leaf::kind(text) == Kind::Keyword)
+        self.leaf(node)
+            .filter(|text| leaf::kind(text) == Kind::Keyword)
+    }
+
+    /// Pairs of a keyword and what stands behind it.
+    pub(crate) fn pairs(&self, rest: &[usize]) -> Option<Vec<(&'a str, usize)>> {
+        rest.chunks(2)
+            .map(|pair| match *pair {
+                [word, value] => Some((self.keyword(word)?, value)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The text of a node however it is laid out: what stands in a bracket with one space between.
+    pub(crate) fn text(&self, node: usize) -> String {
+        let (mut out, mut open) = (String::new(), Vec::new());
+        for id in node..self.end(node) {
+            while let Some(&(around, bracket)) = open.last()
+                && self.nodes[id].parent != Some(around)
+            {
+                out.push(bracket);
+                open.pop();
+            }
+            if !out.is_empty() && !out.ends_with(['(', '[', '{']) {
+                out.push(' ');
+            }
+            match &self.nodes[id].item {
+                Item::Leaf(text) => out.push_str(text),
+                Item::Seq { bracket, .. } => {
+                    let (opening, closing) = bracket.signs();
+                    out.push(opening);
+                    open.push((id, closing));
+                }
+            }
+        }
+        out.extend(open.into_iter().rev().map(|(_, bracket)| bracket));
+        out
     }
 
     /// The place after the last node in this one: the nodes are numbered in reading order.
@@ -278,7 +326,13 @@ impl<'a> Tree<'a> {
                 Item::Leaf(text) => (Item::Leaf(word.unwrap_or(text)), None),
                 Item::Seq { bracket, children } => {
                     let (bracket, none) = (*bracket, Vec::new());
-                    (Item::Seq { bracket, children: none }, Some(children))
+                    (
+                        Item::Seq {
+                            bracket,
+                            children: none,
+                        },
+                        Some(children),
+                    )
                 }
             };
             let new = out.add(&open, old.line, old.from, item);

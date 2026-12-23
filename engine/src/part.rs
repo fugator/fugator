@@ -7,7 +7,7 @@
 //! `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls, `|>`, lists,
 //! pools on the CPU, the operations over collections and `for-each`, `defrecord`, `defenum`, `with`,
 //! `match`, `definterface`, `instance` and `derive`, `send`, `(nothing)`, `when`, `defisland`,
-//! `port`, Controls and triggers, the names of time, and ids, `hash` and `random`.
+//! `port`, Controls and triggers, `Stored` and `Save`, the names of time, and ids, `hash` and `random`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -21,9 +21,8 @@ pub(crate) const HOLES: &str = "holes";
 /// `prev` with more than its expression and start value: a rewrite (box `rewrites` of
 /// `40-state`).
 pub(crate) const REWRITES: &str = "rewrites";
-const STORED: &str = "stored";
 /// What a program says to a swap (box `hints` of `69-swap`).
-const HINTS: &str = "hints";
+pub(crate) const HINTS: &str = "hints";
 /// What the packages of the devices and the outputs bring (box `sources` of `61-ports`).
 pub(crate) const SOURCES: &str = "sources";
 /// What `n` of `(pulse-every n)` may be other than an `Int` of at least 1 in the text: the
@@ -43,20 +42,18 @@ pub(crate) const FAULT: &str = "fault of the model";
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "xfade" | "lerp" | "retain" => "transitions",
-        "Stored" | "stored" | "Save" => STORED,
         "readback" => "gpu",
         "generate" | "size-of" | "rel" | "vox" | "select" | "texel" | "sample" => "rasters",
-        // The hints of a swap.
-        "Keep" | "Moved" => HINTS,
         // A core form, or a name of the library, without a call: no value the rules give.
-        "module" | "use" | "for-each" | "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" | "fn"
-        | "defop" | "|>" | "list" | "range" | "bounded" | "pool" | "count" | "append"
-        | "filter" | "iterate" | "fold" | "iterate-until" | "iterate-all" | "any" | "all"
-        | "sum" | "mean" | "min-of" | "max-of" | "definterface" | "instance" | "derive"
+        "module" | "use" | "for-each" | "reset-when" | "every-when" | "every" | "pulse-every"
+        | "entered?" | "fn" | "defop" | "|>" | "list" | "range" | "bounded" | "pool" | "count"
+        | "append" | "filter" | "iterate" | "fold" | "iterate-until" | "iterate-all" | "any"
+        | "all" | "sum" | "mean" | "min-of" | "max-of" | "definterface" | "instance" | "derive"
         | "with" | "match" | "send" | "emit" | "nothing" | "when" | "output" | "defisland"
         | "port" | "control" | "fired?" => LIBRARY,
-        // A declaration that does not stand on the top level.
-        "Control" | "Trigger" | "Pen" => LIBRARY,
+        // A declaration that does not stand on the top level, and as a value what names a `Stored` or
+        // says something to a swap.
+        "Control" | "Trigger" | "Pen" | "Stored" | "stored" | "Save" | "Keep" | "Moved" => LIBRARY,
         "or" | "and" | ">" | ">=" | "<=" | "min" | "max" | "clamp" | "abs" | "fract" | "round"
         | "ceil" | "floor" | "sqrt" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "rgb" | "rgba" | "vec2" | "vec3" | "ivec2" | "ivec3" | "dot" | "length"

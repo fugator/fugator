@@ -652,9 +652,15 @@ impl Data {
                 let payload = payload.iter().map(|of| Data::of(of, lanes, types));
                 Data::case(names, case, payload.collect(), lanes)
             }
-            Value::List(_) | Value::Pool(_) => {
-                unreachable!("the checker stops at a collection in a message")
+            Value::List(values) => {
+                let elements: Vec<Data> = values.iter().map(|of| Data::of(of, 1, types)).collect();
+                let pieces: Vec<Piece<'_>> = elements.iter().map(|of| (of, 0, 1)).collect();
+                Data::List(Lists {
+                    spans: vec![(0, elements.len()); lanes],
+                    of: Rc::new(Data::joined(&pieces)),
+                })
             }
+            Value::Pool(_) => unreachable!("a port or a `Stored` has no pool"),
         }
     }
 

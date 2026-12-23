@@ -38,7 +38,9 @@ impl Version<'_> {
     /// Whether it is the same program, wherever its lines stand.
     fn is_the_same(&self, other: &Version<'_>) -> bool {
         let (these, those) = (self.read.nodes().iter(), other.read.nodes().iter());
-        these.map(|node| &node.item).eq(those.map(|node| &node.item))
+        these
+            .map(|node| &node.item)
+            .eq(those.map(|node| &node.item))
     }
 }
 
@@ -201,18 +203,24 @@ impl<'v> Session<'v> {
     }
 
     /// The host starts anew, before the next tick of `main`: `main` and every island that does not
-    /// resume begin as at the first start, and one that does goes on; no message of the run before
-    /// arrives (STORE-21 to STORE-24). Then a swap leads to the version the host starts with, if it is
+    /// resume begin as at the first start, and one that does goes on; the `Stored` hold what the run
+    /// left, and no message of it arrives (STORE-21 to STORE-24, STORE-28). Then a swap leads to the version the host starts with, if it is
     /// another one (STORE-29).
     fn restarted(self, to: &'v Version<'v>, _confirm: bool) -> Result<Self, &'static str> {
         let version = self.version;
-        let main = self.running.iter().find(|island| island.owner == Owner::Main);
+        let main = self
+            .running
+            .iter()
+            .find(|island| island.owner == Owner::Main);
         let now = main.expect("main runs").begins();
         let no_script = Script::default();
         let mut session = Session::begin(version, self.number + 1, now, &no_script)?;
+        session.post.store = self.post.store.left()?;
         for (island, before) in session.running.iter_mut().zip(self.running) {
             let resumes = match island.owner {
-                Owner::Island(index) => version.scoped.outside.islands[index].resumes(&version.tree),
+                Owner::Island(index) => {
+                    version.scoped.outside.islands[index].resumes(&version.tree)
+                }
                 _ => false,
             };
             if resumes {
@@ -222,7 +230,11 @@ impl<'v> Session<'v> {
                 return Err(TIME_VALUES);
             }
         }
-        if session.show.as_ref().is_some_and(|show| show.begins() != now) {
+        if session
+            .show
+            .as_ref()
+            .is_some_and(|show| show.begins() != now)
+        {
             return Err(TIME_VALUES);
         }
         match version.is_the_same(to) {
@@ -249,6 +261,7 @@ fn turn(
     island.begun += 1;
     let mut turn = Turn {
         owner: island.owner,
+        name: island.name,
         k,
         since: k - *island.first.get_or_insert(k),
         run,
@@ -263,9 +276,17 @@ fn turn(
     let (value, sent) = compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
     let mut effects = Vec::new();
     for (goal, effect) in sent {
-        if let Goal::Main(output) | Goal::Own(output) = goal {
-            let (sent, leaves) = (island.clock.time(k), island.clock.begins(k));
-            post.send(output, sent, leaves, &effect.value)?;
+        let (sent, leaves) = (island.clock.time(k), island.clock.begins(k));
+        match goal {
+            Goal::Main(output) | Goal::Own(output) => {
+                post.send(output, sent, leaves, &effect.value)?;
+            }
+            Goal::Stored(stored) => {
+                let stored = &scoped.outside.stored.all[stored];
+                let store = &mut post.store;
+                store.save(stored, island.name, (sent, leaves), &effect.value)?;
+            }
+            Goal::None => {}
         }
         effects.push(effect);
     }

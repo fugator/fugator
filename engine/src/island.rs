@@ -110,6 +110,9 @@ impl Island {
     /// Whether it goes on after a restart as if it had not stopped: with `:resume true`, or where it
     /// is exact (STORE-22, STORE-24).
     pub(crate) fn resumes(&self, tree: &Tree<'_>) -> bool {
-        self.exact || self.resume.is_some_and(|node| tree.leaf(node) == Some("true"))
+        self.exact
+            || self
+                .resume
+                .is_some_and(|node| tree.leaf(node) == Some("true"))
     }
 }

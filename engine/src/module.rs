@@ -19,11 +19,11 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use crate::{Finding, Value};
 use crate::leaf::{self, Initial, Kind};
 use crate::part;
 use crate::read::{Item, Tree};
 use crate::scope::CORE_FORMS;
+use crate::{Finding, Value};
 
 /// The reason to stop at a block with a module that no `use` can reach.
 const UNREACHED: &str = "module without a name";
@@ -37,12 +37,59 @@ const OF_THE_LIBRARY: [(&str, &[&str]); 16] = [
     (
         "core",
         &[
-            "+", "-", "*", "/", "mod", "<", "=", "not", "and", "or", ">", "<=", ">=", "min", "max",
-            "clamp", "abs", "sqrt", "floor", "ceil", "round", "fract", "floor-int", "ceil-int",
-            "round-int", "int", "float", "mix", "Vec2", "Vec3", "IVec2", "IVec3", "vec2", "vec3",
-            "ivec2", "ivec3", "dot", "length", "distance", "normalize", "rgb", "Color", "or-else",
-            "first", "last", "remove-where", "update-where", "flatten", "take", "take-last",
-            "drop-last", "find", "find-last",
+            "+",
+            "-",
+            "*",
+            "/",
+            "mod",
+            "<",
+            "=",
+            "not",
+            "and",
+            "or",
+            ">",
+            "<=",
+            ">=",
+            "min",
+            "max",
+            "clamp",
+            "abs",
+            "sqrt",
+            "floor",
+            "ceil",
+            "round",
+            "fract",
+            "floor-int",
+            "ceil-int",
+            "round-int",
+            "int",
+            "float",
+            "mix",
+            "Vec2",
+            "Vec3",
+            "IVec2",
+            "IVec3",
+            "vec2",
+            "vec3",
+            "ivec2",
+            "ivec3",
+            "dot",
+            "length",
+            "distance",
+            "normalize",
+            "rgb",
+            "Color",
+            "or-else",
+            "first",
+            "last",
+            "remove-where",
+            "update-where",
+            "flatten",
+            "take",
+            "take-last",
+            "drop-last",
+            "find",
+            "find-last",
         ],
     ),
     ("input", &["StrokeId"]),
@@ -75,16 +122,95 @@ const BUILT_IN: [&str; 17] = [
 /// rewrites (kern 1.1, 1.2), what is built in (kern 1.3), and what decided text gives the library
 /// without saying in which module it lies.
 const GIVEN: [&str; 89] = [
-    "module", "use", "defop", "defrecord", "defenum", "definterface", "instance", "defisland",
-    "derive", "fn", "let", "do", "if", "match", "for-each", "prev", "reset-when", "every-when",
-    "catch", "frame", "try", "when", "hold-when", "every", "xfade", "|>", "with", "entered?",
-    "pulse-every", "tick-rate", "send", "emit", "nothing", "output", "port", "control", "fired?",
-    "Control", "Trigger", "Pen", "list", "range", "count", "append", "filter", "fold", "iterate",
-    "iterate-until", "iterate-all", "any", "all", "sum", "mean", "min-of", "max-of", "bounded",
-    "pool", "event-id", "id-of", "new-id", "hash", "hash-float", "random", "random2", "random3",
-    "lerp", "retain", "Stored", "stored", "Save", "Keep", "Moved", "readback", "generate",
-    "size-of", "rel", "vox", "select", "texel", "sample", "camera", "curve", "over", "mesh",
-    "draw", "draw-strokes", "fit-curve", "rgba", "Result",
+    "module",
+    "use",
+    "defop",
+    "defrecord",
+    "defenum",
+    "definterface",
+    "instance",
+    "defisland",
+    "derive",
+    "fn",
+    "let",
+    "do",
+    "if",
+    "match",
+    "for-each",
+    "prev",
+    "reset-when",
+    "every-when",
+    "catch",
+    "frame",
+    "try",
+    "when",
+    "hold-when",
+    "every",
+    "xfade",
+    "|>",
+    "with",
+    "entered?",
+    "pulse-every",
+    "tick-rate",
+    "send",
+    "emit",
+    "nothing",
+    "output",
+    "port",
+    "control",
+    "fired?",
+    "Control",
+    "Trigger",
+    "Pen",
+    "list",
+    "range",
+    "count",
+    "append",
+    "filter",
+    "fold",
+    "iterate",
+    "iterate-until",
+    "iterate-all",
+    "any",
+    "all",
+    "sum",
+    "mean",
+    "min-of",
+    "max-of",
+    "bounded",
+    "pool",
+    "event-id",
+    "id-of",
+    "new-id",
+    "hash",
+    "hash-float",
+    "random",
+    "random2",
+    "random3",
+    "lerp",
+    "retain",
+    "Stored",
+    "stored",
+    "Save",
+    "Keep",
+    "Moved",
+    "readback",
+    "generate",
+    "size-of",
+    "rel",
+    "vox",
+    "select",
+    "texel",
+    "sample",
+    "camera",
+    "curve",
+    "over",
+    "mesh",
+    "draw",
+    "draw-strokes",
+    "fit-curve",
+    "rgba",
+    "Result",
 ];
 
 /// The interfaces that decided text gives the library.
@@ -93,7 +219,9 @@ const INTERFACES: [&str; 4] = ["Eq", "Ord", "Hash", "Lerp"];
 /// Whether a name is one of the library, so that a type, a case or an interface of the program may
 /// hide it (MOD-30).
 fn is_of_the_library(name: &str) -> bool {
-    OF_THE_LIBRARY.iter().any(|(_, names)| names.contains(&name))
+    OF_THE_LIBRARY
+        .iter()
+        .any(|(_, names)| names.contains(&name))
         || INTERFACES.contains(&name)
         || name == "Result"
 }
@@ -227,7 +355,9 @@ impl<'a> Module<'a> {
     /// What other modules can see of it by this name: no name that `:private` names, and no case
     /// and no method whose enum or interface it names (MOD-26, MOD-28, MOD-29).
     fn public(&self, name: &str) -> Option<Sort> {
-        self.all_public().find(|of| of.name == name).map(|of| of.sort)
+        self.all_public()
+            .find(|of| of.name == name)
+            .map(|of| of.sort)
     }
 
     fn all_public(&self) -> impl Iterator<Item = Carried<'a>> {
@@ -378,8 +508,15 @@ fn reached<'b, 'a>(block: &'b [Module<'a>]) -> Vec<&'b Module<'a>> {
         if std::mem::replace(&mut found[m], true) {
             continue;
         }
-        let named: HashSet<&str> = block[m].uses.iter().flat_map(|of| &of.modules).copied().collect();
-        let next = block.iter().filter(|b| b.name.is_some_and(|n| named.contains(n)));
+        let named: HashSet<&str> = block[m]
+            .uses
+            .iter()
+            .flat_map(|of| &of.modules)
+            .copied()
+            .collect();
+        let next = block
+            .iter()
+            .filter(|b| b.name.is_some_and(|n| named.contains(n)));
         todo.extend(next.map(|b| b.index));
     }
     block.iter().filter(|m| found[m.index]).collect()
@@ -428,7 +565,9 @@ impl<'t, 'a> View<'t, 'a> {
             forms[cuts.partition_point(|&cut| cut < self.line(top))].push(top);
         }
         let modules = forms.into_iter().enumerate();
-        modules.map(|(index, forms)| self.module(index, forms)).collect()
+        modules
+            .map(|(index, forms)| self.module(index, forms))
+            .collect()
     }
 
     fn module(&self, index: usize, forms: Vec<usize>) -> Result<Module<'a>, &'static str> {
@@ -541,7 +680,9 @@ impl<'t, 'a> View<'t, 'a> {
         };
         self.is_name_or_blank(name)
             && tree.leaf(arrow) == Some("->")
-            && tree.square(params).is_some_and(|of| of.iter().all(is_parameter))
+            && tree
+                .square(params)
+                .is_some_and(|of| of.iter().all(is_parameter))
     }
 
     /// Whether the form may stand on the top level of a module that is not the root (MOD-25):
@@ -552,8 +693,15 @@ impl<'t, 'a> View<'t, 'a> {
         };
         matches!(
             head,
-            "module" | "use" | "defop" | "defrecord" | "defenum" | "definterface" | "instance"
-                | "defisland" | "derive"
+            "module"
+                | "use"
+                | "defop"
+                | "defrecord"
+                | "defenum"
+                | "definterface"
+                | "instance"
+                | "defisland"
+                | "derive"
         ) || leaf::kind(head) == Kind::Name && leaf::initial(head) == Initial::Capital
     }
 
@@ -664,7 +812,9 @@ impl<'t, 'a> View<'t, 'a> {
             Some("send" | "emit") => behind(children, "->"),
             Some("defisland") => {
                 let entries = self.entries(children).into_iter();
-                entries.flat_map(|entry| behind(self.tree.children(entry), ":from")).collect()
+                entries
+                    .flat_map(|entry| behind(self.tree.children(entry), ":from"))
+                    .collect()
             }
             _ => Vec::new(),
         }
@@ -672,7 +822,12 @@ impl<'t, 'a> View<'t, 'a> {
 
     /// What the checker finds on the modules of the program, `module` and `use`. Each rule reports
     /// at a form once.
-    fn findings(&self, program: &[&Module<'a>], modules: &Modules, dropped: &[usize]) -> Vec<Finding> {
+    fn findings(
+        &self,
+        program: &[&Module<'a>],
+        modules: &Modules,
+        dropped: &[usize],
+    ) -> Vec<Finding> {
         let mut out = Vec::new();
         let mut at = |code: &str, node: usize| {
             out.push(Finding {
@@ -686,7 +841,10 @@ impl<'t, 'a> View<'t, 'a> {
         };
         let twice = |names: &[&str]| names.iter().collect::<HashSet<_>>().len() < names.len();
         for (number, m) in program.iter().enumerate() {
-            let heads = m.forms.iter().filter(|&&form| self.tree.head(form) == Some("module"));
+            let heads = m
+                .forms
+                .iter()
+                .filter(|&&form| self.tree.head(form) == Some("module"));
             for (k, &head) in heads.enumerate() {
                 // MOD-34, MOD-35.
                 if k > 0 || head != m.forms[0] {
@@ -712,7 +870,9 @@ impl<'t, 'a> View<'t, 'a> {
                     at("E-MODUL-02", head);
                 }
                 let named = children[1..].iter();
-                let named = named.take_while(|&&k| self.tree.keyword(k).is_none()).count();
+                let named = named
+                    .take_while(|&&k| self.tree.keyword(k).is_none())
+                    .count();
                 self.pairs_twice(head, self.options(children, 1 + named), &mut at);
                 // MOD-27: what the module defines or declares, and no case.
                 let declared = m.forms.iter().filter(|&&form| {
@@ -806,7 +966,10 @@ impl<'t, 'a> View<'t, 'a> {
         for (_, value) in pairs {
             let mut names = HashSet::new();
             let children = self.tree.children(value).iter();
-            if !children.map(|&name| self.text(name)).all(|name| names.insert(name)) {
+            if !children
+                .map(|&name| self.text(name))
+                .all(|name| names.insert(name))
+            {
                 at("E-MODUL-02", form);
             }
         }
@@ -1010,7 +1173,9 @@ fn of_the_library<'a>(word: &'a str, name: &'a str, library: usize) -> (Cow<'a, 
         return (name.into(), None);
     }
     let lies_elsewhere = IN_NO_MODULE.contains(&name)
-        || OF_THE_LIBRARY.iter().any(|(_, names)| names.contains(&name));
+        || OF_THE_LIBRARY
+            .iter()
+            .any(|(_, names)| names.contains(&name));
     let why = if lies_elsewhere {
         Why::Hidden
     } else {

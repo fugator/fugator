@@ -80,6 +80,7 @@ mod record;
 mod renew;
 mod source;
 mod state;
+mod stored;
 mod time;
 mod types;
 
@@ -330,8 +331,14 @@ struct Checker<'t, 'a> {
 }
 
 /// Checks a program of which the engine lacks no part (`scope::resolve`), with the types of the
-/// values of its ports where they are given.
-fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]>) -> Checked {
+/// values of its ports where they are given, and without those of the `Stored` that the nodes
+/// `unread` read or save.
+fn check_with(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    ports: Option<&[(Element, bool)]>,
+    unread: HashSet<usize>,
+) -> Checked {
     let mut checker = Checker {
         tree,
         scoped,
@@ -354,7 +361,7 @@ fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]
         fixed: HashMap::new(),
         hidden: match ports {
             Some(_) => Hidden::default(),
-            None => Hidden::new(scoped),
+            None => Hidden::new(scoped, unread),
         },
         missing: HashSet::new(),
         findings: scoped.findings.clone(),
@@ -492,6 +499,9 @@ impl Checker<'_, '_> {
             Role::Island(island) => self.check_island(*island),
             Role::Read(read) => self.check_read(id, *read),
             Role::Count(of) => self.check_count(*of),
+            Role::Stored(stored) => self.check_stored(id, *stored),
+            Role::Content { of, .. } => self.check_content(id, *of),
+            Role::Save { of, value, .. } => self.check_save(id, *of, *value),
             Role::Source(control) => self.check_source(*control),
             Role::Fired(_) => self.check_fired(),
             Role::Moment(moment) => self.check_moment(id, *moment),

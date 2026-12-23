@@ -1,9 +1,12 @@
-//! `(nothing)` and `send` (`62-effects`).
+//! `(nothing)`, `send` and what a `Save` does in a tick (`62-effects`).
 //!
 //! What stands in an argument comes before the call (EFFECT-15), and else the text gives the order
-//! (EFFECT-14): each effect is kept with the end of its `send`. Those of a `for-each` come element by
-//! element (EFFECT-16): before that end stand the end of each `for-each` around the `send`, from
-//! outside, and which of its elements sends.
+//! (EFFECT-14): each effect is kept with the end of its `send`; of two that end at one place the one
+//! that lies in the other comes first. Those of an operator stand where it is called (EFFECT-15), and
+//! those of a `for-each` come element by element (EFFECT-16): before that end stand the end of each
+//! call and each `for-each` around the `send`, from outside, and which of its elements sends.
+
+use std::cmp::Reverse;
 
 use super::Walk;
 use super::cells::Key;
@@ -12,9 +15,9 @@ use crate::Effect;
 use crate::column::{Column, Data};
 use crate::effect::{Goal, target_of};
 
-/// Where an effect of a tick comes from: the end of each `for-each` around its `send` with the number
-/// of the element, and the end of the `send`.
-type Place = Vec<(usize, usize)>;
+/// Where an effect of a tick comes from: each call and `for-each` around its `send` with its end, its
+/// node and the number of the element, and so the `send`.
+type Place = Vec<(usize, Reverse<usize>, usize)>;
 
 /// An effect of a tick, and where it comes from.
 pub(super) struct Act {
@@ -32,16 +35,28 @@ pub(super) fn in_order(mut acts: Vec<Act>) -> Vec<(Goal, Effect)> {
 impl Walk<'_, '_, '_> {
     /// The place of the effect of this node in each lane.
     fn places(&self, (instance, id): Key, lanes: usize) -> Vec<Place> {
-        let mut places = vec![vec![(self.scoped.ends[id], 0)]; lanes];
+        let step = |node: usize, element: usize| (self.scoped.ends[node], Reverse(node), element);
+        let mut places = vec![vec![step(id, 0)]; lanes];
         // The lane of each in the instance the walk outward has come to.
         let mut there: Vec<usize> = (0..lanes).collect();
         let mut at = instance;
-        while let Some((around, outer)) = self.frames[&at].around() {
+        loop {
+            // A call computes in the lanes of the instance it stands in.
+            if let Some((around, call)) = self.frames[&at].call() {
+                places
+                    .iter_mut()
+                    .for_each(|place| place.push(step(call, 0)));
+                at = around;
+                continue;
+            }
+            let Some((around, outer)) = self.frames[&at].around() else {
+                break;
+            };
             let each = self.frames[&at].base();
             if let Some(Loop::Each(of)) = self.loops.get(&(*around, each)) {
                 let order = of.order(outer.len());
                 for (place, lane) in places.iter_mut().zip(&there) {
-                    place.push((self.scoped.ends[each], order[*lane]));
+                    place.push(step(each, order[*lane]));
                 }
             }
             for lane in &mut there {

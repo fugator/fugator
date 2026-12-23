@@ -20,6 +20,7 @@ use crate::island::{Clock, Island};
 use crate::read::{Item, Tree};
 use crate::scope::{Declared, Scoped};
 use crate::source::Sources;
+use crate::stored::{Declarations, Store};
 
 /// The questions of the model that stop a run: a start value that changes, an island on the sample
 /// clock that reads its own output, a `prev` that carries events, `port` at a trigger, `:all` at a
@@ -32,10 +33,10 @@ pub(crate) const ALL_AT_A_CONTROL: &str = "NR-75";
 /// The reason to stop at an `:offset` of more samples than the engine counts.
 const FAR: &str = "later events than the engine counts";
 /// The reason to stop where more than [`MOST_LETTERS`] messages are on their way.
-const MANY_LETTERS: &str = "more messages than the engine keeps";
+pub(crate) const MANY_LETTERS: &str = "more messages than the engine keeps";
 /// How many messages a run keeps at most (ADR-0053 sentence 5): those of the ticks that begin at one
 /// time and those that some tick may still read.
-const MOST_LETTERS: usize = 1 << 20;
+pub(crate) const MOST_LETTERS: usize = 1 << 20;
 
 /// The reason to stop where only the types of the ports, or of what stands under `:init` in the head
 /// of an island, show an error: the model does not see them yet (#356).
@@ -220,6 +221,7 @@ pub(crate) struct Outside {
     /// What stands under `:init` in the heads of the islands, in reading order.
     pub(crate) heads: Vec<usize>,
     pub(crate) sources: Sources,
+    pub(crate) stored: Declarations,
 }
 
 impl Outside {
@@ -303,10 +305,12 @@ struct Letter {
 }
 
 /// What a run keeps of the ports: the messages of each output that may still be read, in the order
-/// they were sent, and the start value each reader read first.
+/// they were sent, and the start value each reader read first; and what the `Stored` hold.
 pub(crate) struct Post {
     letters: Vec<VecDeque<Letter>>,
     starts: HashMap<(Owner, Vec<usize>, usize), Value>,
+    /// What the `Stored` hold.
+    pub(crate) store: Store,
     /// The latest `:offset` of the program.
     latest: u64,
     /// How many messages it holds, and at how many it looks next for some to drop.
@@ -323,6 +327,7 @@ impl Post {
         Ok(Post {
             letters: vec![VecDeque::new(); scoped.outside.outputs.len()],
             starts: HashMap::new(),
+            store: Store::default(),
             latest,
             held: 0,
             full: 0,
@@ -353,23 +358,24 @@ impl Post {
     /// whether it reads it or not. It looks only once there are twice as many as it left, so that
     /// a run looks at each message a few times.
     pub(crate) fn forget(&mut self, islands: impl Fn() -> Vec<(Clock, u64)>) {
-        if self.held < self.full {
+        if self.held + self.store.len() < self.full {
             return;
         }
         let islands = islands();
+        let behind = |sent: i128, leaves: i128| {
+            islands.iter().all(|&(clock, begun)| {
+                let offset = self.latest.max(clock.block());
+                clock.arrival(sent, leaves, offset) < begun
+            })
+        };
         for letters in &mut self.letters {
-            let behind = |letter: &Letter| {
-                islands.iter().all(|&(clock, begun)| {
-                    let offset = self.latest.max(clock.block());
-                    clock.arrival(letter.sent, letter.leaves, offset) < begun
-                })
-            };
-            while letters.get(1).is_some_and(behind) {
+            while (letters.get(1)).is_some_and(|letter| behind(letter.sent, letter.leaves)) {
                 letters.pop_front();
             }
         }
+        self.store.forget(behind);
         self.held = self.letters.iter().map(VecDeque::len).sum();
-        self.full = 2 * self.held + self.letters.len();
+        self.full = 2 * (self.held + self.store.len()) + self.letters.len() + 1;
     }
 }
 
@@ -418,6 +424,8 @@ impl Read {
 /// The tick of an island that computes.
 pub(crate) struct Turn<'r> {
     pub(crate) owner: Owner,
+    /// The name of the island.
+    pub(crate) name: &'r str,
     pub(crate) k: u64,
     /// How many ticks of the island in this run come before it (RAND-03).
     pub(crate) since: u64,
@@ -437,6 +445,7 @@ impl<'r> Turn<'r> {
     pub(crate) fn of_show(post: &'r mut Post) -> Self {
         Turn {
             owner: Owner::Show,
+            name: "show",
             k: 0,
             since: 0,
             run: 0,
