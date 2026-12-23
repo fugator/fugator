@@ -54,6 +54,13 @@ Eine Komponente, die der Texel nicht hat, ist `E-TYP-11`, wie bei jedem Wert:
   r.x)
 ```
 
+Steht im Raster ein Fehler, so ist die Komponente, die es gibt, kein zweiter:
+
+```fuga finding=E-TYP-09@1 size=2x1
+(let [b (fill (rel 1.0) (+ 1 true))]
+  b.r)
+```
+
 ## Modell
 
 ```python
