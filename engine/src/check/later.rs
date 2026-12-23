@@ -35,6 +35,8 @@ enum Pooled {
     Unknown,
     /// They lie on the GPU by themselves; as elements the model wraps them once more, against GPU-05.
     OnTheGpu,
+    /// The model does not know their type (box `raster-signatures` of `67-rasters`).
+    Untyped,
 }
 
 /// A call that waits for the types of its arguments.
@@ -512,6 +514,7 @@ impl Checker<'_, '_> {
             // The model does not look into an element of a `retain`.
             Type::Made(_) if self.types.as_retained(of).is_some() => return Some(Pooled::Unknown),
             Type::Made(_) if self.is_raster(of) => return Some(Pooled::OnTheGpu),
+            Type::Size(_) | Type::Place(_) => return Some(Pooled::Untyped),
             Type::Made(_) => return Some(Pooled::OfNoFixedSize),
             Type::Events(_) => return Some(Pooled::OfNoFixedSize),
             Type::Number(_) | Type::Bool | Type::Unit | Type::Id => return None,
@@ -559,6 +562,7 @@ impl Checker<'_, '_> {
                     Some(Pooled::OfNoFixedSize) => self.fault("E-TYP-09", line),
                     Some(Pooled::Unknown) => self.open = Some(TEXELS),
                     Some(Pooled::OnTheGpu) => self.unstated(RASTER_TYPES),
+                    Some(Pooled::Untyped) => self.stops_later(RASTER_TYPES),
                     None => {}
                 }
                 of

@@ -669,9 +669,18 @@ impl Checker<'_, '_> {
         node
     }
 
-    /// Whether this is a pool that lies on the GPU.
+    /// Whether this is a pool that lies on the GPU, by its type or, where that comes later, by the
+    /// text.
     fn is_a_pool_of_the_gpu(&mut self, over: Option<usize>) -> bool {
-        over.is_some_and(|over| self.is_a_pool(over) && self.lies_on_the_gpu(over) == Some(true))
+        over.is_some_and(|over| {
+            let shown = self.scoped.kinds.get(over).and_then(|of| of.if_any());
+            match self.known[over].given.any_type() {
+                Some(of) if matches!(self.types.now(of), Type::Var(_)) => {
+                    shown == Some(Kinds::GPU_POOL)
+                }
+                _ => self.is_a_pool(over) && self.lies_on_the_gpu(over) == Some(true),
+            }
+        })
     }
 
     /// Stops at a `sum` with an `:else` that it does not take and whose value is no number: whether

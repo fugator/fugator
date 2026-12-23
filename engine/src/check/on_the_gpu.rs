@@ -8,7 +8,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::types::{ShapeKind, Type};
-use super::{Checker, Given};
+use super::{Checker, Given, NUMBER_OF_FINDINGS};
 use crate::Finding;
 use crate::collection::Operation;
 use crate::scope;
@@ -234,6 +234,19 @@ impl Checker<'_, '_> {
         }
         if scoped.is_beside_the_gpu(&each) {
             self.unstated(GPU_BODIES);
+        }
+        // Whether two of them in one line are two findings, no rule says.
+        let lines_of = |nodes: &[usize]| -> Vec<u32> {
+            nodes.iter().map(|&id| self.tree.nodes()[id].line).collect()
+        };
+        let mut bodies = scoped.gpu_bodies.iter();
+        if bodies.any(|body| {
+            let inside = scoped.of_those_in(&each, body.node);
+            let mut lines = lines_of(inside);
+            lines.sort_unstable();
+            inside.len() > 1 && (body.line.is_some() || lines.windows(2).any(|w| w[0] == w[1]))
+        }) {
+            self.unstated(NUMBER_OF_FINDINGS);
         }
         let lines: Vec<u32> = scoped.lines_on_the_gpu(self.tree, &each).collect();
         self.found_on_the_gpu("E-GPU-15", lines);
