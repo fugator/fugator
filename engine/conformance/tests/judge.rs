@@ -47,6 +47,9 @@ const VALUES: &[&str] = &[
     "(generate (vox 2 3 2) (fn [p] (* p.uvw.x (+ p.uvw.y p.uvw.z))))",
     "(generate (vox 1 2 2) (fn [p] (- p.px.y p.px.z)))",
     "(generate (vox 3 1 1) (fn [p] (= p.px.x 1)))",
+    "(sum (generate (vox 3 1 1) (fn [p] (+ (* p.uvw.x p.uvw.x) 0.1))))",
+    "(let [n (+ (prev n 0) 1)] (texel (generate (vox 9 1 1) (fn [p] (* p.px.x p.px.x))) (ivec3 n 0 0)))",
+    "(any (generate (vox 3 1 1) (fn [p] (= p.px.x 1))))",
     "(defrecord P (a Int) (b Float))\n(let [n (+ (prev n 0) 1)] (with (P :b 0.1 :a 7) :a n))",
     "(defenum E (A) (B Int (x Float)))\n(if (prev true false) (B 7 0.1) (A))",
     "(defrecord P (a Bool) (b E))\n(defenum E (B String Q))\n(defrecord Q (k Keyword))\n(let [q (Q :k :k)] (P :a true :b (B \"7.0) (\" q)))",
@@ -228,8 +231,12 @@ fn each(texels: &Texels) -> Vec<String> {
     }
 }
 
-/// A raster as the model writes it, with these texts for its texels.
+/// A raster as the model writes it, with these texts for its texels. One of no dimension is a value
+/// on the GPU.
 fn raster(size: &[u32], texels: &[String]) -> String {
+    if size.is_empty() {
+        return format!("gpu[{}]", texels.join(";"));
+    }
     let mut out = shown(&Some(Value::Size(size.to_vec()))) + "[";
     let (row, layer) = (size[0] as usize, (size[0] * size[1]) as usize);
     for (k, texel) in texels.iter().enumerate() {
@@ -307,6 +314,9 @@ fn others(value: &Option<Value>) -> Vec<String> {
                 shown(value).replacen(';', "|", 1),
                 shown(value).replacen("||", "|", 1),
                 raster(size, &given[1..]),
+                // As a value of the CPU, and as a raster of one texel.
+                given.concat(),
+                raster(&[1, 1], &given[..1]),
             ];
             let mut turned = given.clone();
             turned.reverse();

@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::Checker;
+use crate::library::Vector;
 use crate::port::Element;
 use crate::scope::Dimensions;
 
@@ -26,6 +27,13 @@ pub(super) enum Type {
     Size(Dimensions),
     /// The place of a texel, which a delegate of `generate` gets (RASTER-09).
     Place(Dimensions),
+    /// A vector (LIB-30).
+    Vector {
+        of: Vector,
+        /// It is a field of a place, such as `p.px`, whose type the model does not know (box
+        /// `raster-signatures` of `67-rasters`).
+        lent: bool,
+    },
     /// A point of show time (TIME-02).
     ShowTime,
     /// A span of show time (TIME-02).
@@ -380,6 +388,7 @@ impl Checker<'_, '_> {
                         return false;
                     }
                 }
+                (Type::Vector { of: v, .. }, Type::Vector { of: w, .. }) if v == w => {}
                 (Type::Made(f), Type::Made(g)) => {
                     if f == g || !met.insert((f, g)) {
                         continue;
@@ -416,6 +425,9 @@ impl Checker<'_, '_> {
             let (a, b) = (self.types.now(a), self.types.now(b));
             match (a, b) {
                 _ if a == b => {}
+                (Type::Vector { of: v, .. }, Type::Vector { of: w, .. }) if v == w => {
+                    self.lends_a_vector = true;
+                }
                 (Type::Var(v), t) | (t, Type::Var(v)) => {
                     // No type holds itself.
                     if self.types.holds(t, v) {

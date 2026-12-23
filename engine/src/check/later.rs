@@ -10,11 +10,11 @@ use super::types::{LARGE_TYPES, MOST_VISITED, Number, ShapeKind, Type};
 use super::{CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::Finding;
 use crate::identity::Maker;
-use crate::library::Head;
+use crate::library::{Head, Vector};
 use crate::op::Op;
 use crate::part::LIBRARY;
 use crate::scope::{
-    COLLECTION_FINDINGS, Declared, FN_FINDINGS, Parts, RASTER_TYPES, RECORD_FINDINGS, Role,
+    COLLECTION_FINDINGS, Declared, FN_FINDINGS, Parts, RASTER_TYPES, RECORD_FINDINGS, Role, Texel,
 };
 use crate::time::Timed;
 
@@ -129,8 +129,9 @@ pub(super) enum Later {
     Reset { of: Type },
     /// The value of a `do`, at which the model and LET-14 differ where it is a function.
     Do { of: Type },
-    /// What a `mean`, `min-of` or `max-of` without `:else` goes over (COLL-49).
-    Else { of: Type, line: u32 },
+    /// What a `mean`, `min-of` or `max-of` without `:else` goes over (COLL-49), and whether the text
+    /// shows that it is a raster (RASTER-56).
+    Else { of: Type, shown: bool, line: u32 },
     /// What stands after the collection of an aggregate (COLL-46).
     Delegate { of: Type, line: u32 },
     /// The stages of an `iterate-all`.
@@ -141,6 +142,14 @@ pub(super) enum Later {
     Texel { of: Type },
     /// What meets where something is computed for each texel of a raster.
     Texels { of: Vec<Type>, wanted: Wanted },
+    /// The place at which a `texel` or a `sample` reads a raster, a vector of this type.
+    Place { of: Type, wanted: Vector },
+    /// The texels of a raster that `sample` reads with a filter, and what the text shows of them.
+    Sampled {
+        of: Type,
+        shown: Option<Texel>,
+        line: u32,
+    },
     /// Two expressions that give one value, or, where `cell` holds, go into one cell.
     Beside { a: usize, b: usize, cell: bool },
 }
@@ -181,6 +190,8 @@ impl Checker<'_, '_> {
             | Later::Else { of, .. }
             | Later::Delegate { of, .. }
             | Later::Side { of, .. }
+            | Later::Place { of, .. }
+            | Later::Sampled { of, .. }
             | Later::Texel { of } => vec![*of],
             Later::Fixed { .. }
             | Later::Beside { .. }
@@ -317,6 +328,7 @@ impl Checker<'_, '_> {
                         // the call, with another code.
                         _ if self.types.is_collection(t) => self.unstated(COLLECTION_FINDINGS),
                         _ => {
+                            self.vector_for_the_library(&[t]);
                             self.stranger(&[t]);
                             self.fault("E-TYP-09", line);
                         }
@@ -561,10 +573,10 @@ impl Checker<'_, '_> {
                 }
                 return;
             }
-            Later::Else { of, line } => {
+            Later::Else { of, shown, line } => {
                 let of = self.types.now(of);
                 // Beside another finding on what it goes over, the model does not give this one.
-                if self.types.is_collection(of) {
+                if self.types.is_collection(of) || shown {
                     self.findings.push(Finding {
                         code: "E-SAMMLUNG-01".to_string(),
                         line,
@@ -600,6 +612,8 @@ impl Checker<'_, '_> {
             Later::Side { of, kind } => return self.side(of, kind),
             Later::Texel { of } => return self.texel(of),
             Later::Texels { of, wanted } => return self.texels(&of, wanted),
+            Later::Place { of, wanted } => return self.place_of_a_texel(of, wanted),
+            Later::Sampled { of, shown, line } => return self.sampled(of, shown, line),
             Later::Beside { a, b, cell } => return self.beside_a_raster(a, b, cell),
             Later::Reset { of } => {
                 if self.types.now(of) != Type::Bool {
@@ -626,6 +640,10 @@ impl Checker<'_, '_> {
             // What `<` does at another type than a number, only the library says.
             Type::Bool | Type::String | Type::Keyword => self.open = Some(LIBRARY),
             Type::Size(_) | Type::Place(_) => self.unstated(RASTER_TYPES),
+            // Two vectors have `=` (LIB-35) and no `<`.
+            Type::Vector { .. } if !less => {}
+            Type::Vector { lent: true, .. } => self.unstated(RASTER_TYPES),
+            Type::Vector { .. } => self.fault("E-TYP-09", line),
             Type::Unit | Type::Events(_) if !less => self.fault("E-TYP-12", line),
             Type::Unit | Type::Events(_) => self.open = Some(LIBRARY),
             Type::Defined(of) => self.compared_values(of, less, line),

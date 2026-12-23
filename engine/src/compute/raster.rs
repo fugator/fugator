@@ -14,6 +14,7 @@ use super::{Task, Walk};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster, TexelPlace};
 use crate::kernel::{Field, Outside, Refusal, Slice};
+use crate::library::Vector;
 use crate::{Size, Texels};
 
 /// The reason to stop at a size with a side, or a raster with texels, beyond what the engine counts.
@@ -410,6 +411,15 @@ pub(super) fn place(size: Extent, texel: usize) -> TexelPlace {
         left /= side;
     }
     TexelPlace { size, texel: of }
+}
+
+/// What a field of the place gives on these places, in all directions of their raster.
+pub(super) fn vector_of_a_place(places: &[TexelPlace], field: Field) -> Data {
+    let count = places.first().map_or(2, |p| p.size.sides().len());
+    let components = (0..count).map(|k| field_of_a_place(places, field, k));
+    let of_int = field != Field::Uv;
+    let vector = Vector { of_int, count };
+    Data::record(&vector.names(), components.collect(), places.len())
 }
 
 /// What a field of the place gives on these places, in this direction (RASTER-10, RASTER-11).

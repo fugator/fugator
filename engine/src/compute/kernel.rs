@@ -401,7 +401,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 match held.what {
                     What::Place if !path.is_empty() => {
                         let (field, direction) = Field::of(path);
-                        let field = self.push(Step::Place(field, direction))?;
+                        let field = self.push(Step::Place(field, direction.ok_or(NO_KERNEL)?))?;
                         self.with(field, held.step)?
                     }
                     _ => held,

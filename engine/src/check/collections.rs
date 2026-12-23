@@ -155,6 +155,15 @@ impl Checker<'_, '_> {
         self.takes_as(line, wanted, of)
     }
 
+    /// An expression that says how many elements or steps there are: an `Int`. One on the GPU has its
+    /// finding (GPU-27).
+    fn takes_a_count(&mut self, line: u32, int: Type, count: usize, of: Node) {
+        let on_the_gpu = self.scoped.shown_on_the_gpu(count).is_some();
+        if !(on_the_gpu && self.scoped.is_on_top(count)) {
+            self.takes(line, int, of);
+        }
+    }
+
     /// An expression where another says which type is expected: whether it has it.
     fn takes_as(&mut self, line: u32, wanted: Node, of: Node) -> bool {
         match (self.now(wanted.given), self.now(of.given)) {
@@ -478,6 +487,11 @@ impl Checker<'_, '_> {
         let before = (self.faults.len(), self.torn.len(), self.findings.len());
         let mut parts = args.to_vec();
         parts.extend(options.iter().map(|&(_, value)| value));
+        if of.is_aggregate()
+            && let Some(node) = self.check_aggregate(id, of, args, options)
+        {
+            return node;
+        }
         let mut node = self.over(&parts);
         let word = of.option();
         let option = |&&(k, _): &&(usize, usize)| self.tree.leaf(k) == word;
@@ -506,7 +520,11 @@ impl Checker<'_, '_> {
             && let Some(&collection) = args.first()
         {
             match self.now(self.known[collection].given) {
-                Given::Typed(of) => self.later.push(Later::Else { of, line }),
+                Given::Typed(of) => self.later.push(Later::Else {
+                    of,
+                    shown: false,
+                    line,
+                }),
                 _ => self.unstated(COLLECTION_FINDINGS),
             }
         }
@@ -646,19 +664,20 @@ impl Checker<'_, '_> {
         let line = self.line(id);
         let arg = |checker: &Self, k: usize| args.get(k).map(|&k| checker.known[k]);
         let (a, b, c) = (arg(self, 0), arg(self, 1), arg(self, 2));
-        let option = option.map(|k| self.known[k]);
+        let (option_at, option) = (option, option.map(|k| self.known[k]));
         let int = Type::Number(self.numbers.group(Some(Number::Int)));
         match of {
             Operation::Range => {
-                for k in [a, option].into_iter().flatten() {
-                    self.takes(line, int, k);
+                let option = option_at.zip(option);
+                for (k, of) in args.first().copied().zip(a).into_iter().chain(option) {
+                    self.takes_a_count(line, int, k, of);
                 }
                 node.anchor = Some(Number::Int);
                 Some(self.types.collection(ShapeKind::List, int))
             }
             Operation::Bounded => {
                 if let Some(b) = b {
-                    self.takes(line, int, b);
+                    self.takes_a_count(line, int, args[1], b);
                 }
                 let a = a?;
                 Self::typed_as(node, a);
@@ -709,12 +728,13 @@ impl Checker<'_, '_> {
                     c?;
                     self.delegate(id, &[a.given], Given::Typed(Type::Bool), args[2], &[a]);
                 } else {
-                    self.takes(line, int, b?);
+                    let b = b?;
+                    self.takes_a_count(line, int, args[1], b);
                     c?;
                     self.delegate(id, &[a.given, index], a.given, args[2], &[a]);
                 }
-                if let Some(option) = option {
-                    self.takes(line, int, option);
+                if let Some((k, option)) = option_at.zip(option) {
+                    self.takes_a_count(line, int, k, option);
                 }
                 let start = a.given.any_type();
                 node.anchor = self.kind_of(start);
@@ -745,6 +765,12 @@ impl Checker<'_, '_> {
                     _ => false,
                 };
                 let group = self.numbers.unsettled();
+                // There is a finding on what gave it no type already.
+                if let Some(Type::Var(v)) = element.given.any_type().map(|t| self.types.now(t))
+                    && self.types.vars[v].spoiled
+                {
+                    self.numbers.settle(group);
+                }
                 let number = Type::Number(group);
                 let fits = self.takes(line, number, element);
                 if !fits {
@@ -833,6 +859,9 @@ impl Checker<'_, '_> {
                 && of.is_aggregate()
             {
                 let of = self.known[id].given.any_type();
+                // Over a raster it gives a value on the GPU of the type of its texels.
+                let of = of.map(|of| self.types.now(of));
+                let of = of.map(|of| self.types.as_raster(of).map_or(of, |(_, texel)| texel));
                 self.floats[id] = self.kind_of(of) == Some(Number::Float);
             }
         }

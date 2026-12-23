@@ -35,7 +35,6 @@ transitions #325
 swap #325
 library #326
 gpu #393
-rasters #470
 types of rasters #361
 rasters in a cell #393
 findings on GPU bodies #449

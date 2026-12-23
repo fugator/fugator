@@ -220,7 +220,11 @@ impl Checker<'_, '_> {
                 _ => return None,
             },
             // The engine reads no signature that names events, sizes or places.
-            Type::Events(_) | Type::Size(_) | Type::Place(_) | Type::Var(_) => return None,
+            Type::Events(_)
+            | Type::Size(_)
+            | Type::Place(_)
+            | Type::Vector { .. }
+            | Type::Var(_) => return None,
         })
     }
 }

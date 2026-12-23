@@ -35,20 +35,24 @@ pub enum Field {
 }
 
 impl Field {
-    /// The field and the direction of a path on the place, after its name.
-    pub(crate) fn of(path: &str) -> (Field, usize) {
-        let (field, direction) = path.split_once('.').expect("a direction");
+    /// The field and the direction of a path on the place, after its name; without a direction it is
+    /// the vector of all of them.
+    pub(crate) fn of(path: &str) -> (Field, Option<usize>) {
+        let (field, direction) = match path.split_once('.') {
+            Some((field, direction)) => (field, Some(direction)),
+            None => (path, None),
+        };
         let field = match field {
             "px" => Field::Px,
             "size" => Field::Size,
             _ => Field::Uv,
         };
-        let direction = match direction {
+        let direction = direction.map(|direction| match direction {
             "x" => 0,
             "y" => 1,
             "z" => 2,
             _ => unreachable!("the checker gives a place its directions"),
-        };
+        });
         (field, direction)
     }
 }

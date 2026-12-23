@@ -22,7 +22,7 @@ impl Checker<'_, '_> {
                 Parts::Record(_) => false,
             },
             Type::Id | Type::Unit | Type::Events(_) | Type::Made(_) => false,
-            Type::Size(_) | Type::Place(_) => false,
+            Type::Size(_) | Type::Place(_) | Type::Vector { .. } => false,
             Type::Rigid(_) | Type::Var(_) => false,
         }
     }
@@ -81,6 +81,8 @@ impl Checker<'_, '_> {
             return;
         }
         self.stranger(&[of]);
+        // `hash` mixes a vector as well, but the engine does not know yet how.
+        self.vector_for_the_library(&[of]);
         match maker {
             Maker::NewId | Maker::IdOf | Maker::EventId => {
                 self.open.get_or_insert(LIBRARY);

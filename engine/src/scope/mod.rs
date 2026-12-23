@@ -62,10 +62,12 @@ use crate::effect::Goal;
 use crate::hints;
 use crate::identity::Maker;
 use crate::leaf::{self, Initial, Kind};
+use crate::library::Vector;
 use crate::op::Op;
 use crate::part;
 use crate::port::Outside;
 use crate::read::{Bracket, Item, Tree};
+use crate::reading::Reading;
 use crate::time::{Moment, Timed};
 use crate::{Finding, Size};
 use defop::Header;
@@ -83,7 +85,7 @@ pub(crate) use matching::MATCH_ENTRY;
 pub(crate) use names::{CIRCLE, NAMES};
 pub(crate) use raster::{GPU_BODIES, RASTER_TYPES};
 pub(crate) use record::{Defined, Equality, KEYWORD_AS_VALUE, Parts, RECORD_FINDINGS};
-pub(crate) use shown::Dimensions;
+pub(crate) use shown::{Dimensions, Texel};
 pub(crate) use source::{declared_name, values_compute};
 use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
 
@@ -332,6 +334,15 @@ pub(crate) enum Role {
     Generate { size: usize, delegate: usize },
     /// `(select c a b)`: for each texel that of `a` where `c` holds, else that of `b` (RASTER-35).
     Select([usize; 3]),
+    /// `(texel r place)` and `(sample r place)`: what is read of a raster at a place (RASTER-42 to
+    /// RASTER-49).
+    Texel {
+        raster: usize,
+        place: usize,
+        how: Reading,
+    },
+    /// `vec2`, `vec3`, `ivec2` or `ivec3` over these (LIB-31).
+    Vector { of: Vector, parts: Vec<usize> },
 }
 
 impl Role {
@@ -809,8 +820,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.do_form(node, children, context);
                 Ok(())
             }
-            "rel" | "vox" | "size-of" | "generate" | "select" => {
+            "rel" | "vox" | "size-of" | "generate" | "select" | "texel" | "sample" => {
                 self.raster_form(node, head, children, context)
+            }
+            _ if let Some(of) = Vector::of(head) => {
+                let parts = children[1..].to_vec();
+                self.children(node, &parts, context);
+                self.out.roles[node] = Role::Vector { of, parts };
+                Ok(())
             }
             "send" | "emit" | "nothing" | "when" | "output" => {
                 self.effect(node, head, children, context)
@@ -855,7 +872,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// written, also in a form that is written wrong and that the walk does not read
     /// (`66-gpu`, `77-draw`): there its part names the reason to stop.
     fn unread_parts(&mut self) {
-        for (node, role) in self.out.roles.iter().enumerate() {
+        for node in 0..self.out.roles.len() {
             let Item::Seq {
                 bracket: Bracket::Round,
                 children,
@@ -864,11 +881,15 @@ impl<'t, 'a> Walk<'t, 'a> {
                 continue;
             };
             let head = children.first().and_then(|&k| self.leaf(k));
-            if matches!(role, Role::Other)
+            if matches!(self.out.roles[node], Role::Other)
                 && let Some(head) = head
-                && let part @ ("draw" | "rasters" | "gpu") = part::of_head(head)
             {
-                self.out.unstated.get_or_insert(part);
+                match part::of_head(head) {
+                    part @ ("draw" | "gpu") => self.unstated(part),
+                    // What a `sample` there reads, the text shows all the same (GPU-40).
+                    _ if head == "sample" => self.unstated(RASTER_TYPES),
+                    _ => {}
+                }
             }
         }
     }
@@ -928,6 +949,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.roles[node] = Role::Broken;
         self.out.order.push(node);
         self.out.findings.push(finding(code, self.line(node)));
+        self.conditions_unread(node);
     }
 
     fn all_in_line(&self, node: usize, parts: &[usize]) -> bool {

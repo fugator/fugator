@@ -774,6 +774,14 @@ impl Data {
         &of.fields[number.expect("the checker passes only fields of the record")]
     }
 
+    /// The values of the fields of a record, or of the components of a vector.
+    pub(crate) fn fields(&self) -> &[Data] {
+        match self {
+            Data::Record(of) => &of.fields,
+            _ => unreachable!("the checker finds fields only in records and vectors"),
+        }
+    }
+
     /// The number of the case in each lane, where these are the values of an enum.
     pub(crate) fn cases(&self) -> Option<&[usize]> {
         match self {

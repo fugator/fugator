@@ -11,8 +11,35 @@ use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::read::{Item, Tree};
 
-/// The dimensions of a size or a raster: 2 or 3 (RASTER-04), or 0 where the text does not show them.
-pub(crate) type Dimensions = u8;
+/// The dimensions of a size or a raster. Of two that are computed with each other the larger one
+/// says what comes out (RASTER-26, RASTER-34).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Dimensions {
+    /// None: a value on the GPU (RASTER-32, RASTER-33).
+    Zero,
+    /// Two or three; which of the two, is not known.
+    Unknown,
+    /// Two (RASTER-04).
+    Two,
+    /// Three (RASTER-04).
+    Three,
+}
+
+impl Dimensions {
+    /// All of them, in the order of their numbers.
+    const ALL: [Dimensions; 4] = [
+        Dimensions::Zero,
+        Dimensions::Unknown,
+        Dimensions::Two,
+        Dimensions::Three,
+    ];
+
+    /// Whether a size of these has sides of its own: not so a value on the GPU, which fits every
+    /// raster (RASTER-26).
+    pub(crate) fn has_sides(self) -> bool {
+        self != Dimensions::Zero
+    }
+}
 
 /// What the texels of a raster are, as the text shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,8 +57,8 @@ impl Texel {
 /// What the text shows at each node.
 #[derive(Debug, Default)]
 pub(super) struct Shown {
-    /// The dimensions of the raster that stands here, none for anything else and where the text does
-    /// not show it: behind a `do`, where the branches of an `if` show two things, and where the size
+    /// The dimensions of the raster or of the value on the GPU that stands here, none for anything
+    /// else and where the text does not show it: behind a `do`, where the branches of an `if` show two things, and where the size
     /// of a `generate` does not show. A `|>` shows nothing as a whole; each of its stages sees what
     /// the one before it shows.
     dimensions: Vec<Option<Dimensions>>,
@@ -41,6 +68,9 @@ pub(super) struct Shown {
     /// What the texels of the raster here are, or the value: the first place in reading order that
     /// shows it says so.
     texels: Vec<Option<Texel>>,
+    /// The same as the finding on a `sample` with a filter has it (GPU-40): it follows no name to a
+    /// delegate, and of the fields of a name it knows `px` and `size`, whatever the name is.
+    sampled: HashMap<usize, Texel>,
 }
 
 /// What is asked of a node.
@@ -52,6 +82,8 @@ enum Question {
     Size(usize),
     /// What its texels are, or the value here.
     Texel(usize),
+    /// The same, as `sample` asks it (GPU-40).
+    Sampled(usize),
 }
 
 /// What a node says to a question, by the answers to those it has asked before.
@@ -106,10 +138,20 @@ impl Shown {
                 }
             }
         }
+        let mut sampled = HashMap::new();
+        for role in &scoped.roles {
+            if let Role::Texel { raster, .. } = *role {
+                let question = Question::Sampled(raster);
+                if !known.contains_key(&question) {
+                    text.answer(question, &mut known, &mut asked)?;
+                }
+                sampled.extend(known[&question].map(|of| (raster, Texel::ALL[of])));
+            }
+        }
         let nodes = 0..scoped.roles.len();
         let dimensions = nodes.clone().map(|node| {
             let of = known[&Question::Dimensions(node)];
-            of.map(|of| Dimensions::try_from(of).expect("2 or 3"))
+            of.map(|of| Dimensions::ALL[of])
         });
         let texels = nodes.clone().map(|node| {
             let of = known[&Question::Texel(node)];
@@ -118,6 +160,7 @@ impl Shown {
         Some(Shown {
             dimensions: dimensions.collect(),
             texels: texels.collect(),
+            sampled,
             sizes: nodes.map(|node| known[&Question::Size(node)]).collect(),
         })
     }
@@ -198,7 +241,10 @@ impl Text<'_, '_> {
     /// What a node says to a question.
     fn reply(&self, question: Question, got: &[Option<usize>]) -> Reply {
         let Text { tree, scoped, .. } = *self;
-        let (Question::Dimensions(node) | Question::Size(node) | Question::Texel(node)) = question;
+        let (Question::Dimensions(node)
+        | Question::Size(node)
+        | Question::Texel(node)
+        | Question::Sampled(node)) = question;
         if tree.is_a_chain(node) {
             return Reply::Is(None);
         }
@@ -207,29 +253,45 @@ impl Text<'_, '_> {
             Question::Dimensions(_) => Question::Dimensions(node),
             Question::Size(_) => Question::Size(node),
             Question::Texel(_) => Question::Texel(node),
+            Question::Sampled(_) => Question::Sampled(node),
         };
         let of_size = matches!(question, Question::Size(_));
-        if matches!(question, Question::Texel(_)) {
-            return self.reply_on_the_texels(node, got);
+        if matches!(question, Question::Texel(_) | Question::Sampled(_)) {
+            return self.reply_on_the_texels(node, got, at);
         }
+        let is = |of: Dimensions| Reply::Is(Some(of as usize));
+        let has_sides = |of: usize| Dimensions::ALL[of].has_sides();
         match &scoped.roles[node] {
             Role::Rel(_) | Role::Vox(_) if of_size => Reply::Is(Some(node)),
             Role::SizeOf(raster) if of_size => Reply::As(at(*raster)),
             Role::Generate { size, .. } if of_size => Reply::As(at(*size)),
             Role::Generate { size, .. } => match got {
                 [] => Reply::Ask(Question::Size(*size)),
-                [size, ..] => Reply::Is(size.map(|size| match scoped.roles[size] {
-                    Role::Rel(_) => 2,
-                    _ => 3,
-                })),
+                [size, ..] => match size.map(|size| &scoped.roles[size]) {
+                    None => Reply::Is(None),
+                    Some(Role::Rel(_)) => is(Dimensions::Two),
+                    Some(_) => is(Dimensions::Three),
+                },
             },
+            // What it reads is a value on the GPU (RASTER-32).
+            Role::Texel { .. } if !of_size => is(Dimensions::Zero),
+            // So is what an aggregate gives over what lies there (RASTER-33).
+            Role::Operation { of, args, .. } if of.is_aggregate() && !of_size => {
+                match (got, args.first()) {
+                    ([], Some(&first)) => Reply::Ask(at(first)),
+                    ([Some(_), ..], _) => is(Dimensions::Zero),
+                    _ => Reply::Is(None),
+                }
+            }
             // What a name of the library gives, the model does not look at.
             Role::Operator(Op::Library(_)) => Reply::Is(None),
             // A raster gives its size to what is computed with it (RASTER-22, RASTER-30).
             Role::Operator(_) | Role::Select(_) | Role::Call { .. } => {
                 let args = arguments(tree, node);
                 match (got, args.get(got.len())) {
-                    ([.., Some(_)], _) if of_size => Reply::As(at(args[got.len() - 1])),
+                    ([.., Some(of)], _) if of_size && has_sides(*of) => {
+                        Reply::As(at(args[got.len() - 1]))
+                    }
                     (_, Some(&arg)) => Reply::Ask(Question::Dimensions(arg)),
                     _ if of_size => Reply::Is(None),
                     _ => Reply::Is(got.iter().copied().flatten().max()),
@@ -258,19 +320,26 @@ impl Text<'_, '_> {
         }
     }
 
-    /// What a node says to what its texels are.
-    fn reply_on_the_texels(&self, node: usize, got: &[Option<usize>]) -> Reply {
+    /// What a node says to what its texels are, or to what it is itself; `at` asks the same of
+    /// another node.
+    fn reply_on_the_texels(
+        &self,
+        node: usize,
+        got: &[Option<usize>],
+        at: impl Fn(usize) -> Question,
+    ) -> Reply {
         let Text { tree, scoped, .. } = *self;
+        let sampled = matches!(at(node), Question::Sampled(_));
         let is = |texel: Texel| Reply::Is(Some(texel as usize));
         // The last expression of a body.
         let last = |body: &[usize]| match body.last() {
-            Some(&last) => Reply::As(Question::Texel(last)),
+            Some(&last) => Reply::As(at(last)),
             None => Reply::Is(None),
         };
         // The first of these that shows it.
         let first = |of: &[usize]| match (got, of.get(got.len())) {
             ([.., Some(texel)], _) => Reply::Is(Some(*texel)),
-            (_, Some(&next)) => Reply::Ask(Question::Texel(next)),
+            (_, Some(&next)) => Reply::Ask(at(next)),
             _ => Reply::Is(None),
         };
         match &scoped.roles[node] {
@@ -293,7 +362,8 @@ impl Text<'_, '_> {
                 then, otherwise, ..
             } => first(&[*then, *otherwise]),
             Role::Generate { delegate, .. } => {
-                let of = scoped.expression_of(tree, *delegate).unwrap_or(*delegate);
+                let named = scoped.expression_of(tree, *delegate).filter(|_| !sampled);
+                let of = named.unwrap_or(*delegate);
                 match &scoped.roles[of] {
                     Role::Fn { body, .. } => last(body),
                     _ => Reply::Is(None),
@@ -302,9 +372,15 @@ impl Text<'_, '_> {
             Role::Body { body, .. } if tree.head(node) == Some("let") => last(body),
             Role::Prev {
                 start: Some(start), ..
-            } => Reply::As(Question::Texel(*start)),
+            } => Reply::As(at(*start)),
             Role::Name(used) => match scoped.expression_of(tree, node) {
-                Some(expression) => Reply::As(Question::Texel(expression)),
+                Some(expression) => Reply::As(at(expression)),
+                None if sampled => match tree.nodes()[node].item {
+                    Item::Leaf(text) if matches!(text.split('.').nth(1), Some("px" | "size")) => {
+                        is(Texel::Int)
+                    }
+                    _ => Reply::Is(None),
+                },
                 None => Reply::Is(self.field_of_a_place(node, *used).map(|t| t as usize)),
             },
             _ => Reply::Is(None),
@@ -342,9 +418,16 @@ pub(super) fn arguments<'t>(tree: &'t Tree<'_>, node: usize) -> &'t [usize] {
 }
 
 impl Scoped {
-    /// The dimensions of the raster that this expression is, where the text shows it one.
-    pub(crate) fn shown_raster(&self, node: usize) -> Option<Dimensions> {
+    /// The dimensions of the raster or of the value on the GPU that this expression is, where the
+    /// text shows it one.
+    pub(crate) fn shown_on_the_gpu(&self, node: usize) -> Option<Dimensions> {
         self.shown.dimensions.get(node).copied().flatten()
+    }
+
+    /// The dimensions of the raster that this expression is, where the text shows it one of two or
+    /// three.
+    pub(crate) fn shown_raster(&self, node: usize) -> Option<Dimensions> {
+        self.shown_on_the_gpu(node).filter(|of| of.has_sides())
     }
 
     /// The `(rel k)` or the `(vox x y z)` that is the size of the raster here, where the text shows it.
@@ -364,6 +447,44 @@ impl Scoped {
         (bound && leaf::kind(text) == Kind::Name).then_some(expression)
     }
 
+    /// Whether the value here is that of a `select`, or an operator over one: its type is that of a
+    /// raster to the model, also where it is a value on the GPU.
+    pub(crate) fn comes_from_a_select(&self, tree: &Tree<'_>, node: usize) -> bool {
+        self.comes_from(tree, node, |role| matches!(role, Role::Select(_)))
+    }
+
+    /// Whether the value here is that of a call of a `defop`, or an operator over one: the model has
+    /// the type for it that the signature says, also where it is a raster (RASTER-31).
+    pub(crate) fn comes_from_a_defop(&self, tree: &Tree<'_>, node: usize) -> bool {
+        self.comes_from(tree, node, |role| matches!(role, Role::Call { .. }))
+    }
+
+    /// Whether the value here can be that of such a call, behind names, bodies, branches, calls of a
+    /// `fn` and operators.
+    fn comes_from(&self, tree: &Tree<'_>, node: usize, wanted: impl Fn(&Role) -> bool) -> bool {
+        let (mut left, mut seen) = (vec![node], HashSet::new());
+        while let Some(node) = left.pop() {
+            if !seen.insert(node) {
+                continue;
+            }
+            match &self.roles[node] {
+                role if wanted(role) => return true,
+                Role::Operator(_) => left.extend(arguments(tree, node)),
+                Role::Body { body, .. } | Role::Fn { body, .. } => left.extend(body.last()),
+                Role::If {
+                    then, otherwise, ..
+                } => left.extend([*then, *otherwise]),
+                Role::Match { branches, .. } => left.extend(branches),
+                Role::Branch { expression, .. } => left.push(*expression),
+                Role::Name(used) | Role::Apply(used) => {
+                    left.push(self.bindings[self.uses[*used].binding].expression);
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// The dimensions of the size, or of the raster, that this expression is, as far as the text
     /// shows them (RASTER-04).
     pub(super) fn dimensions(&self, tree: &Tree<'_>, node: usize, size: bool) -> Dimensions {
@@ -371,8 +492,8 @@ impl Scoped {
         let mut seen = HashSet::new();
         while seen.insert((node, size)) {
             node = match &self.roles[node] {
-                Role::Rel(_) if size => return 2,
-                Role::Vox(_) if size => return 3,
+                Role::Rel(_) if size => return Dimensions::Two,
+                Role::Vox(_) if size => return Dimensions::Three,
                 Role::SizeOf(raster) if size => {
                     size = false;
                     *raster
@@ -387,15 +508,15 @@ impl Scoped {
                     start: Some(start), ..
                 } => *start,
                 Role::Operator(_) | Role::Select(_) | Role::Call { .. } if !size => {
-                    return self.shown_raster(node).unwrap_or(0);
+                    return self.shown_raster(node).unwrap_or(Dimensions::Unknown);
                 }
                 _ => match self.expression_of(tree, node) {
                     Some(expression) => expression,
-                    None => return 0,
+                    None => return Dimensions::Unknown,
                 },
             };
         }
-        0
+        Dimensions::Unknown
     }
 
     /// What the texels of the raster here are, as far as the text shows it. Where it shows two rasters
@@ -403,5 +524,11 @@ impl Scoped {
     /// `raster-signatures` of `67-rasters`).
     pub(crate) fn shown_texel(&self, node: usize) -> Option<Texel> {
         self.shown.texels.get(node).copied().flatten()
+    }
+
+    /// What the texels are of the raster that a `sample` or a `texel` reads, where the text shows it
+    /// as the finding on a `sample` with a filter asks it (GPU-40).
+    pub(crate) fn shown_to_a_reading(&self, raster: usize) -> Option<Texel> {
+        self.shown.sampled.get(&raster).copied()
     }
 }

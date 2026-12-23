@@ -23,16 +23,12 @@ impl Checker<'_, '_> {
             true => Given::Typed(Type::Bool),
             false => c.given,
         };
-        let given = self.condition(
-            line,
-            Node {
-                given: checked,
-                ..c
-            },
-            a,
-            b,
-            same_line,
-        );
+        let condition = Node {
+            given: checked,
+            ..c
+        };
+        let (a, b) = self.branches_on_the_gpu(id, a, b);
+        let given = self.condition(line, condition, a, b, same_line);
         self.beside(parts[1], parts[2], false);
         self.no_function(given, "E-FUNKTION-01", line);
         let named = a.named || b.named;
@@ -109,7 +105,10 @@ impl Checker<'_, '_> {
                     {
                         self.meet(line, Side::of(x, a).unordered(), Side::of(y, b))
                     }
-                    (Type::Var(_), _) | (_, Type::Var(_)) | (Type::Made(_), Type::Made(_))
+                    (Type::Var(_), _)
+                    | (_, Type::Var(_))
+                    | (Type::Made(_), Type::Made(_))
+                    | (Type::Vector { .. }, Type::Vector { .. })
                         if self.unify(x, y) =>
                     {
                         true

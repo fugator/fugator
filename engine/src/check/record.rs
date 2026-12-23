@@ -342,6 +342,17 @@ impl<'t> Checker<'t, '_> {
                         other => return other,
                     }
                 }
+                // The components of a vector (LIB-32).
+                Type::Vector { of: vector, lent } if vector.fields().contains(&name) => {
+                    let kind = match vector.of_int {
+                        true => Number::Int,
+                        false => Number::Float,
+                    };
+                    of = Type::Number(match lent {
+                        true => self.numbers.lent(kind),
+                        false => self.numbers.group(Some(kind)),
+                    });
+                }
                 // The place of a texel has fields as well (RASTER-10, RASTER-11).
                 other => {
                     path.push(name);
@@ -387,6 +398,7 @@ impl<'t> Checker<'t, '_> {
     pub(super) fn compares(&mut self, t: Type, less: bool) -> bool {
         match self.types.now(t) {
             Type::Made(_) => !self.types.is_function(t),
+            Type::Vector { .. } => !less,
             Type::Defined(of) => {
                 !less && self.scoped.has_equality(&Declared::Named(of)) == Equality::Has
             }

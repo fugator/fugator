@@ -79,6 +79,7 @@ mod names;
 mod operators;
 mod port;
 mod raster;
+mod reading;
 mod record;
 mod renew;
 mod source;
@@ -152,6 +153,8 @@ pub(crate) struct Typed {
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
     /// The `for-each` that give `Unit`, as their bodies do (EFFECT-05).
     pub(crate) units: HashSet<usize>,
+    /// The last expression of `main`, where its value is one on the GPU (RASTER-32, RASTER-33).
+    pub(crate) on_the_gpu: Option<usize>,
 }
 
 /// What the checker knows of an expression.
@@ -326,8 +329,11 @@ struct Checker<'t, 'a> {
     refused: HashSet<usize>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
-    /// Whether a call of a `defop` gets a raster (RASTER-31).
-    lifts_a_defop: bool,
+    /// Whether a value on the GPU has a type that the signature says: a call of a `defop` over a raster
+    /// (RASTER-31), a `count`, an `any` or an `all` over one (RASTER-33).
+    gives_a_type: bool,
+    /// Whether a vector whose type the model does not know, such as `p.px`, met one that it knows.
+    lends_a_vector: bool,
     /// Whether there was a list that says nothing of the type of its elements.
     empty: bool,
     /// The types that met one that is not known: the model does not see to the end what they are.
@@ -384,7 +390,8 @@ fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]
         with_a_number: BTreeSet::new(),
         refused: HashSet::new(),
         passed_over: false,
-        lifts_a_defop: false,
+        gives_a_type: false,
+        lends_a_vector: false,
         empty: false,
         beside: Vec::new(),
         apart: 0,
@@ -491,11 +498,13 @@ impl Checker<'_, '_> {
             Role::Pool {
                 of, capacity, init, ..
             } => self.check_pool(id, of, *capacity, *init),
-            Role::Rel(k) => self.check_size(&[*k], Number::Float, 2),
-            Role::Vox(sides) => self.check_size(sides, Number::Int, 3),
+            Role::Rel(k) => self.check_size(&[*k], Number::Float, Dimensions::Two),
+            Role::Vox(sides) => self.check_size(sides, Number::Int, Dimensions::Three),
             Role::SizeOf(raster) => self.check_size_of(*raster),
             Role::Generate { size, delegate } => self.check_generate(id, *size, *delegate),
             Role::Select(parts) => self.check_select(id, *parts),
+            Role::Texel { raster, place, how } => self.check_texel(id, *raster, *place, *how),
+            Role::Vector { of, parts } => self.check_vector(id, *of, parts),
             Role::Record {
                 of,
                 values,
@@ -579,10 +588,12 @@ impl Checker<'_, '_> {
         self.findings_on_calls();
         self.given_up_in_rasters();
         self.strings_on_the_gpu();
-        self.beside_a_lifted_defop();
+        self.beside_a_type();
         self.rasters_of_elements();
+        self.loops_over_a_type();
         self.no_numbers_on_the_gpu();
-        if self.numbers.strangers {
+        self.values_on_the_gpu();
+        if self.numbers.strangers || self.lends_a_vector && !self.faults.is_empty() {
             self.unstated(RASTER_TYPES);
         }
         if self.scoped.wrong_instances && !self.faults.is_empty() {
@@ -622,6 +633,7 @@ impl Checker<'_, '_> {
         {
             self.open = Some(MAIN_FUNCTION);
         }
+        let on_the_gpu = self.value_of_main(wrong);
         self.pointless_literals(wrong);
         self.aggregates();
         // What else is found on a call whose options are not whole, and whether it says of a name
@@ -641,6 +653,7 @@ impl Checker<'_, '_> {
                 floats: self.floats,
                 fixed: self.fixed,
                 units,
+                on_the_gpu,
             },
             hides: self.hidden.hides,
             sent,

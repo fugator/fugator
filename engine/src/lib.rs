@@ -32,6 +32,7 @@ mod op;
 mod part;
 mod port;
 pub mod read;
+pub mod reading;
 mod scope;
 mod source;
 mod time;

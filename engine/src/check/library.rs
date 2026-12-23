@@ -41,6 +41,7 @@ use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node};
 use crate::Finding;
 use crate::library::Head;
 use crate::op::Op;
+use crate::part::LIBRARY;
 use crate::scope::{COLLECTION_FINDINGS, FN_FINDINGS, RASTER_TYPES, RECORD_FINDINGS};
 
 /// The reason to stop where no rule says what the checker reports on a call of the library, or the
@@ -395,6 +396,7 @@ impl Checker<'_, '_> {
         let fits = match arg {
             Type::Number(group) => self.join(line, wanted, group, by_itself),
             _ => {
+                self.vector_for_the_library(&[arg]);
                 self.stranger(&[arg]);
                 self.fault(self.element_code(arg), line);
                 false
@@ -572,6 +574,7 @@ impl Checker<'_, '_> {
                 ShapeKind::Raster(_) => self.unstated(RASTER_TYPES),
             },
             Type::Size(_) | Type::Place(_) => self.unstated(RASTER_TYPES),
+            Type::Vector { .. } => self.unstated(LIBRARY),
             Type::Unit | Type::Events(_) => self.unstated(NUMBER_OF_FINDINGS),
             // The engine reads no instance that the program gives an interface of the library.
             Type::Defined(_) if self.scoped.interfaces.iter().any(|of| of.hides) => {
