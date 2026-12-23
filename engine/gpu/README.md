@@ -42,7 +42,10 @@ does, as on the CPU. Where the engine stops only with a device, says `../README.
 
 A raster with a side of more than 2^23 texels stops for `larger sizes than the engine counts`: the
 shader finds the middle of a texel as the quotient of two `Float`, which are exact only up to there.
-So does one that no buffer of the device holds.
+So does one that no buffer of the device holds, and so do the rasters that one operator, `select` or
+`defop` gets, where they do not fit into one buffer together: they go up in one, and a raster that is
+named twice goes up twice. At 3840 × 2160, `(+ a a a a a)` needs 158 MiB, and the software of Mesa takes
+128 MiB; `(+ a (+ a (+ a (+ a a))))` gives each operator only two of them and computes.
 
 ## One step after the other
 

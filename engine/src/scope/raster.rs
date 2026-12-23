@@ -90,6 +90,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// What the whole program says about its rasters, once the walk has seen it.
     pub(super) fn rasters(&mut self, size: Size) {
+        self.out.not_lifted = self.not_lifted();
         let roles = 0..self.out.roles.len();
         let forms: Vec<usize> = roles
             .filter(|&id| matches!(self.out.roles[id], Role::Rel(_) | Role::Generate { .. }))
@@ -97,7 +98,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         if forms.is_empty() {
             return;
         }
-        match Shown::of(self.tree, &self.out) {
+        match Shown::of(self.tree, &self.out, &self.delegates) {
             Some(shown) => self.out.shown = shown,
             None => return self.unstated(MANY_FINDINGS),
         }
@@ -106,7 +107,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.delegate(size, delegate);
             }
         }
-        self.out.not_lifted = self.not_lifted();
         let lifted = self.lifted();
         self.state_in_the_lifted(&lifted);
         self.gpu_bodies(&lifted);
@@ -206,23 +206,33 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// RASTER-22, RASTER-26: rasters that are lifted together and whose sizes the text shows to
-    /// differ, by their dimensions or by a number.
+    /// differ, by their dimensions or by a number. A number that no `Float` holds is none (NUM-10):
+    /// what differs from it no rule says, and the model looks no further, first at the operators,
+    /// then at `select`, then at the calls of a `defop`.
     fn sizes_that_differ(&mut self) {
-        let mut each = Vec::new();
+        let mut sites: Vec<(u8, usize)> = Vec::new();
         for (id, role) in self.out.roles.iter().enumerate() {
-            if !matches!(
-                role,
-                Role::Operator(_) | Role::Select(_) | Role::Call { .. }
-            ) || self.tree.is_a_stage(id)
-            {
-                continue;
+            match role {
+                Role::Operator(_) => sites.push((0, id)),
+                Role::Select(_) => sites.push((1, id)),
+                Role::Call { .. } => sites.push((2, id)),
+                _ => {}
             }
+        }
+        sites.sort_by_key(|&(of, _)| of);
+        let mut each = Vec::new();
+        for (_, id) in sites {
             let args = arguments(self.tree, id).iter();
-            let mut dimensions = args.clone().filter_map(|&arg| self.out.shown_raster(arg));
+            let rasters = args.filter_map(|&arg| Some((arg, self.out.shown_raster(arg)?)));
+            let mut dimensions = rasters.clone().map(|(_, of)| of);
             let first = dimensions.next();
-            let rasters = args.filter(|&&arg| self.out.shown_raster(arg).is_some());
-            let sizes = rasters.filter_map(|&arg| self.out.shown_size(arg));
-            if dimensions.any(|of| Some(of) != first) || self.differ(sizes) {
+            let sizes = rasters.filter_map(|(arg, _)| self.out.shown_size(arg));
+            let differ = dimensions.any(|of| Some(of) != first)
+                || match self.differ(sizes) {
+                    Ok(differ) => differ,
+                    Err(NoFloat) => break,
+                };
+            if differ {
                 each.push(id);
             }
         }
@@ -231,7 +241,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether two of these `(rel k)`, or two of these `(vox x y z)`, have different numbers at the
     /// same place in the text.
-    fn differ(&self, sizes: impl Iterator<Item = usize>) -> bool {
+    fn differ(&self, sizes: impl Iterator<Item = usize>) -> Result<bool, NoFloat> {
         // The number at each place: that of a `rel`, then those of a `vox`.
         let mut numbers: [Option<String>; 4] = Default::default();
         for size in sizes {
@@ -244,12 +254,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let Some(number) = self.leaf(side).and_then(value_of) else {
                     continue;
                 };
+                let number = number?;
                 if *numbers[at].get_or_insert_with(|| number.clone()) != number {
-                    return true;
+                    return Ok(true);
                 }
             }
         }
-        false
+        Ok(false)
     }
 
     /// The bodies that compute on the GPU, and those their calls reach (GPU-05, GPU-25).
@@ -470,15 +481,21 @@ fn state_arises(role: &Role) -> bool {
     )
 }
 
+/// A number with a point beyond the finite ones (NUM-10).
+struct NoFloat;
+
 /// The value of a number as it is written, in full: 1 and 1.0 are the same, and so are two numbers
 /// with a point that are one Float (NUM-08 to NUM-10). None for anything else.
-fn value_of(text: &str) -> Option<String> {
+fn value_of(text: &str) -> Option<Result<String, NoFloat>> {
     if leaf::kind(text) != Kind::Number {
         return None;
     }
     let digits = text.strip_prefix('-').unwrap_or(text);
     let value = if text.contains('.') {
         let value: f32 = digits.parse().ok()?;
+        if !value.is_finite() {
+            return Some(Err(NoFloat));
+        }
         if value.fract() == 0.0 {
             format!("{value:.0}")
         } else {
@@ -487,11 +504,11 @@ fn value_of(text: &str) -> Option<String> {
     } else {
         digits.trim_start_matches('0').to_string()
     };
-    Some(match value.as_str() {
+    Some(Ok(match value.as_str() {
         "" | "0" => "0".to_string(),
         _ if digits.len() < text.len() => format!("-{value}"),
         _ => value,
-    })
+    }))
 }
 
 impl Scoped {

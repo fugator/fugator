@@ -67,7 +67,8 @@ RASTER-36). They compute on the GPU as well, so in the body of such a `defop` th
 in a delegate, and state in it is (GPU-31). The rasters that meet have one size (RASTER-25). Where the
 text shows two to be different, through the names they have, that is an error (RASTER-22, RASTER-26),
 and where they differ only in a tick, the engine stops for `sizes that differ in a tick`, as the model
-is not determined there (RASTER-24, box `failure`).
+is not determined there (RASTER-24, box `failure`). Each call of a `|>` sees the size of the one before
+it; what stands around the `|>` does not see its size in the text.
 
 With `fugator::run_on` a device computes the texels in the place of the CPU, and all else stays on
 the CPU, the size included. For that a delegate, a lifted operator, a `select` and the body of a
@@ -78,13 +79,14 @@ GPU-13), so that the kernel stays the same from tick to tick while the program d
 tick a `prev` in the delegate gives its start value and makes another one (PREV-06). Nothing falls back
 to the CPU in silence (GPU-09). With a device the engine stops where without one it computes:
 
-- for `GPU body without a kernel` (#470) at a delegate with a form of rasters in it, and with a value
-  that is neither a number nor a `Bool` where a texel decides about it or it is computed with, such
-  as a keyword at `=` or the place as what an `if` gives;
+- for `GPU body without a kernel` (#470) at a delegate with a form of rasters in it, and at a delegate
+  or a lifted `defop` with a value that is neither a number nor a `Bool` where a texel decides about
+  it or it is computed with, such as a keyword at `=` or the place as what an `if` gives;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
   bodies of calls, so also where a `defop` calls itself, which a delegate reaches only through a name
   outside it (#449);
-- for `larger sizes than the engine counts` also at a raster that the device does not take;
+- for `larger sizes than the engine counts` also at a raster that the device does not take, and where
+  it takes each raster that one operator gets, but not all of them in one buffer (`gpu/README.md`);
 - for any reason to stop, such as `non-finite` or `depth`, in what a name from outside stands for that
   only a branch reads which no texel takes: nobody knows that before the kernel has run.
 

@@ -204,8 +204,9 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
     run_with(program, recording, None)
 }
 
-/// The same, where the device computes the texels of every `generate`. What it cannot compute stops
-/// the program with a reason; nothing goes back to the CPU by itself (GPU-09).
+/// The same, where the device computes the texels of every raster: of a `generate`, and of what is
+/// lifted. What it cannot compute stops the program with a reason; nothing goes back to the CPU by
+/// itself (GPU-09).
 pub fn run_on(
     program: &Program<'_>,
     recording: &Recording,

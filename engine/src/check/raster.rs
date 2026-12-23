@@ -473,7 +473,7 @@ impl Checker<'_, '_> {
         }
         let [a, b] = [a, b].map(|k| {
             let dimensions = self.scoped.shown_raster(k)?;
-            Some((dimensions, self.scoped.shown_texel(self.tree, k)?))
+            Some((dimensions, self.scoped.shown_texel(k)?))
         });
         if a.is_none() || a != b {
             self.open.get_or_insert(RASTER_TYPES);

@@ -286,3 +286,81 @@ fn state_is_as_wrong_in_what_the_lifted_calls() {
         }
     }
 }
+
+/// DEFOP-31: a chain of `|>` answers as the calls it stands for, also where the sizes of its rasters
+/// differ (RASTER-22) and where one of its calls has state (GPU-31).
+#[test]
+fn a_chain_over_rasters_is_the_calls_it_writes() {
+    let chains = [
+        ("(|> X (+ Y))", "(+ X Y)"),
+        ("(|> X (* 2.0) (+ Y))", "(+ (* X 2.0) Y)"),
+        ("(|> h (+ X) (- Y) (* h))", "(* (- (+ h X) Y) h)"),
+        ("(|> X (twice) (scaled :k Y))", "(scaled (twice X) :k Y)"),
+        ("(|> X (< h) (select Y 0.0))", "(select (< X h) Y 0.0)"),
+        ("(|> X (- 1.0) (held) (+ Y))", "(+ (held (- X 1.0)) Y)"),
+        (
+            "(|> X (size-of) (generate (fn [p] h)) (+ Y))",
+            "(+ (generate (size-of X) (fn [p] h)) Y)",
+        ),
+    ];
+    let held = "(defop held [(x Float)] -> Float (if (entered?) x 1.0))\n";
+    let rasters = [
+        "(generate (rel 1.0) (fn [p] p.uv.x))",
+        "(generate (rel 0.4) (fn [p] (- p.uv.y h)))",
+        "(generate (vox 3 2 1) (fn [p] 0.5))",
+    ];
+    for (chain, calls) in chains {
+        for x in rasters {
+            for y in rasters {
+                let [chain, calls] = [chain, calls].map(|text| {
+                    let text = text.replace('X', x).replace('Y', y);
+                    held.to_string() + &program(&text)
+                });
+                assert_eq!(answer(&chain), answer(&calls), "{chain}");
+            }
+        }
+    }
+}
+
+/// NUM-10: what a literal beyond the finite numbers differs from, no rule says. As a size it stops the
+/// program, whatever size stands beside it (RASTER-22).
+#[test]
+fn a_size_that_is_no_number_differs_from_none() {
+    let huge = format!("1{}.0", "0".repeat(39));
+    let raster = |k: &str| format!("(generate (rel {k}) (fn [p] 1.0))");
+    let alone = answer(&raster(&huge));
+    assert!(matches!(alone, Outcome::Stop { .. }), "{alone:?}");
+    for (one, other) in [("1.0", &*huge), (&huge, "1.0"), (&huge, &huge)] {
+        let text = format!("(+ {} {})", raster(one), raster(other));
+        assert_eq!(answer(&text), alone, "{text}");
+    }
+}
+
+/// A call of a `defop` over a `select` gets an answer in a program without a raster too, and in one
+/// that is too tangled to look for them.
+#[test]
+fn a_select_reaches_a_defop_without_a_raster() {
+    let tangled: String = (0..30)
+        .map(|k| format!(" n{k} (+ n{0} n{0})", (k + 1) % 30))
+        .collect();
+    let texts = [
+        program("(twice (select true 1.0 2.0))"),
+        program(&format!(
+            "(let [r (generate (rel 1.0) (fn [p] 1.0)){tangled}] (twice r))"
+        )),
+    ];
+    for text in texts {
+        assert_eq!(answer(&text), answer(&text), "{text}");
+    }
+}
+
+/// The answer comes in a time that grows with the length of the program and not with its square.
+#[test]
+fn a_long_way_to_a_raster_is_gone_once() {
+    let mut names = "a (generate (rel 1.0) (fn [p] p.uv.x)) n0 (twice a)".to_string();
+    for k in 1..20_000 {
+        names += &format!(" n{k} (if even n{0} n{0})", k - 1);
+    }
+    let text = program(&format!("(let [{names}] 1)"));
+    assert_eq!(answer(&text), answer(&text));
+}

@@ -21,16 +21,25 @@ pub(crate) enum Texel {
     Bool,
 }
 
+impl Texel {
+    /// Every kind, in the order of their numbers.
+    const ALL: [Texel; 3] = [Texel::Int, Texel::Float, Texel::Bool];
+}
+
 /// What the text shows at each node.
 #[derive(Debug, Default)]
 pub(super) struct Shown {
     /// The dimensions of the raster that stands here, none for anything else and where the text does
-    /// not show it: behind a `do` or a `|>`, where the branches of an `if` show two things, and where
-    /// the size of a `generate` does not show.
+    /// not show it: behind a `do`, where the branches of an `if` show two things, and where the size
+    /// of a `generate` does not show. A `|>` shows nothing as a whole; each of its stages sees what
+    /// the one before it shows.
     dimensions: Vec<Option<Dimensions>>,
     /// The `(rel k)` or the `(vox x y z)` that is the size here, or the size of the raster here, where
     /// names, `size-of`, `generate` and what lifts a raster alone lead there.
     sizes: Vec<Option<usize>>,
+    /// What the texels of the raster here are, or the value: the first place in reading order that
+    /// shows it says so.
+    texels: Vec<Option<Texel>>,
 }
 
 /// What is asked of a node.
@@ -40,11 +49,13 @@ enum Question {
     Dimensions(usize),
     /// Where its size stands, or that of the raster here.
     Size(usize),
+    /// What its texels are, or the value here.
+    Texel(usize),
 }
 
 /// What a node says to a question, by the answers to those it has asked before.
 enum Reply {
-    /// The dimensions, or the node of the size.
+    /// The dimensions, the node of the size, or what the texels are as a number.
     Is(Option<usize>),
     /// The answer to this question.
     As(Question),
@@ -69,14 +80,28 @@ struct Asked {
 }
 
 impl Shown {
-    /// What the text of the program shows; nothing where the engine would look too often.
-    pub(super) fn of(tree: &Tree<'_>, scoped: &Scoped) -> Option<Shown> {
+    /// What the text of the program shows; nothing where the engine would look too often. These
+    /// nodes are the delegates as they are written in a `generate`.
+    pub(super) fn of(
+        tree: &Tree<'_>,
+        scoped: &Scoped,
+        delegates: &HashSet<usize>,
+    ) -> Option<Shown> {
+        let text = Text {
+            tree,
+            scoped,
+            delegates,
+        };
         let mut known = HashMap::new();
         let mut asked = 0;
         for node in 0..scoped.roles.len() {
-            for question in [Question::Dimensions(node), Question::Size(node)] {
+            for question in [
+                Question::Dimensions(node),
+                Question::Size(node),
+                Question::Texel(node),
+            ] {
                 if !known.contains_key(&question) {
-                    answer(tree, scoped, question, &mut known, &mut asked)?;
+                    text.answer(question, &mut known, &mut asked)?;
                 }
             }
         }
@@ -85,130 +110,222 @@ impl Shown {
             let of = known[&Question::Dimensions(node)];
             of.map(|of| Dimensions::try_from(of).expect("2 or 3"))
         });
+        let texels = nodes.clone().map(|node| {
+            let of = known[&Question::Texel(node)];
+            of.map(|of| Texel::ALL[of])
+        });
         Some(Shown {
             dimensions: dimensions.collect(),
+            texels: texels.collect(),
             sizes: nodes.map(|node| known[&Question::Size(node)]).collect(),
         })
     }
 }
 
-/// Finds the answer to this question and to all it needs. Nothing where that takes too long.
-fn answer(
-    tree: &Tree<'_>,
-    scoped: &Scoped,
-    first: Question,
-    known: &mut HashMap<Question, Option<usize>>,
-    asked: &mut usize,
-) -> Option<()> {
-    let begun = |question| Asked {
-        question,
-        got: Vec::new(),
-        last: false,
-        met: usize::MAX,
-    };
-    let mut way = vec![begun(first)];
-    let mut on_the_way = HashMap::from([(first, 0)]);
-    while let Some(of) = way.last_mut() {
-        let reply = match of.got.last() {
-            Some(&answer) if of.last => Reply::Is(answer),
-            _ => reply(tree, scoped, of.question, &of.got),
-        };
-        let next = match reply {
-            Reply::Is(answer) => {
-                let of = way.pop().expect("it is there");
-                on_the_way.remove(&of.question);
-                // An answer that lacks what a question further out would say holds only here.
-                let met = if of.met < way.len() {
-                    of.met
-                } else {
-                    usize::MAX
-                };
-                if met == usize::MAX {
-                    known.insert(of.question, answer);
-                }
-                if let Some(before) = way.last_mut() {
-                    before.got.push(answer);
-                    before.met = before.met.min(met);
-                }
-                continue;
-            }
-            Reply::As(question) => {
-                of.last = true;
-                question
-            }
-            Reply::Ask(question) => question,
-        };
-        *asked += 1;
-        if *asked > MOST_ASKED {
-            return None;
-        }
-        if let Some(&answer) = known.get(&next) {
-            of.got.push(answer);
-        } else if let Some(&at) = on_the_way.get(&next) {
-            // A way that comes back to itself shows nothing.
-            of.got.push(None);
-            of.met = of.met.min(at);
-        } else {
-            on_the_way.insert(next, way.len());
-            way.push(begun(next));
-        }
-    }
-    Some(())
+/// The text of a program, as far as the questions need it.
+struct Text<'t, 'a> {
+    tree: &'t Tree<'a>,
+    scoped: &'t Scoped,
+    /// The delegates as they are written in a `generate`.
+    delegates: &'t HashSet<usize>,
 }
 
-/// What a node says to a question.
-fn reply(tree: &Tree<'_>, scoped: &Scoped, question: Question, got: &[Option<usize>]) -> Reply {
-    let (Question::Dimensions(node) | Question::Size(node)) = question;
-    // The same question at another node.
-    let at = |node: usize| match question {
-        Question::Dimensions(_) => Question::Dimensions(node),
-        Question::Size(_) => Question::Size(node),
-    };
-    let of_size = matches!(question, Question::Size(_));
-    if tree.is_a_stage(node) {
-        return Reply::Is(None);
-    }
-    match &scoped.roles[node] {
-        Role::Rel(_) | Role::Vox(_) if of_size => Reply::Is(Some(node)),
-        Role::SizeOf(raster) if of_size => Reply::As(at(*raster)),
-        Role::Generate { size, .. } if of_size => Reply::As(at(*size)),
-        Role::Generate { size, .. } => match got {
-            [] => Reply::Ask(Question::Size(*size)),
-            [size, ..] => Reply::Is(size.map(|size| match scoped.roles[size] {
-                Role::Rel(_) => 2,
-                _ => 3,
-            })),
-        },
-        // A raster gives its size to what is computed with it (RASTER-22, RASTER-30).
-        Role::Operator(_) | Role::Select(_) | Role::Call { .. } => {
-            let args = arguments(tree, node);
-            match (got, args.get(got.len())) {
-                ([.., Some(_)], _) if of_size => Reply::As(at(args[got.len() - 1])),
-                (_, Some(&arg)) => Reply::Ask(Question::Dimensions(arg)),
-                _ if of_size => Reply::Is(None),
-                _ => Reply::Is(got.iter().copied().flatten().max()),
+impl Text<'_, '_> {
+    /// Finds the answer to this question and to all it needs. Nothing where that takes too long.
+    fn answer(
+        &self,
+        first: Question,
+        known: &mut HashMap<Question, Option<usize>>,
+        asked: &mut usize,
+    ) -> Option<()> {
+        let begun = |question| Asked {
+            question,
+            got: Vec::new(),
+            last: false,
+            met: usize::MAX,
+        };
+        let mut way = vec![begun(first)];
+        let mut on_the_way = HashMap::from([(first, 0)]);
+        while let Some(of) = way.last_mut() {
+            let reply = match of.got.last() {
+                Some(&answer) if of.last => Reply::Is(answer),
+                _ => self.reply(of.question, &of.got),
+            };
+            let next = match reply {
+                Reply::Is(answer) => {
+                    let of = way.pop().expect("it is there");
+                    on_the_way.remove(&of.question);
+                    // An answer that lacks what a question further out would say holds only here.
+                    let met = if of.met < way.len() {
+                        of.met
+                    } else {
+                        usize::MAX
+                    };
+                    if met == usize::MAX {
+                        known.insert(of.question, answer);
+                    }
+                    if let Some(before) = way.last_mut() {
+                        before.got.push(answer);
+                        before.met = before.met.min(met);
+                    }
+                    continue;
+                }
+                Reply::As(question) => {
+                    of.last = true;
+                    question
+                }
+                Reply::Ask(question) => question,
+            };
+            *asked += 1;
+            if *asked > MOST_ASKED {
+                return None;
+            }
+            if let Some(&answer) = known.get(&next) {
+                of.got.push(answer);
+            } else if let Some(&at) = on_the_way.get(&next) {
+                // A way that comes back to itself shows nothing.
+                of.got.push(None);
+                of.met = of.met.min(at);
+            } else {
+                on_the_way.insert(next, way.len());
+                way.push(begun(next));
             }
         }
-        Role::Name(_) => match scoped.expression_of(tree, node) {
-            Some(expression) => Reply::As(at(expression)),
+        Some(())
+    }
+
+    /// What a node says to a question.
+    fn reply(&self, question: Question, got: &[Option<usize>]) -> Reply {
+        let Text { tree, scoped, .. } = *self;
+        let (Question::Dimensions(node) | Question::Size(node) | Question::Texel(node)) = question;
+        if tree.is_a_chain(node) {
+            return Reply::Is(None);
+        }
+        // The same question at another node.
+        let at = |node: usize| match question {
+            Question::Dimensions(_) => Question::Dimensions(node),
+            Question::Size(_) => Question::Size(node),
+            Question::Texel(_) => Question::Texel(node),
+        };
+        let of_size = matches!(question, Question::Size(_));
+        if matches!(question, Question::Texel(_)) {
+            return self.reply_on_the_texels(node, got);
+        }
+        match &scoped.roles[node] {
+            Role::Rel(_) | Role::Vox(_) if of_size => Reply::Is(Some(node)),
+            Role::SizeOf(raster) if of_size => Reply::As(at(*raster)),
+            Role::Generate { size, .. } if of_size => Reply::As(at(*size)),
+            Role::Generate { size, .. } => match got {
+                [] => Reply::Ask(Question::Size(*size)),
+                [size, ..] => Reply::Is(size.map(|size| match scoped.roles[size] {
+                    Role::Rel(_) => 2,
+                    _ => 3,
+                })),
+            },
+            // A raster gives its size to what is computed with it (RASTER-22, RASTER-30).
+            Role::Operator(_) | Role::Select(_) | Role::Call { .. } => {
+                let args = arguments(tree, node);
+                match (got, args.get(got.len())) {
+                    ([.., Some(_)], _) if of_size => Reply::As(at(args[got.len() - 1])),
+                    (_, Some(&arg)) => Reply::Ask(Question::Dimensions(arg)),
+                    _ if of_size => Reply::Is(None),
+                    _ => Reply::Is(got.iter().copied().flatten().max()),
+                }
+            }
+            Role::Name(_) => match scoped.expression_of(tree, node) {
+                Some(expression) => Reply::As(at(expression)),
+                None => Reply::Is(None),
+            },
+            _ if of_size => Reply::Is(None),
+            Role::Body { body, .. } if tree.head(node) == Some("let") => match body.last() {
+                Some(&last) => Reply::As(at(last)),
+                None => Reply::Is(None),
+            },
+            Role::If {
+                then, otherwise, ..
+            } => match got {
+                [] => Reply::Ask(at(*then)),
+                [_] => Reply::Ask(at(*otherwise)),
+                [then, otherwise, ..] => Reply::Is(then.filter(|_| then == otherwise)),
+            },
+            Role::Prev {
+                start: Some(start), ..
+            } => Reply::As(at(*start)),
+            _ => Reply::Is(None),
+        }
+    }
+
+    /// What a node says to what its texels are.
+    fn reply_on_the_texels(&self, node: usize, got: &[Option<usize>]) -> Reply {
+        let Text { tree, scoped, .. } = *self;
+        let is = |texel: Texel| Reply::Is(Some(texel as usize));
+        // The last expression of a body.
+        let last = |body: &[usize]| match body.last() {
+            Some(&last) => Reply::As(Question::Texel(last)),
             None => Reply::Is(None),
-        },
-        _ if of_size => Reply::Is(None),
-        Role::Body { body, .. } if tree.head(node) == Some("let") => match body.last() {
-            Some(&last) => Reply::As(at(last)),
-            None => Reply::Is(None),
-        },
-        Role::If {
-            then, otherwise, ..
-        } => match got {
-            [] => Reply::Ask(at(*then)),
-            [_] => Reply::Ask(at(*otherwise)),
-            [then, otherwise, ..] => Reply::Is(then.filter(|_| then == otherwise)),
-        },
-        Role::Prev {
-            start: Some(start), ..
-        } => Reply::As(at(*start)),
-        _ => Reply::Is(None),
+        };
+        // The first of these that shows it.
+        let first = |of: &[usize]| match (got, of.get(got.len())) {
+            ([.., Some(texel)], _) => Reply::Is(Some(*texel)),
+            (_, Some(&next)) => Reply::Ask(Question::Texel(next)),
+            _ => Reply::Is(None),
+        };
+        match &scoped.roles[node] {
+            Role::Literal => {
+                let Item::Leaf(text) = tree.nodes()[node].item else {
+                    return Reply::Is(None);
+                };
+                match leaf::kind(text) {
+                    Kind::Number if text.contains('.') => is(Texel::Float),
+                    Kind::Number => is(Texel::Int),
+                    Kind::Bool => is(Texel::Bool),
+                    _ => Reply::Is(None),
+                }
+            }
+            Role::Operator(op) if op.gives_a_bool() => is(Texel::Bool),
+            Role::Operator(_) => first(arguments(tree, node)),
+            Role::Select([_, then, otherwise])
+            | Role::If {
+                then, otherwise, ..
+            } => first(&[*then, *otherwise]),
+            Role::Generate { delegate, .. } => {
+                let of = scoped.expression_of(tree, *delegate).unwrap_or(*delegate);
+                match &scoped.roles[of] {
+                    Role::Fn { body, .. } => last(body),
+                    _ => Reply::Is(None),
+                }
+            }
+            Role::Body { body, .. } if tree.head(node) == Some("let") => last(body),
+            Role::Prev {
+                start: Some(start), ..
+            } => Reply::As(Question::Texel(*start)),
+            Role::Name(used) => match scoped.expression_of(tree, node) {
+                Some(expression) => Reply::As(Question::Texel(expression)),
+                None => Reply::Is(self.field_of_a_place(node, *used).map(|t| t as usize)),
+            },
+            _ => Reply::Is(None),
+        }
+    }
+
+    /// What a field of the place is that a delegate gets which is written in its `generate`
+    /// (RASTER-10, RASTER-11).
+    fn field_of_a_place(&self, node: usize, used: usize) -> Option<Texel> {
+        let Text { tree, scoped, .. } = *self;
+        let binding = &scoped.bindings[scoped.uses[used].binding];
+        let Role::Fn { params, .. } = &scoped.roles[binding.form] else {
+            return None;
+        };
+        if !self.delegates.contains(&binding.form) || params.first() != Some(&binding.name) {
+            return None;
+        }
+        let Item::Leaf(text) = tree.nodes()[node].item else {
+            return None;
+        };
+        match text.split('.').nth(1)? {
+            "px" | "size" => Some(Texel::Int),
+            "uv" | "uvw" => Some(Texel::Float),
+            _ => None,
+        }
     }
 }
 
@@ -277,84 +394,10 @@ impl Scoped {
         0
     }
 
-    /// What the texels of the raster here are, as far as the text shows it: the first place in
-    /// reading order that shows it says so. Where it shows two rasters of texels alike beside each
-    /// other, the model computes on, and nowhere else (box `raster-signatures` of `67-rasters`).
-    pub(crate) fn shown_texel(&self, tree: &Tree<'_>, node: usize) -> Option<Texel> {
-        let mut todo = vec![node];
-        let mut seen = HashSet::new();
-        while let Some(node) = todo.pop() {
-            if !seen.insert(node) || tree.is_a_stage(node) {
-                continue;
-            }
-            // What is looked at next comes last.
-            match &self.roles[node] {
-                Role::Literal => {
-                    let Item::Leaf(text) = tree.nodes()[node].item else {
-                        continue;
-                    };
-                    match leaf::kind(text) {
-                        Kind::Number if text.contains('.') => return Some(Texel::Float),
-                        Kind::Number => return Some(Texel::Int),
-                        Kind::Bool => return Some(Texel::Bool),
-                        _ => {}
-                    }
-                }
-                Role::Operator(op) if op.gives_a_bool() => return Some(Texel::Bool),
-                Role::Operator(_) => {
-                    if let Item::Seq { children, .. } = &tree.nodes()[node].item {
-                        todo.extend(children[1..].iter().rev());
-                    }
-                }
-                Role::Select([_, then, otherwise]) => todo.extend([otherwise, then]),
-                Role::Generate { delegate, .. } => {
-                    let of = self.expression_of(tree, *delegate).unwrap_or(*delegate);
-                    if let Role::Fn { body, .. } = &self.roles[of] {
-                        todo.extend(body.last());
-                    }
-                }
-                Role::Body { body, .. } if tree.head(node) == Some("let") => {
-                    todo.extend(body.last());
-                }
-                Role::If {
-                    then, otherwise, ..
-                } => todo.extend([otherwise, then]),
-                Role::Prev {
-                    start: Some(start), ..
-                } => todo.push(*start),
-                Role::Name(used) => match self.expression_of(tree, node) {
-                    Some(expression) => todo.push(expression),
-                    None => {
-                        if let Some(texel) = self.field_of_a_place(tree, node, *used) {
-                            return Some(texel);
-                        }
-                    }
-                },
-                _ => {}
-            }
-        }
-        None
-    }
-
-    /// What a field of the place is that a delegate gets which is written in its `generate`
-    /// (RASTER-10, RASTER-11).
-    fn field_of_a_place(&self, tree: &Tree<'_>, node: usize, used: usize) -> Option<Texel> {
-        let binding = &self.bindings[self.uses[used].binding];
-        let Role::Fn { params, .. } = &self.roles[binding.form] else {
-            return None;
-        };
-        let bound = self.bindings.iter().any(|b| b.expression == binding.form);
-        let place = self.delegates.contains_key(&binding.form) && !bound;
-        if !place || params.first() != Some(&binding.name) {
-            return None;
-        }
-        let Item::Leaf(text) = tree.nodes()[node].item else {
-            return None;
-        };
-        match text.split('.').nth(1)? {
-            "px" | "size" => Some(Texel::Int),
-            "uv" | "uvw" => Some(Texel::Float),
-            _ => None,
-        }
+    /// What the texels of the raster here are, as far as the text shows it. Where it shows two rasters
+    /// of texels alike beside each other, the model computes on, and nowhere else (box
+    /// `raster-signatures` of `67-rasters`).
+    pub(crate) fn shown_texel(&self, node: usize) -> Option<Texel> {
+        self.shown.texels.get(node).copied().flatten()
     }
 }
