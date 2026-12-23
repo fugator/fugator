@@ -79,14 +79,22 @@ pub(super) fn add_findings(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Check
         if wrong.any(|f| here(f.line)) || sources.open.iter().any(|&line| here(line)) {
             continue;
         }
+        if scoped.holds_unknown(control.node) {
+            continue;
+        }
         // Which of the other findings the model has given where it stops at one, no rule says.
         let mut stop = |reason: &'static str| {
             stopped.get_or_insert(reason);
         };
         // What it calls may be wrong elsewhere.
         let mut roles = scoped.roles[control.node..scoped.ends[control.node]].iter();
-        if is_wrong && roles.any(|role| matches!(role, Role::Call { .. } | Role::Bare { .. })) {
+        let calls = roles.any(|role| matches!(role, Role::Call { .. } | Role::Bare { .. }));
+        if is_wrong && calls {
             stop(NUMBER_OF_FINDINGS);
+            continue;
+        }
+        if let Some(unknown) = scoped.unknown.filter(|_| calls) {
+            stop(unknown);
             continue;
         }
         let element = checked.sent.get(&default).map_or(Element::Other, |of| of.0);

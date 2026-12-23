@@ -73,7 +73,10 @@ impl Checker<'_, '_> {
         let givens: Vec<Given> = args.iter().map(|arg| self.now(arg.given)).collect();
         let known: Vec<Option<Type>> = givens
             .iter()
-            .map(|of| of.any_type().filter(|t| !matches!(t, Type::Var(_))))
+            .map(|of| {
+                of.any_type()
+                    .filter(|t| !matches!(t, Type::Var(_) | Type::Unknown))
+            })
             .collect();
         let types: Vec<Type> = known.iter().copied().flatten().collect();
         self.stranger(&types);
@@ -109,10 +112,14 @@ impl Checker<'_, '_> {
             }
             return Given::Spoiled(result);
         }
+        if givens.contains(&Given::Typed(Type::Unknown)) {
+            let args: Vec<Type> = givens.iter().filter_map(|of| of.any_type()).collect();
+            return self.over_unknown(&args);
+        }
         if wrong {
             let known: Vec<Type> = known.iter().flatten().copied().collect();
             self.no_collection(&known);
-            self.fault("E-TYP-09", line);
+            self.fault_on(&known, "E-TYP-09", line);
             return Given::Spoiled(result);
         }
         if known.iter().any(Option::is_none) {
@@ -181,6 +188,8 @@ impl Checker<'_, '_> {
         op: Op,
         args: &[Option<Type>],
     ) -> Result<(Option<Type>, bool), bool> {
+        let known = |of: &Option<Type>| of.filter(|&of| of != Type::Unknown);
+        let args: Vec<Option<Type>> = args.iter().map(known).collect();
         let (&first, rest) = args.split_first().ok_or(false)?;
         if rest.is_empty() {
             // A `ShowTime` has no negation (TIME-05).

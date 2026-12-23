@@ -44,17 +44,23 @@ pub(super) enum Type {
     Made(usize),
     /// A type that is not known yet, or that another stands for: this one of [`Types::vars`].
     Var(usize),
+    /// The type of what nobody knows (`check/unknown.rs`).
+    Unknown,
 }
 
 /// A type that is not known yet.
 #[derive(Clone, Copy)]
 pub(super) struct Variable {
     /// What it stands for, once that is known.
-    bound: Option<Type>,
+    pub(super) bound: Option<Type>,
     /// The line of the value it is the type of.
     pub(super) line: u32,
     /// A finding touches it: whether another follows where nothing else fixes it, no rule says.
     pub(super) spoiled: bool,
+    /// It met the unknown type, which fixes nothing in the second reading (`check/unknown.rs`).
+    pub(super) met: bool,
+    /// It is that of an argument beside one of the unknown type.
+    pub(super) beside: bool,
     /// That nothing fixes it is no finding: it has one already, or it is in what is not checked.
     given_up: bool,
 }
@@ -65,6 +71,11 @@ pub(super) struct Variable {
 pub(super) struct Types {
     pub(super) vars: Vec<Variable>,
     pub(super) shapes: Vec<Shape>,
+    /// The functions that met the unknown type (`check/unknown.rs`).
+    pub(super) lost: HashSet<usize>,
+    /// The collections of which nobody knows whether they are lists or pools
+    /// (`check/unknown.rs`).
+    pub(super) either: HashSet<usize>,
     /// How many types the walks have visited, to bound them.
     pub(super) visited: usize,
 }
@@ -74,7 +85,7 @@ pub(super) struct Shape {
     pub(super) kind: ShapeKind,
     /// Of a function, the type of the result and then those of the parameters; of a list or a
     /// pool, that of the elements, and of a raster, that of its texels.
-    parts: Vec<Type>,
+    pub(super) parts: Vec<Type>,
 }
 
 /// What a type is that is made of others.
@@ -100,6 +111,8 @@ impl Types {
             bound: None,
             line,
             spoiled: false,
+            met: false,
+            beside: false,
             given_up: false,
         });
         Type::Var(self.vars.len() - 1)
@@ -372,8 +385,8 @@ impl Checker<'_, '_> {
                 self.unstated(LARGE_TYPES);
                 return true;
             }
-            match (self.types.now(a), self.types.now(b)) {
-                (Type::Var(_), _) | (_, Type::Var(_)) => {}
+            match (self.seen(a), self.seen(b)) {
+                (Type::Var(_) | Type::Unknown, _) | (_, Type::Var(_) | Type::Unknown) => {}
                 (Type::Number(g), Type::Number(h)) => {
                     let kinds = (self.numbers.kind(g), self.numbers.kind(h));
                     if matches!(kinds, (Some(x), Some(y)) if x != y) {
@@ -413,9 +426,10 @@ impl Checker<'_, '_> {
                 self.unstated(LARGE_TYPES);
                 return None;
             }
-            let (a, b) = (self.types.now(a), self.types.now(b));
+            let (a, b) = (self.seen(a), self.seen(b));
             match (a, b) {
                 _ if a == b => {}
+                (Type::Unknown, t) | (t, Type::Unknown) => self.meet_unknown(t),
                 (Type::Var(v), t) | (t, Type::Var(v)) => {
                     // No type holds itself.
                     if self.types.holds(t, v) {
@@ -423,6 +437,14 @@ impl Checker<'_, '_> {
                     }
                     if self.types.vars[v].spoiled {
                         self.types.spoil(t);
+                    }
+                    if self.types.vars[v].met {
+                        self.meet_unknown(t);
+                    }
+                    if self.types.vars[v].beside
+                        && let Type::Var(w) = t
+                    {
+                        self.types.vars[w].beside = true;
                     }
                     if self.types.vars[v].given_up {
                         self.types.give_up(t);
@@ -439,13 +461,21 @@ impl Checker<'_, '_> {
                     if !met.insert((f, g)) {
                         continue;
                     }
+                    self.kind_beside_unknown(f, g);
                     let (f, g) = (&self.types.shapes[f], &self.types.shapes[g]);
                     if f.kind != g.kind || f.parts.len() != g.parts.len() {
                         self.stranger(&[a, b]);
                         return Some((a, b));
                     }
                     in_a_raster |= matches!(f.kind, ShapeKind::Raster(_));
-                    todo.extend(f.parts.iter().copied().zip(g.parts.iter().copied()));
+                    let pairs = f.parts.iter().copied().zip(g.parts.iter().copied());
+                    // The parts that meet the unknown type come first: a type that meets another
+                    // one too, as that of a parameter which a function gives back, is unknown then.
+                    let (first, others): (Vec<_>, Vec<_>) = pairs
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .partition(|&(a, b)| [a, b].iter().any(|&t| self.seen(t) == Type::Unknown));
+                    todo.extend(others.into_iter().chain(first));
                 }
                 _ => {
                     self.stranger(&[a, b]);
@@ -462,6 +492,8 @@ impl Checker<'_, '_> {
 pub(super) enum Number {
     Int,
     Float,
+    /// It met the unknown type (`check/unknown.rs`).
+    Unknown,
 }
 
 /// Groups of numbers that must have one type (NUM-07, TYPE-01). A group that nothing fixes is of
@@ -469,7 +501,7 @@ pub(super) enum Number {
 #[derive(Default)]
 pub(super) struct Numbers {
     parent: Vec<usize>,
-    fixed: Vec<Option<Number>>,
+    pub(super) fixed: Vec<Option<Number>>,
     /// Whether a number of the program is in the group, or a type is named for it. A group with
     /// none is `E-TYP-01` in the end (TYPE-13).
     settled: Vec<bool>,
@@ -547,7 +579,7 @@ impl Numbers {
     pub(super) fn join(&mut self, a: usize, b: usize) -> bool {
         let (a, b) = (self.root(a), self.root(b));
         match (self.fixed[a], self.fixed[b]) {
-            (Some(x), Some(y)) if x != y => {
+            (Some(x), Some(y)) if x != y && ![x, y].contains(&Number::Unknown) => {
                 self.strangers |= self.lent[a] || self.lent[b];
                 false
             }

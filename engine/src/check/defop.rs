@@ -171,6 +171,10 @@ impl<'t> Checker<'t, '_> {
                 self.unstated(LINE_OF_A_FINDING);
             }
         }
+        fresh.types = std::mem::take(&mut fresh.types)
+            .into_iter()
+            .map(|t| self.type_of_parts(args, t))
+            .collect();
         let mut node = self.wanted(&of.result, &fresh);
         if let (Some(lifted), Given::Typed(texel)) = (lifted, node.given) {
             node = Node {
