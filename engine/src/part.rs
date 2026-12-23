@@ -41,7 +41,6 @@ pub(crate) const FAULT: &str = "fault of the model";
 /// The part a name brings that no `let` binds, at the head of a call or as a value.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "xfade" | "lerp" | "retain" => "transitions",
         "readback" => "gpu",
         "generate" | "size-of" | "rel" | "vox" | "select" | "texel" | "sample" => "rasters",
         // A core form, or a name of the library, without a call: no value the rules give.

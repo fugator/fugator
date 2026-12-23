@@ -572,7 +572,9 @@ impl Checker<'_, '_> {
             Type::Var(_) => {}
             Type::Made(shape) => match self.types.shapes[shape].kind {
                 ShapeKind::Function => self.unstated(FN_FINDINGS),
-                ShapeKind::List | ShapeKind::Pool => self.fault("E-TYP-12", line),
+                ShapeKind::List | ShapeKind::Pool | ShapeKind::Retained => {
+                    self.fault("E-TYP-12", line);
+                }
             },
             Type::Unit | Type::Events(_) => self.unstated(NUMBER_OF_FINDINGS),
             // The engine reads no instance that the program gives an interface of the library.
@@ -600,7 +602,8 @@ impl Checker<'_, '_> {
     /// part of, or beside `E-AUFRUF-01` of a call that the walk before the types has given.
     pub(super) fn library_beside(&mut self) {
         let arity = self.findings.iter().any(|f| f.code == "E-AUFRUF-01");
-        let another = |f: &Finding| f.code != "E-TYP-12";
+        // A type without `Lerp`, and a type variable that asks for none, fit all the same.
+        let another = |f: &Finding| !matches!(&f.code[..], "E-TYP-12" | "E-TYP-13");
         let others = arity || !self.torn.is_empty() || self.faults.iter().any(another);
         let seen = &self.library;
         if seen.converts_names && !self.torn.is_empty()

@@ -8,10 +8,11 @@
 //! order.
 
 use std::collections::{BTreeMap, HashMap};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
-use crate::column::Column;
+use crate::column::{Column, Names};
 use crate::identity::Id;
 
 /// The number of an instance and a written place in the program.
@@ -21,6 +22,37 @@ pub(super) type Key = (usize, usize);
 /// has one instance for all its elements, each in a lane of its own ([`Element`]).
 type Way = (usize, usize);
 
+/// The case of an enum by its name: in another version of the program the enum can have it at
+/// another place.
+#[derive(Clone, Debug)]
+pub(super) struct CaseName {
+    pub(super) of: Rc<Names>,
+    pub(super) case: usize,
+}
+
+impl CaseName {
+    fn name(&self) -> &str {
+        &self.of.parts[self.case]
+    }
+}
+
+impl PartialEq for CaseName {
+    fn eq(&self, other: &CaseName) -> bool {
+        match Rc::ptr_eq(&self.of, &other.of) {
+            true => self.case == other.case,
+            false => self.name() == other.name(),
+        }
+    }
+}
+
+impl Eq for CaseName {}
+
+impl Hash for CaseName {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.name().hash(state);
+    }
+}
+
 /// What makes an element of a `for-each` the same as in the run before (EACH-21, EACH-26,
 /// EACH-14 over a pool).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -28,8 +60,8 @@ pub(super) enum ElementKey {
     Int(i32),
     String(Rc<str>),
     Id(Id),
-    /// The number of a case and the keys in its payload (EACH-24).
-    Case(usize, Vec<ElementKey>),
+    /// A case and the keys in its payload (EACH-24).
+    Case(CaseName, Vec<ElementKey>),
     /// Over a pool, the place and its generation.
     Place(usize, u32),
 }
@@ -71,6 +103,25 @@ impl Fading {
     }
 }
 
+/// What a `retain` keeps of the elements that it gave (FADE-43, FADE-44): their values in each lane,
+/// and beside each its entry. The lanes that are active are those that have any.
+#[derive(Clone, Debug)]
+pub(super) struct Retained {
+    pub(super) values: Column,
+    pub(super) entries: Vec<Vec<Entry>>,
+}
+
+/// An element that a `retain` keeps.
+#[derive(Clone, Debug)]
+pub(super) struct Entry {
+    pub(super) key: ElementKey,
+    /// How many elements with the same key come before it (FADE-47).
+    pub(super) rank: usize,
+    /// How much show time has gone by since it was there for the last time.
+    pub(super) missing: i128,
+    pub(super) weight: f32,
+}
+
 /// An `every-when` whose body runs once more although its condition may not hold: a swap has
 /// changed it (EVERY-16).
 #[derive(Clone, Debug)]
@@ -99,6 +150,8 @@ pub(crate) struct Cells {
     pub(super) branches: BTreeMap<Key, Vec<Branch>>,
     /// For each `xfade` with a `:time` the cases that have a weight, in the order of the enum.
     pub(super) fades: BTreeMap<Key, Vec<Fading>>,
+    /// What each `retain` keeps.
+    pub(super) retained: BTreeMap<Key, Retained>,
     /// For a context and an `every-when` in it, how often the context was entered up to the last
     /// run of the body (ENTER-08); at the place of the context, so a reset around it takes it
     /// away (ENTER-06) and one inside it does not (ENTER-07).
@@ -262,9 +315,13 @@ impl Cells {
             for (_, bits) in self.branches.range_mut(range.clone()) {
                 bits.resize(lanes, Branch::default());
             }
-            for fading in self.fades.range_mut(range).flat_map(|(_, of)| of) {
+            for fading in self.fades.range_mut(range.clone()).flat_map(|(_, of)| of) {
                 fading.value.grow(lanes);
                 fading.weight.resize(lanes, 0.0);
+            }
+            for (_, retained) in self.retained.range_mut(range) {
+                retained.values.grow(lanes);
+                retained.entries.resize(lanes, Vec::new());
             }
             let contexts = ((instance, 0), (0, 0))..((instance + 1, 0), (0, 0));
             for (_, seen) in self.seen.range_mut(contexts) {
@@ -305,6 +362,7 @@ impl Cells {
             cases.retain_mut(|of| rest(&mut of.value));
             !cases.is_empty()
         });
+        clear(&mut self.retained, range.clone(), |of| rest(&mut of.values));
         // Where one lane goes on, the others begin with what a place without state has.
         let some_go_on = lanes.contains(&false);
         clear(&mut self.counts, range.clone(), |held| {

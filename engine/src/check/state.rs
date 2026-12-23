@@ -36,6 +36,12 @@ pub(super) struct Sources {
     numbers: bool,
     /// Through what an operation calls for each element or step.
     calls: bool,
+    /// From the elements of a `retain` over a list that has the type of its elements only from a
+    /// name.
+    retained: bool,
+    /// From the field `value` of such an element: at the start value of a `prev` the model has not
+    /// followed the name yet and finds no type.
+    unfixed: bool,
 }
 
 impl Sources {
@@ -45,6 +51,8 @@ impl Sources {
             collection: self.collection || other.collection,
             numbers: self.numbers || other.numbers,
             calls: self.calls || other.calls,
+            retained: self.retained || other.retained,
+            unfixed: self.unfixed || other.unfixed,
         }
     }
 }
@@ -100,6 +108,8 @@ impl Checker<'_, '_> {
                             _ => Sources {
                                 collection: true,
                                 calls: true,
+                                retained: first.retained
+                                    || *head == Operation::Retain && !first.itself,
                                 ..first
                             },
                         }
@@ -112,11 +122,16 @@ impl Checker<'_, '_> {
                         },
                         Item::Leaf(_) => itself,
                     },
-                    Role::Name(used) => Sources {
-                        itself: false,
-                        numbers: false,
-                        ..of[scoped.bindings[scoped.uses[*used].binding].expression]
-                    },
+                    Role::Name(used) => {
+                        let of = of[scoped.bindings[scoped.uses[*used].binding].expression];
+                        let mut fields = self.tree.leaf(id).unwrap_or_default().split('.').skip(1);
+                        Sources {
+                            itself: false,
+                            numbers: false,
+                            unfixed: of.unfixed || of.retained && fields.any(|f| f == "value"),
+                            ..of
+                        }
+                    }
                     Role::Prev {
                         start: Some(start), ..
                     } => of[*start].or(collection),
@@ -191,6 +206,9 @@ impl Checker<'_, '_> {
         {
             self.numbers.fix_int(group);
             node.anchor = self.numbers.kind(group);
+        }
+        if self.sources()[start].unfixed {
+            self.unstated(TYPE_OF_A_START);
         }
         // What stands in the head of an island the model does not type.
         if !self.scoped.is_in_a_head(id) {
@@ -304,6 +322,9 @@ impl Checker<'_, '_> {
         {
             match written.given {
                 Given::Typed(Type::Defined(_) | Type::Var(_)) => self.unstated(PREV_OF_A_FIELD),
+                Given::Typed(of) if self.types.as_retained(of).is_some() => {
+                    self.unstated(PREV_OF_A_FIELD);
+                }
                 // No other type holds a field (REC-04).
                 Given::Typed(_) => self.fault("E-TYP-11", line),
                 _ => self.unstated(NUMBER_OF_FINDINGS),

@@ -746,6 +746,14 @@ impl Data {
         }
     }
 
+    /// The names of an enum and its cases, where these are its values.
+    pub(crate) fn names_of_cases(&self) -> Option<&Rc<Names>> {
+        match self {
+            Data::Case(of) => Some(&of.names),
+            _ => None,
+        }
+    }
+
     /// The number of the case in each lane, and the parts of the payload of this case; nothing
     /// where no lane has the case.
     pub(crate) fn payload(&self, case: usize) -> (&[usize], &[Data]) {

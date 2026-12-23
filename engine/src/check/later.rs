@@ -430,7 +430,10 @@ impl Checker<'_, '_> {
     /// it is of a field.
     fn in_a_pool(&mut self, of: Type) -> Option<Pooled> {
         let types = &self.scoped.types;
-        let mut todo = match self.types.now(of) {
+        let of = self.types.now(of);
+        let mut todo = match of {
+            // The model does not look into an element of a `retain`.
+            Type::Made(_) if self.types.as_retained(of).is_some() => return Some(Pooled::Unknown),
             Type::Made(_) => return Some(Pooled::OfNoFixedSize),
             Type::Events(_) => return Some(Pooled::OfNoFixedSize),
             Type::Number(_) | Type::Bool | Type::Unit | Type::Id | Type::Var(_) => return None,
@@ -616,7 +619,10 @@ impl Checker<'_, '_> {
             Type::Made(shape) => match self.types.shapes[shape].kind {
                 ShapeKind::Function => self.fault("E-FUNKTION-04", line),
                 // What two collections are to each other, only the library says.
-                ShapeKind::List | ShapeKind::Pool => self.open = Some(LIBRARY),
+                ShapeKind::Retained if !less => self.fault("E-TYP-12", line),
+                ShapeKind::List | ShapeKind::Pool | ShapeKind::Retained => {
+                    self.open = Some(LIBRARY);
+                }
             },
         }
     }

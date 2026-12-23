@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use super::{Context, Role, Scoped, Step, Target, Walk, finding, identity};
 use crate::calls::LARGE;
+use crate::collection::Operation;
 use crate::part;
 use crate::read::{Item, Tree};
 use crate::time::{Moment, Timed};
@@ -100,12 +101,20 @@ fn slower(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
 /// What only the whole program shows: where the model stops for the time (box `rates`), and the
 /// hint of FN-19 at each call that has none of FN-17 (`hinted`, which takes these up, too).
 pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &mut HashSet<usize>) {
-    // How far an `xfade` goes in a tick rests on the length of that tick, too (FADE-31).
-    if scoped
-        .roles
-        .iter()
-        .any(|role| matches!(role, Role::Moment(_) | Role::Fade { time: Some(_), .. }))
-    {
+    // How far an `xfade` goes in a tick rests on the length of that tick, too, and how much of its
+    // weight an element of a `retain` loses (FADE-31, FADE-44).
+    let rests_on_it = |role: &Role| {
+        matches!(
+            role,
+            Role::Moment(_)
+                | Role::Fade { time: Some(_), .. }
+                | Role::Operation {
+                    of: Operation::Retain,
+                    ..
+                }
+        )
+    };
+    if scoped.roles.iter().any(rests_on_it) {
         scoped.slower = slower(tree, scoped);
     }
     let read = |role: &Role| matches!(role, Role::Moment(_));

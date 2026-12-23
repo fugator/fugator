@@ -15,6 +15,7 @@ use std::collections::HashMap;
 
 use crate::Finding;
 use crate::check::RENEWED;
+use crate::collection::Operation;
 use crate::read::{Item, Tree};
 use crate::scope::{FN_FINDINGS, Interface, NAMES, RECORD_FINDINGS, Role, Scoped, Target};
 
@@ -128,6 +129,17 @@ impl<'s> Program<'s> {
                 self.chained = true;
                 return Ok(None);
             }
+            // `retain` calls it with each element (FADE-42).
+            if let Role::Operation {
+                of: Operation::Retain,
+                options,
+                ..
+            } = &self.scoped.roles[up]
+                && options.iter().any(|&(_, value)| value == at)
+            {
+                found.push(up);
+                continue;
+            }
             // A value given to `_` is bound to nothing and goes nowhere (LET-09, DEFOP-36).
             let unused = match &self.scoped.roles[up] {
                 // One argument too many has no parameter; that is a finding of its own (DEFOP-34).
@@ -191,7 +203,11 @@ impl<'s> Program<'s> {
                 self.visited += 1;
                 match self.scoped.roles[node] {
                     Role::Call { defop, .. } => todo.push(self.scoped.defops[defop].node),
-                    Role::Apply(_) => todo.extend(self.applied.get(&node).into_iter().flatten()),
+                    Role::Apply(_)
+                    | Role::Operation {
+                        of: Operation::Retain,
+                        ..
+                    } => todo.extend(self.applied.get(&node).into_iter().flatten()),
                     _ => {}
                 }
                 if let Some(used) = self.used[node] {
@@ -264,7 +280,7 @@ impl<'s> Program<'s> {
         let calls = calls.into_iter().flatten().filter(|&&c| inside.holds(c));
         let args: Vec<usize> = calls
             .filter_map(|&c| match &self.scoped.roles[c] {
-                Role::Call { args, .. } => args.get(k).copied(),
+                Role::Call { args, .. } | Role::Operation { args, .. } => args.get(k).copied(),
                 _ => self.children[c].get(k + 1).copied(),
             })
             .collect();

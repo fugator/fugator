@@ -68,7 +68,7 @@ pub(super) struct Types {
 pub(super) struct Shape {
     pub(super) kind: ShapeKind,
     /// Of a function, the type of the result and then those of the parameters; of a list or a
-    /// pool, that of the elements.
+    /// pool, that of the elements; of an element of a `retain`, that of its value.
     parts: Vec<Type>,
 }
 
@@ -78,6 +78,8 @@ pub(super) enum ShapeKind {
     Function,
     List,
     Pool,
+    /// An element of what `retain` gives (FADE-42).
+    Retained,
 }
 
 /// How many types the checker visits for one program before the engine stops: types that share
@@ -112,6 +114,21 @@ impl Types {
     /// A list or a pool of elements of this type.
     pub(super) fn collection(&mut self, kind: ShapeKind, element: Type) -> Type {
         self.made(kind, vec![element])
+    }
+
+    /// What a `retain` over elements of this type gives (FADE-42).
+    pub(super) fn retained(&mut self, element: Type) -> Type {
+        let held = self.made(ShapeKind::Retained, vec![element]);
+        self.collection(ShapeKind::List, held)
+    }
+
+    /// The type of the value in an element of a `retain`; none for another type.
+    pub(super) fn as_retained(&self, t: Type) -> Option<Type> {
+        let Type::Made(shape) = t else {
+            return None;
+        };
+        let Shape { kind, parts } = &self.shapes[shape];
+        (*kind == ShapeKind::Retained).then(|| parts[0])
     }
 
     pub(super) fn is_function(&self, t: Type) -> bool {

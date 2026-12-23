@@ -400,7 +400,10 @@ pub(crate) fn carried(
         swap.values(&pair)?;
         swap.bits(&pair)?;
         swap.calls(&pair, &mut todo)?;
-        swap.without_state(pair.codes, false)?;
+        // Before the first tick no bit is there to lose.
+        if from.ran {
+            swap.without_state(pair.codes, false)?;
+        }
     }
     swap.entries();
     Ok(Carried {
@@ -710,6 +713,14 @@ impl<'v> Swap<'v, '_> {
             match self.found_form(pair, node)? {
                 Some(found) => {
                     self.to.counts.insert((to, found), counts.clone());
+                }
+                None => self.lost = true,
+            }
+        }
+        for (&(_, node), held) in cells.retained.range(range.clone()) {
+            match self.found_form(pair, node)? {
+                Some(found) => {
+                    self.to.retained.insert((to, found), held.clone());
                 }
                 None => self.lost = true,
             }
@@ -1138,6 +1149,7 @@ impl Cells {
             if values.any(|(at, of)| of.active.contains(&true) && !names.contains(&at.1))
                 || (self.counts.range(range.clone())).any(|(_, of)| of.iter().any(|&n| n > 0))
                 || (self.fades.range(range.clone())).any(|(_, of)| of.iter().any(Fading::is_any))
+                || self.retained.range(range.clone()).next().is_some()
                 || (self.branches.range(range)).any(|(_, of)| of.iter().any(|bit| bit.known))
             {
                 return true;

@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use super::later::Later;
-use super::types::{Number, Type};
+use super::types::{Number, ShapeKind, Type};
 use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, within};
 use crate::leaf::{self, Kind};
 use crate::part::LIBRARY;
@@ -340,9 +340,20 @@ impl<'t> Checker<'t, '_> {
                         other => return other,
                     }
                 }
-                _ => {
-                    self.fault("E-TYP-11", self.line(id));
-                    return Given::Spoiled(None);
+                now => {
+                    // The fields of an element of a `retain` (FADE-42, FADE-44).
+                    let element = self.types.as_retained(now);
+                    of = match (element, name) {
+                        (Some(element), "value") => element,
+                        (Some(_), "alive") => Type::Bool,
+                        (Some(_), "weight") => {
+                            Type::Number(self.numbers.group(Some(Number::Float)))
+                        }
+                        _ => {
+                            self.fault("E-TYP-11", self.line(id));
+                            return Given::Spoiled(None);
+                        }
+                    };
                 }
             }
         }
@@ -379,7 +390,10 @@ impl<'t> Checker<'t, '_> {
     /// Whether values of this type have `=` or, for `less`, `<`, as far as the type is known.
     pub(super) fn compares(&mut self, t: Type, less: bool) -> bool {
         match self.types.now(t) {
-            Type::Made(_) => !self.types.is_function(t),
+            Type::Made(of) => match self.types.shapes[of].kind {
+                ShapeKind::Function | ShapeKind::Retained => false,
+                ShapeKind::List | ShapeKind::Pool => true,
+            },
             Type::Defined(of) => {
                 !less && self.scoped.has_equality(&Declared::Named(of)) == Equality::Has
             }

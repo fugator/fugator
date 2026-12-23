@@ -353,11 +353,15 @@ impl Role {
     }
 
     /// How many cells of its own a form of the library has, which no `prev` of the text shows
-    /// (EVERY-14, FADE-30).
+    /// (EVERY-14, FADE-30, FADE-41).
     pub(crate) fn cells(&self) -> usize {
         match self {
             Role::Pulse(_) => 1,
             Role::Fade { time, resets, .. } => usize::from(time.is_some()) + usize::from(*resets),
+            Role::Operation {
+                of: Operation::Retain,
+                ..
+            } => 1,
             _ => 0,
         }
     }

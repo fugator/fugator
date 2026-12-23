@@ -139,6 +139,7 @@ impl Checker<'_, '_> {
             }
             ShapeKind::List => "List",
             ShapeKind::Pool => "Pool",
+            ShapeKind::Retained => "Retained",
         };
         out.add("(");
         out.add(kind);
