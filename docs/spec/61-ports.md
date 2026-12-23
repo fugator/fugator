@@ -100,8 +100,6 @@ def typed_readers(facts):
     """Does what the checker says depend on the type of what main sends, a trigger fires or merge gives? It types the
     program again with these types: a finding more or less, a stop more, or a number literal of another type, and the
     model stops."""
-    if not any(kind in facts.notes for kind in ('port-reads', 'control-reads', 'inputs')):
-        return
     first, heads = typing(facts), island_heads(facts.top)
     reads = first.facts.notes.get('unseen-reads', set())
     sent = first.facts.notes.get('main-port-types', {})
