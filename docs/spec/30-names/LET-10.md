@@ -125,6 +125,17 @@ Der Befund steht am Namen, auch bei einem Parameter eines `defop`, der in der nÃ
 (f 1)
 ```
 
+In jedem Modul eines Programms gilt dasselbe ([[70-modules]]); `(if true 1 2)` in Zeile 3 bleibt die Kernform:
+
+```fuga finding=E-NAME-04@6
+(module haupt)
+(use weg)
+(if true 1 2)
+;; ---
+(module weg)
+(defop if [(_ Int)] -> Int 1)
+```
+
 ## Modell
 
 ```python

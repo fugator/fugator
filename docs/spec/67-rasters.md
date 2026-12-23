@@ -544,6 +544,30 @@ Was hinter dem Startwert eines `prev` sonst stehen darf, sagt [[PREV-16]]:
 
 ![[NR-106]]
 
+## Ausgänge von `main`
+
+![[NR-204]]
+
+```python
+def off_raster(value):
+    """Is this a value on the GPU that is no raster, one without a dimension or a pool there, or a list, a case or a record
+    with one in it?"""
+    inside = value.payload if isinstance(value, Case) else [v for name, v in value.fields] if isinstance(value, Record) else value if isinstance(value, tuple) else ()
+    return isinstance(value, Raster) and not value.size or isinstance(value, Pool) and value.gpu or any(off_raster(v) for v in inside)
+
+
+def sent_from_the_gpu(original):
+    def evaluate_send(node, env, run):
+        given = original(node, env, run)
+        if off_raster(run.effects[-1][1]):
+            open_question('NR-204', f'send in Zeile {node.line} schickt einen Wert, der auf der GPU liegt')
+        return given
+    return evaluate_send
+
+
+FORMS['send'] = sent_from_the_gpu(FORMS['send'])
+```
+
 ## Islands außer `main`
 
 Das Modell kennt Islands ([[60-islands]]), aber eine Bezugsgröße nur für `main`, und ob eine `:exact`-Island GPU-Zustand, einen GPU-Pool oder `readback` hat, prüft es nicht. Ebenso wenig kennt es die Bezugsgröße dort, wo der Host den `:default` eines `Control` auswertet ([[PORT-37]]).
