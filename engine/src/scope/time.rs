@@ -2,9 +2,9 @@
 //! read, in the body of which `every-when` (EVERY-07), and the hint on a function that reads
 //! `tick-dt` or `tick-rate` and is called in such a body in which it does not stand (FN-19).
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
-use super::{Context, Role, Scoped, Step, Target, Walk, finding, identity};
+use super::{Context, FN_FINDINGS, Role, Scoped, Step, Target, Walk, finding, identity};
 use crate::calls::LARGE;
 use crate::collection::Operation;
 use crate::part;
@@ -186,7 +186,7 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &mut HashSet<usi
     let fns: Vec<usize> = (0..tree.nodes().len())
         .filter(|&id| matches!(scoped.roles[id], Role::Fn { .. }))
         .collect();
-    let mut readers = HashSet::new();
+    let mut readers = BTreeSet::new();
     for f in fns {
         let mut reading = false;
         for node in reads_here(f) {
@@ -216,10 +216,17 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &mut HashSet<usi
         let binding = &scoped.bindings[scoped.uses[used].binding];
         let f = binding.expression;
         let elsewhere = slower[call].is_some_and(|e| f < e || f >= scoped.ends[e]);
-        let bound = readers.contains(&f) && scoped.roles[binding.form()].is_let();
-        if bound && elsewhere && !hinted.contains(&call) {
+        if !elsewhere || hinted.contains(&call) || !scoped.roles[binding.form()].is_let() {
+            continue;
+        }
+        if readers.contains(&f) {
             found.push(call);
             called.insert(f);
+        } else if !matches!(scoped.roles[f], Role::Fn { .. })
+            && readers.range(f..scoped.ends[f]).next().is_some()
+        {
+            // A form that gives the function, which FN-26 does not speak of.
+            scoped.unstated.get_or_insert(FN_FINDINGS);
         }
     }
     let is_reader = |f: usize| readers.contains(&f);

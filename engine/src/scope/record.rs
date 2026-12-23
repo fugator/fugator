@@ -8,7 +8,8 @@
 //!   or what it means, where no rule says so (#456).
 //! - [`NAMES`]: how many findings a name of a type or a case has that is wrong in two ways, or that
 //!   is defined more than twice (#357).
-//! - [`part::FAULT`]: what the first of two cases of one name holds, which the model forgets (#471).
+//! - [`part::FAULT`]: what the first of two cases of one name holds, or the second of two records or
+//!   two enums, which the model does not look at (#471).
 //! - [`KEYWORD_AS_VALUE`]: a keyword where a field of another type or a part of a payload takes its
 //!   value. The model does not look at the type of the first (TYPE-05), and reports the second
 //!   whatever the type of the part is (#457).
@@ -288,8 +289,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let interfaces = self.written_interfaces();
         self.name_types(&written, &interfaces);
+        let mut names = HashSet::new();
         for (top, is_record, parts) in &written {
-            self.hold(*top, *is_record, parts);
+            let first = names.insert((*is_record, self.leaf(parts.name)));
+            self.hold(*top, *is_record, parts, first);
         }
         for interface in interfaces {
             self.define_interface(interface);
@@ -415,8 +418,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// Reads the types that a record or an enum holds.
-    fn hold(&mut self, top: usize, is_record: bool, written: &Written) {
+    /// Reads the types that a record or an enum holds, and whether it is the first of its name.
+    fn hold(&mut self, top: usize, is_record: bool, written: &Written, first: bool) {
         let mut cases = Vec::new();
         for (_, types) in &written.parts {
             let mut payload = Vec::new();
@@ -434,14 +437,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             cases.push(payload);
         }
-        // A function, the enum itself or a list in any case is a finding or can lead to one (FN-27,
-        // TYPE-11, COLL-15). Of two cases of one name (REC-14) the model looks at the later one
-        // only.
+        // A function, the type itself, a list or what is no type is a finding or can lead to one
+        // (FN-27, TYPE-09, TYPE-11, COLL-15). Of two records or two enums of one name (REC-14) the
+        // model looks at the first only, of two cases of one name at the later one.
         let mut later = HashSet::new();
         for (&(name, _), payload) in written.parts.iter().zip(&cases).rev() {
             let plain =
                 |of: &Declared| matches!(of, Declared::Int | Declared::Float | Declared::Bool);
-            if !later.insert(self.leaf(name)) && !is_record && !payload.iter().all(plain) {
+            let is_seen = first && (is_record || later.insert(self.leaf(name)));
+            if !is_seen && !payload.iter().all(plain) {
                 self.unstated(part::FAULT);
             }
         }

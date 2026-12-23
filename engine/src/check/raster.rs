@@ -277,23 +277,36 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Whether the texels of a raster are of these numbers and nothing says which they are. Without a
-    /// signature of its form the model has no type of number for them, not even that of a literal
-    /// (NUM-08).
-    pub(super) fn is_open_in_a_texel(&mut self, group: usize) -> bool {
+    /// Whether nothing says which these numbers are and they are the texels of a raster or an argument
+    /// of `rel`, `vox`, `size-of`, `generate`, `texel` or `sample`. Without a signature of the form the
+    /// model has no type of number for them, not even that of a literal (NUM-08).
+    pub(super) fn is_open_in_rasters(&mut self, group: usize) -> bool {
         if self.numbers.kind(group).is_some() {
             return false;
         }
         let root = self.numbers.root(group);
-        self.types.visited += self.types.shapes.len();
-        (0..self.types.shapes.len()).any(|shape| {
+        let scoped = self.scoped;
+        self.types.visited += self.types.shapes.len() + scoped.roles.len();
+        let in_a_texel = (0..self.types.shapes.len()).any(|shape| {
             let of = &self.types.shapes[shape];
             let texel = match (of.kind, &of.parts[..]) {
                 (ShapeKind::Raster(_), &[texel]) => self.types.now(texel),
                 _ => return false,
             };
             matches!(texel, Type::Number(of) if self.numbers.root(of) == root)
-        })
+        });
+        let mut is_one = |&arg: &usize| match self.now(self.known[arg].given) {
+            Given::Typed(Type::Number(of)) => self.numbers.root(of) == root,
+            _ => false,
+        };
+        in_a_texel
+            || scoped.roles.iter().any(|role| match role {
+                Role::Rel(arg) | Role::SizeOf(arg) => is_one(arg),
+                Role::Vox(sides) => sides.iter().any(&mut is_one),
+                Role::Generate { size: a, .. } => is_one(a),
+                Role::Texel { raster, place, .. } => is_one(raster) || is_one(place),
+                _ => false,
+            })
     }
 
     pub(super) fn is_raster(&mut self, of: Type) -> bool {
