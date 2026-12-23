@@ -31,3 +31,24 @@ Was schon feststeht, legt die Form nicht anders fest. Den Typ einer Zelle bestim
 (let [xs (prev xs (list))]
   (punkte xs))
 ```
+
+Auch was der Rest des Programms festlegt, steht fest. `b` ist hier eine `(List Float)`, und `mod` nimmt zwei `Int` ([[NUM-14]]):
+
+```fuga finding=E-TYP-09@4 open=library
+(let [f (fn [xs] (for-each [x xs] x))
+      b (f [1.5])
+      c (punkte b)]
+  (for-each [z b] (mod z 2)))
+```
+
+Ebenso, wo erst die Zelle eines `prev` sagt, dass in `ys` ein `Float` steht, hier in einem Programm, das Events liest:
+
+```fuga finding=E-TYP-09@7 open=library
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [n (count (port takt e))
+      ys []
+      a (prev ys [1.5])
+      b (for-each [y ys] y)
+      c (punkte b)]
+  (for-each [z b] (mod z 2)))
+```
