@@ -492,14 +492,43 @@ the limits of the engine. The stops at `non-finite` in a binding nobody needs th
 `reset-when` with `(entered?)` in its body, or a `prev` in a branch that never runs, are what #377
 asks (INCR-01, INCR-27).
 
+## The command
+
+`fugator run show.fuga lib/ --size 640x360 --ticks 60 --pictures out/` computes a program without a
+window and writes the picture of each tick, `out/000001.png` and so on, which overwrites a file of
+that name and leaves every other one. With `--json` its answer is data instead of lines of text, with
+the names that the model uses over MCP (`model/mcp_server.py`):
+
+```
+{"findings": [{"code", "file", "line", "error"}], "ticks": [{"value", "effects", "picture"}], "stops"}
+```
+
+A `picture` stands only where one was written, and `stops` only where the engine stopped, with its
+reason; the ticks before that are those of a shorter run. A value is written as the model shows it, a
+raster of more than 64 texels by its size alone, as in `640x360[…]`. The same answer comes from
+`fugator::command` (ADR-0120 sentence 4).
+
+- The first file is the program, and the lines `;; @` in it are its script (ADR-0091); those of other
+  files are comments. The other files, and the files `*.fuga` of the other folders, are where a `use`
+  finds a module, by the name in its `(module …)` and not by that of the file. Nothing else is looked
+  at: which file holds which module, the project says and not the language (ADR-0073, P9). A file with
+  a line `;; ===` stands alone.
+- `--size` is the size of the picture (RASTER-16). Without it a program is computed as one of which
+  nobody names a size.
+- A picture is a raster of `Float` with two axes, in 256 greys, and any other value is none. No rule
+  says yet which grey a number is in a file: here a number is linear light, 0.0 black and 1.0 white,
+  what lies outside is cut off, and the PNG holds it with the curve of sRGB. The files are not
+  compressed, as the engine has no crate for that (ADR-0059 sentence 2).
+
 ```
 Cargo.toml            the workspace: the engine and its comparison; no crate from outside this
                       repository (ADR-0059 sentence 2), and the build fails at `unsafe` (sentence 3)
 Cargo.lock
 rust-toolchain.toml   the Rust the engine is built and checked with
 spec-commit           the commit of main whose model judges the engine (ADR-0054 sentence 8)
-src/lib.rs            fugator::run(program, recording): what the engine says to a program, and
-                      run_on with a device beside them
+src/lib.rs            fugator::run(program, recording): what the engine says to a program, run_on with
+                      a device beside them, and run_each, which gives every tick as soon as it is
+                      computed
 src/read.rs           the reader: from the text a tree of leaves and brackets, each with its
                       line and place, and the counters of its size and depth (ADR-0053 sentence 5)
 src/leaf.rs           what a leaf is, by its text
@@ -533,7 +562,11 @@ src/source.rs         Controls, triggers, devices and the script: what `show` se
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
 src/shown.rs          a value and an effect as text, as the model shows them
-src/main.rs           fugator run PROGRAM [--ticks N]
+src/project.rs        a program out of several files, and in which of them a line of it stands
+src/picture.rs        a value as a picture, and that as a PNG
+src/command.rs        what one can ask the engine for: data in, data out
+src/json.rs           data as JSON
+src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
                       tests/shared/ programs that the tests of gpu/ use too
 conformance/          the comparison with the model, on whole and on broken programs, and the list of

@@ -6,6 +6,16 @@ use crate::{Effect, Texels, Value};
 /// What the model shows of a value, for the values the engine computes. A Float is shown as its
 /// value in 64 bits, which holds it exactly, so that `same_shown` compares its bits.
 pub fn shown_value(value: &Value) -> String {
+    shown(value, usize::MAX)
+}
+
+/// The same, but of a raster with more texels than `most` only its size, as in `640x360[…]`.
+pub fn shortened_value(value: &Value, most: usize) -> String {
+    shown(value, most)
+}
+
+fn shown(value: &Value, most: usize) -> String {
+    let shown_value = |value: &Value| shown(value, most);
     match value {
         Value::Int(n) => n.to_string(),
         Value::Float(x) => format!("{:?}", f64::from(*x)),
@@ -29,6 +39,11 @@ pub fn shown_value(value: &Value) -> String {
         Value::Size(sides) => {
             let sides: Vec<String> = sides.iter().map(u32::to_string).collect();
             sides.join("x")
+        }
+        Value::Raster { size, .. }
+            if size.iter().map(|&side| side as usize).product::<usize>() > most =>
+        {
+            format!("{}[…]", shown_value(&Value::Size(size.clone())))
         }
         Value::Raster { size, texels } => {
             let texels: Vec<String> = match texels {

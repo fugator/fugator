@@ -14,6 +14,7 @@
 mod swap;
 
 use std::collections::HashSet;
+use std::ops::ControlFlow;
 
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
@@ -90,14 +91,16 @@ struct Session<'v> {
 }
 
 /// Computes programs without an error for each tick of the recording: the first, and then as the
-/// stages say. The ticks of `main` are those of the recording; the other islands go along.
+/// stages say. The ticks of `main` are those of the recording; the other islands go along. `each`
+/// gets what `main` does in a tick as soon as it is computed, and can break the run off.
 pub(crate) fn run(
     versions: &[Version<'_>],
     stages: &[Stage],
     recording: &Recording,
     script: &Script<'_>,
     mut device: Option<&mut (dyn Device + 'static)>,
-) -> Result<Vec<Tick>, &'static str> {
+    each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
+) -> Result<(), &'static str> {
     let mut session = Session::begin(&versions[0], 0, 0, script, !stages.is_empty())?;
     let mut stages = stages.iter().peekable();
     let mut ticks = Vec::new();
@@ -123,8 +126,11 @@ pub(crate) fn run(
                 session.forget();
             }
         }
+        if ticks.drain(..).try_for_each(&mut *each).is_break() {
+            break;
+        }
     }
-    Ok(ticks)
+    Ok(())
 }
 
 impl<'v> Session<'v> {
