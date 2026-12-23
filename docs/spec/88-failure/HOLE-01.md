@@ -5,8 +5,36 @@ title: "Ein Loch hat nie einen Wert"
 status: decided
 decisions:
   - "[[ADR-0125]]"
-implementation: "value_at und behind in 20-expressions"
+implementation: "`value_at` und `behind` in [[20-expressions]]"
 ---
 # HOLE-01 Ein Loch hat nie einen Wert
 
 > Ein Loch hat nie einen Wert und folgt damit den Regeln für fehlende Werte.
+
+Satz S4a, wörtlich aus kern 2 Nr. 13. Das Loch heißt dort „fehlt noch“. Was seinen Wert braucht, hat auch keinen; was ihn nicht braucht, läuft:
+
+```fuga clean value=2,2,2 unfinished=1
+(let [a 1 b (+ a _) c (* a 2)] c)
+```
+
+```fuga clean value=_,_,_ unfinished=1
+(let [a 1 b (+ a _)] b)
+```
+
+In dem Zweig, der nicht läuft, stört es nichts, und gefangen wird es wie jeder fehlende Wert ([[FAIL-21]]):
+
+```fuga clean value=1,1,1 unfinished=1
+(if (< 1 2) 1 _)
+```
+
+```fuga clean value=5,5,5 unfinished=1
+(try _ :else 5)
+```
+
+In einem Muster heißt `_` „egal“ (kern 2 Nr. 5) und ist kein Loch ([[MATCH-02]]), ebenso links in einer Bindung ([[LET-09]]) und als Parameter ([[DEFOP-36]]):
+
+```fuga clean value=7
+(defenum Farbe (Rot) (Blau))
+(let [_ 1]
+  (match (Blau) ((Rot) 1) (_ 7)))
+```

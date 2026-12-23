@@ -10,6 +10,57 @@ decisions:
 
 > `Result` ist ein eingebautes Enum mit den Fällen `(Ok v)` und `(Err e)`; `(Result T E)` nennt die Typen von `v` und `e`, und `(Result T)` heißt `(Result T Error)`.
 
+Satz S1a, Johannes' Antwort auf Karte 1 ([[ADR-0125]]). So steht es in `34-protokolle`: `(Events (Result Wetter))`. Dort ist `e` ein `Error`:
+
+```fuga clean value=["ok"|"leer"]
+(defrecord Wetter (temp Float))
+(defop warum [(r (Result Wetter))] -> String (match r ((Ok _) "ok") ((Err e) e.text)))
+[(warum (Ok (Wetter :temp 15.0)))
+ (warum (Err (Error :text "leer" :unfinished false)))]
+```
+
+Wer eigene Gründe hat, nennt sie als zweiten Typ:
+
+```fuga clean value=1.5,-1.0
+(defenum Grund (KeinNetz) (KeinSensor))
+(defop messen [(an Bool)] -> (Result Float Grund) (if an (Ok 1.5) (Err (KeinSensor))))
+(let [t (+ (prev t 0) 1)]
+  (match (messen (= t 1)) ((Ok v) v) ((Err (KeinNetz)) 0.0) ((Err (KeinSensor)) -1.0)))
+```
+
+```fuga finding=E-TYP-09@2
+(defenum Grund (KeinNetz) (KeinSensor))
+(defop messen [] -> (Result Float) (Err (KeinSensor)))
+(match (messen) ((Ok v) v) ((Err _) 0.0))
+```
+
+Es ist ein Enum wie `Option`: `match` braucht beide Fälle ([[MATCH-06]]), und `=` gibt es, wo beide Typen eines haben ([[IFACE-01]]); `Error` hat es erst nach einem `derive`:
+
+```fuga clean value=_ unfinished=1
+(match (catch (at! [1] 1)) ((Ok v) v))
+```
+
+```fuga clean value=true
+(defenum Grund (KeinNetz))
+(= (Ok 1) (if (< 1 2) (Ok 1) (Err (KeinNetz))))
+```
+
+```fuga finding=E-TYP-12@1
+(= (Ok 1) (Ok 1))
+```
+
+```fuga clean value=true
+(derive Eq Error)
+(= (Ok 1) (Ok 1))
+```
+
+`Result`, `Ok` und `Err` sind Namen der Sprache ([[MOD-31]]):
+
+```fuga finding=E-NAME-02@1
+(defenum Antwort (Ok) (Nein))
+1
+```
+
 ## Modell
 
 ```python
@@ -70,7 +121,7 @@ def result_equality(whole, node, t):
     """A Result has = where both of its types have it, like every enum (IFACE-01)."""
     if of_result(whole, t) is None:
         return None
-    answers = [has_equality(seen(a, t), node, t) for a in whole.args]
+    answers = [isinstance(seen(a, t), Var) or has_equality(seen(a, t), node, t) for a in whole.args]
     return False if False in answers else ONLY_LIBRARY if None in answers else True
 
 

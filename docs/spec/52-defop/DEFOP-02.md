@@ -131,6 +131,11 @@ class Operator:
     node: object          # the defop as it is written
     env: object           # the operators on the top level
 
+    @property
+    def unread(self):
+        """The places of the arguments it needs no value of: those of its parameters _ (DEFOP-36)."""
+        return [k for k, p in enumerate(param_parts(defop_parts(self.node)[1])[0]) if is_blank(p.items[0])]
+
     def __call__(self, args, run, call):
         inst = instance(self.node, call)
         name, params, result, written = defop_parts(inst)

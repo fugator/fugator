@@ -11,6 +11,36 @@ decisions:
 
 > Steht ein `raise` vor dem letzten Ausdruck eines Körpers, allein oder als Zweig eines `if` oder `when`, gibt `check` einen Hinweis: Es hält nichts an.
 
+Satz S10e zu P10 ([[ADR-0125]]). In anderen Sprachen bricht so eine Zeile ab, was folgt. Hier läuft jeder Ausdruck eines Körpers für sich ([[FAIL-04]]), und an `p` geht in jedem Tick etwas:
+
+```fuga finding=W-HINWEIS-34@2 value=1,2,3 effects=1->p,2->p,3->p
+(let [t (+ (prev t 0) 1)]
+  (when (< t 3) (raise "x"))
+  (send t -> p)
+  t)
+```
+
+```fuga finding=W-HINWEIS-34@2 value=1
+(do
+  (raise "x")
+  1)
+```
+
+Als letzter Ausdruck sagt ein `raise`, dass der Körper kein Ergebnis hat, und dort ist es richtig:
+
+```fuga clean value=1,_
+(let [t (+ (prev t 0) 1)]
+  (if (< t 2) t (raise "zu spät")))
+```
+
+Wer eine Wirkung verhindern will, setzt die Bedingung um sie:
+
+```fuga clean value=1,2,3 effects=-,-,3->p
+(let [t (+ (prev t 0) 1)]
+  (when (= t 3) (send t -> p))
+  t)
+```
+
 ## Modell
 
 ```python

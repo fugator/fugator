@@ -106,7 +106,7 @@ def beside_the_findings(text, told):
 
 
 def unfinished_text(text):
-    return beside_the_findings(text, unfinished)
+    return beside_the_findings(text, unfinished_in)
 ```
 
 ```pycon

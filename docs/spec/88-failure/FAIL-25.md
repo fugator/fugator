@@ -11,6 +11,34 @@ decisions:
 
 > Ein `catch` ohne genau einen Ausdruck und ein `try` ohne genau einen Ausdruck und danach entweder `:else` oder `:hold` mit ihrem Ausdruck sind `E-FORM-03`.
 
+Satz S8e zu P8 ([[ADR-0125]]):
+
+```fuga finding=E-FORM-03@1
+(try 1)
+```
+
+```fuga finding=E-FORM-03@1
+(try 1 :else 2 :hold 3)
+```
+
+```fuga finding=E-FORM-03@1
+(try 1 :oder 2)
+```
+
+```fuga finding=E-FORM-03@1
+(catch)
+```
+
+```fuga finding=E-FORM-03@1
+(catch 1 2)
+```
+
+Was darin steht, prüft `check` trotzdem ([[FIND-12]]):
+
+```fuga finding=E-FORM-03@1,E-TYP-09@1
+(try (if 1 2 3))
+```
+
 ## Modell
 
 ```python

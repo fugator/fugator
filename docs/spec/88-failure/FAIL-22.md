@@ -10,6 +10,35 @@ decisions:
 
 > `(try e :else y)` steht für `(match (catch e) ((Ok v) v) ((Err _) y))`.
 
+Satz S8b zu P8 ([[ADR-0125]]), Regel 7 in `ne-abschluss.md` 5.2b: „`e` oder, wenn `e` keinen Wert hat, `y`; `y` wird nur dann gerechnet und ist ein Zweig.“
+
+```fuga clean value=1,2,0,4,5
+(let [t (+ (prev t 0) 1)]
+  (try (if (= t 3) (raise "x") t) :else 0))
+```
+
+`y` läuft nur in Tick 2, und sein Zähler steht sonst:
+
+```fuga clean value=1,1,3,4,5
+(let [t (+ (prev t 0) 1)]
+  (try (if (= t 2) (raise "x") t)
+       :else (let [n (+ (prev n 0) 1)] n)))
+```
+
+Scheitert auch der Ersatz, fehlt der Wert:
+
+```fuga clean value=_
+(try (at! [1 2] 5) :else (at! [1 2] 6))
+```
+
+Ein `try` fängt auch, was weiter oben unter einem Namen fehlt. Die Zelle von `z` behält dabei ihren Wert ([[FAIL-07]]), und darauf weist `check` hin ([[FAIL-37]]):
+
+```fuga finding=W-HINWEIS-30@2 value=1,2,0,3,4
+(let [t (+ (prev t 0) 1)
+      z (+ (prev z 0) (if (= t 3) (raise "x") 1))]
+  (try z :else 0))
+```
+
 ## Modell
 
 ```python

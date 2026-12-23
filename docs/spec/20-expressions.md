@@ -835,7 +835,9 @@ def value_at(node, env, run):
     elif form_here(head, env):
         value = FORMS[head](node, env, run)
     elif head.split('.')[0] in env.places:
-        value = value_of_name(node.items[0], env, True, run)([evaluate(a, env, run) for a in node.items[1:]], run, node)
+        called = value_of_name(node.items[0], env, True, run)
+        value = called([tried(evaluate, a, env, run) if k in getattr(called, 'unread', ()) else evaluate(a, env, run)
+                        for k, a in enumerate(node.items[1:])], run, node)
     elif head in OPERATORS:
         value = apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
     else:

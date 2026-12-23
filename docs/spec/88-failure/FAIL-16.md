@@ -10,6 +10,37 @@ decisions:
 
 > `(raise e)` hat den Typ, den seine Stelle erwartet; legt nichts ihn fest, ist es `E-TYP-01`.
 
+Satz W4 ([[ADR-0125]]). „Passt an jede Stelle“ (NE3 Punkt 1) heißt also nicht, dass der Typ offen bleiben darf. Das darf nur ein Loch, denn ein Loch heißt „fehlt noch“ ([[TYPE-13]]):
+
+```fuga clean value=1
+(if (< 1 2) 1 (raise "x"))
+```
+
+```fuga finding=E-TYP-01@1
+(raise "x")
+```
+
+```fuga finding=E-TYP-01@1
+(let [x (raise "x")] 1)
+```
+
+```fuga clean value=1 unfinished=1
+(let [x _] 1)
+```
+
+Neben einer Zahl erwarten die Rechenzeichen eine Zahl dieses Typs oder einen Vektor aus solchen Zahlen; sagt nichts anderes, welches von beiden, ist es die Zahl. Neben einem Vektor passt beides, und nichts entscheidet:
+
+```fuga finding=W-HINWEIS-30@1 value=2 effects=1->q
+(let [x (+ 0 (raise "kaputt"))]
+  (send x -> p)
+  (send 1 -> q)
+  2)
+```
+
+```fuga finding=E-TYP-01@1
+(+ (raise "x") (vec2 1.0 2.0))
+```
+
 ## Modell
 
 ```python

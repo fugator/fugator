@@ -11,6 +11,49 @@ decisions:
 
 > Steht in einem `try` oder `catch` nichts, was scheitern kann, kein Loch, keine Rekursion, keine Größe, die erst zur Laufzeit feststeht, und kein Name, dessen Wert fehlen kann, gibt `check` einen Hinweis.
 
+Satz S10b zu P10 ([[ADR-0125]]):
+
+```fuga finding=W-HINWEIS-31@1 value=3
+(try (+ 1 2) :else 0)
+```
+
+```fuga finding=W-HINWEIS-31@1 value=3
+(match (catch (+ 1 2)) ((Ok v) v) ((Err _) 0))
+```
+
+Ein Loch, eine Rekursion und ein Name, hinter dem etwas scheitern kann, sind Gründe zu fangen:
+
+```fuga clean value=0 unfinished=1
+(try _ :else 0)
+```
+
+```fuga clean value=2
+(defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
+(try (tief 2) :else 0)
+```
+
+```fuga clean value=0
+(let [x (at! [1 2] 5)] (try x :else 0))
+```
+
+```fuga finding=W-HINWEIS-31@1 value=5
+(let [x 5] (try x :else 0))
+```
+
+Ein Parameter eines `defop` hat im Körper immer einen Wert, denn fehlt er, läuft der Körper nicht ([[FAIL-03]]). Das `try` steht hier an der falschen Stelle, und der Aufruf hat keinen Wert:
+
+```fuga finding=W-HINWEIS-31@1 value=_
+(defop sicher [(x Int)] -> Int (try x :else 0))
+(sicher (at! [1 2] 5))
+```
+
+Ruft der Körper dagegen eine Funktion auf, die er bekommt, kann die scheitern:
+
+```fuga clean value=0
+(defop sicher [(f (Fn [Int] Int))] -> Int (try (f 5) :else 0))
+(sicher (fn [i] (at! [1 2] i)))
+```
+
 ## Modell
 
 ```python

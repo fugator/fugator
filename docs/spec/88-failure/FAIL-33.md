@@ -10,6 +10,24 @@ decisions:
 
 > `(first! xs)`, `(last! xs)` und `(get! m k)` sind der Wert `x`, wo `first`, `last` und `get` `(Some x)` geben, und scheitern, wo sie `(None)` geben.
 
+Satz S9c zu P9 ([[ADR-0125]]). `last!` steht in `27-bloom`; `at!` hat [[DATA-30]]:
+
+```fuga clean value=[1|3]
+[(first! [1 2 3]) (last! [1 2 3])]
+```
+
+```fuga clean value=[0|0]
+[(try (first! (list Int)) :else 0) (try (last! (list Int)) :else 0)]
+```
+
+```fuga clean value=[1|0]
+[(get! {"a" 1} "a") (try (get! {"a" 1} "b") :else 0)]
+```
+
+```fuga clean value=_
+(last! (list Int))
+```
+
 ## Modell
 
 ```python

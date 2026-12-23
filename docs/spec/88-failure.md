@@ -26,6 +26,14 @@ needs:
 ---
 # Löcher und Fehler
 
+Ein Loch (`_`) heißt „fehlt noch“, und ein Fehler zur Laufzeit heißt „hier und jetzt nicht“. Für das Programm ist beides dasselbe: Der Ausdruck hat in diesem Tick keinen Wert. Dann setzt nur aus, was diesen Wert braucht; alles andere läuft weiter. Eine Show steht nicht still, weil eine Zeile einer Datei kaputt ist, und an einem unfertigen Programm sieht man schon, was fertig ist.
+
+Die Grundsätze stehen in `ne-abschluss.md` 5.2b und 6.1a; die Sätze dieses Kapitels in [[ADR-0125]]. Einige Regeln dazu stehen dort, wo ihre Form steht: am `for-each` [[EACH-35]] bis [[EACH-38]], am `fold` [[COLL-35]], an Wirkungen [[EFFECT-12]], beim Neu-Rechnen [[INCR-25]], in GPU-Körpern [[GPU-18]] bis [[GPU-20]], in Abläufen [[STEP-30]], [[STEP-31]], [[STEP-56]] und [[STEP-57]]. Was ein Ausgang zeigt, der nichts Neues bekommt, sagt `:fallback` in [[86-devices]].
+
+Im Modell rechnet `evaluate` in [[20-expressions]] einen Ausdruck zu seinem Wert oder hebt `Missing` mit einem `NoValue`: dem Text des Fehlers und ob er an einem Loch liegt. Jede Form, die mehrere Argumente hat, rechnet erst alle (`all_of`) und gibt dann auf. Was einen fehlenden Wert aushält, fragt mit `tried`: ein Körper für jeden seiner Ausdrücke, eine Zelle für ihren neuen Wert, `catch` für das, was es fängt. In den Beispielen und in der Ausgabe von `run` steht `_` für einen Tick ohne Wert ([[ADR-0126]]).
+
+## Löcher
+
 ![[HOLE-01]]
 
 ![[HOLE-02]]
@@ -34,9 +42,59 @@ needs:
 
 ![[HOLE-04]]
 
+Welchen Typ ein Loch hat, sagen [[TYPE-06]] und [[TYPE-07]].
+
+## Ein Wert oder keiner
+
+![[FAIL-01]]
+
+![[FAIL-02]]
+
+![[FAIL-03]]
+
+![[FAIL-04]]
+
+![[FAIL-05]]
+
+![[FAIL-06]]
+
+![[FAIL-07]]
+
+![[FAIL-08]]
+
+![[FAIL-09]]
+
+![[FAIL-10]]
+
+## Wo zwei Sätze zusammentreffen
+
+An drei Stellen trifft „behält den alten Wert“ auf einen Satz, der etwas anderes sagt. Welcher gilt, steht hier.
+
+![[FAIL-11]]
+
+![[FAIL-12]]
+
+![[FAIL-13]]
+
+## `raise`
+
 ![[FAIL-14]]
 
+![[FAIL-15]]
+
 ![[FAIL-16]]
+
+## Was in einem Fehler steht
+
+![[FAIL-17]]
+
+![[FAIL-18]]
+
+![[FAIL-19]]
+
+![[FAIL-20]]
+
+## Fangen
 
 ![[FAIL-21]]
 
@@ -44,15 +102,21 @@ needs:
 
 ![[FAIL-23]]
 
+![[FAIL-24]]
+
 ![[FAIL-25]]
 
-![[FAIL-17]]
+![[FAIL-26]]
+
+## `Result`
 
 ![[FAIL-27]]
 
 ![[FAIL-28]]
 
 ![[FAIL-29]]
+
+## Operatoren dazu
 
 ![[FAIL-30]]
 
@@ -278,6 +342,8 @@ def kept_after(place, facts, resting=True, **ways):
 
 ## Hinweise
 
+`check` weist auf fünf Stellen hin, an denen ein fehlender Wert leicht etwas anderes tut als gedacht. Ein Hinweis ist kein Fehler; das Programm läuft.
+
 ![[FAIL-37]]
 
 ![[FAIL-38]]
@@ -299,4 +365,3 @@ _
 (try {} :else {})
 (try {} :hold {})
 ```
-

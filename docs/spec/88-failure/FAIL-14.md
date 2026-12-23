@@ -10,6 +10,34 @@ decisions:
 
 > `(raise e)` hat nie einen Wert. `e` ist ein `String`, dann scheitert es mit diesem Text, oder ein `Error`, dann reicht es ihn unverändert weiter.
 
+Satz S6a zu P6 ([[ADR-0125]]). Der Text ist, was man im `Error` liest ([[FAIL-17]]):
+
+```fuga clean value="leer"
+(match (catch (if (< 1 2) (raise "leer") 1))
+  ((Ok v) "ok")
+  ((Err f) f.text))
+```
+
+Wer einen Fehler fängt und ihn doch nicht behandeln will, reicht ihn weiter. Dabei geht nichts verloren, auch nicht, ob am Anfang ein Loch stand:
+
+```fuga clean value="at!"
+(match (catch (match (catch (at! [1 2] 5)) ((Ok v) v) ((Err f) (raise f))))
+  ((Ok v) "ok")
+  ((Err f) f.text))
+```
+
+```fuga clean value=true unfinished=1
+(match (catch (match (catch (+ 1 _)) ((Ok v) v) ((Err f) (raise f))))
+  ((Ok v) false)
+  ((Err f) f.unfinished))
+```
+
+`e` wird gerechnet wie jedes Argument. Fehlt ihm selbst der Wert, gilt dessen Fehler ([[FAIL-19]]):
+
+```fuga clean value="at!"
+(match (catch (+ 1 (raise (at! ["leer"] 5)))) ((Ok v) "ok") ((Err f) f.text))
+```
+
 ## Modell
 
 ```python

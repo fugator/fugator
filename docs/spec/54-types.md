@@ -307,6 +307,8 @@ class Typing:
                 whole = one
             else:
                 fit = False
+        if any(ANY in parts_of(got) for got, node in given):    # what nothing else says of the type, the hole leaves open too
+            self.at_end.append(lambda: self.give_up(*[v for v in open_vars(whole) if not v.number]))
         return whole if fit else ANY
 
     def sided(self, want, got, node, text, code='E-TYP-09'):

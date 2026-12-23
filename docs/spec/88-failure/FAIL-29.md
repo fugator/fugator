@@ -10,6 +10,25 @@ decisions:
 
 > Legt nichts den Typ des Fehlers in einem `Result` fest, ist er `Error`.
 
+Satz S1c, Johannes' Antwort auf Karte 1 ([[ADR-0125]]); für diese eine Stelle weicht er von [[TYPE-13]] ab. Nichts sagt hier, was in einem `(Err …)` stünde:
+
+```fuga clean value=1
+(match (Ok 1) ((Ok v) v) ((Err _) 0))
+```
+
+Den Typ des Werts muss etwas festlegen, wie überall:
+
+```fuga finding=E-TYP-01@1
+(let [x (Err "kaputt")] 1)
+```
+
+Sagt eine andere Stelle, was für ein Fehler es ist, gilt die:
+
+```fuga clean value=1
+(defenum Grund (KeinNetz))
+(match (if true (Ok 1) (Err (KeinNetz))) ((Ok v) v) ((Err (KeinNetz)) 0))
+```
+
 ## Modell
 
 ```python

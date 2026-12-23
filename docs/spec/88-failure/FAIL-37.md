@@ -9,7 +9,71 @@ decisions:
 ---
 # FAIL-37 Hinweis: Hier kann etwas scheitern, und dann bleibt etwas stehen
 
-> Kann an einer Stelle etwas scheitern, ein Aufruf (S2a) oder die Verknüpfung zweier Raster, deren Größe erst zur Laufzeit feststeht, und bliebe dann eine Zelle, eine Wirkung, ein Ausgang oder ein Port ohne Wert, gibt `check` dort einen Hinweis und nennt, was ohne Wert bliebe.
+> Kann an einer Stelle etwas scheitern, ein Aufruf ([[FAIL-34]]) oder die Verknüpfung zweier Raster, deren Größe erst zur Laufzeit feststeht, und bliebe dann eine Zelle, eine Wirkung, ein Ausgang oder ein Port ohne Wert, gibt `check` dort einen Hinweis und nennt, was ohne Wert bliebe.
+
+Satz S10a zu P10 ([[ADR-0125]]), aus `ne-abschluss.md` 5.2a, „`check` dazu“. Er steht an der Stelle, die scheitern kann, und nicht dort, wo etwas stehen bleibt:
+
+```fuga finding=W-HINWEIS-30@2 value=1,2,3 effects=2->p,-,-
+(let [i (+ (prev i 0) 1)]
+  (send (at! [1 2] i) -> p)
+  i)
+```
+
+Der Wert von `main` ist nur ein Blick auf das Programm ([[TICK-01]]); fehlt er, bleibt nichts stehen:
+
+```fuga clean value=2
+(let [x (at! [1 2] 1)] x)
+```
+
+Gefangen ist es kein Hinweis mehr:
+
+```fuga clean value=1,2,3 effects=2->p,0->p,0->p
+(let [i (+ (prev i 0) 1)]
+  (send (try (at! [1 2] i) :else 0) -> p)
+  i)
+```
+
+Eine Zelle behält ihren alten Wert, auch wenn weiter unten ein `try` fängt:
+
+```fuga finding=W-HINWEIS-30@2 value=2,0,0
+(let [t (+ (prev t 0) 1)
+      z (+ (prev z 0) (at! [1 2] t))]
+  (try z :else 0))
+```
+
+Der Hinweis nennt alles, was stehen bliebe, in der Folge des Textes, auch den Zustand, der hinter einer fehlenden Bedingung nicht läuft ([[FAIL-06]]):
+
+```pycon
+>>> p = '(let [t (+ (prev t 0) 1)\n      an (at! [true] t)]\n  (when an\n    (let [n (+ (prev n 0) 1)] (send n -> p))))'
+>>> [f.text for f in fails_unseen(gather(read(p)))]
+['hier kann etwas scheitern (at! in Zeile 2); dann bleibt ohne neuen Wert: die Zelle n, die Wirkung an p']
+```
+
+In einem `defop` nennt er, was der Körper selbst hält. Was mit seinem Ergebnis geschieht, steht am Aufruf, der dann selbst scheitern kann:
+
+```fuga finding=W-HINWEIS-30@4 value=(),_ effects=1->p,-
+(defop lies [(i Int)] -> Int
+  (at! [1] i))
+(let [t (+ (prev t -1) 1)]
+  (send (lies t) -> p))
+```
+
+Zwei Raster, von denen der Text nicht zeigt, dass sie gleich groß sind, können an ihrer Größe scheitern ([[RASTER-24]]). Der Port bleibt dann stehen:
+
+```fuga finding=W-HINWEIS-30@5 value=_ effects=- size=4x2
+(let [k 0.25
+      a (generate (rel k) (fn [p] 1.0))
+      b (generate (rel 0.5) (fn [p] 1.0))]
+  (send
+    (+ a b) -> p))
+```
+
+Rekursion ist kein Hinweis, obwohl sie an ihrer Grenze scheitern kann ([[PURE-59]]); fast kein Operator kommt je dorthin:
+
+```fuga clean value=() effects=3->p
+(defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
+(send (tief 3) -> p)
+```
 
 ## Modell
 

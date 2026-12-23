@@ -11,6 +11,35 @@ decisions:
 
 > Geht der Ersatz eines `try` in einer Island mit `:exact` in eine Zelle, gibt `check` einen Hinweis.
 
+Satz S10c zu P10 ([[ADR-0125]]), aus `ne-abschluss.md` 5.2a: In einer exakten Island rechnen mehrere Rechner dasselbe, und ein Ersatz, der in eine Zelle geht, bleibt dort für immer. `s` summiert ihn:
+
+```fuga finding=W-HINWEIS-32@4 value=0
+(defisland licht :tick 4 :replicate :exact :out [(n Int :init 0)]
+  (let [i (+ (prev i 0) 1)
+        s (+ (prev s 0)
+             (try (at! [1 2] i) :else 0))]
+    (send s -> n)))
+(port licht n)
+```
+
+Ohne `:exact` oder ohne Zelle gibt es keinen:
+
+```fuga clean value=0
+(defisland licht :tick 60 :out [(n Int :init 0)]
+  (let [i (+ (prev i 0) 1)
+        s (+ (prev s 0)
+             (try (at! [1 2] i) :else 0))]
+    (send s -> n)))
+(port licht n)
+```
+
+```fuga clean value=0
+(defisland licht :tick 4 :replicate :exact :out [(n Int :init 0)]
+  (let [i (+ (prev i 0) 1)]
+    (send (try (at! [1 2] i) :else 0) -> n)))
+(port licht n)
+```
+
 ## Modell
 
 ```python

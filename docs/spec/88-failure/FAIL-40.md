@@ -11,6 +11,26 @@ decisions:
 
 > Geht ein `try` mit `:hold` in ein `send` an einen Port für Events, gibt `check` einen Hinweis.
 
+Satz S10d zu P10 ([[ADR-0125]]), aus `ne-abschluss.md` 5.2a: Der gehaltene Wert geht in jedem Tick noch einmal hinaus, als neues Event. Hier kommen nach dem ersten nur noch Wiederholungen, und der Zähler läuft weiter:
+
+```fuga finding=W-HINWEIS-33@4 value=0,1,2,3
+(defisland a :tick 60 :out [(e (Events Int))]
+  (let [i (+ (prev i 0) 1)]
+    (send
+      (try (at! [1 2] i) :hold 0) -> e)))
+(let [c (fold (prev c 0) (port a e) (fn [n _] (+ n 1)))] c)
+```
+
+An einem Port, der einen Wert trägt, ist Halten genau das, was er ohnehin tut ([[FAIL-08]]), und kein Hinweis:
+
+```fuga clean value=0,2,2,2
+(defisland a :tick 60 :out [(e Int :init 0)]
+  (let [i (+ (prev i 0) 1)]
+    (send
+      (try (at! [1 2] i) :hold 0) -> e)))
+(port a e)
+```
+
 ## Modell
 
 ```python

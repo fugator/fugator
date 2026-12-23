@@ -385,6 +385,10 @@ class Bare:
     operator: object
     name: object
 
+    @property
+    def unread(self):
+        return self.operator.unread
+
     def __call__(self, args, run, call):
         return self.operator(args, run, self.name)
 

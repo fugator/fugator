@@ -10,6 +10,32 @@ decisions:
 
 > `(or-else r x)` ist über einem `Result` der Wert in `(Ok v)` und sonst `x`; `x` wird immer gerechnet.
 
+Satz S9a zu P9 ([[ADR-0125]]); über einer `Option` sagt es [[LIB-45]]. Dass ein Name über zwei Typen geht, ist eine Ausnahme der Sprache wie bei den Rechenzeichen (W5):
+
+```fuga clean value=0
+(or-else (catch (at! [1 2] 5)) 0)
+```
+
+```fuga clean value=2
+(or-else (catch (at! [1 2] 1)) 0)
+```
+
+```fuga clean value=1
+(or-else (Some 1) 0)
+```
+
+Weil `x` immer gerechnet wird, hat `or-else` keinen Wert, wo `x` keinen hat. Gemeint ist dann ein `match`:
+
+```fuga clean value=_
+(or-else (catch (at! [1] 0)) (raise "x"))
+```
+
+Welcher der beiden Typen gemeint ist, sagt das erste Argument oder eine andere Stelle; sagt es keine, ist es `E-TYP-01` ([[TYPE-13]]):
+
+```fuga finding=E-TYP-09@1
+(or-else 1 0)
+```
+
 ## Modell
 
 ```python
