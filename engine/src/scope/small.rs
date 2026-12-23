@@ -111,8 +111,8 @@ impl Walk<'_, '_> {
                 Role::Call { .. } | Role::Apply(_) => self.function_named(id).ok_or(INSTANCES)?,
                 // Which function it is that is wrong, nobody says.
                 Role::Hole(_) if self.leaf(id).is_none() => return Err(INSTANCES),
-                // Whether what nobody knows is small, nobody knows either.
-                Role::Apart(_) if self.tree.head(id).is_some_and(|head| !module::is_given(head)) => {
+                // Whether what nobody knows is small, nobody knows either, also where the checker does not look.
+                Role::Apart(_) | Role::Other if self.tree.head(id).is_some_and(|head| !module::is_given(head)) => {
                     return Err(part::LIBRARY);
                 }
                 _ => continue,

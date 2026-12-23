@@ -16,7 +16,7 @@
 //!   allow such a block.
 //! - [`BRACKETS`]: two brackets where names of modules stand: whether they are the same name, which MOD-23 and
 //!   MOD-41 would have to know, no rule says.
-//! - [`ONLY_AND_AS`]: the question NR-59 asks what a `use` with `:only` and `:as` brings.
+//! - [`part::FAULT`]: where the model does what a rule of the modules contradicts.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -34,210 +34,84 @@ const UNREACHED: &str = "module without a name";
 /// The reason to stop at two brackets where names of modules stand.
 const BRACKETS: &str = "brackets as names of modules";
 
-/// The reason to stop at a `use` with both `:only` and `:as`.
-pub(crate) const ONLY_AND_AS: &str = "NR-59";
-
 /// The modules of the library (LIB-01), each with the names that LIB-02 puts into it. Of every other
 /// name only the library says where it lies.
-const OF_THE_LIBRARY: [(&str, &[&str]); 16] = [
+const OF_THE_LIBRARY: [(&str, &str); 16] = [
     (
         "core",
-        &[
-            "+",
-            "-",
-            "*",
-            "/",
-            "mod",
-            "<",
-            "=",
-            "not",
-            "and",
-            "or",
-            ">",
-            "<=",
-            ">=",
-            "min",
-            "max",
-            "clamp",
-            "abs",
-            "sqrt",
-            "floor",
-            "ceil",
-            "round",
-            "fract",
-            "floor-int",
-            "ceil-int",
-            "round-int",
-            "int",
-            "float",
-            "mix",
-            "Vec2",
-            "Vec3",
-            "IVec2",
-            "IVec3",
-            "vec2",
-            "vec3",
-            "ivec2",
-            "ivec3",
-            "dot",
-            "length",
-            "distance",
-            "normalize",
-            "rgb",
-            "Color",
-            "or-else",
-            "first",
-            "last",
-            "remove-where",
-            "update-where",
-            "flatten",
-            "take",
-            "take-last",
-            "drop-last",
-            "find",
-            "find-last",
-        ],
+        "+ - * / mod < = not and or > <= >= min max clamp abs sqrt floor ceil round fract \
+         floor-int ceil-int round-int int float mix Vec2 Vec3 IVec2 IVec3 vec2 vec3 ivec2 ivec3 \
+         dot length distance normalize rgb Color or-else first last remove-where update-where \
+         flatten take take-last drop-last find find-last not= sin cos tan asin acos atan atan2 \
+         exp log pow step smoothstep fade pi tau cross angle-of limit-length unit-circle noise2 \
+         noise3 fbm luma shift-hue gradient-map paper-grain Hit project Pose Quat pose compose \
+         invert place rotate turn",
     ),
-    ("input", &["StrokeId"]),
-    ("show", &[]),
-    ("stage", &[]),
-    ("audio", &[]),
-    ("time", &["seconds", "cycle", "ShowTime", "Duration"]),
-    ("text", &[]),
-    ("sel", &[]),
-    ("scene", &[]),
-    ("media", &[]),
-    ("view", &[]),
-    ("net", &[]),
-    ("files", &[]),
-    ("ui", &[]),
-    ("cluster", &[]),
-    ("test", &[]),
+    ("input", "StrokeId"),
+    ("show", ""),
+    ("stage", ""),
+    ("audio", ""),
+    ("time", "seconds cycle ShowTime Duration Anim anim anim-at fit-anim"),
+    ("text", ""),
+    ("sel", ""),
+    ("scene", ""),
+    ("media", ""),
+    ("view", ""),
+    ("net", ""),
+    ("files", ""),
+    ("ui", ""),
+    ("cluster", ""),
+    ("test", ""),
 ];
 
 /// The built-in names that lie in no module of the library (LIB-02).
-const IN_NO_MODULE: [&str; 7] = ["now", "tick-dt", "merge", "Some", "None", "Option", "is"];
+const IN_NO_MODULE: &str = "now tick-dt merge Some None Option is";
 
 /// The built-in types and cases, which no definition hides (MOD-31).
-const BUILT_IN: [&str; 17] = [
-    "Int", "Float", "Bool", "String", "Keyword", "Unit", "Id", "List", "Fn", "Events", "Op", "Seq",
-    "Option", "Ok", "Err", "Some", "None",
-];
+const BUILT_IN: &str = "Int Float Bool String Keyword Unit Id List Fn Events Op Seq Option Ok Err Some None";
 
 /// The other names every module sees without a `use` (MOD-05): the core forms and the heads of the
 /// rewrites (kern 1.1, 1.2), what is built in (kern 1.3), and what decided text gives the library
 /// without saying in which module it lies.
-const GIVEN: [&str; 89] = [
-    "module",
-    "use",
-    "defop",
-    "defrecord",
-    "defenum",
-    "definterface",
-    "instance",
-    "defisland",
-    "derive",
-    "fn",
-    "let",
-    "do",
-    "if",
-    "match",
-    "for-each",
-    "prev",
-    "reset-when",
-    "every-when",
-    "catch",
-    "frame",
-    "try",
-    "when",
-    "hold-when",
-    "every",
-    "xfade",
-    "|>",
-    "with",
-    "entered?",
-    "pulse-every",
-    "tick-rate",
-    "send",
-    "emit",
-    "nothing",
-    "output",
-    "port",
-    "control",
-    "fired?",
-    "Control",
-    "Trigger",
-    "Pen",
-    "list",
-    "range",
-    "count",
-    "append",
-    "filter",
-    "fold",
-    "iterate",
-    "iterate-until",
-    "iterate-all",
-    "any",
-    "all",
-    "sum",
-    "mean",
-    "min-of",
-    "max-of",
-    "bounded",
-    "pool",
-    "event-id",
-    "id-of",
-    "new-id",
-    "hash",
-    "hash-float",
-    "random",
-    "random2",
-    "random3",
-    "lerp",
-    "retain",
-    "Stored",
-    "stored",
-    "Save",
-    "Keep",
-    "Moved",
-    "readback",
-    "generate",
-    "size-of",
-    "rel",
-    "vox",
-    "select",
-    "texel",
-    "sample",
-    "camera",
-    "curve",
-    "over",
-    "mesh",
-    "draw",
-    "draw-strokes",
-    "fit-curve",
-    "rgba",
-    "Result",
-];
+const GIVEN: &str =
+    "module use defop defrecord defenum definterface instance defisland derive fn let do if \
+     match for-each prev reset-when every-when catch frame try when hold-when every xfade |> \
+     with sequence wait wait-for stay repeat together entered? pulse-every tick-rate send emit \
+     nothing output port control fired? Control Trigger Pen list range count append filter fold \
+     iterate iterate-until iterate-all any all sum mean min-of max-of bounded pool event-id \
+     id-of new-id hash hash-float random random2 random3 lerp retain Stored stored Save Keep \
+     Moved readback generate pixels size-of rel vox select texel sample camera curve over mesh \
+     draw draw-strokes fit-curve rgba Result";
 
 /// The interfaces that decided text gives the library.
-const INTERFACES: [&str; 4] = ["Eq", "Ord", "Hash", "Lerp"];
+const INTERFACES: &str = "Eq Ord Hash Lerp";
 
 /// Whether a name is one of the library, so that a type, a case or an interface of the program may
 /// hide it (MOD-30).
 fn is_of_the_library(name: &str) -> bool {
     OF_THE_LIBRARY
         .iter()
-        .any(|(_, names)| names.contains(&name))
-        || INTERFACES.contains(&name)
+        .any(|(_, names)| holds(names, name))
+        || holds(INTERFACES, name)
         || name == "Result"
 }
 
 /// Whether every module sees the name without a `use` (MOD-05).
 pub(crate) fn is_given(name: &str) -> bool {
-    GIVEN.contains(&name)
+    holds(GIVEN, name)
         || is_of_the_library(name)
-        || IN_NO_MODULE.contains(&name)
-        || BUILT_IN.contains(&name)
+        || holds(IN_NO_MODULE, name)
+        || is_built_in(name)
+}
+
+/// Whether it is a built-in type or a case of one (MOD-31).
+pub(crate) fn is_built_in(name: &str) -> bool {
+    holds(BUILT_IN, name)
+}
+
+/// Whether one of the words, with a space between each two, is this name.
+fn holds(words: &str, name: &str) -> bool {
+    words.split(' ').any(|word| word == name)
 }
 
 /// Whether it is a name with a prefix: a `/` stands between two characters (MOD-20).
@@ -402,10 +276,20 @@ struct Sight<'a> {
     prefixed: HashMap<&'a str, Option<usize>>,
     /// The module of the library each prefix names, by its place in [`OF_THE_LIBRARY`].
     library: HashMap<&'a str, usize>,
+    /// The names that `:only` chooses, for each prefix of a `use` that has both (MOD-53).
+    chosen: HashMap<&'a str, Vec<&'a str>>,
     islands: HashSet<&'a str>,
-    /// A `use` names a module that does not exist (MOD-52), or what it brings is open (NR-59): so
-    /// a word may mean what the module does not see for a reason that is already reported.
+    /// A `use` names a module that does not exist (MOD-52): so a word may mean what the module does not
+    /// see for a reason that is already reported.
     unsure: bool,
+}
+
+impl Sight<'_> {
+    /// Whether the `use` with this prefix chooses the name: every one, where it has no `:only`
+    /// (MOD-53).
+    fn chooses(&self, prefix: &str, name: &str) -> bool {
+        self.chosen.get(prefix).is_none_or(|of| of.contains(&name))
+    }
 }
 
 /// A module of the program.
@@ -567,7 +451,9 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
         }
     }
     out.tops.extend(behind);
-    (out.modules.findings, out.modules.unstated) = view.findings(&program, &out.modules, &dropped);
+    let (findings, unstated) = view.findings(&program, &out.modules, &dropped);
+    out.modules.findings = findings;
+    out.modules.unstated = out.modules.unstated.or(unstated);
     Ok(out)
 }
 
@@ -600,7 +486,7 @@ fn reached<'b, 'a>(block: &'b [Module<'a>]) -> Vec<&'b Module<'a>> {
 fn in_program(module: &Module<'_>, name: &str, sort: Sort, many: bool) -> String {
     let hides = matches!(sort, Sort::Type | Sort::Case | Sort::Interface)
         && is_of_the_library(name)
-        && !BUILT_IN.contains(&name);
+        && !is_built_in(name);
     if sort == Sort::Island || !(many || hides) {
         name.to_string()
     } else {
@@ -794,7 +680,13 @@ impl<'t, 'a> View<'t, 'a> {
         }
         for used in &m.uses {
             let (only, prefix) = (used.option(":only"), used.option(":as"));
-            sight.unsure |= only.is_some() && prefix.is_some();
+            let only: Option<Vec<&str>> = only.map(|only| {
+                let names = self.tree.children(only).iter();
+                names.map(|&name| self.text(name)).collect()
+            });
+            if let (Some(only), Some(prefix)) = (&only, prefix) {
+                sight.chosen.insert(self.text(prefix), only.clone());
+            }
             for &name in &used.modules {
                 let found = || program.iter().filter(|u| u.name == Some(name));
                 let of_the_library = OF_THE_LIBRARY.iter().position(|of| of.0 == name);
@@ -812,10 +704,6 @@ impl<'t, 'a> View<'t, 'a> {
                     }
                     continue;
                 }
-                let only: Option<Vec<&str>> = only.map(|only| {
-                    let names = self.tree.children(only).iter();
-                    names.map(|&name| self.text(name)).collect()
-                });
                 for u in found() {
                     for of in u.all_public() {
                         if only.as_ref().is_some_and(|only| !only.contains(&of.name)) {
@@ -1036,7 +924,7 @@ impl<'t, 'a> View<'t, 'a> {
                 if used.modules.len() != 1 && with_options {
                     at("E-MODUL-02", used.node);
                 }
-                // MOD-09, silent where what the module sees is unsure (MOD-52, NR-59).
+                // MOD-09, silent where what the module sees is unsure (MOD-52).
                 if let (&[name], false) = (used.modules.as_slice(), modules.is_unsure(number))
                     && let Some(u) = program.iter().find(|u| u.name == Some(name))
                     && let Some(only) = used.option(":only")
@@ -1170,6 +1058,9 @@ impl<'a> Within<'_, '_, 'a> {
         }
         if is_prefixed(word) {
             let (prefix, name) = word.split_once('/').expect("it has a prefix");
+            if !sight.chooses(prefix, name) {
+                return (word.into(), hidden);
+            }
             if let Some(&library) = sight.library.get(prefix) {
                 return of_the_library(word, name, library);
             }
@@ -1230,6 +1121,10 @@ impl<'a> Within<'_, '_, 'a> {
         let module = self.sight.prefixed.get(prefix).copied().flatten();
         let module = module.and_then(|m| self.program.iter().find(|u| u.index == m));
         if module.is_some_and(|u| u.public(name) == Some(Sort::Island)) {
+            if !self.sight.chooses(prefix, name) {
+                // MOD-53: the model takes the island all the same.
+                out.modules.unstated = Some(part::FAULT);
+            }
             out.words.insert(node, name.to_string());
         } else {
             let mark = Unseen {
@@ -1273,13 +1168,13 @@ impl<'a> Within<'_, '_, 'a> {
 /// A name with the prefix of a module of the library (MOD-21, MOD-23): the name, where that module
 /// holds it; a name that another holds, or none, it does not see.
 fn of_the_library<'a>(word: &'a str, name: &'a str, library: usize) -> (Cow<'a, str>, Option<Why>) {
-    if OF_THE_LIBRARY[library].1.contains(&name) {
+    if holds(OF_THE_LIBRARY[library].1, name) {
         return (name.into(), None);
     }
-    let lies_elsewhere = IN_NO_MODULE.contains(&name)
+    let lies_elsewhere = holds(IN_NO_MODULE, name)
         || OF_THE_LIBRARY
             .iter()
-            .any(|(_, names)| names.contains(&name));
+            .any(|(_, names)| holds(names, name));
     let why = if lies_elsewhere {
         Why::Hidden
     } else {

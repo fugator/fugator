@@ -11,19 +11,15 @@ use crate::part;
 impl Walk<'_, '_> {
     /// `(module …)` or `(use …)` where the walk meets it: a definition, which `module.rs` has read
     /// (MOD-51), and nowhere else than on the top level (MOD-42).
-    pub(super) fn module_form(&mut self, node: usize, children: &[usize]) {
-        let says = |word| children.iter().any(|&k| self.leaf(k) == Some(word));
-        if says("use") && says(":only") && says(":as") {
-            self.open(module::ONLY_AND_AS);
-        }
+    pub(super) fn module_form(&mut self, node: usize) {
         if self.tree.tops().binary_search(&node).is_err() {
             return self.broken(node, "E-FORM-04", &[], Context::default());
         }
         self.out.roles[node] = Role::Definition;
     }
 
-    /// Whether the `use` of a module that does not exist, or one whose names NR-59 asks for, may
-    /// bring a name to this node: then that the name is unknown is no finding (MOD-52).
+    /// Whether the `use` of a module that does not exist may bring a name to this node: then that the
+    /// name is unknown is no finding (MOD-52).
     pub(super) fn may_be_brought(&self, node: usize) -> bool {
         let top = top_of(self.tree, node);
         self.modules.is_unsure(self.modules.of(self.tree, top))

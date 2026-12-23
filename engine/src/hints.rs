@@ -122,14 +122,27 @@ impl<'s, 'a> Program<'s, 'a> {
             }
         }
         for (call, role) in self.scoped.roles.iter().enumerate() {
-            if let Role::Call { defop, args, .. } = role
-                && args.iter().enumerate().any(|(param, &arg)| {
-                    is_reading(arg) && self.calls_elsewhere(*defop, param, reading.context)
+            if let Role::Call { defop, .. } = *role
+                && self.passed(call, defop).any(|(param, arg)| {
+                    is_reading(arg) && self.calls_elsewhere(defop, param, reading.context)
                 })
             {
                 found.push(call);
             }
         }
+    }
+
+    /// The arguments of a call, each with the number of the parameter it goes to, also where they do not fit
+    /// the parameters: then one that goes to none is left out.
+    fn passed(&self, call: usize, defop: usize) -> impl Iterator<Item = (usize, usize)> {
+        let defop = &self.scoped.defops[defop];
+        let args = &self.tree.children(call)[1..];
+        let (first, rest) = args.split_at(args.len().min(defop.positional()));
+        let named = rest.chunks_exact(2).filter_map(|pair| {
+            let param = defop.number_of(self.tree.keyword(pair[0])?)?;
+            Some((param, pair[1]))
+        });
+        first.iter().copied().enumerate().chain(named)
     }
 
     fn of_a_name(&self, of: usize, binding: usize, reading: &Reading<'_>, found: &mut Vec<usize>) {
@@ -138,7 +151,8 @@ impl<'s, 'a> Program<'s, 'a> {
     }
 
     /// Whether this `defop` calls its parameter in another context than its body, through the names that a `let`
-    /// binds to it and the `defop` it passes it on to; what else gets it counts as calling it there (FN-23, FN-24).
+    /// binds to it and the `defop` it passes it on to; what else gets it counts as calling it there (FN-23,
+    /// FN-24), and so does a call with no parameter for it.
     fn calls_elsewhere(&self, defop: usize, param: usize, contexts: &[Option<usize>]) -> bool {
         let mut left = vec![(defop, param, false)];
         let mut seen = HashSet::new();
@@ -166,10 +180,10 @@ impl<'s, 'a> Program<'s, 'a> {
                     }
                     let call = self.tree.parent(place);
                     let given = call.and_then(|call| match &self.scoped.roles[call] {
-                        Role::Call { defop, args, .. } => {
-                            let param = args.iter().position(|&arg| arg == place)?;
-                            let is_a_defop = self.scoped.defops[*defop].method.is_none();
-                            is_a_defop.then_some((call, *defop, param))
+                        Role::Call { defop, .. } if self.scoped.defops[*defop].method.is_none() => {
+                            let mut passed = self.passed(call, *defop);
+                            let (param, _) = passed.find(|&(_, arg)| arg == place)?;
+                            Some((call, *defop, param))
                         }
                         _ => None,
                     });

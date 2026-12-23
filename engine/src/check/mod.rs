@@ -66,6 +66,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::Finding;
 use crate::leaf::{self, Kind};
 use crate::library::Vector;
+use crate::part::FAULT;
 use crate::port::Element;
 use crate::read::{Item, Tree};
 use crate::scope::{Declared, Fit, Given, Kinds, Role, Scoped};
@@ -556,6 +557,12 @@ impl<'t, 'a> Checker<'t, 'a> {
                 parts
             }
             Role::Case { parts, .. } => parts.clone(),
+            // The name of an `output` is no expression.
+            Role::Act => {
+                let first = if self.tree.head(id) == Some("output") { 2 } else { 1 };
+                let children = self.tree.children(id);
+                children.get(first..).unwrap_or_default().to_vec()
+            }
             Role::With { record, values, .. } => {
                 let mut parts = vec![*record];
                 parts.extend(values.iter().map(|&(_, value)| value));
@@ -629,7 +636,10 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Bare {
                 is_a_hole: true, ..
             } => ANY,
-            Role::Bare { defop, .. } => self.bare(id, *defop),
+            Role::Bare { defop, .. } => {
+                let of = self.bare(id, *defop);
+                self.fields(id, of)
+            }
             Role::BareBuilder => {
                 self.report("E-AUFRUF-02", self.line(id)); // REC-16
                 ANY
@@ -1022,6 +1032,8 @@ impl<'t, 'a> Checker<'t, 'a> {
                 INT if text.parse::<i32>().is_err() => {
                     self.report("E-TYP-09", self.line(id)); // NUM-19
                 }
+                // Among the sides of a `vox` the model does not look (#471).
+                ANY if text.parse::<i32>().is_err() => self.leave_open(FAULT),
                 _ => {}
             }
         }

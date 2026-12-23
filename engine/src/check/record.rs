@@ -2,7 +2,7 @@
 
 use super::types::{ANY, Name, Type};
 use super::{Checker, MISFIT};
-use crate::scope::{Declared, Parts};
+use crate::scope::{Declared, KEYWORD_AS_VALUE, Parts};
 
 impl<'t> Checker<'t, '_> {
     /// The types of the fields of a record.
@@ -117,6 +117,11 @@ impl<'t> Checker<'t, '_> {
             return;
         }
         for ((field, got), &(_, value)) in numbers.into_iter().zip(given).zip(values) {
+            let fits = matches!(fields[field], Declared::Keyword | Declared::Untyped);
+            if self.tree.keyword(value).is_some() && !fits {
+                self.unstated.get_or_insert(KEYWORD_AS_VALUE);
+                continue;
+            }
             let want = self.declared(&fields[field]);
             self.expect(want, got, value, MISFIT);
         }

@@ -99,7 +99,7 @@ pub(crate) use defop::{Declared, Defop, Fit};
 pub(crate) use interface::{Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::SIGNATURES as RASTER_SIGNATURES;
-pub(crate) use record::{Defined, Equality, Parts};
+pub(crate) use record::{Defined, Equality, KEYWORD_AS_VALUE, Parts};
 pub(crate) use shown::{Dimensions, Texel};
 pub(crate) use source::declared_name;
 
@@ -505,8 +505,8 @@ pub(crate) enum Target {
     Name(usize),
     /// Any other expression: the cell is at the place of the `prev` (PREV-02).
     Expression(usize),
-    /// The leaf at this node: `_`, or a name that no form of the program binds. Whose cell it is, nobody
-    /// says.
+    /// The leaf at this node: `_`, a field path without a name before its first point, or a name that no form
+    /// of the program binds. Whose cell it is, nobody says.
     Unsaid(usize),
 }
 
@@ -627,6 +627,9 @@ pub(crate) struct Scoped {
     /// Where something goes to the GPU: what stands as the delegate in a `generate`, the body of a `for-each`
     /// and each call that lifts an operator.
     pub(crate) goes_to_the_gpu: HashSet<usize>,
+    /// Each `prev` that looks back at a name that no form of the program binds: its cell belongs to nothing
+    /// here.
+    pub(crate) unbound: HashSet<usize>,
     /// For each `readback` with a `:scale`, the number behind it.
     pub(crate) scales: HashMap<usize, usize>,
     /// For each `prev` with a `:resize`, what stands behind it.
@@ -712,9 +715,10 @@ impl Scoped {
     /// Whether something in the node, or it itself, is like a hole (FIND-03, FIND-12): then nothing can be
     /// missing in it.
     pub(crate) fn is_incomplete(&self, tree: &Tree<'_>, node: usize) -> bool {
-        (node..self.ends[node]).any(|k| {
-            let is_a_hole = |name: &str| self.holes.contains(name.split('.').next().unwrap_or(""));
-            matches!(self.roles[k], Role::Apart(_)) || tree.leaf(k).is_some_and(is_a_hole)
+        let is_a_hole = |name: &str| self.holes.contains(name.split('.').next().unwrap_or(""));
+        (node..self.ends[node]).any(|k| match tree.leaf(k) {
+            Some(name) => is_a_hole(name),
+            None => matches!(self.roles[k], Role::Apart(_)),
         })
     }
 
@@ -965,7 +969,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         }
         match head {
-            "module" | "use" => self.module_form(node, children),
+            "module" | "use" => self.module_form(node),
             // A chain that is written as DEFOP-31 shows it stands written out already, so this one is not.
             "|>" => self.broken_chain(node, children, context),
             "defop" | "defrecord" | "defenum" | "definterface" | "instance" | "derive" => {
@@ -1143,6 +1147,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 goes_to_the_gpu: HashSet::new(),
                 scales: HashMap::new(),
                 resizes: HashMap::new(),
+                unbound: HashSet::new(),
                 types: Vec::new(),
                 equalities: Vec::new(),
                 binds_values: false,

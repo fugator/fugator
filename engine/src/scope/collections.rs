@@ -253,7 +253,13 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// `(pool T :capacity n :init f :domain d :overflow o)` (COLL-14).
     fn pool(&mut self, node: usize, given: &[usize], parts: Option<Parts>, context: Context) {
-        let written = given.first().copied().filter(|&k| self.is_a_type(k));
+        // The first argument, and only at the head of the pool is it its type.
+        let first = match &parts {
+            Some((args, _)) => args.first().copied(),
+            None => given.iter().copied().find(|&k| self.keyword(k).is_none()),
+        };
+        let unread = first.filter(|&k| self.is_a_type(k));
+        let written = unread.filter(|&k| k == given[0]);
         let of = written.map(|written| self.type_written(written));
         let option = |word: &str| {
             let (_, options) = parts.as_ref()?;
@@ -279,8 +285,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 written,
                 on_the_gpu,
             };
-            let rest = &given[usize::from(written.is_some())..];
-            let rest = rest.iter().copied().filter(|&k| self.keyword(k).is_none());
+            let rest = given.iter().copied();
+            let rest = rest.filter(|&k| Some(k) != unread && self.keyword(k).is_none());
             let rest: Vec<usize> = rest.collect();
             self.out.roles[node] = Role::Miscalled {
                 args: rest.clone(),

@@ -10,6 +10,7 @@ use crate::Size;
 use crate::effect::head_of;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
+use crate::part::FAULT;
 use crate::reading::{Edge, Filter, Reading};
 
 /// The box of the model for other arguments and options than the forms take, and for what no rule says of the
@@ -150,8 +151,9 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// RASTER-22, RASTER-26, RASTER-79: rasters that are lifted together and whose sizes the text shows to
     /// differ, by their dimensions or by a number. A number that no `Float` holds is none (NUM-10):
-    /// what differs from it no rule says, and the model looks no further, first at the operators,
-    /// then at `select`, then at the calls of a `defop`.
+    /// what differs from it no rule says, and there the model reports no error of the program any more,
+    /// which FIND-01 excludes. It comes to the operators first, then to `select`, then to the calls of a
+    /// `defop`.
     fn sizes_that_differ(&mut self) {
         let mut sites: Vec<(u8, usize)> = Vec::new();
         for (id, role) in self.out.roles.iter().enumerate() {
@@ -177,7 +179,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             let differ = dimensions.any(|of| Some(of) != first)
                 || match self.differ(sizes) {
                     Ok(differ) => differ,
-                    Err(NoFloat) => break,
+                    Err(NoFloat) => return self.unstated(FAULT),
                 };
             if differ {
                 each.push(id);

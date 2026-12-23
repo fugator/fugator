@@ -179,11 +179,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     delay: None,
                     ..
                 } => self.out.bindings[self.out.uses[*used].binding].form() + 1,
-                Role::Prev {
-                    target: Target::Unsaid(target),
-                    delay: None,
-                    ..
-                } if self.may_be_a_name(*target) => 0,
+                Role::Prev { .. } if self.out.unbound.contains(&id) => 0,
                 Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. } => usize::MAX,
                 role if role.cells() > 0 => usize::MAX,
                 Role::Call { defop, .. } | Role::Bare { defop, .. } => {
@@ -227,6 +223,7 @@ impl Scoped {
                 cell: Some(self.bindings[self.uses[*used].binding].form()),
                 other: false,
             },
+            Role::Prev { .. } if self.unbound.contains(&node) => StateAt::default(),
             Role::Prev { .. } => StateAt {
                 cell: Some(node),
                 other: false,

@@ -222,7 +222,8 @@ pub(super) struct Following<'c, 'a> {
     nested: usize,
     /// It takes too much to follow them all.
     is_large: bool,
-    /// Something in which the model follows no `Seq`, although a rule says that one arrives.
+    /// Something in which the model follows no `Seq`, although a rule says that one arrives, or one that arrives
+    /// by no rule.
     has_a_fault: bool,
 }
 
@@ -321,7 +322,9 @@ impl<'c, 'a> Following<'c, 'a> {
                 for default in of.defaults.iter().flatten() {
                     self.follow(*default, names, way);
                 }
-                self.each(&of.body, names, way);
+                let given = self.each(&of.body, names, way);
+                // A function that is one of its expressions runs where it is called. The model calls it here, too.
+                self.has_a_fault |= given.iter().any(|of| !of.functions.is_empty());
                 Shape::of(Is::NONE)
             }
             Role::ForEach { .. } => self.elements(node, names, way),

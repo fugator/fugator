@@ -98,12 +98,12 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn leave_prev(&mut self, id: usize, target: Target, start: Option<usize>) -> Type {
-        let Some(start) = start else {
-            return ANY;
-        };
         let target = match target {
             Target::Name(used) => self.scoped.uses[used].node,
             Target::Expression(node) | Target::Unsaid(node) => node,
+        };
+        let Some(start) = start else {
+            return self.apart(&[target]);
         };
         let cell = self.begun.remove(&id).unwrap_or(ANY);
         let written = self.typ(target);

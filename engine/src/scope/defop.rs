@@ -246,7 +246,7 @@ impl Defop {
     }
 
     /// The parameter that this keyword names.
-    fn number_of(&self, word: &str) -> Option<usize> {
+    pub(crate) fn number_of(&self, word: &str) -> Option<usize> {
         let named = self.named.iter().position(|name| name == word)?;
         Some(self.positional() + named)
     }

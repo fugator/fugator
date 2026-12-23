@@ -27,12 +27,6 @@ pub(super) enum Meaning {
     Hole(Option<usize>),
 }
 
-/// The names of the built-in types and cases that no type and no case of a program has (MOD-31).
-const BUILT_IN: [&str; 17] = [
-    "Int", "Float", "Bool", "String", "Keyword", "Unit", "Id", "List", "Fn", "Events", "Op", "Seq",
-    "Option", "Ok", "Err", "Some", "None",
-];
-
 /// What a form defines.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Sort {
@@ -213,7 +207,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             let name = self.leaf(of.name).expect("a name");
             let meaning = match self.out.roles[of.node] {
-                Role::Defop(k) if holes.contains(name) => Meaning::Hole(Some(k)),
+                // Nor can it where the model does not know an option of it (box `options`).
+                Role::Defop(k) if holes.contains(name) || !self.out.defops[k].is_typed => {
+                    Meaning::Hole(Some(k))
+                }
                 Role::Defop(k) => Meaning::Operator(k),
                 _ => Meaning::Hole(None),
             };
@@ -390,7 +387,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             for _ in found.into_iter().filter(|&is| is) {
                 self.found("E-NAME-02", of.line);
             }
-            if BUILT_IN.contains(&module::written(of.text)) {
+            if module::is_built_in(module::written(of.text)) {
                 self.found("E-NAME-02", of.line);
             }
         }

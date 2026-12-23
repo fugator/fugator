@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::effect::Place;
 use super::names::circles;
-use super::{Context, Defop, Role, Scoped, Target, Walk, name_before};
+use super::{Context, Defop, Role, Scoped, Target, Walk};
 
 /// The reason to stop where there would be more findings than the engine counts: each place has its own
 /// (PURE-09), so their number can grow with the square of the depth.
@@ -77,12 +77,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let after = Some(form + 1);
                 [around(&self.starts, after), around(&self.fns, after)]
             }
+            Role::Prev { .. } if self.out.unbound.contains(&node) => [0, 0],
             // Whose cell it is, nobody says; behind `:key` none may be (COLL-58).
             Role::Prev {
-                target: Target::Unsaid(target),
+                target: Target::Unsaid(_),
                 delay: None,
                 ..
-            } => [0, if self.may_be_a_name(target) { 0 } else { self.keys }],
+            } => [0, self.keys],
             _ => [self.starts.len(), self.fns.len()],
         };
         let [starts, fns] = [&self.starts, &self.fns].map(|of| around(of, context.through));
@@ -99,11 +100,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             },
             is_in_a_fn: self.fns.len() > self.keys,
         });
-    }
-
-    /// Whether a leaf that a `prev` looks back at is a name, or a field path that begins with one.
-    pub(super) fn may_be_a_name(&self, leaf: usize) -> bool {
-        self.leaf(leaf).is_some_and(|text| name_before(text).is_some())
     }
 
     /// Where the walk stands at this node, for the findings on effects.

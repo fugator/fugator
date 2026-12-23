@@ -35,6 +35,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         if matches!(looked, Target::Expression(_)) {
             self.found("W-ZUSTAND-03", self.line(node));
         }
+        if let Target::Unsaid(leaf) = looked
+            && self.leaf(leaf).and_then(name_before).is_some()
+        {
+            self.out.unbound.insert(node);
+        }
         self.out.roles[node] = Role::Prev {
             target: looked,
             start,
