@@ -292,11 +292,15 @@ def bodies_between(start, node, facts):
     return found
 
 
+def tick_names(facts):
+    return [u for u in facts.uses if u.binding is None and u.name in ('tick-dt', 'tick-rate')]
+
+
 def time_where_it_stands(part, facts, pure, seen=()):
     """The way to a tick-dt or tick-rate that this fn or defop reads where it stands, as a text; None if it reads none.
     pure holds the calls of an operator without state (DEFOP-19)."""
-    for u in facts.uses:
-        if u.binding is None and u.name in ('tick-dt', 'tick-rate') and lies_in(u.path, part.path) and not bodies_between(part, u, facts):
+    for u in tick_names(facts):
+        if lies_in(u.path, part.path) and not bodies_between(part, u, facts):
             return f'{u.name} in Zeile {u.line}'
     for call, callee in operator_calls(facts):
         if lies_in(call.path, part.path) and not bodies_between(part, call, facts) and id(call) in pure and id(callee) not in seen:
@@ -308,7 +312,7 @@ def time_where_it_stands(part, facts, pure, seen=()):
 
 @rule('FN-19')
 def hint_for_time(facts):
-    if not any(u.binding is None and u.name in ('tick-dt', 'tick-rate') for u in facts.uses):
+    if not tick_names(facts):
         return
     pure = {id(call) for call, cell, read in derived(facts) if cell is None}
     of_whom = lambda f: (f.line, f.text.split(' liest ')[0])     # the call, and the function the hint is about

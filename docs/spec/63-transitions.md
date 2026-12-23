@@ -322,15 +322,29 @@ Steht in einem Zweig ein Raster neben einem Wert, dessen Typ der Prüfer dazu ni
 
 Zwei Fallen eines Cues zeigt `check` mit einem Hinweis: wo die Bedingung eines `every-when` im Körper eines `reset-when` Zustand dieses Körpers liest ([[RESET-05]]), und wo die Bedingung eines `reset-when` im Körper eines `every-when` einen Namen von außerhalb dieses Körpers liest ([[EVERY-15]]). Beides gilt auch für die Umschreibungen: für `(every n k)`, dessen Bedingung `(pulse-every n)` zählt ([[EVERY-14]]), und für einen Zweig unter `:inactive :reset`, der für `(reset-when (entered?) k)` steht ([[FADE-25]]). Den Code trägt dieses Kapitel, weil er dafür den Aufrufen eines `defop` und einer Funktion folgt und die Zweige eines `xfade` kennt.
 
-Zum Körper gehören die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest, mit den Namen, die sie binden (`reached` in [[52-defop]]). Was eine Bedingung liest, sucht der Prüfer an ihrem Text und folgt jedem Namen, der im Körper gebunden ist, zu seinem Wert: zum Ausdruck seines `let`, zu dem Wert, den sein Muster trifft, zur Sammlung seines `for-each` und, für einen Parameter, zu dem, was jeder Aufruf im Körper ihm gibt. Einer Funktion folgt er zu ihren Aufrufen über die Namen, an die sie gebunden ist, über die Parameter, denen sie übergeben wird, und über das `let` oder `do`, die Funktion und den `defop`, deren Ergebnis sie ist; als `:key` eines `retain` ruft `retain` sie mit jedem Element auf ([[FADE-42]]). Zum Körper gehört auch jede Funktion, die er so aufruft, mit dem, was sie erreicht. Geht eine Funktion des Programms anders zu ihrem Aufruf, etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek, und stehen im Programm ein `every-when` und ein Reset, hält das Modell an (Kasten `fn-flow`). Der Name eines `defop` liest nichts; was er an seinen Parametern liest, steht in den Argumenten seines Aufrufs.
+Zum Körper gehören die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest, mit den Namen, die sie binden (`reached` in [[52-defop]]). Was eine Bedingung liest, sucht der Prüfer an ihrem Text und folgt jedem Namen, der im Körper gebunden ist, zu seinem Wert: zum Ausdruck seines `let`, zu dem Wert, den sein Muster trifft, zur Sammlung seines `for-each` und, für einen Parameter, zu dem, was jeder Aufruf im Körper ihm gibt. Einer Funktion folgt er zu ihren Aufrufen über die Namen, an die sie gebunden ist, über die Parameter, denen sie übergeben wird, und über das `let` oder `do`, die Funktion und den `defop`, deren Ergebnis sie ist; als `:key` eines `retain` ruft `retain` sie mit jedem Element auf ([[FADE-42]]). Zum Körper gehört auch jede Funktion, die er so aufruft, mit dem, was sie erreicht. Geht eine Funktion des Programms anders zu ihrem Aufruf, etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek, und stehen im Programm ein `every-when` und ein Reset, hält das Modell an (Kasten `fn-flow`). Was eine Stufe einer Kette bekommt, macht alles, was vor ihr steht ([[DEFOP-31]]). Der Name eines `defop`, eines Records, eines Falls oder einer Methode liest nichts; was ein `defop` an seinen Parametern liest, steht in den Argumenten seines Aufrufs.
 
 ```python
 def node_at(path, facts):
-    """The node at this path of the program."""
+    """The node at this path of the program; a stage of a chain as it is read, with what the chain puts in (DEFOP-31)."""
     node = facts.top[path[0]]
     for k in path[1:]:
         node = node.items[k]
-    return node
+    return next((stage for chain, whole in facts.notes.get('pipes', []) for stage in stages(whole, chain) if stage.path == path), node)
+
+
+def stages(whole, chain):
+    """The stages of a chain written out, from the last to the first: each calls with the one before as its first argument,
+    or runs over it, where it is a for-each (piped)."""
+    for _ in chain.items[2:]:
+        yield whole
+        whole = next(e for e in whole.items[1:] + getattr(whole.items[1], 'items', ()) if e.path[:-1] == chain.path)
+
+
+def makes(path, facts):
+    """The places whose text makes the value here: the place itself, and for a stage of a chain also what stands before it."""
+    chain = any(node.path == path[:-1] for node, whole in facts.notes.get('pipes', []))
+    return [path[:-1] + (k,) for k in range(1, path[-1] + 1)] if chain else [path]
 
 
 def let_binding(path, facts):
@@ -430,20 +444,25 @@ def value_places(b, inside, facts):
     return [node_at(b.place[:-1], facts).items[1].path]    # a pattern of a match or an xfade: the value it matches
 
 
+def names_definition(b, facts):
+    """Is this the name of a defop, a record, a case or a method? Such a name reads nothing."""
+    return b.index is None or text_of(node_at(b.place, facts).items[0]) in ('defenum', 'definterface')
+
+
 def read_by(places, inside, facts):
     """What an expression at these places reads: the places whose values it reads, itself or through names bound in these
     parts, and the uses there of names bound elsewhere."""
-    defined = [own for node, own in facts.notes.get('defops', [])]
-    todo, seen, outer = list(places), list(places), []
+    todo = [q for p in places for q in makes(p, facts)]
+    seen, outer = list(todo), []
     while todo:
         p = todo.pop()
         for u in facts.uses:
-            if not lies_in(u.path, p) or u.binding is None or u.binding in defined:
+            if not lies_in(u.path, p) or u.binding is None or names_definition(u.binding, facts):
                 continue
             if not any(lies_in(u.binding.place, i) for i in inside):
                 outer.append(u)
             elif not u.in_prev:                          # prev reads the cell of the name, not its value
-                for more in value_places(u.binding, inside, facts):
+                for more in [q for place in value_places(u.binding, inside, facts) for q in makes(place, facts)]:
                     if more not in seen:
                         seen.append(more)
                         todo.append(more)
@@ -705,6 +724,55 @@ Ebenso in einer Kette: Eine Stufe bekommt zuerst, was die Kette ihr gibt ([[DEFO
 (let [t (+ (prev t 0) 1)
       g (fn [c k] (reset-when c k))]
   (every-when true (|> (= t 2) (g 1))))
+```
+
+Was die Kette einer Stufe gibt, macht alles, was davor steht. `x` bekommt in `f` den Wert von `(+ 1)`, und in ihn geht der Zustand von `every` ein; `f` steht im Körper des Resets aus Zeile 3. Der Hinweis steht am `every-when` in Zeile 2 und an dem, für das `every` steht, in Zeile 3:
+
+```fuga finding=W-HINWEIS-13@2,W-HINWEIS-13@3 value=1,1,1,1
+(defop f [(x Int)] -> Int
+  (every-when (= x 2) 1))
+(reset-when true (|> (every 2 1) (+ 1) (f)))
+```
+
+Ein `for-each` als Stufe läuft über den Wert der Kette; `x` kommt aus `[t]`:
+
+```fuga finding=W-HINWEIS-14@4 value=1,1,1,1
+(let [t (+ (prev t 0) 1)]
+  (every-when true
+    (count (|> [t]
+               (for-each [x] (reset-when (= x 2) 1))))))
+```
+
+Ebenso `retain`, dessen `:key` seine Elemente bekommt:
+
+```fuga finding=W-HINWEIS-14@4
+(let [t (+ (prev t 0) 1)]
+  (every-when true
+    (|> [t]
+        (retain :key (fn [x] (reset-when (= x 2) x)) :for 1.0))))
+```
+
+Der Name eines Falls, eines Records oder einer Methode ist kein Name, dessen Wert die Bedingung liest; hier hängt sie an nichts von außerhalb:
+
+```fuga clean value=1,1,1,1
+(defenum Stufe (Hoch (n Int)) (Tief))
+(every-when true
+  (reset-when (match (Hoch 2) ((Hoch n) (= n 2)) ((Tief) false))
+    1))
+```
+
+```fuga clean value=1,1,1,1
+(defrecord Punkt (a Int))
+(every-when true
+  (let [p (Punkt :a 2)]
+    (reset-when (= p.a 2) 1)))
+```
+
+```fuga clean value=1,1,1,1
+(definterface Hell [t] (hell [(x t)] -> Int))
+(instance Hell Int (hell [x] (+ x 1)))
+(every-when true
+  (reset-when (= (hell 1) 2) 1))
 ```
 
 Einem Namen folgt der Prüfer nur einmal, auch wo ein Operator sich selbst aufruft; der Lauf hält dann an `depth` an:

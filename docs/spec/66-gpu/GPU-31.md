@@ -45,9 +45,9 @@ So auch `abdunkeln` aus [[ENTER-05]], wenn es ein Raster bekommt; das zeigt die 
 @rule('GPU-31')
 def lifted_state(facts):
     for call, defop in operator_calls(facts):
-        given = [shown(a, facts) for a in call.items[1:]]
-        if {0, 2, 3} & set(given) and in_body(defop, state_places(facts), facts):
-            if {2, 3} & set(given):
+        dims = widest([shown(a, facts) for a in call.items[1:]])
+        if dims is not None and in_body(defop, state_places(facts), facts):
+            if dims:
                 yield Finding('E-LIFT-02', call.line, 'ein Operator mit Zustand wird nicht geliftet; prev auf dem Raster')
             else:
                 leave_open(facts, 'raster-signatures', f'ein Operator mit Zustand bekommt in Zeile {call.line} einen Wert auf der GPU')
