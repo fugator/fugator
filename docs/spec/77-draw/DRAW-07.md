@@ -37,6 +37,13 @@ Ein Record ohne ein Feld `pos`, auch mit einem Feld vom Typ `Vec2` unter anderem
 1
 ```
 
+Oder mit einem Feld `pos`, das eine Kurve ist, auch eine des Records selbst:
+
+```fuga finding=E-ZEICHNEN-01@1
+(defrecord P (pos (Curve P)))
+1
+```
+
 Mit dem Feld `pos` ist derselbe Record ein Eckpunkt ([[DRAW-06]]):
 
 ```fuga clean value=1

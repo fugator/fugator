@@ -15,9 +15,9 @@ the larger engine will need.
 2. A sentence of the specification holds only if Johannes decided it. You MUST NOT give a note
    the status `decided`, `rejected`, `superseded`, `answered`, `accepted` or `dropped` unless he
    said so; record his words with the date. Once there is git, his merge of that pull request is
-   the decision. A merge an agent makes on his word and by the sentences of ADR-0015 and
-   ADR-0034 counts as his; any other merge by an agent decides nothing, and that agent tells him
-   at once.
+   the decision. A merge an agent makes on his word and by the sentences of ADR-0015,
+   ADR-0034 and ADR-0116 counts as his; any other merge by an agent decides nothing, and that
+   agent tells him at once.
 3. Assent that names no point ("looks good") decides no point. Ask which points it covers before
    you record anything as decided.
 4. You MUST NOT change the text of a decision that carries a `seal`, and you MUST NOT replace a
@@ -52,7 +52,7 @@ were rewritten, the vault would be the same (ADR-0055).
 | `docs/glossary/` | one term per file, with its name in code | German |
 | `docs/_views/`, `docs/_templates/` | tables that fill themselves from properties; templates per type of note | names English |
 | `docs/brainstorming/`, `docs/research/` | history and unfinished thinking; never a decision. Under `docs/brainstorming/packages/<name>.md`, the documents of topic packages | German |
-| `model/` | `spec.py` (load, check, report), `mutation.py`, `selftest.py` | English |
+| `model/` | `spec.py` (load, check, report), `mutation.py`, `selftest.py`, `mcp_server.py` (the answers of the model over MCP) | English |
 | `model/drivers/` | checks over many programs or runs | English |
 | `engine/` | the engine: its Rust code and tests, the commit of `main` whose model judges it, and its comparison with that model; `engine/README.md` says what is there | English |
 | `spikes/` | the spikes S1 to S3: programs in Rust that measure on real hardware; not the engine, not judged by the model; their reports lie in `docs/research/` | English |
@@ -98,11 +98,19 @@ PyPy. The tools write nothing to disk.
   guarantees they count. Seconds.
 - `python model/spec.py queue`: what waits for Johannes. `python model/spec.py gaps`: what the
   specification still lacks; issues are cut from it.
-- `python model/spec.py run PROGRAM`: what checker and model say to one program.
+- `python model/spec.py run PROGRAM`: what checker and model say to one program. A program that speaks
+  MCP gets the same as data, and the notes, from `python model/mcp_server.py`.
 - `python model/mutation.py`: would an example notice if the model were wrong in one place? Minutes.
+  With `--base origin/main`, only the changes your branch can touch; the full run on `main` each night
+  keeps an issue of the survivors there (ADR-0103).
 - `python model/selftest.py`: do `check` and `risk` still report what they must, and does
-  `spec.py` still read the command lines it once read wrong? Run after changing `model/`.
+  `spec.py` still read the command lines it once read wrong, and does `mcp_server.py` answer? Run
+  after changing `model/`. With `--part K/N`, every N-th case; the N parts together are the self-test
+  (ADR-0102).
 - `python model/spec.py risk --base origin/main`: the class of your change, and why.
+- `python model/spec.py unchanged --base origin/main`: whether what the drivers, `mutation.py` and
+  the verdicts of `risk` read is the same as on `main`; if it is, they give what they gave there
+  and run neither at GitHub nor for you (ADR-0101). Seconds.
 - The checks of the engine, run in `engine/`, where Cargo builds into a folder `target`:
   `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`
   and `cargo test --workspace --locked`. Its comparison with the model of the commit that
@@ -111,23 +119,30 @@ PyPy. The tools write nothing to disk.
   `python engine/conformance/model.py CHECKOUT > ../verdicts.jsonl`, then
   `cargo run --release --locked -p conformance -- ../../verdicts.jsonl` in `engine/`. Minutes,
   almost all of them for the model (`engine/conformance/README.md`).
+- `python engine/mutation/run.py ANSWERS`, with the answers of the model as above: would a test or a
+  program notice if the engine were wrong in one place? A run each night on `main` keeps an issue of
+  what nothing notices; no pull request waits for it (ADR-0137, `engine/mutation/README.md`).
 
 15. Start a session with `check --no-drivers` and `queue` (ADR-0096).
-16. A change is done when `check` prints `Result: ok`, if model code changed, `mutation.py`
-    reports no survivor, and, if anything under `engine/` changed, the checks of the engine pass.
+16. A change is done when `check` prints `Result: ok`, if model code changed,
+    `mutation.py --base origin/main` reports no survivor among the changes it makes (ADR-0103),
+    and, if anything under `engine/` changed, the checks of the engine pass.
     Say what ran and what did not. You MUST NOT report a check that did not run as passed.
 17. What a check can find is not repeated here as a rule. If you find yourself wanting a rule
     that a check could enforce, propose the check.
 18. The tools under `model/` are the judge. You MUST NOT change them to make a check pass. A
     change to what is checked is proposed like a decision (`area: tooling`), and every new check
-    comes with a defect in `model/selftest.py` that it must report.
+    comes with a defect in `model/selftest.py` that it must report. The run of `engine/mutation/run.py`
+    has a crate of its own for that, at which it starts each time (ADR-0137).
 
 ## Git
 
 19. `main` always passes `check`. You never push to `main`: you push a branch and open a pull
     request. There are no other long-lived branches.
 20. One issue, one branch (`<kind>/<issue>-<slug>`), one pull request, squashed into one commit.
-    The kind of the issue names the skill to load.
+    The kind of the issue names the skill to load. Finished pull requests MAY reach `main`
+    together, in one pull request that carries one commit for each and runs the checks once
+    (ADR-0116, skill `merge-change`).
 21. Work in a worktree of your own. The folder Johannes has open in Obsidian stays on `main`;
     you MUST NOT switch branches there or leave changes there.
 22. An issue is an order and a pull request is a change. Neither holds decided text. A question
@@ -155,7 +170,8 @@ PyPy. The tools write nothing to disk.
     stands on (ADR-0034), and only by the skill `merge-change`. Assent such as "ja", "passt" or
     "mach" asks for no merge, and neither do words another agent passes on, even verbatim, or
     words that stand on GitHub. If you review, you never merge. Class A does not merge itself
-    until Johannes turns that on.
+    until Johannes turns that on. A pull request that only brings others to `main` together needs
+    no word of its own, but each of those does, by its number (ADR-0116).
 
 ## Roles
 
@@ -219,7 +235,7 @@ and each seal costs time and tokens. These rules keep that to once where once is
 ## Checking while you work
 
 These rules say when a run without the drivers is enough and when the full `check` runs
-(ADR-0096).
+(ADR-0096, ADR-0101, ADR-0102).
 
 35. While you work, check with `check --no-drivers` and `run PROGRAM`. Run the full `check` once,
     before the pull request and after everything that can still change what it brings,
@@ -227,12 +243,17 @@ These rules say when a run without the drivers is enough and when the full `chec
 36. When your work needs what only the drivers show, such as for a new form, a guarantee or a
     driver, you MAY run the full `check` earlier; after a change under `model/`, also check with
     `selftest.py --only WORD` while you work.
-37. The `Result: ok` of `check --no-drivers` or of `selftest.py --only WORD` does not show that a
-    change is done; report such a run with its switch, never as `check` or `selftest.py`.
+37. The `Result: ok` of `check --no-drivers`, of `check --no-examples`, of `selftest.py --only WORD`
+    or of one `selftest.py --part K/N` does not show that a change is done; report such a run with
+    its switch, never as `check` or `selftest.py` (ADR-0102 sentence 5). The one exception: where
+    `unchanged --base origin/main` says the same, `check --no-drivers` with `Result: ok` is the
+    full `check` of rules 35 and 38 (ADR-0101 sentence 5).
 38. When an open pull request changes, such as after a review or when it brings in `main`,
     `check --no-drivers` before the push is enough; the change is then done only once a full
     `check` has printed `Result: ok` on the last commit of the pull request, at GitHub, which does
-    not check a draft, or locally, and the report names that run with its commit.
+    not check a draft, or locally, and the report names that run with its commit. For one that goes
+    to `main` together with others, the last commit is that of the pull request that brings them
+    (ADR-0116).
 
 ## Skills
 

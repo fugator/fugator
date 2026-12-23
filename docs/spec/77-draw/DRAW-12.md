@@ -25,9 +25,10 @@ def point_on(piece, t):
     """The point of a piece at t: its Float, vector and Color fields by the formula of DRAW-09, the others from the
     anchor at its start (DRAW-13)."""
     ws = weights(t)
-    if isinstance(piece[0], Record):
-        return Record(piece[0].name, tuple((name, weighted(ws, [dict(v.fields)[name] for v in piece]) if along(value) else value)
-                                           for name, value in piece[0].fields))
+    start = piece[0]
+    if isinstance(start, Record):
+        return Record(start.name, tuple((name, weighted(ws, [dict(v.fields)[name] for v in piece]) if along(value) else value)
+                                        for name, value in start.fields))
     return weighted(ws, list(piece))
 
 

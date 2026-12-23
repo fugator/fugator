@@ -52,9 +52,17 @@ Ein Zahlliteral vom Typ `Float`, das ab der Mitte zwischen der größten Zahl in
 (if false 340282356779733661637539395458142568448.0 0.0)
 ```
 
+```fuga clean open=non-finite
+(if true 1.0 340282356779733661637539395458142568448)
+```
+
+```fuga clean open=non-finite
+(if false (+ 340282356779733661637539395458142568448 0.0) 0.0)
+```
+
 ## Modell
 
-Gerundet wird mit ganzen Zahlen, genau und langsam: `nearest` sucht das Bitmuster, dessen Wert ([[NUM-02]]) dem genauen Wert am nächsten liegt. Der Prüfer sieht sich jedes Literal an, das er liest, in jedem Zweig.
+Gerundet wird mit ganzen Zahlen, genau und langsam: `nearest` sucht das Bitmuster, dessen Wert ([[NUM-02]]) dem genauen Wert am nächsten liegt. Der Prüfer sieht sich jedes Literal an, das er liest, in jedem Zweig, eines ohne Punkt, sobald feststeht, dass es eine `Float` ist (`settle` in [[54-types]]). Wo er den Typ eines Literals ohne Punkt nicht kennt, etwa hinter `:else` an `mean` über einem Raster (Kasten `raster-signatures` in [[67-rasters]]), prüft er es nicht.
 
 ```python
 import math
@@ -83,7 +91,7 @@ def rounded(num, den, negative, what):
 
 
 def literal_finite(node, facts):
-    """A literal with a point that rounds to infinity: no error, but the model does not compute with infinity."""
-    if '.' in node.text and nearest(*exact(node.text)[:2]) == INFINITY:
+    """A literal of type Float that rounds to infinity: no error, but the model does not compute with infinity."""
+    if nearest(*exact(node.text)[:2]) == INFINITY:
         leave_open(facts, 'non-finite', f'das Literal {node.text} wird zu Unendlich gerundet')
 ```

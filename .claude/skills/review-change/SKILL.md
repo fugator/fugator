@@ -9,7 +9,7 @@ You are the second hand. You did not write the change, and you read it without t
 ## First the tools
 
 1. Check out the branch in a worktree of your own. Read the issue and the text of the pull request.
-2. Run `python model/spec.py check` and `python model/spec.py risk --base origin/main` yourself; if model code changed, `python model/mutation.py`. Compare with what the pull request reports. A check reported as passed that did not run, or a class that differs, is your first objection.
+2. Run `python model/spec.py check` and `python model/spec.py risk --base origin/main` yourself; if model code changed, `python model/mutation.py --base origin/main`. Compare with what the pull request reports. A check reported as passed that did not run, or a class that differs, is your first objection.
 
 ## Then the change, by kind
 
