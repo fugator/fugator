@@ -48,6 +48,13 @@ Kennt der Prüfer die Typen beider Werte erst durch den Gebrauch ([[TYPE-02]]), 
   (f true false))
 ```
 
+Neben einem Typ ohne `<` ist der Aufruf falsch, was der andere Wert auch wird, also auch in einem `fn`, den niemand benutzt ([[FN-09]]):
+
+```fuga finding=E-TYP-12@1
+(let [f (fn [a] (min a true))]
+  1)
+```
+
 ## Modell
 
 ```python
