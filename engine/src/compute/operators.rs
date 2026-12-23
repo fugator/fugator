@@ -1,10 +1,11 @@
 //! Calls of the eight operators (`20-expressions`), lane by lane; over a raster they are lifted
-//! (`compute/lifted.rs`), and over vectors they compute per component.
+//! (`compute/lifted.rs`), and over vectors and colours they compute per component.
 
 use std::rc::Rc;
 
 use super::Walk;
 use super::cells::Key;
+use super::components::over_all;
 use super::library;
 use super::lifted::Texel;
 use super::time::over_times;
@@ -35,6 +36,12 @@ impl Walk<'_, '_, '_> {
 /// An operator over its arguments, lane by lane; a lane that does not compute keeps a value of no
 /// meaning.
 pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
+    if let Op::Library(head) = op
+        && !head.is_per_component()
+    {
+        let args: Vec<&Data> = args.iter().map(|arg| &arg.data).collect();
+        return Column::new(over_all(head, &args, active.len()), active);
+    }
     let vector = args.iter().find_map(|arg| arg.data.vector());
     if let Some(names) = vector.filter(|_| op != Op::Equal) {
         return per_component(names, args, active, |args, active| apply(op, args, active));
@@ -101,8 +108,8 @@ pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
     Column::new(data, active)
 }
 
-/// What this gives over vectors: for each component by itself, a number beside them with each (LIB-33,
-/// LIB-34).
+/// What this gives over vectors or colours: for each component by itself, a number beside them with each
+/// (LIB-33, LIB-34, LIB-43).
 fn per_component(
     names: &Rc<Names>,
     args: &[&Column],

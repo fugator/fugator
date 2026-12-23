@@ -4,7 +4,8 @@
 //!
 //! - [`literal`]: leaves that are values;
 //! - [`operators`]: calls of the eight operators (`20-expressions`);
-//! - [`library`]: calls of the names of the library over single numbers and `Bool` (`73-library`);
+//! - [`library`]: calls of the names of the library over single numbers and `Bool`, and [`components`]
+//!   of those that go over all the components of a vector (`73-library`, `79-poses`);
 //! - [`names`]: names, `let` and `do` (`30-names`);
 //! - [`branch`]: `if` (`35-if`);
 //! - [`state`]: `prev` (`40-state`);
@@ -17,7 +18,7 @@
 //! - [`effect`]: `send` and `(nothing)` (`62-effects`);
 //! - [`port`]: readers of ports, `count` over events (`61-ports`) and `fired?` (`72-sources`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
-//! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
+//! - [`identity`]: `random`, `random2`, `random3`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`collections`]: lists and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`raster`]: sizes and rasters (`67-rasters`);
@@ -49,6 +50,7 @@
 mod branch;
 mod cells;
 mod collections;
+mod components;
 mod defop;
 mod each;
 mod effect;

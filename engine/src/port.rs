@@ -46,7 +46,8 @@ pub(crate) enum Element {
     Bool,
     String,
     Unit,
-    /// These two only a Control has: the model does not carry them through a port of an island.
+    /// These, vectors and colours only a Control has: the model does not carry them through a port of an
+    /// island.
     Keyword,
     Id,
     ShowTime,
@@ -86,7 +87,7 @@ impl Element {
 
     /// Whether the model carries it through a port of an island.
     pub(crate) fn is_of_a_port(self) -> bool {
-        !matches!(self, Element::Keyword | Element::Id)
+        !matches!(self, Element::Keyword | Element::Id | Element::Vector(_))
     }
 
     /// Whether the column holds values of this type.
@@ -671,8 +672,12 @@ impl Turn<'_> {
         value: &Column,
     ) -> Result<(), &'static str> {
         match goal {
-            Goal::Own(output) if !self.elements[output].holds(&value.data, scoped) => {
-                Err(SIGNATURES)
+            Goal::Own(output) => {
+                let element = self.elements[output];
+                match element.is_of_a_port() && element.holds(&value.data, scoped) {
+                    true => Ok(()),
+                    false => Err(SIGNATURES),
+                }
             }
             _ => Ok(()),
         }

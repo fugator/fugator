@@ -5,6 +5,7 @@ use super::cells::Key;
 use crate::Value;
 use crate::column::{Column, Data};
 use crate::identity::{Hash, Id, Maker};
+use crate::library::Vector;
 
 /// The box of the model where an operator is called as the value of a name, or in a method: the way
 /// to its calls has a call that is no call site (RAND-02).
@@ -63,18 +64,42 @@ impl Walk<'_, '_, '_> {
             hash
         };
         let data = match maker {
-            Maker::Random => {
+            Maker::Random | Maker::RandomVector(_) => {
                 let mut site = Hash::default();
                 site.text(&self.call_site(at)?);
-                Data::Float(each(&active, |lane| {
+                let salted = each(&active, |lane| {
                     let mut hash = Hash::default();
                     // The seed of every island is 0 (RAND-03, RAND-04).
                     for word in [0, site.bits(), tick as u32, (tick >> 32) as u32] {
                         hash.word(word);
                     }
                     mix(&mut hash, lane);
-                    hash.float()
-                }))
+                    hash
+                });
+                let floats = |of: &dyn Fn(Hash) -> f32| {
+                    Data::Float(salted.iter().map(|&hash| of(hash)).collect())
+                };
+                match maker {
+                    // The number of a component is its last salt (RAND-01).
+                    Maker::RandomVector(count) => {
+                        let component = |k: usize| {
+                            floats(&|mut hash: Hash| {
+                                hash.word(k as u32);
+                                hash.float()
+                            })
+                        };
+                        let of = Vector {
+                            of_int: false,
+                            count,
+                        };
+                        Data::record(
+                            &of.names(),
+                            (0..count).map(component).collect(),
+                            active.len(),
+                        )
+                    }
+                    _ => floats(&Hash::float),
+                }
             }
             Maker::NewId => {
                 let site = self.call_site(at)?;

@@ -38,7 +38,7 @@ pub(super) enum Name {
     /// A point of show time, and a span of it (TIME-02).
     ShowTime,
     Duration,
-    /// A vector (LIB-30).
+    /// A vector (LIB-30) or a colour (LIB-43).
     Vector(Vector),
     /// A function: the types of its parameters, then that of its result.
     Function,
@@ -142,14 +142,16 @@ pub(super) struct Place {
 enum Step {
     To(u32, Option<Type>),
     By(u32, Option<u32>),
-    Number(u32),
-    Added(u32),
+    /// It may stand only for a number, or only for what may be added: also where that was so before, for the
+    /// place that asks it counts (TYPE-20).
+    Number(u32, bool),
+    Added(u32, bool),
 }
 
 impl Step {
     fn variable(self) -> u32 {
         match self {
-            Step::To(v, _) | Step::By(v, _) | Step::Number(v) | Step::Added(v) => v,
+            Step::To(v, _) | Step::By(v, _) | Step::Number(v, _) | Step::Added(v, _) => v,
         }
     }
 }
@@ -472,8 +474,8 @@ impl Types {
 
     fn step(&mut self, step: Step) {
         match step {
-            Step::To(v, _) | Step::Number(v) => self.fixed.push(v),
-            Step::By(..) | Step::Added(_) => {}
+            Step::To(v, _) | Step::Number(v, false) => self.fixed.push(v),
+            Step::By(..) | Step::Number(..) | Step::Added(..) => {}
         }
         self.trail.push(step);
     }
@@ -494,7 +496,7 @@ impl Types {
         while self.trail.len() > mark {
             let step = self.trail.pop().expect("it is longer");
             // What waits for a type hears of no step that is taken back.
-            if let Step::To(v, _) | Step::Number(v) = step
+            if let Step::To(v, _) | Step::Number(v, false) = step
                 && self.fixed.last() == Some(&v)
             {
                 self.fixed.pop();
@@ -502,8 +504,8 @@ impl Types {
             match step {
                 Step::To(v, before) => self.vars[v as usize].to = before,
                 Step::By(v, before) => self.vars[v as usize].by = before,
-                Step::Number(v) => self.vars[v as usize].number = false,
-                Step::Added(v) => self.vars[v as usize].added = false,
+                Step::Number(v, before) => self.vars[v as usize].number = before,
+                Step::Added(v, before) => self.vars[v as usize].added = before,
             }
         }
     }
@@ -561,14 +563,14 @@ impl Types {
             let refused = match b {
                 Type::Var(w) => {
                     let other = &mut self.vars[w as usize];
-                    let (number, added) = (!other.number && of.number, !other.added && of.added);
+                    let (number, added) = (other.number, other.added);
                     other.number |= of.number;
                     other.added |= of.added;
-                    if number {
-                        self.step(Step::Number(w));
+                    if of.number {
+                        self.step(Step::Number(w, number));
                     }
-                    if added {
-                        self.step(Step::Added(w));
+                    if of.added {
+                        self.step(Step::Added(w, added));
                     }
                     false
                 }

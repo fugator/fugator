@@ -407,6 +407,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
 
     /// An operator over these values, from the left (LIB-04).
     pub(super) fn operator(&mut self, op: Op, args: &[Held]) -> Result<Held, &'static str> {
+        if args.iter().any(|arg| matches!(arg.what, What::Unknown)) {
+            return Ok(What::Unknown.into());
+        }
         if args.iter().any(Held::is_the_same) {
             return self.computed_before(args, &mut |_, args| {
                 let args = args.iter().map(|&arg| Column::new(arg.clone(), vec![true]));
@@ -417,6 +420,13 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
         if let (Op::Equal, [a, b]) = (op, args) {
             return self.equal(a, b);
+        }
+        let ways = args.iter().filter_map(|arg| arg.step);
+        if let Op::Library(head) = op
+            && !head.is_per_component()
+        {
+            let held = self.over_all(head, args)?;
+            return self.with(held, ways);
         }
         let vector = args.iter().find_map(|arg| match &arg.what {
             What::Record(of) => Some(Rc::clone(&of.names)),
@@ -432,7 +442,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.operator(op, &args.collect::<Vec<_>>())
             });
             let components = components.collect::<Result<_, _>>()?;
-            return self.record(names, components);
+            let held = self.record(names, components)?;
+            return self.with(held, ways);
         }
         let args: Result<Vec<usize>, _> = args.iter().map(|arg| self.number(arg)).collect();
         let args = args?;

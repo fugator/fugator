@@ -41,8 +41,7 @@ impl Checker<'_, '_> {
             }
         }
         match maker {
-            Maker::Random | Maker::Hash | Maker::HashFloat => gives,
-            _ if on_a_hole => ANY,
+            Maker::NewId | Maker::IdOf | Maker::EventId if on_a_hole => ANY,
             _ => gives,
         }
     }
@@ -59,8 +58,8 @@ impl Checker<'_, '_> {
         for &node in nodes {
             let of = self.typ(node);
             self.soon(match maker {
-                Maker::Random | Maker::Hash | Maker::HashFloat => Later::Mixed { of, node },
-                _ => Later::PartOfAnId { of },
+                Maker::NewId | Maker::IdOf | Maker::EventId => Later::PartOfAnId { of },
+                _ => Later::Mixed { of, node },
             });
         }
     }

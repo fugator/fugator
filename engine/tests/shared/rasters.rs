@@ -114,6 +114,22 @@ const BODIES: &[&str] = &[
     "(hash p.px.x p.uvw.y (< p.px.x 1) count)",
     "(hash (* p.uvw.x (- p.uvw.y 0.5)))",
     "(hash-float p.px.x p.px.y count)",
+    // Vectors and colours: component by component, a number beside them, and what takes them as one.
+    "(let [q (- (* p.uvw 2.0) (vec3 h 0.5 (float count)))] (dot q (max (abs q) (vec3 0.3))))",
+    "(let [q (+ (* p.px 65537) p.size count)] (dot q (- p.px 1)))",
+    "(length (- p.uvw 0.5))",
+    "(distance (vec2 p.uvw.x h) (vec2 p.uvw.y 0.1))",
+    "(let [q (normalize (- p.uvw (vec3 -1.0 h 2.0)))] (- q.x (* q.y q.z)))",
+    "(let [q (normalize (- p.uvw p.uvw))] p.uvw.x)",
+    "(if (< p.uvw.x 2.0) p.uvw.x (length (/ p.uvw 0.0)))",
+    "(let [q (cross p.uvw (vec3 h 1.0 -0.5))] (+ q.x (* q.y q.z)))",
+    "(let [q (cross (vec3 1.0 h 0.0) (vec3 0.25 0.5 h))] (dot q p.uvw))",
+    "(let [q (rgba p.uvw.x h 2.0 p.uvw.y)] (- (+ q.r q.g q.b) q.a))",
+    "(let [q (lerp (rgb p.uvw.x h 0.1) (rgba 1.0 p.uvw.y 0.5 h) p.uvw.x)] (+ q.r (* q.g q.a)))",
+    "(let [q (if (< p.uvw.x 0.5) (rgb 1.0 h 0.2) (* (rgb h 0.5 1.0) 0.5))] (+ q.g q.a))",
+    "(= (rgb p.uvw.x 1.0 h) (rgba p.uvw.x 1.0 h (if (< p.uvw.y 0.5) 1.0 0.5)))",
+    "(let [f (fn [c i] (+ c (* 0.25 (rgb p.uvw.x (float i) h)))) q (fold (rgb h 0.0 0.0) (range 3) f)] \
+     (- q.r (* q.g q.a)))",
 ];
 
 /// Rasters that the bodies of [`READING`] read, of sizes of their own.
