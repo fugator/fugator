@@ -26,9 +26,6 @@ pub(crate) const NO_LINE: &str = "no line of a script";
 /// The box of the model at what the show sends to an input that reads an output.
 const SHOW_ENGINE: &str = "show-engine";
 
-/// The question of the model from where a Control under `:slew` goes on after a swap.
-const AFTER_A_SWAP: &str = "NR-99";
-
 /// What a program declares outside of its islands.
 #[derive(Debug, Default)]
 pub(crate) struct Sources {
@@ -247,6 +244,8 @@ struct Fader {
     moves: VecDeque<(u64, Value)>,
     /// What `show` computed of it last.
     shown: Option<Value>,
+    /// Before that, what `show` sent last of the Control of its name before a swap (SRC-24).
+    sent: Option<Value>,
 }
 
 impl Show {
@@ -282,6 +281,7 @@ impl Show {
                 step,
                 moves: VecDeque::new(),
                 shown: None,
+                sent: None,
             });
         }
         let mut show = Show {
@@ -362,17 +362,13 @@ impl Show {
         self.begun += 1;
         let at = Clock::SHOW.begins(k);
         for fader in &mut self.faders {
+            if fader.shown.is_none() && fader.sent.is_none() {
+                fader.sent = post.last(fader.output).cloned();
+            }
             let value = fader.value(k)?;
             if let Some(value) = &value
                 && fader.shown.as_ref().is_none_or(|shown| !same(shown, value))
             {
-                let sent = post.last(fader.output);
-                if fader.step.is_some()
-                    && fader.shown.is_none()
-                    && sent.is_some_and(|sent| !same(sent, value))
-                {
-                    return Err(AFTER_A_SWAP);
-                }
                 post.send(fader.output, at, at, value)?;
             }
             fader.shown = value;
@@ -419,7 +415,7 @@ impl Fader {
         let Some(step) = self.step else {
             return Ok(Some(Value::Float(value)));
         };
-        let before = self.shown.as_ref().or(start);
+        let before = self.shown.as_ref().or(self.sent.as_ref()).or(start);
         let Some(&Value::Float(before)) = before else {
             return Err(SIGNATURES);
         };

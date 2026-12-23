@@ -14,9 +14,8 @@
 //!
 //! - [`UNREACHED`]: a module behind the first line `;; ---` without a `(module …)`: ADR-0075 does not
 //!   allow such a block.
-//! - [`BRACKETS`]: two brackets where names of modules stand: whether they are the same name, which MOD-23 and
-//!   MOD-41 would have to know, no rule says.
-//! - [`part::FAULT`]: where the model does what a rule of the modules contradicts.
+//! - [`part::FAULT`]: where the model does what a rule of the modules contradicts, also at two brackets of the
+//!   same tree where names of modules stand: it takes them for one name, although a bracket is none.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -30,9 +29,6 @@ use crate::{Finding, Value};
 
 /// The reason to stop at a block with a module that no `use` can reach.
 const UNREACHED: &str = "module without a name";
-
-/// The reason to stop at two brackets where names of modules stand.
-const BRACKETS: &str = "brackets as names of modules";
 
 /// The modules of the library (LIB-01), each with the names that LIB-02 puts into it. Of every other
 /// name only the library says where it lies.
@@ -405,6 +401,16 @@ pub(crate) fn is_a_library(name: &str) -> bool {
     OF_THE_LIBRARY.iter().any(|of| of.0 == name)
 }
 
+/// What the tree of a bracket holds, in the order of the text, whatever stands between its leaves.
+fn parts_of(bracket: &str) -> Vec<String> {
+    let tree = read::read(bracket).expect("it stands in a text that is read");
+    let of = |node: &read::Node<'_>| match &node.item {
+        Item::Leaf(leaf) => leaf.to_string(),
+        Item::Seq { bracket, children } => format!("{bracket:?} {}", children.len()),
+    };
+    tree.nodes().iter().map(of).collect()
+}
+
 /// Reads the modules of a text (MOD-33). The last `values` forms are those of a script, which belong
 /// to the root.
 pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written, &'static str> {
@@ -418,8 +424,10 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
     let used = block.iter().flat_map(|m| &m.uses);
     let used = used.flat_map(|used| used.modules.iter().copied());
     let names = block.iter().filter_map(|m| m.name).chain(used);
-    if names.filter(|name| name.starts_with(['(', '['])).count() > 1 {
-        return Err(BRACKETS);
+    let brackets = names.filter(|name| name.starts_with(['(', '[', '{']));
+    let mut trees = HashSet::new();
+    if !brackets.map(parts_of).all(|parts| trees.insert(parts)) {
+        return Err(part::FAULT);
     }
     let program = reached(&block);
     let many = program.len() > 1;
