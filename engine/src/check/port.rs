@@ -34,6 +34,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     // given by then, no rule says.
     if let Some(boxed) = scoped.boxed {
         if !first.findings.iter().any(Finding::is_error) {
+            first.withheld = !first.findings.is_empty();
             first.findings.clear();
             first.open = Some(boxed);
         } else if boxed == MATCH_ENTRY {

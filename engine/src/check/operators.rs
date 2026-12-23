@@ -154,6 +154,8 @@ impl Checker<'_, '_> {
                 return arg == Type::Bool;
             }
             let compared = match op {
+                // Without `=` they have a finding here, whatever the other argument is.
+                Op::Equal if matches!(arg, Type::Unit | Type::Events(_)) => false,
                 Op::Equal => self.compares(arg, false),
                 Op::Less => arg.is_time(),
                 _ => false,

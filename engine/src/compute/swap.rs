@@ -24,6 +24,7 @@
 //!   another name; and it runs an `every-when` that has changed (EVERY-16) only in the first call of
 //!   its operator that comes by.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -32,6 +33,7 @@ use super::instances::TOP;
 use super::renew::OUTERMOST;
 use crate::check::{Checked, Written};
 use crate::leaf::{self, Kind};
+use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::Tree;
 use crate::scope::{Role, Scoped};
@@ -46,6 +48,7 @@ const NO_CASE: &str = "NR-40";
 #[derive(Clone, Copy)]
 pub(crate) struct Side<'v> {
     pub(crate) tree: &'v Tree<'v>,
+    pub(crate) modules: &'v Modules,
     pub(crate) scoped: &'v Scoped,
     pub(crate) checked: &'v Checked,
 }
@@ -71,12 +74,16 @@ const OPERATOR: usize = usize::MAX;
 /// In place of the node of an operator or of a `for-each`: the body is that of the island.
 const ISLAND: usize = usize::MAX;
 
+/// What a module defines: its name and that of the module, or nothing where the name has the number
+/// of the module.
+type Defined<'v> = (&'v str, &'v str);
+
 /// A branch around a place: an argument of an `if` or a `when` by its number, or a case of a `match`
 /// (SWAP-09).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Branch<'v> {
     Argument(&'v str, usize),
-    Case(&'v str),
+    Case(Defined<'v>),
 }
 
 /// The place of a name in its body (SWAP-08): the number of the branches around the form that binds
@@ -114,7 +121,7 @@ struct Place<'v> {
 #[derive(Clone, Copy, Debug)]
 struct Call<'v> {
     bound: Option<Spot<'v>>,
-    head: &'v str,
+    head: Defined<'v>,
     node: usize,
 }
 
@@ -148,6 +155,8 @@ struct Pair {
     called: bool,
     /// The type variables of its operator stand for other types.
     varied: bool,
+    /// The model finds no cell in it.
+    hidden: bool,
 }
 
 /// For each call of a body the one that the swap finds for it.
@@ -162,6 +171,12 @@ struct Swap<'v, 'c> {
     lost: bool,
     doubtful: bool,
     unseen: bool,
+    /// Where each part of the state goes.
+    moves: Vec<[Key; 2]>,
+    /// Modules are told apart by their names, not by their numbers in the block.
+    by_module: bool,
+    /// Then the words that mean what a `let`, a parameter, a binder or a pattern binds.
+    locals: [HashSet<usize>; 2],
     /// Each list of branches: the number of the list without its last, and that one.
     branches: HashMap<(usize, Branch<'v>), usize>,
     bodies: HashMap<(usize, usize), Rc<Body<'v>>>,
@@ -231,7 +246,15 @@ struct Code {
 }
 
 impl<'v> Side<'v> {
-    fn code(&self, node: usize, told: impl Fn(&'v str) -> &'v str) -> Code {
+    /// The name of the module in which this node stands.
+    fn module(&self, node: usize) -> &'v str {
+        let tops = self.tree.tops();
+        let after = tops.partition_point(|&top| top <= node);
+        let module = self.modules.of(self.tree, tops[after - 1]);
+        self.modules.name(module)
+    }
+
+    fn code(&self, node: usize, told: impl Fn(usize, &'v str) -> Cow<'v, str>) -> Code {
         let nodes = node..self.scoped.ends[node];
         let is_chained = |&k: &usize| self.tree.nodes()[k].chain().is_some();
         Code {
@@ -240,36 +263,26 @@ impl<'v> Side<'v> {
         }
     }
 
-    /// The code of a call without the literals in it (SWAP-05).
-    fn masked(&self, node: usize) -> Code {
-        self.code(node, |leaf| match leaf::kind(leaf) {
-            Kind::Number | Kind::String | Kind::Bool => "_",
-            _ => leaf,
-        })
+    /// The words that mean what a `let`, a parameter, a binder or a pattern binds.
+    fn locals(&self) -> HashSet<usize> {
+        let bound = self.scoped.bindings.iter().map(|of| of.name);
+        let used = self.scoped.uses.iter().map(|of| of.node);
+        bound.chain(used).collect()
     }
 
     /// The definitions of these types and of all that they name.
     pub(crate) fn definitions(&self, of: &[usize]) -> BTreeSet<String> {
-        let types = &self.scoped.types;
-        let (mut todo, mut seen) = (of.to_vec(), HashSet::new());
-        let mut out = BTreeSet::new();
-        while let Some(of) = todo.pop() {
-            if !seen.insert(of) {
-                continue;
-            }
-            let node = types[of].node;
-            out.insert(self.tree.text(node));
-            for k in node..self.scoped.ends[node] {
-                let named = |name| types.iter().position(|of| of.names.name == name);
-                todo.extend(self.tree.leaf(k).and_then(named));
-            }
-        }
-        out
+        self.scoped.definitions(self.tree, self.modules, of)
     }
 
     /// The code that the body of an `every-when` is and calls by its name (EVERY-20), also through
     /// that; and whether anything in it acts. With `methods` also that of the methods it can call.
-    fn reached(&self, every: usize, methods: bool) -> (Vec<Code>, bool) {
+    fn reached(
+        &self,
+        every: usize,
+        methods: bool,
+        told: impl Fn(usize, &'v str) -> Cow<'v, str>,
+    ) -> (Vec<Code>, bool) {
         let scoped = self.scoped;
         let Role::EveryWhen { body, .. } = &scoped.roles[every] else {
             unreachable!("an every-when")
@@ -280,7 +293,7 @@ impl<'v> Side<'v> {
             if !seen.insert(node) {
                 continue;
             }
-            out.push(self.code(node, |leaf| leaf));
+            out.push(self.code(node, &told));
             for role in &scoped.roles[node..scoped.ends[node]] {
                 match role {
                     Role::Call { defop, .. } => {
@@ -363,49 +376,16 @@ pub(crate) fn carried(
     if from.waits() {
         return Err(FAULT);
     }
-    let forms = sides.map(|side| {
-        let mut forms: HashMap<usize, Vec<usize>> = HashMap::new();
-        for (k, binding) in side.scoped.bindings.iter().enumerate() {
-            forms.entry(binding.form()).or_default().push(k);
-        }
-        forms
-    });
-    let mut swap = Swap {
-        sides,
-        roots,
-        from,
-        to: Cells::new(from.keeps),
-        lost: false,
-        doubtful: false,
-        unseen: false,
-        branches: HashMap::new(),
-        bodies: HashMap::new(),
-        matches: HashMap::new(),
-        forms,
-        stateful: sides.map(|side| reaching(side.scoped, false, has_a_cell)),
-        bits: reaching(sides[OLD].scoped, true, has_a_bit),
-        contexts: HashMap::from([(OUTERMOST, OUTERMOST)]),
-        slower: HashMap::new(),
-    };
-    // ENTER-13: the top level is a context that stays.
-    (swap.to.ran, swap.to.asked, swap.to.entered) = (from.ran, from.ran, from.ran);
-    let mut todo = vec![Pair {
-        instances: [TOP; 2],
-        codes: [ISLAND; 2],
-        called: false,
-        varied: false,
-    }];
-    while let Some(pair) = todo.pop() {
-        swap.names(&pair)?;
-        swap.values(&pair)?;
-        swap.bits(&pair)?;
-        swap.calls(&pair, &mut todo)?;
-        // Before the first tick no bit is there to lose.
-        if from.ran {
-            swap.without_state(pair.codes, false)?;
+    let swap = Swap::of(sides, roots, from, false)?;
+    // The model tells the modules apart by their numbers in the block, and so another one before
+    // them, or one in their place, changes to it what a name means.
+    if sides.iter().any(|side| side.modules.are_many()) {
+        let by_rule = Swap::of(sides, roots, from, true).map_err(|_| FAULT)?;
+        let result = |of: &Swap<'_, '_>| (of.lost, of.doubtful, of.unseen);
+        if by_rule.moves != swap.moves || result(&by_rule) != result(&swap) {
+            return Err(FAULT);
         }
     }
-    swap.entries();
     Ok(Carried {
         cells: swap.to,
         lost: swap.lost,
@@ -427,7 +407,118 @@ pub(crate) fn ended(side: Side<'_>, island: usize, cells: &Cells) -> (bool, bool
     (cells.entered || cells.has_state(TOP), doubtful && cells.ran)
 }
 
-impl<'v> Swap<'v, '_> {
+impl<'v, 'c> Swap<'v, 'c> {
+    /// Finds a place for all that `from` holds.
+    fn of(
+        sides: [Side<'v>; 2],
+        roots: [&'v [usize]; 2],
+        from: &'c Cells,
+        by_module: bool,
+    ) -> Result<Self, &'static str> {
+        let forms = sides.map(|side| {
+            let mut forms: HashMap<usize, Vec<usize>> = HashMap::new();
+            for (k, binding) in side.scoped.bindings.iter().enumerate() {
+                forms.entry(binding.form()).or_default().push(k);
+            }
+            forms
+        });
+        let mut swap = Swap {
+            sides,
+            roots,
+            from,
+            to: Cells::new(from.keeps),
+            lost: false,
+            doubtful: false,
+            unseen: false,
+            moves: Vec::new(),
+            by_module,
+            locals: sides.map(|side| match by_module {
+                true => side.locals(),
+                false => HashSet::new(),
+            }),
+            branches: HashMap::new(),
+            bodies: HashMap::new(),
+            matches: HashMap::new(),
+            forms,
+            stateful: sides.map(|side| reaching(side.scoped, false, has_a_cell)),
+            bits: reaching(sides[OLD].scoped, true, has_a_bit),
+            contexts: HashMap::from([(OUTERMOST, OUTERMOST)]),
+            slower: HashMap::new(),
+        };
+        // ENTER-13: the top level is a context that stays.
+        (swap.to.ran, swap.to.asked, swap.to.entered) = (from.ran, from.ran, from.ran);
+        if from.entered {
+            swap.body(OLD, ISLAND)?;
+        }
+        let mut todo = vec![Pair {
+            instances: [TOP; 2],
+            codes: [ISLAND; 2],
+            called: false,
+            varied: false,
+            hidden: false,
+        }];
+        while let Some(pair) = todo.pop() {
+            let done = swap.pair(&pair, &mut todo);
+            done.map_err(|reason| if pair.hidden { FAULT } else { reason })?;
+        }
+        swap.entries();
+        Ok(swap)
+    }
+
+    /// The state of this pair, and the pairs in it.
+    fn pair(&mut self, pair: &Pair, todo: &mut Vec<Pair>) -> Result<(), &'static str> {
+        self.names(pair)?;
+        self.values(pair)?;
+        self.bits(pair)?;
+        self.calls(pair, todo)?;
+        // Before the first tick no bit is there to lose.
+        match self.from.ran {
+            true => self.without_state(pair.codes, false),
+            false => Ok(()),
+        }
+    }
+
+    /// Notes that what was at the first place is at the second one now, and gives that.
+    fn moved(&mut self, from: Key, to: Key) -> Key {
+        self.moves.push([from, to]);
+        to
+    }
+
+    /// The name at this leaf, which a `let`, a parameter, a binder or a pattern binds.
+    fn local(&self, side: usize, node: usize) -> Option<&'v str> {
+        let name = self.sides[side].tree.leaf(node)?;
+        Some(match self.by_module {
+            true => module::written(name),
+            false => name,
+        })
+    }
+
+    /// A word of a code, as the other version writes it where it means the same.
+    fn told(&self, side: usize, node: usize, word: &'v str) -> Cow<'v, str> {
+        match self.by_module {
+            false => word.into(),
+            true if self.locals[side].contains(&node) => module::without_a_number(word),
+            true => self.sides[side].modules.told(word),
+        }
+    }
+
+    /// The code of a call without the literals in it (SWAP-05).
+    fn masked(&self, side: usize, node: usize) -> Code {
+        self.sides[side].code(node, |id, leaf| match leaf::kind(leaf) {
+            Kind::Number | Kind::String | Kind::Bool => "_".into(),
+            _ => self.told(side, id, leaf),
+        })
+    }
+
+    /// The expressions of this code.
+    fn expressions(&self, side: usize, code: usize) -> Vec<usize> {
+        match self.sides[side].scoped.roles.get(code) {
+            None => self.roots[side].to_vec(),
+            Some(Role::ForEach { body, .. }) => body.clone(),
+            Some(_) => vec![code],
+        }
+    }
+
     /// The body of this code, or why a branch in it has no place.
     fn body(&mut self, side: usize, code: usize) -> Result<Rc<Body<'v>>, &'static str> {
         let body = match self.bodies.get(&(side, code)) {
@@ -443,11 +534,7 @@ impl<'v> Swap<'v, '_> {
 
     fn walk(&mut self, side: usize, code: usize) -> Body<'v> {
         let Side { tree, scoped, .. } = self.sides[side];
-        let roots = match scoped.roles.get(code) {
-            None => self.roots[side],
-            Some(Role::ForEach { body, .. }) => &body[..],
-            Some(_) => &[code],
-        };
+        let roots = self.expressions(side, code);
         let mut out = Body::default();
         let top = Place {
             branches: 0,
@@ -470,10 +557,13 @@ impl<'v> Swap<'v, '_> {
             let children = tree.children(node);
             let bindings = self.forms[side].get(&node).into_iter().flatten();
             let mut bound: Vec<(&'v str, usize)> = bindings
-                .map(|&k| (tree.leaf(scoped.bindings[k].name).expect("a name"), k))
+                .map(|&k| {
+                    let name = self.local(side, scoped.bindings[k].name);
+                    (name.expect("a name"), k)
+                })
                 .collect();
             if let Role::Defop(_) = scoped.roles[node] {
-                bound.extend(tree.leaf(children[1]).map(|name| (name, OPERATOR)));
+                bound.extend(self.local(side, children[1]).map(|name| (name, OPERATOR)));
             }
             for (name, binding) in bound {
                 let of = out.names.entry(spot(name)).or_default();
@@ -490,11 +580,21 @@ impl<'v> Swap<'v, '_> {
             };
             if let Some(head) = head {
                 let chained = tree.nodes()[node].chain().is_some();
-                let has_state = match scoped.roles[node] {
-                    Role::Call { defop, .. } => self.stateful[side][defop],
-                    ref role => matches!(role, Role::ForEach { .. }),
+                let called = match scoped.roles[node] {
+                    // In one module alone the names have no number.
+                    Role::Call { defop, .. } if self.stateful[side][defop] => {
+                        Some(match self.by_module {
+                            true => {
+                                let of = self.sides[side].module(scoped.defops[defop].node);
+                                (module::written(head), of)
+                            }
+                            false => (head, ""),
+                        })
+                    }
+                    Role::ForEach { .. } => Some((head, "")),
+                    _ => None,
                 };
-                if has_state {
+                if let Some(head) = called {
                     out.chained |= chained;
                     out.calls.push(Call {
                         bound: place.bound,
@@ -505,7 +605,7 @@ impl<'v> Swap<'v, '_> {
             }
             if head == Some("let") && scoped.roles[node].is_let() {
                 for pair in tree.children(children[1]).chunks(2) {
-                    let name = tree.leaf(pair[0]).expect("a name");
+                    let name = self.local(side, pair[0]).expect("a name");
                     out.values.entry(spot(name)).or_insert(pair[1]);
                     let value = Place {
                         bound: Some(spot(name)),
@@ -525,7 +625,11 @@ impl<'v> Swap<'v, '_> {
                 let branch = match head {
                     Some(word @ ("if" | "when")) if k > 1 => Branch::Argument(word, k),
                     Some("match") if k > 1 => match self.case_of(side, child) {
-                        Some(case) => Branch::Case(case),
+                        Some(case) if self.by_module => Branch::Case((
+                            module::written(case),
+                            self.sides[side].modules.named(case),
+                        )),
+                        Some(case) => Branch::Case((case, "")),
                         None => {
                             out.unclear = Some(NO_CASE);
                             continue;
@@ -586,7 +690,6 @@ impl<'v> Swap<'v, '_> {
     /// The cells of the names in this pair.
     fn names(&mut self, pair: &Pair) -> Result<(), &'static str> {
         let [from, to] = pair.instances;
-        let old = self.body(OLD, pair.codes[OLD])?;
         let [here, there] = self.sides.map(|side| side.scoped);
         for (&(_, leaf), column) in self.from.values.range((from, 0)..=(from, usize::MAX)) {
             // The leaf of a name is a node that no other part of the program is.
@@ -597,14 +700,16 @@ impl<'v> Swap<'v, '_> {
             if !column.active.contains(&true) {
                 continue;
             }
+            // Only a cell asks for the places of the branches around it.
+            let old = self.body(OLD, pair.codes[OLD])?;
+            let new = self.body(NEW, pair.codes[NEW])?;
             let form = binding.form();
-            let name = self.sides[OLD].tree.leaf(leaf).expect("a name");
+            let name = self.local(OLD, leaf).expect("a name");
             if form == pair.codes[OLD] && matches!(here.roles[form], Role::ForEach { .. }) {
                 // A binder: the model looks for its name alone.
                 let of_form = self.forms[NEW].get(&pair.codes[NEW]).into_iter().flatten();
                 let mut of_form = of_form.map(|&k| &there.bindings[k]);
-                let is_it =
-                    |of: &&crate::scope::Binding| self.sides[NEW].tree.leaf(of.name) == Some(name);
+                let is_it = |of: &&crate::scope::Binding| self.local(NEW, of.name) == Some(name);
                 let Some(other) = of_form.find(is_it) else {
                     return Err(FAULT);
                 };
@@ -616,7 +721,8 @@ impl<'v> Swap<'v, '_> {
                     return Err(FAULT);
                 }
                 if other.looked {
-                    self.to.values.insert((to, other.name), column.clone());
+                    let at = self.moved((from, leaf), (to, other.name));
+                    self.to.values.insert(at, column.clone());
                 }
                 continue;
             }
@@ -627,7 +733,6 @@ impl<'v> Swap<'v, '_> {
                 outer: place.bound.map(|of| of.outer.unwrap_or(of.name)),
                 name,
             };
-            let new = self.body(NEW, pair.codes[NEW])?;
             let Some(found) = self.found([&old, &new], spot)? else {
                 self.lost = true;
                 continue;
@@ -648,7 +753,8 @@ impl<'v> Swap<'v, '_> {
                 return Err(if by_let[OLD] { SHAPES } else { FAULT });
             }
             if other.looked {
-                self.to.values.insert((to, other.name), column.clone());
+                let at = self.moved((from, leaf), (to, other.name));
+                self.to.values.insert(at, column.clone());
             }
         }
         Ok(())
@@ -697,7 +803,8 @@ impl<'v> Swap<'v, '_> {
                 self.lost = true;
                 continue;
             };
-            self.to.values.insert((to, found), column.clone());
+            let at = self.moved((from, node), (to, found));
+            self.to.values.insert(at, column.clone());
             if matches!(role, Role::EveryWhen { .. }) {
                 self.slower.insert((from, node), (to, found));
                 if let Some(sums) = cells.sums.get(&(from, node)) {
@@ -712,7 +819,8 @@ impl<'v> Swap<'v, '_> {
             }
             match self.found_form(pair, node)? {
                 Some(found) => {
-                    self.to.counts.insert((to, found), counts.clone());
+                    let at = self.moved((from, node), (to, found));
+                    self.to.counts.insert(at, counts.clone());
                 }
                 None => self.lost = true,
             }
@@ -720,7 +828,8 @@ impl<'v> Swap<'v, '_> {
         for (&(_, node), held) in cells.retained.range(range.clone()) {
             match self.found_form(pair, node)? {
                 Some(found) => {
-                    self.to.retained.insert((to, found), held.clone());
+                    let at = self.moved((from, node), (to, found));
+                    self.to.retained.insert(at, held.clone());
                 }
                 None => self.lost = true,
             }
@@ -746,7 +855,8 @@ impl<'v> Swap<'v, '_> {
             if !same_type(self.sides, [old, new], pair.varied)? {
                 return Err(FAULT);
             }
-            self.to.fades.insert((to, found), entries.clone());
+            let at = self.moved((from, node), (to, found));
+            self.to.fades.insert(at, entries.clone());
         }
         Ok(())
     }
@@ -763,7 +873,9 @@ impl<'v> Swap<'v, '_> {
             return Ok(());
         }
         let changes = |methods: bool| {
-            let [old, new] = [OLD, NEW].map(|k| self.sides[k].reached(nodes[k], methods));
+            let [old, new] = [OLD, NEW].map(|k| {
+                self.sides[k].reached(nodes[k], methods, |id, word| self.told(k, id, word))
+            });
             let mut same_code = old.0.len() == new.0.len();
             for (a, b) in old.0.iter().zip(&new.0) {
                 same_code &= same(a, b)?;
@@ -781,6 +893,8 @@ impl<'v> Swap<'v, '_> {
         if pair.called && lanes.iter().filter(|&&on| on).count() > 1 {
             return Err(FAULT);
         }
+        let [from, to] = pair.instances;
+        self.moved((from, nodes[OLD]), (to, nodes[NEW]));
         let forced = Forced {
             instance: pair.instances[NEW],
             lanes: lanes.to_vec(),
@@ -839,8 +953,9 @@ impl<'v> Swap<'v, '_> {
                 self.lost = true;
                 continue;
             };
-            self.contexts.insert((from, node), (to, found));
-            self.to.branches.insert((to, found), bits.clone());
+            let at = self.moved((from, node), (to, found));
+            self.contexts.insert((from, node), at);
+            self.to.branches.insert(at, bits.clone());
         }
         Ok(())
     }
@@ -892,7 +1007,7 @@ impl<'v> Swap<'v, '_> {
                 .copied()
                 .collect();
             let mut taken = HashSet::new();
-            let mut heads: Vec<&str> = here.iter().map(|call| call.head).collect();
+            let mut heads: Vec<Defined<'v>> = here.iter().map(|call| call.head).collect();
             heads.sort_unstable();
             heads.dedup();
             for head in heads {
@@ -925,7 +1040,7 @@ impl<'v> Swap<'v, '_> {
         taken: &mut HashSet<usize>,
     ) -> Result<(), &'static str> {
         let codes = |side: usize, calls: &[usize]| -> Vec<Code> {
-            let code = |&call: &usize| self.sides[side].masked(call);
+            let code = |&call: &usize| self.masked(side, call);
             calls.iter().map(code).collect()
         };
         let (old, new) = (codes(OLD, &here), codes(NEW, &there));
@@ -997,7 +1112,8 @@ impl<'v> Swap<'v, '_> {
                     continue;
                 }
             };
-            let instance = self.to.instance((to, found));
+            let at = self.moved((from, call), (to, found));
+            let instance = self.to.instance(at);
             if let Some(elements) = self.from.elements.get(&callee) {
                 self.to.elements.insert(instance, elements.clone());
                 let first = |side: usize, code: usize| match &self.sides[side].scoped.roles[code] {
@@ -1007,8 +1123,6 @@ impl<'v> Swap<'v, '_> {
                 let context = (instance, first(NEW, codes[NEW]));
                 self.contexts
                     .insert((callee, first(OLD, codes[OLD])), context);
-                // Of a `for-each` in an operator or in another one, the model finds only the elements
-                // and their binders.
                 if pair.codes[OLD] != ISLAND {
                     let binders = self.forms[OLD].get(&call).into_iter().flatten();
                     let binders: Vec<usize> = binders.map(|&k| here.bindings[k].name).collect();
@@ -1019,11 +1133,15 @@ impl<'v> Swap<'v, '_> {
                 }
             }
             let is_call = matches!(here.roles[call], Role::Call { .. });
+            // Of a `for-each` in an operator or in another one, the model finds only the elements and
+            // their binders.
+            let hidden = pair.hidden || !is_call && pair.codes[OLD] != ISLAND;
             todo.push(Pair {
                 instances: [callee, instance],
                 codes,
                 called: pair.called || is_call,
                 varied: pair.varied && !is_call || is_call && self.varies(pair, [call, found])?,
+                hidden,
             });
         }
         Ok(())
@@ -1052,8 +1170,18 @@ impl<'v> Swap<'v, '_> {
             if !seen.insert((codes, all)) {
                 continue;
             }
-            let old = self.body(OLD, codes[OLD])?;
             let here = self.sides[OLD].scoped;
+            let old = match self.body(OLD, codes[OLD]) {
+                Ok(old) => old,
+                // Only a bit in it asks for a place.
+                Err(_) => {
+                    let of = self.expressions(OLD, codes[OLD]);
+                    match of.into_iter().any(|node| self.has_bits(node)) {
+                        true => return Err(FAULT),
+                        false => continue,
+                    }
+                }
+            };
             for (&node, place) in &old.places {
                 let role = &here.roles[node];
                 if let Role::ForEach { key: Some(key), .. } = role

@@ -5,6 +5,7 @@ use super::{Checker, Given, Node, UNSEEN};
 use crate::Finding;
 use crate::effect::SIGNATURES;
 use crate::leaf::{self, Kind};
+use crate::part::FAULT;
 use crate::read::Item;
 
 /// The reason to stop where a number is not finite (box `non-finite` of `20-expressions`).
@@ -83,7 +84,13 @@ impl Checker<'_, '_> {
                     self.open.get_or_insert(LITERAL_BEYOND);
                 }
             } else if !wrong && text.parse::<i32>().is_err() {
-                self.open = Some(INT_RANGE);
+                // In the head of an island the model does not look at the range of a literal, and
+                // the start value it stands for is no `Int`.
+                self.open = Some(if self.scoped.is_in_a_head(id) {
+                    FAULT
+                } else {
+                    INT_RANGE
+                });
             }
         }
     }

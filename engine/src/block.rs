@@ -2,6 +2,8 @@
 //! `;; ---` between modules (ADR-0075 sentence 1), `;; === restart k` and `;; === swap k` between
 //! versions (ADR-0076) and `;; @ k` of a script (ADR-0091).
 
+use std::collections::HashMap;
+
 use crate::part::FAULT;
 use crate::read::is_space;
 
@@ -104,22 +106,23 @@ pub(crate) fn versions(text: &str) -> Result<Option<Versions>, &'static str> {
         (0..lines.len()).map(of).collect::<Vec<_>>().join("\n")
     };
     let mut texts = vec![part(0, first)];
+    let mut numbers = HashMap::from([(texts[0].clone(), 0)]);
     let mut stages: Vec<Stage> = Vec::new();
     for (k, &cut) in cuts.iter().enumerate() {
         let before = stages.last().map_or(0, |stage| stage.after);
         let (kind, after, confirm) = stage(lines[cut], before)?;
         let end = cuts.get(k + 1).copied().unwrap_or(lines.len());
-        let is_empty = lines[cut + 1..end]
+        let below = &lines[cut + 1..end];
+        let is_empty = below
             .iter()
-            .all(|line| line.trim().is_empty());
+            .all(|line| line.trim_matches(is_space).is_empty());
         let version = match kind {
             // Nothing below it: the same version starts again.
             Kind::Restart if is_empty => stages.last().map_or(0, |stage| stage.version),
             _ => {
                 let text = part(cut + 1, end);
-                let known = texts.iter().position(|of| *of == text);
-                known.unwrap_or_else(|| {
-                    texts.push(text);
+                *numbers.entry(text).or_insert_with_key(|text| {
+                    texts.push(text.clone());
                     texts.len() - 1
                 })
             }

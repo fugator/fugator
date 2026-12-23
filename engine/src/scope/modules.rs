@@ -52,6 +52,9 @@ impl Walk<'_, '_> {
     pub(super) fn of_modules(&mut self) {
         let found = self.modules.findings.iter().cloned();
         self.out.findings.extend(found);
+        if let Some(reason) = self.modules.unstated {
+            self.unstated(reason);
+        }
         let mut lines = Vec::new();
         for binding in &self.out.bindings {
             // MOD-24.

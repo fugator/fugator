@@ -12,7 +12,7 @@
 //!   value. The model does not look at the type of the first (TYPE-05), and reports the second
 //!   whatever the type of the part is (#457).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::defop::{Header, Reading};
@@ -22,7 +22,7 @@ use super::{CORE_FORMS, Context, Declared, LETTERS, NAMES, Role, Scoped, Walk, f
 use crate::check::{LARGE_TYPES, LINE_OF_A_FINDING};
 use crate::column::Names;
 use crate::leaf::{self, Initial, Kind};
-use crate::module;
+use crate::module::{self, Modules};
 use crate::port::TYPE_AT_A_PORT;
 use crate::read::{Bracket, Item, Tree};
 
@@ -221,6 +221,36 @@ impl Tree<'_> {
             seen.push(word);
         }
         Some(2 * seen.len())
+    }
+}
+
+impl Scoped {
+    /// The definitions of these records and enums and of all that they name, each as every version
+    /// of the program writes it that has the same.
+    pub(crate) fn definitions(
+        &self,
+        tree: &Tree<'_>,
+        modules: &Modules,
+        of: &[usize],
+    ) -> BTreeSet<String> {
+        let (mut todo, mut seen) = (of.to_vec(), HashSet::new());
+        let mut out = BTreeSet::new();
+        while let Some(of) = todo.pop() {
+            if !seen.insert(of) {
+                continue;
+            }
+            let node = self.types[of].node;
+            // A type variable is none of the names that a module defines.
+            out.insert(tree.text_as(node, |_, word| match leaf::initial(word) {
+                Initial::Small => module::without_a_number(word),
+                _ => modules.told(word),
+            }));
+            for k in node..self.ends[node] {
+                let named = |name| self.types.iter().position(|of| of.names.name == name);
+                todo.extend(tree.leaf(k).and_then(named));
+            }
+        }
+        out
     }
 }
 

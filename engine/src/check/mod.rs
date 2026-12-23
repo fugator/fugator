@@ -131,6 +131,8 @@ pub(crate) struct Checked {
     pub(crate) unstated: Option<&'static str>,
     /// Why the program cannot be computed although it has no error.
     pub(crate) open: Option<&'static str>,
+    /// It has findings that the model may not have given before the box at which it stops.
+    pub(crate) withheld: bool,
     pub(crate) typed: Typed,
     /// Whether it left out the type of a call that the model may not see: what stands around it
     /// has then not got its type from there.
@@ -655,6 +657,7 @@ impl Checker<'_, '_> {
             findings: self.findings,
             unstated: self.unstated,
             open: self.open,
+            withheld: false,
             typed: Typed {
                 floats: self.floats,
                 fixed: self.fixed,

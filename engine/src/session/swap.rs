@@ -17,6 +17,7 @@ impl<'v> Version<'v> {
     pub(super) fn side(&'v self) -> Side<'v> {
         Side {
             tree: &self.tree,
+            modules: self.modules,
             scoped: &self.scoped,
             checked: &self.checked,
         }
@@ -28,6 +29,11 @@ impl<'v> Version<'v> {
             Owner::Island(k) => self.scoped.outside.islands[k].body.clone(),
             _ => self.scoped.main(&self.tree),
         }
+    }
+
+    /// Whether it is an island whose head names what it reads.
+    fn has_inputs(&self, owner: Owner) -> bool {
+        matches!(owner, Owner::Island(k) if !self.scoped.outside.islands[k].inputs.is_empty())
     }
 
     /// Whether an island beside `main` may read what was sent, or anything makes a value of the
@@ -73,6 +79,7 @@ impl<'v> Session<'v> {
                 let of_island = ended(sides[0], node, &before.cells);
                 lost |= of_island.0;
                 doubtful |= of_island.1;
+                doubtful |= before.cells.ran() && self.version.has_inputs(before.owner);
                 session.gone.insert(before.name.to_string());
                 continue;
             };
@@ -89,6 +96,10 @@ impl<'v> Session<'v> {
             lost |= of_island.lost;
             doubtful |= of_island.doubtful;
             unseen |= of_island.unseen;
+            // To the model an input is a cell, which has no place in the body.
+            if before.cells.ran() && self.version.has_inputs(before.owner) {
+                return Err(FAULT);
+            }
         }
         let is_back = |island: &Running<'_>| self.gone.contains(island.name);
         if session.running.iter().any(is_back) {

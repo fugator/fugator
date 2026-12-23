@@ -171,7 +171,13 @@ impl Walk<'_, '_> {
         };
         let Some(output) = output else {
             if self.may_be_brought(node) {
-                return Goal::None;
+                // An island of the program is no name that a `use` could bring. In a body the model
+                // does not look whether the target is one.
+                match (self.out.outside.is_written(name), head_of(self.tree, top)) {
+                    (false, _) => return Goal::None,
+                    (true, Some("defop" | "defisland")) => self.unstated(part::FAULT),
+                    (true, _) => {}
+                }
             }
             if self.line(target) != self.line(node) {
                 self.unstated(LINE_OF_A_FINDING);

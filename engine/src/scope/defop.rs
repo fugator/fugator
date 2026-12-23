@@ -624,6 +624,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             Item::Leaf(name) if leaf::kind(name) == Kind::Name => Some(name),
             _ => None,
         };
+        // The model does not write out a `|>` that stands for a type (DEFOP-31).
+        if self.tree.nodes()[node].chain().is_some() {
+            return Err(part::FAULT);
+        }
         // A type whose prefix names no module of the program: MOD-23 reports it, or MOD-46 its `use`,
         // or only the library knows it.
         if named.is_some_and(module::is_prefixed) {

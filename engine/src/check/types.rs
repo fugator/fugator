@@ -414,6 +414,9 @@ impl Checker<'_, '_> {
                         return Some((a, b));
                     }
                     if self.types.vars[v].spoiled {
+                        // Something without a type gave it: what the one beside it is then
+                        // expected to be, depends on the order of the two.
+                        self.passed_over |= !matches!(t, Type::Var(_));
                         self.types.spoil(t);
                     }
                     if self.types.vars[v].given_up {

@@ -4,6 +4,8 @@
 //! The reader knows no form and no name. It keeps the whole tree in one list, in reading order, so
 //! that no text, however deeply its brackets nest, makes it recurse.
 
+use std::borrow::Cow;
+
 use crate::leaf::{self, Kind};
 use crate::module::Unseen;
 
@@ -278,11 +280,15 @@ impl<'a> Tree<'a> {
 
     /// The text of a node however it is laid out: what stands in a bracket with one space between.
     pub(crate) fn text(&self, node: usize) -> String {
-        self.text_as(node, |leaf| leaf)
+        self.text_as(node, |_, leaf| leaf.into())
     }
 
     /// The same, with this for each leaf.
-    pub(crate) fn text_as(&self, node: usize, told: impl Fn(&'a str) -> &'a str) -> String {
+    pub(crate) fn text_as(
+        &self,
+        node: usize,
+        told: impl Fn(usize, &'a str) -> Cow<'a, str>,
+    ) -> String {
         let (mut out, mut open) = (String::new(), Vec::new());
         let within = self.nodes.iter().enumerate();
         for (id, inner) in within.take(self.end(node)).skip(node) {
@@ -296,7 +302,7 @@ impl<'a> Tree<'a> {
                 out.push(' ');
             }
             match &inner.item {
-                Item::Leaf(text) => out.push_str(told(text)),
+                Item::Leaf(text) => out.push_str(&told(id, text)),
                 Item::Seq { bracket, .. } => {
                     let (opening, closing) = bracket.signs();
                     out.push(opening);

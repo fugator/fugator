@@ -287,7 +287,8 @@ impl Outside {
             Owner::Main => "main",
             Owner::Show => "show",
             Owner::Island(k) => &self.islands[k].name,
-            Owner::Device => unreachable!("a device sends nothing"),
+            // Its name is that of the declaration, but nothing it sends is a message of the run.
+            Owner::Device => "",
         }
     }
 

@@ -404,6 +404,20 @@ impl Checker<'_, '_> {
             if matches!(target, Target::Expression(_)) && (written.named || written.applied) {
                 self.unstated(code_of_a(written));
             }
+            // As much holds for a name bound in the start value of another cell to one from outside.
+            let bound_at = match target {
+                Target::Name(used) => scoped.bindings[scoped.uses[used].binding].expression,
+                Target::Expression(_) | Target::Given(_) => id,
+            };
+            let mut starts = scoped.roles.iter().filter_map(|role| match role {
+                Role::Prev { start, .. } => *start,
+                _ => None,
+            });
+            if written.named
+                && starts.any(|of| (of..scoped.ends[of]).contains(&bound_at) && of <= id)
+            {
+                self.unstated(code_of_a(written));
+            }
         }
     }
 

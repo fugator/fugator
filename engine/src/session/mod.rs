@@ -20,6 +20,7 @@ use crate::check::Checked;
 use crate::compute::{self, Cells};
 use crate::effect::Goal;
 use crate::island::Clock;
+use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::{Owner, Post, Turn};
 use crate::read::Tree;
@@ -32,8 +33,9 @@ const TIME_VALUES: &str = "time-values";
 
 /// A program that the checker has passed.
 pub(crate) struct Version<'b> {
-    /// The tree as it is read, before anything in it is written out.
-    pub(crate) read: &'b Tree<'b>,
+    /// The modules of the program as one tree, before any `|>` in it is written out.
+    pub(crate) written: Tree<'b>,
+    pub(crate) modules: &'b Modules,
     pub(crate) tree: Tree<'b>,
     pub(crate) scoped: Scoped,
     pub(crate) checked: Checked,
@@ -42,7 +44,7 @@ pub(crate) struct Version<'b> {
 impl Version<'_> {
     /// Whether it is the same program, wherever its lines stand.
     fn is_the_same(&self, other: &Version<'_>) -> bool {
-        let (these, those) = (self.read.nodes().iter(), other.read.nodes().iter());
+        let (these, those) = (self.written.nodes().iter(), other.written.nodes().iter());
         these
             .map(|node| &node.item)
             .eq(those.map(|node| &node.item))

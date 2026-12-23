@@ -311,21 +311,22 @@ fn of_versions(
         }
         if !checked.findings.iter().any(Finding::is_error) {
             open = open.or(checked.open);
-            boxed = boxed.or(scoped.boxed);
+            boxed = boxed.or(checked.withheld.then_some(check::NUMBER_OF_FINDINGS));
         }
         findings.extend(checked.findings.iter().cloned());
         versions.push(Version {
-            read,
+            written: program.tree(read),
+            modules: &program.modules,
             tree,
             scoped,
             checked,
         });
     }
-    for pair in trees.windows(2) {
-        if let [(k, before), (next, after)] = pair
-            && k + 1 == *next
-        {
-            findings.extend(stored::renamed(before, after));
+    for (pair, places) in versions.windows(2).zip(trees.windows(2)) {
+        // Between them no version is left out that cannot be read.
+        if places[0].0 + 1 == places[1].0 {
+            let versions = [&pair[0], &pair[1]].map(|of| (&of.written, of.modules));
+            findings.extend(stored::renamed(versions).map_err(nothing)?);
         }
     }
     findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
@@ -394,7 +395,8 @@ fn with_script(
     match scope::values_compute(&tree, &scoped, &checked.typed.floats) {
         Some(true) => {
             let version = Version {
-                read: &read,
+                written: program.tree(&read),
+                modules: &program.modules,
                 tree,
                 scoped,
                 checked,

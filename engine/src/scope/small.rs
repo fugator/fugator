@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use super::{COLLECTION_FINDINGS, ElementState, Role, Walk};
 use crate::collection::Operation;
+use crate::module;
 use crate::part::LIBRARY;
 use crate::read::{Bracket, Item};
 
@@ -111,6 +112,13 @@ impl Walk<'_, '_> {
                 // The model takes the bracket of a branch for a call that only the library knows.
                 Role::Branch { .. } => return Err(LIBRARY),
                 Role::Broken if self.has_branches(id) => return Err(LIBRARY),
+                // What a name with a prefix computes that nothing in the program is.
+                Role::Broken
+                    if self.tree.head(id).is_some_and(module::is_prefixed)
+                        && self.call_of(id).is_some() =>
+                {
+                    return Err(LIBRARY);
+                }
                 Role::Call { .. } | Role::Apply(_) => {
                     // The model takes the name of an operation for the operation, also where a
                     // `let` or a `defop` binds it.

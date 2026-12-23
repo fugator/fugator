@@ -5,6 +5,9 @@
 //! else than on the top level, and at a `Save` there (box `library`), at a `stored` or `Save` with
 //! other arguments ([`SIGNATURES`]), and where an exact island saves ([`JOURNAL`]).
 
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
 use super::defop::Reading;
 use super::effect::Place;
 use super::port::{Paths, is_free};
@@ -101,6 +104,7 @@ impl Walk<'_, '_> {
             name: name.to_string(),
             of,
             written: written.map_or(String::new(), |written| tree.text(written)),
+            defined: Rc::default(),
             start,
             was,
         });
@@ -205,6 +209,15 @@ impl Walk<'_, '_> {
     /// free of its environment (PURE-21).
     pub(super) fn stored(&mut self) {
         let tree = self.tree;
+        let all = &self.out.outside.stored.all;
+        let named = all.iter().map(|stored| match stored.of.innermost() {
+            &Declared::Named(of) => self.out.definitions(tree, self.modules, &[of]),
+            _ => BTreeSet::new(),
+        });
+        let named: Vec<BTreeSet<String>> = named.collect();
+        for (stored, named) in self.out.outside.stored.all.iter_mut().zip(named) {
+            stored.defined = Rc::new(named);
+        }
         let outside = &self.out.outside;
         let mut saves = Vec::new();
         for (node, role) in self.out.roles.iter_mut().enumerate() {

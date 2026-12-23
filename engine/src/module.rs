@@ -19,10 +19,11 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+use crate::check::NUMBER_OF_FINDINGS;
 use crate::leaf::{self, Initial, Kind};
 use crate::part;
 use crate::read::{Item, Tree};
-use crate::scope::CORE_FORMS;
+use crate::scope::{CORE_FORMS, LETTERS};
 use crate::{Finding, Value};
 
 /// The reason to stop at a block with a module that no `use` can reach.
@@ -247,6 +248,16 @@ pub(crate) fn written(name: &str) -> &str {
     name.split('{').next().unwrap_or(name)
 }
 
+/// A word as the program writes it, without the number of a module in it: the name before a path of
+/// fields can carry one.
+pub(crate) fn without_a_number(word: &str) -> Cow<'_, str> {
+    match word.split_once('{').zip(word.split_once('}')) {
+        Some(((name, _), (_, ""))) => name.into(),
+        Some(((name, _), (_, path))) => format!("{name}{path}").into(),
+        None => word.into(),
+    }
+}
+
 /// Gives the records and cases in a value the names that the program writes.
 pub(crate) fn as_written(value: &mut Value) {
     let mut todo = vec![value];
@@ -389,15 +400,28 @@ struct Sight<'a> {
     unsure: bool,
 }
 
+/// A module of the program.
+#[derive(Debug)]
+struct Known {
+    /// Its number in the block, which the names in the program carry.
+    number: usize,
+    /// None is empty.
+    name: String,
+    /// Whether what it sees is unsure.
+    unsure: bool,
+}
+
 /// What the rest of the engine asks about the modules of a program.
 #[derive(Debug, Default)]
 pub(crate) struct Modules {
-    /// Each module of the program: its name, and whether what it sees is unsure.
-    modules: Vec<(String, bool)>,
+    /// The modules of the program in the order of the text.
+    modules: Vec<Known>,
     /// For each form on the top level its module.
     of: Vec<usize>,
     /// What the checker finds on the modules, `module` and `use`.
     pub(crate) findings: Vec<Finding>,
+    /// Why these are not known.
+    pub(crate) unstated: Option<&'static str>,
 }
 
 impl Modules {
@@ -408,13 +432,41 @@ impl Modules {
     }
 
     pub(crate) fn name(&self, module: usize) -> &str {
-        self.modules.get(module).map_or("", |of| &of.0)
+        self.modules.get(module).map_or("", |of| &of.name)
+    }
+
+    /// Whether there are several.
+    pub(crate) fn are_many(&self) -> bool {
+        self.modules.len() > 1
+    }
+
+    /// The name of the module whose number a word carries; empty for the root and where it carries
+    /// none.
+    pub(crate) fn named(&self, word: &str) -> &str {
+        let number = word
+            .split_once('{')
+            .and_then(|(_, rest)| rest.split_once('}'));
+        let number = number.and_then(|(number, _)| number.parse::<usize>().ok());
+        let mut modules = self.modules.iter().skip(1);
+        let of = modules.find(|of| Some(of.number) == number);
+        of.map_or("", |of| &of.name)
+    }
+
+    /// A word with the name of its module instead of the number, which says where the module stands
+    /// in its block: so two versions of a program write alike what is the same definition.
+    pub(crate) fn told<'w>(&self, word: &'w str) -> Cow<'w, str> {
+        match (self.named(word), word.split_once('{'), word.split_once('}')) {
+            (module, Some((name, _)), Some((_, path))) if !module.is_empty() => {
+                format!("{name}{{{module}}}{path}").into()
+            }
+            _ => without_a_number(word),
+        }
     }
 
     /// Whether a word in this module may mean what a `use` would bring that names no module
     /// (MOD-52).
     pub(crate) fn is_unsure(&self, module: usize) -> bool {
-        self.modules.get(module).is_some_and(|of| of.1)
+        self.modules.get(module).is_some_and(|of| of.unsure)
     }
 }
 
@@ -445,6 +497,14 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
     let view = View { tree };
     let (forms, behind) = tree.tops().split_at(tree.tops().len() - values);
     let block = view.pieces(text, forms)?;
+    // Whether two brackets are the same name, which MOD-23 and MOD-41 would have to know, no rule
+    // says.
+    let used = block.iter().flat_map(|m| &m.uses);
+    let used = used.flat_map(|used| used.modules.iter().copied());
+    let names = block.iter().filter_map(|m| m.name).chain(used);
+    if names.filter(|name| name.starts_with(['(', '['])).count() > 1 {
+        return Err(NUMBER_OF_FINDINGS);
+    }
     let program = reached(&block);
     let many = program.len() > 1;
     let mut out = Written {
@@ -487,15 +547,17 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
             within.write(form, &mut out);
             within.islands(form, &islands, &mut out);
         }
-        out.modules
-            .modules
-            .push((m.name.unwrap_or("").to_string(), sight.unsure));
+        out.modules.modules.push(Known {
+            number: m.index,
+            name: m.name.unwrap_or("").to_string(),
+            unsure: sight.unsure,
+        });
         if number == 0 {
             behind.iter().for_each(|&form| within.write(form, &mut out));
         }
     }
     out.tops.extend(behind);
-    out.modules.findings = view.findings(&program, &out.modules, &dropped);
+    (out.modules.findings, out.modules.unstated) = view.findings(&program, &out.modules, &dropped);
     Ok(out)
 }
 
@@ -827,8 +889,9 @@ impl<'t, 'a> View<'t, 'a> {
         program: &[&Module<'a>],
         modules: &Modules,
         dropped: &[usize],
-    ) -> Vec<Finding> {
+    ) -> (Vec<Finding>, Option<&'static str>) {
         let mut out = Vec::new();
+        let mut unstated = None;
         let mut at = |code: &str, node: usize| {
             out.push(Finding {
                 code: code.to_string(),
@@ -854,12 +917,22 @@ impl<'t, 'a> View<'t, 'a> {
             // MOD-24.
             for of in m.carried.iter().filter(|of| is_prefixed(of.name)) {
                 at("E-NAME-04", of.node);
+                // The model asks only the names it binds, among them that of a record.
+                let head = self.tree.leaf(of.node - 1);
+                if of.owner.is_none() && !matches!(head, Some("defop" | "defrecord")) {
+                    unstated = Some(part::FAULT);
+                }
             }
             if let Some(head) = m.head {
                 let children = self.tree.call_of(head).unwrap_or(&[]);
                 // MOD-36.
-                if !children.get(1).is_some_and(|&name| self.is_path(name)) {
-                    at("E-MODUL-02", head);
+                match children
+                    .get(1)
+                    .map_or(Some(false), |&name| self.is_path(name))
+                {
+                    Some(true) => {}
+                    Some(false) => at("E-MODUL-02", head),
+                    None => unstated = unstated.or(Some(LETTERS)),
                 }
                 // MOD-37.
                 let pairs = self.options(children, 2);
@@ -905,19 +978,22 @@ impl<'t, 'a> View<'t, 'a> {
                     at("E-MODUL-01", used.node);
                 }
                 // MOD-38.
-                let known = |&(word, value): &(&str, usize)| match word {
+                let mut unsaid = false;
+                let mut known = |&(word, value): &(&str, usize)| match word {
                     ":only" => self.is_vector_of_names(value),
                     ":as" => {
-                        let name = self.tree.name(value);
-                        name.is_some_and(|name| {
-                            leaf::initial(name) == Initial::Small && !name.contains('/')
-                        })
+                        let name = self.tree.name(value).filter(|name| !name.contains('/'));
+                        let initial = name.map(leaf::initial);
+                        unsaid |= initial == Some(Initial::Unsaid);
+                        matches!(initial, Some(Initial::Small | Initial::Unsaid))
                     }
                     _ => false,
                 };
                 let pairs = used.options.as_ref();
-                if !pairs.is_some_and(|pairs| pairs.iter().all(known)) {
+                if !pairs.is_some_and(|pairs| pairs.iter().all(&mut known)) {
                     at("E-MODUL-02", used.node);
+                } else if unsaid {
+                    unstated = unstated.or(Some(LETTERS));
                 }
                 self.pairs_twice(used.node, used.options.clone(), &mut at);
                 // MOD-43.
@@ -948,7 +1024,7 @@ impl<'t, 'a> View<'t, 'a> {
         }
         // MOD-25.
         dropped.iter().for_each(|&form| at("E-MODUL-03", form));
-        out
+        (out, unstated)
     }
 
     /// MOD-39, MOD-40: an option that stands twice, and a name that stands twice in its vector.
@@ -982,15 +1058,18 @@ impl<'t, 'a> View<'t, 'a> {
     }
 
     /// Whether it is the name of a module: parts divided by points, each a name that begins with a
-    /// small letter and holds no `/` (MOD-36).
-    fn is_path(&self, node: usize) -> bool {
-        self.tree.leaf(node).is_some_and(|text| {
-            text.split('.').all(|part| {
-                leaf::kind(part) == Kind::Name
-                    && leaf::initial(part) == Initial::Small
-                    && !part.contains('/')
-            })
-        })
+    /// small letter and holds no `/` (MOD-36). None where no rule says whether one does.
+    fn is_path(&self, node: usize) -> Option<bool> {
+        let mut unsaid = false;
+        let mut is_part = |part: &str| {
+            let initial = leaf::initial(part);
+            unsaid |= initial == Initial::Unsaid;
+            matches!(initial, Initial::Small | Initial::Unsaid)
+                && leaf::kind(part) == Kind::Name
+                && !part.contains('/')
+        };
+        let is_path = (self.tree.leaf(node)).is_some_and(|text| text.split('.').all(&mut is_part));
+        (!is_path || !unsaid).then_some(is_path)
     }
 }
 

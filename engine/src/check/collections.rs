@@ -732,13 +732,16 @@ impl Checker<'_, '_> {
                 if let Some(Some(key)) = options.first() {
                     let of = self.types.var(line);
                     self.delegate(id, &[element], Given::Typed(of), *key, &[a]);
-                    // FADE-48.
+                    // FN-27, FADE-48.
+                    let given = Given::Typed(of);
+                    self.no_function(given, "E-FUNKTION-03", line);
                     self.later.push(Later::Key { of, line });
                 }
                 if let Some(Some(time)) = options.get(1) {
                     let float = Type::Number(self.numbers.group(Some(Number::Float)));
                     self.takes(self.line(*time), float, self.known[*time]);
                 }
+                self.no_function(element, "E-FUNKTION-03", line);
                 let element = element.any_type()?;
                 Some(self.types.retained(element))
             }

@@ -86,7 +86,7 @@ use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
 
 /// The reason to stop where a name begins beyond ASCII and no rule says whether with a capital or a
 /// small letter (`leaf::initial`).
-const LETTERS: &str = "capital and small letters";
+pub(crate) const LETTERS: &str = "capital and small letters";
 
 /// The names of the seventeen core forms, which no program binds (LET-10).
 pub(crate) const CORE_FORMS: [&str; 17] = [
@@ -900,7 +900,8 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The findings on `draw` and what else computes on the GPU hold wherever such a call is
     /// written, also in a form that is written wrong and that the walk does not read
-    /// (`66-gpu`, `77-draw`): there its part names the reason to stop.
+    /// (`66-gpu`, `77-draw`): there its part names the reason to stop. The model takes the bracket
+    /// of a branch with such a name for a `draw`, too.
     fn unread_parts(&mut self) {
         for (node, role) in self.out.roles.iter().enumerate() {
             let Item::Seq {
@@ -911,10 +912,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                 continue;
             };
             let head = children.first().and_then(|&k| self.leaf(k));
-            if matches!(role, Role::Other)
-                && let Some(head) = head
-                && let part @ ("draw" | "rasters" | "gpu") = part::of_head(head)
-            {
+            let part = match (role, head) {
+                (Role::Other, Some(head)) => part::of_head(head),
+                (Role::Branch { .. }, Some(head @ ("draw" | "draw-strokes"))) => {
+                    part::of_head(head)
+                }
+                _ => continue,
+            };
+            if let "draw" | "rasters" | "gpu" = part {
                 self.out.unstated.get_or_insert(part);
             }
         }
