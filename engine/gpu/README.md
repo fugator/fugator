@@ -8,30 +8,69 @@ window and draws nothing.
 It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above builds
 without a crate from outside; a test here reads the lock file of that folder and says so.
 
-So far it computes the eight operators over many values at once. No program reaches it yet: that
-begins with the delegate of `generate` (#391).
+So far it computes the texels of a `generate` (RASTER-09): `fugator::run_on(program, recording,
+&mut gpu)` runs a program and leaves its rasters to the GPU. All else stays on the CPU, and the
+texels come back to it. Lifted operators, `select`, `texel` and `sample` follow with #392, rasters in
+cells with #393.
 
 ```
-Cargo.toml         wgpu with Vulkan, Direct3D 12 and Metal; no other crate from outside
-src/kernel.rs      a kernel: the steps every lane goes through, each with its type
-src/wgsl.rs        a kernel as WGSL
-src/gpu.rs         the devices wgpu finds, and one kernel run on one of them and read back
-src/lanes.rs       values of one type, one for each lane
-tests/operators.rs the same computations on the GPU and on the CPU, compared bit by bit
-../deny.toml       the licences a crate may carry (ADR-0083)
+Cargo.toml          wgpu with Vulkan, Direct3D 12 and Metal; no other crate from outside
+src/kernel.rs       a kernel: the steps every lane goes through, each with its type
+src/wgsl.rs         a kernel as WGSL
+src/gpu.rs          the devices wgpu finds, and one kernel run on one of them and read back
+src/lanes.rs        values of one type, one for each lane
+src/compared.rs     a device that lets the GPU and the CPU compute every raster and compares them
+src/bin/compare.rs  the programs of the comparison with the model, their rasters compared
+tests/operators.rs  the same computations on the GPU and on the CPU, compared bit by bit
+tests/rasters.rs    the same for whole programs with a `generate`
+../deny.toml        the licences a crate may carry (ADR-0083)
 ```
+
+## From a delegate to a shader
+
+The part for the CPU turns the delegate of a `generate` into a flat list of steps, the calls in it
+written out (`../src/kernel.rs`), and here every step becomes a line of WGSL. A texel is a lane.
+Values from outside come through a buffer, so the shader stays the same while they change (GPU-13),
+and each shader is compiled once: one for a delegate, and with a `prev` in it another one for the
+first tick.
+
+WGSL chooses with `select`, which computes both branches of an `if`. In the branch that a texel does
+not take, a number may leave the finite ones without any effect (IF-02), so the shader says of each
+number that rounds whether its texel needs it, and the engine stops for `non-finite` only at one that
+does, as on the CPU. Where the engine stops only with a device, says `../README.md`.
+
+A raster with a side of more than 2^23 texels stops for `larger sizes than the engine counts`: the
+shader finds the middle of a texel as the quotient of two `Float`, which are exact only up to there.
+So does one that no buffer of the device holds.
 
 ## One step after the other
 
 WGSL lets the compiler of a shader reorder steps over `Float` and draw them together, and the
 compilers of Mesa and Windows do: `(+ (- a b) b)` came out as `a`, with other bits than the CPU gives,
 which rounds after each step. So the shader hides the value of every step that rounds from its
-compiler (`rounded` in `src/wgsl.rs`). What that costs on a graphics card is not measured.
+compiler (`rounded` in `src/wgsl.rs`), and a `Float` literal the same way: Mesa made `0.0` of
+`(* x 0.0)`, where the CPU gives `-0.0` for a negative `x`. What a `Float` is divided by it hides once
+more, since Windows made `1` of `(/ x x)`, also where `x` is 0. What that costs on a graphics card is
+not measured.
 
 ## The comparison with the CPU
 
-Each computation goes to the GPU as a kernel over some 8 000 lanes, and to the engine as a program
-for each lane. Both have to give the same bits. Two kinds of lanes are counted and set aside:
+`tests/operators.rs` gives each computation to the GPU as a kernel over some 8 000 lanes, and to the
+engine as a program for each lane. `tests/rasters.rs` runs whole programs with the device `Compared`,
+which lets the GPU compute each raster and the CPU too, step by step. And `compare` does the same with
+every program with a `generate` that the engine is compared with the model on:
+
+```
+python engine/conformance/model.py ../fugator-model --with generate > ../programs.jsonl
+cd engine/gpu && cargo run --release --locked --bin compare -- ../../../programs.jsonl
+```
+
+It says how many of them reach the GPU, and at which reasons the engine stops before. A stop that
+only the GPU has counts as a difference, but for the parts it still lacks, which `compare` names with
+their issue. What the model
+gives them is judged in [../conformance/](../conformance/README.md), not here.
+
+Both have to give the same bits. Two kinds of lanes are counted and set aside:
 
 - a number leaves the finite ones: the engine stops there (box `non-finite` of `20-expressions`);
 - a subnormal number occurs, also between two steps: WGSL lets a GPU take it as zero, some do, and
@@ -56,13 +95,16 @@ cargo test --release --locked -- --nocapture
 cargo deny check licenses
 ```
 
-`--nocapture` shows how many lanes each computation compared and set aside. With `--release` the
-shaders are compiled as in use; without it, wgpu asks the compiler of Windows for no optimisation.
-A computer without a graphics card needs a GPU made of software: under Debian and Ubuntu the
-package `mesa-vulkan-drivers`; Windows brings one. The last line needs
-[cargo-deny](https://github.com/EmbarkStudios/cargo-deny), a tool and no crate of the engine.
+`--nocapture` shows how many lanes each computation compared and set aside. The tests run one after
+the other (`.cargo/config.toml`), because Windows' GPU made of software dies now and then where
+several devices live at once. With `--release` the shaders are compiled as in use; without it, wgpu
+asks the compiler of Windows for no optimisation. A computer without a graphics card needs a GPU
+made of software: under Debian and Ubuntu the package `mesa-vulkan-drivers`; Windows brings one. The
+last line needs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny), a tool and no crate of
+the engine.
 
 At GitHub, `.github/workflows/engine-gpu.yml` runs the first three on Linux and Windows, and the
 licences on Linux, for every pull request that changes something here or in the engine it is
-compared with. The check of the licences sees every crate some system builds, not those that only
-stand in `Cargo.lock` because a crate could ask for them.
+compared with; for `compare` it asks the model for the programs. The check of the licences sees
+every crate some system builds, not those that only stand in `Cargo.lock` because a crate could ask
+for them.

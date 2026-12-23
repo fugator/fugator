@@ -509,7 +509,12 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The body that this instance computes for its call.
     fn body_of(&self, callee: usize) -> &'t [usize] {
-        match &self.scoped.roles[self.frames[&callee].base] {
+        self.code_of(self.frames[&callee].base)
+    }
+
+    /// The expressions of the body of the `fn` or `defop` at this node.
+    fn code_of(&self, node: usize) -> &'t [usize] {
+        match &self.scoped.roles[node] {
             Role::Fn { body, .. } => body,
             Role::Defop(defop) => &self.scoped.defops[*defop].body,
             _ => unreachable!("a call computes a body"),
@@ -523,8 +528,12 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The last expression of the body that this instance computes for its call.
     pub(super) fn result_of(&self, callee: usize) -> Key {
-        let last = self.body_of(callee).last();
-        (callee, *last.expect("a body has an expression"))
+        (callee, self.last_of(self.frames[&callee].base))
+    }
+
+    /// The last expression of the body of the `fn` or `defop` at this node.
+    pub(super) fn last_of(&self, node: usize) -> usize {
+        *(self.code_of(node).last()).expect("a body has an expression")
     }
 
     /// The body, once the call has begun in all of these lanes.

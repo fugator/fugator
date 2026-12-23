@@ -1,6 +1,6 @@
 """model.py: what the model says to every program the engine is compared on.
 
-    python engine/conformance/model.py CHECKOUT [SOURCE ...] [--seed SEED] [--rounds N] > verdicts.jsonl
+    python engine/conformance/model.py CHECKOUT [SOURCE ...] [--seed SEED] [--rounds N] [--with WORD] > verdicts.jsonl
 
 CHECKOUT is a checkout of this repository at the commit engine/spec-commit names (ADR-0054 sentence 8). The
 script loads the model of that checkout and asks it about every program of ADR-0054 sentence 1: every example in
@@ -9,7 +9,7 @@ as model/drivers/korpus.py reads it, with the modules it reaches, as one block. 
 that are broken: damaged copies of the examples and of the corpus (damage.py), and the programs of kept.jsonl, each the
 smallest at which a damaged copy once showed a fault of the model or of the engine. SOURCE limits it to some of
 them: kept, examples, small, korpus, damaged. --seed and --rounds draw other and more damaged copies, for a hunt by
-hand; the comparison is the one without them.
+hand, and --with leaves only the programs that hold WORD; the comparison is the one without them.
 
 It writes one JSON array per program, in a fixed order:
 
@@ -220,7 +220,7 @@ def judge_share(share):
 
 
 def main(argv):
-    argv, drawn = argv[1:], {'--seed': str(damage.SEED), '--rounds': str(damage.ROUNDS)}
+    argv, drawn = argv[1:], {'--seed': str(damage.SEED), '--rounds': str(damage.ROUNDS), '--with': ''}
     for option in drawn:
         if option in argv[:-1]:
             at = argv.index(option)
@@ -232,7 +232,8 @@ def main(argv):
         return 2
     checkout, sources = argv[0], argv[1:] or SOURCES
     start(checkout)
-    cases = list(model.cases(sources, drawn['--seed'], int(drawn['--rounds'])))
+    cases = [case for case in model.cases(sources, drawn['--seed'], int(drawn['--rounds']))
+             if drawn['--with'] in (case[2] or case[1])]
     shares = [cases[k:k + SHARE] for k in range(0, len(cases), SHARE)]
     cores = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
     if cores > 1 and len(shares) > 1:
