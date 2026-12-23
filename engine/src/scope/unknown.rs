@@ -104,8 +104,9 @@ impl Walk<'_, '_> {
 }
 
 /// Whether a form on the top level is a declaration, which is no expression of `main` (TICK-05):
-/// its head is a name with a capital letter first.
+/// its head is a name with a capital letter first. That of a chain is `|>`, whatever it is written
+/// out as (DEFOP-31).
 pub(super) fn declares(tree: &Tree<'_>, top: usize) -> bool {
-    tree.head(top)
-        .is_some_and(|head| head.starts_with(char::is_uppercase))
+    let head = tree.head(top).filter(|_| !tree.is_a_chain(top));
+    head.is_some_and(|head| head.starts_with(char::is_uppercase))
 }

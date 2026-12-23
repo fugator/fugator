@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::defop::Reading;
+use super::names::circles;
 use super::{Context, Declared, Role, Scoped, Walk};
 use crate::check::LARGE_TYPES;
 use crate::column::Names;
@@ -445,14 +446,15 @@ impl<'t, 'a> Walk<'t, 'a> {
                 holds.insert(of.name, types.flat_map(|k| self.held_by(k)).collect());
             }
         }
+        let names: Vec<&str> = holds.keys().copied().collect();
+        let number: HashMap<&str, usize> = names.iter().enumerate().map(|(k, &name)| (name, k)).collect();
+        let edges: Vec<Vec<usize>> = names
+            .iter()
+            .map(|name| holds[name].iter().map(|held| number[held]).collect())
+            .collect();
+        let circles = circles(&edges);
         for of in written {
-            let (mut todo, mut met) = (holds[of.name].clone(), HashSet::new());
-            while let Some(name) = todo.pop() {
-                if met.insert(name) {
-                    todo.extend(&holds[name]);
-                }
-            }
-            if met.contains(of.name) {
+            if circles[number[of.name]].is_some() {
                 self.of_a_type("E-TYP-15", self.line(of.top));
             }
         }

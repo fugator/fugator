@@ -243,6 +243,7 @@ impl Checker<'_, '_> {
             output.declared.clone().or_else(|| {
                 let of = match output.owner {
                     Owner::Main => *self.sent.get(&k)?,
+                    Owner::Show if output.events => UNIT, // SRC-19
                     _ => self.typ(output.first?),
                 };
                 self.types.written(of)

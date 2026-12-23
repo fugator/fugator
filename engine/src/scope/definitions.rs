@@ -220,28 +220,23 @@ impl<'t, 'a> Walk<'t, 'a> {
             true => Meaning::Hole(None),
             false => meaning,
         };
+        let types = self.out.types.iter().enumerate();
+        let types: HashMap<usize, usize> = types.map(|(k, of)| (of.node, k)).collect();
         for of in &self.definitions.all {
             if of.sort != Sort::Record {
                 continue;
             }
             let name = self.leaf(of.name).expect("a name");
-            let builder = self.out.types.iter().position(|t| t.node == of.node);
-            let meaning = match builder {
-                Some(of) => hole_or(name, Meaning::Builder(Builder { of, case: None })),
+            let meaning = match types.get(&of.node) {
+                Some(&of) => hole_or(name, Meaning::Builder(Builder { of, case: None })),
                 None => Meaning::Hole(None),
             };
             meanings.entry(name).or_insert(meaning);
         }
-        for (of, defined) in self.out.types.iter().enumerate() {
-            if !defined.is_an_enum() {
-                continue;
-            }
-            let of_this = self.definitions.cases.iter().filter(|(_, case)| case.0 == of);
-            for (&name, &(_, number)) in of_this {
-                let case = Some(number);
-                let meaning = hole_or(name, Meaning::Builder(Builder { of, case }));
-                meanings.entry(name).or_insert(meaning);
-            }
+        for (&name, &(of, number)) in &self.definitions.cases {
+            let case = Some(number);
+            let meaning = hole_or(name, Meaning::Builder(Builder { of, case }));
+            meanings.entry(name).or_insert(meaning);
         }
         for (k, defop) in self.out.defops.iter().enumerate() {
             let Some((interface, number)) = defop.method else {

@@ -114,8 +114,34 @@ pub(super) struct Waiting<'a> {
     next: usize,
     /// For each open type, the checks that wait for it.
     by: HashMap<u32, Vec<usize>>,
+    /// The same of those that need nothing but this type: another open type in its place changes nothing.
+    by_it_alone: HashMap<u32, Vec<usize>>,
     /// Those of which a type has changed since they were looked at.
     changed: BTreeSet<usize>,
+}
+
+impl Later<'_> {
+    /// Whether the check runs as soon as one type is known.
+    fn needs_one_type(&self) -> bool {
+        matches!(
+            self,
+            Later::Field { .. }
+                | Later::Chosen { .. }
+                | Later::NoFunction { .. }
+                | Later::With { .. }
+                | Later::Lerped { .. }
+                | Later::Covered { .. }
+                | Later::Word { .. }
+                | Later::Ordering { .. }
+                | Later::Equality { .. }
+                | Later::Result { .. }
+                | Later::Key { .. }
+                | Later::FixedSize { .. }
+                | Later::Mixed { .. }
+                | Later::PartOfAnId { .. }
+                | Later::ReadBack { .. }
+        )
+    }
 }
 
 impl<'a> Checker<'_, 'a> {
@@ -200,8 +226,12 @@ impl<'a> Checker<'_, 'a> {
     }
 
     fn wait(&mut self, check: usize, types: Vec<u32>) {
+        let by = match self.waiting.checks[&check].needs_one_type() {
+            true => &mut self.waiting.by_it_alone,
+            false => &mut self.waiting.by,
+        };
         for of in types {
-            let waits = self.waiting.by.entry(of).or_default();
+            let waits = by.entry(of).or_default();
             if waits.last() != Some(&check) {
                 waits.push(check);
             }
@@ -213,6 +243,20 @@ impl<'a> Checker<'_, 'a> {
         for of in std::mem::take(&mut self.types.fixed) {
             if let Some(checks) = self.waiting.by.remove(&of) {
                 self.waiting.changed.extend(checks);
+            }
+            let Some(mut checks) = self.waiting.by_it_alone.remove(&of) else {
+                continue;
+            };
+            match self.types.now(Type::Var(of)) {
+                Type::Var(other) => {
+                    // The longer list takes the shorter one in.
+                    let there = self.waiting.by_it_alone.entry(other).or_default();
+                    if there.len() < checks.len() {
+                        std::mem::swap(there, &mut checks);
+                    }
+                    there.append(&mut checks);
+                }
+                Type::Con(_) => self.waiting.changed.extend(checks),
             }
         }
         if std::mem::take(&mut self.types.let_go) {

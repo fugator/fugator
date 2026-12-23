@@ -281,10 +281,6 @@ fn what_has_no_kernel_stops() {
         of_a_body(&format!(
             "(let [f0 (fn [x] x){calls} g (fn [x] 1)] (if (< p.px.x 2) 1 (g (f39 p))))"
         )),
-        format!(
-            "(defop r [] -> Int (r)) (let [f r] {})",
-            of_a_body("(if (< p.px.x 2) 1 (f))")
-        ),
     ] {
         let program = rasters::program(&text);
         let without = run(&program, &recording);

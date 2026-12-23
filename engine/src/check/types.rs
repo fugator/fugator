@@ -142,14 +142,14 @@ pub(super) struct Place {
 enum Step {
     To(u32, Option<Type>),
     By(u32, Option<u32>),
-    Number(u32),
-    Added(u32),
+    Number(u32, bool),
+    Added(u32, bool),
 }
 
 impl Step {
     fn variable(self) -> u32 {
         match self {
-            Step::To(v, _) | Step::By(v, _) | Step::Number(v) | Step::Added(v) => v,
+            Step::To(v, _) | Step::By(v, _) | Step::Number(v, _) | Step::Added(v, _) => v,
         }
     }
 }
@@ -472,8 +472,8 @@ impl Types {
 
     fn step(&mut self, step: Step) {
         match step {
-            Step::To(v, _) | Step::Number(v) => self.fixed.push(v),
-            Step::By(..) | Step::Added(_) => {}
+            Step::To(v, _) | Step::Number(v, false) => self.fixed.push(v),
+            Step::By(..) | Step::Number(..) | Step::Added(..) => {}
         }
         self.trail.push(step);
     }
@@ -494,7 +494,7 @@ impl Types {
         while self.trail.len() > mark {
             let step = self.trail.pop().expect("it is longer");
             // What waits for a type hears of no step that is taken back.
-            if let Step::To(v, _) | Step::Number(v) = step
+            if let Step::To(v, _) | Step::Number(v, false) = step
                 && self.fixed.last() == Some(&v)
             {
                 self.fixed.pop();
@@ -502,8 +502,8 @@ impl Types {
             match step {
                 Step::To(v, before) => self.vars[v as usize].to = before,
                 Step::By(v, before) => self.vars[v as usize].by = before,
-                Step::Number(v) => self.vars[v as usize].number = false,
-                Step::Added(v) => self.vars[v as usize].added = false,
+                Step::Number(v, before) => self.vars[v as usize].number = before,
+                Step::Added(v, before) => self.vars[v as usize].added = before,
             }
         }
     }
@@ -560,15 +560,15 @@ impl Types {
             let of = self.vars[v as usize];
             let refused = match b {
                 Type::Var(w) => {
-                    let other = &mut self.vars[w as usize];
-                    let (number, added) = (!other.number && of.number, !other.added && of.added);
-                    other.number |= of.number;
-                    other.added |= of.added;
-                    if number {
-                        self.step(Step::Number(w));
+                    let other = self.vars[w as usize];
+                    // A step also where it changes nothing: this place, too, said what the variable is.
+                    if of.number {
+                        self.vars[w as usize].number = true;
+                        self.step(Step::Number(w, other.number));
                     }
-                    if added {
-                        self.step(Step::Added(w));
+                    if of.added {
+                        self.vars[w as usize].added = true;
+                        self.step(Step::Added(w, other.added));
                     }
                     false
                 }

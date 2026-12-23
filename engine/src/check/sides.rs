@@ -592,6 +592,9 @@ impl<'c, 't, 'a> Flow<'c, 't, 'a> {
                 of_the_library(args)
             }
             Role::Operator(_) => None,
+            Role::Send {
+                goal: Goal::Main(_), ..
+            } => None,
             Role::If { condition, .. }
             | Role::ResetWhen { condition, .. }
             | Role::EveryWhen { condition, .. } => stops(&[*condition]),

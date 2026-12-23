@@ -10,7 +10,7 @@
 //! Every body is looked at by itself, so the work is that of the bodies times the program; it is
 //! counted, and too much of it stops the engine.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::collection::Operation;
 use crate::hints::value_place;
@@ -45,17 +45,48 @@ struct Program<'s, 'a> {
     called: Vec<Vec<usize>>,
     /// The same with its bare names.
     met: Vec<Vec<usize>>,
+    /// The nodes that bring something from elsewhere, once the calls of each `fn` are known.
+    reaches: Vec<usize>,
+    /// For each node the innermost part of a form, itself or one around it, that has an own bit of `entered?`: a branch, or
+    /// the body of a `for-each`.
+    parts: Vec<Option<usize>>,
     visited: usize,
 }
 
-/// What belongs to a body: the nodes, each with the outermost of the places it was reached by.
+/// What belongs to a body: whole expressions, none of them in another, each by its node with the end of what
+/// stands in it.
+#[derive(Default)]
 struct Inside {
-    top: Vec<Option<usize>>,
+    roots: BTreeMap<usize, usize>,
 }
 
 impl Inside {
+    /// The expression that the node lies in.
+    fn top(&self, node: usize) -> Option<usize> {
+        let (&root, &end) = self.roots.range(..=node).next_back()?;
+        (node < end).then_some(root)
+    }
+
     fn holds(&self, node: usize) -> bool {
-        self.top[node].is_some()
+        self.top(node).is_some()
+    }
+
+    /// Adds an expression that does not lie in another one.
+    fn add(&mut self, root: usize, end: usize) {
+        let within: Vec<usize> = self.roots.range(root..end).map(|(&root, _)| root).collect();
+        for root in within {
+            self.roots.remove(&root);
+        }
+        self.roots.insert(root, end);
+    }
+
+    /// Those of these nodes that lie inside.
+    fn those_of<'n>(&self, nodes: &'n [usize]) -> impl Iterator<Item = (usize, usize)> + use<'_, 'n> {
+        self.roots.iter().flat_map(|(&root, &end)| {
+            let from = nodes.partition_point(|&node| node < root);
+            let nodes = nodes[from..].iter().take_while(move |&&node| node < end);
+            nodes.map(move |&node| (root, node))
+        })
     }
 }
 
@@ -117,6 +148,8 @@ impl<'s, 'a> Program<'s, 'a> {
             named: vec![Vec::new(); scoped.bindings.len()],
             called: vec![Vec::new(); scoped.defops.len()],
             met: vec![Vec::new(); scoped.defops.len()],
+            reaches: Vec::new(),
+            parts: Vec::new(),
             visited: 0,
         };
         for (node, role) in scoped.roles.iter().enumerate() {
@@ -276,49 +309,46 @@ impl<'s, 'a> Program<'s, 'a> {
 
     /// What belongs to the places.
     fn belonging(&mut self, places: &[usize]) -> Inside {
-        let mut inside = vec![false; self.scoped.roles.len()];
-        self.visited += inside.len();
-        let mut roots = Vec::new();
+        let mut inside = Inside::default();
         let mut todo = places.to_vec();
         while let Some(root) = todo.pop() {
-            if inside[root] {
+            self.visited += 1;
+            if inside.holds(root) {
                 continue;
             }
-            roots.push(root);
-            let mut node = root;
-            while node < self.scoped.ends[root] {
+            let end = self.scoped.ends[root];
+            let from = self.reaches.partition_point(|&node| node < root);
+            let reaches = self.reaches[from..].iter().take_while(|&&node| node < end);
+            for &node in reaches {
+                self.visited += 1;
                 // What is inside already brought what it reaches.
-                if inside[node] {
-                    node = self.scoped.ends[node];
+                if inside.holds(node) {
                     continue;
                 }
-                inside[node] = true;
-                self.visited += 1;
                 match self.scoped.roles[node] {
                     Role::Call { defop, .. } | Role::Bare { defop, .. } => {
                         todo.push(self.scoped.defops[defop].node);
                     }
-                    Role::Apply(_)
-                    | Role::Operation {
-                        of: Operation::Retain,
-                        ..
-                    } => todo.extend(self.applied.get(&node).into_iter().flatten()),
-                    _ => {}
+                    _ => todo.extend(self.applied.get(&node).into_iter().flatten()),
                 }
                 if let Some(used) = self.used[node] {
                     todo.extend(&self.named[self.scoped.uses[used].binding]);
                 }
-                node += 1;
             }
+            inside.add(root, end);
         }
-        roots.sort_unstable();
-        let mut top = vec![None; self.scoped.roles.len()];
-        for root in roots {
-            if top[root].is_none() {
-                top[root..self.scoped.ends[root]].fill(Some(root));
-            }
-        }
-        Inside { top }
+        inside
+    }
+
+    /// The nodes that bring something from elsewhere into what they belong to, in reading order.
+    fn all_that_reach(&self) -> Vec<usize> {
+        let reaches = |&node: &usize| {
+            let is_named = |used: usize| !self.named[self.scoped.uses[used].binding].is_empty();
+            matches!(self.scoped.roles[node], Role::Call { .. } | Role::Bare { .. })
+                || self.applied.contains_key(&node)
+                || self.used[node].is_some_and(is_named)
+        };
+        (0..self.scoped.roles.len()).filter(reaches).collect()
     }
 
     /// What an expression at this node reads: the places whose values it reads, itself or through
@@ -385,28 +415,10 @@ impl<'s, 'a> Program<'s, 'a> {
         let mut todo = vec![node];
         let mut seen = HashSet::new();
         while let Some(node) = todo.pop() {
-            let top = inside.top[node].expect("the node is inside");
-            let mut at = node;
-            while at != top {
-                self.visited += 1;
-                let up = self.tree.parent(at).expect("the top is above");
-                if let Role::If {
-                    then, otherwise, ..
-                } = self.scoped.roles[up]
-                    && (at == then || at == otherwise)
-                {
-                    return true;
-                }
-                if matches!(self.scoped.roles[up], Role::Branch { expression, .. } if at == expression)
-                {
-                    return true;
-                }
-                if let Role::ForEach { body, .. } = &self.scoped.roles[up]
-                    && body.contains(&at)
-                {
-                    return true;
-                }
-                at = up;
+            self.visited += 1;
+            let top = inside.top(node).expect("the node is inside");
+            if self.parts[node].is_some_and(|part| part > top) {
+                return true;
             }
             if let Role::Defop(defop) = self.scoped.roles[top]
                 && seen.insert(defop)
@@ -453,6 +465,18 @@ impl<'s, 'a> Program<'s, 'a> {
         false
     }
 
+    /// Whether the node is a part of the form around it that has an own bit of `entered?` (ENTER-01, ENTER-06).
+    fn has_an_own_bit(&self, node: usize, form: usize) -> bool {
+        match &self.scoped.roles[form] {
+            Role::If {
+                then, otherwise, ..
+            } => node == *then || node == *otherwise,
+            Role::Branch { expression, .. } => node == *expression,
+            Role::ForEach { body, .. } => body.contains(&node),
+            _ => false,
+        }
+    }
+
     /// Finds the calls of each `fn`, each after those it needs, and what stands in the expressions of names. No
     /// where one goes another way to its calls.
     fn follow_all(&mut self) -> bool {
@@ -494,6 +518,14 @@ impl<'s, 'a> Program<'s, 'a> {
         for &(function, binding) in &scoped.functions {
             self.named[binding].push(function);
         }
+        self.reaches = self.all_that_reach();
+        for node in 0..scoped.roles.len() {
+            // A form comes before its parts.
+            let around = self.tree.parent(node);
+            let part = around.filter(|&form| self.has_an_own_bit(node, form)).map(|_| node);
+            let part = part.or_else(|| self.parts[around?]);
+            self.parts.push(part);
+        }
         true
     }
 }
@@ -506,10 +538,10 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     let everies = scoped.all(|role| matches!(role, Role::EveryWhen { .. }));
     // What each cue lets begin anew: the body of a `reset-when`, and each branch of an `xfade` that
     // says `:inactive :reset` (FADE-25).
-    let mut renewed: Vec<&[usize]> = Vec::new();
-    for role in &scoped.roles {
+    let mut renewed: Vec<(usize, &[usize])> = Vec::new();
+    for (node, role) in scoped.roles.iter().enumerate() {
         match role {
-            Role::ResetWhen { body, .. } => renewed.push(body),
+            Role::ResetWhen { body, .. } => renewed.push((node, body)),
             Role::Fade {
                 resets: true,
                 branches,
@@ -517,7 +549,7 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             } => {
                 for &branch in branches {
                     if let Role::Branch { expression, .. } = &scoped.roles[branch] {
-                        renewed.push(std::slice::from_ref(expression));
+                        renewed.push((branch, std::slice::from_ref(expression)));
                     }
                 }
             }
@@ -533,16 +565,24 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     // Each has its hints once in a line (FIND-06).
     let mut found = HashSet::new();
-    // RESET-05: a beat in what a cue lets begin anew.
-    for body in &renewed {
+    // RESET-05: a beat in what a cue lets begin anew. What belongs to another such body says nothing more:
+    // there is no state that only the inner one holds.
+    let mut met = Inside::default();
+    for (form, body) in renewed {
+        if program.is_large() {
+            break;
+        }
+        if met.holds(form) {
+            continue;
+        }
         let inside = program.belonging(body);
-        for &every in &everies {
+        for (_, every) in inside.those_of(&everies) {
             let Role::EveryWhen { condition, .. } = scoped.roles[every] else {
-                continue;
+                unreachable!("an every-when");
             };
             program.visited += 1;
             let hint = ("W-HINWEIS-13", line(every));
-            if program.is_large() || found.contains(&hint) || !inside.holds(every) {
+            if program.is_large() || found.contains(&hint) {
                 continue;
             }
             let places = program.read_by(condition, &inside).0;
@@ -550,23 +590,61 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                 found.insert(hint);
             }
         }
+        for (root, end) in inside.roots {
+            if !met.holds(root) {
+                met.add(root, end);
+            }
+        }
     }
-    // EVERY-15: a cue in the body of an `every-when`.
+    // EVERY-15: a cue in the body of an `every-when`, of those around it in one expression the innermost:
+    // what comes from outside of the others comes from outside of that one.
+    let mut beats: Vec<Option<usize>> = Vec::new();
+    for node in 0..scoped.roles.len() {
+        // A form comes before its parts.
+        let form = tree.parent(node);
+        let is_a_body = form.is_some_and(|form| {
+            matches!(&scoped.roles[form], Role::EveryWhen { body, .. } if body.contains(&node))
+        });
+        beats.push(match is_a_body {
+            true => Some(node),
+            false => form.and_then(|form| beats[form]),
+        });
+    }
+    let mut below: HashMap<usize, Vec<usize>> = HashMap::new();
+    for &reset in &resets {
+        if let Some(beat) = beats[reset] {
+            below.entry(beat).or_default().push(reset);
+        }
+    }
     for &every in &everies {
         let Role::EveryWhen { body, .. } = &scoped.roles[every] else {
-            continue;
+            unreachable!("an every-when");
         };
-        if resets.is_empty() || program.is_large() {
+        if program.is_large() {
             break;
         }
         let inside = program.belonging(body);
-        for &reset in &resets {
-            let Role::ResetWhen { condition, .. } = scoped.roles[reset] else {
+        let mut cues = Vec::new();
+        for (&root, &end) in &inside.roots {
+            if body.contains(&root) {
+                cues.extend(below.get(&root).into_iter().flatten());
                 continue;
+            }
+            let from = resets.partition_point(|&reset| reset < root);
+            for &reset in resets[from..].iter().take_while(|&&reset| reset < end) {
+                program.visited += 1;
+                if beats[reset].is_none_or(|beat| beat <= root || body.contains(&beat)) {
+                    cues.push(reset);
+                }
+            }
+        }
+        for reset in cues {
+            let Role::ResetWhen { condition, .. } = scoped.roles[reset] else {
+                unreachable!("a reset-when");
             };
             program.visited += 1;
             let hint = ("W-HINWEIS-14", line(reset));
-            if program.is_large() || found.contains(&hint) || !inside.holds(reset) {
+            if program.is_large() || found.contains(&hint) {
                 continue;
             }
             if program.read_by(condition, &inside).1 {

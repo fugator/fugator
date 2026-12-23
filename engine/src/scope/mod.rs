@@ -973,7 +973,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         }
         // A declaration: a call on the top level whose head begins with a capital letter (TICK-05).
-        if tree.tops().binary_search(&node).is_ok() {
+        if tree.tops().binary_search(&node).is_ok() && !tree.is_a_chain(node) {
             match leaf::initial(head) {
                 Initial::Capital => return self.declaration(node, head, children, context),
                 Initial::Unsaid => self.unstated(LETTERS),
