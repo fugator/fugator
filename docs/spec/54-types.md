@@ -860,6 +860,7 @@ def settle(t):
         waiting(t)
     for check in t.at_end:
         check()
+        waiting(t)
     under = [t.own.get(b, ANY) for b in t.facts.notes.get('under-unknown', []) + t.unseen]
     alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
     either_number(under + alone, t)
@@ -1327,6 +1328,7 @@ def type_prev(node, t):
     for b in list(t.own):                                 # the names bound in the start meet their uses there
         if lies_in(b.place, start.path):
             meet(b, t)
+    waiting(t)
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
         numbers_are_int([v for n, v in t.literals if lies_in(n.path, start.path)], t)     # as settle does (PREV-08)
         for v in open_vars(own):
