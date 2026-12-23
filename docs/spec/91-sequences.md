@@ -237,6 +237,26 @@ def sequences(facts):
 CELLS.append(lambda facts: [(node, 'die Stelle eines Ablaufs') for node in facts.notes.get('sequences', [])])    # STEP-04
 ```
 
+Wo etwas scheitert, folgt der Prüfer dem fehlenden Wert auch durch einen Ablauf ([[88-failure]]): Fehlt einem Warteschritt oder etwas, das der Ablauf bei der Ankunft rechnet, ein Wert, bleibt seine Stelle ([[STEP-30]], [[STEP-57]]). Der Wert hinter `stay` ist der des Ablaufs ([[STEP-16]]); eine Handlung bleibt nur für sich aus ([[STEP-31]]).
+
+```python
+def way_in_sequence(node, k, facts):
+    if noted(node, 'waiting-steps', facts):
+        if head_of(node) == 'stay' and k == 1:
+            return [s.path for s, steps in sequences(facts) if any(step is node for what, step in steps)], [], []
+        return [node.path], [node.path], []
+    return ([], [], []) if any(noted(node, key, facts) for key in ('sequences', 'repeat', 'together')) else None
+
+
+def places_kept(facts):
+    return [Stays(step.path, f'der Zustand von sequence in Zeile {s.line}', 'cell', what != 'asked')
+            for s, steps in sequences(facts) for what, step in steps if what in ('waits', 'asked')]
+
+
+WAYS.append(way_in_sequence)
+STAYS.append(places_kept)
+```
+
 ![[STEP-03]]
 
 ![[STEP-04]]

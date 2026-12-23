@@ -13,7 +13,7 @@ implementation: "noch keine: Das Modell zeigt, was ein Programm sendet, nicht wa
 
 Satz S14m zu P14 ([[ADR-0125]]). Eine Note, die ein `NoteOn` begann, klingt, bis ein `NoteOff` kommt; bleibt es wegen eines Fehlers aus, klingt sie sonst weiter. `ne-abschluss.md` 6.3 Punkt 7 sagt „nach kurzer Zeit "alle Noten aus"“ und nennt keine Zahl; die Sekunde ist neu.
 
-```fuga clean value=(),_,_
+```fuga finding=W-HINWEIS-30@3 value=(),_,_
 (MidiOut synth :device "K3")
 (let [n (+ (prev n 0) 1)]
   (send (if (= n 1) (NoteOn 60 0.5) (raise "kaputt")) -> synth))

@@ -22,7 +22,7 @@ Der Satz aus E9 Regel 11, wörtlich ([[ADR-0058]], Z1.32). Im ersten Tick `[1.0 
 
 Die Umrechnung bei einer anderen Größe sagt [[RASTER-58]], und wann sich die Größe in einer Zelle ändert, [[RASTER-76]]. Hat der Startwert eine andere Größe, scheitert der Ausdruck wie jeder mit zwei Größen ([[RASTER-24]]):
 
-```fuga clean value=_ size=2x2
+```fuga finding=W-HINWEIS-30@3 value=_ size=2x2
 (let [a (generate (rel 1.0) (fn [p] 1.0))
       k 0.5
       s (+ (prev s (generate (rel k) (fn [p] 0.0))) a)]

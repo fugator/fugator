@@ -6,15 +6,23 @@ date: 2026-12-23
 needs:
   - "[[20-expressions]]"
   - "[[40-state]]"
-  - "[[54-types]]"
+  - "[[44-every-when]]"
+  - "[[50-fn]]"
+  - "[[52-defop]]"
+  - "[[53-purity]]"
   - "[[56-records]]"
   - "[[58-match]]"
+  - "[[60-islands]]"
   - "[[61-ports]]"
+  - "[[62-effects]]"
+  - "[[63-transitions]]"
+  - "[[67-rasters]]"
   - "[[69-swap]]"
   - "[[70-modules]]"
   - "[[71-incremental]]"
-  - "[[73-library]]"
   - "[[85-data]]"
+  - "[[54-types]]"
+  - "[[73-library]]"
 ---
 # Löcher und Fehler
 
@@ -53,4 +61,230 @@ needs:
 ![[FAIL-32]]
 
 ![[FAIL-33]]
+
+## Was scheitern kann, und wohin ein fehlender Wert führt
+
+Ob ein Aufruf scheitern kann, sieht der Prüfer dem Text an ([[FAIL-34]]). `failing` geht von jedem `!` der Bibliothek und jedem `raise` nach außen: zum Aufruf des `defop` oder der Methode, in deren Körper es steht, und zum Aufruf, der eine Funktion damit bekommt. Was in einem `catch` steht, zählt für das nicht, was um das `catch` herum steht.
+
+```python
+def caught(path, part, facts):
+    """Does a catch in this part of the program catch what fails at the place?"""
+    return any(lies_in(path, c.items[1].path) and lies_in(c.path, part) for c in facts.notes.get('catches', []))
+
+
+def run_by(node, facts, seen=()):
+    """The parts a call runs that gets the value of this expression: the fn it is, the one a let binds to the name, the
+    defop it names."""
+    if node.path in seen or not isinstance(node, (Atom, Seq)):
+        return []
+    if is_call(node) and node.items[0].text == 'fn':
+        return [node.path]
+    if built_in(node, facts) in ('let', 'do'):
+        return run_by(node.items[-1], facts, seen)
+    e = bound_expression(node, facts) if is_name(node) else None
+    return [d.path for use, d in operator_names(facts) if use.path == node.path] + ([] if e is None else run_by(e, facts, seen + (node.path,)))
+
+
+def failing(facts):
+    """Where a call can fail (FAIL-34): {its place: (the call, what fails in it)}."""
+    found = {n.path: (n, f'{n.items[0].text} in Zeile {n.line}') for n in facts.notes.get('forms', [])
+             if n.items[0].text == 'raise' or n.items[0].text.endswith('!')}
+    heads = {u.path[:-1]: u for u in facts.notes.get('called', [])}
+    calls = [n for n in [call for call, head in facts.notes.get('calls', [])] + facts.notes.get('forms', []) if n.items[0].text not in KERN_FORMS]
+    more = bool(found)
+    while more:
+        more = False
+        for call in calls:
+            parts = [form.path for form in led_to(heads[call.path], facts)] if call.path in heads else []
+            parts += [p for a in call.items[1:] for p in run_by(a, facts)]
+            why = next((what for q, (n, what) in found.items() for p in parts if lies_in(q, p) and not caught(q, p, facts)), None)
+            if call.path not in found and why is not None:
+                found[call.path], more = (call, f'{call.items[0].text}, darin {why}'), True
+    return found
+```
+
+Zwei Raster haben dieselbe Größe, wenn ihre Größen derselbe Ausdruck sind (kern 6 Nr. 4). `size_shown` folgt dafür Namen, dem Körper eines `defop` und den Rastern, aus denen ein Raster entsteht; eine Zelle behält die Größe ihres Startwerts ([[RASTER-76]]). Wo zwei verknüpft werden und der Text nicht zeigt, dass sie gleich groß sind, kann der Ausdruck scheitern ([[RASTER-24]]).
+
+```python
+def size_shown(node, facts, given=None, seen=()):
+    """The size of a raster, or a size, as the text shows it: equal for two that are equal in every tick."""
+    given, node = given or {}, as_read(node, facts)
+    head, args = built_in(node, facts), getattr(node, 'items', ())[1:]
+    more = lambda e, given=given: size_shown(e, facts, given, seen + (node.path,))
+    if node.path in seen:
+        return node.path
+    if is_name(node):
+        b = next((u.binding for u in facts.uses if u.path == node.path), None)
+        e = bound_expression(node, facts)
+        return more(*given[b]) if b in given else node.text if b is None else id(b) if e is None else more(e)
+    if head in ('let', 'do'):
+        return more(args[-1])
+    if head in ('if', 'match'):
+        sizes = {more(e if head == 'if' else e.items[1]) for e in args[1:]}
+        return sizes.pop() if len(sizes) == 1 else node.path
+    if head in ('size-of', 'generate', 'fill') and args:
+        return more(args[0])
+    if head == 'prev' and len(args) > 1:
+        size = more(args[1])
+        return size if settled(size) else node.path
+    defop = next((defop for call, defop in operator_calls(facts) if call.path == node.path), None)
+    if defop is not None:
+        return more(defop.items[-1], given_to(node, defop, given, facts))
+    rasters = [a for n, items in typing(facts).lifts if n.path == node.path for a in items if shows_raster(a, facts)]
+    return more(rasters[0]) if rasters else (text_of(node), *(more(n) for n in atoms(node) if is_name(n) and bound_here(n, facts)))
+
+
+def settled(size):
+    """Does the text alone say this size, as size_shown gives it, so that it is the same in every tick?"""
+    return isinstance(size, tuple) and isinstance(size[0], str) and all(map(settled, size[1:]))
+
+
+def given_to(call, defop, given, facts):
+    """What a call gives the parameters of a defop: {binding: (the argument, what is given where the call stands)}."""
+    names = {b.name: b for b in facts.bindings if b.place == defop.path}
+    return {names[p]: (a, given) for p, a in passed(call, defop) if p in names}
+
+
+def givens(path, facts, seen=()):
+    """What is given at this place, once for each way of calls that leads to it."""
+    defop, calls = facts.top[path[0]], []
+    if defop.path not in seen:
+        calls = [call for call, callee in operator_calls(facts) if callee is defop]
+    return [given_to(call, defop, outer, facts) for call in calls for outer in givens(call.path, facts, seen + (defop.path,))] or [{}]
+
+
+def loose_sizes(facts):
+    """The calls that combine two rasters of which only the run says whether they have the same size (RASTER-24)."""
+    return [n for n, items in typing(facts).lifts
+            for rasters in [[a for a in items if shows_raster(a, facts)]] if len(rasters) > 1
+            and any(len({size_shown(a, facts, given) for a in rasters}) > 1 for given in givens(n.path, facts))
+            and not any(f.line == n.line for f in sizes_differ(facts))]
+```
+
+`lost_after` geht den Weg eines Werts, der fehlt, durch den Text: vom Ausdruck zu dem, in dem er steht, von einem Namen zu seinen Gebräuchen. Ein `prev` braucht den Wert nicht, auf den es zurückblickt ([[FAIL-07]]), und ein `catch` fängt ihn. Fehlt eine Bedingung, läuft nichts von dem, was unter ihr steht ([[FAIL-06]]). Am Ende eines `defop` hört der Weg auf, denn dort beginnt der seines Aufrufs; für zwei Raster geht er weiter (`outward`), weil deren Größen für den Aufruf nicht zählen. Mit `into` geht er auch dem Wert selbst nach: in die Parameter eines Operators und in die Namen eines Musters. Formen späterer Kapitel tragen ihren Weg in `WAYS` ein ([[40-state]]).
+
+```python
+BODY_FROM = {'do': 1, 'let': 2, 'fn': 2, 'when': 2, 'reset-when': 2, 'every-when': 2, 'every': 2, 'for-each': 2, 'defop': 5}    # the part from which on a form holds a body
+ASKING = ('if', 'when', 'match', 'xfade', 'for-each', 'reset-when', 'every-when', 'every')      # the forms that need their first part to run any other (FAIL-06)
+
+
+def used_at(b, facts):
+    """Where the value of a name is needed: at its uses, and for one in a fn that gets it from outside at the fn (FN-03)."""
+    fns = [fn.path for fn, owner in facts.notes.get('fns', []) if not lies_in(b.place, fn.path)]
+    uses = [u.path for u in facts.uses if u.binding is b and not u.in_prev]
+    return [min((f for f in fns if lies_in(u, f)), key=len, default=u) for u in uses]
+
+
+def way_on(q, facts, outward, into):
+    """Where a value goes from this place: (the expressions that have none without it, the forms that lack a part, what
+    does not run then)."""
+    b = let_binding(q, facts)
+    if b is not None:
+        return used_at(b, facts), [], []
+    up = around(q, facts)
+    k = next((k for k, e in enumerate(up.items) if e.path == q), 1)      # what a chain gives a for-each goes to its binders
+    head, last = built_in(up, facts), q == up.items[-1].path
+    found = next((way for way in (find(up, k, facts) for find in WAYS) if way is not None), None)
+    if found is not None:
+        return found
+    if head in ASKING and k == 1:
+        rest = [e.path for e in up.items[2:]]
+        bound = [b for b in facts.bindings if b.place == up.path or head != 'for-each' and b.place in rest] if into else []
+        return [up.path] + [u for b in bound for u in used_at(b, facts)], [up.path], rest
+    if head in ('catch', 'defisland') or head in BODY_FROM and not last and (k >= BODY_FROM[head] or head == 'let'):
+        return [], [], []
+    if head == 'prev':
+        return [up.path] if k > 1 else [], [], []
+    if head == 'xfade' and not is_keyword(up.items[k - 1]):
+        return [up.path], [], []
+    if head == 'fn':
+        calls, elsewhere = goes_to(up, facts)
+        return [c for c, args in calls] + [around(e, facts).path for e in elsewhere if outward and len(e) > 1], [], []
+    if head == 'defop':
+        calls = [(call, passed(call, up)) for call, callee in operator_calls(facts) if callee is up]
+        return [c.path for c, args in calls if outward and last or k == 2 and len(args) < len(up.items[2].items)], [], []
+    if up.path in effect_places(facts):
+        return [], [up.path], []
+    call, parameter = parameter_given(q, facts)
+    if call is not None and parameter is None and any(call is c for c, callee in operator_calls(facts)):
+        return [], [], []                                 # a parameter _ needs no value (DEFOP-36)
+    return used_at(parameter, facts) if into and parameter is not None else [up.path], [up.path], []
+
+
+def lost_after(place, facts, outward=False, into=False):
+    """All a value that lacks at this place leads to, in the three parts of way_on."""
+    values, forms, idle = [place], [], []
+    for q in values:                                      # it grows
+        if len(q) > 1:
+            more, lacking, still = way_on(q, facts, outward, into)
+            values += [m for m in dict.fromkeys(more) if m not in values]
+            forms, idle = forms + lacking, idle + still
+    return values, forms, idle
+```
+
+Was dann stehen bleibt oder nicht geschieht, nennt `STAYS` ([[40-state]]): eine Zelle, der ein neuer Wert fehlt ([[FAIL-07]]), der Zustand in einem Aufruf, der nicht läuft ([[FAIL-03]]), eine Wirkung ([[EFFECT-12]]) und ein Port ([[FAIL-08]]).
+
+```python
+def cells_kept(facts):
+    out = []
+    for p in facts.notes.get('prevs', []):
+        b = p.target and p.target.binding
+        if b is not None and bound_by_let(b, facts):
+            hidden = b.name.partition(' von ')[2]
+            out.append(Stays(b.place + (1, 2 * b.index + 1), f'die Zelle eines {hidden}' if hidden else f'die Zelle {b.name}', 'cell'))
+        elif p.target is None:
+            out.append(Stays(p.of.path, f'die Zelle des {p.head} in Zeile {p.line}', 'cell'))
+    out += [Stays(w.items[-1].path, f'was das every-when in Zeile {w.line} hält', 'cell') for w in facts.notes.get('every-whens', [])]
+    out += [Stays(n.path, f'der Zustand von {n.items[0].text} in Zeile {n.line}', 'cell', True) for n, what in library_cells(facts)]
+    return out + [Stays(call.path, f'der Zustand in {callee.items[1].text}', 'cell', True) for call, callee in operator_calls(facts)
+                  if way_to_cell(callee, facts) is not None]
+
+
+def effects_kept(facts):
+    own, out = [n for n, head in facts.notes.get('own-sends', [])], []
+    for n in facts.notes.get('effects', []):
+        head = n.items[0].text
+        target = text_of(n.items[3 if head == 'send' else 1])
+        out.append(Stays(n.path, f'der Port {target}' if any(n is s for s in own) else f'der Ausgang {target}' if head == 'output'
+                        else f'die Wirkung an {target}', 'events' if to_events(n, facts) else 'effect', True))
+    out += [Stays(call.path, f'die Wirkung in {callee.items[1].text}', 'effect', True) for call, callee in operator_calls(facts)
+            if in_body(callee, effect_places(facts), facts)]
+    return out + [Stays(e.node.path, f'der Port {e.name.text}', 'effect') for node in facts.notes.get('islands', []) if island_head(node) is not None
+                  for e in entries(island_head(node), ':out') if e is not None]
+
+
+def to_events(node, facts):
+    """Is this a send to a port for events?"""
+    entry = next((own_output(head, node.items[3].text) for n, head in facts.notes.get('own-sends', []) if n is node), None)
+    return entry is not None and is_events(entry)
+
+
+STAYS.extend([cells_kept, effects_kept])
+
+
+def kept_after(place, facts, resting=True, **ways):
+    """What stays as it was where the value at this place lacks, in the order of the text; without resting only what the
+    value itself would go to, not what does not run without it."""
+    values, forms, idle = lost_after(place, facts, **ways)
+    return sorted({k for find in STAYS for k in find(facts) if k.path in (forms if k.of_form else values)
+                   or resting and any(lies_in(k.path, i) for i in idle)}, key=lambda k: (k.path, k.name))
+```
+
+![[FAIL-34]]
+
+![[FAIL-35]]
+
+![[FAIL-36]]
+
+## Hinweise
+
+![[FAIL-37]]
+
+![[FAIL-38]]
+
+![[FAIL-39]]
+
+![[FAIL-40]]
+
+![[FAIL-41]]
 

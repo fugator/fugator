@@ -19,12 +19,12 @@ Satz N4 zu F2 ([[ADR-0058]]). Für `catch` sagt NE3 Nr. 3 nur „in einem GPU-K�
     (+ p.uv.x (raise fehler)))))
 ```
 
-```fuga finding=E-GPU-05@2 size=2x1
+```fuga finding=E-GPU-05@2,W-HINWEIS-31@2 size=2x1
 (generate (rel 1.0) (fn [p]
   (try 1.0 :else 0.0)))
 ```
 
-```fuga finding=E-GPU-05@2 size=2x1
+```fuga finding=E-GPU-05@2,W-HINWEIS-31@2 size=2x1
 (generate (rel 1.0) (fn [p]
   (match (catch 1.0) ((Ok x) x) ((Err e) 0.0))))
 ```

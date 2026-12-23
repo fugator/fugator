@@ -88,6 +88,18 @@ CELLS = []                # functions(facts) -> [(node, what)]: where a form of 
 def library_cells(facts):
     """Each place where a form of a later chapter has state: (node, what it is)."""
     return [entry for cells in CELLS for entry in cells(facts)]
+
+
+WAYS = []                 # functions(node, k, facts) -> where the lack of a value in part k of a form of a later chapter leads (way_on in chapter 88); None for any other form (chapter 91)
+STAYS = []                 # functions(facts) -> [Stays]: what stays as it was, or does not happen, where a value lacks (chapters 88, 91)
+
+
+@dataclass(frozen=True)
+class Stays:
+    path: tuple               # the expression that gives it its value, or the form it belongs to
+    name: str
+    kind: str                 # 'cell', 'effect' or 'events'
+    of_form: bool = False     # does it stay where any part of the form lacks, not only where its value does?
 ```
 
 ## Kleine Programme

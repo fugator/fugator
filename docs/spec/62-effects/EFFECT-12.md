@@ -15,7 +15,7 @@ Bestätigt als Z6 ([[ADR-0041]]), aus NE 5.2b Regel 6 (`brainstorming/ne-abschlu
 
 `(raise "kaputt")` scheitert in jedem Tick, und `x` fehlt der Wert. Nach dem Satz bleibt das erste `send` aus, 1 geht trotzdem an `q`, und der Wert ist 2. Den Typ von `x` legt hier die `0` fest, denn ohne sie wäre er unbestimmt ([[FAIL-16]]):
 
-```fuga clean value=2,2 effects=1->q,1->q
+```fuga finding=W-HINWEIS-30@1 value=2,2 effects=1->q,1->q
 (let [x (+ 0 (raise "kaputt"))]
   (send x -> p)
   (send 1 -> q)

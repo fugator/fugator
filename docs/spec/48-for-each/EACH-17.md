@@ -23,7 +23,7 @@ Der erste Satz von Z1 ([[ADR-0052]]), aus kern 4.5 Nr. 2 („bei einer Aktivieru
 
 Ebenso, wo in Tick 2 die Sammlung fehlt ([[EACH-36]]):
 
-```fuga clean value=[1|1],_,[2|2],[3|3]
+```fuga finding=W-HINWEIS-30@2 value=[1|1],_,[2|2],[3|3]
 (let [t (+ (prev t -1) 1)]
   (for-each [x (if (= t 1) (raise "fehlt") [1 2]) :key x]
     (let [n (+ (prev n 0) 1)] n)))

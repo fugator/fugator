@@ -16,7 +16,7 @@ Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hi
 
 Der zweite Satz von Regel 4 in `ne-abschluss.md` 5.2b, wörtlich ([[ADR-0052]], Z14 und Z15). Z14 rechnet es am Zähler aus Z1: Hat die Sammlung in Tick 4 keinen Wert, ist der Zähler von Strich 7 in Tick 3 bei 3, hat in Tick 4 keinen Wert und ist in Tick 5 bei 4; das Element lebt weiter wie in einem Zweig, der nicht läuft ([[EACH-17]]). So rechnet es das Modell; im letzten Tick kommt ein zweiter Strich dazu:
 
-```fuga clean value=[1],[2],[3],_,[4],[5|1]
+```fuga finding=W-HINWEIS-30@2 value=[1],[2],[3],_,[4],[5|1]
 (let [t (+ (prev t -1) 1)
       striche (if (= t 3) (raise "Verbindung weg") (if (< t 5) [7] [7 8]))]
   (for-each [s striche :key s]

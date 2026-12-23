@@ -20,7 +20,7 @@ S31 des Pakets ([[ADR-0134]], P11). Dass sie ausbleibt und es weitergeht, sagt `
 
 Scheitert die Handlung, bleibt sie aus, und er sendet 6 sofort:
 
-```fuga clean effects=6->p,-,-,-,-
+```fuga finding=W-HINWEIS-30@2 effects=6->p,-,-,-,-
 (let [n (+ (prev n -1) 1)]
   (sequence (send (if (< n 3) (raise "leer") 5) -> p) (send 6 -> p)))
 ```

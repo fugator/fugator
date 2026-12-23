@@ -23,7 +23,7 @@ S30 des Pakets ([[ADR-0134]], P10). In Tick 0 hat ein Sensor noch nichts gemelde
 
 Ist der Ablauf von einem anderen Typ, hat er keinen Wert, solange er vor dem `if` steht; hier fehlt der Bedingung in den ersten zwei Ticks der Wert, weil sie scheitert:
 
-```fuga clean value=_,_,7,7,7,7
+```fuga finding=W-HINWEIS-30@3 value=_,_,7,7,7,7
 (let [n (+ (prev n -1) 1)]
   (sequence
     (if (< (if (< n 2) (raise "still") 1) 2)
@@ -33,7 +33,7 @@ Ist der Ablauf von einem anderen Typ, hat er keinen Wert, solange er vor dem `if
 
 Ebenso vor einem `match` und vor einem `let`, dessen Name noch keinen Wert hat. Was er vorher tat, wiederholt er nicht:
 
-```fuga clean effects=1->p,-,2->p,-
+```fuga finding=W-HINWEIS-30@4 effects=1->p,-,2->p,-
 (let [n (+ (prev n -1) 1)]
   (sequence
     (send 1 -> p)
@@ -42,7 +42,7 @@ Ebenso vor einem `match` und vor einem `let`, dessen Name noch keinen Wert hat. 
       ((None) (nothing)))))
 ```
 
-```fuga clean effects=1->p,-,3->p,-
+```fuga finding=W-HINWEIS-30@4 effects=1->p,-,3->p,-
 (let [n (+ (prev n -1) 1)]
   (sequence
     (send 1 -> p)
