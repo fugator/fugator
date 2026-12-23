@@ -27,6 +27,8 @@ pub struct Gpu {
     /// How the buffers of every kernel lie, and the shaders so far, each by its text.
     layout: wgpu::BindGroupLayout,
     pipelines: HashMap<String, wgpu::ComputePipeline>,
+    /// How many passes there were, so that each can tell its result from those before it.
+    passes: u32,
     /// Why the device is gone, once it is.
     lost: Arc<OnceLock<String>>,
 }
@@ -38,7 +40,8 @@ pub enum Error {
     NoDevice(String),
     /// There are more lanes, or more inputs over them, than one pass on this device takes.
     TooLarge,
-    /// The device is gone, for the reason that wgpu names, as after a crash of its driver.
+    /// The device is gone, for the reason that wgpu names: its driver broke down or was restarted,
+    /// memory ran out in the middle of a pass, or the driver gave an error that wgpu does not know.
     Lost(String),
 }
 
@@ -103,6 +106,7 @@ impl Gpu {
             info: adapter.get_info(),
             layout,
             pipelines: HashMap::new(),
+            passes: 0,
             lost,
         })
     }
@@ -132,7 +136,7 @@ impl Gpu {
     /// # Panics
     ///
     /// Where the inputs are not those of the kernel and where wgpu refuses the shader, which are
-    /// faults of the engine.
+    /// faults of the engine. A shader that only the driver refuses can cost the device instead.
     pub fn compute(&mut self, kernel: &Kernel, inputs: &[Lanes]) -> Result<Lanes, Error> {
         let [(_, kind)] = kernel.results()[..] else {
             panic!("a kernel has a step");
@@ -184,10 +188,21 @@ impl Gpu {
         let passed = AssertUnwindSafe(|| self.pass(shader, given, lanes, counts));
         let passed = catch_unwind(passed);
         if passed.is_err() {
-            // Of a device that let go wgpu tells only when it is asked, once nothing runs there.
+            // Not every panic says that the device is gone. Of one that let go wgpu tells only when it
+            // is asked, once nothing runs there.
             let all_done = wgpu::PollType::wait_indefinitely();
             let asked = AssertUnwindSafe(|| self.device.poll(all_done));
             let _ = catch_unwind(asked);
+            // Direct3D 12 takes the work of a device that is gone for done, but makes no buffer there.
+            let made = AssertUnwindSafe(|| {
+                self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("asked"),
+                    size: 4,
+                    usage: wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            });
+            let _ = catch_unwind(made);
         }
         match (self.lost.get(), passed) {
             (Some(why), _) => Err(Error::Lost(why.clone())),
@@ -233,10 +248,12 @@ impl Gpu {
         };
         let computed = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
         let result = buffer("result", bytes, computed);
-        // One word more than the shader knows, no 0: new buffers hold zeros, so that word comes back only
-        // with all the others. Not every driver that breaks down says so by itself.
+        // One word more than the shader knows, the number of this pass. Not every driver that breaks
+        // down says so by itself, and where it drops the work, the memory that is read back can still
+        // hold a pass before. Only the pass itself brings its number there.
+        self.passes = self.passes.wrapping_add(1);
         let mut said = vec![0; more as usize];
-        said[4 * together] = 1;
+        said[4 * together..].copy_from_slice(&self.passes.to_le_bytes());
         let said = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("said"),
             contents: &said,
@@ -281,7 +298,7 @@ impl Gpu {
         let words = back.get_mapped_range(..).expect("the result is mapped");
         let words = words.as_chunks().0.iter();
         let mut words: Vec<u32> = words.map(|&word| u32::from_le_bytes(word)).collect();
-        if words.pop() != Some(1) {
+        if words.pop() != Some(self.passes) {
             let why = "the driver gave nothing back".to_string();
             return Err(Error::Lost(self.lost.get_or_init(|| why).clone()));
         }

@@ -51,10 +51,13 @@ each GPU that it passes over for that, with the reason, and then `device` with t
 The first tick compiles the shaders, so it can be late. Over MCP each program that is computed has a
 process of its own, which opens the GPU anew.
 
-Where the GPU goes while it computes, as after a crash or a restart of its driver, the program ends at
-that tick with the reason `lost GPU`, and the ticks before it are given. On standard error stands `lost`
-with the name of the GPU and what wgpu says of it, and often a message of wgpu itself before that. Nothing
-of a program lies only on the GPU, but whether the engine may open one again by itself no rule says yet.
+Where the GPU goes while it computes, the program ends at that tick with the reason `lost GPU`; the ticks
+before it are treated as at every other reason to stop. It goes after a crash or a restart of its driver,
+and wgpu also gives it up where memory runs out in the middle of a pass or the driver gives an error that
+wgpu does not know, as it can for a shader of the engine that it refuses. Which it was stands only on
+standard error, after `lost` and the name of the GPU, as far as wgpu says it, often with a message of wgpu
+itself before that. Nothing of a program lies only on the GPU, but whether the engine may open one again by
+itself no rule says yet (#534).
 
 ## From a delegate to a shader
 
