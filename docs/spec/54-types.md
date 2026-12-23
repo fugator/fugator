@@ -23,7 +23,7 @@ from dataclasses import replace
 class Var:
     """A type that is not known yet."""
     line: int
-    number: object            # only Int or Float may stand for it: a number literal without a point, an operand of + - * / <; LENT where only the type of the name says so
+    number: object            # only Int or Float may stand for it: a number literal without a point, an operand of + - * / <
     use: object = None        # for a use of a name before the name has its type, the Binding; its meaning comes when the uses meet (TYPE-02)
     to: object = None         # the type it stands for, once known
     of: object = None         # at a use of a name, the type in the type of the name that this one is a copy of (copied)
@@ -44,7 +44,6 @@ class Con:
 INT, FLOAT, BOOL, STRING, KEYWORD, UNIT_TYPE, ID = (Con(n) for n in ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id'))
 ANY = Con('?')                # a hole, or what only the library knows: it fits every type and fixes none
 ADDED = [INT, FLOAT, ANY]     # what may stand for a type that is added; 73-library adds its own
-LENT = 'lent'                 # a number so far only because the type of its name is one
 WAITS = 'waits'               # what comes of a type that is not known yet, such as its element: where nothing fixes that one, it alone is E-TYP-01
 LEFT_OPEN = ('empty', 'call', 'parameter')    # at which of them E-TYP-01 stands, the first kind first (TYPE-29)
 RASTERS = ('GpuValue', 'Texture', 'Volume')   # the types of a raster by its dimensions, 0, 2 and 3, each with the type of its texels
@@ -83,7 +82,7 @@ def copied(typ, copies):
     typ = resolved(typ)
     if isinstance(typ, Var):
         if typ not in copies:
-            copies[typ] = Var(typ.line, typ.number and LENT, of=typ, near=typ.near, added=typ.added)
+            copies[typ] = Var(typ.line, typ.number, of=typ, near=typ.near, added=typ.added)
             copies[typ].texel = typ.texel and copied(typ.texel, copies)
         return copies[typ]
     return Con(typ.name, tuple(copied(a, copies) for a in typ.args))
@@ -96,7 +95,7 @@ def occurs(v, t):
 
 class Trail(list):
     """The steps taken, each (what, slot, what it held)."""
-    met = 0                   # how often a (GpuValue T) met a T: whether they are one type, the place says (chapter 66)
+    met = None                # where a (GpuValue T) last met a T: whether they are one type, the place says (chapter 66)
 
 
 def unify(a, b, trail, holes=True):
@@ -116,13 +115,13 @@ def joined(a, b, trail, holes, by=None):
         return True
     for x, y in ((a, b), (b, a)):
         if shape(x) == 'GpuValue' and y != ANY and shape(y) not in ('GpuValue', None):
-            bind(trail, 'met', trail.met + 1, trail)
+            bind(trail, 'met', (x, y), trail)
             return joined(x.args[0], y, trail, holes, by)
     if isinstance(b, Var) and (isinstance(a, Con) or b.texel and (one_alone(a) or resolved(b.texel) is a)):
         a, b = b, a                                       # the variable first; of two the one that a raster could be
     if isinstance(a, Var):
         if isinstance(b, Var) and a.number:
-            bind(b, 'number', True if True in (a.number, b.number) else LENT, trail)    # what a stands for may only be a number too (NUM-08)
+            bind(b, 'number', True, trail)                # what a stands for may only be a number too (NUM-08)
         if a.texel and resolved(a.texel) is not b and not joined_texels(a, b, trail, holes, by):
             return False
         if isinstance(b, Var) and a.added:
@@ -227,7 +226,6 @@ class Typing:
     starts: dict = field(default_factory=dict)              # path of a prev -> the type of its start value, as an earlier round found it (typing)
     next: dict = field(default_factory=dict)                # the same as this round finds it
     cells: list = field(default_factory=list)               # (the prev, type of its start value, of the cell, of what it writes) where the start value names something from outside
-    collections: list = field(default_factory=list)         # (the node, the type) of which something wants the elements
     vars: list = field(default_factory=list)                # every Var that says what leaves it open (left)
     main: object = None                                     # the type of the value of main
     given: dict = field(default_factory=dict)               # path -> what a call of a name of the library sees of the type there while it is typed (chapter 86)
@@ -265,7 +263,7 @@ class Typing:
             for v, slot, old in self.trail[mark:]:
                 if slot != 'met':
                     v.by = code, node, v in given
-            if self.trail.met > met:
+            if self.trail.met is not met:
                 self.sided(want, got, node, text, code)
             return True
         self.misplaced(want, got, node, text, code)
@@ -343,7 +341,7 @@ class Typing:
         by, met = fixed_by(out), self.trail.met
         if not unify(typ, out, self.trail):
             self.give_up(*self.against(typ, out, node)[1])
-        elif self.trail.met > met:
+        elif self.trail.met is not met:
             code, place = by[:2] if by else ('E-TYP-09', node)
             self.sided(out, typ, place, text_of(place), code)
 
@@ -641,10 +639,10 @@ def texel_view(typ, t):
     return whole.texel
 
 
-def one_or_raster(line, texel=None, near=True):
+def one_or_raster(line, texel, near=True):
     """The type of a place that takes a value of the CPU or one on the GPU, and without near a texture or a volume too,
     with texels of this type."""
-    return Var(line, False, texel=texel or Var(line, False), near=near)
+    return Var(line, False, texel=texel, near=near)
 
 
 def per_texel(result, args, node, t):
@@ -830,7 +828,6 @@ def settle(t):
             waiting(t)
     for check in t.at_end:
         check()
-        waiting(t)
     under = [t.own.get(b, ANY) for b in t.facts.notes.get('under-unknown', []) + t.unseen]
     alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
     either_number(under + alone, t)
@@ -839,14 +836,12 @@ def settle(t):
     one_value(t)
     for first in NUMBERS:
         first(t)
-    numbers_are_int([v for node, v in t.collections], t)  # E-TYP-07 (N23), before a literal beside it is an Int for good
     numbers_are_int([v for node, v in t.literals], t)
     for node, v in t.literals:
         if resolved(v) == FLOAT:
             literal_finite(node, t.facts)
         if resolved(v) == INT and not INT_MIN <= integer(node.text) <= INT_MAX:
             t.report('E-TYP-09', node.line, f'das Literal {node.text} ist ein Int außerhalb von -2147483648 bis 2147483647')    # NUM-12, NUM-19
-    waiting(t)
     t.next = t.starts | {node.path: whole(own, t) for node, own, cell, written in t.cells if settled(seen(own, t))}
     for node, own, cell, written in t.cells:
         if open_vars(seen(own, t)):                       # the start value has no whole type, and E-TYP-01 stands where it is open
@@ -935,27 +930,26 @@ def meet(b, t):
     uses = sorted(t.wanted.get(b, []), key=lambda use: use[1].path)
     hint = ', Vorschlag: defop' if b in t.fns else ''
     for want, node in uses:
-        twice = f"'{b.name}' wird in Zeile {uses[0][1].line} und in Zeile {node.line} mit zwei Typen gebraucht{hint}"
         if len(uses) > 1 and open_vars(own) and any(inside(node, t.facts) for inside in IN_GPU_BODY):
-            want = on_either_side(want)
-        met = t.trail.met
-        if unify(own, want, t.trail, holes=False):
+            want = on_either_side(want, node.line)
+        met, joins = t.trail.met, unify(own, want, t.trail, holes=False)
+        if joins:
             held.append((own, want))
-            if t.trail.met > met:
-                undo(t.trail, start)
-                met = t.trail.met
-                unify(own, want, t.trail, holes=False)
-                code, place = (fixed_by(want) or ('E-TYP-09', node))[:2] if t.trail.met > met else ('E-TYP-10', node)
-                t.sides.append((place, twice if code == 'E-TYP-10' else f'{text_of(place)}: {show_type(want)} und {show_type(own)}', code))
-                undo(t.trail, start)
-                for earlier in held:
-                    unify(*earlier, t.trail, holes=False)
+        if joins and t.trail.met is met:
             continue
+        code, place = (fixed_by(want) or ('E-TYP-09', node))[:2]
+        undo(t.trail, start)                              # without the earlier uses: does it fit, and is it one type?
+        met, alone = t.trail.met, unify(own, want, t.trail)
+        meets = t.trail.met is not met
         undo(t.trail, start)
-        alone = fits(own, want, t.trail)
         for earlier in held:
             unify(*earlier, t.trail, holes=False)
-        if alone:
+        twice = f"'{b.name}' wird in Zeile {uses[0][1].line} und in Zeile {node.line} mit zwei Typen gebraucht{hint}"
+        if joins and meets:
+            t.sides.append((place, f'{text_of(place)}: {show_type(want)} und {show_type(own)}', code))
+        elif joins:
+            t.sides.append((node, twice, 'E-TYP-10'))
+        elif alone:
             t.report('E-TYP-10', node.line, twice)
             dropped.append(want)
         else:
@@ -969,15 +963,15 @@ def meet(b, t):
 IN_GPU_BODY = []          # functions(node, facts) -> does the node stand in a GPU body, as the text writes it? (chapter 66)
 
 
-def on_either_side(want):
+def on_either_side(want, line):
     """The type a use in a GPU body wants of a name: there a T is a (GpuValue T) too, and what another use on the top
     level may still fix is which of the two it is."""
     want = resolved(want)
     if isinstance(want, Var) or shape(want) in ('Texture', 'Volume'):
         return want
     if want.args and shape(want) == '':
-        return Con(want.name, tuple(on_either_side(a) for a in want.args))
-    return one_or_raster(0, want.args[0] if want.args else want)
+        return Con(want.name, tuple(on_either_side(a, line) for a in want.args))
+    return one_or_raster(line, want.args[0] if want.args else want)
 
 
 def unused(t):
@@ -1293,10 +1287,8 @@ def type_prev(node, t):
         if lies_in(b.place, start.path):
             meet(b, t)
             t.met.add(b)
-    waiting(t)
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
-        for found in t.collections, t.literals:           # in the order of settle (PREV-08)
-            numbers_are_int([v for n, v in found if lies_in(n.path, start.path)], t)
+        numbers_are_int([v for n, v in t.literals if lies_in(n.path, start.path)], t)     # as settle does (PREV-08)
         for v in open_vars(own):
             if not (has_function(own) or v.texel):        # whether it is a raster, settle says
                 t.report('E-TYP-01', left_open(v, t), f'der Startwert {text_of(start)} hat keinen ganzen Typ')
@@ -1404,7 +1396,6 @@ def element_of(collection, node, t, out):
         if not kind:
             t.report('E-TYP-07', t.origin(node).line, f'{text_of(node)} ist keine Sammlung')
         t.give_up(out, *getattr(whole, 'args', ()))
-    t.collections.append((node, collection))
     t.soon(check, lambda: collection_kind_of(collection, t) is not None)
     return out
 
@@ -1542,7 +1533,7 @@ def fixed_size(typ, node, on_gpu, t):
         whole = seen(typ, t)
         part = whole if on_gpu and whole == ID else no_texel(whole, t, (ID,) if on_gpu else POOLED_TYPES)
         if part is not None:
-            t.report('E-TYP-09', t.origin(node).line, f'ein Pool {"auf der GPU" if on_gpu else "auf der CPU"} trägt Werte fester Größe, nicht {show_type(part)}')
+            t.report('E-TYP-09', t.origin(node).line, f'dieser Pool trägt nur Werte fester Größe, nicht {show_type(part)}')
     t.known(typ, check)
 ```
 

@@ -69,6 +69,84 @@ Auf oberster Ebene sind es zwei Typen, und ein Wert auf der GPU steht nicht nebe
   s)
 ```
 
+Das `m` im `fn` ist zugleich der Wert des Texels und das Argument von `sin`; beides verträgt sich, auch wo die CPU `f` mit einer Zahl ruft:
+
+```fuga clean value=0.4794255495071411 size=2x1
+(let [f (fn [m r]
+          (let [a (generate (rel 1.0) (fn [p] (if true m (texel r p.px))))
+                b (sin m)]
+            b))]
+  (f 0.5 (fill (rel 1.0) 0.5)))
+```
+
+Ein Wert auf der GPU, den ein Record im Delegate trägt, ist dort sein Texel; auf der CPU nimmt ihn ein Feld vom Typ `Float` nicht:
+
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(defrecord R (x Float))
+(let [f (fn [m]
+          (let [b (sin m)
+                a (generate (rel 1.0) (fn [p] (let [r (R :x m)] r.x)))]
+            a))]
+  (f (mean (fill (rel 1.0) 0.5) :else 0.0)))
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(defrecord R (x Float))
+(let [f (fn [xs] (for-each [x xs] (R :x x)))]
+  (f [(mean (fill (rel 1.0) 0.5) :else 0.0)]))
+```
+
+In einer Liste gilt der Typ des ersten Gebrauchs, und jeder spätere, der etwas anderes hineinlegt, bekommt einen Befund ([[TYPE-22]]):
+
+```fuga finding=E-TYP-10@4,E-TYP-10@5 size=2x1
+(let [r (fill (rel 1.0) 0.5)
+      n []
+      a (append n [1.0])
+      b (append n [(mean r :else 0.0)])
+      c (append n [(mean r :else 0.0)])]
+  1)
+```
+
+Neben einem Element, das es nicht gibt, sagt nichts, dass es ein Wert der CPU ist:
+
+```fuga clean value=[] size=2x1
+(let [m (mean (fill (rel 1.0) 0.5) :else 0.0)]
+  (for-each [x []] (= m x)))
+```
+
+Auch `with` rechnet, wo es steht, und einen Record auf der GPU nimmt es auf der CPU nicht:
+
+```fuga finding=E-TYP-09@5 size=2x1
+(defrecord R (x Float))
+(let [r (R :x 1.0)
+      m (texel (fill (rel 1.0) r) (ivec2 0 0))]
+  (with
+    m
+    :x 2.0))
+```
+
+Auch `:fragment` an `draw` ist ein GPU-Körper ([[GPU-05]]); ein Texel, den `sample` dort liest, oder ein Wert auf der GPU färbt den Bildpunkt wie jeder andere:
+
+```fuga clean value=gpu[0.21875] size=2x2
+(let [b (generate (rel 1.0) (fn [p] (rgb 1.0 0.5 0.0)))
+      d (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (sample b (vec2 0.5 0.5))))
+      m (mean d :else (rgb 0.0 0.0 0.0))]
+  m.g)
+```
+
+```fuga clean value=2x2[0.5;0.1875|0.1875;0.0] size=2x2
+(let [m (mean (fill (rel 1.0) 0.5) :else 0.0)]
+  (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :replace :fragment (fn [f i] m)))
+```
+
+Der Delegate von `filter` und der hinter `:init` stehen nicht in der Liste von [[GPU-05]]; auch über einen Pool auf der GPU rechnen sie auf oberster Ebene, und ein Wert der GPU braucht dort `readback`:
+
+```fuga finding=E-TYP-09@3 size=2x1
+(let [m (mean (fill (rel 1.0) 0.5) :else 0.0)
+      ps (append (pool Float :capacity 2) [0.25 0.75])]
+  (filter ps (fn [x] (< x m))))
+```
+
 ## Modell
 
 ```python

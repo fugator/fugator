@@ -90,6 +90,18 @@ Eine Zahl oder ein Vektor seiner Art kann neben `y` stehen, denn `y` kann eine K
   1)
 ```
 
+Dasselbe sagt der Prüfer, wo erst `if` den Typ von `r` festlegt. Ist `r` hier ein `Vec3`, hat `vec3` zu viele Komponenten, ist es ein `Float`, zu wenige; ohne Aufruf legt nichts ihn fest, und der Prüfer sagt nichts:
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@1
+(let [f (fn [r] (if true r (vec3 r 2.0)))]
+  (f 1.0))
+```
+
+```fuga clean value=1
+(let [f (fn [r] (if true r (vec3 r 2.0)))]
+  1)
+```
+
 ## Modell
 
 ```python

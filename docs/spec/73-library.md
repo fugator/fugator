@@ -225,7 +225,7 @@ def pair_type(head, a, b, node, t):
     if own is not None:
         return own
     if plain(A) or plain(B):
-        if in_a_row(head, 0, A, 2, t) and in_a_row(head, 1, B, 2, t):
+        if all(in_a_row(head, k, typ, 2, t) for k, typ in enumerate((A, B))):
             return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t), lambda k, typ: in_a_row(head, k, typ, 2, t),
                                 [own_result(sig, node, t) for sig in own_signatures(head, 2, t)])
     elif from_library(A) or from_library(B):
@@ -671,7 +671,7 @@ Hat ein Argument einen Typ, den nur die Bibliothek kennt, sagt sie, was der Aufr
 
 ## `merge`
 
-`merge` ist eingebaut und in keinem Modul ([[LIB-02]]); was er tut, sagt [[EACH-33]] in [[48-for-each]]. Dazu tragen Events die Position jedes Werts in der Tick-Ordnung ([[ISLAND-08]]): die Nachricht, aus der er kommt ([[PORT-04]]), oder im Ergebnis eines `for-each` die seines Elements ([[EACH-03]]). Der Prüfer prüft nicht, dass die Argumente Events sind, und was `merge` ergibt, hat für ihn jeden Typ (Kasten `signatures` in [[20-expressions]]); was er von den Typen der Argumente weiß, muss gleich sein, sonst entscheidet die Signatur von `merge`, und die kennt das Modell nicht. Ebenso ohne Argument, über anderes als Events und über Werte verschiedener Art. Das Modell ordnet die Werte nach ihrer Position und an derselben Position nach dem Argument; zwei Werte eines Arguments stehen nie an derselben Position, denn jede Nachricht und jedes Element hat seine eigene.
+`merge` ist eingebaut und in keinem Modul ([[LIB-02]]); was er tut, sagt [[EACH-33]] in [[48-for-each]]. Dazu tragen Events die Position jedes Werts in der Tick-Ordnung ([[ISLAND-08]]): die Nachricht, aus der er kommt ([[PORT-04]]), oder im Ergebnis eines `for-each` die seines Elements ([[EACH-03]]). Der Prüfer prüft nicht, dass die Argumente Events sind, und was `merge` ergibt, hat für ihn jeden Typ (Kasten `signatures` in [[20-expressions]]). Wo der Typ des ersten Arguments dort etwas änderte, hält das Modell an, wie an dem, was `main` sendet ([[61-ports]]). Was er von den Typen der Argumente weiß, muss gleich sein, sonst entscheidet die Signatur von `merge`, und die kennt das Modell nicht. Ebenso ohne Argument und über anderes als Events. Das Modell ordnet die Werte nach ihrer Position und an derselben Position nach dem Argument; zwei Werte eines Arguments stehen nie an derselben Position, denn jede Nachricht und jedes Element hat seine eigene.
 
 ```python
 @scanner('merge')
@@ -684,14 +684,15 @@ def scan_merge(node, scope, owner, facts):
 
 @typer('merge')
 def type_merge(node, t):
-    """Whether the arguments are events the checker does not ask, and the result has any type (box signatures); two arguments whose types do not fit together stop."""
+    """Whether the arguments are events the checker does not ask, and the result has any type (box signatures, unseen_type
+    in 61-ports); two arguments whose types do not fit together stop."""
     kinds = [type_of(a, t) for a in node.items[1:]]
 
     def check():
         if any(not fits(a, b, t.trail) for a in kinds for b in kinds):
             leave_open(t.facts, 'signatures', f'merge in Zeile {node.line} über ' + ' und '.join(show_type(k) for k in kinds))
     t.soon(check, lambda: not any(plain(v) for k in kinds for v in open_vars(seen(k, t))))
-    return ANY
+    return unseen_type(('merge', node.path), kinds[0], False, t) if kinds else ANY
 
 
 @form('merge')
@@ -701,8 +702,6 @@ def eval_merge(node, env, run):
         if not isinstance(value, Events):
             not_modelled('signatures', f'merge in Zeile {node.line} über {show_value(value)}')
     merged = sorted(((at, v) for es in values for at, v in zip(es.at, es)), key=lambda e: e[0])    # stable: at one position the earlier argument first
-    if len({kind(v) for at, v in merged}) > 1:
-        not_modelled('signatures', f'merge in Zeile {node.line} über Events verschiedener Typen')
     return events_at(events_of(None), [v for at, v in merged], [at for at, v in merged])
 ```
 

@@ -82,6 +82,14 @@ Ein Wert auf der GPU gilt im Delegate als sein Texel ([[GPU-79]]):
   (generate (rel 1.0) (fn [p] m)))
 ```
 
+Auch wo das Raster vorher schon in eine Rechnung ging:
+
+```fuga finding=E-TYP-09@3 size=2x1
+(let [a (fill (rel 1.0) 0.5)
+      b (* a 2.0)]
+  (generate (rel 1.0) (fn [p] a)))
+```
+
 ## Modell
 
 ```python

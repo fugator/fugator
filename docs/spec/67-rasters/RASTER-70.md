@@ -31,6 +31,13 @@ Ohne `:resize` ist es dasselbe:
 
 Wie die Zelle mit `:nearest` und mit `:reset` umrechnet, sagen [[RASTER-71]] und [[RASTER-72]]; im Modell hat ein Lauf eine Bezugsgröße, darum zeigt es [[RASTER-77]] mit einer Funktion. Was hinter `:resize` sonst stehen kann, sagt [[RASTER-73]].
 
+Schreibt das Programm in die Zelle nur sie selbst, hält sie ihren Startwert:
+
+```fuga clean value=2x1[0.5;0.5],2x1[0.5;0.5] ticks=2 size=2x1
+(let [r (prev r (fill (rel 1.0) 0.5) :resize :nearest)]
+  r)
+```
+
 ## Modell
 
 Der Prüfer und das Modell lesen ein `prev` mit `:resize` als das `prev` ohne die Angabe, an derselben Stelle, und merken sich, wo `:resize` steht. Ein Wert hinter `:resize`, der kein Keyword ist, wird gelesen wie jeder Ausdruck.

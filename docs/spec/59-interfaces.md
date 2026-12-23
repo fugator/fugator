@@ -305,7 +305,7 @@ def only_beside_texels(args, values, node, t):
         for got, a in zip(args, [a for a in node.items[1:] if not is_keyword(a)]):
             if other and shape(got):
                 t.report('E-TYP-09', a.line, f'{node.items[0].text} wird mit {show_type(other[0])} nicht geliftet und nimmt dort kein Raster, ist {show_type(got)}')
-    t.soon(check, lambda: all(shape(got) is not None for got in args) and all(shape(texel_view(got, t)) is not None for got in values))
+    t.soon(check, lambda: all(shape(got) is not None for got in args))
 
 
 def declare_where(t):

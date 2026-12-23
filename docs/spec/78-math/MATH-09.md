@@ -63,6 +63,12 @@ Ein `fn`, den niemand ruft, rechnet nichts; der Prüfer gibt seinem Parameter de
   1)
 ```
 
+Mit `cos`:
+
+```fuga clean value=1.0
+(cos 0.0)
+```
+
 ## Modell
 
 ```python

@@ -32,3 +32,9 @@ Wo nichts einen `Float` erwartet, ist es ein `Int`:
 ```
 
 Dass ein erwarteter Typ in eine Rechnung hineinwirkt, wie in `(rgb (+ 1 2) 0 0)`, sagt [[TYPE-01]]; wo sonst ein Typ erwartet wird, etwa am Parameter einer Funktion, [[TYPE-05]]. In den Startwert eines `prev` wirkt keine Erwartung ([[PREV-07]]); an dem, was in die Zelle kommt, wird ihr Typ erwartet ([[PREV-12]]).
+
+Auch wo ein Parameter jeden Typ nimmt:
+
+```fuga clean value=1
+(let [h (fn [v] 1)] (h 1))
+```

@@ -50,10 +50,17 @@ Was bei `draw` ein Fehler ist, ist es auch hier, etwa ein Feld, das kein Raster 
 
 ## Modell
 
-Der Prüfer merkt sich den Typ des Werts von `:fragment` an jedem `draw` und an jedem `draw-strokes` ([[DRAW-21]], [[DRAW-54]]); die Regeln über das Ziel lesen beide.
+Der Prüfer merkt sich den Typ des Werts von `:fragment` an jedem `draw` und an jedem `draw-strokes` ([[DRAW-21]], [[DRAW-54]]); die Regeln über das Ziel lesen beide. Ein Wert auf der GPU, etwa was `sample` aus einem Bild liest, ist dort ein Texel ([[GPU-79]]).
 
 ```python
 def drawn_values(facts):
     """Each call of draw and of draw-strokes, with the type of the value of its :fragment."""
-    return facts.notes.get('drawn', []) + facts.notes.get('stroked', [])
+    t = typing(facts)
+    return [(node, of_pixel(value, t)) for node, value in facts.notes.get('drawn', []) + facts.notes.get('stroked', [])]
+
+
+def of_pixel(value, t):
+    """The type of the value of a pixel: of a value on the GPU that of its texel, for :fragment is a GPU body (GPU-79)."""
+    whole = seen(value, t)
+    return seen(whole.args[0], t) if shape(whole) == 'GpuValue' else whole
 ```

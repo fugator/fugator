@@ -73,6 +73,12 @@ Nur ein Raster mit zwei oder drei Dimensionen hat Lagen:
   (sample m (vec2 0.5 0.5)))
 ```
 
+Was hinter `:edge` steht, prüft der Prüfer mit:
+
+```fuga finding=E-TYP-09@1 size=2x1
+(texel (fill (rel 1.0) 0.5) (ivec2 0 0) :edge (+ 1 true))
+```
+
 ## Modell
 
 ```python

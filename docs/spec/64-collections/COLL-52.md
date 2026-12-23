@@ -35,6 +35,13 @@ Eine Zahl neben einem Vektor nähme `+` zu jeder Komponente ([[LIB-33]]), aber e
 
 Über eine leere Sammlung ist die Summe 0 ([[COLL-50]]), bei Vektoren und Farben 0 in jeder Komponente und jedem Kanal ([[COLL-72]]).
 
+Weiß der Prüfer von den Elementen nicht, welchen Typ sie haben, sagt nichts, welche Null es ist, und das Modell hält an (Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures
+(Pen stift)
+(sum (port stift pen))
+```
+
 ## Modell
 
 ```python
@@ -54,5 +61,7 @@ def added(vs):
 def eval_sum(node, env, run):
     vs, _ = aggregated(node, env, run)
     of = run.types[written(node.path)].split()[-1].rstrip(')')          # the type of its elements, also in (GpuValue Float) (GPU-61)
+    if not vs and of not in SUMMED:
+        not_modelled('signatures', f'sum über nichts in Zeile {node.line}: Den Typ der Elemente kennt der Prüfer nicht')
     return added(vs) if vs else SUMMED[of]
 ```

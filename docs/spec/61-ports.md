@@ -61,54 +61,108 @@ def scan_control(node, scope, owner, facts):
 @typer('port', 'control')
 def type_read(node, t):
     """A reader of an output of an island of the program: what it reads and its :init have the type of the port
-    (PORT-17). Of main, show, a Control (control_type), a trigger and a device it reads any type (box signatures in
-    20-expressions), or events of any type, and its :init is typed like any expression."""
+    (PORT-17). Of main, show, a Control, a trigger and a device it reads any type (box signatures in 20-expressions),
+    or events of any type (unseen_type), and its :init is typed like any expression."""
     parts = read_parts(node, 2 if node.items[0].text == 'port' else 1)
     entry = island_output(parts[0], t) if node.items[0].text == 'port' else None
     init = option(parts[1], ':init')
     if entry is None:
         start = ANY if init is None else type_of(init, t)
-        if len(parts[0]) == 2 and events_read(node, heads_of(t)):
-            return SOME_EVENTS
-        return control_type(parts[0][-1].text, start, t) if parts[0][0].text == 'show' or len(parts[0]) == 1 else ANY
+        island = parts[0][0].text if len(parts[0]) == 2 else 'show'
+        return unseen_type((island, parts[0][-1].text), start, len(parts[0]) == 2 and events_read(node, heads_of(t)), t)
     if init is not None:
         init_type(entry, init, f'das :init am Leser von {entry.name.text}', t)
     return read_type(entry, parts[1], t)
 ```
 
-Welchen Typ hat, was ein Leser von einem Control liest? Das fragt [[NR-137]], und bis zur Antwort hat es für den Prüfer jeden Typ. Damit das Modell an der Frage anhält, wo sie etwas ändert, liest der Prüfer ein Programm mit einem `:default` zweimal: einmal so, und einmal hat, was ein Leser liest, den Typ des `:default`, wie er für sich steht. Kommt beim zweiten Mal ein Befund oder ein Halt dazu, fällt ein Befund weg oder hat eine Zahl ohne Punkt einen anderen Typ, hängt an der Antwort, was das Programm gibt.
+Welchen Typ hat, was ein Leser von einem Control liest? Das fragt [[NR-137]], und bis zur Antwort hat es für den Prüfer jeden Typ. Damit das Modell an der Frage anhält, wo sie etwas ändert, liest der Prüfer ein solches Programm zweimal: einmal so, und einmal hat, was ein Leser liest, den Typ des `:default`, wie er für sich steht, und ohne `:default` den des `:init` am Leser. Kommt beim zweiten Mal ein Befund oder ein Halt dazu, fällt ein Befund weg oder hat eine Zahl ohne Punkt einen anderen Typ, hängt an der Antwort, was das Programm gibt.
+
+Ebenso liest der Prüfer ein Programm, das von `main` oder von einem Trigger liest, ein zweites Mal mit dem Typ, den die `send` von `main` liefern ([[PORT-34]]) und den ein Trigger hat ([[SRC-19]]). Er meldet damit noch nichts; wo dieser Typ etwas ändert, hält das Modell am Kasten `signatures` an ([[20-expressions]]).
 
 ```python
 from dataclasses import replace
 
 
-def control_type(name, start, t):
-    """The type of what a reader of this Control reads: any type, and in the second typing (typed_controls) that of its
-    :default, or where it has none that of the :init of the reader."""
-    return t.facts.notes['control-types'].get(name, start) if 'control-types' in t.facts.notes else ANY
+def unseen_type(port, start, events, t):
+    """The type of what a reader reads of main, show, a trigger or a device, port being (island, name): any type, or
+    events of any type; in a further typing (typed_readers) the type given there, or start where none is: for a Control
+    without :default that of the :init of the reader, for merge (73-library) that of its first argument."""
+    t.facts.notes.setdefault('unseen-reads', set()).add(port)
+    given = t.facts.notes.get('given-types', {})
+    if port not in given:
+        return SOME_EVENTS if events else ANY
+    return Con('Events', (given[port],)) if events else given[port] or start
 
 
-def typed_controls(facts):
-    """Does what the checker says depend on the type of what a reader of a Control reads (NR-137)? It types the program
-    a second time with the type of each :default, which the declaration alone fixes, or of the :init: a finding more or less, a stop
-    more, or a number literal of another type, and the model stops."""
-    defaults = {n.items[1].text: option(read_parts(n, 1)[1], ':default') for n in facts.notes.get('controls', [])}
-    if not defaults:
+def typed_readers(facts):
+    """Does what the checker says depend on the type of what a reader of a Control reads (NR-137), or of what main
+    sends, a trigger fires or merge gives? It types the program again with the type of each :default, which the
+    declaration alone fixes, and then with the others: a finding more or less, a stop more, or a number literal of
+    another type, and the model stops."""
+    if not any(kind in facts.notes for kind in ('port-reads', 'control-reads', 'inputs')):
         return
-    again = replace(facts, notes={k: list(v) if isinstance(v, list) else v for k, v in facts.notes.items()}, undetermined=[])
-    first = typing(facts)
-    again.notes['control-types'] = {name: final_type(d, first) for name, d in defaults.items() if d is not None}
+    notes = notes_copy(facts.notes)                       # as they are before the typing
+    first, heads = typing(facts), island_heads(facts.top)
+    reads = first.facts.notes.get('unseen-reads', set())
+    defaults = {n.items[1].text: option(read_parts(n, 1)[1], ':default') for n in facts.notes.get('controls', [])}
+    given = {(island, name): defaults[name] and final_type(defaults[name], first) for island, name in reads if island == 'show' and name in defaults}
+    sent = first.facts.notes.get('main-port-types', {})
+    others = {(island, name): whole(sent[name], first) if island == 'main' else UNIT_TYPE for island, name in reads
+              if name in {'main': sent, 'show': heads.triggers}.get(island, ())}
+    others |= {port: None for port in reads if port[0] == 'merge'}
+    for box, types, what in (('NR-137', given, 'ein Leser eines Controls liest'),
+                             ('signatures', others, 'main sendet, ein Trigger auslöst oder merge gibt')):
+        found = differs_with(types, replace(facts, notes=notes_copy(notes), undetermined=[]), first) if types else []
+        if found:
+            leave_open(facts, box, f'an dem Typ dessen, was {what}, hängt: {min(found)}')
+
+
+def differs_with(types, again, first):
+    """What the checker says otherwise where readers of these ports read these types."""
+    again.notes['given-types'] = types
     second = typing(again)
     kinds = {n.path: resolved(v) for n, v in second.literals}
-    differs = ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
-               + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if resolved(v) != kinds[n.path]]
-               + [stop for stop in again.undetermined if stop not in facts.undetermined])
-    if differs:
-        leave_open(facts, 'NR-137', f'an dem Typ dessen, was ein Leser eines Controls liest, hängt: {min(differs)}')
+    return ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
+            + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if resolved(v) != kinds[n.path]]
+            + [stop for stop in again.undetermined if stop not in first.facts.undetermined])
 
 
-AFTER.append(typed_controls)
+AFTER.append(typed_readers)
 ```
+
+Die `1` wäre hier ein `Float`, und ohne den Typ, den `main` sendet, sieht der Prüfer das nicht; mit `1.0` ändert der Typ nichts:
+
+```fuga clean open=signatures
+(send 0.5 -> m)
+(+ (port main m :init 0.5) 1)
+```
+
+```fuga clean value=1.5
+(send 0.5 -> m)
+(+ (port main m :init 0.5) 1.0)
+```
+
+Ebenso liest eine Island von `main`:
+
+```fuga clean open=signatures
+(send 0.5 -> m)
+(defisland a :tick 60 :in [(m Float :from main :init 0.5)] :out [(n Bool :init false)]
+  (send m -> n))
+(port a n)
+```
+
+Mit `:read :all` hat jedes Event diesen Typ, und ein Event eines Triggers ist `()`:
+
+```fuga clean open=signatures
+(send 1 -> m)
+(for-each [e (port main m :read :all)] (sqrt e))
+```
+
+```fuga clean open=signatures
+(Trigger los)
+(for-each [e (port show los)] (+ e 1))
+```
+
 
 Liest ein Leser einen Ausgang einer Island des Programms, haben, was er liest, und sein `:init` den Typ des Ports ([[PORT-17]]). Sonst liest der Prüfer der Typen das `:init` eines Lesers wie jeden Ausdruck, auch an einem `control`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
 
@@ -1061,7 +1115,7 @@ def compute(islands, name, k, cells, size=None):
         head = islands.heads.get(name)
         value, cells, effects = tick(islands.trees, cells, turn_of(islands, name, k, head.body if head else None), size)
         outputs = {e.name.text: e for e in entries(head, ':out')} if head else islands.heads.main
-        sent = [(port, of_port(outputs[port], v, f'{name} sendet', islands.trees) if head else v) for port, v, line in effects if port in outputs]
+        sent = [(port, v) for port, v, line in effects if port in outputs]
     for n, (port, v) in enumerate(sent):
         islands.post(Letter(Message(name, k, n, clock.time(k)), port, v, clock.begins(k)))
     for told in TOLD:

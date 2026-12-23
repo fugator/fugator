@@ -33,3 +33,14 @@ Passt ein Gebrauch schon zum Ausdruck des Namens nicht, sagt [[TYPE-24]] den Cod
 ```fuga finding=E-TYP-09@1
 (let [n 1.5] (mod n 2))
 ```
+
+Jeder Gebrauch, der nicht zum ersten passt, bekommt seinen Befund, hier an `e` in Zeile 4 und 5; dass `e` kein `Bool` ist, sagt der Ausdruck selbst:
+
+```fuga finding=E-TYP-06@2,E-TYP-10@4,E-TYP-10@5
+(let [e []
+      a (if e 1 2)
+      b (append e [1])
+      c (append e ["x"])
+      d (append e [true])]
+  1)
+```

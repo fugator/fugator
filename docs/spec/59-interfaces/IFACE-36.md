@@ -62,3 +62,25 @@ Eine Methode, die etwas anderes nimmt oder gibt als Texel-Typen, ist kein Texel-
 (let [a (generate (rel 1.0) (fn [p] p.uv.x))]
   (name a))
 ```
+
+Eine Instanz für das Raster selbst geht vor; ohne sie rechnet die Methode je Texel, auch wo ein anderes Interface eine für das Raster hat:
+
+```fuga clean value=2x1[0.5;1.5] size=2x1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(definterface Dunkel [t] (dunkel [(x t)] -> Float))
+(instance Hell Float (hell [x] (* x 2.0)))
+(instance Dunkel (Texture Float) (dunkel [x] 1.0))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (hell a))
+```
+
+Steht neben dem Raster ein Wert, der kein Texel ist, wird nicht geliftet; der Befund steht am Raster:
+
+```fuga finding=E-TYP-09@6 size=2x1
+(definterface Misch [t] (misch [(x t) (y Float)] -> Float))
+(instance Misch String (misch [x y] y))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (misch
+    "x"
+    a))
+```

@@ -70,6 +70,14 @@ Auf der GPU trägt ein Pool nur Texel-Typen ([[GPU-84]], [[RASTER-90]]):
 (count (pool Wert :capacity 2))
 ```
 
+Über einem Pool auf der CPU rechnet der Körper dort und liest kein Texel; ein `(GpuValue Float)` ist kein Wert fester Größe der CPU:
+
+```fuga finding=E-TYP-09@3
+(let [r (fill (pixels 2 1) 1.0)]
+  (for-each [x (append (pool Float :capacity 2 :domain :cpu) [0.5])]
+    (texel r (ivec2 0 0))))
+```
+
 ## Modell
 
 ```python

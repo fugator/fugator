@@ -161,9 +161,6 @@ class Vector:
 
     def __str__(self):
         return '(' + ' '.join(show_value(c) for c in self.components) + ')'
-
-
-KIND_NAMES[Vector] = lambda v: f"{'Vec' if {kind(x) for x in v.components} == {'Float'} else 'IVec'}{len(v.components)}"
 ```
 
 Ein Vektor gilt auch abseits einer Lage ([[73-library]]):

@@ -80,3 +80,11 @@ Passen die Argumente zueinander, fragt er:
 ```fuga finding=E-TYP-12@1
 (mix true false 0.5)
 ```
+
+Über einem Raster fragt er nach dem Typ des Texels ([[LIB-59]]); passt schon das nicht, ist es `E-TYP-09`:
+
+```fuga finding=E-TYP-09@3 size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))
+      g (fn [v] (- v a))]
+  (max-of (g a) :else (g a)))
+```

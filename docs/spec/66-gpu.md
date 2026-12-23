@@ -375,6 +375,12 @@ Dasselbe gilt für `:delay` ohne Zahl dahinter:
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 :delay)
 ```
 
+Und für etwas, das kein Keyword ist; was es ist, sieht sich der Prüfer nicht an:
+
+```fuga clean open=raster-signatures size=2x1
+(readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 [])
+```
+
 Ein `readback` ohne Wert hat nicht die Schreibweise seiner Form ([[FORM-01]]):
 
 ```fuga finding=E-FORM-03@1
@@ -467,6 +473,12 @@ Was `readback` liest, prüft der Prüfer wie jeden Ausdruck. Den Typ des Startwe
 
 ```fuga finding=E-TYP-09@1 size=2x1 ticks=2
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) [] :latest)
+```
+
+Über einer Textur gäbe es ein `Image` ([[GPU-51]]), und das Modell hält an; dass dem `[]` ein Element fehlt, ist dann kein Befund:
+
+```fuga finding=W-HINWEIS-11@1 open=library size=2x1
+(readback (fill (rel 1.0) 0.5) [])
 ```
 
 Eine Zahl ohne Punkt als Startwert ist ein `Int` ([[PREV-08]]), und neben `0.5` passt sie nicht:

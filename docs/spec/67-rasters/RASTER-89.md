@@ -64,6 +64,14 @@ Der Wert hat einen Texel-Typ ([[GPU-84]]) und ist kein Bild, die Größe eine Gr
 (fill (rel 1.0))
 ```
 
+Der Wert füllt jedes Texel, er ist also selbst kein Raster, auch wo ein `fn` ihn bekommt:
+
+```fuga finding=E-TYP-09@3 size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))
+      f (fn [r] (fill (rel 1.0) r))]
+  (f a))
+```
+
 ## Modell
 
 ```python

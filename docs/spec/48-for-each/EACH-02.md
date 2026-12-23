@@ -58,6 +58,13 @@ Ebenso, wenn dort ein Name steht: Der Prüfer kennt den Typ der Elemente auch da
 
 Welche Art das Ergebnis hat, sagt [[EACH-03]]; hat der Körper den Typ `Unit`, gilt [[EFFECT-05]].
 
+Ein Wert auf der GPU ist im Körper über einem Pool auf der GPU sein Texel ([[GPU-79]]):
+
+```fuga clean value=gpu<0.5|_>
+(let [m (mean (fill (pixels 2 1) 0.5) :else 0.0)]
+  (for-each [x (append (pool Float :capacity 2) [0.5])] m))
+```
+
 ## Modell
 
 Der `for-each` rechnet seine Sammlungen und daraus die Zeilen: je Element, was es aus jeder Sammlung nimmt ([[EACH-10]]). Dann bekommt jedes Element seinen Schlüssel ([[EACH-26]]) und seinen Ort ([[EACH-12]], [[EACH-28]]). Für jedes Element bindet er die Namen ([[EACH-13]]), schreibt das Bit des Elements ([[EACH-14]]) und rechnet den Körper unter dem Ort des Elements, Ausdruck für Ausdruck ([[LET-05]]): an dem Ort des Elements, dann `AT`, dann dem Ort, an dem der Körper geschrieben steht, wie bei jeder Instanz ([[20-expressions]]), auch in einem `for-each`, der selbst in einem Element liegt. Was in diesem Lauf fehlt, endet ([[EACH-16]]).

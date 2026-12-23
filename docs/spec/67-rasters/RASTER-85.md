@@ -51,6 +51,25 @@ Die beiden Werte haben einen Typ, wie die Zweige eines `if` ([[TYPE-04]]), und a
   (select a 1.0 2.0))
 ```
 
+Mit zwei Zweigen wird nur geliftet, was ein Raster ist; ein Vektor neben einer Zahl passt nicht, und ein Befund steht am falschen Argument:
+
+```fuga finding=E-TYP-09@2
+(let [v (vec2 1.0 2.0)]
+  (select true 1.0 v))
+```
+
+```fuga finding=E-TYP-09@2
+(select
+  1
+  1.0 2.0)
+```
+
+Fehlt ein Zweig, ist es `E-AUFRUF-01`, und der Prüfer sieht sich die übrigen Argumente für sich an ([[FIND-16]]):
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@1
+(select (+ 1 true) 1.0)
+```
+
 ## Modell
 
 ```python

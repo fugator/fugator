@@ -95,6 +95,20 @@ Mit dem Feld zeichnet es, auch in ein Ziel aus einem Texel; die Tiefe bleibt die
   b.depth)
 ```
 
+Ein Name daneben bekommt dann keinen Befund, der daraus folgt ([[TYPE-20]]), auch wo nur der Aufruf sagt, was `r` ist:
+
+```fuga finding=E-TYP-09@1 size=2x2
+(let [d (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into 2.0 :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+      g (fn [r] r)]
+  (g d))
+```
+
+```fuga finding=E-TYP-09@1 size=2x2
+(let [d (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (+ 1 true)))
+      g (fn [r] r)]
+  (g d))
+```
+
 ## Modell
 
 Ohne `:size` und `:into` misst die Regel das Ziel wie [[RASTER-17]] ein `(rel k)`: im Beispiel ohne `size=` und, wo niemand eine Größe nennt, ohne Ausgang. Wie dort gibt ein Beispiel ohne Attribut dem Prüfer die Größe `()`, die Treiber geben `None`, und mit `output` meldet die Regel dann nichts:
@@ -148,7 +162,7 @@ def target_type(typed, value, node, t):
         t.give_up(out)
 
     def from_value():
-        fields = with_depth(node, fields_drawn(value, t))
+        fields = with_depth(node, fields_drawn(of_pixel(value, t), t))
         if unsaid or ANY in fields.values():
             t.give_up(out)
         else:

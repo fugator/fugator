@@ -183,7 +183,7 @@ def take(node, t, words=()):
         t.miscalled(node, f'{head} {wrong}')
     if wrong is not None or more:
         each_alone([a for a in node.items[1:] if not is_keyword(a) and not written_type_arg(a, t)], t)
-        if more and not with_delegate(node):             # with a fn or a name bound to one COLL-46 has said it
+        if more:
             delegate_by_type(t.types[args[-1].path], node, t)
         return None
     return [None if written_type_arg(a, t) else type_of(a, t) for a in args], {w: type_of(v, t) for w, v in options.items() if w not in WORDED or not is_keyword(v)}
@@ -631,6 +631,15 @@ Liegt ein Pool des Programms auf der GPU, kann es auch dieser sein, und das Mode
 ```fuga clean open=pool-domains
 (let [q (pool Int :capacity 2)]
   (for-each [p (do (append (pool Int :capacity 2 :domain :cpu) [1 2])) :key p] (prev p 0)))
+```
+
+Ebenso an einem Aggregat, das ihn über einen Parameter bekommt:
+
+```fuga clean open=pool-domains
+(let [g (pool Int :capacity 2)
+      c (pool Int :capacity 2 :domain :cpu)
+      f (fn [ps] (sum ps))]
+  (f g))
 ```
 
 Führt der Text zu dem Pool, weiß der Prüfer es auch dann, durch `for-each`, `filter`, `append`, `prev`, `if` und `let`:

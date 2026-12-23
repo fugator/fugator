@@ -67,3 +67,11 @@ Ohne `:else` bleibt `mean` über einem Raster `E-SAMMLUNG-01` ([[RASTER-56]]), a
 (let [bild (generate (rel 1.0) (fn [p] (rgb 0.5 0.5 0.5)))]
   (readback (mean (luma bild) :else 0.0) 0.0))
 ```
+
+Ob ein Parameter eine Sammlung oder ein Raster ist, sagt der Prüfer an einem Gebrauch; `count` nimmt nur eine Sammlung und gibt einen `Int`:
+
+```fuga finding=E-TYP-09@2
+(let [f (fn [xs]
+          (if true (count xs) (fill (pixels 2 1) 1)))]
+  1)
+```

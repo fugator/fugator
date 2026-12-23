@@ -60,6 +60,13 @@ Welche Werte ein Pool trägt, sagt [[COLL-15]]: Werte fester Größe. Liefert de
 (for-each [p (append (pool Int :capacity 2 :domain :cpu) [1])] [p p])
 ```
 
+Auch in einem `fn`, dessen Sammlung erst der Aufruf bringt, gibt ein Körper vom Typ `Unit` kein Ergebnis ([[EFFECT-05]]):
+
+```fuga clean value=()
+(let [f (fn [xs] (for-each [x xs] (nothing)))]
+  (f [1]))
+```
+
 ## Modell
 
 Über einen Pool trägt das Ergebnis die Werte des Körpers an den Plätzen der Elemente und behält Generationen und die Ordnung des Belegens.
