@@ -120,3 +120,6 @@
 ["(+ 1 \"s\" (sum []))", "whether a sum of nothing whose number nothing fixes is one finding more in a sum with another, no rule says"]
 ["(defrecord P (a Int))\n(let [p (P :a 1)] (with p :a 2) 1)", "a with over a name before the last expression: the model gives another code than LET-12 names"]
 ["(for-each [p (pool 4 :capacity) :key p] (prev p 0))", "whether a pool written wrong lies on the GPU, so that a cell over it is a finding, no rule says"]
+["(defop f [(x Float)] -> Float (+ (g x) x))\n(defop g [(x Float)] -> Float (+ (f x) (if (entered?) x 1.0)))\n(let [h (f 0.5)] 1)", "the model computes a binding nobody needs where operators that call each other read a bit, and stops at their depth (#377)"]
+["(defop f [(x Float)] -> Float (let [y (f x)] (if (entered?) x 1.0)))\n(f 0.5)", "the call in the binding itself does not close the circle: nobody needs y, and there is a value"]
+["(defop f [(x Float)] -> Float (reset-when (entered?) (let [y (f 0.5)] (if (entered?) 0.5 0.5))))\n(f 0.5)", "the model computes y, which nobody needs, as the body of the reset-when has a bit of its own, and stops at the depth (#377)"]

@@ -1,8 +1,12 @@
 //! Which bindings a tick computes though nobody reads them: those with which state runs
 //! (INCR-01, INCR-27).
 
-use super::{Role, Scoped, Target};
+use super::names::circles;
+use super::{Defop, Role, Scoped, Target};
 use crate::read::{Item, Tree};
+
+/// How many steps the search for circles of calls around the bindings may take.
+const MOST_STEPS: usize = 1 << 24;
 
 /// For each expression of a binding, whether state runs with it (INCR-01, INCR-27): a `prev`
 /// looks back at its name, or state arises in it: a cell at a `prev` over an expression or at one
@@ -37,15 +41,6 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
     // belongs to, or the greatest number for state of the node itself. The nodes are numbered in
     // reading order, so a `let` inside a node has a greater number than the node, and one around
     // it a smaller one.
-    // Which recursive operators hold `(entered?)`.
-    let with_bits: Vec<bool> = scoped
-        .defops
-        .iter()
-        .map(|d| {
-            let body = &scoped.roles[d.node..scoped.ends[d.node]];
-            d.circle.is_some() && body.iter().any(|r| matches!(r, Role::Entered { .. }))
-        })
-        .collect();
     let mut cells = vec![0usize; nodes.len()];
     let mut entered = vec![false; nodes.len()];
     for id in (0..nodes.len()).rev() {
@@ -83,14 +78,6 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
             most = children.iter().fold(most, |most, &k| most.max(cells[k]));
             entered[id] |= children.iter().any(|&k| entered[k]);
         }
-        // The model computes a binding that writes a bit, needed or not (#377). Where it holds a
-        // call of a recursive operator with a bit, the model then stops at its depth (PURE-30),
-        // so the engine computes it, too, and stops there.
-        if let Role::Call { defop, .. } = scoped.roles[id]
-            && with_bits[defop]
-        {
-            most = usize::MAX;
-        }
         // A `fn` reads the bit where it stands, also where it is called elsewhere (FN-04): the
         // bit of its branch is written whenever the `if` is computed. The branch is before the
         // `fn` in reading order, so it is seen later here.
@@ -120,5 +107,113 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
     for binding in &scoped.bindings {
         eager[binding.expression] |= binding.looked;
     }
+    through_calls(scoped, &mut eager);
     eager
+}
+
+/// The model computes a binding that writes a bit, needed or not (#377). It counts as such one that
+/// calls an operator in which an `(entered?)` reads the bit of a branch, an element or a body there,
+/// and one that calls a circle of operators with an `(entered?)` in it or in what it calls. No value
+/// hangs on that, but where computing the binding stops, as at the depth of the calls (PURE-30), the
+/// model stops, so the engine computes it, too. A place in the binding itself does not count here: the
+/// function above looks at those.
+fn through_calls(scoped: &Scoped, eager: &mut [bool]) {
+    let defops = &scoped.defops;
+    let reads = |d: &Defop| {
+        let mut body = scoped.roles[d.node..scoped.ends[d.node]].iter();
+        body.any(|role| matches!(role, Role::Entered { .. }))
+    };
+    if !defops.iter().any(reads) {
+        return;
+    }
+    // Each place that names an operator, with the one it names, and each `(entered?)`, in the order
+    // of their nodes, and whether each lies where a bit of its own holds: in the branch of an `if` or
+    // the body of a `for-each`, an `every-when` or a `reset-when`.
+    let (mut names, mut bits) = (Vec::new(), Vec::new());
+    let mut ends = vec![0; scoped.roles.len()];
+    let mut end = 0;
+    for (node, role) in scoped.roles.iter().enumerate() {
+        match role {
+            Role::If {
+                then, otherwise, ..
+            } => ends[*then] = scoped.ends[*otherwise],
+            Role::ForEach { body, .. }
+            | Role::EveryWhen { body, .. }
+            | Role::ResetWhen { body, .. } => {
+                if let (Some(&first), Some(&last)) = (body.first(), body.last()) {
+                    ends[first] = scoped.ends[last];
+                }
+            }
+            _ => {}
+        }
+        end = end.max(ends[node]);
+        match *role {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                names.push((node, defop, node < end));
+            }
+            Role::Entered { .. } => bits.push((node, node < end)),
+            _ => {}
+        }
+    }
+    let of = |from: usize| {
+        let ends = scoped.ends[from];
+        let first = names.partition_point(|&(node, ..)| node < from);
+        let last = names.partition_point(|&(node, ..)| node < ends);
+        &names[first..last]
+    };
+    let mut steps = 0;
+    for role in &scoped.roles {
+        let Role::Body { bound, .. } = role else {
+            continue;
+        };
+        for &expression in bound {
+            if eager[expression] || of(expression).is_empty() {
+                continue;
+            }
+            let itself = expression..scoped.ends[expression];
+            // The operators whose bodies are computed with it, and for each those that name it there.
+            let mut todo: Vec<usize> = of(expression).iter().map(|&(_, d, _)| d).collect();
+            let mut reached = vec![false; defops.len()];
+            let mut in_branch = vec![false; defops.len()];
+            let mut named_in = vec![Vec::new(); defops.len()];
+            while let Some(d) = todo.pop() {
+                if std::mem::replace(&mut reached[d], true) {
+                    continue;
+                }
+                for &(node, named, inner) in of(defops[d].node) {
+                    todo.push(named);
+                    if !itself.contains(&node) {
+                        named_in[named].push(d);
+                        in_branch[named] |= inner;
+                    }
+                }
+                steps += 1 + of(defops[d].node).len();
+            }
+            steps += defops.len();
+            if steps > MOST_STEPS {
+                // The engine may then stop where the model does not come so far.
+                eager[expression] = true;
+                continue;
+            }
+            let circles = circles(&named_in);
+            let mut seen = vec![false; defops.len()];
+            for d in (0..defops.len()).filter(|&d| reached[d]) {
+                let node = defops[d].node;
+                let first = bits.partition_point(|&(bit, _)| bit < node);
+                let last = bits.partition_point(|&(bit, _)| bit < scoped.ends[node]);
+                steps += last - first;
+                let inside = bits[first..last].iter();
+                for &(_, inner) in inside.filter(|(bit, _)| !itself.contains(bit)) {
+                    eager[expression] |= inner;
+                    todo.push(d);
+                }
+            }
+            while let Some(d) = todo.pop() {
+                if !std::mem::replace(&mut seen[d], true) {
+                    eager[expression] |= circles[d].is_some() || in_branch[d];
+                    todo.extend(&named_in[d]);
+                }
+            }
+        }
+    }
 }
