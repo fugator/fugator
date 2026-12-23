@@ -62,6 +62,18 @@ Ein Modul, das weder im Programm steht noch zur Bibliothek gehört, ist `E-MODUL
 (control hell :init 0.0)
 ```
 
+Steht im selben Aufruf ein anderer Name, den das Modul nicht sieht ([[MOD-13]]), ist das ein zweiter Fehler; hier sieht `haupt` den Operator `mitte` nicht, und ein Control `hell` gibt es nicht:
+
+```fuga finding=E-NAME-07@3,E-PORT-03@3
+(module haupt)
+(use pult :only [eins])
+(control hell :init mitte)
+;; ---
+(module pult)
+(defop eins [] -> Int 1)
+(defop mitte [] -> Float 0.5)
+```
+
 ## Modell
 
 ```python

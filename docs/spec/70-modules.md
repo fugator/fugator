@@ -40,7 +40,7 @@ class Module:
     name: object          # the name its (module …) gives it; None for a root module without one (MOD-32)
     forms: list           # its forms on the top level, as the reader gave them
     index: int            # its place in the block; 0 is the root module
-    line: int             # the line ;; --- before it; 0 at the root module
+    line: object          # the line ;; --- before it; None at the root module
     places: list = field(default_factory=list)     # the places of its forms in the program, (k,) each
     dropped: list = field(default_factory=list)    # its expressions on the top level, where it is not the root (MOD-25)
 
@@ -65,7 +65,7 @@ def is_form(tree, head):
 def pieces(text, trees):
     """The modules of a block (ADR-0075 sentence 1): a line ;; --- divides them, the first is the root."""
     cuts = [n for n, line in enumerate(text.split('\n'), 1) if line.strip() == SEPARATOR] if isinstance(text, Block) else []
-    out = [Module(None, [], k, n) for k, n in enumerate([0] + cuts)]
+    out = [Module(None, [], k, n) for k, n in enumerate([None] + cuts)]
     for tree in trees:
         out[sum(c < tree.line for c in cuts)].forms.append(tree)
     for m in out:
@@ -389,7 +389,7 @@ PROGRAMS.append(modules_read)
 
 def read_beside(modules, tree, place):
     """A tree that stands beside the program, as the module reads it in whose text its line lies, and what is forced."""
-    m, forced = [m for m in modules.block if m.line < tree.line][-1], []
+    m, forced = modules.block[sum(m.line < tree.line for m in modules.block[1:])], []
     s = sight(m, modules.program, len(modules.program) > 1)
     return renamed(tree, place, *in_names(s, m, modules.program, forced)), forced
 ```
