@@ -993,6 +993,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             self.first.insert(at, first);
             return Ok(None);
         }
+        if !self.keeps(&first, next)? {
+            return Err(NO_KERNEL);
+        }
         self.round = making.round;
         let mut as_ever = |_: &mut Self, part: &Held| Ok(part.clone());
         let wide = self.as_wide_as(next, &value, &mut as_ever)?;
