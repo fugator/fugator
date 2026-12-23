@@ -38,6 +38,12 @@ Kennt der Prüfer den Typ eines Werts erst durch den Gebrauch ([[TYPE-02]]), kan
   v.x)
 ```
 
+```fuga clean value=0.5
+(let [f (fn [a] (if true (min a 1) (vec2 0.0 0.0)))
+      v (f (vec2 0.5 2.0))]
+  v.x)
+```
+
 ```fuga clean value="A"
 (let [f (fn [a b] (upper (min a b)))]
   (f "a" "b"))

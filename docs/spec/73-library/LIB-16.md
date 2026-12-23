@@ -45,6 +45,11 @@ In einem `fn` warten die drei Werte zusammen, bis feststeht, ob ein Vektor darun
   (f 1))
 ```
 
+```fuga finding=E-TYP-09@1
+(let [f (fn [x] (match (at [] 0) ((Some y) (clamp x y 1)) ((None) x)))]
+  (f "a"))
+```
+
 ## Modell
 
 ```python
