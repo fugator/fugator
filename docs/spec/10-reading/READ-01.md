@@ -35,9 +35,13 @@ Ein Vektor ist eine Liste ([[COLL-05]]):
 [1 2]
 ```
 
-Was in einer Map steht, liest der Prüfer noch nicht ([[ADR-0010]], Kasten `values` in [[20-expressions]]):
+Geschweifte Klammern sind eine Map ([[DATA-09]]); ein Keyword ist kein Schlüssel ([[DATA-08]]):
 
-```fuga clean open=values
+```fuga clean value=1
+(or-else (get {"a" 1} "a") 0)
+```
+
+```fuga finding=E-TYP-02@1
 {:a 1}
 ```
 

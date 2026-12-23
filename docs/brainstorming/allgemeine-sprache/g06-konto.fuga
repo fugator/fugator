@@ -1,0 +1,8 @@
+;; Eine kleine Buchhaltung: Befehle falten
+(defenum Buchung (Ein (cent Int)) (Aus (cent Int)))
+(defrecord Konto (stand Int) (abgelehnt Int))
+(defop buche [(k Konto) (b Buchung)] -> Konto
+  (match b
+    ((Ein c) (with k :stand (+ k.stand c)))
+    ((Aus c) (if (> c k.stand) (with k :abgelehnt (+ k.abgelehnt 1)) (with k :stand (- k.stand c))))))
+(fold (Konto :stand 0 :abgelehnt 0) [(Ein 500) (Aus 200) (Aus 900) (Ein 50)] buche)

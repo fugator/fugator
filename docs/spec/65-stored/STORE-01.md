@@ -60,6 +60,11 @@ Anders geschrieben kennt das Modell `stored` und `Save` nicht (Kasten `signature
 
 ```fuga clean open=signatures
 (Stored n :type Int :else 0)
+(stored)
+```
+
+```fuga clean open=signatures
+(Stored n :type Int :else 0)
 (let [a 1]
   (Save n)
   a)
@@ -93,16 +98,14 @@ def stored_name(node):
 @scanner('stored')
 def scan_stored(node, scope, owner, facts):
     if len(node.items) != 2:
-        leave_open(facts, 'signatures', f'stored in Zeile {node.line} ist nicht (stored x)')
-        return
+        return unread(node, scope, facts, 'signatures', f'stored in Zeile {node.line} ist nicht (stored x)')
     facts.note('stored-reads', node)
 
 
 @scanner('Save')
 def scan_save(node, scope, owner, facts):
     if len(node.items) != 3:
-        leave_open(facts, 'signatures', f'Save in Zeile {node.line} ist nicht (Save x wert)')
-        return
+        return unread(node, scope, facts, 'signatures', f'Save in Zeile {node.line} ist nicht (Save x wert)')
     if len(node.path) == 1:
         leave_open(facts, 'library', f'Save auf oberster Ebene in Zeile {node.line}')    # a declaration there (TICK-05)
         return
@@ -128,7 +131,7 @@ def saved(islands, name, k, effects):
     clock = islands.clock(name)
     for n, (target, value, line) in enumerate(effects):
         if isinstance(target, Store):
-            held = (type_text(islands.trees, target.name), value)
+            held = (saved_type(islands.trees, target.name), value)
             islands.saves.append(Letter(Message(name, k, n, clock.time(k)), target.name, held, clock.begins(k)))
 
 

@@ -11,7 +11,7 @@ implementation: "`sight` in [[70-modules]] merkt sich für `:as x` das Modul unt
 
 > `(use m :as x)` bringt jeden öffentlichen Namen von `m` als `x/name` und keinen ohne Vorsatz.
 
-N19 zu F6, Karte 6 ([[ADR-0073]]).
+N19 zu F6, Karte 6 ([[ADR-0073]]). Steht am selben `use` ein `:only`, sind es nur die Namen, die es nennt ([[MOD-53]]).
 
 ```fuga clean value=5.0
 (module haupt)

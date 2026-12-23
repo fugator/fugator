@@ -44,7 +44,10 @@ Sie geben einen `Int`:
 @typer('floor-int', 'ceil-int', 'round-int', 'int')
 def type_to_int(node, t):
     head = node.items[0].text
-    return type_one(head, node, t, lambda a: INT if float_in(a, t, node, head) == FLOAT else ANY)
+    def wants(a):
+        float_in(a, t, node, head)
+        return INT
+    return type_one(head, node, t, wants)
 
 
 @form('floor-int')
@@ -53,7 +56,7 @@ def type_to_int(node, t):
 @form('int')
 def eval_to_int(node, env, run):
     head = node.items[0].text
-    (x,) = library_values(head, node, env, run)
+    (x,) = library_values(node, env, run)
     return into_int(TO_INT[head](x))
 
 

@@ -6,7 +6,7 @@ status: decided
 diagnostic: E-NAME-02
 decisions:
   - "[[ADR-0073]]"
-implementation: "`in_program` in [[70-modules]] lässt den Namen einer Island, wie er ist; so meldet [[ISLAND-16]] zwei Islands desselben Namens auch aus zwei Modulen. Ein Control, einen Trigger und ein Gerät neben einer Island oder einer solchen Deklaration desselben Namens meldet `declared_twice` ([[ADR-0090]]); an einer anderen Deklaration hält das Modell am Kasten `library` an"
+implementation: "`in_program` in [[70-modules]] lässt den Namen einer Island, wie er ist; so meldet [[ISLAND-16]] zwei Islands desselben Namens auch aus zwei Modulen. Ein Control, einen Trigger, ein Gerät, eine `Venue`, ihre `Output` und ein `Stored` neben einer Island oder einer solchen Deklaration desselben Namens meldet `declared_twice` ([[ADR-0090]], [[ADR-0124]]); an einer anderen Deklaration hält das Modell am Kasten `library` an"
 ---
 # MOD-15 Islands und Deklarationen sind im Programm eindeutig
 
@@ -26,15 +26,23 @@ Das Wurzelmodul hat eine Island `zaehl`, und `takt` auch; der Befund steht an be
 (defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 ```
 
-Andere Deklarationen als `Control`, `Trigger` und `Pen` kennt das Modell noch nicht (NG, NK); an ihnen hält es an:
+Zwei Geräte desselben Namens:
 
-```fuga clean open=library
+```fuga finding=E-NAME-02@2
 (Camera kamera :device 0)
 (Camera kamera :device 1)
 1
 ```
 
-Zwei Islands melden [[ISLAND-16]] und [[MOD-16]]. Ein Control, ein Trigger oder ein Gerät, dessen Namen weiter oben schon eine Island oder eine solche Deklaration trägt, meldet `declared_twice` ([[ADR-0090]]):
+Eine Art, die das Modell nicht kennt, prüft es nicht:
+
+```fuga clean open=library
+(Tracker kinect)
+(Tracker kinect)
+1
+```
+
+Zwei Islands melden [[ISLAND-16]] und [[MOD-16]], zwei `Stored` [[STORE-12]] und [[MOD-16]]. Ein Control, ein Trigger, ein Gerät oder ein `Stored`, dessen Namen weiter oben schon eine Island oder eine andere solche Deklaration trägt, meldet `declared_twice` ([[ADR-0090]]):
 
 ```fuga finding=E-NAME-02@2
 (Control a :default 0.0)
@@ -74,18 +82,135 @@ Eine Island nach einem Control desselben Namens:
 (control a)
 ```
 
+Eine `Venue` und die Bild-Ausgänge, die sie nennt, ebenso ([[DEVICE-73]]):
+
+```fuga finding=E-NAME-02@2
+(Venue Foyer (Output wand :display 1)
+  (Output wand :display 2))
+1
+```
+```fuga finding=E-NAME-02@2
+(Venue Foyer (Output wand :display 1))
+(Camera wand)
+1
+```
+```fuga finding=E-NAME-02@2
+(Venue hell (Output wand :display 1))
+(Control hell :default 0.5)
+(control hell)
+```
+```fuga finding=E-NAME-02@3,E-NAME-02@6 size=1x1
+(module haupt)
+(use saal)
+(Trigger wand)
+;; ---
+(module saal)
+(Venue Foyer (Output wand :display 1))
+```
+
+Eine Definition desselben Namens daneben ändert daran nichts:
+
+```fuga finding=E-NAME-02@3,E-NAME-02@8
+(module haupt)
+(use technik)
+(Venue foyer (Output wand :display 1))
+(defop foyer [] -> Float 0.5)
+1
+;; ---
+(module technik)
+(Camera foyer)
+```
+
+Ein `Stored` und ein Control:
+
+```fuga finding=E-NAME-02@2
+(Stored a :type Int :else 0)
+(Control a :default 0.0)
+(control a)
+```
+
+Auch neben zwei `Stored` steht an jeder Stelle ein Befund; den am zweiten `Stored` gibt [[STORE-12]]:
+
+```fuga finding=E-NAME-02@2,E-NAME-02@3
+(Control a :default 0.0)
+(Stored a :type Int :else 0)
+(Stored a :type Int :else 0)
+1
+```
+
+Ein `defop` ist keine von beiden ([[ADR-0073]]): Er darf heißen wie ein Control, ein Trigger oder ein `Stored`, und wo das Programm die Deklaration liest, ist sie gemeint, auch in einem Programm aus mehreren Modulen:
+
+```fuga clean value=1.5,1.5
+(module haupt)
+(use takt)
+(Control hell :default 1.0)
+(Trigger los)
+(Stored start :type Float :else 0.5)
+(defop hell [] -> Float 7.0)
+(defop los [] -> Float 7.0)
+(defop start [] -> Float 7.0)
+(if (fired? los) (hell) (+ (control hell) (stored start)))
+;; ---
+(module takt)
+(defop eins [] -> Int 1)
+```
+
+Ebenso, wenn beide aus einem anderen Modul kommen, mit und ohne Vorsatz:
+
+```fuga clean value=8.0,8.0
+(module haupt)
+(use pult)
+(+ (hell) (control hell))
+;; ---
+(module pult)
+(Control hell :default 1.0)
+(defop hell [] -> Float 7.0)
+```
+
+```fuga clean value=8.0,8.0
+(module haupt)
+(use pult :as p)
+(+ (p/hell) (control p/hell))
+;; ---
+(module pult)
+(defop hell [] -> Float 7.0)
+(Control hell :default 1.0)
+```
+
+Zwei Module, die einen `defop` bringen, streiten um den Namen auch dann, wenn eines ihn dazu deklariert ([[MOD-12]]):
+
+```fuga finding=E-NAME-06@4
+(module haupt)
+(use pult)
+(use wand)
+(hell)
+;; ---
+(module pult)
+(defop hell [] -> Float 7.0)
+(Control hell :default 1.0)
+;; ---
+(module wand)
+(defop hell [] -> Float 9.0)
+```
+
 ## Modell
 
 ```python
 @rule('MOD-15')
 def declared_twice(facts):
-    """An island, a Control, a Trigger or a device whose name another of them has, where not both are islands
-    (ISLAND-16): at the later one, and in two modules at both (MOD-16)."""
-    islands = facts.notes.get('islands', [])
-    nodes = islands + [n for kind in ('controls', 'triggers', 'devices') for n in facts.notes.get(kind, [])]
+    """An island, a Stored, a Control, a Trigger, a device, a Venue or an Output of it whose name another of them has: at
+    the later one, and in two modules at both (MOD-16). An island beside an island and a Stored beside a Stored have
+    their own rules (ISLAND-16, STORE-12, MOD-16); what one of those reports is not reported again."""
+    alone = [facts.notes.get(kind, []) for kind in ('island-names', 'stored')]
+    nodes = sum(alone, []) + [n for kind in ('controls', 'triggers', 'devices', 'venues') for n in facts.notes.get(kind, [])]
+
+    def place(node):
+        return module_of(facts.top[node.path[0]], facts)       # an Output stands in its Venue
+
     for node in nodes:
         name = text_of(node.items[1])
-        same = [n for n in nodes if n is not node and text_of(n.items[1]) == name and not (n in islands and node in islands)]
-        if any(n.path < node.path or facts.modules and module_of(n, facts) is not module_of(node, facts) for n in same):
+        against = [n for n in nodes if text_of(n.items[1]) == name
+                   and (n.path < node.path or facts.modules and place(n) is not place(node))]
+        if against and not any(n in a and node in a for n in against for a in alone):
             yield Finding('E-NAME-02', node.line, f'{name} heißt im Programm noch eine Island oder Deklaration')
 ```

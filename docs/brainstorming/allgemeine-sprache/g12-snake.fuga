@@ -1,0 +1,22 @@
+;; Snake: Tasten, Zustand, Zufall, Punkte
+(Keyboard tasten :device :default)
+(defenum Richtung (Hoch) (Runter) (Links) (Rechts))
+(defrecord P (x Int) (y Int))
+(defrecord Spiel (kopf P) (leib (List P)) (futter P) (punkte Int) (tot Bool))
+(defop dazu [(p P) (r Richtung)] -> P
+  (match r ((Hoch) (with p :y (- p.y 1))) ((Runter) (with p :y (+ p.y 1)))
+           ((Links) (with p :x (- p.x 1))) ((Rechts) (with p :x (+ p.x 1)))))
+(derive Eq P)
+(defop neues-futter [(n Int)] -> P (P :x (floor-int (* 20.0 (hash-float n 1))) :y (floor-int (* 15.0 (hash-float n 2)))))
+(defop zug [(s Spiel) (r Richtung)] -> Spiel
+  (if s.tot s
+    (let [k     (dazu s.kopf r)
+          frisst (= k s.futter)
+          leib  (if frisst (append s.leib [s.kopf]) (append (or-else (Some (take-last s.leib (- (count s.leib) 1))) s.leib) [s.kopf]))
+          tot   (or (< k.x 0) (> k.x 19) (< k.y 0) (> k.y 14) (any (for-each [q s.leib] (= q k))))]
+      (Spiel :kopf k :leib leib :futter (if frisst (neues-futter (+ s.punkte 1)) s.futter)
+             :punkte (if frisst (+ s.punkte 1) s.punkte) :tot tot))))
+(let [r    (fold (prev r (Rechts)) (port tasten down)
+             (fn [alt t] (match t ((Key "ArrowUp") (Hoch)) ((Key "ArrowDown") (Runter)) ((Key "ArrowLeft") (Links)) ((Key "ArrowRight") (Rechts)) (_ alt))))
+      spiel (every 8 (let [s (zug (prev s (Spiel :kopf (P :x 5 :y 7) :leib [(P :x 3 :y 7) (P :x 4 :y 7)] :futter (P :x 8 :y 7) :punkte 0 :tot false)) r)] s))]
+  spiel)

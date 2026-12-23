@@ -1,0 +1,762 @@
+//! The comparison must fail where it has to: this runs the finished program on answers of the model
+//! made up here. No expectation about Fuga stands in them (AGENTS.md rule 30): they are the engine's
+//! own answer to a text, taken as it is, where the comparison must pass, or changed in one place,
+//! where it must not; and where the engine stops, a finding that no program has.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use fugator::{Outcome, Program, Recording, Texels, Value, run};
+
+/// Texts to take answers from. Which of them the engine reports an error at and which it stops at does
+/// not matter here, as long as it does each at one; if it does no longer, another text belongs here.
+const TEXTS: &[&str] = &[
+    "(",
+    "\n)",
+    "1",
+    "π",
+    ";; === swap 1",
+    "(camera)",
+    "{}",
+    "(\n(",
+];
+
+/// Texts to take values from, for every kind of value the engine gives, one that changes from tick to
+/// tick, one with a warning and none at all. Which values they are does not matter here either, as
+/// long as it computes each text.
+const VALUES: &[&str] = &[
+    "",
+    "(let [n (+ (prev n 0) 1)] n)",
+    "(let [t (+ (prev t 0) 1)]\n  (reset-when (= t 6) (every 2 t)))",
+    "7",
+    "-7",
+    "true",
+    "false",
+    "0.1",
+    "-0.0",
+    "2.0",
+    "(+ 1 2)",
+    "(* 0.1 0.1)",
+    ":k",
+    ":1.0",
+    "\"\"",
+    "\"7\"",
+    "\"π 7.0\"",
+    "\"a\\\" 7.0 \\\\ \\n\\r\\t\"",
+    "(vox 2 1 3)",
+    "(generate (vox 2 3 2) (fn [p] (* p.uvw.x (+ p.uvw.y p.uvw.z))))",
+    "(generate (vox 1 2 2) (fn [p] (- p.px.y p.px.z)))",
+    "(generate (vox 3 1 1) (fn [p] (= p.px.x 1)))",
+    "(sum (generate (vox 3 1 1) (fn [p] (+ (* p.uvw.x p.uvw.x) 0.1))))",
+    "(let [n (+ (prev n 0) 1)] (texel (generate (vox 9 1 1) (fn [p] (* p.px.x p.px.x))) (ivec3 n 0 0)))",
+    "(any (generate (vox 3 1 1) (fn [p] (= p.px.x 1))))",
+    "(vec3 0.1 (prev 0.5 -0.0) 7.0)",
+    "(let [n (+ (prev n 0) 1)] [(ivec2 n 2) (ivec2 1)])",
+    "(defrecord P (a Int) (b Float))\n(let [n (+ (prev n 0) 1)] (with (P :b 0.1 :a 7) :a n))",
+    "(defenum E (A) (B Int (x Float)))\n(if (prev true false) (B 7 0.1) (A))",
+    "(defrecord P (a Bool) (b E))\n(defenum E (B String Q))\n(defrecord Q (k Keyword))\n(let [q (Q :k :k)] (P :a true :b (B \"7.0) (\" q)))",
+    "(nothing)",
+    "now",
+    "tick-dt",
+    "(seconds -2.5)",
+    "(id-of 1)",
+    "(let [x (+ (prev x 0.5) 1)] [0.1 x -0.0])",
+    "[(list Int) [7] [1 2]]",
+    "[\"7.0|\" \"]\"]",
+    "(defrecord P (a (List Int)))\n[(P :a [1 2]) (P :a (list Int))]",
+    "(append (pool Float :domain :cpu :capacity 4) [0.1 7])",
+    "(filter (pool Int :domain :cpu :capacity 3 :init (fn [i] i)) (fn [x] (not (= x 1))))",
+    "(defrecord P (a Int))\n(pool P :domain :cpu :capacity 2 :init (fn [i] (P :a i)))",
+    "(defisland a :tick 240 :out [(e (Events Float))]\n  (let [c (+ (prev c 0.0) 0.1)] (send c -> e)))\n(port a e)",
+    "(defisland a :tick 120 :out [(e (Events String))] (send \"7.0|\" -> e))\n(port a e)",
+];
+
+/// The first text the engine reports an error at, with the findings as `model.py` writes them.
+fn an_error() -> (&'static str, Vec<(String, u32)>) {
+    TEXTS
+        .iter()
+        .find_map(
+            |text| match run(&Program::new(text), &Recording::ticks(4)) {
+                Outcome::Error { findings } => Some((
+                    *text,
+                    findings.into_iter().map(|f| (f.code, f.line)).collect(),
+                )),
+                _ => None,
+            },
+        )
+        .expect("the engine reports an error at one of the texts")
+}
+
+/// The first text the engine stops at without a finding, with its reason.
+fn a_stop() -> (&'static str, String) {
+    TEXTS
+        .iter()
+        .find_map(
+            |text| match run(&Program::new(text), &Recording::ticks(4)) {
+                Outcome::Stop { reason, findings } if findings.is_empty() => Some((*text, reason)),
+                _ => None,
+            },
+        )
+        .expect("the engine stops at one of the texts")
+}
+
+/// A line of `model.py` for a small program.
+fn line(text: &str, verdict: &str) -> String {
+    format!("[\"small\", {text:?}, null, 4, null, {verdict}]\n")
+}
+
+/// Findings as `model.py` writes them.
+fn listed(findings: &[(String, u32)]) -> String {
+    let findings: Vec<String> = findings
+        .iter()
+        .map(|(code, line)| format!("[{code:?}, {line}]"))
+        .collect();
+    format!("[{}]", findings.join(", "))
+}
+
+/// The verdict of a model that reports an error with these findings.
+fn error(findings: &[(String, u32)]) -> String {
+    format!("[\"error\", {}]", listed(findings))
+}
+
+/// A string of JSON. A string of Fuga is shown with the same signs (READ-10).
+fn json(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out + "\""
+}
+
+/// The verdict of a model that gives these findings and values, and these effects where it names any.
+fn values(findings: &[(String, u32)], shown: &[String], effects: Option<&str>) -> String {
+    let shown: Vec<String> = shown.iter().map(|v| json(v)).collect();
+    let effects = effects.map_or(String::new(), |e| format!(", {e}"));
+    let findings = listed(findings);
+    format!("[\"values\", {findings}, [{}]{effects}]", shown.join(", "))
+}
+
+/// The findings and values the engine gives a text in four ticks, `None` in a tick without a value.
+/// It gives no effect at any of these texts: the test below says so to the comparison.
+fn given(text: &str) -> (Vec<(String, u32)>, Vec<Option<Value>>) {
+    match run(&Program::new(text), &Recording::ticks(4)) {
+        Outcome::Values { findings, ticks } if ticks.iter().all(|t| t.effects.is_empty()) => (
+            findings.into_iter().map(|f| (f.code, f.line)).collect(),
+            ticks.into_iter().map(|tick| tick.value).collect(),
+        ),
+        other => panic!("the engine gives no values to {text:?}: {other:?}"),
+    }
+}
+
+/// A value as `model.py` writes it (`README.md`), written here a second time. A Float has more than
+/// one text there, so this takes another than the comparison does.
+fn shown(value: &Option<Value>) -> String {
+    match value {
+        None => "None".to_string(),
+        Some(Value::Int(n)) => n.to_string(),
+        Some(Value::Float(x)) => format!("{:.60}", f64::from(*x)),
+        Some(Value::Bool(b)) => b.to_string(),
+        Some(Value::String(text)) => json(text),
+        Some(Value::Keyword(text)) => text.clone(),
+        Some(Value::Size(sides)) => sides
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join("x"),
+        Some(Value::Raster { size, texels }) => raster(size, &each(texels)),
+        Some(Value::Record { name, fields }) => {
+            let fields = fields.iter();
+            let fields: String = fields
+                .map(|(field, v)| format!(" :{field} {}", one(v)))
+                .collect();
+            format!("({name}{fields})")
+        }
+        Some(Value::Vector(components)) => {
+            let components: Vec<String> = components.iter().map(one).collect();
+            format!("({})", components.join(" "))
+        }
+        Some(Value::Case { name, payload }) => {
+            let payload: String = payload.iter().map(|v| format!(" {}", one(v))).collect();
+            format!("({name}{payload})")
+        }
+        Some(Value::List(values)) => in_a_row(values.iter().map(one).collect()),
+        Some(Value::Pool { places, on_the_gpu }) => {
+            let of = if *on_the_gpu { "gpu" } else { "" };
+            of.to_string() + &in_places(places.iter().map(place).collect())
+        }
+        Some(Value::Unit) => "()".to_string(),
+        Some(Value::ShowTime(units)) => format!("(ShowTime {units})"),
+        Some(Value::Duration(units)) => format!("(Duration {units})"),
+        Some(Value::Id(_)) => "Id".to_string(),
+        Some(Value::Events(values)) => in_a_row(values.iter().map(one).collect()),
+    }
+}
+
+/// The text of a value that is there.
+fn one(value: &Value) -> String {
+    shown(&Some(value.clone()))
+}
+
+/// The text of a place of a pool, which can be empty.
+fn place(value: &Option<Value>) -> String {
+    value.as_ref().map_or("_".to_string(), one)
+}
+
+/// A list or events as `model.py` writes them, from the texts of their values.
+fn in_a_row(shown: Vec<String>) -> String {
+    format!("[{}]", shown.join("|"))
+}
+
+/// A pool as `model.py` writes it, from the texts of its places.
+fn in_places(shown: Vec<String>) -> String {
+    format!("<{}>", shown.join("|"))
+}
+
+/// The whole made of these values, each time with one of them changed to a text of another.
+fn with_another_part(values: &[Value], whole: impl Fn(&[String]) -> String) -> Vec<String> {
+    let texts: Vec<String> = values.iter().map(one).collect();
+    let mut wrong = Vec::new();
+    for (k, value) in values.iter().enumerate() {
+        for other in others(&Some(value.clone())) {
+            wrong.push(whole(&with(&texts, k, &other)));
+        }
+    }
+    wrong
+}
+
+/// The texels of a raster, each as its own value is written.
+fn each(texels: &Texels) -> Vec<String> {
+    let of = |value| shown(&Some(value));
+    match texels {
+        Texels::Int(texels) => texels.iter().map(|&n| of(Value::Int(n))).collect(),
+        Texels::Float(texels) => texels.iter().map(|&x| of(Value::Float(x))).collect(),
+        Texels::Bool(texels) => texels.iter().map(|&b| of(Value::Bool(b))).collect(),
+    }
+}
+
+/// A raster as the model writes it, with these texts for its texels. One of no dimension is a value
+/// on the GPU.
+fn raster(size: &[u32], texels: &[String]) -> String {
+    if size.is_empty() {
+        return format!("gpu[{}]", texels.join(";"));
+    }
+    let mut out = shown(&Some(Value::Size(size.to_vec()))) + "[";
+    let (row, layer) = (size[0] as usize, (size[0] * size[1]) as usize);
+    for (k, texel) in texels.iter().enumerate() {
+        out += match k {
+            0 => "",
+            _ if k % layer == 0 => "||",
+            _ if k % row == 0 => "|",
+            _ => ";",
+        };
+        out += texel;
+    }
+    out + "]"
+}
+
+/// The texts with another one at `k`.
+fn with(texts: &[String], k: usize, other: &str) -> Vec<String> {
+    let mut texts = texts.to_vec();
+    texts[k] = other.to_string();
+    texts
+}
+
+/// The texts of a list, of events or of the places of a pool, wrong in their number, in their order
+/// or without what holds them together.
+fn another_row(texts: &[String], whole: impl Fn(Vec<String>) -> String) -> Vec<String> {
+    vec![
+        whole([texts, &["0".to_string()]].concat()),
+        whole(texts.iter().skip(1).cloned().collect()),
+        whole(texts.iter().rev().cloned().collect()),
+        texts.join("|"),
+        "None".to_string(),
+    ]
+}
+
+/// Texts that show another value, each as near to this one as its kind has one.
+fn others(value: &Option<Value>) -> Vec<String> {
+    let mut others = match value {
+        None => vec![String::new(), "0".to_string(), json("None")],
+        Some(Value::Int(n)) => vec![(n + 1).to_string(), (-n).to_string(), format!("{n}.0")],
+        Some(Value::Float(x)) => vec![
+            shown(&Some(Value::Float(x.next_up()))),
+            shown(&Some(Value::Float(-x))),
+            format!("{:?}", f64::from(*x).next_down()),
+            format!("{x:.0}"),
+        ],
+        Some(Value::Bool(b)) => vec![(!b).to_string(), json(&b.to_string())],
+        // A number in a string is text: 7.0 and 7.00 are not the same there.
+        Some(Value::String(text)) => vec![
+            json(&format!("{text} ")),
+            json(&format!("{text}0")),
+            json(&text.replace("7.0", "7.00")),
+            text.clone() + ".",
+        ],
+        Some(Value::Keyword(text)) => {
+            // So it is in a keyword: :1.0 and :1.00 are two.
+            vec![
+                format!("{text}2"),
+                format!("{text}0"),
+                text[1..].to_string(),
+                json(text),
+            ]
+        }
+        Some(Value::Size(sides)) => {
+            let mut turned = sides.clone();
+            turned.reverse();
+            let mut wider = sides.clone();
+            wider[0] += 1;
+            [turned, wider, sides[1..].to_vec()]
+                .map(|sides| shown(&Some(Value::Size(sides))))
+                .to_vec()
+        }
+        Some(Value::Raster { size, texels }) => {
+            let given = each(texels);
+            let mut others = vec![
+                shown(value).replacen('[', "", 1),
+                shown(value).replacen(';', "|", 1),
+                shown(value).replacen("||", "|", 1),
+                raster(size, &given[1..]),
+                // As a value of the CPU, and as a raster of one texel.
+                given.concat(),
+                raster(&[1, 1], &given[..1]),
+            ];
+            let mut turned = given.clone();
+            turned.reverse();
+            others.push(raster(size, &turned));
+            // Each texel counts, the last as the first.
+            for k in [0, given.len() - 1] {
+                let one = match texels {
+                    Texels::Int(texels) => Value::Int(texels[k]),
+                    Texels::Float(texels) => Value::Float(texels[k]),
+                    Texels::Bool(texels) => Value::Bool(texels[k]),
+                };
+                for other in self::others(&Some(one)) {
+                    let mut given = given.clone();
+                    given[k] = other;
+                    others.push(raster(size, &given));
+                }
+            }
+            others
+        }
+        Some(Value::Record { name, fields }) => {
+            let (names, parts): (Vec<String>, Vec<Value>) = fields.iter().cloned().unzip();
+            let whole = |name: &str, names: &[String], texts: &[String]| {
+                let fields = names.iter().zip(texts);
+                let fields: String = fields.map(|(f, v)| format!(" :{f} {v}")).collect();
+                format!("({name}{fields})")
+            };
+            let texts: Vec<String> = parts.iter().map(one).collect();
+            let mut others = with_another_part(&parts, |texts| whole(name, &names, texts));
+            others.push(whole(&format!("{name}x"), &names, &texts));
+            others.push(whole(name, &names[1..], &texts[1..]));
+            // The fields stand in the order of the definition.
+            let turned = |of: &[String]| of.iter().rev().cloned().collect::<Vec<String>>();
+            others.push(whole(name, &turned(&names), &turned(&texts)));
+            others.push(whole(name, &turned(&names), &texts));
+            others.push(texts.join(" "));
+            others
+        }
+        Some(Value::Vector(components)) => {
+            let whole = |texts: &[String]| format!("({})", texts.join(" "));
+            let texts: Vec<String> = components.iter().map(one).collect();
+            let mut others = with_another_part(components, whole);
+            others.push(whole(&texts[1..]));
+            others.push(whole(&[&texts[..], &["0".to_string()]].concat()));
+            // As a list, as a record, and without its brackets.
+            others.push(in_a_row(texts.clone()));
+            others.push(format!("(Vec{} {})", texts.len(), texts.join(" ")));
+            others.push(texts.join(" "));
+            others
+        }
+        Some(Value::Case { name, payload }) => {
+            let whole = |name: &str, texts: &[String]| {
+                let payload: String = texts.iter().map(|v| format!(" {v}")).collect();
+                format!("({name}{payload})")
+            };
+            let texts: Vec<String> = payload.iter().map(one).collect();
+            let mut others = with_another_part(payload, |texts| whole(name, texts));
+            others.push(whole(&format!("{name}x"), &texts));
+            others.push(whole(name, &[&texts[..], &["0".to_string()]].concat()));
+            others.extend((!texts.is_empty()).then(|| whole(name, &texts[1..])));
+            // Without its brackets it is a name.
+            others.push(name.clone());
+            others
+        }
+        Some(Value::Pool { places, on_the_gpu }) => {
+            let texts: Vec<String> = places.iter().map(place).collect();
+            let [here, there] = match on_the_gpu {
+                true => ["gpu", ""],
+                false => ["", "gpu"],
+            };
+            let there = there.to_string() + &in_places(texts.clone());
+            let in_places = |texts: Vec<String>| here.to_string() + &in_places(texts);
+            let mut wrong = another_row(&texts, in_places);
+            // On the other side; as a list; with a place empty that is not, or the other way round; and
+            // with another value in it.
+            wrong.push(there);
+            wrong.push(in_a_row(texts.clone()));
+            for (k, place) in places.iter().enumerate() {
+                let other = if place.is_some() { "_" } else { "0" };
+                wrong.push(in_places(with(&texts, k, other)));
+                if place.is_some() {
+                    wrong.extend(others(place).iter().map(|o| in_places(with(&texts, k, o))));
+                }
+            }
+            wrong
+        }
+        Some(Value::Unit) => vec![
+            "None".to_string(),
+            String::new(),
+            "(())".to_string(),
+            json("()"),
+        ],
+        Some(Value::ShowTime(units)) => vec![
+            format!("(ShowTime {})", units + 1),
+            format!("(ShowTime {})", units - 1),
+            format!("(ShowTime {units}.0)"),
+            format!("(Duration {units})"),
+            units.to_string(),
+        ],
+        Some(Value::Duration(units)) => vec![
+            format!("(Duration {})", units + 1),
+            format!("(Duration {})", -units),
+            format!("(Duration {units}.0)"),
+            format!("(ShowTime {units})"),
+            units.to_string(),
+        ],
+        Some(Value::Id(_)) => vec!["Id2".to_string(), "()".to_string(), json("Id")],
+        Some(Value::List(values) | Value::Events(values)) => {
+            let texts: Vec<String> = values.iter().map(one).collect();
+            let mut others = another_row(&texts, in_a_row);
+            others.extend(with_another_part(values, |texts| in_a_row(texts.to_vec())));
+            others
+        }
+    };
+    others.retain(|other| *other != shown(value));
+    others
+}
+
+/// What a run of the comparison gives: its exit code and what it printed.
+struct Ran {
+    code: Option<i32>,
+    said: String,
+}
+
+impl Ran {
+    fn last(&self) -> &str {
+        self.said.lines().last().unwrap_or("")
+    }
+
+    fn passed(&self) {
+        assert_eq!(
+            (self.code, self.last()),
+            (Some(0), "Result: ok"),
+            "{}",
+            self.said
+        );
+    }
+
+    fn failed(&self) {
+        assert_eq!(
+            (self.code, self.last()),
+            (Some(1), "Result: FAIL"),
+            "{}",
+            self.said
+        );
+    }
+
+    fn says(&self, what: &str) {
+        assert!(
+            self.said.lines().any(|l| l.trim() == what),
+            "{what:?} is missing in:\n{}",
+            self.said
+        );
+    }
+}
+
+fn file(name: &str, text: &str) -> PathBuf {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+fn program(args: &[&str]) -> Ran {
+    let out = Command::new(env!("CARGO_BIN_EXE_conformance"))
+        .args(args)
+        .output()
+        .unwrap();
+    Ran {
+        code: out.status.code(),
+        said: String::from_utf8(out.stdout).unwrap(),
+    }
+}
+
+/// Runs the comparison on these lines with this list of reasons; `name` keeps the files of a test apart.
+fn compared(name: &str, lines: &str, stops: &str, more: &[&str]) -> Ran {
+    let verdicts = file(&format!("{name}.jsonl"), lines);
+    let stops = file(&format!("{name}.stops"), stops);
+    let crashes = file(&format!("{name}.crashes"), "");
+    let mut args = vec![
+        verdicts.to_str().unwrap(),
+        "--stops",
+        stops.to_str().unwrap(),
+        "--crashes",
+        crashes.to_str().unwrap(),
+    ];
+    args.extend(more);
+    program(&args)
+}
+
+#[test]
+fn the_same_answer_passes_and_every_other_fails() {
+    let (text, found) = an_error();
+    let same = line(text, &error(&found));
+    let ran = compared("same", &same.repeat(3), "", &[]);
+    ran.passed();
+    ran.says("programs: 3");
+    ran.says("small: the model gives error 3");
+    ran.says("the engine: says what the model says 3, stops 0, gives nothing else where the model is not determined 0");
+
+    // Where the model is not determined, an error it reports too is allowed (ADR-0054 sentence 4).
+    let undetermined = error(&found).replacen("\"error\"", "\"open\", \"box\"", 1);
+    let ran = compared("allowed", &line(text, &undetermined).repeat(2), "", &[]);
+    ran.passed();
+    ran.says("the engine: says what the model says 0, stops 0, gives nothing else where the model is not determined 2");
+
+    let mut later = found.clone();
+    later[0].1 += 1;
+    let mut twice = found.clone();
+    twice.push(found[0].clone());
+    let mut coded = found.clone();
+    coded[0].0.push('X');
+    for (name, verdict) in [
+        ("line", error(&later)),
+        ("twice", error(&twice)),
+        ("code", error(&coded)),
+        ("none", error(&[])),
+        ("values", "[\"values\", [], [\"1\"]]".to_string()),
+        ("open", "[\"open\", \"box\", []]".to_string()),
+        ("crash", "[\"crash\", \"boom\"]".to_string()),
+    ] {
+        let ran = compared(name, &(same.clone() + &line(text, &verdict)), "", &[]);
+        ran.failed();
+        ran.says("programs: 2");
+        ran.says("deviations: 1");
+        if name == "none" {
+            // It says what differs, so that one can look for it.
+            let found: Vec<String> = found
+                .iter()
+                .map(|(code, line)| format!("{code} in line {line}"))
+                .collect();
+            ran.says(&format!(
+                "small {text:?}: the model finds nothing, the engine {}",
+                found.join(", ")
+            ));
+        }
+    }
+}
+
+#[test]
+fn the_same_values_pass_and_every_other_fails() {
+    let (mut same, mut count) = (String::new(), 0);
+    let (mut warned, mut changed) = (false, false);
+    for text in VALUES {
+        let (found, values_given) = given(text);
+        let texts: Vec<String> = values_given.iter().map(shown).collect();
+        for effects in [None, Some("[[], [], [], []]")] {
+            same += &line(text, &values(&found, &texts, effects));
+            count += 1;
+        }
+        let mut more = found.clone();
+        more.push(("W-X".to_string(), 1));
+        let mut wrong = vec![
+            values(&found, &texts[1..], None),
+            values(&found, &[&texts[..], &texts[..1]].concat(), None),
+            values(&found, &texts, Some("[[], [], [\"e\"], []]")),
+            values(&found, &texts, Some("[[], [], []]")),
+            values(&found, &texts, Some("[[], [], [], [], [\"e\"]]")),
+            values(&more, &texts, None),
+            error(&found),
+            error(&[("E-X".to_string(), 1)]),
+            "[\"open\", \"box\", []]".to_string(),
+        ];
+        if !found.is_empty() {
+            warned = true;
+            wrong.push(values(&found[1..], &texts, None));
+        }
+        if values_given.windows(2).any(|w| w[0] != w[1]) {
+            changed = true;
+            let mut turned = texts.clone();
+            turned.reverse();
+            wrong.push(values(&found, &turned, None));
+        }
+        for tick in 0..texts.len() {
+            for other in others(&values_given[tick]) {
+                let mut texts = texts.clone();
+                texts[tick] = other;
+                wrong.push(values(&found, &texts, None));
+            }
+        }
+        for verdict in wrong {
+            let ran = compared("wrong", &line(text, &verdict), "", &[]);
+            assert!(
+                ran.code == Some(1) && ran.said.lines().any(|l| l == "deviations: 1"),
+                "the comparison lets {verdict} through at {text:?}:\n{}",
+                ran.said
+            );
+        }
+    }
+    assert!(warned, "the engine warns at one of the texts");
+    assert!(
+        changed,
+        "a value changes from tick to tick at one of the texts"
+    );
+    let ran = compared("right", &same, "", &[]);
+    ran.passed();
+    ran.says(&format!("the engine: says what the model says {count}, stops 0, gives nothing else where the model is not determined 0"));
+}
+
+#[test]
+fn a_stop_needs_its_line_in_the_list_only_where_the_model_is_determined() {
+    let (text, reason) = a_stop();
+    let determined = line(text, "[\"error\", [[\"E-X\", 1]]]");
+    let open = line(text, "[\"open\", \"box\", []]");
+
+    let ran = compared("listed", &determined, &format!("{reason} #7\n"), &[]);
+    ran.passed();
+    ran.says(&format!("{reason} #7: 1 / 0"));
+
+    let ran = compared("unlisted", &determined.repeat(2), "", &[]);
+    ran.failed();
+    ran.says("deviations: 1");
+    ran.says(&format!("{reason} (not in the list): 2 / 0"));
+    assert!(
+        ran.said.contains(&format!(
+            "the engine stops for {reason:?}, which the list does not name, at 2 programs"
+        )),
+        "{}",
+        ran.said
+    );
+
+    let ran = compared("undetermined", &open.repeat(2), "", &[]);
+    ran.passed();
+    ran.says(&format!("{reason} (not in the list): 0 / 2"));
+    ran.says("the engine: says what the model says 0, stops 2, gives nothing else where the model is not determined 0");
+
+    let both = determined + &open;
+    compared("both", &both, &format!("{reason} #7\n"), &[]).passed();
+    let ran = compared("unused", &both, &format!("{reason} #7\nnever #8\n"), &[]);
+    ran.failed();
+    ran.says("never #8: 0 / 0  the engine stops here nowhere: strike the line");
+}
+
+#[test]
+fn it_counts_every_deviation_and_shows_the_first_twenty() {
+    let (text, _) = an_error();
+    let wrong = line(text, &error(&[]));
+    for (count, more) in [
+        (20, None),
+        (21, Some("and 1 more")),
+        (23, Some("and 3 more")),
+    ] {
+        let ran = compared(&format!("many{count}"), &wrong.repeat(count), "", &[]);
+        ran.failed();
+        ran.says(&format!("deviations: {count}"));
+        let shown = ran
+            .said
+            .lines()
+            .filter(|l| l.starts_with("  small \""))
+            .count();
+        assert_eq!(shown, 20, "{}", ran.said);
+        match more {
+            Some(more) => ran.says(more),
+            None => assert!(!ran.said.contains(" more"), "{}", ran.said),
+        }
+    }
+}
+
+#[test]
+fn a_report_says_the_same_and_fails_at_nothing() {
+    let (text, found) = an_error();
+    let wrong = line(text, &error(&[]));
+    let failed = compared("strict", &wrong, "", &[]);
+    failed.failed();
+    let report = compared("report", &wrong, "", &["--report"]);
+    assert_eq!((report.code, &report.said), (Some(0), &failed.said));
+    compared("fine", &line(text, &error(&found)), "", &["--report"]).passed();
+}
+
+#[test]
+fn what_it_cannot_read_is_no_pass() {
+    let (text, found) = an_error();
+    let same = line(text, &error(&found));
+    for (name, lines, stops) in [
+        ("empty", "", ""),
+        ("broken", "[1", ""),
+        ("later", &*(same.clone() + "[]\n"), ""),
+        ("stops", &same, "no issue\n"),
+    ] {
+        let ran = compared(name, lines, stops, &[]);
+        assert_ne!(ran.code, Some(0), "{name}: {}", ran.said);
+        assert_ne!(ran.last(), "Result: ok", "{name}: {}", ran.said);
+    }
+
+    let ran = compared("nothing", "", "", &[]);
+    ran.failed();
+    ran.says("no program was compared");
+    let ran = compared("something", &same, "", &[]);
+    assert!(!ran.said.contains("no program"), "{}", ran.said);
+    // A verdict is read by its kind, not by its shape alone.
+    for verdict in [
+        "[\"maybe\", []]",
+        "[\"maybe\", [], [\"1\"]]",
+        "[\"maybe\", [], [\"1\"], [[]]]",
+        "[\"maybe\", \"box\", []]",
+        "[\"maybe\", \"boom\"]",
+    ] {
+        let ran = compared("kind", &line(text, verdict), "", &[]);
+        assert_eq!((ran.code, ran.said.as_str()), (Some(2), ""), "{verdict}");
+    }
+
+    let verdicts = file("usage.jsonl", &same);
+    let verdicts = verdicts.to_str().unwrap();
+    let stops = file("usage.stops", "");
+    let stops = stops.to_str().unwrap();
+    for args in [
+        &[][..],
+        &["--stops", stops],
+        &[verdicts, verdicts],
+        &[verdicts, "--other"],
+        &["--other"],
+        &["no such file", "--stops", stops],
+        &[verdicts, "--stops", "no such file"],
+        &[verdicts, "--stops", stops, "--stops"],
+    ] {
+        let ran = program(args);
+        assert_eq!(
+            (ran.code, ran.said.as_str()),
+            (Some(2), ""),
+            "{args:?}: {}",
+            ran.said
+        );
+    }
+}
+
+/// Without `--stops` it takes the list that stands beside it, `stops.txt`.
+#[test]
+fn it_takes_its_own_list_of_reasons() {
+    let (text, found) = an_error();
+    let verdicts = file("own.jsonl", &line(text, &error(&found)));
+    let own = concat!(env!("CARGO_MANIFEST_DIR"), "/stops.txt");
+    let verdicts = verdicts.to_str().unwrap();
+    let (alone, named) = (program(&[verdicts]), program(&[verdicts, "--stops", own]));
+    alone.says("programs: 1");
+    assert_eq!((alone.code, &alone.said), (named.code, &named.said));
+}

@@ -1,0 +1,20 @@
+;; Knopf am Exponat zaehlt Besucher, ueberlebt den Neustart, taegliches Protokoll in eine Datei.
+(use core input)
+(Gpio knopf :pin 17)
+(defrecord Stand (tag Date) (n Int))
+(Stored stand :type Stand :else (Stand :tag 2026-01-01 :n 0))
+(defrecord Besuch (nummer Int))
+(CsvLog protokoll :file "besucher.csv" :type Besuch)
+(defisland zaehler :tick 60 :out [(n Int :init 0)]
+  (let [neu   (count (port knopf pressed))
+        heute wall-clock.date
+        s     (let [alt (prev s (stored stand))]
+                (Stand :tag heute :n (+ (if (= alt.tag heute) alt.n 0) neu)))]
+    (when (> neu 0)
+      (do (Save stand s)
+          (send (Besuch :nummer s.n) -> protokoll)))
+    (send s.n -> n)))
+(port zaehler n)
+;; @ 0 wall-clock 2026-12-22T17:58:00+01:00
+;; @ 2 knopf pressed
+;; @ 6 knopf pressed

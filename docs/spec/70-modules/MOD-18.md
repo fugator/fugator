@@ -41,7 +41,7 @@ Heißt der Record anders als der Fall, meldet der Prüfer nichts:
 @rule('MOD-18')
 def case_named_like_type(facts):
     names = type_names_of(facts)
-    for k, (name, kind, enum) in enumerate(names):
-        if any(n.text == name.text and (kd == 'case') != (kind == 'case') for n, kd, e in names[:k]):
-            yield Finding('E-NAME-02', name.line, f'{name.text} heißt wie ein Fall oder ein Typ')
+    for k, (name, kind, enum, line) in enumerate(names):
+        if any(n.text == name.text and (kd == 'case') != (kind == 'case') for n, kd, e, _ in names[:k]):
+            yield Finding('E-NAME-02', line, f'{name.text} heißt wie ein Fall oder ein Typ')
 ```

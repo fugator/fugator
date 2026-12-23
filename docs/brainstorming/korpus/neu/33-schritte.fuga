@@ -3,7 +3,7 @@
 ;; Trifft: Verlet mit zwei Schritten Vergangenheit, Schleife mit Aenderung an einer Liste,
 ;;         zwei Takte, Zwischenwerte beim Lesen.
 ;; Form:   nach Gruppe 1.
-;; Heutige Fassung von korpus/33-schritte.fuga (16.12.2026): ein eigener Modulname; :init am Port seil (PORT-07); die Hoehen mit iterate-all statt (* 0.02 i), denn i ist ein Int (NUM-05).
+;; Heutige Fassung von korpus/33-schritte.fuga (16.12.2026): ein eigener Modulname; :init am Port seil (PORT-07); die Hoehen mit iterate-all statt (* 0.02 i), denn i ist ein Int (NUM-05); seit ADR-0124 heissen die liegenden Finger held.
 (module neu.schritte)
 (use core input)
 
@@ -11,7 +11,7 @@
 (Control steif :default 0.9 :range [0 1])
 
 (defisland physik :tick 240
-  :in  [(touches (List TouchPoint) :from screen)]
+  :in  [(held (List TouchPoint) :from screen)]
   :out [(seil (Array Vec2 40) :init (array-of 40 (vec2 0.5 0.5)))]
 
   (let [dt    (seconds tick-dt)
@@ -37,7 +37,7 @@
                             (set-at i       (if (= i 0) a (+ a (* f d))))
                             (set-at (+ i 1) (- b (* f d)))))))))
         ;; Finger zieht das Ende
-        pos   (match (first touches)
+        pos   (match (first held)
                 ((Some t) (set-at fest 39 t.pos))
                 ((None)   fest))]
     (send pos -> seil)))

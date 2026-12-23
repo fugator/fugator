@@ -26,11 +26,112 @@ Zeile 16 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-04`; der Ausweg ist di
   (generate (rel 1.0) (fn [p] (fold 0.0 (bounded quellen 8) (fn [a q] (+ a q))))))
 ```
 
-Ob eine Liste, deren Länge der Text zeigt, lesbar ist, fragt [[NR-54]]; dort hält das Modell an:
+Eine Liste mit fester Länge ist keine Liste wechselnder Länge und direkt lesbar, auch nach einem `for-each` ([[COLL-66]], [[COLL-67]]); nach einem `append` steht die Länge nicht fest ([[COLL-68]]):
 
-```fuga clean open=NR-54 size=2x1
+```fuga clean value=2x1[1.75;1.75] size=2x1
 (let [quellen [0.5 0.25 1.0]]
   (generate (rel 1.0) (fn [p] (fold 0.0 quellen (fn [a q] (+ a q))))))
+```
+
+```fuga clean value=2x1[3.5;3.5] size=2x1
+(let [quellen (for-each [q [0.5 0.25 1.0]] (* q 2.0))]
+  (generate (rel 1.0) (fn [p] (sum quellen))))
+```
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [quellen (append [0.5] [0.25 1.0])]
+  (generate (rel 1.0) (fn [p] (sum quellen))))
+```
+
+Auch eine Liste, die erst im GPU-Körper keine feste Länge mehr hat, ist der Fehler, etwa ein `if` zwischen zwei Listen mit fester Länge oder ein `filter` ([[COLL-68]]); er steht, wo sie entsteht, und über `bounded` geht es:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(let [a [1.0] b [2.0 3.0]]
+  (generate (rel 1.0) (fn [p]
+    (let [q (if (= p.px.x 0) a b)]
+      (sum q)))))
+```
+
+```fuga clean value=2x1[1.0;5.0] size=2x1
+(let [a [1.0] b [2.0 3.0]]
+  (generate (rel 1.0) (fn [p] (sum (bounded (if (= p.px.x 0) a b) 2)))))
+```
+
+```fuga finding=E-GPU-04@4 size=2x1
+(let [a [1.0 2.0 3.0]]
+  (generate (rel 1.0) (fn [p]
+    (|> a
+        (filter (fn [x] (< 1.5 x)))
+        (for-each [x] (* x 2.0))
+        (sum)))))
+```
+
+```fuga clean value=2x1[5.0;5.0] size=2x1
+(let [a [1.0 2.0 3.0]]
+  (generate (rel 1.0) (fn [p] (sum (bounded (|> a (filter (fn [x] (< 1.5 x)))) 3)))))
+```
+
+Auch ein `let` um eine solche Liste hat keine feste Länge; der Name, den es bindet, hat sie:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [a [1.0 2.0]]
+  (generate (rel 1.0) (fn [p] (sum (let [b a] b)))))
+```
+
+```fuga clean value=2x1[3.0;3.0] size=2x1
+(let [a [1.0 2.0]]
+  (generate (rel 1.0) (fn [p] (let [b a] (sum b)))))
+```
+
+Der Fehler steht nur einmal da, wo die Liste entsteht, und nicht noch einmal, wo eine Kette aus `|>` oder ein `match` sie weitergibt:
+
+```fuga finding=E-GPU-04@5 size=2x1
+(let [a [1.0 2.0]]
+  (generate (rel 1.0) (fn [p]
+    (sum (|> a
+             (for-each [x] (* x 2.0))
+             (filter (fn [x] (< 1.5 x))))))))
+```
+
+```fuga finding=E-GPU-04@4 size=2x1
+(let [a [1.0 2.0] w (Some 1.0)]
+  (generate (rel 1.0) (fn [p] (sum
+    (match w
+      ((Some x) (filter a (fn [y] (< x y))))
+      ((None) a))))))
+```
+
+Ebenso bei Listen, die der Körper selbst anlegt ([[GPU-29]]):
+
+```fuga finding=E-GPU-04@2,E-GPU-04@3 size=2x1
+(generate (rel 1.0) (fn [p] (sum (if (= p.px.x 0)
+  [1.0]
+  [1.0 2.0]))))
+```
+
+Ein `filter` über einem `filter` gibt die Elemente des inneren weiter, also steht der Fehler nur dort:
+
+```fuga finding=E-GPU-04@4 size=2x1
+(let [a [1.0 2.0]]
+  (generate (rel 1.0) (fn [p]
+    (sum (filter
+           (filter a (fn [x] (< 1.5 x)))
+           (fn [x] (< x 3.0)))))))
+```
+
+Eine `Seq` ist begrenzt und bleibt es nach `filter`, `for-each` und in beiden Zweigen eines `if`; ist nur ein Zweig eine, ist es der Fehler ([[COLL-70]]):
+
+```fuga clean value=2x1[2.0;12.0] size=2x1
+(let [a [1.0 2.0 3.0 4.0]]
+  (generate (rel 1.0)
+            (fn [p] (sum (if (= p.px.x 0)
+                             (filter (bounded a 2) (fn [x] (< 1.5 x)))
+                             (for-each [x (bounded a 3)] (* x 2.0)))))))
+```
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [a [1.0 2.0]]
+  (generate (rel 1.0) (fn [p] (sum (if (= p.px.x 0) (bounded a 1) a)))))
 ```
 
 Ein String ist ein Wert ([[TYPE-19]]). Im GPU-Körper ist er `E-GPU-04`, ob er dort steht oder von außen kommt:
@@ -44,6 +145,173 @@ Ein String ist ein Wert ([[TYPE-19]]). Im GPU-Körper ist er `E-GPU-04`, ob er d
   (generate (rel 1.0) (fn [p] (if (= s "a") 1.0 2.0))))
 ```
 
+Ebenso das Feld eines Records:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defrecord Marke (name String) (hoehe Float))
+(let [m (Marke :name "a" :hoehe 0.5)]
+  (generate (rel 1.0) (fn [p] (let [n m.name] m.hoehe))))
+```
+
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(defrecord Marke (name String) (hoehe Float))
+(let [m (Marke :name "a" :hoehe 0.5)]
+  (generate (rel 1.0) (fn [p] m.hoehe)))
+```
+
+Das gilt auch, wo der Name selbst der Texel ist, und wo ein anderer Typ stehen müsste; dort kommt `E-TYP-09` dazu:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [s "a"]
+  (generate (rel 1.0) (fn [p] s)))
+```
+
+```fuga finding=E-GPU-04@2,E-TYP-09@2 size=2x1
+(let [s "a"]
+  (generate (rel 1.0) (fn [p] (if s 1.0 2.0))))
+```
+
+Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch den String ([[IFACE-02]], [[IFACE-14]]), ob er in einem `Some`, im Payload eines eigenen Enums oder in einem Feld steht, und bei `not=` ebenso ([[MATH-26]]). Falsch ist dann der Vergleich, und der Befund steht, wo er beginnt ([[FIND-07]]):
+
+```fuga finding=E-GPU-04@3 size=2x1
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p]
+    (if (= s
+           s) 1.0 2.0))))
+```
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defenum Marke (Name String) (Keine))
+(let [s (Name "a")]
+  (generate (rel 1.0) (fn [p]
+    (if (not=
+           (Keine)
+           s) 1.0 2.0))))
+```
+
+```fuga finding=E-GPU-04@5 size=2x1
+(defrecord Lampe (name String) (hell Float))
+(derive Eq Lampe)
+(defop gleich [(a Lampe) (b Lampe)] -> Bool (= a b))
+(let [l (Lampe :name "a" :hell 0.5)]
+  (generate (rel 1.0) (fn [p] (if (gleich l l) 1.0 2.0))))
+```
+
+`contains?` vergleicht ebenso ([[TEXT-05]]). Ein Operator, der mit `:where` ein `Eq` verlangt, zählt als einer, der vergleicht ([[IFACE-15]]), auch wenn sein Körper es nicht tut, denn wer ihn ruft, sieht nur seine Signatur; der Befund steht am Aufruf:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(let [xs [(Some "a") (Some "b")] s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (contains? xs s) 1.0 2.0))))
+```
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop gleich [(a t) (b t)] -> Bool :where [(Eq t)] (= a b))
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (gleich s s) 1.0 2.0))))
+```
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop gleich [(a (Option t)) (b (Option t))] -> Bool :where [(Eq t)] (= a b))
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (gleich s s) 1.0 2.0))))
+```
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop nimm [(a t)] -> Bool :where [(Eq t)] true)
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (nimm s) 1.0 2.0))))
+```
+
+`<` und `hash` lesen ebenso jedes Feld, wo `derive` sie schreibt ([[IFACE-07]]):
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defrecord Lampe (name String) (hell Float))
+(derive Ord Lampe)
+(let [l (Lampe :name "a" :hell 0.5)]
+  (generate (rel 1.0) (fn [p] (if (< l l) 1.0 2.0))))
+```
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defrecord Lampe (name String) (hell Float))
+(derive Hash Lampe)
+(let [l (Lampe :name "a" :hell 0.5)]
+  (generate (rel 1.0) (fn [p] (hash-float l))))
+```
+
+Mit einem Wert zu viel ([[FIND-16]]), mit zwei verschiedenen Typen ([[TYPE-20]]) und bei einem Typ ohne `=` oder `<` ([[IFACE-01]], [[IFACE-22]]) vergleicht er nichts, und eine Funktion trägt nicht, was sie nimmt oder gibt; dort bleibt der andere Fehler allein:
+
+```fuga finding=E-AUFRUF-01@2 size=2x1
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (= s s s) 1.0 2.0))))
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (= 1 s) 1.0 2.0))))
+```
+
+```fuga finding=E-TYP-12@2 size=2x1
+(let [s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (< s s) 1.0 2.0))))
+```
+
+```fuga finding=E-TYP-12@3 size=2x1
+(defrecord Lampe (name String))
+(let [l (Lampe :name "a")]
+  (generate (rel 1.0) (fn [p] (if (= l l) 1.0 2.0))))
+```
+
+```fuga finding=E-FUNKTION-04@2 size=2x1
+(let [f (fn [x] (is x None)) y (f (Some "a"))]
+  (generate (rel 1.0) (fn [p] (if (= f f) 1.0 2.0))))
+```
+
+Benutzen darf er einen Wert, der einen String trägt, solange er ihn weder liest noch vergleicht, wie einen Record mit einer Liste ([[GPU-28]]) und einen mit einem `Id` ([[ID-08]]):
+
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(defrecord Lampe (name String) (hell Float))
+(let [l (Lampe :name "a" :hell 0.5) s (Some "a")]
+  (generate (rel 1.0) (fn [p] (if (is s None) 1.0 l.hell))))
+```
+
+Was ein Name von außerhalb bei sich rechnet, rechnet dort und nicht im GPU-Körper; der Vergleich zweier Strings hier läuft auf der CPU, und `n` ist 1:
+
+```fuga clean value=2x1[1;1] size=2x1
+(let [n (count (filter [0.5] (fn [x] (= "a" "a"))))]
+  (generate (rel 1.0) (fn [p] n)))
+```
+
+Auch in einem Operator, dessen bloßer Name im GPU-Körper steht: Der Name steht für den `fn`, der den Operator dort aufruft ([[FN-05]]), und der Befund steht am Namen, hier in einem `let` und als Argument; am `let` dazu am Aufruf `(g …)`, der zu ihm führt, wie bei einem `fn` dort:
+
+```fuga finding=E-GPU-04@3,E-GPU-04@4 size=2x1
+(defop pruef [(x Float)] -> Float (if (= "a" "a") x 1.0))
+(generate (rel 1.0) (fn [p]
+  (let [g pruef]
+    (g p.uv.x))))
+```
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defop pruef [(x Float)] -> Float (if (= "a" "a") x 1.0))
+(defop wende [(g (Fn [Float] Float)) (x Float)] -> Float (g x))
+(generate (rel 1.0) (fn [p]
+  (wende pruef p.uv.x)))
+```
+
+Bindet ein `let` außerhalb des GPU-Körpers den Namen, steht der Befund allein am Aufruf im GPU-Körper, auch über einen zweiten Namen und ebenso bei einem `fn`:
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defop pruef [(x Float)] -> Float (if (= "a" "a") x 1.0))
+(let [g pruef
+      h g]
+  (generate (rel 1.0) (fn [p] (h p.uv.x))))
+```
+
+```fuga finding=E-GPU-04@3 size=2x1
+(let [g (fn [x] (if (= "a" "a") x 1.0))
+      h g]
+  (generate (rel 1.0) (fn [p] (h p.uv.x))))
+```
+
 Außerhalb des GPU-Körpers ist er erlaubt:
 
 ```fuga clean value=2x1[1.0;1.0] size=2x1
@@ -52,14 +320,26 @@ Außerhalb des GPU-Körpers ist er erlaubt:
   (if (= s "a") r r))
 ```
 
-Maps kennt das Modell nicht (Kasten `values` in [[20-expressions]]).
+Ebenso eine Map ([[DATA-08]]); was aus ihr gerechnet wird, bevor der GPU-Körper beginnt, ist dort erlaubt:
 
-Eine Liste, die der Text nicht als Liste zeigt, etwa der Payload eines Enums, den ein Muster im GPU-Körper bindet, hat dort eine Länge, die der Text nicht zeigt; ob ihre Länge beim Übersetzen feststeht, fragt [[NR-54]], und dort hält das Modell an. Über `bounded` geht es ([[GPU-42]]):
+```fuga finding=E-GPU-04@2 size=2x1
+(let [m {1 0.5}]
+  (generate (rel 1.0) (fn [p] (or-else (get m 1) 0.0))))
+```
 
-```fuga clean open=NR-54 size=2x1
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(let [m {1 0.5}
+      x (or-else (get m 1) 0.0)]
+  (generate (rel 1.0) (fn [p] x)))
+```
+
+Eine Liste, die der Text nicht als Liste zeigt, etwa der Payload eines Enums, den ein Muster im GPU-Körper bindet, hat keine feste Länge ([[COLL-68]]). Über `bounded` geht es ([[GPU-42]]):
+
+```fuga finding=E-GPU-04@4 size=2x1
 (defenum V (Viele (List Float)) (Keins))
 (let [v (Viele [1.0 2.0])]
-  (generate (rel 1.0) (fn [p] (match v ((Viele xs) (sum xs)) ((Keins) 0.0)))))
+  (generate (rel 1.0)
+            (fn [p] (match v ((Viele xs) (sum xs)) ((Keins) 0.0)))))
 ```
 
 ```fuga clean value=2x1[3.0;3.0] size=2x1
@@ -68,37 +348,202 @@ Eine Liste, die der Text nicht als Liste zeigt, etwa der Payload eines Enums, de
   (generate (rel 1.0) (fn [p] (match v ((Viele xs) (sum (bounded xs 4))) ((Keins) 0.0)))))
 ```
 
+Ebenso der Parameter eines Operators, den der GPU-Körper aufruft; der Fehler steht am Aufruf. Kommt dort eine `Seq` an, ist sie begrenzt, und der Körper darf sie lesen ([[COLL-69]]):
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop summe [(xs (List Float))] -> Float (sum xs))
+(let [quellen [0.5 0.25 1.0]]
+  (generate (rel 1.0) (fn [p] (summe quellen))))
+```
+
+```fuga clean value=2x1[1.75;1.75] size=2x1
+(defop summe [(xs (List Float))] -> Float (sum xs))
+(let [quellen [0.5 0.25 1.0]]
+  (generate (rel 1.0) (fn [p] (summe (bounded quellen 3)))))
+```
+
+Es zählt jeder Aufruf im GPU-Körper für sich; was ein Aufruf auf der CPU in derselben Zeile übergibt, zählt nicht:
+
+```fuga clean value=2x1[6.0;6.0] size=2x1
+(defop summe [(xs (List Float))] -> Float (sum xs))
+(let [a (append [1.0] [2.0]) c (summe a)] (generate (rel 1.0) (fn [p] (+ (summe (bounded a 2)) c))))
+```
+
+```fuga finding=E-GPU-04@5 size=2x1
+(defop summe [(xs (List Float))] -> Float (sum xs))
+(let [a (append [1.0] [2.0])]
+  (generate (rel 1.0) (fn [p]
+    (+ (summe (bounded a 2))
+       (summe a)))))
+```
+
+Gibt ein Aufruf eine Liste, zeigt der Text ihre Länge nicht, auch wenn die Liste im Text steht:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(let [a [1.0 2.0]
+      f (fn [] a)]
+  (generate (rel 1.0) (fn [p] (sum (f)))))
+```
+
+Gibt sie ein Operator, den das Modell nicht kennt, weiß der Prüfer nicht, ob sie begrenzt ist; er meldet nichts, und das Modell hält am Kasten `library` in [[20-expressions]] an:
+
+```fuga clean open=library size=2x1
+(let [q (neighbours 1)]
+  (generate (rel 1.0) (fn [p] (sum (for-each [o q] (* 2.0 o))))))
+```
+
+Steht der GPU-Körper selbst in einer Funktion mit Parameter, zählt, was deren Aufrufe übergeben:
+
+```fuga clean value=2x1[0.75;0.75] size=2x1
+(let [flaeche (fn [xs] (generate (rel 1.0) (fn [p] (sum xs))))]
+  (flaeche (bounded [0.5 0.25] 2)))
+```
+
+```fuga finding=E-GPU-04@1 size=2x1
+(let [flaeche (fn [xs] (generate (rel 1.0) (fn [p] (sum xs))))]
+  (+ (flaeche (bounded [0.5 0.25] 2)) (flaeche [0.5 0.25])))
+```
+
+Geht die Liste durch zwei Aufrufe, zählt, was der äußere übergibt:
+
+```fuga clean value=0.75 size=2x1
+(defop innen [(xs (List Float))] -> Float (sum xs))
+(defop flaeche [(xs (List Float))] -> (GpuValue Float)
+  (mean (generate (rel 1.0) (fn [p] (innen xs))) :else 0.0))
+(readback (flaeche (bounded [0.5 0.25] 2)) 0.75)
+```
+
+Ruft sie niemand auf, zeigt der Text nur eine Liste ohne Länge:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(defop flaeche [(xs (List Float))] -> Float
+  (mean (generate (rel 1.0) (fn [p] (sum xs))) :else 0.0))
+1
+```
+
+Was eine Methode gibt, sieht der Prüfer nicht. Ist es eine Liste, hält das Modell an (Kasten `fn-flow` in [[63-transitions]]), denn ihre Länge kann feststehen, wie hier:
+
+```fuga clean open=fn-flow size=2x1
+(definterface Folge [t] (folge [(n t)] -> (List Float)))
+(instance Folge Int (folge [n] (bounded [0.5 0.25] 2)))
+(readback (mean (generate (rel 1.0) (fn [p] (sum (folge 3)))) :else 0.0) 0.75)
+```
+
+Gibt ein anderer Zweig eine Liste ohne feste Länge, ist es ein Fehler, was die Methode auch gibt:
+
+```fuga finding=E-GPU-04@4 size=2x1
+(definterface Folge [t] (folge [(n t)] -> (List Float)))
+(instance Folge Int (folge [n] (bounded [0.5 0.25] 2)))
+(let [ys (if true (folge 3) (append [0.5] [0.25]))]
+  (readback (mean (generate (rel 1.0) (fn [p] (sum ys))) :else 0.0) 0.75))
+```
+
+Eine Animation gilt im GPU-Körper wie eine Liste wechselnder Länge ([[ANIM-24]], [[ADR-0105]]).
+
 ## Modell
 
 ```python
+def bodies_only(facts):
+    return [place for place, line in gpu_bodies(facts) if line is None]
+
+
+def entry(way, facts):
+    """The first call on a way to a body that stands in a GPU body; None where none does."""
+    return next((node_at(facts, call) for call in way if any(lies_in(call, place) for place in bodies_only(facts))), None)
+
+
+def lines_unbounded(node, facts):
+    """Where a list that need not be a Seq arrives at this expression in a GPU body (COLL-69): its own line in the body itself,
+    else the line of each call in a GPU body on a way to it. The model stops where that hangs on what the checker does not
+    follow."""
+    found = following(facts)
+    ways = found.at.get(node.path, {(): UNSEEN})
+
+    def seq(way):                                        # what the way does not tell, each longer one tells
+        longer = [w for w in ways if len(w) == len(way) + 1 and w[1:] == way]
+        if not longer and False not in ways[way].kinds and found.lost(node, ways[way]):
+            not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
+        return ways[way].kinds == {True} or UNHEARD.kinds <= ways[way].kinds or longer != [] and all(seq(w) for w in longer)
+    if any(lies_in(node.path, place) for place in bodies_only(facts)):
+        return set() if seq(()) else {node.line}
+    return {entry(way, facts).line for way in ways if entry(way, facts) is not None and not seq(way)}
+
+
+def value_matched(node, facts):
+    """The value of the match whose pattern binds the name at this node; None where none does."""
+    values = {branch_place(m, k): as_read(m.items[1], facts) for m in facts.notes.get('matches', []) for k, branch in enumerate(match_parts(m)[1])}
+    return next((values[use.binding.place] for use in facts.uses if use.path == node.path and use.binding is not None and use.binding.place in values), None)
+
+
+def gives_on(node, facts):
+    """The expressions whose value or elements this one gives on, as far as it stands in the same GPU body."""
+    if is_name(node):
+        e = bound_expression(node, facts) or value_matched(node, facts)
+        return [] if e is None or not any(lies_in(e.path, b) and lies_in(node.path, b) for b, line in gpu_bodies(facts)) else [e]
+    head, args = built_in(node, facts), node.items[1:]
+    if head == '|>':
+        return [as_read(node, facts)]
+    if head == 'for-each':
+        return [c for name, c in each_parts(node)[0]]
+    if head in IN_PARENTHESES:
+        return [e.items[1] for e in args[1:]]
+    return args[-1:] if head == 'let' else args
+
+
+def out_of_field(node, facts, seen=()):
+    """Is this a field that GPU-28 reports, or a name in the same GPU body for what a match or a let takes out of one, also
+    through further names?"""
+    return changes_size(node, typing(facts)) or is_name(node) and node.path not in seen and any(
+        out_of_field(e, facts, (*seen, node.path)) for e in gives_on(node, facts))
+
+
+def steps(facts):
+    """Each step of a chain of |> by its path, with what the step before gives (DEFOP-31)."""
+    found, todo = {}, [whole for pipe, whole in facts.notes.get('pipes', [])]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, Seq) and as_read(node, facts) is node:       # a chain in it is another entry of the list
+            found[node.path] = node
+            todo += node.items
+    return found
+
+
+def is_made(node, facts):
+    return isinstance(node, Seq) and (node.open == '[' or built_in(node, facts) in MADE)
+
+
+def loose_lists(facts):
+    """The function that gives the lines at which a list of no fixed length stands at a node in a GPU body, however it came
+    there, other than under bounded (COLL-66 to COLL-68)."""
+    bodies, t = gpu_bodies(facts), typing(facts)
+    bounded = {e.path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3
+               for e in (n.items[1], as_read(n.items[1], facts))}
+
+    def loose(node):
+        typ, kind = seen(t.types.get(node.path, ANY), t), collection_kind(node, facts)
+        if not isinstance(typ, Con) or typ.name != 'List' or node.path in bounded or fixed_length(node, facts) is not None:
+            return set()
+        return set(reported(node, bodies)) if kind == 'list' else set() if kind == 'seq' else lines_unbounded(node, facts)
+    return loose
+
+
 @rule('GPU-41')
 def list_on_the_gpu(facts):
-    """A list that a GPU body reads from outside, other than through bounded."""
-    bodies = gpu_bodies(facts)
-    bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3}
-    lines = set()
-    t = typing(facts)
-    for use in facts.uses:
-        atom = node_at(facts, use.path) if use.binding is not None and use.path not in bounded else None
-        if atom is None or not is_name(atom):
-            continue
-        if collection_kind(atom, facts) != 'list':
-            typ = seen(t.types.get(use.path, ANY), t)
-            if isinstance(typ, Con) and typ.name == 'List' and any(lies_in(use.path, place) for place, _ in bodies):
-                open_question('NR-54', f'eine Liste im GPU-Körper in Zeile {use.line}, deren Länge der Text nicht zeigt')
-            continue
-        for place, line in bodies:
-            if lies_in(use.path, place) and not lies_in(use.binding.place, place):
-                if fixed_length(atom, facts) is not None:
-                    open_question('NR-54', f'eine Liste fester Länge im GPU-Körper in Zeile {use.line}')
-                lines.add(use.line if line is None else line)
+    """A list whose length is not fixed, in a GPU body: where it comes into the body or forms there, once. What is made
+    there, GPU-29 reports, and a field, GPU-28."""
+    bodies, t, loose = gpu_bodies(facts), typing(facts), loose_lists(facts)
+    lines, written = set(), steps(facts)
+    for node in [written.get(path) or node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
+        with place(facts):
+            here = set() if is_field_path(node) or is_made(node, facts) else loose(node)
+            if here and not out_of_field(node, facts) and not any(is_made(e, facts) or loose(e) for e in gives_on(node, facts)):
+                lines |= here
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
-    strings = set()
-    for path, typ in typing(facts).types.items():
-        for place, line in bodies:
-            if lies_in(path, place) and resolved(typ) == STRING:
-                strings.add(node_at(facts, path).line if line is None else line)
-    for line in sorted(strings):
-        yield Finding('E-GPU-04', line, 'ein String im GPU-Körper')
+    lines = set(met_on_the_gpu(STRING, facts))
+    for node in [node_at(facts, path) for path in t.types]:
+        if getattr(final_type(node, t), 'name', '') == 'Map' and not out_of_field(node, facts):             # a field with a map: GPU-28
+            lines |= set(reported(node, bodies))
+    for line in sorted(lines):
+        yield Finding('E-GPU-04', line, 'ein String oder eine Map im GPU-Körper')
 ```

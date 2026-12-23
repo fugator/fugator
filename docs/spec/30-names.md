@@ -44,7 +44,7 @@ def scan_let(node, scope, owner, facts):
     parts = let_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'let ist nicht als (let [name ausdruck …] körper) geschrieben'))
-        return
+        return apart(node, (), scope, owner, facts)
     names, exprs, body = parts
     frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names) if not is_blank(n)])
     facts.bindings.extend(frame.bindings)
@@ -55,11 +55,18 @@ def scan_let(node, scope, owner, facts):
         frame.ready = i + 1
     for e in body:
         scan(e, inner, owner, facts)
+
+
+def bound_by_let(binding, facts):
+    """Does a let bind this name? A method with the name let in an instance binds its parameters and is no let."""
+    return any(b is binding for frame in facts.notes.get('lets', []) for b in frame.bindings)
 ```
 
 ## Sichtbarkeit
 
 ![[LET-02]]
+
+![[LET-19]]
 
 ![[LET-06]]
 
@@ -70,6 +77,10 @@ def scan_let(node, scope, owner, facts):
 ![[LET-04]]
 
 ![[LET-08]]
+
+![[LET-17]]
+
+![[LET-18]]
 
 ![[NR-31]]
 
@@ -86,12 +97,32 @@ def scan_let(node, scope, owner, facts):
 Über einen Kreis, der durch den Aufruf eines `defop` läuft, urteilt [[DEFOP-05]] statt [[CYCLE-01]]. Dafür trägt das spätere Kapitel eine Funktion in `ELSEWHERE` ein; sie sagt, ob eine andere Regel über diesen Kreis urteilt.
 
 ```python
+def names_given(binder):
+    """The names a binder of a fn or a for-each gives: itself, none for _, and of a vector that takes a pair apart, which
+    the reader has made one name (DATA-04), the names in it."""
+    if binder.text[:1] == '[':
+        return [n for n in binder.text[1:binder.text.index(']')].replace('(', '/').split(' ') if n != '_']
+    return [] if is_blank(binder) else [binder.text]
+
+
+def names_twice(binders):
+    """(name, line) of each name a binder gives that an earlier one of the same form gives too."""
+    given = [names_given(b) for b in binders]
+    return [(n, b.line) for i, b in enumerate(binders) for n in given[i] if any(n in earlier for earlier in given[:i])]
+
+
 ELSEWHERE = []    # functions(group, facts) -> True where a later rule judges this circle (chapter 52)
 ```
 
 ![[CYCLE-01]]
 
+![[CYCLE-03]]
+
+![[CYCLE-04]]
+
 ![[CYCLE-02]]
+
+![[CYCLE-05]]
 
 ## Wert
 

@@ -15,7 +15,7 @@ needs:
 ---
 # Eintritt: `(entered?)`
 
-`(entered?)` sagt, ob ein Teil des Programms gerade zu laufen beginnt (E7). Es ist keine Form, sondern ein eingebauter Wert (kern 1.3), geschrieben als Aufruf ohne Argument; dass es sich im Modell mit `@form` einträgt, sagt nur, wie ein solcher Aufruf ausgewertet wird. Das Kapitel bringt `(entered?)` für die Zweige von `if` und für die oberste Ebene ins Modell, auch im Körper eines `reset-when` und eines `every-when` (kern 4.4 Nr. 1, 3, 4 und 5); den Körper eines Elements von `for-each` bringt [[48-for-each]] dazu ([[EACH-14]]). Was es in den übrigen Kontexten bedeutet und was ein Swap als Eintritt zählt, enthält das Modell noch nicht; das steht in den Kästen am Ende.
+`(entered?)` sagt, ob ein Teil des Programms gerade zu laufen beginnt (E7). Es ist keine Form, sondern ein eingebauter Wert (kern 1.3), geschrieben als Aufruf ohne Argument; dass es sich im Modell mit `@form` einträgt, sagt nur, wie ein solcher Aufruf ausgewertet wird. Das Kapitel bringt `(entered?)` für die Zweige von `if` und `match` und für die oberste Ebene ins Modell, auch im Körper eines `reset-when` und eines `every-when` (kern 4.4 Nr. 1 bis 5); den Körper eines Elements von `for-each` bringt [[48-for-each]] dazu ([[EACH-14]]). Was ein Swap als Eintritt zählt, steht unter „Nach einem Swap oder Neustart“; was das Modell noch nicht enthält, steht im Kasten am Ende.
 
 ## Was der Prüfer an `(entered?)` aufschreibt
 
@@ -76,6 +76,10 @@ Auch im Körper eines `reset-when` ist ein solcher Aufruf kein `(entered?)`:
 
 ![[ENTER-02]]
 
+Ein Zweig von `match` schreibt sein Bit wie ein Zweig von `if`; welchen Wert sein Muster traf, zählt nicht ([[58-match]]).
+
+![[ENTER-16]]
+
 ## Oberste Ebene
 
 ![[ENTER-03]]
@@ -122,7 +126,7 @@ Was ein Swap als Eintritt zählt, regelt E16 Regel 6 (kern 4.4 Nr. 4); den Swap 
 
 ## Wozu
 
-Was beim Eintritt geschehen soll, schreibt man mit `(entered?)` (E7). `:on-enter :reset` steht für `(reset-when (entered?) k)` (kern 1.2). Die Umschreibung selbst löst das Modell noch nicht auf (Kasten `rewrites` in [[40-state]]); die ausgeschriebene Form rechnet es. Ein Zähler, der bei jedem Eintritt in seinen Zweig von vorn beginnt; der Zweig pausiert im zweiten Tick:
+Was beim Eintritt geschehen soll, schreibt man mit `(entered?)` (E7). `:on-enter :reset` steht für `(reset-when (entered?) k)` (kern 1.2). An welcher Form die Angabe steht, sagt kein Text, und das Modell kennt sie nicht; die ausgeschriebene Form rechnet es. Ein Zähler, der bei jedem Eintritt in seinen Zweig von vorn beginnt; der Zweig pausiert im zweiten Tick:
 
 ```fuga clean value=1,0,1,2
 (let [t (+ (prev t 0) 1)
@@ -146,42 +150,6 @@ Ein `every-when` läuft nach einem erneuten Eintritt erst wieder, wenn seine Bed
 In der Bedingung steht `(entered?)` nicht im Körper; es liest den Kontext, in dem die Form steht.
 
 ## Was das Modell noch nicht enthält
-
-### Andere Kontexte
-
-> [!missing] match-entry
-> Ein Zweig von `match` ist ein Kontext wie ein Zweig von `if` (kern 4.4 Nr. 1); derselbe Zweig mit anderem Payload ist kein Eintritt (kern 4.4 Nr. 2). Das Modell rechnet `match` ([[58-match]]), schreibt für seine Zweige aber kein Bit; wo ein `(entered?)` in einem Zweig gelesen würde, hält es an.
-
-```fuga clean open=match-entry
-(defenum Phase (A) (B))
-(let [t (+ (prev t 0) 1)]
-  (match (if (< t 2) (A) (B))
-    ((A) (entered?))
-    ((B) (entered?))))
-```
-
-Ebenso über einen Operator, der am Ort seines Aufrufs liest ([[DEFOP-17]]):
-
-```fuga clean open=match-entry
-(defenum Phase (A) (B))
-(defop frisch [] -> Bool (entered?))
-(match (A)
-  ((A) (frisch))
-  ((B) false))
-```
-
-Ein Literal ist kein Muster ([[MATCH-01]]); am `(entered?)` im Zweig hält das Modell daneben an, wie die Sitzung zeigt:
-
-```pycon
->>> facts = gather(read('''(let [p 1]
-...   (match p
-...     (1 (entered?))
-...     (_ false)))'''))
->>> [(f.code, f.line) for f in RULES['MATCH-01'](facts)]
-[('E-MUSTER-01', 3)]
->>> [u.split(':')[0] for u in facts.undetermined]
-['match-entry']
-```
 
 ### Fehlende Werte
 

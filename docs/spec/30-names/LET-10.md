@@ -11,7 +11,7 @@ diagnostic: E-NAME-04
 
 > Bindet ein Programm an irgendeiner Stelle den Namen einer der siebzehn Kernformen aus kern 1.1, auch als Namen eines `defop`, meldet der Prüfer `E-NAME-04` an der Bindung.
 
-Die siebzehn sind `module`, `use`, `defop`, `defrecord`, `defenum`, `definterface`, `instance`, `defisland`, `fn`, `let`, `if`, `match`, `for-each`, `prev`, `reset-when`, `every-when` und `catch` (kern 1.1 mit dem Nachtrag vom 02.12.2026). Die Meldung `E-NAME-04` ist neu; im Fehlerkorpus steht sie noch nicht. Jede der siebzehn gibt den Befund, in einem `let` gebunden:
+Die siebzehn sind `module`, `use`, `defop`, `defrecord`, `defenum`, `definterface`, `instance`, `defisland`, `fn`, `let`, `if`, `match`, `for-each`, `prev`, `reset-when`, `every-when` und `catch` (kern 1.1 mit dem Nachtrag vom 02.12.2026). Die Meldung `E-NAME-04` ist neu; im Fehlerkorpus steht sie noch nicht. Eine achtzehnte Kernform, `sequence`, kam später dazu; dass auch ihr Name vergeben ist, sagt [[STEP-01]]. Jede der siebzehn gibt den Befund, in einem `let` gebunden:
 
 ```pycon
 >>> siebzehn = 'module use defop defrecord defenum definterface instance defisland fn let if match for-each prev reset-when every-when catch'.split()
@@ -115,6 +115,26 @@ Keine der siebzehn sind `frame`, das kern 1.1 getrennt führt, `try` aus dem Nac
 ```
 
 Ein Feld eines Records ist keine Bindung ([[READ-11]]).
+
+Der Befund steht am Namen, auch bei einem Parameter eines `defop`, der in der nächsten Zeile steht:
+
+```fuga finding=E-NAME-04@2
+(defop f [(
+      if
+      Int)] -> Int 1)
+(f 1)
+```
+
+In jedem Modul eines Programms gilt dasselbe ([[70-modules]]); `(if true 1 2)` in Zeile 3 bleibt die Kernform:
+
+```fuga finding=E-NAME-04@6
+(module haupt)
+(use weg)
+(if true 1 2)
+;; ---
+(module weg)
+(defop if [(_ Int)] -> Int 1)
+```
 
 ## Modell
 

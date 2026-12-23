@@ -20,4 +20,4 @@ Aus P2 ([[ADR-0070]]), wie `_` in einem `match` ([[MATCH-02]]):
   (xfade d ((A) 1.0) (_ 3.0)))
 ```
 
-Ein Name als ganzes Muster bindet bei `match` den ganzen Wert; was er bei `xfade` bindet, wenn mehrere Einträge den Zweig treffen, fragt [[NR-91]].
+Ein Name als ganzes Muster bindet bei `match` den ganzen Wert; bei `xfade` können mehrere Einträge den Zweig treffen, und ein Name als ganzes Muster ist ein Fehler ([[FADE-49]]).

@@ -7,6 +7,10 @@ use fugator::{Input, Outcome, Program, Recording, run};
 const TEXTS: &[&str] = &[
     "",
     "1",
+    "(+ 1 2.5)",
+    "(not 1)",
+    "(< (/ 1 0) 0)",
+    "(+ 1\n true)",
     "(",
     ")",
     "(let [n (+ (prev n 0) 1)] n)",
@@ -66,6 +70,40 @@ fn errors_and_values_exclude_each_other() {
 fn a_recording_keeps_its_inputs_in_order() {
     let mut recording = Recording::ticks(2);
     recording.push(Input::Tick);
-    assert_eq!(recording.inputs(), &[Input::Tick; 3]);
+    assert_eq!(recording.inputs(), &[Input::Tick, Input::Tick, Input::Tick]);
     assert_eq!(Recording::default().inputs(), &[]);
+}
+
+/// ADR-0054 sentence 6: a form gets an answer whether the engine has its part or not, and the same
+/// one again.
+#[test]
+fn every_form_gets_an_answer() {
+    let forms = "let do if fn defop prev reset-when every-when for-each match defrecord defenum \
+                 definterface instance send defisland use module with derive generate list pool \
+                 range fold iterate count filter Stored retain xfade every pulse-every entered? \
+                 emit output when nothing port control fired? Control Trigger Pen now tick-dt \
+                 tick-rate seconds cycle random random2 new-id id-of event-id hash hash-float \
+                 curve draw camera min max clamp |> + - * / mod < = not _";
+    for form in forms.split_whitespace() {
+        for rest in [
+            "",
+            " 1",
+            " x",
+            " 1 (1 2)",
+            " [x [1]] x",
+            " [x 1] x",
+            " P (x Int)",
+            " f [(x Int)] -> Int x",
+            " a :tick 60 :out [(n Int :init 1)] (send 1 -> n)",
+            " c :default 1 :range [0 2]",
+            " true 1 2",
+        ] {
+            let text = format!("({form}{rest})");
+            let answer = || run(&Program::new(&text), &Recording::ticks(3));
+            assert_eq!(answer(), answer(), "{text}");
+        }
+        let text = form.to_string();
+        let answer = || run(&Program::new(&text), &Recording::ticks(3));
+        assert_eq!(answer(), answer(), "{text}");
+    }
 }

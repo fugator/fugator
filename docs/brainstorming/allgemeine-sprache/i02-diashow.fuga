@@ -1,0 +1,7 @@
+;; Diashow aus einem Ordner, alle 8 Sekunden ein Bild, 1 Sekunde Ueberblendung.
+(use core media)
+(Images bilder :folder "fotos/" :watch true)
+(let [takt  (/ (seconds now) 8.0)
+      nr    (floor-int takt)
+      phase (* 8.0 (fract takt))]
+  (output main (mix (texture bilder nr) (texture bilder (+ nr 1)) (clamp (- phase 7.0) 0.0 1.0))))

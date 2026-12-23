@@ -57,11 +57,11 @@ def type_compared(node, t):
 
 
 def compared_type(head, args, node, t):
-    a, b = args
-    if t.expect(a, b, node.line, head):
-        ordering(a, node, t)
+    typ = alike(args, node, t)
+    if typ is not None:
+        ordering(typ, node, t)
         if head != '>':
-            equality(a, node, t)
+            equality(typ, node, t)
     return BOOL
 
 
@@ -70,12 +70,8 @@ def compared_type(head, args, node, t):
 @form('>=')
 def eval_compared(node, env, run):
     head = node.items[0].text
-    a, b = library_values(head, node, env, run)
+    a, b = library_values(node, env, run)
     return COMPARED[head](a, b)
-
-
-def is_less(a, b):
-    return apply_operator('<', [a, b])
 
 
 def is_equal(a, b):

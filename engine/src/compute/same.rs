@@ -1,0 +1,250 @@
+//! What a GPU body reads and no kernel computes with: times, sizes and texts (GPU-11). All texels have
+//! the same one, so the CPU computes what comes of it, once, and the kernel gets a number or a `Bool`
+//! from outside, as in `(* p.uv.x (seconds now))`. Of a keyword a kernel has a number that no other one
+//! has; only `hash` asks for its text.
+
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+use super::held::{Held, What, number_of};
+use super::kernel::{Around, At, Builder, NO_KERNEL, Slower};
+use super::outside::Type;
+use crate::column::Data;
+use crate::identity::words_of;
+use crate::kernel::{Kernel, Outside, Raster, Scalar, Step};
+use crate::op::Op;
+use crate::time::Moment;
+use crate::{Texels, Value};
+
+/// What the CPU computes over such values.
+type Computes<'c, B> = dyn FnMut(&B, &[&Data]) -> Result<Data, &'static str> + 'c;
+
+impl Builder<'_, '_, '_, '_> {
+    /// What this gives over arguments that are the same in all texels.
+    pub(super) fn computed_before(
+        &mut self,
+        args: &[Held],
+        of: &mut Computes<'_, Self>,
+    ) -> Result<Held, &'static str> {
+        if args.iter().any(|arg| matches!(arg.what, What::Unknown)) {
+            return Ok(What::Unknown.into());
+        }
+        // One of two such values gives one of two results.
+        for (k, arg) in args.iter().enumerate() {
+            let What::Either(condition, two) = &arg.what else {
+                continue;
+            };
+            self.more_parts(args.len())?;
+            let mut each = two.iter().map(|one| {
+                let mut args = args.to_vec();
+                args[k] = one.clone();
+                self.computed_before(&args, of)
+            });
+            let [a, b] = [each.next(), each.next()].map(|of| of.expect("there are two"));
+            let (a, b) = (a?, b?);
+            let held = self.either(*condition, &a, &b)?;
+            return self.with(held, arg.step);
+        }
+        let known = args.iter().map(|arg| match &arg.what {
+            What::Same(data) => Some(Data::clone(data)),
+            What::Value => self.known(arg.step?),
+            _ => None,
+        });
+        let known: Option<Vec<Data>> = known.collect();
+        let known = known.ok_or(NO_KERNEL)?;
+        let value = of(self, &known.iter().collect::<Vec<_>>())?;
+        let held = self.held_outside(&value, 0, Type::Unknown)?;
+        self.with(held, args.iter().filter_map(|arg| arg.step))
+    }
+
+    /// The value of a step that is the same in all texels, as a column of one lane; none where it
+    /// hangs on the texel or on the round of a loop, or leaves the finite numbers.
+    pub(super) fn known(&self, step: usize) -> Option<Data> {
+        if !self.needs.is_empty() {
+            // The step may stand for a value that is not there yet.
+            return None;
+        }
+        let (mut all, mut todo) = (BTreeSet::new(), vec![step]);
+        while let Some(step) = todo.pop() {
+            if !all.insert(step) {
+                continue;
+            }
+            match self.steps.get(step)? {
+                Step::Texel(_)
+                | Step::Read(_)
+                | Step::Place(..)
+                | Step::Loop(_)
+                | Step::State(..)
+                | Step::While(..)
+                | Step::Next(..)
+                | Step::After(..)
+                | Step::Give(..) => return None,
+                of => todo.extend(of.takes().into_iter().map(|(step, _)| step)),
+            }
+        }
+        let mut place = vec![0; step + 1];
+        for (k, &step) in all.iter().enumerate() {
+            place[step] = k;
+        }
+        let steps = all.iter().map(|&step| {
+            let mut of = self.steps[step].clone();
+            of.renumber(&place);
+            of
+        });
+        let last = all.len() - 1;
+        let kernel = Kernel {
+            steps: steps
+                .chain([Step::Give(vec![last], Vec::new(), Vec::new())])
+                .collect(),
+        };
+        let rasters = self.rasters.iter().map(|of| Raster {
+            sides: of.size.sides(),
+            texels: of.texels.slice(),
+        });
+        let outside = Outside {
+            values: &self.outside,
+            rasters: &rasters.collect::<Vec<_>>(),
+        };
+        let mut traced = kernel.trace(&[1, 1], outside, 0..1);
+        (!traced.not_finite[0]).then_some(match traced.given.texels.pop()? {
+            Texels::Int(values) => Data::Int(values),
+            Texels::Float(values) => Data::Float(values),
+            Texels::Bool(values) => Data::Bool(values),
+        })
+    }
+
+    /// The value of all texels, as a column of one lane, where it is the same in all of them; none where
+    /// it hangs on what is not computed yet.
+    pub(super) fn alike(&mut self, held: &Held) -> Result<Option<Data>, &'static str> {
+        match &held.what {
+            What::Same(data) => return Ok(Some(Data::clone(data))),
+            What::Place(_) => return Err(NO_KERNEL),
+            _ => {}
+        }
+        let Some(leaves) = self.leaves(held)? else {
+            return Ok(None);
+        };
+        let parts = leaves.iter().map(|&leaf| self.known(leaf).map(Rc::new));
+        let parts = parts.collect::<Option<Vec<_>>>().ok_or(NO_KERNEL)?;
+        let parts = &mut parts.into_iter();
+        Ok(Some(self.walk.data_of(held, parts, 1)))
+    }
+
+    /// Whether a mark stands on the way to one of these steps, also in a branch that no texel takes.
+    pub(super) fn has_marks(&self, steps: &[usize]) -> bool {
+        let (mut todo, mut met) = (steps.to_vec(), BTreeSet::new());
+        while let Some(step) = todo.pop() {
+            match self.steps.get(step) {
+                Some(Step::Mark) => return true,
+                Some(of) if met.insert(step) => {
+                    todo.extend(of.takes().into_iter().map(|(step, _)| step));
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// The size with these sides.
+    pub(super) fn size(&mut self, body: usize, sides: &[usize]) -> Result<Held, &'static str> {
+        let sides = sides.iter().map(|&side| self.given((body, side)));
+        let sides: Vec<Held> = sides.collect();
+        self.computed_before(&sides, &mut |builder, sides| {
+            let size = builder.walk.size_of(sides, 0)?;
+            Ok(Data::Size(vec![size]))
+        })
+    }
+
+    /// `now`, `tick-dt` or `tick-rate`.
+    pub(super) fn moment(&mut self, at: At, moment: Moment) -> Result<Held, &'static str> {
+        let slower = match self.slower(at) {
+            None => None,
+            // Every element has its own.
+            Some(Slower::Inside(_)) if !matches!(moment, Moment::Now) => return Err(NO_KERNEL),
+            Some(Slower::Inside(_)) => None,
+            Some(Slower::Outside(every, lane)) => Some((every, lane)),
+        };
+        let value = self.walk.one_moment(moment, slower)?;
+        self.held_outside(&value, 0, Type::Unknown)
+    }
+
+    /// The innermost `every-when` in whose body a node stands, as `Walk::slower`.
+    pub(super) fn slower(&self, (body, node): At) -> Option<Slower> {
+        match *self.walk.scoped.slower.get(node)? {
+            Some(every) => Some(match self.owner(body, every) {
+                Around::Outside(instance, lane) => Slower::Outside((instance, every), lane),
+                Around::Body(owner) => Slower::Inside((owner, every)),
+            }),
+            None => self.bodies[body].slower,
+        }
+    }
+
+    /// The step of what `hash` has after one more argument (RAND-05, RAND-06).
+    pub(super) fn mixed(&mut self, hash: usize, value: &Held) -> Result<usize, &'static str> {
+        match &value.what {
+            // An enum without a payload is the number of its case.
+            What::Case(of) => self.push(Step::Hash(hash, of.case)),
+            // Of the two that a texel chooses between, each.
+            What::Either(condition, two) => {
+                self.more_parts(1)?;
+                let [a, b] = [&two[0], &two[1]].map(|of| self.mixed(hash, of));
+                self.push(Step::If(*condition, a?, b?))
+            }
+            // A time. It is another one in the next tick, and the kernel the same.
+            What::Same(of) => {
+                let mut hash = hash;
+                for word in words(&of.value(0)) {
+                    let word = self.outside(Scalar::Int(word))?;
+                    let word = self.number(&word)?;
+                    hash = self.push(Step::Hash(hash, word))?;
+                }
+                Ok(hash)
+            }
+            What::Keyword => {
+                let word = value.step.expect("a value has a step");
+                // One of those that stand in the text, or of the strangers.
+                let mut all = BTreeSet::new();
+                let mut mixed = None;
+                let keywords = self.keywords().map(|(first, text)| (first, text.into()));
+                let mut keywords: Vec<(usize, Rc<str>)> = keywords.collect();
+                keywords.extend(self.walk.strangers());
+                for (first, text) in keywords {
+                    let here = match all.insert(Rc::clone(&text)) {
+                        true => self.mixed_with(hash, &text)?,
+                        false => continue,
+                    };
+                    mixed = Some(match mixed {
+                        None => here,
+                        Some(others) => {
+                            let first = self.push(Step::Literal(number_of(first)))?;
+                            let is_it = self.push(Step::Call(Op::Equal, vec![word, first]))?;
+                            self.push(Step::If(is_it, here, others))?
+                        }
+                    });
+                }
+                mixed.ok_or(NO_KERNEL)
+            }
+            _ => {
+                let value = self.number(value)?;
+                self.push(Step::Hash(hash, value))
+            }
+        }
+    }
+
+    /// The same after a keyword.
+    fn mixed_with(&mut self, hash: usize, text: &str) -> Result<usize, &'static str> {
+        let mut hash = hash;
+        for word in words(&Value::Keyword(text.into())) {
+            let word = self.push(Step::Literal(Scalar::Int(word)))?;
+            hash = self.push(Step::Hash(hash, word))?;
+        }
+        Ok(hash)
+    }
+}
+
+/// The words of a value that `hash` mixes, as a kernel holds them.
+fn words(value: &Value) -> Vec<i32> {
+    let mut words = Vec::new();
+    words_of(value, &mut |word| words.push(word.cast_signed()));
+    words
+}

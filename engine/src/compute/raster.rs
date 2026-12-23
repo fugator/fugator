@@ -1,0 +1,485 @@
+//! Rasters (`67-rasters`): the sizes that `rel` and `vox` give, and the texels that a `generate`
+//! computes, in an instance of its delegate with a lane for each texel (RASTER-09), or a call that
+//! lifts a `defop`, in such an instance of that (RASTER-31). Where a device computes them, it gets
+//! the delegate as a kernel instead.
+
+use std::rc::Rc;
+
+use super::cells::Key;
+use super::function::APPLIED;
+use super::instances::Callee;
+use super::kernel::{Built, Ready};
+use super::lifted::texels_of;
+use super::{Task, Walk, port};
+use crate::check::NON_FINITE;
+use crate::column::{Column, Data, Extent, Raster, TexelPlace};
+use crate::kernel::{self, Field, Outside, Refusal};
+use crate::library::Vector;
+use crate::{Size, Texels};
+
+/// The reason to stop at a size with a side, or a raster with texels, beyond what the engine counts.
+pub(super) const LARGE: &str = "larger sizes than the engine counts";
+
+/// The largest side of a size of reference that a `Float` holds exactly, and so does every
+/// smaller one.
+const MOST_IN_A_FLOAT: u32 = 1 << 24;
+
+impl Walk<'_, '_, '_> {
+    /// The size that `(rel k)` or `(vox x y z)` gives.
+    pub(super) fn compute_size(
+        &self,
+        instance: usize,
+        sides: &[usize],
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        let columns = sides.iter().map(|&side| self.computed((instance, side)));
+        let columns: Vec<&Data> = columns.map(|column| &column.data).collect();
+        let mut sizes = vec![Extent::default(); active.len()];
+        for (lane, _) in active.iter().enumerate().filter(|&(_, &a)| a) {
+            sizes[lane] = self.size_of(&columns, lane)?;
+        }
+        Ok(Column::new(Data::Size(sizes), active))
+    }
+
+    /// The size with these sides in this lane.
+    pub(super) fn size_of(&self, sides: &[&Data], lane: usize) -> Result<Extent, &'static str> {
+        match sides {
+            [Data::Float(k)] => self.of_reference(k[lane]),
+            [Data::Int(x), Data::Int(y), Data::Int(z)] => {
+                // RASTER-20: a side under 1 counts as 1.
+                let side = |of: &[i32]| u32::try_from(of[lane]).map_or(1, |n| n.max(1));
+                Ok(Extent::of(&[side(x), side(y), side(z)]))
+            }
+            _ => unreachable!("the checker gives a size its sides"),
+        }
+    }
+
+    /// RASTER-18: the size of reference times `k` in each direction, computed in binary32, rounded
+    /// down, at least 1.
+    fn of_reference(&self, k: f32) -> Result<Extent, &'static str> {
+        let Size::Of(width, height) = self.scoped.size else {
+            unreachable!("without a size of reference it is an error (RASTER-17)")
+        };
+        let mut sides = [0; 2];
+        for (side, of) in sides.iter_mut().zip([width, height]) {
+            if of > MOST_IN_A_FLOAT {
+                return Err(LARGE);
+            }
+            let product = of as f32 * k;
+            if !product.is_finite() {
+                return Err(NON_FINITE);
+            }
+            let down = product.floor().max(1.0);
+            if down >= u32::MAX as f32 {
+                return Err(LARGE);
+            }
+            *side = down as u32;
+        }
+        Ok(Extent::of(&sides))
+    }
+}
+
+/// How many texels a raster has at most: more than one of 7680 × 4320.
+pub(super) const MOST_TEXELS: usize = 1 << 25;
+
+/// How many texels the rasters of a tick have at most together: rasters computed for the texels of
+/// others are held at once.
+pub(super) const MOST_IN_A_TICK: usize = 1 << 27;
+
+/// How many texels are computed at once. What a delegate computes on the way to them is gone before
+/// the next ones, so that a large raster takes no more memory than its texels.
+pub(super) const AT_ONCE: usize = 1 << 10;
+
+/// What computes the texels of a raster, each in a lane of an instance.
+#[derive(Clone, Copy)]
+pub(super) enum Texelwise<'t> {
+    /// The delegate of a `generate`, from their places in a raster of this size (RASTER-09).
+    Places { size: usize, delegate: usize },
+    /// A `defop`, from the texels of its arguments (RASTER-31).
+    Lifted { defop: usize, args: &'t [usize] },
+}
+
+/// What a `generate`, or a call that lifts a `defop`, has computed so far.
+#[derive(Default)]
+pub(super) struct Generated {
+    /// The raster of each lane, once it is computed.
+    rasters: Vec<Option<Raster>>,
+    /// The raster it computes.
+    current: Option<Current>,
+    /// What the kernel for a device needs from outside, as far as it is not computed yet.
+    outside: Vec<Task>,
+}
+
+struct Current {
+    lane: usize,
+    size: Extent,
+    /// The texels so far, none before the first ones.
+    texels: Option<Data>,
+    /// How many it computes now.
+    lanes: usize,
+}
+
+impl<'t> Walk<'t, '_, '_> {
+    /// A `generate` computes its rasters one after another, each in parts (RASTER-09). It has begun
+    /// once all of them are there.
+    pub(super) fn begin_generate(
+        &mut self,
+        at: Key,
+        size: usize,
+        delegate: usize,
+        active: &[bool],
+    ) -> Result<bool, &'static str> {
+        let (instance, _) = at;
+        if !self.has((instance, size), active) || !self.has((instance, delegate), active) {
+            return Ok(false);
+        }
+        let mut generated = match self.generated.remove(&at) {
+            Some(generated) => generated,
+            None => {
+                self.enough_memory((instance, size), active)?;
+                Generated::default()
+            }
+        };
+        generated.rasters.resize(active.len(), None);
+        let of = Texelwise::Places { size, delegate };
+        let done = self.all_of(at, of, active, &mut generated)?;
+        self.generated.insert(at, generated);
+        Ok(done)
+    }
+
+    /// A call of a `defop` of which an argument is a raster, once the arguments are computed: it
+    /// computes its raster as a `generate` does.
+    pub(super) fn begin_lifted(
+        &mut self,
+        at: Key,
+        defop: usize,
+        args: &'t [usize],
+        active: &[bool],
+    ) -> Result<bool, &'static str> {
+        let mut generated = self.generated.remove(&at).unwrap_or_default();
+        generated.rasters.resize(active.len(), None);
+        self.cells.lifted.insert(at);
+        let of = Texelwise::Lifted { defop, args };
+        let done = self.all_of(at, of, active, &mut generated)?;
+        self.generated.insert(at, generated);
+        Ok(done)
+    }
+
+    /// Goes on with the rasters of these lanes. Whether all of them are there.
+    fn all_of(
+        &mut self,
+        at: Key,
+        of: Texelwise<'_>,
+        active: &[bool],
+        generated: &mut Generated,
+    ) -> Result<bool, &'static str> {
+        match self.turn.device {
+            Some(_) => self.on_the_device(at, of, active, generated),
+            None => self.in_parts(at, of, active, generated),
+        }
+    }
+
+    /// Takes over the part that is computed by now and goes on to the next one. Whether the rasters
+    /// of all these lanes are there.
+    fn in_parts(
+        &mut self,
+        at: Key,
+        of: Texelwise<'_>,
+        active: &[bool],
+        generated: &mut Generated,
+    ) -> Result<bool, &'static str> {
+        if let Some(mut current) = generated.current.take() {
+            let part = self.compute_called(at, vec![true; current.lanes]).data;
+            self.leave(at);
+            match &mut current.texels {
+                Some(texels) => texels.append(part),
+                None => current.texels = Some(part),
+            }
+            generated.current = self.next_part(at, of, current, &mut generated.rasters)?;
+        }
+        while generated.current.is_none() {
+            let mut lanes = active.iter().zip(&generated.rasters);
+            let Some(lane) = lanes.position(|(&a, raster)| a && raster.is_none()) else {
+                break;
+            };
+            let current = Current {
+                lane,
+                size: self.size_in(at, of, lane)?,
+                texels: None,
+                lanes: 0,
+            };
+            generated.current = self.next_part(at, of, current, &mut generated.rasters)?;
+        }
+        Ok(generated.current.is_none())
+    }
+
+    /// The size of the raster that this lane gets.
+    fn size_in(
+        &self,
+        (instance, _): Key,
+        of: Texelwise<'_>,
+        lane: usize,
+    ) -> Result<Extent, &'static str> {
+        match of {
+            Texelwise::Places { size, .. } => match &self.computed((instance, size)).data {
+                Data::Size(sizes) => Ok(sizes[lane]),
+                _ => unreachable!("the checker gives a generate its size"),
+            },
+            Texelwise::Lifted { args, .. } => {
+                let args = args.iter().filter(|&&k| !self.scoped.is_default(k));
+                self.common_size(args.map(|&k| self.computed((instance, k))), lane)
+            }
+        }
+    }
+
+    /// Computes the rasters on the device, or finds out which expressions outside the delegate must
+    /// be computed before.
+    fn on_the_device(
+        &mut self,
+        at: Key,
+        of: Texelwise<'_>,
+        active: &[bool],
+        generated: &mut Generated,
+    ) -> Result<bool, &'static str> {
+        generated.outside.clear();
+        for lane in (0..active.len()).filter(|&lane| active[lane]) {
+            if generated.rasters[lane].is_some() {
+                continue;
+            }
+            let size = self.size_in(at, of, lane)?;
+            let built = match of {
+                Texelwise::Places { delegate, .. } => {
+                    let Data::Function(functions) = &self.computed((at.0, delegate)).data else {
+                        unreachable!("the checker gives a generate its delegate")
+                    };
+                    self.kernel(functions[lane], size.sides().len())?
+                }
+                Texelwise::Lifted { defop, args } => {
+                    let defaults = args.iter().map(|&arg| self.default(arg, active));
+                    let defaults: Vec<Option<Column>> = defaults.collect();
+                    let given = args.iter().zip(&defaults);
+                    let given = given.map(|(&arg, default)| match default {
+                        Some(default) => default,
+                        None => self.computed((at.0, arg)),
+                    });
+                    self.kernel_of_a_defop(at, defop, &given.collect::<Vec<_>>(), lane)?
+                }
+            };
+            let ready = match built {
+                Built::Needs(tasks) => {
+                    generated.outside = tasks;
+                    return Ok(false);
+                }
+                Built::Kernel(ready) => ready,
+            };
+            self.count(size)?;
+            generated.rasters[lane] = Some(self.texels_of_the_device(&ready, size)?);
+        }
+        Ok(true)
+    }
+
+    /// The raster of this size that the device computes with a kernel that gives one value.
+    pub(super) fn texels_of_the_device(
+        &mut self,
+        ready: &Ready,
+        size: Extent,
+    ) -> Result<Raster, &'static str> {
+        let texels = self.all_of_the_device(ready, size)?;
+        Ok(Raster::new(size, Rc::clone(&texels[0])))
+    }
+
+    /// What the device computes with the kernel for a raster of this size: the texels, for each value
+    /// that the kernel gives and then for its notes.
+    pub(super) fn all_of_the_device(
+        &mut self,
+        ready: &Ready,
+        size: Extent,
+    ) -> Result<Vec<Rc<Data>>, &'static str> {
+        // They are counted already.
+        self.more_on_the_device(ready, size.texels() as usize)?;
+        let rasters = ready.rasters.iter().map(|of| kernel::Raster {
+            sides: of.size.sides(),
+            texels: of.texels.slice(),
+        });
+        let rasters: Vec<kernel::Raster<'_>> = rasters.collect();
+        let outside = Outside {
+            values: &ready.values,
+            rasters: &rasters,
+        };
+        let device = self.turn.device.as_mut().expect("there is one");
+        let given = device.texels(&ready.kernel, size.sides(), outside);
+        let given = given.map_err(|refusal| match refusal {
+            // That may come of the value that stands for what a reader does not give.
+            Refusal::NotFinite(needed) => {
+                port::without_a_value(&ready.readers, &needed).unwrap_or(NON_FINITE)
+            }
+            Refusal::TooLarge => LARGE,
+        })?;
+        self.read_in(&ready.readers, &given.needed)?;
+        let texels = given.texels.into_iter().map(|texels| {
+            Rc::new(match texels {
+                Texels::Int(texels) => Data::Int(texels),
+                Texels::Float(texels) => Data::Float(texels),
+                Texels::Bool(texels) => Data::Bool(texels),
+            })
+        });
+        Ok(texels.collect())
+    }
+
+    /// Counts the texels of a raster that is computed next.
+    pub(super) fn count(&mut self, size: Extent) -> Result<(), &'static str> {
+        let texels = size.texels();
+        if texels > MOST_TEXELS as u128 {
+            return Err(LARGE);
+        }
+        self.texels += texels as usize;
+        if self.texels > MOST_IN_A_TICK {
+            return Err(LARGE);
+        }
+        Ok(())
+    }
+
+    /// Whether the rasters of all lanes have room beside those before them, asked before the first
+    /// of them is computed.
+    fn enough_memory(&self, size: Key, active: &[bool]) -> Result<(), &'static str> {
+        let Data::Size(sizes) = &self.computed(size).data else {
+            unreachable!("the checker gives a generate its size")
+        };
+        let lanes = sizes.iter().zip(active).filter(|&(_, &active)| active);
+        let texels = lanes.fold(self.texels as u128, |sum, (size, _)| {
+            sum.saturating_add(size.texels())
+        });
+        if texels > MOST_IN_A_TICK as u128 {
+            return Err(LARGE);
+        }
+        Ok(())
+    }
+
+    /// Makes the instance for the next texels, or puts the raster to the others.
+    fn next_part(
+        &mut self,
+        at: Key,
+        of: Texelwise<'_>,
+        mut current: Current,
+        rasters: &mut [Option<Raster>],
+    ) -> Result<Option<Current>, &'static str> {
+        let first = current.texels.as_ref().map_or(0, Data::len);
+        if first == 0 {
+            self.count(current.size)?;
+        }
+        let lanes = AT_ONCE.min(current.size.texels() as usize - first);
+        if lanes == 0 {
+            let texels = Rc::new(current.texels.expect("a raster has a texel"));
+            let size = current.size;
+            rasters[current.lane] = Some(Raster::new(size, texels));
+            return Ok(None);
+        }
+        let active = vec![true; lanes];
+        let (callee, given) = match of {
+            Texelwise::Places { delegate, .. } => {
+                let Data::Function(functions) = &self.computed((at.0, delegate)).data else {
+                    unreachable!("the checker gives a generate its delegate")
+                };
+                let functions = vec![functions[current.lane]; lanes];
+                let places = (first..first + lanes).map(|texel| place(current.size, texel));
+                let places = Data::TexelPlace(places.collect());
+                let given = vec![Column::new(places, active.clone())];
+                (self.callee(&functions, &active)?, given)
+            }
+            Texelwise::Lifted { defop, args } => {
+                let texels = first..first + lanes;
+                let given = args.iter().map(|&arg| match self.default(arg, &active) {
+                    Some(default) => default,
+                    None => texels_of(self.computed((at.0, arg)), current.lane, texels.clone()),
+                });
+                let given = given.collect();
+                let (base, types) = self.operator_at(at, defop)?;
+                // Each texel is of the lane that the raster has (RASTER-26).
+                let slower = self.slower(at.0, at.1);
+                let slower =
+                    slower.map(|(every, of)| (every, vec![of[current.lane]; lanes].into()));
+                // Without state it reads no other context (GPU-31, RASTER-14).
+                let callee = Callee {
+                    base,
+                    types,
+                    stateless: true,
+                    around: None,
+                    branch: None,
+                    reader: None,
+                    slower,
+                };
+                (callee, given)
+            }
+        };
+        self.more_steps((1 + given.len()) * APPLIED * lanes)?;
+        self.enter(at, callee, given, &active)?;
+        current.lanes = lanes;
+        Ok(Some(current))
+    }
+
+    /// What a `generate`, or a call that lifts a `defop`, needs for the texels it computes now.
+    pub(super) fn needs_of_the_texels(&self, at: Key) -> Option<Vec<Task>> {
+        let generated = self.generated.get(&at)?;
+        if !generated.outside.is_empty() {
+            return Some(generated.outside.clone());
+        }
+        let current = generated.current.as_ref()?;
+        Some(self.tasks_of(self.called[&at], &vec![true; current.lanes]))
+    }
+
+    pub(super) fn compute_generate(&self, at: Key, active: Vec<bool>) -> Column {
+        let rasters = self.generated[&at].rasters.iter().cloned();
+        let rasters = rasters
+            .map(|raster| raster.unwrap_or_else(Raster::none))
+            .collect();
+        Column::new(Data::Raster(rasters), active)
+    }
+
+    pub(super) fn compute_size_of(&self, raster: Key, active: Vec<bool>) -> Column {
+        let Data::Raster(rasters) = &self.computed(raster).data else {
+            unreachable!("the checker gives size-of a raster")
+        };
+        let sizes = rasters.iter().map(|raster| raster.size).collect();
+        Column::new(Data::Size(sizes), active)
+    }
+}
+
+/// The place of a texel, counted along the rows and then the layers (RASTER-10).
+pub(super) fn place(size: Extent, texel: usize) -> TexelPlace {
+    let mut left = texel as u32;
+    let mut of = [0; 3];
+    for (of, &side) in of.iter_mut().zip(size.sides()) {
+        *of = left % side;
+        left /= side;
+    }
+    TexelPlace { size, texel: of }
+}
+
+/// What a field of the place gives on these places, in all directions of their raster.
+pub(super) fn vector_of_a_place(places: &[TexelPlace], field: Field) -> Data {
+    let count = places.first().map_or(2, |p| p.size.sides().len());
+    let components = (0..count).map(|k| field_of_a_place(places, field, k));
+    let of_int = field != Field::Uv;
+    let vector = Vector { of_int, count };
+    Data::record(&vector.names(), components.collect(), places.len())
+}
+
+/// What a field of the place gives on these places, in this direction (RASTER-10, RASTER-11).
+pub(super) fn field_of_a_place(places: &[TexelPlace], field: Field, k: usize) -> Data {
+    let of_place = places.iter().map(|p| (p.texel[k], p.size.sides()[k]));
+    match field {
+        // No raster has more texels than an `Int` counts.
+        Field::Px => Data::Int(of_place.map(|(texel, _)| texel as i32).collect()),
+        Field::Size => Data::Int(of_place.map(|(_, side)| side as i32).collect()),
+        // The middle of the texel. Both numbers are exact in binary64, and their quotient rounded
+        // there lies on the same side of every middle between two binary32 as before: it is so
+        // near to none, as both are below 2^27.
+        Field::Uv => Data::Float(
+            of_place
+                .map(|(texel, side)| {
+                    ((2.0 * f64::from(texel) + 1.0) / (2.0 * f64::from(side))) as f32
+                })
+                .collect(),
+        ),
+    }
+}
