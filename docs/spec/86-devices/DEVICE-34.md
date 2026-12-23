@@ -29,6 +29,17 @@ Ein Drehbuch schreibt ein Bild als Ausdruck:
 ['1x1[(0.0 0.0 0.0 0.0)]', '1x1[(1.0 0.0 0.0 1.0)]']
 ```
 
+Fällt die Kamera weg, zeigt das Programm hier ein anderes Bild:
+
+```pycon
+>>> ohne = '''(Camera k :size [1 1])
+... (let [weiss (generate (pixels 1 1) (fn [p] (rgb 1.0 1.0 1.0)))]
+...   (output main (if (ok? k) (port k image) weiss)))
+... ;; @ 1 k :gone'''
+>>> [str(v) for value, effects in run_session(ohne, 2) for target, v, line in effects]
+['1x1[(0.0 0.0 0.0 0.0)]', '1x1[(1.0 1.0 1.0 1.0)]']
+```
+
 Eine Zeile mit etwas anderem als einem Raster aus `Color` kennt das Modell nicht:
 
 ```fuga clean open=signatures ticks=2 size=2x1
