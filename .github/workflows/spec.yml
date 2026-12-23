@@ -8,17 +8,18 @@
 # So that an error under Windows shows before the merge and a run stays short: check and the self-test
 # run on Linux and on Windows, each in a job of its own at the same time (#240), mutation and risk on
 # Linux; drafts are not checked; a newer push cancels the run of the same pull request. What spec.py check
-# spreads over the cores, the small programs, is worked out before it by four runners at once (#504). They and
-# risk run under PyPy 3.11, which ran the small programs two to five times as fast as CPython 3.13 here (#242);
-# everything else runs under CPython 3.13, which is faster for many short runs and for the examples, whose
-# lines PyPy has to trace. The tools need Python 3.11 or newer, and spec.py also runs under PyPy.
+# spreads over the cores, the small programs, is worked out before it by four runners at once (ADR-0142). They
+# and risk run under PyPy 3.11, which ran the small programs two to five times as fast as CPython 3.13 here
+# (#242), and so does spec.py check on Windows, so that every example runs under PyPy too; everything else runs
+# under CPython 3.13, which is faster for many short runs and for the examples, whose lines PyPy has to trace.
+# The tools need Python 3.11 or newer, and spec.py also runs under PyPy.
 #
 # How long a job may run: every job up to 360 minutes, the most GitHub allows on its own runners, so
 # that only a run that hangs is ended; Johannes chose on a card on 2026-12-16 that a time no longer
 # turns a check red. Each job that does work ends with a step that writes its minutes into the summary
-# of the run and gives a warning when they pass its budget: spec.py check 10 and each share of the drivers before it
-# 30 (60 for both in one job until #504), each part of the self-test 30 (45 for the whole until ADR-0102), each
-# part of mutation 60, risk 20; the warning changes no result. Until then a job was ended at a limit
+# of the run and gives a warning when they pass its budget: spec.py check 10 on Linux, where the shares of the drivers
+# before it have 30 each (60 for all in one job until ADR-0142), and 30 on Windows, each part of the self-test 30
+# (45 for the whole until ADR-0102), each part of mutation 60, risk 20; the warning changes no result. Until then a job was ended at a limit
 # and failed, and the limits grew with the specification: check and the self-test 150 minutes each,
 # where the self-test runs the drivers in its copies only over the small programs up to the number of
 # nodes selftest.py names (ADR-0045), and with the Islands package the job took 27 minutes on Linux
@@ -62,20 +63,19 @@ defaults:
 jobs:
   # spec.py check and the self-test each in a job of its own, on both systems at the same time (#240).
   # On Windows check runs without the drivers: they gave the same lines on both systems (2026-12-16), and
-  # all-platforms runs them there once a week (ADR-0101 sentence 7). It needs nothing, so it is the first to say
-  # that an example fails.
+  # all-platforms runs them there once a week (ADR-0101 sentence 7).
   spec-check-windows:
     if: ${{ !github.event.pull_request.draft }}
     name: spec.py check (${{ matrix.os }}, ${{ matrix.python }})
     strategy:
       matrix:
         include:
-          - {os: windows-latest, python: "3.13"}
+          - {os: windows-latest, python: pypy3.11}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
     env:
       LABEL: spec.py check (${{ matrix.os }}, ${{ matrix.python }})
-      BUDGET: 10
+      BUDGET: 30
     steps:
       # The first step of every job that does work notes when it began; its last reports how long it ran.
       - &begin
@@ -111,7 +111,7 @@ jobs:
             echo "::warning title=Time budget::$LABEL ran $minutes minutes, its budget is $BUDGET. Only reported: the result stays as it is."
           fi
 
-  # What the drivers spread over the cores, the small programs, in four shares on four runners at once (#504).
+  # What the drivers spread over the cores, the small programs, in four shares on four runners at once (ADR-0142).
   drivers:
     if: ${{ !github.event.pull_request.draft }}
     name: drivers, share ${{ matrix.part }} of 4
@@ -151,8 +151,9 @@ jobs:
           overwrite: true               # in a run started again
       - *report
 
-  # The full check: everything but what the four shares worked out, and that from their files. Where main moved on
-  # between them and this job, check sees that the notes are others and works it out itself.
+  # The full check: everything but what the four shares worked out, and that from their files. Where what the drivers
+  # read changed on main between them and this job, check refuses them (exit code 2), and one runner works everything
+  # out, under PyPy.
   spec-check:
     if: ${{ !github.event.pull_request.draft }}
     name: spec.py check (ubuntu-latest, 3.13)
@@ -177,53 +178,55 @@ jobs:
           pattern: drivers-*
           merge-multiple: true
           path: ${{ runner.temp }}/drivers
-      - if: steps.inputs.outputs.same != 'true'
+      - id: shares
+        if: steps.inputs.outputs.same != 'true'
         env:
           SHARES: ${{ runner.temp }}/drivers
         run: |
-          given=()                      # none where main moved on so that only now something the drivers read changed
-          for share in "$SHARES"/drivers-*.json; do
-            if [ -e "$share" ]; then given+=(--share "$share"); fi
-          done
-          python model/spec.py check "${given[@]}"
+          given=() code=0
+          for part in 1 2 3 4; do given+=(--share "$SHARES/drivers-$part.json"); done
+          python model/spec.py check "${given[@]}" || code=$?
+          if [ "$code" -eq 2 ]; then echo "refused=true" >> "$GITHUB_OUTPUT"; else exit "$code"; fi
+      - if: steps.shares.outputs.refused == 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: pypy3.11
+      - if: steps.shares.outputs.refused == 'true'
+        run: python model/spec.py check
       - if: steps.inputs.outputs.same == 'true'
         run: python model/spec.py check --no-drivers
       - *report
 
-  # The self-test in two parts on Linux and in four on Windows, where a part takes about twice as long, all at the
-  # same time; each part makes every second or fourth case, and each part with defects checks the unchanged copy
-  # first (ADR-0102).
+  # The self-test in four parts on each system at the same time (ADR-0142, two until then); each part makes every
+  # fourth case, and each part with defects checks the unchanged copy first (ADR-0102).
   selftest:
     if: ${{ !github.event.pull_request.draft }}
-    name: selftest (${{ matrix.os }}, ${{ matrix.python }}, part ${{ matrix.part }})
+    name: selftest (${{ matrix.os }}, ${{ matrix.python }}, part ${{ matrix.part }} of 4)
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {os: ubuntu-latest, python: "3.13", part: 1/2}
-          - {os: ubuntu-latest, python: "3.13", part: 2/2}
-          - {os: windows-latest, python: "3.13", part: 1/4}
-          - {os: windows-latest, python: "3.13", part: 2/4}
-          - {os: windows-latest, python: "3.13", part: 3/4}
-          - {os: windows-latest, python: "3.13", part: 4/4}
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.13"]
+        part: [1, 2, 3, 4]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
     env:
-      LABEL: selftest (${{ matrix.os }}, ${{ matrix.python }}, part ${{ matrix.part }})
+      LABEL: selftest (${{ matrix.os }}, ${{ matrix.python }}, part ${{ matrix.part }} of 4)
       BUDGET: 30
     steps:
       - *begin
       - *checkout
       - *merge-main
       - *setup-python
-      - run: python model/selftest.py --part ${{ matrix.part }}
+      - run: python model/selftest.py --part ${{ matrix.part }}/4
       - *report
 
   # The two names the ruleset of main requires, check (ubuntu-latest, 3.13) and check (windows-latest,
   # 3.13): each passes only if spec.py check and the self-test passed on both systems, since GitHub gives
   # one result for all the runs of a matrix job. The 3.13 in the names is the Python of the self-test and of
-  # spec.py check (#504). So a pull request sees only the counting of lines with sys.monitoring; the trace
-  # function that PyPy and Python 3.11 use runs in all-platforms.yml, once a week and by hand.
+  # spec.py check on Linux (ADR-0142); on Windows that runs under PyPy 3.11 (#242). So on a pull request the
+  # self-test sees only the counting of lines with sys.monitoring; the trace function that PyPy and Python 3.11
+  # use is self-tested in all-platforms.yml, on main and by hand.
   check:
     if: ${{ always() && !github.event.pull_request.draft }}
     needs: [spec-check, spec-check-windows, selftest]
