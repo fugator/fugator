@@ -762,7 +762,7 @@ Ein `prev` auf `tick-dt`, das die Methode nicht bindet: Seine Zelle liegt nicht 
 ([('E-FREI-01', 2)], ['time-values'])
 ```
 
-F28 aus der Probe ohne seine Kopfzeilen, mit der Deklaration des Controls ([[PURE-22]]): Der Befund steht in Zeile 6, und das Modell hält an `output` an (Kasten `outputs` in [[62-effects]]):
+F28 aus der Probe ohne seine Kopfzeilen, mit der Deklaration des Controls ([[PURE-22]]): Der Befund steht in Zeile 6, und an nichts hält das Modell an:
 
 ```pycon
 >>> facts = gather(read('''(Control traegheit :default 0.5)
@@ -775,7 +775,7 @@ F28 aus der Probe ohne seine Kopfzeilen, mit der Deklaration des Controls ([[PUR
 ... (let [x (lerp 0.0 1.0 0.5)]
 ...   (output main (fill (rel 1.0) x)))'''))
 >>> [(f.code, f.line) for f in not_free_of_environment(facts)], sorted(q.split(':')[0] for q in facts.undetermined)
-([('E-FREI-01', 6)], ['outputs'])
+([('E-FREI-01', 6)], [])
 ```
 
 Führt ein Aufruf über mehrere Operatoren zum Gelesenen, nennt der Satz der Meldung jeden davon, auch wo ein Operator sich selbst aufruft. Der Befund steht am Aufruf, also in der Zeile seiner Klammer, hier 6:

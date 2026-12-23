@@ -37,7 +37,23 @@ An `system` sendet ein Operator; was `system` annimmt, kennt das Modell nicht, u
 (melde 1)
 ```
 
-Welche Deklarationen Nachrichten annehmen, sagen ihre Kapitel; an einer Deklaration hält das Modell vorher an (Kasten `library` in [[20-expressions]]):
+Welche Deklarationen Nachrichten annehmen, sagt [[86-devices]]. An ein `OscOut` sendet ein Operator, an ein Control nicht:
+
+```fuga clean value=() effects=/melde[1]->pult
+(OscOut pult :address "10.0.0.5" :port 53000)
+(defop melde [(x Int)] -> Unit
+  (send (osc "/melde" x) -> pult))
+(melde 1)
+```
+
+```fuga finding=E-PORT-04@3
+(Control pult :default 0.5)
+(defop melde [(x Int)] -> Unit
+  (send x -> pult))
+(melde 1)
+```
+
+An einer Art, die das Modell nicht kennt, hält es an (Kasten `library` in [[20-expressions]]):
 
 ```fuga clean open=library
 (Osc pult)
@@ -81,6 +97,8 @@ def operator_targets(facts):
         if in_operator(node, facts) and target not in BUILTIN_TARGETS and not declared(target, facts):
             if not from_outside(node, target, facts):    # else the module may bring it (MOD-52)
                 yield Finding('E-PORT-04', node.line, f'ein Operator sendet an {target}; dieses Ziel gibt es für ihn nicht')
+    for node, target in sends_to_none(facts, 'defop'):
+        yield Finding('E-PORT-04', node.line, f'{target} nimmt keine Nachrichten')
 ```
 
 Der Operator `gehe` sendet an die Deklaration `pult`, und die Regel meldet nichts; das `send` auf oberster Ebene geht sie nichts an:

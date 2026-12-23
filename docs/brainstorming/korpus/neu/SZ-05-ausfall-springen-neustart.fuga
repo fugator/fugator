@@ -6,7 +6,7 @@
 (Timeline Stueck :clock tc :length 00:03:00:00
   (Track bild :kind :media (Clip film :at 00:00:00:00))
   (Track wind (Key 00:00:00:00 0.0) (Key 00:02:00:00 1.0)))
-(OscIn    sensor :port 9000)                     ; Abstand zum Publikum in Metern, 30 Werte je Sekunde
+(OscIn    sensor :port 9000 :out [(abstand Float :init 3.0)])   ; Abstand zum Publikum in Metern, 30 Werte je Sekunde
 (Stored   besucher :type Int :else 0)            ; überlebt jeden Neustart
 
 ;; Funken: Simulation mit Zustand, vom Wind getrieben

@@ -132,6 +132,15 @@ Ohne `:size` und `:into` misst die Regel das Ziel wie [[RASTER-17]] ein `(rel k)
 [('E-GROESSE-02', 1)]
 ```
 
+Im Lauf braucht das Modell dort die Größe des Ausgangs und hält an (Kasten `output-size` in [[67-rasters]]):
+
+```pycon
+>>> run_program(read('(output main (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 1.0 1.0))))'), 1)
+Traceback (most recent call last):
+    ...
+NotModelled: output-size: draw in Zeile 1
+```
+
 Wie [[RASTER-17]] misst die Regel einen `defop` an der Island, die ihn aufruft ([[RASTER-62]]): einen, den `main` aufruft, an `main`, und der Befund steht an der Zeile des `draw` ([[RASTER-63]]); einen, den keine Island aufruft, misst sie nicht ([[RASTER-64]]):
 
 ```fuga finding=E-GROESSE-02@1
@@ -192,7 +201,7 @@ def target_of(options, node, run):
     drawn = run.types[(TARGET, written(node.path))]
     if ':into' in options:
         return canvas_from(options[':into'], drawn, depth, blend)
-    size = options[':size'] if ':size' in options else Size(tuple(run.size))       # (rel 1.0) is the reference size
+    size = options[':size'] if ':size' in options else Size(tuple(reference_size(node, run)))       # (rel 1.0) is the reference size
     far = dict(options[':camera'].fields)['far'] if ':camera' in options else CANVAS.far
     return empty_canvas(size.dims, drawn, depth, far, blend)
 
