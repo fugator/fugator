@@ -87,6 +87,16 @@ Ebenso bei einem Raster aus Records; eine Zahl hat keinen Namen, und `c` fehlt d
   (draw m :into z :fragment (fn [f i] (Mehr :a 1.0 :c 1.0))))
 ```
 
+Wo der Prüfer den Typ eines Feldes nicht kennt, sagt er nichts, und das Modell hält an:
+
+```fuga clean open=library size=2x1
+(defrecord Z (x Float))
+(defrecord R (x Foo))
+(let [z (fill (rel 1.0) (Z :x 1.0))]
+  (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+    :into z :blend :replace :fragment (fn [p i] (R :x (foo 1)))))
+```
+
 ## Modell
 
 ```python

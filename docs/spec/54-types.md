@@ -221,7 +221,6 @@ class Typing:
     asked: set = field(default_factory=set)                # numbers of which an open question asks whether they are a Float: no own sign is chosen by them (chapter 84)
     found: dict = field(default_factory=dict)               # (code, line) -> Finding, one per line and code
     trail: list = field(default_factory=Trail)
-    met: set = field(default_factory=set)                   # the bindings whose uses have met (in a start value)
     exempt: list = field(default_factory=list)              # paths of fn that nobody uses: what they leave open is no error (N1)
     bound: dict = field(default_factory=dict)               # (place, index) -> the Binding of a name there
     starts: dict = field(default_factory=dict)              # path of a prev -> the type of its start value, as an earlier round found it (typing)
@@ -850,11 +849,10 @@ NUMBERS = []              # functions(typing): the literals that are Int before 
 def settle(t):
     """The uses of each name meet (TYPE-02), the checks that wait run, literals nothing fixes are Int (NUM-08), and
     what is still open is E-TYP-01 (N1)."""
-    waiting(t)
     for b in t.wanted:
         if b not in t.own:
             t.own[b] = ANY                                # a name of a form the checker does not type
-    todo = [b for b in t.own if b not in t.met]
+    todo = list(t.own)
     while todo:                                           # a name whose type is known first: it says what its uses are
         b = next((b for b in todo if not open_vars(t.own[b])), todo[0])
         todo.remove(b)
@@ -1329,7 +1327,6 @@ def type_prev(node, t):
     for b in list(t.own):                                 # the names bound in the start meet their uses there
         if lies_in(b.place, start.path):
             meet(b, t)
-            t.met.add(b)
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
         numbers_are_int([v for n, v in t.literals if lies_in(n.path, start.path)], t)     # as settle does (PREV-08)
         for v in open_vars(own):

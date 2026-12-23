@@ -147,6 +147,26 @@ Kleiner als ein Raster, das schon dabei ist, wird das Ergebnis nicht ([[RASTER-2
   1)
 ```
 
+Neben einer Liste ist ein Raster falsch, denn eine Liste ist kein Texel, und wird die Liste selbst nicht genommen, ist auch sie ein Befund:
+
+```fuga finding=E-TYP-06@1,E-TYP-09@2 size=2x1
+(clamp [1.0]
+  (fill (rel 1.0) 1.0) 1.0)
+```
+
+```fuga clean value=1 size=2x1
+(let [f (fn [r] (lerp 2 r (fill (rel 1.0) 1.0)))]
+  1)
+```
+
+Der Gebrauch von `r` sagt, dass es ein Raster aus `Float` ist oder ein `Float`; zu einem Raster aus `Bool` passt er nie, darum ist es kein `E-TYP-10`:
+
+```fuga finding=E-TYP-09@3 size=2x1
+(let [a (fill (rel 1.0) 1.0)
+      f (fn [r] (= r (pow r 2.0)))]
+  (f (f a)))
+```
+
 ## Modell
 
 ```python

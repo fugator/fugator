@@ -433,6 +433,16 @@ AFTER.append(effect_where_no_effect)
   a)
 ```
 
+Beide Delegates von `iterate-until`, auch wo ein `let` sie erst liefert:
+
+```fuga clean open=effect-purity
+(iterate-until 1 (let [u (send 1 -> aus)] (fn [x i] x)) (fn [x] true) :max 2)
+```
+
+```fuga clean open=effect-purity
+(iterate-until 1 (fn [x i] x) (let [u (send 1 -> aus)] (fn [x] true)) :max 2)
+```
+
 Ebenso ein `output` im Körper eines `fn`:
 
 ```fuga clean open=effect-purity

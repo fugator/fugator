@@ -67,6 +67,12 @@ Auch in einem `fn`, dessen Sammlung erst der Aufruf bringt, gibt ein Körper vom
   (f [1]))
 ```
 
+Die Elemente des Ergebnisses sind, was der Körper gibt, auch eine Zahl, deren Typ erst ihr Gebrauch festlegt ([[NUM-08]]):
+
+```fuga clean value=[3.5|3.5]
+(for-each [y (for-each [x [1 2]] 3)] (+ y 0.5))
+```
+
 ## Modell
 
 Über einen Pool trägt das Ergebnis die Werte des Körpers an den Plätzen der Elemente und behält Generationen und die Ordnung des Belegens.

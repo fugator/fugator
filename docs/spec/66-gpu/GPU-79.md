@@ -187,6 +187,14 @@ Auf oberster Ebene ist ein `match` über den Wert auf der GPU allein `E-LIFT-01`
   (match (Some (texel a (ivec2 0 0))) ((Some (An)) 1.0) ((Some (Aus)) 2.0) ((None) 3.0)))
 ```
 
+Der Befund steht am letzten Ausdruck eines `let`, wie überall ([[TYPE-28]]):
+
+```fuga finding=E-TYP-05@3,W-ZUSTAND-03@2 size=2x1
+(let [m (mean (fill (rel 1.0) 1.0) :else 0.0)]
+  (prev (let [k 1]
+          m) 1.0))
+```
+
 ## Modell
 
 ```python
