@@ -475,6 +475,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.find_equalities();
         for (top, of) in std::mem::take(&mut self.derives) {
             match self.out.has_equality(&of) {
+                // Whether an enum has `=` where a payload of it is no type, no rule says.
+                Equality::Unknown if matches!(of, Declared::Named(_)) => {
+                    self.unstated(RECORD_FINDINGS);
+                }
                 // The type has its finding (TYPE-09).
                 Equality::Unknown => {}
                 Equality::Has => {

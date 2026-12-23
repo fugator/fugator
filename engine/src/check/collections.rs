@@ -217,7 +217,12 @@ impl Checker<'_, '_> {
                 // Which of two elements has the type that is expected, no rule says.
                 let wanted = Side::of(element, so_far).unordered();
                 let at = self.line(k);
-                typed &= self.meet(at, wanted, Side::of(of, item));
+                let fits = self.meet(at, wanted, Side::of(of, item));
+                // Whether the elements behind one without a type are still compared, no rule says.
+                if !fits && !others.is_empty() {
+                    self.unstated(NUMBER_OF_FINDINGS);
+                }
+                typed &= fits;
             } else {
                 typed = false;
                 self.passed_over = true;
@@ -398,6 +403,17 @@ impl Checker<'_, '_> {
             // Beside another finding, whether that of a function is one that follows from it, no
             // rule says.
             let (result, params) = likely.split_last().expect("it has a result");
+            // Nor whether what the function does with a parameter that takes its type from there, or
+            // what it gives, is one more.
+            let of = self.types.as_function(got);
+            let of = of.map(|(taken, gives)| taken.iter().copied().chain([gives]).collect());
+            let of: Vec<Type> = of.unwrap_or_default();
+            for (taken, given) in of.into_iter().zip(params.iter().chain([result])) {
+                let given = self.types.now(*given);
+                if !matches!(given, Type::Var(_) | Type::Number(_)) && self.is_waited_for(taken) {
+                    self.unstated(NUMBER_OF_FINDINGS);
+                }
+            }
             let wanted = self.types.function(params, *result);
             let mut made = HashMap::new();
             let wanted = self.types.copy(&mut self.numbers, wanted, &mut made);

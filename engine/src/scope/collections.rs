@@ -149,6 +149,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 return self.pool(node, &args, options, context);
             }
             self.unread_call(node, given);
+            // It lies on the GPU as far as it is read (GPU-03), and so does a `for-each` over it.
+            if (0..self.tree.nodes().len()).any(|k| self.leaf(k) == Some("for-each")) {
+                self.unstated(COLLECTION_FINDINGS);
+            }
             return Ok(());
         };
         if !whole {

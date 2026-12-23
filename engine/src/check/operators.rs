@@ -87,6 +87,10 @@ impl Checker<'_, '_> {
         let anchors: Vec<Option<Number>> = args.iter().map(|arg| arg.anchor).collect();
         let units = known.iter().filter(|&&t| t == Type::Unit).count();
         let given = self.typed_or_later(op, line, known, &anchors, args);
+        // Whether that nothing fixes the type of an empty list is one more, no rule says.
+        if self.empty && (self.faults.len(), self.torn.len()) != before {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
         // Where a name stands beside a value without `=`, the model finds that, too: what follows
         // from the first finding, no rule says.
         if op == Op::Equal && units == 1 && args.iter().any(|arg| arg.names.is_some()) {

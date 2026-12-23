@@ -135,6 +135,49 @@ pub(super) enum Later {
 }
 
 impl Checker<'_, '_> {
+    /// Whether the type is not known yet and something waits for it that may then find something, or
+    /// gives it once it knows others.
+    pub(super) fn is_waited_for(&mut self, of: Type) -> bool {
+        let of = self.types.now(of);
+        if !matches!(of, Type::Var(_)) {
+            return false;
+        }
+        let waits = |later: &Later| match later {
+            Later::Arithmetic { args, result, .. } => [&args[..], &[*result]].concat(),
+            Later::Stands { types, .. } => types.clone(),
+            Later::Element {
+                collection,
+                element,
+                ..
+            } => vec![*collection, *element],
+            Later::Each {
+                collection,
+                element,
+                result,
+                ..
+            } => vec![*collection, *element, *result],
+            Later::Library { arg, result, .. } => vec![*arg, *result],
+            Later::Field { of, result, .. } => vec![*of, *result],
+            Later::Key { of, .. }
+            | Later::With { of, .. }
+            | Later::Word { of, .. }
+            | Later::Matched { of, .. }
+            | Later::Compared { of, .. }
+            | Later::NoFunction { of, .. }
+            | Later::Made { of, .. }
+            | Later::Lerp { of, .. }
+            | Later::Else { of, .. }
+            | Later::Delegate { of, .. } => vec![*of],
+            Later::Fixed { .. }
+            | Later::LostFunction { .. }
+            | Later::Reset { .. }
+            | Later::Do { .. }
+            | Later::Stages { .. } => Vec::new(),
+        };
+        let waiting: Vec<Type> = self.later.iter().flat_map(waits).collect();
+        waiting.into_iter().any(|t| self.types.innermost(t) == of)
+    }
+
     /// The value of a form, a cell or a list, which is no function (FN-27, FN-29).
     pub(super) fn no_function(&mut self, given: Given, code: &'static str, line: u32) {
         match given {

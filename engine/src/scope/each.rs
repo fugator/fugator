@@ -168,6 +168,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         self.out.state_of_elements = self.state_of_elements();
         let standing = self.standing();
+        // What a `pulse-every` written wrong counts, no rule says, also not whether that is state.
+        let miscounts = (0..self.out.roles.len()).any(|id| {
+            matches!(self.out.roles[id], Role::Misused)
+                && matches!(&self.tree.nodes()[id].item, Item::Seq { children, .. }
+                    if self.leaf(children[0]) == Some("pulse-every"))
+        });
         for node in 0..self.out.roles.len() {
             let Role::ForEach {
                 ref pairs,
@@ -184,6 +190,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             if key.is_some() && !standing[node] {
                 match self.out.state_of_elements[node] {
+                    ElementState::None if miscounts => self.unstated(COLLECTION_FINDINGS),
                     ElementState::None => self.out.findings.push(finding("W-HINWEIS-01", line)),
                     // COLL-56 and EACH-39 do not name a bare name, FN-16 no state.
                     ElementState::Named => self.unstated(COLLECTION_FINDINGS),

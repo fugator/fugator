@@ -167,7 +167,12 @@ impl<'t> Checker<'t, '_> {
         paired: bool,
     ) -> Node {
         let of = self.known[record];
-        let mut node = Node { bare: false, ..of };
+        let mut node = Node {
+            bare: false,
+            // It has the type that the name has.
+            chosen: of.chosen || of.named,
+            ..of
+        };
         if of.tainted {
             self.unstated(NUMBER_OF_FINDINGS);
         }
