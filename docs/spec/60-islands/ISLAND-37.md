@@ -23,6 +23,13 @@ In `main`, im Bildtakt:
 (let [s (+ (prev s 0) (count (port stift pen)))] s)
 ```
 
+Zwei solche Stellen in einer Zeile sind zwei Hinweise ([[FIND-06]]):
+
+```fuga finding=W-HINWEIS-20@2,W-HINWEIS-20@2 value=0,0,0,0
+(Pen stift)
+(let [s (+ (prev s 0) (+ (count (port stift pen)) (count (port stift pen))))] s)
+```
+
 Auf oberster Ebene einer Island auf dem Raster gibt es keinen Hinweis:
 
 ```fuga clean value=0,0,0,0

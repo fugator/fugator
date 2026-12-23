@@ -68,6 +68,8 @@ Eine Liste, die der Text nicht als Liste zeigt, etwa der Payload eines Enums, de
   (generate (rel 1.0) (fn [p] (match v ((Viele xs) (sum (bounded xs 4))) ((Keins) 0.0)))))
 ```
 
+Eine Animation gilt im GPU-Körper wie eine Liste wechselnder Länge ([[ANIM-24]], [[ADR-0105]]).
+
 ## Modell
 
 ```python
@@ -85,12 +87,13 @@ def list_on_the_gpu(facts):
         if collection_kind(atom, facts) != 'list':
             typ = seen(t.types.get(use.path, ANY), t)
             if isinstance(typ, Con) and typ.name == 'List' and any(lies_in(use.path, place) for place, _ in bodies):
-                open_question('NR-54', f'eine Liste im GPU-Körper in Zeile {use.line}, deren Länge der Text nicht zeigt')
+                leave_open(facts, 'NR-54', f'eine Liste im GPU-Körper in Zeile {use.line}, deren Länge der Text nicht zeigt')
             continue
         for place, line in bodies:
             if lies_in(use.path, place) and not lies_in(use.binding.place, place):
                 if fixed_length(atom, facts) is not None:
-                    open_question('NR-54', f'eine Liste fester Länge im GPU-Körper in Zeile {use.line}')
+                    leave_open(facts, 'NR-54', f'eine Liste fester Länge im GPU-Körper in Zeile {use.line}')
+                    continue
                 lines.add(use.line if line is None else line)
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')

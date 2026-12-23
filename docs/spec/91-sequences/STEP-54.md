@@ -63,6 +63,20 @@ Ein Warteschritt rechnet in jedem Tick, und ein Ablauf in ihm läuft:
     (nothing)))
 ```
 
+Ein Warteschritt darf es auch, wenn er falsch geschrieben ist:
+
+```fuga finding=E-FORM-03@2
+(sequence
+  (when (wait-for (sequence (stay false :for 0.05) (stay true)) :timout 1.0)
+    (send 1 -> p)))
+```
+
+Und in einem `if`, dem ein Teil fehlt, ist es derselbe Fehler, welcher Teil auch immer es ist ([[FIND-09]]):
+
+```fuga finding=E-ABLAUF-01@1,E-FORM-02@1
+(sequence (if (< 1 2) (send (sequence (stay 1)) -> p)))
+```
+
 ## Modell
 
 ```python

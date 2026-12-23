@@ -1,0 +1,35 @@
+---
+type: rule
+id: TYPE-22
+title: "Ein Name mit zwei Typen"
+status: decided
+decisions:
+  - "[[ADR-0109]]"
+implementation: "`meet` in [[54-types]]"
+---
+# TYPE-22 Ein Name mit zwei Typen
+
+> Passt ein Gebrauch eines Namens zu dessen Ausdruck, aber nicht zu einem Gebrauch, der im Text davor steht, bekommt er `E-TYP-10`, und der Name behält den Typ der früheren.
+
+Satz S2c zu P2 ([[ADR-0109]]). `(f 1)` macht aus `x` ein `Int`, und jeder weitere Gebrauch trifft darauf:
+
+```fuga finding=E-TYP-10@3,E-TYP-10@4
+(let [f (fn [x] 1)]
+  (+ (f 1)
+     (+ (f true)
+        (f false))))
+```
+
+Was davor steht, sagt der Text. Das `f` am Kopf in Zeile 2 steht vor dem `f` in seinem Argument, und der Befund steht an diesem:
+
+```fuga finding=E-TYP-10@3
+(let [f (fn [x] 1)]
+  (f
+    (count [(f true)])))
+```
+
+Passt ein Gebrauch schon zum Ausdruck des Namens nicht, sagt [[TYPE-24]] den Code:
+
+```fuga finding=E-TYP-09@1
+(let [n 1.5] (mod n 2))
+```

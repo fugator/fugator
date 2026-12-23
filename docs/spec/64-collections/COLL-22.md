@@ -42,6 +42,12 @@ Ebenso, wenn die Elemente von `ys` einen anderen Typ haben als die von `xs`, auc
 (append (list Int) [1.5])
 ```
 
+Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+
+```fuga clean open=raster-signatures
+(append (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) [1])
+```
+
 ## Modell
 
 Eine `Seq` als Ziel ist ein Fehler ([[COLL-65]]); an eine Liste und an einen Pool hängt `append` hier an.
@@ -54,5 +60,5 @@ def eval_append(node, env, run):
     news = elements(ys, node)
     if isinstance(xs, Pool):
         return filled(xs, news, node)
-    return Items(list(xs) + news)
+    return Items(elements(xs, node) + news)
 ```

@@ -41,6 +41,12 @@ Satz N56, die Antwort A auf Karte 4 ([[ADR-0088]]). Ein Fall eines anderen Typs 
 (is (Some 1) Some)
 ```
 
+Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+
+```fuga clean open=raster-signatures
+(is (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) None)
+```
+
 ## Modell
 
 ```python
@@ -72,20 +78,20 @@ def scan_is(node, scope, owner, facts):
     whole = is_rewritten(node, facts)
     if whole is None:
         facts.malformed.append((node.line, 'is ist nicht als (is wert Fall) geschrieben'))
-        return
+        return apart(node, tuple(i for i in node.items[1:2] if not (is_name(i) and i.text[:1].isupper())), scope, owner, facts)    # that may be the case
     facts.note('rewritten-is', (node, whole))
     scan(whole, scope, owner, facts)
 
 
 @typer('is')
 def type_is(node, t):
-    whole = next((w for n, w in t.facts.notes.get('rewritten-is', []) if n is node), None)
-    return ANY if whole is None else type_of(whole, t)
+    return type_of(next(w for n, w in t.facts.notes['rewritten-is'] if n is node), t)
 
 
 @form('is')
 def eval_is(node, env, run):
     """The value of the match: true where the pattern of the case fits, else false; the value is computed once."""
     value = evaluate(node.items[1], env, run)
+    one_kind('is', (value,), ('Case',))
     return matched(case_pattern(node, node.items[2].text, value.payload), value) is not None
 ```

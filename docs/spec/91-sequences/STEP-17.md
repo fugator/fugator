@@ -27,6 +27,14 @@ S17 des Pakets ([[ADR-0134]], Karte 1). Während des `wait` sagt niemand, welche
   (sequence (stay 1 :for 0.05) (wait-for (= n 9)) (stay 2)))
 ```
 
+Passen sie nicht zueinander, meldet der Prüfer nur das, wie bei zwei Zweigen ([[TYPE-25]]):
+
+```fuga finding=E-TYP-09@3
+(not (sequence
+  (stay 1 :for 0.05)
+  (stay true)))
+```
+
 Ein Ablauf ohne Warteschritt oder nur mit `wait` und `wait-for` ist vom Typ `Unit`:
 
 ```fuga clean value=(),(),()
@@ -35,6 +43,16 @@ Ein Ablauf ohne Warteschritt oder nur mit `wait` und `wait-for` ist vom Typ `Uni
 
 ```fuga finding=E-TYP-09@1
 (+ 1 (sequence (wait 1.0)))
+```
+
+Ist ein Schritt falsch geschrieben oder ein Loch, kann er der sein, der den Wert gibt ([[FIND-12]]):
+
+```fuga finding=E-FORM-03@1
+(+ 1 (sequence (stay 1 :fro 0.05)))
+```
+
+```fuga clean open=holes
+(+ 1 (sequence _))
 ```
 
 Eine Funktion ist als Wert ausgeschlossen, wie an einem `if` ([[IF-04]]):

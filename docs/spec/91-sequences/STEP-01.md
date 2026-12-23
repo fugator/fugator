@@ -39,7 +39,7 @@ Den Namen kann ein Programm nicht binden ([[LET-10]]):
 def scan_sequence(node, scope, owner, facts):
     if len(node.items) < 2:
         facts.malformed.append((node.line, 'sequence ist nicht als (sequence schritt …) geschrieben'))
-        return
+        return apart(node, (), scope, owner, facts)
     facts.note('sequences', node)
     for s in node.items[1:]:
         scan(s, scope, owner, facts)

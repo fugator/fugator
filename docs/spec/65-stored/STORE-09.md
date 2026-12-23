@@ -31,10 +31,17 @@ Aus P1 ([[ADR-0074]], Satz N9), wie eine Island ohne `:tick` ([[ISLAND-14]]):
 ## Modell
 
 ```python
+def missing_option(node):
+    missing = [w for w in (':type', ':else') if option(read_parts(node, 1)[1], w) is None]
+    return f'dem Stored {stored_name(node)} fehlt ' + ' und '.join(missing) if missing else None
+
+
+STORED_FAULTS.append(missing_option)
+
+
 @rule('STORE-09')
 def stored_complete(facts):
-    for node in facts.notes.get('stored', []):
-        missing = [w for w in (':type', ':else') if option(read_parts(node, 1)[1], w) is None]
-        if missing:
-            yield Finding('E-FORM-03', node.line, f'dem Stored {stored_name(node)} fehlt ' + ' und '.join(missing))
+    for node in facts.notes.get('stored-written', []):
+        if missing_option(node):
+            yield Finding('E-FORM-03', node.line, missing_option(node))
 ```

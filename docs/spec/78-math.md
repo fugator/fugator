@@ -22,44 +22,101 @@ Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `le
 
 Die Funktionen `sin` bis `pow`, `unit-circle` und `rotate` sagen, welche Funktion es ist, nicht, auf welches Bit sie rundet; das fragt [[NR-77]], und dort hält das Modell an, nachdem es die Typen geprüft hat, wie [[CAM-06]] an `tan` (W1 in [[ADR-0107]]). Wo eine Funktion an einer endlichen Stelle keinen reellen Wert hat, sagt ein Satz, was herauskommt ([[MATH-16]] bis [[MATH-19]], [[MATH-22]]). NaN und Unendlich rechnet das Modell nicht (Kasten `non-finite` in [[20-expressions]]). Alles andere in diesem Kapitel sind Grundrechenarten nach [[NUM-11]] und `hash` ([[RAND-06]]), jede Rechnung einzeln gerundet, und auf das Bit bestimmt.
 
+Den Typ eines Werts auf der GPU und den von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]) auch an diesen Namen nicht. Kommt dort beim Rechnen etwas an, das nicht den Typ hat, den der Name nimmt, hält das Modell an:
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (noise2 p)))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (noise2 p.px)))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (noise3 p)))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (fbm p)))
+```
+
+```fuga clean open=raster-signatures
+(fbm (vec2 0.3 0.7) :octaves (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (angle-of p)))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (log p)))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (pow p 2.0)))
+```
+
+```fuga clean open=raster-signatures
+(pow 2.0 (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (luma p)))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (shift-hue p 0.5)))
+```
+
+```fuga clean open=raster-signatures
+(shift-hue (rgb 1.0 0.0 0.0) (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (limit-length (vec2 0.3 0.4) p)))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (let [v (limit-length p.px 2.0)] v.x)))
+```
+
+```fuga clean open=raster-signatures
+(gradient-map 0.5 (rgb 0.0 0.0 0.0) (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
 ```python
 library_calls('sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'exp', 'log', 'pow', 'unit-circle', 'angle-of',
               'rotate', 'limit-length', 'not=', 'smoothstep', 'step', 'noise2', 'noise3', 'fbm', 'fade', 'shift-hue',
               'luma', 'gradient-map', 'paper-grain')
 
 
-def typed_call(head, node, t, wanted, result):
-    """A call whose arguments have the types wanted, in their order, and that gives result; where a Float is wanted, a
-    literal without a point is one (NUM-08). Any type where library_types gives none."""
-    args = library_types(head, node, t, len(wanted), len(wanted))
-    for a, w in zip(args or (), wanted):
-        if w == FLOAT:
-            float_in(a, t, node, head)
-        else:
-            t.expect(w, a, node.line, head)
-    return ANY if args is None else result
+def fixed_name(head, wanted, result):
+    """A name of this chapter that takes arguments of the types wanted, in their order, and gives result."""
+    WANTED[head] = wanted                                                       # where the checker does not know one (arrived)
+    ALWAYS[head] = result
+    TYPERS[head] = lambda node, t: library_placed(head, node, t, len(wanted), len(wanted), wanted)
 
 
-def floats(head, node, t, count):
-    """A call of count Floats that gives a Float."""
-    return typed_call(head, node, t, (FLOAT,) * count, FLOAT)
-
-
-def named_types(head, node, t, positional, optional):
-    """The types of the positional arguments and of the options of a call with named parameters (named_call in
-    76-camera): None after E-AUFRUF-01, where one has any type and over a raster, where the model stops (any_of)."""
-    parts = named_call(head, node, t, positional, (), optional)
+def named_types(head, node, t, wanted, optional):
+    """The types of the arguments and of the options of a call with named parameters (named_call in 76-camera), which
+    have the types wanted, in their order, and those optional gives each word; none after E-AUFRUF-01. Over a raster
+    the model stops (any_of)."""
+    parts = named_call(head, node, t, len(wanted), (), tuple(optional))
     if parts is None:
-        return None
-    args = [type_of(a, t) for a in parts[0]]
-    options = {word: type_of(value, t) for word, value in parts[1].items()}
-    return None if any_of(head, args + list(options.values()), node, t) else (args, options)
+        return []
+    places = [(want, a, head) for want, a in zip(wanted, parts[0])]
+    places += [(optional[word], value, f'{word} von {head}') for word, value in parts[1].items()]
+    args = [type_of(a, t) for want, a, text in places]
+    any_of(head, args, node, t)
+    for (want, a, text), got in zip(places, args):
+        t.expect(want, got, a, text)
+    return args
 
 
 def named_values(node, env, run):
     """The values of the positional arguments and of the options of such a call, by keyword."""
     args, options = call_parts(node)
-    return [evaluate(a, env, run) for a in args], {word: evaluate(value, env, run) for word, value in options.items()}
+    return arrived(node.items[0].text, node, [evaluate(a, env, run) for a in args]), {word: evaluate(value, env, run) for word, value in options.items()}
 
 
 def f_plus(a, b):

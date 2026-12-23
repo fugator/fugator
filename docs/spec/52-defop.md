@@ -32,17 +32,13 @@ Jeder `defop` auf oberster Ebene definiert einen Namen, der im ganzen Programm g
 ```python
 @dataclass
 class TopLevel(Frame):
-    defined: list = field(default_factory=list)     # one Binding per defop on the top level; its place is the defop
+    defined: list = field(default_factory=list)     # one Binding per defop that names something; its place is the defop
 
 
 def top_level(trees):
     """The names the defops on the top level define, around every tree."""
-    frame = TopLevel([])
-    for tree in trees:
-        if is_call(tree) and tree.items[0].text == 'defop' and defop_parts(tree) is not None:
-            name = tree.items[1]
-            frame.defined.append(Binding(name.text, name.line, tree.path, None))    # its only name, in no vector; the binding stands at the name
-    return (frame,) if frame.defined else ()
+    found = [Binding(node.items[1].text, node.items[1].line, node.path, None) for node in definitions(trees, 'defop')]
+    return (TopLevel([], defined=found),) if found else ()    # its only name, in no vector; the binding stands at the name
 
 
 AROUND.append(top_level)
@@ -140,30 +136,36 @@ def param_parts(params):
     return positional, named
 
 
+DEFOP_FAULTS = []         # functions(defop, facts) -> True where a later chapter finds that it is not written as it must be, which they note (chapter 59)
+
+
 @scanner('defop')
 def scan_defop(node, scope, owner, facts):
+    binding = next((b for frame in scope if isinstance(frame, TopLevel) for b in frame.defined if b.place == node.path), None)
+    if binding is not None:
+        facts.bindings.append(binding)
+        facts.note('defop-names', (node, binding))
     if len(node.path) > 1:
         facts.note('nested-defops', node)
-        return
+        return nameless(node, facts)
     parts = defop_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'defop ist nicht als (defop name [(p Typ) …] -> Typ körper) geschrieben'))
-        return
+        return nameless(node, facts)
     name, params, result, body = parts
-    binding = next(b for frame in scope if isinstance(frame, TopLevel) for b in frame.defined if b.place == node.path)
-    facts.bindings.append(binding)
-    facts.note('defops', (node, binding))
     if options_fault(body) is not None:
         line, text = options_fault(body)
         facts.malformed.append((line, f'defop {name.text}: {text}'))
-        return
+        return nameless(node, facts)
     if param_parts(params) is None:
         facts.malformed.append((node.line, f'die Parameter von {name.text} sind nicht als (p Typ) oder :p (p Typ :default wert) geschrieben'))
-        return
+        return nameless(node, facts)
+    if any(fault(node, facts) for fault in DEFOP_FAULTS):
+        return nameless(node, facts)
+    facts.note('defops', (node, binding))
     if split_options(body) is None:
-        leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
-        return
-    frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params) if not is_keyword(p)], len(params))
+        return unread(node, scope, facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
+    frame = Frame([Binding(p.items[0].text, p.items[0].line, node.path, i) for i, p in enumerate(params) if not is_keyword(p)], len(params))
     facts.bindings.extend(frame.bindings)
     facts.note('defop-bodies', node)
     hidden = Frame(frame.bindings)                       # a default does not see the parameters (DEFOP-39)
@@ -237,6 +239,14 @@ def in_body(defop, places, facts):
 
 ## Der Name und der Aufruf
 
+Ein eigenes Rechenzeichen, ein `defop` mit dem Namen `+`, `-`, `*` oder `/` für einen Typ des Programms, ist kein Name ([[SIGN-02]]). Der Leser gibt ihm einen Namen, den kein Text schreiben kann, sein Zeichen mit den Typen seiner Parameter ([[84-own-signs]]); an der Klammer darin erkennen es die Regeln, die es ausnehmen.
+
+```python
+def is_sign(name):
+    """The name the reader gives an own sign, such as *(Matrix Vektor) (84-own-signs): no word of a text holds a bracket (READ-01)."""
+    return '(' in name
+```
+
 Bevor eine Instanz rechnet, fragt der Operator die späteren Kapitel, ob das Modell anhalten muss ([[DEFOP-02]]); [[53-purity]] zählt dort die Tiefe der Rekursion.
 
 ```python
@@ -275,7 +285,7 @@ CALLING = []              # functions(instance, env) asked before an instance of
 
 ![[DEFOP-27]]
 
-![[DEFOP-28]]
+![[DEFOP-40]]
 
 ## Parameter und `let` im Körper
 
@@ -430,15 +440,14 @@ def called_elsewhere(defop, name, facts, seen=()):
             return f'{own} ruft {name} in Zeile {call.line} in einem anderen Kontext auf'
     uses = {u.path: u for u in facts.uses}
     for call, callee in operator_calls(facts):
-        if lies_in(call.path, defop.path) and defop_parts(callee) is not None and param_parts(defop_parts(callee)[1]) is not None:
-            for param, arg in passed(call, callee):
-                use = uses.get(arg.path)
-                if use is not None and use.binding is not None and use.binding.place == defop.path and use.name == name:
-                    if contexts_between(defop, call, facts):
-                        return f'{own} übergibt {name} in Zeile {call.line} in einem anderen Kontext an {callee.items[1].text}'
-                    rest = called_elsewhere(callee, param, facts, seen + (id(defop),))
-                    if rest is not None:
-                        return f'{own} übergibt {name} in Zeile {call.line} an {callee.items[1].text}, {rest}'
+        for param, arg in passed(call, callee):
+            use = uses.get(arg.path)
+            if use is not None and use.binding is not None and use.binding.place == defop.path and use.name == name:
+                if contexts_between(defop, call, facts):
+                    return f'{own} übergibt {name} in Zeile {call.line} in einem anderen Kontext an {callee.items[1].text}'
+                rest = called_elsewhere(callee, param, facts, seen + (id(defop),))
+                if rest is not None:
+                    return f'{own} übergibt {name} in Zeile {call.line} an {callee.items[1].text}, {rest}'
     return None
 
 
@@ -449,14 +458,13 @@ def hint_at_passing_call(facts):
     fns = {id(fn): fn for fn, owner in facts.notes.get('fns', [])}
     bare = {use.path: defop for use, defop in bare_operator_names(facts)}
     for call, defop in operator_calls(facts):
-        if defop_parts(defop) is None or param_parts(defop_parts(defop)[1]) is None:
-            continue
         for param, arg in passed(call, defop):
             what = (reads_where_it_stands(arg, facts) if id(arg) in fns
                     else reads_at_call(bare[arg.path], facts) if arg.path in bare else None)
             way = called_elsewhere(defop, param, facts) if what is not None else None
-            if way is not None:
+            if way is not None:                          # one hint for the call, also where it passes several (FIND-06)
                 yield Finding('W-HINWEIS-03', call.line, f'die Funktion aus Zeile {arg.line} liest {what} dort, wo sie steht; {way}')
+                break
 ```
 
 ## Die Pipe

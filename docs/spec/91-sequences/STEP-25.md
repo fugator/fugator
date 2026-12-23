@@ -93,13 +93,68 @@ Ein Aufruf zählt mit den Schritten seines Ablaufs ([[STEP-28]]):
 (sequence (repeat (send 1 -> p) (pause)))
 ```
 
+Wo der Prüfer einen Schritt nicht kennt, wo einer falsch geschrieben ist oder ein Loch steht, fehlt kein Warteschritt ([[FIND-03]], [[FIND-12]]):
+
+```fuga finding=E-FORM-03@1
+(sequence (repeat (send 1 -> p) (wait)))
+```
+
+```fuga finding=E-FORM-03@1
+(sequence (repeat (let [_ (wait)] (send 1 -> p))))
+```
+
+```fuga clean open=library
+(sequence (repeat (punkte 1)))
+```
+
+```fuga clean open=holes
+(sequence (repeat (send 1 -> p) _))
+```
+
+Ein Loch kann die Zahl, die Bedingung oder der Ausdruck sein, der noch wartet:
+
+```fuga clean open=holes
+(sequence (repeat (repeat :times _ (wait 0.0))))
+```
+
+```fuga clean open=holes
+(sequence (repeat (when _ (send 1 -> p))))
+```
+
+```fuga clean open=holes
+(sequence (repeat (let [_ _] (if (stay (nothing) :until _ :timeout 0.0) (send 1 -> p) (nothing)))))
+```
+
+Das gilt auch durch einen Zweig, ein `let` und einen Aufruf hindurch, und für den Namen, den eine falsch geschriebene Definition nennt:
+
+```fuga finding=E-FORM-03@2
+(let [n (+ (prev n -1) 1)]
+  (sequence (repeat (if (< n 1) (let [x 1] (wait)) (nothing)))))
+```
+
+```fuga finding=E-FORM-03@1
+(defop pause [] -> Unit (sequence (wait)))
+(sequence (repeat (send 1 -> p) (pause)))
+```
+
+```fuga finding=E-FORM-03@1
+(defop pause)
+(sequence (repeat (send 1 -> p) (pause)))
+```
+
+Was in einer Handlung nicht bekannt ist, macht aus ihr keinen Warteschritt:
+
+```fuga finding=E-ABLAUF-02@1 open=library
+(sequence (repeat (send (punkte 1) -> p)))
+```
+
 ## Modell
 
 ```python
 def surely_waits(node, facts, seen=()):
     """Does a waiting step stand on every way through this step?"""
     what = role(node, facts)
-    if what == 'waits':
+    if what in ('waits', 'unknown'):                     # where the checker cannot say it, nothing is missing (FIND-03, FIND-12)
         return True
     if what == 'lasts':                                  # the steps of its sequence stand in its place (STEP-28)
         place = written(lasting(node, facts))
@@ -108,7 +163,7 @@ def surely_waits(node, facts, seen=()):
         return False
     asked, on = ((), [(s,) for s in node.items[1:]]) if what == 'together' else ways(node, facts)
     through = [any(surely_waits(written_out(s, facts), facts, seen) for s in way) for way in on]
-    return (any(noted(a, 'waiting-steps', facts) for a in asked)
+    return (any(may_wait(a, facts) for a in asked)
             or (any(through) if what == 'together' else all(through)) and passed_through(node))
 
 

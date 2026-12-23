@@ -76,6 +76,12 @@ Ruft ein Operator sich selbst, sieht der Prüfer nur seine anderen Schritte:
 
 Der Hinweis steht einmal, an dem Schritt gleich dahinter.
 
+Von einem Schritt, der falsch geschrieben ist, sagt der Prüfer nicht, dass er nicht endet ([[FIND-12]]):
+
+```fuga finding=E-FORM-03@1
+(sequence (stay 1 :fro 0.05) (stay 2))
+```
+
 ## Modell
 
 ```python
@@ -84,6 +90,6 @@ def behind_the_end(facts):
     for s, steps in sequences(facts):
         for series in [s.items[1:]] + [way for what, node in steps for way in ((ways(node, facts) or ((), ()))[1] if what not in ('waits', 'lasts', None) else ())]:
             for step, following in zip(series, series[1:]):
-                if never_ends(written_out(step, facts), facts):
+                if never_ends(written_out(step, facts), facts, False):
                     yield Finding('W-HINWEIS-27', following.line, f'hierher kommt der Ablauf nie: {text_of(step)} endet nicht')
 ```

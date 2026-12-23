@@ -46,5 +46,6 @@ def along(x, colors):
 @form('gradient-map')
 def eval_gradient_map(node, env, run):
     x, *colors = library_values('gradient-map', node, env, run)
+    one_kind('gradient-map', colors, ('Color',))
     return along(x, colors)
 ```

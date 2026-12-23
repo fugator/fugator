@@ -652,3 +652,13 @@ Zufällige Swaps, die Schritte eines laufenden Ablaufs in ein `together` setzen,
 
 - STEP-50 gilt auch, wenn der Swap den letzten Schritt eines fertigen Ablaufs in ein `together` setzt: Was dahinter kommt, beginnt mit dem ersten Tick nach dem Swap.
 - STEP-10 gilt über einen Swap hinweg: Wann ein Teil eines `together` geendet hat, geht nicht verloren.
+
+## Nachtrag 6, 23.12.2026, 03:11 UTC: was die Regeln über Befunde und die Typen der Ports ändern
+
+Vor diesem Paket kommen drei andere auf `main`: die Typen der Ports (#356), eigene Rechenzeichen (#408) und die Regeln dafür, was der Prüfer meldet, wenn mehreres zutrifft ([[92-findings]], #360). Kein Satz des Pakets ändert sich, und kein Beispiel sagt etwas anderes als vorher, bis auf eines (unten). Der Prüfer liest die Sätze so, wie jene Regeln es von jeder Form verlangen:
+
+- Ein falsch geschriebener Schritt, ein Loch und ein Schritt, den der Prüfer nicht kennt, können jeder Schritt sein ([[FIND-03]], [[FIND-12]]). Neben ihnen meldet er kein `E-ABLAUF-02` und kein `E-ABLAUF-03`, gibt keinen Hinweis und nennt keinen Typ des Ablaufs.
+- Fehlt einem `if`, einem `when` oder einem `repeat` ein Teil, steht ein Schritt darin trotzdem richtig (S3): `(if (wait-for c :timeout 1.0) (send 1 -> p))` ist nur `E-FORM-02`, nicht auch `E-ABLAUF-01`.
+- Passen die Werte zweier Warteschritte nicht zueinander, kommt nur dieser Befund ([[TYPE-25]]). Ein Befund steht an dem Ausdruck, der falsch ist ([[FIND-07]]), bei einem doppelten Namen also am Namen.
+
+**Was offen ist:** P12 sagt, auf einen Port warte man mit `(wait-for (first (port q n)))`. Der Prüfer kennt jetzt den Typ, den `port` liest, und ob `first` Events nimmt, sagt bisher kein entschiedener Satz ([[61-ports]], Kasten `signatures`). Das Modell hält dort an, also auch an diesem Beispiel zu S12. Warten kann man auf das Event trotzdem, mit `(wait-for (> (count (port q n)) 0))`; nur seinen Inhalt gibt das nicht.

@@ -60,3 +60,13 @@ Die Angaben stehen in beliebiger Folge:
 (let [n (+ (prev n -1) 1)]
   (sequence (stay 1 :step a :until (= n 9) :for 0.05) (stay 2)))
 ```
+
+Die Ausdrücke in einem falsch geschriebenen Schritt prüft der Prüfer trotzdem, jeden für sich ([[FIND-09]]):
+
+```fuga finding=E-FORM-03@1,E-TYP-09@1
+(sequence (wait (+ 1 true) 2.0))
+```
+
+```fuga finding=E-FORM-03@1,E-TYP-09@1
+(sequence (repeat :times (+ 1 true)))
+```

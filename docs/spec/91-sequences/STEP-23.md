@@ -65,6 +65,18 @@ Stehen mehrere Zustände in einer Handlung, bleibt es ein Hinweis:
 (sequence (send (+ (let [a (+ (prev a 0) 1)] a) (let [b (+ (prev b 0) 1)] b)) -> p))
 ```
 
+Endet ein Schritt mit etwas, das der Prüfer nicht kennt, kann er ein Schritt sein, der dauert ([[STEP-27]]), und es gibt keinen Hinweis ([[FIND-03]]):
+
+```fuga clean open=library
+(sequence (let [h (+ (prev h 0) 1)] (punkte h)))
+```
+
+Einem `if` fehlt ein Teil, und der erste kann die Bedingung sein:
+
+```fuga finding=E-FORM-02@1
+(sequence (if (= (let [h (+ (prev h 0) 1)] h) 1) (wait 1.0)))
+```
+
 ## Modell
 
 ```python

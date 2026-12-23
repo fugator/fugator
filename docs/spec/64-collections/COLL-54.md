@@ -52,7 +52,7 @@ def lengths_differ(facts):
             continue
         lengths = [fixed_length(c, facts) for name, c in pairs]
         if None in lengths:
-            open_question('NR-54', f'die Länge einer Sammlung des for-each in Zeile {node.line}')
-        if len(set(lengths)) > 1:
+            leave_open(facts, 'NR-54', f'die Länge einer Sammlung des for-each in Zeile {node.line}')
+        elif len(set(lengths)) > 1:
             yield Finding('W-HINWEIS-05', node.line, f'die Sammlungen haben die Längen {lengths}; ohne :wrap läuft der for-each bis zur kürzesten')
 ```

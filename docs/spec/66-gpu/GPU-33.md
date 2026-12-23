@@ -71,6 +71,12 @@ Ebenso `Unit`, das im Pool auf der CPU stehen darf wie in jedem Typ ([[EFFECT-04
 (count (pool Bool :capacity 2))
 ```
 
+Steht der Pool in einer Form, die nicht so geschrieben ist, hat sie ihren Befund ([[PREV-01]]), und der Pool ohne Typ und ohne `:capacity` hat seinen ([[FIND-09]]):
+
+```fuga finding=E-AUFRUF-01@1,E-ZUSTAND-02@1,W-ZUSTAND-03@1
+(prev (pool ))
+```
+
 ## Modell
 
 ```python
@@ -81,7 +87,7 @@ def id_on_the_gpu(facts):
     t = typing(facts)
     for node in facts.notes.get('operations', []):
         if node.items[0].text == 'pool' and kinds_of(node, facts) == {'gpu-pool'}:
-            whole = resolved(t.types[node.path])
+            whole = resolved(t.types.get(node.path, ANY))                           # in a form not written so it has no type
             element = resolved(whole.args[0]) if whole.name == 'Pool' else None     # type_pool gives a Pool or ANY
             if element in (ID, UNIT_TYPE) or field_typed(element, UNIT_TYPE, t, ()):
                 leave_open(facts, 'texel-types', f'ein Pool aus {show_type(element)} auf der GPU in Zeile {node.line}')

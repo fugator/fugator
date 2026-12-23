@@ -51,6 +51,12 @@ Ohne Frist gibt es nichts zu fragen:
   (sequence (if (wait-for (= n 6)) (send 1 -> p) (send 0 -> p))))
 ```
 
+Wo `c` ein Loch ist oder der Prüfer es nicht kennt, kann `x` von jedem Typ sein ([[FIND-03]]):
+
+```fuga clean open=holes
+(sequence (let [x (wait-for _)] (send (+ x 1) -> p)))
+```
+
 ## Modell
 
 ```python
@@ -62,13 +68,13 @@ def answer_type(until, waited, options, t):
         whole = seen(waited, t)
         some = isinstance(whole, Con) and whole.name == OPTION
         if not some:
-            t.expect(BOOL, waited, until.line, 'worauf ein Schritt wartet')
+            t.expect(BOOL, waited, until, 'worauf ein Schritt wartet')
         if ':for' in options:                            # STEP-39
             unify(out, UNIT_TYPE, t.trail)
         elif ':timeout' in options:
             unify(out, waited, t.trail)
         else:
-            unify(out, whole.args[0] if some else UNIT_TYPE, t.trail)
+            unify(out, whole.args[0] if some else ANY if whole == ANY else UNIT_TYPE, t.trail)
     t.known(waited, check)
     return out
 

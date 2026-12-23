@@ -26,6 +26,14 @@ Aus dem Bau des Pakets ([[ADR-0134]], Nachtrag 2), zu S6 und S14. In einem Körp
 (sequence (stay 1 :until (Some 3)) (stay 2))
 ```
 
+Der Befund steht an dem Ausdruck, der den Wert gibt ([[TYPE-28]]):
+
+```fuga finding=E-TYP-08@2
+(sequence (let [a 1]
+            a)
+          (wait 0.05))
+```
+
 ```fuga clean value=1,2,2
 (sequence (let [_ (stay 1 :until (Some 3))] (stay 2)))
 ```

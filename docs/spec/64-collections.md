@@ -83,10 +83,9 @@ def written_as_type(node, scope, owner, facts):
 def scan_operation(node, scope, owner, facts):
     head = node.items[0].text
     parts = call_parts(node)
-    if parts is None:
-        return                                           # E-AUFRUF-01 (DEFOP-34): nothing under it is read
-    args, options = parts
-    facts.note('operations', node)
+    args, options = parts or ([a for a in node.items[1:] if not is_keyword(a)], {})    # None is E-AUFRUF-01 (take)
+    if parts is not None:
+        facts.note('operations', node)
     facts.notes.setdefault('delegates', []).extend(args[i].path for i in OPERATIONS[head][2] if i < len(args))
     if ':init' in options:
         facts.note('delegates', options[':init'].path)
@@ -100,6 +99,7 @@ def scan_operation(node, scope, owner, facts):
 
 for head in OPERATIONS:
     SCANNERS[head] = scan_operation
+ALWAYS.update({'count': INT, 'any': BOOL, 'all': BOOL, 'range': list_type(INT)})    # what a call gives whatever its arguments are
 
 
 def scan_vector(node, scope, owner, facts):
@@ -109,7 +109,10 @@ def scan_vector(node, scope, owner, facts):
 
 
 def call(f, args, run, node):
-    """Call a delegate: a fn or a defop takes the arguments like a call of its name."""
+    """Call a delegate: a fn or a defop takes the arguments like a call of its name. A value on the GPU, whose type the
+    checker does not know, is none (box raster-signatures in 67-rasters)."""
+    if not callable(f):
+        not_modelled('raster-signatures', f'{show_value(f)} als Delegate in Zeile {node.line}')
     return f(list(args), run, node)
 
 
@@ -118,51 +121,78 @@ def elements(collection, node):
     return [v for i, v in members(collection, node)]
 ```
 
+Einen Wert auf der GPU und `p` im Delegate von `generate` sieht der Prüfer an der Stelle eines Delegates nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+
+```fuga clean open=raster-signatures
+(fold 0 [1 2] (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
+```fuga clean open=raster-signatures
+(generate (vox 2 1 1) (fn [p] (iterate 0 3 p)))
+```
+
 Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[ADR-0063]], T4): ein Element hat einen Typ in einer Liste ([[COLL-05]]), `range` und `bounded` nehmen ein `Int` ([[COLL-10]], [[COLL-12]]), ein Pool trägt den Typ an seinem Kopf und Werte fester Größe, ohne Sammlung und ohne Funktion, auch nicht im Feld eines Records oder im Payload eines Enums ([[COLL-14]], [[COLL-15]]); Texel-Typen sind Zahlen und Enums ohne Payload ([[RASTER-31]]), und an einem anderen Typ als Zahlen, `Bool`, `Id`, `Unit`, Enums ohne Payload und Records daraus hält das Modell dort an (Kasten `texel-types`); `append` hängt eine Sammlung desselben Elementtyps an ([[COLL-22]], [[COLL-27]]), ein Delegate ist eine Funktion mit den Typen, die sein Operator ihm gibt, und `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `any` und `all` über `Bool` ([[COLL-50]]). Passt ein Aufruf nicht zur Tabelle, ist es `E-AUFRUF-01` ([[DEFOP-34]]), außer wo [[COLL-42]], [[COLL-46]] und [[COLL-48]] einen anderen Code nennen.
 
 ```python
 def element_type(collection, node, t):
     """The element type of a collection, once its type is known (N23)."""
-    return element_of(collection, node, t, t.var(node.line))
+    return element_of(collection, node, t, t.var(node.line, left=WAITS))
+
+
+def same_collection(collection, node, t):
+    """What an operation gives that has the type of its collection; any type where that is none (TYPE-30)."""
+    out = t.var(node.line, left=WAITS)
+    t.soon(lambda: t.becomes(collection if collection_kind_of(collection, t) else ANY, out, node),
+           lambda: collection_kind_of(collection, t) is not None)
+    return out
+
+
+def argument(node, k):
+    """The k-th argument of a call, from 0."""
+    return node.items[k + 1]
+
+
+def expect_option(want, options, word, node, t):
+    """The value of an option of a call, where it names it, has this type."""
+    if word in options:
+        t.expect(want, options[word], call_parts(node)[1][word], word)
+
+
+WORDED = (':domain', ':overflow')      # options that take a word (COLL-14), which has no type
 
 
 def take(node, t, words=()):
     """Type the arguments and the options of a call of an operation, checked against its table: what does not fit is
-    E-AUFRUF-01 (DEFOP-34), except where COLL-42, COLL-46 and COLL-49 name another code; None where the call is not read."""
+    E-AUFRUF-01 (DEFOP-34), except where COLL-42, COLL-46 and COLL-49 name another code. None where it does not fit; then
+    each argument is looked at for itself (FIND-16)."""
     head = node.items[0].text
     parts = call_parts(node)
-    if parts is None:
-        t.report('E-AUFRUF-01', node.line, f'{head} mit einer Angabe ohne Wert oder zweimal')
-        return None
-    args, options = parts
     count, known, _ = OPERATIONS[head]
-    if with_delegate(node):                              # E-SAMMLUNG-07 (COLL-46); the delegate is no argument
-        if any(w not in known for w in options):
-            t.report('E-AUFRUF-01', node.line, f'{head} passt nicht zu seinen Parametern')
+    args, options = parts or ((), {})
+    more = head in AGGREGATES and len(args) == count + 1  # perhaps a delegate (delegate_by_type)
+    wrong = ('mit einer Angabe ohne Wert oder zweimal' if parts is None else
+             next((f'braucht {word}' for word in words if word not in options), None) or
+             ('passt nicht zu seinen Parametern' if any(w not in known for w in options)
+              or count is not None and len(args) != count and not more else None))
+    if wrong is not None:
+        t.miscalled(node, f'{head} {wrong}')
+    if wrong is not None or more:
+        each_alone([a for a in node.items[1:] if not is_keyword(a) and not written_type_arg(a, t)], t)
+        if more and not with_delegate(node):             # with a fn or a name bound to one COLL-46 has said it
+            delegate_by_type(t.types[args[-1].path], node, t)
         return None
-    if head in AGGREGATES and len(args) == count + 1:
-        delegate_by_type(type_of(args[-1], t), node, t)
-        args = args[:-1]
-    for word in words:
-        if word not in options:
-            t.report('E-AUFRUF-01', node.line, f'{head} braucht {word}')
-    typed = [None if written_type_arg(a, t) else type_of(a, t) for a in args]
-    given = {w: type_of(v, t) for w, v in options.items() if not is_keyword(v)}
-    if count is not None and len(args) != count or any(w not in known for w in options):
-        t.report('E-AUFRUF-01', node.line, f'{head} passt nicht zu seinen Parametern')
-        t.give_up(*[x for x in typed[count:] if x is not None], *[x for w, x in given.items() if w not in known])
-    return (typed[:count] + [None] * (count - len(typed)) if count else typed), given    # what is too many is typed, then left
+    return [None if written_type_arg(a, t) else type_of(a, t) for a in args], {w: type_of(v, t) for w, v in options.items() if w not in WORDED or not is_keyword(v)}
 
 
 def delegate_by_type(got, node, t):
     """An aggregate with one argument after its collection: is it a function, a name bound to one or a function
-    parameter, it is a delegate, E-SAMMLUNG-07 (COLL-47); else E-AUFRUF-01 (DEFOP-34)."""
+    parameter, it is a delegate, E-SAMMLUNG-07 (COLL-47); else E-AUFRUF-01 (DEFOP-34). A number is none, Int or Float."""
     def check():
-        if seen(got, t).name == 'Fn':
+        if getattr(seen(got, t), 'name', None) == 'Fn':
             t.report('E-SAMMLUNG-07', node.line, f'{node.items[0].text} nimmt genau eine Sammlung und keinen Delegate; for-each davor')
         else:
-            t.report('E-AUFRUF-01', node.line, f'{node.items[0].text} passt nicht zu seinen Parametern')
-    t.known(got, check)
+            t.miscalled(node, f'{node.items[0].text} passt nicht zu seinen Parametern')
+    t.soon(check, lambda: not isinstance(seen(got, t), Var) or seen(got, t).number)
 
 
 def written_type_arg(node, t):
@@ -180,56 +210,58 @@ def type_operation(node, t):
         return type_pool(node, t)
     got = take(node, t)
     if got is None:
-        return ANY
+        return ALWAYS.get(head, ANY)                                  # TYPE-30
     args, options = got
     if head == 'list':
         return items_type(args, node, t)
+    args = [ANY if a is None else a for a in args]                    # what is missing is E-AUFRUF-01 (take)
     if head == 'range':
-        t.expect(INT, args[0] or ANY, node.line, 'range')
-        t.expect(INT, options.get(':max', INT), node.line, ':max')
+        t.expect(INT, args[0], argument(node, 0), 'range')
+        expect_option(INT, options, ':max', node, t)
         return list_type(INT)
     if head == 'bounded':
-        t.expect(INT, args[1] or ANY, node.line, 'die Grenze von bounded')
-        t.expect(list_type(t.var(node.line)), args[0] or ANY, node.line, 'bounded')
-        return args[0] or ANY
+        t.expect(INT, args[1], argument(node, 1), 'die Grenze von bounded')
+        t.expect(list_type(t.var(node.line)), args[0], argument(node, 0), 'bounded')
+        return same_collection(args[0], node, t)
     if head == 'append':
         return type_append(args, node, t)
     if head in ('filter', 'fold'):
-        xs = args[0] if head == 'filter' else args[1]
-        e = element_type(xs or ANY, node, t)
+        k = 0 if head == 'filter' else 1
+        e = element_type(args[k], argument(node, k), t)
         if head == 'filter':
-            t.expect(fn_type([e], BOOL), args[1] or ANY, node.line, 'der Delegate von filter')
-            return xs or ANY
-        t.expect(fn_type([args[0], e], args[0]), args[2] or ANY, node.line, 'der Delegate von fold')
+            t.expect(fn_type([e], BOOL), args[1], argument(node, 1), 'der Delegate von filter')
+            return same_collection(args[0], node, t)
+        t.expect(fn_type([args[0], e], args[0]), args[2], argument(node, 2), 'der Delegate von fold')
         return args[0]
     if head in ('iterate', 'iterate-all'):
-        t.expect(INT, args[1] or ANY, node.line, f'die Schrittzahl von {head}')
-        t.expect(fn_type([args[0], INT], args[0]), args[2] or ANY, node.line, f'der Delegate von {head}')
-        t.expect(INT, options.get(':max', INT), node.line, ':max')
+        t.expect(INT, args[1], argument(node, 1), f'die Schrittzahl von {head}')
+        t.expect(fn_type([args[0], INT], args[0]), args[2], argument(node, 2), f'der Delegate von {head}')
+        expect_option(INT, options, ':max', node, t)
         return list_type(args[0]) if head == 'iterate-all' else args[0]
     if head == 'iterate-until':
-        t.expect(fn_type([args[0], INT], args[0]), args[1] or ANY, node.line, 'der Schritt von iterate-until')
-        t.expect(fn_type([args[0]], BOOL), args[2] or ANY, node.line, 'die Bedingung von iterate-until')
-        t.expect(INT, options.get(':max', INT), node.line, ':max')
+        t.expect(fn_type([args[0], INT], args[0]), args[1], argument(node, 1), 'der Schritt von iterate-until')
+        t.expect(fn_type([args[0]], BOOL), args[2], argument(node, 2), 'die Bedingung von iterate-until')
+        expect_option(INT, options, ':max', node, t)
         return args[0]
-    e = element_type(args[0] or ANY, node, t)                         # the aggregates
+    e = element_type(args[0], argument(node, 0), t)            # the aggregates
     if head == 'count':
         return INT
     if head in ('any', 'all'):
-        t.expect(BOOL, e, node.line, head)
+        t.expect(BOOL, e, argument(node, 0), head)
         return BOOL
-    t.expect(t.var(node.line, number=True), e, node.line, head)
-    t.expect(e, options.get(':else', e), node.line, ':else')
-    return e
+    fits = t.expect(t.var(node.line, number=True), e, argument(node, 0), head)
+    expect_option(e, options, ':else', node, t)
+    return e if fits else ANY                                         # TYPE-30
 
 
 def items_type(args, node, t):
     """A list written out: its elements have one type (COLL-05), and a function is no element (FN-27)."""
-    e, items = t.var(node.line), node.items[1:] if node.open == '(' else node.items
+    items = node.items[1:] if node.open == '(' else node.items
+    e = t.var(node.line, left=None if items else 'empty')
     t.unknown_beside(items, node.line, 'die Elemente der Liste')
     for a, item in zip(args, items):
-        t.expect(e, a, item.line, 'ein Element der Liste')
-    no_function(list_type(e), node, t, 'E-FUNKTION-02', 'hat eine Funktion als Element')
+        if t.expect(e, a, item, 'ein Element der Liste'):
+            no_function(a, item, t, 'E-FUNKTION-02', e)
     return list_type(e)
 
 
@@ -239,27 +271,28 @@ TYPERS['['] = lambda node, t: items_type([type_of(item, t) for item in node.item
 def type_append(args, node, t):
     """append: a collection to a list or a pool, both of one element type (COLL-22, COLL-24, COLL-27)."""
     xs, ys = args
-    e = element_type(xs or ANY, node, t)
-    t.expect(e, element_type(ys or ANY, node, t), node.line, 'die Elemente von append')
-    return xs or ANY
+    e = element_type(xs, argument(node, 0), t)
+    t.expect(e, element_type(ys, argument(node, 1), t), argument(node, 1), 'die Elemente von append')
+    return same_collection(xs, node, t)
 
 
 def type_pool(node, t):
     """pool: its type first, :capacity an Int, :init a function of the place (COLL-14); it carries values of a fixed size (COLL-15)."""
-    got = take(node, t, (':capacity',))
-    if got is None or len(node.items) < 2:
-        return ANY                                        # E-AUFRUF-01 (take)
-    args, options = got
-    if not written_type_arg(node.items[1], t):
-        t.report('E-TYP-03', node.line, 'am Kopf des Pools steht kein Typ')
-        return ANY
-    e = type_from(node.items[1], t)
-    fixed_size(e, node, t)
-    t.expect(INT, options.get(':capacity', INT), node.line, ':capacity')
-    t.expect(fn_type([INT], e), options.get(':init', fn_type([INT], e)), node.line, ':init')
-    overflow = call_parts(node)[1].get(':overflow')
-    if overflow is not None and text_of(overflow) != ':ring':
-        leave_open(t.facts, 'library', f':overflow {text_of(overflow)} in Zeile {node.line}')    # T4: which keywords, the library says
+    got, e = take(node, t, (':capacity',)), ANY
+    if len(node.items) > 1 and written_type_arg(node.items[1], t):
+        e = type_from(node.items[1], t)
+        fixed_size(e, node.items[1], t)
+    elif got is not None:
+        t.report('E-TYP-03', node.items[1].line, 'am Kopf des Pools steht kein Typ')
+    if got is None:
+        return Con('Pool', (e,))                          # E-AUFRUF-01 (take), which says nothing against its type (TYPE-30)
+    options = got[1]
+    expect_option(INT, options, ':capacity', node, t)
+    expect_option(fn_type([INT], e), options, ':init', node, t)
+    for option, words in ((':domain', (':cpu', ':gpu')), (':overflow', (':ring',))):             # T4: which keywords, the library says
+        given = call_parts(node)[1].get(option)
+        if given is not None and text_of(given) not in words:
+            leave_open(t.facts, 'library', f'{option} {text_of(given)} in Zeile {node.line}')
     return Con('Pool', (e,))
 ```
 
@@ -268,6 +301,13 @@ Ein `pool` ohne Typ und ohne `:capacity` passt nicht zu seinen Parametern (E-AUF
 ```pycon
 >>> [(f.code, f.line) for f in typed_findings(gather(read('(pool)')), 'E-AUFRUF-01')]
 [('E-AUFRUF-01', 1)]
+```
+
+Hinter `:domain` und `:overflow` steht ein Schlüsselwort; steht dort ein anderer Ausdruck, prüft der Prüfer ihn wie jeden:
+
+```pycon
+>>> [(f.code, f.line) for f in typed_findings(gather(read('(pool Int :capacity 2 :domain (+ 1 true))')), 'E-TYP-09')]
+[('E-TYP-09', 1)]
 ```
 
 Ebenso ohne `:capacity`; der Typ am Kopf wird trotzdem gelesen, und eine Liste hat keine feste Größe ([[COLL-15]]):
@@ -295,17 +335,31 @@ Ein Argument zu viel passt nicht zu den Parametern; was es enthält, liest der P
 ([('E-AUFRUF-01', 1)], ['library: Name y in Zeile 1'])
 ```
 
-Nach `E-AUFRUF-01` legt ein Argument oder eine Angabe zu viel keinen Typ mehr fest; die Argumente an ihrer Stelle prüft der Prüfer weiter:
+Nach `E-AUFRUF-01` legt ein Argument oder eine Angabe zu viel keinen Typ mehr fest ([[FIND-13]]), und kein Argument prüft der Prüfer gegen seinen Parameter ([[FIND-16]]):
 
 ```fuga finding=E-AUFRUF-01@1
 (range 3 [])
+```
+
+Ebenso ein Aufruf, an dem noch alles fehlt; an `iterate-until` fehlt daneben `:max` ([[COLL-42]]):
+
+```fuga finding=E-AUFRUF-01@1
+(fold )
+```
+
+```fuga finding=E-AUFRUF-01@1
+(iterate-all )
+```
+
+```fuga finding=E-AUFRUF-01@1,E-SCHLEIFE-01@1
+(iterate-until )
 ```
 
 ```fuga finding=E-AUFRUF-01@1
 (range 3 :foo [])
 ```
 
-```fuga finding=E-AUFRUF-01@1,E-TYP-09@1
+```fuga finding=E-AUFRUF-01@1
 (range 2.5 [])
 ```
 
@@ -329,6 +383,20 @@ Nach `E-AUFRUF-01` legt ein Argument oder eine Angabe zu viel keinen Typ mehr fe
 
 ```fuga finding=E-TYP-09@1
 (mean [1.0 2.0] :else true)
+```
+
+Ein Keyword ist an diesen Angaben ein Wert wie jeder andere ([[TYPE-19]]), ebenso an `:capacity` und `:init`; ein Wort nehmen nur `:domain` und `:overflow`:
+
+```fuga finding=E-TYP-09@1
+(iterate 1 3 (fn [s i] 2) :max :m)
+```
+
+```fuga finding=E-TYP-09@1
+(mean [1.0 2.0] :else :m)
+```
+
+```fuga finding=E-TYP-09@1
+(count (pool Int :capacity 3 :domain :cpu :init :m))
 ```
 
 ![[COLL-01]]
@@ -376,28 +444,37 @@ Zeigen beide Zweige eines `if` eine Liste, ist das Ziel eines `append` eine List
   (count (append (if true [1] [2]) [n])))
 ```
 
+An einem Namen folgt der Prüfer nur einem `let`. Heißt eine Methode in einer Instanz `let`, binden ihre Parameter nichts an einen Ausdruck; das Interface kennt hier nur die Bibliothek:
+
+```fuga clean open=library
+(instance Lerp Ton (let [a b w] (< w )))
+```
+
 ```python
 def bound_expression(node, facts):
     """The expression a let binds to the name at this node; None where a let does not bind it."""
     for use in facts.uses:
         if use.path == node.path and use.binding is not None:
-            owner = node_at(facts, use.binding.place)
-            if is_call(owner) and owner.items[0].text == 'let':
-                return let_parts(owner)[1][use.binding.index]
+            if bound_by_let(use.binding, facts):
+                return let_parts(node_at(facts, use.binding.place))[1][use.binding.index]
     return None
 
 
 def built_in(node, facts):
-    """The operation a call calls, where no binding hides its name; None for anything else."""
-    if is_call(node) and not bound_here(node.items[0], facts):
+    """The operation a call calls, where no binding hides its name; None for anything else, also for a form that is not
+    written as it must be and where the checker does not look (unchecked)."""
+    if is_call(node) and not bound_here(node.items[0], facts) and not unchecked(node, facts, node.items[0].text in SCANNERS):
         return node.items[0].text
     return None
 
 
 def kinds_of(node, facts, seen=()):
-    """The kinds a collection here may have, 'list', 'seq', 'pool' or 'gpu-pool', as far as the text shows them; None where it does not."""
+    """The kinds a collection here may have, 'list', 'seq', 'pool' or 'gpu-pool', as far as the text shows them; None where it
+    does not, and nothing at a form that is like a hole (FIND-12)."""
     if node.path in seen:
         return {None}
+    if unchecked(node, facts):
+        return set()
     seen += (node.path,)
     if isinstance(node, Seq) and node.open == '[':
         return {'list'}
@@ -546,16 +623,11 @@ An einem Parameter zeigt erst der Typ, was für eine Sammlung es ist ([[NR-89]])
   (for-each [i (range 2)] (prev i 0)))
 ```
 
-Ein `if`, dessen Zweige einen Pool und eine Liste geben, ist `E-TYP-09`: Die Zweige bekommen ihren Typ mit dem Ausdruck ([[TYPE-04]]). Ob die Länge beim Übersetzen feststeht, sieht der Prüfer auch hier nicht, und [[COLL-57]] hält an [[NR-54]] an; beides zeigt die Sitzung:
+Ein `if`, dessen Zweige einen Pool und eine Liste geben, ist `E-TYP-09`: Die Zweige bekommen ihren Typ mit dem Ausdruck ([[TYPE-04]]). Ob die Länge beim Übersetzen feststeht, sieht der Prüfer auch hier nicht, und [[COLL-57]] hält zugleich an [[NR-54]] an:
 
-```pycon
->>> facts = gather(read('''(let [t (+ (prev t -1) 1)]
-...   (for-each [x (if (< t 1) (append (pool Int :capacity 2 :domain :cpu) [5]) [5 6])] (prev x 0)))'''))
->>> [(f.code, f.line) for f in typed_findings(facts, 'E-TYP-09')]
-[('E-TYP-09', 2)]
->>> list(RULES['COLL-57'](facts))
-Traceback (most recent call last):
-Unspecified: NR-54: die Länge der Sammlung des for-each in Zeile 2
+```fuga finding=E-TYP-09@2 open=NR-54
+(let [t (+ (prev t -1) 1)]
+  (for-each [x (if (< t 1) (append (pool Int :capacity 2 :domain :cpu) [5]) [5 6])] (prev x 0)))
 ```
 
 Ein `for-each`, dessen Körper den Typ `Unit` hat, hat ihn selbst ([[EFFECT-05]]) und ist keine Sammlung. Ein `for-each` über ihn läuft über keine Sammlung, und was dann gilt, sagen die Typen ([[EACH-05]]); hier sähe der Prüfer sonst einen `:key` über einer `Seq`:
@@ -718,32 +790,15 @@ Eine Zahl ohne Punkt an der Stelle von `:else` ist ein `Float`, wo die Elemente 
 
 ![[NR-54]]
 
-Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, also ein `prev` im Körper auf einen Namen, den der `for-each` oder sein Körper bindet, ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein `prev` über einem Ausdruck ohne Namen ist eine Zelle am Ort des `prev` ([[PREV-02]]), also im Körper; ein `prev` auf einen Namen von außerhalb liest dessen Zelle, wie im `fn` ([[FN-02]]). Ob ein Operator Zustand hat und ob er an der Stelle seines Aufrufs liest, leitet der Prüfer ab ([[DEFOP-19]], [[DEFOP-17]]); ein Aufruf eines Operators, der dort liest, zählt wie `(entered?)` an der Stelle des Aufrufs. Liest `(entered?)` das Bit des Elements selbst, direkt oder über einen solchen Aufruf, hat der Körper Zustand ([[EACH-39]]); ein Operator, der so liest, hat Zustand ([[DEFOP-19]]).
+Was im Körper eines `for-each` Zustand hat, sagt [[ADR-0042]] Z1: eine Zelle, also ein `prev` im Körper auf einen Namen, den der `for-each` oder sein Körper bindet, ein `every-when`, `(entered?)` in einem eigenen Zweig und ein Operator mit Zustand. Ein `prev` über einem Ausdruck ohne Namen ist eine Zelle am Ort des `prev` ([[PREV-02]]), also im Körper; ein `prev` auf einen Namen von außerhalb liest dessen Zelle, wie im `fn` ([[FN-02]]). Ob ein Operator Zustand hat und ob er an der Stelle seines Aufrufs liest, leitet der Prüfer ab ([[DEFOP-19]], [[DEFOP-17]]); ein Aufruf eines Operators, der dort liest, zählt wie `(entered?)` an der Stelle des Aufrufs. Liest `(entered?)` das Bit des Elements selbst, direkt oder über einen solchen Aufruf, hat der Körper Zustand ([[EACH-39]]); ein Operator, der so liest, hat Zustand ([[DEFOP-19]]). Die Stellen sammelt [[48-for-each]] (`state_in`).
 
 ```python
 STANDING = []             # functions(node, facts): does something stand per element in the body of this for-each? (chapter 71)
 
 
-def own_cell(p, node):
-    """A prev over an expression without a name, or on a name bound in this node, makes a cell of its own, as in a fn (FN-02)."""
-    return p.target is None or (p.target.binding is not None and lies_in(p.target.binding.place, node.path))
-
-
 def has_state(node, facts):
     """Does a cell arise in the body of this for-each?"""
-    body = each_parts(node)[2]
-    for p in facts.notes.get('prevs', []):
-        if any(lies_in(p.place, b.path) for b in body) and own_cell(p, node):
-            return True
-    if any(lies_in(n.path, b.path) for n in facts.notes.get('every-whens', []) for b in body):
-        return True
-    if any(lies_in(n.path, b.path) for n, what in library_cells(facts) for b in body):
-        return True
-    calls = [(call_, cell, read) for call_, cell, read in derived(facts) if any(lies_in(call_.path, b.path) for b in body)]
-    if any(cell is not None for call_, cell, read in calls):
-        return True
-    reading = facts.notes.get('entered', []) + [call_ for call_, cell, read in calls if read is not None]
-    return any(lies_in(e.path, b.path) for e in reading for b in body)     # the bit of a branch, or of an element (EACH-39)
+    return any(state_in(node, facts))
 ```
 
 Ein Operator, der an der Stelle seines Aufrufs liest, zählt wie `(entered?)` dort. In einem eigenen Zweig des Körpers ist sein Bit Zustand, und `:key` hat etwas, das je Element stehen bleibt ([[COLL-56]]):

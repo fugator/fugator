@@ -38,9 +38,20 @@ Gerechnet wird `c` in diesem Tick trotzdem: Ein Zähler in `c` steht in Tick 0 b
   (send 1 -> p))
 ```
 
-Auf ein Event wartet man mit `(fired? t)` oder mit `(first (port q n))`; `first` gibt eine `Option` ([[COLL-19]]). Hier meldet `a` in seinem Tick 2 den Schlag, und `main` liest ihn in Tick 3:
+Auf einen Trigger wartet man mit `(fired? t)`, auf ein Event eines Ports mit `count`. Hier meldet `a` in seinem Tick 2 den Schlag, und `main` liest ihn in Tick 3:
 
-```fuga clean effects=-,-,-,3->p,-
+```fuga clean effects=-,-,-,1->p,-
+(defisland a :tick 60 :out [(schlag (Events Int))]
+  (let [k (+ (prev k 0) 1)]
+    (when (= k 3) (send k -> schlag))))
+(sequence
+  (wait-for (> (count (port a schlag)) 0))
+  (send 1 -> p))
+```
+
+Den Inhalt des Events gäbe `(first (port q n))` (P12), denn `first` gibt eine `Option`. Ob es Events nimmt, ist noch nicht entschieden, und das Modell hält daran an ([[61-ports]], Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures
 (defisland a :tick 60 :out [(schlag (Events Int))]
   (let [k (+ (prev k 0) 1)]
     (when (= k 3) (send k -> schlag))))

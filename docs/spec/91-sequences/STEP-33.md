@@ -36,6 +36,24 @@ Auch in verschiedenen Zweigen darf er nur einmal stehen, in einem anderen Ablauf
 (do (sequence (wait 1.0 :step a)) (sequence (wait-for true :step a)))
 ```
 
+Auch in einem `if` oder `repeat`, dem ein Teil fehlt, zählt er einmal ([[STEP-03]]):
+
+```fuga finding=E-FORM-02@1
+(sequence (if (< 1 2) (wait 1.0 :step a)))
+```
+
+```fuga finding=E-FORM-03@1
+(sequence (repeat :until 3 (wait 1.0 :step a)))
+```
+
+Der Befund steht in der Zeile des Namens ([[FIND-07]]):
+
+```fuga finding=E-NAME-02@3
+(sequence (wait 1.0 :step a)
+          (wait 1.0
+            :step a))
+```
+
 Der Name ist kein Ausdruck: Er verweist auf nichts und verdeckt nichts.
 
 ```fuga clean effects=5->p,-,5->p
@@ -58,6 +76,6 @@ def step_named_twice(facts):
         for what, node in steps:
             if what == 'waits' and step_name(node):
                 if step_name(node) in names:
-                    yield Finding('E-NAME-02', node.line, f'zwei Schritte des Ablaufs heißen {step_name(node)}')
+                    yield Finding('E-NAME-02', waiting_parts(node)[1][':step'].line, f'zwei Schritte des Ablaufs heißen {step_name(node)}')
                 names.append(step_name(node))
 ```

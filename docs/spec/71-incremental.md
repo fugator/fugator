@@ -7,6 +7,7 @@ needs:
   - "[[30-names]]"
   - "[[61-ports]]"
   - "[[62-effects]]"
+  - "[[63-transitions]]"
   - "[[64-collections]]"
   - "[[65-stored]]"
   - "[[66-gpu]]"
@@ -52,6 +53,12 @@ class Seen:
     where: str
     letters: dict = field(default_factory=dict)
     anchor: tuple = None      # (tick, inputs, whether an input changed and came back since then, INCR-08)
+
+
+@functools.lru_cache(maxsize=1024)
+def small_form(trees, path):
+    """Is the form at this place small, since its work on the GPU is fixed (INCR-15)?"""
+    return not not_small(node_at(trees, path), facts_of(trees))
 
 
 class Report:
@@ -159,6 +166,8 @@ class Report:
         """A form that runs over a collection or builds a list, or a list literal; a list literal written directly in
         another is one expression with it (INCR-06)."""
         def watched(node, env, run):
+            if is_call(node) and small_form(self.trees, written(node.path)):
+                return evaluate_form(node, env, run)
             outer = self.frames[-1] if self.frames and self.frames[-1] != 'quiet' else None
             if node.open == '[' and outer is not None and outer.open == '[' and outer.path == node.path[:-1]:
                 return evaluate_form(node, env, run)
@@ -381,6 +390,20 @@ L S  [3]
 
 ![[INCR-31]]
 
+![[INCR-35]]
+
+![[NR-130]]
+
+![[INCR-36]]
+
+![[INCR-37]]
+
+![[INCR-38]]
+
+![[INCR-39]]
+
+![[NR-131]]
+
 ## Was das Modell noch nicht enthält
 
 > [!missing] memory
@@ -389,40 +412,74 @@ L S  [3]
 > [!missing] small-instances
 > „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt, und daran, wo der Körper läuft. Das Modell leitet „klein“ je Definition ab. Wo es fragt, ob der Körper eines Operators oder eines `for-each` etwas rechnet, das nicht klein ist, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]). Ebenso, wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der `for-each` im Körper eines `fn` oder eines Operators steht, der als Wert weitergeht: an einen Parameter, an einen anderen Namen oder an etwas anderes als eine Form über eine Sammlung.
 
+> [!missing] gpu-work
+> „Klein“ ist „auf der GPU feste Arbeit je Texel oder je Element“ ([[INCR-15]]). Das Modell erkennt feste Arbeit im Delegate von `generate`, an einem `iterate`, dessen Zahl von Schritten im Text steht, und an `for-each` und `filter` über einen Pool auf der GPU. Steht im Körper des `for-each` Zustand (`nf-abschluss.md` Abschnitt 5, Punkt 4 nennt nur einen Pool „ohne Zustand“) oder in einem GPU-Körper eine andere Form, die auf der CPU nicht klein wäre, etwa ein `iterate` mit einer gerechneten Zahl von Schritten, weiß es nicht, ob die Arbeit fest ist, und hält an, wo es darauf ankommt.
+
+```fuga clean open=gpu-work size=2x1
+(let [n (+ 1 (round-int (seconds now)))]
+  (generate (rel 1.0) (fn [p] (iterate p.uv.x n (fn [x i] (* x 0.5)) :max 8))))
+```
+
+```fuga clean open=gpu-work
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))]
+  (for-each [p ps] (+ (prev p 0.0) (seconds now))))
+```
+
 > [!missing] rates
-> Die Raten, nach denen `check` den Hinweis `W-KOSTEN-02` gibt ([[INCR-28]], [[INCR-29]], [[INCR-30]]), leitet das Modell nicht ab. Sie beginnen bei `now`, `random`, `new-id` und nativem Code ([[INCR-13]]); an nativem Code hält das Modell ohnehin an (Kasten `library` in [[20-expressions]]). Welche Rate `tick-dt` und `tick-rate` haben, sagt kein Text. Liest ein Programm `now`, `tick-dt`, `tick-rate`, `random`, `random2`, `random3` oder `new-id` und steht darin etwas, das nicht klein ist, hält das Modell deshalb an, auch im Körper eines `every-when`: eine Liste, eine Form über eine Sammlung oder ein Aufruf eines rekursiven Operators ([[INCR-18]]). Was der Körper eines Operators oder eines `fn` rechnet, steht selbst im Programm; ob ein Operator der Bibliothek klein ist, fragt das Modell dafür nicht, denn an einem, den es nicht kennt, hält es ohnehin an. Eine Liste genügt, und die Meldung nennt sie:
+> Die Raten leitet das Modell je Name ab, nicht je Ausprägung ([[INCR-28]]): Einem Parameter gibt es die Raten aller Argumente, mit denen seine Funktion aufgerufen wird, und `(entered?)` und dem Zustand in ihrem Körper die Raten der Kontexte und Resets um alle ihre Aufrufe ([[INCR-38]], [[INCR-39]]). Hat etwas, das nicht klein ist, eine Rate nur darüber, und läuft seine Funktion an einer Stelle im Körper eines `every-when` und an einer anderen außerhalb, weiß es nicht, ob die Rate zu einem Aufruf außerhalb gehört. Rufen `iterate`, `iterate-until`, `iterate-all`, `pool`, `retain`, `draw` oder `draw-strokes` die Funktion auf, oder haben der Aufruf oder die Parameter ein Schlüsselwort, gibt es jedem Parameter die Raten aller Argumente, mehr als nötig. Geht die Funktion als Wert weiter, an einen Parameter oder an etwas anderes als einen Aufruf, weiß es nicht, wo sie läuft und was sie bekommt; ebenso bei einem Namen, dessen Wert es nicht herleitet, wie der Methode eines Interface, und im Körper einer Methode. Wo davon abhängt, ob etwas, das nicht klein ist, die Rate „in jedem Tick“ hat, hält es an, und die Meldung nennt den Ausdruck. Hier rechnet `g` mit `now` nur im Körper des `every-when`:
 
 ```fuga clean open=rates
-[(seconds now)]
+(defop g [(k Int)] -> Int (count [k]))
+(+ (g 1) (every-when true (g (round-int (seconds now)))))
 ```
 
 ```pycon
->>> gather(read('[(seconds now)]')).undetermined
-['rates: ob [(seconds now)] in Zeile 1 in jedem Tick läuft']
->>> gather(read('[(random)]')).undetermined
-['rates: ob [(random)] in Zeile 1 in jedem Tick läuft']
+>>> facts = gather(read('(defop g [(k Int)] -> Int (count [k]))\n(+ (g 1) (every-when true (g (round-int (seconds now)))))'))
+>>> list(every_tick(facts)), facts.undetermined
+([], ['rates: ob (count [k]) in Zeile 1 in jedem Tick läuft', 'rates: ob [k] in Zeile 1 in jedem Tick läuft'])
 ```
 
-```python
-RATED = ('random', 'random2', 'random3', 'new-id')      # calls whose value changes in every tick (INCR-13, RAND-07)
+In `iterate` zählt `i` nur die Schritte, aber das Modell gibt ihm auch die Rate des Startwerts `(seconds now)`:
 
-
-def rates(facts):
-    """Where the model stops: a program that reads now, tick-dt, tick-rate, random or new-id and has something that
-    is not small (INCR-28)."""
-    if not any(u.name in READ_NAMES and u.binding is None for u in facts.uses) and not any(
-            is_call(n) and n.items[0].text in RATED for tree in facts.top for n in nodes_in(tree)):
-        return
-    calls = {u.path for u, d in operator_names(facts) if recursive(d, facts)}
-    for node in (n for tree in facts.top for n in nodes_in(tree)):
-        if any(v is node for v in facts.notes.get('vectors', [])) or is_call(node) and (
-                node.items[0].text in LOOPS or node.items[0].path in calls):
-            leave_open(facts, 'rates', f'ob {text_of(node)} in Zeile {node.line} in jedem Tick läuft')
-            return
-
-
-AFTER.append(rates)
+```fuga finding=W-KOSTEN-02@1 open=rates
+(iterate (seconds now) 3 (fn [x i] (+ x (float (count [i])))))
 ```
+
+Ebenso bekommt `x` hier auch die Rate der Zeit, die nicht zu ihm gehört, denn `f` hat einen Parameter mit Schlüsselwort:
+
+```fuga finding=W-KOSTEN-02@2 open=rates
+(defop f [(y Float) (x Int) :k (k Float :default 1.0)] -> Int (count [x]))
+(f (seconds now) 1)
+```
+
+Hat keines der Argumente eine Rate, hat auch der Parameter keine:
+
+```fuga clean
+(defop f [(y Float) (x Int) :k (k Float :default 1.0)] -> Int (count [x]))
+(+ (round-int (seconds now)) (f 2.0 1))
+```
+
+Hier geht ein `fn` als Wert an `ruf`, und hier kommt ein Wert aus der Methode eines Interface:
+
+```fuga clean open=rates
+(defop ruf [(f (Fn [Int] Int))] -> Int (f 1))
+(+ (round-int (seconds now)) (ruf (fn [k] (count [k]))))
+```
+
+```fuga clean open=rates
+(definterface Groesse [t] (groesse [(x t)] -> Int))
+(instance Groesse Int (groesse [x] x))
+(+ (round-int (seconds now)) (count [(groesse 3)]))
+```
+
+Hier rechnet der `fold` im Körper der Methode, und ob ihn nur der Körper des `every-when` aufruft, sieht das Modell nicht:
+
+```fuga clean open=rates
+(definterface Groesse [t] (groesse [(x t)] -> Float))
+(instance Groesse Int (groesse [x] (fold 0.0 [1.0] (fn [a y] (+ a (* y (float x)))))))
+(every-when true (groesse (round-int (seconds now))))
+```
+
 
 > [!missing] uploads
 > Eine Sammlung oder ein Bild, das von der CPU auf die GPU geht, wird nur hochgeladen, wenn es sich geändert hat ([[INCR-07]], `kern.md` 6.4 Nr. 1). Ein Hochladen als eigenen Schritt kennt das Modell nicht, und an einer Liste im GPU-Körper hält es an ([[NR-54]]).

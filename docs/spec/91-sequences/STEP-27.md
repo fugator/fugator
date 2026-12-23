@@ -68,18 +68,28 @@ Eine Kette aus `|>`, die in einem solchen Aufruf endet, dauert wie er:
 ## Modell
 
 ```python
-def lasting(node, facts, seen=()):
-    """The place of the sequence with which this expression ends, where it is one that lasts; None where it is none. In
-    the body of an operator the place goes on after AT, as in the run."""
-    if noted(node, 'sequences', facts):
-        return node.path
+def lasting(node, facts):
+    """The place of the sequence with which this expression ends, where it is one that lasts; None where it is none."""
+    place, last = ending(node, facts)
+    return place if noted(last, 'sequences', facts) else None
+
+
+def ending(node, facts, seen=()):
+    """The expression with which this one ends, and its place: that of the body of a let, a do and a reset-when, and
+    behind a call that of the operator. In the body of an operator the place goes on after AT, as in the run."""
     head = head_of(node) if noted(node, 'forms', facts) else None
-    if head == 'let' and let_parts(node) or head in ('do', 'reset-when') and len(node.items) > 1:
-        return lasting(written_out(node.items[-1], facts), facts, seen)
+    if not like_hole(node, facts) and (head == 'let' or head in ('do', 'reset-when') and len(node.items) > 1):
+        return ending(written_out(node.items[-1], facts), facts, seen)
     callee = next((defop for call, defop in operator_calls(facts) if call is node), None)
-    if callee is None or callee.path in seen:
-        return None
-    body = split_options(defop_parts(callee)[3])
-    below = body and lasting(written_out(body[1][-1], facts), facts, seen + (callee.path,))
-    return below and node.path + (AT,) + below
+    body = callee and callee.path not in seen and split_options(defop_parts(callee)[3])
+    if not body:
+        return node.path, node
+    below, last = ending(written_out(body[1][-1], facts), facts, seen + (callee.path,))
+    return node.path + (AT,) + below, last
+
+
+def like_hole(node, facts):
+    """Is this a hole, a form the checker does not know, one that is not written as it must be, or a call of a name that
+    such a definition gives (FIND-03, FIND-12)?"""
+    return is_blank(node) or node.path in facts.notes.get('apart', {}) or is_call(node) and node.items[0].text in facts.notes.get('like-holes', ())
 ```

@@ -84,6 +84,42 @@ Was in einem Schritt am falschen Ort steht, prüft `check` trotzdem, und eine Fo
 (repeat None)
 ```
 
+Fehlt dem `if`, dem `when` oder dem `repeat`, in dem er steht, ein Teil, meldet der Prüfer nur das; der Schritt steht dort richtig ([[FIND-09]]):
+
+```fuga finding=E-FORM-02@2
+(let [n (+ (prev n -1) 1)]
+  (sequence (if (wait-for (= n 2) :timeout 1.0) (let [_ (wait 1.0)] (nothing)))))
+```
+
+```fuga finding=E-AUFRUF-01@2
+(let [n (+ (prev n -1) 1)]
+  (sequence (when (wait-for (= n 2) :timeout 1.0))))
+```
+
+```fuga finding=E-FORM-03@1
+(sequence (repeat :times (wait 1.0)))
+```
+
+```fuga finding=E-FORM-03@1
+(sequence (repeat :until 3 (wait 1.0)))
+```
+
+Fehlt vorn etwas, weiß der Prüfer nicht, welcher Teil welcher ist, und auch ein Schritt an der ersten Stelle steht richtig:
+
+```fuga finding=E-FORM-02@1
+(sequence (if (do (wait 0.05) (send 1 -> p)) (nothing)))
+```
+
+Tiefer in der Bedingung steht er auch dort falsch, und ein `if`, das kein Schritt ist, macht ihn nicht richtig:
+
+```fuga finding=E-ABLAUF-01@1,E-FORM-02@1
+(sequence (if (not (wait 1.0)) (nothing)))
+```
+
+```fuga finding=E-ABLAUF-01@1,E-FORM-02@1
+(+ 1 (if (wait 1.0) 2))
+```
+
 ## Modell
 
 ```python

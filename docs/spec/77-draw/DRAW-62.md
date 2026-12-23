@@ -20,6 +20,8 @@ Satz N44a im Wortlaut des Nachtrags vom 20.12.2026, 19:50 UTC ([[ADR-0094]], Kar
 
 Wo vorheriger und nächster Punkt zusammenfallen, hat die Richtung die Länge 0, und die Normale ist (0, 0, 0) ([[DRAW-82]]): Der Punkt rückt nicht.
 
+Mit einer Pose liegt die Normale in der Ebene des Bilds und dreht mit ihm ([[POSE-24]], [[ADR-0105]]).
+
 ## Modell
 
 ```python
