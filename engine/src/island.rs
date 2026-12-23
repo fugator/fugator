@@ -11,6 +11,7 @@
 use crate::check::Checked;
 use crate::compute::{self, Cells};
 use crate::effect::Goal;
+use crate::kernel::Device;
 use crate::port::{Entry, Owner, Post, Turn};
 use crate::read::Tree;
 use crate::scope::Scoped;
@@ -132,6 +133,7 @@ pub(crate) fn run(
     checked: &Checked,
     recording: &Recording,
     script: &Script<'_>,
+    mut device: Option<&mut (dyn Device + 'static)>,
 ) -> Result<Vec<Tick>, &'static str> {
     let main = Running {
         owner: Owner::Main,
@@ -179,7 +181,8 @@ pub(crate) fn run(
             }
             for island in &mut running {
                 while begins(island) == now {
-                    let tick = turn(tree, scoped, checked, island, &mut post)?;
+                    let device = device.as_deref_mut();
+                    let tick = turn(tree, scoped, checked, island, &mut post, device)?;
                     if island.owner == Owner::Main {
                         ticks.push(tick);
                     }
@@ -204,6 +207,7 @@ fn turn(
     checked: &Checked,
     island: &mut Running<'_>,
     post: &mut Post,
+    device: Option<&mut (dyn Device + 'static)>,
 ) -> Result<Tick, &'static str> {
     let k = island.begun;
     island.begun += 1;
@@ -215,6 +219,7 @@ fn turn(
         exact: matches!(island.owner, Owner::Island(index) if scoped.outside.islands[index].exact),
         elements: &checked.elements,
         post,
+        device,
     };
     let cells = &mut island.cells;
     let typed = &checked.typed;

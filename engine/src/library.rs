@@ -5,26 +5,46 @@
 
 /// A name of the library, by the head of its call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Head {
+pub enum Head {
+    /// `and`
     And,
+    /// `or`
     Or,
+    /// `>`
     Greater,
+    /// `<=`
     AtMost,
+    /// `>=`
     AtLeast,
+    /// `min`
     Min,
+    /// `max`
     Max,
+    /// `clamp`
     Clamp,
+    /// `abs`
     Abs,
+    /// `sqrt`
     Sqrt,
+    /// `floor`
     Floor,
+    /// `ceil`
     Ceil,
+    /// `round`
     Round,
+    /// `fract`
     Fract,
+    /// `floor-int`
     FloorInt,
+    /// `ceil-int`
     CeilInt,
+    /// `round-int`
     RoundInt,
+    /// `int`
     Int,
+    /// `float`
     Float,
+    /// `mix`
     Mix,
 }
 
