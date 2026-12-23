@@ -258,6 +258,58 @@ fn a_start_value_stops_only_where_a_texel_needs_it() {
     }
 }
 
+/// PORT-17, IF-02: where nothing says of which type a port is, or its messages are of another one than
+/// what stands around a reader, a kernel that has a reader in a branch gives the same as the delegate or
+/// stops, and does not take a start value of another type for what is read.
+#[test]
+fn a_start_value_of_another_type_is_no_value() {
+    for (defined, reader) in [
+        (
+            "(defenum E (A) (B Int)) (let [o (send (A) -> z)] BODY)",
+            "(match (port main z :init 1) ((A) 1) ((B n) 2))",
+        ),
+        (
+            "(defenum E (A) (B Int)) (let [o (send (A) -> z)] BODY)",
+            "(if (port main z :init (A)) 1 2)",
+        ),
+        (
+            "(Control v) BODY",
+            "(if (control v :init (control v :init 1)) 1 2)",
+        ),
+        (
+            "(Control v) BODY",
+            "(if (control v :init (port main z :init 1.0)) 1 2)",
+        ),
+        ("(Control v) BODY", "(+ 1 (control v :init true))"),
+    ] {
+        let body = format!("(generate (vox 2 1 1) (fn [p] (if (< p.px.x 9) 5 {reader})))");
+        let text = defined.replace("BODY", &body);
+        let (program, recording) = (Program::new(&text), Recording::ticks(3));
+        let without = run(&program, &recording);
+        let with = run_on(&program, &recording, &mut StepByStep::default());
+        assert!(
+            matches!(with, Outcome::Stop { .. }) || shown(&with) == shown(&without),
+            "{text}: {with:?}"
+        );
+    }
+}
+
+/// GPU-16: whether any texel needs a reader the kernel says once for all of them. So a device brings
+/// back no more of a raster for the ports that it reads.
+#[test]
+fn a_reader_in_a_branch_takes_no_texels() {
+    let text = "(Control a :default 1) (Control b :default 2) (Control c :default 3)
+                (generate (vox 3 1 1) (fn [p]
+                  (if (< p.px.x 1) (control a) (if (< p.px.x 2) (control b) (control c :init 4)))))";
+    let mut device = StepByStep::default();
+    let with = run_on(&Program::new(text), &Recording::ticks(2), &mut device);
+    assert!(matches!(with, Outcome::Values { .. }), "{with:?}");
+    for kernel in device.kernels {
+        assert_eq!(kernel.count(), 1);
+        assert_eq!(kernel.asks().len(), 3);
+    }
+}
+
 /// A step takes only values of steps before it, and the last one says what the kernel gives.
 #[test]
 fn a_step_takes_what_is_there() {

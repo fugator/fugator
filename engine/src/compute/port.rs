@@ -1,33 +1,30 @@
 //! Readers of ports, `count` over events (`61-ports`) and `fired?` (`72-sources`).
 
-use std::rc::Rc;
-
 use super::cells::Key;
 use super::held::{Held, What};
 use super::instances::TOP;
-use super::kernel::{Around, At, Builder, Caller};
+use super::kernel::{Around, At, Builder, Caller, NO_KERNEL};
 use super::outside::Type;
 use super::{Task, Walk};
 use crate::Value;
 use crate::column::{Column, Data};
+use crate::kernel::{Scalar, Step};
 use crate::port::{Read, Route};
 use crate::scope::Role;
 
 /// The reason to stop where a tick reads more events than an `Int` counts.
 const MANY_EVENTS: &str = "more events than an Int counts";
 
-/// A reader in a kernel. The kernel computes it for every texel, also where none of them needs it, and
+/// A reader in a kernel. The kernel has its value for every texel, also where none of them needs it, and
 /// there the CPU would neither read nor stop.
 pub(super) struct Reader {
     route: Route,
     read: usize,
     /// The start value where the tick reads that, or the reason to stop; none where a message is there.
     start: Option<Result<Column, &'static str>>,
-    /// The marks of the readers in its `:init`.
-    behind: Vec<usize>,
     /// The mark that each texel needs which needs the reader.
     pub(super) mark: usize,
-    /// Whether every texel does; else a note of the kernel says which ones.
+    /// Whether every texel does; else the kernel says whether one of them does.
     pub(super) always: bool,
 }
 
@@ -108,38 +105,18 @@ impl Walk<'_, '_, '_> {
         Ok(Column::new(count(&self.computed(of).data)?, active))
     }
 
-    /// Does what the CPU does at the readers in a kernel, once it has computed these values: only at
-    /// those which a texel needs.
+    /// Does what the CPU does at the readers in a kernel, once a device has computed it and said what
+    /// the kernel asks for: only at those which a texel needs.
     pub(super) fn read_in(
         &mut self,
         readers: &[Reader],
-        texels: &[Rc<Data>],
+        needed: &[bool],
     ) -> Result<(), &'static str> {
-        // The notes of the readers come last.
-        let notes = readers.iter().filter(|reader| !reader.always).count();
-        let mut notes = texels[texels.len() - notes..].iter();
-        let mut needed = Vec::new();
-        for reader in readers {
-            let is_needed = reader.always || {
-                let Data::Bool(of) = &**notes.next().expect("the kernel gives it") else {
-                    unreachable!("a note says whether a texel needs it")
-                };
-                of.contains(&true)
-            };
-            if is_needed {
-                needed.push(reader.mark);
-            }
-        }
-        // A reader comes behind those that its start value reads.
-        for reader in readers.iter().rev() {
-            if !needed.contains(&reader.mark) {
-                continue;
-            }
+        for reader in those_needed(readers, needed) {
             let Some(start) = &reader.start else {
                 continue;
             };
             let start = start.as_ref().map_err(|&reason| reason)?;
-            needed.extend(&reader.behind);
             let read = &self.scoped.outside.reads[reader.read];
             self.turn
                 .begin(self.scoped, (reader.route.clone(), read), start)?;
@@ -148,9 +125,19 @@ impl Walk<'_, '_, '_> {
     }
 }
 
-/// The reason to stop at the first of these readers that has one.
-pub(super) fn without_a_value(readers: &[Reader]) -> Option<&'static str> {
-    let mut reasons = readers.iter().filter_map(|reader| match reader.start {
+/// Those of these readers that a texel needs, by what the kernel says of the ones that not every texel
+/// does.
+fn those_needed<'r>(readers: &'r [Reader], needed: &[bool]) -> impl Iterator<Item = &'r Reader> {
+    let mut needed = needed.iter();
+    let is_needed = move |reader: &&Reader| {
+        reader.always || *needed.next().expect("the kernel says it of each other one")
+    };
+    readers.iter().filter(is_needed)
+}
+
+/// The reason to stop at the first of these readers that a texel needs and that has one.
+pub(super) fn without_a_value(readers: &[Reader], needed: &[bool]) -> Option<&'static str> {
+    let mut reasons = those_needed(readers, needed).filter_map(|reader| match reader.start {
         Some(Err(reason)) => Some(reason),
         _ => None,
     });
@@ -183,32 +170,54 @@ impl Builder<'_, '_, '_, '_> {
                 Err(reason) => (None, Some(Err(reason))),
             },
         };
-        let there = match (there, &init) {
-            (None, Some(init)) if self.fits(of, init)? => None,
+        let there = match there {
             // Any value, for the texels that do not need it.
-            (None, _) => self.any_at(node, of)?,
-            (there, _) => there,
+            None => self.any_at(node, of)?,
+            there => there,
         };
-        let held = match (there, &init, &start) {
-            (Some(there), ..) => self.held_outside(&there, 0, self.type_of(node))?,
-            (None, Some(init), _) => init.clone(),
-            (None, None, Some(Err(reason))) => return Err(reason),
-            (None, None, _) => unreachable!("there is a value or a reason"),
+        let held = match (there, &init) {
+            (Some(there), _) => self.held_outside(&there, 0, self.type_of(node))?,
+            (None, Some(init)) if self.fits(of, init)? => init.clone(),
+            // Only the port could say of which type it is, and nobody knows that of the port.
+            (None, _) => return Err(NO_KERNEL),
         };
         // Whether there are events or none, the kernel is the same.
         if of.events && start.is_none() {
             return Ok(held);
         }
         let mark = self.mark()?;
+        let behind = match &init {
+            Some(init) => self.behind(init, start.is_some())?,
+            None => None,
+        };
         self.readers.push(Reader {
             route: self.route_to(body),
             read,
             start,
-            behind: init.map_or(Vec::new(), |init| self.marks_behind(&init)),
             mark,
             always: false,
         });
-        self.with(held, [mark])
+        self.with(held, [mark].into_iter().chain(behind))
+    }
+
+    /// A step for the texels that need a reader with this `:init`: where the tick reads the start value,
+    /// they need what the kernel tells about the way to it; none where it tells nothing. Whether the
+    /// tick does comes from outside, so a message makes no other kernel.
+    fn behind(&mut self, init: &Held, starts: bool) -> Result<Option<usize>, &'static str> {
+        let steps = match self.leaves_that_count(init) {
+            Ok(Some((leaves, more))) => [leaves, more].concat(),
+            // Then it is no start value of a kernel either.
+            Ok(None) | Err(NO_KERNEL) => return Ok(None),
+            Err(reason) => return Err(reason),
+        };
+        if !self.has_marks(&steps) {
+            return Ok(None);
+        }
+        let starts = self.outside(Scalar::Bool(starts))?;
+        let starts = self.number(&starts)?;
+        let nothing = self.push(Step::Literal(Scalar::Bool(true)))?;
+        let behind = self.push(Step::With(nothing, steps))?;
+        Ok(Some(self.push(Step::If(starts, behind, nothing))?))
     }
 
     /// The start value of a reader, or why there is none that a kernel can read; none where something

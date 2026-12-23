@@ -367,6 +367,23 @@ const HEARD: &[(&str, &str)] = &[
     ("", "(+ (count (port i e)) p.px.x)"),
     ("", "(count (if (< p.px.x 1) (port i e) (port i e)))"),
     ("", "(let [s (fn [k] (+ k (port i late)))] (s (s p.px.x)))"),
+    // Start values that no texel reads, or none once a message has come.
+    (
+        "",
+        "(if (< p.px.x 9) p.px.x (port i late :init (- p.px.x)))",
+    ),
+    (
+        "",
+        "(if (= (port i late) 2) p.px.x (port i late :init p.px.x))",
+    ),
+    (
+        "(defop low [(k Int)] -> Int (if (< k 3) (port i late) 4))",
+        "(+ p.px.x (port i late :init (low (port i late))))",
+    ),
+    (
+        "",
+        "(* p.uvw.x (if (< p.px.x 1) (port i o) (port i o :init (/ 1.0 (control c)))))",
+    ),
 ];
 
 /// Programs that lift an operator which reads the same.

@@ -383,7 +383,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             return Err(NO_KERNEL);
         }
         self.round = 0;
-        self.push(Step::Give(gives, notes))?;
+        self.push(Step::Give(gives, notes, Vec::new()))?;
         // From here on a step has the number of its place.
         let order = std::mem::take(&mut self.rounds[0].order);
         let mut place = vec![usize::MAX; self.steps.len()];
@@ -404,8 +404,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let mark = place[reader.mark];
                 reader.always = always[mark];
                 if !reader.always {
-                    let gives = Vec::new();
-                    kernel.notes(Note { mark, gives });
+                    kernel.ask(mark);
                 }
             }
         }

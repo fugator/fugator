@@ -198,9 +198,11 @@ an enum with what stands for the payloads of the others, and what comes of a tim
 tick, so what they read of a port, a Control or a trigger and how many events there are come from outside
 as well (`src/compute/port.rs`), and so does what a `random` mixes before its salts: the seed, the call
 site and the tick (RAND-04). A reader that no texel needs has read nothing: a start value in it stops
-nothing there and is written down nowhere, so the kernel says as well which readers a texel needed. So
-the kernel stays the same from tick to tick while the program does; only a `prev` in the delegate, which
-gives its start value in the first tick (PREV-06), makes a second one, which a device has to compile.
+nothing there and is written down nowhere. So the kernel says as well of each reader in a branch whether
+any texel needs it, once for all of them, and where one reads a start value, it needs what was computed
+on the way to that too. The kernel stays the same from tick to tick while the program does, also when
+the first message comes to a port; only a `prev` in the delegate, which gives its start value in the
+first tick (PREV-06), makes a second one, which a device has to compile.
 
 The elements of a pool are the texels of a raster of one row, one for each filled place, and what the
 binders and `:index` give lies in rasters from outside. The body may have state (GPU-63), and that lies
@@ -230,7 +232,8 @@ without one it computes:
   they were; at a `hash` of a keyword that stands in the text, while the kernel gets one from a cell
   or elsewhere that stands there no more since a swap; and where a texel needs a reader of a port with
   an `:init` that the engine does not know to be the same in all of them, whether it is or not: where it
-  is not, it stops for `NR-74` without a device;
+  is not, it stops for `NR-74` without a device; and at a reader of a port of which nobody knows the
+  type (#356), also where no texel needs it;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
   bodies of calls, so also where a `defop` calls itself, which a delegate reaches only through a name
   outside it (#449), at more than 32 loops in one another, at values from outside whose types have too
@@ -247,9 +250,9 @@ without one it computes:
   with a time of no meaning there, and `(cycle now (- d d))` has no answer;
 - for `larger sizes than the engine counts` also at a raster that the device does not take, and where
   it takes each raster that one kernel gets, but not all of them in one buffer (`gpu/README.md`);
-- for any reason to stop, such as `non-finite` or `depth`, in what a name from outside stands for that
-  only a branch reads which no texel and no element takes, or the body of a loop over nothing: nobody
-  knows that before the kernel has run. So also where the call site of a `random` in such a branch has no
+- for any reason to stop, such as `non-finite` or `depth`, in what a name from outside or the `:init` of
+  a port in the head of an island stands for that only a branch reads which no texel and no element
+  takes, or the body of a loop over nothing: nobody knows that before the kernel has run. So also where the call site of a `random` in such a branch has no
   name that is known, for `NR-40`, `call-sites` or `fault of the model`.
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
@@ -396,7 +399,8 @@ Every other program it stops at. In this order:
      port says which type the elements have that a `for-each` over a pool gives, as in
      `(for-each [x ps] (port i n))`, for which the model has the box `raster-signatures`, and where a
      Control without a `:default` gets a value of another type than its first reader has under
-     `:init`. #356 and #388 bring the types and the answers of Johannes on them;
+     `:init`, or that `:init` reads the Control itself. #356 and #388 bring the types and the answers
+     of Johannes on them;
    - `function as a message`: a `send` whose value is a function, for which no rule gives a
      finding (#434);
    - `more findings than the engine counts`: more than 10 000 findings of states in start values

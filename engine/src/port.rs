@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use crate::Value;
 use crate::column::{Column, Data};
 use crate::compute::{self, Side};
-use crate::effect::{Goal, SIGNATURES};
+use crate::effect::Goal;
 use crate::island::{Clock, Island};
 use crate::kernel::Device;
 use crate::part::FAULT;
@@ -710,7 +710,7 @@ impl Turn<'_> {
         let (element, seen) = self.elements[output];
         match seen && element.holds(&start.data, scoped) {
             true => Ok(()),
-            false => Err(SIGNATURES),
+            false => Err(TYPE_AT_A_PORT),
         }
     }
 
@@ -747,7 +747,7 @@ impl Turn<'_> {
     ) -> Result<(), &'static str> {
         match goal {
             Goal::Own(output) if !self.elements[output].0.holds(&value.data, scoped) => {
-                Err(SIGNATURES)
+                Err(TYPE_AT_A_PORT)
             }
             _ => Ok(()),
         }

@@ -93,7 +93,9 @@ impl Builder<'_, '_, '_, '_> {
         });
         let last = all.len() - 1;
         let kernel = Kernel {
-            steps: steps.chain([Step::Give(vec![last], Vec::new())]).collect(),
+            steps: steps
+                .chain([Step::Give(vec![last], Vec::new(), Vec::new())])
+                .collect(),
         };
         let rasters = self.rasters.iter().map(|of| Raster {
             sides: of.size.sides(),
@@ -104,7 +106,7 @@ impl Builder<'_, '_, '_, '_> {
             rasters: &rasters.collect::<Vec<_>>(),
         };
         let mut traced = kernel.trace(&[1, 1], outside, 0..1);
-        (!traced.not_finite[0]).then_some(match traced.texels.pop()? {
+        (!traced.not_finite[0]).then_some(match traced.given.texels.pop()? {
             Texels::Int(values) => Data::Int(values),
             Texels::Float(values) => Data::Float(values),
             Texels::Bool(values) => Data::Bool(values),
@@ -128,41 +130,19 @@ impl Builder<'_, '_, '_, '_> {
         Ok(Some(self.walk.data_of(held, &self.strangers, parts, 1)))
     }
 
-    /// The marks of all that was computed on the way to this value, but for the branches that no texel
-    /// takes on it.
-    pub(super) fn marks_behind(&self, held: &Held) -> Vec<usize> {
-        let (mut todo, mut parts) = (Vec::new(), vec![held]);
-        while let Some(held) = parts.pop() {
-            todo.extend(held.step);
-            match &held.what {
-                What::Record(of) => parts.extend(&of.fields),
-                What::Case(of) => {
-                    todo.push(of.case);
-                    parts.extend(of.payloads.iter().flat_map(|(_, payload)| payload));
-                }
-                _ => {}
-            }
-        }
-        let (mut marks, mut met) = (Vec::new(), BTreeSet::new());
+    /// Whether a mark stands on the way to one of these steps, also in a branch that no texel takes.
+    pub(super) fn has_marks(&self, steps: &[usize]) -> bool {
+        let (mut todo, mut met) = (steps.to_vec(), BTreeSet::new());
         while let Some(step) = todo.pop() {
             match self.steps.get(step) {
+                Some(Step::Mark) => return true,
                 Some(of) if met.insert(step) => {
-                    if let Step::Mark = of {
-                        marks.push(step);
-                    }
-                    let taken = of.takes().into_iter().filter(|&(_, under)| {
-                        let not_taken = |(condition, holds): (usize, bool)| {
-                            let known = self.known(condition);
-                            matches!(known, Some(Data::Bool(is)) if is[0] != holds)
-                        };
-                        !under.is_some_and(not_taken)
-                    });
-                    todo.extend(taken.map(|(step, _)| step));
+                    todo.extend(of.takes().into_iter().map(|(step, _)| step));
                 }
                 _ => {}
             }
         }
-        marks
+        false
     }
 
     /// The size with these sides.

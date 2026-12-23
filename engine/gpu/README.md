@@ -48,6 +48,9 @@ several values for each: the parts of what the body gives, and what its state be
 for each form that says whether the lane needed it (`../src/compute/pooled.rs`). Elements that come and
 go change only the number of lanes.
 
+Beside the lanes a shader says a few words for all of them together: whether a number that one needs
+left the finite ones, and of each reader of a port in a branch whether one needs that.
+
 A loop becomes a loop of WGSL, with a number of rounds that the program knows before (GPU-46), since
 no one can stop a GPU that computes. No shader holds a list: each round computes the element it comes
 to, so a list costs no memory for each texel, and one that two loops go over is computed twice.

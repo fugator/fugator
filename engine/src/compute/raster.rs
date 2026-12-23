@@ -307,22 +307,23 @@ impl<'t> Walk<'t, '_, '_> {
             rasters: &rasters,
         };
         let device = self.turn.device.as_mut().expect("there is one");
-        let texels = device.texels(&ready.kernel, size.sides(), outside);
-        let texels = texels.map_err(|refusal| match refusal {
+        let given = device.texels(&ready.kernel, size.sides(), outside);
+        let given = given.map_err(|refusal| match refusal {
             // That may come of the value that stands for what a reader does not give.
-            Refusal::NotFinite => port::without_a_value(&ready.readers).unwrap_or(NON_FINITE),
+            Refusal::NotFinite(needed) => {
+                port::without_a_value(&ready.readers, &needed).unwrap_or(NON_FINITE)
+            }
             Refusal::TooLarge => LARGE,
-        });
-        let texels = texels?.into_iter().map(|texels| {
+        })?;
+        self.read_in(&ready.readers, &given.needed)?;
+        let texels = given.texels.into_iter().map(|texels| {
             Rc::new(match texels {
                 Texels::Int(texels) => Data::Int(texels),
                 Texels::Float(texels) => Data::Float(texels),
                 Texels::Bool(texels) => Data::Bool(texels),
             })
         });
-        let texels: Vec<Rc<Data>> = texels.collect();
-        self.read_in(&ready.readers, &texels)?;
-        Ok(texels)
+        Ok(texels.collect())
     }
 
     /// Counts the texels of a raster that is computed next.
