@@ -424,8 +424,15 @@ impl Checker<'_, '_> {
         let shown = self.scoped.shown_raster(condition).is_some();
         match self.now(self.known[condition].given) {
             Given::Typed(of) if self.is_raster(of) => {
-                // The model sees a raster only where the text shows it.
-                if !same_line || !shown {
+                // The model sees a raster only where the text shows it. The result of a `defop` has
+                // the type of the signature there although it is a raster, and is found once more
+                // where that is no `Bool`; no rule says so.
+                let texel = self
+                    .types
+                    .as_raster(of)
+                    .map(|(_, texel)| self.types.now(texel));
+                let found_twice = self.lifts_a_defop && texel != Some(Type::Bool);
+                if !same_line || !shown || found_twice {
                     self.unstated(RASTER_TYPES);
                 }
             }

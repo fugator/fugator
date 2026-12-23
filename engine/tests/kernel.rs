@@ -144,6 +144,13 @@ fn what_has_no_kernel_stops() {
         "(+ 1 2)",
         // Rasters of two sizes: in the text, and only in the second tick.
         "(+ (generate (vox 2 1 1) (fn [p] 1)) (generate (vox 1 2 1) (fn [p] 1)))",
+        // State, a string and recursion in what gets a raster that the text does not show.
+        "(defop f [(x Float)] -> Float (if (entered?) x 1.0))
+         (f (generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0)))",
+        "(defop f [(x Float)] -> Float (if (= \"a\" \"b\") x 1.0))
+         (f (generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0)))",
+        "(defop f [(x Float)] -> Float (if (< x 0.0) x (f (- x 1.0))))
+         (f (generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0)))",
         "(let [n (+ (prev n 0) 1)]
            (+ (generate (vox 1 1 1) (fn [p] 1)) (generate (vox n 1 1) (fn [p] 1))))",
     ] {

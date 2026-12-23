@@ -299,6 +299,8 @@ pub(crate) struct Scoped {
     pub(crate) gpu_bodies: Vec<GpuBody>,
     /// What the text shows of its rasters.
     shown: Shown,
+    /// For each `defop`, whether it has a finding where it is lifted; empty without a raster.
+    pub(crate) not_lifted: Vec<bool>,
 }
 
 impl Scoped {
@@ -642,6 +644,7 @@ pub(crate) fn resolve(tree: &Tree<'_>, size: Size) -> Result<Scoped, &'static st
             delegates: HashMap::new(),
             gpu_bodies: Vec::new(),
             shown: Shown::default(),
+            not_lifted: Vec::new(),
         },
         frames: Vec::new(),
         sight: HashMap::new(),

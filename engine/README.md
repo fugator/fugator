@@ -164,13 +164,13 @@ Every other program it stops at. In this order:
      steps through names to the sizes that the text shows (RASTER-22);
    - `types of rasters`: which types the forms of rasters take and give, and what is found where
      another one stands there, such as an `Int` in `(rel 1)`, a delegate with two parameters, a
-     raster given to a `defop` that takes a string, or two rasters beside each other whose texels the
+     raster given to a `defop` that takes a string, a `defop` over a raster that the text does not show
+     where something in it does not compute on the GPU, or two rasters beside each other whose texels the
      text does not show to be alike. No rule says it; the model stops there or lets the value stand
-     (box `raster-signatures`, #361). The model
-     also gives up the type of a name from outside in an argument of these forms, although
-     TYPE-02 carries it there: `(let [h 0.5] (generate (rel 1.0) (fn [p] (if false h 1))))` has
-     `Float` texels by NUM-08 and `Int` ones in the model. The engine stops where its answer hangs
-     on such a type;
+     (box `raster-signatures`, #361). The model also gives up the type of a name from outside in an
+     argument of these forms, although TYPE-02 carries it there:
+     `(let [h 0.5] (generate (rel 1.0) (fn [p] (if false h 1))))` has `Float` texels by NUM-08 and
+     `Int` ones in the model. The engine stops where its answer hangs on such a type;
    - `rasters in a cell`: a `prev` whose cell holds a raster, or may hold one (#393);
    - `findings on GPU bodies` (#449): state in a delegate that a name stands for, for which the model
      gives one finding fewer than RASTER-14 says; a `defop` that a GPU body names without calling

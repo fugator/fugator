@@ -106,6 +106,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.delegate(size, delegate);
             }
         }
+        self.out.not_lifted = self.not_lifted();
         let lifted = self.lifted();
         self.state_in_the_lifted(&lifted);
         self.gpu_bodies(&lifted);
@@ -160,33 +161,48 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// GPU-31: a `defop` with state is not lifted, whether the state arises in it or in one it calls.
     fn state_in_the_lifted(&mut self, lifted: &[(usize, usize)]) {
-        if lifted.is_empty() {
-            return;
-        }
-        // Who calls each `defop`, and which have state.
+        let stateful = self.reaching(|_, role| state_arises(role));
+        let calls = lifted.iter().filter(|&&(_, defop)| stateful[defop]);
+        let each: Vec<usize> = calls.map(|&(call, _)| call).collect();
+        self.found_at_each("E-LIFT-02", &each);
+    }
+
+    /// Each `defop` in which something of this kind stands, or in one that it calls.
+    fn reaching(&self, what: impl Fn(usize, &Role) -> bool) -> Vec<bool> {
         let mut callers = vec![Vec::new(); self.out.defops.len()];
-        let mut stateful = vec![false; self.out.defops.len()];
+        let mut reaching = vec![false; self.out.defops.len()];
         let mut todo = Vec::new();
         for (at, defop) in self.out.defops.iter().enumerate() {
-            for role in &self.out.roles[defop.node..self.out.ends[defop.node]] {
-                match role {
-                    Role::Call { defop, .. } => callers[*defop].push(at),
-                    Role::Prev { .. }
-                    | Role::EveryWhen { .. }
-                    | Role::Entered { .. }
-                    | Role::Pulse(_) => todo.push(at),
-                    _ => {}
+            let inside = &self.out.roles[defop.node..self.out.ends[defop.node]];
+            for (id, role) in (defop.node..).zip(inside) {
+                if let Role::Call { defop, .. } = *role {
+                    callers[defop].push(at);
+                }
+                if what(id, role) {
+                    todo.push(at);
                 }
             }
         }
         while let Some(at) = todo.pop() {
-            if !std::mem::replace(&mut stateful[at], true) {
+            if !std::mem::replace(&mut reaching[at], true) {
                 todo.append(&mut callers[at]);
             }
         }
-        let calls = lifted.iter().filter(|&&(_, defop)| stateful[defop]);
-        let each: Vec<usize> = calls.map(|&(call, _)| call).collect();
-        self.found_at_each("E-LIFT-02", &each);
+        reaching
+    }
+
+    /// Which `defop` have a finding where they are lifted: state (GPU-31), recursion (GPU-37) or a
+    /// `String` (GPU-41) in them or in what they call.
+    fn not_lifted(&self) -> Vec<bool> {
+        let recursive = |defop: usize| self.out.defops[defop].circle.is_some();
+        self.reaching(|id, role| match *role {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => recursive(defop),
+            Role::Literal => {
+                let kind = self.leaf(id).map(leaf::kind);
+                kind == Some(Kind::String)
+            }
+            _ => state_arises(role),
+        })
     }
 
     /// RASTER-22, RASTER-26: rasters that are lifted together and whose sizes the text shows to
@@ -444,6 +460,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         }
     }
+}
+
+/// Whether state arises here itself, and not in what is called here.
+fn state_arises(role: &Role) -> bool {
+    matches!(
+        role,
+        Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. } | Role::Pulse(_)
+    )
 }
 
 /// The value of a number as it is written, in full: 1 and 1.0 are the same, and so are two numbers

@@ -48,3 +48,5 @@
 ["(vox 2147483648 1 1)", "an Int beyond its range as a side, where the model gives values (#361)"]
 ["(let [r (generate (vox 2 1 1) (fn [p] 1))] (prev r r))", "a cell with a raster (#393)"]
 ["(let [a rel] (+ 1 true))", "the bare name of a form of rasters beside a finding (#390)"]
+["(defop f [(x Float)] -> Float x)\n(if (f (generate (vox 1 1 1) (fn [p] 1.0))) 1 2)", "the result of a defop that gets a raster, as a condition: the model gives a second finding (#361)"]
+["(defop f [(x Float)] -> Float x)\n(defop g [(x Bool)] -> Float 1.0)\n(g (f (generate (vox 1 1 1) (fn [p] 1.0))))", "the same as an argument of another type (#361)"]

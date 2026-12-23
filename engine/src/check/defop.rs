@@ -71,8 +71,10 @@ impl<'t> Checker<'t, '_> {
         let mut node = self.declared(&of.result);
         if let (Some(lifted), Given::Typed(texel)) = (self.lifted(args), node.given) {
             // Another operator is not lifted and does not take the raster; with which finding, no rule
-            // says (RASTER-31).
-            if !of.takes_texels() {
+            // says (RASTER-31). And where the text does not show the raster, the model does not find
+            // what the GPU does not compute (GPU-31, GPU-37, GPU-41).
+            let shown = args.iter().any(|&k| self.scoped.shown_raster(k).is_some());
+            if !of.takes_texels() || !shown && self.scoped.not_lifted[defop] {
                 self.unstated(RASTER_TYPES);
             }
             node = Node {
