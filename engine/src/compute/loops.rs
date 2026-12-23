@@ -1109,7 +1109,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let otherwise = match over_nothing {
             OverNothing::Zero => self.value(Step::Literal(zero))?,
             OverNothing::Else(otherwise) => otherwise,
-            OverNothing::Stop => self.not_finite()?,
+            OverNothing::Stop => {
+                let stop = self.not_finite()?;
+                match (zero, stop.step) {
+                    // Both branches have one type, and this one still comes from what is not finite.
+                    (Scalar::Int(_), Some(stop)) => {
+                        self.value(Step::Call(Op::Library(Head::Int), vec![stop]))?
+                    }
+                    _ => stop,
+                }
+            }
         };
         self.either(any, &Held::of_step(value), &otherwise)
     }

@@ -240,7 +240,7 @@ without one it computes:
   68 719 476 736 of these steps. That is more than a tick has on the CPU, which therefore stops at
   programs that a device computes, also for `more elements than the engine counts`; what compares them
   is the same kernel over fewer texels;
-- for `non-finite` in place of `types of rasters` at a `sum` over nothing of which no one knows
+- for `non-finite` in place of `raster-signatures` at a `sum` over nothing of which no one knows
   whether it is `0` or `0.0` (#361): a kernel says there what it says of a number that is not finite;
 - for `NR-68` at a `cycle` over a length that the body computes of a time in the payload of a case, where
   a value from outside has another case in this tick: the kernel stays the same, so the CPU computes
