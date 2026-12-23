@@ -39,6 +39,7 @@ mod time;
 mod unicode;
 
 pub use identity::Id;
+pub use library::Head;
 pub use op::Op;
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).

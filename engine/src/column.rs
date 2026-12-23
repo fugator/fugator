@@ -85,6 +85,12 @@ pub(crate) struct Cases {
     depth: usize,
 }
 
+impl Record {
+    pub(crate) fn names(&self) -> &Rc<Names> {
+        &self.names
+    }
+}
+
 impl Cases {
     fn payload(&self, case: usize) -> Option<&Vec<Data>> {
         let mut payloads = self.payloads.iter();

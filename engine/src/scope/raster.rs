@@ -1,8 +1,9 @@
-//! Rasters and what computes on the GPU (`67-rasters`, `66-gpu`): the forms `rel`, `vox`, `size-of`,
-//! `generate`, `select`, `texel` and `sample`, the bodies that compute on the GPU (GPU-05), and the findings there that
-//! need no types: state in a delegate (RASTER-14) or in a `defop` that is lifted (GPU-31), a
-//! `(rel k)` without a size of reference (RASTER-17), two sizes that differ (RASTER-22), a size or a
-//! count that lies on the GPU (RASTER-28, GPU-27) and recursion (GPU-37). What the text shows of a raster says [`super::shown`].
+//! Rasters and what computes on the GPU (`67-rasters`, `66-gpu`): the forms `rel`, `vox`,
+//! `size-of`, `generate`, `select`, `texel` and `sample`, the bodies that compute on the GPU
+//! (GPU-05), and the findings there that need no types: state in a delegate (RASTER-14) or in a
+//! `defop` that is lifted (GPU-31), a `(rel k)` without a size of reference (RASTER-17), two sizes
+//! that differ (RASTER-22), a size or a count that lies on the GPU (RASTER-28, GPU-27) and
+//! recursion (GPU-37). What the text shows of a raster says [`super::shown`].
 //!
 //! The reasons to stop here:
 //!

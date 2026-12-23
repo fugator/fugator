@@ -5,6 +5,7 @@
 //! What they give is a value on the GPU (RASTER-32, RASTER-33). Here it is a value as every other,
 //! and only the value of the program shows where it lies.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -14,11 +15,11 @@ use crate::check::NON_FINITE;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Lists, Raster};
 use crate::library::Vector;
-use crate::reading::{Edge, Filter, Reading, between, mixed, under};
+use crate::reading::{Edge, Filter, Reading, between, mixed, texel, under};
 use crate::{Texels, Value};
 
 /// What aggregates gave, by where the texels lie, with these.
-pub(super) type Aggregates = HashMap<(*const Data, Operation), (Rc<Data>, Data)>;
+pub(super) type Aggregates = RefCell<HashMap<(*const Data, Operation), (Rc<Data>, Data)>>;
 
 /// In each direction the texel before a place, and how far that is on the way to the next one.
 type Corner = ([i64; 3], [f32; 3]);
@@ -85,7 +86,7 @@ impl Walk<'_, '_, '_> {
                     Filter::Nearest => nearest(raster, place, lane).ok_or(NON_FINITE)?,
                     _ => index(raster, place, lane),
                 };
-                at[lane] = texel_at(raster, index, how.edge);
+                at[lane] = texel(index, raster.size.sides(), how.edge);
             }
             match &*rasters[first].texels {
                 Data::Int(_) => Data::Int(gathered(rasters, &at, |of| match of {
@@ -119,17 +120,10 @@ impl Walk<'_, '_, '_> {
         let mut values: Vec<Option<Data>> = vec![None; active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
             let texels = &rasters[lane].texels;
-            let key = (Rc::as_ptr(texels), of);
-            if !self.aggregates.contains_key(&key) {
+            if !self.is_known(of, texels) {
                 self.more_steps(texels.len())?;
-                let list = Lists {
-                    spans: vec![(0, texels.len())],
-                    of: Rc::clone(texels),
-                };
-                let value = aggregate(of, &list, &[true], float);
-                self.aggregates.insert(key, (Rc::clone(texels), value));
             }
-            values[lane] = Some(self.aggregates[&key].1.clone());
+            values[lane] = Some(self.aggregate_of_texels(of, texels, float));
         }
         let some = values.iter().flatten().next().expect("one lane computes");
         let pieces = values
@@ -138,17 +132,30 @@ impl Walk<'_, '_, '_> {
         let data = Data::joined(&pieces.collect::<Vec<_>>());
         Ok(Column::new(data, active))
     }
-}
 
-/// The number of the texel that an index in each direction means, counted along the rows and then the
-/// layers; none where the edge rule gives the neutral value (RASTER-42, RASTER-55).
-fn texel_at(raster: &Raster, index: [i64; 3], edge: Edge) -> Option<usize> {
-    let (mut texel, mut step) = (0, 1);
-    for (&index, &side) in index.iter().zip(raster.size.sides()) {
-        texel += edge.texel(index, side)? * step;
-        step *= side as usize;
+    fn is_known(&self, of: Operation, texels: &Rc<Data>) -> bool {
+        let key = (Rc::as_ptr(texels), of);
+        self.aggregates.borrow().contains_key(&key)
     }
-    Some(texel)
+
+    /// An aggregate over these texels, in one lane; computed once in a tick.
+    pub(super) fn aggregate_of_texels(
+        &self,
+        of: Operation,
+        texels: &Rc<Data>,
+        float: bool,
+    ) -> Data {
+        let mut known = self.aggregates.borrow_mut();
+        let key = (Rc::as_ptr(texels), of);
+        let (_, value) = known.entry(key).or_insert_with(|| {
+            let list = Lists {
+                spans: vec![(0, texels.len())],
+                of: Rc::clone(texels),
+            };
+            (Rc::clone(texels), aggregate(of, &list, &[true], float))
+        });
+        value.clone()
+    }
 }
 
 /// The texel that each lane reads of its raster, the neutral value where it reads none.
@@ -160,6 +167,13 @@ fn gathered<T: Copy + Default>(
     let lanes = rasters.iter().zip(at);
     lanes
         .map(|(raster, at)| at.map_or(T::default(), |at| texels(&raster.texels)[at]))
+        .collect()
+}
+
+/// These texels of a raster, the neutral value where there is none.
+pub(super) fn read_of<T: Copy + Default>(texels: &[T], at: &[Option<usize>]) -> Vec<T> {
+    let at = at.iter();
+    at.map(|at| at.map_or(T::default(), |at| texels[at]))
         .collect()
 }
 
@@ -211,7 +225,7 @@ fn filtered(raster: &Raster, texels: &[f32], (index, way): Corner, edge: Edge) -
         for (k, at) in at.iter_mut().enumerate() {
             *at += (corner >> k & 1) as i64;
         }
-        *value = texel_at(raster, at, edge).map_or(0.0, |texel| texels[texel]);
+        *value = texel(at, raster.size.sides(), edge).map_or(0.0, |texel| texels[texel]);
     }
     for (k, &way) in way.iter().enumerate().take(directions) {
         for corner in 0..1 << (directions - 1 - k) {

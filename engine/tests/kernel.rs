@@ -49,7 +49,7 @@ fn a_kernel_gives_what_the_delegate_gives() {
     let recording = Recording::ticks(4);
     let mut stops = 0;
     for text in rasters::all_programs() {
-        let program = Program::new(&text);
+        let program = rasters::program(&text);
         let outcome = run(&program, &recording);
         match &outcome {
             Outcome::Values { .. } => {}
@@ -71,7 +71,7 @@ fn a_kernel_stays_the_same_in_every_tick() {
     let recording = Recording::ticks(4);
     for text in rasters::programs() {
         let mut device = StepByStep::default();
-        run_on(&Program::new(&text), &recording, &mut device);
+        run_on(&rasters::program(&text), &recording, &mut device);
         let later: Vec<&Kernel> = device.kernels.iter().skip(1).collect();
         assert!(later.windows(2).all(|two| two[0] == two[1]), "{text}");
     }
@@ -83,7 +83,11 @@ fn a_kernel_stays_the_same_in_every_tick() {
 fn later_ticks_have_no_new_kernel() {
     let kernels = |text: &str, ticks: usize| {
         let mut device = StepByStep::default();
-        run_on(&Program::new(text), &Recording::ticks(ticks), &mut device);
+        run_on(
+            &rasters::program(text),
+            &Recording::ticks(ticks),
+            &mut device,
+        );
         device.kernels
     };
     for text in rasters::all_programs() {
@@ -99,14 +103,17 @@ fn a_step_takes_what_is_there() {
     let recording = Recording::ticks(2);
     for text in rasters::all_programs() {
         let mut device = StepByStep::default();
-        run_on(&Program::new(&text), &recording, &mut device);
+        run_on(&rasters::program(&text), &recording, &mut device);
         for kernel in &device.kernels {
             for (k, step) in kernel.steps().iter().enumerate() {
                 let taken = match step {
-                    Step::Literal(_) | Step::Outside(_) | Step::Texel(_) | Step::Place(..) => {
-                        Vec::new()
-                    }
-                    Step::Call(_, arguments) => arguments.clone(),
+                    Step::Literal(_)
+                    | Step::Outside(_)
+                    | Step::Texel(_)
+                    | Step::Side(..)
+                    | Step::Place(..) => Vec::new(),
+                    Step::Read(read) => read.at.iter().map(|&(of, _)| of).collect(),
+                    Step::Call(_, arguments) | Step::Hash(arguments, _) => arguments.clone(),
                     Step::If(condition, then, otherwise) => vec![*condition, *then, *otherwise],
                     Step::With(value, also) => [&[*value], &also[..]].concat(),
                 };
@@ -129,10 +136,10 @@ fn what_has_no_kernel_stops() {
     let calls = (1..40).map(|k| format!(" f{k} (fn [x] (f{0} (f{0} x)))", k - 1));
     let calls: String = calls.collect();
     for text in [
-        of_a_body("(= :a :b)"),
-        of_a_body("(max p.px.x 1)"),
-        of_a_body("(let [q (if (< p.px.x 1) p p)] q.uvw.x)"),
+        // A raster that arises in a texel, and a time.
         of_a_body("(let [f (fn [s] 1)] (f (size-of (generate (vox 1 1 1) (fn [q] 1)))))"),
+        of_a_body("(texel (generate (vox 2 1 1) (fn [q] p.uvw.x)) p.px)"),
+        of_a_body("(if (= now now) 1 2)"),
         of_a_body(&long),
         of_a_body(&format!(
             "(let [f0 (fn [x] x){calls} g (fn [x] 1)] (if (< p.px.x 2) 1 (g (f39 p))))"
@@ -142,16 +149,20 @@ fn what_has_no_kernel_stops() {
             of_a_body("(if (< p.px.x 2) 1 (f))")
         ),
     ] {
-        let program = Program::new(&text);
+        let program = rasters::program(&text);
         let without = run(&program, &recording);
-        assert!(matches!(without, Outcome::Values { .. }), "{text}");
+        assert!(
+            matches!(without, Outcome::Values { .. }),
+            "{text}: {without:?}"
+        );
         let mut device = StepByStep::default();
         let with = run_on(&program, &recording, &mut device);
         assert!(matches!(with, Outcome::Stop { .. }), "{text}: {with:?}");
         assert!(device.kernels.is_empty(), "{text}");
     }
     // The raster a `defop` gets has a kernel, and the `defop` none.
-    let lifted = "(defop f [(x Int)] -> Int (max x 1)) (f (generate (vox 2 1 1) (fn [p] 0)))";
+    let lifted =
+        "(defop f [(x Int)] -> Int (if (= now now) x 1)) (f (generate (vox 2 1 1) (fn [p] 0)))";
     let program = Program::new(lifted);
     assert!(matches!(run(&program, &recording), Outcome::Values { .. }));
     let mut device = StepByStep::default();
@@ -178,7 +189,7 @@ fn what_has_no_kernel_stops() {
         "(let [n (+ (prev n 0) 1)]
            (+ (generate (vox 1 1 1) (fn [p] 1)) (generate (vox n 1 1) (fn [p] 1))))",
     ] {
-        let program = Program::new(text);
+        let program = rasters::program(text);
         let mut device = StepByStep::default();
         let with = run_on(&program, &recording, &mut device);
         assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");

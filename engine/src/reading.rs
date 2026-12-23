@@ -72,10 +72,25 @@ pub(crate) fn under(u: f32, side: u32) -> Option<i64> {
     at.is_finite().then(|| index(at.floor(), side))
 }
 
+/// The number of the texel that an index in each direction means, counted along the rows and then the
+/// layers; none where the edge rule gives the neutral value (RASTER-42, RASTER-55).
+pub(crate) fn texel(
+    index: impl IntoIterator<Item = i64>,
+    sides: &[u32],
+    edge: Edge,
+) -> Option<usize> {
+    let (mut texel, mut step) = (0, 1);
+    for (index, &side) in index.into_iter().zip(sides) {
+        texel += edge.texel(index, side)? * step;
+        step *= side as usize;
+    }
+    Some(texel)
+}
+
 /// The index of this whole number in a direction of `side` texels. One that is too large for an index
 /// gives another that every edge rule reads alike: on the same side of the raster, and with the same
 /// rest over twice its length.
-fn index(whole: f32, side: u32) -> i64 {
+pub(crate) fn index(whole: f32, side: u32) -> i64 {
     const FAR: f64 = (1_u64 << 48) as f64;
     let whole = f64::from(whole);
     if whole.abs() < FAR {

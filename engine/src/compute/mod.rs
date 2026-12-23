@@ -25,6 +25,8 @@
 //!   are places in one (`67-rasters`);
 //! - [`lifted`]: operators and `select` over rasters (`67-rasters`);
 //! - [`kernel`]: the delegate of a `generate`, for a device that computes in the place of the CPU;
+//! - [`held`]: what a node gives while a kernel is built;
+//! - [`trace`]: a kernel computed on the CPU, to compare a device with;
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks.
 //!
@@ -47,6 +49,7 @@ mod defop;
 mod each;
 mod effect;
 mod function;
+mod held;
 mod identity;
 mod instances;
 mod kernel;
@@ -63,6 +66,7 @@ mod record;
 mod renew;
 mod state;
 mod time;
+mod trace;
 
 use std::collections::BTreeMap;
 
@@ -83,7 +87,7 @@ use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
 
 pub(crate) use cells::Cells;
-pub use kernel::Traced;
+pub use trace::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
 /// twice, in one another, can be exponentially large.

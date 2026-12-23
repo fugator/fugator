@@ -13,7 +13,7 @@ use super::lifted::texels_of;
 use super::{Task, Walk};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster, TexelPlace};
-use crate::kernel::{Field, Outside, Refusal, Slice};
+use crate::kernel::{self, Field, Outside, Refusal};
 use crate::library::Vector;
 use crate::{Size, Texels};
 
@@ -171,7 +171,7 @@ impl<'t> Walk<'t, '_, '_> {
                     });
                 let given: Vec<&Column> = given.collect();
                 let size = self.common_size(given.iter().copied(), lane)?;
-                let ready = self.kernel_of_a_defop(defop, &given, lane)?;
+                let ready = self.kernel_of_a_defop(at, defop, &given, lane)?;
                 self.count(size)?;
                 generated.rasters[lane] = Some(self.texels_of_the_device(&ready, size)?);
             }
@@ -250,7 +250,7 @@ impl<'t> Walk<'t, '_, '_> {
             .map(|lane| (lane, sizes[lane], functions[lane]))
             .collect();
         for (lane, size, function) in lanes {
-            let ready = match self.kernel(function)? {
+            let ready = match self.kernel(function, size.sides().len())? {
                 Built::Needs(tasks) => {
                     generated.outside = tasks;
                     return Ok(false);
@@ -269,7 +269,11 @@ impl<'t> Walk<'t, '_, '_> {
         ready: &Ready,
         size: Extent,
     ) -> Result<Raster, &'static str> {
-        let rasters: Vec<Slice<'_>> = ready.rasters.iter().map(|of| of.slice()).collect();
+        let rasters = ready.rasters.iter().map(|of| kernel::Raster {
+            sides: of.size.sides(),
+            texels: of.texels.slice(),
+        });
+        let rasters: Vec<kernel::Raster<'_>> = rasters.collect();
         let outside = Outside {
             values: &ready.values,
             rasters: &rasters,

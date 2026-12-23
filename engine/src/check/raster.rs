@@ -1,7 +1,7 @@
-//! Rasters (`67-rasters`, `66-gpu`): the types of `rel`, `vox`, `size-of`, `generate` and `select`, of
-//! the place `p` a delegate gets with its vectors, and of what is lifted over rasters (RASTER-29 to RASTER-31), and
-//! the findings that need them: a raster as a condition (GPU-30, RASTER-41) and a `String` in a GPU
-//! body (GPU-41).
+//! Rasters (`67-rasters`, `66-gpu`): the types of `rel`, `vox`, `size-of`, `generate` and `select`,
+//! of the place `p` a delegate gets with its vectors, and of what is lifted over rasters (RASTER-29
+//! to RASTER-31), and the findings that need them: a raster as a condition (GPU-30, RASTER-41) and
+//! a `String` in a GPU body (GPU-41).
 //!
 //! No rule gives the forms of rasters a signature, and the model lets their values stand beside
 //! every type (box `raster-signatures` of `67-rasters`, which the package #361 asks). The engine

@@ -58,9 +58,9 @@ impl Texel {
 #[derive(Debug, Default)]
 pub(super) struct Shown {
     /// The dimensions of the raster or of the value on the GPU that stands here, none for anything
-    /// else and where the text does not show it: behind a `do`, where the branches of an `if` show two things, and where the size
-    /// of a `generate` does not show. A `|>` shows nothing as a whole; each of its stages sees what
-    /// the one before it shows.
+    /// else and where the text does not show it: behind a `do`, where the branches of an `if` show
+    /// two things, and where the size of a `generate` does not show. A `|>` shows nothing as a
+    /// whole; each of its stages sees what the one before it shows.
     dimensions: Vec<Option<Dimensions>>,
     /// The `(rel k)` or the `(vox x y z)` that is the size here, or the size of the raster here, where
     /// names, `size-of`, `generate` and what lifts a raster alone lead there.

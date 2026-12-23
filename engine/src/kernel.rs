@@ -4,13 +4,14 @@
 //! every texel goes through the same steps.
 //!
 //! What it takes from outside has one value in all texels (GPU-11, GPU-13), or is a raster of which
-//! each texel reads the one at its own place. It is no part of the kernel: a kernel that comes again
-//! in a later tick, with other values from outside, is the same one.
+//! each texel reads the one at its own place, or one at a place that it computes. It is no part of the
+//! kernel: a kernel that comes again in a later tick, with other values from outside, is the same one.
 
 use crate::Texels;
 use crate::op::Op;
 
 pub use crate::compute::Traced;
+pub use crate::reading::Edge;
 
 /// One value that a kernel computes with.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,6 +58,15 @@ impl Field {
     }
 }
 
+/// Which of the two names of `hash` a step computes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hashed {
+    /// `hash`
+    Int,
+    /// `hash-float`
+    Float,
+}
+
 /// What a step gives. A number of a step means one before it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -64,19 +74,39 @@ pub enum Step {
     Literal(Scalar),
     /// A value from outside, by its number.
     Outside(usize),
-    /// The texel at the same place in a raster from outside, by the number of that.
+    /// The texel at the same place in a raster from outside, by the number of that. The raster has the
+    /// size of the one that is computed.
     Texel(usize),
+    /// The side of a raster from outside in a direction, as a `Float`: how many texels there are.
+    Side(usize, usize),
+    /// A texel of a raster from outside.
+    Read(Read),
     /// A field of the place, and its direction: 0 for `x`, 1 for `y`, 2 for `z`.
     Place(Field, usize),
     /// An operator over one step or two. A call with more arguments is several steps from the left
     /// (LIB-04).
     Call(Op, Vec<usize>),
+    /// What `hash` makes of these steps, an `Int`, or `hash-float`, a `Float` (RAND-05, RAND-06).
+    Hash(Vec<usize>, Hashed),
     /// An `if`: the second step where the first one holds, else the third. The one that is not
     /// taken has no effect on the run (IF-02).
     If(usize, usize, usize),
     /// The value of the first step. The others are arguments of a call that gave it: a call
     /// computes them although its body may not read them.
     With(usize, Vec<usize>),
+}
+
+/// Which texel of a raster from outside is read (RASTER-42). A filter over several of them is several
+/// such steps, and others that mix what they give (RASTER-49).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Read {
+    /// The number of the raster.
+    pub raster: usize,
+    /// The rule outside the raster.
+    pub edge: Edge,
+    /// In each direction of the raster the step of the index, an `Int` or a `Float` without a
+    /// fraction, and whether the texel after it is meant.
+    pub at: Vec<(usize, bool)>,
 }
 
 /// The steps of a kernel. The last one gives the texel.
@@ -111,8 +141,15 @@ impl Kernel {
             }
             let mut need = |of: usize, under| needs[of].push(Need { by, under });
             match step {
-                Step::Literal(_) | Step::Outside(_) | Step::Texel(_) | Step::Place(..) => {}
-                Step::Call(_, arguments) => arguments.iter().for_each(|&of| need(of, None)),
+                Step::Literal(_)
+                | Step::Outside(_)
+                | Step::Texel(_)
+                | Step::Side(..)
+                | Step::Place(..) => {}
+                Step::Read(read) => read.at.iter().for_each(|&(of, _)| need(of, None)),
+                Step::Call(_, arguments) | Step::Hash(arguments, _) => {
+                    arguments.iter().for_each(|&of| need(of, None));
+                }
                 Step::If(condition, then, otherwise) => {
                     need(*condition, None);
                     need(*then, Some((*condition, true)));
@@ -133,8 +170,17 @@ impl Kernel {
 pub struct Outside<'a> {
     /// The values that are the same in all texels.
     pub values: &'a [Scalar],
-    /// The rasters, each of the size of the one that is computed.
-    pub rasters: &'a [Slice<'a>],
+    /// The rasters.
+    pub rasters: &'a [Raster<'a>],
+}
+
+/// A raster from outside.
+#[derive(Clone, Copy, Debug)]
+pub struct Raster<'a> {
+    /// How many texels it has in each of its two or three directions.
+    pub sides: &'a [u32],
+    /// Its texels.
+    pub texels: Slice<'a>,
 }
 
 /// The texels of a raster, those of the first row first (RASTER-10).

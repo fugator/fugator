@@ -8,6 +8,10 @@
 //! then only the limit on the bodies brings that to an end, because no texel has decided yet which
 //! branches it takes.
 //!
+//! What is read of a raster becomes several steps: those that find the texel, one for each texel that
+//! is read, and those that mix them (RASTER-49), so that nothing is computed out of sight. A `match`
+//! becomes an `if` for each of its branches.
+//!
 //! What stands outside the delegate is computed on the CPU before (GPU-11, GPU-13), also a name
 //! that is read only in a branch of an `if` that no texel takes, since only the kernel finds out
 //! which one that is. So whatever stops the engine there, such as a number that is not finite, stops
@@ -18,23 +22,26 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::cells::Key;
-use super::instances::TOP;
+use super::held::{Held, What, number_of};
+use super::instances::{TOP, Types};
 use super::literal::literal;
-use super::operators::apply;
-use super::raster::{field_of_a_place, place};
 use super::{Task, Walk};
-use crate::Texels;
-use crate::column::{Column, Data, Extent, Function, TexelPlace};
-use crate::kernel::{Field, Kernel, Outside, Scalar, Slice, Step};
+use crate::collection::Operation;
+use crate::column::{Column, Data, Function, Raster};
+use crate::identity::Maker;
+use crate::kernel::{Hashed, Kernel, Read, Scalar, Step};
 use crate::leaf::{self, Kind};
+use crate::library::Head;
 use crate::op::Op;
 use crate::part::FAULT;
 use crate::read::Item;
-use crate::scope::{Role, Target};
+use crate::reading::{Filter, Reading};
+use crate::scope::{Declared, Role, Target};
 
-/// The reason to stop at an expression in a GPU body that has no kernel yet: a form of rasters
-/// there, a name of the library, a `match`, and a value that is no number and no `Bool`.
-const NO_KERNEL: &str = "GPU body without a kernel";
+/// The reason to stop at an expression in a GPU body that has no kernel yet: a raster that arises
+/// there, such as by a `generate` in a `generate`, what is computed with a time, and the `hash` of a
+/// keyword.
+pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// How many steps a kernel has at most, and how many bodies are written out for it; and the reason to
 /// stop at more: calls of calls multiply, so a short program can ask for more than any memory holds.
@@ -54,7 +61,7 @@ pub(super) enum Built {
 pub(super) struct Ready {
     pub(super) kernel: Kernel,
     pub(super) values: Vec<Scalar>,
-    pub(super) rasters: Vec<Rc<Data>>,
+    pub(super) rasters: Vec<Raster>,
 }
 
 /// Where the code of a function stands.
@@ -75,61 +82,45 @@ enum Entered {
     Inside,
 }
 
-/// A function: the `fn` or `defop` that is its code, where that stands, and the context there.
-#[derive(Clone, Copy)]
-struct Callee {
+/// A function: the `fn` or `defop` that is its code, what its type variables stand for, where it
+/// stands, and the context there.
+#[derive(Clone)]
+pub(super) struct Callee {
     base: usize,
+    types: Rc<Types>,
     around: Around,
     entered: Entered,
-}
-
-/// What a node gives.
-#[derive(Clone, Copy)]
-struct Held {
-    what: What,
-    /// The step of its value. For what no step gives, a step with all that is computed on the way
-    /// there, such as the other arguments of the call that gave it.
-    step: Option<usize>,
-}
-
-/// What kind of thing a node gives, the same for all texels but for the value of a step.
-#[derive(Clone, Copy)]
-enum What {
-    /// The value of the step.
-    Value,
-    /// The place `p`.
-    Place,
-    Function(Callee),
-    /// Something from outside that no kernel computes with.
-    Other,
-    /// Something from outside that is not computed yet, or that hangs on it.
-    Unknown,
-}
-
-impl From<What> for Held {
-    fn from(what: What) -> Self {
-        Held { what, step: None }
-    }
 }
 
 /// A body that is written out: that of the delegate, or that of a call.
 struct Body {
     /// The nodes of its code.
     code: Range<usize>,
+    types: Rc<Types>,
     around: Around,
     entered: Entered,
     /// What its nodes give, as far as they are there.
     held: BTreeMap<usize, Held>,
     /// For each call in it the body that it calls.
     called: BTreeMap<usize, usize>,
+    /// For each `match` in it the branches that a texel can take, in their order.
+    branches: BTreeMap<usize, Vec<Branch>>,
 }
 
-struct Builder<'w, 't, 'a, 'r> {
+/// A branch of a `match` that a texel can take.
+#[derive(Clone, Copy)]
+struct Branch {
+    /// The step that says whether the pattern fits, none where it always does.
+    fits: Option<usize>,
+    expression: usize,
+}
+
+pub(super) struct Builder<'w, 't, 'a, 'r> {
     walk: &'w Walk<'t, 'a, 'r>,
     bodies: Vec<Body>,
-    steps: Vec<Step>,
+    pub(super) steps: Vec<Step>,
     outside: Vec<Scalar>,
-    rasters: Vec<Rc<Data>>,
+    rasters: Vec<Raster>,
     /// What a name from outside gives: by the instance, the expression, the lane and the path to
     /// the field that is read.
     names: BTreeMap<(usize, usize, usize, &'t str), Held>,
@@ -140,13 +131,14 @@ struct Builder<'w, 't, 'a, 'r> {
 type At = (usize, usize);
 
 impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
-    /// The kernel of this delegate, or what must be computed before.
-    pub(super) fn kernel(&self, of: Function) -> Result<Built, &'static str> {
+    /// The kernel of this delegate for a raster of so many directions, or what must be computed
+    /// before.
+    pub(super) fn kernel(&self, of: Function, directions: usize) -> Result<Built, &'static str> {
         let mut builder = Builder::new(self);
         let of = self.outside(of)?;
-        let places = vec![What::Place.into(); self.params(of.base).len()];
+        let places = vec![What::Place(directions).into(); self.params(of.base).len()];
         let texel = builder.value_of(of, places)?;
-        let texel = builder.number(texel)?;
+        let texel = builder.number(&texel)?;
         if !builder.needs.is_empty() {
             return Ok(Built::Needs(builder.needs));
         }
@@ -162,9 +154,8 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
     ) -> Result<Ready, &'static str> {
         let mut builder = Builder::new(self);
         let args = builder.texels(args, lane)?;
-        let steps: Result<_, _> = args.iter().map(|&arg| builder.number(arg)).collect();
-        let texel = builder.operator(op, steps?)?;
-        let texel = builder.number(texel)?;
+        let texel = builder.operator(op, &args)?;
+        let texel = builder.number(&texel)?;
         builder.ready(texel)
     }
 
@@ -177,29 +168,31 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
     ) -> Result<Ready, &'static str> {
         let mut builder = Builder::new(self);
         let args = builder.texels(args, lane)?;
-        let [condition, a, b] = [0, 1, 2].map(|k| builder.number(args[k]));
+        let [condition, a, b] = [0, 1, 2].map(|k| builder.number(&args[k]));
         let texel = builder.push(Step::If(condition?, a?, b?))?;
-        let texel = builder.number(texel)?;
         builder.ready(texel)
     }
 
-    /// The kernel of a `defop` that is lifted over these arguments.
+    /// The kernel of the operator that this call takes, lifted over these arguments.
     pub(super) fn kernel_of_a_defop(
         &self,
+        at: Key,
         defop: usize,
         args: &[&Column],
         lane: usize,
     ) -> Result<Ready, &'static str> {
         let mut builder = Builder::new(self);
         let args = builder.texels(args, lane)?;
+        let (base, types) = self.operator_at(at, defop)?;
         let callee = Callee {
-            base: self.scoped.defops[defop].node,
+            base,
+            types: Rc::new(types),
             // It captures nothing, and without state it reads no context (GPU-31).
             around: Around::Outside(TOP, 0),
             entered: Entered::Inside,
         };
         let texel = builder.value_of(callee, args)?;
-        let texel = builder.number(texel)?;
+        let texel = builder.number(&texel)?;
         builder.ready(texel)
     }
 
@@ -209,6 +202,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         let context = [callee.branch, callee.reader];
         Ok(Callee {
             base: callee.base,
+            types: Rc::new(callee.types),
             around: Around::Outside(of.origin.instance, of.lane),
             entered: Entered::Outside(context.map(|of| of.map(|(key, lanes)| (key, lanes[0])))),
         })
@@ -247,8 +241,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         for column in args {
             given.push(match &column.data {
                 Data::Raster(rasters) => {
-                    self.rasters.push(Rc::clone(&rasters[lane].texels));
-                    self.push(Step::Texel(self.rasters.len() - 1))?
+                    self.rasters.push(rasters[lane].clone());
+                    self.value(Step::Texel(self.rasters.len() - 1))?
                 }
                 data => self.held_outside(data, lane)?,
             });
@@ -264,16 +258,214 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         Ok(self.given(result))
     }
 
-    /// An operator over the values of these steps, from the left (LIB-04).
-    fn operator(&mut self, op: Op, args: Vec<usize>) -> Result<Held, &'static str> {
-        let mut args = args;
-        let first = args.drain(..args.len().min(2)).collect();
-        let mut so_far = self.push(Step::Call(op, first))?;
-        for next in args {
-            let before = self.number(so_far)?;
-            so_far = self.push(Step::Call(op, vec![before, next]))?;
+    /// An operator over these values, from the left (LIB-04).
+    fn operator(&mut self, op: Op, args: &[Held]) -> Result<Held, &'static str> {
+        if let (Op::Equal, [a, b]) = (op, args) {
+            return self.equal(a, b);
         }
-        Ok(so_far)
+        let args: Result<Vec<usize>, _> = args.iter().map(|arg| self.number(arg)).collect();
+        let args = args?;
+        let one = Step::Literal(Scalar::Float(1.0));
+        Ok(Held::of_step(match (op, &args[..]) {
+            // LIB-23: `x - floor(x)`. Every step that rounds stands in the kernel.
+            (Op::Library(Head::Fract), &[x]) => {
+                let floor = self.push(Step::Call(Op::Library(Head::Floor), vec![x]))?;
+                self.push(Step::Call(Op::Subtract, vec![x, floor]))?
+            }
+            // LIB-29: `(+ (* (- 1.0 w) a) (* w b))` (FADE-18).
+            (Op::Library(Head::Mix), &[a, b, w]) => {
+                let one = self.push(one)?;
+                let rest = self.push(Step::Call(Op::Subtract, vec![one, w]))?;
+                let a = self.push(Step::Call(Op::Multiply, vec![rest, a]))?;
+                let b = self.push(Step::Call(Op::Multiply, vec![w, b]))?;
+                self.push(Step::Call(Op::Add, vec![a, b]))?
+            }
+            // One step for the three of them.
+            (Op::Library(Head::Clamp), _) => self.push(Step::Call(op, args))?,
+            _ => {
+                let mut args = args;
+                let first = args.drain(..args.len().min(2)).collect();
+                let mut so_far = self.push(Step::Call(op, first))?;
+                for next in args {
+                    so_far = self.push(Step::Call(op, vec![so_far, next]))?;
+                }
+                so_far
+            }
+        }))
+    }
+
+    /// What a `texel` or a `sample` reads of this raster at this place (RASTER-42 to RASTER-49,
+    /// RASTER-61).
+    fn reading(&mut self, raster: &Held, place: &Held, how: Reading) -> Result<Held, &'static str> {
+        let place_of = match &place.what {
+            What::Unknown => return Ok(What::Unknown.into()),
+            What::Record(vector) => {
+                let components = vector.fields.iter();
+                let components = components.map(|component| self.number(component));
+                components.collect::<Result<Vec<_>, _>>()?
+            }
+            _ => return Err(NO_KERNEL),
+        };
+        let texel = self.over_a_raster(raster, &mut |builder, raster| {
+            builder.read_at(raster, &place_of, how)
+        })?;
+        self.with(texel, raster.step.into_iter().chain(place.step))
+    }
+
+    /// What this gives over a raster from outside, or over the one that a texel chooses (IF-01).
+    fn over_a_raster(
+        &mut self,
+        raster: &Held,
+        of: &mut dyn FnMut(&mut Self, usize) -> Result<Held, &'static str>,
+    ) -> Result<Held, &'static str> {
+        match &raster.what {
+            What::Raster(number) => of(self, *number),
+            What::Either(condition, two) => {
+                let [a, b] = [&two[0], &two[1]].map(|raster| self.over_a_raster(raster, of));
+                self.either(*condition, &a?, &b?)
+            }
+            What::Unknown => Ok(What::Unknown.into()),
+            _ => Err(NO_KERNEL),
+        }
+    }
+
+    fn read_at(
+        &mut self,
+        raster: usize,
+        place: &[usize],
+        how: Reading,
+    ) -> Result<Held, &'static str> {
+        let read = |at: Vec<(usize, bool)>| {
+            Step::Read(Read {
+                raster,
+                edge: how.edge,
+                at,
+            })
+        };
+        if how.filter == Filter::None {
+            return self.value(read(place.iter().map(|&index| (index, false)).collect()));
+        }
+        let floor = Op::Library(Head::Floor);
+        // In each direction the texel at or before the place, and how far it is to the next one.
+        let (mut texel, mut way) = (Vec::new(), Vec::new());
+        for (direction, &u) in place.iter().enumerate() {
+            let side = self.push(Step::Side(raster, direction))?;
+            let mut t = self.push(Step::Call(Op::Multiply, vec![u, side]))?;
+            if how.filter == Filter::Linear {
+                let half = self.push(Step::Literal(Scalar::Float(0.5)))?;
+                t = self.push(Step::Call(Op::Subtract, vec![t, half]))?;
+            }
+            let whole = self.push(Step::Call(floor, vec![t]))?;
+            texel.push((whole, false));
+            if how.filter == Filter::Linear {
+                way.push(self.push(Step::Call(Op::Subtract, vec![t, whole]))?);
+            }
+        }
+        if how.filter == Filter::Nearest {
+            return self.value(read(texel));
+        }
+        // The bits of a number say in which directions it is the next texel.
+        let mut texels = Vec::new();
+        for corner in 0..1 << place.len() {
+            let mut at = texel.clone();
+            for (direction, (_, next)) in at.iter_mut().enumerate() {
+                *next = corner >> direction & 1 == 1;
+            }
+            texels.push(self.push(read(at))?);
+        }
+        // Mixed first in `x`, then in `y`, then in `z`: `a · (1 − f) + b · f`.
+        let one = self.push(Step::Literal(Scalar::Float(1.0)))?;
+        for f in way {
+            let rest = self.push(Step::Call(Op::Subtract, vec![one, f]))?;
+            let mut mixed = Vec::new();
+            for two in texels.chunks(2) {
+                let a = self.push(Step::Call(Op::Multiply, vec![two[0], rest]))?;
+                let b = self.push(Step::Call(Op::Multiply, vec![two[1], f]))?;
+                mixed.push(self.push(Step::Call(Op::Add, vec![a, b]))?);
+            }
+            texels = mixed;
+        }
+        Ok(Held::of_step(texels[0]))
+    }
+
+    /// An aggregate over a raster (RASTER-54): the same for all texels, so the CPU computes it before.
+    fn aggregate(
+        &mut self,
+        of: Operation,
+        raster: &Held,
+        float: bool,
+    ) -> Result<Held, &'static str> {
+        let value = self.over_a_raster(raster, &mut |builder, raster| {
+            let texels = &builder.rasters[raster].texels;
+            let value = builder.walk.aggregate_of_texels(of, texels, float);
+            if matches!(&value, Data::Float(of) if !of[0].is_finite()) {
+                // It stops the engine only where a texel needs it, so a step that leaves the finite
+                // numbers stands for it.
+                let [one, zero] = [1.0, 0.0].map(|x| builder.push(Step::Literal(Scalar::Float(x))));
+                return builder.value(Step::Call(Op::Divide, vec![one?, zero?]));
+            }
+            builder.held_outside(&value, 0)
+        })?;
+        self.with(value, raster.step)
+    }
+
+    /// The branches of a `match` over this value that a texel can take, in their order, and what the
+    /// names in their patterns catch (MATCH-02, MATCH-03); none while a pattern asks for a value that
+    /// is not computed yet.
+    fn branches(
+        &mut self,
+        body: usize,
+        value: &Held,
+        branches: &[usize],
+    ) -> Result<Option<Vec<Branch>>, &'static str> {
+        let mut taken = Vec::new();
+        for &branch in branches {
+            let Role::Branch {
+                pattern,
+                expression,
+                ..
+            } = self.walk.scoped.roles[branch]
+            else {
+                unreachable!("a branch")
+            };
+            let (mut fits, mut caught) = (Vec::new(), Vec::new());
+            let mut can_fit = true;
+            let mut todo = vec![(pattern, value.clone())];
+            while let Some((node, of)) = todo.pop() {
+                match &self.walk.scoped.roles[node] {
+                    Role::Caught => caught.push((node, of)),
+                    Role::Pattern { case, parts, .. } => {
+                        let of = match of.what {
+                            What::Case(of) => of,
+                            What::Unknown => return Ok(None),
+                            _ => unreachable!("the checker finds cases only in enums"),
+                        };
+                        let Some(payload) = of.payload(*case) else {
+                            can_fit = false;
+                            break;
+                        };
+                        if of.payloads.len() > 1 {
+                            fits.push(self.is_the_case(of.case, *case)?);
+                        }
+                        todo.extend(parts.iter().copied().zip(payload.iter().cloned()));
+                    }
+                    _ => {}
+                }
+            }
+            if !can_fit {
+                continue;
+            }
+            self.bodies[body].held.extend(caught);
+            let fits = match fits.is_empty() {
+                true => None,
+                false => Some(self.all(fits)?),
+            };
+            taken.push(Branch { fits, expression });
+            if fits.is_none() {
+                break;
+            }
+        }
+        Ok(Some(taken))
     }
 
     /// Finds out what this node gives, and before it what it needs. The walk keeps its own stack: no
@@ -298,7 +490,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     }
 
     fn held(&self, (body, node): At) -> Option<Held> {
-        self.bodies[body].held.get(&node).copied()
+        self.bodies[body].held.get(&node).cloned()
     }
 
     /// What a node gives that the walk has been at.
@@ -348,7 +540,28 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 nodes.extend(here(self.walk.arguments(node)));
                 nodes
             }
-            Role::Call { args, .. } => here(args),
+            Role::Call { args, .. } | Role::Case { parts: args, .. } => here(args),
+            Role::Vector { parts, .. } => here(parts),
+            Role::Record { values, .. } => here(&values_of(values)),
+            Role::With { record, values, .. } => {
+                here(&[&[*record], &values_of(values)[..]].concat())
+            }
+            Role::Match { value, .. } => match self.bodies[body].branches.get(&node) {
+                None => here(&[*value]),
+                Some(branches) => {
+                    let expressions = branches.iter().map(|branch| branch.expression);
+                    here(&expressions.collect::<Vec<_>>())
+                }
+            },
+            Role::Select(args) => here(args),
+            Role::Texel { raster, place, .. } => here(&[*raster, *place]),
+            Role::Operation { args, options, .. } => {
+                let options = options.iter().map(|&(_, value)| value);
+                here(&args.iter().copied().chain(options).collect::<Vec<_>>())
+            }
+            Role::SizeOf(of) | Role::Rel(of) => here(&[*of]),
+            Role::Vox(sides) => here(sides),
+            Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
             // The start value only where no value is held (PREV-06).
             Role::Prev {
                 target: Target::Name(used),
@@ -370,26 +583,26 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         held.then_some((&cell.data, lane))
     }
 
-    /// What the node gives. None where it is a call whose body was not written out yet; now it is
-    /// begun.
+    /// What the node gives. None where it is a call whose body was not written out yet, or a `match`
+    /// whose branches were not known; now it is begun.
     fn give(&mut self, at: At) -> Result<Option<Held>, &'static str> {
         let (body, node) = at;
         let walk = self.walk;
         let held = match &walk.scoped.roles[node] {
             Role::Literal => {
                 let literal = literal(self.leaf(node), walk.typed.floats[node], vec![true]);
-                match scalar(&literal.data, 0) {
-                    Some(value) => self.push(Step::Literal(value))?,
+                match self.scalar(&literal.data, 0) {
+                    Some((what, value)) => Held {
+                        what,
+                        step: Some(self.push(Step::Literal(value))?),
+                    },
                     None => What::Other.into(),
                 }
             }
-            Role::Operator(Op::Library(_)) => return Err(NO_KERNEL),
             Role::Operator(op) => {
-                let mut args = Vec::new();
-                for &arg in walk.arguments(node) {
-                    args.push(self.step((body, arg))?);
-                }
-                self.operator(*op, args)?
+                let args = walk.arguments(node).iter();
+                let args: Vec<Held> = args.map(|&arg| self.given((body, arg))).collect();
+                self.operator(*op, &args)?
             }
             Role::Name(used) => {
                 let text = self.leaf(node);
@@ -397,15 +610,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     Kind::FieldPath => text.split_once('.').map_or("", |(_, path)| path),
                     _ => "",
                 };
-                let held = self.read(body, *used, path)?;
-                match held.what {
-                    What::Place if !path.is_empty() => {
-                        let (field, direction) = Field::of(path);
-                        let field = self.push(Step::Place(field, direction.ok_or(NO_KERNEL)?))?;
-                        self.with(field, held.step)?
-                    }
-                    _ => held,
-                }
+                self.read(body, *used, path)?
             }
             Role::Body { bound, body: last } => {
                 let last = *last.last().expect("a body has an expression");
@@ -427,13 +632,121 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 otherwise,
             } => {
                 let [condition, then, otherwise] =
-                    [condition, then, otherwise].map(|&k| self.step((body, k)));
-                self.push(Step::If(condition?, then?, otherwise?))?
+                    [condition, then, otherwise].map(|&k| self.given((body, k)));
+                let condition = self.number(&condition)?;
+                self.either(condition, &then, &otherwise)?
             }
-            Role::Fn { branch, .. } => What::Function(self.inside(body, node, *branch)).into(),
+            Role::Match { value, branches } => {
+                let value = self.given((body, *value));
+                let Some(taken) = self.bodies[body].branches.get(&node).cloned() else {
+                    let Some(taken) = self.branches(body, &value, branches)? else {
+                        return Ok(Some(What::Unknown.into()));
+                    };
+                    self.bodies[body].branches.insert(node, taken);
+                    return Ok(None);
+                };
+                let mut taken = taken.into_iter().rev();
+                // The checker passes only a `match` whose last branch fits where no other does.
+                let last = taken.next().ok_or(NO_KERNEL)?;
+                let mut held = self.given((body, last.expression));
+                for Branch { fits, expression } in taken {
+                    let fits = fits.expect("another branch comes after it");
+                    let branch = self.given((body, expression));
+                    held = self.either(fits, &branch, &held)?;
+                }
+                self.with(held, value.step)?
+            }
+            // Both sides are computed (RASTER-36).
+            Role::Select(args) => {
+                let [condition, a, b] = args.map(|k| self.given((body, k)));
+                let condition = self.number(&condition)?;
+                if [&a, &b].iter().any(|of| of.is_a_raster()) {
+                    return Err(NO_KERNEL);
+                }
+                let held = self.either(condition, &a, &b)?;
+                self.with(held, a.step.into_iter().chain(b.step))?
+            }
+            Role::Record { of, values, .. } => {
+                let names = Rc::clone(&walk.scoped.types[*of].names);
+                let values = values_of(values).into_iter();
+                let fields = values.map(|value| self.given((body, value)));
+                let fields = fields.collect();
+                self.record(names, fields)?
+            }
+            Role::Case { case, parts, .. } => {
+                let parts = parts.iter().map(|&part| self.given((body, part)));
+                let payload: Vec<Held> = parts.collect();
+                let number = self.push(Step::Literal(number_of(*case)))?;
+                self.case(number, vec![(*case, payload)])?
+            }
+            Role::With { record, values, .. } => {
+                let held = self.given((body, *record));
+                match &held.what {
+                    What::Unknown => held,
+                    What::Record(of) => {
+                        let mut fields = of.fields.clone();
+                        for &(word, value) in values {
+                            let word = self.leaf(word.expect("the checker passes only pairs"));
+                            let number = of.names.parts.iter().position(|name| *name == word[1..]);
+                            let number =
+                                number.expect("the checker passes only fields of the record");
+                            fields[number] = self.given((body, value));
+                        }
+                        let names = Rc::clone(&of.names);
+                        let changed = self.record(names, fields)?;
+                        self.with(changed, held.step)?
+                    }
+                    _ => unreachable!("the checker lets with change only records"),
+                }
+            }
+            Role::Vector { of, parts } => {
+                let parts = parts.iter().map(|&part| self.given((body, part)));
+                let parts = parts.collect();
+                self.vector(*of, parts)?
+            }
+            Role::Texel { raster, place, how } => {
+                let [raster, place] = [raster, place].map(|&k| self.given((body, k)));
+                self.reading(&raster, &place, *how)?
+            }
+            Role::Operation { of, args, options } if of.is_aggregate() => {
+                let raster = self.given((body, args[0]));
+                let options: Vec<usize> = options.iter().map(|&(_, value)| value).collect();
+                let options = self.steps_of(body, &options);
+                let value = self.aggregate(*of, &raster, walk.typed.floats[node])?;
+                self.with(value, options)?
+            }
+            Role::Make(maker @ (Maker::Hash | Maker::HashFloat)) => {
+                let mut steps = Vec::new();
+                let mut also = Vec::new();
+                for &arg in walk.arguments(node) {
+                    let held = self.given((body, arg));
+                    steps.push(match &held.what {
+                        // An enum without a payload is the number of its case (RAND-05).
+                        What::Case(of) => of.case,
+                        _ => self.number(&held)?,
+                    });
+                    also.extend(held.step);
+                }
+                let hashed = match maker {
+                    Maker::Hash => Hashed::Int,
+                    _ => Hashed::Float,
+                };
+                let hash = self.value(Step::Hash(steps, hashed))?;
+                self.with(hash, also)?
+            }
+            // Sizes and times: no kernel computes with them, but some are there and not read.
+            Role::SizeOf(_) | Role::Rel(_) | Role::Vox(_) | Role::Timed(_) | Role::Moment(_) => {
+                let parts: Vec<usize> = self.before(at).into_iter().map(|(_, k)| k).collect();
+                let parts = self.steps_of(body, &parts);
+                self.with(What::Other.into(), parts)?
+            }
+            Role::Fn { branch, .. } => {
+                let code = (node, Types::default());
+                What::Function(self.inside(body, code, *branch)).into()
+            }
             Role::Bare { defop, branch, .. } => {
-                let base = self.code_of_an_operator(node, *defop)?;
-                What::Function(self.inside(body, base, *branch)).into()
+                let code = self.code_of_an_operator(body, node, *defop)?;
+                What::Function(self.inside(body, code, *branch)).into()
             }
             Role::Apply(used) => {
                 let function = self.read(body, *used, "")?;
@@ -451,7 +764,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 branch,
                 ..
             } => {
-                let callee = self.inside(body, self.code_of_an_operator(node, *defop)?, *branch);
+                let code = self.code_of_an_operator(body, node, *defop)?;
+                let callee = self.inside(body, code, *branch);
                 return self.called(at, callee, None, args);
             }
             Role::Prev {
@@ -507,29 +821,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         steps.collect()
     }
 
-    /// The same as what is held, where these steps are computed too.
-    fn with(
-        &mut self,
-        mut held: Held,
-        also: impl IntoIterator<Item = usize>,
-    ) -> Result<Held, &'static str> {
-        let mut also = also.into_iter().peekable();
-        if also.peek().is_some() {
-            // What no step gives has no value: any of the steps can stand in front.
-            let value = held.step.or_else(|| also.next()).expect("one of them");
-            let also: Vec<usize> = also.collect();
-            held.step = match &also[..] {
-                [] => Some(value),
-                _ => self.push(Step::With(value, also))?.step,
-            };
-        }
-        Ok(held)
-    }
-
     /// A function that stands in this body, in this branch of an `if` there.
-    fn inside(&self, body: usize, base: usize, branch: Option<usize>) -> Callee {
+    fn inside(&self, body: usize, (base, types): (usize, Types), branch: Option<usize>) -> Callee {
         Callee {
             base,
+            types: Rc::new(types),
             around: Around::Body(body),
             entered: match branch {
                 Some(_) => Entered::Inside,
@@ -538,19 +834,34 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
     }
 
-    /// The code of the operator that a call or a bare name at this node takes, as
-    /// `Walk::operator_at`. Which type a variable stands for hangs on the calls around it, which a
-    /// body here does not know.
-    fn code_of_an_operator(&self, node: usize, defop: usize) -> Result<usize, &'static str> {
-        let of = &self.walk.scoped.defops[defop];
-        let Some((interface, number)) = of.method else {
-            return Ok(of.node);
+    /// The code of the operator that a call or a bare name at this node takes, and what its type
+    /// variables stand for, as `Walk::operator_at`.
+    fn code_of_an_operator(
+        &self,
+        body: usize,
+        node: usize,
+        defop: usize,
+    ) -> Result<(usize, Types), &'static str> {
+        let stands_for = |of: &Declared| self.stands_for(body, of);
+        self.walk.operator_of(node, defop, stands_for)
+    }
+
+    /// The type that this one is in this body, as `Walk::stands_for`.
+    fn stands_for(&self, mut body: usize, of: &Declared) -> Declared {
+        let variable = match of {
+            Declared::Variable(variable) => variable,
+            Declared::List(of) => return Declared::List(Rc::new(self.stands_for(body, of))),
+            _ => return of.clone(),
         };
-        let of = self.walk.typed.fixed.get(&node).and_then(|of| of.first());
-        let instances = &self.walk.scoped.interfaces[interface].instances;
-        let methods = of.and_then(|of| instances.get(of));
-        let method = methods.and_then(|methods| methods[number]);
-        Ok(self.walk.scoped.defops[method.ok_or(NO_KERNEL)?].node)
+        loop {
+            if let Some(of) = self.bodies[body].types.get(*variable) {
+                return of.clone();
+            }
+            match self.bodies[body].around {
+                Around::Body(around) => body = around,
+                Around::Outside(instance, _) => return self.walk.stands_for(instance, of),
+            }
+        }
     }
 
     /// The body of a function with these values of its parameters, and its number.
@@ -561,10 +872,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let params = self.walk.params(of.base).into_iter();
         self.bodies.push(Body {
             code: of.base..self.walk.scoped.ends[of.base],
+            types: of.types,
             around: of.around,
             entered: of.entered,
             held: params.zip(given).collect(),
             called: BTreeMap::new(),
+            branches: BTreeMap::new(),
         });
         Ok(self.bodies.len() - 1)
     }
@@ -606,16 +919,15 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
     }
 
-    /// What a name gives, or for a field path that begins with it this field of a record outside.
-    /// The field of a place is another step.
+    /// What a name gives, or for a field path that begins with it this field.
     fn read(&mut self, body: usize, used: usize, path: &'t str) -> Result<Held, &'static str> {
         let expression = self.walk.expression(used);
         let (instance, lane) = match self.owner(body, expression) {
-            Around::Body(owner) => return Ok(self.given((owner, expression))),
+            Around::Body(owner) => return self.field(self.given((owner, expression)), path),
             Around::Outside(instance, lane) => (instance, lane),
         };
-        if let Some(&held) = self.names.get(&(instance, expression, lane, path)) {
-            return Ok(held);
+        if let Some(held) = self.names.get(&(instance, expression, lane, path)) {
+            return Ok(held.clone());
         }
         let column = self.walk.column((instance, expression));
         let held = match column.filter(|column| column.active[lane]) {
@@ -634,146 +946,84 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.held_outside(field, lane)?
             }
         };
-        self.names.insert((instance, expression, lane, path), held);
+        self.names
+            .insert((instance, expression, lane, path), held.clone());
         Ok(held)
     }
 
     /// What this lane of a column outside the delegate gives.
     fn held_outside(&mut self, data: &Data, lane: usize) -> Result<Held, &'static str> {
-        Ok(match (scalar(data, lane), data) {
-            (Some(value), _) => self.outside(value)?,
-            (None, Data::Function(functions)) => {
-                What::Function(self.walk.outside(functions[lane])?).into()
+        if let Some((what, value)) = self.scalar(data, lane) {
+            let step = self.outside(value)?.step;
+            return Ok(Held { what, step });
+        }
+        Ok(match data {
+            Data::Function(functions) => What::Function(self.walk.outside(functions[lane])?).into(),
+            Data::Raster(rasters) => {
+                self.rasters.push(rasters[lane].clone());
+                What::Raster(self.rasters.len() - 1).into()
+            }
+            Data::Record(of) => {
+                let fields = data.fields().iter();
+                let fields = fields.map(|field| self.held_outside(field, lane));
+                let fields = fields.collect::<Result<_, _>>()?;
+                self.record(Rc::clone(of.names()), fields)?
+            }
+            Data::Case(_) => {
+                let case = data.cases().expect("it is an enum")[lane];
+                let (_, payload) = data.payload(case);
+                let payload = payload.iter().map(|part| self.held_outside(part, lane));
+                let payload = payload.collect::<Result<_, _>>()?;
+                let number = self.outside(number_of(case))?;
+                let number = self.number(&number)?;
+                self.case(number, vec![(case, payload)])?
             }
             _ => What::Other.into(),
         })
     }
 
+    /// The value of this lane, where a kernel computes with it.
+    fn scalar(&self, data: &Data, lane: usize) -> Option<(What, Scalar)> {
+        let value = match data {
+            Data::Int(values) => Scalar::Int(values[lane]),
+            Data::Float(values) => Scalar::Float(values[lane]),
+            Data::Bool(values) => Scalar::Bool(values[lane]),
+            // By the place where it stands first in the text: two are equal where that is the same
+            // one.
+            Data::Keyword(words) => {
+                let mut nodes = self.walk.tree.nodes().iter();
+                let word =
+                    |item: &Item<'_>| matches!(item, Item::Leaf(text) if **text == *words[lane]);
+                let first = nodes.position(|node| word(&node.item))?;
+                return Some((What::Keyword, number_of(first)));
+            }
+            _ => return None,
+        };
+        Some((What::Value, value))
+    }
+
     /// One more value from outside.
     fn outside(&mut self, value: Scalar) -> Result<Held, &'static str> {
         self.outside.push(value);
-        self.push(Step::Outside(self.outside.len() - 1))
+        self.value(Step::Outside(self.outside.len() - 1))
     }
 
-    /// The number of the step whose value the node gives.
-    fn step(&self, at: At) -> Result<usize, &'static str> {
-        self.number(self.given(at))
+    /// What one more step gives.
+    pub(super) fn value(&mut self, step: Step) -> Result<Held, &'static str> {
+        self.push(step).map(Held::of_step)
     }
 
-    fn number(&self, held: Held) -> Result<usize, &'static str> {
-        match held.what {
-            What::Value => Ok(held.step.expect("a value has a step")),
-            // No kernel comes of this walk; it only finds out what else it needs.
-            What::Unknown => Ok(0),
-            What::Place | What::Function(_) | What::Other => Err(NO_KERNEL),
-        }
-    }
-
-    fn push(&mut self, step: Step) -> Result<Held, &'static str> {
+    /// One more step, and its number.
+    pub(super) fn push(&mut self, step: Step) -> Result<usize, &'static str> {
         if self.steps.len() >= MOST {
             return Err(STEPS);
         }
         self.steps.push(step);
-        Ok(Held {
-            what: What::Value,
-            step: Some(self.steps.len() - 1),
-        })
+        Ok(self.steps.len() - 1)
     }
 }
 
-/// The value of this lane, where a kernel computes with it.
-fn scalar(data: &Data, lane: usize) -> Option<Scalar> {
-    match data {
-        Data::Int(values) => Some(Scalar::Int(values[lane])),
-        Data::Float(values) => Some(Scalar::Float(values[lane])),
-        Data::Bool(values) => Some(Scalar::Bool(values[lane])),
-        // No kernel computes with other values yet.
-        _ => None,
-    }
-}
-
-/// What the CPU gives in some texels, step by step.
-#[derive(Clone, Debug)]
-pub struct Traced {
-    /// For each step its value in each of these texels.
-    pub values: Vec<Texels>,
-    /// For each step whether each of these texels needs its value.
-    pub needed: Vec<Vec<bool>>,
-}
-
-impl Kernel {
-    /// Computes these texels of a raster of this size on the CPU, by their numbers along the rows and
-    /// then the layers (RASTER-10): what a device has to give, and all that it computes on the way
-    /// there.
-    pub fn trace(&self, sides: &[u32], outside: Outside<'_>, texels: Range<usize>) -> Traced {
-        let size = Extent::of(sides);
-        let lanes = texels.len();
-        let places = texels.clone().map(|texel| place(size, texel));
-        let places: Vec<TexelPlace> = places.collect();
-        let all = |value: Scalar| match value {
-            Scalar::Int(x) => Data::Int(vec![x; lanes]),
-            Scalar::Float(x) => Data::Float(vec![x; lanes]),
-            Scalar::Bool(x) => Data::Bool(vec![x; lanes]),
-        };
-        let on = vec![true; lanes];
-        let mut columns: Vec<Column> = Vec::new();
-        for step in self.steps() {
-            let column = match step {
-                Step::Literal(value) => Column::new(all(*value), on.clone()),
-                Step::Outside(k) => Column::new(all(outside.values[*k]), on.clone()),
-                Step::Texel(k) => {
-                    let texels = texels.clone();
-                    let data = match outside.rasters[*k] {
-                        Slice::Int(of) => Data::Int(of[texels].to_vec()),
-                        Slice::Float(of) => Data::Float(of[texels].to_vec()),
-                        Slice::Bool(of) => Data::Bool(of[texels].to_vec()),
-                    };
-                    Column::new(data, on.clone())
-                }
-                Step::Place(field, k) => {
-                    Column::new(field_of_a_place(&places, *field, *k), on.clone())
-                }
-                Step::Call(op, args) => {
-                    let args: Vec<&Column> = args.iter().map(|&k| &columns[k]).collect();
-                    apply(*op, &args, on.clone())
-                }
-                Step::If(condition, then, otherwise) => {
-                    let [then, otherwise] = [then, otherwise].map(|&k| Some(&columns[k]));
-                    Column::select(holds(&columns[*condition]), then, otherwise, &on)
-                }
-                Step::With(value, _) => columns[*value].clone(),
-            };
-            columns.push(column);
-        }
-        let mut needed = vec![vec![false; lanes]; columns.len()];
-        for (step, needs) in self.needs().iter().enumerate().rev() {
-            if step + 1 == columns.len() {
-                needed[step] = on.clone();
-            }
-            for need in needs {
-                for lane in 0..lanes {
-                    let under = |(k, holding): (usize, bool)| holds(&columns[k])[lane] == holding;
-                    needed[step][lane] |= needed[need.by][lane] && need.under.is_none_or(under);
-                }
-            }
-        }
-        let values = columns.into_iter().map(|column| match column.data {
-            Data::Int(values) => Texels::Int(values),
-            Data::Float(values) => Texels::Float(values),
-            Data::Bool(values) => Texels::Bool(values),
-            _ => unreachable!("a step gives a number or a Bool"),
-        });
-        Traced {
-            values: values.collect(),
-            needed,
-        }
-    }
-}
-
-/// The values of a condition.
-fn holds(condition: &Column) -> &[bool] {
-    let Data::Bool(holds) = &condition.data else {
-        unreachable!("the checker gives a condition the type Bool")
-    };
-    holds
+/// The expressions of the values that a record or a `with` gets.
+fn values_of(values: &[(Option<usize>, usize)]) -> Vec<usize> {
+    values.iter().map(|&(_, value)| value).collect()
 }
