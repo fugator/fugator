@@ -41,11 +41,25 @@ impl Gpu {
     /// Every GPU of this computer, by Vulkan, Direct3D 12 and Metal, in the order wgpu names them; a
     /// graphics driver made of software is one too. Nothing where there is none.
     pub fn all() -> Vec<Result<Gpu, Error>> {
-        let instance = wgpu::Instance::default();
-        wait(instance.enumerate_adapters(wgpu::Backends::PRIMARY))
-            .iter()
-            .map(Gpu::on)
-            .collect()
+        adapters().iter().map(Gpu::on).collect()
+    }
+
+    /// The GPU of this computer that a program computes on: a graphics card, else the graphics of the
+    /// processor, and one made of software only where there is no other. Or why there is none.
+    pub fn best() -> Result<Gpu, String> {
+        let mut adapters = adapters();
+        adapters.sort_by_key(|adapter| after(adapter.get_info().device_type));
+        let mut problem = "wgpu finds no GPU on this computer".to_string();
+        for adapter in &adapters {
+            match Gpu::on(adapter) {
+                Ok(gpu) => return Ok(gpu),
+                Err(Error::NoDevice(reason)) => {
+                    problem = format!("{}: {reason}", adapter.get_info().name);
+                }
+                Err(Error::TooLarge) => unreachable!("nothing was computed yet"),
+            }
+        }
+        Err(problem)
     }
 
     fn on(adapter: &wgpu::Adapter) -> Result<Gpu, Error> {
@@ -326,6 +340,22 @@ fn one_after_another(rasters: &[Raster<'_>]) -> (Vec<usize>, usize) {
         })
     };
     (rasters.iter().map(begin).collect(), words)
+}
+
+fn adapters() -> Vec<wgpu::Adapter> {
+    let instance = wgpu::Instance::default();
+    wait(instance.enumerate_adapters(wgpu::Backends::PRIMARY))
+}
+
+/// The place of a kind of GPU in the order in which [`Gpu::best`] tries them.
+fn after(kind: wgpu::DeviceType) -> usize {
+    match kind {
+        wgpu::DeviceType::DiscreteGpu => 0,
+        wgpu::DeviceType::IntegratedGpu => 1,
+        wgpu::DeviceType::VirtualGpu => 2,
+        wgpu::DeviceType::Other => 3,
+        wgpu::DeviceType::Cpu => 4,
+    }
 }
 
 /// The value of a future, waited for on this thread.

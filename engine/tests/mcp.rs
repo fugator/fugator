@@ -120,7 +120,7 @@ fn run_answers_as_the_command_does() {
                 size: Size::Of(5, 3),
                 limit: None,
             };
-            let answer = rehearse(&project, rehearsal, in_short, Some(&mut keep)).unwrap();
+            let answer = rehearse(&project, rehearsal, None, in_short, Some(&mut keep)).unwrap();
             let mut arguments = vec![
                 ("program", text(program)),
                 ("size", text("5x3")),
@@ -505,7 +505,7 @@ fn an_answer_stays_small() {
         size: Size::Unknown,
         limit: None,
     };
-    let whole = rehearse(&whole.unwrap(), rehearsal, in_short, None).unwrap();
+    let whole = rehearse(&whole.unwrap(), rehearsal, None, in_short, None).unwrap();
     let ticks = data.get("ticks").and_then(Json::items).unwrap();
     assert_eq!(ticks.len(), whole.ticks.len());
     for (tick, whole) in ticks.iter().zip(&whole.ticks) {

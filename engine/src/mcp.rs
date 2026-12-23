@@ -16,7 +16,7 @@ mod request;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::command::{Rehearsal, in_short, rehearse};
+use crate::command::{Opens, Rehearsal, computes, in_short, rehearse};
 use crate::files::{Record, Root, files_of, gathered};
 use crate::json::Json;
 use crate::picture::Picture;
@@ -134,6 +134,8 @@ pub struct Server {
     folder: Option<PathBuf>,
     /// After how long a `run` begins no further tick.
     limit: Duration,
+    /// Where the rasters and pools of the programs compute; without it on the CPU.
+    device: Option<Opens>,
     performing: Option<Performing>,
 }
 
@@ -142,6 +144,7 @@ impl Default for Server {
         Server {
             folder: None,
             limit: LIMIT,
+            device: None,
             performing: None,
         }
     }
@@ -157,6 +160,11 @@ impl Server {
     /// Its `run` begins no further tick after this time.
     pub fn limited(self, limit: Duration) -> Server {
         Server { limit, ..self }
+    }
+
+    /// The rasters and pools of its programs compute on this device, which each of them opens anew.
+    pub fn on(self, device: Option<Opens>) -> Server {
+        Server { device, ..self }
     }
 
     /// The answer to one line of the client, if it gets one: a notification does not.
@@ -187,7 +195,8 @@ impl Server {
                 let record = given.get("record").and_then(Json::text);
                 let record = record.map(|name| self.new_file(name)).transpose()?;
                 let record = record.map(|to| Record::of(&project, &to)).transpose()?;
-                let performing = Performing::begin(project, size(given)?, record);
+                let device = self.device.map(|opens| opens()).transpose()?;
+                let performing = Performing::begin(project, size(given)?, device, record);
                 Ok(self.performing.insert(performing).begun())
             }
             "send" => {
@@ -232,7 +241,9 @@ impl Server {
             kept.push((number, picture));
             Ok(None)
         };
-        let mut answer = rehearse(&project, rehearsal, in_brief, Some(&mut keep))?;
+        let mut device = self.device.map(|opens| opens()).transpose()?;
+        let device = computes(&mut device);
+        let mut answer = rehearse(&project, rehearsal, device, in_brief, Some(&mut keep))?;
         let mut pictures = Vec::new();
         for (number, picture) in &kept {
             answer.ticks[number - 1].picture = Some(named(&mut pictures, picture));

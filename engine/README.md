@@ -564,6 +564,7 @@ src/command.rs        what one can ask the engine for: data in, data out
 src/json.rs           data as JSON
 src/files.rs          what the commands read from files and write into them
 src/mcp.rs, src/mcp/  the commands for a client of MCP
+src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
                       tests/shared/ programs that the tests of gpu/ use too
@@ -662,6 +663,14 @@ only the size stands there, as in `640x360[…]`. The same answer comes from `fu
   `(rgb v v v)` (DEVICE-68, #398), and a file holds the colours that a picture output would show, so
   that 0.5 stands in a PNG as 188 of 255 (N92 of the package #419). The files are not compressed, as
   the engine has no crate for that (ADR-0059 sentence 2).
+
+### With the GPU
+
+`fugator` computes everything on the CPU. `fugator-gpu`, built in [gpu/](gpu/README.md), takes the same
+commands with the same arguments and gives the same answers, but computes the rasters and the pools on the
+GPU: `fugator-gpu play show.fuga --size 640x360`. It tells on standard error which GPU that is, and
+without one it says so and ends, as nothing moves to the CPU by itself (GPU-09); neither does a body
+that has no kernel yet, at which it stops (above).
 
 ### A program that plays
 
