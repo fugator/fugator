@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 
 use device::StepByStep;
-use fugator::Size;
 use fugator::command::{Answer, Opened, Performance, Rehearsal, Told, in_short, perform, rehearse};
 use fugator::json::Json;
-use fugator::kernel::Device;
+use fugator::kernel::{Device, Kernel, Outside, Refusal};
 use fugator::mcp::Server;
 use fugator::project::{File, Project};
+use fugator::{Size, Texels};
 
 const SIZE: Size = Size::Of(5, 3);
 
@@ -80,12 +80,28 @@ fn a_command_computes_on_its_device() {
     }
 }
 
-/// How often a device was opened.
+/// How often a device was opened, and how often one computed.
 static OPENED: AtomicUsize = AtomicUsize::new(0);
+static COMPUTED: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Default)]
+struct Counted(StepByStep);
+
+impl Device for Counted {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Vec<Texels>, Refusal> {
+        COMPUTED.fetch_add(1, Ordering::Relaxed);
+        self.0.texels(kernel, sides, outside)
+    }
+}
 
 fn open() -> Result<Opened, String> {
     OPENED.fetch_add(1, Ordering::Relaxed);
-    Ok(Box::new(StepByStep::default()))
+    Ok(Box::new(Counted::default()))
 }
 
 /// The result of a tool.
@@ -109,9 +125,11 @@ fn a_server_computes_on_its_device() {
         let answer = called(&mut on_it, "run", program());
         assert_eq!(answer, called(&mut without, "run", program()));
         assert_eq!(OPENED.load(Ordering::Relaxed), before + 1);
+        let computed = COMPUTED.load(Ordering::Relaxed);
         let begun = called(&mut on_it, "play", program());
         let begun = begun.get("structuredContent").unwrap();
         assert_eq!(begun.get("plays"), Some(&Json::Bool(true)));
+        assert!(COMPUTED.load(Ordering::Relaxed) > computed);
         called(&mut on_it, "look", Json::object([]));
         called(&mut on_it, "stop", Json::object([]));
         assert_eq!(OPENED.load(Ordering::Relaxed), before + 2);

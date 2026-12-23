@@ -376,3 +376,12 @@ fn wait<F: Future>(future: F) -> F::Output {
         thread::park();
     }
 }
+
+#[test]
+fn software_is_tried_last() {
+    use wgpu::DeviceType::{Cpu, DiscreteGpu, IntegratedGpu, Other, VirtualGpu};
+    let mut kinds = [Cpu, Other, VirtualGpu, IntegratedGpu, DiscreteGpu];
+    kinds.sort_by_key(|&kind| after(kind));
+    assert_eq!(kinds[0], DiscreteGpu);
+    assert_eq!(kinds[4], Cpu);
+}
