@@ -67,33 +67,12 @@ impl Walk<'_, '_, '_> {
         add(&mut runs, &self.cells.runs_after_a_swap(at, active)?);
         if runs.contains(&true) {
             let (branch, _) = self.context(instance, branch, None);
-            let entries: Vec<u64> = match &branch {
-                Some((branch, lanes)) => match self.cells.branches.get(branch) {
-                    Some(bits) => over(bits, lanes).iter().map(|bit| bit.entries).collect(),
-                    None => vec![0; active.len()],
-                },
-                None => vec![0; active.len()],
-            };
-            let context = branch.map_or(OUTERMOST, |(branch, _)| branch);
-            let seen = self
-                .cells
-                .seen
-                .entry((context, at))
-                .or_insert_with(|| vec![None; active.len()]);
-            let since: Vec<bool> = seen
-                .iter_mut()
-                .enumerate()
-                .map(|(lane, seen)| {
-                    let since = runs[lane] && *seen != Some(entries[lane]);
-                    if runs[lane] {
-                        *seen = Some(entries[lane]);
-                    }
-                    since
-                })
-                .collect();
+            let context = branch.map(|(branch, lanes)| (branch, Some(lanes)));
+            let since = self.cells.run(at, context, &runs);
             put(self.since.entry(at).or_default(), &since, active);
         }
-        self.add_up(at, active, &due);
+        let around = self.length(instance, at.1);
+        self.add_up(at, &around, active, &due);
         add(self.runs.entry(at).or_default(), &runs);
         Ok(true)
     }

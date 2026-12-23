@@ -161,6 +161,11 @@ impl<'a> Tree<'a> {
         way
     }
 
+    /// The node that this one stands in; none for one on the top level.
+    pub(crate) fn around(&self, node: usize) -> Option<usize> {
+        self.nodes[node].parent
+    }
+
     /// The node at a place, if there is one.
     pub(crate) fn at(&self, place: &[usize]) -> Option<usize> {
         let (&top, way) = place.split_first()?;

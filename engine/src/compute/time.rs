@@ -30,14 +30,12 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// Adds the length of the tick to the sum of an `every-when` that is active: its body takes it
-    /// where it runs, and where it is due then, it begins anew.
-    pub(super) fn add_up(&mut self, at: Key, active: &[bool], due: &[bool]) {
-        let (instance, node) = at;
+    /// Adds the length of the tick around it to the sum of an `every-when` that is active: its body
+    /// takes it where it runs, and where it is due then, it begins anew.
+    pub(super) fn add_up(&mut self, at: Key, around: &[i128], active: &[bool], due: &[bool]) {
         if self.scoped.slower.is_empty() && !self.cells.keeps {
             return;
         }
-        let around = self.length(instance, node);
         let lanes = active.len();
         let sums = &mut self.cells.sums;
         let sums = sums.entry(at).or_insert_with(|| vec![0; lanes]);

@@ -17,6 +17,8 @@
 //!   name one case alone.
 //! - [`SHAPES`]: the type of a cell changes (box `shapes`).
 //! - [`GPU_STATE`]: a cell holds a value on the GPU (box `gpu-state`).
+//! - [`NO_KERNEL`]: a kernel computed a `for-each` in the body of another one, and has not told to which
+//!   branches in it its elements came.
 //! - [`FAULT`]: the model finds a place or a loss where the rules see none, or none where they see
 //!   one. It keeps a bit for the branches of an `if` in the body of a `fn` and of an operator without
 //!   state, where the rules know no state (FN-02, DEFOP-19), and finds no place for the latter; it
@@ -31,6 +33,7 @@ use std::rc::Rc;
 
 use super::cells::{Cells, ElementKey, Fading, Forced, Key};
 use super::instances::TOP;
+use super::kernel::NO_KERNEL;
 use super::renew::OUTERMOST;
 use crate::check::{Checked, Written};
 use crate::leaf::{self, Kind};
@@ -494,7 +497,10 @@ impl<'v, 'c> Swap<'v, 'c> {
         }];
         while let Some(pair) = todo.pop() {
             let done = swap.pair(&pair, &mut todo);
-            done.map_err(|reason| if pair.hidden { FAULT } else { reason })?;
+            done.map_err(|reason| match pair.hidden && reason != NO_KERNEL {
+                true => FAULT,
+                false => reason,
+            })?;
         }
         swap.entries();
         Ok(swap)
@@ -1193,7 +1199,11 @@ impl<'v, 'c> Swap<'v, 'c> {
                     let binders: Vec<usize> = binders.map(|&k| here.bindings[k].name).collect();
                     self.unseen |= self.from.has_state_but(callee, &binders);
                     if let Role::ForEach { body, .. } = &here.roles[call] {
-                        self.doubtful |= body.iter().any(|&node| self.has_bits(node));
+                        let has_bits = body.iter().any(|&node| self.has_bits(node));
+                        self.doubtful |= has_bits;
+                        if has_bits && self.from.are_untold(callee) {
+                            return Err(NO_KERNEL);
+                        }
                     }
                 }
             }

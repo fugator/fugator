@@ -4,6 +4,10 @@
 //! every texel goes through the same steps. Those of a loop stand between its [`Step::Loop`] and its
 //! [`Step::Next`], and a texel goes through them once for each round that it makes.
 //!
+//! The body of a `for-each` over a pool on the GPU is one too (GPU-05). Its texels are the elements, and
+//! for each of them it gives several values: those of which the value of the body is made, and what the
+//! state of the element holds from then on.
+//!
 //! What it takes from outside has one value in all texels (GPU-11, GPU-13), or is a raster of which
 //! each texel reads the one at its own place, or one at a place that it computes. It is no part of the
 //! kernel: a kernel that comes again in a later tick, with other values from outside, is the same one.
@@ -104,6 +108,22 @@ pub enum Step {
     Next(usize, Vec<usize>),
     /// The value of a state of that loop, by its number, once it has ended.
     After(usize, usize),
+    /// A `true` that is only a place in the kernel: a [`Note`] says which texels need it. It stands
+    /// outside every loop, and what needs it names it beside its value ([`Step::With`]), or in place of
+    /// one where it has none.
+    Mark,
+    /// What the kernel gives for a texel: the values of these steps, and its notes. It is the last step,
+    /// and gives none itself.
+    Give(Vec<usize>, Vec<Note>),
+}
+
+/// What a kernel tells about a texel beside its values: first whether it needs this [`Step::Mark`], and
+/// then the values of these steps, where it does; elsewhere a 0 or a `false` stands for each. A note
+/// needs no step itself, so it stops nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub mark: usize,
+    pub gives: Vec<usize>,
 }
 
 /// The three steps of a loop that say where it begins, where it can end, and where a round does.
@@ -136,9 +156,10 @@ impl Step {
             | Step::Side(..)
             | Step::Place(..)
             | Step::State(..)
-            | Step::After(..) => Vec::new(),
+            | Step::After(..)
+            | Step::Mark => Vec::new(),
             Step::Read(read) => read.at.iter().map(|&(of, _)| (of, None)).collect(),
-            Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) => all(of),
+            Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) | Step::Give(of, _) => all(of),
             Step::Hash(before, value) => all(&[*before, *value]),
             Step::HashFloat(of) | Step::While(_, of) => all(&[*of]),
             Step::If(condition, then, otherwise) => vec![
@@ -158,9 +179,17 @@ impl Step {
             | Step::Outside(_)
             | Step::Texel(_)
             | Step::Side(..)
-            | Step::Place(..) => {}
+            | Step::Place(..)
+            | Step::Mark => {}
             Step::Read(read) => read.at.iter_mut().for_each(|(step, _)| of(step)),
             Step::Call(_, steps) | Step::Loop(steps) => steps.iter_mut().for_each(of),
+            Step::Give(steps, notes) => {
+                steps.iter_mut().for_each(of);
+                for note in notes {
+                    of(&mut note.mark);
+                    note.gives.iter_mut().for_each(of);
+                }
+            }
             Step::Hash(a, b) | Step::While(a, b) => [a, b].into_iter().for_each(of),
             Step::HashFloat(step) | Step::State(step, _) | Step::After(step, _) => of(step),
             Step::If(a, b, c) => [a, b, c].into_iter().for_each(of),
@@ -185,7 +214,7 @@ pub struct Read {
     pub at: Vec<(usize, bool)>,
 }
 
-/// The steps of a kernel. The last one gives the texel.
+/// The steps of a kernel. The last one is its [`Step::Give`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kernel {
     pub(crate) steps: Vec<Step>,
@@ -206,6 +235,21 @@ impl Kernel {
     /// The steps in the order in which they can be computed.
     pub fn steps(&self) -> &[Step] {
         &self.steps
+    }
+
+    /// The steps whose values it gives for a texel, and its notes.
+    pub fn gives(&self) -> (&[usize], &[Note]) {
+        match self.steps.last() {
+            Some(Step::Give(steps, notes)) => (steps, notes),
+            _ => unreachable!("a kernel ends with what it gives"),
+        }
+    }
+
+    /// How many values it gives for a texel, with all that its notes give.
+    pub fn count(&self) -> usize {
+        let (steps, notes) = self.gives();
+        let notes = notes.iter().map(|note| 1 + note.gives.len());
+        steps.len() + notes.sum::<usize>()
     }
 
     /// Its loops, in the order in which they end.
@@ -232,7 +276,28 @@ impl Kernel {
     /// has an empty list. Who needs a value of a loop needs its [`Step::Next`], and that needs all
     /// that a round computes for the next one.
     pub fn needs(&self) -> Vec<Vec<Need>> {
+        self.needs_with(&[])
+    }
+
+    /// The steps that anything asks for: what a texel can need, and what the notes give.
+    pub fn used(&self) -> Vec<bool> {
+        let (_, notes) = self.gives();
+        let notes = notes.iter();
+        let noted: Vec<usize> = notes.flat_map(|note| note.gives.iter().copied()).collect();
+        let needs = self.needs_with(&noted);
+        let mut used: Vec<bool> = needs.iter().map(|needs| !needs.is_empty()).collect();
+        used[self.steps.len() - 1] = true;
+        used
+    }
+
+    /// The same where the last step needs these as well.
+    fn needs_with(&self, more: &[usize]) -> Vec<Vec<Need>> {
         let mut needs = vec![Vec::new(); self.steps.len()];
+        let last = Need {
+            by: self.steps.len() - 1,
+            under: None,
+        };
+        more.iter().for_each(|&step| needs[step].push(last));
         let loops = self.loops();
         let loops: BTreeMap<usize, Loop> = loops.into_iter().map(|of| (of.begin, of)).collect();
         for (by, step) in self.steps.iter().enumerate().rev() {
@@ -298,11 +363,13 @@ pub enum Refusal {
 /// crate of its own, because it needs crates from outside (ADR-0117).
 pub trait Device {
     /// The texels of a raster with these two or three sides, those of the first row first and in a
-    /// volume those of the first layer (RASTER-10), each by the kernel with this from outside.
+    /// volume those of the first layer (RASTER-10), each by the kernel with this from outside. For each
+    /// value that the kernel gives ([`Kernel::gives`]) they are a raster of their own, in that order:
+    /// after those of its values for each note one of `Bool` and those of its steps.
     fn texels(
         &mut self,
         kernel: &Kernel,
         sides: &[u32],
         outside: Outside<'_>,
-    ) -> Result<Texels, Refusal>;
+    ) -> Result<Vec<Texels>, Refusal>;
 }

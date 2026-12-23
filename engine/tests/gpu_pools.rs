@@ -52,8 +52,8 @@ fn a_pool_lies_on_the_gpu_by_itself() {
 #[test]
 fn a_pool_holds_the_same_on_both_sides() {
     let mut pooled = 0;
-    let there = pools::programs(":domain :cpu");
-    for (text, there) in pools::programs("").zip(there) {
+    let of = |side| pools::programs(side).chain(pools::swapped(side));
+    for (text, there) in of("").zip(of(":domain :cpu")) {
         let here = values(&text);
         for value in &here {
             match value {
@@ -85,7 +85,7 @@ fn a_readback_of_an_aggregate_is_its_last_value() {
 /// ZS-10: the same program gives the same bits again.
 #[test]
 fn twice_the_same() {
-    for text in pools::programs("") {
+    for text in pools::programs("").chain(pools::in_a_raster()) {
         assert_eq!(shown(&values(&text)), shown(&values(&text)), "{text}");
     }
 }

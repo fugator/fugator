@@ -4,17 +4,15 @@
 //! has; only `hash` asks for its text.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
-use super::cells::Key;
-use super::held::{Held, What};
-use super::kernel::{Around, At, Builder, NO_KERNEL};
+use super::held::{Held, What, number_of};
+use super::kernel::{Around, At, Builder, NO_KERNEL, Slower};
 use super::outside::Type;
 use crate::column::Data;
 use crate::identity::words_of;
 use crate::kernel::{Kernel, Outside, Raster, Scalar, Step};
 use crate::op::Op;
-use crate::read::Item;
-use crate::scope::Role;
 use crate::time::Moment;
 use crate::{Texels, Value};
 
@@ -79,7 +77,8 @@ impl Builder<'_, '_, '_, '_> {
                 | Step::State(..)
                 | Step::While(..)
                 | Step::Next(..)
-                | Step::After(..) => return None,
+                | Step::After(..)
+                | Step::Give(..) => return None,
                 of => todo.extend(of.takes().into_iter().map(|(step, _)| step)),
             }
         }
@@ -92,8 +91,9 @@ impl Builder<'_, '_, '_, '_> {
             of.renumber(&place);
             of
         });
+        let last = all.len() - 1;
         let kernel = Kernel {
-            steps: steps.collect(),
+            steps: steps.chain([Step::Give(vec![last], Vec::new())]).collect(),
         };
         let rasters = self.rasters.iter().map(|of| Raster {
             sides: of.size.sides(),
@@ -103,8 +103,8 @@ impl Builder<'_, '_, '_, '_> {
             values: &self.outside,
             rasters: &rasters.collect::<Vec<_>>(),
         };
-        let traced = kernel.trace(&[1, 1], outside, 0..1);
-        (!traced.not_finite[0]).then_some(match traced.texels {
+        let mut traced = kernel.trace(&[1, 1], outside, 0..1);
+        (!traced.not_finite[0]).then_some(match traced.texels.pop()? {
             Texels::Int(values) => Data::Int(values),
             Texels::Float(values) => Data::Float(values),
             Texels::Bool(values) => Data::Bool(values),
@@ -123,17 +123,24 @@ impl Builder<'_, '_, '_, '_> {
 
     /// `now`, `tick-dt` or `tick-rate`.
     pub(super) fn moment(&mut self, at: At, moment: Moment) -> Result<Held, &'static str> {
-        let value = self.walk.one_moment(moment, self.slower(at))?;
+        let slower = match self.slower(at) {
+            None => None,
+            // Every element has its own.
+            Some(Slower::Inside(_)) if !matches!(moment, Moment::Now) => return Err(NO_KERNEL),
+            Some(Slower::Inside(_)) => None,
+            Some(Slower::Outside(every, lane)) => Some((every, lane)),
+        };
+        let value = self.walk.one_moment(moment, slower)?;
         self.held_outside(&value, 0, Type::Unknown)
     }
 
-    /// The innermost `every-when` in whose body a node stands, as `Walk::slower`, and the lane there.
-    pub(super) fn slower(&self, (body, node): At) -> Option<(Key, usize)> {
+    /// The innermost `every-when` in whose body a node stands, as `Walk::slower`.
+    pub(super) fn slower(&self, (body, node): At) -> Option<Slower> {
         match *self.walk.scoped.slower.get(node)? {
-            Some(every) => match self.owner(body, every) {
-                Around::Outside(instance, lane) => Some(((instance, every), lane)),
-                Around::Body(_) => unreachable!("no state arises in a GPU body (RASTER-14)"),
-            },
+            Some(every) => Some(match self.owner(body, every) {
+                Around::Outside(instance, lane) => Slower::Outside((instance, every), lane),
+                Around::Body(owner) => Slower::Inside((owner, every)),
+            }),
             None => self.bodies[body].slower,
         }
     }
@@ -161,14 +168,16 @@ impl Builder<'_, '_, '_, '_> {
             }
             What::Keyword => {
                 let word = value.step.expect("a value has a step");
+                if let Some(text) = self.stranger(word) {
+                    let same = Held::the_same(Data::Keyword(vec![text]));
+                    return self.mixed(hash, &same);
+                }
                 // One of those that stand in the text.
+                self.looks_up = true;
                 let mut all = BTreeSet::new();
                 let mut mixed = None;
-                for (first, node) in self.walk.tree.nodes().iter().enumerate() {
-                    let text = match (&self.walk.scoped.roles[first], &node.item) {
-                        (Role::Literal, Item::Leaf(text)) if text.starts_with(':') => *text,
-                        _ => continue,
-                    };
+                let keywords: Vec<(usize, &str)> = self.keywords().collect();
+                for (first, text) in keywords {
                     if !all.insert(text) {
                         continue;
                     }
@@ -176,21 +185,32 @@ impl Builder<'_, '_, '_, '_> {
                     mixed = Some(match mixed {
                         None => here,
                         Some(others) => {
-                            let first = self.scalar(&Data::Keyword(vec![text.into()]), 0);
-                            let (_, first) = first.expect("it stands in the text");
-                            let first = self.push(Step::Literal(first))?;
+                            let first = self.push(Step::Literal(number_of(first)))?;
                             let is_it = self.push(Step::Call(Op::Equal, vec![word, first]))?;
                             self.push(Step::If(is_it, here, others))?
                         }
                     });
                 }
-                Ok(mixed.expect("the keyword stands in the text"))
+                mixed.ok_or(NO_KERNEL)
             }
             _ => {
                 let value = self.number(value)?;
                 self.push(Step::Hash(hash, value))
             }
         }
+    }
+
+    /// The keyword that this step gives in all texels, if it does not stand in the text.
+    fn stranger(&self, step: usize) -> Option<Rc<str>> {
+        let Step::Outside(value) = self.steps[step] else {
+            return None;
+        };
+        let Scalar::Int(number) = self.outside_of(value) else {
+            return None;
+        };
+        let number = usize::try_from(number).ok()?;
+        let stranger = number.checked_sub(self.walk.tree.nodes().len())?;
+        self.strangers.get(stranger).cloned()
     }
 
     /// The same after a keyword that stands in the text.

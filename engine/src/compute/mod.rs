@@ -66,6 +66,7 @@ mod matching;
 mod names;
 mod operators;
 mod outside;
+mod pooled;
 mod port;
 mod raster;
 mod readback;
