@@ -12,21 +12,27 @@ decisions:
 
 Der dritte Satz der Empfehlung zu P3 ([[ADR-0042]]). Was ein Kreis ist, sagt [[PURE-25]]. Ein Aufruf eines Operators, der in keinem Kreis liegt, zählt danach nicht zur Tiefe; so liest es [[ADR-0042]] unter „Nicht genannt“.
 
-`(gerade 4)` ruft `gerade` und `ungerade` abwechselnd auf, fünf Aufrufe tief, und ergibt true. Das Modell zählt beide und hält beim fünften Aufruf an ([[PURE-30]]):
+`(gerade 19)` ruft `gerade` und `ungerade` abwechselnd auf, zwanzig Aufrufe tief, `(gerade 20)` einen mehr. Das Modell zählt beide Operatoren zusammen und hält beim einundzwanzigsten Aufruf an ([[PURE-30]]):
+
+```fuga clean value=false
+(defop gerade [(n Int)] -> Bool (if (< n 1) true (ungerade (- n 1))))
+(defop ungerade [(n Int)] -> Bool (if (< n 1) false (gerade (- n 1))))
+(gerade 19)
+```
 
 ```fuga clean open=depth
 (defop gerade [(n Int)] -> Bool (if (< n 1) true (ungerade (- n 1))))
 (defop ungerade [(n Int)] -> Bool (if (< n 1) false (gerade (- n 1))))
-(gerade 4)
+(gerade 20)
 ```
 
-Die Aufrufe von `eins` und `weiter` liegen in keinem Kreis und zählen nicht: Der letzte Aufruf von `eins` liegt sechs Aufrufe tief, aber nur vier davon im Kreis, und `(hoch 3)` ergibt 8 wie in [[PURE-26]]:
+Die Aufrufe von `eins` und `weiter` liegen in keinem Kreis und zählen nicht: Der letzte Aufruf von `eins` liegt 22 Aufrufe tief, aber nur zwanzig davon im Kreis:
 
-```fuga clean value=8
+```fuga clean value=524288
 (defop eins [] -> Int 1)
 (defop weiter [] -> Int (eins))
 (defop hoch [(n Int)] -> Int (if (< n 1) (weiter) (* 2 (hoch (- n 1)))))
-(hoch 3)
+(hoch 19)
 ```
 
 Wo der `defop` im Programm steht, ist gleich; hier steht ein Record davor:
@@ -34,17 +40,17 @@ Wo der `defop` im Programm steht, ist gleich; hier steht ein Record davor:
 ```fuga clean open=depth
 (defrecord Punkt (x Int))
 (defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
-(tief 4)
+(tief 20)
 ```
 
-Auch ein Kreis über eine Methode ist einer. Hier rufen `tief` und `weiter` einander auf; `(aussen 2)` braucht vier Aufrufe im Kreis, und `(aussen 3)` bräuchte sechs:
+Auch ein Kreis über eine Methode ist einer. Hier rufen `tief` und `weiter` einander auf; `(aussen 10)` braucht zwanzig Aufrufe im Kreis, und `(aussen 11)` bräuchte zweiundzwanzig:
 
-```fuga clean value=2
+```fuga clean value=10
 (definterface Tief [t] (tief [(x t)] -> t))
 (instance Tief Int (tief [n] (if (< n 1) 0 (weiter n))))
 (defop weiter [(n Int)] -> Int (+ 1 (tief (- n 1))))
 (defop aussen [(n Int)] -> Int (weiter n))
-(aussen 2)
+(aussen 10)
 ```
 
 ```fuga clean open=depth
@@ -52,26 +58,26 @@ Auch ein Kreis über eine Methode ist einer. Hier rufen `tief` und `weiter` eina
 (instance Tief Int (tief [n] (if (< n 1) 0 (weiter n))))
 (defop weiter [(n Int)] -> Int (+ 1 (tief (- n 1))))
 (defop aussen [(n Int)] -> Int (weiter n))
-(aussen 3)
+(aussen 11)
 ```
 
-Beim fünften Aufruf hält das Modell an, auch wenn er der letzte wäre, hier der dritte von `weiter`:
+Beim einundzwanzigsten Aufruf hält das Modell an, auch wenn er der letzte wäre, hier der elfte von `weiter`:
 
 ```fuga clean open=depth
 (definterface Tief [t] (tief [(x t)] -> t))
 (instance Tief Int (tief [n] (weiter n)))
 (defop weiter [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
-(weiter 2)
+(weiter 10)
 ```
 
-In einem Kreis aus drei Aufrufen, zwei Operatoren und einer Methode, zählt jeder der drei; `(eins 1)` braucht drei, `(eins 2)` bräuchte sechs:
+In einem Kreis aus drei Aufrufen, zwei Operatoren und einer Methode, zählt jeder der drei; `(eins 6)` braucht achtzehn, `(eins 7)` bräuchte einundzwanzig:
 
-```fuga clean value=1
+```fuga clean value=6
 (definterface Tief [t] (tief [(x t)] -> t))
 (instance Tief Int (tief [n] (if (< n 1) 0 (eins n))))
 (defop eins [(n Int)] -> Int (zwei n))
 (defop zwei [(n Int)] -> Int (+ 1 (tief (- n 1))))
-(eins 1)
+(eins 6)
 ```
 
 ```fuga clean open=depth
@@ -79,7 +85,7 @@ In einem Kreis aus drei Aufrufen, zwei Operatoren und einer Methode, zählt jede
 (instance Tief Int (tief [n] (if (< n 1) 0 (eins n))))
 (defop eins [(n Int)] -> Int (zwei n))
 (defop zwei [(n Int)] -> Int (+ 1 (tief (- n 1))))
-(eins 2)
+(eins 7)
 ```
 
 Ein `for-each` zwischen zwei Aufrufen ist kein Aufruf und zählt nicht mit, auch wenn er im Körper des Operators steht. `(blaetter 3)` ist vier Aufrufe tief, `(blaetter 4)` wäre fünf Aufrufe tief:

@@ -174,7 +174,7 @@ def probes_of(v):
 def kind_of(texel):
     """The kind of a field by one of its texels that is no case of an enum (same_kind in DRAW-91)."""
     if isinstance(texel, Vector):
-        return f'Vec{len(texel.components)}'
+        return f'{"IVec" if int in map(type, texel.components) else "Vec"}{len(texel.components)}'
     return {bool: 'Bool', int: 'Int', float: 'Float', Color: 'Color'}[type(texel)]
 
 

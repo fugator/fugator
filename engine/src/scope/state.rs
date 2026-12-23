@@ -8,10 +8,11 @@
 //! - [`FINDINGS_ON_PREV_AND_IF`]: in which line a finding stands, where an `if` or a `prev` and
 //!   what stands in it begin in two lines.
 
-use super::{Context, FN_FINDINGS, Role, Step, Target, Walk, finding};
+use super::{Context, Role, Step, Target, Walk, finding};
 use crate::check::{FINDINGS_ON_PREV_AND_IF, RENEWED};
 use crate::leaf::{self, Kind};
 use crate::part;
+use crate::time::Moment;
 
 /// The reason to stop where no rule says whether a circle runs through a `prev`.
 pub(super) const CIRCLE_THROUGH_PREV: &str = "circle through prev";
@@ -53,22 +54,24 @@ impl<'t, 'a> Walk<'t, 'a> {
             Some((text, Kind::FieldPath)) => {
                 let before = text.split('.').next().unwrap_or("");
                 if before.is_empty() || leaf::kind(before) != Kind::Name {
-                    return Err(part::NAMELESS_PATH);
+                    return self.prev_of_unknown(node, part::NAMELESS_PATH, start, inside);
                 }
                 Some(before)
             }
-            Some((_, Kind::Blank)) => return Err(part::HOLES),
+            Some((_, Kind::Blank)) => {
+                return self.prev_of_unknown(node, part::HOLES, start, inside);
+            }
             _ => None,
         };
         let looked = match name {
             Some(name) => {
-                let Some(used) = self.resolve(target, name, context, true) else {
-                    // What a `prev` on the name of a `defop` looks back at, no rule says.
-                    return Err(if self.defined.contains_key(name) {
-                        FN_FINDINGS
-                    } else {
-                        part::of_head(name)
-                    });
+                let used = self.resolve(target, name, context, true);
+                if used.is_none() && !self.defined.contains_key(name) && Moment::of(name).is_some()
+                {
+                    return self.state_of_a_moment(node, target, name, start, inside);
+                }
+                let Some(used) = used else {
+                    return self.prev_of_unbound(node, name, start, inside);
                 };
                 let binding = self.out.uses[used].binding;
                 self.out.bindings[binding].looked = true;
@@ -103,7 +106,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         // A cell that arises in a start value: that of a `prev` without a name, or of a name
         // bound in it.
         let places = match looked {
-            Target::Expression(_) => self.starts.len(),
+            Target::Expression(_) | Target::Given(_) => self.starts.len(),
             Target::Name(used) => {
                 let form = self.out.bindings[self.out.uses[used].binding].form;
                 self.starts.partition_point(|&start| start <= form)
@@ -111,7 +114,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         self.state_in_a_start(node, places, one_line);
         let places = match looked {
-            Target::Expression(_) => self.fns.len(),
+            Target::Expression(_) | Target::Given(_) => self.fns.len(),
             Target::Name(used) => {
                 let form = self.out.bindings[self.out.uses[used].binding].form;
                 self.fns.partition_point(|&f| f <= form)

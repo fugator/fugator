@@ -220,6 +220,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.bindings.push(Binding {
                 name,
                 expression,
+                reads: expression,
                 form: node,
                 looked: false,
                 outer: context.enclosing,
