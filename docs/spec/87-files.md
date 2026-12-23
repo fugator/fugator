@@ -101,6 +101,7 @@ def measured(word, values):
 MEDIUM = 'Medium{}'       # the type of what stands in such a source; no program can write it
 LIBRARY_TYPES[MEDIUM] = ANY
 HOLDS[MEDIUM] = lambda value, args, holds: isinstance(value, Medium)
+HOLDS['Map'] = lambda value, args, holds: isinstance(value, MapValue) and len(args) == 2 and every_of(holds(x, a) for entry in value.entries for x, a in zip(entry, args))
 
 
 def medium_kind(kind, *options):
@@ -122,8 +123,18 @@ FILES = {
     'File': Kind((':file', ':type', ':else', ':watch'), (':file',), (), delivers=content_of_a_file, content=lambda tree: None),
 }
 DEVICES.update(FILES)
+
+
+def scan_source(node, scope, owner, facts):
+    """Read like a device (72-sources); what stands behind the :else of a File is an expression."""
+    scan_device(node, scope, owner, facts)
+    otherwise = option((read_parts(node, 1) or ((), ()))[1], ':else')
+    if is_form(node, 'File') and otherwise is not None:
+        scan(otherwise, scope, owner, facts)
+
+
 for name in FILES:
-    SCANNERS[name] = scan_device
+    SCANNERS[name] = scan_source
 ```
 
 Eine Zeile, die anders geschrieben ist, lehnt das Werkzeug ab, wie jede des Drehbuchs:
@@ -222,9 +233,72 @@ def reads_a_source(node, facts):
     return any(n.path == node.path for n in facts.notes.get('file-reads', []))
 
 
+READERS.append(lambda facts: [(n.line, n.path, text_of(n)) for n in facts.notes.get('file-reads', [])])
+
+
 def source_and_kind(node, facts):
     name = node.items[1].text
     return name, kind_of(name, facts)
+```
+
+![[FILE-76]]
+
+In einem Programm aus mehreren Modulen heißt eine Quelle überall, wie sie im Text heißt ([[MOD-15]]), auch wo ein Modul eine Definition mit ihrem Namen hat; eine aus einem Modul, das `use` nicht bringt, ist `E-NAME-07` ([[MOD-14]]):
+
+```fuga clean value=[0.0|1.0|7.0]
+(module haupt)
+(use technik)
+(defop film [] -> Float 0.0)
+(defop a [] -> Float 1.0)
+[(+ (film) (seconds (duration film))) (if (ended? film) (a) 2.0) (file a)]
+;; ---
+(module technik)
+(Video film :file "wal.mp4")
+(File a :file "a.json" :type Float :else 7.0 :watch true)
+```
+
+```fuga clean value=0
+(module haupt)
+(use technik :as t)
+(count t/bilder)
+;; ---
+(module technik)
+(Images bilder :folder "fotos/" :watch true)
+```
+
+```fuga finding=E-NAME-07@3,E-NAME-07@4,E-NAME-07@5,E-NAME-07@6,E-NAME-07@7,E-NAME-07@8 size=1x1
+(module haupt)
+(use technik :only [an])
+(let [bild (texture film)
+      ton (audio film)]
+  [(count bilder)
+   (round-int (seconds (duration film)))
+   (if (ended? film) 1 0)
+   (file a)])
+;; ---
+(module technik)
+(defop an [] -> Int 1)
+(Video film :file "wal.mp4")
+(Images bilder :folder "fotos/" :watch true)
+(File a :file "a.json" :type Int :else 1 :watch true)
+```
+
+Eine Quelle lesen ist lesen ([[PURE-49]]); wo umgebungsfrei verlangt ist, steht es nicht ([[PURE-21]]):
+
+```fuga finding=E-FREI-01@2
+(Video film :file "wal.mp4")
+(defisland a :tick 60 :out [(lang Float :init (seconds (duration film)))] (send 1.0 -> lang))
+```
+
+```fuga clean value=0.0
+(Video film :file "wal.mp4")
+(defop laenge [] -> Float :pure (seconds (duration film)))
+(laenge)
+```
+
+```pycon
+>>> tick_inputs(read('(Video film :file "wal.mp4")\n(ended? film (duration film))\n(ok? film)'))
+{'main': ('duration film', 'ended? film', 'ok? film')}
 ```
 
 Was hinter dem Namen steht, prüft der Prüfer der Typen: eine `Duration` als Zeit, ein `Int` oder ein `String` an einem Ordner, Events hinter `:on` und ein Raster hinter `:else`.
@@ -238,6 +312,9 @@ def typed_read(gives, before=None):
             return ANY if before is None else before(node, t)
         args, options = call_parts(node)
         name, kind = source_and_kind(node, t.facts)
+        if kind not in GIVES[node.items[0].text]:                                             # FILE-76
+            t.give_up(*[type_of(x, t) for x in (*args[1:], *options.values())])
+            return ANY
         for x in args[1:]:
             got = type_of(x, t)
             if kind == 'Images':
@@ -508,3 +585,327 @@ def eval_audio(node, env, run):
 ## Wann eine Datei geladen wird
 
 ![[FILE-40]]
+
+## Daten
+
+Was ein `File` gibt, ist ein Wert des Programms. Sein Typ sagt, was aus dem Text der Datei wird; ihre Endung sagt, wie der Text geschrieben ist.
+
+![[FILE-41]]
+
+![[FILE-42]]
+
+![[FILE-43]]
+
+`:else` rechnet der Host, wenn der Lauf beginnt, außerhalb eines Ticks. Darum ist es umgebungsfrei ([[PURE-58]]):
+
+```fuga finding=E-FREI-01@1
+(File a :file "a.json" :type Float :else tick-rate :watch true)
+(file a)
+```
+
+```fuga finding=E-FREI-01@2
+(Stored s :type Int :else 0)
+(File a :file "a.json" :type Int :else (stored s) :watch true)
+(file a)
+```
+
+```python
+@rule('PURE-58')
+def else_of_a_file(facts):
+    """The host computes the :else of a File outside of a tick."""
+    places = environment_places(facts)
+    for tree in declared(facts, 'File'):
+        otherwise = option(read_parts(tree, 1)[1], ':else')
+        if otherwise is not None and found_in(otherwise, places, facts):
+            yield Finding('E-FREI-01', otherwise.line, f':else von {given_name(tree)} ist nicht umgebungsfrei')
+
+
+def declared(facts, *kinds):
+    """The declarations of these kinds, in the order of the text."""
+    return [tree for tree in facts.notes.get('devices', []) if tree.items[0].text in kinds]
+
+
+def path_of(tree):
+    """The path of the file or the folder a declaration names; None where none stands there."""
+    for word in PATHS:
+        written = option(read_parts(tree, 1)[1], word)
+        if written is not None and is_string(written):
+            return string_of(written.text)
+    return None
+
+
+PATHS = (':file', ':folder')
+```
+
+### Welche Typen aus einer Datei kommen
+
+![[FILE-48]]
+
+![[FILE-50]]
+
+![[FILE-51]]
+
+### Vom Text zum Wert
+
+Das Modell liest die Datei nicht, aber es rechnet, was aus ihrem Text wird ([[ADR-0133]], T2): `read_file` nimmt den Namen einer Datei, ihren Text, einen Typ und die Definitionen des Programms und gibt den Wert, wie ein Beispiel ihn schreibt, oder die Meldung ([[FILE-45]]). Der Rechner steht dabei in Berlin, im Winter. Ein Teil einer Datei, eine Zelle oder ein Wert in JSON, ist ein `Part`; was sich nicht lesen lässt, ist ein `Unreadable` mit der Zeile, in der es beginnt.
+
+```python
+@dataclass(frozen=True)
+class Part:
+    """What stands at one place of a file: a cell of a table or a value in JSON."""
+    kind: str             # 'cell', 'text', 'number', 'word' (true, false, null), 'list' or 'object'
+    value: object         # the text of a cell, a text or a number; the parts of a list; (name, part) for each part of an object
+    line: int             # where it begins
+
+
+class Unreadable(Exception):
+    """A part of a file has no value of its type: the line in which it begins, and why."""
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What the host knows when it reads a file: its name, the program, the separator of a table and the time zone of the computer."""
+    file: str
+    trees: tuple
+    separator: str = ''
+    zone: object = fixed_zone(3600)
+
+    @property
+    def found(self):
+        return program_types(self.trees)
+
+
+def value_in_file(file, text, typ, program=''):
+    """What a File of this type gives once this text stands in its file; Unreadable where it is not to be read so."""
+    typ, trees = read(typ)[0], tuple(read(program))
+    if text_of(typ) == 'String':
+        return text                                                                           # FILE-49
+    if file.endswith('.csv'):
+        return rows_of(file, text, typ.items[1], trees)
+    return value_of(typ, json_of(text), Reading(file, trees))
+
+
+def read_file(file, text, typ, program=''):
+    try:
+        return show_value(value_in_file(file, text, typ, program))
+    except Unreadable as wrong:
+        return message(file, wrong)
+```
+
+![[FILE-62]]
+
+![[FILE-49]]
+
+Aus einem Teil wird ein Wert nach dieser Tabelle. Leerzeichen am Rand einer Zelle zählen nur an einem `String`; ein Objekt, das ein Feld oder einen Schlüssel zweimal nennt, lässt sich nicht lesen.
+
+| Typ | in einer Zelle | in JSON |
+| --- | --- | --- |
+| `String` | der Text, wie er dasteht | ein Text |
+| `Int` | eine Zahl ohne Punkt nach [[READ-06]] | eine Zahl ohne Bruchteil, auch `12.0` |
+| `Float` | eine Zahl nach [[READ-06]]; trennt nicht das Komma, auch `21,5` | jede Zahl |
+| `Bool` | `true`, `wahr`, `1` und `false`, `falsch`, `0`, ohne Groß und Klein | `true`, `false` |
+| ein Enum ohne Payload | der Name eines Falls, verglichen wie ein Feldname ([[FILE-53]]) | derselbe als Text |
+| `WallTime`, `Date`, `TimeOfDay` | die Texte der Tabelle in [[74-time]] | derselbe als Text, `WallTime` auch als Zahl ([[TIME-40]]) |
+| `Vec2`, `Vec3` | nicht in einer Zelle | eine Liste von zwei oder drei Zahlen |
+| ein Record | nicht in einer Zelle | ein Objekt |
+| eine Liste, eine `Map` | nicht in einer Zelle | eine Liste, ein Objekt |
+| eine `Option` | leer ist `(None)` | `null` ist `(None)` |
+| ein `Result` | `(Ok …)` mit dem Wert; lässt er sich nicht lesen, `(Err …)` mit der Meldung | ebenso |
+
+Liegt eine Zahl außerhalb des Bereichs von `Int` oder `Float`, lässt sie sich nicht lesen, wie bei `parse-int` ([[TEXT-28]]).
+
+![[FILE-61]]
+
+![[FILE-44]]
+
+![[FILE-45]]
+
+![[FILE-46]]
+
+### Felder
+
+![[FILE-53]]
+
+![[FILE-54]]
+
+![[FILE-55]]
+
+### Tabellen
+
+`table_of` zerlegt den Text einer Tabelle in ihre Zeilen, jede die Folge ihrer Zellen. Eine Zeile endet mit `\n`, `\r\n` oder `\r`.
+
+![[FILE-60]]
+
+![[FILE-59]]
+
+![[FILE-52]]
+
+![[FILE-56]]
+
+![[FILE-58]]
+
+![[FILE-57]]
+
+### JSON
+
+Was JSON ist, sagt RFC 8259. `json_of` liest den Text einer solchen Datei; was dort nicht so geschrieben ist, lässt sich nicht lesen.
+
+```python
+JSON_WORDS = {'true': True, 'false': False, 'null': None}
+JSON_SPACE = (' ', '\t', '\n', '\r')
+JSON_ESCAPES = {'"': '"', '\\': '\\', '/': '/', 'b': '\b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t'}
+
+
+def json_of(text):
+    """The value a JSON text writes, as a Part."""
+    part, i = json_part(text, 0)
+    i = after_space(text, i)
+    if i < len(text):
+        raise Unreadable(line_at(text, i), 'hinter dem Wert steht noch etwas')
+    return part
+
+
+def line_at(text, i):
+    return text[:i].replace('\r\n', '\n').replace('\r', '\n').count('\n') + 1
+
+
+def after_space(text, i):
+    while text[i:i + 1] in JSON_SPACE:
+        i += 1
+    return i
+
+
+def json_part(text, i):
+    """(the value that begins here or behind some space, the place behind it)."""
+    i = after_space(text, i)
+    line, first, end = line_at(text, i), text[i:i + 1], i
+    if first == '"':
+        written, end = json_text(text, i)
+        return Part('text', written, line), end
+    if first == '[':
+        return json_parts('list', ']', text, i, json_part)
+    if first == '{':
+        return json_parts('object', '}', text, i, json_member)
+    while text[end:end + 1] not in ('', ',', ':', ']', '}', *JSON_SPACE):
+        end += 1
+    word = text[i:end]
+    if word not in JSON_WORDS and json_number(word) is None:
+        raise Unreadable(line, f'hier steht ‚{word}‘, kein Wert' if word else 'hier fehlt ein Wert')
+    return Part('word', JSON_WORDS[word], line) if word in JSON_WORDS else Part('number', word, line), end
+
+
+def json_parts(kind, close, text, start, part_at):
+    """A list or an object: what stands between its brackets, with a comma between two."""
+    parts, i = [], after_space(text, start + 1)
+    while text[i:i + 1] != close or parts:
+        part, i = part_at(text, i)
+        parts.append(part)
+        i = after_space(text, i)
+        if text[i:i + 1] == close:
+            break
+        i = behind_sign(',', text, i)
+    return Part(kind, tuple(parts), line_at(text, start)), i + 1
+
+
+def json_member(text, i):
+    """(name, value) in an object."""
+    name, i = json_text(text, after_space(text, i))
+    part, i = json_part(text, behind_sign(':', text, i))
+    return (name, part), i
+
+
+def behind_sign(sign, text, i):
+    i = after_space(text, i)
+    if text[i:i + 1] != sign:
+        raise Unreadable(line_at(text, i), f'hier fehlt ‚{sign}‘')
+    return i + 1
+
+
+def json_text(text, i):
+    """(the text between two quotes, each escape as its character, the place behind it)."""
+    i, units, line = behind_sign('"', text, i), [], line_at(text, i)
+    while text[i:i + 1] != '"':
+        if text[i:i + 1] < ' ':                           # also at the end of the text
+            raise Unreadable(line, 'ein Text hat kein Ende in seiner Zeile')
+        unit, i = (text[i], i + 1) if text[i] != '\\' else json_escape(text, i, line)
+        units.append(unit)
+    try:
+        return ''.join(units).encode('utf-16', 'surrogatepass').decode('utf-16'), i + 1    # two halves are one character
+    except UnicodeDecodeError:
+        raise Unreadable(line, 'ein Text enthält ein halbes Zeichen') from None
+
+
+def json_escape(text, i, line):
+    letter, code = text[i + 1:i + 2], text[i + 2:i + 6]
+    if letter in JSON_ESCAPES:
+        return JSON_ESCAPES[letter], i + 2
+    if letter != 'u' or len(code) != 4 or not set(code) <= set('0123456789abcdefABCDEF'):
+        raise Unreadable(line, f'‚{text[i:i + 2]}‘ ist kein Zeichen eines Textes')
+    return chr(int(code, 16)), i + 6
+
+
+def json_number(word):
+    """The value of a number as exact gives it; None where the word is none. No zero stands before another digit."""
+    number, e, power = word.partition('e' if 'e' in word else 'E')
+    size = power[1:] if power[:1] in ('+', '-') else power
+    whole = number.lstrip('-').partition('.')[0]
+    if not is_number(Atom(number, 1)) or e and not of_digits(size) or whole[0] == '0' and len(whole) > 1:
+        return None
+    num, den, negative = exact(number)
+    shift = 10 ** int(size or 0)
+    return (num, den * shift, negative) if power[:1] == '-' else (num * shift, den, negative)
+```
+
+```pycon
+>>> def json(text):
+...     try:
+...         return json_of(text)
+...     except Unreadable as wrong:
+...         return wrong.args
+>>> json(' {"a": [1, -2.5e+1], "b" : null}\n')
+Part(kind='object', value=(('a', Part(kind='list', value=(Part(kind='number', value='1', line=1), Part(kind='number', value='-2.5e+1', line=1)), line=1)), ('b', Part(kind='word', value=None, line=1))), line=1)
+>>> json('[]'), json('{ }')
+(Part(kind='list', value=(), line=1), Part(kind='object', value=(), line=1))
+>>> json('"a\\u00e4\\n\\ud83d\\ude00\\/"').value
+'aä\n😀/'
+>>> [json(text) for text in ('', '[1,]', '[1 2]', '{"a" 1}', '{a: 1}', '1 2', '[1,\n 2')]
+[(1, 'hier fehlt ein Wert'), (1, 'hier fehlt ein Wert'), (1, 'hier fehlt ‚,‘'), (1, 'hier fehlt ‚:‘'), (1, 'hier fehlt ‚"‘'), (1, 'hinter dem Wert steht noch etwas'), (2, 'hier fehlt ‚,‘')]
+>>> [json(text) for text in ('"ab', '"a\nb"', '"\\x"', '"\\u00g1"', '"\\u00e', '"\\ud83d"')]
+[(1, 'ein Text hat kein Ende in seiner Zeile'), (1, 'ein Text hat kein Ende in seiner Zeile'), (1, '‚\\x‘ ist kein Zeichen eines Textes'), (1, '‚\\u‘ ist kein Zeichen eines Textes'), (1, '‚\\u‘ ist kein Zeichen eines Textes'), (1, 'ein Text enthält ein halbes Zeichen')]
+>>> [json_number(word) for word in ('12', '-0.5', '1.5e2', '15E-1', '0', '0.0', '01', '1.', '1e', '1e+', '+1', 'NaN')]
+[(12, 1, False), (5, 10, True), (1500, 10, False), (15, 10, False), (0, 1, False), (0, 10, False), None, None, None, None, None, None]
+```
+
+### Wann ein neuer Inhalt gilt
+
+![[FILE-47]]
+
+![[FILE-65]]
+
+![[FILE-66]]
+
+![[FILE-67]]
+
+![[FILE-68]]
+
+![[FILE-63]]
+
+![[FILE-64]]
+
+### Ob eine Datei da ist
+
+![[FILE-69]]
+
+![[FILE-70]]
+
+![[FILE-71]]
+
+### Wo eine Datei liegt
+
+![[FILE-73]]
+
+![[FILE-74]]
+
+![[FILE-75]]
+
+![[FILE-72]]

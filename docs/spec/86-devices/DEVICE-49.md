@@ -5,13 +5,14 @@ title: "Kein Gerät, nach dem man fragen kann"
 status: decided
 decisions:
   - "[[ADR-0124]]"
+  - "[[ADR-0133]]"
 diagnostic: E-GERAET-03
 ---
 # DEVICE-49 Kein Gerät, nach dem man fragen kann
 
 > Nennt `ok?` weder ein Gerät noch eine andere Quelle oder `ready?` oder `age` nichts, das etwas liefert, meldet der Prüfer `E-GERAET-03`.
 
-Satz N49 zu P11 ([[ADR-0124]]). Andere Quellen sind Filme und Dateien; bis sie das Paket „Dateien, Filme und Uhrzeit“ bringt, hält das Modell an ihrer Deklaration an (Kasten `library` in [[20-expressions]]).
+Satz N49 zu P11 ([[ADR-0124]]). Andere Quellen sind Bilder, Filme, Töne und Dateien ([[87-files]]); ein `CsvLog` und ein `Folder`, in die ein Programm schreibt, sind Geräte.
 
 ```fuga finding=E-GERAET-03@1
 (let [abstand 0.5] (ok? abstand))
@@ -20,12 +21,21 @@ Satz N49 zu P11 ([[ADR-0124]]). Andere Quellen sind Filme und Dateien; bis sie d
 (Control hell :default 0.5)
 (ok? hell)
 ```
+```fuga clean value=false
+(Video meer :file "meer.mp4")
+(ok? meer)
+```
 ```fuga open=library
 (Film meer :file "meer.mp4")
 (ok? meer)
 ```
 
-`ready?` und `age` gibt es nur an einem Gerät, das etwas liefert:
+`ready?` und `age` gibt es nur an einem Gerät und einer Quelle, die etwas liefern:
+
+```fuga clean value=false
+(Video meer :file "meer.mp4")
+(ready? meer)
+```
 
 ```fuga finding=E-GERAET-03@2
 (AudioOut boxen)
@@ -75,7 +85,7 @@ def no_status(facts):
         head, name = node.items[0].text, node.items[1].text
         declared_ = declaration_of(name, facts)
         if name in devices:
-            if head != 'ok?' and ':timeout' not in DEVICES[devices[name].items[0].text].options:
+            if head != 'ok?' and DEVICES[devices[name].items[0].text].delivers is delivers_nothing:
                 yield Finding('E-GERAET-03', node.line, f'{name} liefert nichts; {head} gibt es nur an einem Gerät, das etwas liefert')
         elif (declared_ is None or of_known_kind(name, facts)) and not from_outside(node, facts) and not (head == 'ok?' and is_shown_on(name, facts)):
             yield Finding('E-GERAET-03', node.line, f'{name} ist kein Gerät')

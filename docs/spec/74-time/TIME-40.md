@@ -24,12 +24,24 @@ Die Grenzen, und ein Zeitpunkt vor 1970:
 ['5138-11-16T09:46:39Z', '1973-03-03T09:46:40Z', '5138-11-16T09:46:39.999Z', '1973-03-03T09:46:40Z', '5138-11-16T09:46:39.999999Z', '1973-03-03T09:46:40Z', '1913-01-10T05:12:39Z']
 ```
 
+Eine Zahl, bis zu der kein `WallTime` reicht, ist keiner:
+
+```pycon
+>>> [moment_of_number(x) is None for x in ('9223372036854775807000', '9223372036854775807499', '9223372036854775808000', '-9223372036854775808000', '-9223372036854775809000')]
+[False, False, True, False, True]
+```
+
 ## Modell
 
 ```python
 def moment_of_number(text):
-    """The WallTime a number means that counts from 1970-01-01, 0:00 UTC: what it counts shows its size."""
-    num, den, negative = exact(text)
+    """The WallTime a number means that counts from 1970-01-01, 0:00 UTC."""
+    return moment_counted(*exact(text))
+
+
+def moment_counted(num, den, negative):
+    """The same of a fraction: what it counts shows its size. None where no WallTime reaches so far."""
     many, few = next(((many, 1) for below, many in ((10**11, 10**6), (10**14, 10**3), (10**17, 1)) if num < below * den), (1, 1000))
-    return WallTime(bits(nearest_whole((-num if negative else num) * many, den * few), 64))
+    micros = nearest_whole((-num if negative else num) * many, den * few)
+    return WallTime(micros) if micros == bits(micros, 64) else None
 ```

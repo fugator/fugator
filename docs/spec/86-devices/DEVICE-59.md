@@ -43,6 +43,14 @@ Eine andere Art, ein anderer Kanal und ein Gerät, das nicht eingerichtet ist, s
 (ok? a)
 ```
 
+Eine Quelle aus einer Datei erkennt der Host an nichts wieder ([[87-files]]); zwei dürfen dieselbe Datei lesen:
+
+```fuga clean value=false,false
+(Video film :file "wal.mp4")
+(Video spiegel :file "wal.mp4" :loop true)
+(or (ok? film) (ok? spiegel))
+```
+
 ## Modell
 
 ```python
@@ -60,7 +68,7 @@ def identity(tree):
 
 @rule('DEVICE-59')
 def one_device_twice(facts):
-    ready = [d for d in facts.notes.get('devices', []) if set_up(d)]
+    ready = [d for d in facts.notes.get('devices', []) if set_up(d) and DEVICES[d.items[0].text].known_by]
     for d in ready:
         others = [given_name(o) for o in ready if o is not d and identity(o) == identity(d)]
         if others:

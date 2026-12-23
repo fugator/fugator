@@ -277,7 +277,7 @@ def kept(node):
     return set()
 
 
-NAME_FIRST = ('port', 'output', 'ok?', 'ready?', 'age')    # the forms whose first word names an island or a device
+NAME_FIRST = ('port', 'output', 'ok?', 'ready?', 'age', 'texture', 'audio', 'file', 'ended?', 'duration')    # the forms whose first word names an island, a device or a source from a file
 
 
 def names_itself(tree):
@@ -301,8 +301,8 @@ def named_after(node, *words):
 
 
 def island_refs(node):
-    """The places under a form, counted from the form, where a word names an island or a device: after port, output,
-    ok?, ready? and age, after :from and :to in the head of an island, and a target (MOD-14, MOD-21)."""
+    """The places under a form, counted from the form, where a word names an island, a device or a source from a file:
+    after the words of NAME_FIRST, after :from and :to in the head of an island, and a target (MOD-14, MOD-21)."""
     if is_call(node) and node.items[0].text in NAME_FIRST and len(node.items) > 1:
         return {(1,)}
     if is_form(node, 'send') or is_form(node, 'emit'):
@@ -519,8 +519,9 @@ def meant_here(place, word, facts):
 
 
 def names_island(place, facts):
-    """Does the word at this place name an island: after port, after :from, or as a target?"""
-    return any(len(place) > d and place[-d:] in island_refs(node_at(facts, place[:-d])) for d in (1, 3))
+    """Does the word at this place name an island: after port, after :from, or as a target; or a folder of pictures after
+    count (FILE-30)?"""
+    return any(n.path + (1,) == place for n in facts.notes.get('file-reads', [])) or any(len(place) > d and place[-d:] in island_refs(node_at(facts, place[:-d])) for d in (1, 3))
 
 
 def forced_findings(facts, code, prefixed):
