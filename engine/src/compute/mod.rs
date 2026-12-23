@@ -498,7 +498,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::ForEach { .. } => self.needs_of_each(at, active),
             Role::Rel(k) => Task::each(instance, [*k], active),
-            Role::Vox(sides) => Task::each(instance, *sides, active),
+            Role::Sides(sides) => Task::each(instance, sides.iter().copied(), active),
             Role::SizeOf(raster) => Task::each(instance, [*raster], active),
             Role::Generate { size, delegate } => {
                 let needs = self.needs_of_the_texels(at);
@@ -602,7 +602,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Pool { kind, .. } => self.compute_pool(at, *kind, active),
             Role::ForEach { .. } => self.compute_each(at, active),
             Role::Rel(k) => self.compute_size(instance, &[*k], active)?,
-            Role::Vox(sides) => self.compute_size(instance, sides, active)?,
+            Role::Sides(sides) => self.compute_size(instance, sides, active)?,
             Role::SizeOf(raster) => self.compute_size_of((instance, *raster), active),
             Role::Generate { .. } => self.compute_generate(at, active),
             Role::Record { of, values, .. } => self.compute_record(instance, *of, values, active),

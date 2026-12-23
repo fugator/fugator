@@ -91,6 +91,7 @@ impl Walk<'_, '_> {
             exact,
             boxes,
             resume: of(":resume"),
+            size: of(":size"),
             inputs: self.entries(of(":in"), true)?,
             outputs: self.entries(of(":out"), false)?,
             body: rest.to_vec(),

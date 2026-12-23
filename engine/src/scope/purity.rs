@@ -248,7 +248,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// RASTER-14: the delegate of a `generate` computes for each texel and has no state.
     pub(super) fn state_in_delegates(&mut self) {
         let mut found = Vec::new();
-        for &delegate in self.out.delegates.keys() {
+        for &delegate in &self.out.delegates {
+            if !matches!(self.out.roles[delegate], Role::Fn { .. } | Role::Bare { .. }) {
+                continue;
+            }
             for site in self.sites_in(delegate) {
                 let cells = self.cells_for(site, delegate);
                 found.extend(std::iter::repeat_n(self.line(site.node), cells));

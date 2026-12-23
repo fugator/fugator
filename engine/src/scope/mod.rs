@@ -13,8 +13,8 @@
 //! - [`defop`]: the signature of a `defop`, its body and its calls (`52-defop`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`collections`]: lists, pools and the operations over collections (`64-collections`);
-//! - [`raster`]: `rel`, `vox`, `size-of` and `generate`, and what computes on the GPU
-//!   (`67-rasters`, `66-gpu`);
+//! - [`raster`]: `rel`, `vox`, `size-of`, `generate` and what reads a raster (`67-rasters`);
+//! - [`gpu`]: what computes on the GPU (`66-gpu`);
 //! - [`interface`]: interfaces, their instances and `derive` (`59-interfaces`);
 //! - [`record`]: records and enums, what builds a value of one, and `with` (`56-records`);
 //! - [`matching`]: `match`, its patterns (`58-match`) and `xfade` (`63-transitions`);
@@ -47,6 +47,7 @@ mod eager;
 mod effect;
 mod events;
 mod function;
+mod gpu;
 mod identity;
 mod interface;
 mod island;
@@ -89,14 +90,14 @@ use crate::{Finding, Size};
 use definitions::{Definitions, Meaning};
 use effect::Effects;
 use purity::Site;
-use raster::GpuBody;
+use gpu::GpuBody;
 use shown::Shown;
 
 pub(crate) use collections::{Kinds, kinds};
 pub(crate) use defop::{Declared, Defop, Fit};
 pub(crate) use interface::{Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
-pub(crate) use raster::RASTER_TYPES;
+pub(crate) use raster::SIGNATURES as RASTER_SIGNATURES;
 pub(crate) use record::{Defined, Equality, Parts};
 pub(crate) use shown::{Dimensions, Texel};
 pub(crate) use source::declared_name;
@@ -395,8 +396,8 @@ pub(crate) enum Role {
     },
     /// `(rel k)`: the size of reference times `k` (RASTER-18).
     Rel(usize),
-    /// `(vox x y z)`: a size of three sides (RASTER-20).
-    Vox([usize; 3]),
+    /// `(vox x y z)` or `(pixels x y)`: a size of these sides (RASTER-20, RASTER-65).
+    Sides(Vec<usize>),
     /// `(size-of r)`: the size of a raster.
     SizeOf(usize),
     /// `(generate size delegate)`: a raster of this size, each texel from its place (RASTER-09).
@@ -451,7 +452,7 @@ impl Role {
         matches!(
             self,
             Role::Rel(_)
-                | Role::Vox(_)
+                | Role::Sides(_)
                 | Role::SizeOf(_)
                 | Role::Generate { .. }
                 | Role::Select(_)
@@ -618,13 +619,17 @@ pub(crate) struct Scoped {
     pub(crate) sites: Result<HashMap<usize, String>, &'static str>,
     /// The size of the device `main` writes to (RASTER-16).
     pub(crate) size: Size,
-    /// The `fn` that are the delegates of a `generate`, each with the dimensions of its size.
-    pub(crate) delegates: HashMap<usize, Dimensions>,
+    /// What each `generate` computes with, behind the names that stand for it.
+    pub(crate) delegates: HashSet<usize>,
     /// The bodies that compute on the GPU, and those their calls reach.
     pub(crate) gpu_bodies: Vec<GpuBody>,
-    /// Each `fn` beside the value of a name that a GPU body reads, and the bodies its calls reach: for
-    /// the model they are GPU bodies, too.
-    pub(crate) beside_gpu_bodies: Vec<usize>,
+    /// Where something goes to the GPU: what stands as the delegate in a `generate`, the body of a `for-each`
+    /// and each call that lifts an operator.
+    pub(crate) goes_to_the_gpu: HashSet<usize>,
+    /// For each `readback` with a `:scale`, the number behind it.
+    pub(crate) scales: HashMap<usize, usize>,
+    /// For each `prev` with a `:resize`, what stands behind it.
+    pub(crate) resizes: HashMap<usize, usize>,
     /// The records and enums, in reading order.
     pub(crate) types: Vec<Defined>,
     /// Whether each of them has `=`.
@@ -638,8 +643,6 @@ pub(crate) struct Scoped {
     /// For each node the kinds a collection there can have, before the types are known; empty where no
     /// pool lies on the GPU.
     pub(crate) kinds: Vec<Kinds>,
-    /// For each `defop`, whether it has a finding where it is lifted; empty without a raster.
-    pub(crate) not_lifted: Vec<bool>,
 }
 
 impl Scoped {
@@ -981,7 +984,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "pulse-every" => self.pulse_call(node, children, context),
             "entered?" => self.entered_call(node, children, context),
             "do" => self.do_form(node, children, context),
-            "rel" | "vox" | "size-of" | "generate" | "select" | "texel" | "sample" => {
+            "rel" | "vox" | "pixels" | "size-of" | "generate" | "select" | "texel" | "sample" => {
                 self.raster_form(node, head, children, context);
             }
             _ if let Some(of) = Vector::of(head) => {
@@ -1134,16 +1137,17 @@ impl<'t, 'a> Walk<'t, 'a> {
                 sites: Ok(HashMap::new()),
                 defaults: HashSet::new(),
                 size,
-                delegates: HashMap::new(),
+                delegates: HashSet::new(),
                 gpu_bodies: Vec::new(),
-                beside_gpu_bodies: Vec::new(),
+                goes_to_the_gpu: HashSet::new(),
+                scales: HashMap::new(),
+                resizes: HashMap::new(),
                 types: Vec::new(),
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,
                 shown: Shown::default(),
                 kinds: Vec::new(),
-                not_lifted: Vec::new(),
             },
             frames: Vec::new(),
             sight: HashMap::new(),

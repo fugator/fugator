@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use super::cells::Key;
 use super::{Task, Walk};
 use crate::column::Column;
-use crate::scope::{RASTER_TYPES, Target};
+use crate::scope::{RASTER_SIGNATURES, Target};
 
 /// As how many elements of lists a tick counts each value that a `readback` holds: it is a column of
 /// its own.
@@ -106,7 +106,7 @@ impl Walk<'_, '_, '_> {
         // What comes back of anything but a value of no dimension, the library or an open question
         // says, and of a value of the CPU the types (GPU-51).
         if !self.typed.readbacks.contains(&id) {
-            return Err(RASTER_TYPES);
+            return Err(RASTER_SIGNATURES);
         }
         let read = match target {
             Target::Name(used) => self.cell(&self.cell_of_name(instance, used)),

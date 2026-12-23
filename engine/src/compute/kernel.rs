@@ -721,7 +721,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 here(&pairs.iter().map(|&(_, list)| list).collect::<Vec<_>>())
             }
             Role::SizeOf(of) | Role::Rel(of) => here(&[*of]),
-            Role::Vox(sides) => here(sides),
+            Role::Sides(sides) => here(sides),
             Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
             // The start value only where no value is held (PREV-06).
             Role::Prev {
@@ -922,7 +922,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.with(size, raster.step)?
             }
             Role::Rel(k) => self.size(body, &[*k])?,
-            Role::Vox(sides) => self.size(body, sides)?,
+            Role::Sides(sides) => self.size(body, sides)?,
             Role::Timed(timed) => {
                 let args = walk.arguments(node).iter();
                 let args: Vec<Held> = args.map(|&arg| self.given((body, arg))).collect();

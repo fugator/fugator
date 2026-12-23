@@ -6,6 +6,7 @@
 use super::types::{ANY, INT, Name, RASTER, Type};
 use super::waiting::Later;
 use super::{Checker, Step};
+use crate::calls;
 use crate::library::Vector;
 use crate::scope::{Declared, Dimensions, Role, Scoped, Target, Texel};
 
@@ -14,6 +15,9 @@ pub(super) const SIGNATURES: &str = "raster-signatures";
 
 /// The reason to stop where a program computes with the values of the GPU.
 const COMPUTED: &str = "types of rasters";
+
+/// What the text shows of a raster: its dimensions and its texels, as far as it does.
+type Seen = (Option<Dimensions>, Option<Texel>);
 
 /// The type of a value that a GPU body reads from outside of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,10 +101,9 @@ impl Checker<'_, '_> {
     pub(super) fn beside_unknown(&mut self) {
         let beside = std::mem::take(&mut self.beside);
         for nodes in beside.iter().filter(|nodes| nodes.len() > 1) {
-            let shown: Vec<Option<(Dimensions, Option<Texel>)>> =
-                nodes.iter().map(|&node| self.shown(node)).collect();
+            let shown: Vec<Option<Seen>> = nodes.iter().map(|&node| self.shown(node)).collect();
             let alike = shown.iter().all(|of| *of == shown[0]);
-            let is_known = matches!(shown[0], Some((_, Some(_))));
+            let is_known = matches!(shown[0], Some((Some(_), Some(_))));
             if shown.iter().any(Option::is_some) && !(alike && is_known) {
                 self.leave_open(SIGNATURES);
             }
@@ -108,14 +111,22 @@ impl Checker<'_, '_> {
         self.beside = beside;
     }
 
-    /// What the text shows of a raster here, or that it has the type of one.
-    fn shown(&self, node: usize) -> Option<(Dimensions, Option<Texel>)> {
-        match self.scoped.shown_raster(node) {
-            Some(dimensions) => Some((dimensions, self.scoped.shown_texel(node))),
-            None => {
-                let is_one = self.types.is_raster(self.typ(node));
-                is_one.then_some((Dimensions::Unknown, None))
-            }
+    /// What the text shows of a raster here, or that it has the type of one. In what computes on the GPU each
+    /// value lies there: only on the CPU is one a raster without a dimension (RASTER-03).
+    fn shown(&mut self, node: usize) -> Option<Seen> {
+        let dimensions = match self.scoped.shown_on_the_gpu(node) {
+            Some(Dimensions::Zero) => match calls::runs_on_the_cpu(self.tree, self.scoped, node) {
+                Ok(is_there) => is_there.then_some(Dimensions::Zero),
+                Err(reason) => {
+                    self.unstated.get_or_insert(reason);
+                    None
+                }
+            },
+            shown => shown,
+        };
+        match dimensions {
+            Some(_) => Some((dimensions, self.scoped.shown_texel(node))),
+            None => self.types.is_raster(self.typ(node)).then_some((None, None)),
         }
     }
 

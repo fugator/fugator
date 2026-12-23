@@ -555,7 +555,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Send { value, .. } | Role::Save { value, .. } => vec![*value],
             Role::Count(of) | Role::Rel(of) | Role::SizeOf(of) => vec![*of],
             Role::Read(read) => self.scoped.outside.reads[*read].init.into_iter().collect(),
-            Role::Vox(sides) | Role::Select(sides) => sides.to_vec(),
+            Role::Sides(sides) => sides.clone(),
+            Role::Select(sides) => sides.to_vec(),
             Role::Generate { size, delegate } => vec![*size, *delegate],
             _ => Vec::new(),
         }
@@ -664,7 +665,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Timed(timed) => self.timed(id, *timed),
             Role::Make(maker) => self.make(id, *maker),
             Role::Rel(_)
-            | Role::Vox(_)
+            | Role::Sides(_)
             | Role::SizeOf(_)
             | Role::Generate { .. }
             | Role::Select(_)

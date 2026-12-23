@@ -3,14 +3,11 @@
 
 use std::collections::HashMap;
 
-use super::{Context, RASTER_TYPES, Role, Step, Target, Walk, name_before};
+use super::{Context, RASTER_SIGNATURES, Role, Step, Target, Walk, name_before};
 use crate::leaf::{self, Kind};
 use crate::module;
 use crate::part;
 use crate::read::Item;
-
-/// The reason to stop at `:scale` of a `readback`, which the engine does not compute.
-const SCALE: &str = "readback with :scale";
 
 /// The box of the model at a `prev` over a name that the language gives a value: where its cell is, the
 /// model does not know (`60-islands`).
@@ -22,6 +19,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         let (target, start) = match *children {
             [_, target] => (target, None),
             [_, target, start] => (target, Some(start)),
+            // RASTER-70.
+            [_, target, start, word, how] if self.leaf(word) == Some(":resize") => {
+                self.out.resizes.insert(node, how);
+                (target, Some(start))
+            }
             [_] => return self.broken(node, "E-FORM-03", &[], context),
             _ => return self.nobody_knows(node, part::REWRITES),
         };
@@ -42,6 +44,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.steps.push(Step::Leave(node));
         self.start_value(start, context);
         self.enter_target(looked, context);
+        let how = self.out.resizes.get(&node).copied();
+        if let Some(how) = how.filter(|&how| self.keyword(how).is_none()) {
+            self.steps.push(Step::Enter(how, context));
+        }
     }
 
     /// `(readback g start)` and what it says of its delay after that (GPU-49, GPU-50). To what it
@@ -58,7 +64,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let values = options.iter().copied().filter(|k| !is_a_word(k));
         let values: Vec<usize> = values.collect();
-        let delay = self.delay_of(options);
+        let delay = self.delay_of(node, options);
         let looked = self.looks_back_at(target, context);
         self.out.roles[node] = Role::Prev {
             target: looked,
@@ -154,9 +160,9 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// How many ticks a `readback` looks back: `k` with `:delay k`, else 1 (GPU-55, GPU-57); 0 where
     /// `k` is no `Int` of at least 1 in the text (GPU-56). With other options, or with both, the model
     /// stops where the program has no error.
-    fn delay_of(&mut self, options: &[usize]) -> usize {
+    fn delay_of(&mut self, node: usize, options: &[usize]) -> usize {
         let mut delay = None;
-        let (mut latest, mut scale) = (false, false);
+        let (mut latest, mut scale) = (false, None);
         let mut rest = options.iter();
         while let Some(&word) = rest.next() {
             let fits = match self.leaf(word) {
@@ -164,20 +170,22 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Some(":delay") => rest
                     .next()
                     .is_some_and(|&value| delay.replace(value).is_none()),
-                Some(":scale") => rest.next().is_some() && !std::mem::replace(&mut scale, true),
+                Some(":scale") => rest
+                    .next()
+                    .is_some_and(|&value| scale.replace(value).is_none()),
                 _ => false,
             };
             if !fits {
-                self.open(RASTER_TYPES);
+                self.open(RASTER_SIGNATURES);
                 return 1;
             }
         }
         if latest && delay.is_some() {
-            self.open(RASTER_TYPES);
+            self.open(RASTER_SIGNATURES);
             return 1;
         }
-        if scale {
-            self.unstated(SCALE);
+        if let Some(scale) = scale {
+            self.out.scales.insert(node, scale);
         }
         delay.map_or(1, |value| self.counted(value).unwrap_or(0))
     }

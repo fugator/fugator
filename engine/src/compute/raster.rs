@@ -45,12 +45,14 @@ impl Walk<'_, '_, '_> {
     pub(super) fn size_of(&self, sides: &[&Data], lane: usize) -> Result<Extent, &'static str> {
         match sides {
             [Data::Float(k)] => self.of_reference(k[lane]),
-            [Data::Int(x), Data::Int(y), Data::Int(z)] => {
+            _ => {
                 // RASTER-20: a side under 1 counts as 1.
-                let side = |of: &[i32]| u32::try_from(of[lane]).map_or(1, |n| n.max(1));
-                Ok(Extent::of(&[side(x), side(y), side(z)]))
+                let side = |of: &&Data| match of {
+                    Data::Int(of) => u32::try_from(of[lane]).map_or(1, |n| n.max(1)),
+                    _ => unreachable!("the checker gives a size its sides"),
+                };
+                Ok(Extent::of(&sides.iter().map(side).collect::<Vec<u32>>()))
             }
-            _ => unreachable!("the checker gives a size its sides"),
         }
     }
 

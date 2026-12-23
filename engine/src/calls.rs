@@ -59,6 +59,50 @@ impl Inside {
     }
 }
 
+/// Whether what stands here computes on the CPU: outside of every body, or in a `fn` or a `defop` that
+/// something there calls or gets, other than what takes it to the GPU (GPU-05).
+pub(crate) fn runs_on_the_cpu(tree: &Tree<'_>, scoped: &Scoped, node: usize) -> Result<bool, &'static str> {
+    let mut program = Program::new(tree, scoped);
+    let is_a_body = |&k: &usize| {
+        let is_a_function = match scoped.roles[k] {
+            Role::Fn { .. } => true,
+            Role::Defop(defop) => !scoped.defops[defop].free,
+            _ => false,
+        };
+        is_a_function || scoped.gpu_bodies.iter().any(|body| body.node == k)
+    };
+    let (mut todo, mut seen) = (vec![node], HashSet::new());
+    while let Some(place) = todo.pop() {
+        let mut around = std::iter::successors(tree.parent(place), |&k| tree.parent(k));
+        let Some(body) = around.find(is_a_body) else {
+            return Ok(true);
+        };
+        if !seen.insert(body) {
+            continue;
+        }
+        let (mut places, mut functions) = (Vec::new(), Vec::new());
+        match scoped.roles[body] {
+            Role::Fn { .. } => functions.push(body),
+            Role::Defop(defop) => {
+                places.extend(&program.called[defop]);
+                let is_bare = |&&k: &&usize| matches!(scoped.roles[k], Role::Bare { .. });
+                functions.extend(program.met[defop].iter().filter(is_bare));
+            }
+            // The body of a loop over a pool has no name.
+            _ => {}
+        }
+        for function in functions {
+            let (calls, others) = program.goes_to(function, &mut Vec::new());
+            places.extend(calls.into_iter().chain(others));
+        }
+        if program.is_large() {
+            return Err(LARGE);
+        }
+        todo.extend(places.into_iter().filter(|place| !scoped.goes_to_the_gpu.contains(place)));
+    }
+    Ok(false)
+}
+
 impl<'s, 'a> Program<'s, 'a> {
     fn new(tree: &'s Tree<'a>, scoped: &'s Scoped) -> Program<'s, 'a> {
         let count = scoped.roles.len();
@@ -171,6 +215,63 @@ impl<'s, 'a> Program<'s, 'a> {
             todo.extend(further.into_iter().filter(|&next| seen.insert(next)));
         }
         Ok(Some(found))
+    }
+
+    /// Where a function that stands here goes: each call of it, through the names a `let` binds to it, the
+    /// parameters it is given to and the `let`, `do`, `fn` and `defop` whose result it is; and each place at
+    /// which it goes anywhere else. These `fn` are around, each the result of the next.
+    fn goes_to(&mut self, node: usize, around: &mut Vec<usize>) -> (Vec<usize>, Vec<usize>) {
+        let (mut calls, mut others) = (Vec::new(), Vec::new());
+        let mut todo = vec![node];
+        let mut seen = HashSet::from([node]);
+        around.push(node);
+        while let Some(at) = todo.pop().filter(|_| !self.is_large()) {
+            self.visited += 1;
+            let Some(up) = self.tree.parent(at) else {
+                others.push(at);
+                continue;
+            };
+            let children = self.tree.children(up);
+            let is_last = children.last() == Some(&at);
+            let further = match &self.scoped.roles[up] {
+                Role::Apply(_) | Role::Call { .. } if children[0] == at => {
+                    calls.push(up);
+                    continue;
+                }
+                Role::Operation {
+                    of: Operation::Retain,
+                    ..
+                } => {
+                    calls.push(up);
+                    continue;
+                }
+                role => {
+                    if let Some(binding) = self.holder(at) {
+                        self.uses[binding].clone()
+                    } else if value_place(self.tree, at) != at {
+                        vec![value_place(self.tree, at)]
+                    } else {
+                        match role {
+                            Role::Fn { .. } if is_last && !around.contains(&up) => {
+                                // So deep in one another no program is that the engine follows.
+                                self.visited += around.len() * self.scoped.roles.len();
+                                let (given, lost) = self.goes_to(up, around);
+                                others.extend(lost);
+                                given
+                            }
+                            Role::Defop(defop) if is_last => self.called[*defop].clone(),
+                            _ => {
+                                others.push(at);
+                                continue;
+                            }
+                        }
+                    }
+                }
+            };
+            todo.extend(further.into_iter().filter(|&next| seen.insert(next)));
+        }
+        around.pop();
+        (calls, others)
     }
 
     /// What belongs to the places.

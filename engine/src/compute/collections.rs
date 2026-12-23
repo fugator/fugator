@@ -18,7 +18,7 @@ use crate::collection::{Operation, PoolKind};
 use crate::column::{Column, Data, Function, Lists, Piece, Place, Pools, one_after_the_other};
 use crate::effect::SIGNATURES;
 use crate::library::Vector;
-use crate::scope::RASTER_TYPES;
+use crate::scope::RASTER_SIGNATURES;
 
 /// How many steps one tick makes before the engine stops, and how many elements its lists have
 /// together. A short program can ask for more than any computer does. To look at an element is a
@@ -648,7 +648,7 @@ impl Walk<'_, '_, '_> {
                 let float = self.typed.floats[id];
                 let nothing = |lane: usize| active[lane] && lists.length(lane) == 0;
                 if self.typed.sums_on_the_gpu.contains(&id) && (0..active.len()).any(nothing) {
-                    return Err(RASTER_TYPES);
+                    return Err(RASTER_SIGNATURES);
                 }
                 if of != Operation::Count {
                     let on = (0..active.len()).filter(|&lane| active[lane]);
