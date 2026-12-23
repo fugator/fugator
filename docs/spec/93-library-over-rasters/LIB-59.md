@@ -118,6 +118,13 @@ Auch die Records der Bibliothek sind Texel-Typen, wenn ihre Felder es sind ([[RA
   (project a (pose)))
 ```
 
+Neben einer Liste ist ein Raster falsch, denn eine Liste ist kein Texel, und wird die Liste selbst nicht genommen, ist auch sie ein Befund:
+
+```fuga finding=E-TYP-06@1,E-TYP-09@2 size=2x1
+(clamp [1.0]
+  (fill (rel 1.0) 1.0) 1.0)
+```
+
 Ein `fn`, den noch niemand benutzt, hat keine Gestalt ([[FN-08]]), und sein Parameter kann ein Raster sein, also auch, was ein gelifteter Name aus ihm rechnet:
 
 ```fuga clean value=1 size=2x1
@@ -135,27 +142,35 @@ Ein `fn`, den noch niemand benutzt, hat keine Gestalt ([[FN-08]]), und sein Para
   1)
 ```
 
-Kleiner als ein Raster, das schon dabei ist, wird das Ergebnis nicht ([[RASTER-26]]), größer schon:
+```fuga clean value=1 size=2x1
+(let [f (fn [r] (lerp 2.0 r (fill (rel 1.0) 1.0)))]
+  1)
+```
+
+Ist schon eine Textur oder ein Volumen dabei, steht fest, was herauskommt, was immer der Parameter ist ([[RASTER-26]]):
 
 ```fuga finding=E-TYP-09@1 size=2x1
 (let [f (fn [r] (if true (+ (sin r) (fill (vox 2 1 1) 1.0)) (fill (rel 1.0) 1.0)))]
   1)
 ```
 
-```fuga clean value=1 size=2x1
-(let [f (fn [r] (if true (+ (sin r) (fill (rel 1.0) 1.0)) (fill (vox 2 1 1) 1.0)))]
+```fuga finding=E-TYP-09@2 size=2x1
+(let [a (fill (rel 1.0) 1.0)
+      f (fn [r] (fill (rel 1.0) (min a r)))]
   1)
 ```
 
-Neben einer Liste ist ein Raster falsch, denn eine Liste ist kein Texel, und wird die Liste selbst nicht genommen, ist auch sie ein Befund:
-
-```fuga finding=E-TYP-06@1,E-TYP-09@2 size=2x1
-(clamp [1.0]
-  (fill (rel 1.0) 1.0) 1.0)
+```fuga finding=E-TYP-09@2 size=2x1
+(let [a (fill (rel 1.0) 1.0)
+      f (fn [r] (mean (= r a) :else 2))]
+  1)
 ```
 
+Ein Wert auf der GPU sagt es nicht, denn neben ihm kann der Parameter eine Textur sein:
+
 ```fuga clean value=1 size=2x1
-(let [f (fn [r] (lerp 2.0 r (fill (rel 1.0) 1.0)))]
+(let [m (mean (fill (rel 1.0) 1.0) :else 0.0)
+      f (fn [r] (mean (min r m) :else 0.0))]
   1)
 ```
 

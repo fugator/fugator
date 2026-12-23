@@ -675,8 +675,8 @@ def one_or_raster(line, texel, near=True):
 
 
 def per_texel(result, args, node, t):
-    """The type of this call, whose value for one texel each has the type result: a raster where an argument is one,
-    with the most dimensions among them (RASTER-26)."""
+    """The type of this call, whose value for one texel each has the type result: a raster where an argument is one, and
+    of its dimensions, for another raster beside it has as many or none (RASTER-26)."""
     items = [a for a in node.items[1:] if not is_keyword(a)]
     if all(shape(a) == '' for a in args):
         return result
@@ -684,13 +684,15 @@ def per_texel(result, args, node, t):
     out.texel = result
     t.lifts.append((node, items))
 
+    def widest():
+        return max((shape(a) or '' for a in args), key=(('',) + RASTERS).index)
+
     def check():
-        rank = ('', None, *RASTERS).index
-        widest = max((shape(a) for a in args), key=rank)
-        wider = rank(shape(out)) > rank(widest) and any(seen(a, t) == ANY for a in args)    # a hole may be a wider raster
-        if seen(out, t) != ANY and not wider:             # whatever it is, what is known of its texels stays (one_value)
-            t.becomes(Con(widest, (result,)) if widest else result, out, node)
-    t.soon(check, lambda: all(shape(a) is not None for a in args))
+        if widest() in ('Texture', 'Volume') or not any(seen(a, t) == ANY for a in args):
+            t.becomes(Con(widest(), (result,)) if widest() else result, out, node)
+        elif isinstance(resolved(out), Var):              # a hole may be a raster; what is known of the texels stays
+            bind(resolved(out), 'to', ANY, t.trail)
+    t.soon(check, lambda: widest() in ('Texture', 'Volume') or all(shape(a) is not None for a in args))
     return out
 
 
@@ -903,11 +905,16 @@ def still_open(path, typ, t):
                 t.report('E-TYP-01', left_open(v, t), 'nichts legt den Typ fest')
 
 
+def of_let(b, t):
+    head = node_at(t.facts, b.place).items[0]
+    return is_name(head) and head.text == 'let'
+
+
 def one_value(t):
-    """What nothing has shown to be a raster is one value of the CPU. A parameter of a fn that nobody uses stays either:
-    no call says what it is, and nothing more follows from it."""
-    idle = [v for path, typ in t.types.items() if any(lies_in(path, place) for place in t.exempt) for v in open_vars(typ) if v.texel]
-    for v in idle:
+    """What nothing has shown to be a raster is one value of the CPU. In a fn that nobody uses a parameter stays either,
+    and so does what else is no name of a let: no call says what it is, and nothing more follows from it."""
+    idle = [b for b in t.own if any(lies_in(b.place, place) for place in t.exempt) and not of_let(b, t)]
+    for v in [v for b in idle for v in open_vars(t.own[b]) if v.texel]:
         bind(v, 'to', ANY, t.trail)
     waiting(t)
     for v in [v for typ in t.types.values() for v in open_vars(typ) if v.texel]:
