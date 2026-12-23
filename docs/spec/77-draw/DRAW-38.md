@@ -46,7 +46,7 @@ def kind_of_type(typ, t):
     no raster of draw holds."""
     if is_enum(typ, t):
         return ('enum', next(iter(defined_in(t.facts).enums[typ.name][1])))
-    return typ.name if typ in (FLOAT, VEC2, VEC3, COLOR, INT, BOOL) else None
+    return typ.name if typ in (FLOAT, VEC2, VEC3, COLOR, INT, IVEC2, IVEC3, BOOL) else None
 
 
 @functools.lru_cache(maxsize=32)

@@ -37,7 +37,11 @@ Auch `(range 3)` schreibt seine Länge hin, und eine leere Liste mit ihrem Typ (
 (for-each [x (list Int) y (list 5)] (+ x y))
 ```
 
-Wann eine Länge beim Übersetzen bekannt ist, sagt der Text nicht ([[NR-54]]). Das Modell kennt sie, wo der Text sie hinschreibt (`fixed_length` in [[64-collections]]), und hält sonst an.
+Bekannt ist eine Länge, die der Text hinschreibt ([[COLL-66]]), und die eines `for-each` darüber ([[COLL-67]]), jede andere nicht ([[COLL-68]]). Sind von drei Längen zwei bekannt und verschieden, kommt der Hinweis:
+
+```fuga finding=W-HINWEIS-05@1 value=[111|222]
+(for-each [x [1 2] y (append [10] [20]) z [100 200 300]] (+ x y z))
+```
 
 ## Modell
 
@@ -50,9 +54,7 @@ def lengths_differ(facts):
         pairs, options, body = each_parts(node)
         if len(pairs) < 2 or ':wrap' in options or {'pool', 'gpu-pool'} & set(kinds_in(node, facts)):
             continue
-        lengths = [fixed_length(c, facts) for name, c in pairs]
-        if None in lengths:
-            leave_open(facts, 'NR-54', f'die Länge einer Sammlung des for-each in Zeile {node.line}')
-        elif len(set(lengths)) > 1:
-            yield Finding('W-HINWEIS-05', node.line, f'die Sammlungen haben die Längen {lengths}; ohne :wrap läuft der for-each bis zur kürzesten')
+        lengths = {fixed_length(c, facts) for name, c in pairs} - {None}
+        if len(lengths) > 1:
+            yield Finding('W-HINWEIS-05', node.line, f'die Sammlungen haben die Längen {sorted(lengths)}; ohne :wrap läuft der for-each bis zur kürzesten')
 ```

@@ -46,7 +46,7 @@ Ein Raster aus Zahlen liest das Modell wie jedes, hier mit `texel`:
   (texel r (ivec2 0 0)))
 ```
 
-Wie ein Raster aus `IVec2` oder `IVec3` mischt, Vektoren aus `Int`, sagt kein Satz ([[NR-104]]); was ein Wert zeichnet, der kein Record ist und keiner der Typen des Satzes und keine `Color`, etwa ein Fall eines Enums mit Payload, auch nicht ([[NR-105]]).
+Ein Raster aus `IVec2` oder `IVec3`, Vektoren aus `Int`, hat einen Probepunkt wie eines aus `Int` ([[DRAW-98]]); ein Wert, der kein Record ist und keiner der Typen des Satzes und keine `Color`, etwa ein Fall eines Enums mit Payload, ist `E-ZEICHNEN-08` ([[DRAW-99]]).
 
 ## Modell
 
@@ -61,20 +61,6 @@ def raster_type(typ, t):
 def known_type(typ):
     """A type the checker knows: no open variable, and not the type that fits every type."""
     return isinstance(typ, Con) and typ.name != '?'
-
-
-@rule('DRAW-84')
-def drawn_beyond(facts):
-    """Where the value of :fragment needs what no sentence says: a field of IVec2 or IVec3 (NR-104); a value that is
-    no record and no type a raster of draw holds, without :depth true (NR-105; with it DRAW-88)."""
-    t = typing(facts)
-    for node, value in drawn_values(facts):
-        whole, fields = seen(value, t), fields_drawn(value, t)
-        if any(typ in (IVEC2, IVEC3) for typ in fields.values()):
-            leave_open(facts, 'NR-104', f'wie {node.items[0].text} in Zeile {node.line} einen Vektor aus Int mischt')
-        elif known_type(whole) and fields_in(whole, t) is None and not raster_type(whole, t) and not depth_true(node):
-            leave_open(facts, 'NR-105', f'was {node.items[0].text} in Zeile {node.line} zeichnet, wenn :fragment {show_type(whole)} gibt')
-    yield from ()
 
 
 def depth_true(node):
