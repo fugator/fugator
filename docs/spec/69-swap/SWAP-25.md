@@ -31,6 +31,16 @@ Eine Schrittzahl; das erste `let` zählt mit `range 1` in Einerschritten, das zw
    (let [n (+ (prev n 0) (count (range 1)))] n))
 ```
 
+Nur die Zahl der Schritte gehört dazu. Was ein `iterate` in jedem Schritt rechnet, ist Wert: Hier tauschen 1 und 10 im `fn` die Plätze, das zählt nicht, und es gilt die Reihenfolge ([[SWAP-05]]):
+
+```fuga clean value=-9,-18,-27,-18,-9,0
+(- (let [n (+ (prev n 0) (iterate 0 1 (fn [s i] (+ s 1))))] n)
+   (let [n (+ (prev n 0) (iterate 0 1 (fn [s i] (+ s 10))))] n))
+;; === swap 3
+(- (let [n (+ (prev n 0) (iterate 0 1 (fn [s i] (+ s 10))))] n)
+   (let [n (+ (prev n 0) (iterate 0 1 (fn [s i] (+ s 1))))] n))
+```
+
 Eine Obergrenze; die 1 und die 10 davor sind Werte:
 
 ```fuga clean value=-9,-18,-27,36,45,54
