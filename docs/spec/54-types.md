@@ -29,7 +29,7 @@ class Var:
     of: object = None         # at a use of a name, the type in the type of the name that this one is a copy of (copied)
     by: object = None         # (the code, the expression, whether it is the type of the expression or the one expected there) of the place that fixed it, or fixed that it is a number (expect)
     left: str = None          # what leaves the type open where nothing fixes it: an empty value, a call or a parameter (LEFT_OPEN), or WAITS
-    added: bool = False       # only a type of ADDED may stand for it: an element of sum or mean (COLL-71)
+    added: object = None      # True: only a type of ADDED may stand for it: an element of sum or mean (COLL-71)
 
 
 @dataclass(frozen=True)
