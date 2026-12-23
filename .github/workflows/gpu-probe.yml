@@ -1,5 +1,4 @@
-# Scratch, never to be merged: engine/gpu/ of PR 533 (#531) and of PR 520 (#501), on Linux and Windows, as engine-gpu.yml
-# runs it, and random programs over Float beside it.
+# Scratch, never to be merged: which programs break the shader compiler of Windows, before and after sign.patch.
 name: gpu-probe
 on:
   push:
@@ -10,44 +9,40 @@ defaults:
   run:
     shell: bash
 jobs:
-  gpu:
+  hunt:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
-        ref: [49e0158d7f9ece316bf7594e427ec11a55012e7e, 260538c6cee050adf8198c4214f3788ef5a114a5]
-        what: [test, floats, zeros]
-        exclude:
-          - ref: 260538c6cee050adf8198c4214f3788ef5a114a5
-            what: zeros
-    name: ${{ matrix.what }} (${{ matrix.os }}, ${{ matrix.ref }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+        what: [before, after]
+    name: ${{ matrix.what }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: ${{ matrix.ref }}
+          ref: 49e0158d7f9ece316bf7594e427ec11a55012e7e
           path: branch
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers
-      - run: cd branch/engine && rustup toolchain install
-      - if: matrix.what == 'test'
-        run: |
-          cd branch/engine/gpu
-          cargo clippy --all-targets --locked -- -D warnings
-          cargo test --release --locked --no-fail-fast -- --nocapture
-          cd .. && cargo test --locked --no-fail-fast --test commands_on_a_device --test kernel --test pools_on_a_device
-      - if: matrix.what != 'test'
-        run: |
-          gen=genf; [ "${{ matrix.what }}" = zeros ] && gen=genz
-          (cd branch/engine/gpu && cargo build --release --locked --bins)
+      - if: matrix.what == 'after'
+        run: cd branch && git apply --ignore-whitespace ../probe/sign.patch && git diff --stat
+      - run: |
+          cd branch/engine && rustup toolchain install
+          cd gpu && cargo build --release --locked --bins
+      - run: |
+          c=branch/engine/target/gpu/release/compare.exe
           bad=0
-          for seed in 21 22 23 24 25 26; do
-            python probe/$gen.py $seed 2500 > r.jsonl
-            timeout 240 branch/engine/target/gpu/release/compare r.jsonl || bad=1
-          done
+          python probe/hunt.py $c probe/genf.py 21 2500 || bad=1
+          python probe/hunt.py $c probe/genf.py 22 2500 || bad=1
+          python probe/hunt.py $c probe/genz.py 23 2500 || bad=1
+          if [ ${{ matrix.what }} = after ]; then
+            for seed in 24 25 26 27 28 29 30; do
+              python probe/hunt.py $c probe/genf.py $seed 2500 || bad=1
+            done
+            cd branch/engine/gpu && cargo test --release --locked --no-fail-fast || bad=1
+          fi
           exit $bad
