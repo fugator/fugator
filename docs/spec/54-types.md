@@ -63,7 +63,7 @@ def fixed_by(t):
     """The place that fixed a type (Var.by), where one did."""
     by = None
     while isinstance(t, Var):
-        by, t = t.by or by, t.to
+        by, t = t.by or by, t.to or t.texel
     return by
 
 
@@ -104,21 +104,21 @@ def unify(a, b, trail, holes=True):
     return False
 
 
-def joined(a, b, trail, holes):
-    by = fixed_by(a) or fixed_by(b)
+def joined(a, b, trail, holes, by=None):
+    by = fixed_by(a) or fixed_by(b) or by
     a, b = resolved(a), resolved(b)
     if a is b or not holes and ANY in (a, b):
         return True
     for x, y in ((a, b), (b, a)):
         if shape(x) == 'GpuValue' and y != ANY and shape(y) not in ('GpuValue', None):
             bind(trail, 'met', trail.met + 1, trail)
-            return joined(x.args[0], y, trail, holes)
+            return joined(x.args[0], y, trail, holes, by)
     if isinstance(b, Var) and (isinstance(a, Con) or b.texel and (a.number or resolved(b.texel) is a)):
         a, b = b, a                                       # the variable first; of two the one that a raster could be
     if isinstance(a, Var):
         if isinstance(b, Var) and a.number:
             bind(b, 'number', True if True in (a.number, b.number) else LENT, trail)    # what a stands for may only be a number too (NUM-08)
-        if a.texel and resolved(a.texel) is not b and not joined_texels(a, b, trail, holes):
+        if a.texel and resolved(a.texel) is not b and not joined_texels(a, b, trail, holes, by):
             return False
         if occurs(a, b) or a.number and not isinstance(b, Var) and b not in (INT, FLOAT, ANY):
             return False
@@ -132,7 +132,7 @@ def joined(a, b, trail, holes):
     return a.name == b.name and len(a.args) == len(b.args) and all(joined(x, y, trail, holes) for x, y in zip(a.args, b.args))
 
 
-def joined_texels(a, b, trail, holes):
+def joined_texels(a, b, trail, holes, by):
     """a, the type of a value that may be a raster, becomes b: their texels have one type, and what may be no texture
     and no volume becomes none (near)."""
     if isinstance(b, Var) and not b.number:
@@ -140,8 +140,8 @@ def joined_texels(a, b, trail, holes):
             bind(b, 'near', True, trail)
         if b.texel is None:
             bind(b, 'texel', a.texel, trail)
-        return joined(a.texel, b.texel, trail, holes)
-    return not (a.near and shape(b) in ('Texture', 'Volume')) and joined(a.texel, b.args[0] if shape(b) else b, trail, holes)
+        return joined(a.texel, b.texel, trail, holes, by)
+    return not (a.near and shape(b) in ('Texture', 'Volume')) and joined(a.texel, b.args[0] if shape(b) else b, trail, holes, by)
 
 
 def shape(typ):
@@ -756,8 +756,11 @@ def typing(facts):
 
 
 def final_type(node, t):
-    """The type of an expression once the uses have met (TYPE-02)."""
-    return seen(t.types.get(node.path, ANY), t)
+    """The type of the expression at this node, with what stands in it as far as it is known; a hole where none was asked for."""
+    def closed(typ):
+        typ = resolved(typ)
+        return typ if isinstance(typ, Var) else Con(typ.name, tuple(closed(a) for a in typ.args))
+    return closed(t.types.get(node.path, ANY))
 
 
 NUMBERS = []              # functions(typing): the literals that are Int before the others are (chapter 84)
@@ -1056,16 +1059,17 @@ def type_do(node, t):
 def type_if(node, t):
     """IF-04: the condition is a Bool; TYPE-04: the branches get their type together, the one the if has."""
     condition, then, otherwise = node.items[1:]
-    condition_type(condition, 'die Bedingung des if', t)
+    condition_type(type_of(condition, t), condition, 'die Bedingung des if', t)
     got, other = type_of(then, t), type_of(otherwise, t)
     if not t.expect(got, other, otherwise, 'die Zweige des if'):
         return ANY                                        # only that, and not also that the if does not fit its place (TYPE-25)
     return no_function(got, node, t)
 
 
-def condition_type(node, what, t):
-    """A condition is a Bool; that it is no raster, and where a value on the GPU may be one, GPU-30 says."""
-    t.expect(BOOL, texel_view(type_of(node, t), t), node, what)
+def condition_type(got, node, what, t):
+    """A condition is a Bool; that it is no texture and no volume, and where it may be a value on the GPU, GPU-30 says."""
+    if shape(got) not in ('Texture', 'Volume'):
+        t.expect(BOOL, texel_view(got, t), node, what)
 
 
 def no_function(got, node, t, code='E-FUNKTION-01', element=None):
@@ -1143,7 +1147,7 @@ def each_alone(items, t):
 @typer('reset-when', 'every-when')
 def type_when(node, t):
     """The condition is a Bool (RESET-01, EVERY-01); the form has the type of its body."""
-    condition_type(node.items[1], f'die Bedingung von {node.items[0].text}', t)
+    condition_type(type_of(node.items[1], t), node.items[1], f'die Bedingung von {node.items[0].text}', t)
     return no_function(body_type(node.items[2:], t), node, t)
 
 
@@ -1345,6 +1349,11 @@ Einer dieser Typen ist `Id` ([[IFACE-01]], [[COLL-15]], [[EACH-21]]); einen Wert
 2
 ```
 ```python
+def is_variable(typ):
+    """A type variable of a signature: a type named with a small letter first (TYPE-08)."""
+    return isinstance(typ, Con) and not typ.args and typ.name[:1].islower()
+
+
 KNOWN = ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id')
 TYPE_HEADS = ('List', 'Fn', 'Events', 'Op', 'Seq')     # the heads of types written with arguments that the model knows (T3)
 WITH_ONE_TYPE = ['List', 'Events', *RASTERS]           # the heads of types written with one type as argument (chapter 73: Option)

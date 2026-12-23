@@ -16,10 +16,21 @@ TODO
 ## Modell
 
 ```python
+def texel_variables(typ, sig):
+    """The type variables that stand behind Texture, Volume or GpuValue in this type of a signature."""
+    typ = resolved(typ)
+    behind = variables_in(typ.args[0], sig) if shape(typ) else set()
+    return behind.union(*(texel_variables(part, sig) for part in typ.args))
+
+
+def texel_variables_of(sig):
+    return set().union(*(texel_variables(typ, sig) for typ in [*sig.positional, *(typ for typ, value in sig.named.values()), sig.result]))
+
+
 def only_texels(typ, node, t):
-    """What stands as the texels of a raster at this node is a texel type; where the delegate of a generate gives a
-    String or a list, GPU-41 and GPU-29 name the code. A type variable is one where the signature of its defop says so
-    (RASTER-88)."""
+    """What stands as the texels of a raster at this node is a texel type, or a type variable the signature of its defop puts
+    behind Texture, Volume or GpuValue (RASTER-88). Where the delegate of a generate makes its value there, or gives a
+    String or a list, GPU-29, GPU-41 and GPU-74 name the code (RASTER-82)."""
     whole = seen(typ, t)
     part = no_texel(whole, t)
     if part is None or node.items[0].text == 'generate' and whole.name in ('String', 'List'):

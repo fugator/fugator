@@ -154,6 +154,12 @@ def expect_option(want, options, word, node, t):
         t.expect(want, options[word], call_parts(node)[1][word], word)
 
 
+def expect_steps(options, node, t):
+    """:max is an Int; a value on the GPU there GPU-27 names."""
+    if ':max' in options:
+        t.expect(INT, texel_view(options[':max'], t), call_parts(node)[1][':max'], ':max')
+
+
 WORDED = (':domain', ':overflow')      # options that take a word (COLL-14), which has no type
 
 
@@ -213,7 +219,7 @@ def type_operation(node, t):
     args = [ANY if a is None else a for a in args]                    # what is missing is E-AUFRUF-01 (take)
     if head == 'range':
         t.expect(INT, texel_view(args[0], t), argument(node, 0), 'range')    # a value on the GPU there GPU-27 names
-        expect_option(INT, options, ':max', node, t)
+        expect_steps(options, node, t)
         return list_type(INT)
     if head == 'bounded':
         t.expect(INT, texel_view(args[1], t), argument(node, 1), 'die Grenze von bounded')
@@ -232,12 +238,12 @@ def type_operation(node, t):
     if head in ('iterate', 'iterate-all'):
         t.expect(INT, texel_view(args[1], t), argument(node, 1), f'die Schrittzahl von {head}')
         t.expect(fn_type([args[0], INT], args[0]), args[2], argument(node, 2), f'der Delegate von {head}')
-        expect_option(INT, options, ':max', node, t)
+        expect_steps(options, node, t)
         return list_type(args[0]) if head == 'iterate-all' else args[0]
     if head == 'iterate-until':
         t.expect(fn_type([args[0], INT], args[0]), args[1], argument(node, 1), 'der Schritt von iterate-until')
         t.expect(fn_type([args[0]], one_or_raster(node.line, BOOL, near=False)), args[2], argument(node, 2), 'die Bedingung von iterate-until')
-        expect_option(INT, options, ':max', node, t)
+        expect_steps(options, node, t)
         return args[0]
     e = aggregated_type(args[0], argument(node, 0), t)         # the aggregates
     if head == 'count':
@@ -259,7 +265,7 @@ def aggregated_type(collection, node, t):
             t.becomes(seen(collection, t).args[0], out, node)
         else:
             element_of(collection, node, t, out)
-    t.known(collection, check)
+    t.soon(check, lambda: collection_kind_of(collection, t) is not None)
     return out
 
 
@@ -270,9 +276,9 @@ def aggregate_type(result, collection, node, t):
 
     def check():
         whole = seen(collection, t)
-        on_gpu = shape(whole) in ('Texture', 'Volume') or whole.name == 'Pool' and pool_on_gpu(argument(node, 0), t)
+        on_gpu = shape(whole) in ('Texture', 'Volume') or getattr(whole, 'name', '') == 'Pool' and pool_on_gpu(argument(node, 0), t)
         t.becomes(Con('GpuValue', (result,)) if on_gpu else result, out, node)
-    t.known(collection, check)
+    t.soon(check, lambda: collection_kind_of(collection, t) is not None)
     return out
 
 

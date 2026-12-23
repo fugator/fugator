@@ -226,7 +226,7 @@ def type_when_effect(node, t):
     if len(args) != 2:
         t.miscalled(node, f'when mit {len(args)} Argumenten')
         return UNIT_TYPE
-    t.expect(BOOL, args[0], node.items[1], 'die Bedingung von when')
+    condition_type(args[0], node.items[1], 'die Bedingung von when', t)
     t.expect(UNIT_TYPE, args[1], node.items[2], 'die Wirkung von when')
     return UNIT_TYPE
 ```

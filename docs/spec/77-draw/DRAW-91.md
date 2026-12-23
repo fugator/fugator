@@ -92,7 +92,8 @@ def into_fields(fields, drawn):
 
 
 def target_shown(z, facts, t):
-    """The target from :into: of a record of rasters its fields with their types, of a raster that is no record the type of its texels."""
+    """The target from :into: of a record of rasters its fields with their types, of a raster that is no record the type
+    of its texels; None where it is no target, which has its finding (target_type)."""
     whole = final_type(z, t)
-    return layers_in(whole) or whole.args[0]
+    return whole.args[0] if shape(whole) else layers_in(whole)
 ```

@@ -15,17 +15,6 @@ TODO
 ## Modell
 
 ```python
-def texel_variables(typ, sig):
-    """The type variables that stand behind Texture, Volume or GpuValue in this type of a signature."""
-    typ = resolved(typ)
-    behind = variables_in(typ.args[0], sig) if shape(typ) else set()
-    return behind.union(*(texel_variables(part, sig) for part in typ.args))
-
-
-def texel_variables_of(sig):
-    return set().union(*(texel_variables(typ, sig) for typ in [*sig.positional, *(typ for typ, value in sig.named.values()), sig.result]))
-
-
 def texels_at_the_call(sig, fresh, node, t):
     """What a call gives such a type variable is a texel type."""
     for name in sorted(texel_variables_of(sig) & set(fresh)):

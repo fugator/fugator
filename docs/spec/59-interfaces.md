@@ -259,11 +259,6 @@ def interfaces_of(t):
     return t.facts.notes.get('interface-sigs', {})
 
 
-def is_variable(typ):
-    """A type variable of a signature: a type named with a small letter first (TYPE-08)."""
-    return isinstance(typ, Con) and not typ.args and typ.name[:1].islower()
-
-
 def declare_interfaces(t):
     """The Signature of each method, its type parameter a type variable with :where of its own interface (N14)."""
     found = t.facts.notes['interface-sigs'] = {}

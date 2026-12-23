@@ -106,7 +106,8 @@ def named_types(head, node, t, wanted, optional):
     places += [(optional[word], value, f'{word} von {head}') for word, value in parts[1].items()]
     args = [type_of(a, t) for want, a, text in places]
     for (want, a, text), got in zip(places, args):
-        t.expect(want, got, a, text)
+        if want != ANY:                                   # what the caller asks itself, nothing here fixes
+            t.expect(want, got, a, text)
     return args
 
 
