@@ -119,3 +119,35 @@ fn an_effect_changes_no_value() {
         }
     }
 }
+
+/// EFFECT-05, EFFECT-16: a `for-each` whose body has the type `Unit` has it too, and does for each
+/// element in their order what its body does.
+#[test]
+fn a_for_each_of_effects_does_them_in_order() {
+    let around = |text: &str| {
+        format!(
+            "(defop all [(l (List a))] -> (List a) (for-each [y l] y))\n\
+             (let [n (+ (prev n 0) 1)] {text})"
+        )
+    };
+    for body in [
+        "(send x -> p)",
+        "(when (< x n) (send (+ x n) -> p))",
+        "(do (send x -> p) (send n -> q))",
+        "(send (let [s (+ (prev s 0) x)] s) -> p)",
+        "(fold (send x -> p) (all [2 1]) (fn [a b] a))",
+        "(for-each [z [x n]] (send z -> p))",
+    ] {
+        let one = |x: &str| format!("(let [x {x}] {body})");
+        assert_eq!(
+            ticks(&around(&format!("(for-each [x [3 n 1]] {body})"))),
+            ticks(&around(&format!("{} {} {}", one("3"), one("n"), one("1")))),
+            "{body}"
+        );
+        assert_eq!(
+            ticks(&around(&format!("(for-each [x (list Int)] {body})"))),
+            ticks(&around("(nothing)")),
+            "{body}"
+        );
+    }
+}

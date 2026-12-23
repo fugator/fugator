@@ -9,20 +9,24 @@ use crate::column::{Column, Data};
 use crate::op::Op;
 
 impl Walk<'_, '_, '_> {
-    pub(super) fn compute_operator(&self, (instance, id): Key, op: Op) -> Column {
+    pub(super) fn compute_operator(
+        &mut self,
+        (instance, id): Key,
+        op: Op,
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        let args = self.arguments(id).iter();
+        let text = args.map(|&k| self.computed((instance, k)).data.text());
+        self.more_steps(text.sum())?;
         let args = self.arguments(id).iter();
         let args: Vec<&Column> = args.map(|&k| self.computed((instance, k))).collect();
-        apply(op, &args)
+        Ok(apply(op, &args, active))
     }
 }
 
 /// An operator over its arguments, lane by lane; a lane that does not compute keeps a value of no
 /// meaning.
-fn apply(op: Op, args: &[&Column]) -> Column {
-    let lanes = args[0].active.len();
-    let active: Vec<bool> = (0..lanes)
-        .map(|k| args.iter().all(|a| a.active[k]))
-        .collect();
+fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
     if let Op::Library(head) = op {
         return Column::new(library::apply(head, args), active);
     }
@@ -31,7 +35,7 @@ fn apply(op: Op, args: &[&Column]) -> Column {
     }
     let data = match (op, &args[0].data) {
         (Op::Not, Data::Bool(a)) => Data::Bool(a.iter().map(|&x| !x).collect()),
-        (Op::Equal, a) => Data::Bool(a.equal(&args[1].data, args[0].active.len())),
+        (Op::Equal, a) => Data::Bool(a.equal(&args[1].data, active.len())),
         (Op::Less, a) => Data::Bool(match (a, &args[1].data) {
             (Data::Int(a), Data::Int(b)) => zip(a, b, |a, b| a < b),
             // NUM-18: less by IEEE 754.

@@ -110,7 +110,7 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped, hinted: &mut HashSet<usi
     let not_small = scoped.roles.iter().any(|role| match role {
         Role::Call { defop, .. } => scoped.defops[*defop].circle.is_some(),
         Role::Count(_) => true,
-        _ => false,
+        role => role.is_over_a_collection(),
     }) || scoped
         .outside
         .sources

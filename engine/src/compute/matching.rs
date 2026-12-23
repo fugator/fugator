@@ -2,7 +2,7 @@
 //! and the names in that pattern get the parts of the value (MATCH-02).
 
 use super::cells::Key;
-use super::{Task, Walk};
+use super::{Task, Walk, add, both};
 use crate::column::Column;
 use crate::part::HOLES;
 use crate::scope::Role;
@@ -18,12 +18,12 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> bool {
         let (instance, _) = at;
-        let Some(value) = self.column((instance, value)) else {
+        if !self.has((instance, value), active) {
             return false;
-        };
-        let value = value.data.clone();
+        }
+        let value = self.computed((instance, value)).data.clone();
         let mut free = active.to_vec();
-        let mut taken = Vec::new();
+        let mut taken = self.taken.remove(&at).unwrap_or_default();
         for &branch in branches {
             if !free.contains(&true) {
                 break;
@@ -58,7 +58,10 @@ impl Walk<'_, '_, '_> {
             for (free, &took) in free.iter_mut().zip(&lanes) {
                 *free &= !took;
             }
-            taken.push((branch, lanes));
+            match taken.iter_mut().find(|(of, _)| *of == branch) {
+                Some((_, taking)) => add(taking, &lanes),
+                None => taken.push((branch, lanes)),
+            }
         }
         self.taken.insert(at, taken);
         true
@@ -66,14 +69,14 @@ impl Walk<'_, '_, '_> {
 
     pub(super) fn needs_of_match(&self, at: Key, value: usize, active: &[bool]) -> Vec<Task> {
         let (instance, _) = at;
-        let Some(taken) = self.taken.get(&at) else {
+        if !self.has_begun(at, active) {
             return Task::each(instance, [value], active);
-        };
-        let tasks = taken.iter();
+        }
+        let tasks = self.taken[&at].iter();
         tasks
-            .map(|(branch, active)| Task {
+            .map(|(branch, taking)| Task {
                 at: (instance, self.expression_of(*branch)),
-                active: active.clone(),
+                active: both(taking, active),
             })
             .collect()
     }
@@ -87,14 +90,16 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
-        let taken = &self.taken[&at];
+        let taken = self.taken[&at].iter();
+        let taken = taken.map(|(branch, taking)| (*branch, both(taking, active)));
+        let taken: Vec<_> = taken.filter(|(_, on)| on.contains(&true)).collect();
         let mut all: Option<Column> = None;
         for (branch, lanes) in taken.iter().rev() {
             let expression = self.column((instance, self.expression_of(*branch)));
             all = Some(Column::select(lanes, expression, all.as_ref(), active));
         }
         for (branch, _) in taken {
-            let Role::Branch { pattern, .. } = self.scoped.roles[*branch] else {
+            let Role::Branch { pattern, .. } = self.scoped.roles[branch] else {
                 unreachable!("a branch")
             };
             for leaf in pattern..self.scoped.ends[pattern] {

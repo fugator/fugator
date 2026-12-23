@@ -50,6 +50,8 @@ pub(super) struct Variable {
     pub(super) line: u32,
     /// A finding touches it: whether another follows where nothing else fixes it, no rule says.
     pub(super) spoiled: bool,
+    /// That nothing fixes it is no finding: it has one already, or it is in what is not checked.
+    given_up: bool,
 }
 
 /// The variables, and the types that are made of others. Such a type is kept once and named by its
@@ -65,14 +67,17 @@ pub(super) struct Types {
 /// A type that is made of others.
 pub(super) struct Shape {
     pub(super) kind: ShapeKind,
-    /// Of a function, the type of the result and then those of the parameters.
+    /// Of a function, the type of the result and then those of the parameters; of a list or a
+    /// pool, that of the elements.
     parts: Vec<Type>,
 }
 
 /// What a type is that is made of others.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ShapeKind {
     Function,
+    List,
+    Pool,
 }
 
 /// How many types the checker visits for one program before the engine stops: types that share
@@ -88,6 +93,7 @@ impl Types {
             bound: None,
             line,
             spoiled: false,
+            given_up: false,
         });
         Type::Var(self.vars.len() - 1)
     }
@@ -103,8 +109,69 @@ impl Types {
         self.made(ShapeKind::Function, parts)
     }
 
+    /// A list or a pool of elements of this type.
+    pub(super) fn collection(&mut self, kind: ShapeKind, element: Type) -> Type {
+        self.made(kind, vec![element])
+    }
+
     pub(super) fn is_function(&self, t: Type) -> bool {
         self.as_function(t).is_some()
+    }
+
+    /// Whether a function lies in the type (FN-27).
+    pub(super) fn has_function(&mut self, t: Type) -> bool {
+        let (mut todo, mut seen) = (vec![t], HashSet::new());
+        while let Some(t) = todo.pop() {
+            self.visited += 1;
+            if let Type::Made(shape) = self.now(t)
+                && seen.insert(shape)
+            {
+                if self.shapes[shape].kind == ShapeKind::Function {
+                    return true;
+                }
+                todo.extend(&self.shapes[shape].parts);
+            }
+        }
+        false
+    }
+
+    /// Whether it is a list or a pool, and the type of its elements; none for another type, or
+    /// where it is not known yet.
+    pub(super) fn as_collection(&self, t: Type) -> Option<(ShapeKind, Type)> {
+        let Type::Made(shape) = t else {
+            return None;
+        };
+        let Shape { kind, parts } = &self.shapes[shape];
+        match (kind, &parts[..]) {
+            (ShapeKind::List | ShapeKind::Pool, &[element]) => Some((*kind, element)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_collection(&self, t: Type) -> bool {
+        self.as_collection(t).is_some()
+    }
+
+    /// What lies in a collection of collections in the end; of another type, itself.
+    pub(super) fn innermost(&mut self, t: Type) -> Type {
+        let mut at = self.now(t);
+        while let Some((_, element)) = self.as_collection(at) {
+            self.visited += 1;
+            at = self.now(element);
+        }
+        at
+    }
+
+    /// The two types without the collections around both that are of the same kinds.
+    pub(super) fn peeled(&mut self, a: Type, b: Type) -> (Type, Type) {
+        let (mut a, mut b) = (self.now(a), self.now(b));
+        while let (Some((k, x)), Some((l, y))) = (self.as_collection(a), self.as_collection(b))
+            && k == l
+        {
+            self.visited += 1;
+            (a, b) = (self.now(x), self.now(y));
+        }
+        (a, b)
     }
 
     /// The types of the parameters of a function and that of its result; none for another type,
@@ -138,6 +205,17 @@ impl Types {
         at
     }
 
+    /// As [`Types::now`], without shortening any way.
+    pub(super) fn at(&self, t: Type) -> Type {
+        let mut at = t;
+        while let Type::Var(v) = at
+            && let Some(next) = self.vars[v].bound
+        {
+            at = next;
+        }
+        at
+    }
+
     /// The types that a type is made of.
     pub(super) fn parts(&self, shape: usize) -> &[Type] {
         &self.shapes[shape].parts
@@ -154,6 +232,44 @@ impl Types {
                 _ => {}
             }
         }
+    }
+
+    /// The groups of numbers in the type of which nothing says that they are numbers of a program,
+    /// such as that of `(sum [])`.
+    pub(super) fn unsettled(
+        &mut self,
+        numbers: &mut Numbers,
+        t: Type,
+        seen: &mut HashSet<usize>,
+        out: &mut Vec<usize>,
+    ) {
+        let mut todo = vec![t];
+        while let Some(t) = todo.pop() {
+            self.visited += 1;
+            match self.now(t) {
+                Type::Number(group) => {
+                    let root = numbers.root(group);
+                    if !numbers.settled(root) && !out.contains(&root) {
+                        out.push(root);
+                    }
+                }
+                Type::Made(shape) if seen.insert(shape) => todo.extend(&self.shapes[shape].parts),
+                _ => {}
+            }
+        }
+    }
+
+    /// Says of every open variable of the type that it is no finding that nothing fixes it.
+    pub(super) fn give_up(&mut self, t: Type) {
+        let mut open = Vec::new();
+        self.open(t, &mut HashSet::new(), &mut open);
+        for v in open {
+            self.vars[v].given_up = true;
+        }
+    }
+
+    pub(super) fn is_given_up(&self, variable: usize) -> bool {
+        self.vars[variable].given_up
     }
 
     /// Marks every open variable of the type as touched by a finding.
@@ -196,7 +312,7 @@ impl Types {
             }
             let new = match at {
                 Type::Var(v) => self.var(self.vars[v].line),
-                Type::Number(group) => Type::Number(numbers.group(numbers.peek(group))),
+                Type::Number(group) => Type::Number(numbers.another(group)),
                 Type::Made(shape) => {
                     let mut parts = self.shapes[shape].parts.clone();
                     if !ready {
@@ -259,13 +375,18 @@ impl Checker<'_, '_> {
 
     /// Makes two types one. Whether they could be one; where not, the finding is the caller's.
     pub(super) fn unify(&mut self, a: Type, b: Type) -> bool {
+        self.clash(a, b).is_none()
+    }
+
+    /// Makes two types one. Where they cannot be one, the two parts of them that differ.
+    pub(super) fn clash(&mut self, a: Type, b: Type) -> Option<(Type, Type)> {
         let mut todo = vec![(a, b)];
         let mut met = HashSet::new();
         while let Some((a, b)) = todo.pop() {
             self.types.visited += 1;
             if self.types.visited > MOST_VISITED {
                 self.unstated(LARGE_TYPES);
-                return true;
+                return None;
             }
             let (a, b) = (self.types.now(a), self.types.now(b));
             match (a, b) {
@@ -273,16 +394,19 @@ impl Checker<'_, '_> {
                 (Type::Var(v), t) | (t, Type::Var(v)) => {
                     // No type holds itself.
                     if self.types.holds(t, v) {
-                        return false;
+                        return Some((a, b));
                     }
                     if self.types.vars[v].spoiled {
                         self.types.spoil(t);
+                    }
+                    if self.types.vars[v].given_up {
+                        self.types.give_up(t);
                     }
                     self.types.vars[v].bound = Some(t);
                 }
                 (Type::Number(g), Type::Number(h)) => {
                     if !self.numbers.join(g, h) {
-                        return false;
+                        return Some((a, b));
                     }
                 }
                 (Type::Made(f), Type::Made(g)) => {
@@ -291,14 +415,14 @@ impl Checker<'_, '_> {
                     }
                     let (f, g) = (&self.types.shapes[f], &self.types.shapes[g]);
                     if f.kind != g.kind || f.parts.len() != g.parts.len() {
-                        return false;
+                        return Some((a, b));
                     }
                     todo.extend(f.parts.iter().copied().zip(g.parts.iter().copied()));
                 }
-                _ => return false,
+                _ => return Some((a, b)),
             }
         }
-        true
+        None
     }
 }
 
@@ -314,13 +438,51 @@ pub(super) enum Number {
 pub(super) struct Numbers {
     parent: Vec<usize>,
     fixed: Vec<Option<Number>>,
+    /// Whether a number of the program is in the group, or a type is named for it. A group with
+    /// none is `E-TYP-01` in the end (TYPE-13).
+    settled: Vec<bool>,
+    /// Whether there ever was one with none.
+    unsettled: bool,
 }
 
 impl Numbers {
     pub(super) fn group(&mut self, fixed: Option<Number>) -> usize {
         self.parent.push(self.parent.len());
         self.fixed.push(fixed);
+        self.settled.push(true);
         self.parent.len() - 1
+    }
+
+    /// A group of which only is known that it is of numbers, such as those of an empty list.
+    pub(super) fn unsettled(&mut self) -> usize {
+        self.unsettled = true;
+        self.settled.push(false);
+        self.parent.push(self.parent.len());
+        self.fixed.push(None);
+        self.parent.len() - 1
+    }
+
+    /// A group of its own like this one, without shortening any way.
+    fn another(&mut self, group: usize) -> usize {
+        let root = self.peek(group);
+        let new = self.group(self.fixed[root]);
+        self.settled[new] = self.settled[root];
+        new
+    }
+
+    pub(super) fn settled(&mut self, group: usize) -> bool {
+        let root = self.root(group);
+        self.settled[root] || self.fixed[root].is_some()
+    }
+
+    /// That nothing fixes the group is no finding: there is one already.
+    pub(super) fn settle(&mut self, group: usize) {
+        let root = self.root(group);
+        self.settled[root] = true;
+    }
+
+    pub(super) fn any_unsettled(&self) -> bool {
+        self.unsettled
     }
 
     pub(super) fn root(&mut self, mut group: usize) -> usize {
@@ -339,6 +501,7 @@ impl Numbers {
             (x, y) => {
                 self.parent[b] = a;
                 self.fixed[a] = x.or(y);
+                self.settled[a] |= self.settled[b];
                 true
             }
         }
@@ -350,12 +513,12 @@ impl Numbers {
         self.fixed[root].get_or_insert(Number::Int);
     }
 
-    /// As [`Numbers::kind`], without shortening any way.
-    fn peek(&self, mut group: usize) -> Option<Number> {
+    /// As [`Numbers::root`], without shortening any way.
+    fn peek(&self, mut group: usize) -> usize {
         while self.parent[group] != group {
             group = self.parent[group];
         }
-        self.fixed[group]
+        group
     }
 
     pub(super) fn kind(&mut self, group: usize) -> Option<Number> {

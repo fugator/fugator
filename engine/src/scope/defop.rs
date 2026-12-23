@@ -29,6 +29,8 @@ pub(crate) enum Declared {
     Bool,
     String,
     Keyword,
+    /// `(List A)`: the type of the elements.
+    List(Rc<Declared>),
     Unit,
     ShowTime,
     Duration,
@@ -43,7 +45,7 @@ pub(crate) enum Declared {
     Untyped,
 }
 
-/// How deep the engine reads function types in one another; a signature with more it does not
+/// How deep the engine reads types in one another; a signature with more it does not
 /// read. So no walk over such a type is deep.
 const DEEPEST_TYPE: usize = 8;
 
@@ -96,12 +98,12 @@ pub(super) enum Header {
 /// The part that a type of this name brings, which the engine lacks.
 fn lacking_type(name: &str) -> &'static str {
     match name {
-        "List" | "Range" | "Array" | "Map" | "Set" | "Seq" | "Pool" => part::COLLECTIONS,
         "Events" => part::of_head("port"),
         "Camera" => part::of_head("camera"),
         "Curve" | "Mesh" | "Canvas" => part::of_head("draw"),
         "Raster" | "Size" => part::of_head("rel"),
-        // One of the library, or none at all (TYPE-09).
+        // One of the library, or none at all (TYPE-09), such as a list with a size (TYPE-15) or a
+        // `Seq` (COLL-06).
         _ => part::LIBRARY,
     }
 }
@@ -189,6 +191,8 @@ pub(crate) struct Defop {
     pub(crate) circle: Option<usize>,
     /// A cell arises in its own body (DEFOP-19).
     pub(super) cells: bool,
+    /// A place that names it stands in a branch of an `if`, which may rest.
+    pub(super) rests: bool,
 }
 
 impl Defop {
@@ -222,6 +226,7 @@ impl Defop {
             reads_itself: false,
             circle: None,
             cells: false,
+            rests: false,
         }
     }
 }
@@ -247,6 +252,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         if !self.starts.is_empty() || !self.fns.is_empty() {
             self.name_of_defop(node, context);
         }
+        self.out.defops[defop].rests |= context.rests;
         self.out.roles[node] = Role::Call {
             defop,
             args,
@@ -604,7 +610,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// A type as a definition writes it: one of the plain ones, a record or an enum of the program,
-    /// or `(Fn [A …] B)` (FN-28); else the part that the engine lacks.
+    /// `(List A)` or `(Fn [A …] B)` (FN-28); else the part that the engine lacks.
     pub(super) fn declared(
         &self,
         node: usize,
@@ -631,7 +637,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             return Ok(Declared::Variable(self.out.variables.len() + number));
         }
-        let mut no_type = || {
+        let no_type = |reading: &mut Reading<'a>| {
             reading.wrong.push(node);
             Ok(Declared::Untyped)
         };
@@ -640,7 +646,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 return match (self.types.get(name), Declared::of(name)) {
                     (Some(&of), _) => Ok(Declared::Named(of?)),
                     (None, Some(plain)) => Ok(plain),
-                    _ if initial != Some(Initial::Capital) || *name == "Op" => no_type(),
+                    _ if initial != Some(Initial::Capital) || *name == "Op" => no_type(reading),
                     _ => Err(lacking_type(name)),
                 };
             }
@@ -651,27 +657,34 @@ impl<'t, 'a> Walk<'t, 'a> {
             Item::Seq {
                 bracket: Bracket::Square,
                 ..
-            } => return no_type(),
+            } => return no_type(reading),
             Item::Seq { .. } => return Err(part::MAPS),
         };
         let head = children.first().and_then(|&k| self.leaf(k)).unwrap_or("");
+        if let ("List", &[_, of]) = (head, children.as_slice()) {
+            if depth >= DEEPEST_TYPE {
+                return Err(LARGE_TYPES);
+            }
+            let of = self.declared(of, depth + 1, reading)?;
+            return Ok(Declared::List(Rc::new(of)));
+        }
         if head != "Fn" {
             let known = self.types.contains_key(head) || Declared::of(head).is_some();
             return match leaf::initial(head) {
                 Initial::Unsaid => Err(LETTERS),
                 Initial::Capital if !known && head != "Op" => Err(lacking_type(head)),
-                _ => no_type(),
+                _ => no_type(reading),
             };
         }
         let &[_, arguments, result] = children.as_slice() else {
-            return no_type();
+            return no_type(reading);
         };
         let Item::Seq {
             bracket: Bracket::Square,
             children: entries,
         } = &self.tree.nodes()[arguments].item
         else {
-            return no_type();
+            return no_type(reading);
         };
         if depth >= DEEPEST_TYPE {
             return Err(LARGE_TYPES);
@@ -872,6 +885,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         self.out.order.push(node);
         self.name_of_defop(node, context);
+        self.out.defops[defop].rests |= context.rests;
         Ok(())
     }
 

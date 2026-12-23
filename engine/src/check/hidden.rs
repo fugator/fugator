@@ -33,6 +33,8 @@ pub(super) struct Hidden {
     waiting: HashSet<usize>,
     /// The uses of which the model may not see what such a variable stands for.
     pub(super) unseen: HashSet<usize>,
+    /// Whether a call gives a type that the model may not see.
+    pub(super) hides: bool,
 }
 
 impl Hidden {
@@ -98,7 +100,8 @@ impl Checker<'_, '_> {
         };
         let any = parts.iter().any(|&k| blurred(k));
         let (blur, loosen) = match &scoped.roles[id] {
-            Role::Read(_) | Role::Arg => (true, true),
+            // An element has the type of what it comes from.
+            Role::Read(_) | Role::Arg | Role::Element(_) => (true, true),
             Role::Literal => (false, false),
             Role::Name(used) => (of_name(*used), true),
             Role::Apply(used) => (of_name(*used) || any, true),

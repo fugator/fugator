@@ -9,7 +9,7 @@ use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN,
 use crate::leaf::{self, Kind};
 use crate::part::LIBRARY;
 use crate::read::Item;
-use crate::scope::{Declared, Defined, Equality, KEYWORD_AS_VALUE, Parts, RECORD_FINDINGS};
+use crate::scope::{Declared, Defined, Equality, KEYWORD_AS_VALUE, Parts, RECORD_FINDINGS, Role};
 
 /// The values that a call gives to fields: the number of each field, or none where the type has no
 /// such field or no keyword stands before the value.
@@ -70,7 +70,9 @@ impl<'t> Checker<'t, '_> {
             self.beside_a_wrong_field(fields, values);
         }
         // REC-03: such a record is built in no expression.
-        let function = fields.iter().any(|f| matches!(f, Declared::Function(_)));
+        let function = fields
+            .iter()
+            .any(|f| matches!(f.innermost(), Declared::Function(_)));
         if function {
             self.fault("E-FUNKTION-02", line);
         }
@@ -165,7 +167,12 @@ impl<'t> Checker<'t, '_> {
         paired: bool,
     ) -> Node {
         let of = self.known[record];
-        let mut node = Node { bare: false, ..of };
+        let mut node = Node {
+            bare: false,
+            // It has the type that the name has.
+            chosen: of.chosen || of.named,
+            ..of
+        };
         if of.tainted {
             self.unstated(NUMBER_OF_FINDINGS);
         }
@@ -262,19 +269,40 @@ impl<'t> Checker<'t, '_> {
             Given::NoValue => Given::Spoiled(None),
         };
         let number = match node.given {
-            Given::Typed(Type::Number(group)) => self.numbers.kind(group),
+            Given::Typed(of) => match self.types.innermost(of) {
+                Type::Number(group) => self.numbers.kind(group),
+                _ => None,
+            },
             _ => None,
         };
-        // The definition of the record gives the type, not the expression of the name.
+        // The definition of the record gives the type, not the expression of the name; but which
+        // record an element is, a name can say beside a list that says nothing of it, and then the
+        // model knows the type of the field as late as that of a call of the value of a name.
+        let late = node.deep && self.is_beside_an_empty_list(id);
         Node {
             anchor: number,
             pointed: number == Some(Number::Float),
-            named: false,
+            named: late,
+            applied: node.applied || late,
             chosen: false,
             renewed: false,
             tainted: false,
             ..node
         }
+    }
+
+    /// Whether the field path begins with an element of a collection that something gives its type
+    /// beside a list without an element.
+    fn is_beside_an_empty_list(&mut self, id: usize) -> bool {
+        let scoped = self.scoped;
+        let Role::Name(used) = scoped.roles[id] else {
+            return false;
+        };
+        let of = scoped.bindings[scoped.uses[used].binding].expression;
+        let Role::Element(Some(collection)) = scoped.roles[of] else {
+            return false;
+        };
+        self.sources()[collection].collection
     }
 
     /// The names of the fields that a field path goes through.
@@ -366,6 +394,7 @@ impl<'t> Checker<'t, '_> {
             _ if less => self.open = Some(LIBRARY),
             Equality::Has => {}
             Equality::Lacks => self.fault("E-TYP-12", line),
+            Equality::OfTheLibrary => self.open = Some(LIBRARY),
             Equality::Unknown => self.unstated(RECORD_FINDINGS),
         }
     }

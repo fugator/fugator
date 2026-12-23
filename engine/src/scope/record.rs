@@ -65,6 +65,8 @@ pub(crate) struct Defined {
 pub(crate) enum Equality {
     Has,
     Lacks,
+    /// It holds a list, and what two lists are to each other only the library says.
+    OfTheLibrary,
     /// It holds what is no type (TYPE-09).
     Unknown,
 }
@@ -86,6 +88,7 @@ impl Scoped {
             Declared::Unit | Declared::Function(_) => Equality::Lacks,
             // What `=` does at a type variable, NR-95 asks.
             Declared::Untyped | Declared::Variable(_) => Equality::Unknown,
+            Declared::List(_) => Equality::OfTheLibrary,
         }
     }
 
@@ -112,7 +115,7 @@ impl Scoped {
             }
         }
         // One part that lacks it counts more than one that is unknown.
-        for equality in [Equality::Unknown, Equality::Lacks] {
+        for equality in [Equality::Unknown, Equality::OfTheLibrary, Equality::Lacks] {
             let mut todo: Vec<usize> = found
                 .iter()
                 .filter_map(|&(of, found)| (found == equality).then_some(of))
@@ -393,7 +396,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 };
                 let of = self.type_at(node, top);
                 // FN-27: a payload is no field of a declaration.
-                if !is_record && matches!(of, Declared::Function(_)) {
+                if !is_record && matches!(of.innermost(), Declared::Function(_)) {
                     self.at_the_definition("E-FUNKTION-02", node, top);
                 }
                 payload.push(of);
