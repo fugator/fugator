@@ -14,73 +14,76 @@ needs:
 
 Das Kapitel bringt die Regeln des Pakets „Rechnen und Farbe“, des ersten Teils von Bibliothek Teil 2 ([[ADR-0107]]): `pi` und `tau`, die Winkelfunktionen, `exp`, `log` und `pow`, `unit-circle`, `angle-of`, `rotate`, `limit-length` und `not=`, die Kanten `smoothstep` und `step`, das Rauschen `noise2`, `noise3` und `fbm` und die Farboperatoren `fade`, `shift-hue`, `luma`, `gradient-map` und `paper-grain`. Jeder Name, den kein Satz nennt, gehört weiter der Bibliothek, und an ihm hält das Modell an (Kasten `library` in [[20-expressions]]).
 
-Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]); nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]), und die Zahl prüft der Prüfer vor den Typen. Über einem Raster hält das Modell an diesen Namen an, wie an denen aus [[73-library]] (`library_types`): Dass sie dort Texel für Texel rechnen, sagen [[RASTER-30]] und [[RASTER-31]] (Z6 in [[ADR-0107]]), aber das Modell liftet nur Operatoren aus [[20-expressions]] und eigene ([[67-rasters]]). `paper-grain` nimmt selbst ein Raster ([[MATH-49]]).
+Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]); nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]), und die Zahl prüft der Prüfer vor den Typen. Über Rastern rechnet er Texel für Texel ([[LIB-59]], Z6 in [[ADR-0107]]), wie hier `smoothstep`; `paper-grain` nimmt selbst ein Raster ([[MATH-49]]).
 
-```fuga clean open=library size=2x1
+```fuga clean value=2x1[0.15625;0.84375] size=2x1
 (smoothstep 0.0 1.0 (generate (rel 1.0) (fn [p] p.uv.x)))
 ```
 
 Die Regeln zu `sin` bis `pow` sagen, welche Funktion es ist; auf welches Bit sie rundet, sagen [[NUM-20]] und [[NUM-21]]. Wo eine Funktion an einer endlichen Stelle keinen reellen Wert hat, sagt ein Satz, was herauskommt ([[MATH-16]] bis [[MATH-19]], [[MATH-22]]). NaN und Unendlich rechnet das Modell nicht (Kasten `non-finite` in [[20-expressions]]). Alles andere in diesem Kapitel sind Grundrechenarten nach [[NUM-11]] und `hash` ([[RAND-06]]), jede Rechnung einzeln gerundet, und auf das Bit bestimmt.
 
-Den Typ eines Werts auf der GPU und den von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]) auch an diesen Namen nicht. Kommt dort beim Rechnen etwas an, das nicht den Typ hat, den der Name nimmt, hält das Modell an:
+Im Delegate von `generate` hat `p` die Felder aus [[RASTER-10]] und ist selbst keine Zahl, kein Vektor und keine Farbe, und `p.px` ist ein `IVec2`:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (noise2 p)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (noise2 p.px)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (noise3 p)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (fbm p)))
 ```
 
-```fuga clean open=raster-signatures
-(fbm (vec2 0.3 0.7) :octaves (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
-```
-
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (angle-of p)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (log p)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (pow p 2.0)))
 ```
 
-```fuga clean open=raster-signatures
-(pow 2.0 (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
-```
-
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (luma p)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (shift-hue p 0.5)))
 ```
 
-```fuga clean open=raster-signatures
-(shift-hue (rgb 1.0 0.0 0.0) (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
-```
-
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (limit-length (vec2 0.3 0.4) p)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (let [v (limit-length p.px 2.0)] v.x)))
 ```
 
-```fuga clean open=raster-signatures
+Einen Wert auf der GPU nehmen sie wie ein Raster, und sein Texel braucht denselben Typ wie ein Wert der CPU:
+
+```fuga clean value=gpu[1.0]
+(let [c (shift-hue (rgb 1.0 0.0 0.0) (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))]
+  c.g)
+```
+
+```fuga clean value=gpu[1.4142135381698608]
+(pow 2.0 (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
+```fuga finding=E-TYP-09@1
+(fbm (vec2 0.3 0.7) :octaves (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
+```fuga finding=E-TYP-09@1
 (gradient-map 0.5 (rgb 0.0 0.0 0.0) (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
@@ -92,31 +95,29 @@ library_calls('sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'exp', 'log'
 
 def fixed_name(head, wanted, result):
     """A name of this chapter that takes arguments of the types wanted, in their order, and gives result."""
-    WANTED[head] = wanted                                                       # where the checker does not know one (arrived)
     ALWAYS[head] = result
     TYPERS[head] = lambda node, t: library_placed(head, node, t, len(wanted), len(wanted), wanted)
 
 
 def named_types(head, node, t, wanted, optional):
     """The types of the arguments and of the options of a call with named parameters (named_call in 76-camera), which
-    have the types wanted, in their order, and those optional gives each word; none after E-AUFRUF-01. Over a raster
-    the model stops (any_of)."""
+    have the types wanted, in their order, and those optional gives each word; none after E-AUFRUF-01."""
     parts = named_call(head, node, t, len(wanted), (), tuple(optional))
     if parts is None:
         return []
     places = [(want, a, head) for want, a in zip(wanted, parts[0])]
     places += [(optional[word], value, f'{word} von {head}') for word, value in parts[1].items()]
     args = [type_of(a, t) for want, a, text in places]
-    any_of(head, args, node, t)
     for (want, a, text), got in zip(places, args):
-        t.expect(want, got, a, text)
+        if want != ANY:                                   # what the caller asks itself, nothing here fixes
+            t.expect(want, got, a, text)
     return args
 
 
 def named_values(node, env, run):
     """The values of the positional arguments and of the options of such a call, by keyword."""
     args, options = call_parts(node)
-    return arrived(node.items[0].text, node, [evaluate(a, env, run) for a in args]), {word: evaluate(value, env, run) for word, value in options.items()}
+    return [evaluate(a, env, run) for a in args], {word: evaluate(value, env, run) for word, value in options.items()}
 
 
 def f_plus(a, b):

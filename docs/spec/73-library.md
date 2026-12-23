@@ -13,7 +13,7 @@ needs:
 
 Das Kapitel bringt die Regeln des Pakets Bibliothek Teil 1 ([[ADR-0088]]): die Module der Bibliothek, die Rechenzeichen mit mehr als zwei Argumenten und `and`, `or`, `>`, `<=` und `>=`, die Operatoren auf Zahlen, Vektoren und Farben, `Option`, Operatoren auf Listen, die Umschreibung `is` und den Typ `StrokeId`. Die Zeit steht in [[74-time]]. Jeder Name, den kein Satz nennt, gehört weiter der Bibliothek, und an ihm hält das Modell an (Kasten `library` in [[20-expressions]], W4).
 
-Ein Name dieses Kapitels ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]). Sonst liest das Modell, was unter ihm steht, wie unter einem Operator. Nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Über einem Raster kennt die Namen dieses Kapitels, die keine Operatoren aus [[20-expressions]] sind, nur die Bibliothek; dort hält das Modell an.
+Ein Name dieses Kapitels ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]). Sonst liest das Modell, was unter ihm steht, wie unter einem Operator. Nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Über Rastern rechnen seine reinen Namen Texel für Texel ([[LIB-59]]).
 
 ```python
 def from_library(typ):
@@ -38,20 +38,17 @@ def right_number(args, least, most):
 def library_types(head, node, t, least, most):
     """The types of the arguments of a call of a name of the library that takes least to most of them (most None: as
     many as it likes). Another number is E-AUFRUF-01 (DEFOP-34). None where the call has another number, or where it
-    depends on a hole, on what only the library knows or on a raster: over a raster only the library knows the names
-    of this chapter."""
+    depends on a hole or on what only the library knows."""
     args = [type_of(a, t) for a in node.items[1:]]
     if not right_number(args, least, most):
         t.miscalled(node, f'{head} mit {len(args)} Argumenten')
         return None
-    if any(is_raster(seen(a, t)) for a in args):
-        leave_open(t.facts, 'library', f'{head} über einem Raster in Zeile {node.line}')
     return None if any(seen(a, t) == ANY for a in args) else args
 
 
 def library_placed(head, node, t, least, most, wanted):
     """The type of a call of a name of the library whose arguments have the types wanted, in their order; beside a hole
-    or a raster too, where library_types reads the call no further. It is what the name says of itself (always)."""
+    too, where library_types reads the call no further. It is what the name says of itself (always)."""
     library_types(head, node, t, least, most)
     args = [t.types[a.path] for a in node.items[1:]]
     if right_number(args, least, most):
@@ -82,30 +79,9 @@ def library_typed(head, node, t, least, most, typed, takes=None):
     return waiting_type(node, t, args, lambda: typed(args), takes) if takes else typed(args)
 
 
-OF_THE_PACKAGE = set()    # the names of ADR-0088 that library_values computes, in this chapter and in 74-time
-
-
-WANTED = {}               # the types of the arguments of a name, in their order, where arrived asks for them
-
-
-def arrived(head, node, values):
-    """The values of the arguments of a call. The checker does not know the type of p, of its fields and of a value on
-    the GPU; where one of them is not of the type this name wants, the model stops (box raster-signatures in 67-rasters)."""
-    for value, wanted in zip(values, WANTED.get(head, ())):
-        if kind(value) != wanted.name:
-            not_modelled('raster-signatures', f'{head} mit {show_value(value)} in Zeile {node.line}')
-    return values
-
-
-def library_values(head, node, env, run):
-    """The values of the arguments of a call of a name of the library. A raster the checker sees does not come here:
-    it stops at it (library_types), and one of another island stops earlier (box island-rasters in 67-rasters). A value
-    on the GPU is a raster with no dimension of the type of its texel (66-gpu), and the checker does not see it; where
-    one comes to a name of ADR-0088, the model stops, as over a raster."""
-    values = [evaluate(a, env, run) for a in node.items[1:]]
-    if head in OF_THE_PACKAGE and any(isinstance(v, Raster) and not v.size for v in values):
-        not_modelled('library', f'{head} über einem Wert auf der GPU in Zeile {node.line}')
-    return arrived(head, node, values)
+def library_values(node, env, run):
+    """The values of the arguments of a call of a name of the library."""
+    return [evaluate(a, env, run) for a in node.items[1:]]
 
 
 ALWAYS.update({'and': BOOL, 'or': BOOL, '>': BOOL, '<=': BOOL, '>=': BOOL, 'floor-int': INT, 'ceil-int': INT, 'round-int': INT,
@@ -123,13 +99,9 @@ def library_calls(*heads):
         SCANNERS[head] = scan_arguments
 
 
-def any_of(head, args, node, t):
-    """Has one of these arguments, now that it is known, any type? Then the checker checks no further; over a raster
-    only the library knows the names of this chapter (library_types)."""
-    known = [seen(a, t) for a in args]
-    if any(is_raster(a) for a in known):
-        leave_open(t.facts, 'library', f'{head} über einem Raster in Zeile {node.line}')
-    return any(a == ANY for a in known)
+def any_of(args, t):
+    """Has one of these arguments, now that it is known, any type? Then the checker checks no further."""
+    return any(seen(a, t) == ANY for a in args)
 
 
 def waiting_type(node, t, args, typed, takes=None, results=()):
@@ -172,63 +144,6 @@ def arithmetic(typ):
     return numeric(typ) or isinstance(typ, Con) and typ.name in ARITHMETIC
 ```
 
-Über einem Raster hält das Modell an diesen Namen an, auch an `min`:
-
-```fuga clean open=library size=2x1
-(min (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0)))
-```
-
-Der Prüfer hält dort an, wo er das Raster sieht, auch wenn der Aufruf nie läuft, wie im Körper einer `fn`, die niemand aufruft:
-
-```fuga clean open=library
-(let [f (fn [] (floor (generate (vox 2 1 1) (fn [p] 0.5))))]
-  1)
-```
-
-Ein Wert auf der GPU ist ein Raster ohne Dimension ([[66-gpu]]) und hat den Typ seines Texels; der Prüfer sieht ihn nicht. Über einem Raster kennen die Namen des Pakets von [[ADR-0088]], die keine Operatoren aus [[20-expressions]] sind, nur die Bibliothek, und ob sie Texel-Operatoren sind ([[RASTER-31]]), sagt kein Satz. Kommt beim Rechnen ein Wert auf der GPU an einen von ihnen, der mit ihm rechnet, in diesem Kapitel oder in [[74-time]], hält das Modell darum an, wie über einem Raster, auch im GPU-Körper; `Some` rechnet nicht mit ihm, es hält ihn nur, und `or-else` gibt ihn wieder heraus:
-
-```fuga clean open=library
-(let [q (generate (vox 2 1 1) (fn [p] 0.75))]
-  (generate (vox 2 1 1) (fn [p] (max (texel q (ivec3 p.px.x 0 0)) 0.5))))
-```
-
-```fuga clean open=library
-(max (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 0.1)
-```
-
-Ebenso an `>=` und an `vec2`:
-
-```fuga clean open=library
-(>= (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 0.5)
-```
-
-```fuga clean open=library
-(let [w (vec2 (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 1.0)]
-  w.y)
-```
-
-Ebenso an `mix`, das rechnet wie `lerp` ([[LIB-29]]):
-
-```fuga clean open=library
-(mix (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 1.0 0.5)
-```
-
-Als Gewicht von `mix` sieht der Prüfer auch ein Raster nicht; das Modell hält ebenso an:
-
-```fuga clean open=library
-(mix 0.0 1.0 (generate (vox 2 1 1) (fn [p] 0.5)))
-```
-
-Ebenso am Wert von `sample`, auch er ein Wert auf der GPU:
-
-```fuga clean open=library size=2x1
-(abs (sample (generate (rel 1.0) (fn [p] (- p.uv.x 1.5))) (vec2 0.5 0.5)))
-```
-
-```fuga clean open=library size=2x1
-(max 0.0 (sample (generate (rel 1.0) (fn [p] p.uv.x)) (vec2 0.5 0.5)))
-```
-
 Aus der falschen Zahl folgt kein zweiter Fehler, auch wo nichts den Typ eines Arguments festlegt (`give_up` in [[54-types]]). Der Wert von `main` ist hier der `fn`, und das ist `E-FUNKTION-02` in Zeile 1 ([[FN-32]]); das folgt nicht aus dem Fehler.
 
 ```fuga finding=E-AUFRUF-01@2,E-FUNKTION-02@1
@@ -243,14 +158,7 @@ Ebenso, wo ein Argument falsch ist, was ein anderes auch wird ([[FN-09]]); dann 
   (vec2 true y))
 ```
 
-Auch wo der Prüfer den Typ eines Arguments erst kennt, wenn die Gebräuche eines Namens sich treffen ([[TYPE-02]]), hält das Modell über einem Raster an (`any_of`):
-
-```fuga clean open=library size=2x1
-(let [f (fn [x] (abs x))]
-  (f (generate (rel 1.0) (fn [p] 1.0))))
-```
-
-Ist der Typ dann einer, den nur die Bibliothek kennt, prüft der Prüfer dort nicht weiter. Hier hält das Modell erst am Gerät an (Kasten `sources` in [[61-ports]]):
+Kennt der Prüfer den Typ eines Arguments erst, wenn die Gebräuche eines Namens sich treffen ([[TYPE-02]]), und ist er dann einer, den nur die Bibliothek kennt, prüft er dort nicht weiter (`any_of`). Hier hält das Modell erst am Gerät an (Kasten `sources` in [[61-ports]]):
 
 ```fuga clean open=sources
 (let [f (fn [x] (min (vec2 1.0 2.0) x))]
@@ -335,7 +243,7 @@ def beside(a, b, t):
 
 
 def in_table(head, a, b, node, t):
-    if any_of(head, (a, b), node, t):
+    if any_of((a, b), t):
         return ANY
     for typed in TYPE_PAIRS:
         got = typed(head, a, b, node, t)
@@ -453,8 +361,6 @@ Was `main` von einer Island liest, hat den Typ des Ports ([[PORT-17]]); neben ei
 ```python
 library_calls('min', 'max', 'clamp', 'abs', 'sqrt', 'floor', 'ceil', 'round', 'fract', 'floor-int', 'ceil-int',
               'round-int', 'int', 'float')
-OF_THE_PACKAGE.update({'min', 'max', 'clamp', 'abs', 'sqrt', 'floor', 'ceil', 'round', 'fract', 'floor-int', 'ceil-int',
-                       'round-int', 'int', 'float'})
 SCALAR = {}               # head -> what it computes from one number, or from two for min and max (LIB-14 to LIB-28)
 COMPONENTWISE = {}        # name of a type of the library -> (the type of its components, how many), where the library computes per component (LIB-30, LIB-43)
 PER_COMPONENT = []        # the names that compute per component (LIB-33)
@@ -476,11 +382,11 @@ def like(value, parts):
 
 def one_number(head, node, env, run):
     """The value of a call of one of these names with one argument: per component where it is a vector (LIB-33)."""
-    (x,) = library_values(head, node, env, run)
+    (x,) = library_values(node, env, run)
     parts = components(x)
     if parts is not None and head in PER_COMPONENT:
         return like(x, [SCALAR[head](c) for c in parts])
-    return SCALAR[head](a_number(x, head, node))
+    return SCALAR[head](x)
 
 
 def type_one(head, node, t, wants):
@@ -489,7 +395,7 @@ def type_one(head, node, t, wants):
 
 
 def one_type(head, arg, node, t, wants):
-    if any_of(head, (arg,), node, t):
+    if any_of((arg,), t):
         return ANY
     a = seen(arg, t)
     if isinstance(a, Con) and a.name in COMPONENTWISE and head in PER_COMPONENT:
@@ -506,13 +412,6 @@ def mismatched(head, a, item, t):
     t.report(mismatch(FLOAT, a, 'E-TYP-09'), t.origin(item).line, f'{head} mit {show_type(a)}')
     t.give_up(a)                                          # TYPE-20
     return ALWAYS.get(head, ANY)                          # TYPE-30
-
-
-def a_number(x, head, node):
-    """x, which must be a number: p in the delegate of generate and its fields have a type the checker does not know."""
-    if not isinstance(x, (int, float)):
-        not_modelled('raster-signatures', f'{head} mit {show_value(x)} in Zeile {node.line}')
-    return x
 
 
 def float_in(a, t, node, head):
@@ -557,21 +456,21 @@ def zero_with_sign(value, x):
 
 ![[LIB-29]]
 
-Den Typ von `p` im Delegate von `generate` und den seiner Felder kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]). Kommt dort beim Rechnen an einem Namen, der mit einer Zahl oder einem Vektor rechnet, etwas anderes an, hält das Modell an:
+Der Parameter `p` im Delegate von `generate` ist keine Zahl und kein Vektor, und seine Felder sind Vektoren ([[RASTER-10]]):
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (floor p)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (int p.uv)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (length p)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (seconds (seconds p.px))))
 ```
 
@@ -593,7 +492,6 @@ def per_component(head, a, b):
     """(head a b) per component: two values of one type component by component, a number with each component."""
     pa, pb = components(a), components(b)
     if pa is not None and pb is not None:
-        one_kind(head, (a, b), ())
         return like(a, [PAIR_VALUES[head](x, y) for x, y in zip(pa, pb)])
     if pa is not None:
         return like(a, [PAIR_VALUES[head](x, b) for x in pa])
@@ -603,8 +501,6 @@ def per_component(head, a, b):
 PAIR_VALUES = {head: BASE[head] for head in BASE}
 PAIR_VALUES.update({'min': lambda a, b: SCALAR['min'](a, b), 'max': lambda a, b: SCALAR['max'](a, b)})
 library_calls('rgba')
-OF_THE_PACKAGE.update({'rgba', 'and', 'or', '>', '<=', '>=', 'vec2', 'vec3', 'ivec2', 'ivec3', 'dot', 'length',
-                       'distance', 'normalize', 'rgb'})    # LIB-04, LIB-11, LIB-31, LIB-36 to LIB-39, LIB-41
 
 
 @typer('rgba')
@@ -615,7 +511,7 @@ def type_rgba(node, t):
 @form('rgba')
 def eval_rgba(node, env, run):
     """(rgba r g b a) multiplies r, g and b with a itself (RASTER-53)."""
-    r, g, b, a = library_values('rgba', node, env, run)
+    r, g, b, a = library_values(node, env, run)
     return Color(tuple(BASE['*'](c, a) for c in (r, g, b)) + (a,))
 ```
 
@@ -623,21 +519,21 @@ def eval_rgba(node, env, run):
 
 ![[LIB-31]]
 
-Wo der Prüfer an `vec2`, `vec3`, `ivec2` oder `ivec3` den Typ eines Arguments nicht kennt, zählt er nicht, ob die Komponenten reichen; passen beim Rechnen ihre Zahl oder ihre Art nicht, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]):
+Auch an den Feldern von `p` zählt der Prüfer, ob die Komponenten reichen; ein `IVec2` ist keine für `vec3`, ein `Vec2` keine für `ivec3`:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-AUFRUF-01@1 size=2x1
 (generate (rel 1.0) (fn [p] (let [v (vec3 p.uv)] v.x)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (let [v (vec2 p 1.0)] v.y)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (let [v (vec3 p.px 0.5)] v.x)))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (let [v (ivec3 p.uv 1)] v.x)))
 ```
 
@@ -657,19 +553,19 @@ Wo der Prüfer an `vec2`, `vec3`, `ivec2` oder `ivec3` den Typ eines Arguments n
 
 ![[LIB-39]]
 
-Im Delegate von `generate` kennt der Prüfer den Typ von `p` nicht (Kasten `raster-signatures` in [[67-rasters]]). Kommt dort beim Rechnen an `dot`, `length`, `distance` oder `normalize` etwas an, das kein Vektor ist, hält das Modell an (`dot` in [[LIB-36]]):
+`dot`, `length`, `distance` und `normalize` nehmen Vektoren, eine Zahl und `p` selbst nicht:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (length (- p.uv.x 1.5))))
 ```
 
 Es reicht, wenn eines der beiden Argumente kein Vektor ist, wie hier an `dot`:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (dot p (vec2 1.0 0.0))))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (dot (vec2 1.0 0.0) p)))
 ```
 
@@ -699,9 +595,9 @@ ADDED.extend(Con(name) for name in COMPONENTWISE)
 
 ![[LIB-45]]
 
-Den Typ eines Werts auf der GPU kennt der Prüfer nicht. Kommt einer an `or-else` an, wo eine `Option` stehen muss, hält das Modell beim Rechnen an (Kasten `raster-signatures` in [[67-rasters]]):
+Ein Wert auf der GPU ist keine `Option`:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (or-else (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 0.5)
 ```
 
@@ -724,7 +620,7 @@ def typed_list_call(node, t):
     value whose type only the library knows, the library says (library_types)."""
     head = node.items[0].text
     result = call_with(LIST_CALLS[head], node, t)
-    return ANY if any_of(head, [t.types[a.path] for a in node.items[1:] if a.path in t.types], node, t) else result
+    return ANY if any_of([t.types[a.path] for a in node.items[1:] if a.path in t.types], t) else result
 
 
 T, LIST_T = Con('t'), list_type(Con('t'))
@@ -737,7 +633,7 @@ def some_or_none(values):
 
 def kept_where(xs, p, keep, run, node):
     """The elements of xs for which p is keep, in their order."""
-    return [x for x in xs if truth(call(p, [x], run, node), f'der Delegate von {node.items[0].text} in Zeile {node.line}') == keep]
+    return [x for x in xs if call(p, [x], run, node) == keep]
 ```
 
 Hat ein Argument einen Typ, den nur die Bibliothek kennt, sagt sie, was der Aufruf ergibt; der Prüfer nimmt dafür jeden Typ:
@@ -774,7 +670,7 @@ Hat ein Argument einen Typ, den nur die Bibliothek kennt, sagt sie, was der Aufr
 
 ## `merge`
 
-`merge` ist eingebaut und in keinem Modul ([[LIB-02]]); was er tut, sagt [[EACH-33]] in [[48-for-each]]. Dazu tragen Events die Position jedes Werts in der Tick-Ordnung ([[ISLAND-08]]): die Nachricht, aus der er kommt ([[PORT-04]]), oder im Ergebnis eines `for-each` die seines Elements ([[EACH-03]]). Der Prüfer prüft nicht, dass die Argumente Events sind, und was `merge` ergibt, hat für ihn jeden Typ (Kasten `signatures` in [[20-expressions]]); was er von den Typen der Argumente weiß, muss gleich sein, sonst entscheidet die Signatur von `merge`, und die kennt das Modell nicht. Ebenso ohne Argument, über anderes als Events und über Werte verschiedener Art. Das Modell ordnet die Werte nach ihrer Position und an derselben Position nach dem Argument; zwei Werte eines Arguments stehen nie an derselben Position, denn jede Nachricht und jedes Element hat seine eigene.
+`merge` ist eingebaut und in keinem Modul ([[LIB-02]]); was er tut, sagt [[EACH-33]] in [[48-for-each]]. Dazu tragen Events die Position jedes Werts in der Tick-Ordnung ([[ISLAND-08]]): die Nachricht, aus der er kommt ([[PORT-04]]), oder im Ergebnis eines `for-each` die seines Elements ([[EACH-03]]). Der Prüfer prüft nicht, dass die Argumente Events sind, und was `merge` ergibt, hat für ihn jeden Typ (Kasten `signatures` in [[20-expressions]]). Wo der Typ des ersten Arguments dort etwas änderte, hält das Modell an, wie an dem, was `main` sendet ([[61-ports]]). Was er von den Typen der Argumente weiß, muss gleich sein, sonst entscheidet die Signatur von `merge`, und die kennt das Modell nicht. Ebenso ohne Argument und über anderes als Events. Das Modell ordnet die Werte nach ihrer Position und an derselben Position nach dem Argument; zwei Werte eines Arguments stehen nie an derselben Position, denn jede Nachricht und jedes Element hat seine eigene.
 
 ```python
 @scanner('merge')
@@ -787,14 +683,15 @@ def scan_merge(node, scope, owner, facts):
 
 @typer('merge')
 def type_merge(node, t):
-    """Whether the arguments are events the checker does not ask, and the result has any type (box signatures); two arguments whose types do not fit together stop."""
+    """Whether the arguments are events the checker does not ask, and the result has any type (box signatures, unseen_type
+    in 61-ports); two arguments whose types do not fit together stop."""
     kinds = [type_of(a, t) for a in node.items[1:]]
 
     def check():
         if any(not fits(a, b, t.trail) for a in kinds for b in kinds):
             leave_open(t.facts, 'signatures', f'merge in Zeile {node.line} über ' + ' und '.join(show_type(k) for k in kinds))
     t.soon(check, lambda: not any(plain(v) for k in kinds for v in open_vars(seen(k, t))))
-    return ANY
+    return unseen_type(('merge', node.path), kinds[0], False, t) if kinds else ANY
 
 
 @form('merge')
@@ -804,8 +701,6 @@ def eval_merge(node, env, run):
         if not isinstance(value, Events):
             not_modelled('signatures', f'merge in Zeile {node.line} über {show_value(value)}')
     merged = sorted(((at, v) for es in values for at, v in zip(es.at, es)), key=lambda e: e[0])    # stable: at one position the earlier argument first
-    if len({kind(v) for at, v in merged}) > 1:
-        not_modelled('signatures', f'merge in Zeile {node.line} über Events verschiedener Typen')
     return events_at(events_of(None), [v for at, v in merged], [at for at, v in merged])
 ```
 

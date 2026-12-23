@@ -44,9 +44,9 @@ Liegen `a` und `b` gleich, kann das Ergebnis knapp neben ihnen liegen:
 (lerp 0.7 true 0.5)
 ```
 
-Über einem Raster kennt nur die Bibliothek `lerp` ([[FADE-20]]); dort hält das Modell an:
+Über Rastern mischt `lerp` Texel für Texel ([[IFACE-36]]):
 
-```fuga clean open=library
+```fuga clean value=2x1x1[0.5;0.5]
 (lerp (generate (vox 2 1 1) (fn [p] 1.0)) (generate (vox 2 1 1) (fn [p] 0.0)) 0.5)
 ```
 
@@ -70,12 +70,10 @@ def scan_lerp(node, scope, owner, facts):
 
 @typer('lerp')
 def type_lerp(node, t):
-    result = call_with(LERP, node, t)
-    over_raster(result, node, t)
-    return result
+    return call_method(LERP, node, t)
 
 
 @form('lerp')
 def eval_lerp(node, env, run):
-    return lerp(*[evaluate(item, env, run) for item in node.items[1:]])
+    return OVER_TEXELS[0]([evaluate(item, env, run) for item in node.items[1:]], lambda values: lerp(*values), 'lerp')
 ```

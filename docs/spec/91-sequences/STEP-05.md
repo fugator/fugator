@@ -84,7 +84,7 @@ def go_if(node, ago, env, run):
     end = go(condition, ago, env, run)
     if isinstance(end, Stands):
         return end
-    return through(branches[:1] if truth(end.answer, f'{node.items[0].text} in Zeile {node.line}') else branches[1:], end.ago, env, run)
+    return through(branches[:1] if end.answer else branches[1:], end.ago, env, run)
 
 
 def go_do(node, ago, env, run):

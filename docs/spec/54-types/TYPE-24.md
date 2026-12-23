@@ -40,6 +40,13 @@ Eine Stelle ohne eigenen Code hat `E-TYP-06` oder `E-TYP-07`, wo eine Sammlung u
 (let [n 2 a (+ n 0.5) b (prev n 0)] b)
 ```
 
+Auch wo der Prüfer die Sammlung erst aus der Stelle im `fn` kennt, ist es `E-TYP-07`; dass zwei Listen sich mischen lassen, sagt keine Instanz:
+
+```fuga finding=E-TYP-12@1,E-TYP-07@2
+(let [f (fn [r] (mix [1.0] r 1.0))]
+  (f 1.0))
+```
+
 Auch wenn der Prüfer den Typ erst später erfährt, hat der Befund den Code und die Zeile der Stelle, die ihn nicht nimmt. Dass `x` ein `Int` ist, sagt hier erst der Aufruf in Zeile 4:
 
 ```fuga finding=E-TYP-09@3

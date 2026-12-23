@@ -39,6 +39,9 @@ def half(x):
         not_modelled('non-finite', 'ein Kanal einer Farbe ist zu groß für 16 Bit')
 
 
+FORMATS[Color] = lambda c: Color(tuple(half(x) for x in c.channels))
+
+
 def f_add(a, b):
     return single(a + b)
 
@@ -162,9 +165,9 @@ def named_call(head, node, t, positional, required, optional):
 
 ![[CAM-04]]
 
-Den Typ eines Rasters sieht der Prüfer an `camera` nicht. Kommt dort eines an, hält das Modell beim Rechnen an, wie bei einem Record, den das Programm baut (Kasten `raster-signatures` in [[67-rasters]]):
+`camera` baut einen Record und wird nicht geliftet: Ein Raster ist an keinem seiner Felder ein Wert des Felds, auch auf der GPU nicht ([[GPU-82]]):
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@2
 (let [c (camera :eye (vec3 0.0 0.0 8.0) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0)
                 :fov (generate (vox 2 1 1) (fn [p] 40.0)))]
   c.fov)

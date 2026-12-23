@@ -82,7 +82,7 @@ def waited(node, ago, asked, run):
     since = ago
     if ago is None:                                       # it began in an earlier tick (STEP-08)
         since = run.cells[(node.path, STANDS)] + dt
-        if came(v, node):                                 # c counts before the time (STEP-13)
+        if came(v):                                 # c counts before the time (STEP-13)
             return Past(0, answer(v, options))
         if limit is not None and runs_out(length, since, dt):
             return Past(min(since - length, dt), answer(v, options))    # STEP-10

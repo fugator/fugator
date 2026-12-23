@@ -80,3 +80,18 @@ Passen die Argumente zueinander, fragt er:
 ```fuga finding=E-TYP-12@1
 (mix true false 0.5)
 ```
+
+Auch wenn erst der Aufruf den Typ sagt, fragt er nach einem Fehler nicht mehr. `r` ist hier eine Liste seiner selbst oder mit `true` ein `Bool`:
+
+```fuga finding=E-TYP-07@2
+(let [f (fn [r] (mix (for-each [x [1.0 2.0]] r) r 1.0))]
+  (f true))
+```
+
+Über einem Raster fragt er nach dem Typ des Texels ([[LIB-59]]); passt schon das nicht, ist es `E-TYP-09`:
+
+```fuga finding=E-TYP-09@3 size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))
+      g (fn [v] (- v a))]
+  (max-of (g a) :else (g a)))
+```

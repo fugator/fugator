@@ -40,6 +40,6 @@ fixed_name('fade', (COLOR, FLOAT), COLOR)
 
 @form('fade')
 def eval_fade(node, env, run):
-    c, k = library_values('fade', node, env, run)
+    c, k = library_values(node, env, run)
     return paired('*', f_clamp(k, 0.0, 1.0), c)
 ```
