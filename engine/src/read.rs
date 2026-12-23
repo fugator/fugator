@@ -418,7 +418,11 @@ impl<'a> Tree<'a> {
             let parts: Vec<(usize, Option<usize>)> = match step {
                 None => children.iter().map(|&k| (k, None)).collect(),
                 Some(0) => children.iter().take(3).map(|&k| (k, None)).collect(),
-                Some(k) => vec![(children[0], None), (id, Some(k - 1)), (children[k + 2], None)],
+                Some(k) => vec![
+                    (children[0], None),
+                    (id, Some(k - 1)),
+                    (children[k + 2], None),
+                ],
             };
             let item = Item::Seq {
                 bracket: *bracket,

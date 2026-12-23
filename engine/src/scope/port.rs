@@ -12,7 +12,7 @@ use crate::effect::{BUILT_IN, SIGNATURES};
 use crate::island::Island;
 use crate::leaf::{self, Kind};
 use crate::part;
-use crate::port::{Entry, How, Options, Outside, Output, Owner, Read, to_input};
+use crate::port::{Entry, How, Options, Output, Outside, Owner, Read, to_input};
 use crate::read::Tree;
 
 impl<'a> Walk<'_, 'a> {
@@ -62,7 +62,11 @@ impl<'a> Walk<'_, 'a> {
     fn outputs_of(&mut self, island: Island, is_faulty: bool) {
         let outside = &mut self.out.outside;
         if is_faulty {
-            if !outside.islands.iter().any(|other| other.name == island.name) {
+            if !outside
+                .islands
+                .iter()
+                .any(|other| other.name == island.name)
+            {
                 outside.hidden.insert(island.name);
             }
             return;
@@ -99,7 +103,10 @@ impl<'a> Walk<'_, 'a> {
                 let Some(&[_, value, _, target]) = tree.call_of(node) else {
                     continue;
                 };
-                let Some(target) = tree.name(target).filter(|_| tree.head(node) == Some("send")) else {
+                let Some(target) = tree
+                    .name(target)
+                    .filter(|_| tree.head(node) == Some("send"))
+                else {
                     continue;
                 };
                 let outside = &mut self.out.outside;
@@ -147,13 +154,14 @@ impl<'a> Walk<'_, 'a> {
         for (index, island) in islands.iter_mut().enumerate() {
             for entry in &mut island.outputs {
                 entry.declared = self.type_of_a_port(entry);
-                let names = |of: &&mut Output| {
-                    of.owner == Owner::Island(index) && of.name == entry.word
-                };
+                let names =
+                    |of: &&mut Output| of.owner == Owner::Island(index) && of.name == entry.word;
                 for output in self.out.outside.outputs.iter_mut().filter(names) {
                     // Of two of one name the type says nothing (E-NAME-02).
                     output.is_double |= output.declared.is_some();
-                    output.declared.get_or_insert_with(|| entry.declared.clone());
+                    output
+                        .declared
+                        .get_or_insert_with(|| entry.declared.clone());
                 }
             }
         }
@@ -165,7 +173,8 @@ impl<'a> Walk<'_, 'a> {
                     Some(source) => source.and_then(|source| outside.output(source, &entry.word)),
                 };
                 let is_known = output.is_some_and(|output| {
-                    entry.from.is_none() || matches!(outside.outputs[output].owner, Owner::Island(_))
+                    entry.from.is_none()
+                        || matches!(outside.outputs[output].owner, Owner::Island(_))
                 });
                 if !is_known {
                     continue;
@@ -173,7 +182,9 @@ impl<'a> Walk<'_, 'a> {
                 entry.declared = self.type_of_a_port(entry);
                 if let Some(output) = output.filter(|_| entry.from.is_none()) {
                     let output = &mut self.out.outside.outputs[output];
-                    output.declared.get_or_insert_with(|| entry.declared.clone());
+                    output
+                        .declared
+                        .get_or_insert_with(|| entry.declared.clone());
                 }
             }
         }
@@ -307,7 +318,12 @@ impl<'a> Walk<'_, 'a> {
             self.open(part::SOURCES);
         }
         self.reader(entry.name, entry.node, read, &entry.options, true);
-        let read = self.out.outside.reads.last_mut().expect("it was just noted");
+        let read = self
+            .out
+            .outside
+            .reads
+            .last_mut()
+            .expect("it was just noted");
         read.seen = entry.events || entry.options.how == How::All;
     }
 
@@ -394,7 +410,10 @@ impl<'a> Walk<'_, 'a> {
             let reading = self.reading_or_acting();
             for island in &self.out.outside.islands {
                 for entry in island.inputs.iter().chain(&island.outputs) {
-                    if entry.init.is_some_and(|init| self.is_bound_outside(init, &reading)) {
+                    if entry
+                        .init
+                        .is_some_and(|init| self.is_bound_outside(init, &reading))
+                    {
                         found.push(("E-FREI-01", entry.node));
                     }
                 }
@@ -429,9 +448,9 @@ impl<'a> Walk<'_, 'a> {
             }
         }
         let reached = paths.reached(&places);
-        let wrong = offsets.into_iter().filter(|&(node, output, offset)| {
-            !self.offset_fits(output, offset, !reached[node])
-        });
+        let wrong = offsets
+            .into_iter()
+            .filter(|&(node, output, offset)| !self.offset_fits(output, offset, !reached[node]));
         wrong.map(|(node, ..)| ("E-FORM-03", node)).collect()
     }
 }

@@ -85,7 +85,9 @@ impl Checker<'_, '_> {
         let interface = &self.scoped.interfaces[interface];
         let has = self.types.written(of).is_some_and(|of| {
             interface.instances.contains_key(&of)
-                || self.scoped.is_maybe_given(&interface.name, &self.scoped.written(&of))
+                || self
+                    .scoped
+                    .is_maybe_given(&interface.name, &self.scoped.written(&of))
         });
         if !has {
             self.report("E-TYP-12", self.line(node));
@@ -126,7 +128,10 @@ impl Checker<'_, '_> {
                 known = ANY;
             }
         }
-        self.soon(Later::NoFunction { of: known, node: id });
+        self.soon(Later::NoFunction {
+            of: known,
+            node: id,
+        });
         self.soon(Later::Needs {
             interface: self.scoped.lerp,
             of: known,

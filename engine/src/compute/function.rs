@@ -133,7 +133,9 @@ impl Walk<'_, '_, '_> {
         };
         let defaults = self.scoped.defops[defop].defaults.iter().flatten();
         let values = defaults.map(|&default| self.default(default, active));
-        values.map(|value| value.expect("it is a literal")).collect()
+        values
+            .map(|value| value.expect("it is a literal"))
+            .collect()
     }
 
     /// What the functions that this place calls have to compute for these lanes.

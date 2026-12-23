@@ -38,7 +38,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             "sample" => &[":edge", ":filter"],
             _ => &[],
         };
-        let is_taken = |&(word, _): &(usize, usize)| self.leaf(word).is_some_and(|word| taken.contains(&word));
+        let is_taken =
+            |&(word, _): &(usize, usize)| self.leaf(word).is_some_and(|word| taken.contains(&word));
         if !options.iter().all(is_taken) {
             return self.nobody_knows(node, SIGNATURES);
         }
@@ -137,7 +138,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 of = first;
             }
             let is_literal = match self.leaf(size).map(leaf::kind) {
-                Some(kind) => !matches!(kind, Kind::Name | Kind::FieldPath | Kind::Blank | Kind::NoNumber),
+                Some(kind) => !matches!(
+                    kind,
+                    Kind::Name | Kind::FieldPath | Kind::Blank | Kind::NoNumber
+                ),
                 None => self.tree.call_of(size).is_none(),
             };
             match self.tree.head(of) {
@@ -236,7 +240,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             inside
         };
-        let islands = self.out.all(|role| matches!(role, Role::Island(_) | Role::Source(Some(_))));
+        let islands = self
+            .out
+            .all(|role| matches!(role, Role::Island(_) | Role::Source(Some(_))));
         let elsewhere = marked(self, islands);
         let is_there = |id: usize| {
             let is_a_call = self.tree.head(id).is_some();
@@ -257,7 +263,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             return;
         }
         let tops = self.tree.tops().iter().copied();
-        let is_defined = |&top: &usize| matches!(self.out.roles[top], Role::Defop(_) | Role::Island(_));
+        let is_defined =
+            |&top: &usize| matches!(self.out.roles[top], Role::Defop(_) | Role::Island(_));
         let main = marked(self, tops.filter(|top| !is_defined(top)).collect());
         let mut each = self.out.all(|role| matches!(role, Role::Rel(_)));
         each.retain(|&id| !elsewhere[id] && (main[id] || self.lies_in(id).is_none()));
@@ -266,7 +273,8 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     fn has_an_output(&self) -> bool {
         let mut roles = self.out.roles.iter().enumerate();
-        roles.any(|(id, role)| matches!(role, Role::Act) && head_of(self.tree, id) == Some("output"))
+        roles
+            .any(|(id, role)| matches!(role, Role::Act) && head_of(self.tree, id) == Some("output"))
     }
 }
 

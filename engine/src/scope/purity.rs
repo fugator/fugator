@@ -142,7 +142,9 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// The places in a node.
     fn sites_in(&self, node: usize) -> &[Site] {
         let first = self.sites.partition_point(|site| site.node < node);
-        let end = self.sites.partition_point(|site| site.node < self.out.ends[node]);
+        let end = self
+            .sites
+            .partition_point(|site| site.node < self.out.ends[node]);
         &self.sites[first..end]
     }
 
@@ -245,7 +247,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn state_in_delegates(&mut self) {
         let mut found = Vec::new();
         for &delegate in &self.out.delegates {
-            if !matches!(self.out.roles[delegate], Role::Fn { .. } | Role::Bare { .. }) {
+            if !matches!(
+                self.out.roles[delegate],
+                Role::Fn { .. } | Role::Bare { .. }
+            ) {
                 continue;
             }
             for site in self.sites_in(delegate) {
@@ -285,7 +290,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             match callee {
                 Some(defop) => named[of].push(Named { defop, is_inside }),
                 None => {
-                    reads[of] |= matches!(self.out.roles[site.node], Role::Entered { .. }) && !is_inside;
+                    reads[of] |=
+                        matches!(self.out.roles[site.node], Role::Entered { .. }) && !is_inside;
                     cells[of] |= self.cells_in(site, of) > 0;
                 }
             }
@@ -296,7 +302,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             .collect();
         let outside: Vec<Vec<usize>> = named
             .iter()
-            .map(|of| of.iter().filter(|to| !to.is_inside).map(|to| to.defop).collect())
+            .map(|of| {
+                of.iter()
+                    .filter(|to| !to.is_inside)
+                    .map(|to| to.defop)
+                    .collect()
+            })
             .collect();
         spread(&outside, &mut reads);
         for (of, named) in named.iter().enumerate() {
@@ -352,7 +363,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// PURE-19, PURE-27, PURE-22: what a `defop` or a method may not have in its body, at the form or at the
     /// call that leads there.
     fn found_in_defops(&self, found: &mut Vec<(&'static str, usize)>) {
-        let is_read = |node: usize| self.reads(node) || matches!(self.out.roles[node], Role::Entered { .. });
+        let is_read =
+            |node: usize| self.reads(node) || matches!(self.out.roles[node], Role::Entered { .. });
         let reading = self.out.reaching(|node, _| is_read(node));
         for (of, defop) in self.out.defops.iter().enumerate() {
             let is_recursive = defop.circle.is_some() && defop.stateful;
@@ -374,7 +386,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                     found.extend(std::iter::repeat_n(("E-FREI-01", site.node), cells));
                 }
                 for (code, is) in [("E-REIN-06", defop.pure), ("E-REKURSION-01", is_recursive)] {
-                    found.extend(std::iter::repeat_n((code, site.node), if is { cells } else { 0 }));
+                    found.extend(std::iter::repeat_n(
+                        (code, site.node),
+                        if is { cells } else { 0 },
+                    ));
                 }
             }
             if defop.free {
@@ -443,7 +458,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 | Role::Case { .. }
                 | Role::Defop(_)
         );
-        is_met && self.tree.head(node).is_some_and(|head| heads.contains(&head))
+        is_met
+            && self
+                .tree
+                .head(node)
+                .is_some_and(|head| heads.contains(&head))
     }
 
     /// Whether a form reads something, has state or acts: what is free of its surroundings holds none such
@@ -485,7 +504,9 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// Which `defop` read or act, themselves or through those they name.
     pub(super) fn reading_or_acting(&self) -> Vec<bool> {
         self.out.reaching(|node, role| {
-            matches!(role, Role::Entered { .. }) || self.reads(node) || self.is_a_form_of(node, &ACTS)
+            matches!(role, Role::Entered { .. })
+                || self.reads(node)
+                || self.is_a_form_of(node, &ACTS)
         })
     }
 

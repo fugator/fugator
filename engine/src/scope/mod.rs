@@ -73,6 +73,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::calls;
+use crate::check::NON_FINITE;
 use crate::collection::{Operation, PoolKind};
 use crate::effect::Goal;
 use crate::hints;
@@ -86,13 +87,12 @@ use crate::port::Outside;
 use crate::read::{Bracket, Item, Tree};
 use crate::reading::Reading;
 use crate::time::{Moment, Timed};
-use crate::check::NON_FINITE;
 use crate::{Finding, Size};
 use definitions::{Definitions, Meaning};
 use effect::Effects;
-use purity::Site;
 use gpu::GpuBody;
 pub(crate) use gpu::makes_a_collection;
+use purity::Site;
 use shown::Shown;
 
 pub(crate) use collections::{Kinds, kinds};
@@ -671,9 +671,10 @@ impl Scoped {
     /// Whether a `prev` looks back at the name at this leaf.
     pub(crate) fn is_read_back(&self, name: usize) -> bool {
         self.roles.iter().any(|role| match role {
-            Role::Prev { target: Target::Name(used), .. } => {
-                self.bindings[self.uses[*used].binding].name == name
-            }
+            Role::Prev {
+                target: Target::Name(used),
+                ..
+            } => self.bindings[self.uses[*used].binding].name == name,
             _ => false,
         })
     }
@@ -963,7 +964,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             if let Some(&meaning) = self.definitions.meanings.get(head) {
                 // What the declaration of a record or a case means, no rule says (REC-15).
                 let is_top = tree.tops().binary_search(&node).is_ok();
-                if matches!(meaning, Meaning::Builder(_)) && is_top && unknown::declares(tree, node) {
+                if matches!(meaning, Meaning::Builder(_)) && is_top && unknown::declares(tree, node)
+                {
                     self.open(part::LIBRARY);
                 }
                 return self.meant(node, meaning, children, context);
@@ -1193,7 +1195,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.define();
         let tree = self.tree;
         let tops = tree.tops().iter().chain(tree.values()).rev();
-        self.steps = tops.map(|&top| Step::Enter(top, Context::default())).collect();
+        self.steps = tops
+            .map(|&top| Step::Enter(top, Context::default()))
+            .collect();
         self.walk();
     }
 

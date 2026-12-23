@@ -55,11 +55,11 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
         | "log" | "pow" | "step" | "smoothstep" | "fbm" | "noise2" | "noise3" | "pi" | "tau"
         | "dot" | "cross" | "length" | "distance" | "normalize" | "angle-of" | "limit-length"
-        | "unit-circle" | "rgb" | "rgba" | "luma" | "shift-hue" | "gradient-map" | "paper-grain"
-        | "pose" | "compose" | "invert" | "rotate" | "place" | "turn" | "Pose" | "Quat" | "Hit"
-        | "Some" | "None" | "or-else" | "is" | "first" | "last" | "find" | "find-last" | "take"
-        | "take-last" | "drop-last" | "remove-where" | "update-where" | "flatten" | "merge"
-        | "event-id" | "random2" | "random3" => LIBRARY,
+        | "unit-circle" | "rgb" | "rgba" | "luma" | "shift-hue" | "gradient-map"
+        | "paper-grain" | "pose" | "compose" | "invert" | "rotate" | "place" | "turn" | "Pose"
+        | "Quat" | "Hit" | "Some" | "None" | "or-else" | "is" | "first" | "last" | "find"
+        | "find-last" | "take" | "take-last" | "drop-last" | "remove-where" | "update-where"
+        | "flatten" | "merge" | "event-id" | "random2" | "random3" => LIBRARY,
         _ => UNKNOWN,
     }
 }

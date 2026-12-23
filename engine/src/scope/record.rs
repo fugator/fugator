@@ -297,6 +297,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn written_types(&mut self) -> Vec<Definition<'a>> {
         let tree = self.tree;
         let mut read: Vec<Definition<'a>> = Vec::new();
+        let mut names = HashSet::new();
         for &top in tree.tops() {
             let is_record = match tree.head(top) {
                 Some("defrecord") => true,
@@ -314,7 +315,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             self.out.roles[top] = Role::Definition;
             let name = self.leaf(written.name).expect("a name");
-            if read.iter().any(|of| of.is_record == is_record && of.name == name) {
+            if !names.insert((is_record, name)) {
                 continue;
             }
             self.definitions.types.entry(name).or_insert(read.len());
@@ -427,7 +428,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         while let Some(node) = todo.pop() {
             match self.name(node) {
                 Some(name) if self.definitions.types.contains_key(name) => held.push(name),
-                None if self.tree.head(node).is_some_and(|head| HOLDERS.contains(&head)) => {
+                None if self
+                    .tree
+                    .head(node)
+                    .is_some_and(|head| HOLDERS.contains(&head)) =>
+                {
                     todo.extend(&self.tree.children(node)[1..]);
                 }
                 _ => {}
@@ -447,7 +452,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         }
         let names: Vec<&str> = holds.keys().copied().collect();
-        let number: HashMap<&str, usize> = names.iter().enumerate().map(|(k, &name)| (name, k)).collect();
+        let number: HashMap<&str, usize> = names
+            .iter()
+            .enumerate()
+            .map(|(k, &name)| (name, k))
+            .collect();
         let edges: Vec<Vec<usize>> = names
             .iter()
             .map(|name| holds[name].iter().map(|held| number[held]).collect())

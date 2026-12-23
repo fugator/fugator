@@ -118,7 +118,10 @@ impl Walk<'_, '_> {
             let of = &self.out.defops[defop];
             // Which method it is, only the types say.
             if of.method.is_none() {
-                found.push(GpuBody { node: of.node, line });
+                found.push(GpuBody {
+                    node: of.node,
+                    line,
+                });
             }
         };
         let mut functions = Vec::new();
@@ -214,8 +217,13 @@ impl Walk<'_, '_> {
     fn forms_on_the_gpu(&mut self) {
         // Of these forms the engine has none, so they are like holes.
         let fails = |id: usize, _: &Role| {
-            let head = self.tree.head(id).filter(|_| matches!(self.out.roles[id], Role::Apart(_)));
-            head.is_some_and(|head| matches!(head, "raise" | "catch" | "try") || head.ends_with('!'))
+            let head = self
+                .tree
+                .head(id)
+                .filter(|_| matches!(self.out.roles[id], Role::Apart(_)));
+            head.is_some_and(|head| {
+                matches!(head, "raise" | "catch" | "try") || head.ends_with('!')
+            })
         };
         let recursive = |_: usize, role: &Role| match role {
             Role::Defop(defop) => {
@@ -228,7 +236,10 @@ impl Walk<'_, '_> {
         let endless = |id: usize, _: &Role| self.is_an_endless_loop(id);
         let found: [(&str, Vec<u32>); 5] = [
             ("E-GPU-05", self.lines_of(fails)),
-            ("E-GPU-04", self.lines_of(|_, role| makes_a_collection(role))),
+            (
+                "E-GPU-04",
+                self.lines_of(|_, role| makes_a_collection(role)),
+            ),
             ("E-GPU-12", self.lines_of(sends)),
             ("E-GPU-06", self.lines_of(recursive)),
             ("E-SCHLEIFE-02", self.lines_of(endless)),
@@ -241,9 +252,14 @@ impl Walk<'_, '_> {
     /// The lines in which such nodes are found in a GPU body.
     fn lines_of(&self, wanted: impl Fn(usize, &Role) -> bool) -> Vec<u32> {
         let roles = self.out.roles.iter().enumerate();
-        let nodes = roles.filter(|&(id, role)| wanted(id, role)).map(|(id, _)| id);
+        let nodes = roles
+            .filter(|&(id, role)| wanted(id, role))
+            .map(|(id, _)| id);
         let nodes: Vec<usize> = nodes.collect();
-        self.out.lines_on_the_gpu(self.tree, &nodes).into_iter().collect()
+        self.out
+            .lines_on_the_gpu(self.tree, &nodes)
+            .into_iter()
+            .collect()
     }
 
     /// GPU-27: how often something is done on the top level, or whether it ends, by a value on the GPU,
@@ -274,21 +290,27 @@ impl Walk<'_, '_> {
 
     /// The value after `:max`.
     fn most<'o>(&self, options: &'o [(usize, usize)]) -> Option<&'o usize> {
-        let most = options.iter().find(|&&(word, _)| self.leaf(word) == Some(":max"));
+        let most = options
+            .iter()
+            .find(|&&(word, _)| self.leaf(word) == Some(":max"));
         most.map(|(_, value)| value)
     }
 
     /// GPU-30: a raster as the condition of a form, or a value on the GPU as that of one on the top level.
     fn conditions_on_the_gpu(&mut self) {
         let is_wrong = |id: usize| {
-            let is_one = self.form_at(id).is_some_and(|head| CONDITIONS.contains(&head));
+            let is_one = self
+                .form_at(id)
+                .is_some_and(|head| CONDITIONS.contains(&head));
             let condition = self.tree.children(id).get(1).filter(|_| is_one);
             match condition.and_then(|&k| self.out.shown_on_the_gpu(k)) {
                 Some(Dimensions::Zero) => self.out.is_on_top(id),
                 shown => shown.is_some(),
             }
         };
-        let each: Vec<usize> = (0..self.out.roles.len()).filter(|&id| is_wrong(id)).collect();
+        let each: Vec<usize> = (0..self.out.roles.len())
+            .filter(|&id| is_wrong(id))
+            .collect();
         self.found_at_each("E-LIFT-01", &each);
     }
 
@@ -349,7 +371,9 @@ impl Walk<'_, '_> {
                 && self.is_an_endless_loop(id)
                 && self.out.is_on_top(id)
         };
-        let each: Vec<usize> = (0..self.out.roles.len()).filter(|&id| is_wrong(id)).collect();
+        let each: Vec<usize> = (0..self.out.roles.len())
+            .filter(|&id| is_wrong(id))
+            .collect();
         self.found_at_each("E-SCHLEIFE-02", &each);
     }
 
@@ -364,7 +388,10 @@ impl Walk<'_, '_> {
         }
         let steps = of.count().and_then(|k| args.get(k));
         let mut bounds = steps.into_iter().chain(self.most(options));
-        !bounds.any(|&k| self.leaf(k).is_some_and(|text| leaf::kind(text) == Kind::Number))
+        !bounds.any(|&k| {
+            self.leaf(k)
+                .is_some_and(|text| leaf::kind(text) == Kind::Number)
+        })
     }
 
     /// What a `readback` is and costs: it has a start value and stands outside every GPU body (GPU-49), and the

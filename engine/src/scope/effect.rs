@@ -46,13 +46,7 @@ pub(super) struct Effects {
 
 impl Walk<'_, '_> {
     /// A call of `send`, `emit`, `nothing`, `when` or `output` that no binding hides.
-    pub(super) fn effect(
-        &mut self,
-        node: usize,
-        head: &str,
-        children: &[usize],
-        context: Context,
-    ) {
+    pub(super) fn effect(&mut self, node: usize, head: &str, children: &[usize], context: Context) {
         let place = self.place(node);
         match (head, children) {
             ("send", _) => self.send_form(place, children, context),
@@ -105,7 +99,11 @@ impl Walk<'_, '_> {
             _ => (1, EMIT),
         };
         self.open(reason);
-        self.children(place.node, children.get(read..).unwrap_or_default(), context);
+        self.children(
+            place.node,
+            children.get(read..).unwrap_or_default(),
+            context,
+        );
     }
 
     /// `(send value -> target)` (PORT-13): the target is a name, and no name that the program
@@ -205,7 +203,9 @@ impl Walk<'_, '_> {
             }
         }
         let acts: Vec<usize> = effects.acts.iter().map(|place| place.node).collect();
-        let acting = self.out.reaching(|node, _| acts.binary_search(&node).is_ok());
+        let acting = self
+            .out
+            .reaching(|node, _| acts.binary_search(&node).is_ok());
         let mut is_unsaid = false;
         for place in &effects.names {
             match self.out.roles[place.node] {

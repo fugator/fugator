@@ -124,7 +124,8 @@ impl Checker<'_, '_> {
         // What the text shows: a value over an empty collection (COLL-49), an end (COLL-42), and no
         // delegate (COLL-46).
         if of.needs_else() && named[0].is_none() && !args.is_empty() {
-            self.over_a_collection.push(("E-SAMMLUNG-01", args[0], line));
+            self.over_a_collection
+                .push(("E-SAMMLUNG-01", args[0], line));
         }
         if of == Operation::IterateUntil && named[0].is_none() {
             self.found_there("E-SCHLEIFE-01", line);
@@ -138,11 +139,14 @@ impl Checker<'_, '_> {
         }
         if !fits || more {
             self.unplaced.extend(args);
-            self.unplaced.extend(options.iter().map(|&(_, value)| value));
+            self.unplaced
+                .extend(options.iter().map(|&(_, value)| value));
             if more {
                 match self.tree.head(args[1]) {
                     // Also one that is not written as its chapter says.
-                    Some("fn") => self.over_a_collection.push(("E-SAMMLUNG-07", args[0], line)),
+                    Some("fn") => self
+                        .over_a_collection
+                        .push(("E-SAMMLUNG-07", args[0], line)),
                     _ => self.soon(Later::Delegate {
                         of: self.typ(args[1]),
                         node: id,
@@ -184,7 +188,9 @@ impl Checker<'_, '_> {
     pub(super) fn aggregates_over_a_collection(&mut self) {
         let of = std::mem::take(&mut self.over_a_collection);
         let mut lines = HashSet::new();
-        let mut again = of.iter().filter(|&&(code, _, line)| code == "E-SAMMLUNG-07" && !lines.insert(line));
+        let mut again = of
+            .iter()
+            .filter(|&&(code, _, line)| code == "E-SAMMLUNG-07" && !lines.insert(line));
         if again.next().is_some() {
             // One for a line (TYPE-21), but the model gives one for each.
             self.unstated.get_or_insert(FAULT);
@@ -193,7 +199,10 @@ impl Checker<'_, '_> {
             let typ = self.typ(of);
             let is_one = match self.types.is_any(typ) {
                 true => self.types.is_raster(typ),
-                false => matches!(self.types.name(typ), Some(Name::List | Name::Pool | Name::Raster(_))),
+                false => matches!(
+                    self.types.name(typ),
+                    Some(Name::List | Name::Pool | Name::Raster(_))
+                ),
             };
             let is_shown = || match self.scoped.shown_on_the_gpu(of) {
                 Some(dimensions) => dimensions != Dimensions::Zero,
@@ -391,7 +400,12 @@ impl Checker<'_, '_> {
         let is_no_texel = |checker: &Checker<'_, '_>, of: Type| match checker.types.name(of) {
             Some(Name::Defined(of)) => matches!(checker.scoped.types[of].parts, Parts::Enum(_)),
             Some(
-                Name::Int | Name::Float | Name::Bool | Name::Id | Name::Unit | Name::Any
+                Name::Int
+                | Name::Float
+                | Name::Bool
+                | Name::Id
+                | Name::Unit
+                | Name::Any
                 | Name::AnyRaster,
             )
             | None => false,

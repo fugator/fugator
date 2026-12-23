@@ -179,7 +179,8 @@ impl Checker<'_, '_> {
             return;
         }
         let (value, branches) = match &self.scoped.roles[id] {
-            Role::Match { value, branches } | Role::Fade {
+            Role::Match { value, branches }
+            | Role::Fade {
                 value, branches, ..
             } => (*value, branches),
             _ => unreachable!("a form with patterns"),

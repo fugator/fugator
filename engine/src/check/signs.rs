@@ -81,7 +81,8 @@ impl<'t> Checker<'t, '_> {
     /// where no argument has such a type.
     pub(super) fn own_call(&mut self, call: &Call) -> Option<Type> {
         let op = op_of(call)?;
-        let is_own = |&(of, _): &(Type, usize)| matches!(self.types.name(of), Some(Name::Defined(_)));
+        let is_own =
+            |&(of, _): &(Type, usize)| matches!(self.types.name(of), Some(Name::Defined(_)));
         if !call.args.iter().any(is_own) {
             return None;
         }
@@ -140,7 +141,10 @@ impl<'t> Checker<'t, '_> {
     /// is a collection beside the value, else the first whose type stands there in no row of the sign (TYPE-26),
     /// else, where they only do not fit together, the later (TYPE-27).
     fn no_sign(&mut self, call: &Call) -> Type {
-        let codes = call.args.iter().map(|&(of, _)| self.mismatch(FLOAT, of, MISFIT));
+        let codes = call
+            .args
+            .iter()
+            .map(|&(of, _)| self.mismatch(FLOAT, of, MISFIT));
         let codes: Vec<&'static str> = codes.collect();
         let collection = codes.iter().position(|&code| code != MISFIT);
         let wrong = collection.or_else(|| self.not_there(call).first().copied());

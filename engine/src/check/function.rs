@@ -34,7 +34,11 @@ impl Checker<'_, '_> {
         if !of.is_typed {
             return;
         }
-        let types: Vec<Type> = of.types.iter().map(|declared| self.declared(declared)).collect();
+        let types: Vec<Type> = of
+            .types
+            .iter()
+            .map(|declared| self.declared(declared))
+            .collect();
         self.steps.push(Step::End(defop));
         let body = of.body.iter().rev();
         self.steps.extend(body.map(|&k| Step::Enter(k)));

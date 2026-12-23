@@ -200,7 +200,12 @@ fn a_chain_is_no_declaration() {
 #[test]
 fn a_call_of_a_wrong_defop_says_nothing_more() {
     let defop = "(defop Foo [(x Int)] -> Int x)";
-    for calls in ["(|> 1 (Foo))", "1 (Foo (+ 1 2))", "(Foo Foo)", "(let [a (Foo 1 2)] a)"] {
+    for calls in [
+        "(|> 1 (Foo))",
+        "1 (Foo (+ 1 2))",
+        "(Foo Foo)",
+        "(let [a (Foo 1 2)] a)",
+    ] {
         same(&format!("{defop} {calls}"), &format!("{defop} 1"));
     }
 }

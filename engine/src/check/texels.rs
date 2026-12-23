@@ -140,7 +140,8 @@ impl Checker<'_, '_> {
 
     /// Whether one of these values is a raster with dimensions.
     pub(super) fn has_a_raster(&self, args: &[(Type, usize)]) -> bool {
-        args.iter().any(|&(of, _)| matches!(self.types.name(of), Some(Name::Raster(_))))
+        args.iter()
+            .any(|&(of, _)| matches!(self.types.name(of), Some(Name::Raster(_))))
     }
 
     /// `<`, `=`, `not` and `mod`, each over texels as over values (RASTER-30).

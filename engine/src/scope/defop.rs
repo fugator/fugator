@@ -281,7 +281,9 @@ impl Tree<'_> {
         children.len() > BODY
             && self.is_name_or_blank(children[1])
             && self.leaf(children[3]) == Some("->")
-            && self.square(children[2]).is_some_and(|of| of.iter().all(is_parameter))
+            && self
+                .square(children[2])
+                .is_some_and(|of| of.iter().all(is_parameter))
     }
 
     /// The parameters of a `defop`: `(p Type)`, or its keyword and `(p Type :default value)`, whose name
@@ -427,10 +429,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         params.sort_unstable();
         let frame = self.frames.len();
         let names = self.parameters(node, &params, frame);
-        self.frames.push(Frame {
-            ready: 0,
-            names,
-        });
+        self.frames.push(Frame { ready: 0, names });
         self.steps.push(Step::Exit(frame));
         self.steps.push(Step::Leave(node));
         for &expression in body.iter().rev() {
@@ -463,9 +462,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let options = self.options(children);
         let parameters = self.tree.parameters(children[2]).expect("it is read");
-        let (positional, named): (Vec<Parameter>, Vec<Parameter>) = parameters
-            .into_iter()
-            .partition(|of| of.keyword.is_none());
+        let (positional, named): (Vec<Parameter>, Vec<Parameter>) =
+            parameters.into_iter().partition(|of| of.keyword.is_none());
         let words = named.iter().filter_map(|of| self.keyword(of.keyword?));
         let words: Vec<String> = words.map(str::to_string).collect();
         let parameters: Vec<Parameter> = positional.into_iter().chain(named).collect();
@@ -474,7 +472,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         let is_typed = !options.gpu;
         let (types, result) = match is_typed {
             true => {
-                let types = parameters.iter().map(|of| self.declared(of.of, 0, &mut reading));
+                let types = parameters
+                    .iter()
+                    .map(|of| self.declared(of.of, 0, &mut reading));
                 let types: Vec<Declared> = types.collect();
                 (types, self.declared(children[4], 0, &mut reading))
             }
@@ -485,7 +485,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         self.read_types(&reading);
         let variables = self.bounds(top, options.bounds, reading.variables());
-        self.out.defaults.extend(parameters.iter().filter_map(|of| of.default));
+        self.out
+            .defaults
+            .extend(parameters.iter().filter_map(|of| of.default));
         self.out.roles[top] = Role::Defop(self.out.defops.len());
         self.out.defops.push(Defop {
             variables,
@@ -497,7 +499,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             },
             is_typed,
             pure: options.pure,
-            sign: self.definitions.signs.get(&top).and_then(|sign| sign.as_ref()).map(|sign| sign.op),
+            sign: self
+                .definitions
+                .signs
+                .get(&top)
+                .and_then(|sign| sign.as_ref())
+                .map(|sign| sign.op),
             ..Defop::new(
                 top,
                 parameters.iter().map(|of| of.name).collect(),
@@ -628,9 +635,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// type stands there (TYPE-09, TYPE-14).
     fn may_be_a_type(&self, head: &str, args: usize, reading: &mut Reading<'a>) -> bool {
         let is_defined = self.definitions.types.contains_key(head);
-        if is_defined
-            || ["Op", "Seq", "Fn", "List"].contains(&head)
-            || Declared::of(head).is_some()
+        if is_defined || ["Op", "Seq", "Fn", "List"].contains(&head) || Declared::of(head).is_some()
         {
             return false;
         }
@@ -777,12 +782,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// A chain `|>` that is not written as one. What is written as DEFOP-31 shows it stands written out
     /// already (DEFOP-32), unless a program may bind a head of a chain. The value and what the steps hold
     /// are read, but nothing in a step that binds names (FIND-10).
-    pub(super) fn broken_chain(
-        &mut self,
-        node: usize,
-        children: &[usize],
-        context: Context,
-    ) {
+    pub(super) fn broken_chain(&mut self, node: usize, children: &[usize], context: Context) {
         if self.tree.bindable() {
             return self.is_lacking(node, BOUND_HEAD);
         }

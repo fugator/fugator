@@ -29,7 +29,13 @@ impl Walk<'_, '_> {
                 self.found("E-NAME-02", self.line(node));
             }
         }
-        let free: Vec<usize> = self.out.defops.iter().filter(|of| of.sign.is_some()).map(|of| of.node).collect();
+        let free: Vec<usize> = self
+            .out
+            .defops
+            .iter()
+            .filter(|of| of.sign.is_some())
+            .map(|of| of.node)
+            .collect();
         if free.is_empty() {
             return;
         }
@@ -39,7 +45,9 @@ impl Walk<'_, '_> {
         for node in free {
             let bound = (node..self.out.ends[node]).filter_map(|k| match self.named_at(k) {
                 // The name of the operator stands at the head of a call.
-                Some(defop) if needing[defop] => Some(self.tree.children(k).first().map_or(k, |&head| head)),
+                Some(defop) if needing[defop] => {
+                    Some(self.tree.children(k).first().map_or(k, |&head| head))
+                }
                 _ => (self.needs_its_place(k) || self.is_a_when(k)).then_some(k),
             });
             let lines: BTreeSet<u32> = bound.map(|k| self.line(k)).collect();

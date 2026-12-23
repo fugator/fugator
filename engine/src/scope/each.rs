@@ -67,7 +67,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         let Some(parts) = self.each_parts(children) else {
             return self.broken(node, "E-FORM-03", &[], context);
         };
-        if parts.pairs.iter().any(|&(name, _)| self.leaf(name).is_none()) {
+        if parts
+            .pairs
+            .iter()
+            .any(|&(name, _)| self.leaf(name).is_none())
+        {
             return self.nobody_knows(node, DESTRUCTURING);
         }
         // EACH-04 knows no other value of `:wrap`.
@@ -158,7 +162,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             let has_state = self.out.state_of_elements[node];
             // What a part that is like a hole holds, the checker does not know (FIND-03).
             let tree = self.tree;
-            if key.is_some() && !has_state && !standing[node] && !self.out.is_incomplete(tree, node) {
+            if key.is_some() && !has_state && !standing[node] && !self.out.is_incomplete(tree, node)
+            {
                 self.found("W-HINWEIS-01", line);
             }
         }
@@ -184,7 +189,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 role if role.cells() > 0 => usize::MAX,
                 Role::Call { defop, .. } | Role::Bare { defop, .. } => {
                     let defop = &self.out.defops[*defop];
-                    if defop.stateful || defop.reads { usize::MAX } else { 0 }
+                    if defop.stateful || defop.reads {
+                        usize::MAX
+                    } else {
+                        0
+                    }
                 }
                 Role::ForEach { body, .. } => {
                     state[id] = body.iter().any(|&k| most[k] > id);

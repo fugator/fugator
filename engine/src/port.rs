@@ -93,7 +93,9 @@ impl Element {
     pub(crate) fn holds(self, data: &Data, scoped: &Scoped) -> bool {
         match self {
             Element::Defined(of) => return data.is_of(&scoped.types[of].names),
-            Element::Vector(of) => return data.vector().is_some_and(|names| **names == *of.names()),
+            Element::Vector(of) => {
+                return data.vector().is_some_and(|names| **names == *of.names());
+            }
             _ => {}
         }
         matches!(

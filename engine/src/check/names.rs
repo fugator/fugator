@@ -80,7 +80,12 @@ impl<'a> Checker<'_, 'a> {
         let typ = match self.types.name(of) {
             _ if self.types.is_any(of) => None,
             Some(Name::Vector(Vector { of_int, .. }))
-                if self.types.vector(of).expect("it is one").fields().contains(&field) =>
+                if self
+                    .types
+                    .vector(of)
+                    .expect("it is one")
+                    .fields()
+                    .contains(&field) =>
             {
                 Some(if of_int { super::INT } else { super::FLOAT })
             }
@@ -106,7 +111,10 @@ impl<'a> Checker<'_, 'a> {
 
     pub(super) fn let_or_do(&mut self, id: usize, body: &[usize]) -> Type {
         let of = self.body(body);
-        let head = self.children(id).first().and_then(|&head| self.tree.leaf(head));
+        let head = self
+            .children(id)
+            .first()
+            .and_then(|&head| self.tree.leaf(head));
         match head {
             Some("do") => self.no_function(of, id),
             _ => of,

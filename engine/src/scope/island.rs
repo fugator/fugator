@@ -134,7 +134,12 @@ impl Walk<'_, '_> {
             return self.broken(node, "E-FORM-04", &[], context);
         }
         let Some(index) = self.out.outside.island_at(node) else {
-            let faults = self.out.outside.faults.iter().filter(|fault| fault.0 == node);
+            let faults = self
+                .out
+                .outside
+                .faults
+                .iter()
+                .filter(|fault| fault.0 == node);
             let lines: Vec<u32> = faults.map(|fault| fault.1).collect();
             if lines.is_empty() {
                 return self.broken(node, "E-FORM-03", &[], context);

@@ -8,8 +8,8 @@ use super::types::{INT, Left, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, Step};
 use crate::collection::Operation;
-use crate::leaf;
 use crate::effect::SIGNATURES;
+use crate::leaf;
 use crate::scope::{Declared, Kinds, Role};
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
@@ -28,7 +28,8 @@ impl Checker<'_, '_> {
             unreachable!("the node is a for-each")
         };
         self.steps.push(Step::Leave(id));
-        self.steps.extend(body.iter().rev().map(|&k| Step::Enter(k)));
+        self.steps
+            .extend(body.iter().rev().map(|&k| Step::Enter(k)));
         self.steps.extend(key.map(Step::Enter));
         self.steps.push(Step::Elements(id));
         let collections = pairs.iter().rev();
@@ -179,8 +180,7 @@ impl Checker<'_, '_> {
             let count = |of: &[Option<Kinds>], kind: Kinds| {
                 of.iter().filter(|&&of| of == Some(kind)).count()
             };
-            let (pools, on_the_gpu) =
-                (count(&known, Kinds::POOL), count(&known, Kinds::GPU_POOL));
+            let (pools, on_the_gpu) = (count(&known, Kinds::POOL), count(&known, Kinds::GPU_POOL));
             if pools > 1 {
                 self.found_there("E-SAMMLUNG-04", line);
             }

@@ -75,9 +75,12 @@ impl Walk<'_, '_> {
             // The pattern of a branch computes nothing (MATCH-02, FADE-22).
             let inside: Option<Vec<usize>> = match role {
                 Role::Fn { .. } => Some(Vec::new()),
-                Role::Match { value, branches } => {
-                    Some([*value].into_iter().chain(self.expressions_of(branches)).collect())
-                }
+                Role::Match { value, branches } => Some(
+                    [*value]
+                        .into_iter()
+                        .chain(self.expressions_of(branches))
+                        .collect(),
+                ),
                 Role::Fade {
                     value,
                     time,
@@ -112,7 +115,12 @@ impl Walk<'_, '_> {
                 // Which function it is that is wrong, nobody says.
                 Role::Hole(_) if self.leaf(id).is_none() => return Err(INSTANCES),
                 // Whether what nobody knows is small, nobody knows either, also where the checker does not look.
-                Role::Apart(_) | Role::Other if self.tree.head(id).is_some_and(|head| !module::is_given(head)) => {
+                Role::Apart(_) | Role::Other
+                    if self
+                        .tree
+                        .head(id)
+                        .is_some_and(|head| !module::is_given(head)) =>
+                {
                     return Err(part::LIBRARY);
                 }
                 _ => continue,
@@ -150,7 +158,11 @@ impl Walk<'_, '_> {
             bodies.any(|body| (body.node..self.out.ends[body.node]).contains(&id))
         };
         let is_a_pool = |collection: usize| {
-            let kind = self.out.kinds.get(collection).and_then(|kinds| kinds.if_any());
+            let kind = self
+                .out
+                .kinds
+                .get(collection)
+                .and_then(|kinds| kinds.if_any());
             kind == Some(Kinds::GPU_POOL)
         };
         let is_a_number = |node: usize| {
@@ -228,7 +240,8 @@ impl Walk<'_, '_> {
         let mut todo = vec![node];
         let mut seen = HashSet::new();
         while let Some(node) = todo.pop() {
-            let mut around = std::iter::successors(self.tree.parent(node), |&k| self.tree.parent(k));
+            let mut around =
+                std::iter::successors(self.tree.parent(node), |&k| self.tree.parent(k));
             let is_a_function = |&k: &usize| match self.out.roles[k] {
                 Role::Fn { .. } => true,
                 // A method of an instance computes where it is written.
@@ -254,9 +267,8 @@ impl Walk<'_, '_> {
                         Item::Seq { bracket: Bracket::Round, children } if children[0] == place
                     )
                 });
-                let is_given_to_one = holder.is_some_and(|holder| {
-                    matches!(self.out.roles[holder], Role::Operation { .. })
-                });
+                let is_given_to_one = holder
+                    .is_some_and(|holder| matches!(self.out.roles[holder], Role::Operation { .. }));
                 match (is_the_head, is_given_to_one) {
                     (true, _) => called.push(place),
                     (false, true) => {}
@@ -275,8 +287,8 @@ impl Walk<'_, '_> {
             return places.defops[defop].clone();
         }
         let mut bindings = self.out.bindings.iter();
-        let bound = bindings
-            .position(|of| of.expression == function && self.out.roles[of.form].is_let());
+        let bound =
+            bindings.position(|of| of.expression == function && self.out.roles[of.form].is_let());
         match bound {
             Some(binding) => {
                 let uses = self.out.uses.iter().filter(|used| used.binding == binding);

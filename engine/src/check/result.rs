@@ -70,7 +70,13 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
             outputs: vec![None; outputs.len()],
             ..Known::default()
         };
-        for control in scoped.outside.sources.controls.iter().filter(|of| of.default.is_some()) {
+        for control in scoped
+            .outside
+            .sources
+            .controls
+            .iter()
+            .filter(|of| of.default.is_some())
+        {
             known.outputs[control.output] = outputs[control.output].clone();
         }
         let mut checker = Checker::typed(tree, scoped, Some(&known));
@@ -176,7 +182,8 @@ impl Checker<'_, '_> {
 
     fn what_counts(&self) -> Counts {
         let instances = self.instances().into_iter().filter(|&(id, _)| {
-            let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = self.scoped.roles[id] else {
+            let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = self.scoped.roles[id]
+            else {
                 return true;
             };
             let variables = self.scoped.defops[defop].variables.clone();

@@ -121,7 +121,11 @@ fn shown(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Shown> {
     let mut todo: Vec<usize> = (0..count).filter(is_some).collect();
     while let Some(node) = todo.pop() {
         for &(to, is_itself) in &leads[node] {
-            let value = if is_itself { shown[node] } else { Shown::Unsaid };
+            let value = if is_itself {
+                shown[node]
+            } else {
+                Shown::Unsaid
+            };
             if value > shown[to] {
                 shown[to] = value;
                 todo.push(to);

@@ -92,10 +92,12 @@ impl<'s, 'a> Messages<'s, 'a> {
         match &scoped.roles[node] {
             Role::Read(read) => Some(self.is_a_message(*read)),
             Role::Match { branches, .. } => {
-                let given = branches.iter().filter_map(|&branch| match scoped.roles[branch] {
-                    Role::Branch { expression, .. } => Some(expression),
-                    _ => None,
-                });
+                let given = branches
+                    .iter()
+                    .filter_map(|&branch| match scoped.roles[branch] {
+                        Role::Branch { expression, .. } => Some(expression),
+                        _ => None,
+                    });
                 let given: Vec<usize> = given.collect();
                 either(given.into_iter().map(|k| self.is_from_outside(k)))
             }
@@ -106,7 +108,10 @@ impl<'s, 'a> Messages<'s, 'a> {
                     either(given.iter().map(|&k| self.is_from_outside(k)))
                 }
                 Some(_) => {
-                    if children[1..].iter().any(|&k| self.is_from_outside(k) != Some(false)) {
+                    if children[1..]
+                        .iter()
+                        .any(|&k| self.is_from_outside(k) != Some(false))
+                    {
                         return None;
                     }
                     match self.reads_outside(node) {
@@ -126,7 +131,10 @@ impl<'s, 'a> Messages<'s, 'a> {
             let output = read.output.map(|output| &outside.outputs[output]);
             return read.events && output.is_some_and(|output| output.owner == Owner::Device);
         }
-        let entry = self.tree.parent(read.node).expect("an input stands in its entry");
+        let entry = self
+            .tree
+            .parent(read.node)
+            .expect("an input stands in its entry");
         let words = self.tree.children(entry).windows(2);
         let mut from = words.filter(|pair| self.tree.leaf(pair[0]) == Some(":from"));
         let Some(source) = from.next().and_then(|pair| self.tree.leaf(pair[1])) else {
@@ -180,7 +188,11 @@ impl<'s, 'a> Messages<'s, 'a> {
                 let of = scoped.functions.iter().filter(|of| of.1 == binding);
                 of.map(|of| of.0).collect()
             }
-            _ => scoped.called(node).map(|of| scoped.defops[of].node).into_iter().collect(),
+            _ => scoped
+                .called(node)
+                .map(|of| scoped.defops[of].node)
+                .into_iter()
+                .collect(),
         };
         if called.is_empty() {
             return Some(false);
@@ -233,7 +245,10 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     // What a `let` binds to each name whose cell a `prev` reads (ISLAND-38).
     let cells = scoped.roles.iter().filter_map(|role| match role {
-        Role::Prev { target: Target::Name(used), .. } => {
+        Role::Prev {
+            target: Target::Name(used),
+            ..
+        } => {
             let of = &scoped.bindings[scoped.uses[*used].binding];
             scoped.roles[of.form()].is_let().then_some(of.expression)
         }
@@ -278,7 +293,9 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                     continue;
                 }
                 for call in 0..is_met.len() {
-                    if scoped.called(call) == Some(defop) && !std::mem::replace(&mut is_met[call], true) {
+                    if scoped.called(call) == Some(defop)
+                        && !std::mem::replace(&mut is_met[call], true)
+                    {
                         group.push(call);
                     }
                 }

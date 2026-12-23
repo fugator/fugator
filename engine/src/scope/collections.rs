@@ -140,7 +140,10 @@ impl Tree<'_> {
                 return None;
             };
             let text = self.keyword(word)?;
-            if options.iter().any(|&(other, _)| self.leaf(other) == Some(text)) {
+            if options
+                .iter()
+                .any(|&(other, _)| self.leaf(other) == Some(text))
+            {
                 return None;
             }
             options.push((word, value));
@@ -189,7 +192,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             let counts = of == Operation::Retain;
             return self.called_wrong(node, given, Given::Of(of), counts, context);
         };
-        let walked: Vec<usize> = args.iter().copied().chain(options.iter().map(|o| o.1)).collect();
+        let walked: Vec<usize> = args
+            .iter()
+            .copied()
+            .chain(options.iter().map(|o| o.1))
+            .collect();
         let is_an_init = |&&(word, _): &&(usize, usize)| self.leaf(word) == Some(":init");
         let init = options.iter().find(is_an_init).map(|&(_, value)| value);
         self.inits.extend(init);
@@ -273,7 +280,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         let overflow = option(":overflow").map(|k| self.leaf(k));
         let fits = parts.as_ref().is_some_and(|(args, options)| {
             let is_known = |&(word, _): &(usize, usize)| {
-                self.leaf(word).is_some_and(|word| OF_A_POOL.contains(&word))
+                self.leaf(word)
+                    .is_some_and(|word| OF_A_POOL.contains(&word))
             };
             args.len() == 1 && options.iter().all(is_known)
         });
@@ -308,7 +316,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         if !is_known {
             self.open(part::LIBRARY);
         }
-        let mut walked: Vec<usize> = [capacity].into_iter().chain(init).chain(beside.iter().copied()).collect();
+        let mut walked: Vec<usize> = [capacity]
+            .into_iter()
+            .chain(init)
+            .chain(beside.iter().copied())
+            .collect();
         walked.sort_unstable();
         self.out.roles[node] = Role::Pool {
             of,

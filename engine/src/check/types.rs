@@ -124,6 +124,17 @@ struct Variable {
     /// The place that fixed it, or fixed that it is a number: this one of [`Types::places`].
     by: Option<u32>,
     left: Option<Left>,
+    skip: Option<Skip>,
+}
+
+/// A shorter way from a variable to one that it stands for: past all between them.
+#[derive(Clone, Copy)]
+struct Skip {
+    to: u32,
+    /// The last place on the way there, without that of the variable at its end.
+    by: Option<u32>,
+    /// It holds as long as this is [`Types::skips`].
+    of: u32,
 }
 
 /// A place that fixed a type.
@@ -184,6 +195,10 @@ pub(super) struct Types {
     pub(super) fixed: Vec<u32>,
     /// What stood for a type stands for a hole now: any check may be ready.
     pub(super) let_go: bool,
+    /// Which shorter ways hold: every step that is taken back or changes one on such a way ends them all.
+    skips: u32,
+    /// Where the trail stood when the last of them came.
+    skipped: usize,
 }
 
 impl Types {
@@ -205,6 +220,8 @@ impl Types {
             deep: false,
             fixed: Vec::new(),
             let_go: false,
+            skips: 0,
+            skipped: 0,
         }
     }
 
@@ -221,6 +238,7 @@ impl Types {
             to: None,
             by: None,
             left: None,
+            skip: None,
         });
         Type::Var(self.vars.len() as u32 - 1)
     }
@@ -287,15 +305,60 @@ impl Types {
         while let Type::Var(v) = at
             && let Some(next) = self.vars[v as usize].to
         {
-            at = next;
+            at = self.skip(v).map_or(next, |skip| Type::Var(skip.to));
         }
         at
+    }
+
+    fn skip(&self, v: u32) -> Option<Skip> {
+        let skip = self.vars[v as usize].skip;
+        skip.filter(|skip| skip.of == self.skips)
+    }
+
+    /// Makes the way from here to what the type stands for a short one, for this type and each on the
+    /// way: a long list makes a chain of all its elements.
+    pub(super) fn shorten(&mut self, t: Type) {
+        let mut way = Vec::new();
+        let mut at = t;
+        while let Type::Var(v) = at {
+            way.push(v);
+            match (self.skip(v), self.vars[v as usize].to) {
+                (Some(skip), _) => at = Type::Var(skip.to),
+                (None, Some(next)) => at = next,
+                (None, None) => break,
+            }
+        }
+        let Some(to) = way.pop().filter(|_| way.len() > 1) else {
+            return;
+        };
+        let mut by = None;
+        for v in way.into_iter().rev() {
+            by = by.or(self
+                .skip(v)
+                .map_or(self.vars[v as usize].by, |skip| skip.by));
+            let of = self.skips;
+            self.vars[v as usize].skip = Some(Skip { to, by, of });
+        }
+        self.skipped = self.trail.len();
+    }
+
+    /// The steps from here on change: no shorter way that knows one of them holds any more.
+    fn end_skips(&mut self, mark: usize) {
+        if self.skipped > mark {
+            self.skips += 1;
+            self.skipped = 0;
+        }
     }
 
     /// The place that fixed a type, where one did: the last on the way to what it stands for.
     fn fixed_at(&self, t: Type) -> Option<u32> {
         let (mut at, mut by) = (t, None);
         while let Type::Var(v) = at {
+            if let Some(skip) = self.skip(v) {
+                by = skip.by.or(by);
+                at = Type::Var(skip.to);
+                continue;
+            }
             let of = &self.vars[v as usize];
             by = of.by.or(by);
             match of.to {
@@ -481,6 +544,9 @@ impl Types {
     /// Lets a variable stand for a type, whatever it was.
     pub(super) fn bind(&mut self, v: u32, to: Type) {
         let before = self.vars[v as usize].to.replace(to);
+        if before.is_some() {
+            self.end_skips(0);
+        }
         self.step(Step::To(v, before));
     }
 
@@ -491,6 +557,7 @@ impl Types {
 
     /// Takes back every step since then.
     pub(super) fn undo(&mut self, mark: usize) {
+        self.end_skips(mark);
         while self.trail.len() > mark {
             let step = self.trail.pop().expect("it is longer");
             // What waits for a type hears of no step that is taken back.
@@ -533,6 +600,10 @@ impl Types {
             self.visited += 1;
             if self.is_large() {
                 break;
+            }
+            if self.trail.len() == mark {
+                self.shorten(a);
+                self.shorten(b);
             }
             let by = self.fixed_at(a).or(self.fixed_at(b));
             let (mut a, mut b) = (self.now(a), self.now(b));
@@ -599,6 +670,7 @@ impl Types {
         node: usize,
         given: &[u32],
     ) {
+        self.end_skips(mark);
         for k in mark..self.trail.len() {
             let v = self.trail[k].variable();
             self.places.push(Place {
@@ -708,7 +780,12 @@ impl Types {
             if self.name(a) != self.name(b) || self.args(a).len() != self.args(b).len() {
                 return false;
             }
-            todo.extend(self.args(a).iter().copied().zip(self.args(b).iter().copied()));
+            todo.extend(
+                self.args(a)
+                    .iter()
+                    .copied()
+                    .zip(self.args(b).iter().copied()),
+            );
         }
         true
     }

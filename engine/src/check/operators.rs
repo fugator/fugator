@@ -126,7 +126,8 @@ impl Checker<'_, '_> {
     /// The two values have one type: where they have not, the later one is wrong, or the collection that
     /// stands beside an element (TYPE-27, COLL-03); none then.
     fn alike(&mut self, a: (Type, usize), b: (Type, usize)) -> Option<Type> {
-        let (first, second) = match self.types.is_collection(a.0) && !self.types.is_collection(b.0) {
+        let (first, second) = match self.types.is_collection(a.0) && !self.types.is_collection(b.0)
+        {
             true => (b, a),
             false => (a, b),
         };
@@ -298,7 +299,9 @@ impl Checker<'_, '_> {
         }
         match call.what {
             What::Pair(..) if has_a_hole => ANY,
-            What::Pair(..) | What::Negation if self.has_a_raster(&call.args) => self.lifted_call(call),
+            What::Pair(..) | What::Negation if self.has_a_raster(&call.args) => {
+                self.lifted_call(call)
+            }
             What::Pair(op, _) => self.pair(call, op),
             What::Negation => self.negation(call),
             What::Vector(vector) => self.built(call, vector),
@@ -453,7 +456,10 @@ impl Checker<'_, '_> {
         a: (Type, usize),
         b: (Type, usize),
     ) -> Type {
-        if [a, b].iter().any(|&(of, _)| self.types.vector(of).is_some()) {
+        if [a, b]
+            .iter()
+            .any(|&(of, _)| self.types.vector(of).is_some())
+        {
             return self.computed(Call {
                 node: id,
                 what: What::PerComponent(head),
@@ -523,7 +529,8 @@ impl Checker<'_, '_> {
         let whole = self.types.atom(Name::Vector(of));
         let counts = call.args.iter().map(|&(part, _)| {
             let part = self.types.vector(part);
-            part.filter(|part| part.of_int == of.of_int).map(|part| part.count)
+            part.filter(|part| part.of_int == of.of_int)
+                .map(|part| part.count)
         });
         let counts: Vec<Option<usize>> = counts.collect();
         let count: usize = counts.iter().map(|count| count.unwrap_or(1)).sum();
@@ -591,9 +598,7 @@ fn gives(op: Op) -> Type {
     match op {
         Op::Less | Op::Equal | Op::Not => BOOL,
         Op::Modulo => INT,
-        Op::Library(
-            Head::And | Head::Or | Head::Greater | Head::AtMost | Head::AtLeast,
-        ) => BOOL,
+        Op::Library(Head::And | Head::Or | Head::Greater | Head::AtMost | Head::AtLeast) => BOOL,
         Op::Library(Head::FloorInt | Head::CeilInt | Head::RoundInt | Head::Int) => INT,
         Op::Library(Head::Float) => FLOAT,
         _ => ANY,

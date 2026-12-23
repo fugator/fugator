@@ -419,10 +419,12 @@ fn holds_on_the_gpu(side: Side<'_>, cells: &Cells) -> bool {
     };
     let mut values = cells.values.iter();
     values.any(|(&(_, place), column)| lies_there(&place) && column.active.contains(&true))
-        || cells.loops_with_elements().any(|id| match &side.scoped.roles[id] {
-            Role::ForEach { pairs, .. } => pairs.iter().any(|(binder, _)| lies_there(binder)),
-            _ => false,
-        })
+        || cells
+            .loops_with_elements()
+            .any(|id| match &side.scoped.roles[id] {
+                Role::ForEach { pairs, .. } => pairs.iter().any(|(binder, _)| lies_there(binder)),
+                _ => false,
+            })
 }
 
 /// Whether an island that the new version does not have holds state, and whether the model may take

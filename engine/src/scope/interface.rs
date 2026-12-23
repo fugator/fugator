@@ -255,10 +255,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             let types = params.iter().map(|&(_, of)| of).chain([result]);
             let types: Vec<usize> = types.collect();
             // IFACE-19.
-            if !types.iter().any(|&of| self.names_within(of).any(|name| name == parameter)) {
+            if !types
+                .iter()
+                .any(|&of| self.names_within(of).any(|name| name == parameter))
+            {
                 self.found("E-FORM-03", self.line(node));
             }
-            let types = types.into_iter().map(|of| self.declared(of, 0, &mut reading));
+            let types = types
+                .into_iter()
+                .map(|of| self.declared(of, 0, &mut reading));
             let mut types: Vec<Declared> = types.collect();
             self.read_types(&reading);
             // IFACE-18.
@@ -546,7 +551,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         self.out.find_equalities();
         for (top, of) in std::mem::take(&mut self.derives) {
-            let is_a_record = matches!(&of, Declared::Named(of) if !self.out.types[*of].is_an_enum());
+            let is_a_record =
+                matches!(&of, Declared::Named(of) if !self.out.types[*of].is_an_enum());
             match self.out.has_equality(&of) {
                 Equality::Has | Equality::Unknown => self.of_a_type("E-TYP-14", self.line(top)),
                 _ if is_a_record => self.of_a_type("E-TYP-14", self.line(top)),
@@ -591,7 +597,9 @@ impl Scoped {
     /// (FIND-15).
     pub(crate) fn is_maybe_given(&self, interface: &str, of: &str) -> bool {
         let is_one = |name: &String| name == interface || name == of;
-        self.maybe_given.iter().any(|named| named.iter().all(is_one))
+        self.maybe_given
+            .iter()
+            .any(|named| named.iter().all(is_one))
     }
 
     /// A type as a program writes it.

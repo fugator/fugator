@@ -81,7 +81,10 @@ impl Inside {
     }
 
     /// Those of these nodes that lie inside.
-    fn those_of<'n>(&self, nodes: &'n [usize]) -> impl Iterator<Item = (usize, usize)> + use<'_, 'n> {
+    fn those_of<'n>(
+        &self,
+        nodes: &'n [usize],
+    ) -> impl Iterator<Item = (usize, usize)> + use<'_, 'n> {
         self.roots.iter().flat_map(|(&root, &end)| {
             let from = nodes.partition_point(|&node| node < root);
             let nodes = nodes[from..].iter().take_while(move |&&node| node < end);
@@ -92,7 +95,11 @@ impl Inside {
 
 /// Whether what stands here computes on the CPU: outside of every body, or in a `fn` or a `defop` that
 /// something there calls or gets, other than what takes it to the GPU (GPU-05).
-pub(crate) fn runs_on_the_cpu(tree: &Tree<'_>, scoped: &Scoped, node: usize) -> Result<bool, &'static str> {
+pub(crate) fn runs_on_the_cpu(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    node: usize,
+) -> Result<bool, &'static str> {
     let mut program = Program::new(tree, scoped);
     let is_a_body = |&k: &usize| {
         let is_a_function = match scoped.roles[k] {
@@ -129,7 +136,11 @@ pub(crate) fn runs_on_the_cpu(tree: &Tree<'_>, scoped: &Scoped, node: usize) -> 
         if program.is_large() {
             return Err(LARGE);
         }
-        todo.extend(places.into_iter().filter(|place| !scoped.goes_to_the_gpu.contains(place)));
+        todo.extend(
+            places
+                .into_iter()
+                .filter(|place| !scoped.goes_to_the_gpu.contains(place)),
+        );
     }
     Ok(false)
 }
@@ -344,8 +355,10 @@ impl<'s, 'a> Program<'s, 'a> {
     fn all_that_reach(&self) -> Vec<usize> {
         let reaches = |&node: &usize| {
             let is_named = |used: usize| !self.named[self.scoped.uses[used].binding].is_empty();
-            matches!(self.scoped.roles[node], Role::Call { .. } | Role::Bare { .. })
-                || self.applied.contains_key(&node)
+            matches!(
+                self.scoped.roles[node],
+                Role::Call { .. } | Role::Bare { .. }
+            ) || self.applied.contains_key(&node)
                 || self.used[node].is_some_and(is_named)
         };
         (0..self.scoped.roles.len()).filter(reaches).collect()
@@ -522,7 +535,9 @@ impl<'s, 'a> Program<'s, 'a> {
         for node in 0..scoped.roles.len() {
             // A form comes before its parts.
             let around = self.tree.parent(node);
-            let part = around.filter(|&form| self.has_an_own_bit(node, form)).map(|_| node);
+            let part = around
+                .filter(|&form| self.has_an_own_bit(node, form))
+                .map(|_| node);
             let part = part.or_else(|| self.parts[around?]);
             self.parts.push(part);
         }

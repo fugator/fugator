@@ -323,13 +323,11 @@ impl Text<'_, '_> {
             | Role::Miscalled {
                 gives: Given::Of(of),
                 ..
-            } if of.is_aggregate() && !of_size => {
-                match (got, arguments(tree, node).first()) {
-                    ([], Some(&first)) => Reply::Ask(at(first)),
-                    ([Some(_), ..], _) => is(Dimensions::Zero),
-                    _ => Reply::Is(None),
-                }
-            }
+            } if of.is_aggregate() && !of_size => match (got, arguments(tree, node).first()) {
+                ([], Some(&first)) => Reply::Ask(at(first)),
+                ([Some(_), ..], _) => is(Dimensions::Zero),
+                _ => Reply::Is(None),
+            },
             // What a name of the library gives, the model does not look at.
             Role::Operator(Op::Library(_)) => Reply::Is(None),
             // A raster gives its size to what is computed with it (RASTER-22, RASTER-30).
@@ -388,9 +386,9 @@ impl Text<'_, '_> {
         if let Some(field) = tree.leaf(node).and_then(field_of) {
             return Reply::Is(match (&scoped.roles[node], field) {
                 (_, "px" | "size") if sampled => Some(Texel::Int as usize),
-                (Role::Name(used), _) if !sampled => {
-                    self.field_of_a_place(*used, field).map(|texel| texel as usize)
-                }
+                (Role::Name(used), _) if !sampled => self
+                    .field_of_a_place(*used, field)
+                    .map(|texel| texel as usize),
                 _ => None,
             });
         }
@@ -553,7 +551,9 @@ impl Scoped {
             return None;
         };
         let binding = &self.bindings[self.uses[used].binding];
-        self.roles[binding.form].is_let().then_some(binding.expression)
+        self.roles[binding.form]
+            .is_let()
+            .then_some(binding.expression)
     }
 
     /// The expression that a use of a name stands for, also through further names: the name itself where no `let`
@@ -571,7 +571,9 @@ impl Scoped {
     pub(crate) fn behind_names(&self, node: usize) -> usize {
         let mut seen = HashSet::new();
         let next = |&node: &usize| self.let_by(node).filter(|_| seen.insert(node));
-        std::iter::successors(Some(node), next).last().expect("itself")
+        std::iter::successors(Some(node), next)
+            .last()
+            .expect("itself")
     }
 
     /// What the texels of the raster here are, or the value, as far as the text shows it. Where it shows two

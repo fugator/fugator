@@ -9,12 +9,13 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// `(fn [name …] body…)` (FN-01): the parameters are names of the innermost level.
     pub(super) fn function_form(&mut self, node: usize, children: &[usize], context: Context) {
         let parts = match children {
-            [_, vector, body @ ..] if !body.is_empty() => {
-                self.square(*vector).map(|entries| (entries.to_vec(), body.to_vec()))
-            }
+            [_, vector, body @ ..] if !body.is_empty() => self
+                .square(*vector)
+                .map(|entries| (entries.to_vec(), body.to_vec())),
             _ => None,
         };
-        let parts = parts.filter(|(params, _)| params.iter().all(|&k| self.tree.is_name_or_blank(k)));
+        let parts =
+            parts.filter(|(params, _)| params.iter().all(|&k| self.tree.is_name_or_blank(k)));
         let Some((params, body)) = parts else {
             return self.broken(node, "E-FORM-03", &[], context);
         };

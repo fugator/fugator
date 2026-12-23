@@ -51,10 +51,10 @@ mod outside;
 mod raster;
 mod record;
 mod result;
+mod sides;
 mod signs;
 mod sources;
 mod state;
-mod sides;
 mod swap;
 mod texels;
 mod time;
@@ -196,6 +196,9 @@ struct Checker<'t, 'a> {
     wanted: Vec<Option<Vec<(Type, usize)>>>,
     /// The number literals without a point (NUM-08).
     literals: Vec<(usize, Type)>,
+    /// The parts of them that are an `Int` since the end of a start value, where nothing else has fixed them:
+    /// from here up to there.
+    counted: Vec<(usize, usize)>,
     /// The leaves of the names, each with the binding it means, in the order of the text.
     uses: Vec<(usize, usize)>,
     waiting: Waiting<'a>,
@@ -285,11 +288,16 @@ impl<'t, 'a> Checker<'t, 'a> {
             met: vec![false; bindings],
             wanted: vec![None; bindings],
             literals: Vec::new(),
+            counted: Vec::new(),
             uses,
             waiting: Waiting::default(),
             at_end: Vec::new(),
             asked: HashSet::new(),
-            found: scoped.of_types.iter().map(|&(code, line)| (line, code)).collect(),
+            found: scoped
+                .of_types
+                .iter()
+                .map(|&(code, line)| (line, code))
+                .collect(),
             there: Vec::new(),
             next: starts.clone(),
             starts,
@@ -559,7 +567,11 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Case { parts, .. } => parts.clone(),
             // The name of an `output` is no expression.
             Role::Act => {
-                let first = if self.tree.head(id) == Some("output") { 2 } else { 1 };
+                let first = if self.tree.head(id) == Some("output") {
+                    2
+                } else {
+                    1
+                };
                 let children = self.tree.children(id);
                 children.get(first..).unwrap_or_default().to_vec()
             }
@@ -612,7 +624,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 delay: Some(_),
             } => self.leave_readback(*target, *start),
             Role::Prev { target, start, .. } => self.leave_prev(id, *target, *start),
-            Role::ResetWhen { condition, body } | Role::EveryWhen { condition, body, .. } => {
+            Role::ResetWhen { condition, body }
+            | Role::EveryWhen {
+                condition, body, ..
+            } => {
                 self.condition(*condition);
                 let of = self.body(body);
                 self.no_function(of, id)
@@ -667,11 +682,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.pool(id, of.as_ref(), *capacity, *init)
             }
             Role::ForEach { .. } => self.leave_each(id),
-            Role::Record {
-                of,
-                values,
-                paired,
-            } => self.record(id, *of, values, *paired),
+            Role::Record { of, values, paired } => self.record(id, *of, values, *paired),
             Role::Case { of, case, parts } => self.case(id, *of, *case, parts),
             Role::With { record, .. } => self.with(id, *record),
             Role::Nothing | Role::Act => UNIT,
@@ -701,7 +712,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         let text = self.tree.leaf(id).expect("a literal is a leaf");
         match leaf::kind(text) {
             Kind::Number if text.contains('.') => FLOAT,
-            Kind::Number => match self.known.and_then(|known| Some(known.floats.as_ref()?[id])) {
+            Kind::Number => match self
+                .known
+                .and_then(|known| Some(known.floats.as_ref()?[id]))
+            {
                 Some(true) => FLOAT,
                 Some(false) => INT,
                 None => {
@@ -862,7 +876,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         if code != MISFIT {
             return code;
         }
-        match (self.types.is_collection(want), self.types.is_collection(got)) {
+        match (
+            self.types.is_collection(want),
+            self.types.is_collection(got),
+        ) {
             (true, false) => "E-TYP-07",
             (false, true) => "E-TYP-06",
             _ => code,
@@ -893,9 +910,14 @@ impl<'t, 'a> Checker<'t, 'a> {
                 _ => break,
             };
         }
-        let chain = self.tree.nodes()[node].chain().filter(|_| self.tree.is_a_chain(node));
+        let chain = self.tree.nodes()[node]
+            .chain()
+            .filter(|_| self.tree.is_a_chain(node));
         let line = self.line(node);
-        (chain.map_or(line, |chain| chain | line & sources::ALONE), code)
+        (
+            chain.map_or(line, |chain| chain | line & sources::ALONE),
+            code,
+        )
     }
 
     /// The place that gave this parameter of a `fn` its type from outside the `fn`: the argument of a
@@ -903,7 +925,8 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn brought(&self, node: usize, used: usize) -> Option<types::Place> {
         let binding = self.scoped.uses[used].binding;
         let form = self.scoped.bindings[binding].form();
-        if self.tree.leaf(node)?.contains('.') || !matches!(self.scoped.roles[form], Role::Fn { .. })
+        if self.tree.leaf(node)?.contains('.')
+            || !matches!(self.scoped.roles[form], Role::Fn { .. })
         {
             return None;
         }
@@ -1081,6 +1104,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// waited for it run.
     fn are_ints(&mut self, literals: &[(usize, Type)]) {
         for &(_, of) in literals {
+            self.types.shorten(of);
             if self.types.is_open(of) && self.types.is_number(of) {
                 self.types.unify(of, INT);
             }
@@ -1091,6 +1115,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// `E-TYP-01` for what nothing has fixed in the type at this place, unless it lies in a `fn` that
     /// nobody uses (FN-08).
     fn still_open(&mut self, node: usize, of: Type, left: &HashMap<u32, (Left, u32)>) {
+        self.types.shorten(of);
         if self.types.has_open(of) && !self.is_unused(node) {
             self.left_in(of, left, false);
         }
@@ -1181,11 +1206,16 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// of the text.
     fn findings(&self) -> Vec<Finding> {
         let mut once = HashSet::new();
-        let found = self.found.iter().chain(&self.there).map(|&(line, code)| Finding {
-            code: code.to_string(),
-            line,
-        });
-        let mut findings: Vec<Finding> = self.scoped.findings.iter().cloned().chain(found).collect();
+        let found = self
+            .found
+            .iter()
+            .chain(&self.there)
+            .map(|&(line, code)| Finding {
+                code: code.to_string(),
+                line,
+            });
+        let mut findings: Vec<Finding> =
+            self.scoped.findings.iter().cloned().chain(found).collect();
         findings.retain(|of| !is_one_for_a_line(&of.code) || once.insert(of.clone()));
         findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
         findings

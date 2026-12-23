@@ -73,7 +73,10 @@ impl<'s, 'a> Program<'s, 'a> {
         let mut calls: HashMap<usize, Vec<usize>> = HashMap::new();
         for (node, role) in scoped.roles.iter().enumerate() {
             if let Role::Apply(used) = *role {
-                calls.entry(scoped.uses[used].binding).or_default().push(node);
+                calls
+                    .entry(scoped.uses[used].binding)
+                    .or_default()
+                    .push(node);
             }
         }
         let mut uses = vec![Vec::new(); scoped.bindings.len()];
@@ -81,14 +84,18 @@ impl<'s, 'a> Program<'s, 'a> {
             uses[used.binding].push(used.node);
         }
         let leaves = scoped.bindings.iter().enumerate();
-        let by_a_let = leaves.clone().filter(|(_, of)| scoped.roles[of.form()].is_let());
+        let by_a_let = leaves
+            .clone()
+            .filter(|(_, of)| scoped.roles[of.form()].is_let());
         Program {
             tree,
             scoped,
             context: contexts(tree, scoped),
             calls,
             uses,
-            names: by_a_let.map(|(binding, of)| (of.expression, binding)).collect(),
+            names: by_a_let
+                .map(|(binding, of)| (of.expression, binding))
+                .collect(),
             bindings: leaves.map(|(binding, of)| (of.name, binding)).collect(),
         }
     }
@@ -278,7 +285,10 @@ fn reads_the_bit(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
             Role::ForEach { body, .. } => body,
             _ => &[],
         };
-        let mut here = tree.children(node).iter().filter(|child| !branches.contains(child));
+        let mut here = tree
+            .children(node)
+            .iter()
+            .filter(|child| !branches.contains(child));
         reads[node] = itself || here.any(|&child| reads[child]);
     }
     reads
@@ -365,7 +375,8 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
 
 /// Whether a `defop` gets a function as it is written, or the bare name of a `defop`.
 fn passes_a_function(scoped: &Scoped) -> bool {
-    let is_a_function = |&arg: &usize| matches!(scoped.roles[arg], Role::Fn { .. } | Role::Bare { .. });
+    let is_a_function =
+        |&arg: &usize| matches!(scoped.roles[arg], Role::Fn { .. } | Role::Bare { .. });
     scoped.roles.iter().any(|role| match role {
         Role::Call { args, .. } => args.iter().any(is_a_function),
         _ => false,

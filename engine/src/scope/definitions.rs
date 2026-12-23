@@ -94,16 +94,29 @@ impl<'t, 'a> Walk<'t, 'a> {
             let &[head, name, ..] = tree.call_of(node)? else {
                 return None;
             };
-            Some((node, tree.leaf(head).and_then(Sort::of)?, name, tree.name(name)?))
+            Some((
+                node,
+                tree.leaf(head).and_then(Sort::of)?,
+                name,
+                tree.name(name)?,
+            ))
         });
-        let types = named.clone().filter(|of| matches!(of.1, Sort::Record | Sort::Enum));
+        let types = named
+            .clone()
+            .filter(|of| matches!(of.1, Sort::Record | Sort::Enum));
         let types: HashSet<&str> = types.map(|of| of.3).collect();
         for (node, sort, name, _) in named {
-            if let Some(written) = tree.sign(node, |of| tree.leaf(of).is_some_and(|of| types.contains(of))) {
+            if let Some(written) = tree.sign(node, |of| {
+                tree.leaf(of).is_some_and(|of| types.contains(of))
+            }) {
                 let written = written.ok();
                 // The model takes what the types of an own sign are written with for a part of its name.
                 let breaks = |of: &str| of.contains('.') || module::is_prefixed(of);
-                if written.iter().flat_map(|sign| &sign.types).any(|of| breaks(of)) {
+                if written
+                    .iter()
+                    .flat_map(|sign| &sign.types)
+                    .any(|of| breaks(of))
+                {
                     self.unstated(FAULT);
                 }
                 self.definitions.signs.insert(node, written);
@@ -274,7 +287,12 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// core form (LET-10), one with a prefix (MOD-24) or a built-in one (MOD-31). A finding stands at the
     /// definition (FIND-07).
     pub(super) fn names_of_definitions(&mut self) {
-        self.out.holes = self.definitions.holes.iter().map(|name| name.to_string()).collect();
+        self.out.holes = self
+            .definitions
+            .holes
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
         let mut operators: Vec<(&'a str, u32)> = Vec::new();
         let mut methods: Vec<(&'a str, u32)> = Vec::new();
         let (mut types, mut interfaces) = (Vec::new(), Vec::new());
