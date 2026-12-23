@@ -11,6 +11,8 @@
 //! - [`defop`]: definitions, their signatures and their calls (`52-defop`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`collections`]: lists, pools and the operations over collections (`64-collections`);
+//! - [`raster`]: `rel`, `vox`, `size-of` and `generate`, and what computes on the GPU
+//!   (`67-rasters`, `66-gpu`);
 //! - [`interface`]: interfaces, their instances and `derive` (`59-interfaces`);
 //! - [`record`]: records and enums, what builds a value of one, and `with` (`56-records`);
 //! - [`matching`]: `match` and its patterns (`58-match`);
@@ -43,6 +45,7 @@ mod matching;
 mod names;
 mod port;
 mod purity;
+mod raster;
 mod record;
 mod renew;
 mod small;
@@ -52,7 +55,6 @@ mod time;
 
 use std::collections::{HashMap, HashSet};
 
-use crate::Finding;
 use crate::calls;
 use crate::collection::Operation;
 use crate::effect::Goal;
@@ -64,9 +66,11 @@ use crate::part;
 use crate::port::Outside;
 use crate::read::{Bracket, Item, Tree};
 use crate::time::{Moment, Timed};
+use crate::{Finding, Size};
 use defop::Header;
 use effect::Effects;
 use purity::Named;
+use raster::GpuBody;
 use record::Builder;
 
 pub(crate) use collections::{COLLECTION_FINDINGS, Kinds, kinds};
@@ -75,6 +79,7 @@ pub(crate) use function::FN_FINDINGS;
 pub(crate) use interface::{Interface, Variable};
 pub(crate) use matching::MATCH_ENTRY;
 pub(crate) use names::{CIRCLE, NAMES};
+pub(crate) use raster::{Dimensions, GPU_BODIES, RASTER_TYPES};
 pub(crate) use record::{Defined, Equality, KEYWORD_AS_VALUE, Parts, RECORD_FINDINGS};
 pub(crate) use source::{declared_name, values_compute};
 use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
@@ -314,6 +319,14 @@ pub(crate) enum Role {
         init: Option<usize>,
         ring: bool,
     },
+    /// `(rel k)`: the size of reference times `k` (RASTER-18).
+    Rel(usize),
+    /// `(vox x y z)`: a size of three sides (RASTER-20).
+    Vox([usize; 3]),
+    /// `(size-of r)`: the size of a raster.
+    SizeOf(usize),
+    /// `(generate size delegate)`: a raster of this size, each texel from its place (RASTER-09).
+    Generate { size: usize, delegate: usize },
 }
 
 impl Role {
@@ -470,6 +483,15 @@ pub(crate) struct Scoped {
     /// The islands and declarations on the top level, and the definitions there that are not read:
     /// no expressions of `main` either (TICK-03, TICK-05).
     unread: HashSet<usize>,
+    /// The size of the device `main` writes to (RASTER-16).
+    pub(crate) size: Size,
+    /// The `fn` that are the delegates of a `generate`, each with the dimensions of its size.
+    pub(crate) delegates: HashMap<usize, Dimensions>,
+    /// The bodies that compute on the GPU, and those their calls reach.
+    pub(crate) gpu_bodies: Vec<GpuBody>,
+    /// Each `fn` beside the value of a name that a GPU body reads, and the bodies its calls reach: for
+    /// the model they are GPU bodies, too.
+    pub(crate) beside_gpu_bodies: Vec<usize>,
     /// The records and enums, in reading order.
     pub(crate) types: Vec<Defined>,
     /// Whether each of them has `=`.
@@ -617,6 +639,8 @@ struct Walk<'t, 'a> {
     in_fns: usize,
     /// Each call and bare name of a `defop` in a start value or a `fn`, and each bare name.
     named: Vec<Named>,
+    /// What stands in each `generate` as its delegate.
+    delegates: HashSet<usize>,
 }
 
 fn finding(code: &str, line: u32) -> Finding {
@@ -776,6 +800,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.do_form(node, children, context);
                 Ok(())
             }
+            "rel" | "vox" | "size-of" | "generate" => {
+                self.raster_form(node, head, children, context)
+            }
             "send" | "emit" | "nothing" | "when" | "output" => {
                 self.effect(node, head, children, context)
             }
@@ -915,7 +942,7 @@ fn ends(tree: &Tree<'_>) -> Vec<usize> {
 
 /// Resolves the names of a program the engine has read, or names the part of the first node, in
 /// reading order, that it lacks. A program with no node has an empty `main` (TICK-04).
-pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
+pub(crate) fn resolve(tree: &Tree<'_>, size: Size) -> Result<Scoped, &'static str> {
     let count = tree.nodes().len();
     let mut walk = Walk {
         tree,
@@ -945,6 +972,10 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             sites: Ok(HashMap::new()),
             defaults: HashSet::new(),
             unread: HashSet::new(),
+            size,
+            delegates: HashMap::new(),
+            gpu_bodies: Vec::new(),
+            beside_gpu_bodies: Vec::new(),
             types: Vec::new(),
             equalities: Vec::new(),
         },
@@ -970,6 +1001,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
         fns: Vec::new(),
         in_fns: 0,
         named: Vec::new(),
+        delegates: HashSet::new(),
     };
     walk.out.ends = ends(tree);
     walk.outside()?;
@@ -980,6 +1012,7 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
     walk.circles();
     walk.purity()?;
     walk.hints_of_for_each();
+    walk.rasters();
     walk.reading_methods();
     walk.bits_of_matches();
     walk.readers();

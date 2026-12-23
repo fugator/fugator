@@ -158,8 +158,12 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// A `fn` has no state of its own (FN-02): what arises at `node` has its finding, one for
-    /// each of the `places` `fn` it arises in (PURE-09).
+    /// each of the `places` `fn` it arises in (PURE-09), and another for each of them that is the
+    /// delegate of a `generate` (RASTER-14).
     pub(super) fn state_in_a_fn(&mut self, node: usize, places: usize, one_line: bool) {
         self.state_finding("E-REIN-01", node, places, one_line);
+        if self.out.unstated.is_none() {
+            self.state_finding("E-LIFT-02", node, self.delegates_around(places), one_line);
+        }
     }
 }

@@ -57,7 +57,9 @@ impl Checker<'_, '_> {
             self.unstated(NUMBER_OF_FINDINGS);
         }
         let same_line = self.line(condition) == line && within(c.names, line);
-        self.renewing(every, line, c, same_line);
+        if !self.lifted_condition(condition, line, same_line) {
+            self.renewing(every, line, c, same_line);
+        }
         node.bare = false;
         node.chosen = node.named;
         node.renewed = true;
@@ -77,6 +79,7 @@ impl Checker<'_, '_> {
             }
             Given::Typed(of @ Type::Var(_)) => self.later.push(Later::Reset { of }),
             Given::Typed(t) if every => {
+                self.stranger(&[t]);
                 let code = self.element_code(t);
                 self.fault(code, line);
                 if !same_line {
