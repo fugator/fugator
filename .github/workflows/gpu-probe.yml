@@ -1,33 +1,73 @@
-# Scratch, never to be merged: engine/gpu/ of the branch of #391 on Windows: do the tests die only where devices live
-# beside each other?
+# Scratch, never to be merged: engine/gpu/ of the branch of #391 on Linux and Windows, as engine-gpu.yml runs it, and
+# random programs beside it.
 name: gpu-probe
 on:
   push:
     branches: ['claude/project-thread-rq1b36']
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 jobs:
-  rasters:
-    strategy:
-      fail-fast: false
-      matrix:
-        threads: [1, 4]
-        n: [1, 2, 3, 4]
-    runs-on: windows-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
+  programs:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: 337bb92abc648e5d621414985b2d3be1a957ff6a
           fetch-depth: 0
-      - run: git worktree add --detach branch 4e18943c050a4079c102061f085576cc38dba1ee
-      - run: cd branch/engine && rustup toolchain install && rustc -vV
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
       - run: |
+          git worktree add --detach "$RUNNER_TEMP/model" "$(tr -d '[:space:]' < engine/spec-commit)"
+          python engine/conformance/model.py "$RUNNER_TEMP/model" --with generate > programs.jsonl
+          echo "$(wc -l < programs.jsonl) programs with a generate"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: programs
+          path: programs.jsonl
+          retention-days: 3
+  gpu:
+    needs: programs
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        what: [compare, random, g, often]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: 337bb92abc648e5d621414985b2d3be1a957ff6a
+          path: branch
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mesa-vulkan-drivers
+      - run: cd branch/engine && rustup toolchain install && rustc -vV
+      - uses: actions/download-artifact@v8
+        with:
+          name: programs
+          path: ${{ runner.temp }}
+      - run: cp branch/engine/rust-toolchain.toml probe/flatgpu/
+      - if: matrix.what == 'compare'
+        run: |
+          cd branch/engine/gpu
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --release --locked -- --nocapture
+          cargo run --release --locked --bin compare -- "$RUNNER_TEMP/programs.jsonl"
+      - if: matrix.what == 'random'
+        run: |
+          python3 probe/gen3.py 79 16000 > "$RUNNER_TEMP/random.txt" || python probe/gen3.py 79 16000 > "$RUNNER_TEMP/random.txt"
+          cd probe/flatgpu && cargo run --release < "$RUNNER_TEMP/random.txt"
+      - if: matrix.what == 'g'
+        run: cd probe/flatgpu && cargo run --release < ../g.txt
+      - if: matrix.what == 'often'
+        run: |
           cd branch/engine/gpu
           cargo test --release --locked --no-run
-          exe=$(find ../target -name 'rasters-*.exe' | head -1)
           died=0
-          for k in $(seq 250); do "$exe" --nocapture --test-threads=${{ matrix.threads }} > out.txt 2>&1 || { died=$((died+1)); echo "== $k died $?"; tail -4 out.txt | cut -c1-300; }; done
-          echo "DIED $died of 250"
+          for k in $(seq 60); do cargo test --release --locked > out.txt 2>&1 || { died=$((died+1)); echo "== $k died"; tail -8 out.txt | cut -c1-600; }; done
+          echo "DIED $died of 60"
