@@ -10,15 +10,17 @@ without a crate from outside; a test here reads the lock file of that folder and
 
 So far it computes the texels of a `generate` (RASTER-09), also where its delegate reads other
 rasters (RASTER-42, RASTER-49), and of an operator, a `defop` and a `select` over rasters
-(RASTER-30, RASTER-31, RASTER-35): `fugator::run_on(program, recording, &mut gpu)` runs a program
-and leaves its rasters to the GPU. All else stays on the CPU, and the texels come back to it; a
-raster that another one is computed from is given to the GPU again. A `texel` or a `sample` outside
-a delegate, and an aggregate, the CPU computes. Rasters in cells follow with #393.
+(RASTER-30, RASTER-31, RASTER-35), with the loops, the lists and the rasters in such a body:
+`fugator::run_on(program, recording, &mut gpu)` runs a program and leaves its rasters to the GPU. All
+else stays on the CPU, and the texels come back to it; a raster that another one is computed from, or
+that a cell held since the tick before, is given to the GPU again. A `texel`, a `sample`, an aggregate
+or a `readback` outside a delegate the CPU computes.
 
 ```
 Cargo.toml          wgpu with Vulkan, Direct3D 12 and Metal; no other crate from outside
 src/kernel.rs       a kernel: the steps every lane goes through, each with its type
 src/wgsl.rs         a kernel as WGSL
+src/watch.rs        where the shader looks whether a number that a texel needs is finite
 src/gpu.rs          the devices wgpu finds, and one kernel run on one of them and read back
 src/lanes.rs        values of one type, one for each lane
 src/compared.rs     a device that lets the GPU and the CPU compute every raster and compares them
@@ -32,11 +34,15 @@ tests/rasters.rs    the same for whole programs with rasters
 
 The part for the CPU turns the delegate of a `generate`, and what is lifted over rasters, into a flat
 list of steps, the calls in it written out (`../src/kernel.rs`), and here every step becomes a line of
-WGSL. A texel is a lane. Values from outside and the texels of other rasters come through a buffer, so
-the shader stays the same while they change, and each shader is compiled once: one for a delegate, with
-a `prev` in it another one for the first tick, and with a value of an enum from outside one for each of
-its cases, at the first tick with that case. Compiling takes longer than a tick, so a case that first
-comes up in the middle of a show would be seen; #393 has it.
+WGSL. A texel is a lane. Values from outside and the texels of other rasters come through a buffer, and
+with them how long a list from outside is and which case a value of an enum has. So the shader stays
+the same while they change, and each shader is compiled once: one for a delegate, and with a `prev` in
+it another one for the first tick. Compiling takes longer than a tick, so none should come up in the
+middle of a show.
+
+A loop becomes a loop of WGSL, with a number of rounds that the program knows before (GPU-46), since
+no one can stop a GPU that computes. No shader holds a list: each round computes the element it comes
+to, so a list costs no memory for each texel, and one that two loops go over is computed twice.
 
 WGSL chooses with `select`, which computes both branches of an `if`. In the branch that a texel does
 not take, a number may leave the finite ones without any effect (IF-02), so the shader says of each
@@ -83,8 +89,9 @@ cd engine/gpu && cargo run --release --locked --bin compare -- ../../../programs
 
 It says how many of them reach the GPU, and at which reasons the engine stops before. A stop that
 only the GPU has counts as a difference, but for the parts it still lacks, which `compare` names with
-their issue. What the model
-gives them is judged in [../conformance/](../conformance/README.md), not here.
+their issue; and it counts the programs that stop for `types of rasters` on the CPU and for
+`non-finite` with the GPU, as a `sum` over nothing does (#361). What the model gives them is judged in
+[../conformance/](../conformance/README.md), not here.
 
 Both have to give the same bits. Two kinds of lanes are counted and set aside:
 

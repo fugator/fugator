@@ -277,11 +277,17 @@ fn filtered(raster: &Raster, texels: &[f32], (index, way): Corner, edge: Edge) -
 }
 
 /// The value of a program that lies on the GPU: a raster of no dimension with one texel (RASTER-33).
+/// Of a collection each element is one.
 pub(super) fn on_the_gpu(value: Value) -> Value {
     let texels = match value {
         Value::Int(of) => Texels::Int(vec![of]),
         Value::Float(of) => Texels::Float(vec![of]),
         Value::Bool(of) => Texels::Bool(vec![of]),
+        Value::List(of) => return Value::List(of.into_iter().map(on_the_gpu).collect()),
+        Value::Pool(of) => {
+            let places = of.into_iter().map(|place| place.map(on_the_gpu));
+            return Value::Pool(places.collect());
+        }
         other => return other,
     };
     Value::Raster {

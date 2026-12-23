@@ -59,6 +59,7 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
                 target: Target::Expression(_),
                 ..
             }
+            | Role::Prev { delay: Some(_), .. }
             | Role::EveryWhen { .. }
             | Role::Send { .. }
             | Role::Save { .. } => usize::MAX,

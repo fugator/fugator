@@ -5,7 +5,7 @@
 #[path = "shared/rasters.rs"]
 mod rasters;
 
-use fugator::kernel::{Device, Kernel, Outside, Refusal, Step};
+use fugator::kernel::{Device, Kernel, Outside, Refusal};
 use fugator::{Outcome, Program, Recording, Texels, run, run_on};
 
 /// Computes the steps of a kernel on the CPU, texel by texel.
@@ -24,15 +24,10 @@ impl Device for StepByStep {
         self.kernels.push(kernel.clone());
         let all = sides.iter().map(|&side| side as usize).product();
         let traced = kernel.trace(sides, outside, 0..all);
-        for (values, needed) in traced.values.iter().zip(&traced.needed) {
-            if let Texels::Float(values) = values {
-                let mut needed = values.iter().zip(needed).filter(|&(_, &needed)| needed);
-                if needed.any(|(x, _)| !x.is_finite()) {
-                    return Err(Refusal::NotFinite);
-                }
-            }
+        match traced.not_finite.contains(&true) {
+            true => Err(Refusal::NotFinite),
+            false => Ok(traced.texels),
         }
-        Ok(traced.values.last().expect("a kernel has a step").clone())
     }
 }
 
@@ -97,6 +92,73 @@ fn later_ticks_have_no_new_kernel() {
     }
 }
 
+/// GPU-13: neither is the case of an enum from outside nor the length of a list, also where one comes up
+/// only after some ticks: a device would have to compile a kernel for it in the middle of a run.
+#[test]
+fn what_first_comes_up_later_has_the_kernel_of_the_first_tick() {
+    let ticks = 9;
+    for (types, value, body) in [
+        (
+            "(defenum E (N) (A Float) (B Int Float) (C (List Float)))",
+            "(if (< t 3) (N) (if (< t 5) (A 0.3) (if (< t 7) (B t 0.7) (C [0.1 0.2]))))",
+            "(match v ((N) 1.0) ((A x) x) ((B n x) (* (float n) x)) ((C xs) (sum (bounded xs 3))))",
+        ),
+        (
+            "(defenum F (N) (A Int)) (defenum E (N1) (O F Bool)) (defrecord R (e E) (x Float))",
+            "(R :e (if (< t 4) (N1) (O (if (< t 6) (N) (A t)) true)) :x 0.5)",
+            "(match v.e ((N1) v.x) ((O (N) b) 2.0) ((O (A n) b) (if b (float n) v.x)))",
+        ),
+        (
+            "",
+            "(if (< t 3) (list Float) (if (< t 6) [0.5] [0.5 0.25 0.125]))",
+            "(+ (mean (bounded v 4) :else 0.5) (fold p.uvw.x (bounded v 2) (fn [s x] (* s x))))",
+        ),
+        (
+            "(defenum E (N) (A Float)) (defrecord R (e E) (n Int))",
+            "(if (< t 4) (list R) (if (< t 6) [(R :e (N) :n t)] [(R :e (N) :n t) (R :e (A 0.5) :n 2)]))",
+            "(fold 0.0 (bounded v 3) (fn [s r] (+ s (match r.e ((N) (float r.n)) ((A x) x)))))",
+        ),
+        // What no kernel computes with, in a case that is not there yet.
+        (
+            "(defenum E (N) (T Duration) (S String Float) (P ShowTime))",
+            "(if (< t 3) (N) (if (< t 5) (T (seconds 2)) (if (< t 7) (S \"abc\" 0.5) (P now))))",
+            "(match v ((N) 1.0) ((T d) (* p.uvw.x (cycle now d))) ((S w x) x) ((P s) (seconds s)))",
+        ),
+        // The words of a time.
+        (
+            "",
+            "(seconds t)",
+            "(+ (hash-float now p.px.x) (hash-float 3 v tick-dt p.px.x :word))",
+        ),
+        // Two times that are equal in some ticks.
+        (
+            "",
+            "(if (< t 4) now (+ now (seconds 1)))",
+            "(let [s (if (< p.px.x 1) now v)]
+               (+ (seconds s) (hash-float s) (if (= s now) 1.0 0.0)))",
+        ),
+    ] {
+        let text = format!(
+            "{types} (let [t (+ (prev t 0) 1) v {value}] (generate (vox 2 1 1) (fn [p] {body})))"
+        );
+        let program = rasters::program(&text);
+        let recording = Recording::ticks(ticks);
+        let without = run(&program, &recording);
+        assert!(
+            matches!(without, Outcome::Values { .. }),
+            "{text}: {without:?}"
+        );
+        let mut device = StepByStep::default();
+        let with = run_on(&program, &recording, &mut device);
+        assert_eq!(shown(&with), shown(&without), "{text}");
+        assert_eq!(device.kernels.len(), ticks, "{text}");
+        assert!(
+            device.kernels.windows(2).all(|two| two[0] == two[1]),
+            "{text}"
+        );
+    }
+}
+
 /// A step takes only values of steps before it, and the last one is the texel.
 #[test]
 fn a_step_takes_what_is_there() {
@@ -106,20 +168,7 @@ fn a_step_takes_what_is_there() {
         run_on(&rasters::program(&text), &recording, &mut device);
         for kernel in &device.kernels {
             for (k, step) in kernel.steps().iter().enumerate() {
-                let taken = match step {
-                    Step::Literal(_)
-                    | Step::Outside(_)
-                    | Step::Texel(_)
-                    | Step::Side(..)
-                    | Step::Place(..) => Vec::new(),
-                    Step::Read(read) => read.at.iter().map(|&(of, _)| of).collect(),
-                    Step::Call(_, arguments) => arguments.clone(),
-                    Step::Hash(before, value) => vec![*before, *value],
-                    Step::HashFloat(of) => vec![*of],
-                    Step::If(condition, then, otherwise) => vec![*condition, *then, *otherwise],
-                    Step::With(value, also) => [&[*value], &also[..]].concat(),
-                };
-                assert!(taken.iter().all(|&of| of < k), "{text}");
+                assert!(step.takes().iter().all(|&(of, _)| of < k), "{text}");
             }
             let needs = kernel.needs();
             assert!(needs[needs.len() - 1].is_empty(), "{text}");
@@ -185,6 +234,54 @@ fn a_kernel_does_not_grow_without_end() {
     assert!(computed > 6, "the small ones have a kernel: {computed}");
 }
 
+/// GPU-09: a kernel is not begun that would keep a GPU busy without end, that lies deeper than its
+/// compiler goes, or that takes more memory for what is not there than there is.
+#[test]
+fn a_kernel_has_limits() {
+    let loops = |deep: usize, rounds: usize| {
+        let begin = format!("(fold 0 (range {rounds}) (fn [s i] (+ s ").repeat(deep);
+        format!(
+            "(generate (vox 2 1 1) (fn [p] {begin}1{}))",
+            ")))".repeat(deep)
+        )
+    };
+    let fields = |of: &str| -> String { (0..15).map(|k| format!(" (f{k} {of})")).collect() };
+    let records = (1..7).map(|k| {
+        let fields = fields(&format!("R{}", k - 1));
+        format!("(defrecord R{k}{fields})\n")
+    });
+    let records: String = records.collect();
+    let absent = format!(
+        "(defrecord R0{})\n{records}(defenum E (N) (A R6))
+         (let [v (N)] (generate (vox 2 1 1) (fn [p] (match v ((N) 1) ((A r) r.f0.f0.f0.f0.f0.f0.f0)))))",
+        fields("Int")
+    );
+    let many = |sides: &str, rounds: usize| {
+        format!("(generate (vox {sides}) (fn [p] (fold 0 (range {rounds}) (fn [s i] (+ s i)))))")
+    };
+    let kernels = "larger kernels than the engine counts";
+    let steps = "more steps than the engine counts";
+    for (text, stops) in [
+        (loops(20, 0), None),
+        (loops(126, 0), Some(kernels)),
+        (loops(5, 3), None),
+        (loops(40, 1), Some(kernels)),
+        (absent, Some(kernels)),
+        (many("2 2 1", 3000), None),
+        (many("4096 4096 1", 300_000), Some(steps)),
+        (many("2 1 1", 3_000_000), Some(kernels)),
+    ] {
+        let program = Program::new(&text);
+        let mut device = StepByStep::default();
+        match (run_on(&program, &Recording::ticks(1), &mut device), stops) {
+            (Outcome::Stop { reason, .. }, Some(stops)) => assert_eq!(reason, stops, "{text}"),
+            (Outcome::Values { .. }, None) => {}
+            (other, _) => panic!("{text}: {other:?}"),
+        }
+        assert_eq!(device.kernels.is_empty(), stops.is_some(), "{text}");
+    }
+}
+
 /// GPU-09: what has no kernel stops with a reason, and the CPU does not compute it instead. The
 /// checker says the same with and without a device.
 #[test]
@@ -196,10 +293,10 @@ fn what_has_no_kernel_stops() {
     let calls = (1..40).map(|k| format!(" f{k} (fn [x] (f{0} (f{0} x)))", k - 1));
     let calls: String = calls.collect();
     for text in [
-        // A raster that arises in a texel, and a time.
+        // A raster that arises in a texel, and a list as the value so far.
         of_a_body("(let [f (fn [s] 1)] (f (size-of (generate (vox 1 1 1) (fn [q] 1)))))"),
         of_a_body("(texel (generate (vox 2 1 1) (fn [q] p.uvw.x)) p.px)"),
-        of_a_body("(if (= now now) 1 2)"),
+        of_a_body("(count (iterate (range 2) 2 (fn [x i] (range 3))))"),
         of_a_body(&long),
         of_a_body(&format!(
             "(let [f0 (fn [x] x){calls} g (fn [x] 1)] (if (< p.px.x 2) 1 (g (f39 p))))"
@@ -222,7 +319,8 @@ fn what_has_no_kernel_stops() {
     }
     // The raster a `defop` gets has a kernel, and the `defop` none.
     let lifted =
-        "(defop f [(x Int)] -> Int (if (= now now) x 1)) (f (generate (vox 2 1 1) (fn [p] 0)))";
+        "(defop f [(x Int)] -> Int (+ x (count (iterate (range 2) 2 (fn [y i] (range 3))))))
+         (f (generate (vox 2 1 1) (fn [p] 0)))";
     let program = Program::new(lifted);
     assert!(matches!(run(&program, &recording), Outcome::Values { .. }));
     let mut device = StepByStep::default();

@@ -344,6 +344,7 @@ impl<'s> Program<'s> {
                 let (cell, bit) = match self.scoped.roles[node] {
                     Role::Prev {
                         target: Target::Name(used),
+                        delay: None,
                         ..
                     } => {
                         let binding = self.scoped.uses[used].binding;

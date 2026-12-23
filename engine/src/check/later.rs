@@ -14,6 +14,7 @@ use crate::identity::Maker;
 use crate::library::{Head, Vector};
 use crate::op::Op;
 use crate::part::LIBRARY;
+use crate::read::Item;
 use crate::scope::{
     COLLECTION_FINDINGS, Declared, FN_FINDINGS, Parts, RASTER_TYPES, RECORD_FINDINGS, Role, Texel,
 };
@@ -52,6 +53,14 @@ pub(super) enum Later {
         call: Waiting,
         args: Vec<Type>,
         result: Type,
+        line: u32,
+    },
+    /// The arguments of what builds this vector, where a parameter is among them; `wanted` is the
+    /// type of its components.
+    Components {
+        parts: Vec<Type>,
+        of: Vector,
+        wanted: usize,
         line: u32,
     },
     /// The elements of a collection whose type nothing had fixed have this type.
@@ -168,6 +177,7 @@ impl Checker<'_, '_> {
         let waits = |later: &Later| match later {
             Later::Arithmetic { args, result, .. } => [&args[..], &[*result]].concat(),
             Later::Stands { types, .. } => types.clone(),
+            Later::Components { parts, .. } => parts.clone(),
             Later::Element {
                 collection,
                 element,
@@ -263,6 +273,12 @@ impl Checker<'_, '_> {
                         result,
                         line,
                     } => self.library_solve(*head, *arg, *result, *line),
+                    Later::Components {
+                        parts,
+                        of,
+                        wanted,
+                        line,
+                    } => self.components_at_last(parts, *of, *wanted, *line),
                     Later::Field {
                         of,
                         id,
@@ -611,6 +627,7 @@ impl Checker<'_, '_> {
                 self.made_of(of, maker, line);
                 of
             }
+            Later::Components { .. } => return self.unstated(LIBRARY),
             Later::LostFunction { of } => {
                 // Whether a function is a finding beside another one, no rule says.
                 if self.types.has_function(of) {
@@ -737,6 +754,20 @@ impl Checker<'_, '_> {
             }
         }
         let mut exempt = vec![false; nodes.len()];
+        // What a `readback` says of its delay is a number in the text and has no type (GPU-56).
+        for (id, role) in scoped.roles.iter().enumerate() {
+            if let Role::Prev {
+                start,
+                delay: Some(_),
+                ..
+            } = role
+                && let Item::Seq { children, .. } = &nodes[id].item
+            {
+                for &k in &children[2 + usize::from(start.is_some())..] {
+                    exempt[k..scoped.ends[k]].fill(true);
+                }
+            }
+        }
         // A `fn` before the last expression of a body: nobody uses it (TYPE-13).
         let bodies = scoped.roles.iter().filter_map(|role| match role {
             Role::Body { body, .. }
