@@ -31,6 +31,7 @@ tests/operators.rs  the same computations on the GPU and on the CPU, compared bi
 tests/rasters.rs    the same for whole programs with rasters
 tests/pools.rs      the same for bodies over the elements of a pool, with their state and with swaps
 tests/command.rs    the command fugator-gpu
+tests/lost.rs       a GPU that goes while a program runs
 tests/shared/       the GPUs that the tests ask
 ../deny.toml        the licences a crate may carry (ADR-0083)
 ```
@@ -50,8 +51,10 @@ each GPU that it passes over for that, with the reason, and then `device` with t
 The first tick compiles the shaders, so it can be late. Over MCP each program that is computed has a
 process of its own, which opens the GPU anew.
 
-A GPU that is lost while it computes, as after a crash of its driver, ends the program with a message of
-wgpu, and over MCP the call says that the engine broke down (#531).
+Where the GPU goes while it computes, as after a crash or a restart of its driver, the program ends at
+that tick with the reason `lost GPU`, and the ticks before it are given. On standard error stands `lost`
+with the name of the GPU and what wgpu says of it, and often a message of wgpu itself before that. Nothing
+of a program lies only on the GPU, but whether the engine may open one again by itself no rule says yet.
 
 ## From a delegate to a shader
 

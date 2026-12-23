@@ -249,6 +249,8 @@ without one it computes:
   with a time of no meaning there, and `(cycle now (- d d))` has no answer;
 - for `larger sizes than the engine counts` also at a raster that the device does not take, and where
   it takes each raster that one kernel gets, but not all of them in one buffer (`gpu/README.md`);
+- for `lost GPU` where the device goes while it computes, as after a crash of its driver: nothing moves
+  to the CPU in its place (GPU-09);
 - for any reason to stop, such as `non-finite` or `depth`, in what a name from outside or the `:init` of
   a port in the head of an island stands for that only a branch reads which no texel and no element
   takes, or the body of a loop over nothing: nobody knows that before the kernel has run. So also where the call site of a `random` in such a branch has no
