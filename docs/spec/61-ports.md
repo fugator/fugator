@@ -467,11 +467,18 @@ Ebenso, wo die Events in einer Liste stecken:
 (f [(port takt e)])
 ```
 
-An jeder anderen Stelle ist es der Typfehler, der dort sonst gilt, etwa in einer Rechnung:
+An jeder anderen Stelle ist es der Typfehler, der dort sonst gilt. Wo ein Element erwartet wird, ist es der einer Sammlung ([[COLL-03]]), denn kern 5.1 führt Events unter den Sammlungen:
 
-```fuga finding=E-TYP-09@2
+```fuga finding=E-TYP-06@2
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (+ (port takt e) 1)
+```
+
+Ebenso an den Zweigen eines `if`:
+
+```fuga finding=E-TYP-06@2
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [n (if (< 1 2) 1.0 (port takt e))] n)
 ```
 
 Was sonst mit Events geschieht, sagt das Modell noch nicht, und es hält am selben Kasten an: als Ziel von `append`, das [[COLL-23]] nur für Liste, `Seq` und Pool nennt, auch wo ein `for-each` über Events wieder Events gibt ([[EACH-03]]), in `filter` und `bounded` und als Element einer Liste:
@@ -588,13 +595,15 @@ def island_target(node, target, head, facts):
         leave_open(facts, 'builtin-targets', f'send an {target} in Zeile {node.line}')
     elif target in outputs:                               # the own output, also where a declaration has its name (PORT-36)
         facts.note('own-sends', (node, head))
-    elif not declared and '.' not in target and target not in heads_in(facts).sinks and not from_outside(node, facts):    # else the module may bring it (MOD-52)
+    elif not declared and '.' not in target and target not in heads_in(facts).sinks and not from_outside(node, target, facts):    # else the module may bring it (MOD-52)
         facts.note('unknown-targets', node)
 
 
-def from_outside(node, facts):
-    """Does the module of the node name in a use a module that is not in the program (70-modules)?"""
-    return facts.modules is not None and any(node.path[:1] in m.places for m in facts.modules.outside)
+def from_outside(node, name, facts):
+    """Is it no finding of its own that the program does not declare the name this form has in it: a use of its module
+    names a module that is not in the program (MOD-52), or the finding is E-NAME-07 already (70-modules)."""
+    return facts.modules is not None and (any(node.path[:1] in m.places for m in facts.modules.outside)
+                                          or any(place[:-1] == node.path and word == name for code, place, word, m in facts.modules.forced))
 ```
 
 Im Körper der Island, auch im Körper eines `for-each` dort, darf das `send` stehen; das Modell rechnet es, in der Folge der Elemente ([[EFFECT-16]]):

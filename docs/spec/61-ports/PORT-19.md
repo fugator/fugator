@@ -52,6 +52,6 @@ def input_without_output(facts):
     heads = island_heads(facts.top)
     for b, e in facts.notes.get('inputs', []):
         source = text_of(e.get(':from')) if e.get(':from') is not None else None
-        if (source in heads or source in ('main', 'show')) and output_of(heads, source, e.name.text) is None and not from_show_outside(source, e.node, facts):
+        if (source in heads or source in ('main', 'show')) and output_of(heads, source, e.name.text) is None and not from_show_outside(source, e.node, e.name.text, facts):
             yield Finding('E-PORT-03', e.node.line, f'die Island {source} hat keinen Ausgang {e.name.text}')
 ```

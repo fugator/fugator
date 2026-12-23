@@ -95,7 +95,7 @@ Der Prüfer kennt die Ziele eines `send` aus [[62-effects]]: `show` und `system`
 def operator_targets(facts):
     for node, target in facts.notes.get('sends', []):
         if in_operator(node, facts) and target not in BUILTIN_TARGETS and not declared(target, facts):
-            if not from_outside(node, facts):            # else the module may bring it (MOD-52)
+            if not from_outside(node, target, facts):    # else the module may bring it (MOD-52)
                 yield Finding('E-PORT-04', node.line, f'ein Operator sendet an {target}; dieses Ziel gibt es für ihn nicht')
     for node, target in sends_to_none(facts, 'defop'):
         yield Finding('E-PORT-04', node.line, f'{target} nimmt keine Nachrichten')

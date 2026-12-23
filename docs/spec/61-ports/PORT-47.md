@@ -71,6 +71,6 @@ def no_such_entry(facts):
     for node, target, how in named_targets(facts):
         device = target.partition('.')[0]
         waits = device in devices and unfinished(devices[device]) or declaration_of(device, facts) is not None and not of_known_kind(device, facts)
-        if '.' in target and target not in heads_in(facts).sinks and not waits and not from_outside(node, facts):
+        if '.' in target and target not in heads_in(facts).sinks and not waits and not from_outside(node, target, facts):
             yield Finding('E-PORT-04', node.line, f'das Ziel {target} gibt es nicht')
 ```

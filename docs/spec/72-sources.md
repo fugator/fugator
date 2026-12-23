@@ -4,6 +4,7 @@ title: "Quellen: Geräte, Controls, Trigger und das Drehbuch"
 status: draft
 date: 2026-12-17
 needs:
+  - "[[70-modules]]"
   - "[[20-expressions]]"
   - "[[54-types]]"
   - "[[60-islands]]"
@@ -618,17 +619,20 @@ def post_from(islands, sender, k, port, value):
 
 
 def script_value(islands, line, own):
-    """The value of a line, checked as an expression of the program and computed like an :init (PORT-22): what reads,
-    has state or acts, also in the body of an operator it calls, and what has a finding is no value of a script; what
-    the checker leaves open in it, beyond what it leaves open in the program with a number in its place (own), stops there."""
-    written = behind(islands.trees, line.written)
+    """The value of a line, read as the module of its line reads it, checked as an expression of the program and computed
+    like an :init (PORT-22): what reads, has state or acts, also in the body of an operator it calls, and what has a
+    finding is no value of a script; what the checker leaves open in it, beyond what it leaves open in the program with a
+    number in its place (own), stops there."""
+    place, said = (len(islands.trees),), f'Zeile {line.line}: {text_of(line.written)}'
+    tree, forced = read_beside(islands.trees.modules, behind(islands.trees, line.written), place)
+    written = placed(tree, place)
     (facts, findings), value = checked(tuple(islands.trees) + (written,)), written.items[1]
     if found_in(value, environment_places(facts), facts):
-        raise ValueError(f'Zeile {line.line}: {text_of(value)} liest, hat Zustand oder wirkt und ist kein Wert des Drehbuchs')
-    for f in findings:
-        if f.line == line.line:                           # the line of a script is a comment of the program
-            raise ValueError(f'Zeile {line.line}: {text_of(value)} hat den Befund {f.code} und ist kein Wert des Drehbuchs')
-    for open_ in facts.undetermined:
+        raise ValueError(f'{said} liest, hat Zustand oder wirkt und ist kein Wert des Drehbuchs')
+    unseen = [code for code, p, word, m in forced if code != LIBRARY and meant_here(p, node_at(facts, p).text, facts)]
+    for code in unseen + [f.code for f in findings if f.line == line.line]:     # the line of a script is a comment of the program
+        raise ValueError(f'{said} hat den Befund {code} und ist kein Wert des Drehbuchs')
+    for open_ in [f'{LIBRARY}: {word} in Zeile {line.line}' for code, p, word, m in forced if code == LIBRARY] + facts.undetermined:
         if open_ not in own:
             box, _, what = open_.partition(': ')
             not_modelled(box, what)
@@ -655,6 +659,66 @@ Der Prüfer liest einen Wert wie einen Ausdruck des Programms in der Zeile des D
 ```pycon
 >>> island_values('(defop doppelt [(x Float)] -> Float (* 2.0 x))\n(Control c :default 0.0)\n(control c)\n;; @ 1 c (let [h 0.125] (doppelt h))', 'main', 2)
 [0.0, 0.25]
+```
+
+Die Namen im Wert liest das Modul, in dessen Text die Zeile steht ([[MOD-01]]), auch mit Vorsatz ([[MOD-21]]); das Gerät, die Island, das Control oder den Trigger nennt die Zeile mit seinem Namen im Programm ([[MOD-15]]):
+
+```fuga clean value=0.0,2.0,3.0
+(module haupt)
+(use formel)
+(use rot :as r)
+(Control hell :default 0.0)
+(control hell)
+;; @ 1 hell (doppelt 1.0)
+;; @ 3 hell (r/doppelt 1.0)
+;; ---
+(module formel)
+(defop doppelt [(x Float)] -> Float (* 2.0 x))
+;; ---
+(module rot)
+(defop doppelt [(x Float)] -> Float (* 3.0 x))
+```
+
+```fuga clean value=0.0,0.5
+(module haupt)
+(use formel)
+(Control hell :default 0.0)
+(control hell)
+;; ---
+(module formel)
+(use halbe)
+;; @ 1 hell (halb 1.0)
+;; ---
+(module halbe)
+(defop halb [(x Float)] -> Float (* 0.5 x))
+```
+
+```pycon
+>>> island_values(Block('(use rot :as r)\n(Control hell :default 0.0)\n(control hell)\n;; @ 1 hell (doppelt 1.0)\n;; ---\n(module rot)\n(defop doppelt [(x Float)] -> Float (* 3.0 x))'), 'main', 2)
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 4: (doppelt 1.0) hat den Befund E-NAME-07 und ist kein Wert des Drehbuchs
+>>> island_values(Block('(use rot :as r)\n(Control hell :default 0.0)\n(control hell)\n;; @ 1 hell (let [doppelt 0.5] doppelt)\n;; ---\n(module rot)\n(defop doppelt [(x Float)] -> Float (* 3.0 x))'), 'main', 2)
+[0.0, 0.5]
+>>> island_values(Block('(use rot)\n(Control hell :default 0.0)\n(control hell)\n;; @ 1 hell (doppelt 1.0)\n;; ---\n(module rot)\n(defop doppelt [(x Float)] -> Float (* 3.0 x))'), 'main', 2)
+[0.0, 3.0]
+>>> island_values('(use core :as c)\n(Control hell :default 0.0)\n(control hell)\n;; @ 1 hell (c/glow 1.0)', 'main', 2)
+Traceback (most recent call last):
+    ...
+NotModelled: library: c/glow in Zeile 4
+```
+
+Ebenso ein Fall aus einem anderen Modul an einem Eingang:
+
+```fuga clean value=0,0,0,1,0
+(module haupt)
+(use input :as in)
+(defisland ohr :tick 60 :in [(notes (Events in/Note))] :out [(n Int :init 0)] (send (count notes) -> n))
+(port ohr n)
+;; @ 2 ohr notes (in/NoteOn 1 0.5)
+;; ---
+(module input)
+(defenum Note (NoteOn (a Int) (b Float)))
 ```
 
 Eine Liste mit einem Element ist eine Liste wie in einem Ausdruck des Programms ([[COLL-05]]), kein Typ:

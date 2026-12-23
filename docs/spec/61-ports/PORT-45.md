@@ -51,7 +51,7 @@ Was über `:to` ausgegeben wird, zeigt `gave` in [[86-devices]].
 @rule('PORT-45')
 def to_nothing(facts):
     for node, target, how in named_targets(facts):
-        if how == ':to' and '.' not in target and target not in heads_in(facts).sinks and target not in BUILTIN and not from_outside(node, facts):
+        if how == ':to' and '.' not in target and target not in heads_in(facts).sinks and target not in BUILTIN and not from_outside(node, target, facts):
             if declaration_of(target, facts) is None or of_known_kind(target, facts):
                 yield Finding('E-PORT-04', node.line, f':to {target}: das ist kein Ausgang und nimmt keine Nachrichten')
 

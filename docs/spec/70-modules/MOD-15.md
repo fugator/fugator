@@ -6,7 +6,7 @@ status: decided
 diagnostic: E-NAME-02
 decisions:
   - "[[ADR-0073]]"
-implementation: "`in_program` in [[70-modules]] lässt den Namen einer Island, wie er ist; so meldet [[ISLAND-16]] zwei Islands desselben Namens auch aus zwei Modulen. Ein Control, einen Trigger, ein Gerät, eine `Venue` und ihre `Output` neben einer Island oder einer solchen Deklaration desselben Namens meldet `declared_twice` ([[ADR-0090]], [[ADR-0124]]); an einer anderen Deklaration hält das Modell am Kasten `library` an"
+implementation: "`in_program` in [[70-modules]] lässt den Namen einer Island, wie er ist; so meldet [[ISLAND-16]] zwei Islands desselben Namens auch aus zwei Modulen. Ein Control, einen Trigger, ein Gerät, eine `Venue`, ihre `Output` und ein `Stored` neben einer Island oder einer solchen Deklaration desselben Namens meldet `declared_twice` ([[ADR-0090]], [[ADR-0124]]); an einer anderen Deklaration hält das Modell am Kasten `library` an"
 ---
 # MOD-15 Islands und Deklarationen sind im Programm eindeutig
 
@@ -42,7 +42,7 @@ Eine Art, die das Modell nicht kennt, prüft es nicht:
 1
 ```
 
-Zwei Islands melden [[ISLAND-16]] und [[MOD-16]]. Ein Control, ein Trigger oder ein Gerät, dessen Namen weiter oben schon eine Island oder eine solche Deklaration trägt, meldet `declared_twice` ([[ADR-0090]]):
+Zwei Islands melden [[ISLAND-16]] und [[MOD-16]], zwei `Stored` [[STORE-12]] und [[MOD-16]]. Ein Control, ein Trigger, ein Gerät oder ein `Stored`, dessen Namen weiter oben schon eine Island oder eine andere solche Deklaration trägt, meldet `declared_twice` ([[ADR-0090]]):
 
 ```fuga finding=E-NAME-02@2
 (Control a :default 0.0)
@@ -121,22 +121,96 @@ Eine Definition desselben Namens daneben ändert daran nichts:
 (Camera foyer)
 ```
 
+Ein `Stored` und ein Control:
+
+```fuga finding=E-NAME-02@2
+(Stored a :type Int :else 0)
+(Control a :default 0.0)
+(control a)
+```
+
+Auch neben zwei `Stored` steht an jeder Stelle ein Befund; den am zweiten `Stored` gibt [[STORE-12]]:
+
+```fuga finding=E-NAME-02@2,E-NAME-02@3
+(Control a :default 0.0)
+(Stored a :type Int :else 0)
+(Stored a :type Int :else 0)
+1
+```
+
+Ein `defop` ist keine von beiden ([[ADR-0073]]): Er darf heißen wie ein Control, ein Trigger oder ein `Stored`, und wo das Programm die Deklaration liest, ist sie gemeint, auch in einem Programm aus mehreren Modulen:
+
+```fuga clean value=1.5,1.5
+(module haupt)
+(use takt)
+(Control hell :default 1.0)
+(Trigger los)
+(Stored start :type Float :else 0.5)
+(defop hell [] -> Float 7.0)
+(defop los [] -> Float 7.0)
+(defop start [] -> Float 7.0)
+(if (fired? los) (hell) (+ (control hell) (stored start)))
+;; ---
+(module takt)
+(defop eins [] -> Int 1)
+```
+
+Ebenso, wenn beide aus einem anderen Modul kommen, mit und ohne Vorsatz:
+
+```fuga clean value=8.0,8.0
+(module haupt)
+(use pult)
+(+ (hell) (control hell))
+;; ---
+(module pult)
+(Control hell :default 1.0)
+(defop hell [] -> Float 7.0)
+```
+
+```fuga clean value=8.0,8.0
+(module haupt)
+(use pult :as p)
+(+ (p/hell) (control p/hell))
+;; ---
+(module pult)
+(defop hell [] -> Float 7.0)
+(Control hell :default 1.0)
+```
+
+Zwei Module, die einen `defop` bringen, streiten um den Namen auch dann, wenn eines ihn dazu deklariert ([[MOD-12]]):
+
+```fuga finding=E-NAME-06@4
+(module haupt)
+(use pult)
+(use wand)
+(hell)
+;; ---
+(module pult)
+(defop hell [] -> Float 7.0)
+(Control hell :default 1.0)
+;; ---
+(module wand)
+(defop hell [] -> Float 9.0)
+```
+
 ## Modell
 
 ```python
 @rule('MOD-15')
 def declared_twice(facts):
-    """An island, a Control, a Trigger, a device, a Venue or an Output of it whose name another of them has, where not
-    both are islands (ISLAND-16): at the later one, and in two modules at both (MOD-16)."""
-    islands = facts.notes.get('island-names', [])
-    nodes = islands + [n for kind in ('controls', 'triggers', 'devices', 'venues') for n in facts.notes.get(kind, [])]
+    """An island, a Stored, a Control, a Trigger, a device, a Venue or an Output of it whose name another of them has: at
+    the later one, and in two modules at both (MOD-16). An island beside an island and a Stored beside a Stored have
+    their own rules (ISLAND-16, STORE-12, MOD-16); what one of those reports is not reported again."""
+    alone = [facts.notes.get(kind, []) for kind in ('island-names', 'stored')]
+    nodes = sum(alone, []) + [n for kind in ('controls', 'triggers', 'devices', 'venues') for n in facts.notes.get(kind, [])]
 
     def place(node):
         return module_of(facts.top[node.path[0]], facts)       # an Output stands in its Venue
 
     for node in nodes:
         name = text_of(node.items[1])
-        same = [n for n in nodes if n is not node and text_of(n.items[1]) == name and not (n in islands and node in islands)]
-        if any(n.path < node.path or facts.modules and place(n) is not place(node) for n in same):
+        against = [n for n in nodes if text_of(n.items[1]) == name
+                   and (n.path < node.path or facts.modules and place(n) is not place(node))]
+        if against and not any(n in a and node in a for n in against for a in alone):
             yield Finding('E-NAME-02', node.line, f'{name} heißt im Programm noch eine Island oder Deklaration')
 ```
