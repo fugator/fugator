@@ -647,3 +647,52 @@ Bekommt die Wand kein neues Bild, steht zwei Sekunden lang das letzte, dann blen
 **Nicht dabei.** Die Ausgangsstufe von Hand (Punkt 5), der Prozess für den Absturz (Punkte 8 und 9), der Hinweis zu den Zeiten der Leiter (Punkt 10), die Hinweise im Preflight (Punkte 11 b und 12), eine Form für unabhängige Ebenen und ein Film als Schritt (NK). Eine Ebene einzeln fangen kann man mit P8: `(over hintergrund (try funken :else leer))`. Laser, Motoren und andere gefährliche Geräte müssen nach Punkt 7 einen sicheren Zustand nennen; das kommt mit diesen Arten. Was an einem DMX-Kanal hängt, kann `check` nicht wissen; dort musst du die Kette selbst hinschreiben. An den übrigen Arten hält das Modell an `:fallback` weiter an.
 
 **Bau.** Mit dem Thread von PR 403 ist abgestimmt, wo die Angabe steht: Sein Bau nimmt `:fallback` an beiden Stellen an und hält dort an einem eigenen Kasten, `fallback`; diesen füllt P14. P14 baut auf den Regeln aus PR 403 auf, also auf `Output`, `DmxOut` und `MidiOut`. Dieser Pull Request geht deshalb erst nach PR 366, PR 374 und PR 403 auf `main`. Welcher Schritt wann gilt, rechnet das Modell mit einer kleinen Funktion aus Kette, Sekunden und Modus; das Blenden selbst ist Sache des Hosts und steht nur als Satz da.
+
+## Nachtrag vom 23.12.2026, 23:58 UTC: Was der Bau anders macht
+
+Gebaut ist auf dem Stand von PR 537, der die Pakete Text und Daten (374), Geräte (403), Dateien (423) und Abläufe (431) schon hat. Die Regeln heißen `FAIL-01` bis `FAIL-41`, `HOLE-01` bis `HOLE-04` und `FALLBACK-01` bis `FALLBACK-13`, die Hinweise aus S10a bis S10e `W-HINWEIS-30` bis `W-HINWEIS-34`. Welcher Satz welche Regel ist, steht in [[ADR-0125]].
+
+**Vier Sätze kommen dazu.** Der Bau brauchte sie, und kein entschiedener Text sagt sie.
+
+> S15a: Müssen zwei Stellen denselben Typ haben und steht an der einen ein Loch, wird dort der Typ der anderen erwartet, am Startwert eines `prev` der Typ dessen, was es schreibt.
+>
+> S15b: Steht ein Ablauf vor einem Loch, paart ein Swap das Loch zuerst mit dem Schritt an seiner Stelle, gleich welcher Art er ist, wenn vor ihm in beiden Fassungen dasselbe steht; sonst gilt für das Loch, was [[STEP-34]] für einen Warteschritt sagt.
+>
+> S15c: Fehlt in einem Tick der Wert von `c` oder die Zeit eines Warteschritts, endet er in diesem Tick dadurch nicht.
+>
+> S15d: Kommt ein Ablauf an einem `repeat` an und fehlt die Zahl hinter `:times`, gilt, was an einer Bedingung gilt.
+
+| Programm | Werte, Wirkungen oder Befund |
+| --- | --- |
+| `(size-of (if true 1 _))` | `E-TYP-09`, denn das `if` ist ein `Int`; ohne S15a sagte der Prüfer nichts, und der Lauf bräche ab |
+| `(sequence (send 1 -> p) _)`, nach zwei Ticks getauscht gegen `(sequence (send 1 -> p) (send 3 -> p) _)` | `1->p`, nichts, `3->p`: Wer vor dem Loch weiterschreibt, sieht es sofort |
+| `(let [n (+ (prev n -1) 1)] (sequence (wait-for (if (< n 3) _ (> n 3))) (send 1 -> p)))` | nichts, nichts, nichts, nichts, `1->p` |
+| `(let [n (+ (prev n -1) 1)] (sequence (repeat :times (if (< n 2) _ 2) (stay n :for 0.02)) (stay 8)))` | _, _, 2, 3, 8, 8 |
+
+S15b geht an einem Loch [[STEP-34]] und [[STEP-42]] vor: Dort zählt der Text vor der Stelle, und ein Schritt findet nur einen derselben Art. Nach dem Text wäre im zweiten Programm das alte Loch das neue, und die 3 käme nie.
+
+**Sieben Sätze sind anders gefasst**, sechs davon nur, damit jeder für sich steht:
+
+- S5b beginnt mit „Ein Ausdruck“ statt „Er“, S5c mit „Fehlt einem Operator in einem Tick ein Argument“ statt „Fehlt eines“, S5f mit „Fehlt einer Form ihre Bedingung“ statt „Fehlt sie“ und S5h mit „Fehlt einem `send` sein Wert, behält ein Wert-Port …, und ein Event-Port“. S5d nennt FAIL-02 statt „Regel 1“, S10a FAIL-34 statt „S2a“.
+- S7b nennt noch `"blend"`. Seit PR 374 scheitert ein `draw`, dessen Art zu mischen erst im Lauf feststeht und die es nicht gibt ([[DRAW-96]]); der Fehler braucht einen Text.
+
+**S11 wird keine neue Regel.** [[PURE-59]] sagt seit [[ADR-0129]] dasselbe.
+
+**Zwei Beispiele stehen anders da.** In `(filter (fn [x] (< x a)) (list Int))` (P5) war die Folge der Argumente falsch; es heißt `(filter (list Int) (fn [x] (< x a)))`, und der Wert fehlt wie beschrieben. `(let [x (raise "kaputt")] …)` aus [[EFFECT-12]] steht wie unter W4 gesagt mit `(+ 0 (raise "kaputt"))` da.
+
+**Ein Kasten bleibt.** `holes` steht weiter für ein Loch in einer Deklaration, etwa `(Control c :default _)`, und `device-entries` für ein Gerät, dessen Einträge noch fehlen. Dieses Dokument gibt beides an „Geräte und Ausgänge“, jenes gab es hierher; kein Satz sagt es, und das Modell hält dort an.
+
+**Wie der Bau einzelne Sätze liest.** Was hier steht, folgt für mich aus den Sätzen, aber keiner sagt es wörtlich.
+
+1. Ein `raise` neben einer Zahl hat den Typ der Zahl. Neben einem Vektor steht der Typ nicht fest, denn auch eine Zahl passte; das ist `E-TYP-01` (W4).
+2. `Error` hat `=` erst, wenn das Programm `(derive Eq Error)` schreibt, wie jeder Record ([[IFACE-01]]). `(= (Ok 1) (Ok 1))` ist deshalb `E-TYP-12`.
+3. `Result`, `Error`, `Ok` und `Err` sind eingebaut; wer einen eigenen Typ oder Fall so nennt, bekommt `E-NAME-02` ([[MOD-31]]). Eine Datei gibt in `(Err …)` jetzt einen `Error` statt eines Texts ([[FILE-46]]), und den Fehlertyp darf man dort mitschreiben, wenn es `Error` ist.
+4. Fehlt einem `every` die Bedingung, zählt die Zeit seit dem letzten Lauf weiter ([[EVERY-07]]).
+5. Ein Loch in einem GPU-Körper gilt für den ganzen Aufruf, auch wenn kein Texel es erreicht; das sagt [[GPU-20]] schon.
+6. Ein `match` über einem `Float` mit Mustern eines Enums steht auch in der Liste der unfertigen Stellen.
+7. Eine Handlung, der im Inneren ihres Körpers ein Loch einen Wert nimmt, wartet als Ganze; nichts von ihr geschieht vorher ([[STEP-31]]).
+8. Zustand in einer Bedingung, die ein Ablauf im nächsten Tick wieder fragt, beginnt dabei jedes Mal neu ([[STEP-18]], [[STEP-30]]).
+9. Legt ein Swap ein `try … :hold` um ein anderes, hält das Modell an [[NR-124]] an, wie bei `hold-when`; Regel S8c macht beide gleich.
+10. Zu den Hinweisen: In einem `defop` zählt für `W-HINWEIS-30` nur, was sein Körper selbst hält; was sein Ergebnis angeht, zählt der Aufruf. An einem `fold` mit einer Funktion, die scheitern kann, steht der Hinweis am `fold`. `W-HINWEIS-31` schweigt, sobald irgendetwas in dem `try` scheitern kann, auch wenn es darin schon gefangen wird. Der Ersatz eines `try … :hold` in seiner eigenen Zelle bekommt keinen `W-HINWEIS-32`. Zwei Raster haben für den Prüfer dieselbe Größe, wenn der Text es zeigt, auch durch Namen, Aufrufe und ein `prev` hindurch.
+11. Eine Kette `:fallback` zählt vom Beginn der Show an, wenn noch nie etwas kam; an einem Kanal, für den es eine gibt, geht sie [[DEVICE-69]] und [[DEVICE-88]] vor, die ohne Kette gelten. Ihr letzter Schritt gilt ohne Ende, auch wenn eine Dauer dahinter steht. S14g, S14h und S14m sind Sätze für den Host; im Modell haben sie keinen Code.
+12. `check` und `run` zeigen neben den Befunden, was unfertig ist und welcher `defop` scheitern kann (S4b, S2a), und ebenso der Dienst für Sprachmodelle ([[ADR-0120]]). Damit der Treiber der kleinen Programme bis zur Grenze der Rekursion kommt, rechnet er mit fünf Aufrufen statt 1000.

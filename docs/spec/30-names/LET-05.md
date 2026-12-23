@@ -60,7 +60,7 @@ def eval_let(node, env, run):
             if not is_blank(n):
                 inner.values[n.text] = Waiting(e, Env(dict(inner.values), inner.places), run, (node.path, n.text))
             continue
-        value = tried(evaluate, e, inner, run)            # a name without a value disturbs nothing until someone needs it (FAIL-08)
+        value = tried(evaluate, e, inner, run)            # a name without a value disturbs nothing until someone needs it (FAIL-02)
         if not is_blank(n):
             inner.values[n.text] = value
             kept_in((node.path, n.text), value, run)

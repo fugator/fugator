@@ -740,7 +740,7 @@ Hat ein Ausdruck in diesem Tick keinen Wert ([[88-failure]]), rechnet der Tick i
 ```python
 @dataclass(frozen=True)
 class NoValue:
-    """What stands where a name, or main, has no value in this tick: the text of the error, and whether a hole lacks (FAIL-12)."""
+    """What stands where a name, or main, has no value in this tick: the text of the error, and whether a hole lacks (FAIL-17)."""
     text: str = field(compare=False)
     unfinished: bool = field(default=False, compare=False)
 
@@ -775,7 +775,7 @@ def tried(compute, *args):
 
 
 def all_of(values):
-    """These values, all computed by now; where one is missing, the first of them says why (FAIL-14)."""
+    """These values, all computed by now; where one is missing, the first of them says why (FAIL-19)."""
     for v in values:
         if isinstance(v, NoValue):
             raise Missing(v)

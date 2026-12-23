@@ -12,7 +12,7 @@ implementation: "`ended` in [[EACH-16]]: Nur ein Lauf des `for-each` beendet ein
 
 > Für `(entered?)` zählt ein Tick nicht, in dem ein Zweig oder ein Element nur deshalb nicht lief, weil ein Wert fehlte: Läuft danach dasselbe weiter, gibt es keinen Eintritt (Ergänzung zu E7).
 
-Regel 5 in `ne-abschluss.md` 5.2b, wörtlich ([[ADR-0052]], Z14 und Z15). Für Zweige zeigt ihn [[FAIL-09]]. Z14: Fehlt die Sammlung in Tick 4 und läuft Strich 7 in Tick 5 weiter, ist `(entered?)` für ihn in Tick 5 nicht wahr. So rechnet es das Modell; der Strich 8 kommt in Tick 5 dazu und tritt ein:
+Regel 5 in `ne-abschluss.md` 5.2b, wörtlich ([[ADR-0052]], Z14 und Z15). Für Zweige zeigt ihn [[FAIL-06]]. Z14: Fehlt die Sammlung in Tick 4 und läuft Strich 7 in Tick 5 weiter, ist `(entered?)` für ihn in Tick 5 nicht wahr. So rechnet es das Modell; der Strich 8 kommt in Tick 5 dazu und tritt ein:
 
 ```fuga clean value=[true],[false],[false],_,[false],[false|true]
 (let [t (+ (prev t -1) 1)

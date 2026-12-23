@@ -58,7 +58,7 @@ def go_on(node, sequence, ago, env, run):
         run.fresh[(sequence, FROM)] = ago
     tried(evaluate, node, env, run)
     run.fresh.pop((sequence, FROM), None)
-    now = run.fresh.get((sequence, PLACE), RUNNING_ON)    # without its arguments the operator does not compute, and it goes on later (FAIL-01)
+    now = run.fresh.get((sequence, PLACE), RUNNING_ON)    # without its arguments the operator does not compute, and it goes on later (FAIL-03)
     return Stands() if now == RUNNING_ON else Past(now)
 
 
