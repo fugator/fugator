@@ -201,9 +201,9 @@ def recursive(defop, facts):
 
 
 def not_small(node, facts):
-    """Is this expression not small: a list literal, a form that runs over a collection, or a call of a defop that is
+    """Is this expression not small: a list or a map written out, a form that runs over a collection, or a call of a defop that is
     recursive or computes something in its body that is not small?"""
-    if any(v is node for v in facts.notes.get('vectors', [])):
+    if any(v is node for v in facts.notes.get('vectors', []) + facts.notes.get('maps', [])):
         return True
     if not is_call(node):
         return False

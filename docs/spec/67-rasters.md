@@ -529,9 +529,9 @@ Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `gener
 
 ![[RASTER-73]]
 
-Ein `prev` mit anderen Angaben als `:resize` bleibt beim Kasten `rewrites` ([[40-state]]):
+Was hinter dem Startwert eines `prev` sonst stehen darf, sagt [[PREV-16]]:
 
-```fuga clean open=rewrites size=2x1
+```fuga finding=E-FORM-03@1 size=2x1
 (let [s (prev s (generate (rel 1.0) (fn [p] 1.0)) :reset)]
   s)
 ```
@@ -809,4 +809,4 @@ Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht f�
 ## Was das Modell noch nicht enth채lt
 
 > [!missing] raster-signatures
-> Angaben, die kein Text nennt: ein Schl체sselwort, das eine Form dieses Kapitels nicht kennt, eine andere Randregel als `:clamp`, `:wrap` und `:zero` ([[RASTER-42]]), ein anderer Filter als `:nearest` ([[RASTER-61]]) und an `readback` eine Angabe, die [[66-gpu]] nicht nennt. Welcher Fehler das ist, sagt kein entschiedener Text; es ist eine eigene Frage, die auch `:domain`, `:overflow` und `:read` betrifft ([[ADR-0111]]). Dazu `:format`: [[RASTER-50]] nennt es, aber nicht, welche Formate es gibt. Das Modell h채lt an ihnen an.
+> Angaben, die kein Text nennt: ein Schl체sselwort, das eine Form dieses Kapitels nicht kennt, eine andere Randregel als `:clamp`, `:wrap` und `:zero` ([[RASTER-42]]), ein anderer Filter als `:nearest` ([[RASTER-61]]) und an `readback` eine Angabe, die [[66-gpu]] nicht nennt. Welcher Fehler das ist, sagt kein entschiedener Text; es ist eine eigene Frage, die auch `:domain`, `:overflow` und `:read` betrifft ([[ADR-0111]]). Dazu `:format`: [[RASTER-50]] nennt es, aber nicht, welche Formate es gibt. Und ein Raster unter `changed?` oder `debounce`, das dort nur eine Typvariable nennt: Der Pr체fer sieht es nicht und kann [[STATE-07]] nicht melden. Das Modell h채lt an ihnen an.

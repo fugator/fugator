@@ -466,7 +466,7 @@ Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, 
 > Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel, diese acht Operatoren und die Namen, die [[73-library]], [[74-time]] und [[78-math]] bringen. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
 
 ```fuga clean open=library
-(smooth 3)
+(no-such-op 3)
 ```
 
 ```fuga clean open=library
@@ -476,7 +476,7 @@ Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, 
 Nicht bestimmt ist das Programm auch, wenn der unbekannte Kopf in einem Zweig steht, der nie läuft: Der Prüfer liest beide Zweige.
 
 ```fuga clean open=library
-(if (< 1 2) 1 (smooth 3))
+(if (< 1 2) 1 (no-such-op 3))
 ```
 
 Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Programmen des Korpus nennt das zweite `strokes` einen Port, und `p` in `fn` ist ein Parameter. `port` kennt das Modell inzwischen ([[61-ports]]); auch dort sind `world` und `strokes` keine Namen, und weil `world` keine Island des Programms ist, hält es am Kasten `sources` an:
@@ -495,7 +495,7 @@ Was außerhalb steht, prüft er weiter:
 
 ```fuga finding=W-ZUSTAND-03@2 open=library
 (let [a 3]
-  (prev (smooth a) 0))
+  (prev (no-such-op a) 0))
 ```
 
 Ein Kopf, den ein `let` bindet, ist bekannt, auch wenn er erst später gebunden wird:
@@ -601,16 +601,16 @@ Ein Feldpfad findet sein Feld im Typ des Werts ([[REC-04]]); ein `Int` hat keine
 > Den Typ dessen, was ein Leser von `main`, von `show`, von einem Control, einem Trigger oder einem Gerät liest, und dessen, was das Drehbuch schickt, kennt der Prüfer der Typen noch nicht ([[54-types]], [[61-ports]], [[72-sources]]); dort ist ein Wert für ihn von jedem Typ. Wo ein solcher Wert nicht den Typ hat, den sein Port nennt, wo dieser Typ einen Befund oder den Typ einer Zahl ohne Punkt ändert, wo ein Port einen Funktionstyp nennt, wo ein Leser oder ein `send` nicht so geschrieben ist, wie [[61-ports]] und [[62-effects]] es lesen, oder wo Events an eine Stelle kommen, an der eine Liste erwartet wird oder für die das Kapitel keinen Typ nennt, ist das Programm deshalb nicht bestimmt statt falsch.
 
 > [!missing] values
-> Maps kommen mit dem Kapitel ihrer Form, ebenso ein Feldpfad, vor dessen erstem Punkt kein Name steht ([[LET-07]]); ein Vektor ist eine Liste ([[COLL-05]]). Was in einer Map oder einer Klammer ohne Namen am Kopf steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]).
+> Ein Feldpfad, vor dessen erstem Punkt kein Name steht ([[LET-07]]), kommt mit dem Kapitel seiner Form, ebenso eine Klammer ohne Namen am Kopf; was in einer solchen Klammer steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]). Ein Vektor ist eine Liste ([[COLL-05]]), geschweifte Klammern sind eine Map ([[DATA-09]]).
 
-```fuga clean open=values
-{:a 1}
+Eine Map liest der Prüfer, auch in dem Zweig, der nicht läuft:
+
+```fuga clean value=1
+(if (< 1 2) 1 (count (keys {"a" 2})))
 ```
 
-Auch hier liest der Prüfer beide Zweige:
-
-```fuga clean open=values
-(if (< 1 2) 1 {:a 2})
+```fuga finding=E-TYP-09@1
+(if (< 1 2) 1 {"a" 2})
 ```
 
 Eine Klammer ohne Namen am Kopf liest er ebenso wenig:

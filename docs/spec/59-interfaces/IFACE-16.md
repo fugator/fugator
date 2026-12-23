@@ -33,9 +33,9 @@ Der Satz S6b aus [[ADR-0100]]; mit [[IFACE-15]] beantwortet er [[NR-95]] ohne Ka
 ['f braucht (Ord t) (Eq t); schreibe :where [(Ord t) (Eq t)]']
 ```
 
-Nennt `:where` das Interface `Ord`, sagt die Bibliothek, was `<` dort tut, und das Modell hält an `library` an:
+Nennt `:where` das Interface `Ord`, ordnet `<` wie an dem Typ, den der Aufruf gibt ([[IFACE-21]]):
 
-```fuga clean open=library
+```fuga clean value=true
 (defop kleiner [(x t) (y t)] -> Bool :where [(Ord t)]
   (< x y))
 (kleiner 1 2)
