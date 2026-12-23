@@ -5,7 +5,7 @@ title: "cycle über einer Duration"
 status: decided
 decisions:
   - "[[ADR-0099]]"
-implementation: "`cycle_type` in [[TIME-12]] nimmt als Zeit eine `ShowTime` oder eine `Duration`, und `eval_cycle` rechnet mit beiden gleich"
+implementation: "`type_cycle` in [[TIME-12]] nimmt als Zeit eine `ShowTime` oder eine `Duration`, und `eval_cycle` rechnet mit beiden gleich"
 ---
 # TIME-19 `cycle` über einer `Duration`
 

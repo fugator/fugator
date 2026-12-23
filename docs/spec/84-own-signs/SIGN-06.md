@@ -205,5 +205,5 @@ def expect_float(head, args, node, t):
         beside = {show_type(sig.positional[k]) for sig in own_signatures(head, 2, t)
                   if len(args) == 2 and show_type(sig.positional[1 - k]) == show_type(seen(args[1 - k], t))}
         if isinstance(seen(a, t), Var) and 'Float' in beside and 'Int' not in beside:
-            t.expect(FLOAT, a, node.line, head)
+            t.expect(FLOAT, a, argument(node, k), head)
 ```

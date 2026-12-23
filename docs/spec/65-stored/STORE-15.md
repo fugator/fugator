@@ -32,9 +32,7 @@ Als letzter Ausdruck gibt es `Unit`, und `+` nimmt es nicht:
 @typer('Save')
 def type_save(node, t):
     """Save has the type Unit; its value has the type of the Stored (STORE-14)."""
-    if len(node.items) != 3:
-        return UNIT_TYPE
     want, got = t.facts.notes.get('stored-types', {}).get(text_of(node.items[1]), ANY), type_of(node.items[2], t)
-    t.expect(want, got, node.line, 'der Wert für das Stored')
+    t.expect(want, got, node.items[2], 'der Wert für das Stored')
     return UNIT_TYPE
 ```
