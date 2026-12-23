@@ -21,9 +21,9 @@ Aus P9 ([[ADR-0070]]); der Fehlerfall „`xfade` ohne `Lerp`“ aus kern 10.4. D
   (xfade l ((Hell) 1) ((Dunkel) 2)))
 ```
 
-Mit `1.0` und `2.0` gibt es Werte ([[FADE-19]]). Über einem Raster kennt nur die Bibliothek `lerp`, und dort hält das Modell an:
+Mit `1.0` und `2.0` gibt es Werte ([[FADE-19]]). Einem Raster genügt die Instanz seines Texel-Typs ([[FADE-52]]):
 
-```fuga clean open=library
+```fuga clean value=2x1x1[1.0;1.0]
 (defenum Look (Hell) (Dunkel))
 (xfade (Hell) ((Hell) (generate (vox 2 1 1) (fn [p] 1.0))) ((Dunkel) (generate (vox 2 1 1) (fn [p] 0.0))))
 ```
@@ -31,17 +31,8 @@ Mit `1.0` und `2.0` gibt es Werte ([[FADE-19]]). Über einem Raster kennt nur di
 ## Modell
 
 ```python
-def over_raster(typ, node, t):
-    """Over a raster only the library knows lerp."""
-    def raster():
-        if is_raster(seen(typ, t)):
-            leave_open(t.facts, 'library', f'lerp über einem Raster in Zeile {node.line}')
-    t.known(typ, raster)
-
-
 def lerped(typ, node, t):
-    """The type has an instance of Lerp (N19, through :where as IFACE-03 says); over a raster only the library knows lerp."""
-    over_raster(typ, node, t)
+    """The type has an instance of Lerp (N19, through :where as IFACE-03 says)."""
     for need in WHERE:
         need('Lerp', typ, node, t)
 ```

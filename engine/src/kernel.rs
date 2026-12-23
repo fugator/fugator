@@ -1,16 +1,20 @@
 //! A kernel: what the delegate of a `generate` computes for one texel (RASTER-09), or an operator, a
 //! `defop` or a `select` that is lifted (RASTER-30, RASTER-31, RASTER-35), as a flat list of steps.
 //! The calls in it are written out, so a step knows nothing of names, bindings and instances, and
-//! every texel goes through the same steps.
+//! every texel goes through the same steps. Those of a loop stand between its [`Step::Loop`] and its
+//! [`Step::Next`], and a texel goes through them once for each round that it makes.
 //!
 //! What it takes from outside has one value in all texels (GPU-11, GPU-13), or is a raster of which
-//! each texel reads the one at its own place. It is no part of the kernel: a kernel that comes again
-//! in a later tick, with other values from outside, is the same one.
+//! each texel reads the one at its own place, or one at a place that it computes. It is no part of the
+//! kernel: a kernel that comes again in a later tick, with other values from outside, is the same one.
+
+use std::collections::BTreeMap;
 
 use crate::Texels;
 use crate::op::Op;
 
 pub use crate::compute::Traced;
+pub use crate::reading::Edge;
 
 /// One value that a kernel computes with.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,20 +39,24 @@ pub enum Field {
 }
 
 impl Field {
-    /// The field and the direction of a path on the place, after its name.
-    pub(crate) fn of(path: &str) -> (Field, usize) {
-        let (field, direction) = path.split_once('.').expect("a direction");
+    /// The field and the direction of a path on the place, after its name; without a direction it is
+    /// the vector of all of them.
+    pub(crate) fn of(path: &str) -> (Field, Option<usize>) {
+        let (field, direction) = match path.split_once('.') {
+            Some((field, direction)) => (field, Some(direction)),
+            None => (path, None),
+        };
         let field = match field {
             "px" => Field::Px,
             "size" => Field::Size,
             _ => Field::Uv,
         };
-        let direction = match direction {
+        let direction = direction.map(|direction| match direction {
             "x" => 0,
             "y" => 1,
             "z" => 2,
             _ => unreachable!("the checker gives a place its directions"),
-        };
+        });
         (field, direction)
     }
 }
@@ -60,19 +68,121 @@ pub enum Step {
     Literal(Scalar),
     /// A value from outside, by its number.
     Outside(usize),
-    /// The texel at the same place in a raster from outside, by the number of that.
+    /// The texel at the same place in a raster from outside, by the number of that. The raster has the
+    /// size of the one that is computed.
     Texel(usize),
+    /// The side of a raster from outside in a direction, as a `Float`: how many texels there are.
+    Side(usize, usize),
+    /// A texel of a raster from outside.
+    Read(Read),
     /// A field of the place, and its direction: 0 for `x`, 1 for `y`, 2 for `z`.
     Place(Field, usize),
-    /// An operator over one step or two. A call with more arguments is several steps from the left
-    /// (LIB-04).
+    /// An operator over one step or two, `clamp` over three. A call with more arguments is several
+    /// steps from the left (LIB-04).
     Call(Op, Vec<usize>),
+    /// The `Int` that `hash` has so far, as the first step, with the value of the second one mixed
+    /// in (RAND-05, RAND-06). Before the first value it is 0.
+    Hash(usize, usize),
+    /// What `hash-float` makes of the `Int` that `hash` gives (RAND-06).
+    HashFloat(usize),
     /// An `if`: the second step where the first one holds, else the third. The one that is not
     /// taken has no effect on the run (IF-02).
     If(usize, usize, usize),
     /// The value of the first step. The others are arguments of a call that gave it: a call
     /// computes them although its body may not read them.
     With(usize, Vec<usize>),
+    /// Begins a loop with the first value of each of its states. The steps up to its
+    /// [`Step::Next`] are a round, and of them only those there take a value; it gives none itself.
+    Loop(Vec<usize>),
+    /// The value of a state of the loop that begins at this step, by its number, in a round.
+    State(usize, usize),
+    /// Ends that loop where the second step does not hold. Each loop has one such step, and it gives
+    /// no value.
+    While(usize, usize),
+    /// The end of a round of that loop, with the value of each state in the next one. It gives none
+    /// itself.
+    Next(usize, Vec<usize>),
+    /// The value of a state of that loop, by its number, once it has ended.
+    After(usize, usize),
+}
+
+/// The three steps of a loop that say where it begins, where it can end, and where a round does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Loop {
+    /// Its [`Step::Loop`].
+    pub begin: usize,
+    /// Its [`Step::While`].
+    pub leave: usize,
+    /// Its [`Step::Next`].
+    pub next: usize,
+}
+
+impl Loop {
+    /// Whether the step belongs to a round of it, or of a loop in it.
+    pub fn holds(&self, step: usize) -> bool {
+        self.begin < step && step < self.next
+    }
+}
+
+impl Step {
+    /// The steps whose values this one takes, each with the condition under which it does, as
+    /// [`Need::under`].
+    pub fn takes(&self) -> Vec<(usize, Option<(usize, bool)>)> {
+        let all = |of: &[usize]| of.iter().map(|&of| (of, None)).collect();
+        match self {
+            Step::Literal(_)
+            | Step::Outside(_)
+            | Step::Texel(_)
+            | Step::Side(..)
+            | Step::Place(..)
+            | Step::State(..)
+            | Step::After(..) => Vec::new(),
+            Step::Read(read) => read.at.iter().map(|&(of, _)| (of, None)).collect(),
+            Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) => all(of),
+            Step::Hash(before, value) => all(&[*before, *value]),
+            Step::HashFloat(of) | Step::While(_, of) => all(&[*of]),
+            Step::If(condition, then, otherwise) => vec![
+                (*condition, None),
+                (*then, Some((*condition, true))),
+                (*otherwise, Some((*condition, false))),
+            ],
+            Step::With(value, arguments) => all(&[&[*value], &arguments[..]].concat()),
+        }
+    }
+
+    /// Puts for the number of each step that this one names the one that stands here at it.
+    pub(crate) fn renumber(&mut self, place: &[usize]) {
+        let of = |step: &mut usize| *step = place[*step];
+        match self {
+            Step::Literal(_)
+            | Step::Outside(_)
+            | Step::Texel(_)
+            | Step::Side(..)
+            | Step::Place(..) => {}
+            Step::Read(read) => read.at.iter_mut().for_each(|(step, _)| of(step)),
+            Step::Call(_, steps) | Step::Loop(steps) => steps.iter_mut().for_each(of),
+            Step::Hash(a, b) | Step::While(a, b) => [a, b].into_iter().for_each(of),
+            Step::HashFloat(step) | Step::State(step, _) | Step::After(step, _) => of(step),
+            Step::If(a, b, c) => [a, b, c].into_iter().for_each(of),
+            Step::With(step, steps) | Step::Next(step, steps) => {
+                of(step);
+                steps.iter_mut().for_each(of);
+            }
+        }
+    }
+}
+
+/// Which texel of a raster from outside is read (RASTER-42). A filter over several of them is several
+/// such steps, and others that mix what they give (RASTER-49).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Read {
+    /// The number of the raster.
+    pub raster: usize,
+    /// The rule outside the raster.
+    pub edge: Edge,
+    /// In each direction of the raster the step of the index, an `Int` or a `Float` without a
+    /// fraction, and whether the texel after it is meant.
+    pub at: Vec<(usize, bool)>,
 }
 
 /// The steps of a kernel. The last one gives the texel.
@@ -82,7 +192,8 @@ pub struct Kernel {
 }
 
 /// Who needs the value of a step, and under which condition: a step, in the texels in which it is
-/// needed itself and, where a condition stands here, the step of that number is as named.
+/// needed itself and, where a condition stands here, the step of that number is as named. In a loop
+/// that holds for each round.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Need {
     /// The step that takes the value.
@@ -97,27 +208,48 @@ impl Kernel {
         &self.steps
     }
 
+    /// Its loops, in the order in which they end.
+    pub fn loops(&self) -> Vec<Loop> {
+        let mut leaves = BTreeMap::new();
+        let mut loops = Vec::new();
+        for (step, of) in self.steps.iter().enumerate() {
+            match *of {
+                Step::While(begin, _) => {
+                    leaves.insert(begin, step);
+                }
+                Step::Next(begin, _) => loops.push(Loop {
+                    begin,
+                    leave: leaves[&begin],
+                    next: step,
+                }),
+                _ => {}
+            }
+        }
+        loops
+    }
+
     /// For each step who needs it. The last one is needed in every texel, and one that nobody needs
-    /// has an empty list.
+    /// has an empty list. Who needs a value of a loop needs its [`Step::Next`], and that needs all
+    /// that a round computes for the next one.
     pub fn needs(&self) -> Vec<Vec<Need>> {
         let mut needs = vec![Vec::new(); self.steps.len()];
+        let loops = self.loops();
+        let loops: BTreeMap<usize, Loop> = loops.into_iter().map(|of| (of.begin, of)).collect();
         for (by, step) in self.steps.iter().enumerate().rev() {
             if needs[by].is_empty() && by + 1 < self.steps.len() {
                 continue;
             }
             let mut need = |of: usize, under| needs[of].push(Need { by, under });
             match step {
-                Step::Literal(_) | Step::Outside(_) | Step::Texel(_) | Step::Place(..) => {}
-                Step::Call(_, arguments) => arguments.iter().for_each(|&of| need(of, None)),
-                Step::If(condition, then, otherwise) => {
-                    need(*condition, None);
-                    need(*then, Some((*condition, true)));
-                    need(*otherwise, Some((*condition, false)));
+                Step::After(begin, _) => need(loops[begin].next, None),
+                Step::Next(begin, _) => {
+                    need(*begin, None);
+                    need(loops[begin].leave, None);
                 }
-                Step::With(value, arguments) => {
-                    need(*value, None);
-                    arguments.iter().for_each(|&of| need(of, None));
-                }
+                _ => {}
+            }
+            for (of, under) in step.takes() {
+                need(of, under);
             }
         }
         needs
@@ -129,8 +261,17 @@ impl Kernel {
 pub struct Outside<'a> {
     /// The values that are the same in all texels.
     pub values: &'a [Scalar],
-    /// The rasters, each of the size of the one that is computed.
-    pub rasters: &'a [Slice<'a>],
+    /// The rasters.
+    pub rasters: &'a [Raster<'a>],
+}
+
+/// A raster from outside.
+#[derive(Clone, Copy, Debug)]
+pub struct Raster<'a> {
+    /// How many texels it has in each of its two or three directions.
+    pub sides: &'a [u32],
+    /// Its texels.
+    pub texels: Slice<'a>,
 }
 
 /// The texels of a raster, those of the first row first (RASTER-10).

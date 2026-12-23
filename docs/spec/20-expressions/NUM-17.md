@@ -5,7 +5,7 @@ title: "Gleich mit zwei Float"
 status: decided
 decisions:
   - "[[ADR-0022]]"
-implementation: "comparison in 20-expressions vergleicht zwei Float mit dem Vergleich von Python, der IEEE 754 folgt"
+implementation: "`ALWAYS` und die Tabelle der Rechenzeichen in [[20-expressions]] vergleichen zwei Float mit dem Vergleich von Python, der IEEE 754 folgt"
 ---
 # NUM-17 Gleich mit zwei `Float`
 

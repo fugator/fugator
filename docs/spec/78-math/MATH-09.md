@@ -63,6 +63,12 @@ Ein `fn`, den niemand ruft, rechnet nichts; der Prüfer gibt seinem Parameter de
   1)
 ```
 
+Mit `cos`:
+
+```fuga clean value=1.0
+(cos 0.0)
+```
+
 ## Modell
 
 ```python
@@ -83,5 +89,5 @@ def angle_function(head, x):
 @form('tan')
 def eval_angle_function(node, env, run):
     head = node.items[0].text
-    return angle_function(head, *library_values(head, node, env, run))
+    return angle_function(head, *library_values(node, env, run))
 ```

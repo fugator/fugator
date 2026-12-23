@@ -100,7 +100,7 @@ def instances(p):
     """Each instance of A that the swap finds in B, by its place in A."""
     ia, ib = ([((p.bound(s, body), op), s) for s, op in operators(body)] for body in (p.old, p.new))
     many, mates = twins(p)
-    pairs = assigned(ia, ib, by_text(lambda x, _: home(x[1].around, many, mates)) + [
+    pairs = mated(p, ia, ib, lambda x, _: home(x[1].around, many, mates), [
         (lambda x, _: x[0][0] and (x[0][0], x[0][1][0]), True)])      # at a binding, whatever its operator (SWAP-06)
     return {x[1].node.path: y[1].node for x, y in pairs.items()}
 ```

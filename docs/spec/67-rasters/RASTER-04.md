@@ -29,19 +29,19 @@ Zusammen in einem Texel-Operator ist das `E-GROESSE-01` ([[RASTER-26]]):
   (+ t v))
 ```
 
-Eine Größe, die weder `(rel …)` noch `(vox …)` ist, nimmt `generate` nicht; was dann gilt, sagen die Typen:
+Eine Größe, die weder `(rel …)` noch `(vox …)` ist, nimmt `generate` nicht ([[RASTER-82]]):
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate 3 (fn [p] 1.0))
 ```
 
 Ebenso ein Delegate, der nicht genau einen Parameter hat, der die Lage bekommt:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 1 1 4) (fn [a p] p.uv.x))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 1 1 4) (fn [] 1.0))
 ```
 
@@ -50,13 +50,8 @@ Ebenso ein Delegate, der nicht genau einen Parameter hat, der die Lage bekommt:
 ```python
 @form('generate')
 def eval_generate(node, env, run):
-    size, f = [evaluate(a, env, run) for a in call_parts(node)[0]]
-    if not isinstance(size, Size):
-        not_modelled('raster-signatures', f'generate in Zeile {node.line} mit der Größe {show_value(size)}')
-    if isinstance(f, Function) and len(fn_parts(f.node)[0]) != 1:
-        not_modelled('raster-signatures', f'generate in Zeile {node.line} mit einem Delegate, der nicht einen Parameter hat')
-    texels = tuple(texel_value(call(f, [Place(px, size.dims)], run, node), node) for px in positions(size.dims))
-    return Raster(size.dims, texels)
+    size, f = [evaluate(a, env, run) for a in node.items[1:]]
+    return raster(size.dims, [f([Place(px, size.dims)], in_gpu_body(run), node) for px in positions(size.dims)])
 
 
 def positions(size):

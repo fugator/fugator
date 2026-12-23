@@ -26,13 +26,13 @@ Gerechnet wird in binary32: 0.1 ist dort 0.100000001490116…, und 0.1 mal 30 is
 (rel 0.1)
 ```
 
-Mindestens 1 gilt auch für ein k unter null; ein `Int` als k nehmen die Typen nicht an:
+Mindestens 1 gilt auch für ein k unter null; ein `Int` als k nehmen die Typen nicht an, aber eine `1` ohne Punkt ist dort eine `Float` ([[RASTER-86]], [[NUM-08]]):
 
 ```fuga clean value=1x1 size=4x2
 (rel -2.0)
 ```
 
-```fuga clean open=raster-signatures size=4x2
+```fuga clean value=4x2 size=4x2
 (rel 1)
 ```
 
@@ -41,10 +41,7 @@ Mindestens 1 gilt auch für ein k unter null; ein `Int` als k nehmen die Typen n
 ```python
 @form('rel')
 def eval_rel(node, env, run):
-    k = evaluate(node.items[1], env, run)
-    if not isinstance(k, float):
-        not_modelled('raster-signatures', f'rel in Zeile {node.line} mit {show_value(k)}')
-    return Size(scaled_size(run.size, k))
+    return Size(scaled_size(run.size, evaluate(node.items[1], env, run)))
 
 
 def scaled_size(size, k):

@@ -519,12 +519,12 @@ impl<'t> Walk<'t, '_, '_> {
         self.code_of(self.frames[&callee].base)
     }
 
-    /// The expressions of the body of the `fn` or `defop` at this node.
+    /// The expressions of the body of the `fn`, `defop` or `for-each` at this node.
     fn code_of(&self, node: usize) -> &'t [usize] {
         match &self.scoped.roles[node] {
-            Role::Fn { body, .. } => body,
+            Role::Fn { body, .. } | Role::ForEach { body, .. } => body,
             Role::Defop(defop) => &self.scoped.defops[*defop].body,
-            _ => unreachable!("a call computes a body"),
+            _ => unreachable!("an instance computes a body"),
         }
     }
 

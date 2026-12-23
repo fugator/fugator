@@ -21,9 +21,9 @@ Der Satz aus E9 Regel 7, wörtlich ([[ADR-0058]], Z1.27). Ein `defop` über Texe
   (halb a))
 ```
 
-Was der Körper für einen Texel ergibt, ist der Texel, auch wo es ein Wert auf der GPU ist, wie beim Delegate von `generate` ([[RASTER-09]]):
+Der Körper läuft dabei je Texel, also im GPU-Körper, und dort entsteht kein Raster ([[GPU-83]]):
 
-```fuga clean value=2x1x1[3.0;3.0]
+```fuga finding=E-GPU-04@3
 (defop mehr [(x Float)] -> Float
   (+ x (sum (generate (vox 2 1 1) (fn [p] x)))))
 (mehr (generate (vox 2 1 1) (fn [p] 1.0)))
@@ -36,9 +36,9 @@ Ohne Raster ruft es sich wie jedes `defop`:
 (halb 3.0)
 ```
 
-Ein Operator mit Zustand ist `E-LIFT-02` ([[GPU-31]]). Einer mit einem Delegate als Parameter, einem Parameter vom Typ einer Funktion ([[FN-27]]), wird nicht geliftet und passt nicht zum Raster; welcher Befund dort gilt, sagen die Typen der Raster, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]). Ebenso bei jedem anderen Typ als `Int`, `Float` und `Bool` an einem Parameter oder am Ergebnis, etwa einem String, einem Record oder einem Enum. Ein String ist kein Texel-Typ, aber welcher Befund dort gilt, sagen erst die Typen der Raster; ein Enum ohne Payload ist nach dem Satz einer, doch ein Raster aus Fällen oder aus Records kennt das Modell nicht, dort ist ein Texel eine Zahl oder ein `Bool` ([[RASTER-09]], [[RASTER-69]]):
+Ein Operator mit Zustand ist `E-LIFT-02` ([[GPU-31]]). Einer mit einem Delegate als Parameter, einem Parameter vom Typ einer Funktion ([[FN-27]]), wird nicht geliftet und passt nicht zum Raster; das ist `E-TYP-09`:
 
-```fuga clean open=raster-signatures size=2x2
+```fuga finding=E-TYP-09@3 size=2x2
 (defop wende [(x Float) (f (Fn [Float] Float))] -> Float (f x))
 (let [a (generate (rel 1.0) (fn [p] 1.0))]
   (wende a (fn [x] x)))
@@ -51,20 +51,31 @@ Ohne Raster ruft er sich wie jedes `defop`:
 (wende 2.0 (fn [x] x))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+Ebenso bei einem Parameter oder einem Ergebnis, das kein Texel-Typ ist ([[RASTER-90]]), etwa einem `String`:
+
+```fuga finding=E-TYP-09@2 size=2x1
 (defop f [(x Float) (s String)] -> Float x)
 (f (generate (rel 1.0) (fn [p] 1.0)) "a")
 ```
 
-```fuga clean open=raster-signatures size=2x1
+Ein Record aus Texel-Typen ist einer, ebenso ein Enum ohne Payload:
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
 (defrecord R (v Float))
 (defop f [(x Float)] -> R (R :v x))
-(f (generate (rel 1.0) (fn [p] 1.0)))
+(let [r (f (generate (rel 1.0) (fn [p] 1.0)))]
+  r.v)
 ```
 
-Wo ein Texel nicht den Typ seines Parameters hat, gilt ein Befund der Typen, den der Prüfer am Raster nicht sieht; das Modell hält an:
+```fuga clean value=2x1[(Hell);(Dunkel)] size=2x1
+(defenum Look (Hell) (Dunkel))
+(defop tausche [(x Look)] -> Look (match x ((Hell) (Dunkel)) ((Dunkel) (Hell))))
+(tausche (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (Dunkel) (Hell)))))
+```
 
-```fuga clean open=raster-signatures size=2x1
+Der Texel muss den Typ des Parameters haben, wie am einzelnen Wert:
+
+```fuga finding=E-TYP-09@2 size=2x1
 (defop f [(x Int)] -> Int (* x 2))
 (f (generate (rel 1.0) (fn [p] 1.0)))
 ```
@@ -101,52 +112,23 @@ Vor [[ADR-0063]] stand hier dieses Beispiel mit `(Fn Float Float)` und hielt an 
 
 ```python
 class Lifted(Operator):
-    """A defop over numbers and Bool takes rasters as well: it computes texel by texel (Z2). Its arguments got their
-    types from the checker, but not where they are rasters (box raster-signatures): there the model looks at each
-    texel, and where it is not of the type of its parameter, it stops."""
+    """A defop that takes rasters as well: it computes texel by texel."""
 
     def __call__(self, args, run, call):
-        declared = {p.items[0].text: p.items[1].text for p in typed_params(self.node)}
-
-        def compute(values):
-            inst = instance(self.node, call)
-            for before in CALLING:                       # first, as at any call: a default may call the operator again (PURE-30)
-                before(inst, self.env)
-            for name, value in arguments(inst, values, self.env, run).items():
-                if kind(value) != declared[name]:
-                    not_modelled('raster-signatures', f'der Aufruf in Zeile {call.line} gibt {name} ein Texel {show_value(value)}')
-            result = Operator.__call__(self, values, run, call)
-            return texel_value(result, call) if any(isinstance(a, Raster) for a in args) else result
-        return over_texels(args, compute, f'der Aufruf in Zeile {call.line}')
+        there = in_gpu_body(run) if any(isinstance(a, Raster) for a in args) else run            # lifted, its body is a GPU body (GPU-05)
+        return over_texels(args, lambda values: Operator.__call__(self, values, there, call), f'der Aufruf in Zeile {call.line}')
 
 
-class NotLifted(Operator):
-    """Any other defop the model does not lift: one with a delegate is not lifted (the sentence); which finding a
-    raster gives there, and whether a record or an enum is a texel type there, the types of rasters say (box
-    raster-signatures)."""
-
-    def __call__(self, args, run, call):
-        if any(isinstance(a, Raster) for a in args):
-            not_modelled('raster-signatures', f'der Aufruf in Zeile {call.line} gibt einem Operator, den das Modell nicht liftet, ein Raster')
-        return Operator.__call__(self, args, run, call)
-
-
-def typed_params(node):
-    """The parameters of a defop, positional and named, each as (name type ...); none where they are not written so (DEFOP-01)."""
-    positional, named = param_parts(defop_parts(node)[1]) or ((), ())
-    return [*positional, *(p for _, p in named)]
-
-
-def liftable(node):
-    """Are the types of the parameters and of the result of the defop written as Int, Float or Bool?"""
-    types = [p.items[1] for p in typed_params(node)] + [defop_parts(node)[2]]
-    return all(is_name(x) and x.text in ('Int', 'Float', 'Bool') for x in types)
+@functools.lru_cache(maxsize=32)
+def texel_operators(trees):
+    """The names of the defops that are lifted."""
+    t = typing(gather(trees))
+    return {t.signatures[node.path].name for node, b in t.facts.notes.get('defops', []) if node.path in t.signatures and texel_operator(t.signatures[node.path], t)}
 
 
 def lifted_operators(trees, env):
-    for name, value in list(env.values.items()):
-        if type(value) is Operator:
-            env.values[name] = (Lifted if liftable(value.node) else NotLifted)(value.node, value.env)
+    for name in texel_operators(tuple(trees)):
+        env.values[name] = Lifted(env.values[name].node, env.values[name].env)
 
 
 DEFINED.append(lifted_operators)

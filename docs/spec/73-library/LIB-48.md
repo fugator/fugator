@@ -25,6 +25,6 @@ list_signature('update-where', [LIST_T, TEST_T, fn_type([T], T)], LIST_T)
 @form('update-where')
 def eval_update_where(node, env, run):
     xs, p, f = [evaluate(a, env, run) for a in node.items[1:]]
-    chosen = [truth(call(p, [x], run, node), f'der Delegate von update-where in Zeile {node.line}') for x in elements(xs, node)]
+    chosen = [call(p, [x], run, node) for x in elements(xs, node)]
     return Items(call(f, [x], run, node) if c else x for x, c in zip(elements(xs, node), chosen))
 ```

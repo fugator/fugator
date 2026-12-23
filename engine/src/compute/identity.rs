@@ -47,7 +47,7 @@ impl Walk<'_, '_, '_> {
             .collect();
         let values = |lane: usize| -> Vec<Value> { args.iter().map(|of| of.value(lane)).collect() };
         // The number of the tick since the start of the island in this run (RAND-03).
-        let tick = self.turn.k;
+        let tick = self.turn.since;
         let mix = |hash: &mut Hash, lane: usize| {
             for of in &args {
                 match of.data.cases() {
@@ -78,7 +78,7 @@ impl Walk<'_, '_, '_> {
             }
             Maker::NewId => {
                 let site = self.call_site(at)?;
-                let made = || Some((site.clone(), tick));
+                let made = || Some((self.turn.run, site.clone(), tick));
                 Data::Id(each(&active, |lane| Id::new(made(), values(lane))))
             }
             Maker::IdOf => Data::Id(each(&active, |lane| Id::new(None, values(lane)))),

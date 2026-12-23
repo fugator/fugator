@@ -60,6 +60,19 @@ Welche Werte ein Pool trägt, sagt [[COLL-15]]: Werte fester Größe. Liefert de
 (for-each [p (append (pool Int :capacity 2 :domain :cpu) [1])] [p p])
 ```
 
+Auch in einem `fn`, dessen Sammlung erst der Aufruf bringt, gibt ein Körper vom Typ `Unit` kein Ergebnis ([[EFFECT-05]]):
+
+```fuga clean value=()
+(let [f (fn [xs] (for-each [x xs] (nothing)))]
+  (f [1]))
+```
+
+Die Elemente des Ergebnisses sind, was der Körper gibt, auch eine Zahl, deren Typ erst ihr Gebrauch festlegt ([[NUM-08]]):
+
+```fuga clean value=[3.5|3.5]
+(for-each [y (for-each [x [1 2]] 3)] (+ y 0.5))
+```
+
 ## Modell
 
 Über einen Pool trägt das Ergebnis die Werte des Körpers an den Plätzen der Elemente und behält Generationen und die Ordnung des Belegens.
@@ -104,8 +117,6 @@ def result_of(node, first, rows, results, run):
         return events_at(events_of(None), results, [first.at[row[0][0]] for row in rows])
     if not isinstance(first, Pool):
         return Items(results)
-    if '?' in run.types[written(node.path)]:
-        not_modelled('raster-signatures', f'das Ergebnis des for-each in Zeile {node.line} über einen Pool: der Typ seiner Elemente')
     places = list(first.places)
     for row, value in zip(rows, results):
         places[row[0][0]] = value

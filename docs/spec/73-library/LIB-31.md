@@ -90,6 +90,18 @@ Eine Zahl oder ein Vektor seiner Art kann neben `y` stehen, denn `y` kann eine K
   1)
 ```
 
+Dasselbe sagt der Prüfer, wo erst `if` den Typ von `r` festlegt. Ist `r` hier ein `Vec3`, hat `vec3` zu viele Komponenten, ist es ein `Float`, zu wenige; ohne Aufruf legt nichts ihn fest, und der Prüfer sagt nichts:
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@1
+(let [f (fn [r] (if true r (vec3 r 2.0)))]
+  (f 1.0))
+```
+
+```fuga clean value=1
+(let [f (fn [r] (if true r (vec3 r 2.0)))]
+  1)
+```
+
 ## Modell
 
 ```python
@@ -132,10 +144,7 @@ def built_type(head, whole, kind, n, args, node, t):
 @form('ivec3')
 def eval_build(node, env, run):
     head = node.items[0].text
-    values = library_values(head, node, env, run)
+    values = library_values(node, env, run)
     parts = [c for v in values for c in (components(v) or (v,))]
-    kind, n = COMPONENTWISE[BUILDS[head].name]
-    if len(parts) not in (1, n) or not all(is_int(c) if kind == INT else isinstance(c, float) for c in parts):
-        not_modelled('raster-signatures', f'{head} mit {" ".join(show_value(c) for c in parts)} in Zeile {node.line}')     # from p, whose type the checker does not know
-    return Vector(tuple(parts * n if len(parts) == 1 else parts))
+    return Vector(tuple(parts * COMPONENTWISE[BUILDS[head].name][1] if len(parts) == 1 else parts))
 ```

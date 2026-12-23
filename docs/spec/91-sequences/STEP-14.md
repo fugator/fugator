@@ -86,7 +86,7 @@ def answer(v, options):
     return v.payload[0] if isinstance(v, Case) and ':for' not in options else UNIT
 
 
-def came(v, node):
+def came(v):
     """Does c with this value end the waiting: is it true, or a (Some x)?"""
-    return v.name == 'Some' if isinstance(v, Case) else truth(v, f'{node.items[0].text} in Zeile {node.line}')
+    return v.name == 'Some' if isinstance(v, Case) else v
 ```

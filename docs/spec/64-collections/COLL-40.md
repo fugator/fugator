@@ -38,7 +38,7 @@ def eval_iterate_until(node, env, run):
     value, f, done = [evaluate(a, env, run) for a in call_parts(node)[0]]
     limit = bound(evaluate(call_parts(node)[1][':max'], env, run))
     for i in range(limit):
-        if truth(call(done, [value], run, node), f'die Bedingung von iterate-until in Zeile {node.line}'):
+        if call(done, [value], run, node):
             return value
         value = call(f, [value, i], run, node)
     return value
