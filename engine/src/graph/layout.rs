@@ -20,6 +20,8 @@ const ORDERINGS: usize = 12;
 const MOVES: usize = 24;
 /// How many of the moves at the end go around the long wires, which stay where they are then.
 const STRAIGHTENINGS: usize = 6;
+/// How often what no wire joins is moved together at most.
+const TOGETHER: usize = 8;
 /// The weight of a place that stays.
 const STAYS: f64 = 1e6;
 
@@ -261,7 +263,8 @@ impl Layout {
             let kind = graph.nodes[k].kind;
             let is_a_card = kind == Kind::Card;
             let before = std::mem::replace(&mut last, kind);
-            let changes = [kind, before].contains(&Kind::Divider) || is_a_card != (before == Kind::Card);
+            let changes =
+                [kind, before].contains(&Kind::Divider) || is_a_card != (before == Kind::Card);
             if x > 0.0 && (changes || x + width > room) {
                 let below = if is_a_card && !changes { CARDS } else { SHEET };
                 (x, y, high) = (0.0, y + high + below, 0.0);
@@ -282,7 +285,9 @@ impl Layout {
 
 impl Inside {
     fn of(graph: &Graph, region: usize, wires: &[usize], boxes: &[Box], face: &Face) -> Inside {
-        let ends = wires.iter().any(|&w| graph.wires[w].to == End::Output(region));
+        let ends = wires
+            .iter()
+            .any(|&w| graph.wires[w].to == End::Output(region));
         let mut rows = Rows::new(graph, region, ends, boxes, face);
         rows.wire(graph, region, wires, (boxes, face));
         rows.lead_back(graph);
@@ -536,11 +541,15 @@ impl Rows {
     /// down to the row above the one they leave it for.
     fn bend(&mut self) {
         let mut lowest: Vec<usize> = self.row.clone();
-        for edge in self.edges.iter().filter(|e| !e.back) {
-            lowest[edge.from] = lowest[edge.from].max(self.row[edge.to]);
+        let mut begins = vec![None; self.items.len()];
+        for edge in self.edges.iter().rev() {
+            begins[edge.from] = Some(edge.from_x);
+            if !edge.back {
+                lowest[edge.from] = lowest[edge.from].max(self.row[edge.to]);
+            }
         }
         for from in 0..self.items.len() {
-            let Some(from_x) = self.edges.iter().find(|e| e.from == from).map(|e| e.from_x) else {
+            let Some(from_x) = begins[from] else {
                 continue;
             };
             let mut way = Vec::new();
@@ -793,13 +802,13 @@ impl Rows {
             let of_it = (0..count).filter(|&k| group[k] == g);
             of_it.map(|k| x[k]).fold(f64::INFINITY, f64::min)
         };
+        self.to_the_edge();
         let mut groups: Vec<usize> = (0..count).filter(|&k| group[k] == k).collect();
         groups.sort_by(|&a, &b| far(&self.x, a).total_cmp(&far(&self.x, b)));
-        for turn in 0..groups.len().min(8) {
+        for _ in 0..groups.len().min(TOGETHER) {
             let mut moved = false;
             for &g in &groups {
                 let mut free = far(&self.x, g);
-                // At first the leftmost of all goes to the left edge, and the others by it.
                 for row in &self.rows {
                     for pair in row.windows(2) {
                         if group[pair[1]] == g && group[pair[0]] != g {
@@ -808,7 +817,7 @@ impl Rows {
                         }
                     }
                 }
-                if free.abs() > 0.01 && (free > 0.0 || turn == 0) {
+                if free > 0.01 {
                     moved = true;
                     for k in (0..count).filter(|&k| group[k] == g) {
                         self.x[k] -= free;
@@ -819,6 +828,10 @@ impl Rows {
                 break;
             }
         }
+    }
+
+    /// Moves all so far that the leftmost lies at the left edge.
+    fn to_the_edge(&mut self) {
         let least = self.x.iter().copied().fold(f64::INFINITY, f64::min);
         for x in &mut self.x {
             *x -= least;

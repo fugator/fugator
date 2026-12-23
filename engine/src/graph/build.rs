@@ -513,9 +513,10 @@ impl<'t, 'a> Builder<'t, 'a> {
             let Some(&(end, carries)) = self.bound.get(&waiting.binder) else {
                 // Nothing gives the name a value, as in `(let [a] a)`: it stands as its text.
                 if let End::Input(node, k) = waiting.to {
-                    let input = &mut self.graph.nodes[node].inputs[k];
+                    let node = &mut self.graph.nodes[node];
+                    let input = &mut node.inputs[k];
                     input.of = Entry::Value;
-                    if self.graph.nodes[node].kind != Kind::Before {
+                    if node.kind != Kind::Before {
                         input.written.insert_str(0, name);
                     }
                 }

@@ -69,7 +69,11 @@ fn draw(out: &mut String, graph: &Graph, layout: &Layout, top: usize) {
                     Carries::Before => "w before",
                     Carries::Function => "w function",
                 };
-                let _ = write!(out, "<path class=\"{class}\" id=\"w{k}\" d=\"{}\"/>", way(path));
+                let _ = write!(
+                    out,
+                    "<path class=\"{class}\" id=\"w{k}\" d=\"{}\"/>",
+                    way(path)
+                );
             }
         }
         todo.push((node, true));
