@@ -216,8 +216,9 @@ def declare_types(t):
 
 
 def contained(node, found):
-    """The records and enums a written type holds other than in a List: itself, or in a type of the library such as Option."""
-    if is_call(node) and node.items[0].text in WITH_ONE_TYPE and node.items[0].text != 'List':
+    """The records and enums a written type holds other than in a List: itself, or in a type of the library such as
+    Option, a Pair or a Map."""
+    if is_call(node) and node.items[0].text in (*WITH_ONE_TYPE, *WITH_TWO_TYPES) and node.items[0].text != 'List':
         return {c for x in node.items[1:] for c in contained(x, found)}
     return {node.text} if is_name(node) and (node.text in found.records or node.text in found.enums) else set()
 
@@ -544,9 +545,28 @@ def define_types(trees, env):
 
 DEFINED.append(define_types)
 FIELDS.append(lambda value, name: dict(value.fields)[name] if isinstance(value, Record) else None)
+
+
+@dataclass(frozen=True)
+class PairValue:
+    """The value of a pair: its two parts (DATA-02)."""
+    first: object
+    second: object
+
+    def __str__(self):
+        return f'(pair {show_value(self.first)} {show_value(self.second)})'
+
+
+@dataclass(frozen=True)
+class MapValue:
+    """The value of a map: its entries, each (key, value), in the order in which the keys came first (DATA-14)."""
+    entries: tuple
+
+    def __str__(self):
+        return '{' + ' '.join(f'{show_value(k)} {show_value(v)}' for k, v in self.entries) + '}'
 ```
 
-So zeigen sich die Werte:
+`PairValue` und `MapValue` sind die Werte eines Paars und einer Map; ihre Regeln stehen in [[85-data]], ihre Klassen hier, weil auch die Kapitel dazwischen Paare rechnen. So zeigen sich die Werte:
 
 ```pycon
 >>> str(Record('Dot', (('id', 1), ('x', 0.5))))
@@ -555,6 +575,8 @@ So zeigen sich die Werte:
 '(Kreis 2.0)'
 >>> str(Case('Punkt', ()))
 '(Punkt)'
+>>> str(PairValue('a', 1)), str(MapValue((('a', 1), ('b', 2))))
+('(pair "a" 1)', '{"a" 1 "b" 2}')
 ```
 
 ## Deklarationen

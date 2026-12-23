@@ -82,6 +82,12 @@ Den Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet
 
 ![[TIME-11]]
 
+Ebenso wird die Zahl hinter `:max-dt` am Kopf einer Island zu einer Zeit ([[ISLAND-40]]):
+
+```python
+SPAN_OF.append(lambda x: duration_of_int(x) if is_int(x) else duration_of_float(x))
+```
+
 ## `cycle`
 
 ![[TIME-12]]
