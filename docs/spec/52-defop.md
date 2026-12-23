@@ -478,7 +478,7 @@ def gives_back(path, facts):
 GIVES_BACK.append(gives_back)
 
 
-def called_elsewhere(param, facts, between, away=False, seen=()):
+def called_elsewhere(param, facts, between, away, seen=()):
     """The way on which this parameter is called in another context than the body it belongs to, through the names a let
     binds to it and the defops and the fns it is passed on to, as a text; None if there is none. An operator of the
     library, or what else gets it, counts as calling it there (FN-23), but what only gives it back calls it nowhere.
