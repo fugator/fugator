@@ -210,6 +210,22 @@ Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch d
   (generate (rel 1.0) (fn [p] (if (gleich s s) 1.0 2.0))))
 ```
 
+`<` und `hash` lesen ebenso jedes Feld, wo `derive` sie schreibt ([[IFACE-07]]):
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defrecord Lampe (name String) (hell Float))
+(derive Ord Lampe)
+(let [l (Lampe :name "a" :hell 0.5)]
+  (generate (rel 1.0) (fn [p] (if (< l l) 1.0 2.0))))
+```
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defrecord Lampe (name String) (hell Float))
+(derive Hash Lampe)
+(let [l (Lampe :name "a" :hell 0.5)]
+  (generate (rel 1.0) (fn [p] (hash-float l))))
+```
+
 Mit einem Wert zu viel oder zwei verschiedenen Typen vergleicht er nichts ([[FIND-16]]), und eine Funktion trägt nicht, was sie nimmt oder gibt; dort bleibt der andere Fehler allein:
 
 ```fuga finding=E-AUFRUF-01@2 size=2x1

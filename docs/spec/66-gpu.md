@@ -197,20 +197,22 @@ def carries(typ, wanted, t, met=()):
     return any(resolved(part) == wanted or carries(part, wanted, t, (*met, typ)) for part in parts)
 
 
-def compared_values(whole, node, t):
-    """Notes each place that compares two values, with their type; whether they have = the others in EQUALITY say."""
-    t.facts.note('compared', (node, whole))
+def read_whole(whole, node, t):
+    """Notes each place that compares, orders or hashes a value of this type, field by field (IFACE-07); whether the type
+    has the interface, the others in HAS say."""
+    t.facts.note('read-whole', (node, whole))
 
 
-EQUALITY.insert(0, compared_values)
+for interface in ('Eq', 'Ord', 'Hash'):
+    HAS[interface].insert(0, read_whole)
 
 
 def met_on_the_gpu(wanted, facts):
-    """The lines at which a GPU body has a value of the wanted type: as the value of an expression, or where it compares
-    two values that carry one. That finding stands where the comparison begins (FIND-07)."""
+    """The lines at which a GPU body has a value of the wanted type: as the value of an expression, or where it compares,
+    orders or hashes values that carry one. That finding stands where the comparison begins (FIND-07)."""
     t = typing(facts)
     nodes = [node for node in (node_at(facts, path) for path in t.types) if final_type(node, t) == wanted]
-    nodes += [node for node, whole in facts.notes.get('compared', []) if carries(whole, wanted, t)]
+    nodes += [node for node, whole in facts.notes.get('read-whole', []) if carries(whole, wanted, t)]
     return sorted({line for node in nodes for line in reported(node, gpu_bodies(facts))})
 
 
