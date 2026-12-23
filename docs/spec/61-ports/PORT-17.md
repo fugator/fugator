@@ -275,27 +275,26 @@ def own_port_type(node, got, t):
     """A send to an own output of an island: its value has the type of one value of the port."""
     entry = next((own_output(head, node.items[3].text) for n, head in t.facts.notes.get('own-sends', []) if n is node), None)
     if entry is not None:
-        port_expect(value_type(entry, t), got, node.items[1], node.line, f'was die Island an {entry.name.text} sendet', t)
+        port_expect(value_type(entry, t), got, node.items[1], f'was die Island an {entry.name.text} sendet', t)
 
 
-def init_type(entry, init, line, what, t):
+def init_type(entry, init, what, t):
     """An :init has the type of its port; at events none stands (PORT-21), and its type says nothing more."""
     got = type_of(init, t)
     if not is_events(entry):
-        port_expect(port_type(entry, t), got, init, line, what, t)
+        port_expect(port_type(entry, t), got, init, what, t)
 
 
-def port_expect(want, got, value, line, what, t):
+def port_expect(want, got, value, what, t):
     """A value at a port has the type of the port. Whether a number without a point is a Float there (NUM-08) or a type
     error, NR-136 asks; a number that is a Float by its other uses is none of these, so the uses of all names meet first."""
-    line = value.line if is_name(value) else line
 
     def check():
         if number_meets_float(want, got, t):
-            leave_open(t.facts, 'NR-136', f'{what} in Zeile {line} ist eine Zahl ohne Punkt an einem Port vom Typ Float')
+            leave_open(t.facts, 'NR-136', f'{what} in Zeile {t.origin(value).line} ist eine Zahl ohne Punkt an einem Port vom Typ Float')
             t.asked.update(open_vars(seen(got, t)))
             waiting(t)
-        t.expect(want, got, line, what)
+        t.expect(want, got, value, what)
     t.at_end.append(check)
 
 
@@ -314,7 +313,7 @@ def type_entries(t):
         for e in entries(island_head(node), ':out'):
             port_type(e, t)
             if e.get(':init') is not None:
-                init_type(e, e.get(':init'), e.get(':init').line, f'das :init von {e.name.text}', t)
+                init_type(e, e.get(':init'), f'das :init von {e.name.text}', t)
     for b, e in t.facts.notes.get('inputs', []):
         entry = input_port(island_head(tree_at(t.facts, b.place)), e, t)
         if entry is None:
@@ -330,7 +329,7 @@ def type_entries(t):
             continue
         t.own[b] = read_type(entry, e.options, t)
         if e.get(':init') is not None:
-            init_type(entry, e.get(':init'), e.get(':init').line, f'das :init von {e.name.text}', t)
+            init_type(entry, e.get(':init'), f'das :init von {e.name.text}', t)
 
 
 def input_port(head, e, t):

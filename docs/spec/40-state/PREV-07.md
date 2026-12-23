@@ -31,3 +31,11 @@ Mit `0` und ganzen Zahlen bleibt sie ein `Int`:
 (let [n (+ (prev n 0) 1)]
   n)
 ```
+
+Auch was ein `prev` in die Zelle schreibt, bestimmt ihren Typ nicht. Der Startwert `(f 1)` ist ein `Int`, und `f` passt nicht in die Zelle ([[PREV-12]]). Was `every-when` gibt, ist ein `Int` und keine Funktion ([[FN-29]]):
+
+```fuga finding=E-TYP-05@3
+(let [f (fn [x] x)]
+  (every-when true
+    (prev f (f 1))))
+```

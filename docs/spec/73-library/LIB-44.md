@@ -120,7 +120,7 @@ def type_none(node, t):
     if args:
         t.report('E-AUFRUF-02', node.line, 'None hat 0 Teile im Payload, nach Position')
         t.give_up(*args)
-    return option(t.var(node.line))
+    return option(t.var(node.line, left='empty'))
 
 
 @form('Some')
