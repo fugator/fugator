@@ -251,7 +251,7 @@ Außerhalb von Obsidian gibt `python model/spec.py register` dieselbe Liste aus.
 12. Was nur ein Werkzeug liest, trägt keine eigenen Regeln: `CLAUDE.md` besteht aus der einen Zeile, die `AGENTS.md` einbindet; jede Datei unter `.claude/agents/` nennt ein bekanntes Modell und nur Skills, die es gibt, und steht in `AGENTS.md`; eine zweite Kopie der Skills weicht nicht ab.
 13. Was von anderen stammt, ist unverändert: Jede Datei eines übernommenen Skills hat die Prüfsumme, die `.claude/skills/vendored.json` nennt, keine fehlt und keine ist dazugekommen, und `THIRD-PARTY.md` nennt Quelle, Stand und Lizenz.
 
-Was die Treiber auf die Kerne verteilen, also die kleinen Programme, lässt sich auch auf mehrere Rechner verteilen: `python model/spec.py share K/N` rechnet den K-ten von N Teilen und schreibt ihn auf die Standardausgabe, und `check` nimmt die N Dateien mit je einem `--share` und meldet dasselbe wie allein. So rechnet GitHub.
+Was die Treiber auf die Kerne verteilen, also die kleinen Programme, lässt sich auch auf mehrere Rechner verteilen: `python model/spec.py share K/N` rechnet den K-ten von N Teilen und schreibt ihn auf die Standardausgabe, und `check` nimmt die N Dateien mit je einem `--share` und meldet dasselbe wie allein. So rechnet GitHub ([[ADR-0142]]).
 
 `python model/mutation.py` (Minuten): ändert am Modell jeweils eine Kleinigkeit und sieht nach, ob ein Beispiel es bemerkt.
 
