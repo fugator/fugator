@@ -72,7 +72,7 @@ fn places(tree: &Tree<'_>, scoped: &Scoped) -> Places {
         }
     }
     for (binding, of) in scoped.bindings.iter().enumerate() {
-        out.bound[of.reads].push(binding);
+        out.bound[scoped.value_of(binding).unwrap_or(of.reads)].push(binding);
     }
     let through_prev: HashSet<usize> = scoped
         .roles
@@ -228,7 +228,8 @@ struct Flow<'s> {
     scoped: &'s Scoped,
     parent: Vec<Option<usize>>,
     /// For each node the innermost body around it that is a context for `(entered?)`: a branch
-    /// of an `if`, an expression of the body of an `every-when` or `reset-when` (FN-18).
+    /// of an `if`, an expression of the body of a `for-each`, `every-when` or `reset-when`
+    /// (FN-18).
     context: Vec<Option<usize>>,
     /// For each binding the leaves of its uses.
     uses: Vec<Vec<usize>>,
@@ -372,15 +373,16 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) -> HashSet<usi
         let named = |k: usize| matches!(scoped.roles[k], Role::Bare { .. }) && reads[k];
         if let Item::Seq { children, .. } = &nodes[id].item {
             // What stands in a branch is read there, also behind a `fn` in the branch.
-            let branches = match scoped.roles[id] {
+            let branches = match &scoped.roles[id] {
                 Role::If {
                     then, otherwise, ..
-                } => Some([then, otherwise]),
-                _ => None,
+                } => vec![*then, *otherwise],
+                Role::ForEach { body, .. } => body.clone(),
+                _ => Vec::new(),
             };
             let here = || {
                 let all = children.iter().copied();
-                all.filter(|k| !branches.is_some_and(|b| b.contains(k)))
+                all.filter(|k| !branches.contains(k))
             };
             let held = here().any(named);
             let read = here().any(|k| reads[k] && !named(k));
@@ -394,7 +396,10 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) -> HashSet<usi
         }
         any |= matches!(
             scoped.roles[id],
-            Role::If { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. }
+            Role::If { .. }
+                | Role::ForEach { .. }
+                | Role::ResetWhen { .. }
+                | Role::EveryWhen { .. }
         );
     }
     // Whether a function called in a branch of a `match` is called in another context, the rules on
@@ -443,7 +448,9 @@ pub(crate) fn add_elsewhere(tree: &Tree<'_>, scoped: &mut Scoped) -> HashSet<usi
                 flow.context[*then] = Some(*then);
                 flow.context[*otherwise] = Some(*otherwise);
             }
-            Role::ResetWhen { body, .. } | Role::EveryWhen { body, .. } => {
+            Role::ResetWhen { body, .. }
+            | Role::EveryWhen { body, .. }
+            | Role::ForEach { body, .. } => {
                 for &k in body {
                     flow.context[k] = Some(k);
                 }

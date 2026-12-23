@@ -228,6 +228,30 @@ fn no_depth_aborts_the_engine() {
     }
 }
 
+/// TYPE-11, ADR-0053 sentence 5: a list can hold values of the type that holds the list, so a value
+/// can be as deep as a program has steps; it ends in an answer.
+#[test]
+fn no_depth_of_lists_in_records_aborts_the_engine() {
+    let types = "(defenum T (Leaf) (Node (List T)))\n(defrecord P (a Int) (l (List P)))\n";
+    for steps in [10, 1000, 200_000] {
+        for made in [
+            format!("(iterate (Leaf) {steps} (fn [t i] (Node [t])))"),
+            format!("(iterate (Leaf) {steps} (fn [t i] (Node [t t])))"),
+            format!("(iterate (P :a 1 :l []) {steps} (fn [p i] (P :a i :l [p p])))"),
+            format!("(iterate (P :a 1 :l []) {steps} (fn [p i] (with p :l [p])))"),
+        ] {
+            for main in [
+                made.clone(),
+                format!("(let [v {made}] (prev v v))"),
+                format!("(for-each [x [1 2]] {made})"),
+            ] {
+                // The outcome counts only as one: the engine did not abort.
+                answer(&format!("{types}{main}"));
+            }
+        }
+    }
+}
+
 /// ADR-0053 sentence 5: a short program can make values that are together larger than any memory,
 /// and compare them for hours; it ends in an answer.
 #[test]

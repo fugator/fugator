@@ -2,6 +2,8 @@
 //! with cells of its own (DEFOP-03). The call of a method computes the body that the instance for
 //! its type gives it (IFACE-11).
 
+use std::rc::Rc;
+
 use super::cells::Key;
 use super::instances::{Callee, Types};
 use super::{Task, Walk};
@@ -36,16 +38,18 @@ impl Walk<'_, '_, '_> {
     /// The type that this one is in this instance: a type variable stands for what the call of the
     /// operator around it fixed.
     fn stands_for(&self, mut instance: usize, of: &Declared) -> Declared {
-        let Declared::Variable(variable) = of else {
-            return of.clone();
+        let variable = match of {
+            Declared::Variable(variable) => variable,
+            Declared::List(of) => return Declared::List(Rc::new(self.stands_for(instance, of))),
+            _ => return of.clone(),
         };
         loop {
             let frame = &self.frames[&instance];
-            if let Some(of) = frame.types.get(*variable) {
+            if let Some(of) = frame.types().get(*variable) {
                 return of.clone();
             }
-            match frame.around {
-                Some(around) => instance = around,
+            match frame.around() {
+                Some(&(around, _)) => instance = around,
                 None => return Declared::Untyped,
             }
         }
@@ -61,21 +65,23 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<bool, &'static str> {
         let (instance, id) = at;
-        let missing = |k: usize| !self.scoped.is_default(k) && self.column((instance, k)).is_none();
+        let missing = |k: usize| !self.scoped.is_default(k) && !self.has((instance, k), active);
         if args.iter().any(|&k| missing(k)) {
             return Ok(false);
         }
         let (branch, reader) = self.context(instance, branch, reader);
-        let (node, types) = self.operator_at(at, defop)?;
+        let (base, types) = self.operator_at(at, defop)?;
         let callee = Callee {
-            node,
+            base,
             types,
+            stateless: false,
             around: None,
             branch,
             reader,
             slower: self.slower(instance, id),
         };
-        self.begin_instance(at, callee, args, active)?;
+        let given = self.given(instance, args, active);
+        self.enter(at, callee, given, active)?;
         Ok(true)
     }
 

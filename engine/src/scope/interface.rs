@@ -475,6 +475,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.find_equalities();
         for (top, of) in std::mem::take(&mut self.derives) {
             match self.out.has_equality(&of) {
+                // Whether an enum has `=` where a payload of it is no type, no rule says.
+                Equality::Unknown if matches!(of, Declared::Named(_)) => {
+                    self.unstated(RECORD_FINDINGS);
+                }
                 // The type has its finding (TYPE-09).
                 Equality::Unknown => {}
                 Equality::Has => {
@@ -482,7 +486,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.out.findings.push(finding("E-TYP-14", line));
                 }
                 // An enum one of whose payloads has no `=`, or a function.
-                Equality::Lacks => {
+                Equality::Lacks | Equality::OfTheLibrary => {
                     self.out.unread.insert(top);
                     self.unread.insert(top, Header::Lacks(LIBRARY));
                 }
@@ -492,10 +496,16 @@ impl<'t, 'a> Walk<'t, 'a> {
             let Some(top) = self.out.types[of].derived else {
                 continue;
             };
-            let lacks = |held: &Declared| self.out.has_equality(held) == Equality::Lacks;
-            if self.out.types[of].held().any(lacks) {
+            let is = |equality| {
+                let mut held = self.out.types[of].held();
+                held.any(|held| self.out.has_equality(held) == equality)
+            };
+            let (lacks, library) = (is(Equality::Lacks), is(Equality::OfTheLibrary));
+            if lacks {
                 let line = self.line(top);
                 self.out.findings.push(finding("E-TYP-12", line));
+            } else if library {
+                self.open(LIBRARY);
             }
         }
     }
@@ -551,6 +561,7 @@ impl Declared {
     pub(crate) fn holds(&self, variable: usize) -> bool {
         match self {
             Declared::Variable(v) => *v == variable,
+            Declared::List(of) => of.holds(variable),
             Declared::Function(parts) => {
                 let mut parts = parts.0.iter().chain([&parts.1]);
                 parts.any(|part| part.holds(variable))
@@ -559,10 +570,20 @@ impl Declared {
         }
     }
 
+    /// What lies in a list of lists in the end; of another type, itself.
+    pub(crate) fn innermost(&self) -> &Declared {
+        let mut at = self;
+        while let Declared::List(of) = at {
+            at = of;
+        }
+        at
+    }
+
     /// The type with this one for a type variable.
     fn with(&self, variable: usize, of: &Declared) -> Declared {
         match self {
             Declared::Variable(v) if *v == variable => of.clone(),
+            Declared::List(element) => Declared::List(Rc::new(element.with(variable, of))),
             Declared::Function(parts) => {
                 let params = parts.0.iter().map(|part| part.with(variable, of));
                 let result = parts.1.with(variable, of);

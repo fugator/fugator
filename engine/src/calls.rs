@@ -255,6 +255,7 @@ impl<'s> Program<'s> {
         let (params, calls) = match &self.scoped.roles[form] {
             Role::Fn { params, .. } => (params, self.calls.get(&form)),
             Role::Defop(defop) => (&self.scoped.defops[*defop].params, self.called.get(*defop)),
+            Role::ForEach { .. } => return self.scoped.value_of(binding).into_iter().collect(),
             _ => return vec![leaf],
         };
         let Some(k) = params.iter().position(|&p| p == leaf) else {
@@ -286,6 +287,11 @@ impl<'s> Program<'s> {
                     then, otherwise, ..
                 } = self.scoped.roles[up]
                     && (at == then || at == otherwise)
+                {
+                    return true;
+                }
+                if let Role::ForEach { body, .. } = &self.scoped.roles[up]
+                    && body.contains(&at)
                 {
                     return true;
                 }

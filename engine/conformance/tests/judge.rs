@@ -51,6 +51,13 @@ const VALUES: &[&str] = &[
     "tick-dt",
     "(seconds -2.5)",
     "(id-of 1)",
+    "(let [x (+ (prev x 0.5) 1)] [0.1 x -0.0])",
+    "[(list Int) [7] [1 2]]",
+    "[\"7.0|\" \"]\"]",
+    "(defrecord P (a (List Int)))\n[(P :a [1 2]) (P :a (list Int))]",
+    "(append (pool Float :domain :cpu :capacity 4) [0.1 7])",
+    "(filter (pool Int :domain :cpu :capacity 3 :init (fn [i] i)) (fn [x] (not (= x 1))))",
+    "(defrecord P (a Int))\n(pool P :domain :cpu :capacity 2 :init (fn [i] (P :a i)))",
     "(defisland a :tick 240 :out [(e (Events Float))]\n  (let [c (+ (prev c 0.0) 0.1)] (send c -> e)))\n(port a e)",
     "(defisland a :tick 120 :out [(e (Events String))] (send \"7.0|\" -> e))\n(port a e)",
 ];
@@ -159,11 +166,13 @@ fn shown(value: &Option<Value>) -> String {
             let payload: String = payload.iter().map(|v| format!(" {}", one(v))).collect();
             format!("({name}{payload})")
         }
+        Some(Value::List(values)) => in_a_row(values.iter().map(one).collect()),
+        Some(Value::Pool(places)) => in_places(places.iter().map(place).collect()),
         Some(Value::Unit) => "()".to_string(),
         Some(Value::ShowTime(units)) => format!("(ShowTime {units})"),
         Some(Value::Duration(units)) => format!("(Duration {units})"),
         Some(Value::Id(_)) => "Id".to_string(),
-        Some(Value::Events(values)) => events(values.iter().map(one).collect()),
+        Some(Value::Events(values)) => in_a_row(values.iter().map(one).collect()),
     }
 }
 
@@ -172,9 +181,19 @@ fn one(value: &Value) -> String {
     shown(&Some(value.clone()))
 }
 
-/// Events as `model.py` writes them, from the texts of their values.
-fn events(shown: Vec<String>) -> String {
+/// The text of a place of a pool, which can be empty.
+fn place(value: &Option<Value>) -> String {
+    value.as_ref().map_or("_".to_string(), one)
+}
+
+/// A list or events as `model.py` writes them, from the texts of their values.
+fn in_a_row(shown: Vec<String>) -> String {
     format!("[{}]", shown.join("|"))
+}
+
+/// A pool as `model.py` writes it, from the texts of its places.
+fn in_places(shown: Vec<String>) -> String {
+    format!("<{}>", shown.join("|"))
 }
 
 /// The whole made of these values, each time with one of them changed to a text of another.
@@ -183,12 +202,29 @@ fn with_another_part(values: &[Value], whole: impl Fn(&[String]) -> String) -> V
     let mut wrong = Vec::new();
     for (k, value) in values.iter().enumerate() {
         for other in others(&Some(value.clone())) {
-            let mut texts = texts.clone();
-            texts[k] = other;
-            wrong.push(whole(&texts));
+            wrong.push(whole(&with(&texts, k, &other)));
         }
     }
     wrong
+}
+
+/// The texts with another one at `k`.
+fn with(texts: &[String], k: usize, other: &str) -> Vec<String> {
+    let mut texts = texts.to_vec();
+    texts[k] = other.to_string();
+    texts
+}
+
+/// The texts of a list, of events or of the places of a pool, wrong in their number, in their order
+/// or without what holds them together.
+fn another_row(texts: &[String], whole: impl Fn(Vec<String>) -> String) -> Vec<String> {
+    vec![
+        whole([texts, &["0".to_string()]].concat()),
+        whole(texts.iter().skip(1).cloned().collect()),
+        whole(texts.iter().rev().cloned().collect()),
+        texts.join("|"),
+        "None".to_string(),
+    ]
 }
 
 /// Texts that show another value, each as near to this one as its kind has one.
@@ -251,6 +287,21 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.push(name.clone());
             others
         }
+        Some(Value::Pool(places)) => {
+            let texts: Vec<String> = places.iter().map(place).collect();
+            let mut wrong = another_row(&texts, in_places);
+            // As a list; with a place empty that is not, or the other way round; and with another
+            // value in it.
+            wrong.push(in_a_row(texts.clone()));
+            for (k, place) in places.iter().enumerate() {
+                let other = if place.is_some() { "_" } else { "0" };
+                wrong.push(in_places(with(&texts, k, other)));
+                if place.is_some() {
+                    wrong.extend(others(place).iter().map(|o| in_places(with(&texts, k, o))));
+                }
+            }
+            wrong
+        }
         Some(Value::Unit) => vec![
             "None".to_string(),
             String::new(),
@@ -272,18 +323,10 @@ fn others(value: &Option<Value>) -> Vec<String> {
             units.to_string(),
         ],
         Some(Value::Id(_)) => vec!["Id2".to_string(), "()".to_string(), json("Id")],
-        Some(Value::Events(values)) => {
+        Some(Value::List(values) | Value::Events(values)) => {
             let texts: Vec<String> = values.iter().map(one).collect();
-            // One event more, one less, the other way round, not as events, and another one among
-            // them.
-            let mut others = vec![
-                events([&texts[..], &["0".to_string()]].concat()),
-                events(texts.iter().skip(1).cloned().collect()),
-                events(texts.iter().rev().cloned().collect()),
-                texts.join("|"),
-                "None".to_string(),
-            ];
-            others.extend(with_another_part(values, |texts| events(texts.to_vec())));
+            let mut others = another_row(&texts, in_a_row);
+            others.extend(with_another_part(values, |texts| in_a_row(texts.to_vec())));
             others
         }
     };

@@ -5,7 +5,8 @@
 //! and its number literals stay as they are beside it. So the engine checks such a program twice
 //! ([`check`]): once as the model does, and that gives the findings; then with the types of the
 //! ports. Where the second one finds more or another type for a number, the model is not
-//! determined, and the engine stops.
+//! determined, and the engine stops. So it does beside a `send` alone where the first check leaves
+//! out the type of a call (`hidden.rs`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,10 +15,9 @@ use super::types::{Number, Type};
 use super::{Checked, Checker, Given, Node, UNSEEN, check_with};
 use crate::Finding;
 use crate::effect::Goal;
-use crate::part;
 use crate::port::{Element, Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
-use crate::scope::{Declared, MATCH_ENTRY, RECORD_FINDINGS, Role, Scoped};
+use crate::scope::{COLLECTION_FINDINGS, Declared, MATCH_ENTRY, RECORD_FINDINGS, Role, Scoped};
 
 /// How often the checker looks for the types of the outputs of `main`: one of them can have the type
 /// of what `main` reads from another.
@@ -88,7 +88,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     let stops = first.unstated.is_some()
         || first.open.is_some()
         || first.findings.iter().any(Finding::is_error);
-    if outside.reads.is_empty() || stops {
+    if outside.reads.is_empty() && !first.hides || stops {
         first.elements = elements;
         return first;
     }
@@ -175,7 +175,7 @@ impl Checker<'_, '_> {
         match self.now(of.given) {
             Given::Typed(Type::Events(_)) => {}
             Given::Spoiled(None) if self.ports.is_none() => {}
-            _ => self.unstated(part::COLLECTIONS),
+            _ => self.unstated(COLLECTION_FINDINGS),
         }
         let mut node = self.declared(&Declared::Int);
         node.take(of);
@@ -199,14 +199,14 @@ impl Checker<'_, '_> {
         let outputs = scoped.outside.outputs.iter();
         sends
             .chain(outputs.filter_map(|output| output.first))
-            .map(|value| (value, self.element(value, &beside)))
+            .map(|value| (value, self.element_sent(value, &beside)))
             .collect()
     }
 
     /// The type of a message. Of a number written without a point the model does not see it where
     /// that meets a type it does not know (NUM-08): the groups `beside`. It does see what a
     /// definition or `count` names, whatever a call gets.
-    fn element(&mut self, value: usize, beside: &HashSet<usize>) -> (Element, bool) {
+    fn element_sent(&mut self, value: usize, beside: &HashSet<usize>) -> (Element, bool) {
         let of = self.known[value];
         let given = match (self.now(of.given), &self.scoped.roles[value]) {
             (Given::Spoiled(Some(named)), Role::Call { .. }) => Given::Typed(named),

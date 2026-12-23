@@ -11,9 +11,10 @@
 
 use super::{Context, Role, Scoped, Step, Walk, finding};
 use crate::check::LINE_OF_A_FINDING;
+use crate::collection::Operation;
 use crate::effect::{Goal, SIGNATURES, head_of};
 use crate::leaf::{self, Initial, Kind};
-use crate::part;
+use crate::part::{self, FAULT};
 use crate::read::{Item, Tree};
 
 /// The box of the model at what `show` and `system` take as a message.
@@ -234,10 +235,11 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         let defop = &scoped.defops[after.checked_sub(1)?];
         (node < scoped.ends[defop.node]).then_some(defop)
     };
+    let delegates = scoped.nodes_in_delegates(Operation::delegates);
     let codes = |place: &Place| {
         let defop = defop_of(place.node);
         [
-            ("E-REIN-02", place.in_fn),
+            ("E-REIN-02", place.in_fn || delegates[place.node]),
             ("E-REIN-05", place.in_start),
             ("E-REIN-06", defop.is_some_and(|d| d.pure)),
             ("E-REKURSION-01", defop.is_some_and(|d| d.circle.is_some())),
@@ -288,8 +290,44 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     if impure {
         scoped.open.get_or_insert(PURITY);
     }
+    // COLL-30 names the delegate of `filter`, too. The model takes there only a `fn` for one.
+    let filters = scoped.nodes_in_delegates(|of| match of {
+        Operation::Filter => &[1],
+        _ => &[],
+    });
+    let mut places = scoped.effects.whens.iter().chain(&scoped.effects.acts);
+    if places.any(|place| filters[place.node] && !place.in_fn && !delegates[place.node]) {
+        scoped.unstated.get_or_insert(FAULT);
+    }
     // Each place has its own finding.
     scoped.repeated.append(&mut found);
+}
+
+impl Scoped {
+    /// For each node whether it lies in a delegate, also in one that is no `fn` (COLL-30): in the
+    /// arguments of an operation that this says, and at the `:init` of a pool.
+    fn nodes_in_delegates(&self, delegates: fn(Operation) -> &'static [usize]) -> Vec<bool> {
+        let mut inside = vec![false; self.roles.len()];
+        for role in &self.roles {
+            let delegates = match role {
+                Role::Operation { of, args, .. } => {
+                    let numbers = delegates(*of).iter();
+                    numbers.filter_map(|&k| args.get(k).copied()).collect()
+                }
+                Role::Pool {
+                    init: Some(init), ..
+                } => vec![*init],
+                _ => Vec::new(),
+            };
+            for delegate in delegates {
+                // One in another is in it already.
+                if !inside[delegate] {
+                    inside[delegate..self.ends[delegate]].fill(true);
+                }
+            }
+        }
+        inside
+    }
 }
 
 /// For each `defop`, whether its body holds one of these nodes, also through what it calls.

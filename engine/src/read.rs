@@ -192,11 +192,18 @@ impl<'a> Tree<'a> {
         self.bindable
     }
 
-    fn leaf(&self, node: usize) -> Option<&'a str> {
+    /// The text of a leaf.
+    pub(crate) fn leaf(&self, node: usize) -> Option<&'a str> {
         match self.nodes[node].item {
             Item::Leaf(text) => Some(text),
             Item::Seq { .. } => None,
         }
+    }
+
+    /// The leaf at the head of a call.
+    pub(crate) fn head(&self, node: usize) -> Option<&'a str> {
+        let children = self.entries(node, Bracket::Round)?;
+        self.leaf(*children.first()?)
     }
 
     fn entries(&self, node: usize, of: Bracket) -> Option<&[usize]> {

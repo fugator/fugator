@@ -18,19 +18,28 @@ impl Walk<'_, '_, '_> {
     ) -> Result<bool, &'static str> {
         let read = &self.scoped.outside.reads[read];
         let read = self.turn.read(self.tree, self.scoped, read, active)?;
-        self.read.insert(at, read);
+        match (self.read.get_mut(&at), read) {
+            (Some(held), Some(more)) => Column::keep(held, more),
+            (Some(_), None) => {}
+            (None, read) => {
+                self.read.insert(at, read);
+            }
+        }
         Ok(true)
     }
 
     /// The start value, where the tick reads that.
     pub(super) fn needs_of_read(&self, at: Key, read: usize, active: &[bool]) -> Vec<Task> {
-        match self.read[&at] {
-            Some(_) => Vec::new(),
-            None => vec![Task {
-                at: self.scoped.outside.reads[read].start(self.scoped, at.0),
-                active: active.to_vec(),
-            }],
+        if self.read[&at].is_some() {
+            return Vec::new();
         }
+        let start = self.scoped.outside.reads[read].start(self.scoped, at.0);
+        let active = match start.0 == at.0 {
+            true => active.to_vec(),
+            // The top level has one lane.
+            false => vec![true],
+        };
+        vec![Task { at: start, active }]
     }
 
     pub(super) fn compute_read(
@@ -44,11 +53,16 @@ impl Walk<'_, '_, '_> {
         let value = match &self.read[&at] {
             Some(value) => value.clone(),
             None => {
-                let start = self.column(read.start(self.scoped, instance));
-                let start = start.expect("computed before").clone();
+                let start = read.start(self.scoped, instance);
+                let of = self.computed(start);
+                let start = match start.0 == instance {
+                    true => of.clone(),
+                    false => of.over(&vec![0; active.len()]),
+                };
+                let start = Column { active, ..start };
                 let calls = self.calls_to(instance);
                 self.turn.begin(self.scoped, (calls, read), &start)?;
-                Column { active, ..start }
+                start
             }
         };
         // The cell of an input runs in every tick (PREV-03).
