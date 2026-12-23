@@ -20,11 +20,11 @@ Satz N41, aus N32 von [[ADR-0092]] ([[ADR-0094]], F6 ohne Karte). `:curve` und `
 '8x2[0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.9375;1.0;1.0;1.0;1.0;1.0;1.0;0.9375]'
 ```
 
-`:fragment` ist ein GPU-Slot; eine Liste, die er liest, hält an [[NR-54]] ([[GPU-41]]), und eine Kurve ist dort `E-GPU-03` ([[GPU-24]]):
+`:fragment` ist ein GPU-Slot; eine Liste, deren Länge nicht feststeht, ist dort `E-GPU-04` ([[GPU-41]]), und eine Kurve ist `E-GPU-03` ([[GPU-24]]):
 
-```fuga clean open=NR-54 size=2x2
+```fuga finding=E-GPU-04@3 size=2x2
 (defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
-(let [breiten [0.5 0.5]]
+(let [breiten (append [0.5] [0.5])]
   (draw-strokes (list Spur) :fragment (fn [f s] (rgb (fold 0.0 breiten (fn [a b] (+ a b))) 0.0 0.0))))
 ```
 

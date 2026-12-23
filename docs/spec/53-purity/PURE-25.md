@@ -37,20 +37,12 @@ Als Funktionswert:
 (r 2)
 ```
 
-In einem Kreis von Aufrufen. `(gerade 4)` ergibt true; das Modell rechnet aber nur vier Aufrufe tief und hält beim fünften an (Kasten `depth` in [[53-purity]], [[PURE-30]]):
-
-```fuga clean open=depth
-(defop gerade [(n Int)] -> Bool (if (< n 1) true (ungerade (- n 1))))
-(defop ungerade [(n Int)] -> Bool (if (< n 1) false (gerade (- n 1))))
-(gerade 4)
-```
-
-`(gerade 2)` braucht drei Aufrufe:
+In einem Kreis von Aufrufen:
 
 ```fuga clean value=true
 (defop gerade [(n Int)] -> Bool (if (< n 1) true (ungerade (- n 1))))
 (defop ungerade [(n Int)] -> Bool (if (< n 1) false (gerade (- n 1))))
-(gerade 2)
+(gerade 4)
 ```
 
 ## Modell
@@ -78,7 +70,7 @@ def recursive_calls(defop, facts):
 [('gerade', [1]), ('ungerade', [2]), ('hoch', [3]), ('vier', [])]
 ```
 
-Über den bloßen Namen ohne Ende: Der Prüfer erkennt den Kreis, und das Modell hält beim fünften Aufruf an ([[PURE-30]]):
+Über den bloßen Namen ohne Ende: Der Prüfer erkennt den Kreis, und das Modell hält an, bevor es die Grenze erreicht ([[PURE-30]]):
 
 ```fuga clean open=depth
 (defop f [(x Int)] -> Int (let [g f] (g x)))
