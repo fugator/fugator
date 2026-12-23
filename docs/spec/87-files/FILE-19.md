@@ -46,3 +46,14 @@ Eine Island mit 120 Hz und ohne `:block` rechnet keinen Ton; dort ist es `Audio`
   (output boxen (audio film)))
 1
 ```
+
+Durch einen Port geht ein `Audio` wie jeder andere Wert ([[PORT-17]]); sein Startwert ist hier Stille ([[FILE-21]]):
+
+```fuga clean ticks=2 value=(),() effects=Ton[]->boxen,Ton[gong@0.5]->boxen
+(Sound gong :file "gong.wav")
+(AudioOut boxen)
+(defisland a :tick 60 :out [(ton Audio :init (silence))]
+  (send (audio gong (seconds 0.5)) -> ton))
+(output boxen (port a ton))
+;; @ 0 gong (Sound :duration 1.5)
+```
