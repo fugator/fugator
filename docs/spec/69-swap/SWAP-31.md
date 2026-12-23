@@ -33,16 +33,16 @@ Es rückt nichts nach: Ein Element hinter der Grenze fällt weg, auch wenn davor
   ps)
 ```
 
-Wächst der Pool später wieder, ist der Platz leer, und was dann dort hinkommt, beginnt neu ([[COLL-24]]); Platz 0 zählt durch:
+Wächst der Pool später wieder, hier auf drei Plätze, sind die neuen leer, und was dann dort hinkommt, beginnt neu ([[COLL-24]]); Platz 0 zählt durch:
 
-```fuga clean value=<1|_>,<2|1>,<3>,<4|1>,<5|2>
+```fuga clean value=<1|_>,<2|1>,<3>,<4|1|_>,<5|2|1>
 (let [ps (append (prev ps (pool Int :capacity 2 :domain :cpu)) [1])]
   (for-each [p ps] (let [n (+ (prev n 0) 1)] n)))
 ;; === swap 2 confirm
 (let [ps (append (prev ps (pool Int :capacity 1 :domain :cpu)) [1])]
   (for-each [p ps] (let [n (+ (prev n 0) 1)] n)))
 ;; === swap 3
-(let [ps (append (prev ps (pool Int :capacity 2 :domain :cpu)) [1])]
+(let [ps (append (prev ps (pool Int :capacity 3 :domain :cpu)) [1])]
   (for-each [p ps] (let [n (+ (prev n 0) 1)] n)))
 ```
 
