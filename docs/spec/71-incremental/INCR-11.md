@@ -25,4 +25,4 @@ Der sechste Satz von kern 7 Nr. 14, wörtlich ([[ADR-0085]]). Das Modell verglei
 L L  [b b]
 ```
 
-Auf der CPU stünde der Verbraucher, weil sein Eingang bitweise derselbe ist ([[INCR-10]]). Ein kleines Ergebnis auf der GPU, das ein Verbraucher mitrechnet, gilt nicht für sich als neu gerechnet ([[INCR-33]]). Undurchsichtige Werte aus nativem Code kennt das Modell nicht (Kasten `library`).
+Auf der CPU stünde der Verbraucher, weil sein Eingang bitweise derselbe ist ([[INCR-10]]). Ein kleines Ergebnis auf der GPU, das ein Verbraucher mitrechnet, gilt nicht für sich als neu gerechnet ([[INCR-33]]). Einen Wert aus nativem Code rechnet das Modell nicht (Kasten `native-code` in [[89-native]]).
