@@ -1,0 +1,25 @@
+.fuga-graph{--ground:#17181c;--box:#2a2e36;--region:#1e2025;--head:#262930;--edge:#6d7480;--ink:#e8eaed;--quiet:#9aa1ac;--name:#ffb45e;--source:#7fb2ff;--effect:#ff9d6b;--keeps:#f0cf57;--function:#b79cf5;--wire:#8b929e;--open:#ff7a7a;background:var(--ground);font-family:ui-monospace,"Cascadia Mono",Consolas,Menlo,"DejaVu Sans Mono",monospace}
+.fuga-graph text{font-size:10.3px;fill:var(--quiet);white-space:pre}
+.fuga-graph .t,.fuga-graph .v{font-size:13px;fill:var(--ink)}
+.fuga-graph .t{font-weight:600}
+.fuga-graph .name{fill:var(--name)}
+.fuga-graph .reads{fill:var(--source)}
+.fuga-graph .given{fill:var(--ink)}
+.fuga-graph .through{font-style:italic}
+.fuga-graph .number{fill:var(--effect);text-anchor:end}
+.fuga-graph .box{fill:var(--box);stroke:var(--edge);stroke-width:1}
+.fuga-graph .region>.box{fill:var(--region)}
+.fuga-graph .head{fill:var(--head)}
+.fuga-graph .branch>.box,.fuga-graph .function>.box{stroke-dasharray:4 3}
+.fuga-graph .card>.box{fill:none;stroke-opacity:.5}
+.fuga-graph .source>.box{stroke:var(--source)}
+.fuga-graph .effect>.box{stroke:var(--effect)}
+.fuga-graph .keeps>.box{stroke:var(--keeps)}
+.fuga-graph .function>.box{stroke:var(--function)}
+.fuga-graph .pin{fill:var(--wire)}
+.fuga-graph .pin.open{fill:var(--open)}
+.fuga-graph .in{fill:var(--wire)}
+.fuga-graph .hole{fill:none;stroke:var(--open);stroke-width:1.6}
+.fuga-graph .w{fill:none;stroke:var(--wire);stroke-width:1.5}
+.fuga-graph .w.before{stroke:var(--keeps);stroke-dasharray:5 4}
+.fuga-graph .w.function{stroke:var(--function);stroke-dasharray:2 3}

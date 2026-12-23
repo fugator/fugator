@@ -25,6 +25,7 @@ pub mod command;
 mod compute;
 mod effect;
 pub mod files;
+pub mod graph;
 mod hints;
 mod identity;
 mod island;
