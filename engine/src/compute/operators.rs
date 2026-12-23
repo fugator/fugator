@@ -3,6 +3,7 @@
 
 use super::Walk;
 use super::cells::Key;
+use super::library;
 use super::lifted::Texel;
 use crate::arithmetic;
 use crate::column::{Column, Data};
@@ -29,6 +30,7 @@ impl Walk<'_, '_> {
 /// meaning.
 pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
     let data = match (op, &args[0].data) {
+        (Op::Library(head), _) => library::apply(head, args),
         (Op::Not, Data::Bool(a)) => Data::Bool(a.iter().map(|&x| !x).collect()),
         (Op::Equal, a) => Data::Bool(equal(a, &args[1].data)),
         (Op::Less, a) => Data::Bool(match (a, &args[1].data) {
@@ -106,6 +108,6 @@ fn equal(a: &Data, b: &Data) -> Vec<bool> {
     }
 }
 
-fn zip<T: Copy, R>(a: &[T], b: &[T], operation: impl Fn(T, T) -> R) -> Vec<R> {
+pub(super) fn zip<T: Copy, R>(a: &[T], b: &[T], operation: impl Fn(T, T) -> R) -> Vec<R> {
     a.iter().zip(b).map(|(&a, &b)| operation(a, b)).collect()
 }

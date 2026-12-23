@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::{Role, Scoped};
 use crate::leaf::{self, Kind};
+use crate::op::Op;
 use crate::read::{Item, Tree};
 
 /// The dimensions of a size or a raster: 2 or 3 (RASTER-04), or 0 where the text does not show them.
@@ -222,6 +223,8 @@ impl Text<'_, '_> {
                     _ => 3,
                 })),
             },
+            // What a name of the library gives, the model does not look at.
+            Role::Operator(Op::Library(_)) => Reply::Is(None),
             // A raster gives its size to what is computed with it (RASTER-22, RASTER-30).
             Role::Operator(_) | Role::Select(_) | Role::Call { .. } => {
                 let args = arguments(tree, node);
@@ -282,6 +285,7 @@ impl Text<'_, '_> {
                     _ => Reply::Is(None),
                 }
             }
+            Role::Operator(Op::Library(_)) => Reply::Is(None),
             Role::Operator(op) if op.gives_a_bool() => is(Texel::Bool),
             Role::Operator(_) => first(arguments(tree, node)),
             Role::Select([_, then, otherwise])

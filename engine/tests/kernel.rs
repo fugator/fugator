@@ -130,6 +130,7 @@ fn what_has_no_kernel_stops() {
     let calls: String = calls.collect();
     for text in [
         of_a_body("(= :a :b)"),
+        of_a_body("(max p.px.x 1)"),
         of_a_body("(let [q (if (< p.px.x 1) p p)] q.uvw.x)"),
         of_a_body("(let [f (fn [s] 1)] (f (size-of (generate (vox 1 1 1) (fn [q] 1)))))"),
         of_a_body(&long),
@@ -149,6 +150,14 @@ fn what_has_no_kernel_stops() {
         assert!(matches!(with, Outcome::Stop { .. }), "{text}: {with:?}");
         assert!(device.kernels.is_empty(), "{text}");
     }
+    // The raster a `defop` gets has a kernel, and the `defop` none.
+    let lifted = "(defop f [(x Int)] -> Int (max x 1)) (f (generate (vox 2 1 1) (fn [p] 0)))";
+    let program = Program::new(lifted);
+    assert!(matches!(run(&program, &recording), Outcome::Values { .. }));
+    let mut device = StepByStep::default();
+    let with = run_on(&program, &recording, &mut device);
+    assert!(matches!(with, Outcome::Stop { .. }), "{with:?}");
+    assert_eq!(device.kernels.len(), 1);
     for text in [
         "(generate (vox 2 1 1) (fn [p] (prev 1 2)))",
         "(generate (vox 2 1 1) (fn [p] (= \"a\" \"b\")))",

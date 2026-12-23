@@ -8,6 +8,7 @@ use super::raster::Wanted;
 use super::renew::RESET_CONDITION;
 use super::types::{Number, ShapeKind, Type};
 use super::{CODE_OF_A_FINDING, Checker, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
+use crate::library::Head;
 use crate::part::LIBRARY;
 use crate::scope::{FN_FINDINGS, RASTER_TYPES, Role};
 
@@ -27,6 +28,20 @@ pub(super) enum Later {
     NoFunction {
         of: Type,
         code: &'static str,
+        line: u32,
+    },
+    /// A call of a name of the library over an argument whose type nothing had fixed.
+    Library {
+        head: Head,
+        arg: Type,
+        result: Type,
+        line: u32,
+    },
+    /// The type `mix` asks for `Lerp`, and whether a parameter of a `fn` stands for one of its
+    /// values.
+    Lerp {
+        of: Type,
+        of_a_parameter: bool,
         line: u32,
     },
     /// The condition of a `reset-when`.
@@ -51,6 +66,7 @@ impl Checker<'_, '_> {
         let one_line = nodes.iter().all(|n| n.line == nodes[0].line);
         let waiting = self.arithmetic(one_line);
         self.beside_an_open_type(&waiting);
+        self.library_in_vain(&waiting);
         for later in waiting {
             self.known_at_last(later, one_line);
         }
@@ -59,8 +75,8 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// `+ - * /` whose arguments have their types by now, until none of it gets further. What
-    /// still waits then.
+    /// `+ - * /` and calls of the library whose arguments have their types by now, until none of
+    /// it gets further. What still waits then.
     fn arithmetic(&mut self, one_line: bool) -> Vec<Later> {
         let mut waiting = std::mem::take(&mut self.later);
         loop {
@@ -68,7 +84,7 @@ impl Checker<'_, '_> {
             let mut still = Vec::new();
             for later in waiting {
                 let Later::Arithmetic { args, result, line } = later else {
-                    still.push(later);
+                    still.extend(self.library_solve(later, one_line));
                     continue;
                 };
                 let types: Vec<Type> = args.iter().map(|&t| self.types.now(t)).collect();
@@ -146,6 +162,17 @@ impl Checker<'_, '_> {
         let before = self.faults.len();
         let (of, line) = match later {
             Later::Arithmetic { .. } => return,
+            Later::Library {
+                head, arg, result, ..
+            } => return self.library_open(head, arg, result),
+            Later::Lerp {
+                of,
+                of_a_parameter,
+                line,
+            } => {
+                self.library_lerp(of, of_a_parameter, line);
+                (of, line)
+            }
             Later::Compared { of, less, line } => {
                 self.compared(of, less, line);
                 (of, line)
@@ -267,6 +294,7 @@ impl Checker<'_, '_> {
         if open.is_empty() {
             return;
         }
+        self.library_unfixed(&open);
         if unread || open.iter().any(|&v| self.types.vars[v].spoiled) {
             self.unstated(NUMBER_OF_FINDINGS);
             return;

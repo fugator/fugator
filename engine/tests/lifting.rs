@@ -42,6 +42,7 @@ fn program(last: &str) -> String {
 (defop nearer [(x Float) (n Int) (up Bool)] -> Float
   (let [y (scaled (twice x) :k 0.7)] (if up (if (< n 2) y (- x)) (first x y))))
 (defop at [(x Float) (n Int)] -> Int (if (< x 0.4) n (mod n 2)))
+(defop within [(x Float) (y Float)] -> Float (clamp (abs x) (min y 0.25) 1.0))
 (let [t (+ (prev t 0) 1) even (= (mod t 2) 0) h (if even 0.25 0.7)] {last})"
     )
 }
@@ -127,6 +128,7 @@ fn what_is_lifted_computes_texel_by_texel() {
         "(nearer A t (not M))",
         "(at A t)",
         "(+ (at h I) (at B I))",
+        "(within A B)",
     ];
     for call in calls {
         for size in SIZES {

@@ -272,6 +272,21 @@ impl Checker<'_, '_> {
         })
     }
 
+    /// Stops where a name of the library gets a raster: it is none of the operators that are lifted
+    /// (RASTER-29), and what it gives there only the library knows.
+    pub(super) fn raster_for_the_library(&mut self, args: &[usize]) {
+        for &arg in args {
+            let raster = match self.known[arg].given {
+                Given::Typed(of) => self.is_raster(of),
+                // It has no type, such as a name on a circle, but the text may show that it is one.
+                _ => self.scoped.shown_raster(arg).is_some(),
+            };
+            if raster {
+                self.unstated(LIBRARY);
+            }
+        }
+    }
+
     /// An operator over arguments of which one is a raster gives one (RASTER-29, RASTER-30).
     pub(super) fn check_lifted(
         &mut self,
@@ -306,6 +321,7 @@ impl Checker<'_, '_> {
                 (Wanted::Number(Number::Int), Type::Number(int))
             }
             Op::Add | Op::Subtract | Op::Multiply | Op::Divide => (Wanted::Numbers, lifted.texel),
+            Op::Library(_) => unreachable!("only the eight operators are lifted"),
         };
         let raster = self.types.raster(lifted.dimensions, texel);
         let of = lifted.of.into_iter().flatten().collect();

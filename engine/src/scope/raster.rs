@@ -19,6 +19,7 @@ use super::shown::{Shown, arguments};
 use super::{MANY_FINDINGS, Role, Scoped, Target, Use, Walk, finding};
 use crate::Size;
 use crate::leaf::{self, Kind};
+use crate::op::Op;
 use crate::read::{Item, Node};
 
 /// The reason to stop where no rule says which type a form of rasters takes or gives, or whether
@@ -214,6 +215,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         let mut sites: Vec<(u8, usize)> = Vec::new();
         for (id, role) in self.out.roles.iter().enumerate() {
             match role {
+                // A name of the library is not lifted.
+                Role::Operator(Op::Library(_)) => {}
                 Role::Operator(_) => sites.push((0, id)),
                 Role::Select(_) => sites.push((1, id)),
                 Role::Call { .. } => sites.push((2, id)),
