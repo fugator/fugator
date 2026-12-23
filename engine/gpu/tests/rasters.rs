@@ -31,7 +31,7 @@ fn every_texel_is_the_same_on_the_gpu() {
     for gpu in gpus() {
         let mut compared = Compared::on(gpu);
         for text in rasters::all_programs() {
-            let program = Program::new(&text);
+            let program = rasters::program(&text);
             let before = compared.rasters;
             let on_the_gpu = run_on(&program, &recording, &mut compared);
             // By what is shown, so that 0.0 and -0.0 are two.
@@ -96,13 +96,27 @@ fn every_place_is_the_same_on_the_gpu() {
     }
 }
 
+/// A raster that a kernel gets more than once goes to the GPU once: five of this size would not fit
+/// into the largest buffer that every device has to take (`README.md`).
+#[test]
+fn a_raster_goes_up_once() {
+    for mut gpu in gpus() {
+        let text = "(let [a (generate (vox 3840 2160 1) (fn [p] p.uvw.x))] (+ a a a a a))";
+        let outcome = run_on(&Program::new(text), &Recording::ticks(1), &mut gpu);
+        assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+    }
+}
+
 /// GPU-09: a raster that the GPU cannot compute stops the program, and the CPU, which could, does
 /// not compute it instead.
 #[test]
 fn what_the_gpu_cannot_compute_stops() {
     let recording = Recording::ticks(1);
     for mut gpu in gpus() {
-        for (size, body) in [("(vox 2 1 1)", "(= :a :b)"), ("(vox 8388609 1 1)", "1")] {
+        for (size, body) in [
+            ("(vox 2 1 1)", "(if (= now now) 1 2)"),
+            ("(vox 8388609 1 1)", "1"),
+        ] {
             let text = format!("(generate {size} (fn [p] {body}))");
             let program = Program::new(&text);
             let without = run(&program, &recording);

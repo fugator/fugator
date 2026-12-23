@@ -183,7 +183,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The arguments up to the first keyword, and the options from there on up to one that has no
     /// value or stands twice (DEFOP-34): whether there is none.
-    fn options_apart(&self, given: &[usize]) -> Parts {
+    pub(super) fn options_apart(&self, given: &[usize]) -> Parts {
         let first = given.iter().position(|&k| self.is_a_keyword(k));
         let (args, rest) = given.split_at(first.unwrap_or(given.len()));
         let mut options: Vec<(usize, usize)> = Vec::new();

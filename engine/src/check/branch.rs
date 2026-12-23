@@ -23,16 +23,12 @@ impl Checker<'_, '_> {
             true => Given::Typed(Type::Bool),
             false => c.given,
         };
-        let given = self.condition(
-            line,
-            Node {
-                given: checked,
-                ..c
-            },
-            a,
-            b,
-            same_line,
-        );
+        let condition = Node {
+            given: checked,
+            ..c
+        };
+        let (a, b) = self.branches_on_the_gpu(id, a, b);
+        let given = self.condition(line, condition, a, b, same_line);
         self.beside(parts[1], parts[2], false);
         let named = a.named || b.named;
         self.no_function(given, named, "E-FUNKTION-01", line);
@@ -96,6 +92,9 @@ impl Checker<'_, '_> {
     pub(super) fn one_type(&mut self, line: u32, a: Node, b: Node) -> Given {
         match (self.now(a.given), self.now(b.given)) {
             (Given::Typed(x), Given::Typed(y)) if x == Type::Unknown || y == Type::Unknown => {
+                if let (Given::Typed(x), Given::Typed(y)) = (a.given, b.given) {
+                    self.brought_beside_unknown(x, y);
+                }
                 Given::Typed(self.branch_beside_unknown(x, y))
             }
             (Given::Typed(x), Given::Typed(y)) => {
@@ -112,7 +111,10 @@ impl Checker<'_, '_> {
                     {
                         self.meet(line, Side::of(x, a).unordered(), Side::of(y, b))
                     }
-                    (Type::Var(_), _) | (_, Type::Var(_)) | (Type::Made(_), Type::Made(_))
+                    (Type::Var(_), _)
+                    | (_, Type::Var(_))
+                    | (Type::Made(_), Type::Made(_))
+                    | (Type::Vector { .. }, Type::Vector { .. })
                         if self.unify(x, y) =>
                     {
                         self.parts_beside_unknown(x, y);

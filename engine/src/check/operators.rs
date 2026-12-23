@@ -70,6 +70,10 @@ impl Checker<'_, '_> {
         {
             self.unstated(RASTER_TYPES);
         }
+        if !matches!(op, Op::Equal | Op::Less | Op::Not) {
+            let known: Vec<Type> = givens.iter().filter_map(|arg| arg.any_type()).collect();
+            self.vector_for_the_library(&known);
+        }
         if !op.takes(args.len()) {
             self.fault("E-AUFRUF-01", line);
             // Whether an argument of the wrong type is a finding here too, no rule says.
@@ -244,7 +248,10 @@ impl Checker<'_, '_> {
             Op::Equal | Op::Less
                 if open
                     || args.iter().any(|t| {
-                        matches!(t, Type::Made(_) | Type::Defined(_) | Type::Rigid(_))
+                        matches!(
+                            t,
+                            Type::Made(_) | Type::Defined(_) | Type::Rigid(_) | Type::Vector { .. }
+                        )
                     }) =>
             {
                 let collection = |t| self.types.is_collection(t);

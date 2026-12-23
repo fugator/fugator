@@ -11,11 +11,11 @@ use super::unknown::BESIDE_UNKNOWN;
 use super::{CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
 use crate::Finding;
 use crate::identity::Maker;
-use crate::library::Head;
+use crate::library::{Head, Vector};
 use crate::op::Op;
 use crate::part::LIBRARY;
 use crate::scope::{
-    COLLECTION_FINDINGS, Declared, FN_FINDINGS, Parts, RASTER_TYPES, RECORD_FINDINGS, Role,
+    COLLECTION_FINDINGS, Declared, FN_FINDINGS, Parts, RASTER_TYPES, RECORD_FINDINGS, Role, Texel,
 };
 use crate::time::Timed;
 
@@ -132,8 +132,9 @@ pub(super) enum Later {
     Reset { of: Type },
     /// The value of a `do`, at which the model and LET-14 differ where it is a function.
     Do { of: Type },
-    /// What a `mean`, `min-of` or `max-of` without `:else` goes over (COLL-49).
-    Else { of: Type, line: u32 },
+    /// What a `mean`, `min-of` or `max-of` without `:else` goes over (COLL-49), and whether the text
+    /// shows that it is a raster (RASTER-56).
+    Else { of: Type, shown: bool, line: u32 },
     /// What stands after the collection of an aggregate (COLL-46).
     Delegate { of: Type, line: u32 },
     /// The stages of an `iterate-all`.
@@ -144,6 +145,14 @@ pub(super) enum Later {
     Texel { of: Type },
     /// What meets where something is computed for each texel of a raster.
     Texels { of: Vec<Type>, wanted: Wanted },
+    /// The place at which a `texel` or a `sample` reads a raster, a vector of this type.
+    Place { of: Type, wanted: Vector },
+    /// The texels of a raster that `sample` reads with a filter, and what the text shows of them.
+    Sampled {
+        of: Type,
+        shown: Option<Texel>,
+        line: u32,
+    },
     /// Two expressions that give one value, or, where `cell` holds, go into one cell.
     Beside { a: usize, b: usize, cell: bool },
 }
@@ -184,6 +193,8 @@ impl Checker<'_, '_> {
             | Later::Else { of, .. }
             | Later::Delegate { of, .. }
             | Later::Side { of, .. }
+            | Later::Place { of, .. }
+            | Later::Sampled { of, .. }
             | Later::Texel { of } => vec![*of],
             Later::Fixed { .. }
             | Later::Beside { .. }
@@ -305,12 +316,20 @@ impl Checker<'_, '_> {
     /// whether they are.
     fn arithmetic(&mut self, call: Waiting, args: &[Type], result: Type, line: u32) -> bool {
         let types: Vec<Type> = args.iter().map(|&t| self.seen(t)).collect();
-        if types.contains(&Type::Unknown) {
+        let operator = matches!(call, Waiting::Operator(_));
+        let unknown = types.contains(&Type::Unknown)
+            || operator && args.iter().any(|&of| self.brought_to_unknown(of, result));
+        let cycle = matches!(call, Waiting::Timed(Timed::Cycle));
+        if unknown && !cycle {
             self.turned_out_unknown(&types, result, line);
             return true;
         }
         if types.iter().any(|t| matches!(t, Type::Var(_))) {
             return false;
+        }
+        if unknown && self.cycle_is_unknown() {
+            self.turned_out_unknown(&types, result, line);
+            return true;
         }
         let before = (self.faults.len(), self.torn.len());
         let given = match call {
@@ -330,6 +349,7 @@ impl Checker<'_, '_> {
                         // the call, with another code.
                         _ if self.types.is_collection(t) => self.unstated(COLLECTION_FINDINGS),
                         _ => {
+                            self.vector_for_the_library(&[t]);
                             self.stranger(&[t]);
                             self.fault("E-TYP-09", line);
                         }
@@ -360,7 +380,7 @@ impl Checker<'_, '_> {
 
     /// The elements of a collection, once its type is known; whether it is.
     fn elements(&mut self, collection: Type, element: Type, line: u32) -> bool {
-        let collection = self.types.now(collection);
+        let collection = self.seen(collection);
         if matches!(collection, Type::Var(_)) {
             return false;
         }
@@ -411,7 +431,7 @@ impl Checker<'_, '_> {
 
     /// What a `for-each` gives, once its collection is known; whether it is.
     fn result_of_each(&mut self, collection: Type, element: Type, result: Type, line: u32) -> bool {
-        let collection = self.types.now(collection);
+        let collection = self.seen(collection);
         if matches!(collection, Type::Var(_)) {
             return false;
         }
@@ -504,10 +524,14 @@ impl Checker<'_, '_> {
     fn known_at_last(&mut self, later: Later) {
         let before = self.faults.len();
         let of = match later {
-            Later::Arithmetic { .. }
-            | Later::Word { .. }
-            | Later::Element { .. }
-            | Later::Each { .. } => return,
+            Later::Arithmetic { args, .. } => {
+                // Only a `cycle` waits beside an unknown argument for the type of the other one.
+                if args.iter().any(|&of| self.seen(of) == Type::Unknown) {
+                    self.unstated(BESIDE_UNKNOWN);
+                }
+                return;
+            }
+            Later::Word { .. } | Later::Element { .. } | Later::Each { .. } => return,
             Later::Fixed { of, line } => {
                 match self.in_a_pool(of) {
                     Some(Pooled::OfNoFixedSize) => self.fault("E-TYP-09", line),
@@ -587,13 +611,13 @@ impl Checker<'_, '_> {
                 }
                 return;
             }
-            Later::Else { of, line } => {
-                let of = self.types.now(of);
+            Later::Else { of, shown, line } => {
+                let of = self.seen(of);
                 // Beside another finding on what it goes over, the model does not give this one; and
                 // over what is unknown it gives one where the text shows a collection.
                 if of == Type::Unknown {
                     self.unstated(BESIDE_UNKNOWN);
-                } else if self.types.is_collection(of) {
+                } else if self.types.is_collection(of) || shown {
                     self.findings.push(Finding {
                         code: "E-SAMMLUNG-01".to_string(),
                         line,
@@ -604,7 +628,7 @@ impl Checker<'_, '_> {
                 of
             }
             Later::Delegate { of, line } => {
-                let of = self.types.now(of);
+                let of = self.seen(of);
                 match of {
                     Type::Var(_) => self.unstated(COLLECTION_FINDINGS),
                     // Whether it is a function or one argument too many, nobody knows.
@@ -631,9 +655,12 @@ impl Checker<'_, '_> {
             Later::Side { of, kind } => return self.side(of, kind),
             Later::Texel { of } => return self.texel(of),
             Later::Texels { of, wanted } => return self.texels(&of, wanted),
+            Later::Place { of, wanted } => return self.place_of_a_texel(of, wanted),
+            Later::Sampled { of, shown, line } => return self.sampled(of, shown, line),
             Later::Beside { a, b, cell } => return self.beside_a_raster(a, b, cell),
             Later::Reset { of } => {
-                if !matches!(self.seen(of), Type::Bool | Type::Unknown) {
+                // Where it turned out unknown, a use beside it that takes no `Bool` may be a finding.
+                if self.seen(of) != Type::Bool {
                     self.unstated(RESET_CONDITION);
                 }
                 return;
@@ -657,6 +684,10 @@ impl Checker<'_, '_> {
             // What `<` does at another type than a number, only the library says.
             Type::Bool | Type::String | Type::Keyword => self.open = Some(LIBRARY),
             Type::Size(_) | Type::Place(_) => self.unstated(RASTER_TYPES),
+            // Two vectors have `=` (LIB-35) and no `<`.
+            Type::Vector { .. } if !less => {}
+            Type::Vector { lent: true, .. } => self.unstated(RASTER_TYPES),
+            Type::Vector { .. } => self.fault("E-TYP-09", line),
             Type::Unit | Type::Events(_) if !less => self.fault("E-TYP-12", line),
             Type::Unit | Type::Events(_) => self.open = Some(LIBRARY),
             Type::Defined(of) => self.compared_values(of, less, line),
