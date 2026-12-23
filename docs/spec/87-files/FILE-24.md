@@ -51,3 +51,10 @@ Was hinter `:else` steht, rechnet der Tick immer, wie jedes Argument ([[LIB-45]]
 (Video film :file "wal.mp4")
 (texture film :else 0.5)
 ```
+
+`texture` gibt ein Raster aus `Color` ([[FILE-38]]), und einen anderen Typ hat der Ausdruck auch mit `:else` nicht; ein Raster aus `Float` passt dort nicht:
+
+```fuga finding=E-TYP-09@2 size=1x1
+(Video film :file "wal.mp4")
+(texture film :else (generate (rel 1.0) (fn [p] 0.5)))
+```
