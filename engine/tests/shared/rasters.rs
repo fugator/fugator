@@ -1,4 +1,4 @@
-//! Programs with a `generate`, for the tests that compute its texels in more than one way
+//! Programs with rasters, for the tests that compute their texels in more than one way
 //! (`tests/kernel.rs` and `gpu/tests/rasters.rs`). What they give is not stated here (AGENTS.md
 //! rule 30).
 
@@ -7,6 +7,10 @@ const DEFOPS: &str = "(defop twice [(x Float)] -> Float (if (< x 1.0) (+ x x) (*
 (defop first [(x Float) (y Float)] -> Float x)
 (defop scaled [(x Float) :k (k Float :default 0.5)] -> Float (* x k))
 ";
+
+/// Names that every program binds outside its rasters.
+const OUTSIDE: &str =
+    "count (+ (prev count 0) 1) even (= (mod count 2) 0) h (if even 0.25 0.7) n (- 3.5 h)";
 
 /// Bodies of a delegate over the place of a texel in a volume.
 const BODIES: &[&str] = &[
@@ -98,24 +102,116 @@ const WHOLE: &[&str] = &[
     "(for-each [w [1 5 2]] (generate (vox w 1 1) (fn [p] (+ (* 10 w) p.px.x))))",
     "(let [t (+ (prev t 0) 1)] (for-each [w (if (< t 3) [1 2] [5 2 1]) :key w] (let [c (+ (prev c 0) 1)] \
      (generate (vox 2 1 1) (fn [p] (+ (prev c (* w 100)) p.px.x))))))",
+    // Rasters that are lifted for each element, of sizes of their own.
+    "(for-each [w [1 5 2]] (+ w (generate (vox w 1 1) (fn [p] p.px.x))))",
+    "(defop near [(x Float) (y Float)] -> Float (if (< x y) x (- y x))) (for-each [w [1 5 2]] \
+     (near 0.3 (generate (vox w 1 1) (fn [p] p.uvw.x))))",
+    "(let [t (+ (prev t 0) 1) r (generate (vox 3 1 1) (fn [p] p.px.x))] (for-each [w [1 5 2]] \
+     (select (< r w) (* r t) w)))",
 ];
 
-/// The programs of [`programs`] and those whole ones.
+/// Rasters of one size, each with the body of its delegate: two of `Float`, one of `Int` and one of
+/// `Bool`.
+const RASTERS: &[(&str, &str)] = &[
+    ("a", "(- (* p.uvw.x 3.0) h)"),
+    ("b", "(+ p.uvw.y 0.5)"),
+    ("i", "(- (+ p.px.x (* 3 p.px.y)) count)"),
+    ("m", "(< p.uvw.x h)"),
+];
+
+/// Expressions over those rasters, which compute texel by texel.
+const LIFTED: &[&str] = &[
+    // Every operator, over rasters and values of the CPU.
+    "(+ a b)",
+    "(+ h a 1.0 b)",
+    "(- a)",
+    "(- i)",
+    "(- i 1 i count)",
+    "(* i 65536 65537)",
+    "(/ 1.0 b)",
+    "(/ i 0)",
+    "(/ -7 i)",
+    "(mod -7 i)",
+    "(mod i count)",
+    "(< a b)",
+    "(< count i)",
+    "(= a h)",
+    "(= m even)",
+    "(not m)",
+    // A compiler could take these for less work, in one kernel or in two.
+    "(+ (- a 0.3) 0.3)",
+    "(- (* a b) (* b a))",
+    "(/ (- a h) (- a h) 3.0)",
+    // Texels that leave the finite numbers.
+    "(/ a 0.0)",
+    "(/ a (- a a))",
+    // A `select` over two rasters, over one and over values of the CPU.
+    "(select m a b)",
+    "(select (< a b) a 0.0)",
+    "(select (= i 2) h b)",
+    "(select even i 1)",
+    "(select m count 0)",
+    "(select m m even)",
+    "(select m a (/ a 0.0))",
+    // Calls of a `defop`, with rasters on some places and on all.
+    "(twice a)",
+    "(twice (twice (- a b)))",
+    "(first a (/ 1.0 (- a a)))",
+    "(first h a)",
+    "(scaled a)",
+    "(scaled h :k a)",
+    "(scaled (twice a) :k (scaled b :k h))",
+    "(guarded a 0.0)",
+    "(guarded (- a h) (- b 0.5))",
+    "(near a i m)",
+    "(near n i even)",
+    "(near a count (not m))",
+    // Rasters behind a name, a branch and a `generate`.
+    "(let [c (+ a b) d (* c c)] (- d c))",
+    "(if even (+ a b) (- a))",
+    "(+ a (generate (size-of a) (fn [p] p.uvw.z)))",
+    "(first (+ a b) (if even a b))",
+];
+
+/// Two more definitions, which only rasters are passed to.
+const LIFTED_DEFOPS: &str =
+    "(defop guarded [(x Float) (y Float)] -> Float (if (= y 0.0) x (/ x y)))
+(defop near [(x Float) (n Int) (up Bool)] -> Float
+  (let [y (scaled (twice x) :k 0.7)] (if up (if (< n 2) y (- x)) (first x y))))
+";
+
+/// Sizes that begin, fill and leave a row of 4096 texels.
+const SIZES: &[&str] = &["1 1 1", "3 2 2", "count 2 1", "70 61 1"];
+
+/// The programs of [`programs`], those whole ones and those of [`lifted`].
 pub fn all_programs() -> impl Iterator<Item = String> {
-    programs().chain(WHOLE.iter().map(|text| text.to_string()))
+    let whole = WHOLE.iter().map(|text| text.to_string());
+    programs().chain(whole).chain(lifted())
 }
 
-/// The programs, in sizes that begin, fill and leave a row of 4096 texels.
+/// The expressions over rasters in those sizes, each with the rasters that it names.
+pub fn lifted() -> impl Iterator<Item = String> {
+    SIZES.iter().flat_map(|size| {
+        LIFTED.iter().map(move |expression| {
+            let words = expression.split(['(', ')', '[', ']', ' ']);
+            let named = RASTERS
+                .iter()
+                .filter(|(name, _)| words.clone().any(|word| word == *name));
+            let rasters: String = named
+                .map(|(name, body)| format!(" {name} (generate (vox {size}) (fn [p] {body}))"))
+                .collect();
+            format!("{DEFOPS}{LIFTED_DEFOPS}(let [{OUTSIDE}{rasters}] {expression})")
+        })
+    })
+}
+
+/// The bodies in those sizes, each in one `generate`.
 pub fn programs() -> impl Iterator<Item = String> {
-    let sizes = ["1 1 1", "3 2 2", "count 2 1", "70 61 1"];
-    sizes.into_iter().flat_map(|size| {
+    SIZES.iter().flat_map(|size| {
         BODIES.iter().map(move |body| {
             let named = FUNCTIONS.iter().filter(|(name, _)| body.contains(name));
             let functions: String = named.map(|(name, of)| format!(" {name} {of}")).collect();
-            format!(
-                "{DEFOPS}(let [count (+ (prev count 0) 1) even (= (mod count 2) 0) h (if even 0.25 0.7) \
-                 n (- 3.5 h){functions}] (generate (vox {size}) (fn [p] {body})))"
-            )
+            format!("{DEFOPS}(let [{OUTSIDE}{functions}] (generate (vox {size}) (fn [p] {body})))")
         })
     })
 }

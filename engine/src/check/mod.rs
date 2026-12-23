@@ -14,8 +14,8 @@
 //! - [`collections`]: lists, pools and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`defop`]: definitions and their calls (`52-defop`);
-//! - [`raster`]: `rel`, `vox`, `size-of` and `generate`, and what the GPU does not compute
-//!   (`67-rasters`, `66-gpu`);
+//! - [`raster`]: `rel`, `vox`, `size-of`, `generate` and `select`, what is lifted over rasters, and
+//!   what the GPU does not compute (`67-rasters`, `66-gpu`);
 //! - [`interface`]: type variables and the interfaces they need (`59-interfaces`);
 //! - [`record`]: what builds a record or an enum, field paths and `with` (`56-records`);
 //! - [`matching`]: `match` (`58-match`);
@@ -326,6 +326,8 @@ struct Checker<'t, 'a> {
     refused: HashSet<usize>,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
+    /// Whether a call of a `defop` gets a raster (RASTER-31).
+    lifts_a_defop: bool,
     /// Whether there was a list that says nothing of the type of its elements.
     empty: bool,
     /// The types that met one that is not known: the model does not see to the end what they are.
@@ -382,6 +384,7 @@ fn check_with(tree: &Tree<'_>, scoped: &Scoped, ports: Option<&[(Element, bool)]
         with_a_number: BTreeSet::new(),
         refused: HashSet::new(),
         passed_over: false,
+        lifts_a_defop: false,
         empty: false,
         beside: Vec::new(),
         apart: 0,
@@ -492,6 +495,7 @@ impl Checker<'_, '_> {
             Role::Vox(sides) => self.check_size(sides, Number::Int, 3),
             Role::SizeOf(raster) => self.check_size_of(*raster),
             Role::Generate { size, delegate } => self.check_generate(id, *size, *delegate),
+            Role::Select(parts) => self.check_select(id, *parts),
             Role::Record {
                 of,
                 values,
@@ -575,6 +579,8 @@ impl Checker<'_, '_> {
         self.findings_on_calls();
         self.given_up_in_rasters();
         self.strings_on_the_gpu();
+        self.beside_a_lifted_defop();
+        self.rasters_of_elements();
         self.no_numbers_on_the_gpu();
         if self.numbers.strangers {
             self.unstated(RASTER_TYPES);

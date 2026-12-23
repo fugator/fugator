@@ -10,7 +10,7 @@ use crate::scope::Role;
 
 /// How many steps a call makes for each lane, in each of the functions it calls: what it compares
 /// and copies there.
-const APPLIED: usize = 4;
+pub(super) const APPLIED: usize = 4;
 
 /// The instance that computes what the lanes of a call give that call functions of one origin.
 pub(super) struct Applied {

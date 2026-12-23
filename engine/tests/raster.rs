@@ -197,6 +197,9 @@ fn a_finding_on_the_gpu_stands_at_the_call_there() {
                 .collect();
             assert_eq!(at(lines, "(f p.uvw.x)"), away, "{defop}");
         }
+        // A call that gets a raster is lifted, and the body computes on the GPU too.
+        let lifted = format!("{defop}\n(f (generate (vox 1 1 1) (fn [p] 1.0)))");
+        assert_eq!(errors(&lifted, Size::Without), near, "{lifted}");
         // Two calls in one line are one finding, in two lines two.
         assert_eq!(at(0, "(+ (f p.uvw.x) (f 1.0))"), near, "{defop}");
         assert_eq!(
@@ -382,6 +385,9 @@ fn every_program_of_rasters_has_one_answer() {
         "(generate RASTER (fn [p] 1))",
         "(generate (rel 1.0) RASTER)",
         "(do RASTER 3)",
+        "(select RASTER RASTER 1)",
+        "(+ (- RASTER) RASTER)",
+        "(defop f [(x Float) (y Int)] -> Bool (< x 0.5)) (not (f RASTER 3))",
     ];
     for size in sizes {
         for delegate in delegates {

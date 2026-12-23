@@ -64,6 +64,8 @@ pub struct Node<'a> {
     written: &'a str,
     /// The line in which the chain begins that writes it, where one does (DEFOP-31).
     chain: Option<u32>,
+    /// It is what a chain writes, as a whole.
+    whole: bool,
     /// What it is.
     pub item: Item<'a>,
 }
@@ -165,6 +167,7 @@ impl<'a> Tree<'a> {
                 Item::Seq { .. } => "",
             },
             chain: None,
+            whole: false,
             item,
         });
         id
@@ -206,10 +209,10 @@ impl<'a> Tree<'a> {
         self.leaf(*children.first()?)
     }
 
-    /// Whether the node is a stage of a chain with the value written into it, which stands nowhere in
-    /// the text as it is.
-    pub(crate) fn is_a_stage(&self, node: usize) -> bool {
-        self.nodes[node].written.is_empty()
+    /// Whether a chain stands in the text where the node is: its last stage, with the value written
+    /// into it.
+    pub(crate) fn is_a_chain(&self, node: usize) -> bool {
+        self.nodes[node].whole
     }
 
     fn entries(&self, node: usize, of: Bracket) -> Option<&[usize]> {
@@ -301,6 +304,7 @@ impl<'a> Tree<'a> {
                 open.pop();
                 continue;
             };
+            let mut of_a_chain = false;
             if let Source::Old(id) = source
                 && let Some((value, chain)) = self.chain(id, forms)
             {
@@ -310,6 +314,7 @@ impl<'a> Tree<'a> {
                     written = Source::Stage(stages.len() - 1);
                 }
                 source = written;
+                of_a_chain = true;
             }
             let (node, parts) = match source {
                 Source::Old(id) => {
@@ -349,6 +354,7 @@ impl<'a> Tree<'a> {
                 }
             };
             let id = out.add(&open, old.line, old.from, item);
+            out.nodes[id].whole = of_a_chain;
             // A bracket that a chain writes has no text of its own.
             match source {
                 Source::Old(_) => out.nodes[id].written = old.written,

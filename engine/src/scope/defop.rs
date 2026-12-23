@@ -231,6 +231,14 @@ impl Defop {
     }
 }
 
+impl Defop {
+    /// Whether a call can lift it over a raster: what it takes and gives are texels (RASTER-31).
+    pub(crate) fn takes_texels(&self) -> bool {
+        let mut types = self.types.iter().chain([&self.result]);
+        types.all(|of| matches!(of, Declared::Int | Declared::Float | Declared::Bool))
+    }
+}
+
 impl<'t, 'a> Walk<'t, 'a> {
     /// A call of a `defop` (DEFOP-02).
     pub(super) fn call(

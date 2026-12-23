@@ -7,7 +7,7 @@ use std::task::{Context, Poll, Wake};
 use std::thread::{self, Thread};
 
 use fugator::Texels;
-use fugator::kernel::{self, Device, Refusal, Scalar};
+use fugator::kernel::{self, Device, Outside, Refusal, Slice};
 use wgpu::util::DeviceExt;
 
 use crate::kernel::{Kernel, bits};
@@ -245,22 +245,31 @@ impl Device for Gpu {
         &mut self,
         kernel: &kernel::Kernel,
         sides: &[u32],
-        outside: &[Scalar],
+        outside: Outside<'_>,
     ) -> Result<Texels, Refusal> {
         if sides.iter().any(|&side| side > LARGEST_SIDE) {
             return Err(Refusal::TooLarge);
         }
         let lanes: u128 = sides.iter().map(|&side| u128::from(side)).product();
-        // A word for each lane, where a buffer counts its bytes with 32 bits.
+        // A word for each lane, where a buffer counts its bytes with 32 bits; all rasters from outside
+        // lie in one buffer.
         let lanes = usize::try_from(lanes).map_err(|_| Refusal::TooLarge)?;
-        if self.is_too_large((lanes as u64).saturating_mul(4)) {
+        let rasters = outside.rasters.len().max(1) as u64;
+        if self.is_too_large((lanes as u64).saturating_mul(4 * rasters)) {
             return Err(Refusal::TooLarge);
         }
         let of = Kernel::of_a_raster(kernel, outside);
         let mut given = vec![0, 0, 1, 1, 1];
         given[2..][..sides.len()].copy_from_slice(sides);
-        given.extend(outside.iter().map(|&value| bits(value)));
-        let shader = wgsl::shader(&of, outside.len());
+        given.extend(outside.values.iter().map(|&value| bits(value)));
+        for raster in outside.rasters {
+            match raster {
+                Slice::Int(texels) => given.extend(texels.iter().map(|x| x.cast_unsigned())),
+                Slice::Float(texels) => given.extend(texels.iter().map(|x| x.to_bits())),
+                Slice::Bool(texels) => given.extend(texels.iter().map(|&x| u32::from(x))),
+            }
+        }
+        let shader = wgsl::shader(&of, outside.values.len());
         let (words, not_finite) = self
             .run(shader, &given, lanes)
             .map_err(|_| Refusal::TooLarge)?;
