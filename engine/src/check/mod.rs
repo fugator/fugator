@@ -11,8 +11,8 @@
 //! - [`renew`]: `reset-when` and `every-when` (`42-reset-when`, `44-every-when`);
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
 //! - [`defop`]: definitions and their calls (`52-defop`);
-//! - [`raster`]: `rel`, `vox`, `size-of` and `generate`, and what the GPU does not compute
-//!   (`67-rasters`, `66-gpu`);
+//! - [`raster`]: `rel`, `vox`, `size-of`, `generate` and `select`, what is lifted over rasters, and
+//!   what the GPU does not compute (`67-rasters`, `66-gpu`);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`later`]: what can only be told once every type that is fixed is known.
 //!
@@ -245,6 +245,8 @@ struct Checker<'t, 'a> {
     fixed_by_a_cell: bool,
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
+    /// Whether a call of a `defop` gets a raster (RASTER-31).
+    lifts_a_defop: bool,
     /// How many of the faults cannot reach a name or a cell: those of calling the value of a
     /// name, and those in an expression with no name and no `prev` in it.
     apart: usize,
@@ -278,6 +280,7 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         lost: Vec::new(),
         fixed_by_a_cell: false,
         passed_over: false,
+        lifts_a_defop: false,
         apart: 0,
         unstated: scoped.unstated,
         open: None,
@@ -369,6 +372,7 @@ impl Checker<'_, '_> {
             Role::Vox(sides) => self.check_size(sides, Number::Int, 3),
             Role::SizeOf(raster) => self.check_size_of(*raster),
             Role::Generate { size, delegate } => self.check_generate(id, *size, *delegate),
+            Role::Select(parts) => self.check_select(id, *parts),
         }
     }
 

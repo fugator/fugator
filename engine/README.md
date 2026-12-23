@@ -7,7 +7,7 @@ values or reports an error, the engine says the same, to the bit, or stops for a
 list names with the number of an issue; where the model is not determined, the engine gives no
 value, no effect and no finding the model does not give. Beside it, [gpu/](gpu/README.md) computes
 on the GPU what this part already computes on the CPU
-([ADR-0119](../docs/decisions/ADR-0119.md)): so far the texels of a `generate`.
+([ADR-0119](../docs/decisions/ADR-0119.md)): so far the texels of a raster.
 
 Nothing in this folder says anything about Fuga or Fugator; that stands in the vault `docs/`
 ([ADR-0055](../docs/decisions/ADR-0055.md)). The rules for the code here are `AGENTS.md` rules 26
@@ -22,8 +22,8 @@ them, gives the findings, and computes `main` for each tick
 (`20-expressions`, "Der Tick"); where `main` has no expression, a tick has no value (TICK-04). It
 computes a binding only where the value of `main` or a cell needs it (INCR-01), once in the tick.
 It computes in columns with masks (ADR-0053 sentence 5): the top level is a column of length 1, and
-what a `generate` computes has a lane for each texel. The warnings at run time (NUM-04, NUM-16) it does not give yet, and the model does
-not show them either.
+what computes a raster has a lane for each texel. The warnings at run time (NUM-04, NUM-16) it does
+not give yet, and the model does not show them either.
 
 An `if` computes its condition and each branch that a lane takes; in the other a cell keeps what it
 holds (IF-02, PREV-03). A cell is found by its place in the program: the name it belongs to, or
@@ -59,15 +59,26 @@ condition of a form (GPU-30, RASTER-41), a raster as a side of a size (RASTER-28
 the texels, each from its place `p` (RASTER-09 to RASTER-11), 1024 at a time, so that a large raster
 takes no more memory than its texels.
 
-With `fugator::run_on` a device computes the texels in the place of the CPU, and all else stays on
-the CPU, the size included. For that the delegate becomes a kernel (`src/kernel.rs`): a flat list of
-steps, the same for every texel, with the calls written out and both branches of each `if` written
-down. What stands outside the delegate is computed before and given to the kernel (GPU-11, GPU-13),
-so that the kernel stays the same from tick to tick while the program does; only in the first tick a
-`prev` in the delegate gives its start value and makes another one (PREV-06). Nothing falls back to
-the CPU in silence (GPU-09). With a device the engine stops where without one it computes:
+An operator that gets a raster is lifted: it gives a raster of the same size and computes on the
+texels at the same place, with a value of the CPU for every texel (RASTER-29, RASTER-30). So is a call
+of a `defop` that gets one, if its parameters and what it gives are `Int`, `Float` or `Bool`
+(RASTER-31), and `select`, which computes both sides and takes for each texel one of them (RASTER-35,
+RASTER-36). They compute on the GPU as well, so in the body of such a `defop` the same is an error as
+in a delegate, and state in it is (GPU-31). The rasters that meet have one size (RASTER-25). Where the
+text shows two to be different, through the names they have, that is an error (RASTER-22, RASTER-26),
+and where they differ only in a tick, the engine stops for `sizes that differ in a tick`, as the model
+is not determined there (RASTER-24, box `failure`).
 
-- for `GPU body without a kernel` (#392) at a delegate with a form of rasters in it, and with a value
+With `fugator::run_on` a device computes the texels in the place of the CPU, and all else stays on
+the CPU, the size included. For that a delegate, a lifted operator, a `select` and the body of a
+lifted `defop` become a kernel each (`src/kernel.rs`): a flat list of steps, the same for every texel,
+with the calls written out and both branches of each `if` written down. Values from outside are
+computed before and given to the kernel, and so are the rasters that a lifted one gets (GPU-11,
+GPU-13), so that the kernel stays the same from tick to tick while the program does; only in the first
+tick a `prev` in the delegate gives its start value and makes another one (PREV-06). Nothing falls back
+to the CPU in silence (GPU-09). With a device the engine stops where without one it computes:
+
+- for `GPU body without a kernel` (#470) at a delegate with a form of rasters in it, and with a value
   that is neither a number nor a `Bool` where a texel decides about it or it is computed with, such
   as a keyword at `=` or the place as what an `if` gives;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
@@ -149,16 +160,17 @@ Every other program it stops at. In this order:
      use of a name bound twice means, and whether anything is checked in a form not written as
      one (#357);
    - `more findings than the engine counts`: more than 10 000 findings of states in start values
-     (PURE-09), or more than 10 000 bodies that the GPU bodies reach (GPU-25);
+     (PURE-09), more than 10 000 bodies that the GPU bodies reach (GPU-25), or more than 4 194 304
+     steps through names to the sizes that the text shows (RASTER-22);
    - `types of rasters`: which types the forms of rasters take and give, and what is found where
-     another one stands there, such as an `Int` in `(rel 1)`, a delegate with two parameters, or
-     two rasters beside each other whose texels the text does not show to be alike. No rule says
-     it; the model stops there or lets the value stand (box `raster-signatures`, #361). The model
+     another one stands there, such as an `Int` in `(rel 1)`, a delegate with two parameters, a
+     raster given to a `defop` that takes a string, or two rasters beside each other whose texels the
+     text does not show to be alike. No rule says it; the model stops there or lets the value stand
+     (box `raster-signatures`, #361). The model
      also gives up the type of a name from outside in an argument of these forms, although
      TYPE-02 carries it there: `(let [h 0.5] (generate (rel 1.0) (fn [p] (if false h 1))))` has
      `Float` texels by NUM-08 and `Int` ones in the model. The engine stops where its answer hangs
      on such a type;
-   - `lifting`: an operator that meets a raster (RASTER-29, #392);
    - `rasters in a cell`: a `prev` whose cell holds a raster, or may hold one (#393);
    - `findings on GPU bodies` (#449): state in a delegate that a name stands for, for which the model
      gives one finding fewer than RASTER-14 says; a `defop` that a GPU body names without calling
@@ -215,7 +227,7 @@ src/op.rs             the eight operators and how many arguments each takes
 src/check/            the checker of types, and all findings together
 src/column.rs         columns of values with their masks
 src/compute/          one tick: a column for each expression, the instances of the calls and their
-                      cells; and in kernel.rs the delegate of a `generate` as a kernel
+                      cells; and in kernel.rs what computes on the GPU as a kernel
 src/kernel.rs         a kernel, and what a device has to do that computes one
 src/arithmetic.rs     Int in 32 bits, wrapping
 src/main.rs           fugator run PROGRAM [--ticks N]
@@ -243,12 +255,14 @@ same name in all three:
 | `renew.rs` | `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)` | x | x | x |
 | `function.rs` | `fn` and the calls of its value | x | x | x |
 | `defop.rs` | definitions, signatures and calls | x | x | x |
-| `raster.rs` | `rel`, `vox`, `size-of`, `generate` and what computes on the GPU | x | x | x |
+| `raster.rs` | `rel`, `vox`, `size-of`, `generate`, `select` and what computes on the GPU | x | x | x |
 
 Beside them, `scope/purity.rs` finds where state arises over the calls and `scope/eager.rs` which
-bindings are computed though nobody reads them; `check/types.rs` holds the types and
+bindings are computed though nobody reads them, and `scope/shown.rs` which size the text shows a
+raster to have; `check/types.rs` holds the types and
 `check/later.rs` what can only be told once they are known; `compute/instances.rs` holds the
-instances of the calls and `compute/cells.rs` the state between two ticks.
+instances of the calls, `compute/cells.rs` the state between two ticks, and `compute/lifted.rs`
+computes what is lifted over rasters.
 
 Every tick comes through a recording of what came in (`Recording`), even while nothing but the
 clock comes in, so that a run can be computed again from it (ADR-0053 sentence 5).

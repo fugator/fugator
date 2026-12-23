@@ -7,7 +7,7 @@ use super::{
     CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, span,
     within,
 };
-use crate::scope::{Declared, FN_FINDINGS, Role};
+use crate::scope::{Declared, FN_FINDINGS, RASTER_TYPES, Role};
 
 impl<'t> Checker<'t, '_> {
     /// The bare name of a `defop`: a function of the type that its signature names (FN-16).
@@ -68,8 +68,18 @@ impl<'t> Checker<'t, '_> {
         if given.iter().any(|arg| arg.tainted) {
             self.unstated(NUMBER_OF_FINDINGS);
         }
-        self.lifted(args);
         let mut node = self.declared(&of.result);
+        if let (Some(lifted), Given::Typed(texel)) = (self.lifted(args), node.given) {
+            // Another operator is not lifted and does not take the raster; with which finding, no rule
+            // says (RASTER-31).
+            if !of.takes_texels() {
+                self.unstated(RASTER_TYPES);
+            }
+            node = Node {
+                given: Given::Typed(self.lifted_call(&lifted, texel)),
+                ..UNSEEN
+            };
+        }
         node.flawed = given.iter().any(|arg| arg.flawed);
         node.names = given.iter().fold(None, |all, arg| span(all, arg.names));
         node.outer = given.iter().fold(usize::MAX, |all, arg| all.min(arg.outer));
@@ -83,6 +93,9 @@ impl<'t> Checker<'t, '_> {
                     continue;
                 }
                 let declared = self.signed(param);
+                if self.check_lifted_argument(arg.given, declared) {
+                    continue;
+                }
                 self.follows(arg, declared);
                 let fitted = self.expected(line, arg, declared, same_line);
                 fits &= fitted;

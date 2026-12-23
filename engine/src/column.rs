@@ -14,8 +14,10 @@
 //! There is no mask `valid`: no value among these parts can be missing. A hole comes with the box
 //! `holes` and would bring it.
 
+use std::ops::Range;
 use std::rc::Rc;
 
+use crate::kernel::Slice;
 use crate::{Texels, Value};
 
 /// The values of a column, one for each lane, all of one type.
@@ -55,6 +57,28 @@ impl Data {
             (Data::Float(texels), Data::Float(more)) => texels.extend(more),
             (Data::Bool(texels), Data::Bool(more)) => texels.extend(more),
             _ => unreachable!("the checker gives the texels of a raster one type"),
+        }
+    }
+}
+
+impl Data {
+    /// The texels at these places of a raster.
+    pub(crate) fn part(&self, texels: Range<usize>) -> Data {
+        match self {
+            Data::Int(of) => Data::Int(of[texels].to_vec()),
+            Data::Float(of) => Data::Float(of[texels].to_vec()),
+            Data::Bool(of) => Data::Bool(of[texels].to_vec()),
+            _ => unreachable!("a texel is a number or a Bool"),
+        }
+    }
+
+    /// The texels of a raster.
+    pub(crate) fn slice(&self) -> Slice<'_> {
+        match self {
+            Data::Int(of) => Slice::Int(of),
+            Data::Float(of) => Slice::Float(of),
+            Data::Bool(of) => Slice::Bool(of),
+            _ => unreachable!("a texel is a number or a Bool"),
         }
     }
 }
@@ -100,6 +124,16 @@ pub(crate) struct Raster {
     pub(crate) size: Extent,
     /// Its texels in the order of [`Value::Raster`].
     pub(crate) texels: Rc<Data>,
+}
+
+impl Raster {
+    /// What stands in a lane that computes none.
+    pub(crate) fn none() -> Raster {
+        Raster {
+            size: Extent::default(),
+            texels: Rc::new(Data::Int(Vec::new())),
+        }
+    }
 }
 
 /// A function value (FN-05): its code, which is fixed by the text, and where it stands: there it

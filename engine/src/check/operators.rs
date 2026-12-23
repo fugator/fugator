@@ -21,6 +21,12 @@ impl Checker<'_, '_> {
         if args.iter().any(|arg| arg.tainted) {
             self.unstated(NUMBER_OF_FINDINGS);
         }
+        let same_line =
+            |names| children[1..].iter().all(|&k| nodes[k].line == line) && within(names, line);
+        if let Some(lifted) = self.lifted(&children[1..]) {
+            let names = args.iter().fold(None, |all, arg| span(all, arg.names));
+            return self.check_lifted(op, line, &children[1..], lifted, same_line(names));
+        }
         let mut node = UNSEEN;
         node.flawed = args.iter().any(|arg| arg.flawed);
         node.names = args.iter().fold(None, |all, arg| span(all, arg.names));
@@ -31,10 +37,7 @@ impl Checker<'_, '_> {
         node.applied = arithmetic && args.iter().any(|arg| arg.applied);
         node.deep = args.iter().any(|arg| arg.deep);
         node.chained = args.iter().any(|arg| arg.deep || arg.chained);
-        let same_line =
-            children[1..].iter().all(|&k| nodes[k].line == line) && within(node.names, line);
-        self.lifted(&children[1..]);
-        node.given = self.call(op, line, &args, same_line);
+        node.given = self.call(op, line, &args, same_line(node.names));
         node.anchor = match op {
             Op::Modulo => Some(Number::Int),
             Op::Add | Op::Subtract | Op::Multiply | Op::Divide => {
@@ -117,7 +120,7 @@ impl Checker<'_, '_> {
 
     /// Whether every argument whose type the engine knows is one the operator can take beside the
     /// others, whatever their number. It fixes no type.
-    fn fits(&mut self, op: Op, args: &[Given]) -> bool {
+    pub(super) fn fits(&mut self, op: Op, args: &[Given]) -> bool {
         let mut first = None;
         let mut fixed = (op == Op::Modulo).then_some(Number::Int);
         args.iter().filter_map(|arg| arg.any_type()).all(|arg| {

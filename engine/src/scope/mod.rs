@@ -28,6 +28,7 @@ mod names;
 mod purity;
 mod raster;
 mod renew;
+mod shown;
 mod state;
 
 use std::collections::{HashMap, HashSet};
@@ -42,11 +43,13 @@ use crate::{Finding, Size};
 use defop::Header;
 use purity::Named;
 use raster::GpuBody;
+use shown::Shown;
 
 pub(crate) use defop::{Declared, Defop};
 pub(crate) use function::FN_FINDINGS;
 pub(crate) use names::{CIRCLE, NAMES};
-pub(crate) use raster::{Dimensions, GPU_BODIES, RASTER_TYPES};
+pub(crate) use raster::{GPU_BODIES, RASTER_TYPES};
+pub(crate) use shown::Dimensions;
 use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
 
 /// The names of the seventeen core forms, which no program binds (LET-10).
@@ -190,6 +193,8 @@ pub(crate) enum Role {
     SizeOf(usize),
     /// `(generate size delegate)`: a raster of this size, each texel from its place (RASTER-09).
     Generate { size: usize, delegate: usize },
+    /// `(select c a b)`: for each texel that of `a` where `c` holds, else that of `b` (RASTER-35).
+    Select([usize; 3]),
 }
 
 impl Role {
@@ -292,6 +297,8 @@ pub(crate) struct Scoped {
     pub(crate) delegates: HashMap<usize, Dimensions>,
     /// The bodies that compute on the GPU, and those their calls reach.
     pub(crate) gpu_bodies: Vec<GpuBody>,
+    /// What the text shows of its rasters.
+    shown: Shown,
 }
 
 impl Scoped {
@@ -505,7 +512,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.do_form(node, children, context);
                 Ok(())
             }
-            "rel" | "vox" | "size-of" | "generate" => {
+            "rel" | "vox" | "size-of" | "generate" | "select" => {
                 self.raster_form(node, head, children, context)
             }
             _ => match Op::of(head) {
@@ -634,6 +641,7 @@ pub(crate) fn resolve(tree: &Tree<'_>, size: Size) -> Result<Scoped, &'static st
             unread: HashSet::new(),
             delegates: HashMap::new(),
             gpu_bodies: Vec::new(),
+            shown: Shown::default(),
         },
         frames: Vec::new(),
         sight: HashMap::new(),

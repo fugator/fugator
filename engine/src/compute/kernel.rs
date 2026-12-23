@@ -1,7 +1,7 @@
-//! The delegate of a `generate` as a kernel ([`crate::kernel`]), for a device that computes the
-//! texels in the place of the CPU.
+//! The delegate of a `generate`, and what is lifted over rasters, as a kernel ([`crate::kernel`]), for
+//! a device that computes the texels in the place of the CPU.
 //!
-//! It goes through the body as the walk does, but once for all texels: a node gives a step in place
+//! It goes through a body as the walk does, but once for all texels: a node gives a step in place
 //! of a column, both branches of an `if` are written down, and a call writes out the body it calls.
 //! No form chooses between two functions (FN-05), so it is known which one that is. A `defop` can
 //! still call itself, through a name outside the delegate that the checker does not follow (#449):
@@ -15,15 +15,18 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::rc::Rc;
 
 use super::cells::Key;
+use super::instances::TOP;
 use super::literal::literal;
 use super::operators::apply;
 use super::raster::{field_of_a_place, place};
 use super::{Task, Walk};
 use crate::Texels;
 use crate::column::{Code, Column, Data, Extent, Function, Place};
-use crate::kernel::{Field, Kernel, Scalar, Step};
+use crate::kernel::{Field, Kernel, Outside, Scalar, Slice, Step};
+use crate::op::Op;
 use crate::read::Item;
 use crate::scope::{Role, Target};
 
@@ -42,8 +45,14 @@ const STEPS: &str = "larger kernels than the engine counts";
 pub(super) enum Built {
     /// These expressions outside it must be computed before.
     Needs(Vec<Task>),
-    /// The kernel, and its values from outside.
-    Kernel(Kernel, Vec<Scalar>),
+    Kernel(Ready),
+}
+
+/// A kernel with what it takes from outside.
+pub(super) struct Ready {
+    pub(super) kernel: Kernel,
+    pub(super) values: Vec<Scalar>,
+    pub(super) rasters: Vec<Rc<Data>>,
 }
 
 /// Where the code of a function stands.
@@ -118,6 +127,7 @@ struct Builder<'w, 't, 'a> {
     bodies: Vec<Body>,
     steps: Vec<Step>,
     outside: Vec<Scalar>,
+    rasters: Vec<Rc<Data>>,
     /// What a name from outside gives: by the instance, the expression and the lane.
     names: BTreeMap<(usize, usize, usize), Held>,
     needs: Vec<Task>,
@@ -129,29 +139,64 @@ type At = (usize, usize);
 impl<'t, 'a> Walk<'t, 'a> {
     /// The kernel of this delegate, or what must be computed before.
     pub(super) fn kernel(&self, of: Function) -> Result<Built, &'static str> {
-        let mut builder = Builder {
-            walk: self,
-            bodies: Vec::new(),
-            steps: Vec::new(),
-            outside: Vec::new(),
-            names: BTreeMap::new(),
-            needs: Vec::new(),
-        };
+        let mut builder = Builder::new(self);
         let places = vec![What::Place.into(); self.params(of.code).len()];
-        let delegate = builder.body(self.outside(of), places)?;
-        let texel = builder.result_of(delegate);
-        builder.walk_through(texel)?;
-        // The last step is the texel.
-        let texel = builder.step(texel)?;
-        if texel + 1 != builder.steps.len() {
-            builder.push(Step::With(texel, Vec::new()))?;
+        let texel = builder.value_of(self.outside(of), places)?;
+        let texel = builder.number(texel)?;
+        if !builder.needs.is_empty() {
+            return Ok(Built::Needs(builder.needs));
         }
-        Ok(if builder.needs.is_empty() {
-            let steps = builder.steps;
-            Built::Kernel(Kernel { steps }, builder.outside)
-        } else {
-            Built::Needs(builder.needs)
-        })
+        builder.ready(texel).map(Built::Kernel)
+    }
+
+    /// The kernel of an operator over these arguments, some of which are rasters in this lane.
+    pub(super) fn kernel_of_an_operator(
+        &self,
+        op: Op,
+        args: &[&Column],
+        lane: usize,
+    ) -> Result<Ready, &'static str> {
+        let mut builder = Builder::new(self);
+        let args = builder.texels(args, lane)?;
+        let steps: Result<_, _> = args.iter().map(|&arg| builder.number(arg)).collect();
+        let texel = builder.operator(op, steps?)?;
+        let texel = builder.number(texel)?;
+        builder.ready(texel)
+    }
+
+    /// The kernel of a `select` over a condition and two sides. Both sides are there already, so to
+    /// take one of them is all that is left of it (RASTER-36).
+    pub(super) fn kernel_of_a_select(
+        &self,
+        args: &[&Column],
+        lane: usize,
+    ) -> Result<Ready, &'static str> {
+        let mut builder = Builder::new(self);
+        let args = builder.texels(args, lane)?;
+        let [condition, a, b] = [0, 1, 2].map(|k| builder.number(args[k]));
+        let texel = builder.push(Step::If(condition?, a?, b?))?;
+        let texel = builder.number(texel)?;
+        builder.ready(texel)
+    }
+
+    /// The kernel of a `defop` that is lifted over these arguments.
+    pub(super) fn kernel_of_a_defop(
+        &self,
+        defop: usize,
+        args: &[&Column],
+        lane: usize,
+    ) -> Result<Ready, &'static str> {
+        let mut builder = Builder::new(self);
+        let args = builder.texels(args, lane)?;
+        let callee = Callee {
+            code: Code::Defop(defop),
+            // It captures nothing, and without state it reads no context (GPU-31).
+            around: Around::Outside(TOP, 0),
+            entered: Entered::Inside,
+        };
+        let texel = builder.value_of(callee, args)?;
+        let texel = builder.number(texel)?;
+        builder.ready(texel)
     }
 
     /// A function that stands outside the delegate.
@@ -175,7 +220,67 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 }
 
-impl<'w, 't> Builder<'w, 't, '_> {
+impl<'w, 't, 'a> Builder<'w, 't, 'a> {
+    fn new(walk: &'w Walk<'t, 'a>) -> Self {
+        Builder {
+            walk,
+            bodies: Vec::new(),
+            steps: Vec::new(),
+            outside: Vec::new(),
+            rasters: Vec::new(),
+            names: BTreeMap::new(),
+            needs: Vec::new(),
+        }
+    }
+
+    /// The kernel whose texel this step gives: as the last one.
+    fn ready(mut self, texel: usize) -> Result<Ready, &'static str> {
+        if texel + 1 != self.steps.len() {
+            self.push(Step::With(texel, Vec::new()))?;
+        }
+        Ok(Ready {
+            kernel: Kernel { steps: self.steps },
+            values: self.outside,
+            rasters: self.rasters,
+        })
+    }
+
+    /// What the columns have in this lane for each texel: a raster its texel at the same place, and
+    /// anything else its value.
+    fn texels(&mut self, args: &[&Column], lane: usize) -> Result<Vec<Held>, &'static str> {
+        let mut given = Vec::new();
+        for column in args {
+            given.push(match &column.data {
+                Data::Raster(rasters) => {
+                    self.rasters.push(Rc::clone(&rasters[lane].texels));
+                    self.push(Step::Texel(self.rasters.len() - 1))?
+                }
+                data => self.held_outside(data, lane)?,
+            });
+        }
+        Ok(given)
+    }
+
+    /// What this function gives for these values of its parameters.
+    fn value_of(&mut self, of: Callee, given: Vec<Held>) -> Result<Held, &'static str> {
+        let body = self.body(of, given)?;
+        let result = self.result_of(body);
+        self.walk_through(result)?;
+        Ok(self.given(result))
+    }
+
+    /// An operator over the values of these steps, from the left (LIB-04).
+    fn operator(&mut self, op: Op, args: Vec<usize>) -> Result<Held, &'static str> {
+        let mut args = args;
+        let first = args.drain(..args.len().min(2)).collect();
+        let mut so_far = self.push(Step::Call(op, first))?;
+        for next in args {
+            let before = self.number(so_far)?;
+            so_far = self.push(Step::Call(op, vec![before, next]))?;
+        }
+        Ok(so_far)
+    }
+
     /// Finds out what this node gives, and before it what it needs. The walk keeps its own stack: no
     /// program makes it recurse (ADR-0053 sentence 5).
     fn walk_through(&mut self, last: At) -> Result<(), &'static str> {
@@ -286,13 +391,7 @@ impl<'w, 't> Builder<'w, 't, '_> {
                 for &arg in walk.arguments(node) {
                     args.push(self.step((body, arg))?);
                 }
-                let first = args.drain(..args.len().min(2)).collect();
-                let mut so_far = self.push(Step::Call(*op, first))?;
-                for next in args {
-                    let before = self.number(so_far)?;
-                    so_far = self.push(Step::Call(*op, vec![before, next]))?;
-                }
-                so_far
+                self.operator(*op, args)?
             }
             Role::Name(used) => {
                 let held = self.read(body, *used)?;
@@ -584,10 +683,10 @@ impl Kernel {
     /// Computes these texels of a raster of this size on the CPU, by their numbers along the rows and
     /// then the layers (RASTER-10): what a device has to give, and all that it computes on the way
     /// there.
-    pub fn trace(&self, sides: &[u32], outside: &[Scalar], texels: Range<usize>) -> Traced {
+    pub fn trace(&self, sides: &[u32], outside: Outside<'_>, texels: Range<usize>) -> Traced {
         let size = Extent::of(sides);
         let lanes = texels.len();
-        let places: Vec<Place> = texels.map(|texel| place(size, texel)).collect();
+        let places: Vec<Place> = texels.clone().map(|texel| place(size, texel)).collect();
         let all = |value: Scalar| match value {
             Scalar::Int(x) => Data::Int(vec![x; lanes]),
             Scalar::Float(x) => Data::Float(vec![x; lanes]),
@@ -598,7 +697,16 @@ impl Kernel {
         for step in self.steps() {
             let column = match step {
                 Step::Literal(value) => Column::new(all(*value), on.clone()),
-                Step::Outside(k) => Column::new(all(outside[*k]), on.clone()),
+                Step::Outside(k) => Column::new(all(outside.values[*k]), on.clone()),
+                Step::Texel(k) => {
+                    let texels = texels.clone();
+                    let data = match outside.rasters[*k] {
+                        Slice::Int(of) => Data::Int(of[texels].to_vec()),
+                        Slice::Float(of) => Data::Float(of[texels].to_vec()),
+                        Slice::Bool(of) => Data::Bool(of[texels].to_vec()),
+                    };
+                    Column::new(data, on.clone())
+                }
                 Step::Place(field, k) => {
                     Column::new(field_of_a_place(&places, *field, *k), on.clone())
                 }

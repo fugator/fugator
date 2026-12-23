@@ -204,12 +204,9 @@ impl<'t> Walk<'t, '_> {
     ) -> Result<(), &'static str> {
         let (instance, _) = at;
         let scoped = self.scoped;
-        let given = args.iter().map(|&arg| match self.tree.nodes()[arg].item {
-            // A default stands in no instance, and is a literal (DEFOP-30).
-            Item::Leaf(text) if scoped.is_default(arg) => {
-                literal(text, self.floats[arg], active.to_vec())
-            }
-            _ => Column {
+        let given = args.iter().map(|&arg| match self.default(arg, active) {
+            Some(default) => default,
+            None => Column {
                 active: active.to_vec(),
                 ..self.computed((instance, arg)).clone()
             },
@@ -242,6 +239,17 @@ impl<'t> Walk<'t, '_> {
         Ok(())
     }
 
+    /// The value of a default, which stands in no instance and is a literal (DEFOP-30); none for any
+    /// other argument.
+    pub(super) fn default(&self, arg: usize, active: &[bool]) -> Option<Column> {
+        match self.tree.nodes()[arg].item {
+            Item::Leaf(text) if self.scoped.is_default(arg) => {
+                Some(literal(text, self.floats[arg], active.to_vec()))
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn params(&self, code: Code) -> &'t [usize] {
         match code {
             Code::Defop(defop) => &self.scoped.defops[defop].params,
@@ -270,7 +278,9 @@ impl<'t> Walk<'t, '_> {
         };
         let frame = &self.frames[&at.0];
         let deep = frame.deep + usize::from(recursive);
-        let (stateless, around) = (frame.stateless || of.around.is_some(), frame.delegate);
+        // What computes texels has no state (GPU-31, RASTER-14).
+        let stateless = frame.stateless || of.around.is_some() || delegate;
+        let around = frame.delegate;
         let columns = vec![None; scoped.ends[base] - base];
         self.places += weight(&columns, lanes);
         if self.frames.len() >= MOST_INSTANCES || self.places > MOST_PLACES {

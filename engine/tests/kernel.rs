@@ -1,11 +1,11 @@
-//! The delegate of a `generate` as a kernel, a flat list of steps for a device (`src/kernel.rs`):
+//! The delegate of a `generate` and what is lifted over rasters as a kernel, a flat list of steps for a device (`src/kernel.rs`):
 //! computed step by step it gives what the engine gives without a device. What that is, is not
 //! stated here (AGENTS.md rule 30).
 
 #[path = "shared/rasters.rs"]
 mod rasters;
 
-use fugator::kernel::{Device, Kernel, Refusal, Scalar, Step};
+use fugator::kernel::{Device, Kernel, Outside, Refusal, Step};
 use fugator::{Outcome, Program, Recording, Texels, run, run_on};
 
 /// Computes the steps of a kernel on the CPU, texel by texel.
@@ -19,7 +19,7 @@ impl Device for StepByStep {
         &mut self,
         kernel: &Kernel,
         sides: &[u32],
-        outside: &[Scalar],
+        outside: Outside<'_>,
     ) -> Result<Texels, Refusal> {
         self.kernels.push(kernel.clone());
         let all = sides.iter().map(|&side| side as usize).product();
@@ -64,16 +64,20 @@ fn a_kernel_gives_what_the_delegate_gives() {
     assert!(stops > 0, "some of the programs leave the finite numbers");
 }
 
-/// GPU-13: a value from outside is no part of the kernel, so every tick has the same one; only in
-/// the first a `prev` in the delegate gives its start value (PREV-06).
+/// GPU-11, GPU-13: a value from outside is no part of a kernel, and neither is a raster, so later ticks
+/// have no new one. Only a `prev` in a delegate gives its start value in the first tick (PREV-06), and an
+/// `if` over a raster may take its other branch in the second.
 #[test]
-fn a_kernel_stays_the_same_in_every_tick() {
-    let recording = Recording::ticks(4);
-    for text in rasters::programs() {
+fn later_ticks_have_no_new_kernel() {
+    let kernels = |text: &str, ticks: usize| {
         let mut device = StepByStep::default();
-        run_on(&Program::new(&text), &recording, &mut device);
-        let later: Vec<&Kernel> = device.kernels.iter().skip(1).collect();
-        assert!(later.windows(2).all(|two| two[0] == two[1]), "{text}");
+        run_on(&Program::new(text), &Recording::ticks(ticks), &mut device);
+        device.kernels
+    };
+    for text in rasters::all_programs() {
+        let first = kernels(&text, 3);
+        let later = kernels(&text, 7);
+        assert!(later.iter().all(|kernel| first.contains(kernel)), "{text}");
     }
 }
 
@@ -81,13 +85,15 @@ fn a_kernel_stays_the_same_in_every_tick() {
 #[test]
 fn a_step_takes_what_is_there() {
     let recording = Recording::ticks(2);
-    for text in rasters::programs() {
+    for text in rasters::all_programs() {
         let mut device = StepByStep::default();
         run_on(&Program::new(&text), &recording, &mut device);
         for kernel in &device.kernels {
             for (k, step) in kernel.steps().iter().enumerate() {
                 let taken = match step {
-                    Step::Literal(_) | Step::Outside(_) | Step::Place(..) => Vec::new(),
+                    Step::Literal(_) | Step::Outside(_) | Step::Texel(_) | Step::Place(..) => {
+                        Vec::new()
+                    }
                     Step::Call(_, arguments) => arguments.clone(),
                     Step::If(condition, then, otherwise) => vec![*condition, *then, *otherwise],
                     Step::With(value, also) => [&[*value], &also[..]].concat(),
@@ -136,6 +142,10 @@ fn what_has_no_kernel_stops() {
         "(generate (vox 2 1 1) (fn [p] (= \"a\" \"b\")))",
         "(rel 1)",
         "(+ 1 2)",
+        // Rasters of two sizes: in the text, and only in the second tick.
+        "(+ (generate (vox 2 1 1) (fn [p] 1)) (generate (vox 1 2 1) (fn [p] 1)))",
+        "(let [n (+ (prev n 0) 1)]
+           (+ (generate (vox 1 1 1) (fn [p] 1)) (generate (vox n 1 1) (fn [p] 1))))",
     ] {
         let program = Program::new(text);
         let mut device = StepByStep::default();

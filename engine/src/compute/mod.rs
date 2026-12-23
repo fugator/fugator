@@ -12,6 +12,7 @@
 //! - [`function`]: `fn` and calls of its value (`50-fn`);
 //! - [`defop`]: calls of a `defop` (`52-defop`);
 //! - [`raster`]: sizes and rasters (`67-rasters`);
+//! - [`lifted`]: operators and `select` over rasters (`67-rasters`);
 //! - [`kernel`]: the delegate of a `generate`, for a device that computes in the place of the CPU;
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks.
@@ -34,6 +35,7 @@ mod defop;
 mod function;
 mod instances;
 mod kernel;
+mod lifted;
 mod literal;
 mod names;
 mod operators;
@@ -51,6 +53,7 @@ use crate::scope::{Role, Scoped};
 use crate::{Size, Value};
 use cells::Key;
 use instances::{Frame, Lanes, TOP};
+use lifted::Texel;
 use raster::Generated;
 
 pub(crate) use cells::Cells;
@@ -107,7 +110,8 @@ struct Walk<'t, 'a> {
     size: Size,
     /// For a `rel` or a `vox`, the size it gives in each lane.
     extents: BTreeMap<Key, Vec<Extent>>,
-    /// For a `generate`, the rasters it gives, as far as they are computed.
+    /// For a `generate`, and a call that lifts a `defop`, the rasters it gives, as far as they are
+    /// computed.
     generated: BTreeMap<Key, Generated>,
     /// How many texels these rasters have together, with those that are gone by now.
     texels: usize,
@@ -184,7 +188,7 @@ impl<'t> Walk<'t, '_> {
             }
             let column = Column {
                 active: active.clone(),
-                ..self.compute(at, active)
+                ..self.compute(at, active)?
             };
             if !column.is_finite() {
                 return Err(NON_FINITE);
@@ -276,23 +280,25 @@ impl<'t> Walk<'t, '_> {
             Role::Vox(sides) => Task::each(instance, *sides, active),
             Role::SizeOf(raster) => Task::each(instance, [*raster], active),
             Role::Generate { size, delegate } => {
-                self.needs_of_generate(at, *size, *delegate, active)
+                let needs = self.needs_of_the_texels(at);
+                needs.unwrap_or_else(|| Task::each(instance, [*size, *delegate], active))
             }
+            Role::Select(args) => Task::each(instance, *args, active),
             _ => Vec::new(),
         }
     }
 
     /// The column of a node, once all it needs is computed.
-    fn compute(&mut self, at: Key, active: Vec<bool>) -> Column {
+    fn compute(&mut self, at: Key, active: Vec<bool>) -> Result<Column, &'static str> {
         let (instance, id) = at;
-        match &self.scoped.roles[id] {
+        Ok(match &self.scoped.roles[id] {
             Role::Literal => {
                 let Item::Leaf(text) = self.tree.nodes()[id].item else {
                     unreachable!("a literal is a leaf")
                 };
                 literal::literal(text, self.floats[id], active)
             }
-            Role::Operator(op) => self.compute_operator(at, *op, active),
+            Role::Operator(op) => self.compute_operator(at, *op, active)?,
             Role::Name(used) => self.compute_name(instance, *used, active),
             Role::Body { bound, body } => self.compute_body(instance, bound, body),
             Role::If {
@@ -315,12 +321,16 @@ impl<'t> Walk<'t, '_> {
                 branch,
                 reader,
             } => self.compute_function(instance, Code::Defop(*defop), *branch, *reader, active),
+            Role::Call { .. } if self.generated.contains_key(&at) => {
+                self.compute_generate(at, active)
+            }
             Role::Call { .. } | Role::Apply(_) => self.compute_called(at, active),
             Role::Rel(_) | Role::Vox(_) => self.compute_size(at, active),
             Role::SizeOf(raster) => self.compute_size_of((instance, *raster), active),
             Role::Generate { .. } => self.compute_generate(at, active),
+            Role::Select(args) => self.compute_lifted(instance, Texel::Select, args, active)?,
             _ => unreachable!("the checker passes no other expression"),
-        }
+        })
     }
 
     /// The tick has ended: the cells take over what it wrote (TICK-02).

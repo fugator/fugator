@@ -1,8 +1,8 @@
-//! Rasters and what computes on the GPU (`67-rasters`, `66-gpu`): the forms `rel`, `vox`, `size-of`
-//! and `generate`, how many dimensions a raster has as far as the text shows it (RASTER-04), the
-//! bodies that compute on the GPU (GPU-05), and the findings there that need no types: state in a
-//! delegate (RASTER-14), a `(rel k)` without a size of reference (RASTER-17) and recursion
-//! (GPU-37).
+//! Rasters and what computes on the GPU (`67-rasters`, `66-gpu`): the forms `rel`, `vox`, `size-of`,
+//! `generate` and `select`, the bodies that compute on the GPU (GPU-05), and the findings there that
+//! need no types: state in a delegate (RASTER-14) or in a `defop` that is lifted (GPU-31), a
+//! `(rel k)` without a size of reference (RASTER-17), two sizes that differ (RASTER-22) and
+//! recursion (GPU-37). What the text shows of a raster says [`super::shown`].
 //!
 //! The reasons to stop here:
 //!
@@ -14,10 +14,11 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use super::shown::{Shown, arguments};
 use super::{MANY_FINDINGS, Role, Scoped, Target, Use, Walk, finding};
 use crate::Size;
 use crate::leaf::{self, Kind};
-use crate::read::{Item, Node, Tree};
+use crate::read::{Item, Node};
 
 /// The reason to stop where no rule says which type a form of rasters takes or gives, or whether
 /// a raster fits where another type may stand.
@@ -38,17 +39,6 @@ const MOST_LOOKED_AT: usize = 1 << 22;
 /// How many bodies, each from each line, the GPU bodies may reach before the engine stops.
 const MOST_REACHED: usize = 10_000;
 
-/// The dimensions of a size or a raster: 2 or 3 (RASTER-04), or 0 where the text does not show them.
-pub(crate) type Dimensions = u8;
-
-/// What the texels of a raster are, as the text shows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Texel {
-    Int,
-    Float,
-    Bool,
-}
-
 /// A body that computes on the GPU, or one that such a body reaches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct GpuBody {
@@ -60,7 +50,7 @@ pub(crate) struct GpuBody {
 }
 
 impl<'t, 'a> Walk<'t, 'a> {
-    /// `(rel k)`, `(vox x y z)`, `(size-of r)` and `(generate size delegate)`.
+    /// `(rel k)`, `(vox x y z)`, `(size-of r)`, `(generate size delegate)` and `(select c a b)`.
     pub(super) fn raster_form(
         &mut self,
         node: usize,
@@ -84,6 +74,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.delegates.insert(delegate);
                 Role::Generate { size, delegate }
             }
+            ("select", &[condition, then, otherwise]) => Role::Select([condition, then, otherwise]),
             _ => return Err(RASTER_TYPES),
         };
         self.children(node, args, context);
@@ -106,12 +97,19 @@ impl<'t, 'a> Walk<'t, 'a> {
         if forms.is_empty() {
             return;
         }
+        match Shown::of(self.tree, &self.out) {
+            Some(shown) => self.out.shown = shown,
+            None => return self.unstated(MANY_FINDINGS),
+        }
         for &id in &forms {
             if let Role::Generate { size, delegate } = self.out.roles[id] {
                 self.delegate(size, delegate);
             }
         }
-        self.gpu_bodies();
+        let lifted = self.lifted();
+        self.state_in_the_lifted(&lifted);
+        self.gpu_bodies(&lifted);
+        self.sizes_that_differ();
         self.recursion_on_the_gpu();
         self.sizes_on_the_gpu();
         if !matches!(size, Size::Of(..)) {
@@ -145,14 +143,116 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
+    /// The calls of a `defop` that get a raster, as far as the text shows it, each with the `defop`:
+    /// they lift it (RASTER-31).
+    fn lifted(&self) -> Vec<(usize, usize)> {
+        let of_a_raster = |&arg: &usize| self.out.shown_raster(arg).is_some();
+        let roles = self.out.roles.iter().enumerate();
+        roles
+            .filter_map(|(id, role)| match role {
+                Role::Call { defop, .. } if arguments(self.tree, id).iter().any(of_a_raster) => {
+                    Some((id, *defop))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// GPU-31: a `defop` with state is not lifted, whether the state arises in it or in one it calls.
+    fn state_in_the_lifted(&mut self, lifted: &[(usize, usize)]) {
+        if lifted.is_empty() {
+            return;
+        }
+        // Who calls each `defop`, and which have state.
+        let mut callers = vec![Vec::new(); self.out.defops.len()];
+        let mut stateful = vec![false; self.out.defops.len()];
+        let mut todo = Vec::new();
+        for (at, defop) in self.out.defops.iter().enumerate() {
+            for role in &self.out.roles[defop.node..self.out.ends[defop.node]] {
+                match role {
+                    Role::Call { defop, .. } => callers[*defop].push(at),
+                    Role::Prev { .. }
+                    | Role::EveryWhen { .. }
+                    | Role::Entered { .. }
+                    | Role::Pulse(_) => todo.push(at),
+                    _ => {}
+                }
+            }
+        }
+        while let Some(at) = todo.pop() {
+            if !std::mem::replace(&mut stateful[at], true) {
+                todo.append(&mut callers[at]);
+            }
+        }
+        let calls = lifted.iter().filter(|&&(_, defop)| stateful[defop]);
+        let each: Vec<usize> = calls.map(|&(call, _)| call).collect();
+        self.found_at_each("E-LIFT-02", &each);
+    }
+
+    /// RASTER-22, RASTER-26: rasters that are lifted together and whose sizes the text shows to
+    /// differ, by their dimensions or by a number.
+    fn sizes_that_differ(&mut self) {
+        let mut each = Vec::new();
+        for (id, role) in self.out.roles.iter().enumerate() {
+            if !matches!(
+                role,
+                Role::Operator(_) | Role::Select(_) | Role::Call { .. }
+            ) || self.tree.is_a_stage(id)
+            {
+                continue;
+            }
+            let args = arguments(self.tree, id).iter();
+            let mut dimensions = args.clone().filter_map(|&arg| self.out.shown_raster(arg));
+            let first = dimensions.next();
+            let rasters = args.filter(|&&arg| self.out.shown_raster(arg).is_some());
+            let sizes = rasters.filter_map(|&arg| self.out.shown_size(arg));
+            if dimensions.any(|of| Some(of) != first) || self.differ(sizes) {
+                each.push(id);
+            }
+        }
+        self.found_at_each("E-GROESSE-01", &each);
+    }
+
+    /// Whether two of these `(rel k)`, or two of these `(vox x y z)`, have different numbers at the
+    /// same place in the text.
+    fn differ(&self, sizes: impl Iterator<Item = usize>) -> bool {
+        // The number at each place: that of a `rel`, then those of a `vox`.
+        let mut numbers: [Option<String>; 4] = Default::default();
+        for size in sizes {
+            let (first, sides) = match &self.out.roles[size] {
+                Role::Rel(k) => (0, std::slice::from_ref(k)),
+                Role::Vox(sides) => (1, sides.as_slice()),
+                _ => continue,
+            };
+            for (at, &side) in (first..).zip(sides) {
+                let Some(number) = self.leaf(side).and_then(value_of) else {
+                    continue;
+                };
+                if *numbers[at].get_or_insert_with(|| number.clone()) != number {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// The bodies that compute on the GPU, and those their calls reach (GPU-05, GPU-25).
-    fn gpu_bodies(&mut self) {
+    fn gpu_bodies(&mut self, lifted: &[(usize, usize)]) {
         let mut found: Vec<GpuBody> = Vec::new();
         for &node in self.out.delegates.keys() {
             found.push(GpuBody { node, line: None });
         }
         found.sort_unstable_by_key(|body| body.node);
         let mut seen: HashSet<GpuBody> = found.iter().copied().collect();
+        for &(call, defop) in lifted {
+            let body = GpuBody {
+                node: self.out.defops[defop].node,
+                line: Some(self.line(call)),
+            };
+            if seen.insert(body) {
+                found.push(body);
+            }
+        }
         let mut calls: HashMap<usize, Vec<GpuBody>> = HashMap::new();
         let mut looked_at = 0;
         let mut next = 0;
@@ -319,7 +419,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// RASTER-28: a raster as an argument of `rel` or `vox`, where the text shows one.
     fn sizes_on_the_gpu(&mut self) {
-        let of_raster = |&side: &usize| self.out.shown_raster(self.tree, side).is_some();
+        let of_raster = |&side: &usize| self.out.shown_raster(side).is_some();
         let roles = self.out.roles.iter().enumerate();
         let each: Vec<usize> = roles
             .filter(|(_, role)| match role {
@@ -346,19 +446,31 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 }
 
-impl Scoped {
-    /// The expression of the binding that this name means, where a `let` binds it and the leaf is
-    /// the name alone.
-    fn expression_of(&self, tree: &Tree<'_>, node: usize) -> Option<usize> {
-        let (Role::Name(used), Item::Leaf(text)) = (&self.roles[node], &tree.nodes()[node].item)
-        else {
-            return None;
-        };
-        let expression = self.bindings[self.uses[*used].binding].expression;
-        let bound = !matches!(self.roles[expression], Role::Arg | Role::Param(_));
-        (bound && leaf::kind(text) == Kind::Name).then_some(expression)
+/// The value of a number as it is written, in full: 1 and 1.0 are the same, and so are two numbers
+/// with a point that are one Float (NUM-08 to NUM-10). None for anything else.
+fn value_of(text: &str) -> Option<String> {
+    if leaf::kind(text) != Kind::Number {
+        return None;
     }
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let value = if text.contains('.') {
+        let value: f32 = digits.parse().ok()?;
+        if value.fract() == 0.0 {
+            format!("{value:.0}")
+        } else {
+            value.to_string()
+        }
+    } else {
+        digits.trim_start_matches('0').to_string()
+    };
+    Some(match value.as_str() {
+        "" | "0" => "0".to_string(),
+        _ if digits.len() < text.len() => format!("-{value}"),
+        _ => value,
+    })
+}
 
+impl Scoped {
     /// Whether state arises here (FN-02, FN-13).
     fn is_state(&self, role: &Role) -> bool {
         match *role {
@@ -370,180 +482,6 @@ impl Scoped {
                 defop.stateful || defop.reads
             }
             _ => false,
-        }
-    }
-
-    /// The dimensions of the size, or of the raster, that this expression is, as far as the text
-    /// shows them (RASTER-04).
-    fn dimensions(&self, tree: &Tree<'_>, node: usize, size: bool) -> Dimensions {
-        let (mut node, mut size) = (node, size);
-        let mut seen = HashSet::new();
-        while seen.insert((node, size)) {
-            node = match &self.roles[node] {
-                Role::Rel(_) if size => return 2,
-                Role::Vox(_) if size => return 3,
-                Role::SizeOf(raster) if size => {
-                    size = false;
-                    *raster
-                }
-                Role::Generate { size: of, .. } if !size => {
-                    size = true;
-                    *of
-                }
-                Role::Body { body, .. } => *body.last().expect("a body has an expression"),
-                Role::If { then, .. } => *then,
-                Role::Prev {
-                    start: Some(start), ..
-                } => *start,
-                _ => match self.expression_of(tree, node) {
-                    Some(expression) => expression,
-                    None => return 0,
-                },
-            };
-        }
-        0
-    }
-
-    /// The dimensions of the raster that this expression is, where the text shows it one: whichever
-    /// branch of an `if` gives it, through a `let`, a `prev` and the names that a `let` binds. None
-    /// for anything else, and where the text shows a raster less plainly: behind a `do` or a `|>`,
-    /// where the size does not show, or on a way that comes back to itself. The model sees none there
-    /// (box `raster-signatures` of `67-rasters`).
-    pub(crate) fn shown_raster(&self, tree: &Tree<'_>, node: usize) -> Option<Dimensions> {
-        let mut shown = None;
-        let mut todo = vec![(node, true)];
-        // The expressions the walk is in, or has left.
-        let mut inside = HashMap::new();
-        while let Some((node, enter)) = todo.pop() {
-            if !enter {
-                inside.insert(node, false);
-                continue;
-            }
-            match inside.insert(node, true) {
-                Some(true) => return None,
-                Some(false) => {
-                    inside.insert(node, false);
-                    continue;
-                }
-                None => todo.push((node, false)),
-            }
-            if tree.is_a_stage(node) {
-                return None;
-            }
-            match &self.roles[node] {
-                Role::Generate { size, .. } => {
-                    let of = self.shown_size(tree, *size)?;
-                    if *shown.get_or_insert(of) != of {
-                        return None;
-                    }
-                }
-                Role::Body { body, .. } if tree.head(node) == Some("let") => {
-                    todo.extend(body.last().map(|&last| (last, true)));
-                }
-                Role::If {
-                    then, otherwise, ..
-                } => todo.extend([(*then, true), (*otherwise, true)]),
-                Role::Prev {
-                    start: Some(start), ..
-                } => todo.push((*start, true)),
-                _ => todo.push((self.expression_of(tree, node)?, true)),
-            }
-        }
-        shown
-    }
-
-    /// The dimensions of a size, where names, `size-of` and `generate` alone lead from here to the
-    /// `(rel k)` or the `(vox x y z)` that it is.
-    fn shown_size(&self, tree: &Tree<'_>, mut node: usize) -> Option<Dimensions> {
-        let mut seen = HashSet::new();
-        while seen.insert(node) && !tree.is_a_stage(node) {
-            node = match &self.roles[node] {
-                Role::Rel(_) => return Some(2),
-                Role::Vox(_) => return Some(3),
-                Role::SizeOf(of) | Role::Generate { size: of, .. } => *of,
-                _ => self.expression_of(tree, node)?,
-            };
-        }
-        None
-    }
-
-    /// What the texels of the raster here are, as far as the text shows it: the first place in
-    /// reading order that shows it says so. Where it shows two rasters of texels alike beside each
-    /// other, the model computes on, and nowhere else (box `raster-signatures` of `67-rasters`).
-    pub(crate) fn shown_texel(&self, tree: &Tree<'_>, node: usize) -> Option<Texel> {
-        let mut todo = vec![node];
-        let mut seen = HashSet::new();
-        while let Some(node) = todo.pop() {
-            if !seen.insert(node) || tree.is_a_stage(node) {
-                continue;
-            }
-            // What is looked at next comes last.
-            match &self.roles[node] {
-                Role::Literal => {
-                    let Item::Leaf(text) = tree.nodes()[node].item else {
-                        continue;
-                    };
-                    match leaf::kind(text) {
-                        Kind::Number if text.contains('.') => return Some(Texel::Float),
-                        Kind::Number => return Some(Texel::Int),
-                        Kind::Bool => return Some(Texel::Bool),
-                        _ => {}
-                    }
-                }
-                Role::Operator(op) if op.gives_a_bool() => return Some(Texel::Bool),
-                Role::Operator(_) => {
-                    if let Item::Seq { children, .. } = &tree.nodes()[node].item {
-                        todo.extend(children[1..].iter().rev());
-                    }
-                }
-                Role::Generate { delegate, .. } => {
-                    let of = self.expression_of(tree, *delegate).unwrap_or(*delegate);
-                    if let Role::Fn { body, .. } = &self.roles[of] {
-                        todo.extend(body.last());
-                    }
-                }
-                Role::Body { body, .. } if tree.head(node) == Some("let") => {
-                    todo.extend(body.last());
-                }
-                Role::If {
-                    then, otherwise, ..
-                } => todo.extend([otherwise, then]),
-                Role::Prev {
-                    start: Some(start), ..
-                } => todo.push(*start),
-                Role::Name(used) => match self.expression_of(tree, node) {
-                    Some(expression) => todo.push(expression),
-                    None => {
-                        if let Some(texel) = self.field_of_a_place(tree, node, *used) {
-                            return Some(texel);
-                        }
-                    }
-                },
-                _ => {}
-            }
-        }
-        None
-    }
-
-    /// What a field of the place is that a delegate gets which is written in its `generate`
-    /// (RASTER-10, RASTER-11).
-    fn field_of_a_place(&self, tree: &Tree<'_>, node: usize, used: usize) -> Option<Texel> {
-        let binding = &self.bindings[self.uses[used].binding];
-        let Role::Fn { params, .. } = &self.roles[binding.form] else {
-            return None;
-        };
-        let bound = self.bindings.iter().any(|b| b.expression == binding.form);
-        let place = self.delegates.contains_key(&binding.form) && !bound;
-        if !place || params.first() != Some(&binding.name) {
-            return None;
-        }
-        let Item::Leaf(text) = tree.nodes()[node].item else {
-            return None;
-        };
-        match text.split('.').nth(1)? {
-            "px" | "size" => Some(Texel::Int),
-            "uv" | "uvw" => Some(Texel::Float),
-            _ => None,
         }
     }
 }

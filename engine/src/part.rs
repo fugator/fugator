@@ -5,7 +5,8 @@
 //! part it lacks names the reason. The parts it has are the leaves that are values, the calls of
 //! the eight operators, `let`, `do`, the names they bind, `if`, `prev`, `reset-when`,
 //! `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls, `|>`, and of
-//! rasters `rel`, `vox`, `size-of` and `generate`.
+//! rasters `rel`, `vox`, `size-of`, `generate`, `select`, and the operators and `defop`s that get
+//! one.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -20,7 +21,7 @@ pub(crate) const HOLES: &str = "holes";
 /// `40-state`).
 pub(crate) const REWRITES: &str = "rewrites";
 pub(crate) const COLLECTIONS: &str = "collections";
-/// What computes with the texels of a raster: `select`, `texel` and `sample`.
+/// What reads the texels of a raster at a place: `texel` and `sample`.
 pub(crate) const RASTERS: &str = "rasters";
 const STORED: &str = "stored";
 /// A block with lines `;; ===`: versions of a program and their runs (ADR-0076).
@@ -53,13 +54,13 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "max-of" => COLLECTIONS,
         "Stored" | "stored" | "Save" => STORED,
         "readback" => "gpu",
-        "select" | "texel" | "sample" => RASTERS,
+        "texel" | "sample" => RASTERS,
         "Keep" | "Moved" => "swap",
         "module" | "use" => MODULES,
         "Pen" | "Trigger" | "fired?" => SOURCES,
         // A core form, or a name of the library, without a call: no value the rules give.
         "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" | "fn" | "defop"
-        | "|>" | "generate" | "size-of" | "rel" | "vox" => LIBRARY,
+        | "|>" | "generate" | "select" | "size-of" | "rel" | "vox" => LIBRARY,
         "or" | "and" | ">" | ">=" | "<=" | "min" | "max" | "clamp" | "abs" | "fract" | "round"
         | "ceil" | "floor" | "sqrt" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "rgb" | "rgba" | "vec2" | "vec3" | "ivec2" | "ivec3" | "dot" | "length"
