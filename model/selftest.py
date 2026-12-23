@@ -482,7 +482,8 @@ def size_not_bxh(root):
 
 def size_dropped_at_output(root):
     """An example that writes main with output loses its size=: without it main has no reference size (ADR-0062), even with an output."""
-    sub(one(root, 'rule', rf'^{FENCE}fuga clean open=outputs size=\d+x\d+'), rf'^({FENCE}fuga clean open=outputs) size=\d+x\d+', r'\g<1>')
+    shown = rf'{FENCE}fuga clean value=\(\) effects=\S+->main'
+    sub(one(root, 'rule', rf'^{shown} size=\d+x\d+'), rf'^({shown}) size=\d+x\d+', r'\g<1>')
 
 
 def error_without_its_stop(root):
@@ -1275,7 +1276,7 @@ def code_renamed(root):
 def size_turned(root):
     # (rel k) reads the reference size the other way round: only examples that name size= judge differently, and risk
     # sees it only if it judges each example at its size (ADR-0062, 3)
-    sub(one(root, 'rule', r'^def eval_rel\('), r'scaled_size\(run\.size,', 'scaled_size(run.size[::-1],')
+    sub(one(root, 'rule', r'^def eval_rel\('), r'scaled_size\(reference_size\(node, run\),', 'scaled_size(reference_size(node, run)[::-1],')
 
 
 def effect_target_changed(root):
