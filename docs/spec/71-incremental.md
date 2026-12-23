@@ -401,7 +401,7 @@ def rates(facts):
         return
     calls = {u.path for u, d in operator_names(facts) if recursive(d, facts)}
     for node in (n for tree in facts.top for n in nodes_in(tree)):
-        if any(v is node for v in facts.notes.get('vectors', [])) or is_call(node) and (
+        if any(v is node for v in facts.notes.get('vectors', []) + facts.notes.get('maps', [])) or is_call(node) and (
                 node.items[0].text in LOOPS or node.items[0].path in calls):
             leave_open(facts, 'rates', f'ob {text_of(node)} in Zeile {node.line} in jedem Tick läuft')
             return

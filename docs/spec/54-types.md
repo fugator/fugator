@@ -188,7 +188,8 @@ class Typing:
         if events_beside_list(want, got):
             leave_open(self.facts, 'signatures', f'{text} (Zeile {line})')
         else:
-            self.report(mismatch(want, got, code), line, text)
+            code = mismatch(want, got, code)
+            self.report(code, line, text + by_entries(code, got))
 
     def soon(self, check, ready):
         """A check that needs a type: now, if ready says the type is known, else once it is (waiting)."""
@@ -223,6 +224,11 @@ def events_beside_list(a, b):
     return a.name == b.name and len(a.args) == len(b.args) and any(events_beside_list(x, y) for x, y in zip(a.args, b.args))
 
 
+def by_entries(code, got):
+    """What a map where a collection is expected should be instead (DATA-16)."""
+    return '; (entries m) gibt ihre Einträge' if code == 'E-TYP-07' and getattr(resolved(got), 'name', None) == 'Map' else ''
+
+
 CALL = 'call'             # the code at the head of a call: E-TYP-09, but E-AUFRUF-01 where the number of arguments differs
 
 
@@ -238,7 +244,7 @@ def mismatch(want, got, code):
     many = ('List', 'Pool')
     if isinstance(want, Con) and want.name in many and not (isinstance(got, Con) and got.name in many):
         return 'E-TYP-07'
-    if isinstance(got, Con) and got.name in many and not (isinstance(want, Con) and want.name in many):
+    if isinstance(got, Con) and got.name in many and not (isinstance(want, Con) and want.name in (*many, 'Map')):
         return 'E-TYP-06'
     if called and isinstance(want, Con) and isinstance(got, Con) and want.name == got.name == 'Fn' and len(want.args) != len(got.args):
         return 'E-AUFRUF-01'
@@ -451,31 +457,36 @@ ONLY_LIBRARY = 'library'
 
 def has_equality(whole, node, t):
     """Does a type have =? The types IFACE-01 names do, a function and Unit do not (N19), what a later chapter knows
-    it says (EQUALITY); None where only the library knows, as at a list or a pool (NM)."""
+    it says (EQUALITY); None where only the library knows, as at a pool (IFACE-12)."""
     if whole in (INT, FLOAT, BOOL, STRING, KEYWORD, ID, ANY):
         return True
     for has in EQUALITY:
         answer = has(whole, node, t)
         if answer is not None:
             return None if answer == ONLY_LIBRARY else answer
-    if whole.name in ('List', 'Pool'):
+    if whole.name == 'Pool':
         return None
     return False                                          # Fn, Unit (N19), a type variable without :where
 
 
-ORDER = []                # functions(type, node, typing) -> True where they answer what < does at the type (chapter 59)
+ORDER = []                # functions(type, node, typing) -> True where the type has < or where they report what it does there (chapters 59, 73, 75)
 
 
 def ordering(typ, node, t):
-    """< compares two numbers (NUM-07), never two functions (FN-27); at another type the library's Ord says what it
-    does (NM), at a type variable chapter 59 (ORDER)."""
+    """< compares two values of a type with Ord (ORDER: chapters 59, 73, 75), never two functions (FN-27); at any other
+    type it is E-TYP-12 (IFACE-22)."""
     def check():
         whole = seen(typ, t)
         if whole.name == 'Fn':
             t.report('E-FUNKTION-04', node.line, 'Funktionen haben kein <')     # FN-27: functions are not compared
-        elif whole not in (INT, FLOAT, ANY) and not any(answer(whole, node, t) for answer in ORDER):
-            leave_open(t.facts, 'library', f'< an {show_type(whole)} in Zeile {node.line}')
-    t.known(typ, check)
+        elif whole != ANY and not any(answer(whole, node, t) for answer in ORDER):
+            t.report('E-TYP-12', node.line, f'{show_type(whole)} hat kein <')
+    t.soon(check, lambda: compared(seen(typ, t)))
+
+
+def compared(whole):
+    """Is of this type known what = and < need of it: at most a number in it is still open?"""
+    return not isinstance(whole, Var) and (whole.name == 'Fn' or all(v.number for v in open_vars(whole)))
 
 
 def equality(typ, node, t):
@@ -490,7 +501,7 @@ def equality(typ, node, t):
             leave_open(t.facts, 'library', f'= an {show_type(whole)} in Zeile {node.line}')
         elif not answer:
             t.report('E-TYP-12', node.line, f'{show_type(whole)} hat kein =')
-    t.known(typ, check)
+    t.soon(check, lambda: compared(seen(typ, t)))
 ```
 
 Ein Name, der vor seiner Bindung steht oder auf einem Kreis liegt, hat schon seinen Befund ([[LET-03]], [[CYCLE-01]]); sein Typ sagt nichts weiter, und kein Befund der Typen kommt dazu ([[ADR-0063]]). Hier verlangte `(if a 1 2)` von `a` einen `Bool`, obwohl `a` ein `Int` ist:
@@ -761,6 +772,10 @@ def type_let(node, t):
         b = t.binding(node.path, i)
         got = type_of(e, t)
         if b is not None:                                 # _ binds nothing (LET-09)
+            shown = binder_type(names[i], t)
+            if isinstance(shown, Con):                    # its writing says what it is (BINDERS)
+                t.expect(shown, got, e.line, text_of(names[i]))
+                got = shown
             t.own[b] = got
             if is_call(e) and e.items[0].text == 'fn':
                 t.fns.add(b)
@@ -900,12 +915,20 @@ def type_fn(node, t):
     params, body = parts
     types = []
     for i, p in enumerate(params):
-        v = t.var(p.line)
+        v = binder_type(p, t)
         b = t.binding(node.path, i)
         if b is not None:
             t.own[b] = v
         types.append(v)
     return fn_type(types, body_type(body, t))
+
+
+BINDERS = []              # functions(name, typing) -> the type a name begins with where its writing says something of it, None otherwise (chapter 85: a pair)
+
+
+def binder_type(name, t):
+    """The type a name begins with where a fn or a for-each binds it: nothing is known of it, unless its writing says so (BINDERS)."""
+    return next((typ for typ in (f(name, t) for f in BINDERS) if typ is not None), t.var(name.line))
 
 
 def element_of(collection, node, t, out):
@@ -914,10 +937,10 @@ def element_of(collection, node, t, out):
     def check():
         whole = seen(collection, t)
         if whole.name in ('List', 'Pool', 'Events'):
-            unify(out, whole.args[0], t.trail)
+            t.expect(out, whole.args[0], node.line, 'das Element')     # out is a type nothing has fixed, or a pair (BINDERS)
             return
         if whole != ANY:
-            t.report('E-TYP-07', node.line, f'{show_type(whole)} ist keine Sammlung')
+            t.report('E-TYP-07', node.line, f'{show_type(whole)} ist keine Sammlung' + by_entries('E-TYP-07', whole))
         t.give_up(out)
     t.known(collection, check)
     return out
@@ -941,7 +964,7 @@ def type_for_each(node, t):
         kinds.append(type_of(collection, t))
         b = t.binding(node.path, i)
         if b is not None:
-            t.own[b] = element_of(kinds[-1], collection, t, t.var(name.line))
+            t.own[b] = element_of(kinds[-1], collection, t, binder_type(name, t))
     b = t.binding(node.path, len(pairs))
     if b is not None:
         t.own[b] = INT
@@ -1000,7 +1023,7 @@ def key(got, node, t):
 PARTS = []                # functions(type, typing) -> the types of its fields or payloads, None for a type not theirs (chapter 56)
 
 
-def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Curve', 'Mesh')):
+def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve', 'Mesh')):
     """A part of the type without a fixed size: a collection, a function, a curve or a mesh (DRAW-01, DRAW-16), also in a field or a payload; None if
     there is none. A type that holds itself has its finding already (TYPE-11)."""
     typ = resolved(typ)
@@ -1067,11 +1090,12 @@ Einer dieser Typen ist `Id` ([[IFACE-01]], [[COLL-15]], [[EACH-21]]); einen Wert
 KNOWN = ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id')
 TYPE_HEADS = ('List', 'Fn', 'Events', 'Op', 'Seq')     # the heads of types written with arguments that the model knows (T3)
 WITH_ONE_TYPE = ['List', 'Events']                     # the heads of types written with one type as argument (chapter 73: Option)
+WITH_TWO_TYPES = []                                    # the heads of types written with two types as arguments (chapter 85: Pair, Map)
 LIBRARY_TYPES = {}        # name -> the type of a name the library gives a type (chapter 73)
 NAMED = []                # functions(name, typing) -> True where the program defines a type of this name (chapters 56, 59)
 WAITING_TYPES = []        # functions(name) -> True where a type of this name waits for what another chapter reports or asks (chapter 70)
 BARE_TYPES = {}           # name -> function(node, typing) giving the type where a type of the library that needs an argument stands without it (chapter 77)
-WRITTEN = []              # functions(type, node, typing) told of each type written with one type as argument (chapter 77)
+WRITTEN = []              # functions(type, node, typing) told of each type written with one type or two as arguments (chapters 77, 85)
 
 
 def type_from(node, t, rigid=None):
@@ -1094,8 +1118,8 @@ def type_from(node, t, rigid=None):
         return ANY
     if is_call(node) and is_name(node.items[0]):
         head, args = node.items[0].text, node.items[1:]
-        if head in WITH_ONE_TYPE and len(args) == 1 and not any(named(head, t) for named in NAMED):
-            typ = Con(head, (type_from(args[0], t, rigid),))
+        if (head, len(args)) in [(h, 1) for h in WITH_ONE_TYPE] + [(h, 2) for h in WITH_TWO_TYPES] and not any(named(head, t) for named in NAMED):
+            typ = Con(head, tuple(type_from(a, t, rigid) for a in args))
             for told in WRITTEN:
                 told(typ, node, t)
             return typ

@@ -48,18 +48,7 @@ def resumed_first(before, after, names):
 RESUMED.append(resumed_first)
 ```
 
-Wie [[TICK-01]] einen Tick rechnet, sieht das Programm nur über seine Definitionen; die Aufrufstelle und die Nummer eines Falls ([[RAND-05]]) brauchen das ganze Programm. Jeder Tick legt es deshalb unter einen Namen, den kein Wort tragen kann ([[READ-01]]).
-
-```python
-PROGRAM = '{program}'         # no word carries a curly bracket (READ-01)
-
-
-def keep_program(trees, env):
-    env.values[PROGRAM] = trees
-
-
-DEFINED.append(keep_program)
-```
+Das Programm, das ein Tick rechnet, liegt unter `PROGRAM` ([[59-interfaces]]); die Aufrufstelle und die Nummer eines Falls ([[RAND-05]]) brauchen es ganz.
 
 ## `Id`
 

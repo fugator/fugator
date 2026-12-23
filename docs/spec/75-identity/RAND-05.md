@@ -5,12 +5,13 @@ title: "hash und hash-float"
 status: decided
 decisions:
   - "[[ADR-0092]]"
+  - "[[ADR-0112]]"
 ---
 # RAND-05 `hash` und `hash-float`
 
-> `(hash x…)` gibt ein `Int` nur aus den Argumenten, `(hash-float x…)` daraus eine `Float` von 0 bis unter 1; Argumente sind Zahlen, `Bool`, `String`, `Keyword`, Vektoren, `Color`, Enums ohne Payload, `ShowTime` und `Duration`.
+> `(hash x…)` gibt ein `Int` nur aus den Argumenten, `(hash-float x…)` daraus eine `Float` von 0 bis unter 1; Argumente sind Zahlen, `Bool`, `String`, `Keyword`, Vektoren, `Color`, Enums ohne Payload, `ShowTime`, `Duration`, jeder Typ mit `(derive Hash …)` und Paare aus diesen Typen.
 
-Satz N48 ([[ADR-0092]]), aus `kern.md` 4.6 Nr. 2 und P16. Wie `hash` rechnet, sagt [[RAND-06]]; `hash-float` nimmt die oberen 24 Bit davon mal 2⁻²⁴ (P12). Nur aus den Argumenten heißt: in jedem Tick und an jeder Stelle dasselbe.
+Satz N48 ([[ADR-0092]]), aus `kern.md` 4.6 Nr. 2 und P16; sein Ende seit `Duration` hat W3 ergänzt ([[ADR-0112]]), und davor stand dort „`ShowTime` und `Duration`“. Wie `hash` rechnet, sagt [[RAND-06]]; `hash-float` nimmt die oberen 24 Bit davon mal 2⁻²⁴ (P12). Nur aus den Argumenten heißt: in jedem Tick und an jeder Stelle dasselbe.
 
 ```fuga clean value=2120684060,2120684060
 (hash 7)
@@ -51,14 +52,22 @@ Eine `ShowTime` gibt vier Wörter; `now` ist im ersten Tick 0 ([[TIME-03]]):
 (= (hash now) (hash 0 0 0 0))
 ```
 
-Ein Record, ein Enum mit Payload, eine Sammlung, ein `Id` und alles andere ist kein Argument, sondern ein Fehler des Typs (P12):
+Was `hash` aus einem Record oder einem Enum mit `(derive Hash …)` nimmt, sagt [[IFACE-26]], und aus einem Paar [[DATA-07]]:
+
+```fuga clean value=true
+(defrecord P (x Int))
+(derive Hash P)
+(= (hash (P :x 1) (pair 2 true)) (hash 1 2 true))
+```
+
+Ohne `derive` ist ein Record oder ein Enum mit Payload kein Argument, und eine Sammlung, ein `Id` und alles andere ist nie eines, sondern ein Fehler des Typs (P12):
 
 ```fuga finding=E-TYP-09@2
 (defrecord P (x Int))
 (hash (P :x 1))
 ```
 
-```fuga finding=E-TYP-09@1
+```fuga finding=E-TYP-06@1
 (hash [1 2])
 ```
 
@@ -100,7 +109,7 @@ Ein Record, ein Enum mit Payload, eine Sammlung, ein `Id` und alles andere ist k
 
 ```python
 def hashed(typ, t):
-    """Is this a type hash computes from?"""
+    """Is this a type hash computes from without a derive (IFACE-25)?"""
     return (typ in (INT, FLOAT, BOOL, STRING, KEYWORD, SHOW_TIME, DURATION)
             or isinstance(typ, Con) and typ.name in COMPONENTWISE
             or is_enum(typ, t) and not enum_payloads(typ, t))
@@ -111,11 +120,11 @@ def hash_typed(head, node, t, least, result):
     collection too (P12)."""
     args = library_types(head, node, t, least, None)
     for a in args or ():
-        t.known(a, lambda a=a: hashed(seen(a, t), t) or seen(a, t) == ANY
-                or t.report('E-TYP-09', node.line, f'{head} mit {show_type(seen(a, t))}'))
+        t.known(a, lambda a=a: has('Hash', seen(a, t), node, t) or mismatched(head, seen(a, t), node, t))
     return ANY if args is None else result
 
 
+HAS['Hash'].append(lambda whole, node, t: True if hashed(whole, t) else None)
 typer('hash')(lambda node, t: hash_typed('hash', node, t, 1, INT))
 typer('hash-float')(lambda node, t: hash_typed('hash-float', node, t, 1, FLOAT))
 

@@ -42,6 +42,7 @@ def over_raster(typ, node, t):
 def lerped(typ, node, t):
     """The type has an instance of Lerp (N19, through :where as IFACE-03 says); over a raster only the library knows lerp."""
     over_raster(typ, node, t)
+    t.facts.notes.setdefault('instantiated', {})[node.path] = {'t': typ}     # which instance, the run asks here (lerp_here)
     for need in WHERE:
         need('Lerp', typ, node, t)
 ```

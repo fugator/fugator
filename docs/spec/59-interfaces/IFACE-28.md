@@ -1,0 +1,96 @@
+---
+type: rule
+id: IFACE-28
+title: "Records mischen"
+status: decided
+decisions:
+  - "[[ADR-0112]]"
+---
+# IFACE-28 Records mischen
+
+> `(derive Lerp T)` mischt zwei Records Feld für Feld, jedes Feld mit dem `Lerp` seines Typs.
+
+Satz N58 zu W4 ([[ADR-0112]]).
+
+```fuga clean value=1.0
+(defrecord L (x Float) (p Vec2))
+(derive Lerp L)
+(let [m (mix (L :x 0.0 :p (vec2 0.0 0.0)) (L :x 1.0 :p (vec2 2.0 4.0)) 0.5)] m.p.x)
+```
+
+```fuga clean value=2.0
+(defrecord L (x Float) (p Vec2))
+(derive Lerp L)
+(let [m (mix (L :x 0.0 :p (vec2 0.0 0.0)) (L :x 1.0 :p (vec2 2.0 4.0)) 0.5)] m.p.y)
+```
+
+Ein Feld mit einem eigenen Record mischt mit dessen `Lerp`:
+
+```fuga clean value=0.25
+(defrecord A (x Float))
+(defrecord B (a A))
+(derive Lerp A)
+(derive Lerp B)
+(let [m (lerp (B :a (A :x 0.0)) (B :a (A :x 1.0)) 0.25)] m.a.x)
+```
+
+Auch `xfade` mischt so ([[FADE-17]]):
+
+```fuga clean value=1.0,1.0,1.25,1.5,2.3333332538604736,4.0,4.0
+(defenum Drei (A) (B) (C))
+(defrecord L (x Float))
+(derive Lerp L)
+(let [t (+ (prev t 0) 1)
+      d (if (< t 3) (A) (if (< t 5) (B) (C)))
+      m (xfade d :time 0.06666667 ((A) (L :x 1.0)) ((B) (L :x 2.0)) ((C) (L :x 4.0)))]
+  m.x)
+```
+
+Ein Record mit einem Feld, das nicht mischt, bekommt seine Instanz von Hand; sie sagt, wann das Feld springt (W4):
+
+```fuga clean value=true
+(defenum Form (Kreis) (Stern))
+(defrecord Look (hell Float) (form Form))
+(instance Lerp Look
+  (lerp [a b w] (Look :hell (lerp a.hell b.hell w) :form (if (< w 0.5) a.form b.form))))
+(let [m (lerp (Look :hell 0.0 :form (Kreis)) (Look :hell 1.0 :form (Stern)) 0.75)]
+  (and (= m.hell 0.75) (= m.form (Stern))))
+```
+
+An einem Feld gilt die Instanz seines Typs, auch eine eigene:
+
+```fuga clean value=2
+(defrecord Stufe (n Int))
+(defrecord B (s Stufe))
+(instance Lerp Stufe (lerp [a b w] (if (< w 0.5) a b)))
+(derive Lerp B)
+(let [m (lerp (B :s (Stufe :n 1)) (B :s (Stufe :n 2)) 0.5)] m.s.n)
+```
+
+## Modell
+
+```python
+@functools.lru_cache(maxsize=32)
+def fields_in(trees):
+    """For the run: the types of the fields of each record of the program."""
+    return typing(gather(trees)).facts.notes['fields']
+
+
+def interpolated(typ, a, b, w, node, trees, run, mix):
+    """(lerp a b w) at a type: as an instance the program writes computes it; a record with (derive Lerp …) field by
+    field, a pair part by part (DATA-07); anything else as the library mixes it: mix (FADE-18)."""
+    inst = instances_in(trees)[1].get(('Lerp', show_type(typ)))
+    if inst is not None:
+        env = Env({}, {})
+        for define in DEFINED:
+            define(trees, env)
+        method = instance_parts(inst)[2][0][0]
+        return Bound(method, env)([a, b, w], run, node)
+    if isinstance(a, Record):
+        return Record(a.name, tuple((f, interpolated(fields_in(trees)[a.name][f], x, y, w, node, trees, run, mix))
+                                    for (f, x), (_, y) in zip(a.fields, b.fields)))
+    if isinstance(a, PairValue):
+        return PairValue(*(interpolated(part, x, y, w, node, trees, run, mix)
+                           for part, x, y in zip(typ.args, (a.first, a.second), (b.first, b.second))))
+    return mix(a, b, w)
+```

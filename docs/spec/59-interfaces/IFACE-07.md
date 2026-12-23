@@ -19,23 +19,24 @@ Z1.25 ([[ADR-0063]]), K5 in `kern.md` ohne die Auszeichnung in Fett. Die Regel n
 (= (Dot :id 1 :x 0.5) (Dot :id 1 :x 0.5))
 ```
 
-Welche Interfaces außer `Eq` zur festen Menge gehören und was `derive` für sie schreibt, sagt die Bibliothek (NM); dort hält das Modell an:
+Welche Interfaces zur festen Menge gehören, sagt [[IFACE-19]], und was `derive` für `Ord`, `Hash` und `Lerp` schreibt, [[IFACE-23]] bis [[IFACE-28]]:
 
-```fuga clean open=library
+```fuga clean value=0.5
 (defrecord Look (hell Float))
 (derive Lerp Look)
+(let [l (lerp (Look :hell 0.0) (Look :hell 1.0) 0.5)] l.hell)
 ```
 
-Ebenso an mehreren Interfaces in einem `derive`, wie `(derive Eq Hash Besuch)` in `31-daten`, und an `=` des Typs, dem es sie gibt ([[ADR-0063]]):
+Mehrere Interfaces in einem `derive`, wie `(derive Eq Hash Besuch)` in `31-daten`, schreiben jedes seine Instanz ([[IFACE-20]]):
 
-```fuga clean open=library
+```fuga clean value=true
 (defrecord B (n Int))
 (derive Eq Hash B)
 (= (B :n 1) (B :n 1))
 ```
 
-Ebenso an `derive Eq` für einen Typ, der kein Record ist und kein `=` hat, wie `Unit` ([[IFACE-12]]); was es dort schreibt, weiß nur die Bibliothek:
+Feldweise heißt: für einen Typ mit Feldern. `derive Eq` für einen Typ, der weder Record noch Enum ist und kein `=` hat, wie `Unit` ([[IFACE-12]]), ist ein Fehler:
 
-```fuga clean open=library
+```fuga finding=E-TYP-12@1
 (derive Eq Unit)
 ```

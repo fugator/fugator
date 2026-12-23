@@ -1,0 +1,72 @@
+---
+type: rule
+id: DATA-26
+title: "`at`"
+status: decided
+decisions:
+  - "[[ADR-0112]]"
+---
+# DATA-26 `at`
+
+> `(at xs i)` ist `(Some x)` mit dem Element `x` am Platz `i` der Liste `xs`, von 0 an gezählt, und `(None)`, wenn es den Platz nicht gibt.
+
+Satz N41 zu W2 ([[ADR-0112]]).
+
+```fuga clean value=20
+(or-else (at [10 20 30] 1) 0)
+```
+
+```fuga clean value=true
+(is-none (at [10 20 30] 3))
+```
+
+```fuga clean value=true
+(is-none (at [10 20 30] -1))
+```
+
+```fuga finding=E-TYP-09@1
+(or-else (at [10 20 30] 1.5) 0)
+```
+
+```fuga finding=E-AUFRUF-01@1
+(or-else (at [10 20 30] 1 :else 0) 0)
+```
+
+## Modell
+
+```python
+PLACE_IN = Signature('at', [LIST_T, INT], {}, option(T), {'t': T})
+EDGE_PLACES = {':clamp': lambda i, n: min(max(i, 0), n - 1), ':wrap': lambda i, n: i % n}    # DATA-27
+
+
+@scanner('at')
+def scan_at(node, scope, owner, facts):
+    parts = call_parts(node)
+    for item in parts[0] + [v for v in parts[1].values() if not is_keyword(v)] if parts is not None else ():
+        scan(item, scope, owner, facts)
+
+
+@typer('at')
+def type_at_place(node, t):
+    parts = named_call('at', node, t, 2, (), (':edge',))
+    if parts is None:
+        return ANY
+    args, options = parts
+    if ':edge' in options:
+        edge = options[':edge']
+        if text_of(edge) not in EDGE_PLACES:                   # DATA-29
+            t.report('E-TYP-09', edge.line, f'die Randregel {text_of(edge)} an at; {" oder ".join(EDGE_PLACES)}')
+            t.give_up(type_of(edge, t))
+    got = call_with(PLACE_IN, replace(node, items=node.items[:3]), t)
+    return ANY if any_of('at', [t.types[a.path] for a in args], node, t) else got
+
+
+@form('at')
+def eval_at(node, env, run):
+    args, options = call_parts(node)
+    xs, i = (no_events(evaluate(a, env, run), f'at in Zeile {node.line}') for a in args)
+    found = elements(xs, node)
+    if ':edge' in options and found:                     # an empty list has no place, with an edge rule either (DATA-28)
+        i = EDGE_PLACES[text_of(options[':edge'])](i, len(found))
+    return some_or_none([x for k, x in enumerate(found) if k == i])
+```
