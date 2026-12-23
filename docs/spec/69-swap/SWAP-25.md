@@ -9,7 +9,7 @@ source: "korpus/befunde.md W8 Regel 4"
 
 > Dazu gehören Typen, Größen, Kapazitäten und Obergrenzen (`:capacity`, `:max`, Tiefe von `history`), Takte, Schrittzahlen, die Wahl einer Variante, Ausdrücke in `:key`, Namen und Pfade von Host-Zustand (`Stored`, Geräte) und alles, was die Menge der Pipelines bestimmt.
 
-Aus W8 Regel 4, Satz 3. In jedem Beispiel stellt der Swap zwei Formen oder Aufrufe um, die sich an einer solchen Stelle unterscheiden, und jede findet ihren Zustand wieder; ohne diese Stelle sähen sie gleich aus, und es gälte die Reihenfolge ([[SWAP-05]]). Eine Kapazität:
+Aus W8 Regel 4, Satz 3. In den Beispielen stellt der Swap zwei Formen oder Aufrufe um, die sich in einer solchen Angabe unterscheiden, und jede findet ihren Zustand wieder; ohne diesen Unterschied sähen sie gleich aus, und es gälte die Reihenfolge ([[SWAP-05]]). Eine Kapazität:
 
 ```fuga clean value=0,0,-1,2,3
 (defrecord Teil (x Int))
