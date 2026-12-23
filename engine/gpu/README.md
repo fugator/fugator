@@ -91,7 +91,8 @@ graphics card has: that mixes with fewer bits (RASTER-49 says binary32), and no 
 place is so far outside that no `Int` holds the index, WGSL leaves open what `i32(…)` gives, so the
 shader takes another index that the rule at the edge reads alike (`near` and `rest` in `src/wgsl.rs`).
 Of the names of the library it says itself what WGSL leaves open: the sign of a zero that `floor`,
-`ceil` or `round` gives, the root of a negative number, and a `Float` beyond the range of an `Int`.
+`ceil` or `round` gives, the root of a negative number, and a `Float` beyond the range of an `Int`. It
+turns the sign of a `Float` in its bits, since the compiler of Windows gives up at `round(-1.0)`.
 
 A raster with a side of more than 2^23 texels stops for `larger sizes than the engine counts`: the
 shader finds the middle of a texel as the quotient of two `Float`, which are exact only up to there,

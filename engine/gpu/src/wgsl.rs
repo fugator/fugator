@@ -174,7 +174,8 @@ pub(crate) fn operator(op: Op, kinds: &[Kind], names: &[String]) -> Option<(What
         (Op::Divide, Kind::Float, 2..) => What::Rounded(from_the_left(&|so_far, next| {
             format!("rounded({so_far} / other({next}))")
         })),
-        (Op::Subtract, Kind::Int | Kind::Float, 1) | (Op::Not, Kind::Bool, 1) => {
+        (Op::Subtract, Kind::Float, 1) => What::Computed(format!("negative({})", names[0])),
+        (Op::Subtract, Kind::Int, 1) | (Op::Not, Kind::Bool, 1) => {
             What::Computed(format!("{sign}{}", names[0]))
         }
         (Op::Divide, Kind::Int, 2..) => What::Computed(from_the_left(&|so_far, next| {
@@ -209,7 +210,8 @@ fn library(head: Head, kind: Kind, names: &[String]) -> Option<(What, Kind)> {
             (smaller(&larger(a, low), high), kind)
         }
         // LIB-09: that of the lowest `Int` is itself, in WGSL too.
-        (Head::Abs, Kind::Int | Kind::Float, [a]) => (format!("abs({a})"), kind),
+        (Head::Abs, Kind::Int, [a]) => (format!("abs({a})"), kind),
+        (Head::Abs, Kind::Float, [a]) => (format!("without_sign({a})"), kind),
         (Head::Sqrt, Kind::Float, [a]) => {
             return Some((What::Rounded(format!("root({a})")), Kind::Float));
         }
@@ -249,12 +251,18 @@ pub(crate) fn hash_float(hash: usize) -> String {
 /// that, also where it is 0, which WGSL leaves open (LIB-21, LIB-22). The root of a number below 0 is
 /// none, which WGSL leaves open too; -0.0 is its own root. A `Float` beyond the range of an `Int`
 /// gives the nearer bound (LIB-25), where naga takes the largest `Float` in the range.
+///
+/// The sign of a `Float` is turned and taken away in its bits, not by `-x` and `abs(x)`: the compiler
+/// of Windows makes a mark at an operand of those, sets it also where its own bytecode allows none, and
+/// then gives up with an internal error, as at `(round (- 1.0))`.
 const LIBRARY: &str = "
 fn pcg(word: u32) -> u32 {
   let s = word * 747796405u + 2891336453u;
   let t = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
   return (t >> 22u) ^ t;
 }
+fn negative(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) ^ 0x80000000u); }
+fn without_sign(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) & 0x7fffffffu); }
 fn with_sign(x: f32, like: f32) -> f32 {
   let sign = bitcast<u32>(like) & 0x80000000u;
   return bitcast<f32>(((bitcast<u32>(x) & 0x7fffffffu) | sign) ^ nothing);
