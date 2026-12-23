@@ -7,6 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{Role, Scoped};
+use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::read::{Item, Tree};
@@ -498,7 +499,7 @@ impl Scoped {
     }
 
     /// Whether the value here can be that of such a call, behind names, bodies, branches, calls of a
-    /// `fn` and operators.
+    /// `fn`, operators, cells, loops and lists.
     fn comes_from(&self, tree: &Tree<'_>, node: usize, wanted: impl Fn(&Role) -> bool) -> bool {
         let (mut left, mut seen) = (vec![node], HashSet::new());
         while let Some(node) = left.pop() {
@@ -520,6 +521,16 @@ impl Scoped {
                 Role::Name(used) | Role::Apply(used) => {
                     left.push(self.bindings[self.uses[*used].binding].expression);
                 }
+                Role::Prev { start, .. } => left.extend(start),
+                // An element of a list, and the value so far of a loop, which begins with the first
+                // argument.
+                Role::Element(Some(list)) => left.push(*list),
+                Role::List(parts) => left.extend(parts),
+                Role::ForEach { body, .. } => left.extend(body.last()),
+                Role::Operation { of, args, .. } => match of {
+                    Operation::Append => left.extend(args),
+                    _ => left.extend(args.first()),
+                },
                 _ => {}
             }
         }

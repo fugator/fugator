@@ -240,3 +240,4 @@
 ["(iterate (generate (rel 1.0) (fn [p] p.px.x)) (* 2 (let [k (+ (prev k 0) 1)] k)) (fn [a i] (+ (* a (generate (rel 1.0) (fn [p] p.px.x))) (generate (rel 0.5) (fn [p] i)))))", "the value so far of a loop is a raster of the size that its start value has: no size shows there (RASTER-22, #361)"]
 ["(fold (mean (generate (vox 2 1 1) (fn [p] -1.0)) :else 0.25) (range 0) (fn [v i] (let [w (if (< 1 i) (sum (generate (vox 2 1 1) (fn [p] p.uvw.x))) v)] (+ w (prev w (* v v))))))", "a cell with a value on the GPU beside one that only the loop shows: the model finds two types (#361)"]
 ["(let [v (prev w (for-each [r [(generate (vox 2 1 1) (fn [p] p.uvw.x))]] r)) w (append v v)] 1)", "a list of rasters in a cell (NR-89, #393)"]
+["(defop t [(x Float)] -> Float (* x 2.0))\n(sum (iterate (t (generate (vox 2 1 1) (fn [p] p.uvw.x))) 2 (fn [r i] r)))", "an aggregate over what a loop makes of a raster that a defop gives: the model finds that it is no collection (#361)"]
