@@ -314,6 +314,7 @@ def restart(s, trees, confirm):
     now = DISPLAY.begins(s.done['main'])
     carried = {n: (s.cells[n], s.done[n]) for n, head in s.islands.heads.items() if resumes(head)}
     again = begin(s.islands.trees, left(s.islands), now, carried)
+    again.islands.forced = s.islands.forced              # what waits runs on; in an island that begins anew every body runs first anyway
     for note in RESUMED:
         note(s.islands, again.islands, carried)
     for n, k in again.done.items():

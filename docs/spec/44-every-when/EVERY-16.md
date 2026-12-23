@@ -69,23 +69,56 @@ Rechnen die Elemente in verschiedenen Ticks, läuft er in jedem im ersten Tick, 
     (if (= (mod t 2) (mod x 2)) (every-when (= t 99) (* 100 x)) 0)))
 ```
 
-Kommt ein weiterer Swap, bevor der geänderte Körper lief, läuft er danach, auch wenn dieser Swap nichts ändert ([[ZS-26]]). Der erste Swap macht aus der 10 eine 20, der zweite lässt alles, wie es ist, und das `every-when` rechnet erst in Tick 4 wieder:
+Kommt ein weiterer Swap, bevor der geänderte Körper lief, läuft er danach, auch wenn dieser Swap am Körper nichts ändert; für einen Swap, der gar nichts ändert, sagt das [[ZS-26]]. Der erste Swap macht hier aus der 10 eine 20, und eine Bindung davor verschiebt das `every-when`; der zweite gibt nur der 2 einen Namen, und das `every-when` rechnet erst in Tick 4 wieder:
 
 ```fuga clean value=10,0,0,80,80,0
-(let [t (+ (prev t 0) 1)]
-  (if (< (mod t 4) 2)
-    (every-when (= t 10) (* 10 t))
-    0))
+(let [t (+ (prev t 0) 1)
+      h (if (< (mod t 4) 2) (every-when (= t 10) (* 10 t)) 0)]
+  h)
 ;; === swap 1
-(let [t (+ (prev t 0) 1)]
-  (if (< (mod t 4) 2)
-    (every-when (= t 10) (* 20 t))
-    0))
+(let [n 4
+      t (+ (prev t 0) 1)
+      h (if (< (mod t n) 2) (every-when (= t 10) (* 20 t)) 0)]
+  h)
 ;; === swap 2
+(let [n 4
+      m 2
+      t (+ (prev t 0) 1)
+      h (if (< (mod t n) m) (every-when (= t 10) (* 20 t)) 0)]
+  h)
+```
+
+Ist der Körper nach dem weiteren Swap nicht mehr rein, läuft er nicht, sondern wartet auf seine Bedingung ([[EVERY-18]]). Hier bekommt `g`, das er aufruft, mit dem zweiten Swap einen Zustand, und das `every-when` hält in Tick 4 seinen alten Wert:
+
+```fuga clean value=10,0,0,10,10,0
+(defop g [(x Int)] -> Int x)
 (let [t (+ (prev t 0) 1)]
-  (if (< (mod t 4) 2)
-    (every-when (= t 10) (* 20 t))
-    0))
+  (if (< (mod t 4) 2) (every-when (= t 10) (* 10 (g t))) 0))
+;; === swap 1
+(defop g [(x Int)] -> Int (* 2 x))
+(let [t (+ (prev t 0) 1)]
+  (if (< (mod t 4) 2) (every-when (= t 10) (* 10 (g t))) 0))
+;; === swap 2
+(defop g [(x Int)] -> Int (+ x (prev x 0)))
+(let [t (+ (prev t 0) 1)]
+  (if (< (mod t 4) 2) (every-when (= t 10) (* 10 (g t))) 0))
+```
+
+Eine Island, die nach einem Neustart mit `:resume true` weiterrechnet, rechnet, als hätte sie nicht angehalten ([[STORE-23]]); auch dort läuft der Körper noch. `a` rechnet das `every-when` in ihrem fünften Tick, und `main` liest ihn einen Tick später:
+
+```fuga clean value=0,10,0,0,0,100,100,0
+(defisland a :tick 60 :resume true
+  :out [(o Int :init 0)]
+  (let [t (+ (prev t 0) 1)]
+    (send (if (< (mod t 5) 2) (every-when (= t 99) (* 10 t)) 0) -> o)))
+(port a o)
+;; === swap 2
+(defisland a :tick 60 :resume true
+  :out [(o Int :init 0)]
+  (let [t (+ (prev t 0) 1)]
+    (send (if (< (mod t 5) 2) (every-when (= t 99) (* 20 t)) 0) -> o)))
+(port a o)
+;; === restart 3
 ```
 
 ```python
