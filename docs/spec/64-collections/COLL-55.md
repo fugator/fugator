@@ -34,6 +34,6 @@ Was im Körper Zustand ist, sagt [[ADR-0042]] Z1; das Modell rechnet es mit `has
 def key_without_state(facts):
     for node in facts.notes.get('for-eachs', []):
         if ':key' in each_parts(node)[1] and not has_state(node, facts):
-            not_modelled('smallness', f'ob im Körper des for-each in Zeile {node.line} etwas je Element stehen bleibt')
+            leave_open(facts, 'smallness', f'ob im Körper des for-each in Zeile {node.line} etwas je Element stehen bleibt')
     return []
 ```

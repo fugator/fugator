@@ -51,9 +51,9 @@ library_calls('pose')
 def type_pose(node, t):
     parts = named_call('pose', node, t, 0, (), (':pos', ':rot', ':scale'))
     if parts is None:
-        return ANY
+        return POSE
     for word, value in parts[1].items():
-        t.expect(LIBRARY_RECORDS['Pose'][word[1:]], type_of(value, t), value.line, f'{word} von pose')
+        t.expect(LIBRARY_RECORDS['Pose'][word[1:]], type_of(value, t), value, f'{word} von pose')
     return POSE
 
 

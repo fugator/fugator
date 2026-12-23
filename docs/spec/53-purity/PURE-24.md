@@ -26,7 +26,7 @@ Die Methode ruft `zaehler` auf, der Zustand hat. Der Befund steht in der Instanz
 (zaehle 1)
 ```
 
-Bei Rekursion steht E-REKURSION-01 hier in Zeile 3 an der Zelle, und der Satz der Meldung nennt den rekursiven Aufruf in Zeile 4. Weil `zaehle` Zustand hat und an zwei Stellen aufgerufen wird, eine davon in einem Zweig, hält das Modell außerdem an (Kasten `instances` in [[52-defop]], [[DEFOP-04]]); ein Beispiel mit Befund und Halt zugleich steht als Python-Sitzung:
+Bei Rekursion steht E-REKURSION-01 hier in Zeile 3 an der Zelle, und der Satz der Meldung nennt den rekursiven Aufruf in Zeile 4. Weil `zaehle` Zustand hat und an zwei Stellen aufgerufen wird, eine davon in einem Zweig, hält das Modell außerdem an (Kasten `instances` in [[52-defop]], [[DEFOP-04]]). Den Satz der Meldung zeigt die Sitzung:
 
 ```pycon
 >>> facts = gather(read('''(defop zaehle [(n Int)] -> Int

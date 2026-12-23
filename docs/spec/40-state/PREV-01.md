@@ -59,6 +59,13 @@ Eine Meldung, die von einem Rückblick über einem Ausdruck ohne Namen spricht, 
 ['prev über einem Ausdruck ohne Namen', 'readback']
 ```
 
+Ein `prev` ohne Startwert bleibt Zustand. Dass ein `fn` keinen eigenen haben darf ([[FN-12]]), ist ein zweiter Fehler und bleibt nach der Reparatur des ersten:
+
+```fuga finding=E-ZUSTAND-02@1,E-REIN-01@1
+(let [f (fn [x] (prev x))]
+  (f 1))
+```
+
 ## Modell
 
 Der Prüfer schreibt zu jedem `prev` auf, worauf es zurückblickt, mit welchem Startwert und wo es steht. Ebenso schreibt er ein `readback` auf, mit seinem Kopf ([[GPU-54]]); ohne Startwert ist es nicht `E-ZUSTAND-02`, sondern `E-GPU-13` ([[GPU-49]]).
@@ -79,10 +86,9 @@ def scan_prev(node, scope, owner, facts):
     items = node.items
     if len(items) < 2:
         facts.malformed.append((node.line, 'prev ohne Ausdruck'))
-        return
+        return apart(node, (), scope, owner, facts)
     if len(items) > 3:
-        leave_open(facts, 'rewrites', f'prev mit Optionen in Zeile {node.line}')
-        return
+        return unread(node, scope, facts, 'rewrites', f'prev mit Optionen in Zeile {node.line}')
     target, unclear = None, False
     if is_name(items[1]) or begins_with_name(items[1]):  # as a bare name or a field path (LET-03, LET-07)
         target = resolve(items[1], scope, owner, True)
@@ -91,8 +97,10 @@ def scan_prev(node, scope, owner, facts):
         scan(items[1], scope, owner, facts)
         unclear = is_blank(items[1]) or is_field_path(items[1])
     facts.note('prevs', PrevNote(node.line, node.path, target, items[2] if len(items) == 3 else None, unclear))
-    for start in items[2:]:
-        scan(start, scope, owner, facts)
+    if len(items) == 3:
+        scan(items[2], scope, owner, facts)
+    else:                                                # E-ZUSTAND-02 (PREV-01); it is like a hole (FIND-12), but what stands in it is read
+        facts.notes.setdefault('apart', {})[node.path] = items[1:]
 
 
 def unnamed(p):

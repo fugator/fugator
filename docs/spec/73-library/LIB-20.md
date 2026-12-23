@@ -30,6 +30,13 @@ Die 16 ist eine `Float` ([[NUM-08]]):
 (sqrt (Some 1.0))
 ```
 
+Über einem Vektor rechnet sie je Komponente ([[LIB-33]]), und auch die muss ein `Float` sein:
+
+```fuga finding=E-TYP-09@2
+(sqrt
+  (ivec2 1 2))
+```
+
 ```fuga clean value=0.5
 (sqrt 0.25)
 ```
