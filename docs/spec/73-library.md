@@ -104,11 +104,12 @@ def any_of(head, args, node, t):
     return any(a == ANY for a in known)
 
 
-def waiting_type(node, t, args, typed, takes=None):
+def waiting_type(node, t, args, typed, takes=None, results=()):
     """The type of a call whose arguments must be known first: at once, or once no argument is a type nothing has fixed.
     What is wrong whatever they become is E-TYP-09 at once, also in a fn that no one uses (FN-09): an argument that
     takes(k, type) says its k-th may not have beside others, and a result of a type that none of these calls gives,
-    for each gives a number, a vector, a colour or a time."""
+    for each gives a number, a vector, a colour or a time, or one of the results the program itself writes for the sign
+    (84-own-signs)."""
     head = node.items[0].text
     if not any(plain(seen(a, t)) for a in args):
         return typed()
@@ -117,11 +118,12 @@ def waiting_type(node, t, args, typed, takes=None):
         t.give_up(*args)
         return mismatched(head, wrong[0], node, t)
     out = t.var(node.line)
+    t.facts.notes.setdefault('waits', []).append((args, out))
     t.soon(lambda: t.expect(out, typed(), node.line, head), lambda: not any(plain(seen(a, t)) for a in args))
 
     def result():
         got = seen(out, t)
-        if got != ANY and not arithmetic(got):
+        if got != ANY and not arithmetic(got) and not any(fits(r, got, t.trail) for r in results):
             t.give_up(*args)
             t.report('E-TYP-09', node.line, f'{head} ergibt nie {show_type(got)}')
     t.known(out, result)
@@ -244,17 +246,40 @@ PAIRS = []                # functions(head, a, b) -> the value of (head a b) for
 BASE = {head: OPERATORS[head][1] for head in ('+', '-', '*', '/')}    # what chapter 20 computes with two numbers
 
 
+OWN = []                  # functions(head, args, node, typing) -> the type of a call of + - * / where an argument has a type of the program, None where none has (84-own-signs)
+
+
+def own_type(head, args, node, t):
+    return next((got for got in (typed(head, args, node, t) for typed in OWN) if got is not None), None)
+
+
+def own_signatures(head, count, t):
+    """The signatures of the definitions the program itself gives + - * / with so many parameters (84-own-signs)."""
+    return [t.signatures[b] for node, b in t.facts.notes.get('defops', [])
+            if b in t.signatures and b.name.startswith(head + '(') and len(t.signatures[b].positional) == count]
+
+
+def own_result(sig, node, t):
+    """What such a definition gives at one call: a type variable in its result is a fresh one there (Z4)."""
+    return substituted(sig.result, {name: t.var(node.line) for name in sig.rigid})
+
+
 def pair_type(head, a, b, node, t):
     """The type of (head a b) for + - * / (W2): with numbers alone as chapter 20 says (NUM-05 to NUM-08); where a
     type of the library stands, as the library's table says, and what is not in it is E-TYP-09; a type nothing has fixed
     waits until it is known, for it may be a number or a type of the library. Beside a type in no row of the table it
-    is wrong whatever it becomes (FN-09), and the checker says so as with numbers alone."""
+    is wrong whatever it becomes (FN-09), and the checker says so as with numbers alone. A type of the program stands in
+    the rows the program itself writes (84-own-signs)."""
     A, B = seen(a, t), seen(b, t)
     if ANY in (A, B):
         return ANY
+    own = own_type(head, (a, b), node, t)
+    if own is not None:
+        return own
     if plain(A) or plain(B):
-        if all(plain(X) or arithmetic(X) for X in (A, B)):
-            return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t))
+        own = own_signatures(head, 2, t)
+        if all(plain(X) or arithmetic(X) or any(fits(sig.positional[k], X, t.trail) for sig in own) for k, X in enumerate((A, B))):
+            return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t), results=[own_result(sig, node, t) for sig in own])
     elif from_library(A) or from_library(B):
         return in_table(head, a, b, node, t)
     number = t.var(node.line, number=True)

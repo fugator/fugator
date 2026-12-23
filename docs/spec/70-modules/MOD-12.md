@@ -57,6 +57,8 @@ Ebenso ein Fall: `a` und `b` haben je ein Enum mit `(Pause)` (F5):
 (defenum Betrieb (Aus) (Pause))
 ```
 
+Ein eigenes Rechenzeichen ist kein Name; zwei Module dürfen `+` für verschiedene Typen festlegen ([[SIGN-02]]).
+
 ## Modell
 
 ```python
