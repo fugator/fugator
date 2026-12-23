@@ -125,7 +125,7 @@ def staircase(node, conds):
 
 def conds_read(text, trees):
     """The program with the ifs each cond stands for."""
-    if not any(leaf.text == 'cond' for tree in trees for leaf in atoms(tree)):
+    if 'cond' not in {leaf.text for tree in trees for leaf in atoms(tree)}:
         return trees
     conds = {node.path for node in gather(trees).notes.get('conds', [])}
     return written_anew(trees, [staircase(tree, conds) for tree in trees])
