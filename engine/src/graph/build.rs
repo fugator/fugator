@@ -162,6 +162,8 @@ struct Known {
     reads: Vec<String>,
     /// Whether a cell arises in it, itself or in what it calls.
     state: bool,
+    /// Whether an effect stands in it, itself or in what it calls.
+    effect: bool,
     /// Whether it gives `Unit`.
     unit: bool,
 }
@@ -286,18 +288,19 @@ impl<'t, 'a> Builder<'t, 'a> {
                 _ => {}
             }
         }
-        // What an operator reads and keeps, those keep and read that call it.
+        // What an operator reads, keeps and does, those read, keep and do that call it.
         loop {
             let mut changed = false;
             for (name, called) in &calls {
                 for other in called {
-                    let Some(Known { reads, state, .. }) = self.known.get(other).cloned() else {
+                    let Some(called) = self.known.get(other).cloned() else {
                         continue;
                     };
                     let known = self.known.get_mut(name).expect("a definition");
-                    changed |= state && !known.state;
-                    known.state |= state;
-                    for read in reads {
+                    changed |= called.state && !known.state || called.effect && !known.effect;
+                    known.state |= called.state;
+                    known.effect |= called.effect;
+                    for read in called.reads {
                         if !known.reads.contains(&read) {
                             known.reads.push(read);
                             changed = true;
@@ -342,6 +345,7 @@ impl<'t, 'a> Builder<'t, 'a> {
                     parts.filter_map(|&k| tree.keyword(k)).any(|k| k == ":time")
                 };
                 known.state |= KEEPERS.contains(&head) || head == "xfade" && timed();
+                known.effect |= EFFECTS.contains(&head);
             }
             if let Some(read) = self.reading(node)
                 && !known.reads.contains(&read)
@@ -408,16 +412,19 @@ impl<'t, 'a> Builder<'t, 'a> {
         id
     }
 
-    /// An effect gives no value that anything takes; it has its number in its island or definition.
+    /// An effect has its number in the definition or the island it stands in.
     fn number_the_effect(&mut self, node: usize) {
+        let is_whole = |kind| matches!(kind, Kind::Main | Kind::Definition | Kind::Island);
         let mut around = node;
-        while let Some(parent) = self.graph.nodes[around].parent {
+        while !is_whole(self.graph.nodes[around].kind) {
+            let Some(parent) = self.graph.nodes[around].parent else {
+                break;
+            };
             around = parent;
         }
         let count = self.effects.entry(around).or_insert(0);
         *count += 1;
         self.graph.nodes[node].effect = Some(*count);
-        self.graph.nodes[node].gives = false;
     }
 
     /// An input of a node, with a wire where one comes in.
@@ -1194,6 +1201,7 @@ impl<'t, 'a> Builder<'t, 'a> {
         let is_free = self.meanings.means(head) == Meaning::Free;
         let known = self.definition(head).cloned();
         let kind = match title {
+            _ if known.as_ref().is_some_and(|known| known.effect) => Kind::Effect,
             _ if !is_free => Kind::Call,
             title if EFFECTS.contains(&title) => Kind::Effect,
             title if READERS.contains(&title) => Kind::Source,
@@ -1205,6 +1213,7 @@ impl<'t, 'a> Builder<'t, 'a> {
         self.graph.nodes[out].state = is_free && KEEPERS.contains(&title);
         if kind == Kind::Effect {
             self.number_the_effect(out);
+            self.graph.nodes[out].gives = false;
         }
         let mut names = Vec::new();
         if let Some(known) = known {

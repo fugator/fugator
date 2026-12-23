@@ -262,7 +262,7 @@ fn an_input_has_the_wires_it_says() {
     });
 }
 
-/// LET-02, LET-03, FN-01, EACH-06, MATCH-01: where a name stands as an input, its wire comes from what
+/// LET-02, LET-03, FN-01, EACH-13, MATCH-01: where a name stands as an input, its wire comes from what
 /// the text gives this name.
 #[test]
 fn a_wire_comes_from_what_has_the_name() {

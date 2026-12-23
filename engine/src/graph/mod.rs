@@ -54,7 +54,7 @@ pub enum Kind {
     Card,
     /// A call of an operator.
     Call,
-    /// A call with an effect, such as `send` or `output`.
+    /// A call with an effect: `send` or `output`, or an operator with one in it (EFFECT-01).
     Effect,
     /// What reads something from outside: a Control, a port, the time.
     Source,
