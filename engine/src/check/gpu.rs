@@ -39,6 +39,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         for body in &scoped.gpu_bodies {
             inside[body.node..scoped.ends[body.node]].fill(true);
         }
+        // Where a name is bound stands no expression.
+        for binding in &scoped.bindings {
+            inside[binding.name] = false;
+        }
         let typed = (0..inside.len()).filter(|&id| inside[id] && self.of[id].is_some());
         let typed: Vec<usize> = typed.collect();
         self.fields_there(&typed);
