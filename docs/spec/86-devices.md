@@ -404,9 +404,12 @@ def last_arrived(turn, device, port):
 
 
 def since_heard(turn, device):
-    """How long ago the device sent its last message, at the time of the tick; None before the first."""
+    """How long ago the device sent its last message, at the time of the tick; None before the first. A source from a
+    file that was loaded when the run began has sent it then (FILE-70, FILE-71)."""
     last = last_arrived(turn, device, HEARD)
-    return None if last is None else turn.clock.time(turn.k) - last.message.sent
+    if last is None:
+        return turn.clock.time(turn.k) - turn.islands.since[device] if device in turn.islands.loaded else None
+    return turn.clock.time(turn.k) - last.message.sent
 ```
 
 ```fuga clean open=signatures
@@ -656,6 +659,53 @@ Hier gibt `a` über `:to` an die Lampe aus und `main` sendet eine Zeile; ein Aus
 ![[DEVICE-71]]
 
 ### Ton
+
+Eine Island, die Samples rechnet, gibt sie selbst aus. In `main` und in jeder anderen Island gibt ein Programm den Ton eines Films oder einer Datei als Ganzes aus: `(audio q t)` ist dort ein Wert vom Typ `Audio` ([[FILE-19]]), eine Reihe von Stimmen. Jede sagt, welcher Ton ab welcher Stelle wie laut klingt; der Host spielt sie ([[87-files]]). In einem Beispiel steht ein solcher Wert als `Ton[0.5*film@1.0|gong@0.0]`: der Film ab 1 s halb so laut und der Gong von Anfang an; Stille ist `Ton[]`.
+
+```python
+@dataclass(frozen=True)
+class Voice:
+    """One sound that the host plays: of which film or sound, from which time in it, how loud, and which audio of the text, in which call and for which element, gives it."""
+    name: str
+    t: int                # in units since its beginning
+    factor: float
+    call: object
+
+    def __str__(self):
+        return (f'{show_value(self.factor)}*' if self.factor != 1.0 else '') + f'{self.name}@{show_value(in_seconds(Duration(self.t)))}'
+
+
+@dataclass(frozen=True)
+class Audio:
+    """A value of the type Audio: the voices that sound together, none for silence."""
+    voices: tuple = ()
+
+    def __str__(self):
+        return f"Ton[{'|'.join(str(v) for v in self.voices)}]"
+
+
+AUDIO = Con('Audio')
+LIBRARY_TYPES['Audio'] = AUDIO
+HOLDS['Audio'] = lambda value, args, holds: isinstance(value, Audio)
+
+
+def sound_where(node, t):
+    """The type of audio and silence where they stand (FILE-19): Audio; where an island that computes samples reaches them,
+    a type of the box sound-types, and the model stops."""
+    for name, places in islands_reaching(t.facts):
+        if sample_clocked(name, t.facts) and any(lies_in(node.path, p) for p in places):
+            leave_open(t.facts, 'sound-types', f'{text_of(node)} in Zeile {node.line}')
+            return ANY
+    return AUDIO
+```
+
+![[DEVICE-100]]
+
+![[DEVICE-101]]
+
+![[DEVICE-102]]
+
+![[DEVICE-103]]
 
 ![[DEVICE-76]]
 

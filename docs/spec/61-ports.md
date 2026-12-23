@@ -576,11 +576,15 @@ Ein `send` an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle ([[DEVI
 
 ## Geräte und was hinausgeht
 
-Eine Art von Geräten kennt das Modell als `Kind`: welche Angaben eine Deklaration `(Art name angaben…)` dieser Art hat, ohne welche der Host das Gerät nicht öffnen kann, an welchen er es erkennt, was es liefert und was es annimmt. `Pen` steht in [[72-sources]], alle anderen in [[86-devices]].
+Eine Art von Geräten kennt das Modell als `Kind`: welche Angaben eine Deklaration `(Art name angaben…)` dieser Art hat, ohne welche der Host das Gerät nicht öffnen kann, an welchen er es erkennt, was es liefert und was es annimmt. `Pen` steht in [[72-sources]], die anderen Geräte in [[86-devices]], und was aus einer Datei kommt oder in eine geht, in [[87-files]].
 
 Wohin ein Programm außer an die Ausgänge seiner Islands etwas gibt, steht als `Sink` bei den Köpfen: Ausgänge für Bild, Ton und Licht, an die es mit `output` ausgibt, und Geräte, die Nachrichten nehmen, an die es mit `send` sendet. Ein Ziel nennt sie beim Namen, eine Lampe mit dem Gerät davor, `licht.front`. Was ein Tick ausgibt, steht mit seinem Ziel als `Shown` unter seinen Wirkungen; so ist es keine Nachricht an einen Ausgang der Island, der ebenso heißt.
 
 ```python
+def delivers_nothing(tree):
+    return {}
+
+
 @dataclass(frozen=True)
 class Kind:
     """A kind of device: the options it knows, those without which the host cannot open it, those by which the host
@@ -592,8 +596,9 @@ class Kind:
     left_out: dict = field(default_factory=dict)
     entries: str = ''     # the option under which a declaration writes its own entries, such as :out
     words: tuple = ()     # what such an entry may say behind its type
-    delivers: object = lambda tree: {}
+    delivers: object = delivers_nothing
     takes: object = lambda tree: {}
+    content: object = None        # of a source from a file (87-files): function(tree) -> what a line of the script says stands in it, None for an expression that the run computes; ValueError where it's not written so
 
 
 DEVICES = {}              # name of a kind of device -> Kind (72-sources, 86-devices)
@@ -965,10 +970,17 @@ def cell_bindings(facts):
     return out
 
 
+NATIVE_STATE = []         # functions(facts) -> [(form, events)]: the forms of later chapters that hold state from events, with those events (87-files)
+
+
 def outside_state(facts, heads):
     """(the expressions that compute state from messages from outside, those of which the model does not see it)."""
     cells = cell_bindings(facts)
     found, unclear = [], []
+    for n, events in [entry for state in NATIVE_STATE for entry in state(facts)]:
+        got = outside_events(events, facts, heads)
+        found += [n] if got else []
+        unclear += [n] if got is None else []
     for n in event_places(facts) + [call for call, head in facts.notes.get('calls', [])]:
         if any(lies_in(n.path, c) for c in cells):
             got = outside_events(n, facts, heads) if not is_call(n) or n.items[0].text == 'port' else reads_outside(n, facts, heads)
@@ -1040,6 +1052,7 @@ class Islands:
     walls: list = field(default_factory=list)       # (time, WallTime, time zone) for each line of the script that sets the wall clock (74-time)
     present: dict = field(default_factory=dict)     # device -> is it there when the run begins (72-sources)
     since: dict = field(default_factory=dict)       # device -> the time since which it stands in the program (65-stored, 86-devices)
+    loaded: dict = field(default_factory=dict)      # source from a file -> what stood in it when the run began (72-sources, 87-files)
     given: dict = field(default_factory=dict)       # target of a Sink -> [(time, value)] for what the ticks gave it (86-devices)
 
     def clock(self, name):

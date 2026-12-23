@@ -5,13 +5,14 @@ title: "Was die Boxen nehmen"
 status: decided
 decisions:
   - "[[ADR-0124]]"
+  - "[[ADR-0133]]"
 diagnostic: E-TYP-09
 ---
 # DEVICE-76 Was die Boxen nehmen
 
-> Ein Gerät der Art `AudioOut` nimmt aus einer Island im Sample-Takt `Float` und `Stereo` und aus einer mit `:tick (block n :of f)` `(Block Float n)` und `(Block Stereo n)`; anderes, auch aus einer anderen Island, ist `E-TYP-09`.
+> Ein Gerät der Art `AudioOut` nimmt aus einer Island im Sample-Takt `Float` und `Stereo`, aus einer mit `:tick (block n :of f)` `(Block Float n)` und `(Block Stereo n)` und aus jeder anderen `Audio`; anderes ist `E-TYP-09`.
 
-Satz N76 zu P4 ([[ADR-0124]]). Den Ton eines Films oder einer Datei, den auch `main` ausgeben kann, bringt das Paket „Dateien, Filme und Uhrzeit“ dazu. `Stereo` und `Block` kennt das Modell nicht (Kasten `sound-types` in [[86-devices]]).
+Satz N76 zu P4 ([[ADR-0124]]), mit `Audio` aus Satz N22 ([[ADR-0133]], [[DEVICE-102]]). `Stereo` und `Block` kennt das Modell nicht (Kasten `sound-types` in [[86-devices]]).
 
 ```fuga clean value=1
 (AudioOut boxen)
@@ -72,7 +73,13 @@ Was der Kopf sagt, zählt, nicht wie groß der Block ist:
 
 ```python
 def for_the_boxes(sink, value, got, node, t):
-    t.expect(FLOAT, got, node.line, f'was {given_name(sink.node)} spielt')
+    """A sample as a Float, or an Audio; which of them fits the island that gives it, the rule says."""
+    def check():
+        if seen(got, t) == AUDIO:
+            t.facts.note('audio-given', node.path)
+        else:
+            t.expect(FLOAT, got, node.line, f'was {given_name(sink.node)} spielt')
+    t.at_end.append(check)
 
 
 TAKEN['sound'] = for_the_boxes
@@ -100,6 +107,8 @@ AFTER.append(sound_stops)
 
 @rule('DEVICE-76')
 def sound_from_elsewhere(facts):
-    for line, target in sorted({(node.line, target) for name, node, target in sound_given(facts) if sample_clocked(name, facts) is None}):
-        yield Finding('E-TYP-09', line, f'an {target} gibt nur eine Island im Sample- oder Block-Takt Ton aus')
+    typing(facts)                                         # it notes where an Audio is given
+    wrong = {(node.line, target) for name, node, target in sound_given(facts) if (sample_clocked(name, facts) is None) != (node.path in facts.notes.get('audio-given', []))}
+    for line, target in sorted(wrong):
+        yield Finding('E-TYP-09', line, f'an {target} gibt eine Island im Sample- oder Block-Takt Samples aus und jede andere Audio')
 ```

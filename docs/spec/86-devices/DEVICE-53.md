@@ -35,8 +35,19 @@ OPENED_ANEW = (':out', ':in', ':timeout')      # what a swap may change without 
 
 
 def opening(tree):
-    """What the host opens a device with."""
+    """What the host opens a device with, or, of a source from a file, what it reads and as what."""
+    if from_a_file(tree):
+        return {word: text_of(value) for word, value in ((w, option(read_parts(tree, 1)[1], w)) for w in (*DEVICES[tree.items[0].text].needed, ':type')) if value is not None}
     return {word: value for word, value in options_of(tree).items() if word not in OPENED_ANEW}
+
+
+def from_a_file(tree):
+    return DEVICES[tree.items[0].text].content is not None
+
+
+def same_source(old, tree):
+    """Is this the device of the version before, or its source from the same file (Z7 in ADR-0133)?"""
+    return old is not None and old.items[0].text == tree.items[0].text and not (from_a_file(tree) and opening(old) != opening(tree))
 
 
 def devices_after_swap(s, new):
@@ -45,13 +56,14 @@ def devices_after_swap(s, new):
     new.islands.given = s.islands.given
     for g, tree in new.islands.heads.devices.items():
         old = before.devices.get(g)
-        same_kind = old is not None and old.items[0].text == tree.items[0].text
-        if same_kind:
+        same = same_source(old, tree)
+        if same:
             new.islands.since[g], new.islands.present[g] = s.islands.since[g], s.islands.present[g]
+            new.islands.loaded.update({q: content for q, content in s.islands.loaded.items() if q == g})
         for key in [key for key in new.islands.letters if key[0] == g]:
-            if not (same_kind and (key[1] in (THERE, HEARD) or same_output(s, new, key))):
+            if not (same and (key[1] in (THERE, HEARD) or same_output(s, new, key))):
                 del new.islands.letters[key]
-        if same_kind and opening(old) != opening(tree):
+        if same and opening(old) != opening(tree):
             opened_again(new.islands, g, now)
 
 
