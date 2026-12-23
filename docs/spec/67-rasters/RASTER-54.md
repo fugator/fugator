@@ -54,5 +54,5 @@ Ein Aggregat über etwas, das der Text weder als Sammlung noch als Raster zeigt,
 
 ```fuga clean open=raster-signatures
 (let [f (fn [xs] (mean xs (fn [x] x) :else 0))]
-  (f [1 2]))
+  1)
 ```

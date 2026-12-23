@@ -136,7 +136,7 @@ def sign_not_free(facts):
     places = environment_places(facts) + [n.path for n in facts.notes.get('whens', [])]
     leading = [use.path for use, defop in operator_names(facts) if in_body(defop, places, facts)]
     ways = {call.path + (0,): next(filter(None, found), None) for call, *found in derived(facts)}
-    for node, b in facts.notes.get('defops', []):
+    for node, b in facts.notes.get('defop-names', []):
         if is_sign(b.name):
             for line, n in sorted({n.line: n for n in inside(node) if n.path in places + leading}.items()):
                 way = ways.get(n.path) or text_of(n)

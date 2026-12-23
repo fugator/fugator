@@ -45,10 +45,19 @@ def written_sign(name):
 
 
 def named_sign(defop, types):
-    """The defop with the name of its own sign: the sign and the types of its parameters."""
+    """The defop with the name of its own sign: the sign and the types of its parameters, none where they are not known (unread_sign)."""
     name = defop.items[1]
     own = Atom(f"{name.text}({' '.join(text_of(typ) for typ in types)})", name.line, name.path)
     return Seq(defop.open, defop.items[:1] + (own,) + defop.items[2:], defop.line, defop.path)
+
+
+def named_signs(node, owned):
+    """The tree with a name for each own sign, also for one that stands where no defop may (FIND-11)."""
+    if isinstance(node, Atom):
+        return node
+    if own_sign(node, owned) or unread_sign(node):
+        node = named_sign(node, sign_types(node) or ())
+    return Seq(node.open, tuple(named_signs(item, owned) for item in node.items), node.line, node.path)
 
 
 def called(node, steps, pipes):
@@ -79,13 +88,13 @@ def places(node, path):
 
 def signs_read(text, trees):
     """The program with a name for each own sign and with the calls of them."""
-    found = defined(trees)
+    types = {d.items[1].text for d in definitions(trees, 'defrecord', 'defenum')}    # also of one that is not written as it must be (FIND-11)
 
     def owned(word):
-        return word in found.records or word in found.enums
-    if not any(own_sign(tree, owned) for tree in trees):
+        return word in types
+    named = Program(named_signs(tree, owned) for tree in trees)
+    if tuple(named) == tuple(trees):
         return trees
-    named = Program(named_sign(tree, sign_types(tree)) if own_sign(tree, owned) else tree for tree in trees)
     named.modules = trees.modules
     while True:                                           # the type a call gives may tell what the next one means
         notes = typing(gather(named)).facts.notes

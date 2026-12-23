@@ -463,7 +463,7 @@ Die Hinweise eines Swaps, `Moved` und `Keep`, kennt das Modell nicht; es hält a
 @scanner('Moved')
 @scanner('Keep')
 def scan_hint(node, scope, owner, facts):
-    leave_open(facts, 'hints', f'ein Hinweis für den Swap in Zeile {node.line}')
+    unread(node, scope, facts, 'hints', f'ein Hinweis für den Swap in Zeile {node.line}')
 ```
 
 ```fuga clean open=hints

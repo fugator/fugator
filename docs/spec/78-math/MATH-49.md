@@ -62,12 +62,12 @@ Ein Raster aus Zahlen ist keine `(Texture Color)`; das Modell hält dort an:
 def type_paper_grain(node, t):
     parts = named_call('paper-grain', node, t, 2, (), (':scale',))
     if parts is None:
-        return ANY
+        return RASTER
     img, k = (type_of(a, t) for a in parts[0])
-    t.known(img, lambda: is_raster(seen(img, t)) or seen(img, t) == ANY or mismatched('paper-grain', seen(img, t), node, t))
-    float_in(k, t, node, 'paper-grain')
+    t.known(img, lambda: is_raster(seen(img, t)) or seen(img, t) == ANY or mismatched('paper-grain', seen(img, t), parts[0][0], t))
+    t.expect(FLOAT, k, parts[0][1], 'paper-grain')
     if ':scale' in parts[1]:
-        float_in(type_of(parts[1][':scale'], t), t, node, ':scale von paper-grain')
+        t.expect(FLOAT, type_of(parts[1][':scale'], t), parts[1][':scale'], ':scale von paper-grain')
     return RASTER
 
 

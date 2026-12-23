@@ -103,11 +103,8 @@ Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativen Cod
 def fixed_work(node, facts):
     """Is the work of this form fixed per texel or per element on the GPU, and so small? The delegate of a generate,
     the body of a for-each over a pool there, without state, the delegate of a filter over one, and that of an iterate
-    in a GPU body with its number of steps written down, where all they compute is small. A for-each that is not
-    written right gets its finding (E-FORM-03) and none about its cost."""
+    in a GPU body with its number of steps written down, where all they compute is small."""
     call, head = filled(node, facts), node.items[0].text
-    if head == 'for-each' and each_parts(call) is None:
-        return True
     in_body = any(lies_in(node.path, place) for place, line in gpu_bodies(facts))
     if head == 'generate' and len(call.items) > 2 or head == 'filter' and len(call.items) > 2 and over_gpu_pool(call, facts):
         computed = delegate_body(call.items[2], facts)

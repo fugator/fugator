@@ -76,6 +76,12 @@ Hinter `:key` steht es nicht ([[COLL-58]]):
 (pulse-every 2 :phase 1)
 ```
 
+Was in einem Aufruf mit falschen Angaben steht, prüft der Prüfer trotzdem ([[FIND-16]]):
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@1
+(pulse-every (+ true 1) 2)
+```
+
 ## Modell
 
 Die Zahl liegt in einer Zelle am Ort der Form; jede Aktivierung, in der die Form rechnet, zählt eins dazu. Ein Reset leert die Zelle mit allem anderen im Körper ([[RESET-02]]). Wo `n` keine ganze Zahl im Text ist, mindestens 1, meldet der Prüfer `E-FORM-03` ([[EVERY-21]]). Den Typ gibt [[54-types]]; den Zustand sehen die Regeln über `fn`, Startwert und Operator ([[40-state]]).
@@ -93,6 +99,9 @@ def phased(node):
 
 @scanner('pulse-every')
 def scan_pulse_every(node, scope, owner, facts):
+    if len(node.items) == 2 and not counted(node.items[1]):
+        facts.note('miscounted', node)                   # E-FORM-03 (EVERY-21)
+        return apart(node, node.items[1:], scope, owner, facts)
     facts.note('pulses', node)
     for item in node.items[1:]:
         scan(item, scope, owner, facts)

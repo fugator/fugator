@@ -63,9 +63,9 @@ def type_fit_anim(node, t):
         return ANY
     (xs,), options = parts
     key = t.var(node.line)
-    t.expect(list_type(key), type_of(xs, t), node.line, 'fit-anim')
+    t.expect(list_type(key), type_of(xs, t), xs, 'fit-anim')
     animated_key(key, node, t)
-    t.expect(FLOAT, type_of(options[':tolerance'], t), node.line, ':tolerance von fit-anim')
+    t.expect(FLOAT, type_of(options[':tolerance'], t), options[':tolerance'], ':tolerance von fit-anim')
     return Con(ANIM, (key,))
 
 

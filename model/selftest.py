@@ -482,6 +482,16 @@ def size_dropped_at_output(root):
     sub(one(root, 'rule', rf'^{FENCE}fuga clean open=outputs size=\d+x\d+'), rf'^({FENCE}fuga clean open=outputs) size=\d+x\d+', r'\g<1>')
 
 
+def error_without_its_stop(root):
+    """An example with an error and a stop, where the checker finds the error and does not stop (ADR-0110)."""
+    append(planted(root, 'SELFTEST-02'), f'\n{FENCE}fuga finding=E-FORM-02@1 open=NR-98\n(if true)\n{FENCE}')
+
+
+def stop_without_its_error(root):
+    """An example that names only the stop of a program that has an error too (ADR-0110)."""
+    append(planted(root, 'SELFTEST-02'), f'\n{FENCE}fuga open=NR-98\n(if (selftest))\n{FENCE}')
+
+
 def unknown_attribute(root):
     sub(one(root, 'rule', rf'^{FENCE}fuga clean'), rf'^{FENCE}fuga clean', f'{FENCE}fuga cleann')
 
@@ -1027,6 +1037,10 @@ DEFECTS = [
     ('a wrong effect expected', effects_wrong, ['FAIL'], False),
     ('a finding expected in the wrong line', line_wrong, ['FAIL'], False),
     ('an unknown attribute on an example', unknown_attribute, ['unknown attribute'], False),
+    ('an example with an error and a stop, and the checker does not stop', error_without_its_stop,
+     ['expected not determined because of NR-98'], False),
+    ('an example names the stop of a program and not its error', stop_without_its_error,
+     ['expected not determined because of NR-98 and no error, got E-FORM-02'], False),
     ('an example names another size than its value shows', size_wrong, ['FAIL'], False),
     ('a size not written as BxH', size_not_bxh, ['is not written as BxH'], False),
     ('an example with output loses its size', size_dropped_at_output, ['FAIL'], False),
