@@ -26,6 +26,12 @@ Satz N90 zu P16 ([[ADR-0124]]). Jedes `send` ist eine Nachricht, keine fällt we
 (OscOut qlab :address "10.0.0.5" :port 53000)
 (send 1.0 -> qlab)
 ```
+```fuga finding=E-TYP-09@3
+(OscOut qlab :address "10.0.0.5" :port 53000)
+(send
+  1.0
+  -> qlab)
+```
 ```fuga clean
 (OscOut qlab :address "10.0.0.5" :port 53000)
 (defisland a :tick 60 :out [(raus (Events OscMessage) :to qlab)]
