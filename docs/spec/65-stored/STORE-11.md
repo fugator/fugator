@@ -31,11 +31,18 @@ Aus P5 ([[ADR-0074]], Satz N11), wie am Kopf einer Island ([[ISLAND-14]]) und an
 ## Modell
 
 ```python
+def wrong_option(node):
+    pairs = read_parts(node, 1)[1]
+    word = twice(pairs) or next((k.text for k, v in pairs if k.text not in STORED_WORDS), None)
+    return word and f'{word} am Stored {stored_name(node)}'
+
+
+STORED_FAULTS.append(wrong_option)
+
+
 @rule('STORE-11')
 def stored_options(facts):
-    for node in facts.notes.get('stored', []):
-        pairs = read_parts(node, 1)[1]
-        word = twice(pairs) or next((k.text for k, v in pairs if k.text not in STORED_WORDS), None)
-        if word:
-            yield Finding('E-FORM-03', node.line, f'{word} am Stored {stored_name(node)}')
+    for node in facts.notes.get('stored-written', []):
+        if wrong_option(node):
+            yield Finding('E-FORM-03', node.line, wrong_option(node))
 ```

@@ -58,9 +58,9 @@ library_calls('camera')
 def type_camera(node, t):
     parts = named_call('camera', node, t, 0, (':eye', ':target', ':up', ':fov'), (':near', ':far'))
     if parts is None:
-        return ANY
+        return CAMERA
     for word, value in parts[1].items():
-        t.expect(CAMERA_FIELDS[word[1:]], type_of(value, t), value.line, f'{word} von camera')
+        t.expect(CAMERA_FIELDS[word[1:]], type_of(value, t), value, f'{word} von camera')
     return CAMERA
 
 

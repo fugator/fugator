@@ -34,3 +34,5 @@ Auch `helfer`, den `glow` ruft:
 (defop helfer [(x Float)] -> Float (* x 10.0))
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 ```
+
+Ein eigenes Rechenzeichen ist kein Name; `use` bringt es nicht, und es gilt auch ohne `use` ([[SIGN-02]], [[SIGN-04]]).

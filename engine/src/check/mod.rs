@@ -1,0 +1,548 @@
+//! The checker (`54-types` and the types of every other chapter): it gives each expression its type
+//! and collects the findings. A name has one type for all its uses, which its expression and every
+//! use fix together (TYPE-02). This file holds what the parts of the language share and the walk
+//! over the expressions; each part has a file of its own:
+//!
+//! - [`literal`]: leaves that are values;
+//! - [`operators`]: calls of the eight operators (`20-expressions`);
+//! - [`library`]: calls of the names of the library over single numbers and `Bool` (`73-library`);
+//! - [`names`]: names, `let` and `do` (`30-names`);
+//! - [`branch`]: `if` (`35-if`);
+//! - [`state`]: `prev` and its cell (`40-state`);
+//! - [`renew`]: `reset-when` and `every-when` (`42-reset-when`, `44-every-when`);
+//! - [`function`]: `fn` and calls of its value (`50-fn`);
+//! - [`defop`]: definitions and their calls (`52-defop`);
+//! - [`types`]: the types themselves, and how two become one;
+//! - [`later`]: what can only be told once every type that is fixed is known.
+//!
+//! Where no rule says what the checker reports, it names a reason to stop instead (ADR-0054
+//! sentence 5, `AGENTS.md` rule 26). The first reason is the one the program stops with, so the
+//! order in which the checker looks counts. The reasons of more than one part:
+//!
+//! - [`NUMBER_OF_FINDINGS`]: whether two findings of one type code in one line are two or one, and
+//!   whether a finding of a type follows from another, at a call over a call with a finding, at an
+//!   argument of a call with the wrong number of arguments, or where a value that is written into
+//!   a cell does not have its type beside an expression without one. `54-types` and ADR-0063
+//!   record what the model does there as a reading that no sentence says (issue #342).
+//! - [`LINE_OF_A_FINDING`]: in which line a finding of a type stands, where a call and its
+//!   arguments, or a name, begin in different lines (#342, #357).
+//! - [`FINDINGS_ON_PREV_AND_IF`]: what the checker reports on a `prev` or an `if`: how many hints
+//!   more than two `prev` of one name give, whether two start values that are the same expression
+//!   in another text are written alike (PREV-04), in which line a finding stands where the form
+//!   spans two, and what is found beside a `prev` without a start value (#362).
+//! - [`CODE_OF_A_FINDING`]: what is written into a cell has another type, is no bare name, and
+//!   takes its type from a name; or an `if` or a `prev` that takes its type from a name stands in
+//!   a body before the last expression. Here a rule does speak (PREV-12, LET-12) and the model
+//!   gives the finding at the uses of the name, with another code; the engine stops because the
+//!   model judges it (#362).
+//!   And three places where no rule says which of two findings it is: arithmetic over a parameter
+//!   whose use needs another type than a number, as in `(not (+ x x))`; a `fn` with a `prev` in it
+//!   that does not have the type a signature names; and any finding where a cell gives its type to
+//!   what a call of the value of a name brings (#362).
+//!
+//! A name brings more places of the first two. A call with a finding and a name in it that stands
+//! in another line has no sure line. Where two uses of a name need two types (TYPE-03), the engine
+//! gives `E-TYP-10` only for a program of one line with one name of the two types and nothing else
+//! to report, and not at a call of more than two arguments. And in a program that uses names, a
+//! finding of a type leaves open what follows from it for them: the engine gives it only where it
+//! is the only one, no call was passed over because an argument of it has no type, no value of a
+//! name with such a finding goes on into another call, and neither of two clashing types of number
+//! is one that the uses of a name fix.
+
+mod branch;
+mod defop;
+mod function;
+mod later;
+mod library;
+mod literal;
+mod names;
+mod operators;
+mod renew;
+mod state;
+mod types;
+
+use std::collections::{HashMap, HashSet};
+
+use crate::Finding;
+use crate::read::{Item, Tree};
+use crate::scope::{CIRCLE, FN_FINDINGS, NAMES, Role, Scoped};
+use function::Functions;
+use later::Later;
+use renew::RENEWED_CODE;
+use types::{MOST_VISITED, Number, Numbers, Type, Types};
+
+pub(crate) use literal::NON_FINITE;
+pub(crate) use renew::RENEWED;
+pub(crate) use types::LARGE_TYPES;
+
+/// The reason to stop where no rule says how many findings there are.
+pub(crate) const NUMBER_OF_FINDINGS: &str = "number of findings";
+
+/// The reason to stop where no rule says in which line a finding stands.
+pub(crate) const LINE_OF_A_FINDING: &str = "line of a finding";
+
+/// The reason to stop where no rule says which code a finding has.
+const CODE_OF_A_FINDING: &str = "code of a finding";
+
+/// The reason to stop where no rule says what the checker reports on a `prev` or an `if`.
+pub(crate) const FINDINGS_ON_PREV_AND_IF: &str = "findings on prev and if";
+
+/// The reason to stop where the value of `main` is a function.
+const MAIN_FUNCTION: &str = "NR-93";
+
+/// What the checker says to a program.
+pub(crate) struct Checked {
+    /// Every finding.
+    pub(crate) findings: Vec<Finding>,
+    /// Why the findings cannot be given: no rule says what they are.
+    pub(crate) unstated: Option<&'static str>,
+    /// Why the program cannot be computed although it has no error.
+    pub(crate) open: Option<&'static str>,
+    /// For each node, whether it is a number literal of type `Float` (NUM-08, NUM-09).
+    pub(crate) floats: Vec<bool>,
+}
+
+/// What the checker knows of an expression.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Given {
+    /// It has this type.
+    Typed(Type),
+    /// No rule gives it a type: it has a finding, or it depends on a name that looks forward or
+    /// lies on a circle. An operator would give a value of this type, where the engine knows one.
+    Spoiled(Option<Type>),
+    /// It is no value: a leaf that is no number (`E-BLATT-01`), or no expression.
+    NoValue,
+}
+
+impl Given {
+    /// The type it has, or would have.
+    fn any_type(self) -> Option<Type> {
+        match self {
+            Given::Typed(t) => Some(t),
+            Given::Spoiled(t) => t,
+            Given::NoValue => None,
+        }
+    }
+}
+
+/// What the checker has found out about one node.
+#[derive(Clone, Copy, Debug)]
+struct Node {
+    given: Given,
+    /// The type of number that the expression has by what stands in it alone, whatever stands
+    /// around it.
+    anchor: Option<Number>,
+    /// The first and the last line of the names in it.
+    names: Option<(u32, u32)>,
+    /// The first node of a name bound that a name in it means.
+    outer: usize,
+    /// A literal with a point reaches it through the operators and branches alone.
+    pointed: bool,
+    /// It is a name, or names behind `let` and `if`, with no operator and no literal, and so is
+    /// all that a `let` in it binds.
+    bare: bool,
+    /// Its type comes from a name: behind `let`, `if`, `prev` and `+ - * /` without a literal
+    /// with a point.
+    named: bool,
+    /// Its type comes through a call of the value of a name, or through a cell whose start value is
+    /// a bare name: it is one of them, a name for one, or `+ - * /` or an `if` over one.
+    applied: bool,
+    /// It holds a name whose own type comes from a name.
+    deep: bool,
+    /// It holds an operator over such a name.
+    chained: bool,
+    /// An `if`, a `prev`, a `reset-when` or an `every-when` gives its value, and its type comes
+    /// from a name.
+    chosen: bool,
+    /// Its value can be that of a `reset-when` or an `every-when`.
+    renewed: bool,
+    /// A finding of a type is in it, or in the expression of a name in it.
+    flawed: bool,
+    /// Its value is that of a name whose expression has such a finding.
+    tainted: bool,
+}
+
+impl Node {
+    /// Takes over what holds of a form wherever it holds of a part of it.
+    fn take(&mut self, part: Node) {
+        self.names = span(self.names, part.names);
+        self.outer = self.outer.min(part.outer);
+        self.deep |= part.deep;
+        self.chained |= part.chained;
+        self.flawed |= part.flawed;
+    }
+}
+
+const UNSEEN: Node = Node {
+    given: Given::NoValue,
+    anchor: None,
+    names: None,
+    outer: usize::MAX,
+    pointed: false,
+    bare: false,
+    named: false,
+    applied: false,
+    deep: false,
+    chained: false,
+    chosen: false,
+    renewed: false,
+    flawed: false,
+    tainted: false,
+};
+
+fn span(a: Option<(u32, u32)>, b: Option<(u32, u32)>) -> Option<(u32, u32)> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.max(b.1))),
+        (a, b) => a.or(b),
+    }
+}
+
+/// Whether every name in it stands in this line.
+fn within(names: Option<(u32, u32)>, line: u32) -> bool {
+    names.is_none_or(|names| names == (line, line))
+}
+
+/// The walk of the checker over one program, and what it has found out so far.
+struct Checker<'t, 'a> {
+    tree: &'t Tree<'a>,
+    scoped: &'t Scoped,
+    /// What the whole program says about its functions before any type is known.
+    functions: Functions,
+    /// For each node, and for the end, how many nodes before it begin in another line than the
+    /// one before them.
+    breaks: Vec<usize>,
+    /// What is known of each node, once the walk has seen it.
+    known: Vec<Node>,
+    types: Types,
+    numbers: Numbers,
+    /// What can only be told once every type that is fixed is known.
+    later: Vec<Later>,
+    /// The `prev` with a start value, in the order they are checked.
+    cells: Vec<usize>,
+    /// For the expression of a binding that is a function, its type before any use.
+    own: HashMap<usize, Type>,
+    /// The number literals without a point: each may become a `Float` (NUM-08).
+    pointless: Vec<(usize, &'a str, usize)>,
+    floats: Vec<bool>,
+    /// The findings that need no types.
+    findings: Vec<Finding>,
+    /// The findings of the types, as often as they come.
+    faults: Vec<Finding>,
+    /// The groups of numbers in which two uses need two types (TYPE-03).
+    torn: Vec<(usize, usize)>,
+    /// The groups of numbers of two types that each side has by itself.
+    clashed: Vec<(usize, usize)>,
+    /// The type of the result of each `fn` whose last expression has a finding, and the type that
+    /// expression has by itself.
+    lost: Vec<(Type, Type)>,
+    /// What it keeps of the calls of the library.
+    library: library::Seen,
+    /// Whether a cell gave its type to what a call of the value of a name brings.
+    fixed_by_a_cell: bool,
+    /// Whether an operator was passed over because an argument has no type.
+    passed_over: bool,
+    /// How many of the faults cannot reach a name or a cell: those of calling the value of a
+    /// name, and those in an expression with no name and no `prev` in it.
+    apart: usize,
+    unstated: Option<&'static str>,
+    open: Option<&'static str>,
+}
+
+/// Checks a program of which the engine lacks no part (`scope::resolve`).
+pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
+    let mut checker = Checker {
+        tree,
+        scoped,
+        functions: Functions::of(tree, scoped),
+        breaks: before_each(tree.nodes().len(), |id| {
+            id > 0 && tree.nodes()[id].line != tree.nodes()[id - 1].line
+        }),
+        known: vec![UNSEEN; tree.nodes().len()],
+        types: Types::default(),
+        numbers: Numbers::default(),
+        later: Vec::new(),
+        cells: Vec::new(),
+        own: HashMap::new(),
+        pointless: Vec::new(),
+        floats: vec![false; tree.nodes().len()],
+        findings: scoped.findings.clone(),
+        faults: Vec::new(),
+        torn: Vec::new(),
+        clashed: Vec::new(),
+        lost: Vec::new(),
+        library: library::Seen::default(),
+        fixed_by_a_cell: false,
+        passed_over: false,
+        apart: 0,
+        unstated: scoped.unstated,
+        open: None,
+    };
+    checker.walk();
+    checker.after_the_walk();
+    checker.checked()
+}
+
+impl Checker<'_, '_> {
+    /// Gives each expression its type, each after what stands in it.
+    fn walk(&mut self) {
+        let scoped = self.scoped;
+        // A default is a literal of the definition, and a call may stand before that (DEFOP-07,
+        // DEFOP-30).
+        let defaults = (0..self.known.len()).filter(|&id| scoped.is_default(id));
+        let others = scoped.order.iter().copied();
+        for id in defaults.chain(others.filter(|&id| !scoped.is_default(id))) {
+            let before = self.faults.len();
+            let mut node = self.node(id);
+            // A body counts those of its own in `unit_before_last`.
+            let apart = match self.scoped.roles[id] {
+                // The type of a parameter may reach the start value of a `prev` given to it.
+                Role::Apply(_) => !self.functions.holds_a_prev(self.scoped, id),
+                Role::Param(_) | Role::Defop(_) => false,
+                Role::Body { .. } | Role::ResetWhen { .. } | Role::EveryWhen { .. } => false,
+                _ => node.names.is_none(),
+            };
+            if apart {
+                self.apart += self.faults.len() - before;
+            }
+            node.flawed |= self.faults.len() > before;
+            self.known[id] = node;
+            self.written_in_a_fn(id);
+            if self.faults.len() > before || !self.torn.is_empty() {
+                // Where two uses of a parameter meet in a finding, it may be the one of two uses
+                // that need two types (TYPE-03), which no rule says.
+                if self.faults.len() > before && self.functions.shares(self.scoped, id) {
+                    self.unstated(NUMBER_OF_FINDINGS);
+                }
+                if before == 0 && self.faults.len() > before && self.meets_another_call(id) {
+                    self.unstated(FN_FINDINGS);
+                }
+                // Whether the `fn` has a finding of its own in its line where what its call gives
+                // does not fit, no rule says; in one line the two are one (#342).
+                let several_lines = self.breaks.last() != Some(&0);
+                if several_lines && self.faults.len() > before && self.over_a_call(id) {
+                    self.unstated(LINE_OF_A_FINDING);
+                }
+                self.spoil_at(id);
+            }
+            self.keep_own(id);
+            if self.types.visited > MOST_VISITED {
+                self.unstated(LARGE_TYPES);
+                break;
+            }
+        }
+    }
+
+    /// What the checker finds out about one node: each role in the file of its part.
+    fn node(&mut self, id: usize) -> Node {
+        let given = |given| Node { given, ..UNSEEN };
+        match &self.scoped.roles[id] {
+            Role::Other => UNSEEN,
+            Role::Literal => self.check_literal(id),
+            Role::Name(used) => self.check_name(id, *used),
+            Role::Operator(op) => self.check_operator(id, *op),
+            Role::Body { bound, body } => self.check_body(id, bound, body),
+            Role::If {
+                condition,
+                then,
+                otherwise,
+            } => self.check_if(id, [*condition, *then, *otherwise]),
+            Role::Prev { target, start } => self.check_prev(id, *target, *start),
+            Role::ResetWhen { condition, body } => self.check_renewing(id, false, *condition, body),
+            Role::EveryWhen {
+                condition, body, ..
+            } => self.check_renewing(id, true, *condition, body),
+            Role::Pulse(_) | Role::Entered { .. } | Role::Misused => self.check_cue(id),
+            Role::Broken => given(Given::Spoiled(None)),
+            Role::Fn { params, body, .. } => self.check_fn(id, params, body),
+            Role::Arg => self.check_arg(id),
+            Role::Apply(used) => self.check_apply(id, *used),
+            Role::Bare { defop, .. } => self.check_bare(*defop),
+            Role::Param(declared) => self.check_param(id, declared),
+            Role::Call { defop, args, .. } => self.check_call(id, *defop, args),
+            Role::Defop(defop) => self.check_defop(id, *defop),
+        }
+    }
+
+    /// What can only be told once the walk has seen every expression. The order counts: a
+    /// program stops with the first reason that is named.
+    fn after_the_walk(&mut self) {
+        // Several expressions of `main` are a body (TICK-06), and a definition is none of them
+        // (TICK-03).
+        if let Some((_, before_last)) = self.scoped.main(self.tree).split_last() {
+            self.unit_before_last(before_last);
+        }
+        self.two_starts();
+        self.calls_in_starts();
+        self.written_at_last();
+        self.solve();
+        self.lost_results();
+        self.open_types();
+        self.starts();
+        self.bound_twice();
+        // Where a program uses names and has a finding of a type, no rule says what follows from
+        // it for their other uses: neither a second finding, nor what a call over the first one
+        // fixes.
+        if !self.scoped.uses.is_empty()
+            && (self.faults.len() > 1 || !self.faults.is_empty() && self.passed_over)
+        {
+            self.unstated(NUMBER_OF_FINDINGS);
+        }
+        self.ambiguous_names();
+        self.without_a_start();
+        self.library_beside();
+        self.clashes_with_names();
+        self.two_types();
+        self.findings_on_calls();
+    }
+
+    /// Every finding, and why the program may not be computed.
+    fn checked(mut self) -> Checked {
+        let mut once = HashSet::new();
+        self.findings.append(&mut self.faults);
+        // Two of one code in one line: no rule says whether they are one. A leaf that is no
+        // number is a finding for each leaf (READ-20).
+        let second = self
+            .findings
+            .iter()
+            .filter(|f| f.code != "E-BLATT-01")
+            .find(|&f| !once.insert(f));
+        if let Some(second) = second {
+            self.unstated(of_a_second(self.tree, self.scoped, second));
+        }
+        self.findings.extend(self.scoped.repeated.iter().cloned());
+        self.two_starts();
+        self.hints();
+        self.findings
+            .sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
+        let wrong = self.findings.iter().any(Finding::is_error);
+        // Whether `main` may give a function, the question NR-93 asks.
+        if !wrong
+            && let Some(&last) = self.scoped.main(self.tree).last()
+            && let Given::Typed(of) = self.now(self.known[last].given)
+            && self.types.is_function(of)
+        {
+            self.open = Some(MAIN_FUNCTION);
+        }
+        // A box of the model at which a program without an error stops: which findings the model
+        // has given by then, no rule says.
+        if !wrong && let Some(boxed) = self.scoped.boxed {
+            self.findings.clear();
+            self.open = Some(boxed);
+        }
+        self.pointless_literals(wrong);
+        Checked {
+            findings: self.findings,
+            unstated: self.unstated,
+            open: self.open,
+            floats: self.floats,
+        }
+    }
+
+    fn line(&self, node: usize) -> u32 {
+        self.tree.nodes()[node].line
+    }
+
+    /// Whether all that stands in the node begins in its line.
+    fn in_one_line(&self, node: usize) -> bool {
+        self.breaks[self.scoped.ends[node]] == self.breaks[node + 1]
+    }
+
+    fn fault(&mut self, code: &str, line: u32) {
+        self.faults.push(Finding {
+            code: code.to_string(),
+            line,
+        });
+    }
+
+    fn unstated(&mut self, reason: &'static str) {
+        self.unstated.get_or_insert(reason);
+    }
+
+    /// What is known of an expression, as far as its type is fixed by now.
+    fn now(&mut self, given: Given) -> Given {
+        match given {
+            Given::Typed(t) => Given::Typed(self.types.now(t)),
+            Given::Spoiled(t) => Given::Spoiled(t.map(|t| self.types.now(t))),
+            Given::NoValue => Given::NoValue,
+        }
+    }
+
+    /// Whether two types, as far as the engine knows them, can be one.
+    fn alike(&mut self, a: Option<Type>, b: Option<Type>) -> bool {
+        match (a, b) {
+            (Some(a), Some(b)) => self.can_be_one(a, b),
+            _ => true,
+        }
+    }
+
+    /// Marks the types at this node and at what stands in it as touched by a finding.
+    fn spoil_at(&mut self, id: usize) {
+        let scoped = self.scoped;
+        let tree = self.tree;
+        let mut at = vec![id];
+        if let Item::Seq { children, .. } = &tree.nodes()[id].item {
+            at.extend(children);
+        }
+        if let Role::Apply(used) = scoped.roles[id] {
+            at.push(scoped.bindings[scoped.uses[used].binding].expression);
+        }
+        for k in at {
+            if let Some(t) = self.known[k].given.any_type() {
+                self.types.spoil(t);
+            }
+        }
+    }
+}
+
+/// The reason to stop at a second finding of one code in one line: which question it is.
+fn of_a_second(tree: &Tree<'_>, scoped: &Scoped, second: &Finding) -> &'static str {
+    // Whether a form with one of these heads, not written as one, stands in this line.
+    let at = |heads: &[&str]| {
+        tree.nodes().iter().enumerate().any(|(id, node)| {
+            matches!(scoped.roles[id], Role::Broken)
+                && node.line == second.line
+                && matches!(&node.item, Item::Seq { children, .. }
+                    if matches!(tree.nodes()[children[0]].item,
+                        Item::Leaf(head) if heads.contains(&head)))
+        })
+    };
+    let at_a_prev = || at(&["prev"]);
+    let at_a_renewing = || at(&["reset-when", "every-when", "every"]);
+    match second.code.as_str() {
+        "W-HINWEIS-13" | "W-HINWEIS-14" => RENEWED,
+        "E-AUFRUF-01"
+            if scoped
+                .roles
+                .iter()
+                .any(|role| matches!(role, Role::Misused)) =>
+        {
+            RENEWED
+        }
+        "E-KAUSAL-01" | "E-NAME-01" => CIRCLE,
+        "E-NAME-02" | "E-NAME-04" => NAMES,
+        "E-FORM-03" if at_a_renewing() => RENEWED,
+        "E-FORM-03" if !at_a_prev() => NAMES,
+        "E-FORM-02" | "E-FORM-03" | "E-NAME-03" | "E-REIN-05" | "E-ZUSTAND-02" => {
+            FINDINGS_ON_PREV_AND_IF
+        }
+        _ => NUMBER_OF_FINDINGS,
+    }
+}
+
+/// The reason to stop where the model gives another code than a rule at this expression.
+fn code_of_a(node: Node) -> &'static str {
+    if node.renewed {
+        RENEWED_CODE
+    } else {
+        CODE_OF_A_FINDING
+    }
+}
+
+/// For each node, and for the end, how many nodes before it are `wanted`.
+fn before_each(nodes: usize, mut wanted: impl FnMut(usize) -> bool) -> Vec<usize> {
+    let mut before = vec![0];
+    for node in 0..nodes {
+        before.push(before[node] + usize::from(wanted(node)));
+    }
+    before
+}

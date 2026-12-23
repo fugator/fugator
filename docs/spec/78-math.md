@@ -90,33 +90,27 @@ library_calls('sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'exp', 'log'
               'luma', 'gradient-map', 'paper-grain')
 
 
-def typed_call(head, node, t, wanted, result):
-    """A call whose arguments have the types wanted, in their order, and that gives result; where a Float is wanted, a
-    literal without a point is one (NUM-08). Any type where library_types gives none."""
-    args = library_types(head, node, t, len(wanted), len(wanted))
-    for a, w in zip(args or (), wanted):
-        if w == FLOAT:
-            float_in(a, t, node, head)
-        else:
-            t.expect(w, a, node.line, head)
-    return ANY if args is None else result
-
-
 def fixed_name(head, wanted, result):
     """A name of this chapter that takes arguments of the types wanted, in their order, and gives result."""
     WANTED[head] = wanted                                                       # where the checker does not know one (arrived)
-    TYPERS[head] = lambda node, t: typed_call(head, node, t, wanted, result)
+    ALWAYS[head] = result
+    TYPERS[head] = lambda node, t: library_placed(head, node, t, len(wanted), len(wanted), wanted)
 
 
-def named_types(head, node, t, positional, optional):
-    """The types of the positional arguments and of the options of a call with named parameters (named_call in
-    76-camera): None after E-AUFRUF-01, where one has any type and over a raster, where the model stops (any_of)."""
-    parts = named_call(head, node, t, positional, (), optional)
+def named_types(head, node, t, wanted, optional):
+    """The types of the arguments and of the options of a call with named parameters (named_call in 76-camera), which
+    have the types wanted, in their order, and those optional gives each word; none after E-AUFRUF-01. Over a raster
+    the model stops (any_of)."""
+    parts = named_call(head, node, t, len(wanted), (), tuple(optional))
     if parts is None:
-        return None
-    args = [type_of(a, t) for a in parts[0]]
-    options = {word: type_of(value, t) for word, value in parts[1].items()}
-    return None if any_of(head, args + list(options.values()), node, t) else (args, options)
+        return []
+    places = [(want, a, head) for want, a in zip(wanted, parts[0])]
+    places += [(optional[word], value, f'{word} von {head}') for word, value in parts[1].items()]
+    args = [type_of(a, t) for want, a, text in places]
+    any_of(head, args, node, t)
+    for (want, a, text), got in zip(places, args):
+        t.expect(want, got, a, text)
+    return args
 
 
 def named_values(node, env, run):

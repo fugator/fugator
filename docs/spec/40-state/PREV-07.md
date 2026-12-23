@@ -97,9 +97,9 @@ Ein anderer Gebrauch, der passt, bekommt keinen:
   b)
 ```
 
-Hier steht er am `not` in Zeile 2. In die Zelle käme dazu ein `Bool` ([[PREV-12]]), und das ist der Befund in Zeile 3:
+Hier steht er am `prev` in Zeile 3, denn das `not` braucht dort ein `Bool` ([[TYPE-26]]). In die Zelle käme dazu ein `Bool` ([[PREV-12]]), und das ist der zweite Befund, am `n` in derselben Zeile:
 
-```fuga finding=E-TYP-09@2,E-TYP-05@3
+```fuga finding=E-TYP-09@3,E-TYP-05@3
 (let [f (fn [x] x)
       n (not
           (prev n (f 1)))]
@@ -112,4 +112,12 @@ Gibt der `fn` etwas, dessen Typ nichts festlegt, steht der Befund dort ([[TYPE-1
 (let [f (fn [x] [])
       n (prev n (f 3))]
   1)
+```
+
+Auch was ein `prev` in die Zelle schreibt, bestimmt ihren Typ nicht. Der Startwert `(f 1)` ist ein `Int`, und `f` passt nicht in die Zelle ([[PREV-12]]). Was `every-when` gibt, ist ein `Int` und keine Funktion ([[FN-29]]):
+
+```fuga finding=E-TYP-05@3
+(let [f (fn [x] x)]
+  (every-when true
+    (prev f (f 1))))
 ```

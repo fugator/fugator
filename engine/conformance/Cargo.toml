@@ -9,5 +9,14 @@ publish = false
 [dependencies]
 fugator = { path = ".." }
 
+# The comparison as a test, for the mutation run alone (../mutation/README.md).
+[features]
+answers = []
+
+[[test]]
+name = "against_model"
+path = "../mutation/against_model.rs"
+required-features = ["answers"]
+
 [lints]
 workspace = true
