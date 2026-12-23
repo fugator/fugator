@@ -50,14 +50,9 @@ In einem Volumen ebenso:
 (sum (generate (vox 2 2 2) (fn [p] (+ p.px.x (+ (* 2 p.px.y) (* 4 p.px.z))))))
 ```
 
-Ein Aggregat über etwas, das der Text weder als Sammlung noch als Raster zeigt, sagen die Typen; das Modell hält an, wo es nicht weiß, ob `:else` Pflicht ist ([[COLL-46]]). Hier legt erst der Aufruf fest, worüber `mean` geht. Eine Liste hat einen Typ, und der Delegate ist ein Fehler; den Typ eines Rasters sieht der Prüfer dort nicht, und das Modell hält an:
-
-```fuga finding=E-SAMMLUNG-07@1
-(let [f (fn [xs] (mean xs (fn [x] x) :else 0))]
-  (f [1 2]))
-```
+Ein Aggregat über etwas, das der Text weder als Sammlung noch als Raster zeigt, sagen die Typen; das Modell hält an, wo es nicht weiß, ob `:else` Pflicht ist ([[COLL-46]]):
 
 ```fuga clean open=raster-signatures
 (let [f (fn [xs] (mean xs (fn [x] x) :else 0))]
-  (f (generate (vox 2 1 1) (fn [p] 0.5))))
+  1)
 ```

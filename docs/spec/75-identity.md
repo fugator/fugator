@@ -143,6 +143,8 @@ library_calls('random', 'random2', 'random3')
 
 ![[RAND-02]]
 
+![[RAND-09]]
+
 ![[RAND-03]]
 
 ![[RAND-04]]
@@ -202,12 +204,12 @@ def hint_for_sites(facts):
     fns = facts.notes.get('fns', [])
     pure = {id(call) for call, cell, read in derived(facts) if cell is None} if fns else set()
     elsewhere = (lambda part: bit_it_reads(part, facts), contexts_between), (lambda part: time_where_it_stands(part, facts, pure), bodies_between)
-    there = {(call, part) for way in elsewhere for call, part, _ in hints_at_calls(facts, *way)}     # where a hint stands already (FN-17, FN-19)
+    there = {call for way in elsewhere for call, *_ in hints_at_calls(facts, *way)}     # where a hint stands already (FN-17, FN-19)
     for fn, owner in fns:
         what = site_where_it_stands(fn, facts, pure)
         if owner is None or what is None:
             continue
         for call in calls_through(owner, facts):
-            if (call.path, fn.path) not in there:
+            if call.path not in there:
                 yield hint(call, fn, what)
 ```

@@ -43,9 +43,9 @@ Wer den Namen nicht schreibt, bekommt keinen Befund:
 (defop glow [(x Float)] -> Float (+ x 0.5))
 ```
 
-Ebenso ein Fall: `a` und `b` haben je ein Enum mit `(Pause)` (F5):
+Ebenso ein Fall: `a` und `b` haben je ein Enum mit `(Pause)` (F5). Er steht in Zeile 3 zweimal, als Ausdruck und im Muster, und jede Stelle bekommt ihren Befund ([[FIND-05]]):
 
-```fuga finding=E-NAME-06@3
+```fuga finding=E-NAME-06@3,E-NAME-06@3
 (module haupt)
 (use a b)
 (match (Pause) ((Pause) 1) (_ 2))
@@ -56,6 +56,8 @@ Ebenso ein Fall: `a` und `b` haben je ein Enum mit `(Pause)` (F5):
 (module b)
 (defenum Betrieb (Aus) (Pause))
 ```
+
+Ein eigenes Rechenzeichen ist kein Name; zwei Module dürfen `+` für verschiedene Typen festlegen ([[SIGN-02]]).
 
 ## Modell
 

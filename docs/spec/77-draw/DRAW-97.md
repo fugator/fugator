@@ -1,0 +1,157 @@
+---
+type: rule
+id: DRAW-97
+title: "Eine Kurve oder ein Mesh über einer Typvariable"
+status: proposed
+diagnostic: E-ZEICHNEN-01
+decisions:
+  - "[[ADR-0128]]"
+implementation: "Den Befund gibt der Prüfer der Typen; [[DRAW-02]] meldet jeden `E-ZEICHNEN-01`."
+---
+# DRAW-97 Eine Kurve oder ein Mesh über einer Typvariable
+
+> Baut ein `defop` eine Kurve oder ein Mesh über einer Typvariable `v`, ist das `E-ZEICHNEN-01` in der Zeile des Aufrufs, der baut, außer der `defop` hat einen Parameter `(Curve v)` oder `(Mesh v)` ohne `:default`.
+
+Der Satz aus [[ADR-0128]]; er beantwortet [[NR-133]]. Eine Typvariable steht für jeden Typ ([[TYPE-16]]), auch für einen, der kein Eckpunkt ist ([[DRAW-06]], [[DRAW-17]]). Der Fehler steht an der Definition, wo die Kurve entsteht, nicht an dem Aufruf, der die Zahlen bringt:
+
+```fuga finding=E-ZEICHNEN-01@2
+(defop baue [(xs (List v))] -> (Curve v)
+  (curve xs))
+(baue [1.0 2.0])
+```
+
+Ebenso, wenn jeder Aufruf einen Eckpunkt bringt oder niemand den `defop` aufruft:
+
+```fuga finding=E-ZEICHNEN-01@2
+(defop baue [(xs (List v))] -> (Curve v)
+  (curve xs))
+(let [k (baue [(vec2 0.0 0.0)])] 1)
+```
+
+```fuga finding=E-ZEICHNEN-01@2
+(defop netz [(xs (List v))] -> (Mesh v)
+  (mesh xs))
+1
+```
+
+Der Befund steht in der Zeile des Aufrufs von `curve`, auch in einem `fn`:
+
+```fuga finding=E-ZEICHNEN-01@3
+(defop zaehle [(xs (List v))] -> Int
+  (let [n 1
+        k (curve
+            xs)]
+    n))
+1
+```
+
+```fuga finding=E-ZEICHNEN-01@2
+(defop zaehle [(xs (List v))] -> Int
+  (let [f (fn [ys] (curve ys))
+        k (f xs)]
+    1))
+1
+```
+
+Auch `fit-curve` ([[DRAW-73]]) baut eine Kurve:
+
+```fuga finding=E-ZEICHNEN-01@2
+(defop glatt [(xs (List v))] -> (Curve v)
+  (fit-curve xs :tolerance 0.1))
+1
+```
+
+Hat der `defop` eine Kurve oder ein Mesh aus demselben `v` als Parameter, ist `v` an jedem Aufruf ein Eckpunkt, denn dessen Eckpunkt hat der Prüfer schon dort geprüft, wo die Kurve entstand:
+
+```fuga clean value=1
+(defop zweite [(k (Curve v)) (xs (List v))] -> Int
+  (let [n (curve xs)] 1))
+(zweite (curve [(vec2 0.0 0.0)]) [(vec2 1.0 1.0)])
+```
+
+```fuga clean value=1
+(defop rand [(g (Mesh v)) (xs (List v))] -> Int
+  (let [n (curve xs)] 1))
+(rand (mesh [(vec2 0.0 0.0) (vec2 1.0 0.0) (vec2 0.0 1.0)]) [(vec2 1.0 1.0)])
+```
+
+Eine Kurve über einer anderen Typvariable hilft nicht:
+
+```fuga finding=E-ZEICHNEN-01@2
+(defop zweite [(k (Curve w)) (xs (List v))] -> Int
+  (let [n (curve xs)] 1))
+1
+```
+
+Steht die Kurve in einer Liste, kann ein Aufruf ohne eine Kurve auskommen:
+
+```fuga finding=E-ZEICHNEN-01@2
+(defop erste [(ks (List (Curve v))) (xs (List v))] -> (Curve v)
+  (curve xs))
+(erste [] [1.0 2.0])
+```
+
+Ebenso, wenn der Parameter einen `:default` hat. Baut der `:default` die Kurve selbst, ist auch das eine Kurve über `v`, hier in Zeile 1:
+
+```fuga finding=E-ZEICHNEN-01@1,E-ZEICHNEN-01@2
+(defop weiter [(xs (List v)) :k (k (Curve v) :default (curve []))] -> Int
+  (let [n (curve xs)] 1))
+1
+```
+
+Bringt ein anderer Parameter das `v`, ist beides kein Fehler:
+
+```fuga clean value=1
+(defop weiter [(xs (List v)) (g (Mesh v)) :k (k (Curve v) :default (curve []))] -> Int
+  (let [n (curve xs)] 1))
+(weiter [(vec2 0.0 0.0)] (mesh [(vec2 0.0 0.0)]))
+```
+
+Für einen festen Typ baut ein `defop` die Kurve wie überall, und ein Typ, der nur dasteht, baut nichts:
+
+```fuga clean value=1
+(defop baue [(xs (List Vec2))] -> (Curve Vec2)
+  (curve xs))
+(let [k (baue [(vec2 0.0 0.0)])] 1)
+```
+
+```fuga clean value=1
+(defop gleich [(k (Curve v))] -> (Curve v) k)
+(let [k (gleich (curve [(vec2 0.0 0.0)]))] 1)
+```
+
+Bringt eine Methode die Kurve, prüft der Prüfer sie an der Instanz. Baut sie dort eine über einer Typvariable, spricht der Satz nicht davon, und das Modell hält an ([[NR-195]]):
+
+```fuga clean value=1
+(definterface Bau [t] (bau [(x t)] -> (Curve t)))
+(instance Bau Vec2 (bau [x] (curve [x])))
+(defop f [(x t)] -> (Curve t) :where [(Bau t)] (bau x))
+(let [k (f (vec2 1.0 0.0))] 1)
+```
+
+## Modell
+
+```python
+def vertex_built(vertex, node, t):
+    """The vertex of a curve or a mesh that this call builds: a type variable is one only if each call of the defop
+    brings a curve or a mesh of it. Of a method of an instance, NR-195 asks."""
+    vertex_of(vertex, node, t)
+
+    def check():
+        name = seen(vertex, t)
+        if not (isinstance(name, Con) and name.name[0].islower()):
+            return
+        defop = next((d for d, b in t.facts.notes.get('defops', []) if d.path == node.path[:1]), None)
+        if defop is None:
+            leave_open(t.facts, 'NR-195', f'eine Methode baut in Zeile {node.line} über der Typvariable {name.name}')
+        elif not brought(name.name, defop):
+            t.report('E-ZEICHNEN-01', node.line, f'die Typvariable {name.name} steht für jeden Typ, auch für einen, der kein Eckpunkt ist')
+    t.known(vertex, check)
+
+
+def brought(name, defop):
+    """Has the defop a parameter (k (Curve name)) or (k (Mesh name))? Every call gives it a curve or a mesh, and whoever
+    built that one looked at its vertex; a list, an Option or a default may hold none."""
+    return any(text_of(p.items[1]) in (f'({CURVE} {name})', f'({MESH} {name})')
+               for p in defop_parts(defop)[1] if isinstance(p, Seq) and len(p.items) == 2)
+```

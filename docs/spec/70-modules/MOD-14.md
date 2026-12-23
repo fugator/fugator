@@ -64,7 +64,7 @@ Ebenso der Name eines Controls, eines Triggers, eines Geräts und eines `Stored`
 
 Bringt `use` den Namen nicht, sieht ihn das Modul nicht ([[MOD-08]], [[MOD-13]]), auch nicht hinter `:from`:
 
-```fuga finding=E-NAME-07@3,E-NAME-07@6,E-NAME-07@7,E-NAME-07@8
+```fuga finding=E-NAME-07@3,E-NAME-07@3,E-NAME-07@6,E-NAME-07@7,E-NAME-07@8
 (module haupt)
 (use pult :only [eins])
 (defisland i :tick 60 :in [(hell Float :from show) (los Unit :from los)]

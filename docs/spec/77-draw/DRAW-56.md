@@ -27,6 +27,8 @@ Satz N39a, aus N30 von [[ADR-0092]] ([[ADR-0094]], Karte K4). Ein Feld vom falsc
 (draw-strokes [(Spur :id 1 :curve (curve (list Vec2)) :width 1.0 :color (rgb 1.0 1.0 1.0))])
 ```
 
+Ein Feld `pose` liest `draw-strokes` ebenso, wenn es das gibt ([[POSE-22]], [[ADR-0105]]).
+
 ## Modell
 
 Die Typen nimmt der Prüfer aus dem Slot, der das Element bekommt, sonst, sobald er den Typ des Elements kennt, aus dessen Feld gleichen Namens. Den Typ des Eckpunkts der Kurve merkt er sich für [[DRAW-57]] und [[DRAW-64]].
@@ -35,14 +37,13 @@ Die Typen nimmt der Prüfer aus dem Slot, der das Element bekommt, sonst, sobald
 def type_stroke_fields(typed, element, vertex, node, t):
     wants = {'curve': Con(CURVE, (vertex,)), 'width': FLOAT, 'color': COLOR, 'id': t.var(node.line)}
     for name, want in wants.items():
-        if ':' + name in typed:
-            t.expect(fn_type([element], want), typed[':' + name], node.line, f':{name} von draw-strokes')
+        expect_option(fn_type([element], want), typed, ':' + name, node, t)
 
     def check():
         whole = seen(element, t)
         fields = t.facts.notes['fields'].get(whole.name, {}) if is_record(whole, t) else {}
         for name, want in wants.items():
             if ':' + name not in typed and name in fields:
-                t.expect(want, fields[name], node.line, f'das Feld {name} des Elements von draw-strokes')
+                t.expect(want, fields[name], node, f'das Feld {name} des Elements von draw-strokes')
     t.known(element, check)
 ```

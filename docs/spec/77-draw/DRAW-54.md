@@ -68,10 +68,12 @@ def type_strokes(node, t):
         return RASTER
     (xs,), options = parts
     typed = {word: type_of(value, t) for word, value in options.items()}
-    element, vertex, value = element_type(type_of(xs, t), node, t), t.var(node.line), t.var(node.line)
+    element, vertex, value = element_type(type_of(xs, t), xs, t), t.var(node.line), t.var(node.line)
     type_options(typed, element, node, t)
     type_stroke_fields(typed, element, vertex, node, t)
     type_stroke_slots(typed, element, value, node, t)
+    for reads in STROKE_READS:
+        reads(typed, element, node, t)
     t.facts.note('strokes', (node, element, vertex))
     t.facts.note('stroked', (node, value))
     return RASTER

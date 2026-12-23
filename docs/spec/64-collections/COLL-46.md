@@ -80,7 +80,8 @@ def over_collection(node, facts):
 @rule('COLL-46')
 def aggregate_with_delegate(facts):
     for node in facts.notes.get('operations', []):
-        if with_delegate(node) and over_collection(node, facts):
-            yield Finding('E-SAMMLUNG-07', node.line, f'{node.items[0].text} nimmt genau eine Sammlung und keinen Delegate; for-each davor')
+        with place(facts):
+            if with_delegate(node) and over_collection(node, facts):
+                yield Finding('E-SAMMLUNG-07', node.line, f'{node.items[0].text} nimmt genau eine Sammlung und keinen Delegate; for-each davor')
     yield from typed_findings(facts, 'E-SAMMLUNG-07')
 ```

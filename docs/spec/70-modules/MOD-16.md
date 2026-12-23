@@ -77,7 +77,7 @@ In seinem Modul meint der Name die eigene Island ([[MOD-14]]); am `port` meldet 
 @rule('MOD-16')
 def one_in_two_modules(facts):
     """The first of two islands and of two Stored; ISLAND-16 and STORE-12 report each later one."""
-    for nodes in (facts.notes.get(kind, []) if facts.modules else [] for kind in ('islands', 'stored')):
+    for nodes in (facts.notes.get(kind, []) if facts.modules else [] for kind in ('island-names', 'stored')):
         for node in nodes:
             name = text_of(node.items[1])
             same = [n for n in nodes if text_of(n.items[1]) == name]

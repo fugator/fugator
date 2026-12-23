@@ -85,7 +85,7 @@ Ebenso ein Ziel mit Vorsatz, wenn `fx` keine Island dieses Namens trägt:
 
 Trägt `pult` keine Island und keine Deklaration des Namens, steht der Befund auch dort allein, wo das Programm sie liest, speichert oder ihr sendet; dass es kein Control, keinen Trigger, kein `Stored` und kein Ziel dieses Namens gibt, folgt daraus und ist keine eigene Meldung:
 
-```fuga finding=E-NAME-07@4,E-NAME-07@5,E-NAME-07@6,E-NAME-07@7
+```fuga finding=E-NAME-07@4,E-NAME-07@5,E-NAME-07@6,E-NAME-07@7,E-NAME-07@7
 (module haupt)
 (use pult :as p)
 (let [v 1.0]

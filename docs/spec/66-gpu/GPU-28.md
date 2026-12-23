@@ -60,6 +60,8 @@ Ein Feld fester Größe desselben Records darf er lesen, und außerhalb eines GP
   (+ r (sum s.xs)))
 ```
 
+Eine Animation als Feld ist ebenso ein Feld wechselnder Größe ([[ANIM-24]], [[ADR-0105]]).
+
 ## Modell
 
 ```python
@@ -75,7 +77,7 @@ def field_on_the_gpu(facts):
         if is_field_path(node) and unfixed(typ, t, kinds=('List', 'Pool', 'Events', 'Curve', 'Mesh')) is not None:
             found = {node.line if line is None else line for place, line in bodies if lies_in(path, place)}
             if found and path in bounded:
-                open_question('NR-85', f'ein Feld wechselnder Größe unter bounded im GPU-Körper in Zeile {node.line}')
+                leave_open(facts, 'NR-85', f'ein Feld wechselnder Größe unter bounded im GPU-Körper in Zeile {node.line}')
             else:
                 lines |= found
     for line in sorted(lines):

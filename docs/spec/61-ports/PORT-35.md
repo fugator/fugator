@@ -19,6 +19,15 @@ N33 zu F9, Karte 9 ([[ADR-0073]]).
 (send true -> p)
 ```
 
+Der Befund steht in der Zeile des Werts ([[TYPE-26]]):
+
+```fuga finding=E-TYP-09@3
+(send 1 -> p)
+(send
+  true
+  -> p)
+```
+
 An zwei Ausgänge darf `main` verschiedene Typen senden:
 
 ```fuga clean value=() effects=1->p;true->q ticks=1
@@ -65,7 +74,7 @@ def main_port_type(node, got, t):
     if any(n is node for n in t.facts.notes.get('main-targets', [])):
         target = node.items[3].text
         first, want = t.facts.notes.setdefault('main-port-types', {}).setdefault(target, (node, got))
-        t.expect(want, got, node.line, f'was main an {target} sendet')
+        t.expect(want, got, node.items[1], f'was main an {target} sendet')
         if first is not node:
             t.unknown_beside([first.items[1], node.items[1]], node.line, f'was main an {target} sendet')
 ```

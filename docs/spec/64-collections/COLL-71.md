@@ -59,7 +59,9 @@ Welche Elemente es sind, darf auch erst der Aufruf zeigen, wie bei `+` ([[LIB-34
   [s.x s.y])
 ```
 
-```fuga finding=E-TYP-09@1
+Passt sie nicht, ist das Argument falsch ([[TYPE-32]]):
+
+```fuga finding=E-TYP-09@2
 (let [f (fn [xs] (sum xs))]
   (f [true]))
 ```
@@ -124,13 +126,15 @@ Eine Liste trägt nur einen Typ ([[COLL-05]]). Anders als bei `+` steht in ihr d
 (sum [(vec2 1 2) 1])
 ```
 
-Wo der Prüfer den Typ eines Elements nicht sieht, wie an einem Port oder bei `p`, vergleicht das Modell beim Rechnen, und es hält an, statt Verschiedenes zu addieren:
+Das gilt auch, wenn die Zahl von einem Port kommt, dessen Typ der Prüfer kennt ([[PORT-17]]):
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@2
 (defisland a :tick 60 :out [(n Float :init 0.5)] (send 2.0 -> n))
 (let [s (sum [(vec2 1 2) (port a n)])]
   s.x)
 ```
+
+Wo der Prüfer den Typ eines Elements nicht sieht, wie bei `p`, vergleicht das Modell beim Rechnen, und es hält an, statt Verschiedenes zu addieren:
 
 ```fuga clean open=raster-signatures size=2x1
 (generate (rel 1.0)

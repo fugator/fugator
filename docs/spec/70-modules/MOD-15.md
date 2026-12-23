@@ -106,7 +106,7 @@ Ein `defop` ist keine von beiden ([[ADR-0073]]): Er darf heißen wie ein Control
 def declared_twice(facts):
     """An island, a Stored, a Control, a Trigger or a device whose name another of them has, where not both are islands
     (ISLAND-16) or both a Stored (STORE-12): at the later one, and in two modules at both (MOD-16)."""
-    alone = [facts.notes.get(kind, []) for kind in ('islands', 'stored')]
+    alone = [facts.notes.get(kind, []) for kind in ('island-names', 'stored')]
     nodes = sum(alone, []) + [n for kind in ('controls', 'triggers', 'devices') for n in facts.notes.get(kind, [])]
     for node in nodes:
         name = text_of(node.items[1])

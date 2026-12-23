@@ -44,5 +44,5 @@ def vertex_named(typ, t):
     if is_record(typ, t):
         return any(f.text == 'pos' and is_name(written) and seen(type_from(written, t), t) in (VEC2, VEC3)
                    for f, written, options in defined_in(t.facts).records[typ.name][1])
-    return False
+    return (fields_in(typ, t) or {}).get('pos') in (VEC2, VEC3)      # a record of the library has its fields already
 ```
