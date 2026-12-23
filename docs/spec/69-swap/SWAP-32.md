@@ -18,6 +18,38 @@ Der Satz aus [[ADR-0138]]; er beantwortet [[NR-205]]. Die alten Plätze bleiben,
 (let [ps (for-each [p (prev ps (pool Int :capacity 5 :domain :cpu :init (fn [i] (* 10 i))))] (+ p 1))] ps)
 ```
 
+So auch, wenn der gelesene Schwarm und der neue eigene Namen haben, wie in `korpus/neu/26-schwarm.fuga`, und wenn der Pool vorher gar keinen Platz hatte:
+
+```fuga clean value=<1|11>,<2|12>,<3|13>,<4|14|21>,<5|15|22>
+(let [old   (prev boids (pool Int :capacity 2 :domain :cpu :init (fn [i] (* 10 i))))
+      boids (for-each [b old] (+ b 1))]
+  boids)
+;; === swap 3
+(let [old   (prev boids (pool Int :capacity 3 :domain :cpu :init (fn [i] (* 10 i))))
+      boids (for-each [b old] (+ b 1))]
+  boids)
+```
+
+```fuga clean value=<>,<>,<0|1|2>
+(let [ps (prev ps (pool Int :capacity 0 :domain :cpu :init (fn [i] i)))] ps)
+;; === swap 2
+(let [ps (prev ps (pool Int :capacity 3 :domain :cpu :init (fn [i] i)))] ps)
+```
+
+Jede Instanz eines Operators hat ihren eigenen Pool. Hier wächst nur der zweite, um einen Platz, der mit 5 beginnt:
+
+```fuga clean value=[6|12],[7|14],[8|22],[9|25]
+(defop gang [(n Int)] -> Int
+  (let [ps (for-each [p (prev ps (pool Int :capacity n :domain :cpu :init (fn [i] 5)))] (+ p 1))]
+    (fold 0 ps (fn [a p] (+ a p)))))
+[(gang 1) (gang 2)]
+;; === swap 2
+(defop gang [(n Int)] -> Int
+  (let [ps (for-each [p (prev ps (pool Int :capacity n :domain :cpu :init (fn [i] 5)))] (+ p 1))]
+    (fold 0 ps (fn [a p] (+ a p)))))
+[(gang 1) (gang 3)]
+```
+
 Ein alter Platz, den das Programm geleert hat, bleibt leer. Nur die neuen sind voll, auch wenn sie niemand angehängt hat:
 
 ```fuga clean value=<0|1|2>,<0|_|2>,<0|_|2>,<0|_|2|3|4>
@@ -49,6 +81,20 @@ Die neuen Plätze sind nach den alten belegt, in ihrer Reihenfolge; danach erset
 ;; === swap 3
 (let [t (+ (prev t 0) 1)
       ps (append (prev ps (pool Int :capacity 4 :domain :cpu :overflow :ring :init (fn [i] i))) [(* 10 t)])]
+  ps)
+```
+
+Ein alter Platz, den das Programm geleert hat, füllt sich vor allen anderen. Danach weicht das älteste Element, und älter als das zuletzt angehängte 30 ist die 2 an dem neuen Platz:
+
+```fuga clean value=<10|1>,<10|_>,<10|30|2>,<40|30|2>,<40|30|50>
+(let [t (+ (prev t 0) 1)
+      ps (filter (append (prev ps (pool Int :capacity 2 :domain :cpu :overflow :ring :init (fn [i] i))) [(* 10 t)])
+                 (fn [p] (not (= p 20))))]
+  ps)
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      ps (filter (append (prev ps (pool Int :capacity 3 :domain :cpu :overflow :ring :init (fn [i] i))) [(* 10 t)])
+                 (fn [p] (not (= p 20))))]
   ps)
 ```
 
@@ -90,7 +136,7 @@ Ein Platz, den ein bestätigter Swap weggenommen hat, ist neu, wenn ihn ein spä
 
 Ob ein Rückgängig, das zu einem früheren Text zurückkehrt, den alten Wert aus den Ständen holt (N16 und N18 in `nd-abschluss.md`), sagt der Satz nicht; das gehört zum Kasten `probation` in [[69-swap]].
 
-`:init` ist der Startwert jedes Platzes (kern 4.2 Nr. 2), und ein Startwert wird gerechnet, wenn ein Leser keinen vorigen Wert findet ([[PREV-06]]). Was `:init` liest, liest es also in dem Tick, in dem ein `prev` den neuen Platz zum ersten Mal liest. Hier ist das der Tick nach dem Swap:
+Wann `:init` für einen neuen Platz gerechnet wird, sagt der Satz nicht. Ausgelegt ist er wie jeder Startwert: `:init` ist der Startwert jedes Platzes (kern 4.2 Nr. 2), und ein Startwert wird gerechnet, wenn ein Leser keinen vorigen Wert findet ([[PREV-06]]), hier also in dem Tick, in dem ein `prev` den neuen Platz zum ersten Mal liest. Meist ist das der Tick nach dem Swap:
 
 ```fuga clean value=<10>,<10>,<10>,<10|41|42>,<10|41|42>
 (let [t (+ (prev t 0) 1)
@@ -158,34 +204,39 @@ Auch ein `prev` ohne Namen liest eine Zelle ([[PREV-05]]):
   (prev (for-each [p (pool Int :capacity 3 :domain :cpu :init voll)] (* 10 p)) (pool Int :capacity 3 :domain :cpu :init voll)))
 ```
 
-Lesen zwei `prev` dieselbe Zelle mit verschiedenen Startwerten ([[PREV-04]]), findet jeder an einem neuen Platz den seinen, so wie im ersten Tick an allen:
+Lesen zwei `prev` die Zelle und beginnen beide mit demselben `:init`, finden sie dasselbe:
 
-```fuga finding=W-HINWEIS-02@2,W-HINWEIS-02@6 value=<0|10>,<0|1>,<0|1|20>,<0|1|2>
+```fuga clean value=<0|1>,<0|1>,<0|1|2>,<0|1|2>
 (let [ps (prev ps (pool Int :capacity 2 :domain :cpu :init (fn [i] i)))
-      qs (prev ps (pool Int :capacity 2 :domain :cpu :init (fn [i] (* 10 i))))]
+      qs (prev ps (pool Int :capacity 2 :domain :cpu :init (fn [i] i)))]
   qs)
 ;; === swap 2
 (let [ps (prev ps (pool Int :capacity 3 :domain :cpu :init (fn [i] i)))
-      qs (prev ps (pool Int :capacity 3 :domain :cpu :init (fn [i] (* 10 i))))]
+      qs (prev ps (pool Int :capacity 3 :domain :cpu :init (fn [i] i)))]
   qs)
 ```
 
-Kommt ein zweiter Swap, bevor ein `prev` den neuen Platz liest, zählt der zweite. Hier rechnet der Zweig im dritten Tick nicht; der erste Swap macht aus 1 Platz 3, und der zweite lässt das `:init` weg, also bleiben die beiden neuen leer:
+Kommen mehrere `:init` in Frage, weil die Pools oder die `prev` verschiedene nennen, sagt der Satz nicht, welches gilt ([[NR-207]]).
 
-```fuga clean value=1,1,0,1,1
+Kommt ein zweiter Swap, bevor ein `prev` den neuen Platz liest, ändert das nichts, solange `:init` dasselbe bleibt. Hier rechnet der Zweig im dritten Tick nicht; aus einem Platz werden erst zwei und dann drei:
+
+```fuga clean value=1,1,0,144,144
 (let [t (+ (prev t 0) 1)]
-  (if (= t 3) 0 (let [ps (prev ps (pool Int :capacity 1 :domain :cpu :init (fn [i] 5)))] (count ps))))
+  (if (= t 3) 0
+    (let [ps (prev ps (pool Int :capacity 1 :domain :cpu :init (fn [i] t)))] (fold 0 ps (fn [a p] (+ (* 10 a) p))))))
 ;; === swap 2
 (let [t (+ (prev t 0) 1)]
-  (if (= t 3) 0 (let [ps (prev ps (pool Int :capacity 3 :domain :cpu :init (fn [i] 5)))] (count ps))))
+  (if (= t 3) 0
+    (let [ps (prev ps (pool Int :capacity 2 :domain :cpu :init (fn [i] t)))] (fold 0 ps (fn [a p] (+ (* 10 a) p))))))
 ;; === swap 3
 (let [t (+ (prev t 0) 1)]
-  (if (= t 3) 0 (let [ps (prev ps (pool Int :capacity 3 :domain :cpu))] (count ps))))
+  (if (= t 3) 0
+    (let [ps (prev ps (pool Int :capacity 3 :domain :cpu :init (fn [i] t)))] (fold 0 ps (fn [a p] (+ (* 10 a) p))))))
 ```
 
-Fällt so ein Platz wieder weg, geht in einer exakten Island nichts verloren ([[SWAP-30]]), denn einen Wert hatte er noch nicht; der zweite Swap braucht keine Bestätigung. `main` liest einen Tick später:
+Belegt ist der neue Platz aber schon seit dem ersten Swap. In einer exakten Island braucht deshalb eine Bestätigung, wer ihn wieder wegnimmt ([[SWAP-30]]). Ohne sie wird der zweite Swap hier abgesagt, und es bleiben vier; `main` liest einen Tick später:
 
-```fuga clean value=0,1,1,0,2
+```fuga clean value=0,1,1,0,4
 (defisland a :tick 60 :replicate :exact
   :out [(n Int :init 0)]
   (let [t (+ (prev t 0) 1)]
@@ -205,19 +256,39 @@ Fällt so ein Platz wieder weg, geht in einer exakten Island nichts verloren ([[
 (port a n)
 ```
 
-Kann der Pool der Zelle aus mehreren `pool` mit verschiedenem `:init` kommen, liest kein `prev` die Zelle, oder ist der Startwert kein frischer Pool, sondern einer, den das Programm schon geändert hat, hält das Modell an (Kasten `shapes` in [[69-swap]]):
+Nimmt ein bestätigter Swap alle neuen Plätze wieder weg, bevor sie jemand liest, bleibt der alte, auch wenn `:init` inzwischen ein anderes ist:
 
-```fuga clean open=shapes ticks=3
-(let [ps (prev ps (if true (pool Int :capacity 2 :domain :cpu :init (fn [i] i)) (pool Int :capacity 2 :domain :cpu)))] ps)
+```fuga clean value=5,5,0,5,5
+(let [t (+ (prev t 0) 1)]
+  (if (= t 3) 0
+    (let [ps (prev ps (pool Int :capacity 1 :domain :cpu :init (fn [i] 5)))] (fold 0 ps (fn [a p] (+ (* 10 a) p))))))
 ;; === swap 2
-(let [ps (prev ps (if true (pool Int :capacity 3 :domain :cpu :init (fn [i] i)) (pool Int :capacity 3 :domain :cpu)))] ps)
+(let [t (+ (prev t 0) 1)]
+  (if (= t 3) 0
+    (let [ps (prev ps (pool Int :capacity 3 :domain :cpu :init (fn [i] 5)))] (fold 0 ps (fn [a p] (+ (* 10 a) p))))))
+;; === swap 3 confirm
+(let [t (+ (prev t 0) 1)]
+  (if (= t 3) 0
+    (let [ps (prev ps (pool Int :capacity 1 :domain :cpu :init (fn [i] 7)))] (fold 0 ps (fn [a p] (+ (* 10 a) p))))))
 ```
+
+Das Modell rechnet die neuen Plätze nur aus, wo ein `prev` sie liest, dessen Startwert ein frischer Pool mit ebenso vielen Plätzen ist; sonst hält es an (Kasten `shapes` in [[69-swap]]). So beim gehaltenen Wert eines `every-when` und bei einem Namen, den ein Ablauf hält ([[STEP-22]]):
 
 ```fuga clean open=shapes ticks=3
 (let [ps (prev ps (pool Int :capacity 2 :domain :cpu :init (fn [i] i)))] (every-when (= 1 2) ps))
 ;; === swap 2
 (let [ps (prev ps (pool Int :capacity 3 :domain :cpu :init (fn [i] i)))] (every-when (= 1 2) ps))
 ```
+
+```fuga clean open=shapes ticks=3
+(let [n 1]
+  (sequence (let [ps (pool Int :capacity n :domain :cpu :init (fn [i] i))] (stay [ps (prev ps ps)]))))
+;; === swap 2
+(let [n 2]
+  (sequence (let [ps (pool Int :capacity n :domain :cpu :init (fn [i] i))] (stay [ps (prev ps ps)]))))
+```
+
+Und bei einem Startwert, den das Programm schon geändert hat:
 
 ```fuga clean open=shapes ticks=3
 (let [ps (prev ps (filter (pool Int :capacity 2 :domain :cpu :init (fn [i] i)) (fn [p] (< p 1))))] ps)
@@ -255,34 +326,41 @@ Kann der Pool der Zelle aus mehreren `pool` mit verschiedenem `:init` kommen, li
 
 Ebenso, wenn ein zweiter `prev` mit einem Pool anderer Größe beginnt:
 
-```fuga finding=W-HINWEIS-02@2,W-HINWEIS-02@6 open=shapes ticks=3
+```fuga finding=W-HINWEIS-02@6 open=shapes ticks=3
 (let [ps (prev ps (pool Int :capacity 2 :domain :cpu :init (fn [i] i)))
-      qs (prev ps (pool Int :capacity 2 :domain :cpu :init (fn [i] (* 10 i))))]
+      qs (prev ps (pool Int :capacity 2 :domain :cpu :init (fn [i] i)))]
   qs)
 ;; === swap 2
 (let [ps (prev ps (pool Int :capacity 3 :domain :cpu :init (fn [i] i)))
-      qs (prev ps (pool Int :capacity 2 :domain :cpu :init (fn [i] (* 10 i))))]
+      qs (prev ps (pool Int :capacity 2 :domain :cpu :init (fn [i] i)))]
   qs)
 ```
 
 ## Modell
 
-Der Swap legt in jeden neuen Platz `AWAITED`, wenn die neue Fassung ein `:init` hat. Liest ein `prev` die Zelle, holt es sich dort, was sein Startwert hat, denn der Startwert ist ein frischer Pool der neuen Fassung (`begun`).
+Der Swap legt in jeden neuen Platz `AWAITED`, wenn die neue Fassung ein `:init` hat (`new_place`). Liest ein `prev` die Zelle, holt es sich dort, was sein Startwert hat, denn der Startwert ist ein frischer Pool der neuen Fassung mit demselben `:init` (`begun`). Es rechnet dabei den ganzen Startwert; scheitert `:init` nur an einem alten Platz, hält das Modell an, obwohl der Satz dort einen Wert gibt.
 
 ```python
 AWAITED = Empty()                     # what a new place holds until a prev reads it
 
 
-def begins_as_made(cell, side, n):
-    """Does each prev that reads a cell begin with a pool of n places just as its pool form makes it, which it reaches
-    over names, choices and operators?"""
-    ways, pools = [], []
+def new_place(cell, side, sources, n):
+    """What a new place holds of the pool of n places that a swap leaves in a cell, whose pool comes from one of these
+    sources: nothing without an :init, and else what the next prev that reads the cell puts there (begun)."""
+    ways, starts = [], []
     for p in side.facts.notes.get('prevs', []):
         if p.place == site(cell) or p.target and p.target.binding and names_cell(cell, [p.target.binding], side):
-            pools += pool_sources(side.nodes[p.place].items[2], calls_around(cell), side, ways)
+            starts += [written_pool(*x, side) for x in pool_sources(side.nodes[p.place].items[2], calls_around(cell), side, ways)]
+    inits, sizes = {x.init for x in sources + starts}, {places_in(x.size) for x in starts}
+    if len(inits) > 1 and None not in sizes:
+        open_question('NR-207', f'welches :init für die neuen Plätze des Pools in Zeile {side.nodes[site(cell)].line} gilt')
+    if inits == {None}:
+        return EMPTY
     changing = ('append', 'filter', 'for-each', 'prev', 'every-when')
-    return ({places_in(written_pool(*x, side).size) for x in pools} == {n}
-            and not any(built_in(side.nodes[place], side.facts) in changing for place, calls in ways))
+    if (sizes != {n} or any((site(cell), cell[1]) in kept(side.facts) for kept in KEPT)
+            or any(built_in(side.nodes[place], side.facts) in changing for place, calls in ways)):
+        raise Unspecified('shapes', f'was in den neuen Plätzen des Pools in Zeile {side.nodes[site(cell)].line} steht')
+    return AWAITED
 
 
 def begun(original):
@@ -292,7 +370,7 @@ def begun(original):
         if not isinstance(pool, Pool) or all(v is not AWAITED for v in pool.places):
             return pool
         start = evaluate(node.items[2], env, run).places
-        new = tuple(i for i, v in enumerate(pool.places) if v is AWAITED and start[i] is not EMPTY)
+        new = tuple(i for i, v in enumerate(pool.places) if v is AWAITED)
         return Pool(tuple(s if v is AWAITED else v for v, s in zip(pool.places, start)), pool.fills + new, pool.filled + new, pool.ring)
     return eval_prev
 

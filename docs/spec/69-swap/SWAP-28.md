@@ -443,13 +443,13 @@ def refitted(value, cell, there, p, exact):
     if not any(isinstance(v, Pool) for v in contents(value)):
         return value, False
     line = p.a.nodes[site(cell)].line
-    awaits = isinstance(value, Pool) and any(v is AWAITED for v in value.places)
     old, new = ([written_pool(*x, side) for x in cell_sources(c, side, isinstance(value, Pool))]
                 for c, side in ((cell, p.a), (there, p.b)))
     if not all(x.cpu for x in new):
         raise Unspecified('gpu-state', f'der Swap legt den Pool in Zeile {line} auf die GPU')
     n = isinstance(value, Pool) and len(value.places)
     before, after = ({places_in(x.size) for x in xs} for xs in (old, new))
+    awaits = any(v is AWAITED for v in contents(value))
     if not awaits and [(x.size, x.ring) for x in old] == [(x.size, x.ring) for x in new] and (None in before or n in before):
         return value, False
     if before != {n} or None in after or len(after) != 1:
@@ -457,9 +457,7 @@ def refitted(value, cell, there, p, exact):
     (now,) = after
     if {x.ring for x in new} != {value.ring}:
         open_question('NR-206', f'ob das geänderte :overflow für den Pool in Zeile {line} gilt')
-    inits = {x.init for x in new}
-    kept = cut(value, now, EMPTY if inits == {None} else AWAITED)
-    if any(v is AWAITED for v in kept.places) and (len(inits) > 1 or not begins_as_made(there, p.b, now)):
-        raise Unspecified('shapes', f'welches :init für die neuen Plätze des Pools in Zeile {line} gilt')
-    return kept, loses(value.places[now:], exact)
+    awaited = any(v is AWAITED for v in value.places[:now])
+    more = new_place(there, p.b, new + old * awaited, now) if awaited or now > n else EMPTY
+    return cut(value, now, more), loses(value.places[now:], exact)
 ```
