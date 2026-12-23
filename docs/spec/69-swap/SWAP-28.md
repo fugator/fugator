@@ -330,7 +330,7 @@ Was ein Swap mit einem Pool auf der GPU macht, hängt davon ab, ob sein Zustand 
 
 ## Modell
 
-`pool_sources` findet die `pool`, aus denen der Pool einer Zelle kommen kann, jeden mit den Aufrufen darum, denn dieselbe `:capacity` kann in jeder Instanz eine andere Zahl sein. `traced` schreibt einen Ausdruck so um, dass jeder Name durch das ersetzt ist, was ihm seinen Wert gibt. Ist das Ergebnis in beiden Fassungen gleich, hat der Swap an der Kapazität nichts geändert; sonst rechnet `refitted` beide Zahlen aus.
+`pool_sources` findet die `pool`, aus denen der Pool einer Zelle kommen kann, jeden mit den Aufrufen darum, denn dieselbe `:capacity` kann in jeder Instanz eine andere Zahl sein. `traced` schreibt einen Ausdruck so um, dass jeder Name durch das ersetzt ist, was ihm seinen Wert gibt. Ist das Ergebnis in beiden Fassungen gleich, hat der Swap an der Kapazität nichts geändert; sonst rechnet `refitted` beide Zahlen aus. Das `:overflow` liest es daneben ab ([[SWAP-33]]): Es gilt das der neuen Fassung, auch für einen Pool, der noch aus einer früheren stammt.
 
 ```python
 UNTRACED = '?'                        # begins what traced writes where the model does not follow a value further
@@ -445,7 +445,7 @@ def places_in(text):
 
 def refitted(value, cell, there, p, exact):
     """What a cell of B takes over of the value of a cell of A, and whether the swap may lose something of it: a pool gets
-    the number of places that B writes for it."""
+    the number of places and the :overflow that B writes for it."""
     if not any(isinstance(v, Pool) for v in contents(value)):
         return value, False
     line = p.a.nodes[site(cell)].line
@@ -456,7 +456,8 @@ def refitted(value, cell, there, p, exact):
     n = isinstance(value, Pool) and len(value.places)
     before, after = ({places_in(x.size) for x in xs} for xs in (old, new))
     awaits = any(v is AWAITED for v in contents(value))
-    if not awaits and [(x.size, x.ring) for x in old] == [(x.size, x.ring) for x in new] and (None in before or n in before):
+    kept = n is False or (None in before or n in before) and value.ring in {x.ring for x in old}
+    if kept and not awaits and [(x.size, x.ring) for x in old] == [(x.size, x.ring) for x in new]:
         return value, False
     if before != {n} or None in after or len(after) != 1:
         raise Unspecified('shapes', f'welche Kapazität der Pool in Zeile {line} nach dem Swap hat')
