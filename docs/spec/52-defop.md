@@ -337,6 +337,48 @@ def reached(places, facts):
     return seen
 ```
 
+## Wo ein Wert ankommt
+
+Ein Glied einer Kette liest der Prüfer im Aufruf, den sie ausschreibt ([[DEFOP-31]]); es steht dort im nächsten Glied. Ein `let`, ein `do` und eine Kette ergeben, was zuletzt in ihnen steht ([[LET-14]]).
+
+```python
+def read_at(path, facts):
+    """The node at this path of the program; a stage of a chain as it is read, with what the chain puts in (DEFOP-31)."""
+    node = facts.top[path[0]]
+    for k in path[1:]:
+        node = node.items[k]
+    return next((stage for chain, whole in facts.notes.get('pipes', []) for stage in stages(whole, chain) if stage.path == path), node)
+
+
+def stages(whole, chain):
+    """The stages of a chain written out, from the last to the first: each calls with the one before as its first argument,
+    or runs over it, where it is a for-each (piped)."""
+    for _ in chain.items[2:]:
+        yield whole
+        whole = next(e for e in whole.items[1:] + getattr(whole.items[1], 'items', ()) if e.path[:-1] == chain.path)
+
+
+def around(path, facts):
+    """The node this one stands in as it is read: a member of a chain in the next, the last in the chain, whose value it gives."""
+    chain = next((node for node, whole in facts.notes.get('pipes', []) if node.path == path[:-1]), None)
+    after = [] if chain is None else [e.path for e in chain.items if e.path > path]
+    return read_at(after[0] if after else path[:-1], facts)
+
+
+def value_place(path, facts):
+    """The place whose value this one gives: a let, a do and a chain give what stands last in them."""
+    up = around(path, facts) if len(path) > 1 else None
+    passes = is_call(up) and path == up.items[-1].path and (
+        up.items[0].text in ('let', 'do') or any(chain.path == up.path for chain, whole in facts.notes.get('pipes', [])))
+    return value_place(up.path, facts) if passes else path
+
+
+def let_binding(path, facts):
+    """The name a let binds to the expression at this path, or None."""
+    return next((b for frame in facts.notes.get('lets', []) for b in frame.bindings
+                 if b.place + (1, 2 * b.index + 1) == path), None)
+```
+
 ## Der bloße Name als Funktionswert
 
 Der bloße Name eines Operators, anders als am Kopf eines Aufrufs, ist ein Funktionswert (kern 3 Nr. 4, [[FN-05]]): Er steht für den `fn`, der den Operator an diesem Ort aufruft, und liest dort, wo der Name steht ([[FN-16]]). Der Lauf legt die Instanz deshalb an den Ort des Namens, nicht an den Ort, an dem der Wert aufgerufen wird. Hat der Operator Zustand, ist der Name `E-REIN-01` ([[FN-15]]); hat er eine Wirkung, hält das Modell an (Kasten `effect-purity` in [[62-effects]]). Ruft der Wert, den ein `let` an den Namen bindet, ihn in einem anderen Kontext auf, als der Name steht, gibt `check` den Hinweis aus [[FN-17]] ([[FN-16]]); ebenso am Aufruf eines `defop`, der eine Funktion übergibt, die er in einem anderen Kontext aufruft ([[FN-24]]). Als Aufruf und als Funktionswert zählt der Name auch für einen Kreis ([[PURE-25]]).
@@ -433,17 +475,11 @@ def passed(call, defop):
     return pairs + [(words[w.text], a) for w, a in zip(rest[::2], rest[1::2]) if is_keyword(w) and w.text in words]
 
 
-def let_binding(path, facts):
-    """The name a let binds to the expression at this path, or None."""
-    return next((b for frame in facts.notes.get('lets', []) for b in frame.bindings
-                 if b.place + (1, 2 * b.index + 1) == path), None)
-
-
 def names_of(bindings, facts):
     """These names and each name a let binds to one of them, also through further names."""
     names = list(bindings)
     for name in names:
-        names += [b for b in (let_binding(u.path, facts) for u in facts.uses if u.binding is name) if b is not None]
+        names += [b for b in (let_binding(value_place(u.path, facts), facts) for u in facts.uses if u.binding is name) if b is not None]
     return names
 
 
@@ -458,9 +494,10 @@ def called_elsewhere(defop, name, facts, between, away=False, seen=()):
     given = {arg.path: (call, callee, param) for call, callee in operator_calls(facts) if lies_in(call.path, defop.path)
              and defop_parts(callee) is not None and param_parts(defop_parts(callee)[1]) is not None for param, arg in passed(call, callee)}
     for use in facts.uses:
-        if not any(use.binding is b for b in names) or let_binding(use.path, facts) is not None:
+        place = value_place(use.path, facts)
+        if not any(use.binding is b for b in names) or let_binding(place, facts) is not None:
             continue
-        call, callee, param = given.get(use.path, (calls.get(id(use), use), None, None))
+        call, callee, param = given.get(place, (calls.get(id(use), use), None, None))
         there = ' in einem anderen Kontext' if between(defop, call, facts) else ''
         if callee is not None:
             rest = called_elsewhere(callee, param, facts, between, away or there != '', seen + ((id(defop), name, away),))

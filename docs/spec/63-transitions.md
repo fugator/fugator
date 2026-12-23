@@ -325,33 +325,10 @@ Zwei Fallen eines Cues zeigt `check` mit einem Hinweis: wo die Bedingung eines `
 Zum Körper gehören die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest, mit den Namen, die sie binden (`reached` in [[52-defop]]). Was eine Bedingung liest, sucht der Prüfer an ihrem Text und folgt jedem Namen, der im Körper gebunden ist, zu seinem Wert: zum Ausdruck seines `let`, zu dem Wert, den sein Muster trifft, zur Sammlung seines `for-each` und, für einen Parameter, zu dem, was jeder Aufruf im Körper ihm gibt. Einer Funktion folgt er zu ihren Aufrufen über die Namen, an die sie gebunden ist, über die Parameter, denen sie übergeben wird, und über das `let` oder `do`, die Funktion und den `defop`, deren Ergebnis sie ist; als `:key` eines `retain` ruft `retain` sie mit jedem Element auf ([[FADE-42]]). Zum Körper gehört auch jede Funktion, die er so aufruft, mit dem, was sie erreicht. Geht eine Funktion des Programms anders zu ihrem Aufruf, etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek, und stehen im Programm ein `every-when` und ein Reset, hält das Modell an (Kasten `fn-flow`). Was ein Glied einer Kette bekommt, macht alles, was vor ihm steht ([[DEFOP-31]]). Der Name eines `defop`, eines Records, eines Falls oder einer Methode liest nichts; was ein `defop` an seinen Parametern liest, steht in den Argumenten seines Aufrufs.
 
 ```python
-def node_at(path, facts):
-    """The node at this path of the program; a stage of a chain as it is read, with what the chain puts in (DEFOP-31)."""
-    node = facts.top[path[0]]
-    for k in path[1:]:
-        node = node.items[k]
-    return next((stage for chain, whole in facts.notes.get('pipes', []) for stage in stages(whole, chain) if stage.path == path), node)
-
-
-def stages(whole, chain):
-    """The stages of a chain written out, from the last to the first: each calls with the one before as its first argument,
-    or runs over it, where it is a for-each (piped)."""
-    for _ in chain.items[2:]:
-        yield whole
-        whole = next(e for e in whole.items[1:] + getattr(whole.items[1], 'items', ()) if e.path[:-1] == chain.path)
-
-
 def makes(path, facts):
     """The places whose text makes the value here: the place itself, and for a stage of a chain also what stands before it."""
     chain = next((node for node, whole in facts.notes.get('pipes', []) if node.path == path[:-1]), None)
     return [path] if chain is None else [e.path for e in chain.items[1:] if e.path <= path]
-
-
-def around(path, facts):
-    """The node this one stands in as it is read: a member of a chain in the next, the last in the chain, whose value it gives."""
-    chain = next((node for node, whole in facts.notes.get('pipes', []) if node.path == path[:-1]), None)
-    after = [] if chain is None else [e.path for e in chain.items if e.path > path]
-    return node_at(after[0] if after else path[:-1], facts)
 
 
 def parameter_given(path, facts):
@@ -395,8 +372,8 @@ def goes_to(fn, facts, outer=()):
         last = q == up.items[-1].path
         if holder is not None:
             more = [u.path for u in facts.uses if u.binding is holder]
-        elif last and (head in ('let', 'do') or any(up is chain for chain, whole in facts.notes.get('pipes', []))):
-            more = [up.path]
+        elif value_place(q, facts) != q:
+            more = [value_place(q, facts)]
         elif last and head == 'fn' and up.path not in outer:
             given, lost = goes_to(up, facts, outer + (fn.path,))
             elsewhere += lost
@@ -436,7 +413,7 @@ def belonging(places, facts):
 def value_places(b, inside, facts):
     """Where the value of a name bound in these parts comes from (see the text above). The model stops before any fn
     goes to its calls in another way (lost_fn)."""
-    node = node_at(b.place, facts)
+    node = read_at(b.place, facts)
     head = node.items[0].text if is_call(node) else None
     if head == 'let':
         return [b.place + (1, 2 * b.index + 1)]
@@ -449,12 +426,12 @@ def value_places(b, inside, facts):
     if head == 'for-each':
         pairs = each_parts(node)[0]
         return [pairs[b.index][1].path] if b.index < len(pairs) else []
-    return [node_at(b.place[:-1], facts).items[1].path]    # a pattern of a match or an xfade: the value it matches
+    return [read_at(b.place[:-1], facts).items[1].path]    # a pattern of a match or an xfade: the value it matches
 
 
 def names_definition(b, facts):
     """Is this the name of a defop, a record, a case or a method? Such a name reads nothing."""
-    return b.index is None or text_of(node_at(b.place, facts).items[0]) in ('defenum', 'definterface')
+    return b.index is None or text_of(read_at(b.place, facts).items[0]) in ('defenum', 'definterface')
 
 
 def read_by(places, inside, facts):
@@ -480,7 +457,7 @@ def read_by(places, inside, facts):
 def bit_inside(node, inside, facts, seen=()):
     """Does (entered?) here, or a call that reads it here, read the bit of a context in these parts? It reads the bit of the
     nearest branch or element around it; where none is, the bit of the context in which its defop is called."""
-    top = node_at(min((i for i in inside if lies_in(node.path, i)), key=len), facts)
+    top = read_at(min((i for i in inside if lies_in(node.path, i)), key=len), facts)
     if branch_between(top, node, facts) or element_between(top, node):
         return True                                       # the bit of a branch, or of an element (EACH-39)
     return is_call(top) and top.items[0].text == 'defop' and id(top) not in seen and any(
