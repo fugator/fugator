@@ -36,7 +36,7 @@ library_calls('anim')
 def type_anim(node, t):
     def typed(args):
         key = t.var(node.line)
-        t.expect(list_type(key), args[0], node.line, 'anim')
+        t.expect(list_type(key), args[0], argument(node, 0), 'anim')
         animated_key(key, node, t)
         return Con(ANIM, (key,))
     return library_typed('anim', node, t, 1, 1, typed)
@@ -44,6 +44,6 @@ def type_anim(node, t):
 
 @form('anim')
 def eval_anim(node, env, run):
-    (xs,) = library_values('anim', node, env, run)
+    (xs,) = library_values(node, env, run)
     return Anim(tuple(elements(xs, node)))
 ```

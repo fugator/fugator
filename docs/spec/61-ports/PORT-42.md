@@ -171,7 +171,7 @@ def type_of_source(source, e, t):
     sender, port, entry = source
 
     def names(typ):
-        return t.expect(typ, port_type(e, t), e.node.line, f'der Typ des Eingangs {e.name.text}')
+        return t.expect(typ, port_type(e, t), e.node, f'der Typ des Eingangs {e.name.text}')
 
     if sender == 'main':
         sent = lambda: t.facts.notes.get('main-port-types', {}).get(port)

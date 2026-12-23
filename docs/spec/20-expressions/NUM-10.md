@@ -62,7 +62,7 @@ Ein Zahlliteral vom Typ `Float`, das ab der Mitte zwischen der größten Zahl in
 
 ## Modell
 
-Gerundet wird mit ganzen Zahlen, genau und langsam: `nearest` sucht das Bitmuster, dessen Wert ([[NUM-02]]) dem genauen Wert am nächsten liegt. Der Prüfer sieht sich jedes Literal an, das er liest, in jedem Zweig, eines ohne Punkt, sobald feststeht, dass es eine `Float` ist (`settle` in [[54-types]]). Wo er den Typ eines Literals ohne Punkt nicht kennt, etwa hinter `:else` an `mean` über einem Raster (Kasten `raster-signatures` in [[67-rasters]]), prüft er es nicht.
+Gerundet wird mit ganzen Zahlen, genau und langsam: `nearest` sucht das Bitmuster, dessen Wert ([[NUM-02]]) dem genauen Wert am nächsten liegt. Der Prüfer sieht sich jedes Literal an, das er liest, in jedem Zweig, eines ohne Punkt, sobald feststeht, dass es eine `Float` ist (`settle` in [[54-types]]).
 
 ```python
 import math

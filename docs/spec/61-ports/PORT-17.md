@@ -272,16 +272,15 @@ def own_port_type(node, got, t):
     """A send to an own output of an island: at its value the type of one value of the port is expected (PORT-43)."""
     entry = next((own_output(head, node.items[3].text) for n, head in t.facts.notes.get('own-sends', []) if n is node), None)
     if entry is not None:
-        value = node.items[1]
-        t.expect(value_type(entry, t), got, value.line if is_name(value) else node.line, f'was die Island an {entry.name.text} sendet')
+        t.expect(value_type(entry, t), got, node.items[1], f'was die Island an {entry.name.text} sendet')
 
 
 def init_type(port, init, what, t):
-    """At an :init the type of its port is expected (PORT-43); not where nothing names one (None), and at events none
-    stands (PORT-21), and its type says nothing more."""
+    """At an :init the type of its port is expected (PORT-43); at events none stands (PORT-21), and its type says
+    nothing more."""
     got = type_of(init, t)
-    if port is not None and not of_events(port):
-        t.expect(port, got, init.line, what)
+    if not of_events(port):
+        t.expect(port, got, init, what)
 
 
 def type_entries(t):
@@ -329,7 +328,25 @@ def reads_events(t):
 READS_EVENTS.append(reads_events)
 ```
 
-Im Lauf hält ein Port Werte jedes Typs, den das Modell kennt: `Int`, `Float`, `Bool`, `String` und `Unit`, Records und Enums des Programms ([[56-records]]), Listen und Events davon; was ein späteres Kapitel von einem Typ der Bibliothek kennt, trägt es in `HOLDS` ein. Ein Wert, den der Prüfer der Typen nicht sah, weil er aus einem Leser kommt, der jeden Typ hat, oder weil das Drehbuch ihn schickt ([[SRC-08]]), kann einen anderen Typ haben als der Port, und einen Port, dessen Typ es nicht kennt, kann das Modell nicht prüfen; dort hält es an. Hier ist der Wert, den `a` von `main` liest, ein `Float` in einem Feld vom Typ `Int`:
+Im Lauf hält ein Port Werte jedes Typs, den das Modell kennt: `Int`, `Float`, `Bool`, `String` und `Unit`, Records und Enums des Programms ([[56-records]]), Listen und Events davon; was ein späteres Kapitel von einem Typ der Bibliothek kennt, trägt es in `HOLDS` ein. Ein Wert, den der Prüfer der Typen nicht sah, weil das Drehbuch ihn schickt ([[SRC-08]]), kann einen anderen Typ haben als der Port, und einen Port, dessen Typ es nicht kennt, kann das Modell nicht prüfen; dort hält es an. Hier schickt das Drehbuch an den ersten Port eine Zahl statt eines `Punkt`, an den zweiten eine Liste mit einer Zahl:
+
+```fuga clean open=signatures ticks=2
+(defrecord Punkt (x Int))
+(defisland a :tick 60 :in [(p Punkt :init (Punkt :x 0))] :out [(n Int :init 0)]
+  (send p.x -> n))
+(port a n)
+;; @ 1 a p 7
+```
+
+```fuga clean open=signatures ticks=2
+(defrecord Punkt (x Int))
+(defisland a :tick 60 :in [(ps (List Punkt) :init [])] :out [(n Int :init 0)]
+  (send (count ps) -> n))
+(port a n)
+;; @ 1 a ps [7]
+```
+
+Was ein Leser liest, der für den Prüfer jeden Typ hat, prüft er mit dem Typ, den es hätte ([[61-ports]]). Hier ist der Wert, den `a` von `main` liest, ein `Float` in einem Feld vom Typ `Int`:
 
 ```fuga clean open=signatures ticks=2
 (defrecord Punkt (x Int))

@@ -11,14 +11,14 @@ decisions:
 
 > `readback` einer Textur gibt in `check` den Hinweis `W-HINWEIS-11` auf die Kosten, mit `:scale` als Ausweg.
 
-Folgerung Z7 ([[ADR-0058]]). Der Hinweis nennt `:scale` als Ausweg; was `:scale` rechnet, sagt kein Text ([[NR-81]]), und das Modell hält dort. Den Typ `Image` kennt das Modell nicht ([[GPU-51]]):
+Folgerung Z7 ([[ADR-0058]]). Der Hinweis nennt `:scale` als Ausweg; was `:scale` rechnet, sagt [[RASTER-80]]. Den Typ `Image` kennt das Modell nicht ([[GPU-51]]):
 
 ```fuga finding=W-HINWEIS-11@2 open=library size=2x1
 (let [a (generate (rel 1.0) (fn [p] 1.0))]
   (readback a 0.0))
 ```
 
-```fuga open=NR-81 size=2x1
+```fuga finding=W-HINWEIS-11@2 open=library size=2x1
 (let [a (generate (rel 1.0) (fn [p] 1.0))]
   (readback a 0.0 :scale 0.25))
 ```

@@ -49,7 +49,7 @@ def type_controls(t):
         declared_type(node, t)
         slew = option(read_parts(node, 1)[1], ':slew')
         if slew is not None:
-            t.expect(FLOAT, type_of(slew, t), slew.line, ':slew')
+            t.expect(FLOAT, type_of(slew, t), slew, ':slew')
 
 
 DEFINE.append(type_controls)

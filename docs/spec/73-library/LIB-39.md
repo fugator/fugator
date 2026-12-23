@@ -40,7 +40,7 @@ def type_normalize(node, t):
 
 @form('normalize')
 def eval_normalize(node, env, run):
-    (v,) = library_values('normalize', node, env, run)
+    (v,) = library_values(node, env, run)
     n = length(v)                                      # 0.0 for a zero vector: / stops there (non-finite)
     return like(v, [BASE['/'](c, n) for c in components(v)])
 ```

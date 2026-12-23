@@ -71,6 +71,8 @@ library_calls('event-id', 'new-id', 'id-of')
 
 ![[ID-01]]
 
+![[ID-08]]
+
 ![[NR-13]]
 
 ![[ID-02]]
@@ -97,38 +99,28 @@ MASK = 2**WORD - 1
 
 ![[RAND-06]]
 
-Ein Raster an `hash`, `random`, `id-of` oder `new-id` sieht der Prüfer und hält an (`library_types` in [[73-library]]). Einen Wert auf der GPU, etwa den von `texel` oder `sample`, sieht er nicht ([[66-gpu]]). Kommt einer beim Rechnen an, rechnet das Modell ihn nicht als seinen Texel, auch nicht in einem GPU-Körper, in dem `hash` und `random` gehen ([[ADR-0092]]), und hält an (Kasten `raster-signatures` in [[67-rasters]]):
+`hash`, `hash-float`, `random`, `random2` und `random3` rechnen über einem Raster Texel für Texel ([[LIB-59]]), im GPU-Körper und auf oberster Ebene. Ob `id-of` und `new-id` einen Wert auf der GPU nehmen, sagt kein Text; dort hält das Modell an ([[NR-13]]):
 
-```python
-def mixed_values(head, node, env, run):
-    """The values that hash, hash-float, random, id-of and new-id take (library_values); over a raster the checker did not see,
-    the model stops (66-gpu)."""
-    values = library_values(head, node, env, run)
-    if any(isinstance(v, Raster) for v in values):
-        not_modelled('raster-signatures', f'{head} über einem Raster in Zeile {node.line}')
-    return values
-```
-
-```fuga clean open=raster-signatures
+```fuga clean value=2x1x1[56370892;56370892]
 (let [q (generate (vox 2 1 1) (fn [p] 0.75))]
   (generate (vox 2 1 1) (fn [p] (hash (texel q (ivec3 p.px.x 0 0))))))
 ```
 
-```fuga clean open=raster-signatures size=2x1
+```fuga clean value=gpu[0.24448341131210327] size=2x1
 (random (sample (generate (rel 1.0) (fn [p] p.uv.x)) (vec2 0.5 0.5)))
 ```
 
-```fuga clean open=raster-signatures
+```fuga clean open=library
 (id-of (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
-```fuga clean open=raster-signatures
+```fuga clean open=library
 (new-id (sample (generate (vox 2 1 1) (fn [p] 0.5)) (vec3 0.5 0.5 0.5)))
 ```
 
-Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]); `p` hat keine Wörter, und das Modell hält beim Rechnen an:
+Der Parameter `p` im Delegate von `generate` hat keine Wörter:
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (hash-float p)))
 ```
 
@@ -177,6 +169,13 @@ Liest der `fn` auch `(entered?)`, steht an einem Aufruf in einem anderen Kontext
   (if (if true (g) false) (f) 0.0))
 ```
 
+Stehen zwei Aufrufe in einer Zeile, bekommt jeder den seinen:
+
+```fuga finding=W-HINWEIS-03@2,W-HINWEIS-03@2
+(let [f (fn [] (if (entered?) (random 1) 0.0))]
+  (+ (f) (if true (f) 0.0)))
+```
+
 ```python
 def site_where_it_stands(part, facts, pure, seen=()):
     """The way to a random or new-id that this fn or defop reads where it stands, as a text; None if it reads none.
@@ -196,12 +195,13 @@ def site_where_it_stands(part, facts, pure, seen=()):
 def hint_for_sites(facts):
     fns = facts.notes.get('fns', [])
     pure = {id(call) for call, cell, read in derived(facts) if cell is None} if fns else set()
-    other = [f for code in ('FN-17', 'FN-19') for f in RULES[code](facts)]     # where a hint stands already
+    elsewhere = (lambda part: bit_it_reads(part, facts), contexts_between), (lambda part: time_where_it_stands(part, facts, pure), bodies_between)
+    there = {call for way in elsewhere for call, *_ in hints_at_calls(facts, *way)}     # where a hint stands already (FN-17, FN-19)
     for fn, owner in fns:
         what = site_where_it_stands(fn, facts, pure)
         if owner is None or what is None:
             continue
         for call, head in facts.notes.get('calls', []):
-            if head.binding is owner and not any(f.line == call.line and f.text.startswith(f'der fn aus Zeile {fn.line} ') for f in other):
+            if head.binding is owner and call.path not in there:
                 yield hint(call, fn, what)
 ```

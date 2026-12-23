@@ -44,9 +44,11 @@ def from_left(head):
 
 
 def typed_from_left(head, node, args, t):
-    value = args[0]
-    for x in args[1:]:
-        value = PAIR_TYPES[head](head, value, x, node, t)
+    """The type of (op (op a b) c …), each pair as the call it is, whose arguments a finding names."""
+    value, left = args[0], node.items[1]
+    for x, item in zip(args[1:], node.items[2:]):
+        left = Seq('(', (node.items[0], left, item), node.line, node.path)
+        value = PAIR_TYPES[head](head, value, x, left, t)
     return value
 
 
@@ -62,17 +64,14 @@ library_calls('and', 'or')
 @typer('and', 'or')
 def type_logic(node, t):
     head = node.items[0].text
-    args = library_types(head, node, t, *MANY[head])
-    for a in args or ():
-        t.expect(BOOL, a, node.line, head)
-    return BOOL if args is not None else ANY
+    return library_placed(head, node, t, *MANY[head], [BOOL] * len(node.items))
 
 
 @form('and')
 @form('or')
 def eval_logic(node, env, run):
     head = node.items[0].text
-    return from_left(head)(*[truth(v, head) for v in library_values(head, node, env, run)])
+    return from_left(head)(*[v for v in library_values(node, env, run)])
 
 
 LOGIC = {}

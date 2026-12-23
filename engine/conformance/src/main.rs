@@ -164,7 +164,7 @@ fn compare_all(verdicts: &str, stops: &str, crashes: &str) -> Result<Vec<String>
             size: case.size,
         };
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            run(&program, &Recording::ticks(case.ticks))
+            run(&program, &Recording::of_block(program.text, case.ticks))
         }));
         if let (Said::Crash { text }, true, Ok(_)) = (&case.said, broken(&case.source), &outcome) {
             let crash = text.split(": ").next().unwrap_or_default();

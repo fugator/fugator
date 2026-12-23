@@ -10,7 +10,7 @@ decisions:
 
 > Für den Namen einer Methode gilt, was für den Namen eines `defop` gilt.
 
-N13 zu P8 ([[ADR-0063]]). Für den Namen eines `defop` gilt: Er beginnt mit einem Kleinbuchstaben und nicht mit `def` ([[DEFOP-12]]), zwei desselben Namens sind `E-NAME-02` ([[DEFOP-11]]), er gilt im ganzen Programm, auch vor seiner Definition ([[DEFOP-07]]), und er verdeckt einen gleichnamigen Namen der Bibliothek ([[DEFOP-08]]). Zwei Methoden `mischen` in zwei Interfaces:
+N13 zu P8 ([[ADR-0063]]). Für den Namen eines `defop` gilt: Er beginnt mit einem Kleinbuchstaben und nicht mit `def` ([[DEFOP-12]]), zwei desselben Namens sind `E-NAME-02` ([[DEFOP-11]]), er gilt im ganzen Programm, auch vor seiner Definition ([[DEFOP-07]]), und er verdeckt einen gleichnamigen Namen der Bibliothek ([[DEFOP-08]]). Wie ein Rechenzeichen heißt eine Methode nicht ([[IFACE-33]]). Zwei Methoden `mischen` in zwei Interfaces:
 
 ```fuga finding=E-NAME-02@2
 (definterface Mischen [t] (mischen [(a t) (b t)] -> t))
@@ -65,17 +65,18 @@ Bindet ein `let` denselben Namen, verdeckt die Bindung die Methode ([[LET-08]]);
 
 ```python
 def methods_of(facts):
-    """The names of the methods of the interfaces of the program, in the order of the text."""
-    return [m.items[0] for node in facts.notes.get('interfaces', []) for m, params, result in interface_parts(node)[2]]
+    """The methods of the interfaces of the program, as they are written, in the order of the text."""
+    return [m for node in facts.notes.get('interfaces', []) for m, params, result in interface_parts(node)[2]]
 
 
 @rule('IFACE-10')
 def method_name(facts):
     """Small letter first and not def… (DEFOP-12); a second method of the same name is E-NAME-02 (DEFOP-11)."""
-    names = methods_of(facts)
-    for k, name in enumerate(names):
+    methods = methods_of(facts)
+    for k, method in enumerate(methods):
+        name = method.items[0]
         if not name.text[:1].islower() or name.text.startswith('def'):
-            yield Finding('E-NAME-04', name.line, f"Der Name der Methode '{name.text}' beginnt nicht mit einem Kleinbuchstaben oder beginnt mit def")
-        if any(o.text == name.text for o in names[:k]):
-            yield Finding('E-NAME-02', name.line, f"die Methode '{name.text}' ist weiter oben schon definiert")
+            yield Finding('E-NAME-04', method.line, f"Der Name der Methode '{name.text}' beginnt nicht mit einem Kleinbuchstaben oder beginnt mit def")
+        if any(o.items[0].text == name.text for o in methods[:k]):
+            yield Finding('E-NAME-02', method.line, f"die Methode '{name.text}' ist weiter oben schon definiert")
 ```

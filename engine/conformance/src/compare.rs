@@ -1,6 +1,7 @@
 //! What the model says to a program, and how the engine's answer is judged against it (ADR-0054).
 
-use fugator::{Effect, Finding, Outcome, Size, Value};
+use fugator::shown::{shown_effect, shown_value};
+use fugator::{Finding, Outcome, Size};
 
 use crate::json::{Json, parse};
 
@@ -159,37 +160,6 @@ pub enum Judgement {
     Deviation(String),
 }
 
-/// What the model shows of a value, for the values the engine computes. A Float is shown as its
-/// value in 64 bits, which holds it exactly, so that `same_shown` compares its bits.
-pub fn shown_value(value: &Value) -> String {
-    match value {
-        Value::Int(n) => n.to_string(),
-        Value::Float(x) => format!("{:?}", f64::from(*x)),
-        Value::Bool(b) => b.to_string(),
-        Value::String(text) => {
-            let mut out = String::from("\"");
-            for c in text.chars() {
-                match c {
-                    '"' => out.push_str("\\\""),
-                    '\\' => out.push_str("\\\\"),
-                    '\n' => out.push_str("\\n"),
-                    '\r' => out.push_str("\\r"),
-                    '\t' => out.push_str("\\t"),
-                    c => out.push(c),
-                }
-            }
-            out.push('"');
-            out
-        }
-        Value::Keyword(text) => text.clone(),
-    }
-}
-
-/// What the model shows of an effect, for the effects the engine computes.
-pub fn shown_effect(effect: &Effect) -> String {
-    match *effect {}
-}
-
 /// Judges the engine's answer against what the model says.
 pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
     let (model, determined) = match said {
@@ -236,6 +206,15 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
                 return Judgement::Deviation(format!(
                     "the model gives {} ticks, the engine {}",
                     values.len(),
+                    ticks.len()
+                ));
+            }
+            if let Some(effects) = effects
+                && effects.len() != ticks.len()
+            {
+                return Judgement::Deviation(format!(
+                    "the model gives the effects of {} ticks, the engine {}",
+                    effects.len(),
                     ticks.len()
                 ));
             }
@@ -318,7 +297,8 @@ enum Token<'a> {
     Text(&'a str),
 }
 
-/// The text cut into strings, words and single characters; a word that is a number is that number.
+/// The text cut into strings, keywords, words and single characters; a word that is a number is that
+/// number. In a keyword it is not: `:1.0` and `:1.00` are two keywords.
 fn tokens(text: &str) -> Vec<Token<'_>> {
     let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-' | '_');
     let mut out = Vec::new();
@@ -334,8 +314,16 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
                     close
                 })
                 .map_or(rest.len(), |(k, _)| k + 2)
+        } else if c == ':' {
+            rest.find(|d: char| d.is_whitespace() || "()[]{}\"".contains(d))
+                .unwrap_or(rest.len())
         } else if word(c) {
-            rest.find(|d: char| !word(d)).unwrap_or(rest.len())
+            let end = rest.find(|d: char| !word(d)).unwrap_or(rest.len());
+            // The arrow of an effect (`0.5->p`) is no part of the number before it.
+            match end > 1 && rest[..end].ends_with('-') && rest[end..].starts_with('>') {
+                true => end - 1,
+                false => end,
+            }
         } else {
             c.len_utf8()
         };
@@ -351,8 +339,8 @@ fn number(word: &str) -> Option<Token<'_>> {
     if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
         return Some(Token::Int(word));
     }
-    let numeric = digits.starts_with(|c: char| c.is_ascii_digit() || c == '.')
-        || matches!(digits, "inf" | "nan");
+    let numeric =
+        digits.starts_with(|c: char| c.is_ascii_digit()) || matches!(digits, "inf" | "nan");
     if numeric && let Ok(value) = word.parse::<f64>() {
         return Some(Token::Float(value));
     }
@@ -399,6 +387,8 @@ fn foreign<'a>(engine: &'a [Finding], model: &[Finding]) -> Option<&'a Finding> 
 
 #[cfg(test)]
 mod tests {
+    use fugator::Value;
+
     use super::*;
 
     fn found(code: &str, line: u32) -> Finding {
@@ -588,7 +578,11 @@ mod tests {
             ("100000002004087730000.0", "1.0000000200408773e+20"),
             ("0.30000001192092896", "3.0000001192092896e-1"),
             ("[1 2.5 :a \"x 1.0\"]", "[1 2.50 :a \"x 1.0\"]"),
+            ("([:a]2.5)", "([:a]2.50)"),
+            ("(\"\\\\\" 2.5)", "(\"\\\\\" 2.50)"),
             ("-inf", "-inf"),
+            ("0.25->p", "2.5e-1->p"),
+            ("-0.017847061157226562->p", "-0.017847061157226563->p"),
             ("true", "true"),
         ] {
             assert!(same_shown(model, engine), "{model} against {engine}");
@@ -600,7 +594,11 @@ mod tests {
             ("\"x 1.0\"", "\"x 1.00\""),
             ("[1 2]", "[1 2 3]"),
             (":a", ":b"),
+            (":1.0", ":1.00"),
             ("1", "01"),
+            ("0.25->p", "0.5->p"),
+            ("0.25->p", "0.25->q"),
+            ("1->p", "1.0->p"),
         ] {
             assert!(!same_shown(model, engine), "{model} against {engine}");
         }

@@ -44,12 +44,19 @@ def literals_in(pattern):
     return [] if is_name(pattern) or is_blank(pattern) else [pattern]
 
 
+def note_twice(names, facts):
+    """Note each name that stands in its pattern before: E-NAME-02 at each (MATCH-10)."""
+    for i, n in enumerate(names):
+        if any(o.text == n.text for o in names[:i]):
+            facts.note('pattern-twice', n)
+
+
 @scanner('match')
 def scan_match(node, scope, owner, facts):
     parts = match_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'match ist nicht als (match wert (muster ausdruck) …) geschrieben'))
-        return
+        return apart(node, (), scope, owner, facts)
     value, branches = parts
     scan(value, scope, owner, facts)
     facts.note('matches', node)
@@ -59,8 +66,7 @@ def scan_match(node, scope, owner, facts):
         frame = Frame([Binding(n.text, n.line, place, i) for i, n in enumerate(names)], len(names))
         facts.bindings.extend(frame.bindings)
         facts.note('pattern-literals', literals_in(pattern))
-        if len({n.text for n in names}) < len(names):
-            facts.note('pattern-twice', pattern)          # E-NAME-02 (MATCH-10)
+        note_twice(names, facts)
         scan(expression, scope + (frame,), owner, facts)
 ```
 
@@ -112,20 +118,18 @@ Ein Literal im Payload ist ein Literal im Muster ([[MATCH-01]]), auch an der ers
 ```python
 @typer('match')
 def type_match(node, t):
-    """The value has the type of the cases in its patterns (MATCH-04); the branches get their type together, the one
-    the match has (TYPE-04); a branch that is missing is a hole (MATCH-06)."""
-    if match_parts(node) is None:
-        return ANY                                        # E-FORM-03 (MATCH-09)
+    """The value has the type of the cases in its patterns (MATCH-04), a value on the GPU that of its texel (GPU-79); on
+    the top level GPU-30 names it. The branches get their type together, the one the match has (TYPE-04); a branch that
+    is missing is a hole (MATCH-06)."""
     value, branches = match_parts(node)
-    got, result = type_of(value, t), t.var(node.line)
+    got, result, fit = texel_view(type_of(value, t), t), t.var(node.line), True
     for k, (pattern, expression) in enumerate(branches):
         place = branch_place(node, k)
         names = iter(range(len(pattern_names(pattern))))
         pattern_type(pattern, got, place, names, t)
-        t.expect(result, type_of(expression, t), expression.line, 'die Zweige des match')
-    t.unknown_beside([e for _, e in branches], node.line, 'die Zweige des match')
+        fit = t.expect(result, type_of(expression, t), expression, 'die Zweige des match') and fit
     t.known(got, lambda: covered(node, got, t))
-    return no_function(result, node, t)
+    return no_function(result, node, t) if fit else ANY   # where the branches do not fit, only that (TYPE-25)
 
 
 def pattern_type(pattern, got, place, names, t):
@@ -136,7 +140,7 @@ def pattern_type(pattern, got, place, names, t):
         t.own[b] = got
 
         def check():
-            whole = seen(got, t)
+            whole = off_gpu(got, t)
             if pattern.text in (cases_of(whole, t) or ()):
                 t.report('E-MUSTER-03', pattern.line, f'{pattern.text} ist ein Fall von {show_type(whole)}: ({pattern.text})')
         t.known(got, check)
@@ -153,7 +157,7 @@ def pattern_type(pattern, got, place, names, t):
             return
         else:
             whole, payload = Con(enum), t.facts.notes['payloads'][case]
-        if not t.expect(got, whole, pattern.line, f'der Fall {case}', 'E-MUSTER-02'):
+        if not t.expect(got, whole, pattern, f'der Fall {case}', 'E-MUSTER-02'):
             payload = [ANY] * len(payload)
         if len(pattern.items) - 1 != len(payload):
             t.report('E-MUSTER-02', pattern.line, f'{case} hat {len(payload)} Teile im Payload')
@@ -186,7 +190,7 @@ def exhaustive(rows, types, t, empty=()):
     value of its type; without rows, an enum met again on the way down has a value no row covers."""
     if not types:
         return bool(rows)
-    first = resolved(types[0])
+    first = off_gpu(types[0], t)
     wild = [row for row in rows if not is_call(row[0])]  # a name or _ first: it covers each part of each case too
     cases = cases_of(first, t)
     if cases is None or (rows and len(wild) == len(rows)):
@@ -308,8 +312,6 @@ def matched(pattern, value):
         return []
     if is_name(pattern):
         return [value]
-    if not isinstance(value, Case):
-        not_modelled('raster-signatures', f'das Muster {text_of(pattern)} an {show_value(value)}')   # the checker saw to the type, but not of a raster
     if pattern.items[0].text != value.name:
         return None
     out = []

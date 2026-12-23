@@ -58,11 +58,10 @@ def stop_at_target(node, target, facts, scope=()):
 @scanner('send')
 def scan_send(node, scope, owner, facts):
     if len(node.items) != 4 or text_of(node.items[2]) != '->':
-        leave_open(facts, 'signatures', f'send in Zeile {node.line} ist nicht (send wert -> ziel)')
-        return                                           # what stands under it is not read
+        return unread(node, scope, facts, 'signatures', f'send in Zeile {node.line} ist nicht (send wert -> ziel)')
     if not is_name(node.items[3]):
         facts.malformed.append((node.line, f'hinter -> steht {text_of(node.items[3])}, kein Name eines Ziels'))
-        return
+        return apart(node, node.items[1:2], scope, owner, facts)
     scan(node.items[1], scope, owner, facts)
     facts.note('sends', (node, node.items[3].text))
     facts.note('effects', node)
@@ -108,7 +107,7 @@ Auch im Körper eines `fn`, der in `main` steht, ist ein solches Ziel ein Ausgan
   2)
 ```
 
-Ein `send`, das nicht so geschrieben ist, liest der Prüfer nicht. Fehlt `->` oder steht hinter dem Ziel noch etwas, hält das Modell an; steht dahinter kein Name, ist es `E-FORM-03` ([[PORT-13]]):
+Fehlt `->` oder steht hinter dem Ziel noch etwas, hält das Modell an und liest nichts unter dem `send` ([[FIND-02]]). Steht hinter `->` kein Name, ist es `E-FORM-03` ([[PORT-13]]):
 
 ```fuga clean open=signatures
 (send 1 p)
@@ -198,7 +197,7 @@ def type_effect(node, t):
     """(nothing) takes nothing and emit one value (EFFECT-02, EFFECT-03); both have the type Unit (EFFECT-19)."""
     args = [type_of(item, t) for item in node.items[1:]]
     if len(args) != (1 if node.items[0].text == 'emit' else 0):
-        t.report('E-AUFRUF-01', node.line, f'{node.items[0].text} mit {len(args)} Argumenten')
+        t.miscalled(node, f'{node.items[0].text} mit {len(args)} Argumenten')
     return UNIT_TYPE
 
 
@@ -225,10 +224,10 @@ def type_when_effect(node, t):
     """when: its condition is a Bool and its effect has the type Unit, like (if c k (nothing)) (EFFECT-18)."""
     args = [type_of(item, t) for item in node.items[1:]]
     if len(args) != 2:
-        t.report('E-AUFRUF-01', node.line, f'when mit {len(args)} Argumenten')
+        t.miscalled(node, f'when mit {len(args)} Argumenten')
         return UNIT_TYPE
-    t.expect(BOOL, args[0], node.items[1].line, 'die Bedingung von when')
-    t.expect(UNIT_TYPE, args[1], node.items[2].line, 'die Wirkung von when')
+    condition_type(args[0], node.items[1], 'die Bedingung von when', t)
+    t.expect(UNIT_TYPE, args[1], node.items[2], 'die Wirkung von when')
     return UNIT_TYPE
 ```
 
@@ -432,6 +431,20 @@ AFTER.append(effect_where_no_effect)
 ```fuga clean open=effect-purity
 (let [a (prev a (do (emit 1) 0))]
   a)
+```
+
+Beide Delegates von `iterate-until` und der von `iterate-all`, auch wo ein `let` sie erst liefert:
+
+```fuga clean open=effect-purity
+(iterate-until 1 (let [u (send 1 -> aus)] (fn [x i] x)) (fn [x] true) :max 2)
+```
+
+```fuga clean open=effect-purity
+(iterate-until 1 (fn [x i] x) (let [u (send 1 -> aus)] (fn [x] true)) :max 2)
+```
+
+```fuga clean open=effect-purity
+(iterate-all 1 2 (let [u (send 1 -> aus)] (fn [x i] x)))
 ```
 
 Ebenso ein `output` im Körper eines `fn`:

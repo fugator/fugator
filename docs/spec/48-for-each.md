@@ -141,12 +141,14 @@ def scan_for_each(node, scope, owner, facts):
     parts = each_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'for-each ist nicht als (for-each [name sammlung … :index name :key ausdruck :wrap true] körper) geschrieben'))
-        return
+        return apart(node, (), scope, owner, facts)
     pairs, options, body = parts
     names = binders(pairs, options)
     if any(isinstance(n, Seq) for n in names):
-        leave_open(facts, 'destructuring', f'ein Binder, der zerlegt, im for-each in Zeile {node.line}')
-        return
+        return unread(node, scope, facts, 'destructuring', f'ein Binder, der zerlegt, im for-each in Zeile {node.line}')
+    if ':wrap' in options and text_of(options[':wrap']) != 'true':
+        facts.malformed.append((node.line, f':wrap {text_of(options[":wrap"])}; der Satz schreibt :wrap true'))
+        return apart(node, (), scope, owner, facts)
     for name, collection in pairs:
         scan(collection, scope, owner, facts)
     frame = Frame([Binding(n.text, n.line, node.path, i) for i, n in enumerate(names) if not is_blank(n)], len(names))
@@ -154,8 +156,6 @@ def scan_for_each(node, scope, owner, facts):
     facts.note('for-eachs', node)
     for e in ([options[':key']] if ':key' in options else []) + list(body):
         scan(e, scope + (frame,), owner, facts)
-    if ':wrap' in options and text_of(options[':wrap']) != 'true':
-        facts.malformed.append((node.line, f':wrap {text_of(options[":wrap"])}; der Satz schreibt :wrap true'))
 ```
 
 ![[NR-56]]

@@ -33,7 +33,7 @@ Sie hängt nicht an der Breite des Ziels: Ein breiteres Ziel zeigt links und rec
 CANVAS = View((0.0, 0.0, 8.0), (0.0, 0.0, -1.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), 0.25, UNNAMED['near'], UNNAMED['far'])
 
 
-def view_for(camera, node):
+def view_for(camera):
     """The view draw computes with: the canvas without :camera (CAM-08), else that of the camera (DRAW-46)."""
-    return CANVAS if camera is None else view_of(camera, node)
+    return CANVAS if camera is None else view_of(camera)
 ```

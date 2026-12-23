@@ -51,17 +51,24 @@ In einer Island mit `:tick 4` und `:replicate :exact` ist `tick-dt` eine Viertel
 [(1, 2), (1, 2), (2, 1), (2, 1), (2, 1), (2,)]
 ```
 
-Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+`retain` liest damit `tick-dt`, und es ist ein Eingang des Ticks der Island ([[ISLAND-35]]):
 
-```fuga clean open=raster-signatures
+```pycon
+>>> tick_inputs(read('(defisland a :tick 120 :out [(n Int :init 0)] (send (count (retain [1 2] :key (fn [x] x) :for 1.0)) -> n))\n(port a n)'))
+{'a': ('tick-dt',), 'main': ('port a n',)}
+```
+
+Ein Wert auf der GPU ist keine Liste und kein Wert der CPU ([[GPU-82]]):
+
+```fuga finding=E-TYP-07@1
 (retain (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) :key (fn [x] x) :for 1.0)
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (retain [1 2] :key (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) :for 1.0)
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (retain [1 2] :key (fn [x] x) :for (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
@@ -75,8 +82,6 @@ def eval_retain(node, env, run):
     xs = [x for _, x in members(evaluate(node.items[1], env, run), node)]
     named = {w.text: v for w, v in zip(node.items[2::2], node.items[3::2])}
     f, t = evaluate(named[':key'], env, run), evaluate(named[':for'], env, run)
-    if not callable(f) or not isinstance(t, float):
-        not_modelled('raster-signatures', f'retain in Zeile {node.line} mit :key {show_value(f)} und :for {show_value(t)}')
     keys = [f([x], run, node) for x in xs]
     idents = list(zip(keys, ranked(keys)))                                         # FADE-47
     dt, (num, den) = tick_dt(node.path, run), t.as_integer_ratio()

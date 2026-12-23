@@ -110,7 +110,7 @@ Seinen eigenen Operator darf ein Vorgabewert aufrufen, wenn der nichts liest; de
 (g 1.0)
 ```
 
-Ruft er ihn so auf, dass wieder der Vorgabewert gilt, endet das nie; das Modell hält beim fünften Aufruf an der Grenze der Tiefe an (Kasten `depth` in [[53-purity]]):
+Ruft er ihn so auf, dass wieder der Vorgabewert gilt, endet das nie, und der Aufruf erreicht die Grenze der Tiefe ([[PURE-59]]); das Modell hält vorher an (Kasten `depth` in [[53-purity]]):
 
 ```fuga clean open=depth
 (defop g [(x Float) :k (k Float :default (g 1.0))] -> Float (+ x k))

@@ -68,6 +68,15 @@ Ruft der Körper `frisch` aus [[DEFOP-17]] selbst im Element-Körper auf, ist da
 (d)
 ```
 
+Auch wo der Name eines Operators, der liest, ohne Aufruf in einem eigenen Zweig steht ([[FN-16]]); der Befund steht am Namen:
+
+```fuga finding=E-REIN-06@3
+(defop frisch [] -> Bool (entered?))
+(defop d [] -> Bool :pure
+  (if true (let [g frisch] (g)) false))
+(d)
+```
+
 ## Modell
 
 Im `fn` und im Startwert setzen [[FN-12]], [[FN-13]], [[PREV-09]] und [[DEFOP-18]] den Befund an den Aufruf, mit dem Weg, den der Prüfer ableitet ([[DEFOP-19]], [[DEFOP-17]]). Für den Körper eines Operators, unter `:pure` ([[PURE-19]]) und bei Rekursion ([[PURE-27]]), sammelt der Prüfer die Stellen hier: jede Zelle im Körper und jeden Aufruf im Körper, der zu einer Zelle anderswo führt. Ein Weg, der über den Operator selbst zurückführt, zählt nicht; was er dort fände, steht schon an einer Zelle oder an einem Aufruf des Körpers. Jeder Aufruf steht einmal da ([[PURE-57]]): Führt er zu einer Zelle, mit dem Weg dorthin, sonst als das Bit eines eigenen Zweigs oder Element-Körpers ([[DEFOP-18]]). Ebenso steht er im `fn` ([[FN-12]], [[FN-13]]) und im Startwert ([[PREV-09]]) nur einmal da. Das Bit eines Elements, das ein Körper liest, ist eine Zelle wie die anderen ([[EACH-39]], [[DEFOP-19]]).
@@ -76,7 +85,7 @@ Im `fn` und im Startwert setzen [[FN-12]], [[FN-13]], [[PREV-09]] und [[DEFOP-18
 def sites_of_state(defop, facts):
     """Where a finding about the state of the defop stands: (line, what), at each cell in its body and once at each call that leads to a cell."""
     sites = [(line, f'{what} in Zeile {line}') for line, what in cells_in_body(defop, facts)]
-    for call, callee in operator_calls(facts):
+    for call, callee in calls_and_names(facts):
         if lies_in(call.path, defop.path):
             way = way_to_cell(callee, facts, (id(defop),))
             if way is not None:

@@ -178,25 +178,77 @@ def numbers_of(node, facts):
     return facts.notes[key]
 
 
-def computed_options(node, facts):
+def computed_options(declaration, program):
+    node, facts = by_itself(declaration, program)
     pairs = read_parts(node, 1)[1]
     default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
     t, places, lines = typing(facts), environment_places(facts), {n.line for n in inside(node)}
     parts = [x for x in (default, slew) + bounds_of(bounds) if x is not None]
-    if default is None or bounds is None and slew is None or any(line in lines for code, line in t.found) or stops_in(lines, facts) or any(found_in(x, places, facts) for x in parts):
+    if (default is None or bounds is None and slew is None or any(line in lines for code, line in t.found) or stops_in(lines, facts)
+            or incomplete(node, facts) or any(found_in(x, places, facts) for x in parts)):
         return None
     typ = final_type(default, t)
     if typ not in (INT, FLOAT) or slew is not None and typ != FLOAT:
-        leave_open(facts, 'library', f'der :default des Control in Zeile {node.line} ist keine Zahl, die :range oder :slew kennt')
+        leave_open(program, 'library', f'der :default des Control in Zeile {declaration.line} ist keine Zahl, die :range oder :slew kennt')
         return None
     run = Run({}, {}, types=types_of(tuple(facts.top)))
     value = lambda x: None if x is None else evaluate(x, defined_env(facts.top), run)
     return (value(default),) + tuple(value(b) for b in bounds_of(bounds) or (None, None)) + (value(slew),)
 
 
+def by_itself(node, facts):
+    """The declaration beside the definitions alone and on lines of its own: what else is wrong in the program or stops
+    the checker there does not matter, not even in the same line (FIND-02)."""
+    trees = [t for t in facts.top if is_call(t) and t.items[0].text in DEFINITIONS] + [mirrored(node)]
+    trees = tuple(placed(t, (k,)) for k, t in enumerate(trees))
+    return trees[-1], gather(trees)
+
+
+def mirrored(node):
+    """The same tree on lines no other has, below zero."""
+    if isinstance(node, Atom):
+        return Atom(node.text, -node.line)
+    return Seq(node.open, tuple(mirrored(item) for item in node.items), -node.line)
+
+
 def stops_in(lines, facts):
     """Whether the checker stops in one of the lines: a stop in an expression ends with its line."""
     return any(stop.endswith(f' in Zeile {line}') for stop in facts.undetermined for line in lines)
+```
+
+Eine Angabe, die falsch geschrieben ist, rechnet das Modell nicht aus; der Befund steht an ihr:
+
+```fuga finding=E-FORM-02@1
+(Control w :default 0.25 :range [0 1] :slew (if 0.2 1))
+```
+
+```fuga finding=E-FORM-03@1
+(Control w :default 0.25 :range [0 1] :slew (prev))
+```
+
+```fuga finding=E-FORM-03@1
+(Control w :default 0.25 :range [0 (every 1)])
+```
+
+Ob eine Deklaration für sich stimmt, hängt nicht davon ab, was neben ihr steht, auch nicht in derselben Zeile ([[FIND-02]]):
+
+```fuga finding=E-QUELLE-01@1 open=library
+(punkte 1) (Control hell :default 1.5 :range [0 1])
+```
+
+```fuga finding=E-TYP-09@1,E-QUELLE-01@1
+(+ 1 true) (Control hell :default 1.5 :range [0 1])
+```
+
+```fuga finding=E-TYP-09@1,E-QUELLE-01@1
+(defop f [] -> Int true) (Control hell :default 1.5 :range [0 1])
+```
+
+Was sie aufruft, rechnet das Modell mit:
+
+```fuga finding=E-QUELLE-01@2
+(defop f [] -> Float 1.5)
+(Control hell :default (f) :range [0.0 1.0])
 ```
 
 ![[SRC-09]]
@@ -214,18 +266,15 @@ def typed_together(facts):
     """Does what the checker says depend on the type of a Control without a :default (NR-134)? It types the program a
     second time, where the readers of such a Control give it one type together: a finding more or less, a stop more,
     or a number literal of another type, and the model stops."""
-    bare = {n.path: Var(n.line, False) for n in facts.notes.get('controls', []) if option(read_parts(n, 1)[1], ':default') is None}
+    bare = {n.path for n in facts.notes.get('controls', []) if option(read_parts(n, 1)[1], ':default') is None}
     if not bare:
         return
     first = typing(facts)
-    notes = {k: list(v) if isinstance(v, list) else v for k, v in facts.notes.items() if k not in ('typing', 'control-types', 'main-port-types')}
-    again = replace(facts, notes=notes | {'open-controls': bare}, undetermined=[])
-    second = typing(again)
+    second = typed_again(first, {'open-controls': bare})
     kinds = {n.path: resolved(v) for n, v in second.literals}
-    found = [{(code, line) for code, line in t.found} for t in (first, second)]
-    differs = ([f'{code} in Zeile {line}' for code, line in found[0] - found[1] | {f for f in found[1] - found[0] if f[0] != 'E-TYP-01'}]
+    differs = ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys() if code != 'E-TYP-01' or (code, line) in first.found]
                + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if (resolved(v) == FLOAT) != (kinds[n.path] == FLOAT)]
-               + [stop for stop in again.undetermined if stop not in facts.undetermined])
+               + [stop for stop in second.facts.undetermined if stop not in facts.undetermined])
     if differs:
         leave_open(facts, 'NR-134', f'an dem Typ eines Controls ohne :default hängt: {min(differs)}')
 
@@ -289,6 +338,13 @@ Fehlt an einem Leser ein Teil des Typs, ist das heute `E-TYP-01`; nennt ihn ein 
 Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert eines anderen Typs hat als der `:default` ([[SRC-25]]), hält an wie ein gesendeter Wert ([[PORT-17]]).
 
 ```python
+def of_control(islands, default, value, start):
+    """Has the value the type of the control, that of its :default (SRC-25)? Where the model does not know the values
+    of the type (PORT-17), it compares their kinds."""
+    known = holds(value, read(types_of(islands.trees)[default.path])[0], program_types(islands.trees))
+    return type(value) is type(start) if known is None else known
+
+
 def control_value(islands, declared, k):
     """The value show computes of a control in its tick k; None where it sends nothing (SRC-09)."""
     name, pairs = declared.items[1].text, read_parts(declared, 1)[1]
@@ -372,8 +428,7 @@ def scan_trigger(node, scope, owner, facts):
 @scanner('fired?')
 def scan_fired(node, scope, owner, facts):
     if len(node.items) != 2 or not is_name(node.items[1]):
-        leave_open(facts, 'signatures', f'Zeile {node.line}: fired? ist nicht als (fired? t) geschrieben')
-        return
+        return unread(node, scope, facts, 'signatures', f'Zeile {node.line}: fired? ist nicht als (fired? t) geschrieben')
     facts.note('fired-reads', node)
 
 

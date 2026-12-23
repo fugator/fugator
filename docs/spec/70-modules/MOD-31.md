@@ -46,7 +46,7 @@ BUILT_IN = KNOWN + TYPE_HEADS + ('Option', 'Ok', 'Err', 'Some', 'None')     # th
 
 @rule('MOD-31')
 def named_like_built_in(facts):
-    for name, kind, enum in type_names_of(facts):
+    for name, kind, enum, line in type_names_of(facts):
         if name.text.split('{')[0] in BUILT_IN:
-            yield Finding('E-NAME-02', name.line, f'{name.text} heißt wie ein eingebauter Typ oder Fall')
+            yield Finding('E-NAME-02', line, f'{name.text} heißt wie ein eingebauter Typ oder Fall')
 ```
