@@ -922,7 +922,7 @@ Ist dieselbe Funktion der Delegate von `generate` und ruft auch die CPU sie auf,
 
 ```fuga clean open=raster-signatures
 (let [ps (pool Int :capacity 2)]
-  (count (filter [1 2] (fn [x] (= x (if true (count ps) 0))))))
+  (fold 0 [1 2] (fn [acc x] (if true x (count ps)))))
 ```
 
 Ebenso im Körper eines `defop`: Hebt sein Aufruf ihn über einen Wert der GPU, rechnet er dort ([[RASTER-31]]), auch wenn sein bloßer Name die Funktion ist; sonst hält das Modell an:
@@ -942,6 +942,11 @@ Ebenso im Körper eines `defop`: Hebt sein Aufruf ihn über einen Wert der GPU, 
 (defop d [(x Float)] -> Float
   (if (< x 3.0) (sum (generate (vox 2 1 1) (fn [p] 1.0))) 0.0))
 (d 1.0)
+```
+
+```fuga clean open=raster-signatures
+(defop d [] -> Float (if true (sum (generate (vox 2 1 1) (fn [p] 1.0))) 0.0))
+(let [e d] (e))
 ```
 
 Ruft eine Funktion sich selbst auf, zählt, wer sie sonst aufruft:
