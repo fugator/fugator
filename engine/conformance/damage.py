@@ -119,7 +119,7 @@ def breakable(text):
     `;; ---` or `;; ===` and the line end before that, in a block with a script `;; @` nothing. These lines are no
     Fuga: the tool that reads the block rejects one that does not fit the rest, so such a copy would be no program."""
     lines = text.splitlines(keepends=True)
-    if any(line.strip().startswith(';; @') for line in lines):
+    if any(line.split()[:2] == [';;', '@'] for line in lines):
         return '', text
     first = next((k for k, line in enumerate(lines) if line.strip().startswith((';; ---', ';; ==='))), len(lines))
     before, after = ''.join(lines[:first]), ''.join(lines[first:])
