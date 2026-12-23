@@ -3,11 +3,10 @@
 
 use super::cells::Key;
 use super::{Task, Walk};
-use crate::column::{Column, Data};
-use crate::port::CARRIED;
+use crate::column::Column;
 use crate::scope::Target;
 
-impl Walk<'_, '_, '_> {
+impl Walk<'_, '_> {
     /// The leaf of the name that the cell of a `prev` on a name belongs to.
     fn cell_name(&self, used: usize) -> usize {
         self.scoped.bindings[self.scoped.uses[used].binding].name
@@ -26,7 +25,7 @@ impl Walk<'_, '_, '_> {
                 let name = self.cell_name(used);
                 ((self.owner(instance, name), name), Vec::new())
             }
-            Target::Expression(k) | Target::Given(k) => (at, Task::each(instance, [k], active)),
+            Target::Expression(k) => (at, Task::each(instance, [k], active)),
         };
         // The start value only where no value is held (PREV-06).
         if let Some(start) = start {
@@ -45,29 +44,25 @@ impl Walk<'_, '_, '_> {
         target: Target,
         start: Option<usize>,
         active: &[bool],
-    ) -> Result<Column, &'static str> {
+    ) -> Column {
         let (instance, _) = at;
         let place = match target {
             Target::Name(used) => {
                 let name = self.cell_name(used);
                 (self.owner(instance, name), name)
             }
-            Target::Expression(k) | Target::Given(k) => {
+            Target::Expression(k) => {
                 let written = self.computed((instance, k)).clone();
                 self.written.push((at, written));
                 at
             }
         };
         let start = start.expect("the checker passes no prev without a start value");
-        let cell = self.cells.values.get(&place);
-        if matches!(cell, Some(cell) if matches!(cell.data, Data::Events(_))) {
-            return Err(CARRIED);
-        }
-        Ok(Column::select(
+        Column::select(
             &self.cells.held(place, active),
-            cell,
+            self.cells.values.get(&place),
             self.column((instance, start)),
             active,
-        ))
+        )
     }
 }

@@ -64,6 +64,12 @@ Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das a
   1)
 ```
 
+Auch mit `p.uvw`, einem `Vec3` ([[RASTER-11]]):
+
+```fuga finding=E-TYP-09@1
+(generate (vox 2 1 1) (fn [p] (dot p.uvw (vec2 1.0 1.0))))
+```
+
 Passen die zwei Vektoren nicht zueinander, zählt für das Ergebnis von `dot` der erste ([[TYPE-27]], [[TYPE-30]]), hier also ein `Float`, den `mod` nicht nimmt:
 
 ```fuga finding=E-TYP-09@1,E-TYP-09@2

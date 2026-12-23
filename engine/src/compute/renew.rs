@@ -14,7 +14,7 @@ use crate::column::{Column, Data};
 /// The context of `(entered?)` on the top level, among the contexts: it lies in no body.
 const OUTERMOST: Key = (usize::MAX, usize::MAX);
 
-impl Walk<'_, '_, '_> {
+impl Walk<'_, '_> {
     /// Once the condition is computed, the state in the body is taken away where it holds.
     pub(super) fn begin_reset_when(
         &mut self,
@@ -40,7 +40,7 @@ impl Walk<'_, '_, '_> {
     ) -> Vec<Task> {
         match self.column((instance, condition)) {
             None => Task::each(instance, [condition], active),
-            Some(_) => Task::each(instance, body.iter().copied(), active),
+            Some(_) => Task::each(instance, body.last().copied(), active),
         }
     }
 
@@ -86,7 +86,6 @@ impl Walk<'_, '_, '_> {
                 .collect();
             self.since.insert(at, since);
         }
-        self.add_up(at, active, &runs);
         self.runs.insert(at, runs);
         true
     }
@@ -101,7 +100,7 @@ impl Walk<'_, '_, '_> {
         let (instance, _) = at;
         match self.runs.get(&at) {
             None => Task::each(instance, [condition], active),
-            Some(runs) => Task::each(instance, body.iter().copied(), runs),
+            Some(runs) => Task::each(instance, body.last().copied(), runs),
         }
     }
 

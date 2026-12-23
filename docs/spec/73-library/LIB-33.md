@@ -67,6 +67,23 @@ Nach dem ersten Fehler rechnet der Prüfer von links nicht weiter ([[LIB-04]]):
 (+ (vec2 1.0 2.0) true 1.0)
 ```
 
+Auch `p.uvw` ist ein Vektor, ein `Vec3` ([[RASTER-11]]):
+
+```fuga finding=E-TYP-09@2
+(generate (vox 2 1 1)
+          (fn [p] (let [s (+ p.uvw (vec2 1.0 1.0))] s.x)))
+```
+
+```fuga finding=E-TYP-09@2
+(generate (vox 2 1 1)
+          (fn [p] (if (= p.uvw (vec2 1.0 1.0)) 1.0 0.0)))
+```
+
+```fuga clean value=2x1x1[1.25;1.75]
+(generate (vox 2 1 1)
+          (fn [p] (let [s (+ p.uvw (vec3 1.0 1.0 1.0))] s.x)))
+```
+
 ## Modell
 
 ```python

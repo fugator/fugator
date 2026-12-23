@@ -21,6 +21,14 @@ Der Satz aus E9 Regel 7, wörtlich ([[ADR-0058]], Z1.27). Ein `defop` über Texe
   (halb a))
 ```
 
+Der Körper läuft dabei je Texel, also im GPU-Körper, und dort entsteht kein Raster ([[GPU-74]]):
+
+```fuga finding=E-GPU-04@3
+(defop mehr [(x Float)] -> Float
+  (+ x (sum (generate (vox 2 1 1) (fn [p] x)))))
+(mehr (generate (vox 2 1 1) (fn [p] 1.0)))
+```
+
 Ohne Raster ruft es sich wie jedes `defop`:
 
 ```fuga clean value=1.5

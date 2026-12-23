@@ -29,12 +29,17 @@ Satz N18 zu Punkt P2 ([[ADR-0111]], ohne Karte); dass Aggregate einen Wert auf d
 (any (generate (rel 1.0) (fn [p] (< p.uv.x 0.5))))
 ```
 
-```fuga finding=E-TYP-09@1 size=2x1
-(sum (generate (rel 1.0) (fn [p] (< p.uv.x 0.5))))
+Auch Vektoren und Farben addieren `sum` und `mean` ([[COLL-71]]):
+
+```fuga clean value=gpu[0.5] size=2x1
+(let [m (mean (generate (rel 1.0) (fn [p] p.uv)) :else (vec2 0.0 0.0))]
+  m.x)
 ```
 
+Über Texel, die sich nicht addieren lassen, ist `sum` falsch, wie über eine solche Liste:
+
 ```fuga finding=E-TYP-09@1 size=2x1
-(mean (generate (rel 1.0) (fn [p] p.uv)) :else (vec2 0.0 0.0))
+(sum (generate (rel 1.0) (fn [p] (< p.uv.x 0.5))))
 ```
 
 ```fuga finding=E-TYP-09@1 size=2x1

@@ -86,7 +86,6 @@ def defop_of_result(node, facts):
 
 
 def calls_on_top(defop, facts):
-    """The places on the top level where the defop is called, not lifted, or named as a value."""
-    owner = next(b for node, b in functions(facts) if node is defop)
-    return [call for call in used(owner, facts) if not lifts(call, facts) and on_top(call, facts)]
+    """The places on the top level where the defop is called, not lifted, or a value that stands for it goes (runs_from)."""
+    return [node_at(facts, place) for place in runs_from(defop, facts) if on_top(node_at(facts, place), facts)]
 ```

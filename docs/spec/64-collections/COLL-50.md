@@ -32,7 +32,7 @@ Der erste Satz von Z13 ([[ADR-0052]]). Die 0 von `sum` hat den Typ der Elemente:
 (all (list Bool))
 ```
 
-Was `sum` über eine leere Sammlung ergibt, deren Elemente keine Zahlen sind, sagen die Typen, und das Modell hält an (Abschnitt „Aggregate“ in [[64-collections]]):
+Über eine leere Sammlung von Vektoren oder Farben sagt es [[COLL-72]]. Andere Elemente nimmt `sum` nicht (Abschnitt „Aggregate“ in [[64-collections]]):
 
 ```fuga finding=E-TYP-09@1
 (sum (list Bool))
@@ -61,10 +61,10 @@ Was `sum` über eine leere Sammlung ergibt, steht in [[COLL-52]], was `count` er
 ```python
 @form('any')
 def eval_any(node, env, run):
-    return any([v for v in aggregated(node, env, run)[0]])
+    return any(aggregated(node, env, run)[0])
 
 
 @form('all')
 def eval_all(node, env, run):
-    return all([v for v in aggregated(node, env, run)[0]])
+    return all(aggregated(node, env, run)[0])
 ```

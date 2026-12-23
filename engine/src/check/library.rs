@@ -4,7 +4,7 @@
 //! - `>`, `<=`, `>=`, `min`, `max` and `clamp` say what they do with `<` and `=` (LIB-11 to
 //!   LIB-16), so they take two values of one type as those do (NUM-07, LIB-17). `min`, `max` and
 //!   `clamp` give one of that type.
-//! - `abs` takes a number, as the negation does (LIB-18, LIB-19), and no time.
+//! - `abs` takes what the negation takes (LIB-18, LIB-19).
 //! - `sqrt`, `floor`, `ceil`, `round` and `fract` take a `Float` and give one (LIB-20 to LIB-23).
 //!   A vector has them too (LIB-33), so a call over an argument whose type nothing has fixed
 //!   waits, as `+` does.
@@ -35,7 +35,7 @@
 
 use std::collections::HashMap;
 
-use super::later::{Later, Waiting};
+use super::later::Later;
 use super::types::{Number, ShapeKind, Type};
 use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node};
 use crate::Finding;
@@ -190,7 +190,7 @@ impl Checker<'_, '_> {
             Head::Greater | Head::AtMost | Head::AtLeast | Head::Min | Head::Max | Head::Clamp => {
                 self.fits(Op::Less, args)
             }
-            Head::Abs => !self.has_times(args) && self.fits(Op::Subtract, args),
+            Head::Abs => self.fits(Op::Subtract, args),
             Head::Sqrt
             | Head::Floor
             | Head::Ceil
@@ -264,21 +264,6 @@ impl Checker<'_, '_> {
                 true => Given::Typed(args[0]),
                 false => Given::Spoiled(Some(args[0])),
             },
-            // A `Duration` has a negation (TIME-05), but no `abs`.
-            Head::Abs if args[0].is_time() => {
-                self.fault("E-TYP-09", line);
-                Given::Spoiled(None)
-            }
-            Head::Abs if matches!(args[0], Type::Var(_)) => {
-                let result = self.types.var(line);
-                self.later.push(Later::Arithmetic {
-                    call: Waiting::Magnitude,
-                    args,
-                    result,
-                    line,
-                });
-                Given::Typed(result)
-            }
             Head::Abs => self.typed_or_later(Op::Subtract, line, args, anchors),
             Head::Sqrt
             | Head::Floor
@@ -486,18 +471,6 @@ impl Checker<'_, '_> {
                         Some(given),
                     )
                 }
-                // What `seconds` and `cycle` give is not of the type they take.
-                Later::Arithmetic {
-                    call: Waiting::Timed(_),
-                    args,
-                    ..
-                } => {
-                    let args: Vec<Type> = args.iter().map(|&t| self.types.now(t)).collect();
-                    if args.iter().any(|t| numbers.contains_key(t)) {
-                        self.unstated(FINDINGS_ON_THE_LIBRARY);
-                    }
-                    continue;
-                }
                 Later::Arithmetic { args, result, .. } => (args.as_slice(), *result, None, None),
                 Later::Lerp { of, .. } => {
                     (std::slice::from_ref(of), *of, Some(Number::Float), None)
@@ -537,17 +510,12 @@ impl Checker<'_, '_> {
                 }
                 self.fault("E-TYP-12", line);
             }
-            Type::Bool
-            | Type::String
-            | Type::Keyword
-            | Type::ShowTime
-            | Type::Duration
-            | Type::Id => self.fault("E-TYP-12", line),
+            Type::Bool | Type::String | Type::Keyword => self.fault("E-TYP-12", line),
             Type::Var(_) => {}
             Type::Made(shape) => match self.types.shapes[shape].kind {
                 ShapeKind::Function => self.unstated(FN_FINDINGS),
             },
-            Type::Unit | Type::Events(_) => self.unstated(NUMBER_OF_FINDINGS),
+            Type::Unit => self.unstated(NUMBER_OF_FINDINGS),
         }
     }
 

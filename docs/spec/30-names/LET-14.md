@@ -41,6 +41,13 @@ Mit `(nothing)` statt des `send` ist es bestimmt:
   0)
 ```
 
+Ein `let` darf eine Funktion liefern ([[FN-29]]), ein `do` nicht; das sagt [[ADR-0063]] unter seinen Folgen. Mit `(let [] (fn [x] (* x 2)))` ergäbe das 6:
+
+```fuga finding=E-FUNKTION-01@1
+(let [g (do (fn [x] (* x 2)))]
+  (g 3))
+```
+
 Für den Körper eines `do` gilt, was für jeden Körper gilt: `(do 1 2)` steht für `(let [] 1 2)`, und beide sind nach [[LET-12]] ein Fehler am ersten Ausdruck:
 
 ```fuga finding=E-TYP-08@1

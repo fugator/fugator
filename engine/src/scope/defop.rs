@@ -25,10 +25,6 @@ pub(crate) enum Declared {
     Bool,
     String,
     Keyword,
-    Unit,
-    ShowTime,
-    Duration,
-    Id,
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
     Function(Rc<(Vec<Declared>, Declared)>),
 }
@@ -45,10 +41,6 @@ impl Declared {
             "Bool" => Declared::Bool,
             "String" => Declared::String,
             "Keyword" => Declared::Keyword,
-            "Unit" => Declared::Unit,
-            "ShowTime" => Declared::ShowTime,
-            "Duration" => Declared::Duration,
-            "Id" => Declared::Id,
             _ => return None,
         })
     }
@@ -265,24 +257,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             defop.types.clone(),
             defop.body.clone(),
         );
+        let frame = self.frames.len();
         for (&param, declared) in params.iter().zip(&types) {
             self.out.roles[param] = Role::Param(declared.clone());
             self.out.order.push(param);
         }
-        self.sequence(node, &params, &body);
-        // A default is a literal; it is checked at the definition (DEFOP-30).
-        let defaults = self.out.defops[index].defaults.clone();
-        for default in defaults.into_iter().flatten() {
-            self.out.roles[default] = Role::Literal;
-            self.out.order.push(default);
-        }
-        Ok(())
-    }
-
-    /// Enters the body of a form on the top level, which sees these names.
-    pub(super) fn sequence(&mut self, node: usize, names: &[usize], body: &[usize]) {
-        let frame = self.frames.len();
-        let names = self.parameters(node, names, frame);
+        let names = self.parameters(node, &params, frame);
         self.frames.push(Frame {
             ready: usize::MAX,
             in_body: false,
@@ -293,6 +273,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         for &expression in body.iter().rev() {
             self.steps.push(Step::Enter(expression, Context::default()));
         }
+        // A default is a literal; it is checked at the definition (DEFOP-30).
+        let defaults = self.out.defops[index].defaults.clone();
+        for default in defaults.into_iter().flatten() {
+            self.out.roles[default] = Role::Literal;
+            self.out.order.push(default);
+        }
+        Ok(())
     }
 
     /// The `defop` on the top level: their names hold everywhere, before the walk begins.
@@ -633,8 +620,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn part_of_type(name: &str) -> &'static str {
         match name {
             "List" | "Range" | "Array" | "Map" | "Set" | "Seq" | "Pool" => part::COLLECTIONS,
-            "Vec2" | "Vec3" | "Vec4" | "IVec2" | "IVec3" | "Color" | "Time" => part::LIBRARY,
-            "Events" => part::of_head("port"),
+            "Vec2" | "Vec3" | "Vec4" | "IVec2" | "IVec3" | "Color" => part::LIBRARY,
+            "Unit" | "Events" => part::of_head("send"),
+            "Time" | "ShowTime" | "Duration" => part::of_head("now"),
+            "Id" => part::of_head("new-id"),
             "Camera" => part::of_head("camera"),
             "Curve" | "Mesh" | "Canvas" => part::of_head("draw"),
             "Raster" | "Size" => part::of_head("rel"),

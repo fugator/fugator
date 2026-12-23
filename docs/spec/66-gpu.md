@@ -5,6 +5,7 @@ status: draft
 date: 2026-12-14
 needs:
   - "[[62-effects]]"
+  - "[[63-transitions]]"
   - "[[64-collections]]"
 ---
 # Werte und Rechnungen auf der GPU
@@ -120,7 +121,7 @@ def shows_raster(node, facts):
 
 ![[GPU-05]]
 
-Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop` und eines `fn`, dessen Namen ein `let` bindet. Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
+Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop` und den einer Funktion, für die ein Name in ihm steht, ob ein `let` in ihm oder außerhalb ihn bindet und über wie viele Namen: eines `fn` oder des `defop`, dessen bloßer Name sie ist ([[FN-05]]). Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
 
 ```python
 GPU_BODIES = []           # functions(facts) giving the expressions that are the body of a GPU body, each a body or the fn that has it, or its name (chapter 67)
@@ -134,9 +135,9 @@ def bodies_written(facts):
 def gpu_bodies(facts):
     """The GPU bodies and what a call in one reaches: (the place of a body, the line of the call in a GPU body through
     which it is reached, None in a GPU body itself). A call that lifts a defop computes its body per texel (GPU-05)."""
-    found = [(node if is_name(fn) else fn).path for hook in GPU_BODIES for node in hook(facts)
-             for fn in [is_name(node) and bound_expression(node, facts) or node]]
-    found = [(place, None) for place in found] + [(defop.path, call.line) for call, defop in operator_calls(facts) if lifts(call, facts)]
+    behind = [(node, behind_names(node, facts)) for hook in GPU_BODIES for node in hook(facts)]
+    found = [((fn if built_in(fn, facts) == 'fn' else node).path, None) for node, fn in behind]
+    found += [(defop.path, call.line) for call, defop in operator_calls(facts) if lifts(call, facts)]
     todo = list(found)
     while todo:
         place, line = todo.pop()
@@ -153,35 +154,27 @@ def lifts(call, facts):
     return shape(final_type(call, typing(facts))) and any(node.path == call.path for node, items in typing(facts).lifts)
 
 
-def functions(facts):
-    """The defops, and the fns whose name a let binds, each with that name."""
-    return [(node, owner) for node, owner in facts.notes.get('defops', []) + facts.notes.get('fns', []) if owner is not None]
-
-
-def used(owner, facts):
-    """Where a function is called, or handed on by its bare name (FN-16). A let that only gives it another name does neither:
-    there it is where the other name is used."""
-    names = {let_parts(node_at(facts, b.place))[1][b.index].path: b for b in facts.bindings if bound_by_let(b, facts)}
-    places = []
-    for use in facts.uses:
-        if use.binding is owner and use.path in names:
-            places += used(names[use.path], facts)
-        elif use.binding is owner:
-            call = node_at(facts, use.path[:-1])
-            places.append(call if is_call(call) and call.items[0].path == use.path else node_at(facts, use.path))
-    return places
+def behind_names(node, facts, seen=()):
+    """The expression a name stands for, which a let binds to it, also through further names; any other node is itself."""
+    e = None if node.path in seen else bound_expression(node, facts)
+    return node if e is None else behind_names(e, facts, seen + (node.path,))
 
 
 def called_from(place, facts):
-    """The bodies of functions a call or a name at this place reaches, each with the line of that call or name."""
-    return [(function.path, node.line) for function, owner in functions(facts) for node in used(owner, facts) if lies_in(node.path, place)]
+    """The bodies a call at this place reaches, each with the line of the call: of a defop, and of a function a name there
+    stands for, a fn or the bare name of a defop, which is a fn that calls it (FN-05)."""
+    functions = {fn.path: fn.path for fn, owner in facts.notes.get('fns', [])}
+    functions |= {use.path: defop.path for use, defop in bare_operator_names(facts)}
+    named = [(behind_names(node_at(facts, u.path), facts).path, u.line) for u in facts.uses if lies_in(u.path, place)]
+    return ([(defop.path, call.line) for call, defop in operator_calls(facts) if lies_in(call.path, place)]
+            + [(functions[path], line) for path, line in named if path in functions])
 
 
 def calls_of(facts, wanted):
     """Every call whose head the function accepts (built_in), in the order of the text."""
     found, todo = [], list(facts.top)
     while todo:
-        node = todo.pop()
+        node = as_read(todo.pop(), facts)
         if isinstance(node, Seq):
             todo += node.items
             if built_in(node, facts) is not None and wanted(built_in(node, facts)):
@@ -195,32 +188,38 @@ def reported(node, bodies):
 
 
 def on_top(node, facts):
-    """Does what stands at this node compute on the top level, outside every GPU body (GPU-07)? In the body of a defop,
-    of a fn whose name a let binds and of a method each call says it (GPU-71)."""
+    """Does what stands at this node compute on the top level, outside every GPU body (GPU-07)? In the body of a
+    function each place it runs from says it (GPU-71)."""
     written, todo, seen = bodies_written(facts), [node.path], []
     while todo:
         place = todo.pop()
         if any(lies_in(place, body) for body in written):
             continue
-        uses = named_from(place, facts)
-        if uses is None:
+        around = [f for f in functions(facts) if lies_in(place, f.path) and place != f.path]
+        if not around:
             return True
-        todo += [use for use in uses if use not in seen]
-        seen += uses
+        places = runs_from(max(around, key=lambda f: len(f.path)), facts)
+        todo += [p for p in places if p not in seen]
+        seen += places
     return False
 
 
-def named_from(place, facts):
-    """Where the body in which this place lies is called or named, a call that lifts it aside; None on the top level."""
-    named = [(node.path, owner) for node, owner in functions(facts)]
-    named += [(m.path, b) for node in facts.notes.get('instance-forms', []) for m in node.items[3:]
-              for i in facts.notes.get('interfaces', []) if i.items[1].text == node.items[1].text
-              for b in facts.bindings if b.place == i.path and b.name == m.items[0].text]
-    inside = [(path, b) for path, b in named if lies_in(place, path)]
-    if not inside:
-        return None
-    path, owner = max(inside, key=lambda entry: len(entry[0]))
-    return [node.path for node in used(owner, facts) if not lifts(node, facts)]
+def functions(facts):
+    """The defops, the fns and the methods of the instances."""
+    return ([node for word in ('defops', 'fns') for node, owner in facts.notes.get(word, [])]
+            + [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]])
+
+
+def runs_from(function, facts):
+    """The places where this function is called, a method by its name, and where a value that stands for it (FN-05) goes
+    with no call to see (goes_to in 63-transitions). A call that lifts a defop is none: it computes in a GPU body."""
+    calls = [call for call, defop in operator_calls(facts) if defop is function]
+    calls += [use for use in facts.uses if use.binding is not None and use.binding.name == function.items[0].text and use.binding.place in [i.path for i in facts.notes.get('interfaces', [])]]
+    places = [call.path for call in calls if not lifts(call, facts)]
+    for value in [use for use, defop in bare_operator_names(facts) if defop is function] + [fn for fn, owner in facts.notes.get('fns', []) if fn is function]:
+        found, elsewhere = goes_to(value, facts)
+        places += [call for call, args in found] + elsewhere
+    return places
 
 
 def pool_bodies(facts):
@@ -399,7 +398,7 @@ def scan_readback(node, scope, owner, facts):
     else:
         scan(g, scope, owner, facts)
     facts.note('readbacks', node)
-    facts.note('prevs', PrevNote(node.line, node.path, None, start, False, 'readback'))    # state like a prev (GPU-54, GPU-58)
+    facts.note('prevs', PrevNote(node.line, node.path, g, None, start, False, 'readback'))    # state like a prev (GPU-54, GPU-58)
     for item in node.items[2:]:
         if not is_keyword(item):
             scan(item, scope, owner, facts)

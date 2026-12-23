@@ -42,14 +42,7 @@ impl Checker<'_, '_> {
 
     /// What an `if` over a condition and two branches is: a `Bool` as condition (IF-04), one
     /// type for both branches (IF-01, TYPE-04).
-    pub(super) fn condition(
-        &mut self,
-        line: u32,
-        c: Node,
-        a: Node,
-        b: Node,
-        same_line: bool,
-    ) -> Given {
+    fn condition(&mut self, line: u32, c: Node, a: Node, b: Node, same_line: bool) -> Given {
         let before = (self.faults.len(), self.torn.len());
         match self.now(c.given) {
             Given::Typed(Type::Bool) => {}
@@ -94,8 +87,6 @@ impl Checker<'_, '_> {
             }
             (x, y) => {
                 self.passed_over = true;
-                self.beside
-                    .extend(x.any_type().into_iter().chain(y.any_type()));
                 // Whether FN-29 gives a finding for a function beside a branch without a type, no
                 // rule says.
                 let function = |t: Option<Type>| t.is_some_and(|t| self.types.is_function(t));

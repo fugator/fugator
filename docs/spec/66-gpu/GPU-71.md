@@ -39,6 +39,47 @@ Eine Bedingung über einem Wert auf der GPU geht im GPU-Körper und ist auf ober
   (f (ivec2 0 0)))
 ```
 
+Ein `fn`, den ein Operator als Parameter bekommt, läuft, wo der Operator ihn ruft, und einer, den ein `let` weiterreicht, wo der letzte Name steht:
+
+```fuga clean value=2x1x1[0;0]
+(defop zeichne [(g (Fn [Bool] Int))] -> (Volume Int)
+  (generate (vox 2 1 1) (fn [p] (g true))))
+(let [ps (pool Int :capacity 2)]
+  (zeichne (fn [x] (if x (count ps) 0))))
+```
+
+```fuga finding=E-TYP-09@3
+(defop nimm [(g (Fn [Bool] Int))] -> Int (g true))
+(let [ps (pool Int :capacity 2)]
+  (nimm (fn [x] (if x (count ps) 0))))
+```
+
+```fuga clean value=2x1x1[0;0]
+(let [ps (pool Int :capacity 2)
+      f  (let [] (fn [x] (if x (count ps) 0)))
+      g  f]
+  (generate (vox 2 1 1) (fn [p] (g true))))
+```
+
+```fuga finding=E-TYP-09@2
+(let [ps (pool Int :capacity 2)
+      f  (fn [x] (if x (count ps) 0))
+      r  (generate (vox 2 1 1) (fn [p] (f true)))]
+  (f true))
+```
+
+Ein Delegate läuft, wo sein Operator steht:
+
+```fuga finding=E-TYP-09@2
+(let [ps (pool Int :capacity 2)]
+  (iterate 0 2 (fn [acc i] (if false acc (count ps)))))
+```
+
+```fuga clean value=2x1x1[0;0]
+(let [ps (pool Int :capacity 2)]
+  (generate (vox 2 1 1) (fn [p] (iterate 0 2 (fn [acc i] (if false acc (count ps)))))))
+```
+
 Ein Operator, den nichts ruft, läuft an keiner Stelle; ob er auf oberster Ebene passt, sagt erst ein Aufruf ([[GPU-72]]):
 
 ```fuga clean value=1 size=2x1

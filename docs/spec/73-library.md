@@ -57,9 +57,13 @@ def library_placed(head, node, t, least, most, wanted):
     return always(head, args, t)
 
 
+def not_there(args, t, takes):
+    return [k for k, a in enumerate(args) if takes and seen(a, t) != ANY and not plain(seen(a, t)) and not takes(k, seen(a, t))]
+
+
 def wrong_ones(args, node, t, takes):
     """The arguments that takes says the call may not have there, whatever stands beside them: each is E-TYP-09."""
-    wrong = [k for k, a in enumerate(args) if takes and seen(a, t) != ANY and not plain(seen(a, t)) and not takes(k, seen(a, t))]
+    wrong = not_there(args, t, takes)
     for k in wrong:
         mismatched(node.items[0].text, seen(args[k], t), argument(node, k), t)
     return wrong
@@ -104,17 +108,25 @@ def waiting_type(node, t, args, typed, takes=None, results=()):
     """The type of a call whose arguments must be known first: at once, or once no argument is a type nothing has fixed.
     What is wrong whatever they become is E-TYP-09 at once, also in a fn that no one uses (FN-09): an argument that
     takes(k, type) says its k-th may not have beside others, and a result of a type that none of these calls gives,
-    for each gives a number, a vector, a colour or a time, or one of the results the program itself writes for the sign
-    (84-own-signs)."""
+    for each takes and gives a number, a vector, a colour or a time, or one of the results the program itself writes for
+    the sign (84-own-signs); an argument of another type is wrong as soon as it is known, a number only at
+    once, for a literal nothing fixes becomes an Int at the end (NUM-08)."""
     head = node.items[0].text
     if not any(plain(seen(a, t)) for a in args):
         return typed()
-    if wrong_ones(args, node, t, takes):
+
+    def refused():
         t.give_up(*args)
         return ALWAYS.get(head, ANY)                      # TYPE-30
+    if wrong_ones(args, node, t, takes):
+        return refused()
     out = t.var(node.line, left=WAITS)
     t.facts.notes.setdefault('waits', []).append((args, out))
-    t.soon(lambda: t.becomes(typed(), out, node), lambda: not any(plain(seen(a, t)) for a in args))
+
+    def wrong_now():
+        return any(not numeric(seen(args[k], t)) for k in not_there(args, t, takes))
+    t.soon(lambda: t.becomes(refused() if wrong_now() and wrong_ones(args, node, t, takes) else typed(), out, node),
+           lambda: wrong_now() or not any(plain(seen(a, t)) for a in args))
 
     def result():
         got = seen(out, t)
@@ -214,7 +226,8 @@ def pair_type(head, a, b, node, t):
         return own
     if plain(A) or plain(B):
         if in_a_row(head, 0, A, 2, t) and in_a_row(head, 1, B, 2, t):
-            return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t), results=[own_result(sig, node, t) for sig in own_signatures(head, 2, t)])
+            return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t), lambda k, typ: in_a_row(head, k, typ, 2, t),
+                                [own_result(sig, node, t) for sig in own_signatures(head, 2, t)])
     elif from_library(A) or from_library(B):
         return in_table(head, a, b, node, t)
     if not all([t.expect(t.var(node.line, number=True), x, argument(node, k), head) for k, x in enumerate((a, b)) if not plain(seen(x, t))]):
@@ -265,6 +278,14 @@ Steht neben einem Typ, den nichts festlegt, einer, der in keiner Zeile der Tabel
 
 ```fuga finding=E-TYP-09@1
 (let [f (fn [y] (+ (Some 1) y))]
+  1)
+```
+
+Kennt er den Typ erst, wenn die Gebräuche eines Namens sich getroffen haben, meldet er es dann:
+
+```fuga finding=E-TYP-09@2
+(let [wahr (fn [] true)
+      f    (fn [y] (- y (wahr)))]
   1)
 ```
 
@@ -499,7 +520,7 @@ def eval_rgba(node, env, run):
 
 ![[LIB-31]]
 
-Auch an den Feldern von `p` zählt der Prüfer, ob die Komponenten reichen:
+Auch an den Feldern von `p` zählt der Prüfer, ob die Komponenten reichen; ein `IVec2` ist keine für `vec3`, ein `Vec2` keine für `ivec3`:
 
 ```fuga finding=E-AUFRUF-01@1 size=2x1
 (generate (rel 1.0) (fn [p] (let [v (vec3 p.uv)] v.x)))
@@ -509,11 +530,11 @@ Auch an den Feldern von `p` zählt der Prüfer, ob die Komponenten reichen:
 (generate (rel 1.0) (fn [p] (let [v (vec2 p 1.0)] v.y)))
 ```
 
-```fuga finding=E-AUFRUF-01@1 size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (let [v (vec3 p.px 0.5)] v.x)))
 ```
 
-```fuga finding=E-AUFRUF-01@1 size=2x1
+```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (let [v (ivec3 p.uv 1)] v.x)))
 ```
 
@@ -556,6 +577,14 @@ Es reicht, wenn eines der beiden Argumente kein Vektor ist, wie hier an `dot`:
 ![[LIB-42]]
 
 ![[LIB-43]]
+
+`sum` und `mean` nehmen dieselben Typen ([[COLL-71]]). Die Summe über eine leere Sammlung hat 0 in jeder Komponente ([[COLL-72]]), und `mean` teilt durch eine Zahl vom Typ der Komponenten ([[LIB-34]]):
+
+```python
+SUMMED.update({name: Color((0.0,) * 4) if name == 'Color' else Vector((SUMMED[part.name],) * n) for name, (part, n) in COMPONENTWISE.items()})
+INSIDE.update({Vector: components, Color: components})
+ADDED.extend(Con(name) for name in COMPONENTWISE)
+```
 
 ![[NR-101]]
 

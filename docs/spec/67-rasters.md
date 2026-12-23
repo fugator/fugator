@@ -7,6 +7,7 @@ needs:
   - "[[56-records]]"
   - "[[58-match]]"
   - "[[59-interfaces]]"
+  - "[[63-transitions]]"
   - "[[66-gpu]]"
 ---
 # Raster
@@ -160,6 +161,9 @@ class Vector:
 
     def __str__(self):
         return '(' + ' '.join(show_value(c) for c in self.components) + ')'
+
+
+KINDS[Vector] = lambda v: f"{'Vec' if {kind(x) for x in v.components} == {'Float'} else 'IVec'}{len(v.components)}"
 ```
 
 Ein Vektor gilt auch abseits einer Lage ([[73-library]]):
@@ -233,6 +237,7 @@ def size_source(node, facts):
     if is_name(node):
         e = bound_expression(node, facts)
         return None if e is None else size_source(e, facts)
+    node = as_read(node, facts)
     head = built_in(node, facts)
     args = node.items[1:] if is_call(node) else ()
     if head in ('rel', 'vox', 'pixels'):

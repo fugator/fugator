@@ -6,7 +6,7 @@ use super::cells::{Branch, Key};
 use super::{Task, Walk};
 use crate::column::{Column, Data};
 
-impl Walk<'_, '_, '_> {
+impl Walk<'_, '_> {
     /// Once the condition is computed, the bits of the branches are set, and which lanes enter
     /// one (ENTER-01, ENTER-04).
     pub(super) fn begin_if(

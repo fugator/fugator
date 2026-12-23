@@ -19,6 +19,13 @@ Der Satz aus E12, wörtlich ([[ADR-0058]], Z1.59); W03 ist der Fall des Warnungs
   (generate (rel 1.0) (fn [p] x)))
 ```
 
+Ebenso, wenn eine Kette sie anlegt ([[DEFOP-31]]):
+
+```fuga finding=W-KOSTEN-01@2
+(for-each [x [1.0 2.0]]
+  (|> (vox 2 1 1) (generate (fn [p] x)) (mean :else 0.0)))
+```
+
 `draw` legt ebenso eine Textur an ([[DRAW-22]], [[ADR-0094]]):
 
 ```fuga finding=W-KOSTEN-01@2 size=2x2
@@ -52,7 +59,7 @@ def texture_per_element(facts):
         for body in each_parts(node)[2]:
             todo = [body]
             while todo:
-                part = todo.pop()
+                part = as_read(todo.pop(), facts)
                 if isinstance(part, Seq):
                     todo += part.items
                     if is_call(part) and shows_raster(part, facts):

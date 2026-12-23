@@ -22,7 +22,7 @@ use crate::scope::{FN_FINDINGS, NAMES, Role, Scoped, Target};
 const MOST_VISITED: usize = 1 << 26;
 
 /// The reason to stop at more.
-pub(crate) const LARGE: &str = "more calls than the hints follow";
+const LARGE: &str = "more calls than the hints follow";
 
 /// The box of the model where the value of a `fn` goes another way to its calls (63-transitions).
 const FN_FLOW: &str = "fn-flow";

@@ -9,7 +9,6 @@
 use std::collections::{HashMap, HashSet};
 
 use super::Checker;
-use crate::port::Element;
 
 /// The type of an expression with a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -21,14 +20,6 @@ pub(super) enum Type {
     Keyword,
     /// The type of an expression before the last of a body (LET-12).
     Unit,
-    /// A point of show time (TIME-02).
-    ShowTime,
-    /// A span of show time (TIME-02).
-    Duration,
-    /// What tells one thing from another (ID-01).
-    Id,
-    /// The events of a port, of values of this type (PORT-05).
-    Events(Element),
     /// One made of others: this one of [`Types::shapes`].
     Made(usize),
     /// A type that is not known yet, or that another stands for: this one of [`Types::vars`].

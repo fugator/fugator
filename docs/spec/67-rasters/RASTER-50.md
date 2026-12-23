@@ -50,8 +50,9 @@ Auch ein Feld eines Records und ein Raster mit null Dimensionen:
   c.g)
 ```
 
-`sum` geht über Zahlen, nicht über Farben ([[RASTER-84]]):
+Ein Aggregat ([[RASTER-84]]) über Farben liest die Kanäle in 16 Bit, und auch die Farbe, die es gibt, hält sie in 16 Bit; die Summe über einen einzigen Texel ist er selbst:
 
-```fuga finding=E-TYP-09@1 size=1x1
-(sum (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 0.1 0.0))))
+```fuga clean value=gpu[0.037506103515625] size=1x1
+(let [c (sum (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 0.1 0.0))))]
+  c.g)
 ```

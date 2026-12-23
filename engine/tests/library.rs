@@ -83,7 +83,7 @@ fn triples(of: &'static [&'static str]) -> impl Iterator<Item = [&'static str; 3
 }
 
 /// LIB-11 to LIB-16: what the rules write for the comparisons and the bounds, over numbers of
-/// both types and times and in every order.
+/// both types and in every order.
 #[test]
 fn the_comparisons_and_bounds_are_what_their_rules_write() {
     for of in [INTS, FLOATS] {
@@ -100,22 +100,6 @@ fn the_comparisons_and_bounds_are_what_their_rules_write() {
                     ],
                 );
             }
-        }
-    }
-    // Times have an order, too (TIME-06).
-    for (a, b) in [("(seconds -1)", "tick-dt"), ("now", "(+ now tick-dt)")] {
-        for [a, b, c] in [[a, a, b], [a, b, a], [b, a, a], [b, a, b]] {
-            same(
-                &format!("a {a} b {b} c {c}"),
-                &[
-                    ("(> a b)", "(< b a)"),
-                    ("(<= a b)", "(or (< a b) (= a b))"),
-                    ("(>= a b)", "(or (< b a) (= a b))"),
-                    ("(- (min a b) c)", "(- (if (< b a) b a) c)"),
-                    ("(- (max a b) c)", "(- (if (< a b) b a) c)"),
-                    ("(- (clamp a b c) c)", "(- (min (max a b) c) c)"),
-                ],
-            );
         }
     }
     const FEW: &[&str] = &["-1.5", "-0.0", "0.0", "1.0", "2.5"];

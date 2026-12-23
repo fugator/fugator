@@ -119,6 +119,15 @@ Ebenso im `defop`: Ruft ein `fn` im Element-Körper `frisch` außerhalb seiner Z
   (f))
 ```
 
+Der bloße Name von `frisch` liest dort, wo er steht ([[FN-16]]); in einem eigenen Zweig des Startwerts ist das dasselbe Bit, und der Befund steht am Namen in Zeile 3:
+
+```fuga finding=E-REIN-05@3
+(defop frisch [] -> Bool (entered?))
+(let [a (prev a
+          (if true (let [g frisch] (g)) false))]
+  a)
+```
+
 Ein Operator, der nichts liest, gibt kein Bit, auch in einem eigenen Zweig eines Startwerts. Hier ruft der Startwert `doppelt` im ersten Zweig auf und ergibt 2:
 
 ```fuga clean value=2,2,2,2
@@ -146,7 +155,7 @@ def bit_of_call(defop, call, callee, facts):
 def bits_of_calls(defop, facts):
     """Calls in an own branch or element body of the defop of an operator that reads (entered?) at its call: (line, what)."""
     return [(call.line, f"{callee.items[1].text} liest (entered?) in einem {'eigenen Zweig' if branch_between(defop, call, facts) else 'Element-Körper'}")
-            for call, callee in operator_calls(facts) if bit_of_call(defop, call, callee, facts)]
+            for call, callee in calls_and_names(facts) if bit_of_call(defop, call, callee, facts)]
 
 
 @rule('DEFOP-18')

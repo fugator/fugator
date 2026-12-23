@@ -11,7 +11,7 @@ use super::literal::literal;
 use super::{Task, Walk};
 use crate::column::{Code, Column};
 use crate::read::Item;
-use crate::scope::{Role, Scoped};
+use crate::scope::Role;
 
 /// The number of the instance of the top level.
 pub(super) const TOP: usize = 0;
@@ -48,10 +48,6 @@ pub(super) struct Frame {
     branch: Option<Key>,
     /// The innermost `every-when` inside that context in whose body the call stands (ENTER-08).
     reader: Option<Key>,
-    /// The innermost `every-when` in whose body the call stands, for `tick-dt` (EVERY-07).
-    slower: Option<Key>,
-    /// The call that computes it, none for the top level.
-    call: Option<Key>,
 }
 
 impl Frame {
@@ -64,26 +60,7 @@ impl Frame {
             columns: vec![None; nodes],
             branch: None,
             reader: None,
-            slower: None,
-            call: None,
         }
-    }
-
-    pub(super) fn around(&self) -> Option<usize> {
-        self.around
-    }
-
-    pub(super) fn slower(&self) -> Option<Key> {
-        self.slower
-    }
-
-    pub(super) fn call(&self) -> Option<Key> {
-        self.call
-    }
-
-    /// Whether its code is that of a `fn`.
-    pub(super) fn is_fn(&self, scoped: &Scoped) -> bool {
-        matches!(scoped.roles[self.base], Role::Fn { .. })
     }
 
     pub(super) fn column(&self, node: usize) -> Option<&Column> {
@@ -102,10 +79,9 @@ pub(super) struct Callee {
     pub(super) around: Option<usize>,
     pub(super) branch: Option<Key>,
     pub(super) reader: Option<Key>,
-    pub(super) slower: Option<Key>,
 }
 
-impl Walk<'_, '_, '_> {
+impl Walk<'_, '_> {
     /// The instance whose code holds the node, as seen from `instance`: itself, or one around
     /// the `fn` it computes.
     pub(super) fn owner(&self, mut instance: usize, node: usize) -> usize {
@@ -116,23 +92,6 @@ impl Walk<'_, '_, '_> {
                 Some(around) if !inside => instance = around,
                 _ => return instance,
             }
-        }
-    }
-
-    /// The calls of operators that lead to this instance. A `fn` has no place of its own (FN-03):
-    /// what it computes stands where the `fn` does.
-    pub(super) fn calls_to(&self, mut instance: usize) -> Vec<usize> {
-        let mut calls = Vec::new();
-        loop {
-            let frame = &self.frames[&instance];
-            instance = match (frame.around, frame.call) {
-                (Some(around), _) => around,
-                (None, Some((caller, call))) => {
-                    calls.push(call);
-                    caller
-                }
-                (None, None) => return calls,
-            };
         }
     }
 
@@ -194,8 +153,6 @@ impl Walk<'_, '_, '_> {
             columns: vec![None; places],
             branch: of.branch,
             reader: of.reader,
-            slower: of.slower,
-            call: Some(at),
         };
         for (&arg, &param) in args.iter().zip(params) {
             let column = match self.tree.nodes()[arg].item {
@@ -216,30 +173,33 @@ impl Walk<'_, '_, '_> {
         Ok(())
     }
 
-    /// The body that the call at `at` computes, and its instance; none while the call has not
-    /// begun.
-    fn body_of(&self, at: Key) -> Option<(usize, &[usize])> {
+    /// The last expression of the body that the call at `at` computes, in its instance; none
+    /// while the call has not begun.
+    fn result_of(&self, at: Key) -> Option<Key> {
         let &callee = self.called.get(&at)?;
         let body = match &self.scoped.roles[self.frames[&callee].base] {
             Role::Fn { body, .. } => body,
             Role::Defop(defop) => &self.scoped.defops[*defop].body,
             _ => unreachable!("a call computes a body"),
         };
-        Some((callee, body))
+        Some((callee, *body.last().expect("a body has an expression")))
     }
 
     /// The body, once the call has begun.
     pub(super) fn needs_of_the_callee(&self, at: Key, active: &[bool]) -> Option<Vec<Task>> {
-        let (callee, body) = self.body_of(at)?;
-        Some(Task::each(callee, body.iter().copied(), active))
+        let active = active.to_vec();
+        Some(vec![Task {
+            at: self.result_of(at)?,
+            active,
+        }])
     }
 
     /// The value of the body in the instance of the call.
     pub(super) fn compute_called(&self, at: Key, active: Vec<bool>) -> Column {
-        let (callee, body) = self.body_of(at).expect("the call has begun");
+        let result = self.result_of(at).expect("the call has begun");
         Column {
             active,
-            ..self.value_of_body(callee, body).clone()
+            ..self.computed(result).clone()
         }
     }
 }

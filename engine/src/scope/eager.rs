@@ -55,9 +55,7 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
                 ..
             }
             | Role::EveryWhen { .. }
-            | Role::Pulse(_)
-            // An effect is a root of what is computed (EFFECT-08).
-            | Role::Send { .. } => usize::MAX,
+            | Role::Pulse(_) => usize::MAX,
             Role::Prev {
                 target: Target::Name(used),
                 ..

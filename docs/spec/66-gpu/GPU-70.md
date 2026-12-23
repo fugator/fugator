@@ -72,6 +72,14 @@ Auf oberster Ebene sind es zwei Typen, und ein Wert auf der GPU steht nicht nebe
 ## Modell
 
 ```python
+def run_places(node, t):
+    """Where what stands at this node computes: there, and a function where it is called or goes to (goes_to)."""
+    if not shown_fn(final_type(node, t)):
+        return [node.path]
+    found, elsewhere = goes_to(node, t.facts)
+    return [call for call, args in found] + elsewhere
+
+
 def two_types(t):
     """Where a (GpuValue T) met a T on the top level, that is a finding of the place (sides in 54-types)."""
     for node, text, code in t.sides:
@@ -79,7 +87,7 @@ def two_types(t):
         if given is not None:
             for call in calls_on_top(given, t.facts):
                 t.report('E-TYP-09', call.line, f'{text}; auf oberster Ebene braucht es dort -> (GpuValue …), oder readback im Körper holt den Wert auf die CPU')
-        elif on_top(node, t.facts):
+        elif any(on_top(node_at(t.facts, place), t.facts) for place in run_places(node, t)):
             node, code = t.blamed(node, code) if code != 'E-TYP-10' else (node, code)
             t.report(code, node.line, f'{text}; ein Wert der GPU kommt nur über readback auf die CPU')
 

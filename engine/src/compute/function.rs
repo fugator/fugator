@@ -5,11 +5,11 @@ use super::instances::Callee;
 use super::{LANES, Task, Walk};
 use crate::column::{Code, Column, Data, Function};
 
-impl Walk<'_, '_, '_> {
+impl Walk<'_, '_> {
     /// A function value: its code, and where it stands (FN-03, FN-04).
     pub(super) fn compute_function(
         &self,
-        (instance, id): Key,
+        instance: usize,
         code: Code,
         branch: Option<usize>,
         reader: Option<usize>,
@@ -21,7 +21,6 @@ impl Walk<'_, '_, '_> {
             instance,
             branch,
             reader,
-            slower: self.slower(instance, id),
         };
         Column::new(Data::Function(vec![of; LANES]), active)
     }
@@ -50,7 +49,6 @@ impl Walk<'_, '_, '_> {
             around: Some(of.instance),
             branch: of.branch,
             reader: of.reader,
-            slower: of.slower,
         };
         self.begin_instance(at, callee, args, active)?;
         Ok(true)

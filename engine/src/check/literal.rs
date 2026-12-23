@@ -3,7 +3,6 @@
 use super::types::{Number, Type};
 use super::{Checker, Given, Node, UNSEEN};
 use crate::Finding;
-use crate::effect::SIGNATURES;
 use crate::leaf::{self, Kind};
 use crate::read::Item;
 
@@ -55,7 +54,7 @@ impl Checker<'_, '_> {
             }
             Kind::Number => (Given::Typed(Type::Number(self.numbers.group(None))), None),
             Kind::NoNumber => {
-                // READ-20.
+                // READ-20: no declaration is among the parts the engine has.
                 self.findings.push(Finding {
                     code: "E-BLATT-01".to_string(),
                     line,
@@ -75,9 +74,6 @@ impl Checker<'_, '_> {
         for (id, text, group) in std::mem::take(&mut self.pointless) {
             if self.numbers.kind(group) == Some(Number::Float) {
                 self.floats[id] = true;
-                if !wrong && self.scoped.is_in_a_head(id) {
-                    self.open.get_or_insert(SIGNATURES);
-                }
                 // Beyond the finite numbers it is as a literal with a point (NUM-10).
                 if !text.parse::<f32>().is_ok_and(f32::is_finite) {
                     self.open.get_or_insert(LITERAL_BEYOND);
