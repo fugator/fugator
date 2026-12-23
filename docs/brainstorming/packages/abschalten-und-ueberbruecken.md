@@ -297,3 +297,7 @@ Eine Durchsicht mit frischem Kontext hat den Bau gegen die Sätze gehalten. Die 
 **Eine dritte Folge ohne Karte.** Der erste Eingang rechnet in jedem Tick, auch neben einem überbrückten Aufruf. Ein `readback` als Aufruf unterbricht einen Kreis, weil es seinen Wert erst später liest ([[GPU-49]]); in einem `bypass` steht der Wert daneben noch einmal ohne diese Verzögerung. Der Kreis ist dann einer im selben Tick, `E-KAUSAL-01`, auch mit `false`. Ein solches `readback` lässt sich nicht überbrücken.
 
 **Wo ein `bypass` nicht sein `let` und `if` ist.** kern 1.2 sagt: „Eine Umschreibung hat keine eigene Bedeutung; sie steht für Kernformen und Operatoren.“ S5, S6, S8, S9 und S10 geben `bypass` eine: für die Stelle und die Aufrufstelle, für die Zuordnung eines Swaps und für `(entered?)`. Für alles andere gilt der Satz weiter. Sonst zählt der Zweig, den ein `bypass` schreibt, wie der eines `if`, auch für die Warnung, auf die der Kasten `instances` wartet ([[DEFOP-04]]).
+
+## Nachtrag vom 23.12.2026, 12:58 UTC: Die Antwort auf Karte 3
+
+Johannes hat am 23.12.2026 um 12:55:23 UTC auf „Überbrücken, zweimal geklickt: Soll der Knoten danach genau laufen wie vorher?“ mit „A: Ja, genau wie vorher“ geantwortet. Damit gilt S9 in der Fassung des Nachtrags von 03:45 UTC. Der Satz selbst stand nicht auf der Karte; ihn entscheidet der Merge des Pull Requests, wie S1 bis S8 und S10. Gebaut war schon diese Antwort, am Modell ändert sich nichts.
