@@ -8,16 +8,17 @@
 //! So far the engine reads every program and computes those of values, calls of the eight
 //! operators and of the names of the library over single numbers and `Bool`, `let`, `do`, names,
 //! `if`, `prev`, `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, in part `defop`,
-//! `fn` and calls, also recursive ones, and `|>`, and islands with their ports, effects, Controls
-//! and triggers, times, ids and `random`: it checks them and computes `main` for each tick, beside
-//! it every island. A program that cannot be read gets `E-READ-01` where its line is sure, and
-//! every other stops at the first part of it that the engine cannot compute yet (`README.md` says
-//! in which order).
+//! `fn` and calls, also recursive ones, and `|>`, lists, pools on the CPU and `for-each`, and islands
+//! with their ports, effects, Controls and triggers, times, ids and `random`: it checks them and
+//! computes `main` for each tick, beside it every island. A program that cannot be read gets
+//! `E-READ-01` where its line is sure, and every other stops at the first part of it that the engine
+//! cannot compute yet (`README.md` says in which order).
 
 mod arithmetic;
 mod block;
 mod calls;
 mod check;
+mod collection;
 mod column;
 mod compute;
 mod effect;
@@ -160,6 +161,10 @@ pub enum Value {
     String(String),
     /// A keyword as it is written, with its `:` (READ-03).
     Keyword(String),
+    /// The elements of a list in their order (COLL-05).
+    List(Vec<Value>),
+    /// The places of a pool, each with its value or empty (COLL-14).
+    Pool(Vec<Option<Value>>),
     /// A value of a record of the program (REC-01).
     Record {
         /// The name of the record.

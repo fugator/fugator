@@ -83,7 +83,10 @@ impl Checker<'_, '_> {
             Maker::NewId | Maker::IdOf | Maker::EventId => {
                 self.open.get_or_insert(LIBRARY);
             }
-            Maker::Random | Maker::Hash | Maker::HashFloat => self.fault("E-TYP-09", line),
+            Maker::Random | Maker::Hash | Maker::HashFloat => {
+                self.no_collection(&[of]);
+                self.fault("E-TYP-09", line);
+            }
         }
     }
 }

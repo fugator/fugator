@@ -47,6 +47,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             branch: Some(branch),
             reader: None,
             through: Some(branch),
+            rests: true,
             ..context
         };
         self.steps.push(Step::Enter(branch, inside));

@@ -7,7 +7,7 @@ use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN}
 use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::read::Item;
-use crate::scope::Declared;
+use crate::scope::{COLLECTION_FINDINGS, Declared};
 use crate::time::{Moment, OPEN_TIME, Timed};
 
 impl Type {
@@ -108,6 +108,8 @@ impl Checker<'_, '_> {
             return Given::Spoiled(result);
         }
         if wrong {
+            let known: Vec<Type> = known.iter().flatten().copied().collect();
+            self.no_collection(&known);
             self.fault("E-TYP-09", line);
             return Given::Spoiled(result);
         }
@@ -139,6 +141,14 @@ impl Checker<'_, '_> {
         self.timed(timed, line, &args)
     }
 
+    /// Stops where one of these arguments that do not fit is a collection: COLL-03 says `E-TYP-06`,
+    /// and the model `E-TYP-09`.
+    pub(super) fn no_collection(&mut self, args: &[Type]) {
+        if args.iter().any(|&t| self.types.is_collection(t)) {
+            self.unstated(COLLECTION_FINDINGS);
+        }
+    }
+
     /// `+ - * /` over arguments of which one is a time, from the left (TIME-05, LIB-04).
     pub(super) fn over_times(&mut self, op: Op, line: u32, args: &[Type]) -> Given {
         let of: Vec<Option<Type>> = args.iter().copied().map(Some).collect();
@@ -150,6 +160,7 @@ impl Checker<'_, '_> {
                 Given::Typed(result.expect("every argument has a type"))
             }
             Err(among) => {
+                self.no_collection(args);
                 self.fault("E-TYP-09", line);
                 // Whether a pair before the first time has a finding of its own, no rule says.
                 if among {

@@ -20,7 +20,7 @@ impl Walk<'_, '_, '_> {
     ) -> Column {
         let fields = values.iter().map(|&(_, value)| self.data(instance, value));
         let names = &self.scoped.types[of].names;
-        Column::new(Data::record(names, fields.collect()), active)
+        Column::new(Data::record(names, fields.collect(), active.len()), active)
     }
 
     /// A case with its payload (ENUM-05).

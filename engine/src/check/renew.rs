@@ -61,12 +61,9 @@ impl Checker<'_, '_> {
         node.bare = false;
         node.chosen = node.named;
         node.renewed = true;
-        if let Given::Typed(of) = node.given {
-            // How many findings an `every` and its forms give where its body is a function, no
-            // rule says beyond one.
-            let code = "E-FUNKTION-01";
-            self.later.push(Later::NoFunction { of, code, line });
-        }
+        // How many findings an `every` and its forms give where its body is a function, no rule says
+        // beyond one.
+        self.no_function(node.given, "E-FUNKTION-01", line);
         node
     }
 
@@ -79,8 +76,9 @@ impl Checker<'_, '_> {
                 self.unify(t, Type::Bool);
             }
             Given::Typed(of @ Type::Var(_)) => self.later.push(Later::Reset { of }),
-            Given::Typed(_) if every => {
-                self.fault("E-TYP-09", line);
+            Given::Typed(t) if every => {
+                let code = self.element_code(t);
+                self.fault(code, line);
                 if !same_line {
                     self.unstated(RENEWED);
                 }

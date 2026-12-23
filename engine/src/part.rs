@@ -4,10 +4,10 @@
 //! The engine meets parts in the order of reading (`scope/`): the first node of the tree whose
 //! part it lacks names the reason. The parts it has are the leaves that are values, the calls of
 //! the eight operators, `let`, `do`, the names they bind, `if`, `prev`, `reset-when`,
-//! `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls, `|>`,
-//! `defrecord`, `defenum`, `with`, `match`, `definterface`, `instance` and `derive`, `send`,
-//! `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, the names of time, and ids,
-//! `hash` and `random`.
+//! `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls, `|>`, lists,
+//! pools on the CPU, the operations over collections and `for-each`, `defrecord`, `defenum`, `with`,
+//! `match`, `definterface`, `instance` and `derive`, `send`, `(nothing)`, `when`, `defisland`,
+//! `port`, Controls and triggers, the names of time, and ids, `hash` and `random`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -21,7 +21,6 @@ pub(crate) const HOLES: &str = "holes";
 /// `prev` with more than its expression and start value: a rewrite (box `rewrites` of
 /// `40-state`).
 pub(crate) const REWRITES: &str = "rewrites";
-pub(crate) const COLLECTIONS: &str = "collections";
 const STORED: &str = "stored";
 /// A block with lines `;; ===`: versions of a program and their runs (ADR-0076).
 pub(crate) const VERSIONS: &str = "versions";
@@ -38,23 +37,25 @@ pub(crate) const LIBRARY: &str = "library";
 /// what stands around it (ADR-0010), which the engine does not do yet.
 pub(crate) const UNKNOWN: &str = "unknown name";
 
+/// The reason to stop where the model gives something that a rule excludes.
+pub(crate) const FAULT: &str = "fault of the model";
+
 /// The part a name brings that no `let` binds, at the head of a call or as a value.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "for-each" => "for-each",
         "xfade" | "lerp" | "retain" => "transitions",
-        "list" | "range" | "bounded" | "pool" | "count" | "append" | "filter" | "iterate"
-        | "fold" | "iterate-until" | "iterate-all" | "any" | "all" | "sum" | "mean" | "min-of"
-        | "max-of" => COLLECTIONS,
         "Stored" | "stored" | "Save" => STORED,
         "readback" => "gpu",
         "generate" | "size-of" | "rel" | "vox" | "select" | "texel" | "sample" => "rasters",
         "Keep" | "Moved" => "swap",
         "module" | "use" => MODULES,
         // A core form, or a name of the library, without a call: no value the rules give.
-        "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" | "fn" | "defop"
-        | "definterface" | "instance" | "derive" | "with" | "match" | "|>" | "send" | "emit"
-        | "nothing" | "when" | "output" | "defisland" | "port" | "control" | "fired?" => LIBRARY,
+        "for-each" | "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" | "fn"
+        | "defop" | "|>" | "list" | "range" | "bounded" | "pool" | "count" | "append"
+        | "filter" | "iterate" | "fold" | "iterate-until" | "iterate-all" | "any" | "all"
+        | "sum" | "mean" | "min-of" | "max-of" | "definterface" | "instance" | "derive"
+        | "with" | "match" | "send" | "emit" | "nothing" | "when" | "output" | "defisland"
+        | "port" | "control" | "fired?" => LIBRARY,
         // A declaration that does not stand on the top level.
         "Control" | "Trigger" | "Pen" => LIBRARY,
         "or" | "and" | ">" | ">=" | "<=" | "min" | "max" | "clamp" | "abs" | "fract" | "round"

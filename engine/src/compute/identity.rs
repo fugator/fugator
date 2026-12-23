@@ -1,7 +1,7 @@
 //! `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`), lane by lane.
 
+use super::Walk;
 use super::cells::Key;
-use super::{LANES, Walk};
 use crate::Value;
 use crate::column::{Column, Data};
 use crate::identity::{Hash, Id, Maker};
@@ -12,22 +12,22 @@ const CALL_SITES: &str = "call-sites";
 
 impl Walk<'_, '_, '_> {
     /// The call site of a call (RAND-02): the text of its own place, behind those of the calls of
-    /// the operators it stands in. A `fn` makes something of its place where it stands (FN-20).
+    /// the operators it stands in. A `fn` makes something of its place where it stands (FN-20), and
+    /// an element of a `for-each` is no part of it.
     fn call_site(&self, (instance, id): Key) -> Result<String, &'static str> {
         let sites = self.scoped.sites.as_ref().map_err(|&reason| reason)?;
         let mut parts = vec![sites.get(&id).ok_or(CALL_SITES)?.as_str()];
         let mut at = instance;
         loop {
             let frame = &self.frames[&at];
-            if let Some(around) = frame.around().filter(|_| frame.is_fn(self.scoped)) {
-                at = around;
-                continue;
-            }
-            let Some((caller, call)) = frame.call() else {
-                break;
+            at = match (frame.call(), frame.around()) {
+                (Some((caller, call)), _) => {
+                    parts.push(sites.get(&call).ok_or(CALL_SITES)?);
+                    caller
+                }
+                (None, Some(&(around, _))) => around,
+                (None, None) => break,
             };
-            parts.push(sites.get(&call).ok_or(CALL_SITES)?);
-            at = caller;
         }
         parts.reverse();
         Ok(parts.concat())
@@ -66,7 +66,7 @@ impl Walk<'_, '_, '_> {
             Maker::Random => {
                 let mut site = Hash::default();
                 site.text(&self.call_site(at)?);
-                let lanes = (0..LANES).map(|lane| {
+                Data::Float(each(&active, |lane| {
                     let mut hash = Hash::default();
                     // The seed of every island is 0 (RAND-03, RAND-04).
                     for word in [0, site.bits(), tick as u32, (tick >> 32) as u32] {
@@ -74,23 +74,31 @@ impl Walk<'_, '_, '_> {
                     }
                     mix(&mut hash, lane);
                     hash.float()
-                });
-                Data::Float(lanes.collect())
+                }))
             }
             Maker::NewId => {
                 let site = self.call_site(at)?;
                 let made = || Some((site.clone(), tick));
-                Data::Id(
-                    (0..LANES)
-                        .map(|lane| Id::new(made(), values(lane)))
-                        .collect(),
-                )
+                Data::Id(each(&active, |lane| Id::new(made(), values(lane))))
             }
-            Maker::IdOf => Data::Id((0..LANES).map(|lane| Id::new(None, values(lane))).collect()),
-            Maker::Hash => Data::Int((0..LANES).map(|lane| mixed(lane).int()).collect()),
-            Maker::HashFloat => Data::Float((0..LANES).map(|lane| mixed(lane).float()).collect()),
+            Maker::IdOf => Data::Id(each(&active, |lane| Id::new(None, values(lane)))),
+            Maker::Hash => Data::Int(each(&active, |lane| mixed(lane).int())),
+            Maker::HashFloat => Data::Float(each(&active, |lane| mixed(lane).float())),
             Maker::EventId => unreachable!("the checker stops at it"),
         };
         Ok(Column::new(data, active))
     }
+}
+
+/// One value for each lane; a lane that does not compute has that of one that does.
+fn each<T: Clone>(active: &[bool], value: impl Fn(usize) -> T) -> Vec<T> {
+    let first = active.iter().position(|&a| a).expect("a lane computes");
+    let any = value(first);
+    let lanes = active.iter().enumerate();
+    lanes
+        .map(|(lane, &a)| match a && lane != first {
+            true => value(lane),
+            false => any.clone(),
+        })
+        .collect()
 }

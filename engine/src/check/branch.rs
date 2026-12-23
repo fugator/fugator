@@ -1,9 +1,10 @@
 //! `if` (`35-if`): its two branches have one type (IF-01, TYPE-04), its condition is a `Bool`
 //! (IF-04), and it gives no function (FN-29).
 
-use super::later::Later;
+use super::collections::Side;
 use super::types::Type;
 use super::{Checker, FINDINGS_ON_PREV_AND_IF, Given, NUMBER_OF_FINDINGS, Node, span, within};
+use crate::scope::COLLECTION_FINDINGS;
 
 impl Checker<'_, '_> {
     /// An `if`: the condition and the two branches, in this order.
@@ -17,10 +18,7 @@ impl Checker<'_, '_> {
             self.unstated(NUMBER_OF_FINDINGS);
         }
         let given = self.condition(line, c, a, b, same_line);
-        if let Given::Typed(of) = given {
-            let code = "E-FUNKTION-01";
-            self.later.push(Later::NoFunction { of, code, line });
-        }
+        self.no_function(given, "E-FUNKTION-01", line);
         let named = a.named || b.named;
         Node {
             given,
@@ -56,7 +54,14 @@ impl Checker<'_, '_> {
             Given::Typed(t @ Type::Var(_)) => {
                 self.unify(t, Type::Bool);
             }
-            Given::Typed(_) => self.fault("E-TYP-09", line),
+            Given::Typed(t) => {
+                let code = self.element_code(t);
+                self.fault(code, line);
+                // As where the two meet otherwise (`meet`).
+                if code != "E-TYP-09" && c.applied {
+                    self.unstated(COLLECTION_FINDINGS);
+                }
+            }
             _ => {
                 self.passed_over = true;
                 if c.given.any_type().is_some_and(|t| t != Type::Bool) {
@@ -79,6 +84,14 @@ impl Checker<'_, '_> {
                         self.join(line, g, h, a.anchor.is_some() && b.anchor.is_some())
                     }
                     (x, y) if x == y => true,
+                    // Two collections (COLL-05), or one beside an element: which of the two is
+                    // expected, no rule says.
+                    (x, y)
+                        if self.types.is_collection(x)
+                            || self.types.is_collection(y) && !self.types.is_function(x) =>
+                    {
+                        self.meet(line, Side::of(x, a).unordered(), Side::of(y, b))
+                    }
                     (Type::Var(_), _) | (_, Type::Var(_)) | (Type::Made(_), Type::Made(_))
                         if self.unify(x, y) =>
                     {
@@ -110,6 +123,12 @@ impl Checker<'_, '_> {
                 let functions = function(x.any_type()) || function(y.any_type());
                 if functions || !self.alike(x.any_type(), y.any_type()) {
                     self.unstated(NUMBER_OF_FINDINGS);
+                }
+                // An empty list beside a list with a finding needs no type of its own.
+                for t in [x, y].into_iter().filter_map(Given::any_type) {
+                    if self.types.is_collection(t) {
+                        self.types.give_up(t);
+                    }
                 }
                 Given::Spoiled(x.any_type().or(y.any_type()))
             }

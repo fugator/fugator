@@ -2,6 +2,7 @@
 //! them, and how `hash` mixes its arguments.
 
 use std::fmt;
+use std::hash::Hasher;
 use std::sync::Arc;
 
 use crate::Value;
@@ -78,6 +79,15 @@ struct Parts {
     from: Vec<Value>,
 }
 
+/// No number in it is a NaN (NUM-02), so each `Id` is equal to itself.
+impl Eq for Id {}
+
+impl std::hash::Hash for Id {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&(&self.0.made, self.0.from.len()), state);
+    }
+}
+
 impl Id {
     pub(crate) fn new(made: Option<(String, u64)>, from: Vec<Value>) -> Id {
         Id(Arc::new(Parts { made, from }))
@@ -130,6 +140,8 @@ impl Hash {
             Value::Unit
             | Value::Id(_)
             | Value::Events(_)
+            | Value::List(_)
+            | Value::Pool(_)
             | Value::Record { .. }
             | Value::Case { .. } => {
                 unreachable!("the checker passes only types that hash mixes")
