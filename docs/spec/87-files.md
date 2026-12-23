@@ -209,13 +209,17 @@ def reading_a_source(before):
     def scan_read_of_a_source(node, scope, owner, facts):
         head, (args, options) = node.items[0].text, call_parts(node) or (node.items[1:], None)
         named = bool(args) and is_name(args[0])
+        kind = kind_of(args[0].text, facts) if named else None
+        well = named and options is not None and reads_well(head, kind, args, options)
         if before is not None and (not named or resolve(args[0], scope, owner).binding is not None
-                                   or head == 'count' and kind_of(args[0].text, facts) is None):
+                                   or head == 'count' and kind is None):
             before(node, scope, owner, facts)
             return
-        if not named or options is None or not reads_well(head, kind_of(args[0].text, facts), args, options):
+        if not well and head == 'count':
+            facts.note('miscounted', node)                # one argument, as with a list (DEFOP-34)
+            return
+        if not well:
             leave_open(facts, 'signatures', f'{text_of(node)} in Zeile {node.line}')
-            facts.note('unread', node)
             return
         facts.note('file-reads', node)
         for x in (*args[1:], *options.values()):
@@ -310,8 +314,11 @@ def typed_read(gives, before=None):
     """The typer of a form that reads a source: gives(node, typing) is the type of what it gives; before: the typer of
     the form where it reads none."""
     def type_read(node, t):
+        if node in t.facts.notes.get('miscounted', []):
+            t.report('E-AUFRUF-01', node.line, 'count nimmt ein Argument')
+            return INT
         if not reads_a_source(node, t.facts):
-            return ANY if before is None or node in t.facts.notes.get('unread', []) else before(node, t)
+            return ANY if before is None else before(node, t)
         args, options = call_parts(node)
         name, kind = source_and_kind(node, t.facts)
         if kind not in GIVES[node.items[0].text]:                                             # FILE-76
@@ -352,7 +359,9 @@ def behind_option(word, node, got, t):
 (audio film (seconds 1.0) (seconds 2.0))
 ```
 
-```fuga clean open=signatures
+`count` nimmt genau ein Argument, eine Liste wie einen Ordner ([[DEFOP-34]]):
+
+```fuga finding=E-AUFRUF-01@2
 (Images bilder :folder "fotos/" :watch true)
 (count bilder 1)
 ```

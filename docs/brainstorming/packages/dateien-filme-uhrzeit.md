@@ -724,7 +724,7 @@ Um 12:55:56 UTC am 23.12.2026 hast du auf „Soll ich ‚Dateien, Filme und Uhrz
 
 **Wo die Sätze liegen.** Satz Nn ist die Regel `FILE-n` in `87-files`, N93 bis N112 sind [[TIME-21]] bis [[TIME-40]], N113 ist [[DEVICE-96]], N114 bis N120 sind [[TIME-41]] bis [[TIME-47]], N121 ist [[FILE-93]], N122 [[TIME-48]], N123 [[FILE-94]] und N124 [[FILE-95]].
 
-## Nachtrag 3, 23.12.2026, 15:05 UTC: die Durchsicht des Baus
+## Nachtrag 3, 23.12.2026, 14:43 UTC: die Durchsicht des Baus
 
 Eine Prüfung mit frischem Blick hat am 23.12.2026 den ganzen Bau gelesen (Stand 227beb55) und 21 Einwände erhoben, 10 davon zwingend. Sie sind eingearbeitet. Aus zweien sind Sätze geworden; keiner hat eine Karte, dein Merge entscheidet sie.
 
