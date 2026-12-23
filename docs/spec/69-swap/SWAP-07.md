@@ -44,6 +44,18 @@ Der Körper eines `for-each` ist ein eigener Körper ([[69-swap]]): Ein Name, de
   (if (< t 100) (let [a (+ (prev a 0) 1)] (* 10 a)) 0))
 ```
 
+Ebenso zählt der Name nicht mit, den das `for-each` an jedes Element bindet:
+
+```fuga clean value=1,2,3,40,50,60
+(let [t  (+ (prev t 0) 1)
+      xs (for-each [a [1]] a)]
+  (let [a (+ (prev a 0) 1)] a))
+;; === swap 3
+(let [t  (+ (prev t 0) 1)
+      xs (for-each [a [1]] a)]
+  (if (< t 100) (let [a (+ (prev a 0) 1)] (* 10 a)) 0))
+```
+
 Der Name, den ein `for-each` an jedes Element bindet, hat seine Stelle im Körper des Elements, auch wenn das `for-each` in Fassung B an anderer Stelle steht. Liest ein `prev` ihn, behält jedes Element diese Zelle:
 
 ```fuga clean value=[1|2],[2|4],[2|4],[2|4]

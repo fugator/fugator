@@ -110,6 +110,11 @@ def branch_label(node, i):
     return ()
 
 
+def site(cell):
+    """Where a cell lies in the program as it is written: that of an element at its for-each."""
+    return tuple(k for k in written(cell[0]) if not isinstance(k, tuple))
+
+
 def cell_place(b, facts):
     """Where the cell of a name lies: at the form that binds it, that of an input at the name of its island (61-ports)."""
     return b.place + (1,) if any(b is i for i, e in facts.notes.get('inputs', [])) else b.place
@@ -125,7 +130,7 @@ class Body:
             self.at.setdefault(side.place(s.node), s)
         for b in side.facts.bindings:
             s = self.at.get(cell_place(b, side.facts))
-            if s:
+            if s and head_of(s.node) != 'for-each':      # the name of an element lies in the body of the element (SWAP-07)
                 self.names.setdefault(stelle(s.labels, s.bound, b.name), []).append(s.node.path)
 
 
@@ -201,12 +206,14 @@ def frame(place, p):
 
 ## Zellen in einem zugeordneten Körper
 
-`moved` gibt einer Zelle von A die Zelle von B, die sie übernimmt, oder nichts, und prüft, ob beide denselben Typ haben ([[SWAP-11]]). `follows` findet sie. Eine Zelle, die ein Name ist, folgt ihrer Stelle ([[SWAP-08]], [[SWAP-10]]); die Zelle einer Form, die der ganze Wert einer Bindung ist, folgt der Bindung ([[SWAP-18]]). Was die Stelle danach nicht unterscheidet, ordnet `twins` ([[SWAP-19]]): zwei Formen, die denselben Namen binden, zwei Formen ohne eigenen Namen, zwei Zweige; ein Zweig und was in einer solchen Form steht, geht mit ihr ([[SWAP-20]]), und das Bit eines Zweigs folgt dem Zweig ([[ENTER-13]]). Das Bit der obersten Ebene oder eines Elements folgt seinem Kontext, und was ein `every-when` sich über seinen Kontext merkt, ebenso.
+`moved` gibt einer Zelle von A die Zelle von B, die sie übernimmt, oder nichts, und prüft, ob beide denselben Typ haben ([[SWAP-11]]). Nichts gibt es auch, wo ein `prev` die Zelle eines Namens las und in B keines den Namen an dieser Stelle liest: Dort ist er keine Zelle ([[SWAP-12]]). `follows` findet sie. Eine Zelle, die ein Name ist, folgt ihrer Stelle ([[SWAP-08]], [[SWAP-10]]); die Zelle einer Form, die der ganze Wert einer Bindung ist, folgt der Bindung ([[SWAP-18]]). Was die Stelle danach nicht unterscheidet, ordnet `twins` ([[SWAP-19]]): zwei Formen, die denselben Namen binden, zwei Formen ohne eigenen Namen, zwei Zweige; ein Zweig und was in einer solchen Form steht, geht mit ihr ([[SWAP-20]]), und das Bit eines Zweigs folgt dem Zweig ([[ENTER-13]]). Das Bit der obersten Ebene oder eines Elements folgt seinem Kontext, und was ein `every-when` sich über seinen Kontext merkt, ebenso.
 
 ```python
 def moved(cell, top):
     """The cell in B that takes over a cell of A in an island, with a type that fits; None where B has none."""
     there = follows(cell, top)
+    if there and read_by_prev(cell, top.a) and not read_by_prev(there, top.b):
+        return None                                      # there no form binds the name, or no prev reads it (SWAP-12)
     if there:
         type_stays(top, cell, there)
     return there
@@ -261,7 +268,7 @@ def partner(s, name, p):
 def cell_type(cell, side):
     """The type of what a cell holds: that of the form where the cell has no name, for the weights behind :time that of
     what the xfade looks at, else that of the name; None for a bit."""
-    place, name = written(cell[0]), cell[1]
+    place, name = site(cell), cell[1]
     if name == ':time':
         return side.types[side.nodes[place].items[1].path]
     if name is None or name == head_of(side.nodes.get(place)) == 'retain':
@@ -326,10 +333,9 @@ def body_of(trees, name):
 
 def on_gpu(cells, side):
     """A swap does not take over a value on the GPU yet (box gpu-state)."""
-    for (place, name), value in cells.items():
+    for cell, value in cells.items():
         if isinstance(value, Raster):
-            at = tuple(k for k in written(place) if not isinstance(k, tuple))     # the cell of an element: its for-each
-            raise Unspecified('gpu-state', f'die Zelle in Zeile {side.nodes[at].line} hält einen Wert auf der GPU')
+            raise Unspecified('gpu-state', f'die Zelle in Zeile {side.nodes[site(cell)].line} hält einen Wert auf der GPU')
 
 
 def called(places, facts):
@@ -440,12 +446,22 @@ Ein Wert auf der GPU in einer Zelle hält am Kasten `gpu-state` an:
   s)
 ```
 
-Ebenso die Zelle eines Elements, das ein `for-each` über einer Liste von Rastern hält:
+Ebenso eine Zelle im Körper eines Elements; dass jedes Element eine eigene Textur hält, meldet der Prüfer ([[GPU-68]]):
 
-```fuga clean open=gpu-state size=2x2 ticks=4
+```fuga finding=W-KOSTEN-01@2,W-KOSTEN-01@5 open=gpu-state size=2x2 ticks=4
+(for-each [x [1.0]]
+  (let [s (+ (prev s (generate (rel 1.0) (fn [p] 0.0))) x)] s))
+;; === swap 2
+(for-each [x [1.0]]
+  (let [s (+ (prev s (generate (rel 1.0) (fn [p] 0.0))) x)] s))
+```
+
+Ein Name, den kein `prev` liest, ist keine Zelle ([[SWAP-12]]), auch wenn sein Wert ein Raster ist, wie hier der eines Elements; jeder Tick rechnet es neu:
+
+```fuga clean size=2x2 value=[2x2[1.0;1.0|1.0;1.0]],[2x2[1.0;1.0|1.0;1.0]],[2x2[2.0;2.0|2.0;2.0]]
 (for-each [r [(generate (rel 1.0) (fn [p] 1.0))]] r)
 ;; === swap 2
-(for-each [r [(generate (rel 1.0) (fn [p] 1.0))]] r)
+(for-each [r [(generate (rel 1.0) (fn [p] 2.0))]] r)
 ```
 
 ## Was ein Swap ändert

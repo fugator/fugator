@@ -33,12 +33,92 @@ Eine Bindung, deren Wert kein `prev` liest, ist keine Zelle: Getauscht werden nu
   y)
 ```
 
+Umgekehrt geht eine Zelle auch dort verloren, wo ihre Bindung bleibt, aber kein `prev` mehr sie liest: `takt` ist in Fassung B keine Zelle, die den Stand übernehmen könnte. Ohne `confirm` läuft Fassung A weiter:
+
+```fuga clean value=1,2,3,4,5,6
+(let [takt (+ (prev takt 0) 1)]
+  takt)
+;; === swap 4
+(let [takt 7]
+  (* 100 takt))
+```
+
+```fuga clean value=1,2,3,4,700,700
+(let [takt (+ (prev takt 0) 1)]
+  takt)
+;; === swap 4 confirm
+(let [takt 7]
+  (* 100 takt))
+```
+
+Ebenso im Körper eines Elements:
+
+```fuga clean value=[1|2],[2|4],[3|6],[4|8],[5|10],[6|12]
+(for-each [x [1 2]] (let [k (+ (prev k 0) x)] k))
+;; === swap 3
+(for-each [x [1 2]] (let [k (* 5 x)] k))
+```
+
+Auch der Name, den ein `for-each` an jedes Element bindet, ist eine Zelle, wo ein `prev` ihn liest ([[EACH-13]]). Heißt er in Fassung B anders, ist sie verloren wie die jeder anderen umbenannten Bindung:
+
+```fuga clean value=[10|20],[11|22],[11|22],[11|22],[11|22],[11|22]
+(for-each [x [1 2]] (+ (* 10 x) (prev x 0)))
+;; === swap 3
+(for-each [y [1 2]] (+ (* 10 y) (prev y 0)))
+```
+
+```fuga clean value=[10|20],[11|22],[11|22],[10|20],[11|22],[11|22]
+(for-each [x [1 2]] (+ (* 10 x) (prev x 0)))
+;; === swap 3 confirm
+(for-each [y [1 2]] (+ (* 10 y) (prev y 0)))
+```
+
+Liest ihn kein `prev`, darf er anders heißen:
+
+```fuga clean value=[1|2],[1|2],[1|2],[10|20],[10|20],[10|20]
+(for-each [x [1 2]] x)
+;; === swap 3
+(for-each [y [1 2]] (* 10 y))
+```
+
+Ein Eingang einer Island ist eine Bindung wie jede andere ([[PORT-02]]). Liest ihn ein `prev`, hält er eine Zelle, und ohne `prev` in Fassung B ist sie verloren; `b` rechnet weiter wie vorher:
+
+```fuga clean value=0,0,1,3,5,7
+(defisland a :tick 60 :out [(n Int :init 0)] (let [t (+ (prev t 0) 1)] (send t -> n)))
+(defisland b :tick 60 :in [(n Int :from a)] :out [(m Int :init 0)] (send (+ n (prev n 0)) -> m))
+(port b m)
+;; === swap 3
+(defisland a :tick 60 :out [(n Int :init 0)] (let [t (+ (prev t 0) 1)] (send t -> n)))
+(defisland b :tick 60 :in [(n Int :from a)] :out [(m Int :init 0)] (send (* 100 n) -> m))
+(port b m)
+```
+
+Liest ihn keines, darf der Eingang wegfallen:
+
+```fuga clean value=0,0,1,2,7,7
+(defisland a :tick 60 :out [(n Int :init 0)] (let [t (+ (prev t 0) 1)] (send t -> n)))
+(defisland b :tick 60 :in [(n Int :from a)] :out [(m Int :init 0)] (send n -> m))
+(port b m)
+;; === swap 3
+(defisland a :tick 60 :out [(n Int :init 0)] (let [t (+ (prev t 0) 1)] (send t -> n)))
+(defisland b :tick 60 :out [(m Int :init 0)] (send 7 -> m))
+(port b m)
+```
+
 ## Modell
 
 ```python
+def names_cell(cell, bindings, side):
+    """Is it the cell of a name that one of these bindings binds?"""
+    return (site(cell), cell[1]) in {(cell_place(b, side.facts), b.name) for b in bindings}
+
+
+def read_by_prev(cell, side):
+    """Is it the cell of a name that a prev reads (cell_of in PREV-02)?"""
+    return names_cell(cell, [p.target.binding for p in side.facts.notes.get('prevs', []) if p.target and p.target.binding], side)
+
+
 def computed_anew(cell, side):
     """Is it no cell that a swap takes over, but a name that a form binds and no prev reads, computed anew in each tick?"""
-    place, name = cell
-    read = {(u.binding.place, u.binding.name) for u in [n.target for n in side.facts.notes.get('prevs', [])] if u and u.binding}
-    return (written(place), name) in {(b.place, b.name) for b in side.facts.bindings} - read
+    return names_cell(cell, side.facts.bindings, side) and not read_by_prev(cell, side)
 ```
