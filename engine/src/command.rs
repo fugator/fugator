@@ -2,9 +2,12 @@
 //! or an editor (ADR-0120 sentence 4). A command takes data and answers with data.
 
 use std::ops::ControlFlow;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 use crate::json::Json;
 use crate::picture::Picture;
+use crate::play::{self, Host, begins_at};
 use crate::project::Project;
 use crate::shown::shortened_value;
 use crate::{Finding, Outcome, Program, Recording, Size, Tick, Value, run_each};
@@ -75,32 +78,21 @@ pub fn rehearse(
     let recording = Recording::of_block(&project.program().text, rehearsal.ticks);
     let mut ticks = Vec::new();
     let mut failed = None;
-    let outcome = run_each(
-        &program,
-        &recording,
-        None,
-        &mut |Tick { value, effects }| {
-            let mut picture = None;
-            if let Some(keep) = &mut keep
-                && let Some(taken) = value.as_ref().and_then(Picture::of)
-            {
-                match keep(ticks.len() + 1, taken) {
-                    Ok(place) => picture = Some(place),
-                    Err(problem) => {
-                        failed = Some(problem);
-                        return ControlFlow::Break(());
-                    }
-                }
-            }
-            let effects = effects.into_iter();
-            ticks.push(Shown {
-                value: value.as_ref().map(show),
-                effects: effects.map(|of| (show(&of.value), of.target)).collect(),
-                picture,
-            });
+    let outcome = run_each(&program, &recording, None, &mut |tick| match shown(
+        ticks.len() + 1,
+        tick,
+        show,
+        &mut keep,
+    ) {
+        Ok(tick) => {
+            ticks.push(tick);
             ControlFlow::Continue(())
-        },
-    );
+        }
+        Err(problem) => {
+            failed = Some(problem);
+            ControlFlow::Break(())
+        }
+    });
     if let Some(problem) = failed {
         return Err(problem);
     }
@@ -108,6 +100,35 @@ pub fn rehearse(
         Outcome::Error { findings } | Outcome::Values { findings, .. } => (findings, None),
         Outcome::Stop { reason, findings } => (findings, Some(reason)),
     };
+    Ok(Answer {
+        findings: placed(project, &findings),
+        ticks,
+        stops,
+    })
+}
+
+/// What a tick gives, as text, with its picture kept.
+fn shown(
+    number: usize,
+    tick: Tick,
+    show: fn(&Value) -> String,
+    keep: &mut Option<Keep<'_>>,
+) -> Result<Shown, String> {
+    let Tick { value, effects } = tick;
+    let picture = match (keep, value.as_ref().and_then(Picture::of)) {
+        (Some(keep), Some(picture)) => Some(keep(number, picture)?),
+        _ => None,
+    };
+    let effects = effects.into_iter();
+    Ok(Shown {
+        value: value.as_ref().map(show),
+        effects: effects.map(|of| (show(&of.value), of.target)).collect(),
+        picture,
+    })
+}
+
+/// Each finding in its file.
+fn placed(project: &Project, findings: &[Finding]) -> Vec<Placed> {
     let placed = |of: &Finding| {
         let (file, line) = project.place(of.line);
         Placed {
@@ -117,11 +138,189 @@ pub fn rehearse(
             error: of.is_error(),
         }
     };
-    Ok(Answer {
-        findings: findings.iter().map(placed).collect(),
-        ticks,
-        stops,
-    })
+    findings.iter().map(placed).collect()
+}
+
+/// A performance of a program: it runs on in time, and what happens outside comes in as lines
+/// ([`play`](crate::play)).
+#[derive(Debug)]
+pub struct Performance<'r> {
+    /// How large the picture of the program is.
+    pub size: Size,
+    /// After how many ticks it ends; without them it goes on until someone ends it.
+    pub ticks: Option<usize>,
+    /// The lines that come in, and what comes in and is no text, as far as it can be shown. When no
+    /// one sends any more, the run goes on without them.
+    pub lines: &'r Receiver<Result<String, String>>,
+}
+
+/// What there is to tell of a performance, in the order it happens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Told {
+    /// What the checker says, once and before everything else. Where one is an error, nothing
+    /// follows; else the performance begins.
+    Findings(Vec<Placed>),
+    /// A line was taken in this tick of the island `show`.
+    Took { at: u64, line: String },
+    /// A line was not taken, for this reason, and changes nothing.
+    Refused { line: String, reason: String },
+    /// What a tick gives, with its number, counted from 1.
+    Tick {
+        number: usize,
+        shown: Shown,
+        /// How long after its time it was done, where that is later than the next one is to begin.
+        late: Option<Duration>,
+    },
+    /// What the engine lacks to go on; nothing follows.
+    Stops(String),
+}
+
+/// Hears what there is to tell; where it fails, the performance ends with that problem.
+pub type Hear<'h> = &'h mut dyn FnMut(Told) -> Result<(), String>;
+
+/// Performs a program, and shows its values and keeps its pictures as [`rehearse`] does.
+///
+/// Every tick is computed, in its order. One that the engine cannot compute in its time is late, and
+/// those after it follow without a pause until they are on time again.
+pub fn perform(
+    project: &Project,
+    performance: &Performance<'_>,
+    show: fn(&Value) -> String,
+    keep: Option<Keep<'_>>,
+    hear: Hear<'_>,
+) -> Result<(), String> {
+    let program = Program {
+        text: project.text(),
+        size: performance.size,
+    };
+    let mut stage = Stage {
+        project,
+        performance,
+        show,
+        keep,
+        hear,
+        begun: None,
+        ticks: 0,
+        failed: None,
+    };
+    let outcome = play::play(&program, None, &mut stage);
+    if let Some(problem) = stage.failed {
+        return Err(problem);
+    }
+    let (findings, stops) = match outcome {
+        Outcome::Error { findings } | Outcome::Values { findings, .. } => (findings, None),
+        Outcome::Stop { reason, findings } => (findings, Some(reason)),
+    };
+    if stage.begun.is_none() {
+        hear(Told::Findings(placed(project, &findings)))?;
+    }
+    stops.map_or(Ok(()), |reason| hear(Told::Stops(reason)))
+}
+
+/// The most lines that come in within one tick; those behind them wait for the next.
+const LINES: usize = 1000;
+
+/// How many ticks of `show` begin with each one of `main` (PORT-27, ISLAND-23).
+const OF_SHOW: u64 = 2;
+
+/// Where a program performs.
+struct Stage<'s, 'k, 'h> {
+    project: &'s Project,
+    performance: &'s Performance<'s>,
+    show: fn(&Value) -> String,
+    keep: Option<Keep<'k>>,
+    hear: Hear<'h>,
+    begun: Option<Instant>,
+    ticks: usize,
+    failed: Option<String>,
+}
+
+impl Stage<'_, '_, '_> {
+    /// How long after its begin tick `k` of `show` is now.
+    fn since(&self, k: u64) -> Duration {
+        let begun = self.begun.map_or(Duration::ZERO, |begun| begun.elapsed());
+        begun.saturating_sub(begins_at(k))
+    }
+
+    /// Tells it; after a problem nothing more.
+    fn tell(&mut self, told: Told) -> ControlFlow<()> {
+        if self.failed.is_some() {
+            return ControlFlow::Break(());
+        }
+        match (self.hear)(told) {
+            Ok(()) => ControlFlow::Continue(()),
+            Err(problem) => {
+                self.failed = Some(problem);
+                ControlFlow::Break(())
+            }
+        }
+    }
+}
+
+impl Host for Stage<'_, '_, '_> {
+    fn begins(&mut self, findings: &[Finding]) {
+        let _ = self.tell(Told::Findings(placed(self.project, findings)));
+        self.begun = Some(Instant::now());
+    }
+
+    fn comes_in(&mut self, k: u64) -> Option<Vec<String>> {
+        // The last tick of `main` ends as in a rehearsal: when the next one would begin.
+        let is_over = |ticks| k >= OF_SHOW * ticks as u64;
+        if self.performance.ticks.is_some_and(is_over) || self.failed.is_some() {
+            return None;
+        }
+        let begins = self.begun? + begins_at(k);
+        let left = || begins.saturating_duration_since(Instant::now());
+        let mut lines = Vec::new();
+        for _ in 0..LINES {
+            match self.performance.lines.recv_timeout(left()) {
+                Ok(Ok(line)) => lines.push(line),
+                Ok(Err(line)) => {
+                    let reason = "no text in UTF-8".to_string();
+                    if self.tell(Told::Refused { line, reason }).is_break() {
+                        return None;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => return Some(lines),
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        std::thread::sleep(left());
+        Some(lines)
+    }
+
+    fn judged(&mut self, k: u64, line: &str, judged: Result<(), &'static str>) {
+        let line = line.to_string();
+        let _ = self.tell(match judged {
+            Ok(()) => Told::Took { at: k, line },
+            Err(reason) => Told::Refused {
+                line,
+                reason: reason.to_string(),
+            },
+        });
+    }
+
+    fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
+        if self.failed.is_some() {
+            return ControlFlow::Break(());
+        }
+        let k = OF_SHOW * self.ticks as u64;
+        self.ticks += 1;
+        match shown(self.ticks, tick, self.show, &mut self.keep) {
+            Ok(shown) => {
+                let since = self.since(k);
+                self.tell(Told::Tick {
+                    number: self.ticks,
+                    shown,
+                    late: (since > begins_at(OF_SHOW)).then_some(since),
+                })
+            }
+            Err(problem) => {
+                self.failed = Some(problem);
+                ControlFlow::Break(())
+            }
+        }
+    }
 }
 
 /// A value as an answer shows it: as the vault does, a large raster by its size alone.
@@ -134,25 +333,63 @@ impl Answer {
     /// (`model/mcp_server.py`): what the engine lacks stands under `stops`, what a finding means it
     /// does not say. Without a picture and without a stop their names are left out.
     pub fn json(&self) -> Json {
-        let findings = Json::list(&self.findings, |of| {
-            Json::Object(vec![
-                ("code", of.code.as_str().into()),
-                ("file", of.file.as_str().into()),
-                ("line", Json::Int(of.line.into())),
-                ("error", Json::Bool(of.error)),
-            ])
-        });
-        let ticks = Json::list(&self.ticks, |of| {
-            let value = of.value.as_deref().map_or(Json::Null, Json::from);
-            let effects = Json::list(&of.effects, |(value, target)| {
-                Json::Text(format!("{value}->{target}"))
-            });
-            let mut entries = vec![("value", value), ("effects", effects)];
-            entries.extend(of.picture.as_deref().map(|at| ("picture", at.into())));
-            Json::Object(entries)
-        });
-        let mut entries = vec![("findings", findings), ("ticks", ticks)];
+        let ticks = Json::list(&self.ticks, |of| Json::Object(of.entries()));
+        let mut entries = vec![("findings", Json::list(&self.findings, Placed::json))];
+        entries.push(("ticks", ticks));
         entries.extend(self.stops.as_deref().map(|reason| ("stops", reason.into())));
         Json::Object(entries)
+    }
+}
+
+impl Placed {
+    fn json(&self) -> Json {
+        Json::Object(vec![
+            ("code", self.code.as_str().into()),
+            ("file", self.file.as_str().into()),
+            ("line", Json::Int(self.line.into())),
+            ("error", Json::Bool(self.error)),
+        ])
+    }
+}
+
+impl Shown {
+    fn entries(&self) -> Vec<(&'static str, Json)> {
+        let value = self.value.as_deref().map_or(Json::Null, Json::from);
+        let effects = Json::list(&self.effects, |(value, target)| {
+            Json::Text(format!("{value}->{target}"))
+        });
+        let mut entries = vec![("value", value), ("effects", effects)];
+        entries.extend(self.picture.as_deref().map(|at| ("picture", at.into())));
+        entries
+    }
+}
+
+impl Told {
+    /// What is told as JSON, with the names of [`Answer::json`]: `findings`, `took` with the tick `at`
+    /// which it was, `refused` with its `reason`, the number of a `tick` with what it gives, and
+    /// `stops`. How `late` a tick was stands there in milliseconds, and only where it was.
+    pub fn json(&self) -> Json {
+        let number = |n: u128| Json::Int(n.try_into().unwrap_or(i64::MAX));
+        Json::Object(match self {
+            Told::Findings(findings) => vec![("findings", Json::list(findings, Placed::json))],
+            Told::Took { at, line } => {
+                vec![("took", line.as_str().into()), ("at", number((*at).into()))]
+            }
+            Told::Refused { line, reason } => vec![
+                ("refused", line.as_str().into()),
+                ("reason", reason.as_str().into()),
+            ],
+            Told::Tick {
+                number: tick,
+                shown,
+                late,
+            } => {
+                let mut entries = vec![("tick", number(*tick as u128))];
+                entries.extend(shown.entries());
+                entries.extend(late.map(|late| ("late", number(late.as_millis()))));
+                entries
+            }
+            Told::Stops(reason) => vec![("stops", reason.as_str().into())],
+        })
     }
 }
