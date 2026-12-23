@@ -20,6 +20,7 @@ use std::rc::Rc;
 
 use crate::identity::Id;
 use crate::kernel::Slice;
+use crate::library::Vector;
 use crate::scope::{Defined, Parts};
 use crate::{Texels, Value};
 
@@ -61,6 +62,8 @@ pub(crate) enum Data {
 pub(crate) struct Names {
     pub(crate) name: String,
     pub(crate) parts: Vec<String>,
+    /// Whether it is a vector, a record of its components (LIB-32).
+    pub(crate) of_a_vector: bool,
 }
 
 /// The values of a record, for each field those of all lanes in a row.
@@ -83,6 +86,12 @@ pub(crate) struct Cases {
     payloads: Vec<(usize, Vec<Data>)>,
     size: usize,
     depth: usize,
+}
+
+impl Record {
+    pub(crate) fn names(&self) -> &Rc<Names> {
+        &self.names
+    }
 }
 
 impl Cases {
@@ -629,6 +638,9 @@ impl Data {
             },
             Data::Record(of) => {
                 let values: Vec<Value> = each(&of.fields);
+                if of.names.of_a_vector {
+                    return Value::Vector(values);
+                }
                 Value::Record {
                     name: of.names.name.clone(),
                     fields: of.names.parts.iter().cloned().zip(values).collect(),
@@ -680,6 +692,14 @@ impl Data {
                 let fields = fields.iter().map(|(_, of)| Data::of(of, lanes, types));
                 let names = names.expect("the program defines it");
                 Data::record(names, fields.collect(), lanes)
+            }
+            Value::Vector(components) => {
+                let of = Vector {
+                    of_int: matches!(components[0], Value::Int(_)),
+                    count: components.len(),
+                };
+                let components = components.iter().map(|of| Data::of(of, lanes, types));
+                Data::record(&of.names(), components.collect(), lanes)
             }
             Value::Case { name, payload } => {
                 let mut enums = types.iter().filter(|of| matches!(of.parts, Parts::Enum(_)));
@@ -772,6 +792,14 @@ impl Data {
         };
         let number = of.names.parts.iter().position(|part| part == name);
         &of.fields[number.expect("the checker passes only fields of the record")]
+    }
+
+    /// The values of the fields of a record, or of the components of a vector.
+    pub(crate) fn fields(&self) -> &[Data] {
+        match self {
+            Data::Record(of) => &of.fields,
+            _ => unreachable!("the checker finds fields only in records and vectors"),
+        }
     }
 
     /// The number of the case in each lane, where these are the values of an enum.

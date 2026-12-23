@@ -1,7 +1,59 @@
 //! The names of the library (`docs/spec/73-library.md`) that compute with single numbers and
 //! `Bool`, and how many arguments each takes. Their types are in `check/library.rs`, what they
-//! give in `compute/library.rs`. A vector, a colour, a list or an `Option` is no value the engine
-//! has, so what these names give per component (LIB-33) is still among the reasons to stop.
+//! give in `compute/library.rs`. Of the vectors the engine has what a place in a raster needs: `vec2`,
+//! `vec3`, `ivec2` and `ivec3` build them (LIB-31), and their components are fields (LIB-32). What
+//! the names give over them per component (LIB-33), and over a colour, a list or an `Option`, is still
+//! among the reasons to stop.
+
+use std::rc::Rc;
+
+use crate::column::Names;
+
+/// The type of a vector: `Vec2`, `Vec3`, `IVec2` or `IVec3` (LIB-30).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Vector {
+    /// Whether its components are of `Int`, else of `Float`.
+    pub(crate) of_int: bool,
+    /// How many it has: two or three.
+    pub(crate) count: usize,
+}
+
+impl Vector {
+    /// The names of the directions, in their order.
+    pub(crate) const DIRECTIONS: [&str; 3] = ["x", "y", "z"];
+
+    /// What this name builds, where no binding of the program hides it.
+    pub(crate) fn of(name: &str) -> Option<Vector> {
+        let (of_int, count) = match name {
+            "vec2" => (false, 2),
+            "vec3" => (false, 3),
+            "ivec2" => (true, 2),
+            "ivec3" => (true, 3),
+            _ => return None,
+        };
+        Some(Vector { of_int, count })
+    }
+
+    /// The names of its fields.
+    pub(crate) fn fields(self) -> &'static [&'static str] {
+        &Self::DIRECTIONS[..self.count]
+    }
+
+    /// The names that its values are held with: they are records of their components (LIB-32).
+    pub(crate) fn names(self) -> Rc<Names> {
+        let name = match (self.of_int, self.count) {
+            (false, 2) => "Vec2",
+            (false, _) => "Vec3",
+            (true, 2) => "IVec2",
+            (true, _) => "IVec3",
+        };
+        Rc::new(Names {
+            name: name.to_string(),
+            parts: self.fields().iter().map(ToString::to_string).collect(),
+            of_a_vector: true,
+        })
+    }
+}
 
 /// A name of the library, by the head of its call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

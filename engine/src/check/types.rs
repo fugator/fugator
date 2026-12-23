@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::Checker;
+use crate::library::Vector;
 use crate::port::Element;
 use crate::scope::Dimensions;
 
@@ -26,6 +27,13 @@ pub(super) enum Type {
     Size(Dimensions),
     /// The place of a texel, which a delegate of `generate` gets (RASTER-09).
     Place(Dimensions),
+    /// A vector (LIB-30).
+    Vector {
+        of: Vector,
+        /// It is a field of a place, such as `p.px`, whose type the model does not know (box
+        /// `raster-signatures` of `67-rasters`).
+        lent: bool,
+    },
     /// A point of show time (TIME-02).
     ShowTime,
     /// A span of show time (TIME-02).
@@ -61,6 +69,8 @@ pub(super) struct Variable {
     pub(super) met: bool,
     /// It is that of an argument beside one of the unknown type.
     pub(super) beside: bool,
+    /// What it stands for came to a parameter through a name (`check/unknown.rs`).
+    pub(super) brought: bool,
     /// That nothing fixes it is no finding: it has one already, or it is in what is not checked.
     given_up: bool,
 }
@@ -113,6 +123,7 @@ impl Types {
             spoiled: false,
             met: false,
             beside: false,
+            brought: false,
             given_up: false,
         });
         Type::Var(self.vars.len() - 1)
@@ -234,6 +245,7 @@ impl Types {
             // Shortens the way for the next time.
             if let Type::Var(w) = next
                 && let Some(after) = self.vars[w].bound
+                && !self.vars[w].brought
             {
                 self.vars[v].bound = Some(after);
             }
@@ -393,6 +405,7 @@ impl Checker<'_, '_> {
                         return false;
                     }
                 }
+                (Type::Vector { of: v, .. }, Type::Vector { of: w, .. }) if v == w => {}
                 (Type::Made(f), Type::Made(g)) => {
                     if f == g || !met.insert((f, g)) {
                         continue;
@@ -426,9 +439,13 @@ impl Checker<'_, '_> {
                 self.unstated(LARGE_TYPES);
                 return None;
             }
+            self.brought_beside_unknown(a, b);
             let (a, b) = (self.seen(a), self.seen(b));
             match (a, b) {
                 _ if a == b => {}
+                (Type::Vector { of: v, .. }, Type::Vector { of: w, .. }) if v == w => {
+                    self.lends_a_vector = true;
+                }
                 (Type::Unknown, t) | (t, Type::Unknown) => self.meet_unknown(t),
                 (Type::Var(v), t) | (t, Type::Var(v)) => {
                     // No type holds itself.

@@ -13,7 +13,8 @@ use super::lifted::texels_of;
 use super::{Task, Walk};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster, TexelPlace};
-use crate::kernel::{Field, Outside, Refusal, Slice};
+use crate::kernel::{self, Field, Outside, Refusal};
+use crate::library::Vector;
 use crate::{Size, Texels};
 
 /// The reason to stop at a size with a side, or a raster with texels, beyond what the engine counts.
@@ -170,7 +171,7 @@ impl<'t> Walk<'t, '_, '_> {
                     });
                 let given: Vec<&Column> = given.collect();
                 let size = self.common_size(given.iter().copied(), lane)?;
-                let ready = self.kernel_of_a_defop(defop, &given, lane)?;
+                let ready = self.kernel_of_a_defop(at, defop, &given, lane)?;
                 self.count(size)?;
                 generated.rasters[lane] = Some(self.texels_of_the_device(&ready, size)?);
             }
@@ -249,7 +250,7 @@ impl<'t> Walk<'t, '_, '_> {
             .map(|lane| (lane, sizes[lane], functions[lane]))
             .collect();
         for (lane, size, function) in lanes {
-            let ready = match self.kernel(function)? {
+            let ready = match self.kernel(function, size.sides().len())? {
                 Built::Needs(tasks) => {
                     generated.outside = tasks;
                     return Ok(false);
@@ -268,7 +269,11 @@ impl<'t> Walk<'t, '_, '_> {
         ready: &Ready,
         size: Extent,
     ) -> Result<Raster, &'static str> {
-        let rasters: Vec<Slice<'_>> = ready.rasters.iter().map(|of| of.slice()).collect();
+        let rasters = ready.rasters.iter().map(|of| kernel::Raster {
+            sides: of.size.sides(),
+            texels: of.texels.slice(),
+        });
+        let rasters: Vec<kernel::Raster<'_>> = rasters.collect();
         let outside = Outside {
             values: &ready.values,
             rasters: &rasters,
@@ -414,6 +419,15 @@ pub(super) fn place(size: Extent, texel: usize) -> TexelPlace {
         left /= side;
     }
     TexelPlace { size, texel: of }
+}
+
+/// What a field of the place gives on these places, in all directions of their raster.
+pub(super) fn vector_of_a_place(places: &[TexelPlace], field: Field) -> Data {
+    let count = places.first().map_or(2, |p| p.size.sides().len());
+    let components = (0..count).map(|k| field_of_a_place(places, field, k));
+    let of_int = field != Field::Uv;
+    let vector = Vector { of_int, count };
+    Data::record(&vector.names(), components.collect(), places.len())
 }
 
 /// What a field of the place gives on these places, in this direction (RASTER-10, RASTER-11).

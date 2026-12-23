@@ -362,6 +362,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.out.roles[node] = Role::Broken;
                     self.out.order.push(node);
                     self.out.findings.push(finding("E-FORM-03", line));
+                    self.conditions_unread(node);
                     Ok(())
                 }
                 Some(&Header::Lacks(part)) => Err(part),

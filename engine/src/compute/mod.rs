@@ -21,8 +21,12 @@
 //! - [`collections`]: lists and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`raster`]: sizes and rasters (`67-rasters`);
+//! - [`reading`]: what `texel`, `sample` and the aggregates read of a raster, and the vectors that
+//!   are places in one (`67-rasters`);
 //! - [`lifted`]: operators and `select` over rasters (`67-rasters`);
 //! - [`kernel`]: the delegate of a `generate`, for a device that computes in the place of the CPU;
+//! - [`held`]: what a node gives while a kernel is built;
+//! - [`trace`]: a kernel computed on the CPU, to compare a device with;
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks.
 //!
@@ -45,6 +49,7 @@ mod defop;
 mod each;
 mod effect;
 mod function;
+mod held;
 mod identity;
 mod instances;
 mod kernel;
@@ -56,11 +61,14 @@ mod names;
 mod operators;
 mod port;
 mod raster;
+mod reading;
 mod record;
 mod renew;
 mod state;
 mod time;
+mod trace;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use crate::check::{NON_FINITE, Typed};
@@ -76,11 +84,11 @@ use collections::{EXPRESSION, Loop, empty_lists};
 use effect::Act;
 use function::Applied;
 use instances::{Frame, Lanes, TOP};
-use lifted::Texel;
 use raster::Generated;
+use reading::{Aggregates, on_the_gpu};
 
 pub(crate) use cells::Cells;
-pub use kernel::Traced;
+pub use trace::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
 /// twice, in one another, can be exponentially large.
@@ -172,6 +180,9 @@ struct Walk<'t, 'a, 'r> {
     elements: usize,
     /// How many texels its rasters have together, with those that are gone by now.
     texels: usize,
+    /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
+    /// texels: a delegate asks it for each of its texels.
+    aggregates: RefCell<Aggregates>,
 }
 
 /// What a tick gives: its value, none where there is no expression (TICK-04), and its effects in
@@ -222,6 +233,7 @@ pub(crate) fn tick(
         steps: 0,
         elements: 0,
         texels: 0,
+        aggregates: RefCell::default(),
     };
     walk.walk(roots)?;
     let last = roots.last();
@@ -235,7 +247,13 @@ pub(crate) fn tick(
         };
         walk.more_elements(size)?;
     }
-    let value = last.map(|&last| walk.computed((TOP, last)).value(0));
+    let value = last.map(|&last| {
+        let value = walk.computed((TOP, last)).value(0);
+        match typed.on_the_gpu.contains(&last) {
+            true => on_the_gpu(value),
+            false => value,
+        }
+    });
     let effects = effect::in_order(std::mem::take(&mut walk.acts));
     walk.end();
     Ok((value, effects))
@@ -448,6 +466,8 @@ impl<'t> Walk<'t, '_, '_> {
                 needs.unwrap_or_else(|| Task::each(instance, [*size, *delegate], active))
             }
             Role::Select(args) => Task::each(instance, *args, active),
+            Role::Texel { raster, place, .. } => Task::each(instance, [*raster, *place], active),
+            Role::Vector { parts, .. } => Task::each(instance, parts.iter().copied(), active),
             Role::Record { values, .. } => {
                 Task::each(instance, values.iter().map(|&(_, value)| value), active)
             }
@@ -548,7 +568,11 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active)?,
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
-            Role::Select(args) => self.compute_lifted(instance, Texel::Select, args, active)?,
+            Role::Select(args) => self.compute_select(instance, args, active)?,
+            Role::Texel { raster, place, how } => {
+                self.compute_texel(instance, [*raster, *place], *how, active)?
+            }
+            Role::Vector { of, parts } => self.compute_vector(instance, *of, parts, active),
             _ => unreachable!("the checker passes no other expression"),
         })
     }
