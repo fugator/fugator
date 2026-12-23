@@ -337,48 +337,6 @@ def reached(places, facts):
     return seen
 ```
 
-## Wo ein Wert ankommt
-
-Ein Glied einer Kette liest der Prüfer im Aufruf, den sie ausschreibt ([[DEFOP-31]]); es steht dort im nächsten Glied. Ein `let`, ein `do` und eine Kette ergeben, was zuletzt in ihnen steht ([[LET-14]]).
-
-```python
-def read_at(path, facts):
-    """The node at this path of the program; a stage of a chain as it is read, with what the chain puts in (DEFOP-31)."""
-    node = facts.top[path[0]]
-    for k in path[1:]:
-        node = node.items[k]
-    return next((stage for chain, whole in facts.notes.get('pipes', []) for stage in stages(whole, chain) if stage.path == path), node)
-
-
-def stages(whole, chain):
-    """The stages of a chain written out, from the last to the first: each calls with the one before as its first argument,
-    or runs over it, where it is a for-each (piped)."""
-    for _ in chain.items[2:]:
-        yield whole
-        whole = next(e for e in whole.items[1:] + getattr(whole.items[1], 'items', ()) if e.path[:-1] == chain.path)
-
-
-def around(path, facts):
-    """The node this one stands in as it is read: a member of a chain in the next, the last in the chain, whose value it gives."""
-    chain = next((node for node, whole in facts.notes.get('pipes', []) if node.path == path[:-1]), None)
-    after = [] if chain is None else [e.path for e in chain.items if e.path > path]
-    return read_at(after[0] if after else path[:-1], facts)
-
-
-def value_place(path, facts):
-    """The place whose value this one gives: a let, a do and a chain give what stands last in them."""
-    up = around(path, facts) if len(path) > 1 else None
-    passes = is_call(up) and path == up.items[-1].path and (
-        up.items[0].text in ('let', 'do') or any(chain.path == up.path for chain, whole in facts.notes.get('pipes', [])))
-    return value_place(up.path, facts) if passes else path
-
-
-def let_binding(path, facts):
-    """The name a let binds to the expression at this path, or None."""
-    return next((b for frame in facts.notes.get('lets', []) for b in frame.bindings
-                 if b.place + (1, 2 * b.index + 1) == path), None)
-```
-
 ## Der bloße Name als Funktionswert
 
 Der bloße Name eines Operators, anders als am Kopf eines Aufrufs, ist ein Funktionswert (kern 3 Nr. 4, [[FN-05]]): Er steht für den `fn`, der den Operator an diesem Ort aufruft, und liest dort, wo der Name steht ([[FN-16]]). Der Lauf legt die Instanz deshalb an den Ort des Namens, nicht an den Ort, an dem der Wert aufgerufen wird. Hat der Operator Zustand, ist der Name `E-REIN-01` ([[FN-15]]); hat er eine Wirkung, hält das Modell an (Kasten `effect-purity` in [[62-effects]]). Ruft der Wert, den ein `let` an den Namen bindet, ihn in einem anderen Kontext auf, als der Name steht, gibt `check` den Hinweis aus [[FN-17]] ([[FN-16]]); ebenso am Aufruf eines `defop`, der eine Funktion übergibt, die er in einem anderen Kontext aufruft ([[FN-24]]). Als Aufruf und als Funktionswert zählt der Name auch für einen Kreis ([[PURE-25]]).
@@ -449,14 +407,14 @@ def bit_it_reads(part, facts):
 
 
 def hints_at_names(facts, reads, between):
-    """W-HINWEIS-03 where a name, whose expression in a let holds the bare name of a defop that reads at its call, is called
-    in another context than the bare name stands (FN-16, FN-17), as for a fn (hints_at_calls)."""
+    """W-HINWEIS-03 where a name, whose expression in a let holds the bare name of a defop that reads at its call, or a
+    further name of it, is called in another context than the bare name stands (FN-16, FN-17), as for a fn (hints_at_calls)."""
     for use, defop in bare_operator_names(facts):
         what, owner = reads(defop), use.owner
         if what is None or owner is None:                # owner: the name of a let whose expression holds the bare name
             continue
-        for call, head in facts.notes.get('calls', []):
-            if head.binding is owner and any(not lies_in(use.path, k.path) for k in between(facts.top[call.path[0]], call, facts)):
+        for call in calls_through(owner, facts):
+            if away_from(use, call, facts, between):
                 yield call.path, use.path, Finding('W-HINWEIS-03', call.line, f'der Name {use.name} aus Zeile {use.line} liest {what} dort, wo er steht, nicht hier')
 
 
@@ -473,14 +431,6 @@ def passed(call, defop):
     words = {w.text: p.items[0].text for w, p in named}
     rest = args[len(positional):]
     return pairs + [(words[w.text], a) for w, a in zip(rest[::2], rest[1::2]) if is_keyword(w) and w.text in words]
-
-
-def names_of(bindings, facts):
-    """These names and each name a let binds to one of them, also through further names."""
-    names = list(bindings)
-    for name in names:
-        names += [b for b in (let_binding(value_place(u.path, facts), facts) for u in facts.uses if u.binding is name) if b is not None]
-    return names
 
 
 def called_elsewhere(defop, name, facts, between, away=False, seen=()):
@@ -510,16 +460,18 @@ def called_elsewhere(defop, name, facts, between, away=False, seen=()):
 
 def hints_at_passing(facts, reads, between):
     """W-HINWEIS-03 at the call of a defop that passes a function which reads where it stands, a fn or the bare name of a
-    defop, to a parameter the defop calls in another context (FN-24); the hint names the way."""
-    parts = {fn.path: fn for fn, owner in facts.notes.get('fns', [])} | {use.path: defop for use, defop in bare_operator_names(facts)}
+    defop, itself or under a name a let binds to it, to a parameter the defop calls in another context (FN-24); the hint
+    names the way."""
+    parts = [(fn, fn) for fn, owner in facts.notes.get('fns', [])] + bare_operator_names(facts)
+    parts = [(at, what, arrivals(at.path, facts)) for at, part in parts for what in [reads(part)] if what is not None]
     for call, defop in operator_calls(facts):
         if defop_parts(defop) is None or param_parts(defop_parts(defop)[1]) is None:
             continue
         for param, arg in passed(call, defop):
-            what = reads(parts[arg.path]) if arg.path in parts else None
-            way = called_elsewhere(defop, param, facts, between) if what is not None else None
-            if way is not None:
-                yield call.path, arg.path, Finding('W-HINWEIS-03', call.line, f'die Funktion aus Zeile {arg.line} liest {what} dort, wo sie steht; {way}')
+            for at, what in [(at, what) for at, what, places in parts if arg.path in places]:
+                way = called_elsewhere(defop, param, facts, between, away_from(at, call, facts, between))
+                if way is not None:
+                    yield call.path, at.path, Finding('W-HINWEIS-03', call.line, f'die Funktion aus Zeile {at.line} liest {what} dort, wo sie steht; {way}')
 
 
 @rule('FN-24')
