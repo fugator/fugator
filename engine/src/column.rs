@@ -25,8 +25,9 @@ pub(crate) enum Data {
     Int(Vec<i32>),
     Float(Vec<f32>),
     Bool(Vec<bool>),
-    String(Vec<String>),
-    Keyword(Vec<String>),
+    /// Lanes share a text and do not each hold a copy.
+    String(Vec<Rc<str>>),
+    Keyword(Vec<Rc<str>>),
     Function(Vec<Function>),
     List(Lists),
     Pool(Pools),
@@ -113,14 +114,8 @@ pub(crate) type Piece<'d> = (&'d Data, usize, usize);
 impl Lists {
     /// Lists of these lengths, whose elements lie one after the other in `of`.
     pub(crate) fn of_lengths(lengths: impl IntoIterator<Item = usize>, of: Data) -> Lists {
-        let mut begin = 0;
-        let span = |length| {
-            let span = (begin, length);
-            begin += length;
-            span
-        };
         Lists {
-            spans: lengths.into_iter().map(span).collect(),
+            spans: one_after_the_other(lengths),
             of: Rc::new(of),
         }
     }
@@ -168,6 +163,17 @@ impl Lists {
 /// A part of a row: where it begins, and how many entries it has.
 type Span = (usize, usize);
 
+/// Parts of these lengths, which lie one after the other.
+pub(crate) fn one_after_the_other(lengths: impl IntoIterator<Item = usize>) -> Vec<Span> {
+    let mut begin = 0;
+    let span = |length| {
+        let span = (begin, length);
+        begin += length;
+        span
+    };
+    lengths.into_iter().map(span).collect()
+}
+
 /// Lays the rows in which these lanes lie one after the other: where each lane lies then, and the
 /// parts of the rows to put there. Rows are copied whole, each once, where that is less than a copy
 /// for each lane; a single one needs no copy.
@@ -193,13 +199,8 @@ fn laid_out<'r, T>(
         let there = lanes.map(|(row, (begin, length))| (begins[&Rc::as_ptr(row)] + begin, length));
         return (there.collect(), rows);
     }
-    let mut begin = 0;
-    let spans = lanes.clone().map(|(_, (_, length))| {
-        let span = (begin, length);
-        begin += length;
-        span
-    });
-    (spans.collect(), lanes.collect())
+    let lengths = lanes.clone().map(|(_, (_, length))| length);
+    (one_after_the_other(lengths), lanes.collect())
 }
 
 impl Data {
@@ -329,14 +330,55 @@ impl Data {
         }
     }
 
+    /// How many bytes the texts in its lanes have together.
+    pub(crate) fn text(&self) -> usize {
+        match self {
+            Data::String(v) | Data::Keyword(v) => v.iter().map(|text| text.len()).sum(),
+            _ => 0,
+        }
+    }
+
+    /// For each lane how much its value is once it is written out: itself, the bytes of a text, and
+    /// what lies in it, however many share that.
+    fn sizes(&self) -> Vec<usize> {
+        // For each entry of a row how much lies before it, and at the end how much is in all.
+        let before = |of: &Data| -> Vec<usize> {
+            let mut all = 0usize;
+            let mut before = vec![0];
+            before.extend(of.sizes().into_iter().map(|size| {
+                all = all.saturating_add(size);
+                all
+            }));
+            before
+        };
+        match self {
+            Data::String(v) | Data::Keyword(v) => v.iter().map(|text| 1 + text.len()).collect(),
+            Data::List(v) => {
+                let before = before(&v.of);
+                let size = |&(begin, length): &Span| {
+                    (before[begin + length] - before[begin]).saturating_add(1)
+                };
+                v.spans.iter().map(size).collect()
+            }
+            Data::Pool(v) => {
+                let before = before(&v.values.of);
+                let size = |(&(begin, length), &(_, places)): (&Span, &Span)| {
+                    (before[begin + length] - before[begin]).saturating_add(1 + places)
+                };
+                v.values.spans.iter().zip(&v.spans).map(size).collect()
+            }
+            _ => vec![1; self.len()],
+        }
+    }
+
     /// The value in one lane.
     fn value(&self, lane: usize) -> Value {
         match self {
             Data::Int(v) => Value::Int(v[lane]),
             Data::Float(v) => Value::Float(v[lane]),
             Data::Bool(v) => Value::Bool(v[lane]),
-            Data::String(v) => Value::String(v[lane].clone()),
-            Data::Keyword(v) => Value::Keyword(v[lane].clone()),
+            Data::String(v) => Value::String(v[lane].to_string()),
+            Data::Keyword(v) => Value::Keyword(v[lane].to_string()),
             Data::Function(_) => unreachable!("the checker lets no function be a value of main"),
             Data::List(v) => {
                 let (of, begin, length) = v.piece(lane);
@@ -361,10 +403,17 @@ impl Data {
 /// takes what it captures (FN-03) and reads its context (FN-04, FN-16).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Function {
-    pub(crate) code: Code,
-    /// The instance it stands in, and the lane there.
-    pub(crate) instance: usize,
+    pub(crate) origin: Origin,
+    /// The lane it stands in, in its instance.
     pub(crate) lane: usize,
+}
+
+/// What two function values have in common that one instance can compute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Origin {
+    pub(crate) code: Code,
+    /// The instance it stands in.
+    pub(crate) instance: usize,
     /// The context of `(entered?)` there: the branch and the `every-when`, each with its
     /// instance.
     pub(crate) branch: Option<(usize, usize)>,
@@ -372,7 +421,7 @@ pub(crate) struct Function {
 }
 
 /// The code of a function value.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Code {
     /// The `fn` at this node.
     Fn(usize),
@@ -515,6 +564,11 @@ impl Column {
             .iter()
             .zip(&self.finite)
             .all(|(&active, &finite)| finite || !active)
+    }
+
+    /// How much the value in one lane is once it is written out.
+    pub(crate) fn size(&self, lane: usize) -> usize {
+        self.data.sizes()[lane]
     }
 
     /// The value in one lane.

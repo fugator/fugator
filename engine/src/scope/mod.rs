@@ -212,7 +212,7 @@ pub(crate) enum Role {
     /// that fills them, and whether a new value replaces an old one when it is full.
     Pool {
         of: Declared,
-        capacity: usize,
+        capacity: Option<usize>,
         init: Option<usize>,
         ring: bool,
     },
@@ -260,6 +260,16 @@ impl Binding {
     }
 }
 
+/// What state arises for each element in the body of a `for-each`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ElementState {
+    None,
+    /// Only the bit of the element, or of a branch, that the bare name of a `defop` reads (FN-16).
+    Named,
+    /// A cell, or a bit that `(entered?)` or a call reads (EACH-12, EACH-39).
+    Some,
+}
+
 /// A reference of a name to a binding.
 #[derive(Debug)]
 pub(crate) struct Use {
@@ -301,6 +311,8 @@ pub(crate) struct Scoped {
     pub(crate) eager: Vec<bool>,
     /// Why the findings cannot be given: no rule says what they are.
     pub(crate) unstated: Option<&'static str>,
+    /// A call of an operation whose options are not whole (DEFOP-34).
+    pub(crate) half_read: Option<usize>,
     /// The box of the model that the program stops at, where the checker finds no error in it.
     pub(crate) boxed: Option<&'static str>,
     /// For each node the place after the last node in it: the nodes are numbered in reading
@@ -308,8 +320,8 @@ pub(crate) struct Scoped {
     pub(crate) ends: Vec<usize>,
     /// For the expression of a binding with a cell, the leaf of its name.
     cell_names: Vec<Option<usize>>,
-    /// For each `for-each`, whether its elements have state; empty where there is none.
-    pub(crate) with_state: Vec<bool>,
+    /// For each `for-each`, what state its elements have; empty where there is none.
+    pub(crate) state_of_elements: Vec<ElementState>,
     /// The `defop` on the top level, in reading order.
     pub(crate) defops: Vec<Defop>,
     /// The defaults of their parameters, which stand in the definitions (DEFOP-30).
@@ -674,7 +686,8 @@ pub(crate) fn resolve(tree: &Tree<'_>) -> Result<Scoped, &'static str> {
             boxed: None,
             ends: Vec::new(),
             cell_names: Vec::new(),
-            with_state: Vec::new(),
+            state_of_elements: Vec::new(),
+            half_read: None,
             defops: Vec::new(),
             defaults: HashSet::new(),
             unread: HashSet::new(),

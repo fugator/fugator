@@ -14,8 +14,8 @@ pub(super) fn literal(text: &str, float: bool, active: Vec<bool>) -> Column {
             lanes
         ]),
         Kind::Bool => Data::Bool(vec![text == "true"; lanes]),
-        Kind::String => Data::String(vec![string_of(text); lanes]),
-        Kind::Keyword => Data::Keyword(vec![text.to_string(); lanes]),
+        Kind::String => Data::String(vec![string_of(text).into(); lanes]),
+        Kind::Keyword => Data::Keyword(vec![text.into(); lanes]),
         _ => unreachable!("the checker passes only leaves that are values"),
     };
     Column::new(data, active)

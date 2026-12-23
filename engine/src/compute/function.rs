@@ -1,9 +1,18 @@
 //! `fn`, the values that are functions, and the calls of such a value (`50-fn`).
 
 use super::cells::Key;
-use super::instances::{Callee, Context, Lanes};
-use super::{Task, Walk};
-use crate::column::{Code, Column, Data, Function};
+use std::collections::HashMap;
+
+use super::instances::{Callee, Context, INSTANCES, Lanes, MOST_INSTANCES};
+use super::{Task, Walk, both};
+use crate::column::{Code, Column, Data, Function, Origin};
+
+/// The instance that computes what the lanes of a call give that call functions of one origin.
+pub(super) struct Applied {
+    of: Origin,
+    pub(super) callee: usize,
+    pub(super) lanes: Vec<bool>,
+}
 
 impl Walk<'_, '_> {
     /// A function value: its code, and where it stands (FN-03, FN-04).
@@ -16,13 +25,13 @@ impl Walk<'_, '_> {
         active: Vec<bool>,
     ) -> Column {
         let (branch, reader) = self.context(instance, branch, reader);
-        let of = |lane| Function {
+        let origin = Origin {
             code,
             instance,
-            lane,
             branch: branch.as_ref().map(|(branch, _)| *branch),
             reader: reader.as_ref().map(|(reader, _)| *reader),
         };
+        let of = |lane| Function { origin, lane };
         Column::new(Data::Function((0..active.len()).map(of).collect()), active)
     }
 
@@ -43,17 +52,96 @@ impl Walk<'_, '_> {
         let Data::Function(functions) = self.read(instance, used).data else {
             unreachable!("the checker calls only functions")
         };
-        let callee = self.callee(&functions, active);
-        self.begin_instance(at, callee, args, active)?;
+        let given = self.given(instance, args, active);
+        self.apply(at, &functions, given, active)?;
         Ok(true)
     }
 
-    /// What a call of these functions computes in the lanes of `active`. It is one function for all
-    /// of them, as no form chooses between two (FN-05); only the lane it stands in is another one
-    /// for each.
-    pub(super) fn callee(&self, functions: &[Function], active: &[bool]) -> Callee {
+    /// Calls these functions with these values of their parameters. Functions of one origin share
+    /// an instance; a lane can have another than the next one where a loop gives it, which the one
+    /// ends after fewer steps.
+    pub(super) fn apply(
+        &mut self,
+        at: Key,
+        functions: &[Function],
+        mut given: Vec<Column>,
+        active: &[bool],
+    ) -> Result<(), &'static str> {
+        let mut parts = self.applied.remove(&at).unwrap_or_default();
+        let origins = parts.iter().map(|part| part.of).enumerate();
+        let mut numbers: HashMap<Origin, usize> = origins.map(|(k, of)| (of, k)).collect();
+        let part_of = |(of, &a): (&Function, &bool)| {
+            let next = numbers.len();
+            a.then(|| *numbers.entry(of.origin).or_insert(next))
+        };
+        let part_of: Vec<Option<usize>> = functions.iter().zip(active).map(part_of).collect();
+        if numbers.len() > MOST_INSTANCES {
+            return Err(INSTANCES);
+        }
+        for k in 0..numbers.len() {
+            let lanes: Vec<bool> = part_of.iter().map(|&of| of == Some(k)).collect();
+            let Some(first) = lanes.iter().position(|&a| a) else {
+                continue;
+            };
+            let callee = self.callee(functions, &lanes);
+            let callee = match parts.get_mut(k) {
+                Some(part) => {
+                    super::add(&mut part.lanes, &lanes);
+                    self.reach(part.callee, callee, &lanes);
+                    part.callee
+                }
+                None => {
+                    let callee = self.make(at, callee, active.len())?;
+                    parts.push(Applied {
+                        of: functions[first].origin,
+                        callee,
+                        lanes: lanes.clone(),
+                    });
+                    callee
+                }
+            };
+            for column in &mut given {
+                column.active.clone_from(&lanes);
+            }
+            self.give(callee, given.clone());
+        }
+        self.applied.insert(at, parts);
+        Ok(())
+    }
+
+    /// What the functions that this place calls have to compute for these lanes.
+    pub(super) fn needs_of_the_applied(&self, at: Key, active: &[bool]) -> Vec<Task> {
+        let parts = self.applied[&at].iter().map(|part| Task {
+            at: self.result_of(part.callee),
+            active: both(active, &part.lanes),
+        });
+        parts.filter(|task| task.active.contains(&true)).collect()
+    }
+
+    /// What the functions that this place calls give, once they have computed it for these lanes.
+    pub(super) fn applied(&self, at: Key, active: &[bool]) -> Column {
+        let parts = &self.applied[&at];
+        let given = |k: usize| self.computed(self.result_of(parts[k].callee));
+        let on = |k: usize| both(active, &parts[k].lanes);
+        let computed: Vec<usize> = (0..parts.len())
+            .filter(|&k| on(k).contains(&true))
+            .collect();
+        let (&first, others) = computed.split_first().expect("a lane calls");
+        let mut all = Column {
+            active: active.to_vec(),
+            ..given(first).clone()
+        };
+        for &k in others {
+            all = Column::select(&on(k), Some(given(k)), Some(&all), active);
+        }
+        all
+    }
+
+    /// What a call of these functions, which have one origin in the lanes of `active`, computes
+    /// there: only the lane they stand in is another one for each.
+    fn callee(&self, functions: &[Function], active: &[bool]) -> Callee {
         let first = active.iter().position(|&a| a).expect("a lane calls");
-        let of = functions[first];
+        let of = functions[first].origin;
         // A lane that does not call reads what the first one has there.
         let lanes = |lane: &dyn Fn(usize) -> usize| -> Lanes {
             let of = functions.iter().zip(active);
@@ -81,13 +169,11 @@ impl Walk<'_, '_> {
 
     pub(super) fn needs_of_apply(&self, at: Key, used: usize, active: &[bool]) -> Vec<Task> {
         let (instance, id) = at;
-        self.needs_of_the_callee(at, active).unwrap_or_else(|| {
-            let nodes = [self.expression(used)].into_iter();
-            Task::each(
-                instance,
-                nodes.chain(self.arguments(id).iter().copied()),
-                active,
-            )
-        })
+        if self.has_begun(at, active) {
+            return self.needs_of_the_applied(at, active);
+        }
+        let nodes = [self.expression(used)].into_iter();
+        let nodes = nodes.chain(self.arguments(id).iter().copied());
+        Task::each(instance, nodes, active)
     }
 }

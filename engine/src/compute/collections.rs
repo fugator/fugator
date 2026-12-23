@@ -13,11 +13,14 @@ use super::each::Each;
 use super::{Task, Walk};
 use crate::arithmetic;
 use crate::collection::Operation;
-use crate::column::{Column, Data, Function, Lists, Piece, Place, Pools};
+use crate::column::{Column, Data, Function, Lists, Piece, Place, Pools, one_after_the_other};
 
-/// How many steps the loops of one tick make together before the engine stops, and how many
-/// elements its lists have together. A short program can ask for more than any computer does.
-const MOST_STEPS: usize = 1 << 20;
+/// How many steps one tick makes before the engine stops, and how many elements its lists have
+/// together. A short program can ask for more than any computer does. To look at an element is a
+/// step, and an expression takes one for each lane and [`EXPRESSION`] more, an instance four times
+/// that and some for each expression in it: so the most steps take some seconds, whatever they are.
+const MOST_STEPS: u64 = 1 << 32;
+pub(super) const EXPRESSION: usize = 256;
 const MOST_ELEMENTS: usize = 1 << 24;
 
 /// The reasons to stop at more.
@@ -32,14 +35,14 @@ pub(super) enum Loop {
         lists: Lists,
         /// The pools whose elements these are, if it goes over one.
         pools: Option<Pools>,
-        /// Whether there is an element, and so a call.
-        calls: bool,
+        /// How many elements there are, each a lane of the call.
+        calls: usize,
     },
-    /// A `pool`: how many places it has in each lane, and whether a function gives what is in
-    /// them, one lane of the call for each.
+    /// A `pool`: how many places it has in each lane, and for how many of them a function gives
+    /// what is in them, each a lane of the call: for all or for none.
     Pool {
         lengths: Vec<usize>,
-        calls: bool,
+        calls: usize,
     },
     Steps(Steps),
     /// A `for-each`.
@@ -82,15 +85,9 @@ pub(super) fn empty_lists(active: Vec<bool>) -> Column {
 
 /// Pools of so many places, which lie one after the other.
 fn pools_of(lengths: Vec<usize>, places: Vec<Place>, values: Lists, rings: Vec<bool>) -> Pools {
-    let mut begin = 0;
-    let span = |length| {
-        let span = (begin, length);
-        begin += length;
-        span
-    };
     Pools {
         values,
-        spans: lengths.into_iter().map(span).collect(),
+        spans: one_after_the_other(lengths),
         places: Rc::new(places),
         rings,
     }
@@ -149,6 +146,14 @@ impl Walk<'_, '_> {
         }
     }
 
+    pub(super) fn more_steps(&mut self, more: usize) -> Result<(), &'static str> {
+        self.steps = self.steps.saturating_add(more as u64);
+        match self.steps > MOST_STEPS {
+            true => Err(STEPS),
+            false => Ok(()),
+        }
+    }
+
     /// A list that is written out: in each lane its elements in their order.
     pub(super) fn compute_list(
         &mut self,
@@ -181,21 +186,12 @@ impl Walk<'_, '_> {
         let (instance, _) = at;
         match self.loops.get(&at) {
             None => Task::each(instance, nodes, active),
-            Some(Loop::Filter { calls: false, .. } | Loop::Pool { calls: false, .. }) => Vec::new(),
+            Some(Loop::Filter { calls: 0, .. } | Loop::Pool { calls: 0, .. }) => Vec::new(),
             Some(Loop::Steps(Steps { call: None, .. })) => Vec::new(),
-            Some(of) => {
-                let callee = self.called[&at];
-                let active = match of {
-                    Loop::Each(_) => unreachable!("an operation is no for-each"),
-                    Loop::Filter { .. } | Loop::Pool { .. } => {
-                        vec![true; self.frames[&callee].lanes()]
-                    }
-                    Loop::Steps(steps) => steps.running.clone(),
-                };
-                vec![Task {
-                    at: self.result_of(callee),
-                    active,
-                }]
+            Some(Loop::Each(_)) => unreachable!("an operation is no for-each"),
+            Some(Loop::Steps(steps)) => self.needs_of_the_applied(at, &steps.running),
+            Some(Loop::Filter { calls, .. } | Loop::Pool { calls, .. }) => {
+                self.needs_of_the_applied(at, &vec![true; *calls])
             }
         }
     }
@@ -285,14 +281,13 @@ impl Walk<'_, '_> {
             .collect();
         let pieces: Vec<Piece<'_>> = on().map(|lane| lists.piece(lane)).collect();
         let elements = Data::joined(&pieces);
-        let calls = !lanes.is_empty();
-        if calls {
+        let calls = lanes.len();
+        if calls > 0 {
             let functions = self.functions(keep);
             let functions: Vec<Function> = lanes.iter().map(|&lane| functions[lane]).collect();
             let all = vec![true; lanes.len()];
-            let callee = self.callee(&functions, &all);
             let given = vec![Column::new(elements, all.clone())];
-            self.enter(at, callee, given, &all)?;
+            self.apply(at, &functions, given, &all)?;
         }
         let active = active.to_vec();
         self.loops.insert(
@@ -327,18 +322,17 @@ impl Walk<'_, '_> {
         self.more_elements(lengths.iter().fold(0, |all, &n| all.saturating_add(n)))?;
         let lanes = lengths.iter().enumerate();
         let lanes: Vec<usize> = lanes.flat_map(|(lane, &n)| vec![lane; n]).collect();
-        let calls = init.is_some() && !lanes.is_empty();
+        let calls = init.map_or(0, |_| lanes.len());
         if let Some(init) = init
-            && calls
+            && calls > 0
         {
             let functions = self.functions((instance, init));
             let functions: Vec<Function> = lanes.iter().map(|&lane| functions[lane]).collect();
             let all = vec![true; lanes.len()];
-            let callee = self.callee(&functions, &all);
             let places = lengths.iter().flat_map(|&n| 0..n);
             let places = places.map(|k| i32::try_from(k).expect("no Int is larger"));
             let given = vec![Column::new(Data::Int(places.collect()), all.clone())];
-            self.enter(at, callee, given, &all)?;
+            self.apply(at, &functions, given, &all)?;
         }
         self.loops.insert(at, Loop::Pool { lengths, calls });
         Ok(true)
@@ -350,16 +344,16 @@ impl Walk<'_, '_> {
             unreachable!("it has begun")
         };
         let values = match calls {
-            false => Lists::of_lengths(vec![0; active.len()], Data::joined(&[])),
-            true => {
-                let values = self.computed(self.result_of(self.called[&at]));
-                Lists::of_lengths(lengths.iter().copied(), values.data.clone())
+            0 => Lists::of_lengths(vec![0; active.len()], Data::joined(&[])),
+            _ => {
+                let values = self.applied(at, &vec![true; calls]);
+                Lists::of_lengths(lengths.iter().copied(), values.data)
             }
         };
         self.leave(at);
         let place = |k: usize| match calls {
-            false => Place::default(),
-            true => Place {
+            0 => Place::default(),
+            _ => Place {
                 filled: true,
                 generation: 1,
                 since: k as u64,
@@ -378,14 +372,14 @@ impl Walk<'_, '_> {
         let Some(call) = steps.call else {
             return Ok(());
         };
-        let result = self.result_of(self.called[&at]);
-        if !self.has(result, &steps.running) {
+        let needed = self.needs_of_the_applied(at, &steps.running);
+        if needed.iter().any(|task| !self.has(task.at, &task.active)) {
             return Ok(());
         }
         let Some(Loop::Steps(mut steps)) = self.loops.remove(&at) else {
             unreachable!("it is there")
         };
-        let result = self.computed(result).clone();
+        let result = self.applied(at, &steps.running);
         match call {
             Call::Done => {
                 let Data::Bool(done) = &result.data else {
@@ -415,7 +409,7 @@ impl Walk<'_, '_> {
         }
         // A function that the step gives stands in its instance.
         if matches!(result.data, Data::Function(_)) {
-            self.called.remove(&at);
+            self.applied.remove(&at);
         } else {
             self.leave(at);
         }
@@ -438,10 +432,6 @@ impl Walk<'_, '_> {
         if lanes == 0 {
             steps.call = None;
             return Ok(steps);
-        }
-        self.steps += 1;
-        if self.steps > MOST_STEPS {
-            return Err(STEPS);
         }
         self.more_elements(lanes)?;
         let running = &steps.running;
@@ -474,8 +464,7 @@ impl Walk<'_, '_> {
                 )
             }
         };
-        let callee = self.callee(functions, running);
-        self.enter(at, callee, given, running)?;
+        self.apply(at, functions, given, running)?;
         steps.call = Some(first);
         Ok(steps)
     }
@@ -574,6 +563,10 @@ impl Walk<'_, '_> {
             _ => {
                 let lists = self.elements_in(first);
                 let float = self.floats[id];
+                if of != Operation::Count {
+                    let on = (0..active.len()).filter(|&lane| active[lane]);
+                    self.more_steps(on.map(|lane| lists.length(lane)).sum())?;
+                }
                 let data = aggregate(of, &lists, &active, float);
                 match option {
                     None => Column::new(data, active),
@@ -601,10 +594,10 @@ impl Walk<'_, '_> {
         else {
             unreachable!("it has begun")
         };
-        let kept: Vec<bool> = match calls {
-            false => Vec::new(),
-            true => match &self.computed(self.result_of(self.called[&at])).data {
-                Data::Bool(kept) => kept.clone(),
+        let kept = match calls {
+            0 => Vec::new(),
+            _ => match self.applied(at, &vec![true; calls]).data {
+                Data::Bool(kept) => kept,
                 _ => unreachable!("the checker gives a Bool"),
             },
         };
@@ -657,6 +650,7 @@ impl Walk<'_, '_> {
     ) -> Result<Pools, &'static str> {
         let on = || (0..active.len()).filter(|&lane| active[lane]);
         self.more_elements(on().map(|lane| pools.places(lane).len()).sum())?;
+        self.more_steps(on().map(|lane| new.length(lane)).sum())?;
         let mut lengths = vec![0; active.len()];
         let mut filled = vec![0; active.len()];
         let mut places = Vec::new();

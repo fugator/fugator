@@ -121,6 +121,8 @@ pub(crate) struct Defop {
     pub(crate) stateful: bool,
     /// It reads `(entered?)` in the context of its call (DEFOP-17).
     pub(crate) reads: bool,
+    /// It reads there through a call too, not only through a bare name (FN-16).
+    pub(super) reads_in_a_call: bool,
     /// The circle of calls and bare names it lies on, if it is recursive (PURE-25).
     pub(crate) circle: Option<usize>,
     /// A cell arises in its own body (DEFOP-19).
@@ -588,6 +590,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             pure,
             stateful: false,
             reads: false,
+            reads_in_a_call: false,
             circle: None,
             cells: false,
             rests: false,

@@ -4,7 +4,7 @@
 //! The reason to stop here is [`COLLECTION_FINDINGS`]: what the checker reports on a collection
 //! where no rule says so.
 
-use super::{Context, Declared, Role, Scoped, Step, Walk};
+use super::{Context, Declared, Role, Scoped, Step, Walk, finding};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::part;
@@ -18,8 +18,9 @@ const TYPE_HEADS: [&str; 8] = [
     "List", "Fn", "Events", "Op", "Seq", "Option", "Curve", "Mesh",
 ];
 
-/// The arguments of a call, and its options, each with the leaf of its keyword and its value.
-type Parts = (Vec<usize>, Vec<(usize, usize)>);
+/// The arguments of a call, and its options, each with the leaf of its keyword and its value;
+/// and whether that is all of it.
+type Parts = (Vec<usize>, Vec<(usize, usize)>, bool);
 
 /// The kinds a collection can have (COLL-06, COLL-07), as far as the text shows them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,13 +142,22 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             return Ok(());
         }
-        let Some((args, options)) = self.options_apart(given) else {
+        let (args, options, whole) = self.options_apart(given);
+        let Some(of) = Operation::of(head) else {
+            if whole {
+                return self.pool(node, &args, options, context);
+            }
             self.unread_call(node, given);
             return Ok(());
         };
-        let Some(of) = Operation::of(head) else {
-            return self.pool(node, &args, options, context);
-        };
+        if !whole {
+            let line = self.line(node);
+            self.out.findings.push(finding("E-AUFRUF-01", line));
+            self.out.half_read = Some(node);
+            if !self.all_in_line(node, given) {
+                self.unstated(COLLECTION_FINDINGS);
+            }
+        }
         let mut walked = args.clone();
         for &(_, value) in &options {
             // The checker of the model gives a keyword no type here.
@@ -166,23 +176,22 @@ impl<'t, 'a> Walk<'t, 'a> {
             .is_some_and(|text| leaf::kind(text) == Kind::Keyword)
     }
 
-    /// The arguments up to the first keyword, and the options from there on. None where an option
-    /// has no value or stands twice (DEFOP-34).
-    fn options_apart(&self, given: &[usize]) -> Option<Parts> {
+    /// The arguments up to the first keyword, and the options from there on up to one that has no
+    /// value or stands twice (DEFOP-34): whether there is none.
+    fn options_apart(&self, given: &[usize]) -> Parts {
         let first = given.iter().position(|&k| self.is_a_keyword(k));
         let (args, rest) = given.split_at(first.unwrap_or(given.len()));
         let mut options: Vec<(usize, usize)> = Vec::new();
         for pair in rest.chunks(2) {
-            let &[word, value] = pair else {
-                return None;
-            };
-            let twice = |&(other, _): &(usize, usize)| self.leaf(other) == self.leaf(word);
-            if !self.is_a_keyword(word) || options.iter().any(twice) {
-                return None;
+            let twice = |&(other, _): &(usize, usize)| self.leaf(other) == self.leaf(pair[0]);
+            match *pair {
+                [word, value] if self.is_a_keyword(word) && !options.iter().any(twice) => {
+                    options.push((word, value));
+                }
+                _ => return (args.to_vec(), options, false),
             }
-            options.push((word, value));
         }
-        Some((args.to_vec(), options))
+        (args.to_vec(), options, true)
     }
 
     /// A call whose arguments do not fit in a way that leaves open which is which: `E-AUFRUF-01`.
@@ -260,11 +269,13 @@ impl<'t, 'a> Walk<'t, 'a> {
             Some(_) => return Err(part::LIBRARY),
         };
         // One that is written wrong is `E-AUFRUF-01` (DEFOP-34); whether a type that lacks is a
-        // finding of its own beside it, and what the others say of its type and its options, no
-        // rule says.
-        let (&[written], Some(capacity), true) = (args, capacity, options.iter().all(known)) else {
+        // finding of its own beside it, and what the others say of its options, no rule says.
+        let (&[written], true) = (args, options.iter().all(known)) else {
             return Err(COLLECTION_FINDINGS);
         };
+        if capacity.is_none() && init.is_some() {
+            return Err(COLLECTION_FINDINGS);
+        }
         // No type (TYPE-09).
         if !self.is_a_type(written) {
             return Err(part::of_head("defrecord"));
@@ -293,7 +304,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.steps.push(Step::Enter(init, context));
             self.steps.push(Step::Start(init));
         }
-        self.steps.push(Step::Enter(capacity, context));
+        if let Some(capacity) = capacity {
+            self.steps.push(Step::Enter(capacity, context));
+        }
         Ok(())
     }
 }

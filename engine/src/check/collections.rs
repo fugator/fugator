@@ -258,17 +258,22 @@ impl Checker<'_, '_> {
         &mut self,
         id: usize,
         of: &Declared,
-        capacity: usize,
+        capacity: Option<usize>,
         init: Option<usize>,
     ) -> Node {
         let line = self.line(id);
+        if capacity.is_none() {
+            self.found("E-AUFRUF-01", line);
+        }
         let before = (self.faults.len(), self.torn.len());
-        let parts: Vec<usize> = init.into_iter().chain([capacity]).collect();
+        let parts: Vec<usize> = init.into_iter().chain(capacity).collect();
         let node = self.over(&parts);
         let element = self.of_signature(of);
         self.later.push(Later::Fixed { of: element, line });
         let int = Type::Number(self.numbers.group(Some(Number::Int)));
-        self.takes(line, int, self.known[capacity]);
+        if let Some(capacity) = capacity {
+            self.takes(line, int, self.known[capacity]);
+        }
         if let Some(init) = init {
             let place = Given::Typed(int);
             self.delegate(id, &[place], Given::Typed(element), init, &[]);
@@ -291,6 +296,7 @@ impl Checker<'_, '_> {
             ..node
         };
         match sound {
+            true if capacity.is_none() => self.one_line(node, line, &parts),
             true => node,
             false => self.with_a_finding(node, line, &parts),
         }
@@ -318,6 +324,7 @@ impl Checker<'_, '_> {
                 Some((_, element)) => Given::Typed(element),
                 None => {
                     self.fault("E-TYP-07", line);
+                    self.apart += 1;
                     Given::Spoiled(None)
                 }
             },
@@ -484,7 +491,14 @@ impl Checker<'_, '_> {
     fn with_a_finding(&mut self, node: Node, line: u32, parts: &[usize]) -> Node {
         // What the call of a value gives has its type only after the elements were looked at in
         // the model, which then says nothing where they do not fit.
-        if parts.iter().take(2).any(|&k| self.known[k].applied) {
+        let by_a_call = |&k: &usize| match self.scoped.roles[k] {
+            // A cell has its type from its start value.
+            Role::Prev {
+                start: Some(start), ..
+            } => self.known[start].applied,
+            _ => self.known[k].applied,
+        };
+        if parts.iter().take(2).any(by_a_call) {
             self.unstated(COLLECTION_FINDINGS);
         }
         for &k in parts {

@@ -8,6 +8,14 @@ fn answer(text: &str) -> Outcome {
     run(&Program::new(text), &Recording::ticks(8))
 }
 
+/// The reason to stop; a panic where there is none.
+fn stop(text: &str) -> String {
+    let Outcome::Stop { reason, .. } = answer(text) else {
+        panic!("{text}: it does not stop");
+    };
+    reason
+}
+
 /// The values of the ticks, a `Float` in the shortest text that gives its bits; a panic where
 /// there are none.
 fn values(text: &str) -> Vec<Value> {
@@ -231,10 +239,45 @@ fn a_tick_has_a_limit_of_elements() {
          (count (for-each [x (range 1000)] (filter p (fn [y] true)))))",
         "(let [a (range 1000000) b (range 999999)] (count (for-each [x (range 1000)] \
          (iterate a 100 (fn [s i] (if (< x 500) s b))))))",
+        // Lists that share their elements are written out apart in the value of `main`.
+        "(let [xs (range 100000)] (for-each [x (range 100000)] xs))",
+        "(let [xs (range 5000) ys (for-each [x (range 5000)] xs)] (for-each [x (range 5000)] ys))",
     ] {
-        let Outcome::Stop { reason, .. } = answer(text) else {
-            panic!("{text}: it does not stop");
-        };
-        assert_eq!(reason, "more elements than the engine counts", "{text}");
+        assert_eq!(stop(text), "more elements than the engine counts", "{text}");
+    }
+    let text = "a".repeat(20_000);
+    let text = format!("(for-each [x (range 1000000)] \"{text}\")");
+    assert_eq!(stop(&text), "more elements than the engine counts");
+}
+
+/// ADR-0053 sentence 5: a program stops at a limit of the engine where a tick would have no end.
+#[test]
+fn a_tick_has_a_limit_of_steps() {
+    for text in [
+        "(let [xs (range 1000000)] (count (for-each [x xs] (sum xs))))",
+        "(let [xs (range 1000000)] (count (for-each [x xs] (max-of xs :else 0))))",
+        "(let [xs (range 100000)] (count (for-each [x xs] \
+         (append (pool Int :capacity 1 :domain :cpu :overflow :ring) xs))))",
+        "(let [xs (range 1000000) ys (range 1000000)] \
+         (fold 0 (range 1000000) (fn [a x] (+ a (count [xs ys])))))",
+    ] {
+        assert_eq!(stop(text), "more steps than the engine counts", "{text}");
+    }
+    let text = "a".repeat(20_000);
+    let text =
+        format!("(let [s \"{text}\"] (count (for-each [x (range 1000000)] (= s \"{text}\"))))");
+    assert_eq!(stop(&text), "more steps than the engine counts");
+}
+
+/// ADR-0053 sentence 5: lanes share a text, so many of them take no more memory than few.
+#[test]
+fn lanes_share_a_text() {
+    let text = "a".repeat(1_000_000);
+    for of in [
+        format!("(for-each [x (range 1000000)] \"{text}\")"),
+        format!("(let [s \"{text}\"] (for-each [x (range 1000000)] s))"),
+        format!("(iterate-all \"{text}\" 999 (fn [s i] s))"),
+    ] {
+        same(&format!("(= (count {of}) 0)"), "false");
     }
 }

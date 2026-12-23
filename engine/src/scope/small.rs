@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use super::{COLLECTION_FINDINGS, Role, Walk};
+use super::{COLLECTION_FINDINGS, ElementState, Role, Walk};
 use crate::collection::Operation;
 use crate::read::{Bracket, Item};
 
@@ -50,7 +50,7 @@ impl Walk<'_, '_> {
             else {
                 continue;
             };
-            if self.out.with_state[id] {
+            if self.out.state_of_elements[id] == ElementState::Some {
                 continue;
             }
             let body = body.clone();

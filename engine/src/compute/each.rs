@@ -18,7 +18,7 @@ use super::collections::Loop;
 use super::instances::{Callee, Context, Lanes};
 use super::{Task, Walk, add, over};
 use crate::column::{Column, Data, Lists, Pools};
-use crate::scope::Role;
+use crate::scope::{ElementState, Role};
 
 /// A `for-each` that has begun and is not computed yet.
 pub(super) struct Each {
@@ -43,6 +43,12 @@ struct Parts<'t> {
 }
 
 impl<'t> Walk<'t, '_> {
+    /// Whether nothing asks for the elements of this `for-each` in a later tick.
+    fn is_stateless(&self, (instance, id): Key) -> bool {
+        self.scoped.state_of_elements[id] == ElementState::None
+            || self.frames[&instance].is_stateless()
+    }
+
     fn each(&self, id: usize) -> Parts<'t> {
         match &self.scoped.roles[id] {
             Role::ForEach {
@@ -107,7 +113,7 @@ impl<'t> Walk<'t, '_> {
             })
             .collect();
         // Over a pool the index is the number of the place (COLL-17), and the key is that place in
-        // its generation (EACH-25).
+        // its generation (EACH-14).
         let places: Option<Vec<usize>> = pools.as_ref().map(|pools| {
             let on = (0..active.len()).filter(|&lane| active[lane]);
             on.flat_map(|lane| pools.filled(lane)).collect()
@@ -166,11 +172,13 @@ impl<'t> Walk<'t, '_> {
         let Some(keys) = self.column((self.called[&place], key)) else {
             return Ok(());
         };
+        let text = keys.data.text();
         let keys = match &keys.data {
             Data::Int(keys) => keys.iter().map(|&k| ElementKey::Int(k)).collect(),
             Data::String(keys) => keys.iter().cloned().map(ElementKey::String).collect(),
             _ => unreachable!("the checker gives a key"),
         };
+        self.more_steps(text)?;
         self.leave(place);
         let Some(Loop::Each(each)) = self.loops.remove(&at) else {
             unreachable!("it is there")
@@ -209,9 +217,9 @@ impl<'t> Walk<'t, '_> {
         keys: Vec<ElementKey>,
         active: &[bool],
     ) -> Result<(), &'static str> {
-        let (instance, id) = at;
+        let (_, id) = at;
         let given = std::mem::take(&mut each.given);
-        let stateless = !self.scoped.with_state[id] || self.frames[&instance].is_stateless();
+        let stateless = self.is_stateless(at);
         if stateless {
             let elements = each.around.len();
             if elements > 0 {
@@ -261,7 +269,6 @@ impl<'t> Walk<'t, '_> {
             self.enter(at, callee, given.collect(), &on)?;
             // The body is a context, which a new element enters (EACH-14).
             let body = (inner, self.each(id).body[0]);
-            self.cells.enter(body, &new);
             add(self.entering.entry(body).or_default(), &new);
         }
         each.lanes = Some(lanes);
@@ -300,7 +307,7 @@ impl<'t> Walk<'t, '_> {
     /// What the body gives for each element, in their order (EACH-02, EACH-05): a list, or over a
     /// pool one with the same places filled (EACH-03).
     pub(super) fn compute_each(&mut self, at: Key, active: Vec<bool>) -> Column {
-        let (instance, id) = at;
+        let (_, id) = at;
         let Some(Loop::Each(each)) = self.loops.remove(&at) else {
             unreachable!("it has begun")
         };
@@ -313,7 +320,7 @@ impl<'t> Walk<'t, '_> {
             }
         };
         // Without state nothing asks for this instance again.
-        if !self.scoped.with_state[id] || self.frames[&instance].is_stateless() {
+        if self.is_stateless(at) {
             self.leave(at);
         }
         let values = Lists::of_lengths(each.lengths, of);

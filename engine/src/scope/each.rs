@@ -4,7 +4,7 @@
 //! Its body is a context of `(entered?)` as the branch of an `if` is one (EACH-14): the first
 //! expression of the body stands for it, wherever a branch is named.
 
-use super::{Context, Frame, Role, Step, Target, Walk, finding};
+use super::{COLLECTION_FINDINGS, Context, ElementState, Frame, Role, Step, Target, Walk, finding};
 use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item};
 
@@ -166,7 +166,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         {
             return;
         }
-        self.out.with_state = self.with_state();
+        self.out.state_of_elements = self.state_of_elements();
         let standing = self.standing();
         for node in 0..self.out.roles.len() {
             let Role::ForEach {
@@ -182,20 +182,27 @@ impl<'t, 'a> Walk<'t, 'a> {
             if wrap && pairs.len() == 1 {
                 self.out.findings.push(finding("W-HINWEIS-06", line));
             }
-            if key.is_some() && !self.out.with_state[node] && !standing[node] {
-                self.out.findings.push(finding("W-HINWEIS-01", line));
+            if key.is_some() && !standing[node] {
+                match self.out.state_of_elements[node] {
+                    ElementState::None => self.out.findings.push(finding("W-HINWEIS-01", line)),
+                    // COLL-56 and EACH-39 do not name a bare name, FN-16 no state.
+                    ElementState::Named => self.unstated(COLLECTION_FINDINGS),
+                    ElementState::Some => {}
+                }
             }
         }
     }
 
-    /// For each `for-each`, whether state arises for each of its elements: a cell in its body, or
-    /// the bit of a context that something in it reads (EACH-12, EACH-39).
-    fn with_state(&self) -> Vec<bool> {
+    /// For each `for-each`, what state arises for each of its elements: a cell in its body, or the
+    /// bit of a context that something in it reads (EACH-12, EACH-39).
+    fn state_of_elements(&self) -> Vec<ElementState> {
         let nodes = self.tree.nodes();
-        let mut with = vec![false; nodes.len()];
+        let mut state = vec![ElementState::None; nodes.len()];
         // For each node what state is in it: 0 for none, else one more than the innermost form
         // whose name a cell belongs to, or the greatest number for state of the node itself.
         let mut most = vec![0usize; nodes.len()];
+        // For each node, whether a bare name reads in it.
+        let mut named = vec![false; nodes.len()];
         for id in (0..nodes.len()).rev() {
             let defops = &self.out.defops;
             let own = match &self.out.roles[id] {
@@ -207,20 +214,35 @@ impl<'t, 'a> Walk<'t, 'a> {
                 | Role::EveryWhen { .. }
                 | Role::Pulse(_)
                 | Role::Entered { .. } => usize::MAX,
-                Role::Call { defop, .. } if defops[*defop].stateful || defops[*defop].reads => {
+                Role::Call { defop, .. }
+                    if defops[*defop].stateful || defops[*defop].reads_in_a_call =>
+                {
                     usize::MAX
                 }
+                Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                    named[id] = defops[*defop].reads;
+                    0
+                }
                 Role::ForEach { body, .. } => {
-                    with[id] = body.iter().any(|&k| most[k] > id);
+                    state[id] = if body.iter().any(|&k| most[k] > id) {
+                        ElementState::Some
+                    } else if body.iter().any(|&k| named[k]) {
+                        ElementState::Named
+                    } else {
+                        ElementState::None
+                    };
                     0
                 }
                 _ => 0,
             };
-            most[id] = match &nodes[id].item {
-                Item::Seq { children, .. } => children.iter().fold(own, |m, &k| m.max(most[k])),
-                Item::Leaf(_) => own,
-            };
+            most[id] = own;
+            if let Item::Seq { children, .. } = &nodes[id].item {
+                for &child in children {
+                    most[id] = most[id].max(most[child]);
+                    named[id] |= named[child];
+                }
+            }
         }
-        with
+        state
     }
 }

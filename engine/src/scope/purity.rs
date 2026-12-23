@@ -87,12 +87,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let mut queued = vec![true; count];
         let mut queue: std::collections::VecDeque<usize> = order.into_iter().collect();
-        // Each of the two facts of a `defop` only ever grows, so this ends.
+        // Each of the three facts of a `defop` only ever grows, so this ends.
         while let Some(defop) = queue.pop_front() {
             queued[defop] = false;
             let (first, end) = (self.out.defops[defop].node, self.out.defops[defop].node);
             let end = self.ends_of(end);
-            let (mut stateful, mut reads, mut cells) = (false, false, false);
+            let (mut stateful, mut cells) = (false, false);
+            let (mut reads, mut in_a_call) = (false, false);
             // The innermost branch around each `fn` of this body, looking through the `fn`.
             let mut around: Vec<(usize, Option<usize>)> = Vec::new();
             for node in first..end {
@@ -105,6 +106,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     Role::Entered { branch, .. } => {
                         cells |= branch.or(outside).is_some();
                         reads |= branch.or(outside).is_none();
+                        in_a_call |= branch.or(outside).is_none();
                     }
                     // A bare name reads where it stands (FN-16). Whether that in an own branch
                     // is state of this operator, DEFOP-18 does not say.
@@ -118,12 +120,18 @@ impl<'t, 'a> Walk<'t, 'a> {
                     Role::Call { defop, branch, .. } => {
                         let callee = &self.out.defops[defop];
                         // DEFOP-18: the bit of an own branch is state of this operator. It says
-                        // so of a call without a `fn` in between.
-                        if callee.reads && branch.is_none() && outside.is_some() {
+                        // so of a call without a `fn` in between, and of no operator that reads
+                        // only through a bare name.
+                        let own = match branch {
+                            Some(_) => !callee.reads_in_a_call,
+                            None => outside.is_some(),
+                        };
+                        if callee.reads && own {
                             self.out.unstated.get_or_insert(FN_FINDINGS);
                         }
                         stateful |= callee.stateful || callee.reads && branch.is_some();
                         reads |= callee.reads && branch.is_none();
+                        in_a_call |= callee.reads_in_a_call && branch.is_none();
                     }
                     _ => {}
                 }
@@ -131,8 +139,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             let of = &mut self.out.defops[defop];
             of.cells = cells;
             stateful |= cells;
-            if (of.stateful, of.reads) != (stateful, reads) {
-                (of.stateful, of.reads) = (stateful, reads);
+            let now = (stateful, reads, in_a_call);
+            if (of.stateful, of.reads, of.reads_in_a_call) != now {
+                (of.stateful, of.reads, of.reads_in_a_call) = now;
                 for &caller in &callers_of[defop] {
                     if !std::mem::replace(&mut queued[caller], true) {
                         queue.push_back(caller);
@@ -167,6 +176,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             let callee = &self.out.defops[defop];
             let (stateful, reads) = (callee.stateful, callee.reads);
+            let by_name = reads && !callee.reads_in_a_call;
             // The starts and the `fn` that the branch stands in, from the branch around the
             // node, also behind a `fn`.
             let through = |places: &[usize]| {
@@ -209,6 +219,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 in_fns
             };
             sure &= in_starts == 0 || in_fns == 0 || stateful;
+            // DEFOP-18 and FN-12 say of no bare name in the operator that its call reads.
+            sure &= !by_name || stateful || in_starts == 0 && in_fns == 0;
             if !sure {
                 self.unstated(FN_FINDINGS);
             }

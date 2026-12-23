@@ -29,7 +29,8 @@ impl Walk<'_, '_> {
             branch,
             reader,
         };
-        self.begin_instance(at, callee, args, active)?;
+        let given = self.given(instance, args, active);
+        self.enter(at, callee, given, active)?;
         Ok(true)
     }
 

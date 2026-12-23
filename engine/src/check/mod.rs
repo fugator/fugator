@@ -67,7 +67,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::Finding;
 use crate::read::{Item, Tree};
-use crate::scope::{CIRCLE, FN_FINDINGS, Kinds, NAMES, Role, Scoped};
+use crate::scope::{CIRCLE, COLLECTION_FINDINGS, FN_FINDINGS, Kinds, NAMES, Role, Scoped};
 use function::Functions;
 use later::Later;
 use renew::RENEWED_CODE;
@@ -250,7 +250,8 @@ struct Checker<'t, 'a> {
     /// Whether an operator was passed over because an argument has no type.
     passed_over: bool,
     /// How many of the faults cannot reach a name or a cell: those of calling the value of a
-    /// name, and those in an expression with no name and no `prev` in it.
+    /// name, those of an element where a collection is expected, whatever its type (COLL-61), and
+    /// those in an expression with no name and no `prev` in it.
     apart: usize,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
@@ -301,7 +302,7 @@ impl Checker<'_, '_> {
         let defaults = (0..self.known.len()).filter(|&id| scoped.is_default(id));
         let others = scoped.order.iter().copied();
         for id in defaults.chain(others.filter(|&id| !scoped.is_default(id))) {
-            let before = self.faults.len();
+            let (before, apart_before) = (self.faults.len(), self.apart);
             let mut node = self.node(id);
             // A body counts those of its own in `unit_before_last`.
             let apart = match self.scoped.roles[id] {
@@ -312,7 +313,7 @@ impl Checker<'_, '_> {
                 _ => node.names.is_none(),
             };
             if apart {
-                self.apart += self.faults.len() - before;
+                self.apart = apart_before + self.faults.len() - before;
             }
             node.flawed |= self.faults.len() > before;
             self.known[id] = node;
@@ -451,6 +452,13 @@ impl Checker<'_, '_> {
         }
         self.pointless_literals(wrong);
         self.aggregates();
+        // What else is found on a call whose options are not whole, and whether it says of a name
+        // what its type is, no rule says.
+        if let Some(call) = self.scoped.half_read
+            && (self.findings.len() > 1 || self.known[call].outer < call)
+        {
+            self.unstated(COLLECTION_FINDINGS);
+        }
         Checked {
             findings: self.findings,
             unstated: self.unstated,

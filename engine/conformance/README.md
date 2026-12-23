@@ -35,7 +35,8 @@ reject the copy.
 - `kept.jsonl` holds the programs worth keeping, one JSON array per line: the program, as small as
   it still shows the difference, and why it is kept. They are compared in every run. What they give
   says the model, not this file (`AGENTS.md` rule 30), and nothing reads the reason. Whoever finds a
-  difference at a damaged copy adds its smallest program here.
+  difference at a damaged copy, or at a program that the comparison does not hold, adds its smallest
+  program here.
 - `crashes.txt` lists how the model fails itself at broken programs, one line per failure in the
   form of `stops.txt`: the error of Python, the function it came from and the issue that repairs
   it. At such a program nothing is compared, except that the engine must not panic. A failure

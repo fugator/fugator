@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
+use std::rc::Rc;
 
 use crate::column::Column;
 
@@ -19,12 +20,12 @@ pub(super) type Key = (usize, usize);
 /// has one instance for all its elements, each in a lane of its own ([`Element`]).
 type Way = (usize, usize);
 
-/// What makes an element of a `for-each` the same as in the run before (EACH-20, EACH-25,
-/// EACH-26).
+/// What makes an element of a `for-each` the same as in the run before (EACH-21, EACH-26,
+/// EACH-14 over a pool).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum ElementKey {
     Int(i32),
-    String(String),
+    String(Rc<str>),
     /// Over a pool, the place and its generation.
     Place(usize, u32),
 }
@@ -191,15 +192,6 @@ impl Cells {
             for (_, seen) in self.seen.range_mut(contexts) {
                 seen.resize(lanes, None);
             }
-        }
-    }
-
-    /// These lanes enter the context at this place (ENTER-01).
-    pub(super) fn enter(&mut self, context: Key, lanes: &[bool]) {
-        let bits = self.branches.entry(context).or_default();
-        bits.resize(lanes.len(), Branch::default());
-        for (bit, &entering) in bits.iter_mut().zip(lanes) {
-            bit.entries += u64::from(entering);
         }
     }
 

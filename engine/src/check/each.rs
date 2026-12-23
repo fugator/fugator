@@ -1,4 +1,4 @@
-//! `for-each` (`48-for-each`): the type of its binders (EACH-02, EACH-09), of its key (EACH-20 to
+//! `for-each` (`48-for-each`): the type of its binders (EACH-02, EACH-09), of its key (EACH-21,
 //! EACH-22) and of what it gives (EACH-03), and what is found by the kind and the length of its
 //! collections (COLL-13, COLL-19 to COLL-21, COLL-54, COLL-57, COLL-64).
 //!
@@ -12,7 +12,7 @@ use super::types::{Number, ShapeKind, Type};
 use super::{Checker, Given, NUMBER_OF_FINDINGS, Node, UNSEEN};
 use crate::collection::Operation;
 use crate::leaf;
-use crate::scope::{COLLECTION_FINDINGS, Kinds, Role};
+use crate::scope::{COLLECTION_FINDINGS, ElementState, Kinds, Role};
 
 /// The reason to stop where a length is not known before the program runs.
 const LENGTH: &str = "NR-54";
@@ -272,13 +272,16 @@ impl Checker<'_, '_> {
                     self.found("W-HINWEIS-05", line);
                 }
             }
-            if key.is_none()
-                && known.contains(&None)
-                && !shown_pool(&kinds[0])
-                && scoped.with_state[id]
-            {
-                open[3] = true;
-                self.open = Some(LENGTH);
+            if key.is_none() && known.contains(&None) && !shown_pool(&kinds[0]) {
+                match scoped.state_of_elements[id] {
+                    ElementState::None => {}
+                    // COLL-57 and EACH-39 do not name a bare name, FN-16 no state.
+                    ElementState::Named => self.unstated(COLLECTION_FINDINGS),
+                    ElementState::Some => {
+                        open[3] = true;
+                        self.open = Some(LENGTH);
+                    }
+                }
             }
         }
         if found.iter().zip(&open).any(|(&found, &open)| found && open) {

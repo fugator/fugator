@@ -1,5 +1,7 @@
 //! Calls of the eight operators (`20-expressions`), lane by lane.
 
+use std::rc::Rc;
+
 use super::Walk;
 use super::cells::Key;
 use crate::arithmetic;
@@ -8,14 +10,17 @@ use crate::op::Op;
 
 impl Walk<'_, '_> {
     pub(super) fn compute_operator(
-        &self,
+        &mut self,
         (instance, id): Key,
         op: Op,
         active: Vec<bool>,
-    ) -> Column {
+    ) -> Result<Column, &'static str> {
+        let args = self.arguments(id).iter();
+        let text = args.map(|&k| self.computed((instance, k)).data.text());
+        self.more_steps(text.sum())?;
         let args = self.arguments(id).iter();
         let args: Vec<&Column> = args.map(|&k| self.computed((instance, k))).collect();
-        apply(op, &args, active)
+        Ok(apply(op, &args, active))
     }
 }
 
@@ -89,7 +94,10 @@ fn equal(a: &Data, b: &Data) -> Vec<bool> {
         // NUM-17: equal by IEEE 754.
         (Data::Float(a), Data::Float(b)) => by(a, b),
         (Data::Bool(a), Data::Bool(b)) => by(a, b),
-        (Data::String(a), Data::String(b)) | (Data::Keyword(a), Data::Keyword(b)) => by(a, b),
+        (Data::String(a), Data::String(b)) | (Data::Keyword(a), Data::Keyword(b)) => {
+            let both = a.iter().zip(b);
+            both.map(|(a, b)| Rc::ptr_eq(a, b) || a == b).collect()
+        }
         (Data::Function(_), _) => unreachable!("the checker compares no functions (FN-27)"),
         (Data::List(_) | Data::Pool(_), _) => {
             unreachable!("only the library compares two collections")

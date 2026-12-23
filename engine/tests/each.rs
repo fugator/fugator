@@ -29,6 +29,7 @@ fn around(main: &str) -> String {
         "(defop counts [(a Int)] -> Int (let [n (+ (prev n 0) a)] n))\n\
          (defop twice [(a Int)] -> Int (* a 2))\n\
          (defop enters [] -> Int (if (entered?) 1 0))\n\
+         (defop new [(a Int)] -> Bool (entered?))\n\
          (let [t (+ (prev t 0) 1) odd (= (mod t 2) 1) f (fn [a] (+ a t))] {main})"
     )
 }
@@ -46,6 +47,13 @@ const PLAIN: &[&str] = &[
     "(fold x (range t) (fn [a y] (if (< y x) (+ a y) a)))",
     "(iterate-until x (fn [a i] (+ a 3)) (fn [a] (< 20 a)) :max 9)",
     "(count (filter (range 9) (fn [y] (< y x))))",
+    // The function that is called is another one for each element (FN-05).
+    "(let [g (iterate f x (fn [h i] (fn [y] (+ (h y) (* i t)))))] (g x))",
+    "(let [g (fold f (range x) (fn [h i] (fn [y] (- y i))))] (g (g t)))",
+    "(let [g (iterate-until f (fn [h i] (fn [y] (* y x))) (fn [h] (< 9 (h x))) :max x)] (g t))",
+    "(count (filter (range 9) (iterate (fn [y] (< y x)) x (fn [h i] (fn [y] (< y i))))))",
+    "(fold x (range t) (iterate (fn [a y] a) x (fn [h i] (fn [a y] (+ a (* y i))))))",
+    "(let [g (iterate f x (fn [h i] (fn [y] (* y i))))] (sum (pool Int :domain :cpu :capacity x :init g)))",
 ];
 
 /// Bodies of an `Int` over an element `x`, with state.
@@ -57,6 +65,7 @@ const STATE: &[&str] = &[
     "(if (= (mod (+ t x) 3) 0) (if (entered?) (let [n (+ (prev n 0) 5)] n) (- t)) x)",
     "(every-when (= (mod t (+ x 1)) 0) (+ (* t 10) x))",
     "(every 3 (+ (* t 10) x))",
+    "(every-when (= (mod (+ t x) 3) 0) (if (entered?) (* t 10) x))",
     "(reset-when (= (mod t (+ x 2)) 0) (let [n (+ (prev n 0) 1)] n))",
     "(reset-when (= t x) (every-when (= t 5) (* t x)))",
     "(+ (let [n (+ (prev n 0) 1)] n) (if (entered?) 100 0))",
@@ -73,18 +82,31 @@ const CALLS: &[&str] = &[
     "(sum (for-each [y [1 2]] (counts (+ x y))))",
 ];
 
+/// Bodies of an `Int` over an element `x` that read its bit through the bare name of an operator
+/// (FN-16).
+const NAMES: &[&str] = &[
+    "(let [e enters] (+ x (* 100 (e))))",
+    "(let [e enters] (if (< x t) (+ (e) 5) (* 7 (e))))",
+    "(if (< x t) (let [e enters] (e)) x)",
+    "(+ (enters) (count (filter [1 2 x] new)))",
+    "(sum (for-each [y [1 2]] (let [e enters] (+ (e) (* x y)))))",
+];
+
 /// EACH-02, EACH-05: over a list with the same elements in every tick, a `for-each` is the list of
 /// its body for each of them, each with a state of its own.
 #[test]
 fn a_for_each_is_its_body_written_out() {
-    for body in PLAIN.iter().chain(STATE).chain(CALLS) {
+    for body in PLAIN.iter().chain(STATE).chain(CALLS).chain(NAMES) {
         let of = |k: usize| format!("(for-each [x [{k}]] {body})");
         same(
             &around(&format!("(for-each [x [2 5 1]] {body})")),
             &around(&format!("(append {} (append {} {}))", of(2), of(5), of(1))),
         );
         let bound = |k: usize| format!("(let [x {k}] {body})");
-        if !body.contains("entered?") && !body.contains("enters") {
+        if !["entered?", "enters", "new"]
+            .iter()
+            .any(|bit| body.contains(bit))
+        {
             same(
                 &around(&format!("(for-each [x [2 5 1]] {body})")),
                 &around(&format!("[{} {} {}]", bound(2), bound(5), bound(1))),
@@ -93,7 +115,7 @@ fn a_for_each_is_its_body_written_out() {
     }
 }
 
-/// EACH-20: with `:key` the state follows the key, wherever the element stands.
+/// EACH-16, EACH-21: with `:key` the state follows the key, wherever the element stands.
 #[test]
 fn state_follows_the_key() {
     for body in STATE {
@@ -112,7 +134,7 @@ fn state_follows_the_key() {
     }
 }
 
-/// EACH-20, EACH-21: which keys the elements have does not matter as long as each has its own, a
+/// EACH-21, EACH-28: which keys the elements have does not matter as long as each has its own, a
 /// number or a string, also where many elements come in one tick. Where the length stays, the
 /// index is the key without one (EACH-26).
 #[test]
@@ -149,7 +171,7 @@ fn any_key_of_its_own_will_do() {
     }
 }
 
-/// EACH-24, EACH-39: an element that comes again begins anew, and what stands beside it goes on.
+/// EACH-14, EACH-18: an element that comes again begins anew, and what stands beside it goes on.
 #[test]
 fn an_element_that_comes_again_begins_anew() {
     for body in STATE {
@@ -166,6 +188,85 @@ fn an_element_that_comes_again_begins_anew() {
                 )),
             );
         }
+    }
+}
+
+/// EACH-14, EACH-18: the bit of an element is true in the first tick of its state, for a new one
+/// and for one that comes again.
+#[test]
+fn an_element_enters_as_its_state_begins() {
+    for of in [
+        "(if odd [1 2 3] [3 1])",
+        "(append [] (range (mod t 5)))",
+        "[t (+ t 1) 7]",
+        "(if (< (mod t 5) 2) [] [2 1])",
+    ] {
+        let program = |body: &str| around(&format!("(for-each [x {of} :key x] {body})"));
+        same(
+            &program("(+ x (if (entered?) 100 0))"),
+            &program("(let [n (+ (prev n 0) 1)] (+ x (if (= n 1) 100 0)))"),
+        );
+    }
+}
+
+/// EACH-28: elements with one key have the state of their rank among them, so where all have the
+/// same it is that of the index, and where another one with a key stands between two of them
+/// nothing changes.
+#[test]
+fn elements_with_one_key_have_the_state_of_their_rank() {
+    for body in STATE.iter().chain(CALLS) {
+        let program = |of: &str, key: &str| {
+            around(&format!("(for-each [x {of} :index i :key {key}] {body})"))
+        };
+        for of in [
+            "(if odd [1 2 3] [4 5])",
+            "(append [] (range t))",
+            "[3 t (- t)]",
+        ] {
+            same(&program(of, "\"one\""), &program(of, "i"));
+        }
+        let pairs = |key: &str| program("(if odd [1 2 1 2] [1 1 2])", key);
+        same(
+            &pairs("x"),
+            &pairs("(if odd (+ x (* 10 (if (< i 2) 0 1))) (if (= i 1) 11 x))"),
+        );
+    }
+}
+
+/// EACH-10: over several collections each binder has the element of its own one with the same
+/// index, up to the end of the shortest, and with `:wrap` the further ones begin again.
+#[test]
+fn several_collections_go_side_by_side() {
+    let body = "(let [n (+ (prev n 0) x)] (+ (* 100 n) (- y x)))";
+    for (options, of_x, of_y, x, y) in [
+        ("", "[1 2 3 4]", "[9 8]", "[1 2]", "[9 8]"),
+        ("", "[1 2]", "[t 8 7]", "[1 2]", "[t 8]"),
+        (
+            " :wrap true",
+            "[1 2 3 4 5]",
+            "[9 t]",
+            "[1 2 3 4 5]",
+            "[9 t 9 t 9]",
+        ),
+        (" :wrap true", "[1 2]", "[9 8 7]", "[1 2]", "[9 8]"),
+        (
+            " :wrap true",
+            "[1 2]",
+            "(range 0)",
+            "(range 0)",
+            "(range 0)",
+        ),
+    ] {
+        let sides = around(&format!("(for-each [x {of_x} y {of_y}{options}] {body})"));
+        same(&sides, &around(&format!("(for-each [x {x} y {y}] {body})")));
+        // As over one collection that holds where the other elements are.
+        let other = format!("(fold 0 (bounded {y} (+ i 1)) (fn [a b] b))");
+        same(
+            &sides,
+            &around(&format!(
+                "(for-each [x {x} :index i] (let [y {other}] {body}))"
+            )),
+        );
     }
 }
 
@@ -239,7 +340,7 @@ fn over_a_pool_as_over_its_elements() {
     }
 }
 
-/// EACH-25, COLL-24: over a pool the state stands with the place for as long as its element does:
+/// EACH-14, COLL-24: over a pool the state stands with the place for as long as its element does:
 /// it is that of a key that no other element ever has.
 #[test]
 fn state_stands_with_the_place_of_an_element() {

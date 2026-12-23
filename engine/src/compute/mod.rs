@@ -49,7 +49,8 @@ use crate::column::{Code, Column, Data};
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped};
 use cells::Key;
-use collections::{Loop, empty_lists};
+use collections::{EXPRESSION, Loop, empty_lists};
+use function::Applied;
 use instances::{Frame, Lanes, TOP};
 
 pub(crate) use cells::Cells;
@@ -98,12 +99,14 @@ struct Walk<'t, 'a> {
     /// For an `every-when` that runs, the lanes whose context was entered since its last run
     /// (ENTER-08).
     since: BTreeMap<Key, Vec<bool>>,
-    /// For a call, the instance it calls.
+    /// For a call of an operator by its name, or a `for-each`, its instance.
     called: BTreeMap<Key, usize>,
+    /// For a call of function values, or an operation that calls them, its instances.
+    applied: BTreeMap<Key, Vec<Applied>>,
     /// The operations that call a function for each element or for each step, and how far they are.
     loops: BTreeMap<Key, Loop>,
-    /// How many steps of loops and how many elements of lists it has made.
-    steps: usize,
+    /// How many steps it has made, and how many elements of lists.
+    steps: u64,
     elements: usize,
 }
 
@@ -138,11 +141,15 @@ pub(crate) fn tick(
         entering: BTreeMap::new(),
         since: BTreeMap::new(),
         called: BTreeMap::new(),
+        applied: BTreeMap::new(),
         loops: BTreeMap::new(),
         steps: 0,
         elements: 0,
     };
     walk.walk(last)?;
+    // Lists that share their elements are written out apart.
+    let size = walk.computed((TOP, last)).size(0);
+    walk.more_elements(size)?;
     let value = walk.computed((TOP, last)).value(0);
     walk.end();
     Ok(Some(value))
@@ -168,10 +175,13 @@ impl<'t> Walk<'t, '_> {
                 todo.extend(needs.into_iter().rev());
                 continue;
             }
+            self.more_steps(EXPRESSION + active.len())?;
             let column = Column {
                 active: active.clone(),
                 ..self.compute(at, active)?
             };
+            // What it has copied.
+            self.more_steps(column.data.entries(false))?;
             if !column.is_finite() {
                 return Err(NON_FINITE);
             }
@@ -223,7 +233,10 @@ impl<'t> Walk<'t, '_> {
             Role::Operation { of, args, options } if of.has_delegate() => {
                 self.begin_loop(at, *of, args, options, active)?
             }
-            Role::Pool { capacity, init, .. } => self.begin_pool(at, *capacity, *init, active)?,
+            Role::Pool { capacity, init, .. } => {
+                let capacity = capacity.expect("the reading saw one");
+                self.begin_pool(at, capacity, *init, active)?
+            }
             Role::ForEach { .. } => self.begin_each(at, active)?,
             _ => false,
         };
@@ -269,7 +282,7 @@ impl<'t> Walk<'t, '_> {
                 self.needs_of_operation(at, args.iter().copied().chain(options), active)
             }
             Role::Pool { capacity, init, .. } => {
-                self.needs_of_operation(at, init.iter().chain([capacity]).copied(), active)
+                self.needs_of_operation(at, init.iter().chain(capacity).copied(), active)
             }
             Role::ForEach { .. } => self.needs_of_each(at, active),
             _ => Vec::new(),
@@ -286,7 +299,7 @@ impl<'t> Walk<'t, '_> {
                 };
                 literal::literal(text, self.floats[id], active)
             }
-            Role::Operator(op) => self.compute_operator(at, *op, active),
+            Role::Operator(op) => self.compute_operator(at, *op, active)?,
             Role::Name(used) => self.compute_name(instance, *used, active),
             Role::Body { bound, body } => self.compute_body(instance, bound, body),
             Role::If {
@@ -322,7 +335,8 @@ impl<'t> Walk<'t, '_> {
                 branch,
                 reader,
             } => self.compute_function(instance, Code::Defop(*defop), *branch, *reader, active),
-            Role::Call { .. } | Role::Apply(_) => self.compute_called(at, active),
+            Role::Call { .. } => self.compute_called(at, active),
+            Role::Apply(_) => self.applied(at, &active),
             Role::List(items) => self.compute_list(instance, items, active)?,
             Role::Empty(_) => empty_lists(active),
             Role::Operation { of, args, options } => {

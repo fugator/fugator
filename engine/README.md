@@ -69,13 +69,22 @@ by its index; one that is gone takes its state with it (EACH-16). A binder that 
 apart stops it for `destructuring`.
 
 The engine keeps its own stack over the calls, so no program makes it recurse with them. It stops
-for `depth` at recursion that goes further (PURE-30), for `more instances than the engine counts`
-where a tick would hold more than 4096 instances or 4 194 304 places in their columns, for `more
-steps than the engine counts` where the loops of a tick make more than 1 048 576 steps, for `more
-elements than the engine counts` where its lists and pools get more than 16 777 216, for
-`instances` where a program without an error calls an operator with state at more than one place,
-one of them in a branch (box of `52-defop`, DEFOP-04), and for `fn-flow` where a program with
-both forms gives the value of a `fn` another way to its calls than the hints follow.
+for `depth` at recursion that goes further (PURE-30), and at a call from the elements of a
+`for-each` in such a recursion already where the calls around the `for-each`, counted twice, are
+more than four: there the model has no answer. PURE-31 counts them once.
+
+A short program can ask for more than any computer does, so a tick has limits. The engine stops for
+`more instances than the engine counts` where it would hold more than 4096 instances or 4 194 304
+places in their columns; for `more elements than the engine counts` where its lists and pools get
+more than 16 777 216 together, or the value of `main` holds as many once it is written out, texts
+counted by their bytes; and for `more steps than the engine counts` after 4 294 967 296 steps.
+To look at an element is a step; an expression takes one for each of its lanes and 256 more, and an
+instance 1024 and 16 for each expression in it. So a tick that goes on to this limit takes some
+seconds and not hours, whatever it computes.
+
+It also stops for `instances` where a program without an error calls an operator with state at more
+than one place, one of them in a branch (box of `52-defop`, DEFOP-04), and for `fn-flow` where a
+program with both forms gives the value of a `fn` another way to its calls than the hints follow.
 
 Every other program it stops at. In this order:
 
@@ -109,7 +118,8 @@ Every other program it stops at. In this order:
    - `findings on collections`: what the checker reports on a list, a pool, an operation over a
      collection or a `for-each`, where no rule says so or the model says something else than a rule,
      such as which of `E-TYP-06` and `E-TYP-07` it is where a collection stands beside an element
-     and neither is the expected one (#465);
+     and neither is the expected one, or whether a body has state that reads the bit of its element
+     only through the bare name of a `defop` (#465);
    - `default that is no literal`: a default of a parameter that is no literal (#435);
    - `chain beside a bound head of a rewrite`: a `|>` in a program that may bind the head of a
      rewrite (LET-11) (#435);
@@ -149,15 +159,17 @@ Every other program it stops at. In this order:
 7. Without an error it is computed. It stops where the program is not determined: for `non-finite`
    at a number that is infinity or NaN, or at a literal with a point that rounds to infinity
    wherever it stands (NUM-10), for `NR-92` at a literal of type `Int` outside its range, for
-   `library` at `<` between two values that are no numbers and at a `pulse-every` with `:phase`,
-   for `NR-88` at a `(pulse-every n)` or `(every n k)` whose `n` is no `Int` of at least 1
-   written in the text, for `NR-89` where something that may be a `Seq` stands where a `Seq` is an
-   error, for `NR-54` where a `for-each` goes by index over collections whose length is not known
-   before the program runs, for `texel-types` at a pool of values that no rule lets a pool carry or
-   forbids it, and for `NR-93` where the value of `main` is a function. And it stops
-   for `literal beyond Float` at a literal of type `Float` without a point that rounds to infinity: NUM-10 makes the program
-   undetermined, but the model gives values there, as its check looks only at literals with a point
-   (#363).
+   `library` at `<` between two values that are no numbers and at a `pulse-every` with `:phase`, for
+   `NR-88` at a `(pulse-every n)` or `(every n k)` whose `n` is no `Int` of at least 1 written in
+   the text, for `NR-89` where something that may be a `Seq` stands where a `Seq` is an error, for
+   `NR-54` where a `for-each` goes by index over collections whose length is not known before the
+   program runs, for `small-instances` where a `for-each` with a `:key` and no state in its body
+   calls a function there that the text does not show, so that it is open whether something stands
+   for each element (INCR-18, COLL-56), for `texel-types` at a pool of values that no rule lets a
+   pool carry or forbids it, and for `NR-93` where the value of `main` is a function. And it stops
+   for `literal beyond Float` at a literal of type `Float` without a point that rounds to infinity:
+   NUM-10 makes the program undetermined, but the model gives values there, as its check looks only
+   at literals with a point (#363).
 
 Every reason at which the model gives values or reports an error among the programs compared
 stands in `conformance/stops.txt` with the issue that brings its part or asks its question; a line

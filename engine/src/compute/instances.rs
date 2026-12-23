@@ -19,6 +19,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::cells::Key;
+use super::collections::EXPRESSION;
+use super::function::Applied;
 use super::literal::literal;
 use super::{Task, Walk};
 use crate::column::{Code, Column};
@@ -40,11 +42,11 @@ pub(super) type Context = (Key, Lanes);
 /// How many instances the engine computes in one tick before it stops, and how many places their
 /// expressions have together ([`weight`]). Calls of calls multiply, so a short program can ask for
 /// more than any memory holds.
-const MOST_INSTANCES: usize = 4096;
+pub(super) const MOST_INSTANCES: usize = 4096;
 const MOST_PLACES: usize = 1 << 22;
 
 /// The reason to stop at more.
-const INSTANCES: &str = "more instances than the engine counts";
+pub(super) const INSTANCES: &str = "more instances than the engine counts";
 
 /// How many calls of recursive operators may lie in one another before the engine stops. No rule
 /// says where the limit is (PURE-30 says it is generous); this many the example of PURE-26 needs.
@@ -214,16 +216,8 @@ impl<'t> Walk<'t, '_> {
         )
     }
 
-    /// Makes the instance of a call, or adds these lanes to it, with the arguments as the values
-    /// of the parameters.
-    pub(super) fn begin_instance(
-        &mut self,
-        at: Key,
-        of: Callee,
-        args: &[usize],
-        active: &[bool],
-    ) -> Result<(), &'static str> {
-        let (instance, _) = at;
+    /// The values of these arguments of a call, in its lanes.
+    pub(super) fn given(&self, instance: usize, args: &[usize], active: &[bool]) -> Vec<Column> {
         let scoped = self.scoped;
         // A default stands in the definition, in no instance, and is a literal (DEFOP-30).
         let given = args.iter().map(|&arg| match self.tree.nodes()[arg].item {
@@ -235,14 +229,11 @@ impl<'t> Walk<'t, '_> {
                 ..self.computed((instance, arg)).clone()
             },
         });
-        let given: Vec<Column> = given.collect();
-
-        self.enter(at, of, given, active)?;
-        Ok(())
+        given.collect()
     }
 
-    /// As [`Walk::begin_instance`], with the values of the parameters over the lanes of the
-    /// instance. Its number.
+    /// Makes the instance of a call, or adds these lanes to it, with these values of the
+    /// parameters. Its number.
     pub(super) fn enter(
         &mut self,
         at: Key,
@@ -250,11 +241,9 @@ impl<'t> Walk<'t, '_> {
         given: Vec<Column>,
         active: &[bool],
     ) -> Result<usize, &'static str> {
-        let params = self.params(of.base);
         let callee = match self.called.get(&at) {
             Some(&callee) => {
-                let frame = self.frames.get_mut(&callee).expect("it computes");
-                frame.reach(of, active);
+                self.reach(callee, of, active);
                 callee
             }
             None => {
@@ -263,6 +252,19 @@ impl<'t> Walk<'t, '_> {
                 callee
             }
         };
+        self.give(callee, given);
+        Ok(callee)
+    }
+
+    /// Adds these lanes to an instance.
+    pub(super) fn reach(&mut self, callee: usize, of: Callee, active: &[bool]) {
+        let frame = self.frames.get_mut(&callee).expect("it computes");
+        frame.reach(of, active);
+    }
+
+    /// Gives an instance the values of its parameters.
+    pub(super) fn give(&mut self, callee: usize, given: Vec<Column>) {
+        let params = self.params(self.frames[&callee].base);
         let frame = self.frames.get_mut(&callee).expect("it computes");
         for (column, param) in given.into_iter().zip(params) {
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
@@ -272,23 +274,29 @@ impl<'t> Walk<'t, '_> {
             }
             frame.set(param, column);
         }
-        Ok(callee)
     }
 
-    /// Forgets the instance that the call at this place has in this tick, with all that is called
-    /// from it: nobody reads it any more. It has no state.
+    /// Forgets the instances that the call at this place has in this tick, with all that is called
+    /// from them: nobody reads them any more. They have no state.
     pub(super) fn leave(&mut self, at: Key) {
         fn clear<V>(map: &mut BTreeMap<Key, V>, instance: usize) -> Vec<V> {
             let range = (instance, 0)..=(instance, usize::MAX);
             let keys: Vec<Key> = map.range(range).map(|(&key, _)| key).collect();
             keys.iter().filter_map(|key| map.remove(key)).collect()
         }
+        let callees = |parts: Vec<Applied>| parts.into_iter().map(|part| part.callee);
         let mut inside: Vec<usize> = self.called.remove(&at).into_iter().collect();
+        inside.extend(self.applied.remove(&at).into_iter().flat_map(callees));
         while let Some(instance) = inside.pop() {
             if let Some(frame) = self.frames.remove(&instance) {
                 self.places -= weight(&frame.columns, frame.lanes);
             }
             inside.extend(clear(&mut self.called, instance));
+            inside.extend(
+                clear(&mut self.applied, instance)
+                    .into_iter()
+                    .flat_map(callees),
+            );
             clear(&mut self.begun, instance);
             clear(&mut self.loops, instance);
         }
@@ -342,6 +350,10 @@ impl<'t> Walk<'t, '_> {
                     mask.resize(lanes, false);
                 }
             }
+            for part in self.applied.range_mut(range.clone()).flat_map(|(_, p)| p) {
+                part.lanes.resize(lanes, false);
+                inside.push(part.callee);
+            }
             // The lanes of a `for-each` in it are those of its own elements.
             let calls = self.called.range(range).map(|(_, &callee)| callee);
             let of_elements = |callee: &usize| {
@@ -365,19 +377,26 @@ impl<'t> Walk<'t, '_> {
     ) -> Result<usize, &'static str> {
         let scoped = self.scoped;
         let base = of.base;
-        let recursive = match scoped.roles[base] {
-            Role::Defop(defop) => scoped.defops[defop].circle.is_some(),
-            _ => false,
-        };
         let frame = &self.frames[&at.0];
-        let deep = frame.deep + usize::from(recursive);
+        let (called, deep) = match scoped.roles[base] {
+            Role::Defop(defop) => {
+                let recursive = scoped.defops[defop].circle.is_some();
+                (true, frame.deep.saturating_add(usize::from(recursive)))
+            }
+            // PURE-31 counts calls, and the elements of a `for-each` are none. But no rule says
+            // how many are too many, and where the model has no answer the engine gives none: in
+            // the elements it counts the calls around them twice.
+            Role::ForEach { .. } if at.1 == base => (false, frame.deep.saturating_mul(2)),
+            _ => (false, frame.deep),
+        };
         let stateless = frame.stateless || of.stateless;
         let columns = vec![None; scoped.ends[base] - base];
+        self.more_steps(4 * EXPRESSION + 16 * columns.len())?;
         self.places += weight(&columns, lanes);
         if self.frames.len() >= MOST_INSTANCES || self.places > MOST_PLACES {
             return Err(INSTANCES);
         }
-        if deep > MOST_DEEP {
+        if called && deep > MOST_DEEP {
             return Err(DEPTH);
         }
         let callee = if stateless {
