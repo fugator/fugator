@@ -1,13 +1,13 @@
 ---
 type: rule
-id: IFACE-19
+id: IFACE-35
 title: "Die Interfaces, die `derive` schreibt"
 status: decided
 decisions:
   - "[[ADR-0112]]"
 implementation: "`HAS` und `declare_derives` in [[59-interfaces]]"
 ---
-# IFACE-19 Die Interfaces, die `derive` schreibt
+# IFACE-35 Die Interfaces, die `derive` schreibt
 
 > Die Interfaces, für die `derive` eine Instanz schreibt, sind `Eq`, `Ord`, `Hash` und `Lerp`.
 

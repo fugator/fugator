@@ -19,7 +19,7 @@ Z1.25 ([[ADR-0063]]), K5 in `kern.md` ohne die Auszeichnung in Fett. Die Regel n
 (= (Dot :id 1 :x 0.5) (Dot :id 1 :x 0.5))
 ```
 
-Welche Interfaces zur festen Menge gehören, sagt [[IFACE-19]], und was `derive` für `Ord`, `Hash` und `Lerp` schreibt, [[IFACE-23]] bis [[IFACE-28]]:
+Welche Interfaces zur festen Menge gehören, sagt [[IFACE-35]], und was `derive` für `Ord`, `Hash` und `Lerp` schreibt, [[IFACE-23]] bis [[IFACE-28]]:
 
 ```fuga clean value=0.5
 (defrecord Look (hell Float))

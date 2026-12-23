@@ -204,7 +204,7 @@ TYPE_NAMES.append(interface_names)
 
 ## Eigene Interfaces und Instanzen
 
-Der Prüfer nimmt die Signatur jeder Methode aus ihrem Interface: Ihr Typparameter ist eine Typvariable, und jede Methode verlangt für ihn eine Instanz ihres Interface, wie ein `:where` es verlangt ([[IFACE-11]]). Die Parameter einer Methode in einer Instanz haben die Typen, die das Interface für den Typ der Instanz sagt ([[IFACE-09]]). Welche Interfaces der Bibliothek ein Typ hat, sagt der Abschnitt „Die Interfaces der Bibliothek“ unten; `derive` schreibt sie ([[IFACE-07]], [[IFACE-19]]). Ein Argument, das nicht zum Parameter einer Methode passt, hat seinen Befund an seiner Stelle, wie bei einem `defop`:
+Der Prüfer nimmt die Signatur jeder Methode aus ihrem Interface: Ihr Typparameter ist eine Typvariable, und jede Methode verlangt für ihn eine Instanz ihres Interface, wie ein `:where` es verlangt ([[IFACE-11]]). Die Parameter einer Methode in einer Instanz haben die Typen, die das Interface für den Typ der Instanz sagt ([[IFACE-09]]). Welche Interfaces der Bibliothek ein Typ hat, sagt der Abschnitt „Die Interfaces der Bibliothek“ unten; `derive` schreibt sie ([[IFACE-07]], [[IFACE-35]]). Ein Argument, das nicht zum Parameter einer Methode passt, hat seinen Befund an seiner Stelle, wie bei einem `defop`:
 
 ```fuga finding=E-TYP-09@4
 (definterface Z [t] (z [(x t) (y Float)] -> Float))
@@ -247,7 +247,7 @@ def declare_interfaces(t):
 
 def declare_where(t):
     """:where [(I t) …] at a defop: an interface of the program for a type variable of its signature (IFACE-03), or one
-    of the library that derive writes (IFACE-19); any other interface only the library knows."""
+    of the library that derive writes (IFACE-35); any other interface only the library knows."""
     for node, b in t.facts.notes.get('defops', []):
         value = option_value(node, ':where') if b in t.signatures else None
         for iface, var in where_parts(value) or ():
@@ -298,7 +298,7 @@ def declare_instances(t):
 
 def declare_derives(t):
     """(derive I T) gives a record or an enum of the program the interface I, field by field or payload by payload
-    (IFACE-19). A second instance is E-TYP-14 (IFACE-05); a part without the interface (IFACE-29), Lerp of an enum
+    (IFACE-35). A second instance is E-TYP-14 (IFACE-05); a part without the interface (IFACE-29), Lerp of an enum
     (IFACE-30) and a type of the library without the interface (IFACE-31) are E-TYP-12, an interface of the program
     E-TYP-16 (IFACE-32); any other interface only the library knows."""
     derived = t.facts.notes['derived'] = {interface: {} for interface in HAS}
@@ -344,7 +344,7 @@ def parts_of_type(typ, t):
     return next(parts for parts in (f(typ, t) for f in PARTS) if parts is not None)
 
 
-HAS = {'Eq': EQUALITY, 'Ord': [], 'Hash': [], 'Lerp': []}    # the interfaces of the library that derive writes (IFACE-19) -> functions(type, node, typing): True where the type has it, False where not, ONLY_LIBRARY where only the library knows, None for a type not theirs
+HAS = {'Eq': EQUALITY, 'Ord': [], 'Hash': [], 'Lerp': []}    # the interfaces of the library that derive writes (IFACE-35) -> functions(type, node, typing): True where the type has it, False where not, ONLY_LIBRARY where only the library knows, None for a type not theirs
 
 
 def has(interface, whole, node, t):
@@ -398,7 +398,7 @@ def wants_where(interface, whole, node, t):
 
 
 def derived_has(interface):
-    """A record or an enum of the program has the interface after (derive I …) (IFACE-01, IFACE-19); a record has it from
+    """A record or an enum of the program has the interface after (derive I …) (IFACE-01, IFACE-35); a record has it from
     nothing else but an instance."""
     def answer(whole, node, t):
         if whole.name in t.facts.notes.get('derived', {}).get(interface, {}):
@@ -631,7 +631,7 @@ Ein `prev` auf `tick-dt`, das die Methode nicht bindet: Seine Zelle liegt nicht 
 
 Vier Interfaces gibt die Bibliothek, und `derive` schreibt sie: `Eq` für `=`, `Ord` für `<`, `Hash` für `hash` und das Salz von `random`, `Lerp` für `lerp`. Welche Typen `Eq` von selbst haben, sagt [[IFACE-01]], welche `Lerp`, sagen [[FADE-19]] und [[LIB-40]]; Paare, Listen und Maps stehen in [[85-data]] ([[DATA-07]], [[DATA-38]]). Die Sätze kommen aus dem Paket „Text und Daten“ ([[ADR-0112]]).
 
-![[IFACE-19]]
+![[IFACE-35]]
 
 ![[IFACE-20]]
 

@@ -43,7 +43,7 @@ So geht auch ein Record ohne `(derive Eq …)` über eine Typvariable nicht an s
 (gleich (D :id 1) (D :id 1))
 ```
 
-Nennt `:where` das Interface `Eq`, vergleicht `=` wie an dem Typ, den der Aufruf gibt ([[IFACE-19]]):
+Nennt `:where` das Interface `Eq`, vergleicht `=` wie an dem Typ, den der Aufruf gibt ([[IFACE-35]]):
 
 ```fuga clean value=false
 (defop gleich [(x t) (y t)] -> Bool :where [(Eq t)]
