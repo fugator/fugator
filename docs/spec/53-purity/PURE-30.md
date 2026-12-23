@@ -30,11 +30,14 @@ So tief wie die Grenze rechnet das Modell nicht (Kasten `depth` in [[53-purity]]
 DEPTH = [1000]            # so many calls in a circle compute inside each other (PURE-59)
 
 
-def below_the_limit(inst, env):
-    """One call more than the limit allows fails. What the outermost of these calls computes is pure (PURE-26)."""
-    calls = calls_in_circle(inst, env) if inst.path.count(AT) > DEPTH[0] else []
+def below_the_limit(inst, env, run):
+    """The run inside this instance. One call in a circle more than the limit allows fails; what the outermost of these
+    calls computes is pure (PURE-26)."""
+    run = replace(run, calls=run.calls + (inst.path,))
+    calls = calls_in_circle(run.calls, env) if len(run.calls) > DEPTH[0] else ()
     if len(calls) > DEPTH[0]:
         raise Missing(NoValue('depth'), pure=calls[0])
+    return run
 
 
 CALLING.append(below_the_limit)

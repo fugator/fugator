@@ -14,6 +14,7 @@ needs:
   - "[[69-swap]]"
   - "[[72-sources]]"
   - "[[80-guarantees]]"
+  - "[[88-failure]]"
 ---
 # Ein Programm prüfen und laufen lassen
 
@@ -88,6 +89,25 @@ Eine Regel kann in derselben Zeile mehr als einen Befund geben, hier für einen 
 ```pycon
 >>> check_text('(let [a (prev a (let [b (prev b (let [c (prev c 0)] c))] b))] a)')
 ([Finding(code='E-REIN-05', line=1, text="der Startwert hat eigenen Zustand: die Zelle von 'b' liegt in ihm"), Finding(code='E-REIN-05', line=1, text="der Startwert hat eigenen Zustand: die Zelle von 'c' liegt in ihm; Stelle 1 von 2, an der Form in Zeile 1"), Finding(code='E-REIN-05', line=1, text="der Startwert hat eigenen Zustand: die Zelle von 'c' liegt in ihm; Stelle 2 von 2, an der Form in Zeile 1")], [])
+```
+
+Was an einem Programm noch unfertig ist, ist kein Befund. `check` führt es daneben auf ([[HOLE-02]]):
+
+```python
+def unfinished_text(text):
+    """What is unfinished in a program, or in the versions of a block with lines ;; ===: (line, what), in the order of the lines."""
+    found = []
+    for t in dict.fromkeys(v.text for v in versions(text)):
+        try:
+            found += unfinished(read(t))
+        except (ReadError, Unspecified):                  # check_text says it
+            pass
+    return sorted(found)
+```
+
+```pycon
+>>> unfinished_text('(let [a 1]\n  (+ a _))')
+[(2, '_, erwartet: Int')]
 ```
 
 ## Laufen lassen

@@ -250,7 +250,7 @@ def is_sign(name):
 Bevor eine Instanz rechnet, fragt der Operator die späteren Kapitel, ob das Modell anhalten muss ([[DEFOP-02]]); [[53-purity]] zählt dort die Tiefe der Rekursion.
 
 ```python
-CALLING = []              # functions(instance, env) asked before an instance of a defop computes (chapter 53)
+CALLING = []              # functions(instance, env, run) -> the run in which an instance computes (chapter 53)
 ```
 
 ![[DEFOP-02]]

@@ -672,9 +672,9 @@ class Bound:
         return self.computed(args, run, call)
 
     def computed(self, args, run, call):
-        inst = placed(self.method, call.path + (AT,) + self.method.path)
+        inst = instance(self.method, call)
         for before in CALLING:                           # a method that calls itself has a depth like a defop (PURE-30)
-            before(inst, self.env)
+            run = before(inst, self.env, run)
         names = [p.text for p in inst.items[1].items]
         return evaluate_body(inst.items[2:], parameters(inst, dict(zip(names, args)), self.env, run), run)
 

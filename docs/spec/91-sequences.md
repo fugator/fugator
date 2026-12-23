@@ -248,6 +248,7 @@ PLACE = '(sequence)'      # the cell of a sequence that has begun: RUNNING_ON, a
 RUNNING_ON = 'läuft'
 STANDS = '(stands)'       # the cell of a step a sequence stands in: the time since the step began
 LEFT = '(left)'           # the cell of a repeat with :times: how many rounds come after this one
+BEFORE = '(before)'       # the cell of a step, or of what a form asks, before which the sequence stands for lack of a value (STEP-30, STEP-31)
 ENDED = '(ended)'         # the cell of a step the sequence stands behind, and nothing comes yet: how long ago it ended (STEP-26, STEP-50)
 FROM = '(from)'           # what a step that lasts tells its sequence in the tick in which it begins: how long before the tick (STEP-28)
 
@@ -286,7 +287,9 @@ def eval_sequence(node, env, run):
     if isinstance(end, Past):                             # it stands behind its last step, and does nothing more (STEP-19)
         run.fresh[(node.items[-1].path, ENDED)] = end.ago
         return UNIT
-    return end.value
+    if isinstance(end.value, NoValue) and run.types.get(written(node.path)) != 'Unit':
+        raise Missing(end.value)
+    return UNIT if isinstance(end.value, NoValue) else end.value
 
 
 def through(steps, ago, env, run):
@@ -310,6 +313,8 @@ def still_in(node, run):
 def go(step, ago, env, run):
     """One step, or what a form asks: the sequence comes to it, `ago` before the tick, or stands in it (`ago` None)."""
     what, sequence = run.types.get(('role', written(step.path)), (None, None))
+    if ago is None and (step.path, BEFORE) in run.cells:  # it comes to it again
+        ago = 0
     if ago is not None:
         run = begun(step.path, run)
     if ago is None and (step.path, ENDED) in run.cells:   # what comes behind it begins with this tick (STEP-50)

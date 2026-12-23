@@ -18,6 +18,14 @@ needs:
 ---
 # Löcher und Fehler
 
+![[HOLE-01]]
+
+![[HOLE-02]]
+
+![[HOLE-03]]
+
+![[HOLE-04]]
+
 ![[FAIL-14]]
 
 ![[FAIL-16]]

@@ -40,7 +40,17 @@ Ein anderer Typ als `Unit` ist der Fehler eines Ausdrucks, dessen Wert niemand n
 
 ```python
 def act(node, ago, env, run):
-    """An action, or what a form asks: computed once, now."""
+    """An action, or what a form asks: computed once, now. Where a hole leaves it unfinished, the sequence stays before it
+    (STEP-31), and before what a form asks also where that fails (STEP-30): then nothing of it has happened."""
     context_of_step(node, run)
-    return Past(ago, evaluate(node, env, run))
+    effects, lost = len(run.effects), len(run.lost)
+    value = tried(evaluate, node, env, run)
+    asked = run.types.get(('role', written(node.path)), (None,))[0] == 'asked'
+    lacks = [v for v in [value] + run.lost[lost:] if isinstance(v, NoValue) and (v.unfinished or asked and v is value)]
+    if not lacks:
+        return Past(ago, value)
+    del run.effects[effects:]
+    left_behind(node.path, run)
+    run.fresh[(node.path, BEFORE)] = True
+    return Stands(lacks[0])
 ```

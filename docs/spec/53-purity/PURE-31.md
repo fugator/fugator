@@ -137,9 +137,8 @@ def in_circle(env):
     return circle
 
 
-def calls_in_circle(inst, env):
-    """The calls of defops and methods that lie in a circle in which the instance lies, itself included: the place of each."""
+def calls_in_circle(calls, env):
+    """Those of the instances at these places whose defop or method lies in a circle."""
     circle = in_circle(env)
-    calls = [k for k, step in enumerate(inst.path) if step == AT and not isinstance(inst.path[k - 1], tuple)]     # after an element, its body (EACH-02)
-    return [inst.path[:k] for k in calls if any(inst.path[k + 1:k + 1 + len(place)] == place for place in circle)]
+    return [place for place in calls if written(place) in circle]
 ```

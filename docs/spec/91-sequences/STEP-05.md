@@ -103,9 +103,11 @@ def go_match(node, ago, env, run):
         end = go(value, ago, env, run)
         if isinstance(end, Stands):
             return end
-        fitting = [(k, matched(pattern, end.answer)) for k, (pattern, e) in enumerate(branches)]
-        k, got = next((k, got) for k, got in fitting if got is not None)
-        ago = end.ago
+        fitting = [(k, got) for k, (pattern, e) in enumerate(branches) if (got := matched(pattern, end.answer)) is not None]
+        if not fitting:                                   # the branch is still missing (MATCH-07): it comes to the value again
+            run.fresh[(value.path, BEFORE)] = True
+            return Stands(NoValue('_', True))
+        (k, got), ago = fitting[0], end.ago
     pattern, e = branches[k]
     for n, v in zip(pattern_names(pattern), got):
         inner.places[n.text] = branch_place(node, k)

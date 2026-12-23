@@ -135,7 +135,7 @@ class Operator:
         inst = instance(self.node, call)
         name, params, result, written = defop_parts(inst)
         for before in CALLING:
-            before(inst, self.env)
+            run = before(inst, self.env, run)
         return evaluate_body(split_options(written)[1], parameters(inst, arguments(inst, args, self.env, run), self.env, run), run)
 
 

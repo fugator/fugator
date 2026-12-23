@@ -514,7 +514,13 @@ def typed(node, t):
         return of_call(node, t)
     if isinstance(node, Seq) and node.open in BRACKETS and node.open in TYPERS:
         return TYPERS[node.open](node, t)
-    return ANY                                            # a hole, or what stops the checker already (scan)
+    if is_call(node) and is_blank(node.items[0]):         # an operator that is not chosen yet may take any arguments (HOLE-03)
+        t.give_up(*(type_of(a, t) for a in node.items[1:]))
+    if 'expected' not in t.facts.notes:
+        return ANY                                        # a hole, or what stops the checker already (scan)
+    hole = t.facts.notes['expected'][node.path] = t.var(node.line)     # which type its place expects (HOLE-02)
+    t.facts.notes.setdefault('raised', []).append(hole)
+    return hole
 
 
 def of_name(node, t):
@@ -1869,7 +1875,7 @@ def type_pipe(node, t):
 @functools.lru_cache(maxsize=32)
 def types_in(trees):
     """For the run: the type of each expression, by its place, as show_type writes it."""
-    t = typing(gather(trees))
+    t = typing(facts_of(trees))
     return {path: show_type(typ) for path, typ in t.types.items()}
 
 

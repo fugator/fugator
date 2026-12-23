@@ -134,6 +134,9 @@ def atoms(node):
 Spätere Kapitel hängen sich an sechs Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest (`WAITING`, [[70-modules]]), was die oberste Ebene um jeden Baum legt (`AROUND`), was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`), welche Klammer ohne Kopf ein Wert ist (`BRACKETS`, [[64-collections]]) und was der Prüfer an jedem Aufruf eines Operators ableitet, den das Programm definiert (`DERIVED`): ob der Operator Zustand hat und ob er an der Stelle des Aufrufs liest, jeweils mit dem Weg dorthin ([[DEFOP-19]], [[DEFOP-17]]). Die Regeln über Startwert und `fn` stehen in früheren Kapiteln als die Operatoren und fragen deshalb hier.
 
 ```python
+import functools
+
+
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
 WAITING = []              # functions(name, scope) -> True if nothing is read under a call of the name, where nothing binds it and it names no core form (chapter 70)
 AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
@@ -187,6 +190,8 @@ def scan(node, scope, owner, facts):
             literal_finite(node, facts)
     elif is_blank(node):
         facts.note('holes', node)
+        if is_declaration(facts.top[node.path[0]]):
+            leave_open(facts, 'holes', f'_ in der Deklaration in Zeile {node.line}')
     elif is_call(node) and is_blank(node.items[0]):      # an operator that is not chosen yet: its arguments compute (HOLE-03)
         facts.note('holes', node.items[0])
         for item in node.items[1:]:
@@ -256,6 +261,12 @@ def gather(trees):
     for after in AFTER:
         after(facts)
     return facts
+
+
+@functools.lru_cache(maxsize=32)
+def facts_of(trees):
+    """What the checker gathers of the program, for the run."""
+    return gather(trees)
 ```
 
 Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]).
@@ -271,9 +282,6 @@ Ein Blatt, das mit einer Ziffer beginnt und weder eine Zahl noch eine Uhrzeit no
 Dieses Kapitel kennt vier Arten von Werten: `Int`, `Float`, `Bool` und `Unit`. Wie breit `Int` ist, welches Format `Float` hat und welchen Typ ein Zahlliteral hat, sagen die Regeln unten ([[ADR-0017]]). `Unit` ist der Typ dessen, was nur wirkt ([[LET-05]]); er hat einen einzigen Wert, im Modell `UNIT`, den ein Beispiel `()` schreibt ([[62-effects]]).
 
 ```python
-import functools
-
-
 def digits(text):
     """The number a row of digits stands for; int() refuses rows of more than 4300 digits."""
     return functools.reduce(lambda n, d: 10 * n + int(d), text, 0)
@@ -685,6 +693,8 @@ class Run:
     slower: dict = field(default_factory=dict)    # path of an every-when that runs in this tick -> tick-dt in its body (44-every-when)
     size: tuple = None                            # the reference size of the island, where the run names one (chapter 67)
     on_gpu: bool = False                          # does a GPU body compute: then a value on the GPU is its texel (chapter 67)
+    calls: tuple = ()                             # the places of the instances around this one, the outermost first (chapter 53)
+    lost: list = field(default_factory=list)      # the errors of what stands before the last expression of a body (FAIL-04; chapter 91 asks)
 
 
 def lies_in(place, part):
@@ -872,7 +882,8 @@ def evaluate_body(body, env, run):
     """A body is a sequence of expressions; its value is that of the last (LET-05), whatever one before it lacks (FAIL-04).
     That those before it are Unit, the checker sees to (LET-12)."""
     for e in body[:-1]:
-        tried(evaluate, e, env, run)
+        if isinstance(lacks := tried(evaluate, e, env, run), NoValue):
+            run.lost.append(lacks)
     return evaluate(body[-1], env, run) if body else None
 ```
 

@@ -40,11 +40,6 @@ def ended(path):
     return isinstance(path[-1], tuple)
 
 
-@functools.lru_cache(maxsize=32)
-def facts_of(trees):
-    return gather(trees)
-
-
 @dataclass
 class Seen:
     """One expression that is not small, in one context: its letter in each tick, and the tick and inputs of the last

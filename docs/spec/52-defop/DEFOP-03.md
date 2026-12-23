@@ -106,8 +106,12 @@ Die Instanz ist der `defop`, an den Ort seines Aufrufs gelegt ([[20-expressions]
 
 ```python
 def instance(definition, call):
-    """The defop as it computes at one call: the same tree, placed under the call."""
-    return placed(definition, call.path + (AT,) + definition.path)
+    """The defop as it computes at one call: the same tree, placed under the call. A call in the body of an instance of the
+    same defop is recursion and holds nothing (PURE-29), so it computes at the place of that instance: a way of 1000 calls
+    would be copied 1000 times (PURE-30)."""
+    own, way = (AT,) + definition.path, call.path
+    outer = next((way[:i] for i in range(len(way)) if way[i:i + len(own)] == own), way)
+    return placed(definition, outer + own)
 
 
 def parameters(inst, args, env, run):

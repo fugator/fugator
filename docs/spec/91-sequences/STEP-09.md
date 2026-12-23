@@ -60,7 +60,7 @@ def wait_on(node, ago, env, run):
 
     def asked(e):
         before = len(run.effects)
-        v = evaluate(e, env, run)
+        v = tried(evaluate, e, env, run)
         said.append((e.path, run.effects[before:]))
         return v
 
@@ -78,7 +78,13 @@ def waited(node, ago, asked, run):
     context_of_step(node, run)
     dt = tick_dt(node.path, run)
     v = asked(until) if until is not None else False
-    length = duration_of_float(asked(limit)).units if limit is not None else None
+    if isinstance(v, NoValue):                            # nobody knows whether it came: it has not (FAIL-06)
+        v = Case('None', ()) if run.types.get(written(until.path), '').startswith(f'({OPTION} ') else False
+    length = asked(limit) if limit is not None else None
+    if isinstance(length, NoValue):                       # nor whether the time is over
+        limit = None
+    elif limit is not None:
+        length = duration_of_float(length).units
     since = ago
     if ago is None:                                       # it began in an earlier tick (STEP-08)
         since = run.cells[(node.path, STANDS)] + dt
