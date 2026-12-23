@@ -217,7 +217,7 @@ def depended(root, side):
             todo += node.items
         elif form and given_by(b, side):
             todo.append(given_by(b, side))
-        elif form and head_of(form) == 'defop' and b.index is None:
+        elif form and head_of(form) in ('defop', 'defrecord', 'defenum') and b.index is None:
             todo.append(form)
         elif form and form.path not in seen:             # a parameter, a name of a pattern: of a form seen before, what it gets is seen too
             given = arguments_of(b, side)
