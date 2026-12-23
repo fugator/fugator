@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use fugator::{Outcome, Program, Recording, run};
+use fugator::{Outcome, Program, Recording, Value, run};
 
 /// Texts to take answers from. Which of them the engine reports an error at and which it stops at does
 /// not matter here, as long as it does each at one; if it does no longer, another text belongs here.
@@ -19,6 +19,40 @@ const TEXTS: &[&str] = &[
     "(camera)",
     "{}",
     "(\n(",
+];
+
+/// Texts to take values from, for every kind of value the engine gives, one that changes from tick to
+/// tick, one with a warning and none at all. Which values they are does not matter here either, as
+/// long as it computes each text.
+const VALUES: &[&str] = &[
+    "",
+    "(let [n (+ (prev n 0) 1)] n)",
+    "(let [t (+ (prev t 0) 1)]\n  (reset-when (= t 6) (every 2 t)))",
+    "7",
+    "-7",
+    "true",
+    "false",
+    "0.1",
+    "-0.0",
+    "2.0",
+    "(+ 1 2)",
+    "(* 0.1 0.1)",
+    ":k",
+    ":1.0",
+    "\"\"",
+    "\"7\"",
+    "\"π 7.0\"",
+    "\"a\\\" 7.0 \\\\ \\n\\r\\t\"",
+    "(defrecord P (a Int) (b Float))\n(let [n (+ (prev n 0) 1)] (with (P :b 0.1 :a 7) :a n))",
+    "(defenum E (A) (B Int (x Float)))\n(if (prev true false) (B 7 0.1) (A))",
+    "(defrecord P (a Bool) (b E))\n(defenum E (B String Q))\n(defrecord Q (k Keyword))\n(let [q (Q :k :k)] (P :a true :b (B \"7.0) (\" q)))",
+    "(nothing)",
+    "now",
+    "tick-dt",
+    "(seconds -2.5)",
+    "(id-of 1)",
+    "(defisland a :tick 240 :out [(e (Events Float))]\n  (let [c (+ (prev c 0.0) 0.1)] (send c -> e)))\n(port a e)",
+    "(defisland a :tick 120 :out [(e (Events String))] (send \"7.0|\" -> e))\n(port a e)",
 ];
 
 /// The first text the engine reports an error at, with the findings as `model.py` writes them.
@@ -55,13 +89,206 @@ fn line(text: &str, verdict: &str) -> String {
     format!("[\"small\", {text:?}, null, 4, null, {verdict}]\n")
 }
 
-/// The verdict of a model that reports an error with these findings.
-fn error(findings: &[(String, u32)]) -> String {
+/// Findings as `model.py` writes them.
+fn listed(findings: &[(String, u32)]) -> String {
     let findings: Vec<String> = findings
         .iter()
         .map(|(code, line)| format!("[{code:?}, {line}]"))
         .collect();
-    format!("[\"error\", [{}]]", findings.join(", "))
+    format!("[{}]", findings.join(", "))
+}
+
+/// The verdict of a model that reports an error with these findings.
+fn error(findings: &[(String, u32)]) -> String {
+    format!("[\"error\", {}]", listed(findings))
+}
+
+/// A string of JSON. A string of Fuga is shown with the same signs (READ-10).
+fn json(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out + "\""
+}
+
+/// The verdict of a model that gives these findings and values, and these effects where it names any.
+fn values(findings: &[(String, u32)], shown: &[String], effects: Option<&str>) -> String {
+    let shown: Vec<String> = shown.iter().map(|v| json(v)).collect();
+    let effects = effects.map_or(String::new(), |e| format!(", {e}"));
+    let findings = listed(findings);
+    format!("[\"values\", {findings}, [{}]{effects}]", shown.join(", "))
+}
+
+/// The findings and values the engine gives a text in four ticks, `None` in a tick without a value.
+/// It gives no effect at any of these texts: the test below says so to the comparison.
+fn given(text: &str) -> (Vec<(String, u32)>, Vec<Option<Value>>) {
+    match run(&Program::new(text), &Recording::ticks(4)) {
+        Outcome::Values { findings, ticks } if ticks.iter().all(|t| t.effects.is_empty()) => (
+            findings.into_iter().map(|f| (f.code, f.line)).collect(),
+            ticks.into_iter().map(|tick| tick.value).collect(),
+        ),
+        other => panic!("the engine gives no values to {text:?}: {other:?}"),
+    }
+}
+
+/// A value as `model.py` writes it (`README.md`), written here a second time. A Float has more than
+/// one text there, so this takes another than the comparison does.
+fn shown(value: &Option<Value>) -> String {
+    match value {
+        None => "None".to_string(),
+        Some(Value::Int(n)) => n.to_string(),
+        Some(Value::Float(x)) => format!("{:.60}", f64::from(*x)),
+        Some(Value::Bool(b)) => b.to_string(),
+        Some(Value::String(text)) => json(text),
+        Some(Value::Keyword(text)) => text.clone(),
+        Some(Value::Record { name, fields }) => {
+            let fields = fields.iter();
+            let fields: String = fields
+                .map(|(field, v)| format!(" :{field} {}", one(v)))
+                .collect();
+            format!("({name}{fields})")
+        }
+        Some(Value::Case { name, payload }) => {
+            let payload: String = payload.iter().map(|v| format!(" {}", one(v))).collect();
+            format!("({name}{payload})")
+        }
+        Some(Value::Unit) => "()".to_string(),
+        Some(Value::ShowTime(units)) => format!("(ShowTime {units})"),
+        Some(Value::Duration(units)) => format!("(Duration {units})"),
+        Some(Value::Id(_)) => "Id".to_string(),
+        Some(Value::Events(values)) => events(values.iter().map(one).collect()),
+    }
+}
+
+/// The text of a value that is there.
+fn one(value: &Value) -> String {
+    shown(&Some(value.clone()))
+}
+
+/// Events as `model.py` writes them, from the texts of their values.
+fn events(shown: Vec<String>) -> String {
+    format!("[{}]", shown.join("|"))
+}
+
+/// The whole made of these values, each time with one of them changed to a text of another.
+fn with_another_part(values: &[Value], whole: impl Fn(&[String]) -> String) -> Vec<String> {
+    let texts: Vec<String> = values.iter().map(one).collect();
+    let mut wrong = Vec::new();
+    for (k, value) in values.iter().enumerate() {
+        for other in others(&Some(value.clone())) {
+            let mut texts = texts.clone();
+            texts[k] = other;
+            wrong.push(whole(&texts));
+        }
+    }
+    wrong
+}
+
+/// Texts that show another value, each as near to this one as its kind has one.
+fn others(value: &Option<Value>) -> Vec<String> {
+    let mut others = match value {
+        None => vec![String::new(), "0".to_string(), json("None")],
+        Some(Value::Int(n)) => vec![(n + 1).to_string(), (-n).to_string(), format!("{n}.0")],
+        Some(Value::Float(x)) => vec![
+            shown(&Some(Value::Float(x.next_up()))),
+            shown(&Some(Value::Float(-x))),
+            format!("{:?}", f64::from(*x).next_down()),
+            format!("{x:.0}"),
+        ],
+        Some(Value::Bool(b)) => vec![(!b).to_string(), json(&b.to_string())],
+        // A number in a string is text: 7.0 and 7.00 are not the same there.
+        Some(Value::String(text)) => vec![
+            json(&format!("{text} ")),
+            json(&format!("{text}0")),
+            json(&text.replace("7.0", "7.00")),
+            text.clone() + ".",
+        ],
+        Some(Value::Keyword(text)) => {
+            // So it is in a keyword: :1.0 and :1.00 are two.
+            vec![
+                format!("{text}2"),
+                format!("{text}0"),
+                text[1..].to_string(),
+                json(text),
+            ]
+        }
+        Some(Value::Record { name, fields }) => {
+            let (names, parts): (Vec<String>, Vec<Value>) = fields.iter().cloned().unzip();
+            let whole = |name: &str, names: &[String], texts: &[String]| {
+                let fields = names.iter().zip(texts);
+                let fields: String = fields.map(|(f, v)| format!(" :{f} {v}")).collect();
+                format!("({name}{fields})")
+            };
+            let texts: Vec<String> = parts.iter().map(one).collect();
+            let mut others = with_another_part(&parts, |texts| whole(name, &names, texts));
+            others.push(whole(&format!("{name}x"), &names, &texts));
+            others.push(whole(name, &names[1..], &texts[1..]));
+            // The fields stand in the order of the definition.
+            let turned = |of: &[String]| of.iter().rev().cloned().collect::<Vec<String>>();
+            others.push(whole(name, &turned(&names), &turned(&texts)));
+            others.push(whole(name, &turned(&names), &texts));
+            others.push(texts.join(" "));
+            others
+        }
+        Some(Value::Case { name, payload }) => {
+            let whole = |name: &str, texts: &[String]| {
+                let payload: String = texts.iter().map(|v| format!(" {v}")).collect();
+                format!("({name}{payload})")
+            };
+            let texts: Vec<String> = payload.iter().map(one).collect();
+            let mut others = with_another_part(payload, |texts| whole(name, texts));
+            others.push(whole(&format!("{name}x"), &texts));
+            others.push(whole(name, &[&texts[..], &["0".to_string()]].concat()));
+            others.extend((!texts.is_empty()).then(|| whole(name, &texts[1..])));
+            // Without its brackets it is a name.
+            others.push(name.clone());
+            others
+        }
+        Some(Value::Unit) => vec![
+            "None".to_string(),
+            String::new(),
+            "(())".to_string(),
+            json("()"),
+        ],
+        Some(Value::ShowTime(units)) => vec![
+            format!("(ShowTime {})", units + 1),
+            format!("(ShowTime {})", units - 1),
+            format!("(ShowTime {units}.0)"),
+            format!("(Duration {units})"),
+            units.to_string(),
+        ],
+        Some(Value::Duration(units)) => vec![
+            format!("(Duration {})", units + 1),
+            format!("(Duration {})", -units),
+            format!("(Duration {units}.0)"),
+            format!("(ShowTime {units})"),
+            units.to_string(),
+        ],
+        Some(Value::Id(_)) => vec!["Id2".to_string(), "()".to_string(), json("Id")],
+        Some(Value::Events(values)) => {
+            let texts: Vec<String> = values.iter().map(one).collect();
+            // One event more, one less, the other way round, not as events, and another one among
+            // them.
+            let mut others = vec![
+                events([&texts[..], &["0".to_string()]].concat()),
+                events(texts.iter().skip(1).cloned().collect()),
+                events(texts.iter().rev().cloned().collect()),
+                texts.join("|"),
+                "None".to_string(),
+            ];
+            others.extend(with_another_part(values, |texts| events(texts.to_vec())));
+            others
+        }
+    };
+    others.retain(|other| *other != shown(value));
+    others
 }
 
 /// What a run of the comparison gives: its exit code and what it printed.
@@ -182,6 +409,66 @@ fn the_same_answer_passes_and_every_other_fails() {
             ));
         }
     }
+}
+
+#[test]
+fn the_same_values_pass_and_every_other_fails() {
+    let (mut same, mut count) = (String::new(), 0);
+    let (mut warned, mut changed) = (false, false);
+    for text in VALUES {
+        let (found, values_given) = given(text);
+        let texts: Vec<String> = values_given.iter().map(shown).collect();
+        for effects in [None, Some("[[], [], [], []]")] {
+            same += &line(text, &values(&found, &texts, effects));
+            count += 1;
+        }
+        let mut more = found.clone();
+        more.push(("W-X".to_string(), 1));
+        let mut wrong = vec![
+            values(&found, &texts[1..], None),
+            values(&found, &[&texts[..], &texts[..1]].concat(), None),
+            values(&found, &texts, Some("[[], [], [\"e\"], []]")),
+            values(&found, &texts, Some("[[], [], []]")),
+            values(&found, &texts, Some("[[], [], [], [], [\"e\"]]")),
+            values(&more, &texts, None),
+            error(&found),
+            error(&[("E-X".to_string(), 1)]),
+            "[\"open\", \"box\", []]".to_string(),
+        ];
+        if !found.is_empty() {
+            warned = true;
+            wrong.push(values(&found[1..], &texts, None));
+        }
+        if values_given.windows(2).any(|w| w[0] != w[1]) {
+            changed = true;
+            let mut turned = texts.clone();
+            turned.reverse();
+            wrong.push(values(&found, &turned, None));
+        }
+        for tick in 0..texts.len() {
+            for other in others(&values_given[tick]) {
+                let mut texts = texts.clone();
+                texts[tick] = other;
+                wrong.push(values(&found, &texts, None));
+            }
+        }
+        for verdict in wrong {
+            let ran = compared("wrong", &line(text, &verdict), "", &[]);
+            assert!(
+                ran.code == Some(1) && ran.said.lines().any(|l| l == "deviations: 1"),
+                "the comparison lets {verdict} through at {text:?}:\n{}",
+                ran.said
+            );
+        }
+    }
+    assert!(warned, "the engine warns at one of the texts");
+    assert!(
+        changed,
+        "a value changes from tick to tick at one of the texts"
+    );
+    let ran = compared("right", &same, "", &[]);
+    ran.passed();
+    ran.says(&format!("the engine: says what the model says {count}, stops 0, gives nothing else where the model is not determined 0"));
 }
 
 #[test]
