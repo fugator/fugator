@@ -1,32 +1,57 @@
-//! Rasters (`67-rasters`, `66-gpu`): the types of `rel`, `vox`, `size-of` and `generate`, of the place
-//! `p` a delegate gets, and the findings that need them: a raster as a condition (GPU-30, RASTER-41)
-//! and a `String` in a GPU body (GPU-41).
+//! Rasters (`67-rasters`, `66-gpu`): the types of `rel`, `vox`, `size-of`, `generate` and `select`, of
+//! the place `p` a delegate gets, and of what is lifted over rasters (RASTER-29 to RASTER-31), and
+//! the findings that need them: a raster as a condition (GPU-30, RASTER-41) and a `String` in a GPU
+//! body (GPU-41).
 //!
 //! No rule gives the forms of rasters a signature, and the model lets their values stand beside
 //! every type (box `raster-signatures` of `67-rasters`, which the package #361 asks). The engine
 //! gives them the types that the values have which the rules name: a size of two or three
 //! dimensions (RASTER-04), a raster with one type of texel, a place with its fields (RASTER-10,
-//! RASTER-11). Where such a type does not fit it reports nothing and stops for
-//! [`RASTER_TYPES`], and for [`LIFTED`] where an operator meets a raster (RASTER-29).
+//! RASTER-11). Where such a type does not fit it reports nothing and stops for [`RASTER_TYPES`].
+//!
+//! So it is where an operator, a `defop` or a `select` gets a raster: it fixes no type there, and the
+//! texels must have the types that computing with them needs, at last.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::later::Later;
 use super::types::{Number, ShapeKind, Type};
-use super::{Checker, Given, Node};
+use super::{Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node};
 use crate::Finding;
 use crate::collection::Operation;
-use crate::identity::Maker;
 use crate::op::Op;
 use crate::part::{LIBRARY, RASTERS};
 use crate::read::Item;
 use crate::scope::{Declared, Dimensions, GPU_BODIES, RASTER_TYPES, Role, Target};
 
-/// The reason to stop where an operator computes for each texel of a raster (RASTER-29).
-const LIFTED: &str = "lifting";
-
 /// The reason to stop at a cell that holds a raster (RASTER-57 to RASTER-60).
 const IN_A_CELL: &str = "rasters in a cell";
+
+/// Which types may stand together where something is computed for each texel.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Wanted {
+    /// Numbers of this type.
+    Number(Number),
+    /// Numbers of one type.
+    Numbers,
+    Bool,
+    /// Numbers of one type, or `Bool`.
+    Alike,
+}
+
+/// Arguments of which one is a raster.
+pub(super) struct Lifted {
+    /// The dimensions of the rasters among them, as far as their types say; the most, as the text
+    /// shows it too, where they differ.
+    dimensions: Dimensions,
+    /// For each argument the type of its texels, or its own where it is no raster; none where it has
+    /// no type.
+    of: Vec<Option<Type>>,
+    /// The texels of the first raster.
+    texel: Type,
+    /// Every argument has its type.
+    typed: bool,
+}
 
 /// The reason to stop where a GPU body meets what the engine computes on the CPU alone.
 const NO_NUMBERS: &str = "lists, ids and effects in a GPU body";
@@ -60,7 +85,10 @@ impl Checker<'_, '_> {
         dimensions: Dimensions,
     ) -> Node {
         for &side in sides {
-            if let Given::Typed(of) = self.known[side].given {
+            // A raster that the text shows has its finding (RASTER-28).
+            if let Given::Typed(of) = self.known[side].given
+                && self.scoped.shown_raster(side).is_none()
+            {
                 self.later.push(Later::Side { of, kind });
             }
         }
@@ -223,18 +251,215 @@ impl Checker<'_, '_> {
         self.types.as_raster(of).is_some()
     }
 
-    /// Stops where one of these arguments of an operator is a raster: it computes for each texel then
-    /// (RASTER-29, RASTER-31). What a name of the library gives over one, only the library knows.
-    pub(super) fn lifted(&mut self, args: &[usize], library: bool) {
+    /// The arguments of what is lifted, where one of them is a raster.
+    pub(super) fn lifted(&mut self, args: &[usize]) -> Option<Lifted> {
+        let mut lifted: Option<Lifted> = None;
+        let mut typed = true;
+        let mut elements = Vec::new();
+        for &arg in args {
+            let given = self.now(self.known[arg].given);
+            typed &= matches!(given, Given::Typed(_));
+            let of = given.any_type();
+            let Some((dimensions, texel)) = of.and_then(|of| self.types.as_raster(of)) else {
+                elements.push(of);
+                continue;
+            };
+            elements.push(Some(texel));
+            let lifted = lifted.get_or_insert_with(|| Lifted {
+                dimensions,
+                of: Vec::new(),
+                texel,
+                typed: true,
+            });
+            lifted.dimensions = lifted.dimensions.max(dimensions);
+        }
+        lifted.map(|lifted| Lifted {
+            of: elements,
+            typed,
+            ..lifted
+        })
+    }
+
+    /// Stops where a name of the library gets a raster: it is none of the operators that are lifted
+    /// (RASTER-29), and what it gives there only the library knows.
+    pub(super) fn raster_for_the_library(&mut self, args: &[usize]) {
         for &arg in args {
             let raster = match self.known[arg].given {
                 Given::Typed(of) => self.is_raster(of),
                 // It has no type, such as a name on a circle, but the text may show that it is one.
-                _ => self.scoped.shown_raster(self.tree, arg).is_some(),
+                _ => self.scoped.shown_raster(arg).is_some(),
             };
             if raster {
-                self.unstated(if library { LIBRARY } else { LIFTED });
+                self.unstated(LIBRARY);
             }
+        }
+    }
+
+    /// An operator over arguments of which one is a raster gives one (RASTER-29, RASTER-30).
+    pub(super) fn check_lifted(
+        &mut self,
+        op: Op,
+        line: u32,
+        args: &[usize],
+        lifted: Lifted,
+        same_line: bool,
+    ) -> Node {
+        if !op.takes(args.len()) {
+            self.fault("E-AUFRUF-01", line);
+            // Whether an argument of the wrong type is a finding here too, no rule says.
+            let others = lifted.of.iter().flatten();
+            let others: Vec<Given> = others.map(|&of| Given::Typed(of)).collect();
+            if !self.fits(op, &others) {
+                self.unstated(NUMBER_OF_FINDINGS);
+            }
+            if !same_line {
+                self.unstated(LINE_OF_A_FINDING);
+            }
+            return Node {
+                given: Given::Spoiled(None),
+                ..self.over(args)
+            };
+        }
+        let (wanted, texel) = match op {
+            Op::Not => (Wanted::Bool, Type::Bool),
+            Op::Equal => (Wanted::Alike, Type::Bool),
+            Op::Less => (Wanted::Numbers, Type::Bool),
+            Op::Modulo => {
+                let int = self.numbers.group(Some(Number::Int));
+                (Wanted::Number(Number::Int), Type::Number(int))
+            }
+            Op::Add | Op::Subtract | Op::Multiply | Op::Divide => (Wanted::Numbers, lifted.texel),
+            Op::Library(_) => unreachable!("only the eight operators are lifted"),
+        };
+        let raster = self.types.raster(lifted.dimensions, texel);
+        let of = lifted.of.into_iter().flatten().collect();
+        self.later.push(Later::Texels { of, wanted });
+        let given = match lifted.typed {
+            true => Given::Typed(raster),
+            false => {
+                self.passed_over = true;
+                Given::Spoiled(Some(raster))
+            }
+        };
+        Node {
+            given,
+            ..self.over(args)
+        }
+    }
+
+    /// `(select c a b)`: a raster of texels of `a` and `b` (RASTER-35). The types say nothing where
+    /// none of the three is one, and the model has no value there.
+    pub(super) fn check_select(&mut self, id: usize, [condition, a, b]: [usize; 3]) -> Node {
+        let line = self.line(id);
+        let lifted = self.lifted(&[condition, a, b]);
+        let (dimensions, of) = match &lifted {
+            Some(lifted) => (lifted.dimensions, lifted.of.clone()),
+            None => {
+                self.open.get_or_insert(RASTER_TYPES);
+                let of = [condition, a, b].map(|k| self.known[k].given.any_type());
+                (0, of.to_vec())
+            }
+        };
+        if let Some(of) = of[0] {
+            let (of, wanted) = (vec![of], Wanted::Bool);
+            self.later.push(Later::Texels { of, wanted });
+        }
+        let sides: Vec<Type> = of[1..].iter().copied().flatten().collect();
+        let texel = sides.first().copied().unwrap_or_else(|| {
+            let open = self.types.var(line);
+            self.types.spoil(open);
+            open
+        });
+        let (of, wanted) = (sides, Wanted::Alike);
+        self.later.push(Later::Texels { of, wanted });
+        let raster = self.types.raster(dimensions, texel);
+        Node {
+            given: Given::Typed(raster),
+            ..self.over(&[condition, a, b])
+        }
+    }
+
+    /// Stops where the body of a `for-each` lifts something over a raster that the text does not show:
+    /// that makes a raster for each element, and the model has no hint for it (GPU-68).
+    pub(super) fn rasters_of_elements(&mut self) {
+        let inside = self.scoped.in_a_for_each();
+        for id in (0..inside.len()).filter(|&id| inside[id]) {
+            let lifts = matches!(
+                self.scoped.roles[id],
+                Role::Operator(_) | Role::Select(_) | Role::Call { .. }
+            );
+            if lifts
+                && self.scoped.shown_raster(id).is_none()
+                && let Some(of) = self.known[id].given.any_type()
+                && self.is_raster(of)
+            {
+                return self.unstated(GPU_BODIES);
+            }
+        }
+    }
+
+    /// The argument of a call of a `defop`, where it is a raster (RASTER-31): its texels are what the
+    /// parameter gets. Whether it is one.
+    pub(super) fn check_lifted_argument(&mut self, arg: Given, declared: &Declared) -> bool {
+        let Given::Typed(of) = self.now(arg) else {
+            return false;
+        };
+        let Some((_, texel)) = self.types.as_raster(of) else {
+            return false;
+        };
+        let wanted = match declared {
+            Declared::Int => Wanted::Number(Number::Int),
+            Declared::Float => Wanted::Number(Number::Float),
+            Declared::Bool => Wanted::Bool,
+            // Such an operator is not lifted.
+            _ => return true,
+        };
+        let of = vec![texel];
+        self.later.push(Later::Texels { of, wanted });
+        true
+    }
+
+    /// The value of a call of a `defop` with these arguments, whose signature gives this type: a
+    /// raster of it (RASTER-31).
+    pub(super) fn lifted_call(&mut self, lifted: &Lifted, texel: Type) -> Type {
+        self.lifts_a_defop = true;
+        self.types.raster(lifted.dimensions, texel)
+    }
+
+    /// What must be of types that fit where something is computed for each texel.
+    pub(super) fn texels(&mut self, of: &[Type], wanted: Wanted) {
+        let mut number = match wanted {
+            Wanted::Number(kind) => Some(kind),
+            _ => None,
+        };
+        let mut first = None;
+        for &of in of {
+            let of = self.types.now(of);
+            let is_bool = of == Type::Bool;
+            let fits = match (of, wanted) {
+                (Type::Number(_), Wanted::Bool) => false,
+                (Type::Number(group), _) => {
+                    let kind = self.numbers.kind(group).unwrap_or(Number::Int);
+                    *number.get_or_insert(kind) == kind
+                }
+                (Type::Bool, Wanted::Bool | Wanted::Alike) => true,
+                _ => false,
+            };
+            if fits && *first.get_or_insert(is_bool) == is_bool {
+                continue;
+            }
+            self.no_signature(of);
+        }
+    }
+
+    /// Where the types of rasters do not fit, the model reports nothing and stops, so other findings
+    /// stand. Not so where a `defop` gets a raster: the model takes the type of its result from the
+    /// signature although it is a raster, and may find that this one does not fit.
+    pub(super) fn beside_a_lifted_defop(&mut self) {
+        if let Some(reason @ (RASTER_TYPES | IN_A_CELL)) = self.open
+            && self.lifts_a_defop
+        {
+            self.unstated(reason);
         }
     }
 
@@ -256,11 +481,18 @@ impl Checker<'_, '_> {
         line: u32,
         same_line: bool,
     ) -> bool {
-        let shown = self.scoped.shown_raster(self.tree, condition).is_some();
+        let shown = self.scoped.shown_raster(condition).is_some();
         match self.now(self.known[condition].given) {
             Given::Typed(of) if self.is_raster(of) => {
-                // The model sees a raster only where the text shows it.
-                if !same_line || !shown {
+                // The model sees a raster only where the text shows it. The result of a `defop` has
+                // the type of the signature there although it is a raster, and is found once more
+                // where that is no `Bool`; no rule says so.
+                let texel = self
+                    .types
+                    .as_raster(of)
+                    .map(|(_, texel)| self.types.now(texel));
+                let found_twice = self.lifts_a_defop && texel != Some(Type::Bool);
+                if !same_line || !shown || found_twice {
                     self.unstated(RASTER_TYPES);
                 }
             }
@@ -291,8 +523,8 @@ impl Checker<'_, '_> {
             return;
         }
         let [a, b] = [a, b].map(|k| {
-            let dimensions = self.scoped.shown_raster(self.tree, k)?;
-            Some((dimensions, self.scoped.shown_texel(self.tree, k)?))
+            let dimensions = self.scoped.shown_raster(k)?;
+            Some((dimensions, self.scoped.shown_texel(k)?))
         });
         if a.is_none() || a != b {
             self.open.get_or_insert(RASTER_TYPES);
@@ -332,6 +564,7 @@ impl Checker<'_, '_> {
                     self.given_up_at(*size);
                     self.given_up_at(*delegate);
                 }
+                Role::Select(args) => args.iter().for_each(|&k| self.given_up_at(k)),
                 _ => {}
             }
         }
@@ -422,7 +655,7 @@ impl Checker<'_, '_> {
     }
 
     /// Where the type of an argument comes from, unless a literal with a point says it.
-    fn origin(&self, arg: usize) -> Origin {
+    fn origin(&mut self, arg: usize) -> Origin {
         let scoped = self.scoped;
         let mut origin = Origin::default();
         let mut todo = vec![arg];
@@ -476,6 +709,12 @@ impl Checker<'_, '_> {
                         }
                     }
                 }
+                // What is lifted fixes no type.
+                Role::Operator(_)
+                    if self.known[node]
+                        .given
+                        .any_type()
+                        .is_some_and(|of| self.is_raster(of)) => {}
                 Role::Operator(op) if !op.gives_a_bool() && *op != Op::Modulo => {
                     origin.joined = true;
                     if let Item::Seq { children, .. } = &self.tree.nodes()[node].item {
@@ -512,15 +751,7 @@ impl Checker<'_, '_> {
         let mut seen = HashMap::new();
         for body in bodies {
             for id in body..self.scoped.ends[body] {
-                let form = match &self.scoped.roles[id] {
-                    Role::List(_) | Role::Empty(_) | Role::Operation { .. } | Role::Pool { .. } => {
-                        true
-                    }
-                    Role::ForEach { .. } => true,
-                    Role::Make(maker) => !matches!(maker, Maker::Hash | Maker::HashFloat),
-                    Role::Send { .. } | Role::Read(_) | Role::Count(_) | Role::Fired(_) => true,
-                    _ => false,
-                };
+                let form = self.scoped.roles[id].is_of_the_cpu();
                 let given = self.known[id].given.any_type();
                 if form || given.is_some_and(|of| self.is_no_number(of, &mut seen)) {
                     return self.unstated(NO_NUMBERS);

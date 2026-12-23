@@ -21,6 +21,14 @@ impl Checker<'_, '_> {
         if args.iter().any(|arg| arg.tainted) {
             self.unstated(NUMBER_OF_FINDINGS);
         }
+        let same_line =
+            |names| children[1..].iter().all(|&k| nodes[k].line == line) && within(names, line);
+        if matches!(op, Op::Library(_)) {
+            self.raster_for_the_library(&children[1..]);
+        } else if let Some(lifted) = self.lifted(&children[1..]) {
+            let names = args.iter().fold(None, |all, arg| span(all, arg.names));
+            return self.check_lifted(op, line, &children[1..], lifted, same_line(names));
+        }
         let mut node = UNSEEN;
         node.flawed = args.iter().any(|arg| arg.flawed);
         node.names = args.iter().fold(None, |all, arg| span(all, arg.names));
@@ -31,9 +39,7 @@ impl Checker<'_, '_> {
         node.applied = arithmetic && args.iter().any(|arg| arg.applied);
         node.deep = args.iter().any(|arg| arg.deep);
         node.chained = args.iter().any(|arg| arg.deep || arg.chained);
-        let same_line =
-            children[1..].iter().all(|&k| nodes[k].line == line) && within(node.names, line);
-        self.lifted(&children[1..], matches!(op, Op::Library(_)));
+        let same_line = same_line(node.names);
         let before = self.faults.len();
         node.given = self.call(op, line, &args, same_line);
         // As where a type is expected (`meet`).

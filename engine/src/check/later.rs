@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use super::raster::Wanted;
 use super::renew::RESET_CONDITION;
 use super::types::{LARGE_TYPES, MOST_VISITED, Number, ShapeKind, Type};
 use super::{CODE_OF_A_FINDING, Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
@@ -138,6 +139,8 @@ pub(super) enum Later {
     Side { of: Type, kind: Number },
     /// What the delegate of a `generate` gives.
     Texel { of: Type },
+    /// What meets where something is computed for each texel of a raster.
+    Texels { of: Vec<Type>, wanted: Wanted },
     /// Two expressions that give one value, or, where `cell` holds, go into one cell.
     Beside { a: usize, b: usize, cell: bool },
 }
@@ -165,6 +168,7 @@ impl Checker<'_, '_> {
                 ..
             } => vec![*collection, *element, *result],
             Later::Library { arg, result, .. } => vec![*arg, *result],
+            Later::Texels { of, .. } => of.clone(),
             Later::Field { of, result, .. } => vec![*of, *result],
             Later::Key { of, .. }
             | Later::With { of, .. }
@@ -595,6 +599,7 @@ impl Checker<'_, '_> {
             }
             Later::Side { of, kind } => return self.side(of, kind),
             Later::Texel { of } => return self.texel(of),
+            Later::Texels { of, wanted } => return self.texels(&of, wanted),
             Later::Beside { a, b, cell } => return self.beside_a_raster(a, b, cell),
             Later::Reset { of } => {
                 if self.types.now(of) != Type::Bool {

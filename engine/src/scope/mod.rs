@@ -48,6 +48,7 @@ mod purity;
 mod raster;
 mod record;
 mod renew;
+mod shown;
 mod small;
 mod source;
 mod state;
@@ -72,6 +73,7 @@ use effect::Effects;
 use purity::Named;
 use raster::GpuBody;
 use record::Builder;
+use shown::Shown;
 
 pub(crate) use collections::{COLLECTION_FINDINGS, Kinds, kinds};
 pub(crate) use defop::{Declared, Defop};
@@ -79,8 +81,9 @@ pub(crate) use function::FN_FINDINGS;
 pub(crate) use interface::{Interface, Variable};
 pub(crate) use matching::MATCH_ENTRY;
 pub(crate) use names::{CIRCLE, NAMES};
-pub(crate) use raster::{Dimensions, GPU_BODIES, RASTER_TYPES};
+pub(crate) use raster::{GPU_BODIES, RASTER_TYPES};
 pub(crate) use record::{Defined, Equality, KEYWORD_AS_VALUE, Parts, RECORD_FINDINGS};
+pub(crate) use shown::Dimensions;
 pub(crate) use source::{declared_name, values_compute};
 use state::{CIRCLE_THROUGH_PREV, MANY_FINDINGS};
 
@@ -327,6 +330,8 @@ pub(crate) enum Role {
     SizeOf(usize),
     /// `(generate size delegate)`: a raster of this size, each texel from its place (RASTER-09).
     Generate { size: usize, delegate: usize },
+    /// `(select c a b)`: for each texel that of `a` where `c` holds, else that of `b` (RASTER-35).
+    Select([usize; 3]),
 }
 
 impl Role {
@@ -496,6 +501,10 @@ pub(crate) struct Scoped {
     pub(crate) types: Vec<Defined>,
     /// Whether each of them has `=`.
     equalities: Vec<Equality>,
+    /// What the text shows of its rasters.
+    shown: Shown,
+    /// For each `defop`, whether it has a finding where it is lifted; empty without a raster.
+    pub(crate) not_lifted: Vec<bool>,
 }
 
 impl Scoped {
@@ -800,7 +809,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.do_form(node, children, context);
                 Ok(())
             }
-            "rel" | "vox" | "size-of" | "generate" => {
+            "rel" | "vox" | "size-of" | "generate" | "select" => {
                 self.raster_form(node, head, children, context)
             }
             "send" | "emit" | "nothing" | "when" | "output" => {
@@ -978,6 +987,8 @@ pub(crate) fn resolve(tree: &Tree<'_>, size: Size) -> Result<Scoped, &'static st
             beside_gpu_bodies: Vec::new(),
             types: Vec::new(),
             equalities: Vec::new(),
+            shown: Shown::default(),
+            not_lifted: Vec::new(),
         },
         frames: Vec::new(),
         sight: HashMap::new(),
