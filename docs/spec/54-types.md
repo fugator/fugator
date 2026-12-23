@@ -410,13 +410,13 @@ def many(typ):
 
 
 def mismatch(want, got, code):
-    """The code of a type that does not fit: an element where a collection is expected (E-TYP-07), a collection where
-    an element is expected (E-TYP-06), otherwise code.
+    """The code of a type that does not fit: an element where a list or a pool is expected (E-TYP-07), a collection where
+    an element is expected (E-TYP-06), otherwise code, also an element where events are expected (STATE-33).
     A code of its own at the place, such as E-TYP-08 before the last expression, comes first."""
     if code != 'E-TYP-09':
         return code
     if many(want) and not many(got):
-        return 'E-TYP-07'
+        return code if getattr(resolved(want), 'name', '') == 'Events' else 'E-TYP-07'
     return 'E-TYP-06' if many(got) and not many(want) else code
 ```
 
