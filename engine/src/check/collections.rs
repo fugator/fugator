@@ -461,6 +461,26 @@ impl Checker<'_, '_> {
         if function && self.types.is_collection(x) != self.types.is_collection(y) {
             self.unstated(COLLECTION_FINDINGS);
         }
+        // Nor where more than one of its types differ, of which one has another code; and what the
+        // function does with a function that it does not expect can have a finding of its own.
+        if let (Some((wanted, wants)), Some((got, gives))) =
+            (self.types.as_function(wanted), self.types.as_function(got))
+            && wanted.len() == got.len()
+        {
+            let (wanted, got) = (wanted.to_vec(), got.to_vec());
+            let pairs = wanted.into_iter().zip(got).chain([(wants, gives)]);
+            for (wanted, got) in pairs {
+                let Some((x, y)) = self.clash(wanted, got) else {
+                    continue;
+                };
+                if self.types.is_collection(x) != self.types.is_collection(y) {
+                    self.unstated(COLLECTION_FINDINGS);
+                }
+                if self.types.is_function(x) || self.types.is_function(y) {
+                    self.unstated(NUMBER_OF_FINDINGS);
+                }
+            }
+        }
         // Whether a function that it gives where none is expected is also a finding of the form that
         // stands there (FN-29), no rule says.
         let gives = self.types.as_function(got).map(|(_, result)| result);

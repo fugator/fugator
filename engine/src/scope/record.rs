@@ -8,6 +8,7 @@
 //!   or what it means, where no rule says so (#456).
 //! - [`NAMES`]: how many findings a name of a type or a case has that is wrong in two ways, or that
 //!   is defined more than twice (#357).
+//! - [`part::FAULT`]: what the first of two cases of one name holds, which the model forgets (#471).
 //! - [`KEYWORD_AS_VALUE`]: a keyword where a field of another type or a part of a payload takes its
 //!   value. The model does not look at the type of the first (TYPE-05), and reports the second
 //!   whatever the type of the part is (#457).
@@ -23,6 +24,7 @@ use crate::check::{LARGE_TYPES, LINE_OF_A_FINDING};
 use crate::column::Names;
 use crate::leaf::{self, Initial, Kind};
 use crate::module::{self, Modules};
+use crate::part;
 use crate::port::TYPE_AT_A_PORT;
 use crate::read::{Bracket, Item, Tree};
 
@@ -431,6 +433,17 @@ impl<'t, 'a> Walk<'t, 'a> {
                 payload.push(of);
             }
             cases.push(payload);
+        }
+        // A function, the enum itself or a list in any case is a finding or can lead to one (FN-27,
+        // TYPE-11, COLL-15). Of two cases of one name (REC-14) the model looks at the later one
+        // only.
+        let mut later = HashSet::new();
+        for (&(name, _), payload) in written.parts.iter().zip(&cases).rev() {
+            let plain =
+                |of: &Declared| matches!(of, Declared::Int | Declared::Float | Declared::Bool);
+            if !later.insert(self.leaf(name)) && !is_record && !payload.iter().all(plain) {
+                self.unstated(part::FAULT);
+            }
         }
         self.out.roles[top] = Role::Definition;
         let texts = written.parts.iter().map(|&(name, _)| self.leaf(name));

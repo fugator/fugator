@@ -20,7 +20,7 @@ use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::port;
 use crate::read::{Item, Tree};
-use crate::scope::{FN_FINDINGS, Role, Scoped, Target};
+use crate::scope::{FN_FINDINGS, NAMES, Role, Scoped, Target};
 
 /// The reason to stop where no rule says which type a start value gives its cell.
 const TYPE_OF_A_START: &str = "type of a start value";
@@ -214,10 +214,11 @@ impl Checker<'_, '_> {
             self.numbers.fix_int(group);
             node.anchor = self.numbers.kind(group);
         }
-        // A field of a value whose record only a later use shows: the model looks for it before.
+        // A field of a value whose record only a later use or the call of a value shows: the model
+        // looks for it before.
         let later = matches!(self.scoped.roles[start], Role::Name(_))
             && !self.fields_of(start).is_empty()
-            && self.is_open(of);
+            && (of.applied || self.is_open(of));
         if later || self.sources()[start].unfixed {
             self.unstated(TYPE_OF_A_START);
         }
@@ -313,6 +314,13 @@ impl Checker<'_, '_> {
                 (self.known[expression], used.node)
             }
         };
+        // In a `fn` the model looks at what is written also where it is ambiguous which of two
+        // bindings that is (LET-04).
+        if matches!(target, Target::Name(used) if scoped.uses[used].ambiguous)
+            && self.functions.in_fn[id]
+        {
+            self.unstated(NAMES);
+        }
         let mut written = written;
         cell.given = self.now(cell.given);
         written.given = self.now(written.given);
