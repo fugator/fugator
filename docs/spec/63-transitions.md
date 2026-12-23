@@ -350,7 +350,8 @@ def makes(path, facts):
 def around(path, facts):
     """The node this one stands in as it is read: a member of a chain in the next, the last in the chain, whose value it gives."""
     chain = next((node for node, whole in facts.notes.get('pipes', []) if node.path == path[:-1]), None)
-    return node_at(path[:-1] if chain is None or path == chain.items[-1].path else path[:-1] + (path[-1] + 1,), facts)
+    after = [] if chain is None else [e.path for e in chain.items if e.path > path]
+    return node_at(after[0] if after else path[:-1], facts)
 
 
 def let_binding(path, facts):

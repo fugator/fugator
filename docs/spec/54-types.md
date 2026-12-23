@@ -955,7 +955,6 @@ def type_prev(node, t):
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
         for found in t.collections, t.literals:           # in the order of settle (PREV-08)
             numbers_are_int([v for n, v in found if lies_in(n.path, start.path)], t)
-        numbers_are_int(open_vars(own), t)
         for v in open_vars(own):
             if not has_function(own):
                 t.report('E-TYP-01', node.line, f'der Startwert {text_of(start)} hat keinen ganzen Typ')
