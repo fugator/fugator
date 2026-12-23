@@ -594,6 +594,8 @@ impl Scoped {
     pub(crate) fn written(&self, of: &Declared) -> String {
         match of {
             Declared::List(of) => format!("(List {})", self.written(of)),
+            Declared::Events(of) => format!("(Events {})", self.written(of)),
+            Declared::Vector(of) => of.name().to_string(),
             Declared::Function(parts) => {
                 let params: Vec<String> = parts.0.iter().map(|of| self.written(of)).collect();
                 format!("(Fn [{}] {})", params.join(" "), self.written(&parts.1))
@@ -611,7 +613,7 @@ impl Declared {
     pub(crate) fn holds(&self, variable: usize) -> bool {
         match self {
             Declared::Variable(v) => *v == variable,
-            Declared::List(of) => of.holds(variable),
+            Declared::List(of) | Declared::Events(of) => of.holds(variable),
             Declared::Function(parts) => {
                 let mut parts = parts.0.iter().chain([&parts.1]);
                 parts.any(|part| part.holds(variable))
@@ -634,6 +636,7 @@ impl Declared {
         match self {
             Declared::Variable(v) if *v == variable => of.clone(),
             Declared::List(element) => Declared::List(Rc::new(element.with(variable, of))),
+            Declared::Events(element) => Declared::Events(Rc::new(element.with(variable, of))),
             Declared::Function(parts) => {
                 let params = parts.0.iter().map(|part| part.with(variable, of));
                 let result = parts.1.with(variable, of);

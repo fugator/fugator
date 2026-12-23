@@ -4,7 +4,7 @@
 //! Its body is a context of `(entered?)` as the branch of an `if` is one (EACH-14): the first
 //! expression of the body stands for it, wherever a branch is named.
 
-use super::{Context, Frame, Role, Step, Target, Walk};
+use super::{Context, Frame, Role, Scoped, Step, Target, Walk};
 use crate::leaf::{self, Kind};
 use crate::read::Item;
 
@@ -203,5 +203,49 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         }
         state
+    }
+}
+
+/// The state that arises at a place of the text.
+#[derive(Default)]
+pub(crate) struct StateAt {
+    /// The form to which a cell belongs that a `prev` has, or a call of an operator with one: that which
+    /// binds its name, else the place itself.
+    pub(crate) cell: Option<usize>,
+    /// Another one, such as that of an `every-when` or the bit that `(entered?)` reads.
+    pub(crate) other: bool,
+}
+
+impl Scoped {
+    pub(crate) fn state_at(&self, node: usize) -> StateAt {
+        match &self.roles[node] {
+            Role::Prev {
+                target: Target::Name(used),
+                delay: None,
+                ..
+            } => StateAt {
+                cell: Some(self.bindings[self.uses[*used].binding].form()),
+                other: false,
+            },
+            Role::Prev { .. } => StateAt {
+                cell: Some(node),
+                other: false,
+            },
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                let defop = &self.defops[*defop];
+                StateAt {
+                    cell: defop.stateful.then_some(node),
+                    other: defop.reads,
+                }
+            }
+            Role::EveryWhen { .. } | Role::Entered { .. } => StateAt {
+                cell: None,
+                other: true,
+            },
+            role => StateAt {
+                cell: None,
+                other: role.cells() > 0,
+            },
+        }
     }
 }

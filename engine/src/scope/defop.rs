@@ -13,6 +13,7 @@ use super::interface::Variable;
 use super::{Context, Frame, LETTERS, Role, Step, Walk};
 use crate::check::LARGE_TYPES;
 use crate::leaf::{self, Initial, Kind};
+use crate::library::Vector;
 use crate::module;
 use crate::part;
 use crate::read::{Bracket, Item};
@@ -35,6 +36,10 @@ pub(crate) enum Declared {
     ShowTime,
     Duration,
     Id,
+    /// A vector (LIB-30).
+    Vector(Vector),
+    /// `(Events A)`: the type of what the events carry (PORT-05).
+    Events(Rc<Declared>),
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
     Function(Rc<(Vec<Declared>, Declared)>),
     /// A record or an enum: this one of [`super::Scoped::types`].
@@ -68,6 +73,7 @@ impl Declared {
         Some(match name {
             "ShowTime" => Declared::ShowTime,
             "Duration" => Declared::Duration,
+            "Vec2" | "Vec3" | "IVec2" | "IVec3" => Declared::Vector(Vector::named(name)?),
             _ => return None,
         })
     }
@@ -76,7 +82,7 @@ impl Declared {
     pub(crate) fn holds_a_function(&self) -> bool {
         match self {
             Declared::Function(_) => true,
-            Declared::List(of) => of.holds_a_function(),
+            Declared::List(of) | Declared::Events(of) => of.holds_a_function(),
             _ => false,
         }
     }
@@ -89,13 +95,10 @@ const DEFAULTS: &str = "default that is no literal";
 /// that is written with another type. None for a name that nobody knows.
 fn lacking_type(name: &str, has_one: bool) -> Option<&'static str> {
     Some(match (name, has_one) {
-        ("Events" | "Option", true) | ("Anim", _) => part::LIBRARY,
+        ("Option", true) | ("Anim", _) => part::LIBRARY,
         ("Camera", false) => part::of_head("camera"),
         ("Curve" | "Mesh", _) => part::of_head("draw"),
-        (
-            "Color" | "Vec2" | "Vec3" | "IVec2" | "IVec3" | "StrokeId" | "Hit" | "Pose" | "Quat",
-            false,
-        ) => part::LIBRARY,
+        ("Color" | "StrokeId" | "Hit" | "Pose" | "Quat", false) => part::LIBRARY,
         _ => return None,
     })
 }
@@ -445,8 +448,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.variables.extend(variables);
         for (interface, variable) in bounds.and_then(|k| self.tree.bounds(k)).unwrap_or_default() {
             let mut of = self.out.variables[first..].iter();
-            let of = of.position(|of| of.name == variable).expect("IFACE-17");
-            self.needs(first + of, interface);
+            // One that no type of the signature brings stands in one that cannot be read (IFACE-17).
+            if let Some(of) = of.position(|of| of.name == variable) {
+                self.needs(first + of, interface);
+            }
         }
         first..self.out.variables.len()
     }
@@ -491,6 +496,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         match written {
             Some(("List", &[of])) if !self.definitions.types.contains_key("List") => {
                 Declared::List(Rc::new(self.declared(of, depth + 1, reading)))
+            }
+            Some(("Events", &[of])) if !self.definitions.types.contains_key("Events") => {
+                Declared::Events(Rc::new(self.declared(of, depth + 1, reading)))
             }
             Some(("Fn", &[arguments, result])) if self.square(arguments).is_some() => {
                 let entries = self.square(arguments).expect("a vector").iter();
@@ -555,7 +563,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn may_be_a_type(&self, head: &str, args: usize, reading: &mut Reading<'a>) -> bool {
         let is_defined = self.definitions.types.contains_key(head);
         if is_defined
-            || ["Op", "Seq", "Fn", "List"].contains(&head)
+            || ["Op", "Seq", "Fn", "List", "Events"].contains(&head)
             || Declared::of(head).is_some()
         {
             return false;

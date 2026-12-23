@@ -122,6 +122,12 @@ pub(super) fn apply(timed: Timed, args: &[&Data], active: &[bool]) -> Result<Dat
                 time::share(t[lane], d[lane]).ok_or(OPEN_TIME)
             })?)
         }
+        // TIME-19.
+        (Timed::Cycle, [Data::Duration(t), Data::Duration(d)]) => {
+            Data::Float(each(active, |lane| {
+                time::share(t[lane].into(), d[lane]).ok_or(OPEN_TIME)
+            })?)
+        }
         _ => unreachable!("the checker gives the arguments their types"),
     })
 }

@@ -71,10 +71,11 @@ impl Scoped {
             | Declared::Keyword
             | Declared::ShowTime
             | Declared::Duration
-            | Declared::Id => Equality::Has,
+            | Declared::Id
+            | Declared::Vector(_) => Equality::Has,
             Declared::Named(of) => self.equalities[*of],
             // IFACE-12, FN-27.
-            Declared::Unit | Declared::Function(_) => Equality::Lacks,
+            Declared::Unit | Declared::Function(_) | Declared::Events(_) => Equality::Lacks,
             // What `=` does at a type variable, NR-95 asks.
             Declared::Untyped | Declared::Variable(_) => Equality::Unknown,
             Declared::List(_) => Equality::OfTheLibrary,

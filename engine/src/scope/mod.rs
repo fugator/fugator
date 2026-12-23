@@ -996,6 +996,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             },
             Kind::Blank => return self.hole(node, part::HOLES),
             Kind::NoNumber if self.in_a_declaration(node) => return self.hole(node, part::LIBRARY),
+            // READ-20, READ-21, READ-23.
+            Kind::NoNumber => {
+                self.found("E-BLATT-01", self.line(node));
+                return self.apart(node, &[], context);
+            }
             _ => {
                 self.out.roles[node] = Role::Literal;
                 return self.out.order.push(node);

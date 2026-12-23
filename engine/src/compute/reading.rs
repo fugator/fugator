@@ -12,7 +12,7 @@ use super::Walk;
 use super::collections::aggregate;
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
-use crate::column::{Column, Data, Lists, Raster};
+use crate::column::{Column, Data, Raster};
 use crate::library::Vector;
 use crate::reading::{Edge, Filter, Reading, between, mixed, texel, under};
 use crate::{Texels, Value};
@@ -189,11 +189,7 @@ impl Walk<'_, '_, '_> {
         if let Some(given) = self.aggregates.borrow().of(of, texels) {
             return given.clone();
         }
-        let list = Lists {
-            spans: vec![(0, texels.len())],
-            of: Rc::clone(texels),
-        };
-        let given = aggregate(of, &list, &[true], float);
+        let given = aggregate(of, (&[(0, texels.len())], texels), &[true], float);
         self.aggregates.borrow_mut().keep(of, texels, given.clone());
         given
     }

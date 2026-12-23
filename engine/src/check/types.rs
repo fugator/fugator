@@ -452,6 +452,8 @@ impl Types {
             Name::Id => Declared::Id,
             Name::ShowTime => Declared::ShowTime,
             Name::Duration => Declared::Duration,
+            Name::Vector(of) => Declared::Vector(of),
+            Name::Events => Declared::Events(Rc::new(part(0)?)),
             Name::Defined(of) => Declared::Named(of),
             Name::Rigid(of) => Declared::Variable(of),
             Name::List => Declared::List(Rc::new(part(0)?)),

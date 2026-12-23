@@ -379,6 +379,22 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         if let (Op::Equal, [a, b]) = (op, args) {
             return self.equal(a, b);
         }
+        let vector = args.iter().find_map(|arg| match &arg.what {
+            What::Record(of) => Some(Rc::clone(&of.names)),
+            _ => None,
+        });
+        if let Some(names) = vector {
+            // Per component, a number beside a vector with each (LIB-33, LIB-34).
+            let components = (0..names.parts.len()).map(|k| {
+                let args = args.iter().map(|arg| match &arg.what {
+                    What::Record(of) => of.fields[k].clone(),
+                    _ => arg.clone(),
+                });
+                self.operator(op, &args.collect::<Vec<_>>())
+            });
+            let components = components.collect::<Result<_, _>>()?;
+            return self.record(names, components);
+        }
         let args: Result<Vec<usize>, _> = args.iter().map(|arg| self.number(arg)).collect();
         let args = args?;
         let one = Step::Literal(Scalar::Float(1.0));

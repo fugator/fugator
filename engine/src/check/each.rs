@@ -1,6 +1,6 @@
 //! `for-each` (`48-for-each`): the type of its binders (EACH-02, EACH-09), of its key (EACH-22) and of
 //! what it gives (EACH-03), and what is found by the kind and the length of its collections (COLL-13,
-//! COLL-19 to COLL-21, COLL-54, COLL-57, COLL-64).
+//! COLL-19 to COLL-21, COLL-54, COLL-57, COLL-64, EACH-31, EACH-32).
 
 use std::collections::HashSet;
 
@@ -9,7 +9,8 @@ use super::waiting::Later;
 use super::{Checker, Step};
 use crate::collection::Operation;
 use crate::leaf;
-use crate::scope::{Kinds, Role};
+use crate::effect::SIGNATURES;
+use crate::scope::{Declared, Kinds, Role};
 
 /// The reason to stop where a collection comes out of a call or lies in a value, and may be a `Seq`: the
 /// engine does not follow one there (COLL-69).
@@ -18,6 +19,9 @@ const FOLLOWED: &str = "a Seq that a function passes on";
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
 /// `64-collections`).
 const DOMAINS: &str = "pool-domains";
+
+/// The question of the model on a `prev` over events that looks back at a name from outside of them.
+const OUTER_CELL: &str = "NR-201";
 
 impl Checker<'_, '_> {
     pub(super) fn enter_each(&mut self, id: usize) {
@@ -148,6 +152,8 @@ impl Checker<'_, '_> {
             return;
         }
         let lengths = self.lengths();
+        let events = self.shown_events();
+        self.state_over_events(&events);
         for (id, role) in scoped.roles.iter().enumerate() {
             let Role::ForEach {
                 pairs, key, wrap, ..
@@ -197,52 +203,129 @@ impl Checker<'_, '_> {
             if key.is_none()
                 && fixed.contains(&None)
                 && scoped.state_of_elements[id]
-                && (is_a_list || self.shows_events(first))
+                && (is_a_list || events[first] == Some(true))
             {
                 self.found_there("W-ZUSTAND-02", line);
             }
         }
     }
 
-    /// Whether the elements of a collection are events, where the text or its type shows it.
-    fn shows_events(&self, collection: usize) -> bool {
-        let (scoped, mut todo, mut seen) = (self.scoped, vec![collection], HashSet::new());
-        while let Some(node) = todo.pop() {
-            match &scoped.roles[node] {
-                Role::Read(read) if scoped.outside.reads[*read].seen => return true,
-                Role::Read(_) => continue,
+    /// For each expression whether its value is events, as the text or its type shows it; none where
+    /// neither does.
+    fn shown_events(&self) -> Vec<Option<bool>> {
+        let scoped = self.scoped;
+        let mut of = vec![Some(false); scoped.roles.len()];
+        for &id in &scoped.order {
+            of[id] = match &scoped.roles[id] {
+                Role::Read(read) => Some(scoped.outside.reads[*read].seen),
                 Role::If {
                     then, otherwise, ..
-                } => todo.extend([*then, *otherwise]),
+                } => either([of[*then], of[*otherwise]]),
                 Role::Match { branches, .. } => {
-                    let of = branches.iter().filter_map(|&branch| match scoped.roles[branch] {
-                        Role::Branch { expression, .. } => Some(expression),
-                        _ => None,
+                    let values = branches.iter().map(|&branch| match scoped.roles[branch] {
+                        Role::Branch { expression, .. } => of[expression],
+                        _ => Some(false),
                     });
-                    todo.extend(of);
+                    either(values)
                 }
-                Role::Body { body, .. } if self.tree.head(node) == Some("let") => {
-                    todo.extend(body.last());
+                Role::Body { body, .. } if self.tree.head(id) == Some("let") => {
+                    of[*body.last().expect("a body has an expression")]
                 }
-                Role::ForEach { pairs, .. } => todo.push(pairs[0].1),
-                role => {
-                    let named = match role {
-                        Role::Name(used) if !self.is_a_path(node) => {
-                            let binding = &scoped.bindings[scoped.uses[*used].binding];
-                            let is_bound = scoped.roles[binding.form()].is_let();
-                            is_bound.then_some(binding.expression)
-                        }
-                        _ => None,
-                    };
-                    match named {
-                        Some(expression) if seen.insert(expression) => todo.push(expression),
-                        _ if self.types.name(self.typ(node)) == Some(Name::Events) => return true,
-                        _ => {}
-                    }
-                }
+                Role::ForEach { pairs, .. } => of[pairs[0].1],
+                role => self.events_by_type(id, role, &of),
+            };
+        }
+        of
+    }
+
+    /// The same of a name, and of what only its type shows.
+    fn events_by_type(&self, id: usize, role: &Role, of: &[Option<bool>]) -> Option<bool> {
+        let scoped = self.scoped;
+        let name = match role {
+            Role::Name(used) if !self.is_a_path(id) => {
+                let binding = &scoped.bindings[scoped.uses[*used].binding];
+                Some((&scoped.roles[binding.form()], of[binding.expression]))
+            }
+            _ => None,
+        };
+        if let Some((form, value)) = name
+            && form.is_let()
+        {
+            return value;
+        }
+        let typ = self.typ(id);
+        if !self.types.is_any(typ) {
+            return Some(self.types.name(typ) == Some(Name::Events));
+        }
+        match (role, name) {
+            (_, Some((Role::Island(_), value))) => value,
+            (Role::Bare { defop, .. }, _) => {
+                Some(matches!(scoped.defops[*defop].result, Declared::Events(_)))
+            }
+            _ => None,
+        }
+    }
+
+    /// EACH-31, EACH-32: no state in the body of a `for-each` over events, which live one tick. The cell of a
+    /// name from outside of the body is no state of the body, and what holds for it is open.
+    fn state_over_events(&mut self, events: &[Option<bool>]) {
+        let scoped = self.scoped;
+        let mut bodies = Vec::new();
+        for (id, role) in scoped.roles.iter().enumerate() {
+            if let Role::ForEach { pairs, body, .. } = role {
+                let known = either(pairs.iter().map(|&(_, k)| events[k]));
+                let end = scoped.ends[*body.last().expect("a body has an expression")];
+                bodies.extend((known != Some(false)).then_some((body[0], id, end, known)));
             }
         }
-        false
+        bodies.sort_unstable();
+        // Those around a node: over events, and those of which nothing shows whether they are.
+        let (mut over_events, mut unclear) = (Vec::new(), Vec::new());
+        let mut lines = [HashSet::new(), HashSet::new()];
+        let mut next = bodies.iter().peekable();
+        let Some(&(first, ..)) = bodies.first() else {
+            return;
+        };
+        for node in first..scoped.roles.len() {
+            for around in [&mut over_events, &mut unclear] {
+                while around.last().is_some_and(|&(_, end)| end <= node) {
+                    around.pop();
+                }
+            }
+            while let Some(&&(_, id, end, known)) = next.peek().filter(|&&&(at, ..)| at == node) {
+                next.next();
+                match known {
+                    Some(_) => over_events.push((id, end)),
+                    None => unclear.push((id, end)),
+                }
+            }
+            if over_events.is_empty() && unclear.is_empty() {
+                continue;
+            }
+            let state = scoped.state_at(node);
+            // A cell of its own belongs to a form in the body.
+            let is_own = |around: &[(usize, usize)]| {
+                let outermost = around.first();
+                outermost.is_some_and(|&(each, _)| state.cell.is_some_and(|form| form >= each))
+            };
+            let line = self.line(node);
+            if is_own(&over_events) {
+                lines[0].insert(line);
+            }
+            if state.other && !over_events.is_empty() {
+                lines[1].insert(line);
+            }
+            let is_outer = |&(each, _): &(usize, usize)| state.cell.is_some_and(|form| form < each);
+            if over_events.last().is_some_and(is_outer) {
+                self.leave_open(OUTER_CELL);
+            }
+            if is_own(&unclear) || !unclear.is_empty() && (state.other || state.cell.is_some()) {
+                self.leave_open(SIGNATURES);
+            }
+        }
+        for line in lines.into_iter().flatten() {
+            self.found_there("E-ZUSTAND-01", line);
+        }
     }
 
     /// A `:key` over a collection that has identities of its own, or none.
@@ -332,6 +415,19 @@ impl Checker<'_, '_> {
         }
         of
     }
+}
+
+/// Whether one of several values is events: one that is counts more than one of which nothing shows it.
+fn either(of: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {
+    let mut either = Some(false);
+    for of in of {
+        match of {
+            Some(true) => return of,
+            None => either = None,
+            Some(false) => {}
+        }
+    }
+    either
 }
 
 /// How many elements a `range` over this literal has; none where it is no literal of an `Int`.

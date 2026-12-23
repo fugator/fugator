@@ -81,11 +81,17 @@ impl Walk<'_, '_, '_> {
     }
 
     pub(super) fn compute_count(&self, of: Key, active: Vec<bool>) -> Result<Column, &'static str> {
-        let Data::Events(events) = &self.computed(of).data else {
-            unreachable!("the checker lets it count events")
+        let counts: Option<Vec<i32>> = match &self.computed(of).data {
+            Data::Events(events) => {
+                let count = |events: &Vec<Value>| i32::try_from(events.len()).ok();
+                events.iter().map(count).collect()
+            }
+            _ => {
+                let lists = self.elements_in(of);
+                let count = |lane| i32::try_from(lists.length(lane)).ok();
+                (0..active.len()).map(count).collect()
+            }
         };
-        let count = |events: &Vec<Value>| i32::try_from(events.len()).ok();
-        let counts = events.iter().map(count).collect::<Option<Vec<i32>>>();
         Ok(Column::new(Data::Int(counts.ok_or(MANY_EVENTS)?), active))
     }
 }

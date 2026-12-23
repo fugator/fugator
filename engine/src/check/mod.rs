@@ -58,6 +58,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::Finding;
 use crate::leaf::{self, Kind};
+use crate::library::Vector;
 use crate::port::Element;
 use crate::read::{Item, Tree};
 use crate::scope::{Declared, Fit, Given, Kinds, Role, Scoped};
@@ -103,6 +104,8 @@ pub(crate) struct Typed {
     /// For each node, whether it is a number literal of type `Float` (NUM-08, NUM-09), or a call
     /// of an aggregate that gives one, also over nothing (COLL-50).
     pub(crate) floats: Vec<bool>,
+    /// Of each `sum` and each `mean` over vectors their type (COLL-71).
+    pub(crate) vectors: HashMap<usize, Vector>,
     /// For each call and each bare name of an operator whose signature has type variables, what
     /// they stand for there: in a body, maybe a variable of the operator around it.
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
@@ -347,6 +350,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         let main = self.scoped.main(self.tree);
         self.walk_these(main.iter().copied());
         let of_main = self.body(&main);
+        // A value of a script is one more expression behind the program.
+        let values = self.tree.values();
+        self.walk_these(values.iter().copied());
         let scoped = self.scoped;
         for island in &scoped.outside.islands {
             self.walk_these(island.body.iter().copied());
@@ -354,6 +360,11 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
         self.settle();
         let is_wrong = !self.found.is_empty();
+        for &value in values {
+            if self.types.has_function(self.typ(value)) {
+                self.report("E-FUNKTION-02", self.line(value));
+            }
+        }
         if let Some(&last) = main.last() {
             if self.types.is_function(of_main) {
                 self.report("E-FUNKTION-02", self.line(last)); // FN-32
@@ -696,9 +707,14 @@ impl<'t, 'a> Checker<'t, 'a> {
             Declared::Untyped => ANY,
             Declared::Named(of) => self.types.atom(Name::Defined(*of)),
             Declared::Variable(of) => self.types.atom(Name::Rigid(*of)),
+            Declared::Vector(of) => self.types.atom(Name::Vector(*of)),
             Declared::List(of) => {
                 let element = self.declared(of);
                 self.types.list(element)
+            }
+            Declared::Events(of) => {
+                let element = self.declared(of);
+                self.types.made(Name::Events, &[element])
             }
             Declared::Function(parts) => {
                 let params: Vec<Type> = parts.0.iter().map(|part| self.declared(part)).collect();

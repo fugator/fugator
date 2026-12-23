@@ -44,6 +44,7 @@ impl Written {
             Declared::ShowTime => self.add("ShowTime"),
             Declared::Duration => self.add("Duration"),
             Declared::Id => self.add("Id"),
+            Declared::Vector(of) => self.add(of.name()),
             Declared::Named(of) => {
                 self.add(&scoped.types[*of].names.name);
                 self.named.push(*of);
@@ -52,7 +53,10 @@ impl Written {
                 self.add(&scoped.variables[*of].name);
                 self.variable = true;
             }
-            Declared::List(_) | Declared::Function(_) | Declared::Untyped => return None,
+            Declared::List(_)
+            | Declared::Events(_)
+            | Declared::Function(_)
+            | Declared::Untyped => return None,
         }
         Some(())
     }

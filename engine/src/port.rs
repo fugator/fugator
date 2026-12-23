@@ -19,6 +19,7 @@ use crate::compute::{self, Side};
 use crate::effect::{Goal, SIGNATURES};
 use crate::island::{Clock, Island};
 use crate::kernel::Device;
+use crate::library::Vector;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Declared, Scoped};
@@ -50,6 +51,7 @@ pub(crate) enum Element {
     Id,
     ShowTime,
     Duration,
+    Vector(Vector),
     /// A record or an enum of the program: this one of [`Scoped::types`].
     Defined(usize),
     /// A type whose values the engine does not carry through a port, or that nobody knows.
@@ -68,6 +70,7 @@ impl Element {
             Declared::Id => Element::Id,
             Declared::ShowTime => Element::ShowTime,
             Declared::Duration => Element::Duration,
+            Declared::Vector(of) => Element::Vector(of),
             Declared::Named(of) => Element::Defined(of),
             _ => Element::Other,
         }
@@ -88,8 +91,10 @@ impl Element {
 
     /// Whether the column holds values of this type.
     pub(crate) fn holds(self, data: &Data, scoped: &Scoped) -> bool {
-        if let Element::Defined(of) = self {
-            return data.is_of(&scoped.types[of].names);
+        match self {
+            Element::Defined(of) => return data.is_of(&scoped.types[of].names),
+            Element::Vector(of) => return data.vector().is_some_and(|names| **names == *of.names()),
+            _ => {}
         }
         matches!(
             (self, data),

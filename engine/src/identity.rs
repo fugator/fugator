@@ -166,13 +166,14 @@ pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
                 word((units >> (32 * k)) as u32);
             }
         }
+        // A vector is its components, one after the other.
+        Value::Vector(components) => components.iter().for_each(|of| words_of(of, word)),
         Value::Unit
         | Value::Id(_)
         | Value::Events(_)
         | Value::List(_)
         | Value::Pool { .. }
         | Value::Record { .. }
-        | Value::Vector(_)
         | Value::Case { .. }
         | Value::Size(_)
         | Value::Raster { .. } => {

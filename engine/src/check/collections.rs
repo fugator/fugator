@@ -265,7 +265,7 @@ impl Checker<'_, '_> {
             Operation::Count => return INT,
             Operation::Any | Operation::All => BOOL,
             Operation::Sum | Operation::Mean => self.types.added(line), // COLL-71
-            _ => self.types.var(line),
+            _ => self.types.number(line),
         };
         let fits = self.expect(want, element, over, MISFIT);
         if want == BOOL {

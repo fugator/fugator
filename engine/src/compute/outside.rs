@@ -385,7 +385,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     Parts::Enum(_) => Data::case(&of.names, 0, parts, 1),
                 }
             }
-            Declared::Function(_) | Declared::Variable(_) | Declared::Untyped => return Ok(None),
+            &Declared::Vector(of) => any_vector(of),
+            Declared::Function(_)
+            | Declared::Events(_)
+            | Declared::Variable(_)
+            | Declared::Untyped => return Ok(None),
         }))
     }
 

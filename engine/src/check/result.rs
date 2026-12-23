@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use super::types::{FLOAT, Types, UNIT};
 use super::{Checked, Checker, Typed, raster, sources};
 use crate::Finding;
+use crate::library::Vector;
 use crate::part::FAULT;
 use crate::port::{Element, Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
@@ -185,6 +186,18 @@ impl Checker<'_, '_> {
         roles.map(is_one).collect()
     }
 
+    /// The type of each sum and each mean of vectors (COLL-71).
+    fn vectors(&self) -> HashMap<usize, Vector> {
+        let roles = self.scoped.roles.iter().enumerate();
+        let vectors = roles.filter_map(|(id, role)| match role {
+            Role::Operation { of, .. } if of.is_aggregate() => {
+                Some((id, self.types.vector(self.typ(id))?))
+            }
+            _ => None,
+        });
+        vectors.collect()
+    }
+
     /// For each call and each bare name of an operator with type variables what they stand for.
     fn instances(&self) -> HashMap<usize, Vec<Declared>> {
         let instances = self.instantiated.iter().map(|(&id, fresh)| {
@@ -209,6 +222,7 @@ impl Checker<'_, '_> {
             open: self.open,
             typed: Typed {
                 floats: self.floats(),
+                vectors: self.vectors(),
                 fixed: self.instances(),
                 units: self.each_of_units(),
                 ..Typed::default()

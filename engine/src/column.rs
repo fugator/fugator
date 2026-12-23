@@ -672,7 +672,7 @@ impl Data {
     }
 
     /// One value in each of so many lanes. The walk is as deep as types lie in one another.
-    fn of(value: &Value, lanes: usize, types: &[Defined]) -> Data {
+    pub(crate) fn of(value: &Value, lanes: usize, types: &[Defined]) -> Data {
         match value {
             Value::Int(x) => Data::Int(vec![*x; lanes]),
             Value::Float(x) => Data::Float(vec![*x; lanes]),
@@ -798,6 +798,14 @@ impl Data {
         };
         let number = of.names.parts.iter().position(|part| part == name);
         &of.fields[number.expect("the checker passes only fields of the record")]
+    }
+
+    /// The names of a vector and its components, where these are vectors (LIB-32).
+    pub(crate) fn vector(&self) -> Option<&Rc<Names>> {
+        match self {
+            Data::Record(of) if of.names.of_a_vector => Some(&of.names),
+            _ => None,
+        }
     }
 
     /// The values of the fields of a record, or of the components of a vector.
