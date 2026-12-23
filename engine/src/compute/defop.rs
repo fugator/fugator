@@ -1,15 +1,16 @@
 //! The calls of a `defop` (`52-defop`): the body with the values of the arguments (DEFOP-02) and
 //! with cells of its own (DEFOP-03). The call of a method computes the body that the instance for
-//! its type gives it (IFACE-11).
+//! its type gives it (IFACE-11). A call with a raster lifts it (RASTER-31, `compute/raster.rs`).
 
 use std::rc::Rc;
 
 use super::cells::Key;
 use super::instances::{Callee, Types};
 use super::{Task, Walk};
+use crate::column::Data;
 use crate::scope::{Declared, RECORD_FINDINGS};
 
-impl Walk<'_, '_, '_> {
+impl<'t> Walk<'t, '_, '_> {
     /// The definition of the operator that a call or a bare name at this place takes, and what its
     /// type variables stand for there (TYPE-18): for a method the one of the instance for the type
     /// at the place of the type parameter (IFACE-11).
@@ -60,7 +61,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         defop: usize,
-        args: &[usize],
+        args: &'t [usize],
         (branch, reader): (Option<usize>, Option<usize>),
         active: &[bool],
     ) -> Result<bool, &'static str> {
@@ -68,6 +69,11 @@ impl Walk<'_, '_, '_> {
         let missing = |k: usize| !self.scoped.is_default(k) && !self.has((instance, k), active);
         if args.iter().any(|&k| missing(k)) {
             return Ok(false);
+        }
+        let raster = |k: usize| matches!(self.computed((instance, k)).data, Data::Raster(_));
+        let mut written = args.iter().filter(|&&k| !self.scoped.is_default(k));
+        if written.any(|&k| raster(k)) {
+            return self.begin_lifted(at, defop, args, active);
         }
         let (branch, reader) = self.context(instance, branch, reader);
         let (base, types) = self.operator_at(at, defop)?;
@@ -87,7 +93,11 @@ impl Walk<'_, '_, '_> {
 
     pub(super) fn needs_of_call(&self, at: Key, args: &[usize], active: &[bool]) -> Vec<Task> {
         let (instance, _) = at;
-        self.needs_of_the_callee(at, active).unwrap_or_else(|| {
+        let needs = match self.generated.contains_key(&at) {
+            true => self.needs_of_the_texels(at),
+            false => self.needs_of_the_callee(at, active),
+        };
+        needs.unwrap_or_else(|| {
             let args = args.iter().copied();
             let written = args.filter(|&k| !self.scoped.is_default(k));
             Task::each(instance, written, active)

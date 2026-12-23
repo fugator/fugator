@@ -2,8 +2,9 @@
 //! it on a device that wgpu finds, and reads the values back.
 //!
 //! It computes there only what the engine already computes on the CPU (ADR-0119 sentence 2), and the
-//! tests in `tests/` compare the two. So far that is every `generate`: [`fugator::run_on`] with a
-//! [`Gpu`] runs a program and leaves its rasters to the GPU.
+//! tests in `tests/` compare the two. So far that is every `generate`, and every operator, `select` and
+//! `defop` that is lifted over rasters: [`fugator::run_on`] with a [`Gpu`] runs a program and leaves
+//! its rasters to the GPU.
 
 mod compared;
 mod gpu;

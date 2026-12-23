@@ -299,13 +299,9 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The values of these arguments of a call, in its lanes.
     pub(super) fn given(&self, instance: usize, args: &[usize], active: &[bool]) -> Vec<Column> {
-        let scoped = self.scoped;
-        // A default stands in the definition, in no instance, and is a literal (DEFOP-30).
-        let given = args.iter().map(|&arg| match self.tree.nodes()[arg].item {
-            Item::Leaf(text) if scoped.is_default(arg) => {
-                literal(text, self.typed.floats[arg], active.to_vec())
-            }
-            _ => Column {
+        let given = args.iter().map(|&arg| match self.default(arg, active) {
+            Some(default) => default,
+            None => Column {
                 active: active.to_vec(),
                 ..self.computed((instance, arg)).clone()
             },
@@ -354,6 +350,17 @@ impl<'t> Walk<'t, '_, '_> {
                 self.written.push(((callee, name), column.clone()));
             }
             frame.set(param, column);
+        }
+    }
+
+    /// The value of a default, which stands in no instance and is a literal (DEFOP-30); none for any
+    /// other argument.
+    pub(super) fn default(&self, arg: usize, active: &[bool]) -> Option<Column> {
+        match self.tree.nodes()[arg].item {
+            Item::Leaf(text) if self.scoped.is_default(arg) => {
+                Some(literal(text, self.typed.floats[arg], active.to_vec()))
+            }
+            _ => None,
         }
     }
 

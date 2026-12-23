@@ -1,10 +1,11 @@
-//! A kernel: what the delegate of a `generate` computes for one texel, as a flat list of steps
-//! (RASTER-09). The calls in it are written out, so a step knows nothing of names, bindings and
-//! instances, and every texel goes through the same steps.
+//! A kernel: what the delegate of a `generate` computes for one texel (RASTER-09), or an operator, a
+//! `defop` or a `select` that is lifted (RASTER-30, RASTER-31, RASTER-35), as a flat list of steps.
+//! The calls in it are written out, so a step knows nothing of names, bindings and instances, and
+//! every texel goes through the same steps.
 //!
-//! What the delegate takes from outside has one value in all texels (GPU-11, GPU-13). It is no part
-//! of the kernel: a kernel that comes again in a later tick, with other values from outside, is the
-//! same one.
+//! What it takes from outside has one value in all texels (GPU-11, GPU-13), or is a raster of which
+//! each texel reads the one at its own place. It is no part of the kernel: a kernel that comes again
+//! in a later tick, with other values from outside, is the same one.
 
 use crate::Texels;
 use crate::op::Op;
@@ -59,6 +60,8 @@ pub enum Step {
     Literal(Scalar),
     /// A value from outside, by its number.
     Outside(usize),
+    /// The texel at the same place in a raster from outside, by the number of that.
+    Texel(usize),
     /// A field of the place, and its direction: 0 for `x`, 1 for `y`, 2 for `z`.
     Place(Field, usize),
     /// An operator over one step or two. A call with more arguments is several steps from the left
@@ -104,7 +107,7 @@ impl Kernel {
             }
             let mut need = |of: usize, under| needs[of].push(Need { by, under });
             match step {
-                Step::Literal(_) | Step::Outside(_) | Step::Place(..) => {}
+                Step::Literal(_) | Step::Outside(_) | Step::Texel(_) | Step::Place(..) => {}
                 Step::Call(_, arguments) => arguments.iter().for_each(|&of| need(of, None)),
                 Step::If(condition, then, otherwise) => {
                     need(*condition, None);
@@ -121,6 +124,26 @@ impl Kernel {
     }
 }
 
+/// What a kernel takes from outside.
+#[derive(Clone, Copy, Debug)]
+pub struct Outside<'a> {
+    /// The values that are the same in all texels.
+    pub values: &'a [Scalar],
+    /// The rasters, each of the size of the one that is computed.
+    pub rasters: &'a [Slice<'a>],
+}
+
+/// The texels of a raster, those of the first row first (RASTER-10).
+#[derive(Clone, Copy, Debug)]
+pub enum Slice<'a> {
+    /// Of an `Int` each.
+    Int(&'a [i32]),
+    /// Of a `Float` each.
+    Float(&'a [f32]),
+    /// Of a `Bool` each.
+    Bool(&'a [bool]),
+}
+
 /// Why there are no texels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -134,12 +157,11 @@ pub enum Refusal {
 /// crate of its own, because it needs crates from outside (ADR-0117).
 pub trait Device {
     /// The texels of a raster with these two or three sides, those of the first row first and in a
-    /// volume those of the first layer (RASTER-10), each by the kernel with these values from
-    /// outside.
+    /// volume those of the first layer (RASTER-10), each by the kernel with this from outside.
     fn texels(
         &mut self,
         kernel: &Kernel,
         sides: &[u32],
-        outside: &[Scalar],
+        outside: Outside<'_>,
     ) -> Result<Texels, Refusal>;
 }

@@ -2,13 +2,13 @@
 //! it (DEFOP-17 to DEFOP-19, PURE-09, PURE-16, PURE-25).
 //!
 //! The reasons to stop here alone are [`INSTANCES`] and [`READING_METHOD`]. Beside them stand here,
-//! over the calls, those that
-//! other files explain: [`RENEWED`] (`check/renew.rs`), [`MANY_FINDINGS`] (`scope/state.rs`) and
-//! [`FN_FINDINGS`] (`scope/function.rs`).
+//! over the calls, those that other files explain: [`RENEWED`] (`check/renew.rs`), [`MANY_FINDINGS`]
+//! (`scope/state.rs`), [`FN_FINDINGS`] (`scope/function.rs`) and [`GPU_BODIES`] (`scope/raster.rs`).
 
 use std::collections::HashSet;
 
 use super::names::circles;
+use super::raster::GPU_BODIES;
 use super::state::MOST_IN_STARTS;
 use super::{Context, FN_FINDINGS, MANY_FINDINGS, RECORD_FINDINGS, Role, Target, Walk, finding};
 use crate::check::RENEWED;
@@ -247,6 +247,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.state_in_a_start(node, in_starts, true);
             // The `fn` around this place, as they were in the walk.
             self.fns = named.fns;
+            // RASTER-14 holds for the bit of a branch in the delegate too; the model finds it there
+            // only where the branch reads it itself.
+            if !stateful && self.delegates_around(in_fns) > 0 {
+                self.unstated(GPU_BODIES);
+            }
             self.state_in_a_fn(node, in_fns, true);
         }
     }

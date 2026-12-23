@@ -15,9 +15,11 @@
 //! `holes` and would bring it.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::rc::Rc;
 
 use crate::identity::Id;
+use crate::kernel::Slice;
 use crate::scope::{Defined, Parts};
 use crate::{Texels, Value};
 
@@ -954,6 +956,28 @@ fn size(parts: &[Data]) -> usize {
         .fold(1, |all, part| usize::saturating_add(all, part.size()))
 }
 
+impl Data {
+    /// The texels at these places of a raster.
+    pub(crate) fn part(&self, texels: Range<usize>) -> Data {
+        match self {
+            Data::Int(of) => Data::Int(of[texels].to_vec()),
+            Data::Float(of) => Data::Float(of[texels].to_vec()),
+            Data::Bool(of) => Data::Bool(of[texels].to_vec()),
+            _ => unreachable!("a texel is a number or a Bool"),
+        }
+    }
+
+    /// The texels of a raster.
+    pub(crate) fn slice(&self) -> Slice<'_> {
+        match self {
+            Data::Int(of) => Slice::Int(of),
+            Data::Float(of) => Slice::Float(of),
+            Data::Bool(of) => Slice::Bool(of),
+            _ => unreachable!("a texel is a number or a Bool"),
+        }
+    }
+}
+
 /// A size: how many texels in each of its two or three directions (RASTER-04).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Extent {
@@ -995,6 +1019,16 @@ pub(crate) struct Raster {
     pub(crate) size: Extent,
     /// Its texels in the order of [`Value::Raster`].
     pub(crate) texels: Rc<Data>,
+}
+
+impl Raster {
+    /// What stands in a lane that computes none.
+    pub(crate) fn none() -> Raster {
+        Raster {
+            size: Extent::default(),
+            texels: Rc::new(Data::Int(Vec::new())),
+        }
+    }
 }
 
 /// A function value (FN-05): its code, which is fixed by the text, and where it stands: there it
