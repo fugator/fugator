@@ -102,11 +102,14 @@ def generated_by(node, t):
     return shown_ and {int: INT, bool: BOOL}.get(shown_[1]) or generated(source, t.facts, t)
 
 
+def is_a_picture(value):
+    return isinstance(value, Raster) and len(value.size) == 2 and isinstance(value.texels[0], (float, Color))
+
+
 def of_a_picture(islands, name, k, effects):
     """What the checker could not see: the model stops where an output for a picture gets no such raster."""
     for port, value, line in effects:
-        if isinstance(port, Shown) and islands.heads.sinks[port].what == 'image' and not (
-                isinstance(value, Raster) and len(value.size) == 2 and isinstance(value.texels[0], (float, Color))):
+        if isinstance(port, Shown) and islands.heads.sinks[port].what == 'image' and not is_a_picture(value):
             not_modelled('raster-signatures', f'output {port} in Zeile {line} mit {show_value(value)}')
 
 

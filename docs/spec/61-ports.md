@@ -339,8 +339,9 @@ def main_outputs(trees, types=None):
 
 def declaring(trees):
     """The declarations among these trees that have a name (TICK-05), and what a Venue names beside its Outputs, such
-    as (Surface wand …): what that is, the model does not know, and it stops at the Venue (box library)."""
-    own = [t for t in trees if is_declaration(t) and len(t.items) > 1]
+    as (Surface wand …): what that is, the model does not know, and it stops at the Venue (box library), as at a kind
+    with the prefix of a module of the library that no sentence places there, such as (i/Gpio knopf …)."""
+    own = [t for t in trees if is_call(t) and len(t.items) > 1 and (is_declaration(t) or is_name(t.items[0]) and t.items[0].text.rpartition('/')[2][:1].isupper())]
     inner = [e for t in own if t.items[0].text == 'Venue' for e in t.items[2:] if is_declaration(e) and len(e.items) > 1]
     return own + [e for e in inner if e.items[0].text != 'Output']
 

@@ -564,6 +564,9 @@ Ein Gerät eines Moduls, das `use` nicht bringt, ist `E-NAME-07` ([[MOD-14]]), a
 Welche Ausgänge und Geräte ein Programm hat, steht bei den Köpfen (`Sink` in [[61-ports]]); dass ein Ziel zu `output` oder `send` passt, sagen [[PORT-48]] und [[PORT-49]]. Was die Ticks an ein Ziel geben, legt `gave` mit der Zeit des Ticks ab, auch was eine Island an einen Ausgang mit `:to` sendet ([[PORT-45]]). Aus dieser Folge rechnen die Funktionen unten, was man sieht, hört und am Kabel misst.
 
 ```python
+AT_BEGIN = []             # the kinds of device to which a message goes with the time at which its tick began (87-files)
+
+
 def gave(islands, name, k, effects):
     """What a tick gave to outputs for a picture, sound and light and to devices that take messages."""
     head = islands.heads.get(name)
@@ -571,9 +574,11 @@ def gave(islands, name, k, effects):
     for port, value, line in effects:
         target = str(port) if isinstance(port, Shown) or port not in own else text_of(own[port]) if own[port] is not None else None
         if target in islands.heads.sinks:
-            if islands.heads.sinks[target].what != 'image' and raster_inside(value):
+            sink, clock = islands.heads.sinks[target], islands.clock(name)
+            if sink.what != 'image' and raster_inside(value):
                 not_modelled('raster-signatures', f'{target} bekommt in Zeile {line} {show_value(value)}')
-            islands.given.setdefault(target, []).append((islands.clock(name).time(k), value))
+            begins = sink.node is not None and sink.node.items[0].text in AT_BEGIN
+            islands.given.setdefault(target, []).append((clock.begins(k) if begins else clock.time(k), value))
 
 
 TOLD.append(gave)

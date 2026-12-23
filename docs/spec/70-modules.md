@@ -280,6 +280,20 @@ def kept(node):
 NAME_FIRST = ('port', 'output', 'ok?', 'ready?', 'age', 'texture', 'audio', 'file', 'ended?', 'duration')    # the forms whose first word names an island, a device or a source from a file
 
 
+def heads_read(node, s):
+    """The tree where the head of each form of NAME_FIRST is read first: the name of a definition the module sees gets
+    its name in the program, and what stands behind it is a name like any other; the prefix of a module of the library falls."""
+    if not isinstance(node, Seq):
+        return node
+    items = [heads_read(item, s) for item in node.items]
+    if is_call(node) and is_name(items[0]):
+        alias, _, name = items[0].text.rpartition('/')
+        seen_ = [s.own.get(name), *s.brought.get(name, [])]
+        if name in NAME_FIRST and alias in ('', *s.library) and (alias == '' or seen_ == [None] and library_word(name, s.library[alias], name)[1] is None):
+            items[0] = Atom(next((n for n in seen_ if n is not None), name), items[0].line)
+    return replace(node, items=tuple(items))
+
+
 def names_itself(tree):
     """The places on the top level where a device names itself and its entries, and a Venue itself and its Outputs."""
     head = tree.items[0].text if is_call(tree) else None
@@ -383,7 +397,7 @@ def modules_read(text, trees):
             if m.index and not definition(tree):
                 m.dropped.append(tree)
                 continue
-            k = len(flat)
+            k, tree = len(flat), heads_read(tree, s)
             m.places.append((k,))
             flat.append(placed(renamed(tree, (k,), rename, keep), (k,)))
             forced += [('E-NAME-07', place, w, m) for place, w in island_words(tree, (k,))

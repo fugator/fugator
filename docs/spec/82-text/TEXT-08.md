@@ -56,4 +56,7 @@ def shown(value, run):
     if isinstance(value, (WallTime, Date, TimeOfDay)):
         return time_text(value, run)
     return str(value)
+
+
+text_of_value = shown     # the same under a name no other chapter has: 66-gpu has a shown of its own
 ```

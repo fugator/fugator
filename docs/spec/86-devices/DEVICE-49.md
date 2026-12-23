@@ -68,6 +68,14 @@ Eine Lampe ist kein Gerät, das Gerät heißt `licht`; und ein Bild-Ausgang lief
 (ready? wand)
 ```
 
+An einer Art, von der kein Satz sagt, in welchem Modul der Bibliothek sie liegt, hält das Modell an und meldet nichts, was an ihr hängt ([[MOD-23]]):
+
+```fuga clean open=library
+(use input :as i)
+(i/Gpio knopf :pin 17)
+(ok? knopf)
+```
+
 Kann der Name aus einem Modul kommen, das nicht im Programm steht, meldet ihn der Prüfer nicht ([[MOD-52]]):
 
 ```fuga finding=E-MODUL-01@1

@@ -10,7 +10,7 @@ needs:
 ---
 # Dateien, Filme und Töne
 
-Bilder, Filme, Töne und Tabellen, die in Dateien liegen, und was ein Programm in Dateien schreibt. Die Sätze stehen in [[ADR-0133]]; die Nummer einer Regel `FILE-n` ist die ihres Satzes Nn dort. Die Sätze über die Uhr stehen in [[74-time]] und [[DEVICE-96]]; darum endet die Reihe mit FILE-92.
+Bilder, Filme, Töne und Tabellen, die in Dateien liegen, und was ein Programm in Dateien schreibt. Die Sätze stehen in [[ADR-0133]]; die Nummer einer Regel `FILE-n` ist die ihres Satzes Nn dort. Die Sätze über die Uhr stehen in [[74-time]] und [[DEVICE-96]]; darum springt die Reihe von FILE-92 zu Satz N121, der [[FILE-93]] ist, und den Sätzen N123 und N124 aus dem zweiten Nachtrag, [[FILE-94]] und [[FILE-95]].
 
 Eine Quelle aus einer Datei steht als Deklaration auf oberster Ebene, wie ein Gerät: Name, Datei und Angaben. Gelesen wird sie dort, wo das Programm sie braucht, immer in einer Klammer, die es sagt: `(texture film t)` und `(texture bilder i)` geben ein Bild, `(audio film t)` einen Ton, `(file termine)` einen Wert. Wo ein Film steht, sagt das Programm, mit einer Zeit; der Host hält Dateien und Entpacker im Vorrat.
 
@@ -121,6 +121,8 @@ FILES = {
     'Video': medium_kind('Video', ':file', ':loop', ':size', ':fit', ':watch', ':preload'),
     'Sound': medium_kind('Sound', ':file', ':loop', ':watch', ':preload'),
     'File': Kind((':file', ':type', ':else', ':watch'), (':file',), (), delivers=content_of_a_file, content=lambda tree: None),
+    'CsvLog': Kind((':file', ':type', ':separator', ':time'), (':file',), (), {':separator': '","', ':time': 'true'}, takes=takes('messages')),
+    'Folder': Kind((':folder',), (':folder',), (), delivers=outputs_named(results=('(Events (Result String))',)), takes=takes('messages')),
 }
 DEVICES.update(FILES)
 
@@ -909,3 +911,76 @@ Part(kind='object', value=(('a', Part(kind='list', value=(Part(kind='number', va
 ![[FILE-75]]
 
 ![[FILE-72]]
+
+## Schreiben
+
+In eine Datei schreibt ein Programm über ein Gerät: Es sendet an ein `CsvLog` oder einen `Folder` wie an jedes, das Nachrichten nimmt ([[DEVICE-62]]). Der Host schreibt nebenher; was dann in der Datei steht, rechnen Funktionen in Sitzungen.
+
+### Ein Protokoll
+
+Eine Zeile einer Tabelle schreibt der Host, wie die Tabelle oben eine Zelle liest: einen Text, eine Zahl mit den Ziffern ihres Texts ([[TEXT-07]], [[TEXT-09]]), `true` und `false`, den Namen eines Falls, eine Zeit wie [[TIME-43]], und an einer `Option` das, was in ihr steht, oder nichts. Eine Zeile endet mit `\n`. `log_file` rechnet ein Programm und gibt den Text, der danach in der Datei steht; `before` ist, was schon darin stand.
+
+```python
+def log_file(text, ticks, name, before=None):
+    """What stands in the file of a CsvLog after the first ticks of a program, by the name of the file: the file itself
+    and one that the host has put aside (FILE-82)."""
+    islands = run_until(text, ticks)
+    tree = islands.heads.devices[name]
+    files = begun({} if before is None else {path_of(tree): before}, tree, islands.trees)
+    for at, record in islands.given.get(name, []):
+        files[path_of(tree)] += row_of(tree, record, islands, at)
+    return files
+
+
+def separator_at(tree):
+    return ';' if says(tree, ':separator', '";"') else ','
+
+
+def fields_of_a_log(tree, trees):
+    """(name, type) for each field of the records a CsvLog takes."""
+    return [(f.text, typ) for f, typ, options in program_types(trees).records[text_of(option(read_parts(tree, 1)[1], ':type'))][1]]
+```
+
+![[FILE-77]]
+
+![[FILE-80]]
+
+![[FILE-78]]
+
+![[FILE-79]]
+
+![[FILE-81]]
+
+![[FILE-82]]
+
+![[FILE-84]]
+
+![[FILE-85]]
+
+![[FILE-83]]
+
+![[FILE-86]]
+
+![[FILE-87]]
+
+### Bilder und Texte
+
+![[FILE-88]]
+
+![[FILE-92]]
+
+![[FILE-90]]
+
+![[FILE-89]]
+
+![[FILE-91]]
+
+![[FILE-94]]
+
+### Zeichen
+
+![[FILE-95]]
+
+## In welchem Modul die Namen liegen
+
+![[FILE-93]]
