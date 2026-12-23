@@ -69,6 +69,6 @@ def several_branches(facts):
         sites = [c for c, d in calls if d is defop]
         if len(sites) > 1 and any(branch_between(facts.top[c.path[0]], c, facts) for c in sites):
             if way_to_cell(defop, facts) is not None:
-                not_modelled('instances', f'{defop.items[1].text} hat Zustand und wird an {len(sites)} Stellen aufgerufen, eine davon in einem Zweig')
+                leave_open(facts, 'instances', f'{defop.items[1].text} hat Zustand und wird an {len(sites)} Stellen aufgerufen, eine davon in einem Zweig')
     return []
 ```

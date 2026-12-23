@@ -20,7 +20,7 @@ needs:
 
 Was Zustand hat, was rein ist, wo Reinheit verlangt ist und welchen Code ein Befund dort hat, was `:pure` zusagt, wo umgebungsfrei verlangt ist und wann ein Operator rekursiv sein darf. Die Sätze stehen in `kern.md` 3 und 9.1 und in [[ADR-0042]]. Was ein `fn` liest und wann `check` den Hinweis gibt, steht in [[50-fn]], wann ein Operator Zustand hat, in [[52-defop]], was im Startwert eines `prev` gilt, in [[40-state]].
 
-Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufstelle liest ([[DEFOP-19]], [[DEFOP-17]]), prüft `:pure` am Körper ([[PURE-19]]) und meldet Rekursion mit Zustand ([[PURE-27]]); reine Rekursion rechnet es bis vier Aufrufe tief (Kasten `depth` unten). Es kennt noch keine Wirkungen, keine Methoden und die meisten Stellen nicht, an denen Reinheit verlangt ist; dort halten die Beispiele fest, wo es anhält, und der Text sagt, was der Satz verlangt. Ein Beispiel mit einem Befund und einem Halt zugleich steht als Python-Sitzung, die die Regel selbst fragt.
+Das Modell leitet ab, ob ein Operator Zustand hat und was er an seiner Aufrufstelle liest ([[DEFOP-19]], [[DEFOP-17]]), prüft `:pure` am Körper ([[PURE-19]]) und meldet Rekursion mit Zustand ([[PURE-27]]); reine Rekursion rechnet es bis vier Aufrufe tief (Kasten `depth` unten). Es kennt noch keine Wirkungen, keine Methoden und die meisten Stellen nicht, an denen Reinheit verlangt ist; dort halten die Beispiele fest, wo es anhält, und der Text sagt, was der Satz verlangt. Ein Beispiel kann einen Befund und einen Halt zugleich nennen ([[ADR-0110]]).
 
 ## Was Zustand hat
 

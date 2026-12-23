@@ -42,8 +42,9 @@ def smaller_or_larger(head, a, b, node, t):
     A, B = seen(a, t), seen(b, t)
     if any(isinstance(x, Con) and x.name in COMPONENTWISE for x in (A, B)):
         return waiting_type(node, t, (a, b), lambda: in_table(head, a, b, node, t))
-    if t.expect(a, b, node.line, head):
-        ordering(a, node, t)
+    if not alike((a, b), node, t):
+        return beside(a, b, t)
+    ordering(a, node, t)
     return a
 
 

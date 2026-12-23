@@ -47,3 +47,26 @@ Mit dem Typ rechnet es 1, 2, 3, 4:
 (let [xs (append (prev xs (list Int)) [1])]
   (count xs))
 ```
+
+Steht das Literal nicht allein, sondern neben einem Namen, der ein `Float` ist, ist es selbst einer ([[NUM-08]]), und die Zelle hält ein `Float`; so ist es auch, wenn der Startwert vorher einen Namen bekommt:
+
+```fuga clean value=1.75,2.0,2.25,2.5
+(let [a 0.5
+      c (+ (prev c (+ 1 a)) 0.25)]
+  c)
+```
+
+```fuga clean value=1.75,2.0,2.25,2.5
+(let [a 0.5
+      b (+ 1 a)
+      c (+ (prev c b) 0.25)]
+  c)
+```
+
+Bindet der Startwert selbst Namen, legen deren Gebräuche den Typ mit fest ([[TYPE-02]]). `y` ist zuerst leer, und `[y [1]]` sagt, dass es eine Liste von `Int` ist; damit hat auch das `for-each` darüber einen ganzen Typ. Die Werte sind die leere Liste und dann dreimal `[2]`:
+
+```fuga clean value=[],[2],[2],[2]
+(let [n (prev m (let [y [] z [y [1]]] (for-each [x y] x)))
+      m [2]]
+  n)
+```

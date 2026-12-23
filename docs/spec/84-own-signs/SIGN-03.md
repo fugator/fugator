@@ -92,7 +92,7 @@ Zwei Module dürfen je einen Typ `Punkt` haben; es sind zwei Typen ([[MOD-01]]),
 ```python
 @rule('SIGN-03')
 def sign_twice(facts):
-    signs = [(node, b) for node, b in facts.notes.get('defops', []) if is_sign(b.name)]
+    signs = [(node, b) for node, b in facts.notes.get('defop-names', []) if is_sign(b.name) and b.name[1:] != '()']
     for i, (node, b) in enumerate(signs):
         same = [other for other, o in signs if o.name == b.name]
         if same[0] is not node or any(module_of(other, facts) is not module_of(node, facts) for other in same):

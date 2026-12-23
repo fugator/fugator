@@ -46,7 +46,7 @@ Mit verschiedenen Namen ist der Record gültig:
 def fields_once(facts):
     """No name stands twice among the fields of one defrecord."""
     for node in facts.notes.get('type-definitions', []):
-        if node.items[0].text == 'defrecord':
+        if node.items[0].text == 'defrecord' and node.path not in facts.notes.get('apart', {}):
             names = [f for f, typ, options in record_parts(node)[2]]
             for i, n in enumerate(names):
                 if any(q.text == n.text for q in names[:i]):

@@ -6,7 +6,7 @@ status: decided
 diagnostic: E-TYP-09
 decisions:
   - "[[ADR-0130]]"
-implementation: "`own_call`; den Befund gibt der Prüfer der Typen ([[54-types]])"
+implementation: "`own_call`; den Befund gibt `no_sign`"
 ---
 # SIGN-05 Welches `defop` ein Rechenzeichen meint
 
@@ -124,7 +124,9 @@ Ist der Typ eines Arguments noch offen, wartet der Prüfer, bis ihn etwas festle
 (+ (Meter :wert 1.0) [])
 ```
 
-```fuga finding=E-TYP-09@4
+Legt erst der Aufruf den Typ des Parameters fest, ist das Argument dort falsch und nicht das `x` im Körper ([[TYPE-32]]):
+
+```fuga finding=E-TYP-09@5
 (defrecord Meter (wert Float))
 (defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
 (let [m (Meter :wert 1.0)
@@ -235,6 +237,15 @@ Passt keine Festlegung, was auch immer aus dem wird, was noch offen ist, steht d
   1)
 ```
 
+Dass dann nichts mehr den Typ von `x` festlegt, ist kein zweiter Fehler ([[TYPE-20]]); `E-FUNKTION-02` gibt der Wert von `main` ([[FN-32]]):
+
+```fuga finding=E-TYP-09@4,E-FUNKTION-02@3
+(defrecord Meter (wert Float))
+(defop * [(m Meter) (k Float)] -> Meter (Meter :wert (* k m.wert)))
+(fn [x]
+  (* x (Meter :wert 1.0)))
+```
+
 Ist noch kein Typ bekannt, aber schon, was herauskommen muss, prüft der Prüfer, ob das Zeichen das je ergibt. Hier muss es ein `Meter` sein; `(+ x x)` und `(- x)` können einer sein, `(- x x)` nicht:
 
 ```fuga clean value=1
@@ -263,7 +274,7 @@ Ist noch kein Typ bekannt, aber schon, was herauskommen muss, prüft der Prüfer
   1)
 ```
 
-Eine Sammlung, wo ein Element erwartet wird, behält ihren Code `E-TYP-06` mit dem Vorschlag `for-each` ([[COLL-03]]), ob der Prüfer ihren Typ gleich kennt oder erst durch den Aufruf eines `fn`:
+Eine Sammlung, wo ein Element erwartet wird, behält ihren Code `E-TYP-06` mit dem Vorschlag `for-each` ([[COLL-03]]), ob der Prüfer ihren Typ gleich kennt oder erst durch den Aufruf eines `fn`; dann steht der Befund am Argument des Aufrufs ([[TYPE-32]]):
 
 ```fuga finding=E-TYP-06@4
 (defrecord Meter (wert Float))
@@ -272,7 +283,7 @@ Eine Sammlung, wo ein Element erwartet wird, behält ihren Code `E-TYP-06` mit d
   (+ [m] m))
 ```
 
-```fuga finding=E-TYP-06@4
+```fuga finding=E-TYP-06@5
 (defrecord Meter (wert Float))
 (defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
 (let [m (Meter :wert 1.0)
@@ -297,6 +308,15 @@ Es sei denn, das Zeichen ist für die Sammlung festgelegt:
 (defop + [(ms (List Meter)) (m Meter)] -> Meter (fold m ms (fn [a b] (+ a b))))
 (let [m (Meter :wert 2.0)
       f (fn [x] (+ [m m] x))
+      summe (f m)]
+  summe.wert)
+```
+
+```fuga clean value=6.0
+(defrecord Meter (wert Float))
+(defop + [(m Meter) (ms (List Meter))] -> Meter (Meter :wert (* m.wert (float (count ms)))))
+(let [m (Meter :wert 2.0)
+      f (fn [x] (+ x [m m m]))
       summe (f m)]
   summe.wert)
 ```
@@ -326,6 +346,18 @@ Was hinter einem Loch steht, weiß der Prüfer nicht. Passen dazu zwei Festlegun
 (+ 1.0 (* (Meter :wert 1.0) [_]))
 ```
 
+Auch was der Aufruf ergibt, weiß er dann nicht, so wenig wie bei einem Namen, den nur die Bibliothek kennt ([[TYPE-06]]):
+
+```fuga clean open=holes
+(defrecord Meter (wert Float))
+(defop * [(m Meter) (ms (List Meter))] -> Meter m)
+(defop * [(m Meter) (ks (List Float))] -> Float m.wert)
+(let [x (* (Meter :wert 1.0) [_])]
+  (if (= x 1.0)
+    (= x (Meter :wert 1.0))
+    true))
+```
+
 Mit `:gpu` am Zeichen hält das Modell an, wie an jedem `defop` damit (Kasten `options` in [[52-defop]]), und meldet am Aufruf nichts:
 
 ```fuga clean open=options
@@ -348,7 +380,42 @@ Was in einem Argument falsch ist, wird dort gemeldet, wo es steht, auch im dritt
 (defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
 ```
 
-Der Befund steht, wo er ohne eigenes Zeichen stünde, und nennt, was das Programm hat, oder die Zeile, die fehlt; bei mehr als zwei Argumenten nennt er jeden Schritt, der nicht geht:
+Fehlt das Zeichen für zwei Typen, ist das ein Fehler, und er hat einen Befund. Der steht an einer Sammlung, die neben einem Element steht ([[TYPE-27]]), sonst am ersten Argument, dessen Typ an dieser Stelle in keiner Zeile des Zeichens steht ([[TYPE-26]]); passen die zwei nur zusammen nicht, steht er am späteren ([[TYPE-27]]):
+
+```fuga finding=E-TYP-06@5
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
+(let [m (Meter :wert 1.0)]
+  (+ m
+     [m]))
+```
+
+```fuga finding=E-TYP-09@4
+(defrecord Meter (wert Float))
+(let [m (Meter :wert 1.0)]
+  (+
+    m
+    m))
+```
+
+```fuga finding=E-TYP-09@5
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (k Float)] -> Meter (Meter :wert (+ a.wert k)))
+(let [m (Meter :wert 1.0)]
+  (+ 2.0
+     m))
+```
+
+```fuga finding=E-TYP-09@6
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))
+(let [m (Meter :wert 1.0)]
+  (+ m
+     m
+     2.0))
+```
+
+Er nennt, was das Programm hat, oder die Zeile, die fehlt. Von mehr als zwei Argumenten nennt er den ersten Schritt, der nicht geht; was dieser ergäbe, weiß der Prüfer nicht ([[TYPE-31]]):
 
 ```pycon
 >>> text = '(defrecord Meter (wert Float))\n(let [m (Meter :wert 1.0)]\n  (+ 1.0\n     m))'
@@ -356,10 +423,10 @@ Der Befund steht, wo er ohne eigenes Zeichen stünde, und nennt, was das Program
 [('E-TYP-09', 4, '+ mit Float und Meter gibt es nicht; schreibe (defop + [(a Float) (b Meter)] -> … …)')]
 >>> text = '(defop + [(a Meter) (b Meter)] -> Meter a)\n(defrecord Meter (wert Float))\n(let [m (Meter :wert 1.0)]\n  (+\n    m\n    1.0))'
 >>> [(f.code, f.line, f.text) for f in typing(gather(read(text))).found.values()]
-[('E-TYP-09', 5, '+ mit Meter und Float gibt es nicht; das Programm hat (+ Meter Meter)')]
+[('E-TYP-09', 6, '+ mit Meter und Float gibt es nicht; das Programm hat (+ Meter Meter)')]
 >>> text = '(defrecord Meter (wert Float))\n(let [m (Meter :wert 1.0)]\n  (+ m\n     1.0\n     m))'
 >>> [(f.line, f.text.partition(';')[0]) for f in typing(gather(read(text))).found.values()]
-[(3, '+ mit Meter und Float gibt es nicht'), (5, '+ mit Float und Meter gibt es nicht')]
+[(3, '+ mit Meter und Float gibt es nicht')]
 ```
 
 ## Modell
@@ -367,22 +434,20 @@ Der Befund steht, wo er ohne eigenes Zeichen stünde, und nennt, was das Program
 ```python
 def own_call(head, args, node, t):
     """The type of a call of + - * / where an argument has a type of the program: the result of the own sign for the
-    types of the arguments, once they are known whole. None where no argument has such a type, and where no own sign
-    fits what is known of them, whatever the rest becomes (FN-09): there the sign takes numbers alone, as without one."""
+    types of the arguments, once they are known whole, or a finding where no own sign fits what is known of them, whatever
+    the rest becomes (FN-09). None where no argument has such a type."""
     if not any(is_record(seen(a, t), t) or is_enum(seen(a, t), t) for a in args):
         return None
-    if any(b.name.startswith(head) and b not in t.signatures for node, b in t.facts.notes.get('defops', [])):
-        return ANY                                        # one with :gpu, which the checker does not read (box options)
+    if any(b.name.startswith(head) and node.path not in t.signatures for node, b in t.facts.notes.get('defop-names', [])):
+        return ANY                                        # one with :gpu, which the checker does not read (box options), or one that is not written as it must be (FIND-12)
 
     def fitting():
         given = fn_type([seen(a, t) for a in args], UNIT_TYPE)
         return [sig for sig in own_signatures(head, len(args), t) if fits(fn_type(sig.positional, UNIT_TYPE), given, t.trail)]
     if not fitting():
-        for item in node.items[1:]:
-            t.texts.setdefault(('E-TYP-09', item.line if is_name(item) else node.line), no_own_sign(head, args, t))
-        return None
+        return no_sign(head, args, node, t)
     expect_float(head, args, node, t)
-    out = t.var(node.line)
+    out = t.var(node.line, left=WAITS)
     t.facts.notes.setdefault('own-waits', []).append((args, out))
 
     def asked():
@@ -391,11 +456,10 @@ def own_call(head, args, node, t):
     def check():
         found = fitting()
         if not found:
-            t.report(sign_code(args, t), node.line, no_own_sign(head, args, t))
-            t.give_up(*args, out)
+            t.give_up(no_sign(head, args, node, t), out)
         elif len(found) == 1 and not asked():             # else a type is a hole, or two definitions have the same types (SIGN-03)
-            t.facts.notes.setdefault('own-calls', {})[(node.path, len(node.items))] = found[0].name
-            unify(out, own_result(found[0], node, t), t.trail)
+            t.facts.notes.setdefault('own-calls', {})[(node.path, written_items(node))] = found[0].name
+            t.becomes(own_result(found[0], node, t), out, node)
         else:
             t.give_up(out)
     t.soon(check, lambda: not fitting() or asked() or not any(open_vars(seen(a, t)) for a in args))
@@ -416,16 +480,30 @@ def numbers_first(t):
         numbers_first(t)
 
 
-def sign_code(args, t):
-    """E-TYP-06 where a collection stands beside the value (COLL-03), else E-TYP-09."""
-    return next((code for a in args for code in [mismatch(FLOAT, seen(a, t), 'E-TYP-09')] if code == 'E-TYP-06'), 'E-TYP-09')
+def written_items(node):
+    """How many items the call has as it is written up to this step: (+ (+ a b) c) is the last step of (+ a b c) (LIB-04)."""
+    left = node.items[1]
+    return written_items(left) + 1 if is_call(left) and left.path == node.path else len(node.items)
 
 
-def no_own_sign(head, args, t):
+def no_sign(head, args, node, t):
+    """The program has no own sign for these types: one finding for the call, at the argument that is wrong. That is a
+    collection beside the value, as E-TYP-06 (COLL-03, TYPE-27); else the first whose type stands there in no row of the
+    sign (TYPE-26); else, where they only do not fit together, the later (TYPE-27)."""
+    types = [seen(a, t) for a in args]
+    codes = [mismatch(FLOAT, typ, 'E-TYP-09') for typ in types]
+    never = [k for k, typ in enumerate(types) if not in_a_row(head, k, typ, len(types), t)]
+    k = codes.index('E-TYP-06') if 'E-TYP-06' in codes else (never + [len(types) - 1])[0]
+    t.report(codes[k], t.origin(argument(node, k)).line, no_own_sign(head, types, t))
+    t.give_up(*args)
+    return ANY
+
+
+def no_own_sign(head, types, t):
     """What the finding says: what the program has for the sign, or how to write what is missing."""
-    types = [show_type(seen(a, t)) for a in args]
+    types = [show_type(typ) for typ in types]
     params = ' '.join(f'({name} {typ})' for name, typ in zip('ab', types))
-    has = ', '.join(written_sign(sig.name) for sig in own_signatures(head, len(args), t))
+    has = ', '.join(written_sign(sig.name) for sig in own_signatures(head, len(types), t))
     way = f'das Programm hat {has}' if has else f'schreibe (defop {head} [{params}] -> … …)'
     return written_name(f"{head} mit {' und '.join(types)} gibt es nicht; {way}")
 

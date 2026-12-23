@@ -180,7 +180,7 @@ def build_library_record(name, node, t):
             got = type_of(a, t)
             if given is not None:
                 word = args[k - 1].text[1:]
-                t.expect(fields[word], got, a.line, f'das Feld {word} von {name}')
+                t.expect(fields[word], got, a, f'das Feld {word} von {name}')
             else:
                 t.give_up(got)
     if given is None or len(given) != len(fields):
