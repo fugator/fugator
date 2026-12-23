@@ -390,7 +390,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// Any value of this type, for a place where no one reads it, as a column of one lane. None for a
     /// function, and where the type holds itself.
-    fn anything(&mut self, of: &Declared, depth: usize) -> Result<Option<Data>, &'static str> {
+    pub(super) fn anything(
+        &mut self,
+        of: &Declared,
+        depth: usize,
+    ) -> Result<Option<Data>, &'static str> {
         // Asked before the value is there: types of types multiply.
         self.more_parts(1)?;
         if depth > DEEPEST {

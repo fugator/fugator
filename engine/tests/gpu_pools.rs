@@ -8,7 +8,7 @@ use fugator::{Outcome, Program, Recording, Value, run};
 
 /// The values of the ticks; a panic where there are none.
 fn values(text: &str) -> Vec<Value> {
-    let outcome = run(&Program::new(text), &Recording::ticks(7));
+    let outcome = run(&Program::new(text), &Recording::of_block(text, 7));
     let Outcome::Values { ticks, .. } = outcome else {
         panic!("{text}\nno values: {outcome:?}");
     };
@@ -52,7 +52,10 @@ fn a_pool_lies_on_the_gpu_by_itself() {
 #[test]
 fn a_pool_holds_the_same_on_both_sides() {
     let mut pooled = 0;
-    let of = |side| pools::programs(side).chain(pools::swapped(side));
+    let of = |side| {
+        let all = pools::programs(side).chain(pools::swapped(side));
+        all.chain(pools::heard(side))
+    };
     for (text, there) in of("").zip(of(":domain :cpu")) {
         let here = values(&text);
         for value in &here {

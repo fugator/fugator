@@ -247,6 +247,7 @@ impl Walk<'_, '_, '_> {
             around: Around::Outside(instance, device.done),
             entered: Entered::Inside,
             slower: slower.map(|(every, of)| Slower::Outside(every, of[device.done])),
+            call: None,
         };
         let body = builder.body(of, given)?;
         // In a `fn` there is none, and the CPU writes nothing down (FN-02).
@@ -610,7 +611,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// One more mark. It stands before every loop.
-    fn mark(&mut self) -> Result<usize, &'static str> {
+    pub(super) fn mark(&mut self) -> Result<usize, &'static str> {
         let round = std::mem::take(&mut self.round);
         let mark = self.push(Step::Mark);
         self.round = round;
@@ -994,14 +995,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let not = self.push(Step::Call(Op::Not, vec![holds]))?;
                 vec![(*then, Some(holds)), (*otherwise, Some(not))]
             }
-            Role::Fade { .. } => {
+            Role::Match { .. } | Role::Fade { .. } => {
                 let branches = self.bodies[body].taken(node).iter();
                 let branches: Vec<usize> = branches.map(|of| of.branch).collect();
                 let of = branches.into_iter();
                 let of = of.map(|branch| Ok((branch, self.takes(at, branch)?)));
                 of.collect::<Result<_, &'static str>>()?
             }
-            // The branch of a `match` is no context (ENTER-01).
             _ => return Ok(()),
         };
         for (branch, taking) in branches {

@@ -21,9 +21,9 @@ fn shown(outcome: &Outcome) -> String {
 /// not finite where a texel needs it (IF-02).
 #[test]
 fn a_kernel_gives_what_the_delegate_gives() {
-    let recording = Recording::ticks(4);
     let mut stops = 0;
     for text in rasters::all_programs() {
+        let recording = Recording::of_block(&text, 4);
         let program = rasters::program(&text);
         let outcome = run(&program, &recording);
         match &outcome {
@@ -60,7 +60,7 @@ fn later_ticks_have_no_new_kernel() {
         let mut device = StepByStep::default();
         run_on(
             &rasters::program(text),
-            &Recording::ticks(ticks),
+            &Recording::of_block(text, ticks),
             &mut device,
         );
         device.kernels
@@ -136,6 +136,124 @@ fn what_first_comes_up_later_has_the_kernel_of_the_first_tick() {
             device.kernels.windows(2).all(|two| two[0] == two[1]),
             "{text}"
         );
+    }
+}
+
+/// PORT-05: a kernel that reads the start value of a port leaves the same behind as the delegate, so a
+/// swap that brings another one stops the engine or goes on, as it does without a device.
+#[test]
+fn a_start_value_is_known_after_a_kernel() {
+    let mut stops = 0;
+    for (port, reader) in [
+        (["1", "1"], ["(port i n :init 1)", "(port i n :init 2)"]),
+        (["1", "1"], ["(port i n)", "(port i n :init 1)"]),
+        (["1", "2"], ["(port i n)", "(port i n)"]),
+        (["1", "2"], ["(heard 1)", "(heard 1)"]),
+        (["1", "2"], ["(heard 1)", "(+ 1 (heard 1))"]),
+        (["1", "2"], ["(if (< p.px.x 9) 1 (port i n))", "(port i n)"]),
+        (["1", "2"], ["1", "(port i n)"]),
+    ] {
+        let version = |k: usize| {
+            format!(
+                "(defisland i :tick 60 :out [(n Int :init {})]
+                   (let [u (+ (prev u 0) 1) a (if (< 9 u) (do (send u -> n) 1) 0)] a))
+                 (defop heard [(k Int)] -> Int (+ k (port i n)))
+                 (generate (vox 2 1 1) (fn [p] {}))",
+                port[k], reader[k]
+            )
+        };
+        let text = format!("{}\n;; === swap 2\n{}", version(0), version(1));
+        let program = Program::new(&text);
+        let recording = Recording::ticks(4);
+        let without = run(&program, &recording);
+        let mut device = StepByStep::default();
+        let with = run_on(&program, &recording, &mut device);
+        assert!(!device.kernels.is_empty(), "{text}");
+        assert_eq!(shown(&with), shown(&without), "{text}");
+        stops += usize::from(matches!(with, Outcome::Stop { .. }));
+    }
+    assert!(stops > 0, "some of the start values change");
+}
+
+/// IF-02: a reader that no texel and no element needs has read nothing, wherever it stands in a GPU
+/// body: a Control without a `:default` that gets a value of another type than its first reader has does
+/// not stop the engine there. Where one needs it, it does (PORT-17, SRC-10).
+#[test]
+fn what_no_texel_needs_is_not_read() {
+    let defined = "(defenum E (A) (B)) (defop g [(k Int)] -> Int k) (Control c)
+                     (defop f [(k Int)] -> Int (fold k (range ROUNDS) (fn [a j] (control c :init 1))))";
+    for body in [
+        "(generate (vox 2 1 1) (fn [p] (if (< p.px.x BELOW) 1 READER)))",
+        "(generate (vox 2 1 1) (fn [p] (match (if (< p.px.x BELOW) (A) (B)) ((A) 1) ((B) READER))))",
+        "(generate (vox 2 1 1) (fn [p] (fold 1 (range ROUNDS) (fn [a j] READER))))",
+        "(generate (vox 2 1 1) (fn [p] (iterate 1 ROUNDS (fn [a j] READER))))",
+        "(generate (vox 2 1 1) (fn [p] (if (< p.px.x BELOW) 1 (control c :init READER))))",
+        "(f (generate (vox 2 1 1) (fn [p] p.px.x)))",
+        "(for-each [x (pool Int :capacity 2 :init (fn [k] k))] (g (if (< x BELOW) x READER)))",
+    ] {
+        let outcome = |needed: bool| {
+            let (below, rounds) = if needed { ("0", "2") } else { ("9", "0") };
+            let text = format!("{defined}\n{body}\n;; @ 2 c 0.5").replace("BELOW", below);
+            let text = text.replace("READER", "(control c :init 1)");
+            let text = text.replace("ROUNDS", rounds);
+            let (program, recording) = (Program::new(&text), Recording::of_block(&text, 4));
+            let mut device = StepByStep::default();
+            let with = run_on(&program, &recording, &mut device);
+            assert!(!device.kernels.is_empty(), "{text}");
+            assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");
+            with
+        };
+        let of_none = outcome(false);
+        assert!(
+            matches!(of_none, Outcome::Values { .. }),
+            "{body}: {of_none:?}"
+        );
+        let of_all = outcome(true);
+        assert!(matches!(of_all, Outcome::Stop { .. }), "{body}: {of_all:?}");
+    }
+}
+
+/// RAND-05, RAND-06: a script can set a Control to a keyword that stands nowhere in the program. Its hash is
+/// the same with a kernel, which compares it with those that do.
+#[test]
+fn a_keyword_from_a_script_has_its_hash() {
+    let text = "(Control w :default :red) (Control v)
+         (generate (vox 3 2 1) (fn [p]
+           (if (= (control w) (control v :init :green)) p.uvw.x (hash-float p.px.y (control w)))))
+         \n;; @ 2 w :blue\n;; @ 4 v :blue\n;; @ 5 w :green\n;; @ 6 v :green";
+    let (program, recording) = (Program::new(text), Recording::of_block(text, 8));
+    let with = run_on(&program, &recording, &mut StepByStep::default());
+    assert!(matches!(with, Outcome::Values { .. }), "{with:?}");
+    assert_eq!(shown(&with), shown(&run(&program, &recording)));
+}
+
+/// PORT-40: a start value is computed at every read, so each texel has its own, in each tick.
+#[test]
+fn each_texel_has_its_own_start_value() {
+    for start in [
+        "k",
+        "p.px.x",
+        "(+ k (* 5 p.px.y))",
+        "(control d :init p.px.x)",
+    ] {
+        let text = format!(
+            "(Control c) (Control d)
+             (let [k (+ (prev k 0) 1)]
+               (generate (vox 3 2 1) (fn [p] (let [x (control c :init {start})] (* x (+ k p.px.x))))))
+             \n;; @ 3 c 7"
+        );
+        let (program, recording) = (Program::new(&text), Recording::of_block(&text, 6));
+        let with = run_on(&program, &recording, &mut StepByStep::default());
+        assert!(matches!(with, Outcome::Values { .. }), "{start}: {with:?}");
+        assert_eq!(shown(&with), shown(&run(&program, &recording)), "{start}");
+        // What stands for the reader before a message brings a value is its start value.
+        let named = text.replace(&format!("(control c :init {start})"), start);
+        let named = run(&Program::new(&named), &Recording::of_block(&named, 6));
+        let first = |outcome: &Outcome| match outcome {
+            Outcome::Values { ticks, .. } => format!("{:?}", &ticks[..2]),
+            other => panic!("{start}: {other:?}"),
+        };
+        assert_eq!(first(&with), first(&named), "{start}");
     }
 }
 

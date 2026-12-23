@@ -317,6 +317,85 @@ const WHOLE: &[&str] = &[
      (select (< r w) (* r t) w)))",
 ];
 
+/// What the bodies of [`HEARD`] read: ports of an island that sends in every tick, from its fifth one on
+/// and in every third; a Control and a trigger.
+const PORTS: &str =
+    "(defisland i :tick 60 :out [(o Float :init 0.5) (late Int :init 2) (e (Events Int))]
+  (let [u (+ (prev u 0) 1) a (if (< 4 u) (do (send u -> late) 1) 0)
+        b (if (= (mod u 3) 0) (do (send u -> e) 1) 0)]
+    (send (/ 1.0 (float u)) -> o)))
+(Control c :default 0.5)
+(Trigger go)
+";
+
+/// The script of such a program ([`fugator::Recording::of_block`]).
+const SCRIPT: &str = "
+;; @ 2 go
+;; @ 3 c 0.25
+;; @ 5 go
+;; @ 9 go
+;; @ 9 c 0.75";
+
+/// Bodies of a delegate that read random numbers and what comes from outside the island (RAND-04,
+/// PORT-04, PORT-05, SRC-20), each with its definitions; and calls that are lifted and read it.
+const HEARD: &[(&str, &str)] = &[
+    ("", "(random p.px.x)"),
+    ("", "(random p.px.x p.uvw.y (< p.px.y 1) :word)"),
+    (
+        "",
+        "(let [a (random p.px.x) b (random p.px.x 1)] (if (< a b) a (- b)))",
+    ),
+    ("", "(let [k (hash p.px.x p.px.y)] (* p.uvw.x (random k)))"),
+    (
+        "(defenum E (A) (B))",
+        "(random p.px.x (if (< p.px.y 1) (A) (B)))",
+    ),
+    (
+        "(defop wide [(k Int)] -> Float (- (random k) (* 2.0 (random k 1))))",
+        "(+ (wide p.px.x) (* 2.0 (wide p.px.y)))",
+    ),
+    (
+        "(defop one [(k Int)] -> Float (random k)) (defop two [(k Int)] -> Float (+ (one k) (one 1)))",
+        "(if (< (two p.px.x) 1.0) (two p.px.y) (one p.px.x))",
+    ),
+    ("", "(random p.px.x (port i late) (control c) (fired? go))"),
+    ("", "(port i o)"),
+    ("", "(+ (port i late) p.px.x)"),
+    ("", "(let [x (port i late :init (+ 1 2))] (* x p.px.x))"),
+    ("", "(* (- p.uvw.x (control c)) (port i o :init 0.125))"),
+    ("", "(if (fired? go) p.px.x 0)"),
+    ("", "(+ (count (port i e)) p.px.x)"),
+    ("", "(count (if (< p.px.x 1) (port i e) (port i e)))"),
+    ("", "(let [s (fn [k] (+ k (port i late)))] (s (s p.px.x)))"),
+];
+
+/// Programs that lift an operator which reads the same.
+const HEARD_LIFTED: &[&str] = &[
+    "(defop heard [(x Float)] -> Float (+ (* x (port i o)) (control c)))
+     (heard (generate (vox 3 2 1) (fn [p] p.uvw.x)))",
+    "(defop heard [(n Int)] -> Int (if (fired? go) (- n) (+ n (port i late :init 3))))
+     (heard (generate (vox 3 2 1) (fn [p] p.px.x)))",
+    "(defop wide [(k Int)] -> Float (random k (port i late)))
+     (let [r (generate (vox 3 2 1) (fn [p] p.px.x)) a (wide r) b (wide r)] (- a b))",
+];
+
+/// Programs whose Controls give no numbers, also one that has no value before its script sets it.
+const OF_CONTROLS: &[&str] = &[
+    "(Control w :default :red) (Control v)
+     (generate (vox 3 2 1) (fn [p] (if (= (control w) (control v :init :green)) p.uvw.x
+       (if (= (control w) :blue) (hash-float (control w)) p.uvw.y))))
+;; @ 4 w :blue
+;; @ 5 v :blue",
+    "(defenum E (A) (B Float Int)) (Control w :default (A)) (Control v)
+     (generate (vox 3 2 1) (fn [p] (+ (match (control w) ((A) p.uvw.x) ((B x n) x))
+       (match (control v :init (B 0.5 2)) ((A) p.uvw.x) ((B x n) (* x (float n)))))))
+;; @ 4 w (B 0.75 1)
+;; @ 5 v (A)",
+    "(defrecord R (x Float) (n Int)) (Control w)
+     (generate (vox 3 2 1) (fn [p] (let [r (control w :init (R :x 0.5 :n 2))] (+ r.x (* p.uvw.x (float r.n))))))
+;; @ 4 w (R :x 0.75 :n 1)",
+];
+
 /// Rasters of one size, each with the body of its delegate: two of `Float`, one of `Int` and one of
 /// `Bool`.
 const RASTERS: &[(&str, &str)] = &[
@@ -390,12 +469,23 @@ const LIFTED_DEFOPS: &str =
 /// Sizes that begin, fill and leave a row of 4096 texels.
 const SIZES: &[&str] = &["1 1 1", "3 2 2", "count 2 1", "70 61 1"];
 
-/// The programs of [`programs`], those of [`reading`] and of [`loops`], those whole ones and those of
-/// [`lifted`].
+/// The programs of [`programs`], those of [`reading`], of [`loops`] and of [`heard`], those whole ones
+/// and those of [`lifted`].
 pub fn all_programs() -> impl Iterator<Item = String> {
     let whole = WHOLE.iter().map(|text| text.to_string());
     let delegates = programs().chain(reading()).chain(loops());
-    delegates.chain(whole).chain(lifted())
+    delegates.chain(heard()).chain(whole).chain(lifted())
+}
+
+/// The bodies that read random numbers and what comes from outside the island, each in one `generate`,
+/// the calls that are lifted and read it, and those of [`OF_CONTROLS`]. Each has a script.
+pub fn heard() -> impl Iterator<Item = String> {
+    let bodies = HEARD.iter().map(|(definitions, body)| {
+        format!("{definitions}(let [t (+ (prev t 0) 1) h (float t)] (generate (vox 3 2 1) (fn [p] {body})))")
+    });
+    let bodies = bodies.chain(HEARD_LIFTED.iter().map(|text| text.to_string()));
+    let bodies = bodies.map(|text| format!("{PORTS}{text}{SCRIPT}"));
+    bodies.chain(OF_CONTROLS.iter().map(|text| text.to_string()))
 }
 
 /// The bodies that read rasters, each in one `generate`.

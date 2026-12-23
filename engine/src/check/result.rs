@@ -102,8 +102,10 @@ pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
         unsure_sums,
         unsure_loops,
     };
+    // Where rasters have their types, more of them can be known.
+    let mut is_new = computes_on_the_gpu;
     for _ in 0..ROUNDS {
-        if known.outputs == outputs {
+        if !std::mem::take(&mut is_new) && known.outputs == outputs {
             break;
         }
         known.outputs = outputs;

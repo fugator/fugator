@@ -111,6 +111,54 @@ impl Builder<'_, '_, '_, '_> {
         })
     }
 
+    /// The value of all texels, as a column of one lane, where it is the same in all of them; none where
+    /// it hangs on what is not computed yet.
+    pub(super) fn alike(&mut self, held: &Held) -> Result<Option<Data>, &'static str> {
+        match &held.what {
+            What::Same(data) => return Ok(Some(Data::clone(data))),
+            What::Place(_) => return Err(NO_KERNEL),
+            _ => {}
+        }
+        let Some(leaves) = self.leaves(held)? else {
+            return Ok(None);
+        };
+        let parts = leaves.iter().map(|&leaf| self.known(leaf).map(Rc::new));
+        let parts = parts.collect::<Option<Vec<_>>>().ok_or(NO_KERNEL)?;
+        let parts = &mut parts.into_iter();
+        Ok(Some(self.walk.data_of(held, &self.strangers, parts, 1)))
+    }
+
+    /// Whether a mark was made on the way to this value.
+    pub(super) fn is_marked(&self, held: &Held) -> bool {
+        let (mut todo, mut parts) = (Vec::new(), vec![held]);
+        while let Some(held) = parts.pop() {
+            todo.extend(held.step);
+            match &held.what {
+                What::Record(of) => parts.extend(&of.fields),
+                What::Case(of) => {
+                    todo.push(of.case);
+                    parts.extend(of.payloads.iter().flat_map(|(_, payload)| payload));
+                }
+                What::Either(condition, two) => {
+                    todo.push(*condition);
+                    parts.extend(two.iter());
+                }
+                _ => {}
+            }
+        }
+        let mut met = BTreeSet::new();
+        while let Some(step) = todo.pop() {
+            match self.steps.get(step) {
+                Some(Step::Mark) => return true,
+                Some(of) if met.insert(step) => {
+                    todo.extend(of.takes().into_iter().map(|(step, _)| step));
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// The size with these sides.
     pub(super) fn size(&mut self, body: usize, sides: &[usize]) -> Result<Held, &'static str> {
         let sides = sides.iter().map(|&side| self.given((body, side)));
@@ -172,8 +220,8 @@ impl Builder<'_, '_, '_, '_> {
                     let same = Held::the_same(Data::Keyword(vec![text]));
                     return self.mixed(hash, &same);
                 }
-                // One of those that stand in the text.
-                self.looks_up = true;
+                // One of those that stand in the text. Of one from outside that is known.
+                self.looks_up |= !matches!(self.steps[word], Step::Outside(_));
                 let mut all = BTreeSet::new();
                 let mut mixed = None;
                 let keywords: Vec<(usize, &str)> = self.keywords().collect();
