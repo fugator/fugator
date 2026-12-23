@@ -1,0 +1,139 @@
+//! Relations between the answers to programs with `fn`, `defop`, recursion and `|>` (AGENTS.md
+//! rule 30). What such a program gives is not stated here; the comparison with the model judges
+//! that. Each relation asks for values on both sides, so it fails where both stop.
+
+use fugator::{Outcome, Program, Recording, Value, run};
+
+const TICKS: usize = 9;
+
+/// The values of the ticks with the bits of each `Float`.
+fn bits(text: &str) -> Vec<String> {
+    let outcome = run(&Program::new(text), &Recording::ticks(TICKS));
+    let Outcome::Values { ticks, .. } = outcome else {
+        panic!("no values for {text}: {outcome:?}");
+    };
+    ticks
+        .iter()
+        .map(|t| match t.value {
+            Some(Value::Float(x)) => format!("Float {:08x}", x.to_bits()),
+            ref other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+fn same(left: &str, right: &str) {
+    assert_eq!(bits(left), bits(right), "{left}\n{right}");
+}
+
+/// A name that holds `true` in every other tick.
+const TURN: &str = "(let [g (not (prev g false))] g)";
+
+/// Bodies of an `Int` with `x` and `y` from their arguments, without state.
+const BODIES: &[&str] = &["(+ x y)", "(- (* x 10) y)", "(if (< x y) x y)", "7"];
+
+/// Arguments that change from tick to tick and ones that do not.
+const ARGUMENTS: &[&str] = &["3", "(let [n (+ (prev n 0) 1)] n)", "(prev 4 0)"];
+
+/// FN-01, FN-03, DEFOP-02: a `fn` bound by a `let`, the same `fn` given to a `defop` that calls
+/// it, a `defop` with that body and the body with the arguments bound by a `let` agree.
+#[test]
+fn a_call_of_a_fn_is_its_body_with_the_arguments() {
+    for body in BODIES {
+        for first in ARGUMENTS {
+            for second in ARGUMENTS {
+                let written = format!("(let [x {first} y {second}] {body})");
+                same(
+                    &format!("(let [f (fn [x y] {body})] (f {first} {second}))"),
+                    &written,
+                );
+                same(
+                    &format!(
+                        "(defop give [(f (Fn [Int Int] Int))] -> Int (f {first} {second})) \
+                         (give (fn [x y] {body}))"
+                    ),
+                    &written,
+                );
+                same(
+                    &format!("(defop f [(x Int) (y Int)] -> Int {body}) (f {first} {second})"),
+                    &written,
+                );
+            }
+        }
+    }
+}
+
+/// FN-03, FN-04: a `fn` reads a name from outside where it stands, also one that changes per tick
+/// and also where the call stands under another binding of that name.
+#[test]
+fn a_fn_reads_a_name_from_outside_where_it_stands() {
+    for outside in ARGUMENTS {
+        same(
+            &format!("(let [k {outside} f (fn [x] (+ x k))] (let [k 100] (f k)))"),
+            &format!("(let [k {outside}] (+ 100 k))"),
+        );
+    }
+}
+
+/// FN-02, DEFOP-16: a `prev` on a name of the `defop` in a `fn` is the cell of the `defop`.
+#[test]
+fn a_prev_in_a_fn_on_a_name_of_the_defop_is_a_cell_of_the_defop() {
+    same(
+        "(defop f [(x Int)] -> Int (let [g (fn [y] (+ y (prev x 0)))] (g 0))) \
+         (f (let [n (+ (prev n 0) 1)] n))",
+        "(defop f [(x Int)] -> Int (prev x 0)) (f (let [n (+ (prev n 0) 1)] n))",
+    );
+}
+
+/// IF-02, RESET-02, EVERY-02: a call of the value of a name in a branch and under the two forms of
+/// a cue gives what the body written there gives.
+#[test]
+fn what_is_around_a_call_of_a_fn_holds_for_its_body() {
+    for body in ["(+ 1 2)", "(* k k)"] {
+        for around in [
+            |c: &str, e: &str| format!("(if {c} {e} 5)"),
+            |c: &str, e: &str| format!("(reset-when {c} {e})"),
+            |c: &str, e: &str| format!("(every-when {c} {e})"),
+        ] {
+            let bound = "(let [k (let [n (+ (prev n 0) 1)] n)]";
+            same(
+                &format!("{bound} (let [f (fn [] {body})] {}))", around(TURN, "(f)")),
+                &format!("{bound} {})", around(TURN, body)),
+            );
+        }
+    }
+}
+
+/// PURE-26: a pure recursive operator gives what its calls written out give.
+#[test]
+fn a_recursive_operator_is_its_calls_written_out() {
+    let power = "(defop power [(n Int)] -> Int (if (< n 1) 1 (* 3 (power (- n 1))))) ";
+    let mut written = String::from("1");
+    for n in 0..4 {
+        same(&format!("{power}(power {n})"), &written);
+        written = format!("(* 3 {written})");
+    }
+}
+
+/// DEFOP-31: a chain is the calls written out, also with state in a stage.
+#[test]
+fn a_chain_is_its_calls_written_out() {
+    same("(|> 1 (+ 2) (* 3))", "(* (+ 1 2) 3)");
+    same(
+        "(let [n (|> (prev n 0) (+ 1))] n)",
+        "(let [n (+ (prev n 0) 1)] n)",
+    );
+    same(
+        "(defop f [(x Int) (y Int)] -> Int (- x y)) (|> (prev 5 0) (f 2) (f 1))",
+        "(defop f [(x Int) (y Int)] -> Int (- x y)) (f (f (prev 5 0) 2) 1)",
+    );
+}
+
+/// DEFOP-23, DEFOP-24, DEFOP-33: named arguments go to their names in any order, and a missing one
+/// has its default.
+#[test]
+fn a_named_argument_goes_to_its_name() {
+    let f = "(defop f [(x Int) :a (a Int) :b (b Int :default 7)] -> Int (+ x (- (* a 10) b))) ";
+    let call = |arguments: &str| format!("{f}(f {arguments})");
+    same(&call("1 :a 2 :b 3"), &call("1 :b 3 :a 2"));
+    same(&call("1 :a 2"), &call("1 :a 2 :b 7"));
+}
