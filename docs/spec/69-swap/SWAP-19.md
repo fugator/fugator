@@ -48,6 +48,16 @@ Halten beide eine Zelle, der Parameter und ein `let`, bleibt jeder seine: Der K�
 (let [t (+ (prev t 0) 1)] (f t))
 ```
 
+Hält in Fassung B statt des Parameters ein zweites `let` eine Zelle `x`, findet der Parameter nichts von seiner Art, und ohne `confirm` lehnt der Swap ab ([[SWAP-12]]); Fassung A rechnet weiter:
+
+```fuga clean value=0,21,32,43,54
+(defop f [(x Int)] -> Int (+ (prev x 0) (let [x (+ x 1)] (* 10 (prev x 0)))))
+(let [t (+ (prev t 0) 1)] (f t))
+;; === swap 3
+(defop f [(x Int)] -> Int (+ (let [x (+ x 1)] (* 10 (prev x 0))) (let [x (* 2 x)] (* 100 (prev x 0)))))
+(let [t (+ (prev t 0) 1)] (f t))
+```
+
 Zwei `if` nebeneinander, jedes mit einem `(entered?)` in seinem Zweig; der Swap stellt sie um. Ohne ihre Zahlen sehen beide gleich aus, `(if (< _ t) …)`; nach der Reihenfolge bekommt das erste in B den Zustand des ersten in A, und das zweite, `(< 0 t)`, den eines Zweigs, der nie lief, und tritt in Tick 4 noch einmal ein:
 
 ```fuga clean value=100,1,1,100,1,1001,3
