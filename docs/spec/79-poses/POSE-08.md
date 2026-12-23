@@ -49,7 +49,7 @@ Die Pose steht vorn, der Punkt ist ein `Vec3` oder ein `Vec2` ([[POSE-09]]):
 Steht der Typ des Punkts erst später fest und kennt ihn nur die Bibliothek, sagt sie, was `place` ergibt:
 
 ```fuga clean open=library
-(let [f (fn [v] (place (pose) v))] (f (smooth 1.0)))
+(let [f (fn [v] (place (pose) v))] (f (no-such-op 1.0)))
 ```
 
 ```fuga clean value=3.0
@@ -62,7 +62,6 @@ Steht der Typ des Punkts erst später fest und kennt ihn nur die Bibliothek, sag
 
 ```python
 library_calls('place')
-TAKES['place'] = (POSE, (VEC2, VEC3))
 ALWAYS['place'] = VEC3
 
 
@@ -75,7 +74,7 @@ def type_place(node, t):
 
 
 def point_type(v, node, t):
-    if any_of('place', [v], node, t):
+    if any_of([v], t):
         return ANY
     if seen(v, t) not in (VEC2, VEC3):
         return mismatched('place', seen(v, t), argument(node, 1), t)
@@ -84,7 +83,7 @@ def point_type(v, node, t):
 
 @form('place')
 def eval_place(node, env, run):
-    e, v = typed_values('place', node, env, run)
+    e, v = library_values(node, env, run)
     return Vector(at_pose(e, in_space(v)))
 
 

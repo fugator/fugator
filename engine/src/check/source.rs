@@ -86,10 +86,13 @@ pub(super) fn add_findings(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Check
         let mut stop = |reason: &'static str| {
             stopped.get_or_insert(reason);
         };
-        // What it calls may be wrong elsewhere.
-        let mut roles = scoped.roles[control.node..scoped.ends[control.node]].iter();
-        let calls = roles.any(|role| matches!(role, Role::Call { .. } | Role::Bare { .. }));
-        if is_wrong && calls {
+        // What it calls may be wrong elsewhere, and a form that is not written as one has no value.
+        let roles = &scoped.roles[control.node..scoped.ends[control.node]];
+        let calls = roles
+            .iter()
+            .any(|role| matches!(role, Role::Call { .. } | Role::Bare { .. }));
+        let no_form = |roles: &[Role]| roles.iter().any(|role| matches!(role, Role::Broken));
+        if calls && (is_wrong || no_form(&scoped.roles)) || no_form(roles) {
             stop(NUMBER_OF_FINDINGS);
             continue;
         }

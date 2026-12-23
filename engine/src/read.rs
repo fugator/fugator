@@ -4,6 +4,11 @@
 //! The reader knows no form and no name. It keeps the whole tree in one list, in reading order, so
 //! that no text, however deeply its brackets nest, makes it recurse.
 
+use std::borrow::Cow;
+
+use crate::leaf::{self, Kind};
+use crate::module::Unseen;
+
 /// The three kinds of brackets (READ-01).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bracket {
@@ -31,6 +36,15 @@ impl Bracket {
             ']' => Some(Bracket::Square),
             '}' => Some(Bracket::Curly),
             _ => None,
+        }
+    }
+
+    /// How it opens and closes.
+    fn signs(self) -> (char, char) {
+        match self {
+            Bracket::Round => ('(', ')'),
+            Bracket::Square => ('[', ']'),
+            Bracket::Curly => ('{', '}'),
         }
     }
 }
@@ -64,6 +78,8 @@ pub struct Node<'a> {
     written: &'a str,
     /// The line in which the chain begins that writes it, where one does (DEFOP-31).
     chain: Option<u32>,
+    /// The word means a name that its module does not see.
+    unseen: Option<Unseen>,
     /// It is what a chain writes, as a whole.
     whole: bool,
     /// What it is.
@@ -79,6 +95,11 @@ impl<'a> Node<'a> {
     /// The line in which the chain begins that writes this bracket, where one does (DEFOP-31).
     pub(crate) fn chain(&self) -> Option<u32> {
         self.chain
+    }
+
+    /// Whether the word means a name that its module does not see, and why.
+    pub(crate) fn unseen(&self) -> Option<Unseen> {
+        self.unseen
     }
 }
 
@@ -131,6 +152,15 @@ impl<'a> Tree<'a> {
         way
     }
 
+    /// The node at a place, if there is one.
+    pub(crate) fn at(&self, place: &[usize]) -> Option<usize> {
+        let (&top, way) = place.split_first()?;
+        let top = self.tops.get(top).copied()?;
+        way.iter().try_fold(top, |node, &number| {
+            self.children(node).get(number).copied()
+        })
+    }
+
     /// The counter of the size of the tree: how many leaves and brackets it has (ADR-0053
     /// sentence 5). Nothing is bounded by it.
     pub fn size(&self) -> usize {
@@ -167,6 +197,7 @@ impl<'a> Tree<'a> {
                 Item::Seq { .. } => "",
             },
             chain: None,
+            unseen: None,
             whole: false,
             item,
         });
@@ -207,6 +238,137 @@ impl<'a> Tree<'a> {
     pub(crate) fn head(&self, node: usize) -> Option<&'a str> {
         let children = self.entries(node, Bracket::Round)?;
         self.leaf(*children.first()?)
+    }
+
+    /// What stands in a round bracket.
+    pub(crate) fn call_of(&self, node: usize) -> Option<&[usize]> {
+        self.entries(node, Bracket::Round)
+            .filter(|items| !items.is_empty())
+    }
+
+    /// What stands in a vector.
+    pub(crate) fn square(&self, node: usize) -> Option<&[usize]> {
+        self.entries(node, Bracket::Square)
+    }
+
+    /// What stands in a bracket; nothing in a leaf.
+    pub(crate) fn children(&self, node: usize) -> &[usize] {
+        match &self.nodes[node].item {
+            Item::Seq { children, .. } => children,
+            Item::Leaf(_) => &[],
+        }
+    }
+
+    /// The text of a leaf that is a name.
+    pub(crate) fn name(&self, node: usize) -> Option<&'a str> {
+        self.leaf(node)
+            .filter(|text| leaf::kind(text) == Kind::Name)
+    }
+
+    /// The text of a leaf that is a keyword.
+    pub(crate) fn keyword(&self, node: usize) -> Option<&'a str> {
+        self.leaf(node)
+            .filter(|text| leaf::kind(text) == Kind::Keyword)
+    }
+
+    /// Pairs of a keyword and what stands behind it.
+    pub(crate) fn pairs(&self, rest: &[usize]) -> Option<Vec<(&'a str, usize)>> {
+        rest.chunks(2)
+            .map(|pair| match *pair {
+                [word, value] => Some((self.keyword(word)?, value)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The text of a node however it is laid out: what stands in a bracket with one space between.
+    pub(crate) fn text(&self, node: usize) -> String {
+        self.text_as(node, |_, leaf| leaf.into())
+    }
+
+    /// The same, with this for each leaf.
+    pub(crate) fn text_as(
+        &self,
+        node: usize,
+        told: impl Fn(usize, &'a str) -> Cow<'a, str>,
+    ) -> String {
+        let (mut out, mut open) = (String::new(), Vec::new());
+        let within = self.nodes.iter().enumerate();
+        for (id, inner) in within.take(self.end(node)).skip(node) {
+            while let Some(&(around, bracket)) = open.last()
+                && inner.parent != Some(around)
+            {
+                out.push(bracket);
+                open.pop();
+            }
+            if !out.is_empty() && !out.ends_with(['(', '[', '{']) {
+                out.push(' ');
+            }
+            match &inner.item {
+                Item::Leaf(text) => out.push_str(&told(id, text)),
+                Item::Seq { bracket, .. } => {
+                    let (opening, closing) = bracket.signs();
+                    out.push(opening);
+                    open.push((id, closing));
+                }
+            }
+        }
+        out.extend(open.into_iter().rev().map(|(_, bracket)| bracket));
+        out
+    }
+
+    /// The place after the last node in this one: the nodes are numbered in reading order.
+    pub(crate) fn end(&self, node: usize) -> usize {
+        let mut last = node;
+        while let Some(&next) = self.children(last).last() {
+            last = next;
+        }
+        last + 1
+    }
+
+    /// The tree of these forms on the top level alone, with some words and marks for others.
+    pub(crate) fn of_these<'b>(
+        &self,
+        tops: &[usize],
+        told: impl Fn(usize) -> (Option<&'b str>, Option<Unseen>),
+    ) -> Tree<'b>
+    where
+        'a: 'b,
+    {
+        let mut out = Tree::default();
+        let mut open = Vec::new();
+        // The nodes still to copy, the next on top; none closes the bracket that is open.
+        let mut todo: Vec<Option<usize>> = tops.iter().rev().copied().map(Some).collect();
+        while let Some(next) = todo.pop() {
+            let Some(id) = next else {
+                open.pop();
+                continue;
+            };
+            let old = &self.nodes[id];
+            let (word, unseen) = told(id);
+            let (item, children) = match &old.item {
+                Item::Leaf(text) => (Item::Leaf(word.unwrap_or(text)), None),
+                Item::Seq { bracket, children } => {
+                    let (bracket, none) = (*bracket, Vec::new());
+                    (
+                        Item::Seq {
+                            bracket,
+                            children: none,
+                        },
+                        Some(children),
+                    )
+                }
+            };
+            let new = out.add(&open, old.line, old.from, item);
+            out.nodes[new].written = old.written;
+            out.nodes[new].unseen = unseen;
+            if let Some(children) = children {
+                open.push(new);
+                todo.push(None);
+                todo.extend(children.iter().rev().copied().map(Some));
+            }
+        }
+        out
     }
 
     /// Whether a chain stands in the text where the node is: its last stage, with the value written
@@ -252,7 +414,7 @@ impl<'a> Tree<'a> {
         let stages = stages.iter().map(|&stage| {
             let parts = self.entries(stage, Bracket::Round)?;
             let name = self.leaf(*parts.first()?)?;
-            if crate::leaf::kind(name) != crate::leaf::Kind::Name {
+            if leaf::kind(name) != Kind::Name {
                 return None;
             }
             if name == "for-each" {
@@ -354,6 +516,7 @@ impl<'a> Tree<'a> {
                 }
             };
             let id = out.add(&open, old.line, old.from, item);
+            out.nodes[id].unseen = old.unseen;
             out.nodes[id].whole = of_a_chain;
             // A bracket that a chain writes has no text of its own.
             match source {

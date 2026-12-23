@@ -7,12 +7,12 @@ use std::task::{Context, Poll, Wake};
 use std::thread::{self, Thread};
 
 use fugator::Texels;
-use fugator::kernel::{self, Device, Outside, Refusal, Slice};
+use fugator::kernel::{self, Device, Outside, Raster, Refusal, Slice};
 use wgpu::util::DeviceExt;
 
 use crate::kernel::{Kernel, bits};
 use crate::lanes::Lanes;
-use crate::wgsl::{self, LARGEST_SIDE, WORKGROUP};
+use crate::wgsl::{self, IN_THE_TABLE, LARGEST_SIDE, WORKGROUP};
 
 /// How many shaders are kept, so that a kernel that comes again in the next tick is not compiled
 /// again. At more, all are forgotten: whoever changes a program leaves many behind.
@@ -247,23 +247,36 @@ impl Device for Gpu {
         sides: &[u32],
         outside: Outside<'_>,
     ) -> Result<Texels, Refusal> {
-        if sides.iter().any(|&side| side > LARGEST_SIDE) {
+        let read = outside.rasters.iter().flat_map(|raster| raster.sides);
+        if sides.iter().chain(read).any(|&side| side > LARGEST_SIDE) {
             return Err(Refusal::TooLarge);
         }
         let lanes: u128 = sides.iter().map(|&side| u128::from(side)).product();
         // A word for each lane, where a buffer counts its bytes with 32 bits; all rasters from outside
-        // lie in one buffer.
+        // lie in one buffer, one that is there twice only once.
         let lanes = usize::try_from(lanes).map_err(|_| Refusal::TooLarge)?;
-        let rasters = outside.rasters.len().max(1) as u64;
-        if self.is_too_large((lanes as u64).saturating_mul(4 * rasters)) {
+        let (begins, words) = one_after_another(outside.rasters);
+        if self.is_too_large((lanes.max(words) as u64).saturating_mul(4)) {
             return Err(Refusal::TooLarge);
         }
         let of = Kernel::of_a_raster(kernel, outside);
-        let mut given = vec![0, 0, 1, 1, 1];
-        given[2..][..sides.len()].copy_from_slice(sides);
+        let of_three = |sides: &[u32]| {
+            let side = |k: usize| sides.get(k).copied().unwrap_or(1);
+            [0, 1, 2].map(side)
+        };
+        let mut given = vec![0, 0];
+        given.extend(of_three(sides));
         given.extend(outside.values.iter().map(|&value| bits(value)));
-        for raster in outside.rasters {
-            match raster {
+        let texels = given.len() + IN_THE_TABLE * outside.rasters.len();
+        for (raster, begin) in outside.rasters.iter().zip(&begins) {
+            given.push(u32::try_from(texels + begin).map_err(|_| Refusal::TooLarge)?);
+            given.extend(of_three(raster.sides));
+        }
+        for (raster, &begin) in outside.rasters.iter().zip(&begins) {
+            if texels + begin < given.len() {
+                continue;
+            }
+            match raster.texels {
                 Slice::Int(texels) => given.extend(texels.iter().map(|x| x.cast_unsigned())),
                 Slice::Float(texels) => given.extend(texels.iter().map(|x| x.to_bits())),
                 Slice::Bool(texels) => given.extend(texels.iter().map(|&x| u32::from(x))),
@@ -283,6 +296,27 @@ impl Device for Gpu {
             Lanes::Bool(texels) => Texels::Bool(texels),
         })
     }
+}
+
+/// Where the texels of each raster begin once they lie one after another, those of the same memory
+/// only once, and how many there are together.
+fn one_after_another(rasters: &[Raster<'_>]) -> (Vec<usize>, usize) {
+    let place = |raster: &Raster<'_>| match raster.texels {
+        Slice::Int(texels) => (texels.as_ptr().cast::<u8>(), texels.len()),
+        Slice::Float(texels) => (texels.as_ptr().cast(), texels.len()),
+        Slice::Bool(texels) => (texels.as_ptr().cast(), texels.len()),
+    };
+    let mut begins: HashMap<(*const u8, usize), usize> = HashMap::new();
+    let mut words = 0;
+    let begin = |raster| {
+        let (memory, length) = place(raster);
+        *begins.entry((memory, length)).or_insert_with(|| {
+            let begin = words;
+            words += length;
+            begin
+        })
+    };
+    (rasters.iter().map(begin).collect(), words)
 }
 
 /// The value of a future, waited for on this thread.

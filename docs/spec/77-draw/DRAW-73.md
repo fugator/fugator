@@ -40,9 +40,9 @@ Eine Kurve aus `fit-curve` zeichnet wie jede: Der Strich aus [[DRAW-53]], aus vi
 '8x2[0.0;0.0;0.0;0.0;0.0;0.0;0.0;0.0|0.9375;1.0;1.0;1.0;1.0;1.0;1.0;0.9375]'
 ```
 
-Einen Wert auf der GPU sieht der Prüfer an `:tolerance` nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+Ein Wert auf der GPU ist an `:tolerance` kein Wert der CPU ([[GPU-82]]):
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (fit-curve [(vec2 0.0 0.0) (vec2 1.0 1.0) (vec2 2.0 0.0)] :tolerance (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
@@ -66,7 +66,7 @@ def type_fit(node, t):
 def eval_fit(node, env, run):
     (xs,), options = call_parts(node)
     vertices, e = elements(evaluate(xs, env, run), node), evaluate(options[':tolerance'], env, run)
-    return Curve(tuple(fitted(vertices, a_number(e, ':tolerance', node))))
+    return Curve(tuple(fitted(vertices, e)))
 
 
 def fitted(xs, e):

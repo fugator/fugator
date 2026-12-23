@@ -32,7 +32,7 @@ In einem Volumen heißt das Feld `p.uvw`; `p.uv` hat es nicht:
 (generate (vox 1 1 4) (fn [p] p.uvw.z))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-11@1
 (generate (vox 1 1 4) (fn [p] p.uv.x))
 ```
 

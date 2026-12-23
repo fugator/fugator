@@ -49,6 +49,6 @@ def clamped_type(x, lo, hi, node, t):
 
 @form('clamp')
 def eval_clamp(node, env, run):
-    x, lo, hi = library_values('clamp', node, env, run)
+    x, lo, hi = library_values(node, env, run)
     return two('min')(two('max')(x, lo), hi)
 ```

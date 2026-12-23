@@ -44,6 +44,6 @@ def type_anim(node, t):
 
 @form('anim')
 def eval_anim(node, env, run):
-    (xs,) = library_values('anim', node, env, run)
+    (xs,) = library_values(node, env, run)
     return Anim(tuple(elements(xs, node)))
 ```

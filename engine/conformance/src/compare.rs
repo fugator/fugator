@@ -192,6 +192,10 @@ pub fn shown_value(value: &Value) -> String {
                 Texels::Float(v) => v.iter().map(|&x| shown_value(&Value::Float(x))).collect(),
                 Texels::Bool(v) => v.iter().map(|&x| shown_value(&Value::Bool(x))).collect(),
             };
+            // A value on the GPU is a raster of no dimension.
+            if size.is_empty() {
+                return format!("gpu[{}]", texels.concat());
+            }
             // The rows of each layer, `;` between texels, `|` between rows, `||` between layers.
             let rows: Vec<String> = texels
                 .chunks(size[0] as usize)
@@ -220,6 +224,10 @@ pub fn shown_value(value: &Value) -> String {
             let fields = fields.iter();
             let fields = fields.map(|(field, value)| format!(" :{field} {}", shown_value(value)));
             format!("({name}{})", fields.collect::<String>())
+        }
+        Value::Vector(components) => {
+            let components: Vec<String> = components.iter().map(shown_value).collect();
+            format!("({})", components.join(" "))
         }
         Value::Case { name, payload } => {
             let payload = payload

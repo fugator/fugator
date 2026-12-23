@@ -45,32 +45,10 @@ Bekommt ein Aggregat eine Zahl statt einer Sammlung, ist das `E-TYP-07` ([[COLL-
 
 ## Modell
 
-Ein Delegate ist für den Prüfer ein `fn` nach der Sammlung; ebenso jedes andere Argument nach der Sammlung, dessen Typ eine Funktion ist, etwa ein Name, an den ein `let` einen `fn` bindet ([[54-types]], `delegate_by_type` in [[64-collections]]). Ein Raster ist keine Sammlung (kern 5.1), aber ein Aggregat nimmt es ([[RASTER-54]]). Ob ein Aggregat eine Sammlung oder ein Raster bekommt, zeigt der Text oder der Typ; wo keines es zeigt, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]).
+Ein Delegate ist für den Prüfer ein `fn` nach der Sammlung; ebenso jedes andere Argument nach der Sammlung, dessen Typ eine Funktion ist, etwa ein Name, an den ein `let` einen `fn` bindet ([[54-types]], `delegate_by_type` in [[64-collections]]). Ein Raster ist keine Sammlung (kern 5.1), aber ein Aggregat nimmt es ([[RASTER-54]]). Ob ein Aggregat eine Sammlung oder ein Raster bekommt, sagt der Typ.
 
 ```python
-def with_delegate(node):
-    """An aggregate called with a fn after its collection."""
-    args = call_parts(node)[0]
-    return (node.items[0].text in AGGREGATES and len(args) == 2 and is_call(args[1])
-            and args[1].items[0].text == 'fn')
-
-
-def over_collection(node, facts):
-    """Does the aggregate get a collection or a raster? The text or the type shows it; where neither does, the model
-    stops."""
-    arg = call_parts(node)[0][0]
-    typ = resolved(typing(facts).types.get(arg.path, ANY))
-    if (collection_kind(arg, facts) is None and not any(takes(arg, facts) for takes in AGGREGATED)
-            and not (isinstance(typ, Con) and typ.name in ('List', 'Pool'))):
-        not_modelled('raster-signatures', f'ein Aggregat in Zeile {node.line} über etwas, das weder Sammlung noch Raster sein muss')
-    return True
-
-
 @rule('COLL-46')
 def aggregate_with_delegate(facts):
-    for node in facts.notes.get('operations', []):
-        with place(facts):
-            if with_delegate(node) and over_collection(node, facts):
-                yield Finding('E-SAMMLUNG-07', node.line, f'{node.items[0].text} nimmt genau eine Sammlung und keinen Delegate; for-each davor')
     yield from typed_findings(facts, 'E-SAMMLUNG-07')
 ```

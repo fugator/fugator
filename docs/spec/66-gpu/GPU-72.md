@@ -25,6 +25,14 @@ Der Prüfer sieht den Pool auch durch einen Namen und durch `filter` hindurch:
   (readback alt []))
 ```
 
+Auch wo ein Aufruf ihn gibt:
+
+```fuga finding=W-HINWEIS-11@3 value=[],[0|1]
+(let [ps (pool Int :capacity 2 :init (fn [i] i))
+      f (fn [] ps)]
+  (readback (f) []))
+```
+
 Ein Aggregat über dem Pool ist ein Wert mit null Dimensionen und kostet keinen Hinweis:
 
 ```fuga clean value=0,2
@@ -37,6 +45,6 @@ Ein Aggregat über dem Pool ist ein Wert mit null Dimensionen und kostet keinen 
 @rule('GPU-72')
 def cost_of_a_pool(facts):
     for node in facts.notes.get('readbacks', []):
-        if shown(node.items[1], facts) == 'pool':
+        if getattr(final_type(node.items[1], typing(facts)), 'name', '') == 'Pool' and pool_on_gpu(node.items[1], typing(facts)):
             yield Finding('W-HINWEIS-11', node.line, 'readback eines Pools kostet; ein Aggregat auf der GPU liest nur einen Wert zurück')
 ```

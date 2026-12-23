@@ -66,15 +66,15 @@ impl Maker {
 /// An `Id`: what it comes from. Two are equal only where all of that is (ID-03 to ID-05); it shows
 /// none of it.
 ///
-/// The session of ID-03 is the run: the engine computes one, and no `Id` leaves it. The island is
-/// the first name of the call site (RAND-02).
+/// The session of ID-03 is the run, which a restart of the host ends. The island is the first name of
+/// the call site (RAND-02).
 #[derive(Clone, PartialEq)]
 pub struct Id(Arc<Parts>);
 
 #[derive(PartialEq)]
 struct Parts {
-    /// Of a `new-id` its call site and its tick; none of an `id-of` (ID-05).
-    made: Option<(String, u64)>,
+    /// Of a `new-id` the number of the run, its call site and its tick; none of an `id-of` (ID-05).
+    made: Option<(u32, String, u64)>,
     /// The arguments, each with its type.
     from: Vec<Value>,
 }
@@ -89,7 +89,7 @@ impl std::hash::Hash for Id {
 }
 
 impl Id {
-    pub(crate) fn new(made: Option<(String, u64)>, from: Vec<Value>) -> Id {
+    pub(crate) fn new(made: Option<(u32, String, u64)>, from: Vec<Value>) -> Id {
         Id(Arc::new(Parts { made, from }))
     }
 }
@@ -105,50 +105,22 @@ impl fmt::Debug for Id {
 pub(crate) struct Hash(u32);
 
 impl Hash {
+    /// What stands behind an `Int` that `hash` gave.
+    pub(crate) fn after(given: i32) -> Hash {
+        Hash(given as u32)
+    }
+
     pub(crate) fn word(&mut self, word: u32) {
         self.0 = pcg(self.0 ^ word);
     }
 
-    /// The bytes of a text, their number first, the last word filled up with zeros.
     pub(crate) fn text(&mut self, text: &str) {
-        let bytes = text.as_bytes();
-        self.word(bytes.len() as u32);
-        for part in bytes.chunks(4) {
-            let mut word = [0; 4];
-            word[..part.len()].copy_from_slice(part);
-            self.word(u32::from_le_bytes(word));
-        }
+        words_of_text(text, &mut |word| self.word(word));
     }
 
-    /// An argument, of one of the types of RAND-05. 0.0 and -0.0 are equal and mix alike.
+    /// An argument, of one of the types of RAND-05.
     pub(crate) fn value(&mut self, value: &Value) {
-        match value {
-            Value::Int(x) => self.word(*x as u32),
-            Value::Float(x) => self.word(if *x == 0.0 { 0 } else { x.to_bits() }),
-            Value::Bool(x) => self.word((*x).into()),
-            Value::String(text) | Value::Keyword(text) => self.text(text),
-            Value::ShowTime(units) => {
-                for k in 0..4 {
-                    self.word((units >> (32 * k)) as u32);
-                }
-            }
-            Value::Duration(units) => {
-                for k in 0..2 {
-                    self.word((units >> (32 * k)) as u32);
-                }
-            }
-            Value::Unit
-            | Value::Id(_)
-            | Value::Events(_)
-            | Value::List(_)
-            | Value::Pool(_)
-            | Value::Record { .. }
-            | Value::Case { .. }
-            | Value::Size(_)
-            | Value::Raster { .. } => {
-                unreachable!("the checker passes only types that hash mixes")
-            }
-        }
+        words_of(value, &mut |word| self.word(word));
     }
 
     /// The `Int` that `hash` gives.
@@ -163,6 +135,49 @@ impl Hash {
 
     pub(crate) fn bits(self) -> u32 {
         self.0
+    }
+}
+
+/// The words of a text: how many bytes it has, then these, the last word filled up with zeros.
+fn words_of_text(text: &str, word: &mut dyn FnMut(u32)) {
+    let bytes = text.as_bytes();
+    word(bytes.len() as u32);
+    for part in bytes.chunks(4) {
+        let mut filled = [0; 4];
+        filled[..part.len()].copy_from_slice(part);
+        word(u32::from_le_bytes(filled));
+    }
+}
+
+/// The words of an argument, of one of the types of RAND-05. 0.0 and -0.0 are equal and mix alike.
+pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
+    match value {
+        Value::Int(x) => word(*x as u32),
+        Value::Float(x) => word(if *x == 0.0 { 0 } else { x.to_bits() }),
+        Value::Bool(x) => word((*x).into()),
+        Value::String(text) | Value::Keyword(text) => words_of_text(text, word),
+        Value::ShowTime(units) => {
+            for k in 0..4 {
+                word((units >> (32 * k)) as u32);
+            }
+        }
+        Value::Duration(units) => {
+            for k in 0..2 {
+                word((units >> (32 * k)) as u32);
+            }
+        }
+        Value::Unit
+        | Value::Id(_)
+        | Value::Events(_)
+        | Value::List(_)
+        | Value::Pool(_)
+        | Value::Record { .. }
+        | Value::Vector(_)
+        | Value::Case { .. }
+        | Value::Size(_)
+        | Value::Raster { .. } => {
+            unreachable!("the checker passes only types that hash mixes")
+        }
     }
 }
 
@@ -216,13 +231,14 @@ mod tests {
     /// ID-03 to ID-05: an `Id` is equal only to one of the same parts of the same types.
     #[test]
     fn an_id_is_what_it_comes_from() {
-        let site = |tick| Some(("/main#0".to_string(), tick));
+        let site = |run, tick| Some((run, "/main#0".to_string(), tick));
         let ids = [
             Id::new(None, vec![Value::Int(1)]),
             Id::new(None, vec![Value::Float(1.0)]),
             Id::new(None, vec![Value::Int(1), Value::Int(1)]),
-            Id::new(site(0), vec![Value::Int(1)]),
-            Id::new(site(1), vec![Value::Int(1)]),
+            Id::new(site(0, 0), vec![Value::Int(1)]),
+            Id::new(site(0, 1), vec![Value::Int(1)]),
+            Id::new(site(1, 0), vec![Value::Int(1)]),
         ];
         for (k, a) in ids.iter().enumerate() {
             for (l, b) in ids.iter().enumerate() {
