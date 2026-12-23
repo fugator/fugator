@@ -106,6 +106,37 @@ fn modules_nobody_uses_and_their_order_change_nothing() {
     }
 }
 
+/// SWAP-02, SWAP-08, MOD-33: neither the order in which the modules stand nor one that nothing
+/// reaches makes a swap lose what the operators of a module hold. Where the model leaves the rules
+/// because it counts the modules, the engine stops.
+#[test]
+fn a_swap_finds_a_module_wherever_it_stands() {
+    let root = "(use links rechts)\n(+ (zaehle 1) (zaehle-mit 10))";
+    let one = |name: &str, operator: &str| {
+        format!("(module {name})\n(defop {operator} [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))")
+    };
+    let (left, right) = (one("links", "zaehle"), one("rechts", "zaehle-mit"));
+    let old = block(&[root, &left, &right]);
+    let plain = ticks(&old);
+    let mut agreed = 0;
+    for new in [
+        block(&[root, &left, &right]),
+        block(&[root, &right, &left]),
+        block(&[root, "(module fremd)", &left, &right]),
+        block(&[root, &left, "(module fremd)", &right]),
+    ] {
+        match answer(&format!("{old}\n;; === swap 2\n{new}")) {
+            Outcome::Values { ticks, .. } => {
+                assert_eq!(ticks, plain, "{new}");
+                agreed += 1;
+            }
+            Outcome::Stop { findings, .. } => assert!(findings.is_empty(), "{new}"),
+            other => panic!("{new}: {other:?}"),
+        }
+    }
+    assert!(agreed > 0);
+}
+
 /// MOD-01, MOD-03, MOD-04: a name that two modules define means two things, as two names would.
 #[test]
 fn equal_names_of_two_modules_are_apart() {

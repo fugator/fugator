@@ -37,8 +37,8 @@ What the library says by `<` and `=`, `> >= <= min max clamp`, takes times as we
 Of the library it lacks what vectors, colours, `Option` and lists bring (LIB-30 on), also in the
 names above where such a value stands in them (LIB-33). `sin`, `exp`, `pow` and their like wait for
 the decision on their bits (NR-77). `lerp`, and `mix`, which is the same (LIB-29), it has for
-`Float`, step by step as FADE-18 writes it, and for the types with an `instance` of `Lerp` in the
-program.
+`Float`, step by step as FADE-18 writes it, and for the types with an `instance` of an interface
+`Lerp` that the program defines itself; an `instance` of the one of the library stops for `library`.
 
 An `if` computes its condition and each branch that a lane takes; in the other a cell keeps what it
 holds (IF-02, PREV-03). A cell is found by its place in the program: the name it belongs to, or
@@ -305,8 +305,9 @@ effect in a branch of an `xfade` while another one runs; the questions NR-40, NR
 which place a cell has for a swap; NR-91 at a name that is the whole pattern of a branch of an
 `xfade`; NR-97 where the time and the weight of a missing element of a `retain` do not end in one
 tick; and NR-99 at a Control with `:slew` after a swap. Where the model says something else than the
-rules of a swap or a restart, the engine stops for `fault of the model` (#471); `src/session/` and
-`src/compute/swap.rs` list these places.
+rules of a swap or a restart, the engine stops for `fault of the model` (#471), such as at an input
+of an island, at modules that stand in another order or at a definition that changed;
+`src/session/` and `src/compute/swap.rs` list these places.
 
 Every reason at which the model gives values or reports an error among the programs compared
 stands in `conformance/stops.txt` with the issue that brings its part or asks its question; a line

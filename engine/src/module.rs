@@ -32,8 +32,8 @@ const UNREACHED: &str = "module without a name";
 /// The reason to stop at a `use` with both `:only` and `:as`.
 pub(crate) const ONLY_AND_AS: &str = "NR-59";
 
-/// The modules of the library (LIB-01), each with the names that LIB-02 and LIB-03 put into it. Of
-/// every other name only the library says where it lies.
+/// The modules of the library (LIB-01), each with the names that LIB-02 puts into it. Of every other
+/// name only the library says where it lies.
 const OF_THE_LIBRARY: [(&str, &[&str]); 16] = [
     (
         "core",

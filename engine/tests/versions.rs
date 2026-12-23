@@ -18,7 +18,8 @@ fn ticks(text: &str) -> Vec<Tick> {
 }
 
 /// Programs whose state lies in cells of all kinds: of a name, without one, of an operator, of the
-/// elements of a `for-each`, of an `every-when`, of a branch, of a `retain` and of an island.
+/// elements of a `for-each`, of an `every-when`, of a branch, also of a `match`, of a `retain`, of an
+/// island and of an operator of another module. In one of them a source comes in, too.
 const WITH_STATE: &[&str] = &[
     "(let [n (+ (prev n 0) 1)] n)",
     "(let [a (+ (prev a 0) 1) b (+ (prev b 5) a)] (* a b))",
@@ -33,18 +34,31 @@ const WITH_STATE: &[&str] = &[
      \x20 (for-each [e r] (+ e.value (if e.alive 10 20))))",
     "(defisland a :tick 90 :out [(n Int :init 0)] (let [c (+ (prev c 0) 1)] (send c -> n)))\n\
      (let [m (port a n)] m)",
+    "(defenum Farbe (Rot) (Gelb) (Blau))\n\
+     (let [t (+ (prev t 0) 1) f (if (= (mod t 3) 0) (Rot) (if (= (mod t 3) 1) (Gelb) (Blau)))]\n\
+     \x20 (match f ((Rot) (let [n (+ (prev n 0) 1)] n)) ((Gelb) (* t 100)) ((Blau) t)))",
+    "(Pen stift)\n(let [n (+ (prev n 0) 1)] (+ n (count (port stift pen))))",
+    "(use teile)\n(let [a (zaehler 1) b (zaehler 10)] (+ a b))\n;; ---\n(module teile)\n\
+     (defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))",
 ];
 
-/// SWAP-08, SWAP-10, SWAP-18: a swap to a version with the same text, or with other white space and
+/// The program with a comment and other white space; a line between modules stays as it is.
+fn spaced(text: &str) -> String {
+    let lines = text.lines().map(|line| match line {
+        ";; ---" => line.to_string(),
+        _ => line.replace(' ', "  "),
+    });
+    let lines: Vec<String> = lines.collect();
+    format!("; anders geschrieben\n\n{}", lines.join("\n"))
+}
+
+/// SWAP-02, SWAP-08, SWAP-18: a swap to a version with the same text, or with other white space and
 /// comments alone, takes everything over, so the run goes on as if there had been none.
 #[test]
 fn a_swap_to_the_same_program_changes_nothing() {
     for text in WITH_STATE {
         let plain = ticks(text);
-        for other in [
-            text.to_string(),
-            format!("; anders geschrieben\n\n{}", text.replace(' ', "  ")),
-        ] {
+        for other in [text.to_string(), spaced(text)] {
             for k in [1, 4, 8] {
                 let block = format!("{text}\n;; === swap {k}\n{other}");
                 assert_eq!(ticks(&block), plain, "{block}");
@@ -132,6 +146,60 @@ fn what_is_saved_stays_over_a_restart() {
             };
             assert_eq!(of / 1000, saved, "{block}");
             saved = of % 1000;
+        }
+    }
+}
+
+/// STORE-21, SWAP-02: what an island gets from another one is no state of the program: it begins anew
+/// with a restart, and a swap to the same text leaves it alone. Where the model takes the input for a
+/// cell, the engine stops.
+#[test]
+fn an_input_goes_on_as_the_rest() {
+    let text = "(defisland b :tick 60 :out [(m Int :init 1)] (let [k (+ (prev k 0) 1)] (send k -> m)))\n\
+                (defisland a :tick 60 :in [(m Int :from b)] :out [(n Int :init 0)]\n\
+                \x20 (let [c (+ (prev c 0) m)] (send c -> n)))\n\
+                (let [m (port a n)] m)";
+    let plain = ticks(text);
+    for k in [1, 4, 8] {
+        let anew = [&plain[..k], &plain[..TICKS - k]].concat();
+        assert_eq!(ticks(&format!("{text}\n;; === restart {k}\n")), anew, "{k}");
+        match answer(&format!("{text}\n;; === swap {k}\n{text}")) {
+            Outcome::Values { ticks, .. } => assert_eq!(ticks, plain, "{k}"),
+            Outcome::Stop { findings, .. } => assert!(findings.is_empty(), "{k}"),
+            other => panic!("{k}: {other:?}"),
+        }
+    }
+}
+
+/// STORE-03, STORE-20: a record that was saved comes back over a restart and a swap with all its
+/// fields.
+#[test]
+fn a_record_that_is_saved_stays_whole() {
+    let text = "(defrecord Stand (x Int) (y Int))\n\
+                (Stored s :type Stand :else (Stand :x 0 :y 0))\n\
+                (let [n (+ (prev n 0) 3) p (stored s)]\n\
+                \x20 (Save s (Stand :x n :y (+ p.y 1)))\n\
+                \x20 (+ (* 1000 p.x) (* 10 p.y)))";
+    for block in [
+        text.to_string(),
+        format!("{text}\n;; === restart 4\n"),
+        format!("{text}\n;; === restart 2\n\n;; === restart 7\n{text}"),
+        format!("{text}\n;; === swap 5\n{text}"),
+    ] {
+        let given = ticks(&block);
+        let mut saved = (0, 0);
+        for tick in &given {
+            assert_eq!(tick.value, Some(Value::Int(1000 * saved.0 + 10 * saved.1)));
+            let [effect] = &tick.effects[..] else {
+                panic!("{block}: {tick:?}")
+            };
+            let Value::Record { fields, .. } = &effect.value else {
+                panic!("{block}: {effect:?}")
+            };
+            let [(_, Value::Int(x)), (_, Value::Int(y))] = &fields[..] else {
+                panic!("{block}: {fields:?}")
+            };
+            saved = (*x, *y);
         }
     }
 }
