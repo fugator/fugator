@@ -36,7 +36,7 @@ Wer eine Zahl mit Tiefe zeichnet, gibt ihr in einem Record einen Namen; eine `Co
   b.depth)
 ```
 
-Wo der Text `:depth true` nicht zeigt, sondern einen Namen, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]):
+Wo hinter `:depth` nicht `true` oder `false` steht, sondern ein Ausdruck, hält das Modell an ([[NR-150]]):
 
 ```fuga clean open=NR-150 size=2x2
 (let [d true]

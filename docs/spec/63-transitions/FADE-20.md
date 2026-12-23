@@ -21,7 +21,7 @@ Aus P9 ([[ADR-0070]]); der Fehlerfall „`xfade` ohne `Lerp`“ aus kern 10.4. D
   (xfade l ((Hell) 1) ((Dunkel) 2)))
 ```
 
-Mit `1.0` und `2.0` gibt es Werte ([[FADE-19]]). Über einem Raster kennt nur die Bibliothek `lerp`, und dort hält das Modell an:
+Mit `1.0` und `2.0` gibt es Werte ([[FADE-19]]). Einem Raster genügt die Instanz seines Texel-Typs ([[FADE-52]]):
 
 ```fuga clean value=2x1x1[1.0;1.0]
 (defenum Look (Hell) (Dunkel))

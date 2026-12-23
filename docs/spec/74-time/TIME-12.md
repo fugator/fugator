@@ -66,7 +66,7 @@ Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das a
   1)
 ```
 
-Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+Der Parameter `p` im Delegate von `generate` hat die Felder aus [[RASTER-10]] und ist keine `Duration`:
 
 ```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (cycle p (seconds 2.0))))

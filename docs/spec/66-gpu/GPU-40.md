@@ -26,7 +26,7 @@ Zeile 15 von kern 9.2 ([[ADR-0058]]), mit dem neuen Code `E-GPU-14`; der Ausweg 
   (sample maske (vec2 0.75 0.5) :filter :nearest))
 ```
 
-Der Prüfer sieht den Texel-Typ, wo der Text ihn zeigt: an einem Literal, einem Vergleich, `not`, `p.px` und `p.size`, durch Rechnungen, `select`, `if`, `let` und Namen hindurch, an einem Raster aus `generate` und an dem Startwert eines `prev`:
+Der Prüfer kennt den Texel-Typ aus dem Typ des Rasters, durch Rechnungen, `select`, `if`, `let` und Namen hindurch und aus der Zelle eines `prev`:
 
 ```fuga finding=E-GPU-14@2 size=2x1
 (let [b (prev b (generate (rel 1.0) (fn [p] (let [n p.px.x] (if true (+ n 1) 0)))))]
@@ -44,13 +44,13 @@ Ein Raster von `Bool` zeigt sich an seinem Literal:
   (sample b (vec2 0.5 0.5)))
 ```
 
-Einem Namen folgt er dabei nur einmal; auch in einem Kreis, den [[CYCLE-01]] meldet, findet er den Typ an der anderen Seite:
+In einem Kreis, den [[CYCLE-01]] meldet, haben die Namen keinen Typ mehr ([[TYPE-23]]), und es bleibt bei dem einen Fehler:
 
 ```fuga finding=E-KAUSAL-01@1 size=2x1
 (let [a (prev a b) b (+ a (generate (rel 1.0) (fn [p] 1)))] (sample a (vec2 0.5 0.5)))
 ```
 
-An einem `if` und einem Texel-Operator reicht ihm ein Zweig oder ein Argument, das den Typ zeigt; an einem `let` sieht er auf den Körper:
+So auch über den Zweigen eines `if`, über einem Texel-Operator und über einem `let`:
 
 ```fuga finding=E-GPU-14@2 size=2x1
 (let [g (fn [p] 1)]
@@ -66,14 +66,14 @@ An einem `if` und einem Texel-Operator reicht ihm ein Zweig oder ein Argument, d
 (sample (let [a 1] (generate (rel 1.0) (fn [p] a))) (vec2 0.5 0.5))
 ```
 
-Steht als Delegate ein Name, sieht er den Typ nicht; beim Rechnen hält das Modell dann an ([[RASTER-49]]):
+Ebenso, wo als Delegate ein Name steht:
 
 ```fuga finding=E-GPU-14@2 size=2x1
 (let [g (fn [p] 1)]
   (sample (generate (rel 1.0) g) (vec2 0.5 0.5)))
 ```
 
-Ist der Delegate nicht als `fn` geschrieben, ist das `E-FORM-03` ([[FORM-01]]), und an ihm zeigt der Text keine Art:
+Ist der Delegate nicht als `fn` geschrieben, ist das `E-FORM-03` ([[FORM-01]]), und er ist kein Delegate mit einem Parameter ([[RASTER-82]]):
 
 ```fuga finding=E-FORM-03@1,E-TYP-09@1
 (sample (generate (vox 2 2 1) (fn rel [p] true)) (vec2 0.5 0.5))

@@ -5,7 +5,6 @@ title: "`paper-grain`"
 status: decided
 decisions:
   - "[[ADR-0107]]"
-implementation: "Welche Texel ein Raster hat, sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]): Ein Argument, das kein Raster ist, ist `E-TYP-09`; ein Raster mit anderen Texeln als `Color` oder mit drei Achsen hält das Modell im Lauf an."
 ---
 # MATH-49 `paper-grain`
 
@@ -49,7 +48,7 @@ Mit k gleich 0 bleibt das Bild, wie es war:
   (paper-grain bild 0.5 :seed 1))
 ```
 
-Ein Raster aus Zahlen ist keine `(Texture Color)`; das Modell hält dort an:
+Ein Raster aus Zahlen ist keine `(Texture Color)`:
 
 ```fuga finding=E-TYP-09@1 size=2x1
 (paper-grain (generate (rel 1.0) (fn [p] p.uv.x)) 0.5)

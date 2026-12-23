@@ -117,7 +117,7 @@ def elements(collection, node):
     return [v for i, v in members(collection, node)]
 ```
 
-Einen Wert auf der GPU und `p` im Delegate von `generate` sieht der Prüfer an der Stelle eines Delegates nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+Ein Wert auf der GPU und `p` im Delegate von `generate` sind keine Funktionen:
 
 ```fuga finding=E-TYP-09@1
 (fold 0 [1 2] (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
@@ -127,7 +127,7 @@ Einen Wert auf der GPU und `p` im Delegate von `generate` sieht der Prüfer an d
 (generate (vox 2 1 1) (fn [p] (iterate 0 3 p)))
 ```
 
-Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[ADR-0063]], T4): ein Element hat einen Typ in einer Liste ([[COLL-05]]), `range` und `bounded` nehmen ein `Int` ([[COLL-10]], [[COLL-12]]), ein Pool trägt den Typ an seinem Kopf und Werte fester Größe, ohne Sammlung und ohne Funktion, auch nicht im Feld eines Records oder im Payload eines Enums ([[COLL-14]], [[COLL-15]]); Texel-Typen sind Zahlen und Enums ohne Payload ([[RASTER-31]]), und an einem anderen Typ als Zahlen, `Bool`, `Id`, `Unit`, Enums ohne Payload und Records daraus hält das Modell dort an (Kasten `texel-types`); `append` hängt eine Sammlung desselben Elementtyps an ([[COLL-22]], [[COLL-27]]), ein Delegate ist eine Funktion mit den Typen, die sein Operator ihm gibt, und `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `any` und `all` über `Bool` ([[COLL-50]]). Passt ein Aufruf nicht zur Tabelle, ist es `E-AUFRUF-01` ([[DEFOP-34]]), außer wo [[COLL-42]], [[COLL-46]] und [[COLL-48]] einen anderen Code nennen.
+Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[ADR-0063]], T4): ein Element hat einen Typ in einer Liste ([[COLL-05]]), `range` und `bounded` nehmen ein `Int` ([[COLL-10]], [[COLL-12]]), ein Pool trägt den Typ an seinem Kopf und Werte fester Größe, ohne Sammlung und ohne Funktion, auch nicht im Feld eines Records oder im Payload eines Enums ([[COLL-14]], [[COLL-15]]); welche Typen das auf der GPU und auf der CPU sind, sagen [[GPU-75]] und [[COLL-73]]; `append` hängt eine Sammlung desselben Elementtyps an ([[COLL-22]], [[COLL-27]]), ein Delegate ist eine Funktion mit den Typen, die sein Operator ihm gibt, und `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `any` und `all` über `Bool` ([[COLL-50]]). Passt ein Aufruf nicht zur Tabelle, ist es `E-AUFRUF-01` ([[DEFOP-34]]), außer wo [[COLL-42]], [[COLL-46]] und [[COLL-48]] einen anderen Code nennen.
 
 ```python
 def element_type(collection, node, t):
@@ -875,30 +875,6 @@ Direkt im Körper liest er das Bit des Elements, und auch das ist Zustand im Kö
 
 > [!missing] pool-domains
 > Ob ein Pool auf der CPU oder auf der GPU liegt, sagt `:domain` an der Stelle, an der er entsteht (kern 5.1, W7); sein Typ sagt es nicht ([[54-types]]). Wo der Text an einer Stelle keinen Pool zeigt, der Typ aber einen, und das Programm Pools auf beiden Seiten macht oder keinen, hält das Modell an, wo die Regeln es wissen müssen.
-
-> [!missing] texel-types
-> Ein Pool trägt im GPU-Pool Texel-Typen und Records daraus, im CPU-Pool auch `Id` ([[COLL-15]]). Texel-Typen sind nach [[RASTER-31]] von fester Größe aus Zahlen und Enums ohne Payload. Das Modell kennt im Element eines Pools nur Zahlen, `Bool`, `Id`, `Unit`, das wie jeder Typ in einem anderen stehen darf ([[EFFECT-04]]), Enums ohne Payload und Records daraus; an jedem anderen Typ dort, etwa einem `String`, einem Enum mit Payload oder einem Record mit einem `String`, hält es an. Im Pool auf der GPU ist ein Texel eine Zahl oder ein `Bool` ([[RASTER-09]]); dort hält es auch an `Id` als Element, dessen Feld [[GPU-33]] nennt, und an `Unit`, als Element und in einem Feld. Was fehlt, ist der Code: Ob ein solcher Typ dort ein Fehler ist und welcher, sagt kein Text.
-
-```fuga finding=E-TYP-09@1
-(count (pool String :capacity 2 :domain :cpu))
-```
-
-```fuga finding=E-TYP-09@2
-(defrecord Name (text String))
-(count (pool Name :capacity 2 :domain :cpu))
-```
-
-```fuga clean value=0
-(defenum Wert (Zahl Float) (Leer))
-(count (pool Wert :capacity 2 :domain :cpu))
-```
-
-Auch auf der GPU: Ein Enum mit Payload hält das Modell an, auch wenn ein Teil des Payloads `Id` ist; [[GPU-33]] nennt nur das Feld eines Records:
-
-```fuga finding=E-TYP-09@2
-(defenum Marke (Mit Id) (Ohne))
-(let [q (pool Marke :capacity 2)] 1)
-```
 
 Ist das, was an der Stelle des Typs steht, keiner, ist es `E-TYP-03`, auch für einen Pool auf der GPU:
 

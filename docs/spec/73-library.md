@@ -13,7 +13,7 @@ needs:
 
 Das Kapitel bringt die Regeln des Pakets Bibliothek Teil 1 ([[ADR-0088]]): die Module der Bibliothek, die Rechenzeichen mit mehr als zwei Argumenten und `and`, `or`, `>`, `<=` und `>=`, die Operatoren auf Zahlen, Vektoren und Farben, `Option`, Operatoren auf Listen, die Umschreibung `is` und den Typ `StrokeId`. Die Zeit steht in [[74-time]]. Jeder Name, den kein Satz nennt, gehört weiter der Bibliothek, und an ihm hält das Modell an (Kasten `library` in [[20-expressions]], W4).
 
-Ein Name dieses Kapitels ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]). Sonst liest das Modell, was unter ihm steht, wie unter einem Operator. Nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Über einem Raster kennt die Namen dieses Kapitels, die keine Operatoren aus [[20-expressions]] sind, nur die Bibliothek; dort hält das Modell an.
+Ein Name dieses Kapitels ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, ist der Aufruf der Aufruf ihres Werts ([[LET-08]]). Sonst liest das Modell, was unter ihm steht, wie unter einem Operator. Nimmt er eine andere Zahl von Argumenten, als seine Regel sagt, ist es `E-AUFRUF-01` ([[DEFOP-34]]). Über Rastern rechnen seine reinen Namen Texel für Texel ([[LIB-59]]).
 
 ```python
 def from_library(typ):
@@ -132,63 +132,6 @@ def arithmetic(typ):
     return numeric(typ) or isinstance(typ, Con) and typ.name in ARITHMETIC
 ```
 
-Über einem Raster hält das Modell an diesen Namen an, auch an `min`:
-
-```fuga clean value=2x1[1.0;1.0] size=2x1
-(min (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0)))
-```
-
-Der Prüfer hält dort an, wo er das Raster sieht, auch wenn der Aufruf nie läuft, wie im Körper einer `fn`, die niemand aufruft:
-
-```fuga clean value=1
-(let [f (fn [] (floor (generate (vox 2 1 1) (fn [p] 0.5))))]
-  1)
-```
-
-Ein Wert auf der GPU ist ein Raster ohne Dimension ([[66-gpu]]) und hat den Typ seines Texels; der Prüfer sieht ihn nicht. Über einem Raster kennen die Namen des Pakets von [[ADR-0088]], die keine Operatoren aus [[20-expressions]] sind, nur die Bibliothek, und ob sie Texel-Operatoren sind ([[RASTER-31]]), sagt kein Satz. Kommt beim Rechnen ein Wert auf der GPU an einen von ihnen, der mit ihm rechnet, in diesem Kapitel oder in [[74-time]], hält das Modell darum an, wie über einem Raster, auch im GPU-Körper; `Some` rechnet nicht mit ihm, es hält ihn nur, und `or-else` gibt ihn wieder heraus:
-
-```fuga clean value=2x1x1[0.75;0.75]
-(let [q (generate (vox 2 1 1) (fn [p] 0.75))]
-  (generate (vox 2 1 1) (fn [p] (max (texel q (ivec3 p.px.x 0 0)) 0.5))))
-```
-
-```fuga clean value=gpu[0.5]
-(max (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 0.1)
-```
-
-Ebenso an `>=` und an `vec2`:
-
-```fuga clean value=gpu[true]
-(>= (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 0.5)
-```
-
-```fuga clean value=gpu[1.0]
-(let [w (vec2 (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 1.0)]
-  w.y)
-```
-
-Ebenso an `mix`, das rechnet wie `lerp` ([[LIB-29]]):
-
-```fuga clean value=gpu[0.75]
-(mix (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 1.0 0.5)
-```
-
-Als Gewicht von `mix` sieht der Prüfer auch ein Raster nicht; das Modell hält ebenso an:
-
-```fuga clean value=2x1x1[0.5;0.5]
-(mix 0.0 1.0 (generate (vox 2 1 1) (fn [p] 0.5)))
-```
-
-Ebenso am Wert von `sample`, auch er ein Wert auf der GPU:
-
-```fuga clean value=gpu[1.0] size=2x1
-(abs (sample (generate (rel 1.0) (fn [p] (- p.uv.x 1.5))) (vec2 0.5 0.5)))
-```
-
-```fuga clean value=gpu[0.5] size=2x1
-(max 0.0 (sample (generate (rel 1.0) (fn [p] p.uv.x)) (vec2 0.5 0.5)))
-```
-
 Aus der falschen Zahl folgt kein zweiter Fehler, auch wo nichts den Typ eines Arguments festlegt (`give_up` in [[54-types]]). Der Wert von `main` ist hier der `fn`, und das ist `E-FUNKTION-02` in Zeile 1 ([[FN-32]]); das folgt nicht aus dem Fehler.
 
 ```fuga finding=E-AUFRUF-01@2,E-FUNKTION-02@1
@@ -203,14 +146,7 @@ Ebenso, wo ein Argument falsch ist, was ein anderes auch wird ([[FN-09]]); dann 
   (vec2 true y))
 ```
 
-Auch wo der Prüfer den Typ eines Arguments erst kennt, wenn die Gebräuche eines Namens sich treffen ([[TYPE-02]]), hält das Modell über einem Raster an (`any_of`):
-
-```fuga clean value=2x1[1.0;1.0] size=2x1
-(let [f (fn [x] (abs x))]
-  (f (generate (rel 1.0) (fn [p] 1.0))))
-```
-
-Ist der Typ dann einer, den nur die Bibliothek kennt, prüft der Prüfer dort nicht weiter. Hier hält das Modell erst am Gerät an (Kasten `sources` in [[61-ports]]):
+Kennt der Prüfer den Typ eines Arguments erst, wenn die Gebräuche eines Namens sich treffen ([[TYPE-02]]), und ist er dann einer, den nur die Bibliothek kennt, prüft er dort nicht weiter (`any_of`). Hier hält das Modell erst am Gerät an (Kasten `sources` in [[61-ports]]):
 
 ```fuga clean open=sources
 (let [f (fn [x] (min (vec2 1.0 2.0) x))]
@@ -500,7 +436,7 @@ def zero_with_sign(value, x):
 
 ![[LIB-29]]
 
-Den Typ von `p` im Delegate von `generate` und den seiner Felder kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]). Kommt dort beim Rechnen an einem Namen, der mit einer Zahl oder einem Vektor rechnet, etwas anderes an, hält das Modell an:
+Der Parameter `p` im Delegate von `generate` ist keine Zahl und kein Vektor, und seine Felder sind Vektoren ([[RASTER-10]]):
 
 ```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (floor p)))
@@ -563,7 +499,7 @@ def eval_rgba(node, env, run):
 
 ![[LIB-31]]
 
-Wo der Prüfer an `vec2`, `vec3`, `ivec2` oder `ivec3` den Typ eines Arguments nicht kennt, zählt er nicht, ob die Komponenten reichen; passen beim Rechnen ihre Zahl oder ihre Art nicht, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]):
+Auch an den Feldern von `p` zählt der Prüfer, ob die Komponenten reichen:
 
 ```fuga finding=E-AUFRUF-01@1 size=2x1
 (generate (rel 1.0) (fn [p] (let [v (vec3 p.uv)] v.x)))
@@ -597,7 +533,7 @@ Wo der Prüfer an `vec2`, `vec3`, `ivec2` oder `ivec3` den Typ eines Arguments n
 
 ![[LIB-39]]
 
-Im Delegate von `generate` kennt der Prüfer den Typ von `p` nicht (Kasten `raster-signatures` in [[67-rasters]]). Kommt dort beim Rechnen an `dot`, `length`, `distance` oder `normalize` etwas an, das kein Vektor ist, hält das Modell an (`dot` in [[LIB-36]]):
+`dot`, `length`, `distance` und `normalize` nehmen Vektoren, eine Zahl und `p` selbst nicht:
 
 ```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (length (- p.uv.x 1.5))))
@@ -631,7 +567,7 @@ Es reicht, wenn eines der beiden Argumente kein Vektor ist, wie hier an `dot`:
 
 ![[LIB-45]]
 
-Den Typ eines Werts auf der GPU kennt der Prüfer nicht. Kommt einer an `or-else` an, wo eine `Option` stehen muss, hält das Modell beim Rechnen an (Kasten `raster-signatures` in [[67-rasters]]):
+Ein Wert auf der GPU ist keine `Option`:
 
 ```fuga finding=E-TYP-09@1
 (or-else (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) 0.5)

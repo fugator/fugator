@@ -10,7 +10,86 @@ decisions:
 
 > Ein reiner Name der Bibliothek außer `lerp` und `mix` wird an einem Aufruf über Raster geliftet, wenn er dort nur Texel-Typen nimmt und gibt.
 
-TODO
+Satz N4, die Antwort „A: Ja, Bildpunkt für Bildpunkt“ auf Karte K2 ([[ADR-0111]]). `lerp` und `mix` hebt [[IFACE-36]]. Geliftet wird wie ein eigener Texel-Operator ([[RASTER-30]], [[RASTER-31]]). `a` ist `[0.25 0.75]`:
+
+```fuga clean value=2x1[0.5;0.75] size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (max a 0.5))
+```
+
+```fuga clean value=2x1[false;true] size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (> a 0.5))
+```
+
+```fuga clean value=2x1[779189145;56370892] size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (hash a))
+```
+
+```fuga clean value=2x1[5.0;5.0] size=2x1
+(length (generate (rel 1.0) (fn [p] (vec2 3.0 4.0))))
+```
+
+Das Nachleuchten der Show in `projekt/lib/fx.fuga`, bei 1 × 1 mit `halt` 0.5, erst ein weißes Bild und danach schwarze; gezeigt ist das Rot:
+
+```fuga clean value=1x1[1.0],1x1[0.5],1x1[0.25] size=1x1 ticks=3
+(defop nachleuchten [(src (Texture Color)) (halt Float)] -> (Texture Color)
+  (let [x (max src (* halt (prev x (fill (size-of src) (rgb 0 0 0)))))] x))
+(let [t (+ (prev t 0) 1)
+      bild (nachleuchten (fill (rel 1.0) (if (= t 1) (rgb 1.0 1.0 1.0) (rgb 0.0 0.0 0.0))) 0.5)]
+  bild.r)
+```
+
+Mit `halt` 0.9 zeigt sich, dass das Bild in 16 Bit liegt ([[RASTER-51]]):
+
+```fuga clean value=1x1[1.0],1x1[0.89990234375],1x1[0.81005859375],1x1[0.72900390625] size=1x1 ticks=4
+(defop nachleuchten [(src (Texture Color)) (halt Float)] -> (Texture Color)
+  (let [x (max src (* halt (prev x (fill (size-of src) (rgb 0 0 0)))))] x))
+(let [t (+ (prev t 0) 1)
+      bild (nachleuchten (fill (rel 1.0) (if (= t 1) (rgb 1.0 1.0 1.0) (rgb 0.0 0.0 0.0))) 0.9)]
+  bild.r)
+```
+
+Ein Wert auf der GPU mit null Dimensionen ist auch ein Raster, wie an der Belichtung in `32-scopes`, und auch der Wert einer Angabe darf eines sein:
+
+```fuga clean value=gpu[0.36000001430511475] size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (/ 0.18 (max (mean a :else 0.0) 0.001)))
+```
+
+```fuga clean value=2x1[0.2107616662979126;0.8596850037574768] size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.px.x))]
+  (random 3 :seed a))
+```
+
+Zwei Raster brauchen dieselbe Größe ([[RASTER-22]]), und die Typen sind die eines Aufrufs an einem Texel:
+
+```fuga finding=E-GROESSE-01@1 size=2x1
+(max (generate (rel 1.0) (fn [p] 1.0)) (generate (rel 0.5) (fn [p] 1.0)))
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (sqrt (> a 0.5)))
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (length a))
+```
+
+Gemeint ist der Aufruf, nicht der Name: `hash` nimmt auch einen `String`, aber neben einem String wird nicht geliftet, und was etwas anderes gibt als einen Texel-Typ, wird es nie:
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (random "a" :seed (floor-int a)))
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (seconds a))
+```
 
 ## Modell
 

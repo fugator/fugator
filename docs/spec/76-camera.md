@@ -165,7 +165,7 @@ def named_call(head, node, t, positional, required, optional):
 
 ![[CAM-04]]
 
-Den Typ eines Rasters sieht der Prüfer an `camera` nicht. Kommt dort eines an, hält das Modell beim Rechnen an, wie bei einem Record, den das Programm baut (Kasten `raster-signatures` in [[67-rasters]]):
+`camera` baut einen Record und wird nicht geliftet: Ein Raster ist an keinem seiner Felder ein Wert des Felds, auch auf der GPU nicht ([[GPU-73]]):
 
 ```fuga finding=E-TYP-09@2
 (let [c (camera :eye (vec3 0.0 0.0 8.0) :target (vec3 0.0 0.0 0.0) :up (vec3 0.0 1.0 0.0)

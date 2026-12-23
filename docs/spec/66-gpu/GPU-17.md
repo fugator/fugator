@@ -17,4 +17,9 @@ Satz N3 zu F2, Karte 2 „A: Alles, was nicht verboten ist“ ([[ADR-0058]]). Ei
 (generate (rel 1.0) (fn [p] (let [x (* p.uv.x 2.0)] (if (< x 1.0) x 1.0))))
 ```
 
-Im Dokument ergibt ein Enum mit Payload unter F2 `[0.25 0.0]`; ein Raster aus Fällen eines Enums kennt das Modell nicht (Kasten `raster-signatures` in [[67-rasters]]).
+Ebenso ein Enum mit Payload, solange es kein Texel wird ([[RASTER-78]]):
+
+```fuga clean value=2x1[0.25;0.0] size=2x1
+(defenum Wert (Zahl Float) (Leer))
+(generate (rel 1.0) (fn [p] (match (if (< p.uv.x 0.5) (Zahl p.uv.x) (Leer)) ((Zahl z) z) ((Leer) 0.0))))
+```

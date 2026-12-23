@@ -6,7 +6,7 @@ status: decided
 source: "E9 Regel 7"
 decisions:
   - "[[ADR-0058]]"
-implementation: "`Method.at` in [[59-interfaces]]: welche Instanz ein Raster nimmt, sagen die Typen der Raster; dort hält das Modell an (Kasten `raster-signatures` in [[67-rasters]])."
+implementation: "`call_method` und `Method.at` in [[59-interfaces]]."
 ---
 # RASTER-32 Direkt passende Typen gehen vor
 
@@ -28,7 +28,7 @@ Vor [[ADR-0063]] stand hier dieses Beispiel und hielt an `library`. Typen an den
 (hell 1.0)
 ```
 
-Den Typ `(Texture Float)` kennt das Modell nicht; es hält an `library`:
+Mit einer Instanz für `(Texture Float)` nimmt der Aufruf sie, und es ist ein `Float`, kein Raster:
 
 ```fuga clean value=2.0 size=2x1
 (definterface Hell [t] (hell [(x t)] -> Float))
@@ -37,7 +37,7 @@ Den Typ `(Texture Float)` kennt das Modell nicht; es hält an `library`:
 (hell (generate (rel 1.0) (fn [p] 1.0)))
 ```
 
-Welche Instanz ein Raster nimmt, sagen die Typen der Raster, die der Prüfer nicht kennt; mit nur einer Instanz für `Float` hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]):
+Gibt es nur eine für `Float`, wird geliftet ([[IFACE-36]]):
 
 ```fuga clean value=2x1[1.0;1.0] size=2x1
 (definterface Hell [t] (hell [(x t)] -> Float))

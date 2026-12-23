@@ -102,7 +102,7 @@ Eine Zahl, eine Farbe oder ein Fall ist kein Raster:
   s)
 ```
 
-Wo der Prüfer nicht sieht, dass in der Zelle kein Raster liegt, etwa bei einer Liste, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]); ein Raster in einer Liste geht:
+Liegt in der Zelle eine Liste ohne Raster, ist es derselbe Fehler; ein Raster in einer Liste geht:
 
 ```fuga finding=E-GROESSE-03@1
 (let [s (prev s (list 1.0) :resize :nearest)]

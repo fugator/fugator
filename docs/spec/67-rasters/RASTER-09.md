@@ -17,10 +17,11 @@ Der Satz aus E9 Regel 6, wörtlich ([[ADR-0058]], Z1.25). Der Delegate bekommt f
 (generate (rel 1.0) (fn [p] p.uv.x))
 ```
 
-Dass der Delegate rein ist, sagt [[RASTER-14]]. Ein Texel ist eine Zahl oder ein `Bool`, ein Wert auf der GPU gilt dabei als sein einer Texel ([[GPU-12]]). Ein Vektor als Texel ist ein Typ der Bibliothek, und das Modell hält an; ein Raster als Texel nimmt `generate` nicht, was dann gilt, sagen die Typen:
+Dass der Delegate rein ist, sagt [[RASTER-14]]. Was ein Texel sein darf, sagt [[RASTER-78]]; ein Wert auf der GPU gilt dabei als sein einer Texel ([[GPU-12]]). Ein Vektor ist einer, ein Raster nicht:
 
-```fuga clean size=2x1
-(generate (rel 1.0) (fn [p] p.uv))
+```pycon
+>>> print(show_value(run_ticks(read('(generate (rel 1.0) (fn [p] p.uv))'), 1, (2, 1))[0][0]))
+2x1[(0.25 0.5);(0.75 0.5)]
 ```
 
 ```fuga finding=E-TYP-09@2 size=2x1

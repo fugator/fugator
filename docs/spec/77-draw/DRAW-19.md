@@ -27,7 +27,7 @@ Satz N13a ([[ADR-0094]], P1). Sechs Eckpunkte sind zwei Dreiecke:
 (let [g (mesh [])] 1)
 ```
 
-Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]); wo er keine Liste ist, hält das Modell beim Rechnen an:
+Ein Wert auf der GPU ist keine Sammlung:
 
 ```fuga finding=E-TYP-07@1
 (mesh (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))

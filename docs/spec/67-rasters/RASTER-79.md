@@ -5,7 +5,7 @@ title: "Die Typen der Raster"
 status: decided
 decisions:
   - "[[ADR-0111]]"
-implementation: "`RASTERS` und `shape` in [[54-types]]; die drei Köpfe eines Typs liest `type_read` dort."
+implementation: "`RASTERS` und `shape` in [[54-types]]; geschriebene Typen liest `type_from` dort."
 ---
 # RASTER-79 Die Typen der Raster
 

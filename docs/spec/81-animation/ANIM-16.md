@@ -37,7 +37,7 @@ Satz N37 ([[ADR-0105]], F8), wie `fit-curve` ([[DRAW-73]]). Aus vielen Schlüsse
 (fit-anim (list 1.0 2.0) :tolerance 0.1)
 ```
 
-Einen Wert auf der GPU als `:tolerance` sieht der Prüfer nicht; das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]):
+Ein Wert auf der GPU als `:tolerance` ist auf oberster Ebene kein Wert der CPU ([[GPU-73]]):
 
 ```fuga finding=E-TYP-09@3
 (defrecord Wert (t Duration) (v Float))

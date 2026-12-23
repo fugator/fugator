@@ -25,7 +25,7 @@ Satz N29 zu P10 ([[ADR-0088]]), für jeden Typ mit einer Instanz von `Lerp` ([[F
   v.y)
 ```
 
-Über einem Raster kennt `mix` nur die Bibliothek:
+Über Rastern mischt `mix` wie `lerp` Texel für Texel ([[IFACE-36]]):
 
 ```fuga clean value=2x1[0.5;0.5] size=2x1
 (mix (generate (rel 1.0) (fn [p] 0.0)) (generate (rel 1.0) (fn [p] 1.0)) 0.5)

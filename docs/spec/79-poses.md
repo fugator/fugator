@@ -103,7 +103,7 @@ Eine Drehung ist eine `Quat` der Länge 1. Eine andere rechnen `place`, `compose
 
 ![[POSE-13]]
 
-Im Delegate von `generate` kennt der Prüfer den Typ von `p` und seiner Felder nicht (Kasten `raster-signatures` in [[67-rasters]]). Kommt dort beim Rechnen an einem Namen dieses Kapitels etwas anderes an, als er nimmt, auch als Feld einer Pose oder einer Kamera, hält das Modell an, wie bei den Namen der Vektoren ([[73-library]]):
+Im Delegate von `generate` ist `p` keine Pose und keine Kamera, und seine Felder sind Vektoren aus zwei oder drei Zahlen ([[RASTER-10]], [[RASTER-11]]):
 
 ```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (let [q (place (pose) p.uv.x)] q.x)))

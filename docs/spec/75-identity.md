@@ -97,10 +97,7 @@ MASK = 2**WORD - 1
 
 ![[RAND-06]]
 
-Ein Raster an `hash`, `random`, `id-of` oder `new-id` sieht der Prüfer und hält an (`library_types` in [[73-library]]). Einen Wert auf der GPU, etwa den von `texel` oder `sample`, sieht er nicht ([[66-gpu]]). Kommt einer beim Rechnen an, rechnet das Modell ihn nicht als seinen Texel, auch nicht in einem GPU-Körper, in dem `hash` und `random` gehen ([[ADR-0092]]), und hält an (Kasten `raster-signatures` in [[67-rasters]]):
-
-```python
-```
+`hash`, `hash-float`, `random`, `random2` und `random3` rechnen über einem Raster Texel für Texel ([[LIB-59]]), im GPU-Körper und auf oberster Ebene. Ob `id-of` und `new-id` einen Wert auf der GPU nehmen, sagt kein Text; dort hält das Modell an ([[NR-13]]):
 
 ```fuga clean value=2x1x1[56370892;56370892]
 (let [q (generate (vox 2 1 1) (fn [p] 0.75))]
@@ -119,7 +116,7 @@ Ein Raster an `hash`, `random`, `id-of` oder `new-id` sieht der Prüfer und häl
 (new-id (sample (generate (vox 2 1 1) (fn [p] 0.5)) (vec3 0.5 0.5 0.5)))
 ```
 
-Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]); `p` hat keine Wörter, und das Modell hält beim Rechnen an:
+Der Parameter `p` im Delegate von `generate` hat keine Wörter:
 
 ```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (hash-float p)))

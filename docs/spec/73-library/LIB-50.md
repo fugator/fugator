@@ -24,7 +24,7 @@ Satz N50 zu P15 ([[ADR-0088]]).
 (take [1 2 3] 0)
 ```
 
-Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+Ein Wert auf der GPU ist auf oberster Ebene kein Wert der CPU ([[GPU-73]]):
 
 ```fuga finding=E-TYP-09@1
 (take [1 2 3] (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))

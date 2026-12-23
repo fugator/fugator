@@ -5,7 +5,7 @@ title: "Eine Typvariable allein steht für das ganze Raster"
 status: decided
 decisions:
   - "[[ADR-0111]]"
-implementation: "`only_beside_texels` und `lifted_call` in [[54-types]]; an der Signatur entscheidet [[RASTER-31]]."
+implementation: "`texel_operator` in [[54-types]]: Eine Typvariable ist kein Texel-Typ."
 ---
 # RASTER-87 Eine Typvariable allein steht für das ganze Raster
 

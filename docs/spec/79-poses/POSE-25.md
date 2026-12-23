@@ -139,7 +139,7 @@ Ob zwei Posen mit `=` zu vergleichen sind, sagt die Bibliothek, nicht der Prüfe
 (= (pose) (pose))
 ```
 
-Ein Raster als Wert eines Felds hält das Modell wie bei einem eigenen an, am Kasten `raster-signatures` in [[67-rasters]]:
+Ein Raster ist kein Wert eines Felds vom Typ `Float`, wie bei einem eigenen Record ([[RASTER-79]]):
 
 ```fuga finding=E-TYP-09@1 size=2x2
 (let [q (Quat :w (generate (rel 1.0) (fn [p] 1.0)) :x 0.0 :y 0.0 :z 0.0)] q)

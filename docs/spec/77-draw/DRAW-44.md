@@ -38,7 +38,7 @@ Mit `:replace` hat `nr` den Wert in jedem Texel, dessen Mitte das Dreieck deckt;
 '2x2[7;0|0;0]'
 ```
 
-Zeigt der Text nicht, mit welcher Art `draw` mischt, weiß der Prüfer nicht, ob es ein Fehler ist, und hält an:
+Steht erst im Lauf fest, mit welcher Art `draw` mischt, sagt kein Text, ob es ein Fehler ist, und das Modell hält an ([[NR-151]]):
 
 ```fuga clean open=NR-151 size=2x2
 (defrecord Treffer (da Bool))

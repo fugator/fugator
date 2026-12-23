@@ -58,14 +58,14 @@ Ebenso ein Record, der nur `color` hat, in das Ziel eines `draw` mit `:depth tru
 
 `draw-strokes` hat `:into` wie `draw` ([[DRAW-54]]); dort gilt dasselbe.
 
-Aus einer Zelle sieht der Prüfer das Ziel nicht ([[DRAW-92]], [[DRAW-93]]); wo der Wert dann nicht passt, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]):
+Ebenso, wo das Ziel aus einer Zelle kommt ([[DRAW-92]], [[DRAW-93]]):
 
 ```fuga finding=E-ZEICHNEN-08@2 size=2x2
 (let [z (prev z (generate (rel 1.0) (fn [p] 0.5)))]
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
 ```
 
-Auch wo erst der Lauf sagt, ob ein `draw` im Ziel `:depth true` hat, sieht er es nicht:
+Wo erst der Lauf sagt, ob ein `draw` `:depth true` hat, sagt kein Text, welche Felder das Ziel hat, und das Modell hält an ([[NR-150]]):
 
 ```fuga clean open=NR-150 size=2x2
 (let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])

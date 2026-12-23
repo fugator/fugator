@@ -1315,6 +1315,25 @@ def no_texel(typ, t, also=(), met=()):
     return next((found for k in kinds for part in k or () for found in [no_texel(part, t, also, (*met, typ.name))] if found is not None), None)
 
 
+def texel_variables(typ, sig):
+    """The type variables that stand behind Texture, Volume or GpuValue in this type of a signature."""
+    typ = resolved(typ)
+    behind = variables_in(typ.args[0], sig) if shape(typ) else set()
+    return behind.union(*(texel_variables(part, sig) for part in typ.args))
+
+
+def texel_variables_of(sig):
+    return set().union(*(texel_variables(typ, sig) for typ in [*sig.positional, *(typ for typ, value in sig.named.values()), sig.result]))
+
+
+def no_texel_at(typ, node, t):
+    """no_texel for the type of what stands at this node: In the body of a defop, a type variable its signature puts behind
+    Texture, Volume or GpuValue stands for a texel type (RASTER-88)."""
+    part = no_texel(typ, t)
+    inside = part is not None and any(lies_in(node.path, place) and part.name in texel_variables_of(sig) for place, sig in t.signatures.items())
+    return None if inside else part
+
+
 POOL_KINDS = []           # functions(node, typing) -> does the pool there lie on the GPU, None where they do not know it (chapter 64)
 
 

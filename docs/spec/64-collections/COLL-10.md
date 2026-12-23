@@ -26,7 +26,7 @@ Eine Zahl unter null zählt wie null ([[COLL-11]]). `n` ist eine ganze Zahl; was
 (range 2.5)
 ```
 
-Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+Der Parameter `p` im Delegate von `generate` hat die Felder aus [[RASTER-10]] und ist kein `Int`:
 
 ```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (range p :max 4)))

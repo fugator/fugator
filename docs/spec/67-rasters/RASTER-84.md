@@ -5,7 +5,7 @@ title: "Der Typ eines Aggregats über ein Raster"
 status: decided
 decisions:
   - "[[ADR-0111]]"
-implementation: "`type_aggregate` in [[64-collections]] nimmt das Element einer Liste und den Texel eines Rasters an derselben Stelle."
+implementation: "`type_operation` in [[64-collections]] nimmt das Element einer Liste und den Texel eines Rasters an derselben Stelle."
 ---
 # RASTER-84 Der Typ eines Aggregats über ein Raster
 

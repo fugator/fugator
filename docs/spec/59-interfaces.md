@@ -301,11 +301,11 @@ def only_beside_texels(args, values, node, t):
     """A call is lifted only where it takes and gives texel types alone (RASTER-31): a raster beside a value of another
     type is E-TYP-09."""
     def check():
-        other = [part for part in (no_texel(texel_view(got, t), t) for got in values) if part is not None]
+        other = [part for part in (no_texel_at(texel_view(got, t), node, t) for got in values) if part is not None]
         for got, a in zip(args, [a for a in node.items[1:] if not is_keyword(a)]):
             if other and shape(got):
                 t.report('E-TYP-09', a.line, f'{node.items[0].text} wird mit {show_type(other[0])} nicht geliftet und nimmt dort kein Raster, ist {show_type(got)}')
-    t.soon(check, lambda: all(shape(got) is not None for got in args) and not any(isinstance(texel_view(got, t), Var) and not texel_view(got, t).number for got in values))
+    t.soon(check, lambda: all(shape(got) is not None for got in args) and all(shape(texel_view(got, t)) is not None for got in values))
 
 
 def declare_where(t):

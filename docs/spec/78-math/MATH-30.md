@@ -48,7 +48,7 @@ Ein Raster ohne Ort gibt es nicht: `:scale` ist kein Parameter ([[DEFOP-34]]). 2
 (noise2 (vec2 0.5 0.5) :scale 2.0)
 ```
 
-Über einem Raster kennt nur die Bibliothek, was herauskommt, wie bei den anderen Namen des Kapitels; das Modell hält dort an, auch in einem `fn`, den niemand ruft, und auch, wo das Raster hinter `:seed` steht:
+Über einem Raster rauscht jeder Texel für sich ([[LIB-59]]), auch wo das Raster hinter `:seed` steht:
 
 ```fuga clean value=1
 (let [f (fn [] (noise2 (generate (vox 2 1 1) (fn [p] (vec2 0.5 0.5)))))]

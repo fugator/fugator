@@ -30,7 +30,7 @@ Beide Seiten werden gerechnet, auch wo keiner ihrer Texel genommen wird: Hier ha
   (select c (generate (rel 0.5) (fn [p] 1.0)) (+ (generate (rel k) (fn [p] 1.0)) (generate (rel 0.5) (fn [p] 1.0)))))
 ```
 
-Ohne ein Raster wählt `select` nichts aus; was es dann tut, sagen die Typen:
+Ohne ein Raster wählt `select` einen der beiden Werte ([[RASTER-85]]):
 
 ```fuga clean value=1.0
 (select true 1.0 2.0)

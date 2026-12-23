@@ -226,7 +226,7 @@ def in_branch(node, pair, value, env, run):
 
 ## Typen
 
-Das erste Argument hat den Typ des Enums, dessen Fälle die Muster nennen; die Zweige bekommen ihren Typ gemeinsam wie bei `match` ([[TYPE-04]]), und dieser Typ braucht eine Instanz von `Lerp` ([[FADE-20]]). Die Instanz für `Float` hat die Bibliothek ([[FADE-19]]); für einen Typparameter eines `defop` fragt der Prüfer, was `:where` verlangt ([[IFACE-03]]). Über einem Raster kennt `lerp` nur die Bibliothek (NM, Kasten `library`).
+Das erste Argument hat den Typ des Enums, dessen Fälle die Muster nennen; die Zweige bekommen ihren Typ gemeinsam wie bei `match` ([[TYPE-04]]), und dieser Typ braucht eine Instanz von `Lerp` ([[FADE-20]]). Die Instanz für `Float` hat die Bibliothek ([[FADE-19]]); für einen Typparameter eines `defop` fragt der Prüfer, was `:where` verlangt ([[IFACE-03]]). Über Rastern genügt die Instanz ihres Texel-Typs ([[FADE-52]]).
 
 ```python
 @typer('xfade')
@@ -248,7 +248,7 @@ def type_xfade(node, t):
     return no_function(result, node, t)
 ```
 
-Steht in einem Zweig ein Raster neben einem Wert, dessen Typ der Prüfer dazu nicht sieht, hält das Modell an, wie bei den Zweigen eines `if` (Kasten `raster-signatures` in [[67-rasters]]):
+Ein Raster in einem Zweig neben einem Wert der CPU im anderen sind zwei Typen, wie in den Zweigen eines `if` ([[RASTER-80]]):
 
 ```fuga finding=E-TYP-09@2
 (defenum Look (Hell) (Dunkel))
@@ -774,4 +774,4 @@ Das Modell hält auch an, wo kein Hinweis an der Funktion hängt; hier stehen ei
 > [!missing] show-engine
 > Was W9 an NK gibt: Gewichte, die ein Enum-Control im Übergang liefert, die Schreibweise der Lesart als einfacher Wert, Wirkungen in zwei Zweigen, die zugleich laufen, das Gewicht im Zweig lesbar, die Schwelle für kleine Gewichte und die Spur einer Timeline auf Gewichten ([[FADE-07]], [[FADE-39]]). Dazu, was die Show mit `Send` an einen Eingang mit `:from` schickt ([[72-sources]]). Dort hält das Modell an.
 
-Was nach [[ADR-0070]] nicht in dieses Paket gehört, hält wie vorher an seinem Kasten: `Lerp` für Records (für Vektoren und `Color` rechnet es seit [[ADR-0088]], [[LIB-40]]), `derive Lerp`, der Verlauf des Gewichts, `xfade` über Raster und `:phase` an der Bibliothek (Kasten `library` in [[20-expressions]]), derselbe Operator mit Zustand in zwei Zweigen an `instances` ([[DEFOP-04]]), ein Fall ohne Zweig an `holes` ([[58-match]]) und ein `prev` über `tick-dt` an `time-values` ([[60-islands]]); `tick-dt` selbst ist seit [[ADR-0088]] eine `Duration` ([[TIME-04]]). Das Modell rechnet außerdem jede Bindung eines `let`, auch was vor einem `xfade` steht und nur ein Zweig liest, der nicht läuft; kern 7 Nr. 13 sagt dagegen: „Gerechnet wird nur, was in diesem Tick gebraucht wird“. Diese Lücke hat das Modell schon vor diesem Kapitel.
+Was nach [[ADR-0070]] nicht in dieses Paket gehört, hält wie vorher an seinem Kasten: `Lerp` für Records (für Vektoren und `Color` rechnet es seit [[ADR-0088]], [[LIB-40]]), `derive Lerp`, der Verlauf des Gewichts und `:phase` an der Bibliothek (Kasten `library` in [[20-expressions]]), derselbe Operator mit Zustand in zwei Zweigen an `instances` ([[DEFOP-04]]), ein Fall ohne Zweig an `holes` ([[58-match]]) und ein `prev` über `tick-dt` an `time-values` ([[60-islands]]); `tick-dt` selbst ist seit [[ADR-0088]] eine `Duration` ([[TIME-04]]). Das Modell rechnet außerdem jede Bindung eines `let`, auch was vor einem `xfade` steht und nur ein Zweig liest, der nicht läuft; kern 7 Nr. 13 sagt dagegen: „Gerechnet wird nur, was in diesem Tick gebraucht wird“. Diese Lücke hat das Modell schon vor diesem Kapitel.

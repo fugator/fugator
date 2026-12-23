@@ -47,7 +47,7 @@ Was `(Some k)` hält, liest ein `match`:
 (match (anim-at (anim (list (Wert :t (seconds 0) :v 1.0))) (seconds 2)) ((Some k) k.v) (_ 0.0))
 ```
 
-Im Delegate von `generate` kennt der Prüfer den Typ von `p` nicht, und einen Wert auf der GPU sieht er nicht; ist eines davon keine Animation oder keine `Duration`, hält das Modell beim Rechnen an, wie bei den Posen ([[79-poses]]):
+Der Parameter `p` im Delegate von `generate` ist keine Animation und ein `Float` auf der GPU keine `Duration`:
 
 ```fuga finding=E-TYP-09@1 size=2x1
 (generate (rel 1.0) (fn [p] (match (anim-at p (seconds 1)) ((Some k) 1.0) (_ 0.0))))

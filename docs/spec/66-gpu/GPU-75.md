@@ -42,7 +42,12 @@ Sonst steht er am `generate`, am `fill` oder am `pool`:
 (count (pool Reihe :capacity 4))
 ```
 
-Auch der Typ, den ein Lauf bekommt, muss passen:
+```fuga finding=E-TYP-09@2
+(defenum Marke (Mit Id) (Ohne))
+(count (pool Marke :capacity 4))
+```
+
+Ein Record zählt mit allen seinen Feldern:
 
 ```fuga finding=E-TYP-09@2 size=2x1
 (defrecord Marke (wann Duration))
@@ -70,26 +75,12 @@ Aus Texel-Typen geht beides:
 ## Modell
 
 ```python
-def texel_variables(typ, sig):
-    """The type variables that stand behind Texture, Volume or GpuValue in this type of a signature."""
-    typ = resolved(typ)
-    behind = variables_in(typ.args[0], sig) if shape(typ) else set()
-    return behind.union(*(texel_variables(part, sig) for part in typ.args))
-
-
-def texel_variables_of(sig):
-    return set().union(*(texel_variables(typ, sig) for typ in [*sig.positional, *(typ for typ, value in sig.named.values()), sig.result]))
-
-
 def only_texels(typ, node, t):
-    """What stands as the texels of a raster at this node is a texel type, or a type variable the signature of its defop puts
-    behind Texture, Volume or GpuValue (RASTER-88). Where the delegate of a generate makes its value there, or gives a
-    String or a list, GPU-29, GPU-41 and GPU-74 name the code (RASTER-82)."""
+    """What stands as the texels of a raster at this node is a texel type. Where the delegate of a generate gives a String or
+    a list, GPU-29 and GPU-41 name the code."""
     whole = seen(typ, t)
-    part = no_texel(whole, t)
+    part = no_texel_at(whole, node, t)
     if part is None or node.items[0].text == 'generate' and whole.name in ('String', 'List'):
-        return
-    if any(lies_in(node.path, place) and part.name in texel_variables_of(sig) for place, sig in t.signatures.items()):
         return
     t.report('E-TYP-09', node.line, f'ein Texel hat einen Texel-Typ, nicht {show_type(part)}')
 

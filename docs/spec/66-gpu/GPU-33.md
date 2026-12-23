@@ -7,7 +7,7 @@ diagnostic: E-GPU-08
 decisions:
   - "[[ADR-0058]]"
   - "[[ADR-0080]]"
-implementation: "`id_on_the_gpu` in GPU-33 liest den Typ des Pools ([[54-types]]); an `Id` selbst im Pool auf der GPU und an `Unit`, auch in einem Feld, hält es an (Kasten `texel-types` in [[64-collections]])."
+implementation: "`id_on_the_gpu` in GPU-33 liest den Typ des Pools ([[54-types]]); ein `Id` selbst und `Unit` meldet dort [[GPU-75]]."
 ---
 # GPU-33 Feld vom Typ Id im Element eines GPU-Pools
 
@@ -15,12 +15,11 @@ implementation: "`id_on_the_gpu` in GPU-33 liest den Typ des Pools ([[54-types]]
 
 Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Feld vom Typ `Id` im Element eines GPU-Pools“, mit der Quelle kern 9.2. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
-Zeile 8 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-08`; der Ausweg ist `:domain :cpu` (F57). `(pool Teilchen :capacity 1000)` mit `(defrecord Teilchen (id Id) (pos Vec2))`. Das Modell meldet den Fehler an der Stelle, die den Pool anlegt; ein Element mit einem Feld vom Typ `Vec2` ([[LIB-30]]) kennt es in einem Pool auf der GPU nicht und hält daneben an `texel-types` an ([[64-collections]]):
+Zeile 8 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-08`; der Ausweg ist `:domain :cpu` (F57). `(pool Teilchen :capacity 1000)` mit `(defrecord Teilchen (id Id) (pos Vec2))`. Das Modell meldet den Fehler an der Stelle, die den Pool anlegt:
 
-```pycon
->>> facts = gather(read('(defrecord Teilchen (id Id) (pos Vec2))\n(pool Teilchen :capacity 1000)'))
->>> [(f.code, f.line) for f in RULES['GPU-33'](facts)], facts.undetermined
-([('E-GPU-08', 2)], ['texel-types: ein Pool aus Teilchen in Zeile 2: Vec2'])
+```fuga finding=E-GPU-08@2
+(defrecord Teilchen (id Id) (pos Vec2))
+(pool Teilchen :capacity 1000)
 ```
 
 Ebenso mit einem `Float` statt `Vec2`:
@@ -45,13 +44,13 @@ Ebenso, wo das Feld in einem Record steht, der selbst Feld des Elements ist:
 (count (pool Teilchen :capacity 4))
 ```
 
-Ein Pool auf der GPU, dessen Element selbst ein `Id` ist, trägt keinen Texel-Typ ([[COLL-15]]); welchen Code das hat, sagt kein Text, und das Modell hält an (Kasten `texel-types` in [[64-collections]]):
+Ein Pool auf der GPU, dessen Element selbst ein `Id` ist, trägt keinen Texel-Typ ([[COLL-15]], [[RASTER-78]]); das ist `E-TYP-09` ([[GPU-75]]):
 
 ```fuga finding=E-TYP-09@1
 (count (pool Id :capacity 4))
 ```
 
-Ebenso `Unit`, das im Pool auf der CPU stehen darf wie in jedem Typ ([[EFFECT-04]]): Nach [[RASTER-31]] ist es kein Texel-Typ, denn es ist weder eine Zahl noch ein Enum; welchen Code das im Pool auf der GPU hat, sagt kein Text:
+Ebenso `Unit`, das im Pool auf der CPU stehen darf ([[EFFECT-04]], [[COLL-73]]):
 
 ```fuga finding=E-TYP-09@1
 (count (pool Unit :capacity 2))

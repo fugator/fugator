@@ -47,14 +47,20 @@ Bei der falschen Zahl bleibt es bei diesem einen Fehler, auch wo nichts den Typ 
 (over [])
 ```
 
-Ein Raster aus Farben kennt das Modell nicht, denn ein Texel ist dort eine Zahl oder ein `Bool` ([[RASTER-09]]); über einem Raster hält es an (Kasten `texel-types` in [[64-collections]]):
+Über Rastern rechnet es jeden Texel ([[LIB-59]]):
+
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(let [unten (fill (rel 1.0) (rgb 0.0 0.0 1.0))
+      c (over unten (rgba 1.0 0.0 0.0 0.5))]
+  c.b)
+```
+
+Auch dort sind beide Argumente Farben oder Raster aus Farben:
 
 ```fuga finding=E-TYP-09@2 size=2x1
 (let [a (generate (rel 1.0) (fn [p] p.uv.x))]
   (over a (rgb 0.0 0.0 1.0)))
 ```
-
-Kommt beim Rechnen etwas an, das keine Farbe ist, hält das Modell an:
 
 ```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (over p (rgb 0.0 0.0 1.0))))

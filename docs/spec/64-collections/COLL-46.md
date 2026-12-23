@@ -45,7 +45,7 @@ Bekommt ein Aggregat eine Zahl statt einer Sammlung, ist das `E-TYP-07` ([[COLL-
 
 ## Modell
 
-Ein Delegate ist für den Prüfer ein `fn` nach der Sammlung; ebenso jedes andere Argument nach der Sammlung, dessen Typ eine Funktion ist, etwa ein Name, an den ein `let` einen `fn` bindet ([[54-types]], `delegate_by_type` in [[64-collections]]). Ein Raster ist keine Sammlung (kern 5.1), aber ein Aggregat nimmt es ([[RASTER-54]]). Ob ein Aggregat eine Sammlung oder ein Raster bekommt, zeigt der Text oder der Typ; wo keines es zeigt, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]).
+Ein Delegate ist für den Prüfer ein `fn` nach der Sammlung; ebenso jedes andere Argument nach der Sammlung, dessen Typ eine Funktion ist, etwa ein Name, an den ein `let` einen `fn` bindet ([[54-types]], `delegate_by_type` in [[64-collections]]). Ein Raster ist keine Sammlung (kern 5.1), aber ein Aggregat nimmt es ([[RASTER-54]]). Ob ein Aggregat eine Sammlung oder ein Raster bekommt, sagt der Typ.
 
 ```python
 def with_delegate(node):

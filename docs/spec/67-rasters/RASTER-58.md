@@ -33,15 +33,13 @@ Kleiner wird es ebenso: Die eine Mitte von 1 × 1 liest bei 0.5, genau zwischen 
 2x1[1.0;1.0]
 ```
 
-Ein Raster aus `Color`, wie `draw` es gibt ([[DRAW-37]]), rechnet das Modell nicht um, denn einen Texel daraus zu lesen kennt es nicht ([[RASTER-50]]). Hier hat es zwei Texel aus `rgb`, und der Halt nennt den ersten:
+Ein Raster aus `Color` mischt je Kanal ([[LIB-40]]):
 
 ```pycon
 >>> rot = run_ticks(read('(rgb 1.0 0.0 0.0)'), 1)[0][0]
 >>> blau = run_ticks(read('(rgb 0.0 0.0 1.0)'), 1)[0][0]
->>> resized(Raster((2, 1), (rot, blau)), (4, 1))
-Traceback (most recent call last):
-    ...
-NotModelled: raster-signatures: eine Zelle, deren Größe sich ändert, liest ein Raster aus (1.0 0.0 0.0 1.0)
+>>> print(resized(Raster((2, 1), (rot, blau)), (4, 1)))
+4x1[(1.0 0.0 0.0 1.0);(0.75 0.0 0.25 1.0);(0.25 0.0 0.75 1.0);(0.0 0.0 1.0 1.0)]
 ```
 
 Im Modell hat ein Lauf eine Bezugsgröße; eine andere Größe entsteht hier, weil `k` von 0.5 auf 1.0 wechselt. Damit ändert sich die Größe des Rasters in der Zelle nicht ([[RASTER-76]]), und `+` scheitert an zwei Größen ([[RASTER-24]]):

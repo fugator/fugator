@@ -29,7 +29,7 @@ Zusammen in einem Texel-Operator ist das `E-GROESSE-01` ([[RASTER-26]]):
   (+ t v))
 ```
 
-Eine Größe, die weder `(rel …)` noch `(vox …)` ist, nimmt `generate` nicht; was dann gilt, sagen die Typen:
+Eine Größe, die weder `(rel …)` noch `(vox …)` ist, nimmt `generate` nicht ([[RASTER-82]]):
 
 ```fuga finding=E-TYP-09@1
 (generate 3 (fn [p] 1.0))

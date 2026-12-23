@@ -41,7 +41,7 @@ Satz N56, die Antwort A auf Karte 4 ([[ADR-0088]]). Ein Fall eines anderen Typs 
 (is (Some 1) Some)
 ```
 
-Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+Ein Wert auf der GPU ist keine `Option`, und das Muster passt nicht zu ihm:
 
 ```fuga finding=E-MUSTER-02@1
 (is (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) None)

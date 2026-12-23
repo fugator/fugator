@@ -12,7 +12,7 @@ implementation: "members in [[48-for-each]] kennt kein Raster; was ein Aggregat 
 
 > Eine Textur ist ein Wert auf einem Raster, keine Sammlung.
 
-Der Satz aus E9, wörtlich ([[ADR-0058]], Z1.15). In den Beispielen dieses Kapitels ist `a` das Raster `[1.0 2.0 | 3.0 4.0]` aus dem Dokument des Pakets, bei der Bezugsgröße 2 × 2 so gerechnet: `(+ (* 2.0 p.uv.x) (- (* 4.0 p.uv.y) 0.5))` ([[RASTER-11]]). Über ein Raster läuft keine Rechnung, die eine Sammlung braucht. Das Dokument sagt dazu „passt nicht“; welcher Fehler das ist, sagen die Typen, und das Modell hält an wie bei `(for-each [x 5] x)`:
+Der Satz aus E9, wörtlich ([[ADR-0058]], Z1.15). In den Beispielen dieses Kapitels ist `a` das Raster `[1.0 2.0 | 3.0 4.0]` aus dem Dokument des Pakets, bei der Bezugsgröße 2 × 2 so gerechnet: `(+ (* 2.0 p.uv.x) (- (* 4.0 p.uv.y) 0.5))` ([[RASTER-11]]). Über ein Raster läuft keine Rechnung, die eine Sammlung braucht. Es ist `E-TYP-07` wie bei `(for-each [x 5] x)`, denn ein Raster ist keine Sammlung:
 
 ```fuga finding=E-TYP-07@2 size=2x2
 (let [a (generate (rel 1.0) (fn [p] (+ (* 2.0 p.uv.x) (- (* 4.0 p.uv.y) 0.5))))]

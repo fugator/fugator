@@ -311,8 +311,6 @@ def matched(pattern, value):
         return []
     if is_name(pattern):
         return [value]
-    if not isinstance(value, Case):
-        not_modelled('raster-signatures', f'das Muster {text_of(pattern)} an {show_value(value)}')   # the checker saw to the type, but not of a raster
     if pattern.items[0].text != value.name:
         return None
     out = []

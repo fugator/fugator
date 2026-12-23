@@ -20,21 +20,37 @@ Der Satz aus E9 Regel 15, wörtlich ([[ADR-0058]], Z1.40). Ein Texel vom Typ `Fl
 (generate (rel 1.0) (fn [p] 0.1))
 ```
 
-`:format` und ein Raster aus `Color` ([[LIB-43]]) kennt das Modell nicht (Kasten `raster-signatures` in [[67-rasters]]):
+`:format` kennt das Modell nicht (Kasten `raster-signatures` in [[67-rasters]]):
 
 ```fuga clean open=raster-signatures size=2x1
 (generate (rel 1.0) (fn [p] 0.1) :format :r16f)
 ```
 
-```fuga clean size=2x1
-(generate (rel 1.0) (fn [p] (rgb 0.1 0.1 0.1)))
+Ein Raster aus `Color` ([[LIB-43]]) hält seine Kanäle in 16 Bit, ob es aus `generate`, aus `draw` ([[DRAW-37]]) oder aus einer Rechnung kommt (Folgerung Z1 in [[ADR-0111]]); im GPU-Körper selbst rechnet eine `Color` in 32 Bit:
+
+```fuga clean value=2x1[0.199951171875;0.199951171875] size=2x1
+(let [c (generate (rel 1.0) (fn [p] (rgb 0.1 0.2 0.3)))]
+  c.g)
 ```
 
-Dort baut `generate` das Raster aus `Color`. Ein Raster aus `Color`, wie `draw` es gibt ([[DRAW-37]]), hält das Modell, zeigt es und gibt es weiter; einen Texel daraus zu lesen kennt es nicht, wie die Angabe `implementation` dieser Regel sagt, und dort hält es an: bei `texel` ([[RASTER-42]]) und einem Aggregat ([[RASTER-33]]) wie bei einem Texel-Operator ([[DRAW-37]]):
-
-```fuga clean size=1x1
-(texel (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 0.1 0.0))) (ivec2 0 0))
+```fuga clean value=2x1[0.20000000298023224;0.20000000298023224] size=2x1
+(generate (rel 1.0) (fn [p] (let [c (rgb 0.1 0.2 0.3)] c.g)))
 ```
+
+Auch ein Feld eines Records und ein Raster mit null Dimensionen:
+
+```fuga clean value=2x1[0.0999755859375;0.0999755859375] size=2x1
+(defrecord Lage (farbe Color) (nr Int))
+(let [t (generate (rel 1.0) (fn [p] (Lage :farbe (rgb 0.1 0.2 0.3) :nr 1)))]
+  t.farbe.r)
+```
+
+```fuga clean value=gpu[0.037506103515625] size=1x1
+(let [c (texel (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 0.1 0.0))) (ivec2 0 0))]
+  c.g)
+```
+
+`sum` geht über Zahlen, nicht über Farben ([[RASTER-84]]):
 
 ```fuga finding=E-TYP-09@1 size=1x1
 (sum (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 0.1 0.0))))

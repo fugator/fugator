@@ -44,7 +44,7 @@ Liegen `a` und `b` gleich, kann das Ergebnis knapp neben ihnen liegen:
 (lerp 0.7 true 0.5)
 ```
 
-Über einem Raster kennt nur die Bibliothek `lerp` ([[FADE-20]]); dort hält das Modell an:
+Über Rastern mischt `lerp` Texel für Texel ([[IFACE-36]]):
 
 ```fuga clean value=2x1x1[0.5;0.5]
 (lerp (generate (vox 2 1 1) (fn [p] 1.0)) (generate (vox 2 1 1) (fn [p] 0.0)) 0.5)

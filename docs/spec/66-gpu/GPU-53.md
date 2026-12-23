@@ -20,10 +20,10 @@ Der Satz aus E10, wörtlich ([[ADR-0058]], Z1.52). Das Modell rechnet ohne Echtz
 
 ## Modell
 
-Ein `readback` hält in Zellen an seinem Ort, was `g` in den Ticks davor gab, je Tick eine, und seinen Startwert ([[GPU-59]]). Liest es einen Namen, als bloßen Namen oder über einen Feldpfad ([[LET-07]]), ist die erste Zelle die dieses Namens, wie bei `prev` ([[PREV-02]]), und hinter einem Feldpfad liest es aus ihr die Felder; sonst seine eigene. So rechnet ein `readback`, das über einen Feldpfad nach vorn blickt, ihn nicht dort, wo es steht. Einen Record, dessen Feld einen Raster hält, kennt das Modell noch nicht (Kasten `raster-signatures` in [[67-rasters]]); solange zeigt kein Beispiel, dass `readback` aus der Zelle die Felder liest, denn ein Wert der CPU hält beim Zurücklesen am selben Kasten, der Record wie sein Feld ([[GPU-51]]):
+Ein `readback` hält in Zellen an seinem Ort, was `g` in den Ticks davor gab, je Tick eine, und seinen Startwert ([[GPU-59]]). Liest es einen Namen, als bloßen Namen oder über einen Feldpfad ([[LET-07]]), ist die erste Zelle die dieses Namens, wie bei `prev` ([[PREV-02]]), und hinter einem Feldpfad liest es aus ihr die Felder; sonst seine eigene. So rechnet ein `readback`, das über einen Feldpfad nach vorn blickt, ihn nicht dort, wo es steht. Ein Record mit einem Feld auf der GPU nennt dessen Typ ([[RASTER-79]]):
 
-```fuga finding=E-TYP-09@2,E-TYP-09@3 size=2x1
-(defrecord R (id Int) (m Float))
+```fuga clean value=0.5,1.0 size=2x1 ticks=2
+(defrecord R (id Int) (m (GpuValue Float)))
 (let [h (readback s.m 0.5)
       s (R :id 1 :m (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0))]
   h)

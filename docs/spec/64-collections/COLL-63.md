@@ -48,7 +48,7 @@ Eine Grenze über null bleibt, wie sie ist:
 (bounded [1 2 3] 2)
 ```
 
-Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+Der Parameter `p` im Delegate von `generate` hat die Felder aus [[RASTER-10]] und ist kein `Int`:
 
 ```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (iterate 1 3 (fn [x i] x) :max p)))

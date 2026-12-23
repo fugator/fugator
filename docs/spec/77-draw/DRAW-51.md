@@ -59,7 +59,7 @@ Im Kreis folgt er nicht; dort bleibt es beim Befund für den Kreis ([[CYCLE-01]]
   (draw m :into z :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
 ```
 
-Wo der Text das Ziel nicht zeigt, etwa hinter einem zweiten `let` oder wo `:depth` erst im Lauf `true` oder `false` wird, meldet der Prüfer nichts; fehlt dem Ziel im Lauf das Feld, hält das Modell an ([[DRAW-22]]):
+Auch hinter einem zweiten `let` kennt der Prüfer die Felder des Ziels aus seinem Typ; wo `:depth` erst im Lauf `true` oder `false` wird, hält das Modell an ([[NR-150]]):
 
 ```fuga finding=E-ZEICHNEN-07@3 size=2x2
 (let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
