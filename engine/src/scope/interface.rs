@@ -12,6 +12,7 @@ use std::rc::Rc;
 use super::defop::Reading;
 use super::record::{Derived, Equality, begins_small};
 use super::{Declared, Defop, Parts, Role, Scoped, Walk};
+use crate::library::Vector;
 use crate::part::{self, LIBRARY};
 use crate::read::Tree;
 
@@ -204,7 +205,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Reads the interfaces on the top level, and behind them that of the library which `lerp` needs unless
-    /// the program has one of its name: a `Float` has it (FADE-19).
+    /// the program has one of its name: a `Float` has it (FADE-19), and a vector of them
+    /// (LIB-40).
     fn define_interfaces(&mut self) {
         let tree = self.tree;
         for &top in tree.tops() {
@@ -227,11 +229,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         let own = self.definitions.interfaces.get(LERP).copied();
         self.out.lerp = own.unwrap_or(self.out.interfaces.len());
         if own.is_none() {
+            let vectors = ["Vec2", "Vec3"].into_iter().filter_map(Vector::named);
+            let of = std::iter::once(Declared::Float).chain(vectors.map(Declared::Vector));
             self.out.interfaces.push(Interface {
                 name: LERP.to_string(),
                 definition: usize::MAX,
                 methods: Vec::new(),
-                instances: HashMap::from([(Declared::Float, Vec::new())]),
+                instances: of.map(|of| (of, Vec::new())).collect(),
             });
         }
     }

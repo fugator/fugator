@@ -235,33 +235,50 @@ impl Walk<'_, '_, '_> {
                 }
             }
         }
-        let (mut mean, mut sum) = (vec![0.0; lanes], vec![0.0; lanes]);
-        let mut begun = vec![false; lanes];
-        for (branch, on) in &running {
-            let expression = self.computed((instance, self.expression_of(*branch)));
-            let Data::Float(values) = &expression.data else {
-                unreachable!("the checker lets only values with Lerp fade")
-            };
-            let share = self.shares[&at]
-                .iter()
-                .find(|share| share.branch == *branch);
-            let weight = &share.expect("it runs").weight;
-            for lane in (0..lanes).filter(|&lane| on[lane]) {
-                (mean[lane], sum[lane]) = match begun[lane] {
-                    false => (values[lane], weight[lane]),
-                    true => {
-                        let sum = sum[lane] + weight[lane];
-                        let share = weight[lane] / sum;
-                        let first = (1.0 - share) * mean[lane];
-                        (first + share * values[lane], sum)
-                    }
+        let value = |branch: usize| {
+            let expression = self.expression_of(branch);
+            &self.computed((instance, expression)).data
+        };
+        let vector = running.iter().find_map(|&(branch, _)| value(branch).vector());
+        // A vector has a mean for each component (LIB-40).
+        let components = (0..vector.map_or(1, |names| names.parts.len())).map(|k| {
+            let (mut mean, mut sum) = (vec![0.0; lanes], vec![0.0; lanes]);
+            let mut begun = vec![false; lanes];
+            for (branch, on) in &running {
+                let values = match vector {
+                    Some(_) => &value(*branch).fields()[k],
+                    None => value(*branch),
                 };
+                let Data::Float(values) = values else {
+                    unreachable!("the checker lets only values with Lerp fade")
+                };
+                let share = self.shares[&at]
+                    .iter()
+                    .find(|share| share.branch == *branch);
+                let weight = &share.expect("it runs").weight;
+                for lane in (0..lanes).filter(|&lane| on[lane]) {
+                    (mean[lane], sum[lane]) = match begun[lane] {
+                        false => (values[lane], weight[lane]),
+                        true => {
+                            let sum = sum[lane] + weight[lane];
+                            let share = weight[lane] / sum;
+                            let first = (1.0 - share) * mean[lane];
+                            (first + share * values[lane], sum)
+                        }
+                    };
+                }
+                add(&mut begun, on);
             }
-            add(&mut begun, on);
-        }
+            Data::Float(mean)
+        });
+        let mut components: Vec<Data> = components.collect();
+        let mean = match vector {
+            Some(names) => Data::record(names, components, lanes),
+            None => components.swap_remove(0),
+        };
         for (branch, _) in running {
             self.write_the_names(instance, branch);
         }
-        Ok(Column::new(Data::Float(mean), active))
+        Ok(Column::new(mean, active))
     }
 }

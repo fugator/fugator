@@ -215,6 +215,8 @@ struct Checker<'t, 'a> {
     beside: Vec<Vec<usize>>,
     /// The expressions whose place expects nothing (FIND-09, FIND-16).
     unplaced: Vec<usize>,
+    /// What an aggregate goes over that has a `fn` behind it (COLL-46), and the line of the aggregate.
+    with_delegates: Vec<(usize, u32)>,
     /// The bindings with a use that is like a hole (TYPE-23).
     unseen: Vec<usize>,
     /// The type of each output of `main`: that of the first send to it (PORT-34).
@@ -288,6 +290,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             cases: HashMap::new(),
             beside: Vec::new(),
             unplaced: Vec::new(),
+            with_delegates: Vec::new(),
             unseen: Vec::new(),
             sent: HashMap::new(),
             stored: Vec::new(),
@@ -511,6 +514,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Role::Vector { .. }
             | Role::Timed(_)
             | Role::Make(_)
+            | Role::Pulse(_)
             | Role::Texel { .. } => self.args(id).to_vec(),
             Role::Call { args, .. } => {
                 let is_written = |&arg: &usize| !self.scoped.is_default(arg);
@@ -596,7 +600,14 @@ impl<'t, 'a> Checker<'t, 'a> {
                 let of = self.body(body);
                 self.no_function(of, id)
             }
-            Role::Pulse(_) | Role::Entered { .. } | Role::Fired(_) => BOOL,
+            Role::Pulse(n) => {
+                // The `n` of an `every` is a literal that nobody else looks at (REWRITE-02).
+                if self.tree.leaf(id).is_some() && i32::try_from(*n).is_err() {
+                    self.report(MISFIT, self.line(id));
+                }
+                BOOL
+            }
+            Role::Entered { .. } | Role::Fired(_) => BOOL,
             Role::Fn { params, body, .. } => self.leave_fn(params, body),
             Role::Call {
                 defop, args, fit, ..

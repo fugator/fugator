@@ -152,6 +152,7 @@ impl Checker<'_, '_> {
         self.kinds = scope::kinds(self.tree, self.scoped, of);
         self.each_by_kind();
         self.over_a_seq();
+        self.aggregates_with_delegates();
     }
 
     fn what_counts(&self) -> Counts {

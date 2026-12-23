@@ -51,6 +51,7 @@ mod identity;
 mod interface;
 mod island;
 pub(crate) mod matching;
+mod messages;
 mod modules;
 mod names;
 mod port;
@@ -1150,6 +1151,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.hints_of_for_each();
         self.rasters();
         self.state_in_delegates();
+        self.start_values();
         self.readers();
         self.sources();
         self.stored();
@@ -1160,6 +1162,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         time::add(tree, &mut out);
         hints::add(tree, &mut out);
         identity::add(tree, modules, &mut out);
+        messages::add(tree, &mut out);
         out.eager = eager::eager(tree, &out);
         for binding in out.bindings.iter().filter(|binding| binding.looked) {
             out.cell_names[binding.expression] = Some(binding.name);

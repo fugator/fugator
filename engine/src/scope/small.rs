@@ -7,6 +7,7 @@ use super::{Kinds, Role, Walk};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item};
+use crate::{module, part};
 
 /// The box of the model where only a call knows which function a value names (INCR-18).
 const INSTANCES: &str = "small-instances";
@@ -110,6 +111,10 @@ impl Walk<'_, '_> {
                 Role::Call { .. } | Role::Apply(_) => self.function_named(id).ok_or(INSTANCES)?,
                 // Which function it is that is wrong, nobody says.
                 Role::Hole(_) if self.leaf(id).is_none() => return Err(INSTANCES),
+                // Whether what nobody knows is small, nobody knows either.
+                Role::Apart(_) if self.tree.head(id).is_some_and(|head| !module::is_given(head)) => {
+                    return Err(part::LIBRARY);
+                }
                 _ => continue,
             };
             let body = match &self.out.roles[function] {

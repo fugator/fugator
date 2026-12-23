@@ -76,16 +76,15 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Some(n) => Role::Pulse(n),
                 None => return self.broken(node, "E-FORM-03", args, context),
             },
-            _ => {
-                if matches!(*args, [_, phase, _] if self.leaf(phase) == Some(":phase")) {
-                    self.open(part::LIBRARY);
-                }
-                Role::Miscalled {
-                    args: args.to_vec(),
-                    gives: Given::Bool,
-                    counts: true,
-                }
+            [_, phase, _] if self.leaf(phase) == Some(":phase") => {
+                self.open(part::LIBRARY);
+                Role::Pulse(1)
             }
+            _ => Role::Miscalled {
+                args: args.to_vec(),
+                gives: Given::Bool,
+                counts: true,
+            },
         };
         self.site(node, context);
         self.children(node, args, context);

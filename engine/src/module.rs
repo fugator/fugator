@@ -692,47 +692,46 @@ impl<'t, 'a> View<'t, 'a> {
 
     /// The names that a form on the top level defines (MOD-01, MOD-14). A form that is not written
     /// as its chapter says defines none.
+    /// What a form defines on the top level: its name also where it is not written as it must be (FIND-11).
     fn carried(&self, form: usize) -> Vec<Carried<'a>> {
-        self.definitions(form).unwrap_or_default()
-    }
-
-    fn definitions(&self, form: usize) -> Option<Vec<Carried<'a>>> {
         let tree = self.tree;
-        let children = tree.call_of(form)?;
-        let head = tree.leaf(*children.first()?)?;
-        let &name = children.get(1)?;
-        let own = |sort| {
-            tree.leaf(name).map(|text| Carried {
-                node: name,
-                name: text,
-                sort,
-                owner: None,
-            })
+        let children = tree.children(form);
+        let sort = match tree.head(form) {
+            Some("defop") => Sort::Defop,
+            Some("defisland") => Sort::Island,
+            Some("defrecord" | "defenum") => Sort::Type,
+            Some("definterface") => Sort::Interface,
+            _ => return Vec::new(),
+        };
+        let Some((node, name)) = children.get(1).and_then(|&k| Some((k, tree.name(k)?))) else {
+            return Vec::new();
+        };
+        let own = Carried {
+            node,
+            name,
+            sort,
+            owner: None,
         };
         let owned = |node: usize, sort| Carried {
             node,
             name: self.text(node),
             sort,
-            owner: tree.leaf(name),
+            owner: Some(name),
         };
-        let mut out = Vec::new();
-        match head {
-            "defop" if tree.is_a_defop(children) => out.extend(own(Sort::Defop)),
-            "defisland" if tree.name(name).is_some() => out.extend(own(Sort::Island)),
-            "defrecord" if tree.record_parts(children).is_some() => out.extend(own(Sort::Type)),
-            "defenum" => {
-                let cases = tree.enum_parts(children)?.parts;
-                out.extend(own(Sort::Type));
+        let mut out = vec![own];
+        match tree.head(form) {
+            Some("defenum") => {
+                let cases = tree.enum_parts(children).map(|of| of.parts).unwrap_or_default();
                 out.extend(cases.iter().map(|&(case, _)| owned(case, Sort::Case)));
             }
-            "definterface" => {
-                let methods = tree.interface_parts(form, &children[1..])?.methods;
-                out.extend(own(Sort::Interface));
-                out.extend(methods.iter().map(|of| owned(of.name, Sort::Method)));
+            Some("definterface") => {
+                let parts = tree.interface_parts(form, &children[1..]);
+                let methods = parts.into_iter().flat_map(|parts| parts.methods);
+                out.extend(methods.map(|of| owned(of.name, Sort::Method)));
             }
             _ => {}
         }
-        Some(out)
+        out
     }
 
     /// The names of the own signs, which are none that a module defines (SIGN-02).
@@ -948,15 +947,6 @@ impl<'t, 'a> View<'t, 'a> {
                 || many && m.forms.iter().any(taken_for_a_form)
             {
                 unstated = Some(part::FAULT);
-            }
-            // MOD-24.
-            for of in m.carried.iter().filter(|of| is_prefixed(of.name)) {
-                at("E-NAME-04", of.node);
-                // The model asks only the names it binds, among them that of a record.
-                let head = self.tree.leaf(of.node - 1);
-                if of.owner.is_none() && !matches!(head, Some("defop" | "defrecord")) {
-                    unstated = Some(part::FAULT);
-                }
             }
             if let Some(head) = m.head {
                 let children = self.tree.call_of(head).unwrap_or(&[]);

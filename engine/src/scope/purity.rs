@@ -425,7 +425,12 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn is_a_form_of(&self, node: usize, heads: &[&str]) -> bool {
         let is_met = !matches!(
             self.out.roles[node],
-            Role::Other | Role::Apply(_) | Role::Call { .. } | Role::Record { .. } | Role::Case { .. }
+            Role::Other
+                | Role::Apply(_)
+                | Role::Call { .. }
+                | Role::Record { .. }
+                | Role::Case { .. }
+                | Role::Defop(_)
         );
         is_met && self.tree.head(node).is_some_and(|head| heads.contains(&head))
     }

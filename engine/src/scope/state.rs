@@ -1,10 +1,13 @@
 //! `prev` (`40-state`) and `readback` (`66-gpu`): what they look back at and their start value (PREV-01,
 //! PREV-02, PREV-05, GPU-49 to GPU-57).
 
+use std::collections::HashMap;
+
 use super::{Context, RASTER_TYPES, Role, Step, Target, Walk, name_before};
 use crate::leaf::{self, Kind};
 use crate::module;
 use crate::part;
+use crate::read::Item;
 
 /// The reason to stop at `:scale` of a `readback`, which the engine does not compute.
 const SCALE: &str = "readback with :scale";
@@ -78,6 +81,43 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.steps.push(Step::Enter(start, context));
             self.steps.push(Step::Start(start));
         }
+    }
+
+    /// W-HINWEIS-02 at each `prev` whose start value is written in another way than that of the first one that
+    /// looks back at the same name (PREV-04, PREV-14).
+    pub(super) fn start_values(&mut self) {
+        let mut first: HashMap<usize, usize> = HashMap::new();
+        for node in 0..self.out.roles.len() {
+            if let Role::Prev {
+                target: Target::Name(used),
+                start: Some(start),
+                delay: None,
+            } = self.out.roles[node]
+            {
+                let earlier = *first.entry(self.out.uses[used].binding).or_insert(start);
+                if !self.is_written_alike(earlier, start) {
+                    self.found("W-HINWEIS-02", self.line(node));
+                }
+            }
+        }
+    }
+
+    /// Whether two expressions are the same but for blanks, line breaks and comments.
+    fn is_written_alike(&self, one: usize, other: usize) -> bool {
+        let nodes = |of: usize| &self.tree.nodes()[of..self.out.ends[of]];
+        let (one, other) = (nodes(one), nodes(other));
+        one.len() == other.len()
+            && one.iter().zip(other).all(|(a, b)| match (&a.item, &b.item) {
+                (Item::Leaf(a), Item::Leaf(b)) => a == b,
+                (
+                    Item::Seq { bracket, children },
+                    Item::Seq {
+                        bracket: as_there,
+                        children: of_that,
+                    },
+                ) => bracket == as_there && children.len() == of_that.len(),
+                _ => false,
+            })
     }
 
     fn enter_target(&mut self, looked: Target, context: Context) {

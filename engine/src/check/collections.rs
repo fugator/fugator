@@ -3,6 +3,7 @@
 
 use super::types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, Type, UNIT};
 use super::waiting::Later;
+use super::raster::SIGNATURES;
 use super::{Checker, MISFIT};
 use crate::collection::{Operation, PoolKind};
 use crate::scope::{Declared, Parts, Role};
@@ -135,7 +136,7 @@ impl Checker<'_, '_> {
             self.unplaced.extend(options.iter().map(|&(_, value)| value));
             if more {
                 match self.scoped.roles[args[1]] {
-                    Role::Fn { .. } => self.report("E-SAMMLUNG-07", line),
+                    Role::Fn { .. } => self.with_delegates.push((args[0], line)),
                     _ => self.soon(Later::Delegate {
                         of: self.typ(args[1]),
                         node: id,
@@ -168,6 +169,20 @@ impl Checker<'_, '_> {
         match self.types.is_function(of) {
             true => self.report("E-SAMMLUNG-07", self.line(node)),
             false => self.miscalled(node, self.args(node)),
+        }
+    }
+
+    /// The aggregates with a `fn` behind what they go over: `E-SAMMLUNG-07` where that is a collection
+    /// (COLL-46), which the text or its type shows.
+    pub(super) fn aggregates_with_delegates(&mut self) {
+        for (of, line) in std::mem::take(&mut self.with_delegates) {
+            let typ = self.typ(of);
+            let kind = self.types.name(typ).filter(|_| !self.types.is_any(typ));
+            let is_one = matches!(kind, Some(Name::List | Name::Pool | Name::Raster(_)));
+            match self.kinds[of].only().is_some() || is_one {
+                true => self.found_there("E-SAMMLUNG-07", line),
+                false => self.leave_open(SIGNATURES),
+            }
         }
     }
 
