@@ -258,7 +258,7 @@ Every other program it stops at. In this order:
      also gives up the type of a name from outside in an argument of these forms, although
      TYPE-02 carries it there: `(let [h 0.5] (generate (rel 1.0) (fn [p] (if false h 1))))` has
      `Float` texels by NUM-08 and `Int` ones in the model. The engine stops where its answer hangs
-     on such a type;
+     on such a type, also where nothing at all fixes one, as in `(rel (sum []))`;
    - `lifting`: an operator that meets a raster (RASTER-29, #392);
    - `library`: a name of the library that meets a raster, where the model is not determined either
      (`73-library`, #326);
