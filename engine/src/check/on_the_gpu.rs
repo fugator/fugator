@@ -110,7 +110,7 @@ impl Checker<'_, '_> {
                 if given == Some(Type::Id) {
                     self.open.get_or_insert(IDS);
                 }
-                let not_yet = |shape| shape != ShapeKind::List;
+                let not_yet = |shape| !matches!(shape, ShapeKind::List | ShapeKind::Pool);
                 if self.scoped.roles[id].is_of_the_cpu()
                     || given.is_some_and(|of| self.holds(of, not_yet, &mut seen))
                 {

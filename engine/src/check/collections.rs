@@ -671,11 +671,7 @@ impl Checker<'_, '_> {
 
     /// Whether this is a pool that lies on the GPU.
     fn is_a_pool_of_the_gpu(&mut self, over: Option<usize>) -> bool {
-        let of = over.and_then(|over| self.known[over].given.any_type());
-        let of = of.map(|of| self.types.now(of));
-        let of = of.and_then(|of| self.types.as_collection(of));
-        matches!(of, Some((ShapeKind::Pool, _)))
-            && over.is_some_and(|over| self.lies_on_the_gpu(over) == Some(true))
+        over.is_some_and(|over| self.is_a_pool(over) && self.lies_on_the_gpu(over) == Some(true))
     }
 
     /// Stops at a `sum` with an `:else` that it does not take and whose value is no number: whether

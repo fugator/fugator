@@ -456,7 +456,20 @@ impl Checker<'_, '_> {
 
     /// Stops where the body of a `for-each` lifts something over a raster that the text does not show:
     /// that makes a raster for each element, and the model has no hint for it (GPU-68).
+    ///
+    /// Stops also where a `for-each` over a pool gives numbers whose type hangs on the place of a texel:
+    /// the model does not know what that pool holds.
     pub(super) fn rasters_of_elements(&mut self) {
+        let scoped = self.scoped;
+        for (id, role) in scoped.roles.iter().enumerate() {
+            if let Role::ForEach { pairs, .. } = role
+                && self.is_a_pool(pairs[0].1)
+                && let Some(of) = self.known[id].given.any_type()
+                && self.of_rasters(of)
+            {
+                self.stops_later(RASTER_TYPES);
+            }
+        }
         let inside = self.scoped.in_a_for_each();
         for id in (0..inside.len()).filter(|&id| inside[id]) {
             let lifts = matches!(
@@ -791,20 +804,22 @@ impl Checker<'_, '_> {
                 Role::Name(used) if elements => {
                     todo.push((scoped.bindings[scoped.uses[*used].binding].expression, true));
                 }
-                Role::ForEach { pairs, .. } if elements => {
-                    let of = self.known[pairs[0].1].given.any_type();
-                    let of = of.map(|of| self.types.now(of));
-                    let of = of.and_then(|of| self.types.as_collection(of));
-                    if matches!(of, Some((ShapeKind::Pool, _))) {
-                        match self.faults.is_empty() {
-                            true => self.stops_later(RASTER_TYPES),
-                            false => self.unstated(RASTER_TYPES),
-                        }
+                Role::ForEach { pairs, .. } if elements && self.is_a_pool(pairs[0].1) => {
+                    match self.faults.is_empty() {
+                        true => self.stops_later(RASTER_TYPES),
+                        false => self.unstated(RASTER_TYPES),
                     }
                 }
                 _ => {}
             }
         }
+    }
+
+    pub(super) fn is_a_pool(&mut self, id: usize) -> bool {
+        let of = self.known[id].given.any_type();
+        let of = of.map(|of| self.types.now(of));
+        let of = of.and_then(|of| self.types.as_collection(of));
+        matches!(of, Some((ShapeKind::Pool, _)))
     }
 
     /// The same at one argument.
