@@ -36,6 +36,9 @@ pub(super) struct Fact {
     most: Option<i32>,
     /// One that the text alone says, and so holds in every tick.
     ever: Option<i32>,
+    /// Whether something hangs on it who needs it: a number behind it can leave the finite ones, or a
+    /// mark stands there.
+    pub(super) counts: bool,
 }
 
 /// A list, or a `Seq`, in a GPU body.
@@ -59,8 +62,6 @@ pub(super) enum Move {
     Around(usize),
     /// Up to here.
     Straight,
-    /// The last element, only where this step holds.
-    Where(usize),
     /// Of the last two the first one, where this step holds, else the second.
     Choose(usize),
     /// What this `for-each` gives for as many elements as it has collections.
@@ -300,20 +301,27 @@ impl<'t> Builder<'_, 't, '_, '_> {
         b: &List,
     ) -> Result<What, &'static str> {
         self.more_parts(a.moves.len() + b.moves.len())?;
-        let otherwise = self.push(Step::Call(Op::Not, vec![condition]))?;
-        let mut moves = Vec::new();
-        for (list, taken) in [(a, condition), (b, otherwise)] {
+        let (mut moves, mut lengths) = (Vec::new(), Vec::new());
+        for (list, is_the_first) in [(a, true), (b, false)] {
             for of in &list.moves {
-                moves.push(of.clone());
-                if let Move::Source(_) = of {
-                    moves.push(Move::Where(taken));
+                let mut of = of.clone();
+                // Of the other list nothing is computed, nor is its length.
+                if let Move::Source(source) = &mut of {
+                    let none = self.push(Step::Literal(Scalar::Int(0)))?;
+                    let (x, y) = match is_the_first {
+                        true => (source.length, none),
+                        false => (none, source.length),
+                    };
+                    source.length = self.push(Step::If(condition, x, y))?;
+                    lengths.push(source.length);
                 }
+                moves.push(of);
             }
         }
         moves.push(Move::Choose(condition));
         Ok(What::List(Rc::new(List {
             moves,
-            lengths: [&a.lengths[..], &b.lengths].concat(),
+            lengths,
             has_gaps: a.has_gaps || b.has_gaps,
         })))
     }
@@ -327,7 +335,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             match of {
                 Move::Source(of) => lengths.push(Some(of.length)),
                 Move::Straight => *lengths.last_mut().expect("it has a length") = None,
-                Move::Around(_) | Move::Where(_) => {}
+                Move::Around(_) => {}
                 Move::Choose(condition) => {
                     let [b, a] = [lengths.pop(), lengths.pop()].map(|of| of.flatten());
                     let [a, b] =
@@ -637,11 +645,6 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 Move::Straight => {
                     making.at.pop();
                 }
-                Move::Where(holds) => {
-                    let mut element = making.elements.pop().expect("it has an element");
-                    element.is_there = Some(self.both(element.is_there, holds)?);
-                    making.elements.push(element);
-                }
                 Move::Choose(condition) => {
                     let elements = making.elements.split_off(making.elements.len() - 2);
                     let [a, b] = &elements[..] else {
@@ -651,8 +654,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
                         (Some(x), Some(y)) => Some(self.push(Step::If(condition, x, y))?),
                         _ => None,
                     };
+                    // The lengths ask for the condition, those that count at all.
                     let is_there = match (a.is_there, b.is_there) {
-                        (Some(x), Some(y)) => Some(self.push(Step::If(condition, x, y))?),
+                        (Some(x), Some(y)) => {
+                            let holds = self.push(Step::Literal(Scalar::Bool(true)))?;
+                            Some(self.push(Step::If(x, holds, y))?)
+                        }
                         (None, None) => None,
                         _ => unreachable!("a loop asks both lists for their ends, or none"),
                     };
@@ -706,6 +713,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
                         };
                         given.push(Held::of_step(place));
                     }
+                    let mark = self.has_elements(of)?;
+                    self.also(&mut making, mark, is_there)?;
                     let body = self.body_of_each(of, given)?;
                     making.waits = key.map(|key| (body, key)).into_iter().collect();
                     making.waits.push(self.result_of(body));
@@ -733,9 +742,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         if let (Does::Aggregate { .. }, Some(element)) = (&making.does, element) {
             return self.aggregated(making, &element).map(Some);
         }
-        // Without a number that can leave the finite ones nothing hangs on it.
-        let order = &self.rounds[making.round].order;
-        if !order.iter().any(|&step| self.can_leave(step)) {
+        // Else nothing hangs on it whether they are computed.
+        let mut all = self.rounds[making.round].order.iter().chain(&making.also);
+        if !all.any(|&step| self.facts[step].counts) {
             (self.round, self.made) = (making.around, making.made);
             return Ok(Some(What::Other.into()));
         }
@@ -785,11 +794,14 @@ impl<'t> Builder<'_, 't, '_, '_> {
         Ok(place)
     }
 
-    /// Whether both hold.
+    /// Whether both hold. Only who the first one holds for needs the second.
     pub(super) fn both(&mut self, a: Option<usize>, b: usize) -> Result<usize, &'static str> {
         match a {
             None => Ok(b),
-            Some(a) => self.push(Step::Call(Op::Library(Head::And), vec![a, b])),
+            Some(a) => {
+                let not = self.push(Step::Literal(Scalar::Bool(false)))?;
+                self.push(Step::If(a, b, not))
+            }
         }
     }
 
@@ -837,10 +849,27 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// What is known of the value of this step, which comes after all others.
     pub(super) fn fact_of(&self, step: &Step) -> Fact {
+        let fact = self.of_the_value(step);
+        let counts = |of: usize| self.facts.get(of).is_some_and(|fact| fact.counts);
+        let behind = match step {
+            Step::State(begin, _) | Step::After(begin, _) => counts(*begin),
+            step => step.takes().into_iter().any(|(of, _)| counts(of)),
+        };
+        // Whether the value can be no finite number.
+        let can_leave = matches!((step, fact.zero), (Step::Call(..), Scalar::Float(_)));
+        Fact {
+            counts: behind || can_leave || matches!(step, Step::Mark),
+            ..fact
+        }
+    }
+
+    /// The same, without whether it counts.
+    fn of_the_value(&self, step: &Step) -> Fact {
         let some = |of: Scalar| Fact {
             zero: zero(of),
             most: None,
             ever: None,
+            counts: false,
         };
         let known = |of: Scalar| Fact {
             most: match of {
@@ -909,15 +938,6 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// The 0 or the `false` of the type of this step.
     pub(super) fn zero(&self, step: usize) -> Scalar {
         self.facts[step].zero
-    }
-
-    fn is_a_float(&self, step: usize) -> bool {
-        matches!(self.facts[step].zero, Scalar::Float(_))
-    }
-
-    /// Whether the value of this step can be no finite number.
-    fn can_leave(&self, step: usize) -> bool {
-        matches!(self.steps[step], Step::Call(..)) && self.is_a_float(step)
     }
 
     /// A value of this shape that has no meaning.

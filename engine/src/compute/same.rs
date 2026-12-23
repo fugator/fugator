@@ -6,15 +6,13 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use super::held::{Held, What};
+use super::held::{Held, What, number_of};
 use super::kernel::{Around, At, Builder, NO_KERNEL, Slower};
 use super::outside::Type;
 use crate::column::Data;
 use crate::identity::words_of;
 use crate::kernel::{Kernel, Outside, Raster, Scalar, Step};
 use crate::op::Op;
-use crate::read::Item;
-use crate::scope::Role;
 use crate::time::Moment;
 use crate::{Texels, Value};
 
@@ -178,11 +176,8 @@ impl Builder<'_, '_, '_, '_> {
                 self.looks_up = true;
                 let mut all = BTreeSet::new();
                 let mut mixed = None;
-                for (first, node) in self.walk.tree.nodes().iter().enumerate() {
-                    let text = match (&self.walk.scoped.roles[first], &node.item) {
-                        (Role::Literal, Item::Leaf(text)) if text.starts_with(':') => *text,
-                        _ => continue,
-                    };
+                let keywords: Vec<(usize, &str)> = self.keywords().collect();
+                for (first, text) in keywords {
                     if !all.insert(text) {
                         continue;
                     }
@@ -190,15 +185,13 @@ impl Builder<'_, '_, '_, '_> {
                     mixed = Some(match mixed {
                         None => here,
                         Some(others) => {
-                            let first = self.scalar(&Data::Keyword(vec![text.into()]), 0);
-                            let (_, first) = first.expect("it stands in the text");
-                            let first = self.push(Step::Literal(first))?;
+                            let first = self.push(Step::Literal(number_of(first)))?;
                             let is_it = self.push(Step::Call(Op::Equal, vec![word, first]))?;
                             self.push(Step::If(is_it, here, others))?
                         }
                     });
                 }
-                Ok(mixed.expect("the keyword stands in the text"))
+                mixed.ok_or(NO_KERNEL)
             }
             _ => {
                 let value = self.number(value)?;

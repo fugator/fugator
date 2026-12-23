@@ -10,7 +10,7 @@ use super::loops::List;
 use super::{DEEPEST_VALUE, LARGE_VALUES, MOST_IN_A_VALUE, Walk};
 use crate::column::{Data, Names};
 use crate::kernel::{Field, Scalar, Step};
-use crate::library::{Head, Vector};
+use crate::library::Vector;
 use crate::op::Op;
 
 /// What a node gives.
@@ -597,6 +597,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
             (What::Record(a), What::Record(b)) => self.all_equal(&a.fields, &b.fields),
             (What::Case(a), What::Case(b)) => {
+                // Only where both have one case is there anything in both payloads.
                 let mut all = vec![self.push(Step::Call(Op::Equal, vec![a.case, b.case]))?];
                 for (of, payload) in &a.payloads {
                     if let Some(other) = b.payload(*of)
@@ -627,18 +628,15 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.push(Step::Call(Op::Equal, vec![step, case]))
     }
 
-    /// Whether all of these steps hold.
-    pub(super) fn all(&mut self, mut steps: Vec<usize>) -> Result<usize, &'static str> {
-        match steps.len() {
-            0 => self.push(Step::Literal(Scalar::Bool(true))),
-            1 => Ok(steps.remove(0)),
-            _ => {
-                let mut all = steps.remove(0);
-                for step in steps {
-                    all = self.push(Step::Call(Op::Library(Head::And), vec![all, step]))?;
-                }
-                Ok(all)
-            }
+    /// Whether all of these steps hold. Each is needed only where all before it do.
+    pub(super) fn all(&mut self, steps: Vec<usize>) -> Result<usize, &'static str> {
+        let mut all = None;
+        for step in steps {
+            all = Some(self.both(all, step)?);
+        }
+        match all {
+            Some(all) => Ok(all),
+            None => self.push(Step::Literal(Scalar::Bool(true))),
         }
     }
 }

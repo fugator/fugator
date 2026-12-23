@@ -8,6 +8,9 @@ const DEFINED: &str = "(defrecord Dot (x Float) (n Int) (up Bool))
 (defop summed [(x Float)] -> Float (let [s (+ (prev s 0.0) x)] s))
 (defop signed [(up Bool) (n Int)] -> Int (if up n (- n)))
 (defenum Mood (Calm) (Up Float) (Turn Int Dot))
+(defenum Way (Bare) (With Mood))
+(defenum Step (Rest) (Go Float))
+(defop one [(xs (List Int))] -> Int 1)
 (defop ticks [(k Int)] -> Int (let [n (+ (prev n 0) 1)] (if (= (mod n k) 0) 0 n)))
 ";
 
@@ -63,6 +66,11 @@ const OF_FLOATS: &[&str] = &[
        (match m ((Calm) 0.0) ((Up y) y) ((Turn k d) (+ d.x (float k)))))",
     "(match (iterate (Calm) 3 (fn [m k] (if (< i 1) (Calm) (Up (/ x (float i))))))
        ((Calm) h) ((Up y) y) ((Turn k d) d.x))",
+    "(= (Go 1.0) (if (< t 3) (Rest) (Go (summed 0.5))))",
+    "(match (if (< t 3) (Bare) (With (if (< (ticks 99) 2) (Calm) (Up (summed x)))))
+       ((With (Up y)) y) ((With m) 1.0) ((Bare) 0.0))",
+    "(let [n (+ (prev n 0) i)] (one (for-each [k (range 2)] (+ n k))))",
+    "(count (if (< (mod t 3) i) (range 1) (range (ticks 9) :max 4)))",
     "(xfade (if (< x h) (Calm) (Up x))
        ((Calm) (float (ticks 9))) ((Up y) (if (entered?) 1.0 y)) ((Turn k d) d.x))",
     "(xfade (if (< x h) (Calm) (Up x)) :inactive :reset
@@ -120,7 +128,8 @@ const IN_A_RASTER: &[&str] = &[
 
 /// Bodies of a `for-each` over floats that go up from 0.0, each before and after a swap that changes
 /// what an element computes: what no one read before is read now, a branch has another one in it, a
-/// condition stands in another that keeps it from numbers that are not finite, a keyword has another name.
+/// condition stands in another that keeps it from numbers that are not finite, a keyword has another
+/// name, a `for-each` in it is gone, which had elements or none.
 const SWAPPED: &[[&str; 2]] = &[
     [
         "(let [y (if (< x 1.0) 1 2)] (if (< x 5.0) 0 y))",
@@ -145,6 +154,22 @@ const SWAPPED: &[[&str; 2]] = &[
     [
         "(let [n (+ (prev n 0) (fold 0 (range 2) (fn [a k] (+ a (+ k i)))))] n)",
         "(let [n (+ (prev n 0) (fold 0 (range 2) (fn [a k] (- a (+ k i)))))] (- n))",
+    ],
+    ["(count (for-each [k (range 2)] k))", "i"],
+    ["(one (for-each [k (range 2)] k))", "i"],
+    ["(sum (for-each [k (range 0)] k))", "i"],
+    ["(sum (for-each [k (range (- 2 t) :max 4)] k))", "i"],
+    [
+        "(sum (for-each [k (filter (range 3) (fn [k] (< k i)))] k))",
+        "(+ i (sum (for-each [k (filter (range 3) (fn [k] (< k i)))] (* 2 k))))",
+    ],
+    [
+        "(if (< t i) (sum (for-each [k (range 3)] k)) 0)",
+        "(if (< t i) 1 0)",
+    ],
+    [
+        "(let [n (+ (prev n 0) i)] (one (for-each [k (range 2)] (+ n k))))",
+        "(let [n (+ (prev n 7) i)] n)",
     ],
 ];
 

@@ -103,10 +103,14 @@ their issue; and it counts the programs that stop for `types of rasters` on the 
 
 One more stop is no fault of the GPU, and none of these programs has it: the engine computes what a
 name from outside stands for before any texel shows whether it needs it (`../README.md`). Among random
-programs such a one counts as a difference, so it has to be looked at. Where `s` is the `sum` of a pool
-`ps` that is still empty, no texel reads it in
-`(generate … (fn [p] (min-of (filter ps (fn [x] (< x s))) :else p.uv.y)))`, and the engine stops for
-`types of rasters` (#361) only with a GPU.
+programs such a one counts as a difference, so it has to be looked at. In this program, with a size of
+2 by 1, the pool is empty, so no texel reads `s`, and only with a GPU does the engine stop at that `sum`
+for `types of rasters` (#361):
+
+```
+(let [ps (pool Float :capacity 3 :domain :cpu) s (sum ps)]
+  (generate (rel 1.0) (fn [p] (min-of (filter ps (fn [x] (< x s))) :else p.uv.y))))
+```
 
 Both have to give the same bits. Two kinds of lanes are counted and set aside:
 

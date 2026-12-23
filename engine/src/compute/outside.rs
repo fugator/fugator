@@ -24,7 +24,7 @@ use crate::leaf::{self, Kind};
 use crate::library::Vector;
 use crate::read::Item;
 use crate::reading::Edge;
-use crate::scope::{Declared, Parts};
+use crate::scope::{Declared, Parts, Role};
 
 /// How deep the types lie in one another whose values stand for a case that is not there.
 const DEEPEST: usize = 8;
@@ -135,12 +135,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
             // one. One that stands there no more, since a swap, comes behind the text.
             Data::Keyword(words) => {
                 let word = &words[lane];
-                let nodes = self.walk.tree.nodes();
-                let is_it = |item: &Item<'_>| matches!(item, Item::Leaf(text) if **text == **word);
-                let first = nodes.iter().position(|node| is_it(&node.item));
-                let number = first.unwrap_or_else(|| {
+                let first = self.keywords().find(|(_, text)| **text == **word);
+                let number = first.map(|(place, _)| place).unwrap_or_else(|| {
                     let known = self.strangers.iter().position(|stranger| stranger == word);
-                    nodes.len()
+                    self.walk.tree.nodes().len()
                         + known.unwrap_or_else(|| {
                             self.strangers.push(Rc::clone(word));
                             self.strangers.len() - 1
@@ -151,6 +149,19 @@ impl<'t> Builder<'_, 't, '_, '_> {
             _ => return None,
         };
         Some((What::Value, value))
+    }
+
+    /// The keywords that stand in the text as values, not as the names of options or fields, each with
+    /// its place.
+    pub(super) fn keywords(&self) -> impl Iterator<Item = (usize, &'t str)> {
+        let nodes = self.walk.tree.nodes().iter().zip(&self.walk.scoped.roles);
+        let nodes = nodes.enumerate();
+        nodes.filter_map(|(place, (node, role))| match (role, &node.item) {
+            (Role::Literal, Item::Leaf(text)) if leaf::kind(text) == Kind::Keyword => {
+                Some((place, *text))
+            }
+            _ => None,
+        })
     }
 
     /// One more value from outside.
@@ -396,13 +407,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Declared::Duration => Data::Duration(vec![1]),
             Declared::Id => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
-                let mut nodes = self.walk.tree.nodes().iter();
-                let word = nodes.find_map(|node| match &node.item {
-                    Item::Leaf(text) if leaf::kind(text) == Kind::Keyword => Some(*text),
-                    _ => None,
-                });
-                match word {
-                    Some(word) => Data::Keyword(vec![word.into()]),
+                let word = self.keywords().next().map(|(_, word)| word.into());
+                match word.or_else(|| self.strangers.first().cloned()) {
+                    Some(word) => Data::Keyword(vec![word]),
                     None => return Ok(None),
                 }
             }

@@ -103,10 +103,12 @@ fn a_swap_finds_what_the_elements_computed() {
 fn what_a_kernel_enters_is_entered() {
     for body in [
         "(fold 0 (range 2) (fn [a i] (+ a (+ i q))))",
+        "(one (for-each [k (range 2)] (fold 0 (range 2) (fn [a i] (+ a (+ i q))))))",
         "(if (entered?) t q)",
     ] {
         let text = format!(
-            "(let [t (+ (prev t 0) 1) qs (pool Int :capacity 2 :init (fn [i] i))
+            "(defop one [(l (List Int))] -> Int 1)
+             (let [t (+ (prev t 0) 1) qs (append (pool Int :capacity 2) [1 2])
                    a (for-each [q qs] (let [n (+ (prev n 0) {body})] n))]
                (for-each [x (if (< t 2) [] [5]) :key (if (entered?) x 1)] (prev x 0)))"
         );
@@ -116,12 +118,43 @@ fn what_a_kernel_enters_is_entered() {
     }
 }
 
+/// FN-02: a `fn` holds no state, so a kernel for elements in one writes nothing down, also while some of
+/// them go and before a swap that asks.
+#[test]
+fn a_kernel_in_a_function_leaves_nothing() {
+    for all in [
+        "f (fn [k] (for-each [p qs] BODY))] (f 5))",
+        "f (fn [k] (count (for-each [p qs] BODY)))] (fold 0 (range 2) (fn [a k] (+ a (f k)))))",
+    ] {
+        for body in [
+            "(if (< p 1) p k)",
+            "(low p)",
+            "(count (for-each [i (range 2)] (+ i p)))",
+        ] {
+            let version = |least: &str| {
+                let body = body.replace(" 1)", least);
+                let all = all.replace("BODY", &body);
+                format!(
+                    "(defop low [(k Int)] -> Int (if (< k 1) 1 2))
+                     (let [t (+ (prev t 0) 1) ps (pool Int :capacity 3 :init (fn [i] i))
+                           qs (filter ps (fn [x] (< x (- 4 t)))) {all}"
+                )
+            };
+            let text = format!("{}\n;; === swap 3\n{}", version(" 1)"), version(" 2)"));
+            let outcome = run(&Program::new(&text), &Recording::ticks(5));
+            assert_eq!(on_a_device(&text, 5).0, shown(&outcome), "{text}");
+        }
+    }
+}
+
 /// IF-02: a number that is not finite stops the engine where an element needs it, and only there.
 #[test]
 fn what_is_not_finite_stops_where_an_element_needs_it() {
     let with = |body: &str| {
         format!(
-            "(let [t (+ (prev t 0) 1) xs (pool Float :capacity 3 :init (fn [i] (float i)))]
+            "(defenum M (N) (U Float))
+             (defop one [(l (List Int))] -> Int 1)
+             (let [t (+ (prev t 0) 1) xs (pool Float :capacity 3 :init (fn [i] (float i)))]
                (for-each [x xs :index i] {body}))"
         )
     };
@@ -135,6 +168,12 @@ fn what_is_not_finite_stops_where_an_element_needs_it() {
         "(if (< x 1.0) t (every-when (< (/ 1.0 x) 1.0) t))",
         "(let [y (if (< (/ 1.0 x) 1.0) 1 2)] t)",
         "(if (< x 1.0) 0 (let [n t] (prev n (if (< (/ 1.0 x) 1.0) 1 2))))",
+        "(= (U 1.0) (if (< x 1.0) (N) (U (/ 1.0 x))))",
+        "(match (if (< x 1.0) (N) (U (/ 1.0 x))) ((U y) y) (_ x))",
+        "(count (if (< x 1.0) (range 2) (range (if (< (/ 1.0 x) 1.0) 1 2) :max 2)))",
+        "(count (if (< x 1.0) (range 2) (if (< (/ 1.0 x) 1.0) (range 1) (range 0))))",
+        "(count (filter (filter (range 4) (fn [k] (< 0 k))) (fn [k] (< (/ 1.0 (float k)) 1.0))))",
+        "(if (< x 1.0) 0 (let [y (/ 1.0 x)] (one (for-each [k (range 2)] (if (< y 1.0) k 5)))))",
     ] {
         let text = with(body);
         assert_eq!(on_a_device(&text, 3).0, without(&text, 3), "{text}");
@@ -145,6 +184,7 @@ fn what_is_not_finite_stops_where_an_element_needs_it() {
         "(+ x (prev (/ 1.0 x) 0.0))",
         "(if (every-when (< x 1.0) (< (/ 1.0 x) 1.0)) x x)",
         "(let [y (if (< (/ 1.0 x) 1.0) (if (entered?) 1 2) 3)] t)",
+        "(let [y (/ 1.0 x)] (one (for-each [k (range 2)] (if (< y 1.0) k 5))))",
     ] {
         let text = with(body);
         let outcome = run(&Program::new(&text), &Recording::ticks(3));
@@ -176,8 +216,32 @@ fn what_has_no_kernel_stops() {
     }
 }
 
+/// ADR-0054 sentence 2: so does a swap that asks what a kernel has not told of a `for-each` in the body:
+/// to which branches its elements came, and which of them the CPU goes on with.
+#[test]
+fn what_a_kernel_has_not_told_stops_a_swap() {
+    let version = |side: &str, element: &str| {
+        format!(
+            "(let [t (+ (prev t 0) 1) xs (pool Int :capacity 3 {side} :init (fn [i] i))]
+               (for-each [x xs] (sum (for-each [y (range 2)] {element}))))"
+        )
+    };
+    for [before, after] in [
+        [version("", "(if (< x y) 1 0)"), version("", "1")],
+        [
+            version("", "y"),
+            version(":domain :cpu", "(let [n (+ (prev n 0) y)] n)"),
+        ],
+    ] {
+        let text = format!("{before}\n;; === swap 2\n{after}");
+        without(&text, 4);
+        let (outcome, _) = on_a_device(&text, 4);
+        assert!(outcome.contains("GPU body without a kernel"), "{outcome}");
+    }
+}
+
 /// ADR-0054 sentence 2: so does the `hash` of a keyword while a cell still holds one that a swap took out
-/// of the text.
+/// of the text, though an option there has its name.
 #[test]
 fn the_hash_of_a_keyword_stops_after_another_went() {
     let version = |name: &str| {
@@ -186,10 +250,12 @@ fn the_hash_of_a_keyword_stops_after_another_went() {
                (for-each [x xs] (let [k (if (= (mod (+ t x) 3) 0) {name} :high)] (hash (prev k :mid) 1))))"
         )
     };
-    let text = version(":low");
-    assert_eq!(on_a_device(&text, 6).0, without(&text, 6), "{text}");
-    let text = format!("{text}\n;; === swap 2\n{}", version(":deep"));
-    without(&text, 6);
-    let (outcome, _) = on_a_device(&text, 6);
-    assert!(outcome.contains("GPU body without a kernel"), "{outcome}");
+    for name in [":low", ":init"] {
+        let text = version(name);
+        assert_eq!(on_a_device(&text, 6).0, without(&text, 6), "{text}");
+        let text = format!("{text}\n;; === swap 2\n{}", version(":deep"));
+        without(&text, 6);
+        let (outcome, _) = on_a_device(&text, 6);
+        assert!(outcome.contains("GPU body without a kernel"), "{outcome}");
+    }
 }

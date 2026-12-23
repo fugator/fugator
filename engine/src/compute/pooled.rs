@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::cells::Key;
+use super::cells::{Element, ElementKey, Key};
 use super::each::Each;
 use super::held::{Held, What};
 use super::instances::Types;
@@ -80,6 +80,9 @@ enum Wrote {
     Function,
     /// A definition that was called: a swap looks for its call, whether or not it holds state.
     Called,
+    /// A `for-each` over a list in the body: a swap looks for one that has elements. The note of this
+    /// number says for which elements of the pool it has some.
+    Elements(usize),
 }
 
 /// What a builder knows of the elements whose body it writes down.
@@ -100,6 +103,8 @@ pub(super) struct Elements<'w> {
     marks: BTreeMap<At, usize>,
     /// The one mark of all `(entered?)`, and that of all functions.
     asks: [Option<usize>; 2],
+    /// Of each `for-each` in a body the mark that each of its elements needs.
+    filled: BTreeMap<At, usize>,
 }
 
 /// The notes of a kernel, and what comes of them.
@@ -115,12 +120,7 @@ impl Notes {
     /// One more thing to write down where this mark is needed, and the steps that say it, the first of
     /// them the condition, if it has one.
     fn add(&mut self, mark: usize, at: At, under: Option<usize>, says: Vec<usize>, what: Wrote) {
-        let next = self.notes.len();
-        let note = *self.at.entry(mark).or_insert(next);
-        if note == next {
-            let gives = Vec::new();
-            self.notes.push(Note { mark, gives });
-        }
+        let note = self.of(mark);
         self.notes[note].gives.extend(under.into_iter().chain(says));
         self.after.push(After {
             at,
@@ -128,6 +128,17 @@ impl Notes {
             under: under.is_some(),
             what,
         });
+    }
+
+    /// The number of the note at this mark.
+    fn of(&mut self, mark: usize) -> usize {
+        let next = self.notes.len();
+        let note = *self.at.entry(mark).or_insert(next);
+        if note == next {
+            let gives = Vec::new();
+            self.notes.push(Note { mark, gives });
+        }
+        note
     }
 }
 
@@ -223,6 +234,7 @@ impl Walk<'_, '_, '_> {
             every: BTreeMap::new(),
             marks: BTreeMap::new(),
             asks: [None; 2],
+            filled: BTreeMap::new(),
         });
         let elements: Vec<usize> = elements.collect();
         let given = given.iter().map(|data| data.pick(&elements));
@@ -237,10 +249,13 @@ impl Walk<'_, '_, '_> {
             slower: slower.map(|(every, of)| Slower::Outside(every, of[device.done])),
         };
         let body = builder.body(of, given)?;
-        builder.bodies[body].state = Some(State {
-            instance: self.cells.called_at((instance, id)),
-            call: None,
-        });
+        // In a `fn` there is none, and the CPU writes nothing down (FN-02).
+        if !self.frames[&instance].is_stateless() {
+            builder.bodies[body].state = Some(State {
+                instance: self.cells.called_at((instance, id)),
+                call: None,
+            });
+        }
         let result = builder.result_of(body);
         let built = builder.walk_through(result);
         // What it met without them says nothing.
@@ -314,6 +329,8 @@ impl Walk<'_, '_, '_> {
             let of = |element: &Option<usize>| element.is_some_and(|k| given[k]);
             element.iter().map(of).collect()
         };
+        let filled = notes.iter().map(|(needed, _)| in_the_lanes(needed));
+        let filled: Vec<Vec<bool>> = filled.collect();
         let mut instances = BTreeMap::new();
         for After {
             at: (body, node),
@@ -351,6 +368,12 @@ impl Walk<'_, '_, '_> {
             };
             // Nor has the CPU an instance of what no element calls.
             if some.is_none() {
+                continue;
+            }
+            // A `fn` has none at all.
+            if let Wrote::Entered | Wrote::Function = what {
+                self.asked = true;
+                self.cells.entered |= matches!(what, Wrote::Entered);
                 continue;
             }
             let instance = self.instance_of_a_body(at, body, &of.calls, &mut instances);
@@ -398,9 +421,17 @@ impl Walk<'_, '_, '_> {
                         *count += u64::from(ran);
                     }
                 }
-                Wrote::Entered => (self.asked, self.cells.entered) = (true, true),
-                Wrote::Function => self.asked = true,
-                Wrote::Called => {}
+                Wrote::Elements(note) => {
+                    let has_some = |&around: &usize| ran[around] && filled[note][around];
+                    let now = (0..many).filter(has_some).map(|around| Element {
+                        around,
+                        key: ElementKey::Some,
+                        rank: 0,
+                    });
+                    let of_the_list = self.cells.instance(here);
+                    self.cells.elements_of(of_the_list, now.collect(), &ran);
+                }
+                Wrote::Called | Wrote::Entered | Wrote::Function => {}
             }
         }
         Ok(value)
@@ -545,6 +576,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let callee = self.bodies[body].called.get(&node);
                 keeps || callee.is_some_and(|&of| self.has_cells(self.bodies[of].code.start))
             }
+            Role::ForEach { .. } => keeps,
             _ => false,
         };
         if !writes {
@@ -554,6 +586,27 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let elements = self.elements.as_mut().expect("it has some");
         elements.marks.insert(at, mark);
         self.with(held, [mark])
+    }
+
+    /// The mark that each element of this `for-each` in a body needs, where a swap may ask whether it
+    /// has some.
+    pub(super) fn has_elements(&mut self, at: At) -> Result<Option<usize>, &'static str> {
+        let (body, _) = at;
+        if self.bodies[body].state.is_none() || !self.walk.cells.keeps {
+            return Ok(None);
+        }
+        let filled = |of: &Self| {
+            of.elements
+                .as_ref()
+                .and_then(|of| of.filled.get(&at).copied())
+        };
+        if let Some(mark) = filled(self) {
+            return Ok(Some(mark));
+        }
+        let mark = self.mark()?;
+        let elements = self.elements.as_mut().expect("it has some");
+        elements.filled.insert(at, mark);
+        Ok(Some(mark))
     }
 
     /// One more mark. It stands before every loop.
@@ -832,6 +885,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
                         notes.add(mark, at, None, Vec::new(), Wrote::Called);
                     }
                     cells.extend(with_a_body(callee));
+                }
+                Role::ForEach { .. } => {
+                    // Without one no loop goes over its elements.
+                    let elements = self.elements.as_ref().expect("it has some");
+                    let filled = *elements.filled.get(&at).ok_or(NO_KERNEL)?;
+                    let filled = notes.of(filled);
+                    notes.add(mark, at, None, Vec::new(), Wrote::Elements(filled));
                 }
                 Role::Body { bound, .. } => {
                     let bound = bound.iter();

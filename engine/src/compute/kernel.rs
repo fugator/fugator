@@ -1400,7 +1400,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             return Err(STEPS);
         }
         round.order.push(self.steps.len());
-        self.facts.push(self.fact_of(&step));
+        let fact = self.fact_of(&step);
+        // What a round computes hangs on the value that its loop leaves.
+        if let Step::While(begin, _) | Step::Next(begin, _) = step {
+            self.facts[begin].counts |= fact.counts;
+        }
+        self.facts.push(fact);
         self.steps.push(step);
         Ok(self.steps.len() - 1)
     }

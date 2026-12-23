@@ -17,6 +17,7 @@ use std::rc::Rc;
 use super::cells::{CaseName, Element, ElementKey, Key};
 use super::collections::Loop;
 use super::instances::{Callee, Context, Lanes, Types};
+use super::kernel::NO_KERNEL;
 use super::pooled::OnTheDevice;
 use super::{Task, Walk, add, over};
 use crate::column::{Column, Data, Lists, Pools};
@@ -303,6 +304,9 @@ impl<'t> Walk<'t, '_, '_> {
             })
             .collect();
         let inner = self.cells.instance(at);
+        if self.cells.are_untold(inner) {
+            return Err(NO_KERNEL);
+        }
         let (lanes, new) = self.cells.elements_of(inner, elements, active);
         if on_the_device {
             (each.given, each.device) = (given, Some(OnTheDevice::of(new)));

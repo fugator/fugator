@@ -67,6 +67,9 @@ pub(super) enum ElementKey {
     Case(CaseName, Vec<ElementKey>),
     /// Over a pool, the place and its generation.
     Place(usize, u32),
+    /// Of all elements together of a `for-each` in the body of another one that a kernel computes: it
+    /// says no more than that there are some.
+    Some,
 }
 
 impl ElementKey {
@@ -304,6 +307,12 @@ impl Cells {
             }
             self.take_away((instance, range.start)..(instance, range.end), &lanes);
         }
+    }
+
+    /// Whether a kernel had the elements of this `for-each`, and so has not told which ones they are.
+    pub(super) fn are_untold(&self, instance: usize) -> bool {
+        let mut elements = self.elements.get(&instance).into_iter().flatten().flatten();
+        elements.any(|element| element.key == ElementKey::Some)
     }
 
     /// The elements that a `for-each` has now in the lanes around it that are `active`: the lane
