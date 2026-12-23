@@ -13,6 +13,7 @@ use std::rc::Rc;
 
 use super::later::Later;
 use super::types::{Number, ShapeKind, Type};
+use super::unknown::BESIDE_UNKNOWN;
 use super::{Checker, NUMBER_OF_FINDINGS, Node};
 use crate::port::TYPE_AT_A_PORT;
 use crate::scope::{Declared, RECORD_FINDINGS};
@@ -98,7 +99,7 @@ impl Checker<'_, '_> {
         for (variable, &t) in of.variables.clone().zip(types) {
             let t = self.types.now(t);
             let is_function = self.types.is_function(t);
-            if is_function {
+            if is_function && !self.lost_behind_a_name(t) {
                 self.fault("E-FUNKTION-03", line);
             }
             let needs = &scoped.variables[variable].needs;
@@ -154,6 +155,10 @@ impl Checker<'_, '_> {
         }
         match t {
             Type::Var(_) => {}
+            // It fits here, too (TYPE-06).
+            Type::Unknown => {}
+            // Whether an instance is one for the part that is unknown, no rule says.
+            _ if self.holds_unknown(t) => self.unstated(BESIDE_UNKNOWN),
             Type::Rigid(variable) => {
                 if !scoped.variables[variable].needs.contains(&interface) {
                     self.lacks(variable, Some(interface));
@@ -220,7 +225,8 @@ impl Checker<'_, '_> {
                 _ => return None,
             },
             // The engine reads no signature that names events, sizes or places.
-            Type::Events(_) | Type::Size(_) | Type::Place(_) | Type::Var(_) => return None,
+            Type::Events(_) | Type::Size(_) | Type::Place(_) => return None,
+            Type::Var(_) | Type::Unknown => return None,
         })
     }
 }

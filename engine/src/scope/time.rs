@@ -6,7 +6,6 @@ use std::collections::HashSet;
 
 use super::{Context, Role, Scoped, Step, Target, Walk, finding, identity};
 use crate::calls::LARGE;
-use crate::part;
 use crate::read::{Item, Tree};
 use crate::time::{Moment, Timed};
 
@@ -26,7 +25,7 @@ impl<'a> Walk<'_, 'a> {
     /// value to, or a field path that begins with it.
     pub(super) fn given_name(&mut self, node: usize, name: &'a str) -> Result<(), &'static str> {
         let Some(moment) = Moment::of(name) else {
-            return Err(part::of_head(name));
+            return self.unbound(node, name);
         };
         self.out.roles[node] = Role::Moment(moment);
         self.out.order.push(node);

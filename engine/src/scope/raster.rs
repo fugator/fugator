@@ -12,7 +12,8 @@
 //!   state in a delegate that a name stands for, or that is the bit of a branch which a `defop` reads
 //!   there (RASTER-14), a `defop` that a GPU body names without calling it, a `fn` it does not call in
 //!   the expression of a name it reads (GPU-37, GPU-41), and a raster for each element of a `for-each`
-//!   that stands in another line than the form around it that gives it (GPU-68).
+//!   that stands in another line than the form around it that gives it (GPU-68). Also beside a part
+//!   that nobody knows (`scope/unknown.rs`).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -100,6 +101,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// What the whole program says about its rasters, once the walk has seen it.
     pub(super) fn rasters(&mut self) {
         self.out.not_lifted = self.not_lifted();
+        self.beside_the_unknown();
         let roles = 0..self.out.roles.len();
         let forms: Vec<usize> = roles
             .filter(|&id| matches!(self.out.roles[id], Role::Rel(_) | Role::Generate { .. }))

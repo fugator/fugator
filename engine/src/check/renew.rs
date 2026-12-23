@@ -65,7 +65,7 @@ impl Checker<'_, '_> {
         node.renewed = true;
         // How many findings an `every` and its forms give where its body is a function, no rule says
         // beyond one.
-        self.no_function(node.given, "E-FUNKTION-01", line);
+        self.no_function(node.given, node.named, "E-FUNKTION-01", line);
         node
     }
 
@@ -73,7 +73,7 @@ impl Checker<'_, '_> {
     /// EVERY-02 shows for `every-when`; no rule says it of `reset-when`.
     fn renewing(&mut self, every: bool, line: u32, c: Node, same_line: bool) {
         match self.now(c.given) {
-            Given::Typed(Type::Bool) => {}
+            Given::Typed(Type::Bool | Type::Unknown) => {}
             Given::Typed(t @ Type::Var(_)) if every => {
                 self.unify(t, Type::Bool);
             }
