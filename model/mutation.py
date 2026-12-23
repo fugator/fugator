@@ -454,8 +454,8 @@ def run_one(vault, name, wanted, start):
     examples after the first that notices do not run. A change that wants more than MOST bytes is noticed by that, whether
     the model or the tool meets the MemoryError, and its line says so."""
     if resource:
-        most = resource.getrlimit(resource.RLIMIT_AS)[1]
-        resource.setrlimit(resource.RLIMIT_AS, (MOST, most))
+        most = resource.getrlimit(resource.RLIMIT_AS)[1]                         # a smaller limit set from outside holds
+        resource.setrlimit(resource.RLIMIT_AS, (MOST if most == resource.RLIM_INFINITY else min(MOST, most), most))
     model = tool.Spec(vault)
     target = model.notes[name]
     tree, done = changed_tree(target, wanted)
