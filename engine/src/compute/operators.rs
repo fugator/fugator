@@ -1,8 +1,10 @@
-//! Calls of the eight operators (`20-expressions`), lane by lane.
+//! Calls of the eight operators (`20-expressions`), lane by lane; over a raster they are lifted
+//! (`compute/lifted.rs`).
 
 use super::Walk;
 use super::cells::Key;
 use super::library;
+use super::lifted::Texel;
 use super::time::over_times;
 use crate::arithmetic;
 use crate::column::{Column, Data};
@@ -15,11 +17,15 @@ impl Walk<'_, '_, '_> {
         op: Op,
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
-        let args = self.arguments(id).iter();
-        let text = args.map(|&k| self.computed((instance, k)).data.text());
-        self.more_steps(text.sum())?;
-        let args = self.arguments(id).iter();
-        let args: Vec<&Column> = args.map(|&k| self.computed((instance, k))).collect();
+        let nodes = self.arguments(id);
+        let data = |k: usize| &self.computed((instance, k)).data;
+        if nodes.iter().any(|&k| matches!(data(k), Data::Raster(_))) {
+            return self.compute_lifted(instance, Texel::Operator(op), nodes, active);
+        }
+        let text = nodes.iter().map(|&k| data(k).text()).sum();
+        self.more_steps(text)?;
+        let args = nodes.iter().map(|&k| self.computed((instance, k)));
+        let args: Vec<&Column> = args.collect();
         Ok(apply(op, &args, active))
     }
 }

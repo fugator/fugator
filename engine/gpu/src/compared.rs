@@ -1,7 +1,7 @@
 //! A GPU whose every raster is compared with the CPU, texel by texel and to the bit.
 
 use fugator::Texels;
-use fugator::kernel::{Device, Kernel, Refusal, Scalar, Traced};
+use fugator::kernel::{Device, Kernel, Outside, Refusal, Traced};
 
 use crate::gpu::Gpu;
 
@@ -75,7 +75,7 @@ impl Device for Compared {
         &mut self,
         kernel: &Kernel,
         sides: &[u32],
-        outside: &[Scalar],
+        outside: Outside<'_>,
     ) -> Result<Texels, Refusal> {
         let gpu = self.gpu.texels(kernel, sides, outside);
         if gpu == Err(Refusal::TooLarge) {

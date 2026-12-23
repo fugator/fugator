@@ -8,10 +8,11 @@ window and draws nothing.
 It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above builds
 without a crate from outside; a test here reads the lock file of that folder and says so.
 
-So far it computes the texels of a `generate` (RASTER-09): `fugator::run_on(program, recording,
-&mut gpu)` runs a program and leaves its rasters to the GPU. All else stays on the CPU, and the
-texels come back to it. Lifted operators, `select`, `texel` and `sample` follow with #392, rasters in
-cells with #393.
+So far it computes the texels of a `generate` (RASTER-09) and of an operator, a `defop` and a `select`
+over rasters (RASTER-30, RASTER-31, RASTER-35): `fugator::run_on(program, recording, &mut gpu)` runs a
+program and leaves its rasters to the GPU. All else stays on the CPU, and the texels come back to it;
+a raster that another one is computed from is given to the GPU again. `texel` and `sample` follow with
+#470, rasters in cells with #393.
 
 ```
 Cargo.toml          wgpu with Vulkan, Direct3D 12 and Metal; no other crate from outside
@@ -22,17 +23,17 @@ src/lanes.rs        values of one type, one for each lane
 src/compared.rs     a device that lets the GPU and the CPU compute every raster and compares them
 src/bin/compare.rs  the programs of the comparison with the model, their rasters compared
 tests/operators.rs  the same computations on the GPU and on the CPU, compared bit by bit
-tests/rasters.rs    the same for whole programs with a `generate`
+tests/rasters.rs    the same for whole programs with rasters
 ../deny.toml        the licences a crate may carry (ADR-0083)
 ```
 
 ## From a delegate to a shader
 
-The part for the CPU turns the delegate of a `generate` into a flat list of steps, the calls in it
-written out (`../src/kernel.rs`), and here every step becomes a line of WGSL. A texel is a lane.
-Values from outside come through a buffer, so the shader stays the same while they change (GPU-13),
-and each shader is compiled once: one for a delegate, and with a `prev` in it another one for the
-first tick.
+The part for the CPU turns the delegate of a `generate`, and what is lifted over rasters, into a flat
+list of steps, the calls in it written out (`../src/kernel.rs`), and here every step becomes a line of
+WGSL. A texel is a lane. Values from outside and the texels of other rasters come through a buffer, so
+the shader stays the same while they change, and each shader is compiled once: one for a delegate, and
+with a `prev` in it another one for the first tick.
 
 WGSL chooses with `select`, which computes both branches of an `if`. In the branch that a texel does
 not take, a number may leave the finite ones without any effect (IF-02), so the shader says of each
@@ -41,7 +42,10 @@ does, as on the CPU. Where the engine stops only with a device, says `../README.
 
 A raster with a side of more than 2^23 texels stops for `larger sizes than the engine counts`: the
 shader finds the middle of a texel as the quotient of two `Float`, which are exact only up to there.
-So does one that no buffer of the device holds.
+So does one that no buffer of the device holds, and so do the rasters that one operator, `select` or
+`defop` gets, where they do not fit into one buffer together: they go up in one, and a raster that is
+named twice goes up twice. At 3840 × 2160, `(+ a a a a a)` needs 158 MiB, and the software of Mesa takes
+128 MiB; `(+ a (+ a (+ a (+ a a))))` gives each operator only two of them and computes.
 
 ## One step after the other
 

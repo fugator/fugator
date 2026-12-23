@@ -21,6 +21,7 @@
 //! - [`collections`]: lists and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`raster`]: sizes and rasters (`67-rasters`);
+//! - [`lifted`]: operators and `select` over rasters (`67-rasters`);
 //! - [`kernel`]: the delegate of a `generate`, for a device that computes in the place of the CPU;
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks.
@@ -48,6 +49,7 @@ mod identity;
 mod instances;
 mod kernel;
 mod library;
+mod lifted;
 mod literal;
 mod matching;
 mod names;
@@ -74,6 +76,7 @@ use collections::{EXPRESSION, Loop, empty_lists};
 use effect::Act;
 use function::Applied;
 use instances::{Frame, Lanes, TOP};
+use lifted::Texel;
 use raster::Generated;
 
 pub(crate) use cells::Cells;
@@ -156,7 +159,8 @@ struct Walk<'t, 'a, 'r> {
     outlived: BTreeMap<Key, Vec<usize>>,
     /// The operations that call a function for each element or for each step, and how far they are.
     loops: BTreeMap<Key, Loop>,
-    /// For a `generate`, the rasters it gives, as far as they are computed.
+    /// For a `generate`, and a call that lifts a `defop`, the rasters it gives, as far as they are
+    /// computed.
     generated: BTreeMap<Key, Generated>,
     /// For a reader what it reads; none where that is its start value.
     read: BTreeMap<Key, Option<Column>>,
@@ -440,8 +444,10 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Vox(sides) => Task::each(instance, *sides, active),
             Role::SizeOf(raster) => Task::each(instance, [*raster], active),
             Role::Generate { size, delegate } => {
-                self.needs_of_generate(at, *size, *delegate, active)
+                let needs = self.needs_of_the_texels(at);
+                needs.unwrap_or_else(|| Task::each(instance, [*size, *delegate], active))
             }
+            Role::Select(args) => Task::each(instance, *args, active),
             Role::Record { values, .. } => {
                 Task::each(instance, values.iter().map(|&(_, value)| value), active)
             }
@@ -513,6 +519,9 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Fn { branch, reader, .. } | Role::Bare { branch, reader, .. } => {
                 self.compute_function(at, *branch, *reader, active)
             }
+            Role::Call { .. } if self.generated.contains_key(&at) => {
+                self.compute_generate(at, active)
+            }
             Role::Call { .. } => self.compute_called(at, active),
             Role::Apply(_) => self.applied(at, &active),
             Role::List(items) => self.compute_list(instance, items, active)?,
@@ -539,6 +548,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active)?,
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
+            Role::Select(args) => self.compute_lifted(instance, Texel::Select, args, active)?,
             _ => unreachable!("the checker passes no other expression"),
         })
     }
