@@ -374,6 +374,11 @@ def bare_operator_names(facts):
     return [(use, defop) for use, defop in operator_names(facts) if id(use) not in heads]
 
 
+def calls_and_names(facts):
+    """The calls of operators, and their bare names, each of which stands for a fn that calls the operator there (FN-05)."""
+    return operator_calls(facts) + bare_operator_names(facts)
+
+
 @dataclass
 class Bare:
     """The bare name of a defop: the fn that calls the operator at the place of the name (FN-16)."""
@@ -400,7 +405,7 @@ def stateful_name_as_value(facts):
     effects = [e.path for e in facts.notes.get('effects', [])]
     for use, defop in bare_operator_names(facts):
         cell = way_to_cell(defop, facts)
-        if cell is not None:
+        if cell is not None and not any(lies_in(use.path, fn.path) for fn, owner in facts.notes.get('fns', [])):    # in a fn FN-13 reports it
             yield Finding('E-REIN-01', use.line, f'der Name {use.name} steht als Funktionswert für einen Operator mit Zustand: {cell}')
         if in_body(defop, effects, facts):
             leave_open(facts, 'effect-purity', f'{use.name} in Zeile {use.line} steht als Funktionswert für einen Operator mit Wirkung')
@@ -436,7 +441,7 @@ def called_elsewhere(defop, name, facts, seen=()):
         return None
     own = defop.items[1].text
     for call, head in facts.notes.get('calls', []):
-        if head.name == name and head.binding is not None and head.binding.place == defop.path and contexts_between(defop, call, facts):
+        if head.name == name and lies_in(call.path, defop.path) and head.binding is not None and head.binding.place == defop.path and contexts_between(defop, call, facts):
             return f'{own} ruft {name} in Zeile {call.line} in einem anderen Kontext auf'
     uses = {u.path: u for u in facts.uses}
     for call, callee in operator_calls(facts):

@@ -60,9 +60,13 @@ def library_placed(head, node, t, least, most, wanted):
     return always(head, args, t)
 
 
+def not_there(args, t, takes):
+    return [k for k, a in enumerate(args) if takes and seen(a, t) != ANY and not plain(seen(a, t)) and not takes(k, seen(a, t))]
+
+
 def wrong_ones(args, node, t, takes):
     """The arguments that takes says the call may not have there, whatever stands beside them: each is E-TYP-09."""
-    wrong = [k for k, a in enumerate(args) if takes and seen(a, t) != ANY and not plain(seen(a, t)) and not takes(k, seen(a, t))]
+    wrong = not_there(args, t, takes)
     for k in wrong:
         mismatched(node.items[0].text, seen(args[k], t), argument(node, k), t)
     return wrong
@@ -138,17 +142,25 @@ def waiting_type(node, t, args, typed, takes=None, results=()):
     """The type of a call whose arguments must be known first: at once, or once no argument is a type nothing has fixed.
     What is wrong whatever they become is E-TYP-09 at once, also in a fn that no one uses (FN-09): an argument that
     takes(k, type) says its k-th may not have beside others, and a result of a type that none of these calls gives,
-    for each gives a number, a vector, a colour or a time, or one of the results the program itself writes for the sign
-    (84-own-signs)."""
+    for each takes and gives a number, a vector, a colour or a time, or one of the results the program itself writes for
+    the sign (84-own-signs); an argument of another type is wrong as soon as it is known, a number only at
+    once, for a literal nothing fixes becomes an Int at the end (NUM-08)."""
     head = node.items[0].text
     if not any(plain(seen(a, t)) for a in args):
         return typed()
-    if wrong_ones(args, node, t, takes):
+
+    def refused():
         t.give_up(*args)
         return ALWAYS.get(head, ANY)                      # TYPE-30
+    if wrong_ones(args, node, t, takes):
+        return refused()
     out = t.var(node.line, left=WAITS)
     t.facts.notes.setdefault('waits', []).append((args, out))
-    t.soon(lambda: t.becomes(typed(), out, node), lambda: not any(plain(seen(a, t)) for a in args))
+
+    def wrong_now():
+        return any(not numeric(seen(args[k], t)) for k in not_there(args, t, takes))
+    t.soon(lambda: t.becomes(refused() if wrong_now() and wrong_ones(args, node, t, takes) else typed(), out, node),
+           lambda: wrong_now() or not any(plain(seen(a, t)) for a in args))
 
     def result():
         got = seen(out, t)
@@ -301,9 +313,9 @@ def own_result(sig, node, t):
 def pair_type(head, a, b, node, t):
     """The type of (head a b) for + - * / (W2): with numbers alone as chapter 20 says (NUM-05 to NUM-08); where a
     type of the library stands, as the library's table says, and what is not in it is E-TYP-09; a type nothing has fixed
-    waits until it is known, for it may be a number or a type of the library. Beside a type in no row of the table it
-    is wrong whatever it becomes (FN-09), and the checker says so as with numbers alone. A type of the program stands in
-    the rows the program itself writes (84-own-signs)."""
+    waits until it is known, for it may be a number or a type of the library; beside a type in no row of the table it
+    is wrong whatever it becomes (waiting_type). A type of the program stands in the rows the program itself writes
+    (84-own-signs)."""
     A, B = seen(a, t), seen(b, t)
     if ANY in (A, B):
         return ANY
@@ -311,11 +323,11 @@ def pair_type(head, a, b, node, t):
     if own is not None:
         return own
     if plain(A) or plain(B):
-        if in_a_row(head, 0, A, 2, t) and in_a_row(head, 1, B, 2, t):
-            return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t), results=[own_result(sig, node, t) for sig in own_signatures(head, 2, t)])
-    elif from_library(A) or from_library(B):
+        return waiting_type(node, t, (a, b), lambda: pair_type(head, a, b, node, t), lambda k, typ: in_a_row(head, k, typ, 2, t),
+                            [own_result(sig, node, t) for sig in own_signatures(head, 2, t)])
+    if from_library(A) or from_library(B):
         return in_table(head, a, b, node, t)
-    if not all([t.expect(t.var(node.line, number=True), x, argument(node, k), head) for k, x in enumerate((a, b)) if not plain(seen(x, t))]):
+    if not all([t.expect(t.var(node.line, number=True), x, argument(node, k), head) for k, x in enumerate((a, b))]):
         t.give_up(a, b)
         return ANY
     t.expect(a, b, argument(node, 1), head)               # two numbers of one type (NUM-05)
@@ -363,6 +375,14 @@ Steht neben einem Typ, den nichts festlegt, einer, der in keiner Zeile der Tabel
 
 ```fuga finding=E-TYP-09@1
 (let [f (fn [y] (+ (Some 1) y))]
+  1)
+```
+
+Kennt er den Typ erst, wenn die Gebräuche eines Namens sich getroffen haben, meldet er es dann:
+
+```fuga finding=E-TYP-09@2
+(let [wahr (fn [] true)
+      f    (fn [y] (- y (wahr)))]
   1)
 ```
 
