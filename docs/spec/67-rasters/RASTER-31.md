@@ -103,12 +103,12 @@ Und wo er an einem Aufruf fragt, ob ein Wert auf der GPU den `defop` liftet:
 Ob ein Typ, den nur die Bibliothek kennt, ein Texel-Typ ist, weiß der Prüfer nicht. Er sagt dann auch nicht, der Körper sei der eines Aufrufs auf der GPU, in dem `generate` ein Fehler wäre ([[FIND-03]], [[GPU-29]]):
 
 ```fuga clean open=library
-(defop f [(x Foo)] -> Float (mean (generate (vox 2 1 1) (fn [p] 1.0)) :else 0.0))
+(defop f [(x Foo)] -> Int (let [a (generate (vox 2 1 1) (fn [p] 1.0))] 1))
 (f (generate (vox 2 1 1) (fn [p] 1.0)))
 ```
 
 ```fuga finding=E-GPU-04@2
-(defop f [(x Float)] -> Float (mean (generate (vox 2 1 1) (fn [p] 1.0)) :else 0.0))
+(defop f [(x Float)] -> Int (let [a (generate (vox 2 1 1) (fn [p] 1.0))] 1))
 (f (generate (vox 2 1 1) (fn [p] 1.0)))
 ```
 
