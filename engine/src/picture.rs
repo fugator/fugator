@@ -34,6 +34,11 @@ impl Picture {
         })
     }
 
+    /// How wide and how high it is.
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
     /// The file: a PNG with one channel of 8 bits.
     pub fn png(&self) -> Vec<u8> {
         let mut rows = Vec::with_capacity(self.greys.len() + self.height as usize);

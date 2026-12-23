@@ -5,36 +5,39 @@
 //! specification does (`model/mcp_server.py`), it speaks revision 2026-07-28 of the protocol, in which
 //! every request stands alone, and still answers the handshake `initialize` of older clients. Requests
 //! are answered one after the other; beside them one program can play.
+//!
+//! A [`Server`] computes in its own process, and an [`Apart`] in others that it ends when they take too
+//! long.
 
+mod apart;
 mod performing;
+mod request;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::Size;
 use crate::command::{Rehearsal, in_short, rehearse};
-use crate::files::{Record, Root, files_of, gathered, told};
+use crate::files::{Record, Root, files_of, gathered};
 use crate::json::Json;
 use crate::picture::Picture;
 use crate::project::{File, Project};
+use crate::{Size, Value};
 use performing::Performing;
+use request::{Given, Request};
 
-/// The revision it speaks, and those it answers after `initialize`.
-const NOW: &str = "2026-07-28";
-const BEFORE: [&str; 2] = ["2025-11-25", "2025-06-18"];
-const VERSION: &str = "io.modelcontextprotocol/protocolVersion";
-const SERVER: &str = "io.modelcontextprotocol/serverInfo";
+pub use apart::Apart;
 
 /// The most ticks that one call computes, and how long it takes to begin with another one.
 const TICKS: usize = 600;
 const LIMIT: Duration = Duration::from_secs(20);
-/// The most pictures in one answer, and how long a side of one is at most.
+/// The most pictures in one answer, the most texels of one, and the most characters of a value.
 const PICTURES: usize = 8;
-const SIDE: u32 = 4096;
+const TEXELS: u64 = 2048 * 2048;
+const CHARACTERS: usize = 4000;
 
 const ABOUT: &str = "The engine of Fugator, which computes programs in the language Fuga. Do not \
 guess what a program gives: run it and look at the picture. \"stops\" is no error of the program: \
-there the engine lacks a part of the language. A picture is a raster of Float with two axes, in greys. \
+there the engine lacks a part of the language, or the time was over. A picture is a raster of Float with two axes, in greys. \
 What a finding means, the server of the specification says (model/mcp_server.py).";
 
 /// A tool: its name, whether it leaves everything as it was, what it says, and what it takes.
@@ -123,133 +126,54 @@ fn schema(name: &str) -> Json {
     }
 }
 
-/// What a call gives: data, and the pictures that it names, each as a PNG.
-struct Given {
-    data: Json,
-    pictures: Vec<Vec<u8>>,
-}
-
-/// The server, which knows what plays.
-#[derive(Debug, Default)]
+/// The server, which knows what plays. It computes everything itself, so that a program can take all its
+/// time and all memory; [`Apart`] keeps it from that.
+#[derive(Debug)]
 pub struct Server {
-    /// The folder whose files the tools can name.
+    /// The folder whose files the tools can name; without one they can name none.
     folder: Option<PathBuf>,
+    /// After how long a `run` begins no further tick.
+    limit: Duration,
     performing: Option<Performing>,
 }
 
-impl Server {
-    /// A server whose tools can name the files of this folder, and without one no file.
-    pub fn new(folder: Option<&Path>) -> std::io::Result<Server> {
-        Ok(Server {
-            folder: folder.map(Path::canonicalize).transpose()?,
+impl Default for Server {
+    fn default() -> Server {
+        Server {
+            folder: None,
+            limit: LIMIT,
             performing: None,
-        })
+        }
+    }
+}
+
+impl Server {
+    /// Its tools can name the files of this folder.
+    pub fn within(self, folder: &Path) -> std::io::Result<Server> {
+        let folder = Some(folder.canonicalize()?);
+        Ok(Server { folder, ..self })
+    }
+
+    /// Its `run` begins no further tick after this time.
+    pub fn limited(self, limit: Duration) -> Server {
+        Server { limit, ..self }
     }
 
     /// The answer to one line of the client, if it gets one: a notification does not.
     pub fn answer(&mut self, line: &str) -> Option<String> {
-        if line.trim().is_empty() {
-            return None;
+        match Request::read(line) {
+            Ok(request) => Some(self.answered(&request)),
+            Err(answer) => answer,
         }
-        let (id, reply) = match Json::read(line) {
-            None => (Json::Null, Err((-32700, "Parse error".to_string()))),
-            Some(asked) => {
-                let id = asked.get("id");
-                let known = id.filter(|id| matches!(id, Json::Text(_) | Json::Int(_)));
-                match asked.get("method").and_then(Json::text) {
-                    Some(_) if id.is_none() => return None,
-                    Some(method) if known.is_some() => {
-                        (known.cloned()?, self.handled(method, &asked))
-                    }
-                    _ => {
-                        let id = known.cloned().unwrap_or(Json::Null);
-                        (id, Err((-32600, "Invalid request".to_string())))
-                    }
-                }
-            }
-        };
-        let reply = match reply {
-            Ok(result) => ("result", result),
-            Err((code, message)) => {
-                let error = [("code", Json::Int(code)), ("message", Json::Text(message))];
-                ("error", Json::object(error))
-            }
-        };
-        Some(Json::object([("jsonrpc", "2.0".into()), ("id", id), reply]).to_string())
     }
 
-    /// The result of a request, or the code and the text of an error of the protocol.
-    fn handled(&mut self, method: &str, asked: &Json) -> Result<Json, (i64, String)> {
-        let nothing = Json::object([]);
-        let params = asked.get("params").unwrap_or(&nothing);
-        let revision = params.get("_meta").and_then(|meta| meta.get(VERSION));
-        if revision.is_some_and(|of| of.text() != Some(NOW)) {
-            return Err((-32022, format!("Unsupported protocol version; it is {NOW}")));
-        }
-        let capabilities = || Json::object([("tools", Json::object([]))]);
-        let mut result = match method {
-            "tools/call" => {
-                let name = params.get("name").and_then(Json::text).unwrap_or_default();
-                let tool = TOOLS.iter().find(|tool| tool.name == name);
-                let tool = tool.ok_or_else(|| (-32602, format!("Unknown tool: {name}")))?;
-                self.called(tool, params.get("arguments").unwrap_or(&nothing))
-            }
-            "tools/list" => vec![("tools", Json::list(&TOOLS, Tool::json))],
-            "server/discover" => vec![
-                ("supportedVersions", Json::list([NOW], Json::from)),
-                ("capabilities", capabilities()),
-                ("instructions", ABOUT.into()),
-            ],
-            "initialize" => {
-                let wanted = params.get("protocolVersion").and_then(Json::text);
-                let spoken = BEFORE.iter().find(|of| Some(**of) == wanted);
-                vec![
-                    ("protocolVersion", (*spoken.unwrap_or(&BEFORE[0])).into()),
-                    ("capabilities", capabilities()),
-                    ("serverInfo", itself()),
-                    ("instructions", ABOUT.into()),
-                ]
-            }
-            "ping" => Vec::new(),
-            _ => return Err((-32601, format!("Method not found: {method}"))),
+    fn answered(&mut self, request: &Request) -> String {
+        let tool = TOOLS.iter().find(|tool| Some(tool.name) == request.tool());
+        let Some(tool) = tool else {
+            return request.answered(|| Json::list(&TOOLS, Tool::json));
         };
-        // A request that names its revision gets the fields that this one adds.
-        if revision.is_some() {
-            result.push(("resultType", "complete".into()));
-            result.push(("_meta", Json::object([(SERVER, itself())])));
-            if matches!(method, "server/discover" | "tools/list") {
-                result.push(("ttlMs", Json::Int(3_600_000)));
-                result.push(("cacheScope", "public".into()));
-            }
-        }
-        Ok(Json::object(result))
-    }
-
-    /// The answer of a tool; what it cannot do is an answer too, marked as an error.
-    fn called(&mut self, tool: &Tool, given: &Json) -> Vec<(&'static str, Json)> {
-        let text =
-            |text: String| Json::object([("type", "text".into()), ("text", Json::Text(text))]);
-        match tool.check(given).and_then(|()| self.done(tool.name, given)) {
-            Err(problem) => vec![
-                ("content", Json::List(vec![text(problem)])),
-                ("isError", Json::Bool(true)),
-            ],
-            Ok(Given { data, pictures }) => {
-                let mut content = vec![text(data.to_string())];
-                content.extend(pictures.iter().map(|png| {
-                    Json::object([
-                        ("type", "image".into()),
-                        ("data", Json::Text(base64(png))),
-                        ("mimeType", "image/png".into()),
-                    ])
-                }));
-                vec![
-                    ("content", Json::List(content)),
-                    ("structuredContent", data),
-                    ("isError", Json::Bool(false)),
-                ]
-            }
-        }
+        let given = &request.arguments;
+        request.given(tool.check(given).and_then(|()| self.done(tool.name, given)))
     }
 
     fn done(&mut self, tool: &str, given: &Json) -> Result<Given, String> {
@@ -293,7 +217,7 @@ impl Server {
         let rehearsal = Rehearsal {
             ticks: ticks.map_or(4, |n| n as usize),
             size: size(given)?,
-            limit: Some(LIMIT),
+            limit: Some(self.limit),
         };
         let wanted = given.get("pictures").and_then(Json::items);
         let wanted: Option<Vec<i64>> = wanted.map(|of| of.iter().filter_map(Json::int).collect());
@@ -308,13 +232,14 @@ impl Server {
             kept.push((number, picture));
             Ok(None)
         };
-        let mut answer = rehearse(&project, rehearsal, in_short, Some(&mut keep))?;
-        for (k, (number, _)) in kept.iter().enumerate() {
-            answer.ticks[number - 1].picture = Some(named(k));
+        let mut answer = rehearse(&project, rehearsal, in_brief, Some(&mut keep))?;
+        let mut pictures = Vec::new();
+        for (number, picture) in &kept {
+            answer.ticks[number - 1].picture = Some(named(&mut pictures, picture));
         }
         Ok(Given {
             data: answer.json(),
-            pictures: kept.iter().map(|(_, picture)| picture.png()).collect(),
+            pictures,
         })
     }
 
@@ -353,14 +278,12 @@ impl Server {
         let folder =
             folder.ok_or("the server was started without a folder, so it reads no file")?;
         let path = folder.join(name).canonicalize();
-        let path = path.map_err(|e| told(name, &e))?;
-        match path.starts_with(folder) {
-            true => Ok(path),
-            false => Err(format!(
-                "{}: it does not lie in the folder of the server",
-                name.display()
-            )),
-        }
+        // Whether there is one elsewhere is not for the client to know.
+        let path = path.ok().filter(|path| path.starts_with(folder));
+        path.ok_or_else(|| {
+            let name = name.strip_prefix(folder).unwrap_or(name).display();
+            format!("{name}: there is none in the folder of the server")
+        })
     }
 
     /// The path of a new file with this name in the folder.
@@ -433,61 +356,39 @@ impl Tool {
     }
 }
 
-fn itself() -> Json {
-    Json::object([
-        ("name", "fugator".into()),
-        ("version", env!("CARGO_PKG_VERSION").into()),
-    ])
-}
-
 /// The size of the picture that a call names.
 fn size(given: &Json) -> Result<Size, String> {
     let Some(text) = given.get("size").and_then(Json::text) else {
         return Ok(Size::Unknown);
     };
     match Size::read(text) {
-        Some(Size::Of(width, height)) if width.max(height) <= SIDE => Ok(Size::Of(width, height)),
+        Some(Size::Of(width, height)) if is_small(width, height) => Ok(Size::Of(width, height)),
         _ => Err(format!(
-            "size is one such as 640x360, with sides up to {SIDE}, not {text}"
+            "size is one such as 640x360, of up to {TEXELS} texels, not {text}"
         )),
     }
 }
 
-/// What the data call a picture of the answer, by its place among them.
-fn named(k: usize) -> String {
-    format!("image {}", k + 1)
+/// Puts a picture behind the data, and gives what they call it.
+fn named(pictures: &mut Vec<Vec<u8>>, picture: &Picture) -> String {
+    let (width, height) = picture.size();
+    if !is_small(width, height) {
+        return format!("none, for {width}x{height} are more than {TEXELS} texels");
+    }
+    pictures.push(picture.png());
+    format!("image {}", pictures.len())
 }
 
-/// The bytes as text (RFC 4648, 4).
-fn base64(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for three in bytes.chunks(3) {
-        let byte = |k: usize| three.get(k).copied().map_or(0, u32::from);
-        let bits = byte(0) << 16 | byte(1) << 8 | byte(2);
-        for k in 0..4 {
-            out.push(match k <= three.len() {
-                true => DIGITS[(bits >> (18 - 6 * k) & 63) as usize].into(),
-                false => '=',
-            });
-        }
-    }
-    out
+fn is_small(width: u32, height: u32) -> bool {
+    u64::from(width) * u64::from(height) <= TEXELS
 }
 
-#[cfg(test)]
-mod tests {
-    use super::base64;
-
-    #[test]
-    fn writes_bytes_as_text() {
-        // The examples of RFC 4648, 10.
-        let texts = [
-            "", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy",
-        ];
-        for (length, text) in texts.iter().enumerate() {
-            assert_eq!(base64(&b"foobar"[..length]), *text);
-        }
-        assert_eq!(base64(&[0xfb, 0xff, 0xbf]), "+/+/");
+/// A value as text, and of a long one only how it begins.
+fn in_brief(value: &Value) -> String {
+    let mut text = in_short(value);
+    if let Some((end, _)) = text.char_indices().nth(CHARACTERS) {
+        text.truncate(end);
+        text.push('…');
     }
+    text
 }

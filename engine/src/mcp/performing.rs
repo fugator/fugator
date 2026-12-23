@@ -5,9 +5,10 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
-use super::{Given, named};
+use super::request::Given;
+use super::{in_brief, named};
 use crate::Size;
-use crate::command::{Performance, Told, in_short, perform};
+use crate::command::{Performance, Told, perform};
 use crate::files::Record;
 use crate::json::Json;
 use crate::picture::Picture;
@@ -115,7 +116,7 @@ impl Performing {
                     false => Ok(()),
                 }
             };
-            let ended = perform(&project, &performance, in_short, Some(&mut keep), &mut hear);
+            let ended = perform(&project, &performance, in_brief, Some(&mut keep), &mut hear);
             shared.change(|known| {
                 let ended = if known.is_to_end { Ok(()) } else { ended };
                 known.ended = Some(ended);
@@ -156,11 +157,11 @@ impl Performing {
     pub(super) fn looked_at(&self) -> Given {
         let known = self.shared.known();
         let mut entries = known.tick.as_ref().map(Told::entries).unwrap_or_default();
+        let mut pictures = Vec::new();
         let picture = known.picture.as_ref();
-        entries.extend(picture.map(|_| ("picture", Json::Text(named(0)))));
-        let mut given = known.given(entries);
-        given.pictures.extend(picture.map(Picture::png));
-        given
+        entries.extend(picture.map(|of| ("picture", Json::Text(named(&mut pictures, of)))));
+        let given = known.given(entries);
+        Given { pictures, ..given }
     }
 
     pub(super) fn stop(&mut self) {

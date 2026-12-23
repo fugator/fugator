@@ -699,16 +699,22 @@ output, and call the same things by the same names.
 | `look` | | the last tick of the program that plays, with its picture |
 | `stop` | | the same, and ends it |
 
-- The data of an answer are those of the command line with `--json`, as text and as `structuredContent`. A
-  picture stands behind them as an image in PNG, and the data call it `image 1` and so on. `plays` says
-  whether the program goes on; where it does not, `stops` says what the engine lacks.
+- The data of an answer are those of the command line with `--json`, as text and as `structuredContent`,
+  but a value is cut off after 4000 characters. A picture stands behind them as an image in PNG, and the
+  data call it `image 1` and so on.
+- `plays` says whether the program goes on. Where it does not, `stops` says what the engine lacks for it,
+  and `problem` what else ended it, such as a recording that cannot be written.
 - A `program` is the text itself. A `file` and the `others` are named in the folder that the command was
   given, and so is the new file of a `record`; what lies outside of it, also behind a link, is neither
   read nor written. Without a folder there are no files.
-- `run` computes up to 600 ticks and begins no other one after twenty seconds; the answer then has those
-  that are done, and `stops` says that the time was over. A side of a picture has up to 4096 texels.
-- An answer comes when the tick that is being computed is done. The program that plays ends with the
-  server, and the server with its input.
+- `run` computes up to 600 ticks, and after twenty seconds it begins no other one of `main`: the answer
+  then has those that are done, and `stops` says that the time was over. A `size` has up to 4 194 304
+  texels, as 2048x2048 has, and a picture with more of them is not given.
+- Each `run` and the program that plays are computed in a process of their own (`fugator mcp --apart`). A
+  call without an answer after thirty seconds is ended with its process, and so is what plays where the
+  call was for it. A program that takes all time or all memory costs only its own call in this way.
+- An answer comes when the tick that is being computed is done, and one after the other. When the input
+  closes, the server answers what it was asked before, and ends with all its processes.
 
 ## Where a new part of the language goes
 

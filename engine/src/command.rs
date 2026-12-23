@@ -1,5 +1,5 @@
-//! What one can ask the engine for, whoever asks: the command line now, and later a language model
-//! or an editor (ADR-0120 sentence 4). A command takes data and answers with data.
+//! What one can ask the engine for, whoever asks: the command line, a language model over MCP, and later
+//! an editor (ADR-0120 sentence 4). A command takes data and answers with data.
 
 use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};

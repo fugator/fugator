@@ -4,14 +4,15 @@
 
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-use std::sync::mpsc::{Receiver, sync_channel};
+use std::process::{Command, ExitCode};
+use std::sync::mpsc::{Receiver, channel, sync_channel};
+use std::time::Duration;
 
 use fugator::command::{
     Answer, Keep, Performance, Placed, Rehearsal, Shown, Told, in_short, perform, rehearse,
 };
 use fugator::files::{Record, Root, gathered, told};
-use fugator::mcp::Server;
+use fugator::mcp::{Apart, Server};
 use fugator::picture::Picture;
 use fugator::project::{File, Project};
 use fugator::{Size, Value};
@@ -35,6 +36,9 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   --json             answers with data instead of lines of text; play with one line for each event
   --record FILE      writes the program and what came in to a new file, which run computes again";
 
+/// How long a call over MCP may take: a rehearsal begins no further tick after two thirds of it.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.as_slice() {
@@ -50,25 +54,65 @@ fn main() -> ExitCode {
     }
 }
 
-/// Answers the client of MCP until it closes the input.
-fn serve(folder: &[String]) -> Result<(), String> {
-    let folder = match folder {
-        [] => None,
-        [folder] if !folder.starts_with("--") => Some(Path::new(folder)),
+/// Answers the client of MCP until it closes the input. Each program is computed in a process of its own,
+/// which is this command with `--apart`.
+fn serve(args: &[String]) -> Result<(), String> {
+    let (is_apart, folder) = match args {
+        [apart, folder @ ..] if apart == "--apart" => (true, folder),
+        folder => (false, folder),
+    };
+    let mut server = Server::default();
+    server = match folder {
+        [] => server,
+        [folder] if !folder.starts_with("--") => {
+            let folder = Path::new(folder);
+            server.within(folder).map_err(|e| told(folder, &e))?
+        }
         _ => return Err(USAGE.to_string()),
     };
-    let server = Server::new(folder);
-    let mut server = server.map_err(|e| told(folder.unwrap_or(Path::new("")), &e))?;
-    for line in io::stdin().lock().split(b'\n') {
-        let line = line.map_err(|e| format!("standard input: {e}"))?;
-        // What is no text there is no JSON, or stands for itself in a text of it.
-        if let Some(answer) = server.answer(&String::from_utf8_lossy(&line)) {
+    if is_apart {
+        return answer_each(requests_or_exit(), |line| server.answer(line));
+    }
+    let itself = std::env::current_exe().map_err(|e| format!("where the engine is: {e}"))?;
+    let mut command = Command::new(itself);
+    command.args(["mcp", "--apart"]).args(folder);
+    let mut server = Apart::new(command, PATIENCE);
+    let lines = io::stdin().lock().split(b'\n').map_while(Result::ok);
+    answer_each(lines.map(|line| shown(&line)), |line| server.answer(line))
+}
+
+/// What is no text in a line of the client is no JSON, or stands for itself in a text of it.
+fn shown(line: &[u8]) -> String {
+    String::from_utf8_lossy(line).into_owned()
+}
+
+fn answer_each(
+    lines: impl IntoIterator<Item = String>,
+    mut answer: impl FnMut(&str) -> Option<String>,
+) -> Result<(), String> {
+    for line in lines {
+        if let Some(answer) = answer(&line) {
             let mut out = io::stdout().lock();
             let written = writeln!(out, "{answer}").and_then(|()| out.flush());
             written.map_err(|e| format!("standard output: {e}"))?;
         }
     }
     Ok(())
+}
+
+/// The lines on standard input. Whoever closes it is gone, or wants no answer any more, so that the
+/// process ends then, also amid a tick.
+fn requests_or_exit() -> Receiver<String> {
+    let (send, lines) = channel();
+    std::thread::spawn(move || {
+        for line in io::stdin().lock().split(b'\n').map_while(Result::ok) {
+            if send.send(shown(&line)).is_err() {
+                break;
+            }
+        }
+        std::process::exit(0);
+    });
+    lines
 }
 
 /// How the command was called.
