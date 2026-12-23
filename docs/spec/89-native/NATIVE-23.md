@@ -28,6 +28,18 @@ Satz N23 zu P8 ([[ADR-0131]]).
 1
 ```
 
+`defnative` selbst ist keine Kernform ([[LET-10]]); eine Bindung darf so heißen und verdeckt es ([[LET-08]]), auch als Teil eines Paars ([[DATA-04]]):
+
+```fuga clean value=3
+(let [defnative (fn [x] (+ x 1))]
+  (defnative 2))
+```
+
+```fuga finding=E-TYP-09@2
+(let [[defnative n] (pair 1 2)]
+  (defnative n))
+```
+
 **Die Parameter** sind positionell oder benannt, mit Vorgabewert oder ohne ([[DEFOP-22]] bis [[DEFOP-27]]):
 
 ```fuga clean open=native-code

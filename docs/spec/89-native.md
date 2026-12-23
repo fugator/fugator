@@ -156,7 +156,7 @@ def natives_read(text, trees):
     return tuple(placed(natives_apart(tree), tree.path) for tree in trees) if 'defnative' in text else trees
 
 
-PROGRAMS.insert(0, natives_read)                         # before chapter 70 gives the names of the modules and the places
+PROGRAMS.insert(PROGRAMS.index(modules_read), natives_read)         # before chapter 70 gives the names of the modules and the places
 ```
 
 Den fremden Code rechnet das Modell nicht:
