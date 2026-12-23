@@ -422,9 +422,68 @@ fn a_tool_says_what_is_wrong_with_its_arguments() {
         program,
         ("ticks", Json::Int(600)),
         ("pictures", Json::list(1..9, Json::Int)),
+        ("size", text("2048x2048")),
     ]);
     let (data, _) = given(&mut server, "run", most);
     assert_eq!(data.get("ticks").and_then(Json::items).unwrap().len(), 600);
+}
+
+/// What a tool says it takes, it takes: a value of the type that its schema names, and no other.
+#[test]
+fn a_schema_says_what_a_tool_takes() {
+    let mut server = Server::default();
+    let listed = asked(&mut server, "tools/list", "{}");
+    let tools = listed.get("result").and_then(|of| of.get("tools"));
+    let mut says: Vec<(String, Json)> = Vec::new();
+    for tool in tools.and_then(Json::items).unwrap() {
+        let tool_name = tool.get("name").and_then(Json::text).unwrap();
+        let properties = tool.get("inputSchema").and_then(|of| of.get("properties"));
+        let Some(Json::Object(properties)) = properties else {
+            panic!("{tool}");
+        };
+        // What it needs it asks for by name.
+        let (_, data, _) = called(&mut server, tool_name, Json::object([]));
+        let needs = properties.iter().filter(|(name, _)| {
+            let asks = format!("it takes \"{name}\"");
+            data.text().is_some_and(|of| of.starts_with(&asks))
+        });
+        let needs = Json::list(needs, |(name, _)| name.as_str().into());
+        let required = tool.get("inputSchema").and_then(|of| of.get("required"));
+        assert_eq!(required, Some(&needs), "{tool_name}");
+        for (name, schema) in properties {
+            let is = |schema: &Json, kind: &str| schema.get("type") == Some(&text(kind));
+            let of = |schema: &Json| match is(schema, "string") {
+                true => text("1"),
+                false => Json::Int(1),
+            };
+            let value = match schema.get("items") {
+                Some(items) => Json::list([items], of),
+                None => of(schema),
+            };
+            let others = [
+                text("1"),
+                Json::Int(1),
+                list(&["1"]),
+                Json::list([1], Json::Int),
+                Json::Null,
+            ];
+            let refused = format!("\"{name}\" is not");
+            for other in others {
+                let given = Json::object([(name.as_str(), other.clone())]);
+                let (_, data, _) = called(&mut server, tool_name, given);
+                let is_refused = data.text().is_some_and(|of| of.starts_with(&refused));
+                assert_eq!(is_refused, other != value, "{tool_name}: {name} {other}");
+            }
+            // Each thing is described once, and as itself.
+            match says.iter().find(|(of, _)| of == name) {
+                Some((_, before)) => assert_eq!(before, schema),
+                None => {
+                    assert!(says.iter().all(|(_, of)| of != schema), "{name}");
+                    says.push((name.clone(), schema.clone()));
+                }
+            }
+        }
+    }
 }
 
 /// An answer has a bound: of a long value only how it begins, no picture that is too large, and no further
@@ -780,6 +839,10 @@ fn the_command_serves_until_the_input_ends() {
         let refused = served(args, b"");
         assert_eq!(refused.status.code(), Some(2), "{args:?}");
         assert!(!refused.stderr.is_empty() && refused.stdout.is_empty());
+        let says_how = String::from_utf8(refused.stderr)
+            .unwrap()
+            .starts_with("usage: ");
+        assert_eq!(says_how, args != [nowhere.as_path()], "{args:?}");
     }
     std::fs::remove_dir_all(folder).unwrap();
 }

@@ -112,23 +112,35 @@ impl Process {
     fn answer(&mut self, line: &str, patience: Duration) -> Result<String, String> {
         // Where it has ended, no answer comes either.
         let _ = writeln!(self.asks, "{}", line.trim_end());
-        match self.answers.recv_timeout(patience) {
-            Ok(Ok(mut line)) if line.ends_with(b"\n") => {
-                line.pop();
-                String::from_utf8(line).map_err(|e| format!("the engine answered no text: {e}"))
-            }
-            Ok(Ok(line)) if !line.is_empty() => {
-                Err("the answer is too long: ask for fewer ticks or pictures".to_string())
-            }
-            Err(RecvTimeoutError::Timeout) => Err(format!(
-                "no answer within {} seconds: try fewer ticks or a smaller program",
-                patience.as_secs_f64()
-            )),
-            _ => Err(match self.child.wait() {
+        let answer = read(self.answers.recv_timeout(patience), patience);
+        answer.unwrap_or_else(|| {
+            Err(match self.child.wait() {
                 Ok(status) => format!("the engine broke down ({status}), maybe for want of memory"),
                 Err(e) => format!("the engine broke down: {e}"),
-            }),
+            })
+        })
+    }
+}
+
+/// What a line of a process says, or why there is none; nothing where the process has ended.
+fn read(
+    line: Result<io::Result<Vec<u8>>, RecvTimeoutError>,
+    patience: Duration,
+) -> Option<Result<String, String>> {
+    match line {
+        Ok(Ok(mut line)) if line.ends_with(b"\n") => {
+            line.pop();
+            let line = String::from_utf8(line);
+            Some(line.map_err(|e| format!("the engine answered no text: {e}")))
         }
+        Ok(Ok(line)) if !line.is_empty() => Some(Err(
+            "the answer is too long: ask for fewer ticks or pictures".to_string(),
+        )),
+        Err(RecvTimeoutError::Timeout) => Some(Err(format!(
+            "no answer within {} seconds: try fewer ticks or a smaller program",
+            patience.as_secs_f64()
+        ))),
+        _ => None,
     }
 }
 
@@ -150,12 +162,27 @@ fn line_of(input: &mut impl BufRead, longest: u64) -> io::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::line_of;
+    use super::{Duration, RecvTimeoutError, line_of, read};
 
     #[test]
     fn a_line_has_a_longest_length() {
         let mut input = &b"abc\nabcd\nab"[..];
         let lines = [(); 5].map(|()| line_of(&mut input, 4).unwrap());
         assert_eq!(lines, [&b"abc\n"[..], b"abcd", b"\n", b"ab", b""]);
+    }
+
+    #[test]
+    fn a_line_is_an_answer_only_as_a_whole() {
+        let said = |line: &[u8]| read(Ok(Ok(line.to_vec())), Duration::ZERO);
+        assert_eq!(said(b"abc\n"), Some(Ok("abc".to_string())));
+        assert!(said(b"\xff\n").unwrap().is_err());
+        assert!(said(b"abc").unwrap().unwrap_err().contains("too long"));
+        assert_eq!(said(b""), None);
+        let late = read(Err(RecvTimeoutError::Timeout), Duration::from_secs(3));
+        assert!(late.unwrap().unwrap_err().contains("within 3 seconds"));
+        assert_eq!(
+            read(Err(RecvTimeoutError::Disconnected), Duration::ZERO),
+            None
+        );
     }
 }

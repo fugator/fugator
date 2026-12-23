@@ -195,3 +195,32 @@ impl Known {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Arc, Ending, Performing, Project, Shared, Size};
+    use crate::project::File;
+
+    #[test]
+    fn it_ends_with_whoever_has_it() {
+        let file = File {
+            name: String::new(),
+            text: "1".to_string(),
+        };
+        let project = Project::new(file, Vec::new()).unwrap();
+        let performing = Performing::begin(project, Size::Unknown, None);
+        performing.begun();
+        assert!(performing.goes_on());
+        let shared = Arc::clone(&performing.shared);
+        drop(performing);
+        assert_eq!(shared.known().ended, Some(Ok(())));
+    }
+
+    #[test]
+    fn nobody_waits_for_a_performance_that_broke_down() {
+        let shared = Arc::new(Shared::default());
+        drop(Ending(Arc::clone(&shared)));
+        let known = shared.wait(|known| known.tick.is_some());
+        assert!(known.ended.as_ref().unwrap().is_err());
+    }
+}
