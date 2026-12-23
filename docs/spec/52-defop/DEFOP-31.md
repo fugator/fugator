@@ -84,6 +84,105 @@ Ebenso über einen Swap: Der `for-each`, den die Kette ausschreibt, findet seine
 (|> [1 2] (for-each [x] (let [c (+ (prev c 0) x)] c)))
 ```
 
+Auch der Prüfer liest den Aufruf, den die Kette ausschreibt, und findet, was er dort fände. Eine `Seq` ist kein Ziel von `append` ([[COLL-65]]), und zwei Sammlungen haben verschiedene Längen ([[EACH-10]]):
+
+```fuga finding=E-SAMMLUNG-08@1
+(append (|> 3 (range)) [1])
+```
+
+```fuga finding=W-HINWEIS-05@1 value=[0|8]
+(for-each [i (|> 2 (range)) x [7 8 9]] (* i x))
+```
+
+Ebenso an Rastern: zwei verschiedene Größen ([[RASTER-22]]), ein Raster als Bedingung, auch über den Startwert von `iterate` ([[GPU-30]]), Texel aus `Int` unter einem Filter ([[GPU-40]]) und eine übergangene Instanz von `Lerp` ([[RASTER-75]]); zwei Raster gleicher Art stehen in den Zweigen eines `if`:
+
+```fuga finding=E-GROESSE-01@1
+(+ (|> (vox 0 2 2) (generate (fn [p] 1.0)))
+   (generate (vox 1 2 2) (fn [p] 1.0)))
+```
+
+```fuga finding=E-LIFT-01@2
+(|> (generate (vox 2 1 1) (fn [p] true))
+    (iterate 2 (fn [t i] (if t t t))))
+```
+
+```fuga finding=E-LIFT-01@2
+(let [ps (pool Float :capacity 8)]
+  (if (< 0 (|> ps (count))) 1 2))
+```
+
+```fuga finding=E-GPU-14@1 size=2x1
+(sample (|> (rel 1.0) (generate (fn [p] 1))) (vec2 0.5 0.5))
+```
+
+```fuga finding=W-HINWEIS-17@3 open=library size=2x1
+(defrecord Ton (h Float) (s Float))
+(instance Lerp Ton (lerp [a b w] (if (< w 0.5) a b)))
+(sample (|> (rel 1.0) (generate (fn [p] (Ton :h 0.9 :s 1.0)))) (vec2 0.5 0.5))
+```
+
+```fuga clean value=2x1x1[0.25;0.75]
+(if true
+    (|> (vox 2 1 1) (generate (fn [p] p.uvw.x)))
+    (generate (vox 2 1 1) (fn [p] 2.0)))
+```
+
+An Events: Zustand über ihnen ([[EACH-31]]) und Zustand aus Nachrichten von außen ([[ISLAND-37]]) sieht er auch, wo eine Kette sie weiterreicht; `n` ist hier eine Zahl, und der Körper liest keine Events ([[EVERY-11]]):
+
+```fuga finding=E-ZUSTAND-01@2
+(Pen stift)
+(for-each [e (|> (port stift pen) (for-each [x] 1)) :key e] (let [n (+ (prev n 0) 1)] n))
+```
+
+```fuga finding=W-HINWEIS-20@2 value=0
+(Pen stift)
+(let [s (+ (prev s 0) (|> (port stift pen) (count)))] s)
+```
+
+```fuga clean value=0,2,2
+(defisland ohr :tick 120 :out [(beat (Events Float))] (send 1.0 -> beat))
+(let [n (|> (port ohr beat) (count))]
+  (every-when true n))
+```
+
+Der Anfang einer Kette geht an ihren ersten Aufruf: Ist der ein `defop`, ist die Funktion sein Delegate ([[ID-06]]), an einer Funktion des Programms nicht:
+
+```fuga finding=W-HINWEIS-16@2 value=false
+(defop d [(h (Fn [Int] Bool))] -> Bool (h 1))
+(|> (fn [x] (= (new-id) (new-id x))) (d))
+```
+
+```fuga clean value=false
+(let [ap (fn [g] (g 1))]
+  (|> (fn [x] (= (new-id) (new-id x))) (ap)))
+```
+
+Auch das Ziel hinter `:into` liest er durch die Kette: ob es ein Feld `depth` hat ([[DRAW-51]]) und welche Texel ([[DRAW-93]]), am Namen und an der Stelle selbst:
+
+```fuga finding=E-ZEICHNEN-07@3 size=2x2
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (|> m (draw :fragment (fn [f i] (rgb 1.0 1.0 1.0))))]
+  (draw m :into z :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
+```
+
+```fuga finding=E-ZEICHNEN-07@2 size=2x2
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])]
+  (draw m :into (|> m (draw :fragment (fn [f i] (rgb 1.0 1.0 1.0)))) :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
+```
+
+```fuga finding=E-ZEICHNEN-08@1 size=2x2
+(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      :into (|> (rel 1.0) (generate (fn [p] 0.5)))
+      :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+```
+
+Ein Wert auf der GPU in einer anderen Island als `main` steht auch in einer Kette für den Prüfer da (Kasten `island-rasters` in [[67-rasters]]):
+
+```fuga clean open=island-rasters
+(defisland a :tick 60
+  (|> (vox 2 1 1) (generate (fn [p] 1.0))))
+```
+
 Wie jeder Kopf einer Umschreibung verdeckt eine Bindung `|>` ([[LET-11]]); dann ist es der Aufruf ihres Werts, und der Wert ist 3:
 
 ```fuga clean value=3
@@ -128,6 +227,11 @@ def free_binder(vector, value):
         else:
             return Seq('[', items[:k + 1] + (value,) + items[k + 1:], vector.line, vector.path)
     return None
+
+
+def as_read(node, facts):
+    """A chain as the call it writes out; any other node as it stands."""
+    return next((whole for chain, whole in facts.notes.get('pipes', []) if chain.path == node.path), node)
 
 
 @scanner('|>')

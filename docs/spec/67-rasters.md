@@ -84,6 +84,7 @@ def texels_shown(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts) or loop_start(node, facts)
         return None if e is None else texels_shown(e, facts, seen)
+    node = as_read(node, facts)
     head = built_in(node, facts)
     args = node.items[1:] if is_call(node) else ()
     if head == 'generate' and len(args) == 2:
@@ -109,6 +110,7 @@ def delegate_fn(node, facts):
 
 def generated(node, facts, t):
     """The type of the texels of the generate written here, that of the body of its delegate; None for anything else."""
+    node = as_read(node, facts)
     if built_in(node, facts) == 'generate' and len(node.items) == 3 and delegate_fn(node.items[2], facts) is not None:
         return final_type(fn_parts(delegate_fn(node.items[2], facts))[1][-1], t)
     return None
@@ -257,6 +259,7 @@ def size_source(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return None if e is None else size_source(e, facts, seen)
+    node = as_read(node, facts)
     head = built_in(node, facts)
     args = node.items[1:] if is_call(node) else ()
     if head in ('rel', 'vox', 'pixels'):

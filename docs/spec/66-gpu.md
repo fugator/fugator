@@ -95,7 +95,6 @@ Der Parameter eines `fn`, der in keiner Schleife steht, zeigt nichts; hier ist d
 
 ```python
 GPU_FORMS = {}            # head -> function(node, facts, seen) giving what the text shows of the value of such a call (chapter 67)
-STEPPED = ('iterate', 'iterate-until', 'iterate-all', 'fold')    # their delegates get the value so far as their first parameter
 
 
 def shown(node, facts, seen=()):
@@ -107,6 +106,7 @@ def shown(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return shown_state(node, facts, seen) if e is None else shown(e, facts, seen)
+    node = as_read(node, facts)
     head = built_in(node, facts)
     args = node.items[1:] if is_call(node) else ()
     if head in GPU_FORMS:
@@ -144,13 +144,10 @@ def loop_start(node, facts):
     """The start value of the loop whose delegate binds this name to the value so far; None for any other name."""
     binding = next((use.binding for use in facts.uses if use.path == node.path), None)
     f = None if binding is None or binding.index else node_at(facts, binding.place)
-    if built_in(f, facts) != 'fn' or len(f.path) < 2:
+    if built_in(f, facts) != 'fn':
         return None
-    loop = node_at(facts, f.path[:-1])
-    head = built_in(loop, facts)
-    if head not in STEPPED or f.path[-1] - 1 not in OPERATIONS[head][2]:
-        return None
-    return loop.items[1]
+    return next((loop.items[1] for loop in facts.notes.get('operations', []) for k in OPERATIONS[loop.items[0].text][2]
+                 if [e.path for e in loop.items[k + 1:k + 2]] == [f.path]), None)
 
 
 def shows_raster(node, facts, seen=()):
@@ -206,7 +203,7 @@ def calls_of(facts, wanted):
     """Every call whose head, where no binding hides it, the function accepts, in the order of the text."""
     found, todo = [], list(facts.top)
     while todo:
-        node = todo.pop()
+        node = as_read(todo.pop(), facts)
         if isinstance(node, Seq):
             todo += node.items
             if built_in(node, facts) is not None and wanted(built_in(node, facts)):

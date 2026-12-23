@@ -557,6 +557,7 @@ def either(found):
 
 def has_events(node, facts, heads, seen=()):
     """True if the value of this expression is events, False if it is not, None if the model does not see it."""
+    node = as_read(node, facts)
     head = node.items[0].text if is_call(node) else None
     if head == 'port':
         return events_read(node, heads)
@@ -610,6 +611,7 @@ def events_in_every_when(facts):
 ```python
 def shows_events(node, facts, seen=()):
     """Are the elements of this collection events: True, False, or None where neither the text nor its type shows it?"""
+    node = as_read(node, facts)
     heads, head = island_heads(facts.top), node.items[0].text if is_call(node) else None
     if head == 'port':
         return events_read(node, heads)
@@ -617,7 +619,7 @@ def shows_events(node, facts, seen=()):
         return either([shows_events(x, facts, seen) for x in node.items[2:]])
     if head == 'match':
         return either([shows_events(b.items[-1], facts, seen) for b in node.items[2:] if getattr(b, 'items', ())])
-    if head in ('let', '|>'):
+    if head == 'let':
         return shows_events(node.items[-1], facts, seen)
     if head == 'for-each':                               # one not written as such is E-FORM-03
         return either([shows_events(each_parts(e)[0][0][1], facts, seen) for e in facts.notes['for-eachs'] if e.path == node.path])
@@ -741,6 +743,7 @@ def sent_from_outside(sender, heads):
 
 def outside_events(node, facts, heads, seen=()):
     """True if the value of this expression is events from outside, False if not, None if the model does not see it."""
+    node = as_read(node, facts)
     head = node.items[0].text if is_call(node) else None
     if head == 'port':
         return events_read(node, heads) and sent_from_outside(read_parts(node, 2)[0][0].text, heads)

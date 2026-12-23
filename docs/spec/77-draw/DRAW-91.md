@@ -104,7 +104,7 @@ def target_shown(z, facts, t, visited=()):
     """The target from :into as the text shows it: of a record of rasters its fields with their types, of a raster that
     is no record the type of its texels; None where the text does not show it. It follows a name a let binds, the
     :into of a draw, and the delegate of generate."""
-    e = bound_expression(z, facts) if is_name(z) else z
+    e = bound_expression(z, facts) if is_name(z) else as_read(z, facts)
     head = None if e is None or e.path in visited else built_in(e, facts)
     if head == 'generate':
         return generated(e, facts, t) if raster_type(generated(e, facts, t), t) else None

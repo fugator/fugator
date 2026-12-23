@@ -444,7 +444,7 @@ def bound_expression(node, facts):
     for use in facts.uses:
         if use.path == node.path and use.binding is not None:
             if bound_by_let(use.binding, facts):
-                return let_parts(node_at(facts, use.binding.place))[1][use.binding.index]
+                return as_read(let_parts(node_at(facts, use.binding.place))[1][use.binding.index], facts)
     return None
 
 
@@ -465,6 +465,7 @@ def kinds_of(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return {None} if e is None else kinds_of(e, facts, seen)
+    node = as_read(node, facts)
     head = built_in(node, facts)
     if head is None:
         return {None}
@@ -508,6 +509,7 @@ def fixed_length(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return None if e is None else fixed_length(e, facts, seen)
+    node = as_read(node, facts)
     head = built_in(node, facts)
     if head is None:
         return None

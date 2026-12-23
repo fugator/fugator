@@ -26,6 +26,13 @@ Bei drei Elementen geht das dritte eine Stufe höher und wird zur Summe der erst
 (sum (list 100000000.0 -100000000.0 1.0))
 ```
 
+Steht erst im Lauf eine Zahl neben einem Vektor, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]]): `+` nähme die Zahl zu jeder Komponente ([[LIB-33]]), aber eine Liste trägt nur einen Typ ([[COLL-05]]):
+
+```fuga clean open=raster-signatures
+(defisland a :tick 60 :out [(n Float :init 1.0)] (send 1.0 -> n))
+(sum [(vec2 1.0 1.0) (port a n)])
+```
+
 Über eine leere Sammlung ist die Summe 0 ([[COLL-50]]), bei Vektoren und Farben 0 in jeder Komponente und jedem Kanal ([[COLL-72]]).
 
 ## Modell

@@ -343,8 +343,8 @@ def stages(whole, chain):
 
 def makes(path, facts):
     """The places whose text makes the value here: the place itself, and for a stage of a chain also what stands before it."""
-    chain = any(node.path == path[:-1] for node, whole in facts.notes.get('pipes', []))
-    return [path[:-1] + (k,) for k in range(1, path[-1] + 1)] if chain else [path]
+    chain = next((node for node, whole in facts.notes.get('pipes', []) if node.path == path[:-1]), None)
+    return [path] if chain is None else [e.path for e in chain.items[1:] if e.path <= path]
 
 
 def let_binding(path, facts):
@@ -732,6 +732,14 @@ Was die Kette einer Stufe gibt, macht alles, was davor steht. `x` bekommt in `f`
 (defop f [(x Int)] -> Int
   (every-when (= x 2) 1))
 (reset-when true (|> (every 2 1) (+ 1) (f)))
+```
+
+Was nach ihr steht, geht nicht in sie ein: `c` bekommt nur `(= 1 2)`, und dass `g` und `t` von außerhalb des `every-when` kommen, betrifft die Bedingung nicht:
+
+```fuga clean value=2,3,4,5
+(let [t (+ (prev t 0) 1)
+      g (fn [c k] (reset-when c k))]
+  (every-when true (|> (= 1 2) (g 1) (+ t))))
 ```
 
 Ein `for-each` als Stufe läuft über den Wert der Kette; `x` kommt aus `[t]`:
