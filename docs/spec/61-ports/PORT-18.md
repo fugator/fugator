@@ -6,6 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0056]]"
   - "[[ADR-0090]]"
+  - "[[ADR-0113]]"
 diagnostic: E-PORT-03
 ---
 # PORT-18 Ein Ausgang, den es nicht gibt

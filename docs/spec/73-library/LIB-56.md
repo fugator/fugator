@@ -41,9 +41,23 @@ Satz N56, die Antwort A auf Karte 4 ([[ADR-0088]]). Ein Fall eines anderen Typs 
 (is (Some 1) Some)
 ```
 
-Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+Als `match` geht `is` auf oberster Ebene über kein Raster und über keinen Wert auf der GPU ([[GPU-30]]), im GPU-Körper über den Wert des Texels:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-LIFT-01@3 size=2x1
+(defenum Wetter (Trocken) (Nass))
+(let [w (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (Trocken) (Nass))))]
+  (is w Trocken))
+```
+
+```fuga clean value=2x1[true;false] size=2x1
+(defenum Wetter (Trocken) (Nass))
+(let [w (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (Trocken) (Nass))))]
+  (generate (rel 1.0) (fn [p] (is (texel w p.px) Trocken))))
+```
+
+Ein Mittelwert ist dazu keine `Option`, und das Muster passt nicht zu ihm:
+
+```fuga finding=E-LIFT-01@1,E-MUSTER-02@1
 (is (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) None)
 ```
 
@@ -63,6 +77,11 @@ def is_rewritten(node, facts):
     return Seq('(', (Atom('match', node.line, here), x, yes, no), node.line, here)
 
 
+def value_alone(node):
+    """What stands first in an is that is not written as one, but not a name that may be the case."""
+    return tuple(i for i in node.items[1:2] if not (is_name(i) and i.text[:1].isupper()))
+
+
 def case_pattern(node, case, parts):
     """The pattern the rewrite writes for F, with one _ for each part, at the place of F; the branch with it stands
     there too, the other branch and the match at the place of the whole."""
@@ -78,7 +97,7 @@ def scan_is(node, scope, owner, facts):
     whole = is_rewritten(node, facts)
     if whole is None:
         facts.malformed.append((node.line, 'is ist nicht als (is wert Fall) geschrieben'))
-        return apart(node, tuple(i for i in node.items[1:2] if not (is_name(i) and i.text[:1].isupper())), scope, owner, facts)    # that may be the case
+        return apart(node, value_alone(node), scope, owner, facts)
     facts.note('rewritten-is', (node, whole))
     scan(whole, scope, owner, facts)
 
@@ -92,6 +111,5 @@ def type_is(node, t):
 def eval_is(node, env, run):
     """The value of the match: true where the pattern of the case fits, else false; the value is computed once."""
     value = evaluate(node.items[1], env, run)
-    one_kind('is', (value,), ('Case',))
     return matched(case_pattern(node, node.items[2].text, value.payload), value) is not None
 ```

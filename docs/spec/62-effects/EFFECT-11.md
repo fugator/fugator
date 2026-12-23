@@ -15,7 +15,7 @@ Bestätigt als Z4 ([[ADR-0041]]), aus E14 (`brainstorming/korpus/befunde.md`): "
 
 Dieses Programm gibt den Hinweis in Zeile 2. Was ein `output` ausgibt, kennt das Modell nicht, und dort hält es an (Kasten `outputs` in [[62-effects]]):
 
-```fuga finding=W-HINWEIS-10@2 open=outputs
+```fuga finding=W-HINWEIS-10@2 open=outputs size=2x1
 (every-when true
   (output main (fill (rel 1.0) (rgb 1.0 0.0 0.0))))
 ```

@@ -37,6 +37,5 @@ Satz N34 zu P12 ([[ADR-0107]]). So hat `fbm` auch in einem GPU-Körper eine fest
 ```python
 def octave_count(options):
     n = options.get(':octaves', 5)
-    one_kind(':octaves', (n,), ('Int',))
     return min(max(n, 1), 12)
 ```

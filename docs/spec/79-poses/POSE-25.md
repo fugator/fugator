@@ -115,7 +115,7 @@ Das Feld `rot` einer `Pose` trägt kein Raster ([[DRAW-86]]):
 
 Eine eigene Instanz von `Lerp` für `Quat` übergeht `sample` wie die für einen eigenen Record ([[RASTER-75]]):
 
-```fuga finding=W-HINWEIS-17@2 open=library size=2x1
+```fuga finding=W-HINWEIS-17@2 size=2x1
 (instance Lerp Quat (lerp [a b w] (if (< w 0.5) a b)))
 (sample (generate (rel 1.0) (fn [p] (Quat :w 1.0 :x 0.5 :y 0.25 :z 0.0))) (vec2 0.5 0.5))
 ```
@@ -139,9 +139,9 @@ Ob zwei Posen mit `=` zu vergleichen sind, sagt die Bibliothek, nicht der Prüfe
 (= (pose) (pose))
 ```
 
-Ein Raster als Wert eines Felds hält das Modell wie bei einem eigenen an, am Kasten `raster-signatures` in [[67-rasters]]:
+Ein Raster ist kein Wert eines Felds vom Typ `Float`, wie bei einem eigenen Record ([[RASTER-91]]):
 
-```fuga clean open=raster-signatures size=2x2
+```fuga finding=E-TYP-09@1 size=2x2
 (let [q (Quat :w (generate (rel 1.0) (fn [p] 1.0)) :x 0.0 :y 0.0 :z 0.0)] q)
 ```
 

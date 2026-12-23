@@ -88,9 +88,11 @@ def words(value, env):
         return words_of(components(value), env)
     if isinstance(value, Case):
         cases = defined(env.values[PROGRAM]).enums[defined(env.values[PROGRAM]).cases[value.name]][1]
-        return [list(cases).index(value.name)]
-    if not isinstance(value, (ShowTime, Duration)):     # p in the delegate of generate: a type the checker does not know
-        not_modelled('raster-signatures', f'{show_value(value)} hat keine Wörter')
+        return [list(cases).index(value.name)] + words_of(value.payload, env)     # a payload: IFACE-26
+    if isinstance(value, Record):
+        return words_of([v for f, v in value.fields], env)
+    if isinstance(value, PairValue):
+        return words_of([value.first, value.second], env)
     width = 4 if isinstance(value, ShowTime) else 2
     return [value.units >> WORD * k & MASK for k in range(width)]
 ```

@@ -2,7 +2,7 @@
 
 /// An operation, by the name at the head of its call. `list` is none of them: it takes any number
 /// of elements and no option.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Operation {
     Range,
     Bounded,
@@ -19,6 +19,8 @@ pub(crate) enum Operation {
     Mean,
     MinOf,
     MaxOf,
+    /// `retain`, which holds the elements that are missing for some time more (FADE-41).
+    Retain,
 }
 
 impl Operation {
@@ -49,11 +51,21 @@ impl Operation {
             "mean" => Operation::Mean,
             "min-of" => Operation::MinOf,
             "max-of" => Operation::MaxOf,
+            "retain" => Operation::Retain,
             _ => return None,
         })
     }
 
-    /// How many arguments stand before its option.
+    /// Which of its arguments says how many elements it gives or how many steps it makes at most.
+    pub(crate) fn count(self) -> Option<usize> {
+        match self {
+            Operation::Range => Some(0),
+            Operation::Iterate | Operation::IterateAll | Operation::Bounded => Some(1),
+            _ => None,
+        }
+    }
+
+    /// How many arguments stand before its options.
     pub(crate) fn takes(self) -> usize {
         match self {
             Operation::Bounded | Operation::Append | Operation::Filter => 2,
@@ -65,18 +77,24 @@ impl Operation {
         }
     }
 
-    /// The one option it has, if it has one: `:max` of `range` (GPU-44) and of the loops (COLL-42 to
-    /// COLL-44), `:else` of the aggregates that have no value over an empty collection (COLL-49,
-    /// COLL-50).
-    pub(crate) fn option(self) -> Option<&'static str> {
+    /// The options it has: `:max` of `range` (GPU-44) and of the loops (COLL-42 to COLL-44), `:else`
+    /// of the aggregates that have no value over an empty collection (COLL-49, COLL-50), and the
+    /// two of `retain`.
+    pub(crate) fn options(self) -> &'static [&'static str] {
         match self {
             Operation::Range
             | Operation::Iterate
             | Operation::IterateUntil
-            | Operation::IterateAll => Some(":max"),
-            _ if self.needs_else() => Some(":else"),
-            _ => None,
+            | Operation::IterateAll => &[":max"],
+            Operation::Retain => &[":key", ":for"],
+            _ if self.needs_else() => &[":else"],
+            _ => &[],
         }
+    }
+
+    /// Whether it needs all its options and nothing stands in for one (FADE-41).
+    pub(crate) fn needs_all(self) -> bool {
+        self == Operation::Retain
     }
 
     /// Whether it needs `:else` (COLL-49).
@@ -102,6 +120,7 @@ impl Operation {
                 | Operation::Iterate
                 | Operation::IterateUntil
                 | Operation::IterateAll
+                | Operation::Retain
         )
     }
 }

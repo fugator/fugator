@@ -29,7 +29,7 @@ Außerhalb gilt die Randregel:
   (sample b (vec2 -0.25 0.5) :filter :nearest :edge :wrap))
 ```
 
-Einen anderen Filter kennen die Typen nicht:
+Was ein anderer Filter ist, sagt kein Text (Kasten `raster-signatures` in [[67-rasters]]):
 
 ```fuga clean open=raster-signatures size=2x1
 (let [b (generate (rel 1.0) (fn [p] 1.0))]

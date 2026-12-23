@@ -29,7 +29,7 @@ Ebenso bei `draw-strokes`, und wo ein Name, eine Zelle oder `size-of` die Größ
   (draw-strokes (list Spur) :size (size-of v)))
 ```
 
-Ebenso, wo das Ziel aus einer Zelle kommt; dort hält das Modell an, weil der Prüfer nicht sieht, was `prev` in die Zelle schreibt (Kasten `raster-signatures` in [[67-rasters]]), und den Befund zeigt die Regel selbst:
+Ebenso, wo das Ziel aus einer Zelle kommt; hier fragt das Beispiel die Regel allein:
 
 ```pycon
 >>> facts = gather(read('''(let [z (prev z (generate (vox 2 2 1) (fn [p] (rgba 0.0 0.0 0.0 0.0))))]
@@ -49,9 +49,9 @@ Mit zwei Achsen ist es gültig:
 '2x2[1.0;0.375|0.375;0.0]'
 ```
 
-Wo der Text die Achsen nicht zeigt, etwa hinter einem Aufruf, hält das Modell an (Kasten `raster-signatures` in [[67-rasters]], [[DRAW-22]]):
+Ebenso, wo das Ziel aus einem Aufruf kommt:
 
-```fuga clean open=raster-signatures size=2x2
+```fuga finding=E-ZEICHNEN-09@2 size=2x2
 (let [tief (fn [k] (generate (vox 2 2 2) (fn [p] 0.5)))]
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into (tief 1) :fragment (fn [f i] 1.0)))
 ```
@@ -63,6 +63,6 @@ Wo der Text die Achsen nicht zeigt, etwa hinter einem Aufruf, hält das Modell a
 def three_axes(facts):
     for node in calls_of(facts, lambda head: head in ('draw', 'draw-strokes')):
         options = {} if call_parts(node) is None else call_parts(node)[1]
-        if ':size' in options and dims_of_size(options[':size'], facts, ()) == 3 or ':into' in options and shown(options[':into'], facts) == 3:
+        if ':size' in options and final_type(options[':size'], typing(facts)) == SIZES['Volume'] or ':into' in options and shown(options[':into'], facts) == 3:
             yield Finding('E-ZEICHNEN-09', node.line, f'{node.items[0].text} zeichnet nur in ein Raster mit zwei Achsen, nicht mit drei')
 ```

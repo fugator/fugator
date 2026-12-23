@@ -104,6 +104,32 @@ pub(crate) fn in_seconds(units: i128) -> f32 {
     if units < 0 { -seconds } else { seconds }
 }
 
+/// The amount of a finite `Float`: a whole number of 24 bits times a power of two.
+fn parts(of: f32) -> (i128, i32) {
+    let bits = of.abs().to_bits();
+    let (exponent, fraction) = (bits >> 23, i128::from(bits & 0x7f_ffff));
+    match i32::try_from(exponent).expect("8 bits") {
+        0 => (fraction, -149),
+        e => (fraction | 1 << 23, e - 150),
+    }
+}
+
+/// Whether a time is shorter than so many seconds, exactly (FADE-43). Neither is below zero, and the
+/// seconds are finite.
+pub(crate) fn is_shorter(units: i128, seconds: f32) -> bool {
+    let (whole, exponent) = parts(seconds);
+    let whole = whole * SECOND;
+    match exponent {
+        // A whole number lies below another times a power of two where it does without the last
+        // digits of that power.
+        0.. => units >> exponent < whole,
+        // Less than one unit.
+        ..-100 => units == 0 && whole > 0,
+        // The next whole number from there on.
+        _ => units < (whole + (1 << -exponent) - 1) >> -exponent,
+    }
+}
+
 /// So many seconds (TIME-09), none where a `Duration` does not hold them (NR-68).
 pub(crate) fn of_int(seconds: i32) -> Option<i64> {
     i64::try_from(i128::from(seconds) * SECOND).ok()
@@ -112,13 +138,7 @@ pub(crate) fn of_int(seconds: i32) -> Option<i64> {
 /// So many seconds as the nearest whole number of units, at a tie the even one (TIME-11), outside
 /// the range of a `Duration` the nearer bound (LIB-25). The number is finite.
 pub(crate) fn of_float(seconds: f32) -> i64 {
-    // A `Float` is a whole number of 24 bits times a power of two.
-    let bits = seconds.abs().to_bits();
-    let (exponent, fraction) = (bits >> 23, i128::from(bits & 0x7f_ffff));
-    let (whole, exponent) = match i32::try_from(exponent).expect("8 bits") {
-        0 => (fraction, -149),
-        e => (fraction | 1 << 23, e - 150),
-    };
+    let (whole, exponent) = parts(seconds);
     let units = whole * SECOND;
     let units = match exponent {
         // From here on every `Float` lies outside the range.

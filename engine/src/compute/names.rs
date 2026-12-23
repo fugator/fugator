@@ -4,7 +4,7 @@
 //! its name is first read, or with its `let` where a cell runs with it, once in the tick (LET-05).
 
 use super::cells::Key;
-use super::raster::field_of_a_place;
+use super::raster::{field_of_a_place, vector_of_a_place};
 use super::{Task, Walk};
 use crate::column::{Column, Data};
 use crate::kernel::Field;
@@ -41,10 +41,10 @@ impl Walk<'_, '_, '_> {
             Some(lanes) => data.pick(lanes),
         };
         let data = match (of, text.split_once('.')) {
-            (Data::TexelPlace(places), Some((_, path))) => {
-                let (field, direction) = Field::of(path);
-                of_these(&field_of_a_place(places, field, direction))
-            }
+            (Data::TexelPlace(places), Some((_, path))) => of_these(&match Field::of(path) {
+                (field, Some(direction)) => field_of_a_place(places, field, direction),
+                (field, None) => vector_of_a_place(places, field),
+            }),
             _ => of_these(text.split('.').skip(1).fold(of, |of, name| of.field(name))),
         };
         Column::new(data, active)

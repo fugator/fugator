@@ -26,20 +26,13 @@ Ein Raster aus `pixels` braucht keine Bezugsgröße, und `size-of` gibt seine Gr
 (size-of (generate (pixels 2 1) (fn [p] 1.0)))
 ```
 
-Die Seiten sind `Int`; eine `Float` nehmen die Typen nicht an, und eine Liste ist keine Größe. Die Typen der Raster kennt der Prüfer nicht, und das Modell hält an (Kasten `raster-signatures`):
+Die Seiten sind `Int`; eine `Float` nehmen die Typen nicht an, und eine Liste ist keine Größe ([[RASTER-86]], [[RASTER-82]]):
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (pixels 2.0 1)
 ```
 
-```pycon
->>> run_ticks(read('(pixels 2.0 1)'), 1)
-Traceback (most recent call last):
-    ...
-NotModelled: raster-signatures: pixels in Zeile 1 mit 2.0, 1
-```
-
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-06@1
 (generate [2 1] (fn [p] 1.0))
 ```
 

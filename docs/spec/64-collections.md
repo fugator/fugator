@@ -49,7 +49,6 @@ OPERATIONS = {            # head: (number of arguments, None for any; the option
 AGGREGATES = ('sum', 'count', 'any', 'all', 'mean', 'min-of', 'max-of')
 SUMMED = {'Int': 0, 'Float': 0.0}      # name of a type that sum and mean take -> its sum over nothing (COLL-50, COLL-72); 73-library adds its own
 INSIDE = {}               # class of a vector or a color -> function giving its components, for sum and mean (73-library)
-AGGREGATED = []           # functions(node, facts): does the text show here what an aggregate takes besides a collection? (chapter 66)
 
 
 def call_parts(node):
@@ -76,7 +75,7 @@ def written_as_type(node, scope, owner, facts):
     """An argument of list or pool written as a type: a name with a capital letter first that nothing but a type
     definition binds, or a type such as (List Int) or (Curve Vec2) (COLL-05, N20). A name a let binds means its value (LET-08)."""
     if is_call(node):
-        return node.items[0].text in TYPE_HEADS or node.items[0].text in WITH_ONE_TYPE
+        return node.items[0].text in (*TYPE_HEADS, *WITH_ONE_TYPE, *WITH_TWO_TYPES)
     if not (is_name(node) and node.text[:1].isupper()):
         return False
     b = resolve(node, scope, owner).binding
@@ -112,10 +111,7 @@ def scan_vector(node, scope, owner, facts):
 
 
 def call(f, args, run, node):
-    """Call a delegate: a fn or a defop takes the arguments like a call of its name. A value on the GPU, whose type the
-    checker does not know, is none (box raster-signatures in 67-rasters)."""
-    if not callable(f):
-        not_modelled('raster-signatures', f'{show_value(f)} als Delegate in Zeile {node.line}')
+    """Call a delegate: a fn or a defop takes the arguments like a call of its name."""
     return f(list(args), run, node)
 
 
@@ -124,17 +120,17 @@ def elements(collection, node):
     return [v for i, v in members(collection, node)]
 ```
 
-Einen Wert auf der GPU und `p` im Delegate von `generate` sieht der Prüfer an der Stelle eines Delegates nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+Ein Wert auf der GPU und `p` im Delegate von `generate` sind keine Funktionen:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (fold 0 [1 2] (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (iterate 0 3 p)))
 ```
 
-Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[ADR-0063]], T4): ein Element hat einen Typ in einer Liste ([[COLL-05]]), `range` und `bounded` nehmen ein `Int` ([[COLL-10]], [[COLL-12]]), ein Pool trägt den Typ an seinem Kopf und Werte fester Größe, ohne Sammlung und ohne Funktion, auch nicht im Feld eines Records oder im Payload eines Enums ([[COLL-14]], [[COLL-15]]); Texel-Typen sind Zahlen und Enums ohne Payload ([[RASTER-31]]), und an einem anderen Typ als Zahlen, `Bool`, `Id`, `Unit`, Enums ohne Payload und Records daraus hält das Modell dort an (Kasten `texel-types`); `append` hängt eine Sammlung desselben Elementtyps an ([[COLL-22]], [[COLL-27]]), ein Delegate ist eine Funktion mit den Typen, die sein Operator ihm gibt, und `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `sum` und `mean` auch über Vektoren und Farben ([[COLL-71]]), `any` und `all` über `Bool` ([[COLL-50]]). Passt ein Aufruf nicht zur Tabelle, ist es `E-AUFRUF-01` ([[DEFOP-34]]), außer wo [[COLL-42]], [[COLL-46]] und [[COLL-48]] einen anderen Code nennen.
+Die Typen der Operationen nimmt der Prüfer aus den Sätzen, die sie nennen ([[ADR-0063]], T4): ein Element hat einen Typ in einer Liste ([[COLL-05]]), `range` und `bounded` nehmen ein `Int` ([[COLL-10]], [[COLL-12]]), ein Pool trägt den Typ an seinem Kopf und Werte fester Größe, ohne Sammlung und ohne Funktion, auch nicht im Feld eines Records oder im Payload eines Enums ([[COLL-14]], [[COLL-15]]); welche Typen das auf der GPU und auf der CPU sind, sagen [[GPU-84]] und [[COLL-73]]; `append` hängt eine Sammlung desselben Elementtyps an ([[COLL-22]], [[COLL-27]]), ein Delegate ist eine Funktion mit den Typen, die sein Operator ihm gibt, und `sum`, `mean`, `min-of` und `max-of` gehen über Zahlen, `sum` und `mean` auch über Vektoren und Farben ([[COLL-71]]), `any` und `all` über `Bool` ([[COLL-50]]). Passt ein Aufruf nicht zur Tabelle, ist es `E-AUFRUF-01` ([[DEFOP-34]]), außer wo [[COLL-42]], [[COLL-46]] und [[COLL-48]] einen anderen Code nennen.
 
 ```python
 def element_type(collection, node, t):
@@ -161,6 +157,12 @@ def expect_option(want, options, word, node, t):
         t.expect(want, options[word], call_parts(node)[1][word], word)
 
 
+def expect_steps(options, node, t):
+    """:max is an Int; a value on the GPU there GPU-27 names."""
+    if ':max' in options:
+        t.expect(INT, texel_view(options[':max'], t), call_parts(node)[1][':max'], ':max')
+
+
 WORDED = (':domain', ':overflow')      # options that take a word (COLL-14), which has no type
 
 
@@ -181,7 +183,7 @@ def take(node, t, words=()):
         t.miscalled(node, f'{head} {wrong}')
     if wrong is not None or more:
         each_alone([a for a in node.items[1:] if not is_keyword(a) and not written_type_arg(a, t)], t)
-        if more and not with_delegate(node):             # with a fn or a name bound to one COLL-46 has said it
+        if more:
             delegate_by_type(t.types[args[-1].path], node, t)
         return None
     return [None if written_type_arg(a, t) else type_of(a, t) for a in args], {w: type_of(v, t) for w, v in options.items() if w not in WORDED or not is_keyword(v)}
@@ -219,11 +221,11 @@ def type_operation(node, t):
         return items_type(args, node, t)
     args = [ANY if a is None else a for a in args]                    # what is missing is E-AUFRUF-01 (take)
     if head == 'range':
-        t.expect(INT, args[0], argument(node, 0), 'range')
-        expect_option(INT, options, ':max', node, t)
+        t.expect(INT, texel_view(args[0], t), argument(node, 0), 'range')    # a value on the GPU there GPU-27 names
+        expect_steps(options, node, t)
         return list_type(INT)
     if head == 'bounded':
-        t.expect(INT, args[1], argument(node, 1), 'die Grenze von bounded')
+        t.expect(INT, texel_view(args[1], t), argument(node, 1), 'die Grenze von bounded')
         t.expect(list_type(t.var(node.line)), args[0], argument(node, 0), 'bounded')
         return same_collection(args[0], node, t)
     if head == 'append':
@@ -237,32 +239,57 @@ def type_operation(node, t):
         t.expect(fn_type([args[0], e], args[0]), args[2], argument(node, 2), 'der Delegate von fold')
         return args[0]
     if head in ('iterate', 'iterate-all'):
-        t.expect(INT, args[1], argument(node, 1), f'die Schrittzahl von {head}')
+        t.expect(INT, texel_view(args[1], t), argument(node, 1), f'die Schrittzahl von {head}')
         t.expect(fn_type([args[0], INT], args[0]), args[2], argument(node, 2), f'der Delegate von {head}')
-        expect_option(INT, options, ':max', node, t)
+        expect_steps(options, node, t)
         return list_type(args[0]) if head == 'iterate-all' else args[0]
     if head == 'iterate-until':
         t.expect(fn_type([args[0], INT], args[0]), args[1], argument(node, 1), 'der Schritt von iterate-until')
-        t.expect(fn_type([args[0]], BOOL), args[2], argument(node, 2), 'die Bedingung von iterate-until')
-        expect_option(INT, options, ':max', node, t)
+        t.expect(fn_type([args[0]], one_or_raster(node.line, BOOL, near=False)), args[2], argument(node, 2), 'die Bedingung von iterate-until')
+        expect_steps(options, node, t)
         return args[0]
-    e = element_type(args[0], argument(node, 0), t)            # the aggregates
+    e = aggregated_type(args[0], argument(node, 0), t)         # the aggregates
     if head == 'count':
-        return INT
+        return aggregate_type(INT, args[0], node, t)
     if head in ('any', 'all'):
         t.expect(BOOL, e, argument(node, 0), head)
-        return BOOL
+        return aggregate_type(BOOL, args[0], node, t)
     adds = head in ('sum', 'mean')                                    # COLL-71
     fits = t.expect(t.var(node.line, number=not adds, added=adds), e, argument(node, 0), head)
     expect_option(e, options, ':else', node, t)
-    return e if fits else ANY                                         # TYPE-30
+    return aggregate_type(e if fits else ANY, args[0], node, t)       # TYPE-30
+
+
+def aggregated_type(collection, node, t):
+    """The type of what an aggregate goes over: of a raster that of its texels (RASTER-54), else of its elements."""
+    out = t.var(node.line, left=WAITS)
+
+    def check():
+        if shape(collection) in ('Texture', 'Volume'):
+            t.becomes(seen(collection, t).args[0], out, node)
+        else:
+            element_of(collection, node, t, out)
+    t.soon(check, lambda: shape(collection) is not None)
+    return out
+
+
+def aggregate_type(result, collection, node, t):
+    """What an aggregate gives: over a raster or a pool on the GPU a value on the GPU (RASTER-84, GPU-61)."""
+    out = t.var(node.line, left=WAITS)
+    out.texel, out.near = result, True
+
+    def check():
+        whole = seen(collection, t)
+        on_gpu = shape(whole) in ('Texture', 'Volume') or getattr(whole, 'name', '') == 'Pool' and pool_on_gpu(argument(node, 0), t)
+        t.becomes(Con('GpuValue', (result,)) if on_gpu else result, out, node)
+    t.soon(check, lambda: shape(collection) is not None)
+    return out
 
 
 def items_type(args, node, t):
     """A list written out: its elements have one type (COLL-05), and a function is no element (FN-27)."""
     items = node.items[1:] if node.open == '(' else node.items
     e = t.var(node.line, left=None if items else 'empty')
-    t.unknown_beside(items, node.line, 'die Elemente der Liste')
     for a, item in zip(args, items):
         if t.expect(e, a, item, 'ein Element der Liste'):
             no_function(a, item, t, 'E-FUNKTION-02', e)
@@ -285,7 +312,7 @@ def type_pool(node, t):
     got, e = take(node, t, (':capacity',)), ANY
     if len(node.items) > 1 and written_type_arg(node.items[1], t):
         e = type_from(node.items[1], t)
-        fixed_size(e, node.items[1], t)
+        fixed_size(e, node.items[1], pool_on_gpu(node, t), t)
     elif got is not None:
         t.report('E-TYP-03', node.items[1].line, 'am Kopf des Pools steht kein Typ')
     if got is None:
@@ -448,9 +475,9 @@ Zeigen beide Zweige eines `if` eine Liste, ist das Ziel eines `append` eine List
   (count (append (if true [1] [2]) [n])))
 ```
 
-An einem Namen folgt der Prüfer nur einem `let`. Heißt eine Methode in einer Instanz `let`, binden ihre Parameter nichts an einen Ausdruck; das Interface kennt hier nur die Bibliothek:
+An einem Namen folgt der Prüfer nur einem `let`. Heißt eine Methode in einer Instanz `let`, binden ihre Parameter nichts an einen Ausdruck; der Befund ist nur, dass `Lerp` keine solche Methode hat ([[IFACE-09]]), und den Typ `Ton` kennt hier nur die Bibliothek:
 
-```fuga clean open=library
+```fuga finding=E-TYP-16@1 open=library
 (instance Lerp Ton (let [a b w] (< w )))
 ```
 
@@ -517,6 +544,19 @@ def collection_kind(node, facts):
     """The one kind a collection here has, where the text shows it; None where it does not."""
     kinds = kinds_of(node, facts)
     return kinds.pop() if len(kinds) == 1 else None
+
+
+def pool_domain(node, t):
+    """Does the pool here lie on the GPU: as the text shows it, else as every pool the program makes does; where these
+    lie apart, the model stops (box pool-domains)."""
+    kind = collection_kind(node, t.facts)
+    domains = {k for n in t.facts.notes.get('operations', []) if n.items[0].text == 'pool' for k in kinds_of(n, t.facts)}
+    if kind is None and len(domains) > 1:
+        leave_open(t.facts, 'pool-domains', f'der Pool in Zeile {node.line} kann auf der CPU oder der GPU liegen')
+    return (kind or next(iter(domains), None)) == 'gpu-pool'
+
+
+POOL_KINDS.append(pool_domain)
 
 
 def fixed_length(node, facts, seen=()):
@@ -591,6 +631,15 @@ Liegt ein Pool des Programms auf der GPU, kann es auch dieser sein, und das Mode
 ```fuga clean open=pool-domains
 (let [q (pool Int :capacity 2)]
   (for-each [p (do (append (pool Int :capacity 2 :domain :cpu) [1 2])) :key p] (prev p 0)))
+```
+
+Ebenso an einem Aggregat, das ihn über einen Parameter bekommt:
+
+```fuga clean open=pool-domains
+(let [g (pool Int :capacity 2)
+      c (pool Int :capacity 2 :domain :cpu)
+      f (fn [ps] (sum ps))]
+  (f g))
 ```
 
 Führt der Text zu dem Pool, weiß der Prüfer es auch dann, durch `for-each`, `filter`, `append`, `prev`, `if` und `let`:
@@ -681,6 +730,8 @@ Den Typ eines `prev` gibt sein Startwert ([[PREV-07]]); hier ist der innere `for
 ![[COLL-14]]
 
 ![[COLL-15]]
+
+![[COLL-73]]
 
 ![[COLL-17]]
 
@@ -1407,30 +1458,6 @@ Direkt im Körper liest er das Bit des Elements, und auch das ist Zustand im Kö
 
 > [!missing] pool-domains
 > Ob ein Pool auf der CPU oder auf der GPU liegt, sagt `:domain` an der Stelle, an der er entsteht (kern 5.1, W7); sein Typ sagt es nicht ([[54-types]]). Wo der Text an einer Stelle keinen Pool zeigt, der Typ aber einen, und das Programm Pools auf beiden Seiten macht oder keinen, hält das Modell an, wo die Regeln es wissen müssen.
-
-> [!missing] texel-types
-> Ein Pool trägt im GPU-Pool Texel-Typen und Records daraus, im CPU-Pool auch `Id` ([[COLL-15]]). Texel-Typen sind nach [[RASTER-31]] von fester Größe aus Zahlen und Enums ohne Payload. Das Modell kennt im Element eines Pools nur Zahlen, `Bool`, `Id`, `Unit`, das wie jeder Typ in einem anderen stehen darf ([[EFFECT-04]]), Enums ohne Payload und Records daraus; an jedem anderen Typ dort, etwa einem `String`, einem Enum mit Payload oder einem Record mit einem `String`, hält es an. Im Pool auf der GPU ist ein Texel eine Zahl oder ein `Bool` ([[RASTER-09]]); dort hält es auch an `Id` als Element, dessen Feld [[GPU-33]] nennt, und an `Unit`, als Element und in einem Feld. Was fehlt, ist der Code: Ob ein solcher Typ dort ein Fehler ist und welcher, sagt kein Text.
-
-```fuga clean open=texel-types
-(count (pool String :capacity 2 :domain :cpu))
-```
-
-```fuga clean open=texel-types
-(defrecord Name (text String))
-(count (pool Name :capacity 2 :domain :cpu))
-```
-
-```fuga clean open=texel-types
-(defenum Wert (Zahl Float) (Leer))
-(count (pool Wert :capacity 2 :domain :cpu))
-```
-
-Auch auf der GPU: Ein Enum mit Payload hält das Modell an, auch wenn ein Teil des Payloads `Id` ist; [[GPU-33]] nennt nur das Feld eines Records:
-
-```fuga clean open=texel-types
-(defenum Marke (Mit Id) (Ohne))
-(let [q (pool Marke :capacity 2)] 1)
-```
 
 Ist das, was an der Stelle des Typs steht, keiner, ist es `E-TYP-03`, auch für einen Pool auf der GPU:
 

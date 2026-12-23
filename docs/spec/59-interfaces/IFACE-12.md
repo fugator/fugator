@@ -23,11 +23,13 @@ N19 zu P13 ([[ADR-0063]]). [[IFACE-01]] zählt auf, was von selbst vergleicht, u
   (= a a))
 ```
 
-Ob eine Liste oder ein Pool `=` hat, sagt die Bibliothek (NM); dort hält das Modell an:
+Wann zwei Listen gleich sind, sagen [[DATA-37]] und [[DATA-38]]:
 
-```fuga clean open=library
+```fuga clean value=true
 (= [1] [1])
 ```
+
+Ob ein Pool `=` hat, sagt die Bibliothek (NM); dort hält das Modell an:
 
 ```fuga clean open=library
 (let [p (append (pool Int :capacity 2 :domain :cpu) [1])]

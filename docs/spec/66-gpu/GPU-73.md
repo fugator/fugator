@@ -35,9 +35,9 @@ Eine Schicht als Textur kommt zurück wie jede Textur ([[GPU-51]], [[GPU-60]]):
   (readback s 0.0))
 ```
 
-Zeigt der Text das Volumen nicht, kennen es nur die Typen der Raster, und das Modell hält an (Kasten `raster-signatures` in [[67-rasters]]):
+Der Typ zeigt das Volumen auch, wo ein Aufruf es gibt ([[RASTER-91]]):
 
-```fuga open=raster-signatures
+```fuga finding=E-GPU-18@3
 (let [v (generate (vox 2 1 1) (fn [p] 1.0))
       f (fn [] v)]
   (readback (f) 0.0))

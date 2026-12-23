@@ -70,6 +70,33 @@ Kennt der Prüfer den Typ eines Felds im Ziel nicht, meldet er nichts; hier häl
   (draw m :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
 ```
 
+Ebenso bei einem Raster aus Records; eine Zahl hat keinen Namen, und `c` fehlt dem Ziel:
+
+```fuga finding=E-ZEICHNEN-08@4 size=2x2
+(defrecord Lage (a Float) (b Float))
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (fill (rel 1.0) (Lage :a 0.5 :b 0.5))]
+  (draw m :into z :fragment (fn [f i] 1.0)))
+```
+
+```fuga finding=E-ZEICHNEN-08@5 size=2x2
+(defrecord Lage (a Float) (b Float))
+(defrecord Mehr (a Float) (c Float))
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (fill (rel 1.0) (Lage :a 0.5 :b 0.5))]
+  (draw m :into z :fragment (fn [f i] (Mehr :a 1.0 :c 1.0))))
+```
+
+Wo der Prüfer den Typ eines Feldes nicht kennt, sagt er nichts, und das Modell hält an:
+
+```fuga clean open=library size=2x1
+(defrecord Z (x Float))
+(defrecord R (x Foo))
+(let [z (fill (rel 1.0) (Z :x 1.0))]
+  (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+    :into z :blend :replace :fragment (fn [p i] (R :x (foo 1)))))
+```
+
 ## Modell
 
 ```python

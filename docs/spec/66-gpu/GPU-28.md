@@ -15,10 +15,12 @@ implementation: "`field_on_the_gpu` in GPU-28 liest den Typ jedes Feldpfads in e
 
 Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Feld wechselnder Größe im GPU-Delegate lesen“, mit der Quelle kern 9.2. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
-Zeile 3 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-03`; der Ausweg sind Felder fester Größe (F17). Im Dokument ist es `:color` an `draw-strokes`, das eine Kurve liest. Seit [[ADR-0094]] (F6) rechnet `:color` einmal je Strich auf der CPU ([[DRAW-59]]) und ist kein GPU-Körper ([[DRAW-31]]); dass es dort aus der Kurve rechnet, ist ein Fehler nach [[GPU-39]], nicht nach diesem Satz. Das Modell hält an `length-of`:
+Zeile 3 von kern 9.2 ([[ADR-0058]]), mit dem Code `E-GPU-03`; der Ausweg sind Felder fester Größe (F17). Im Dokument ist es `:color` an `draw-strokes`, das eine Kurve liest. Seit [[ADR-0094]] (F6) rechnet `:color` einmal je Strich auf der CPU ([[DRAW-59]]) und ist kein GPU-Körper ([[DRAW-31]]); aus der Kurve rechnen darf es dort ([[GPU-39]]). Der Prüfer meldet nichts:
 
-```fuga clean open=library size=2x2
-(draw-strokes striche :size (rel 1.0) :color (fn [s] (if (< 100.0 (length-of s.curve)) (rgb 1 0 0) s.color)))
+```fuga clean size=2x2
+(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
+(let [s (Spur :curve (curve [(vec2 0.0 0.0) (vec2 0.0 0.0) (vec2 1.0 0.0) (vec2 1.0 0.0)]) :width 0.5 :color (rgb 1.0 1.0 1.0))]
+  (draw-strokes [s] :size (rel 1.0) :color (fn [s] (if (< 0.5 (length-of s.curve)) (rgb 1 0 0) s.color))))
 ```
 
 Ein GPU-Slot von `draw-strokes` ist `:fragment` ([[DRAW-59]]); liest er die Kurve seines Strichs, ist es dieser Fehler:
@@ -60,6 +62,27 @@ Ein Feld fester Größe desselben Records darf er lesen, und außerhalb eines GP
   (+ r (sum s.xs)))
 ```
 
+Ebenso eines, in dessen Record eine Liste steckt, auch wenn der Delegate sie nicht anfasst:
+
+```fuga finding=E-GPU-03@4 size=2x1
+(defrecord L (xs (List Float)))
+(defrecord M (l L))
+(let [m (M :l (L :xs [1.0]))]
+  (generate (rel 1.0) (fn [p] (match m.l (x 1.0)))))
+```
+
+Welche Felder der Parameter eines `fn` hat, den niemand aufruft, weiß der Prüfer nicht und meldet nichts:
+
+```fuga clean value=1 size=2x1
+(let [f (fn [m] (generate (rel 1.0) (fn [p] (match m.x (y 1.0)))))]
+  1)
+```
+
+```fuga clean value=1 size=2x1
+(let [f (fn [m] (generate (rel 1.0) (fn [p] (let [y m.x] 1.0))))]
+  1)
+```
+
 Eine Animation als Feld ist ebenso ein Feld wechselnder Größe ([[ANIM-24]], [[ADR-0105]]).
 
 ## Modell
@@ -74,7 +97,7 @@ def field_on_the_gpu(facts):
     lines = set()
     for path, typ in t.types.items():
         node = node_at(facts, path)
-        if is_field_path(node) and unfixed(typ, t, kinds=('List', 'Pool', 'Events', 'Curve', 'Mesh')) is not None:
+        if is_field_path(node) and unfixed(typ, t, kinds=('List', 'Pool', 'Events', 'Map', 'Curve', 'Mesh')) is not None:
             if path in bounded and seen(typ, t).name == 'List':                                        # GPU-70
                 continue
             lines |= {node.line if line is None else line for place, line in bodies if lies_in(path, place)}
