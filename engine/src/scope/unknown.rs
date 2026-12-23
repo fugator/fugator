@@ -164,8 +164,7 @@ impl Walk<'_, '_> {
     /// Whether a form of rasters, or a part that may be one, is called in a part that nobody knows.
     fn rasters_in_the_unknown(&self) -> bool {
         let roles = self.out.roles.iter().enumerate();
-        let mut unknown =
-            roles.filter(|(_, role)| matches!(role, Role::Unknown | Role::PrevOfUnknown { .. }));
+        let mut unknown = roles.filter(|(_, role)| matches!(role, Role::Unknown));
         unknown.any(|(at, _)| {
             (at..self.out.ends[at]).any(|id| {
                 self.tree.head(id).is_some_and(|head| {
