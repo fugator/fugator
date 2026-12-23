@@ -84,7 +84,7 @@ Kleingeschrieben ist auch ein Name mit einem Großbuchstaben darin, wie `eL` in 
 
 ## Modell
 
-Die Typvariablen einer Signatur sammelt `type_from` in [[54-types]], auch aus einem Typ der Bibliothek, den es sonst nicht weiter liest.
+Welche Typvariablen eine Signatur nennt, liest `where_fault` in [[59-interfaces]] aus ihrem Text, auch in einem Typ der Bibliothek.
 
 ```python
 @rule('IFACE-17')

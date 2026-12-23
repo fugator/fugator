@@ -201,6 +201,13 @@ Ob über etwas, das keine Sammlung ist, eine Liste oder ein Pool herauskommt, sa
   (if (not r) (+ r 1) 2))
 ```
 
+Ebenso die Elemente einer Zelle, deren Startwert keinen ganzen Typ hat ([[PREV-08]]). `b` legt einen `Bool` hinein, und `(+ x 1)` rechnet damit; beides ist kein zweiter Fehler, denn was die Zelle hält, sagt erst ein Startwert mit Typ:
+
+```fuga finding=E-TYP-01@1
+(let [a (prev b []) b [true]]
+  (for-each [x a] (+ x 1)))
+```
+
 Ist ein Argument ein Loch, nennt auch die Regel von `floor-int` keinen Typ, denn sie spricht von einer `Float`, und was dort stehen wird, zeigt erst die Reparatur:
 
 ```fuga finding=E-FORM-02@1,E-AUFRUF-01@1

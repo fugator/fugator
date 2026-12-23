@@ -48,6 +48,12 @@ Eine Zahl, die keine ganze ist, und ein Wert anderer Art haben denselben Code:
 (pulse-every true)
 ```
 
+Eine ganze Zahl jenseits des Bereichs eines `Int` ist hier richtig geschrieben und als Literal falsch ([[NUM-12]]):
+
+```fuga finding=E-TYP-09@1
+(every 3000000000 1)
+```
+
 Eins ist erlaubt; dann ist `pulse-every` in jeder Aktivierung wahr ([[EVERY-14]]):
 
 ```fuga clean value=true,true,true

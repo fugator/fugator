@@ -440,15 +440,14 @@ def called_elsewhere(defop, name, facts, seen=()):
             return f'{own} ruft {name} in Zeile {call.line} in einem anderen Kontext auf'
     uses = {u.path: u for u in facts.uses}
     for call, callee in operator_calls(facts):
-        if lies_in(call.path, defop.path) and defop_parts(callee) is not None and param_parts(defop_parts(callee)[1]) is not None:
-            for param, arg in passed(call, callee):
-                use = uses.get(arg.path)
-                if use is not None and use.binding is not None and use.binding.place == defop.path and use.name == name:
-                    if contexts_between(defop, call, facts):
-                        return f'{own} übergibt {name} in Zeile {call.line} in einem anderen Kontext an {callee.items[1].text}'
-                    rest = called_elsewhere(callee, param, facts, seen + (id(defop),))
-                    if rest is not None:
-                        return f'{own} übergibt {name} in Zeile {call.line} an {callee.items[1].text}, {rest}'
+        for param, arg in passed(call, callee):
+            use = uses.get(arg.path)
+            if use is not None and use.binding is not None and use.binding.place == defop.path and use.name == name:
+                if contexts_between(defop, call, facts):
+                    return f'{own} übergibt {name} in Zeile {call.line} in einem anderen Kontext an {callee.items[1].text}'
+                rest = called_elsewhere(callee, param, facts, seen + (id(defop),))
+                if rest is not None:
+                    return f'{own} übergibt {name} in Zeile {call.line} an {callee.items[1].text}, {rest}'
     return None
 
 

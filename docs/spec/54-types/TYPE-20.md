@@ -25,6 +25,10 @@ Ebenso, wo die Stelle keinen einzelnen Typ nennt, sondern mehrere nimmt oder jed
 (hash (list))
 ```
 
+```fuga finding=E-TYP-06@1
+(normalize [])
+```
+
 ```fuga finding=E-TYP-09@1
 (with (list) :x 1)
 ```
@@ -41,6 +45,13 @@ Was offen war, kann auch erst danach feststehen. `not` will einen `Bool`, und so
                               (* x 0.5)))))]
   (f
     1.0))
+```
+
+Umgekehrt braucht `iterate` hier eine Liste, denn `[1]` ist eine, und der `fn` gibt eine Zahl. Dass `s` eine Liste wäre, gilt danach nicht mehr, und `(* s 2)` bekommt keinen Befund:
+
+```fuga finding=E-TYP-07@1
+(iterate [1] 3 (fn [s i]
+                 (* s 2)))
 ```
 
 Zwei Fehler, die nichts miteinander zu tun haben, sind zwei Befunde. Die `0` müsste `0.0` heißen; die Zelle ist wegen ihr ein `Int`, und das passt weder zu `0.9` noch zum Ergebnis von `f`:

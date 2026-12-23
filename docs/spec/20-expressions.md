@@ -234,7 +234,7 @@ def gather(trees):
         scan(tree, around, None, facts)
     found = {id(b) for b in facts.bindings}
     for b in {id(use.binding): use.binding for use in facts.uses if use.binding is not None}.values():
-        if id(b) not in found:                           # of a definition where the checker does not look: its name is taken (FIND-11) and like a hole (FIND-12)
+        if id(b) not in found and b.index is None:       # of a definition where the checker does not look: its name is taken (FIND-11) and like a hole (FIND-12)
             facts.bindings.append(b)
             facts.notes.setdefault('like-holes', set()).add(b.name)
     for after in AFTER:

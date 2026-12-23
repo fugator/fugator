@@ -65,3 +65,9 @@ Eine Instanz ohne Namen des Interface und eine Methode im Interface ohne Pfeil s
 (definterface Mischen [t] (mischen [(a t) (b t)] -> t))
 (defop mitte [(x t) (y t)] -> t :where [(Mischen Float)] (mischen x y))
 ```
+
+Ebenso, wo statt des Namens des Interface etwas anderes steht:
+
+```fuga finding=E-FORM-03@1
+(defop f [(x t)] -> t :where [(1 t)] x)
+```
