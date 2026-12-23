@@ -1962,6 +1962,88 @@ ZEROS = bytes(BASE**31)
     sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-09]]')
 
 
+def value_an_example_leaves(root):
+    """A note with three numbers nobody reads, each reached by one example that would seem to notice a change of it in a
+    careless model: `left()` fails on its own, for it reads what `leave(4)` left behind, `waits()` does not end on its
+    own, and `look()` reads what loading put into a cache (ADR-0140)."""
+    (root / 'docs' / 'spec' / '99-selftest' / 'SELFTEST-10.md').write_text(f'''---
+type: rule
+id: SELFTEST-10
+title: "Ein Beispiel, das allein nicht besteht"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-10 Ein Beispiel, das allein nicht besteht
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> leave(4)
+{FENCE}
+
+{FENCE}pycon
+>>> left()
+4
+{FENCE}
+
+{FENCE}pycon
+>>> waits()
+[4]
+{FENCE}
+
+{FENCE}pycon
+>>> look()
+1
+{FENCE}
+
+{FENCE}pycon
+>>> after(1)
+2
+{FENCE}
+
+## Modell
+
+{FENCE}python
+import functools
+import itertools
+
+LEFT = []
+
+
+@functools.lru_cache(maxsize=None)
+def table():
+    return {{}}
+
+
+table()['a'] = 1
+
+
+def leave(x):
+    LEFT.append(x)
+
+
+def left():
+    nobody_reads = 8
+    return LEFT[0]
+
+
+def waits():
+    nobody_reads = 8
+    return next(left for left in itertools.repeat(LEFT) if left)
+
+
+def look():
+    nobody_reads = 8
+    return table()['a']
+
+
+def after(x):
+    return x + 1
+{FENCE}
+''', encoding='utf-8')
+    sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-10]]')
+
+
 def shared_code(root):
     """SELFTEST-07 has a function and no example; the one example of SELFTEST-08 reaches it through a function of its own
     (ADR-0103)."""
@@ -2381,6 +2463,11 @@ CALLS = [
      'Changes made: all 1; a file under model/ is not the same as at the base', shared_code_other_tool),
     ('mutation runs a change from a chapter only where the examples from there go the way they go after the ones before',
      ['mutation.py', '--only', 'SELFTEST-04'], 'Changes: 8 in 1 notes, noticed: 6, survived: 2', cache_of_an_earlier_chapter),
+    ('mutation counts no change as noticed by an example that on its own fails unchanged, does not end or needs what loading '
+     'put into a cache, and loads the model anew only for what no example shows in the model loaded once (ADR-0140)',
+     ['mutation.py', '--only', 'SELFTEST-10', '--least', '3'], 'Changes: 9 in 1 notes, noticed: 6, survived: 3\n'
+     f'Loaded anew: {7 if hasattr(os, "fork") else 9} of 9; the others were noticed in the model loaded once, by an example that '
+     'reaches them', value_an_example_leaves),
     ('mutation tells a change only a later example notices, through what an earlier one left behind, from one nobody '
      'notices', ['mutation.py', '--only', 'SELFTEST-03'], 'Changes: 6 in 1 notes, noticed: 5, survived: 1', state_between_examples),
     ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],
