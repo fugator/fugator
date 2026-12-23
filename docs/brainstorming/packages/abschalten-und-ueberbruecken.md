@@ -246,3 +246,33 @@ Der Swap ordnet, was sonst nur eine Nummer unterscheidet, erst über den unverä
 **Lesart zu S2.** Eine Kette im `bypass` hat den ersten Eingang des Aufrufs, für den sie steht. Das sagte das Dokument schon unter „Was daraus folgt“.
 
 **Lesart zu R3.** ADR-0132 nimmt kern 7 Nr. 20 in die Liste `outside` und nicht in `covers`: Dass Abschalten und Überbrücken Gesten sind, die Programmtext schreiben, betrifft nur die Werkzeuge (G1 bis G3), und dafür ist `outside` da ([[ADR-0106]]).
+
+## Nachtrag vom 23.12.2026, 03:10 UTC: Ein Knoten, an dem die Klammer mit `false` stehen bleibt (Karte 3)
+
+Eine Probe des Baus hat um Aufrufe in allen Beispielen der Spezifikation ein `(bypass false …)` gelegt und verglichen. Dabei kam eine Folge von S1 heraus, die dieses Dokument nicht nannte. Nach K2 A bleibt die Klammer nach dem zweiten Klick stehen, und der Zweig, den sie schreibt, ist ein eigener Kontext für `(entered?)` ([[ENTER-01]], [[ENTER-02]]). Kommt eine Szene wieder, tritt der Zweig der Szene ein, der Zweig in der Klammer aber nicht, denn er lief immer, wenn die Szene lief. Ein Knoten, der bei jedem Auftritt neu beginnt, tut es nach zwei Klicks nicht mehr, bis jemand die Klammer wegräumt. Auf der Bühne sieht man das; deshalb bekommt der Punkt eine Karte ([[ADR-0079]] Satz 1).
+
+**K3. Soll ein Knoten nach zwei Klicks genau so laufen wie vorher?** Die Szene läuft in den Ticks 1 und 2, pausiert in Tick 3 und kommt in Tick 4 wieder. `frisch` ist der Hall, der bei jedem Eintritt neu beginnt:
+
+```fuga
+(defop frisch [(x Float)] -> Float
+  (reset-when (entered?)
+    (let [s (max x (* 0.5 (prev s 0.0)))] s)))
+(let [t (+ (prev t 0) 1)
+      ton (if (= t 1) 8.0 0.0)]
+  (if (= t 3) 0.0 (bypass false (frisch ton))))
+```
+
+| | Tick 1 bis 6 |
+| --- | --- |
+| nie geklickt, ohne Klammer | 8, 4, 0, 0, 0, 0 |
+| A, mit der Klammer | 8, 4, 0, 0, 0, 0 |
+| B, mit der Klammer | 8, 4, 0, 2, 1, 0.5 |
+
+- **A (Empfehlung): Ja, die Klammer mit `false` ändert nichts.** Dafür braucht es einen neuen Satz, **S9**: Im Zweig eines `bypass` ist `(entered?)` wahr, wenn der Aufruf bei der vorigen Aktivierung des Kontexts darum überbrückt war, und sonst, was es ohne das `bypass` wäre. Das Wiedereinschalten ist weiter ein Eintritt, wie in den Tabellen zu K1. S9 ist eine Ausnahme von [[ENTER-01]] und [[ENTER-02]]: Für die Zahlen ist ein `bypass` dann nicht mehr in jedem Fall das `if`, für das es steht.
+- **B: Nein, sie verhält sich wie das `if`, für das sie steht.** Es bleibt bei S1 bis S8, ohne Ausnahme. In Tick 4 blitzt der alte Hall auf, obwohl `frisch` gerade dafür geschrieben ist, dass er es nicht tut.
+
+Ich empfehle A, weil man der Klammer nicht ansieht, dass sie etwas ändert, und weil R1 dasselbe schon für das Anlegen und Entfernen sagt. Dagegen spricht ein weiterer Satz, den man kennen muss, um `bypass` als Umschreibung zu verstehen. Der erste Teil von S6 folgt aus S9; S6 bleibt trotzdem, wie es ist. Bis zur Antwort baue ich A.
+
+Mit A gilt auch: Ein `reset-when` um ein `bypass` ist für das `(entered?)` darin kein Eintritt, wenn es ohne das `bypass` keiner wäre.
+
+**Eine Folge ohne Karte.** S1 gibt dem ersten Eingang und dem Ergebnis denselben Typ. Steht vorne eine Zahl ohne Punkt und das Ergebnis ist ein `Float`, ist die Zahl im `bypass` ein `Float` ([[NUM-08]]). Meist ist das dasselbe. Bei `(random 7)` nicht: `(bypass false (random 7))` rechnet mit 7.0 als Samen und gibt eine andere Zahl als `(random 7)`, dieselbe wie `(random 7.0)`.
