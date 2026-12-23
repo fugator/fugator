@@ -49,8 +49,9 @@ WGSL lets the compiler of a shader reorder steps over `Float` and draw them toge
 compilers of Mesa and Windows do: `(+ (- a b) b)` came out as `a`, with other bits than the CPU gives,
 which rounds after each step. So the shader hides the value of every step that rounds from its
 compiler (`rounded` in `src/wgsl.rs`), and a `Float` literal the same way: Mesa made `0.0` of
-`(* x 0.0)`, where the CPU gives `-0.0` for a negative `x`. What that costs on a graphics card is not
-measured.
+`(* x 0.0)`, where the CPU gives `-0.0` for a negative `x`. What a `Float` is divided by it hides once
+more, since Windows made `1` of `(/ x x)`, also where `x` is 0. What that costs on a graphics card is
+not measured.
 
 ## The comparison with the CPU
 
@@ -92,13 +93,16 @@ cargo test --release --locked -- --nocapture
 cargo deny check licenses
 ```
 
-`--nocapture` shows how many lanes each computation compared and set aside. With `--release` the
-shaders are compiled as in use; without it, wgpu asks the compiler of Windows for no optimisation.
-A computer without a graphics card needs a GPU made of software: under Debian and Ubuntu the
-package `mesa-vulkan-drivers`; Windows brings one. The last line needs
-[cargo-deny](https://github.com/EmbarkStudios/cargo-deny), a tool and no crate of the engine.
+`--nocapture` shows how many lanes each computation compared and set aside. The tests run one after
+the other (`.cargo/config.toml`), because Windows' GPU made of software dies now and then where
+several devices live at once. With `--release` the shaders are compiled as in use; without it, wgpu
+asks the compiler of Windows for no optimisation. A computer without a graphics card needs a GPU
+made of software: under Debian and Ubuntu the package `mesa-vulkan-drivers`; Windows brings one. The
+last line needs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny), a tool and no crate of
+the engine.
 
 At GitHub, `.github/workflows/engine-gpu.yml` runs the first three on Linux and Windows, and the
 licences on Linux, for every pull request that changes something here or in the engine it is
-compared with; for `compare` it asks the model for the programs. The check of the licences sees every crate some system builds, not those that only
-stand in `Cargo.lock` because a crate could ask for them.
+compared with; for `compare` it asks the model for the programs. The check of the licences sees
+every crate some system builds, not those that only stand in `Cargo.lock` because a crate could ask
+for them.
