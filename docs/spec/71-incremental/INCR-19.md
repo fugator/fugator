@@ -104,6 +104,48 @@ L S - -  (count xs)  (im Aufruf (f))
 - - L S  (count xs)  (im Aufruf (g))
 ```
 
+Mischt die Bibliothek mit einer Instanz von `Lerp` ([[IFACE-28]]), ruft sie deren Methode für jeden Teil auf, dessen Typ die Instanz nennt, und jeder dieser Aufrufe ist ein Kontext für sich. Haben zwei Teile denselben Typ, steht im Bericht für jeden eine Zeile, die des zweiten mit `zum 2. Mal`. Hier ändert sich nur der zweite Teil des Paares, und der erste bleibt stehen:
+
+```pycon
+>>> S = """(defrecord S (n Float))
+... (instance Lerp S (lerp [a b w] (S :n (sum [a.n b.n]))))
+... """
+>>> paar = """(let [k (+ (prev k 0.0) 1.0)
+...       a (pair (S :n 1.0) (S :n k))
+...       m (mix a a 0.5)]
+...   (+ m.first.n m.second.n))"""
+>>> report(S + paar)
+L S S S  (sum [a.n b.n])  (im Aufruf (mix a a 0.5))
+L L L L  (sum [a.n b.n])  (zum 2. Mal, im Aufruf (mix a a 0.5))
+L S S S  [a.n b.n]  (im Aufruf (mix a a 0.5))
+L L L L  [a.n b.n]  (zum 2. Mal, im Aufruf (mix a a 0.5))
+L L L L  (mix a a 0.5)
+>>> both_runs(S + paar)
+([(4.0, []), (6.0, []), (8.0, []), (10.0, [])], [(4.0, []), (6.0, []), (8.0, []), (10.0, [])])
+```
+
+Ebenso bei einem Record mit zwei Feldern desselben Typs, auch wo sich nur das Gewicht ändert, das diese Instanz nicht liest:
+
+```pycon
+>>> S = """(defrecord S (n Float))
+... (instance Lerp S (lerp [a b w] (S :n (sum [a.n b.n]))))
+... """
+>>> record = """(defrecord P (x S) (y S))
+... (derive Lerp P)
+... (let [k (+ (prev k 0.0) 0.25)
+...       a (P :x (S :n 1.0) :y (S :n 3.0))
+...       m (mix a a k)]
+...   (+ m.x.n m.y.n))"""
+>>> report(S + record)
+L S S S  (sum [a.n b.n])  (im Aufruf (mix a a k))
+L S S S  (sum [a.n b.n])  (zum 2. Mal, im Aufruf (mix a a k))
+L S S S  [a.n b.n]  (im Aufruf (mix a a k))
+L S S S  [a.n b.n]  (zum 2. Mal, im Aufruf (mix a a k))
+L L L L  (mix a a k)
+>>> both_runs(S + record)
+([(8.0, []), (8.0, []), (8.0, []), (8.0, [])], [(8.0, []), (8.0, []), (8.0, []), (8.0, [])])
+```
+
 ## Modell
 
 Endet ein Element ([[EACH-16]]), endet mit ihm, was in ihm stand, auch in einem Aufruf darin: Wird es wieder gebraucht, läuft es.

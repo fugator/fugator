@@ -40,6 +40,9 @@ def ended(path):
     return isinstance(path[-1], tuple)
 
 
+PART = 'part'                # the step from a mix to a call of an instance in it: (PART, the how manieth of that instance)
+
+
 @dataclass
 class Seen:
     """One expression that is not small, in one context: its letter in each tick, and the tick and inputs of the last
@@ -64,6 +67,7 @@ class Report:
         self.told, self.held, self.seen, self.now, self.given = told, {}, {}, {}, {}
         self.tick, self.begun, self.run, self.trees = 0, 0, None, None
         self.contexts, self.frames, self.operators, self.reads, self.lacks = [], [], [], [], []
+        self.parts = {}                                   # the methods each mix called so far, by its place
 
     def defined(self, trees):
         """The program of this tick; in a new version, what the swap finds is the same expression (INCR-40)."""
@@ -221,12 +225,20 @@ class Report:
         """A method computes like a defop; where a form calls it, nothing stands in its runs (INCR-21)."""
         if self.runs(call):
             return self.quiet(compute)
-        return self.operator(form, args, run, call, compute)
+        if call.path not in self.parts:
+            return self.operator(form, args, run, call, compute)
+        self.parts[call.path].append(form.path)           # a mix calls it once for each part of its type, each call a context (INCR-19)
+        self.contexts.append(call.path + ((PART, self.parts[call.path].count(form.path)),))
+        try:
+            return self.operator(form, args, run, call, compute)
+        finally:
+            self.contexts.pop()
 
 
     def mix(self, node, typ, values, run, compute):
         """What the library mixes with instances that are not small is one expression too, in a circle of calls as in one of
         them; what it mixes and how much of each are its inputs."""
+        self.parts[node.path] = []
         facts = typing(facts_of(self.trees)).facts
         taken = instances_at('Lerp', typ, facts.notes['instance-of'], facts.notes['fields'])
         if any(self.closes_circle(method, facts) for inst in taken for method in inst.items[3:]):
@@ -247,7 +259,9 @@ def where(report, key):
             if isinstance(step, tuple) and step[:1] == (EACH,):
                 keyed = ':key' in each_parts(node_at(report.trees, written(path[:i])))[1]
                 words.append(f'beim Schlüssel {show_value(step[1])}' if keyed else f'im Element {step[1]}')
-        if path in key[0]:
+            if isinstance(step, tuple) and step[0] == PART and step[1] > 1:
+                words.append(f'zum {step[1]}. Mal')
+        if path in key[0] and not isinstance(path[-1], tuple):
             words.append(f'im Aufruf {text_of(node_at(report.trees, written(path)))}')
     return ', '.join(dict.fromkeys(words))
 
