@@ -169,10 +169,10 @@ class Together:
             raise Stop('the hunt does not find the fault that ends it')
         found, ended = self.hunted([SILENT, TELLS, SLOW, *self.left()], answers)
         for n, expected in ((SILENT, None), (TELLS, NOTICED), (SLOW, TIME)):
-            if n not in ended and found.pop(n, None) != expected:
+            if found.pop(n, None) != expected:
                 raise Stop(f'the hunt does not tell its own faults apart: {n}')
         self.found |= found
-        self.alone |= ended - {SILENT, TELLS, SLOW}
+        self.alone |= ended
 
     def hunted(self, numbers, answers):
         """How the hunt noticed each of these faults, and those that may have ended it."""
@@ -191,9 +191,10 @@ class Together:
                 return found, ended
             if done.returncode == 3 and lines[-1].startswith('time '):
                 continue
-            # The process ended with these on, and nobody knows which of them it was. Where another thread has noticed
-            # them meanwhile, they do not come on again.
+            # The process ended with these on, and nobody knows which of them it was, only that it was none of these
+            # three. Where another thread has noticed them meanwhile, they do not come on again.
             on = {int(n) for n in now.read_text().split()} if now.exists() else set()
+            on -= {SILENT, TELLS, SLOW}
             if done.returncode >= 0 or not on:
                 raise Stop(f'the hunt ended with {done.returncode}: {done.stderr[-2000:]}')
             ended |= on - set(found)

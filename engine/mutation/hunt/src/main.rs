@@ -96,9 +96,7 @@ fn main() {
     };
     hunt.skip(from);
     (0..threads).for_each(|k| hunt.write_now(k, None));
-    let end = thread::scope(|scope| {
-        // However this ends, the thread that watches ends too.
-        let _done = Done(&hunt.done);
+    let ends = thread::scope(|scope| {
         scope.spawn(|| hunt.watch());
         let workers: Vec<_> = (0..threads)
             .map(|k| {
@@ -106,29 +104,24 @@ fn main() {
                 thread::Builder::new()
                     .stack_size(STACK)
                     .spawn_scoped(scope, move || hunt.work(k))
-                    .unwrap()
+                    .unwrap_or_else(|error| {
+                        // Else the threads that did begin would go through every program first.
+                        eprintln!("no thread for the hunt: {error}");
+                        std::process::exit(1);
+                    })
             })
             .collect();
         // The engine catches some of the panics that faults make, and the hunt the others.
         std::panic::set_hook(Box::new(|_| ()));
-        workers
-            .into_iter()
-            .map(|worker| worker.join())
-            .collect::<Result<Vec<()>, _>>()
+        let ends: Vec<_> = workers.into_iter().map(|worker| worker.join()).collect();
+        hunt.done.store(true, Relaxed);
+        ends
     });
-    if end.is_err() {
+    if ends.iter().any(Result::is_err) {
         eprintln!("the hunt itself failed");
         std::process::exit(1);
     }
     hunt.say("end");
-}
-
-struct Done<'a>(&'a AtomicBool);
-
-impl Drop for Done<'_> {
-    fn drop(&mut self) {
-        self.0.store(true, Relaxed);
-    }
 }
 
 struct Lines {

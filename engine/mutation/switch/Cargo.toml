@@ -9,7 +9,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-# Reads Rust (ADR-0150).
+# Reads Rust (ADR-0151).
 syn = { version = "2", features = ["full", "visit"] }
 proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
 

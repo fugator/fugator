@@ -13,7 +13,7 @@ what is left, "engine mutation: n faults nobody notices on main at ...". No pull
 
 To build the engine anew for each fault takes a minute or so, and there are more than ten thousand. So the run writes
 them all into one copy of the engine, each behind a switch that is off
-([ADR-0150](../../docs/decisions/ADR-0150.md)), builds that once and turns on one after another:
+([ADR-0151](../../docs/decisions/ADR-0151.md)), builds that once and turns on one after another:
 
 - `switch/` writes them: where the code says `a < b`, the copy asks whether fault 17 is on, which makes it `a <= b`,
   or fault 18, or none. The question is a function of a module that the copy gets, `switch/src/fault.rs`. Where a row
