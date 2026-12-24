@@ -11,7 +11,7 @@ decisions:
 
 > `tick-rate` ist der Kehrwert von `tick-dt` in Sekunden.
 
-Aus P6 ([[ADR-0056]]), Satz N32. E14 sagt es für den Körper eines `every-when`: "`tick-dt` im Körper ist die Summe der äußeren `tick-dt` seit dem letzten Lauf, `tick-rate` der Kehrwert." ([[EVERY-07]]); der Satz sagt es überall. `tick-rate` ist ein `Float` und nicht der Takt aus dem Kopf: Geht der Takt nicht im Raster auf, wechselt die Periode um eine Einheit ([[ISLAND-01]]), und mit ihr `tick-rate`.
+Aus P6 ([[ADR-0056]]), Satz N32. E14 sagt es für den Körper eines `every-when`: "`tick-dt` im Körper ist die Summe der äußeren `tick-dt` seit dem letzten Lauf, `tick-rate` der Kehrwert." ([[EVERY-07]]); der Satz sagt es überall. `tick-rate` ist ein `Float` und nicht der Takt aus dem Kopf: Geht der Takt nicht im Raster auf, wechselt die Periode um eine Einheit ([[ISLAND-01]]), und mit ihr `tick-rate`, wo die eine Einheit bis zu einem anderen `Float` reicht.
 
 Gerundet ist `tick-rate` wie jeder andere `Float` ([[ADR-0159]], [[NUM-02]]). Bei `:tick 165` ist die Periode 1.539.490.909 Einheiten und in jedem elften Tick eine mehr, vom Tick 10 zum Tick 11, vom Tick 21 zum Tick 22 und so weiter. Die Kehrwerte sind genau gerechnet etwa 165,0000000097 und 164,9999999026; der nächste `Float` ist für beide 165.0. `main` liest in Tick 1 und 2, was `a` in Tick 2 und 5 gesendet hat:
 
@@ -35,6 +35,13 @@ Bei einem schnellen Takt macht eine Einheit mehr aus als der Abstand zweier `Flo
 (port a r)
 ```
 
+Im Körper eines `every-when` ist es nicht anders. Läuft er bei 60 Hz jeden elften Tick, ist der Kehrwert 60/11, und der nächste `Float` liegt ein wenig darüber:
+
+```fuga clean value=60.0,60.0,60.0,60.0,60.0,60.0,60.0,60.0,60.0,60.0,60.0,5.454545497894287
+(let [t (+ (prev t -1) 1)]
+  (every-when (= (mod t 11) 0) tick-rate))
+```
+
 Mit 120 Hz geht der Takt auf, und `tick-rate` ist 120.0 ([[ISLAND-27]]).
 
 ## Modell
@@ -43,10 +50,7 @@ Den Namen `tick-rate` liest das Modell, wo ihn kein `let` und kein Parameter bin
 
 ```python
 def tick_rate(node, run):
-    span = tick_dt(node.path, run)
-    if not span:
-        not_modelled('non-finite', f'tick-rate in Zeile {node.line}, wo tick-dt null ist')
-    return rounded(SECOND, span, False, 'tick-rate')
+    return rounded(SECOND, tick_dt(node.path, run), False, f'tick-rate in Zeile {node.line}')     # by zero: infinite, box non-finite
 
 
 NAMES['tick-rate'] = tick_rate
