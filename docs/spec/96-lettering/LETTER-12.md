@@ -22,6 +22,16 @@ Hinter `-` bricht sie auch ohne Leerraum, und der Strich bleibt oben:
 (layout "ab-cd" :size 1.0 :width 3.0)
 ```
 
+```fuga clean value=Satz[1.0|a@-1.0/0.0|-@0.0/0.0|b@-1.0/-1.0|c@0.0/-1.0]
+(layout "a-bc" :size 1.0 :width 3.0)
+```
+
+Passt sie nur bis zu einer frühen Lücke, endet sie dort, auch hinter dem ersten Zeichen:
+
+```fuga clean value=Satz[1.0|a@-0.5/0.0|b@-1.5/-1.0|c@-0.5/-1.0|d@0.5/-1.0]
+(layout "a bcd" :size 1.0 :width 3.0)
+```
+
 Ein Minus vor einer Zahl bleibt bei ihr, denn davor steht Leerraum oder nichts:
 
 ```fuga clean value=Satz[1.0|u@-1.0/0.5|m@0.0/0.5|-@-1.0/-0.5|5@0.0/-0.5|-@-1.0/-1.5|3@0.0/-1.5]

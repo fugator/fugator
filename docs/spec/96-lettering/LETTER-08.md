@@ -40,6 +40,11 @@ Gesetzt wird nur Text ([[TEXT-06]]):
   1)
 ```
 
+```fuga finding=E-AUFRUF-01@2
+(Font schrift :file "a.ttf")
+(layout "a" "b" :font schrift)
+```
+
 Er ist ein Wert wie eine Kurve ([[DRAW-01]], [[DRAW-04]]): Er geht durch Bindungen, Records, Listen und Ports, und ein `if` gibt den einen oder den anderen. Eine feste Größe hat er nicht; er ist kein Texel, liegt in keinem Pool ([[COLL-15]]), und ob zwei gleich sind, kennt nur die Bibliothek ([[IFACE-07]]):
 
 ```fuga clean value=Satz[1.0|b@-0.5/-0.5]

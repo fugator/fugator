@@ -43,5 +43,5 @@ Auch wo kein Zeichen passt, steht in jeder Zeile eines:
 ```python
 def forced_end(signs, fits):
     """Where a line without a gap that fits ends: before the first sign that does not fit, behind the first at the earliest."""
-    return next(k for k in range(1, len(signs) + 1) if k == len(signs) or not fits(signs[:k + 1]))
+    return next((k for k in range(1, len(signs)) if not fits(signs[:k + 1])), len(signs))
 ```

@@ -53,6 +53,14 @@ Eine Angabe für das Ziel, `:order` und `:depth` hat er nicht (W1); `:size` ist 
   1)
 ```
 
+Ein `fn` hinter `:at` läuft wie an `draw-text` je Element ([[INCR-31]]):
+
+```fuga finding=W-KOSTEN-03@2,W-HINWEIS-01@3 size=4x2
+(text "a"
+  :at (fn [e] (vec2 (float (count
+    (for-each [i [1 2] :key i] (count (range i))))) 0.0)))
+```
+
 Bindet ein Programm den Namen selbst, meint er das Eigene ([[LET-11]]), und ein Feld oder ein Parameter, der so heißt, zeichnet nichts:
 
 ```fuga clean value="7"

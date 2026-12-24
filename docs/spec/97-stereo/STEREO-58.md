@@ -32,6 +32,13 @@ Satz N58 zu P11 ([[ADR-0161]]).
 (= (stereo 0.5 0.5) (stereo 0.5 0.25))
 ```
 
+Was daneben steht, darf erst der Aufruf festlegen:
+
+```fuga clean value=true
+(let [leiser (fn [x] (* x (stereo 0.5 0.25)))]
+  (= (leiser (stereo 1.0 0.5)) (stereo 0.5 0.125)))
+```
+
 Neben einem Vektor steht er nicht, und was sonst einen Vektor nimmt, nimmt ihn nicht:
 
 ```fuga finding=E-TYP-09@1

@@ -45,6 +45,6 @@ def eval_hud(node, env, run):
     canvas, view = canvas_from(b, {None: 'Color'}, False, ':over', run), view_for(None)
     placed = place_of(Vector((f_sub(single(0.05), canvas.aspect), f_sub(1.0, single(0.05)))), None)
     paint(canvas, view, [boxes_part([around(line.extent)], placed, Color((0.0, 0.0, 0.0, 0.5)), view, canvas)])
-    paint(canvas, view, [boxes_part([box for sign, *box in line.signs], placed, Color((1.0,) * 4), view, canvas)])
+    paint(canvas, view, [boxes_part([box for sign, *box in line.signs], placed, WHITE, view, canvas)])
     return finished(canvas)
 ```

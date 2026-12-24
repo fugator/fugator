@@ -41,6 +41,21 @@ Ein `Audio` ist dort nichts, was man legen kann, und außerhalb ein Sample nicht
   (let [x (pan (port bild ton) 0.0)] (send 1 -> n)))
 ```
 
+```fuga finding=E-TYP-09@3,E-TYP-09@4
+(defisland bild :tick 60 :out [(ton Audio :init (silence))] (send (silence) -> ton))
+(defisland klang :tick 48000 :block 256 :out [(n Int :init 0)]
+  (let [x (pan (port bild ton)
+               "links")]
+    (send 1 -> n)))
+```
+
+```fuga finding=E-TYP-09@2
+(defisland klang :tick 48000 :block 256 :out [(n Int :init 0)]
+  (let [x (pan (floor-int 1.5)
+               0.0)]
+    (send 1 -> n)))
+```
+
 ```fuga clean value=0.0,0.5
 (defop rechts [(x Float)] -> Stereo (pan x 1.0))
 (defisland klang :tick 48000 :block 256 :out [(audio Stereo :init (stereo 0.0 0.0))]
@@ -55,10 +70,30 @@ Ein `Audio` ist dort nichts, was man legen kann, und außerhalb ein Sample nicht
 (rechts 0.5)
 ```
 
+Ruft noch keine Island den Operator, sagt sein `x`, was er gibt; bei `audio` und `silence` steht auch das nicht fest ([[FILE-19]]):
+
+```fuga clean value=1
+(defop stimme [(x Audio)] -> Audio (pan x 0.5))
+(defop sample [(x Float)] -> Stereo (pan x 0.5))
+(defop zwei [(x Stereo)] -> Stereo (pan x 0.5))
+1
+```
+
+```fuga finding=E-TYP-09@1,E-TYP-09@2
+(defop stimme [(x Audio)] -> Stereo (pan x 0.5))
+(defop sample [(x Float)] -> Audio (pan x 0.5))
+1
+```
+
 Ein ganzer Block hat einen Typ, den das Modell nicht kennt (Kasten `sound-types` in [[86-devices]]):
 
 ```fuga clean open=sound-types
 (AudioOut boxen)
 (defisland klang :tick (block 256 :of 48000)
   (output boxen (pan 0.5 0.0)))
+```
+
+```fuga clean open=sound-types
+(defisland klang :tick (block 256 :of 48000) :out [(n Int :init 0)]
+  (let [x (pan 0.5 0.0)] (send 1 -> n)))
 ```

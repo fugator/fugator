@@ -44,5 +44,5 @@ def text_on_top(facts):
     bodies = gpu_bodies(facts)
     for node in calls_of(facts, lambda head: head in ('draw-text', 'text', 'hud')):
         for line in reported(node, bodies):
-            yield Finding('E-ZEICHNEN-04', line, f'{node.items[0].text} steht nur auf oberster Ebene, nicht in einem GPU-Körper')
+            yield Finding('E-ZEICHNEN-04', line, 'Text zeichnet nur die oberste Ebene, kein GPU-Körper')
 ```

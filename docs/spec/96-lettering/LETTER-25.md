@@ -28,8 +28,12 @@ True
 ('ab DC ef', 'FE cd BA', 'DC 12 BA', 'ab 12 cd')
 >>> order('AB, CD!'), order('ab, CD!'), order('AB 1.5 CD'), order('AB 1-2 CD'), order('AB 1.- 2 CD'), order('AB 5% CD'), order('AB %5 CD'), order('ab CD 5')
 ('!DC ,BA', 'ab, DC!', 'DC 1.5 BA', 'DC 1-2 BA', 'DC 2 -.1 BA', 'DC 5% BA', 'DC %5 BA', 'ab 5 DC')
+>>> order('AB 5%% CD'), order('a B C')
+('DC 5%% BA', 'a C B')
 >>> order('ab (CD) ef'), order('AB (cd) EF'), order('ab (cd EF) GH'), order('AB (cd EF) gh'), order('a CD (e) F'), order('AB cd (EF) gh')
 ('ab (DC) ef', 'FE )cd( BA', 'ab (cd FE) HG', 'gh )FE cd( BA', 'a DC (e) F', 'gh )FE( cd BA')
+>>> order('A c (e) F')
+'F c (e) A'
 >>> order('A (b] C) d'), order('A ) b ('), order('ab CD (12) ef'), order('AB cd (12) EF'), order('ab [CD {ef} GH] i'), order('A ((b) c')
 ('d )C ]b( A', '( b ) A', 'ab )12( DC ef', 'FE cd (12) BA', 'ab [DC {ef} HG] i', 'c )b(( A')
 ```
@@ -143,7 +147,7 @@ def brackets(signs):
 
 def from_left(line):
     """The signs of a line with their levels, from left to right (L2)."""
-    for least in (2, 1):
+    for least in range(max(level for sign, level in line), 0, -1) if line else ():
         runs = [(turned, list(run)) for turned, run in itertools.groupby(line, lambda s: s[1] >= least)]
         line = [s for turned, run in runs for s in (run[::-1] if turned else run)]
     return line

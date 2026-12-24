@@ -38,6 +38,12 @@ Nennt ein Programm etwas Eigenes so, meint der Name das Eigene:
 (text "a")
 ```
 
+```fuga finding=E-TYP-09@3
+(defrecord Layout (n Int))
+(let [k (Layout :n 1)]
+  (extent k))
+```
+
 ## Modell
 
 ```python

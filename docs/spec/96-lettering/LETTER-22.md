@@ -30,6 +30,6 @@ def chosen(options, word, node):
     call in this tick (box failure)."""
     given = options[word].text if word in options else CHOICE[word][0]
     if given not in CHOICE[word]:
-        not_modelled('failure', f'{node.items[0].text} in Zeile {node.line} mit {word} {given}')
+        not_modelled('failure', f'{word} {given} in Zeile {node.line}')
     return given
 ```

@@ -40,6 +40,13 @@ Nennt ein Programm etwas Eigenes so, meint der Name das Eigene:
 (pan 1.0 2.0)
 ```
 
+```fuga finding=E-TYP-09@4
+(defrecord Stereo (n Int))
+(defop zahl [(x Stereo)] -> Int x.n)
+(+ (zahl (Stereo :n 1))
+   (zahl (stereo 0.5 0.25)))
+```
+
 ## Modell
 
 ```python

@@ -32,6 +32,10 @@ Satz N57 zu P11 ([[ADR-0161]]).
 (stereo 0.5)
 ```
 
+```fuga finding=E-AUFRUF-01@1
+(stereo 0.5 0.25 0.0)
+```
+
 Eine Island gibt so zwei Kanäle aus ([[DEVICE-76]]), oder sendet sie:
 
 ```fuga clean value=0.0,0.25

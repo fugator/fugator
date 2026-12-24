@@ -30,10 +30,13 @@ Was vor `near` oder hinter `far` liegt, deckt nichts, und eine Ebene, in der die
 ## Modell
 
 ```python
+WHITE = Color((1.0, 1.0, 1.0, 1.0))
+
+
 def text_part(x, options, view, canvas, run, node):
     """The text of an element: what it covers, its depth and its colour."""
     placed = place_of(read_of(x, 'at', options, run, node, Vector((0.0, 0.0))), read_of(x, 'pose', options, run, node))
-    color = read_of(x, 'color', options, run, node, Color((1.0,) * 4))
+    color = read_of(x, 'color', options, run, node, WHITE)
     boxes = [box for sign, *box in read_of(x, 'text', options, run, node).signs]
     return boxes_part(boxes, placed, faded(color, options.get(':opacity', 1.0)), view, canvas)
 
@@ -42,7 +45,7 @@ def boxes_part(boxes, placed, color, view, canvas):
     """The boxes of the signs of one text, each (left, bottom, right, top) in its plane: a probe that any of them covers
     mixes once (LETTER-38)."""
     corners = [placed(0.0, 0.0), placed(1.0, 0.0), placed(0.0, 1.0)]
-    normal = v_cross(v_sub(corners[1], corners[0]), v_sub(corners[2], corners[0]))
+    normal = v_cross(*(v_sub(q, corners[0]) for q in corners[1:]))
     outlines = [oriented([project(view, q, canvas.aspect)[:2] for q in cut(view, [placed(a, b), placed(c, b), placed(c, d), placed(a, d)])])
                 for a, b, c, d in boxes]
     return Part(lambda x, y, e: any(inside_polygon(outline, x, y) for outline in outlines),

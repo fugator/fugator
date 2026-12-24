@@ -277,14 +277,16 @@ L S S S  [1 2 3]
 ([(7, []), (8, []), (9, []), (10, [])], [(7, []), (8, []), (9, []), (10, [])])
 ```
 
-Nach dem Bericht ist das Modell wieder, wie es war, auch wo er `now` gelesen hat; die Liste liest es und läuft deshalb in jedem Tick ([[INCR-13]]):
+Nach dem Bericht ist das Modell wieder, wie es war, auch wo er `now` oder eine Schrift gelesen hat; die Liste liest `now` und läuft deshalb in jedem Tick ([[INCR-13]]):
 
 ```pycon
->>> vorher = dict(NAMES), dict(FORMS)
+>>> vorher = dict(NAMES), dict(FORMS), dict(READ_BEHIND)
 >>> report('(count [(seconds now)])')
 L L L L  (count [(seconds now)])
 L L L L  [(seconds now)]
->>> (dict(NAMES), dict(FORMS)) == vorher
+>>> report('(Font schrift :file "a.ttf")\n(layout "a" :font schrift)')
+L S S S  (layout "a" :font schrift)
+>>> (dict(NAMES), dict(FORMS), dict(READ_BEHIND)) == vorher
 True
 ```
 

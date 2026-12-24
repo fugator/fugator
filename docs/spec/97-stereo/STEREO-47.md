@@ -63,6 +63,14 @@ Ein Sample ist außerhalb des Sample-Takts nichts, was man legen kann ([[STEREO-
 ;; @ 0 tropfen (Sound :duration 1.5)
 ```
 
+```fuga finding=E-TYP-09@1
+(pan (silence) (silence))
+```
+
+```fuga finding=E-AUFRUF-01@1
+(pan (silence) 0.5 1.0)
+```
+
 ```fuga finding=E-AUFRUF-01@3
 (Sound tropfen :file "tropfen.wav")
 (AudioOut boxen)
@@ -86,8 +94,8 @@ library_calls('pan')
 
 
 def pan_takes(k, typ):
-    """What pan takes: a sound or a sample, and a place."""
-    return numeric(typ) or k == 0 and typ in (AUDIO, SAMPLE)
+    """What pan takes: a sound or a sample, and a place, which type_pan holds against Float."""
+    return numeric(typ) or typ in (AUDIO, SAMPLE)
 
 
 @typer('pan')
@@ -95,7 +103,7 @@ def type_pan(node, t):
     """An Audio stays an Audio; in an island on the sample clock a Float or a Stereo becomes a Stereo (STEREO-60)."""
     def typed(args):
         got, clocks = seen(args[0], t), clocks_at(node, t.facts)
-        gives = SAMPLE if clocks == {'sample'} else AUDIO if clocks == {None} or got == AUDIO else got if got == ANY else SAMPLE
+        gives = SAMPLE if clocks == {'sample'} else AUDIO if clocks == {None} else got if got in (AUDIO, ANY) else SAMPLE
         t.expect(FLOAT, args[1], argument(node, 1), 'die Stelle an pan')
         if 'block' in clocks:
             leave_open(t.facts, 'sound-types', f'pan in Zeile {node.line}')

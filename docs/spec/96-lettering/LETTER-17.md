@@ -38,5 +38,5 @@ Satz N17 zu P4 ([[ADR-0161]]). Es gilt für jede Zeile für sich:
 ```python
 def left_edge(width, align):
     """Where a line of this width begins, exactly."""
-    return {':center': -width // 2, ':left': 0, ':right': -width}[align]
+    return -width * {':left': 0, ':center': 1, ':right': 2}[align] // 2
 ```

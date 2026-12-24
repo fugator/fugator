@@ -34,6 +34,14 @@ Ein `layout` in einem solchen `fn` bleibt nicht stehen, denn nativer Code ruft e
   :text gross)
 ```
 
+Auch in einem `for-each` mit `:key` bleibt dort nichts je Element stehen ([[COLL-56]]):
+
+```fuga finding=W-KOSTEN-03@2,W-HINWEIS-01@3 size=4x2
+(draw-text ["a"]
+  :text (fn [s] (layout (str (count
+    (for-each [i [1 2] :key i] (count (range i))))))))
+```
+
 Steht er in einer Liste, die ein `for-each` mit `:key` gibt, setzt er nur neu, was sich ändert:
 
 ```pycon

@@ -34,5 +34,5 @@ Satz N18 zu P4 ([[ADR-0161]]). Untertitel stehen mit `:bottom` fest auf ihrer Un
 ```python
 def top_edge(height, anchor):
     """Where the first line of a text of this height has its top edge, exactly."""
-    return {':middle': height // 2, ':top': 0, ':bottom': height}[anchor]
+    return height * {':top': 0, ':middle': 1, ':bottom': 2}[anchor] // 2
 ```
