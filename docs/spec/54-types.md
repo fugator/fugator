@@ -27,7 +27,7 @@ class Var:
     use: object = None        # for a use of a name before the name has its type, the Binding; its meaning comes when the uses meet (TYPE-02)
     to: object = None         # the type it stands for, once known
     of: object = None         # at a use of a name, the type in the type of the name that this one is a copy of (copied)
-    by: object = None         # (the code, the expression, whether it is the type of the expression or the one expected there, whether it is the whole of that type) of the place that fixed it, or fixed that it is a number (expect)
+    by: object = None         # (the code, the expression, whether it is the type of the expression or the one expected there, whether it is the whole of that type, whether the place gave the type itself) of the place that fixed it, or fixed that it is a number (expect)
     left: str = None          # what leaves the type open where nothing fixes it: an empty value, a call or a parameter (LEFT_OPEN), or WAITS
     texel: object = None      # where a texel operator takes the value (texel_view): the type of its texels, for it may be a raster of them or one such value
     near: bool = False        # with texel: a value of the CPU or one on the GPU with no dimension, no texture and no volume (either)
@@ -67,10 +67,14 @@ def resolved(t):
 
 
 def fixed_by(t):
-    """The place that fixed a type (Var.by), where one did."""
-    by = None
+    """The place that fixed a type (Var.by), where one did: the one that gave the type itself, else the one where the first
+    of what stands for it learned something. What it knew from the start, no place gave it."""
+    by, known = None, False
     while isinstance(t, Var):
-        by, t = t.by or by, t.to or t.texel
+        if t.by and t.by[4]:
+            return t.by
+        by, known = by if known else t.by, bool(known or t.by or known_of(t))
+        t = t.to or t.texel
     return by
 
 
@@ -301,11 +305,12 @@ class Typing:
         whole types unless whole says that they are a part, such as the elements (TYPE-38)."""
         mark, given, met = len(self.trail), open_vars(got), self.trail.met
         having = self.having(want, got, node) if whole else {}
+        knew = {v for typ in (want, got) for v in open_vars(typ) if known_of(v)}
         if unify(want, got, self.trail):
             for v, slot, old in self.trail[mark:]:
-                if slot != 'met':
+                if slot != 'met' and not (v in knew and isinstance(v.to, Var)):     # one that knew as much learns nothing here
                     where, all_of_it = having.get(v, (node, False))
-                    v.by = code, where, v in given, all_of_it
+                    v.by = code, where, v in given, all_of_it, isinstance(v.to, Con)
             if self.trail.met is not met:
                 self.sided(want, got, node, text, code)
             return True
@@ -399,7 +404,7 @@ class Typing:
                 more = ([(a, b)], []) if unify(a, b, self.trail) else self.against(a, b, node)
                 held, dropped = held + more[0], dropped + more[1]
             return held, dropped
-        code, place, given, whole = by or ('E-TYP-09', node, True, True)
+        code, place, given, whole = by[:4] if by else ('E-TYP-09', node, True, True)
         wanted, is_ = (want, own) if given else (own, want)
         self.misplaced(wanted, is_, place, text_of(place), code, whole)
         for v in [v for v, slot, _ in self.trail if by and slot != 'met' and v.by is by]:
@@ -990,8 +995,8 @@ def settle(t):
         if b not in t.own:
             t.own[b] = ANY                                # a name of a form the checker does not type
     todo = list(t.own)
-    while todo:                                           # a name whose type is known first: it says what its uses are
-        b = next((b for b in todo if not open_vars(t.own[b])), todo[0])
+    while todo:                                           # a name whose type is known first, then one that is a number: it says what its uses are
+        b = min(todo, key=lambda b: max((2 - v.number for v in open_vars(t.own[b])), default=0))
         todo.remove(b)
         meet(b, t)
         waiting(t)
@@ -1005,7 +1010,7 @@ def settle(t):
     open_there = {v for typ in under for v in open_vars(typ)}
     beside_hole = {node.path: whole(own, t) for node, own, cell, written in t.cells if open_there & {*open_vars(own)} and whole(own, t) != ANY}
     either_number(under + alone, t)
-    t.give_up(*under, *alone)                             # what the checker does not know there may fix them (FIND-04, FIND-13)
+    leave(under + alone, t)
     unused(t)
     for fix in FAILING:
         fix(t, [*t.types.values(), *t.own.values()], t.facts.notes.get('waits', []), set())
@@ -1034,9 +1039,24 @@ def beside(types, t):
     found, more = [], types
     while more:
         found, there = found + more, {id(v) for typ in found + more for v in open_vars(typ)}
-        more = [typ for key in ('waits', 'own-waits', 'follows') for args, out in t.facts.notes.get(key, []) if any(id(v) in there for a in (*args, out) for v in open_vars(a))
-                for typ in (*args, out) if any(id(v) not in there for v in open_vars(typ))]
+        more = [typ for call in waiting_calls(t) if any(id(v) in there for a in call for v in open_vars(a)) for typ in call if any(id(v) not in there for v in open_vars(typ))]
     return found
+
+
+def waiting_calls(t):
+    """The types of each call that waits for one of them: those of its arguments and its own."""
+    return [(*args, out) for key in ('waits', 'own-waits', 'follows') for args, out in t.facts.notes.get(key, [])]
+
+
+def leave(types, t):
+    """What the checker does not know there may fix these types (FIND-04, FIND-13), with them what comes of them, and then
+    what else is open in a call that waits for one of those."""
+    calls = [{v for typ in call for v in open_vars(typ)} for call in waiting_calls(t)]
+    while types:
+        t.give_up(*types)
+        waiting(t)
+        found = [call for call in calls if any(resolved(v) == ANY for v in call)]
+        calls, types = [call for call in calls if call not in found], [v for call in found for v in call]
 
 
 def open_numbers(types):
@@ -1569,10 +1589,13 @@ def type_prev(node, t):
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
         fixed_alone(own, start.path, f'der Startwert {text_of(start)}', t, before)
     hole = any(v in left_to_holes(start.path, t) for v in open_vars(own))         # an expression there says more of the start value (TYPE-35)
+    t.here = node.path                                    # the checks that ran meanwhile have places of their own (waiting)
     cell = seen(own, t) if hole or closed(own, t) else from_before(t.starts.get(node.path) or t.var(node.line), node.line, t)
     if has_function(cell):
         t.report('E-FUNKTION-02', t.origin(start).line, f'{text_of(start)} gibt eine Funktion')
         t.give_up(seen(own, t), cell)
+    if hole:
+        no_function(cell, start, t, 'E-FUNKTION-02')      # what the prev writes or a use of the cell may say that it is one
     written = type_of(target, t)
     if not (hole or closed(own, t)):
         t.cells.append((node, own, cell, written))
@@ -1595,10 +1618,12 @@ def meet_in(place, t):
 
 def left_to_holes(place, t):
     """The open types that an expression in a hole may still fix (TYPE-35): that of the hole and those beside it, and where
-    one of them stands in the expression at this place, also what comes there of a type that is not known yet."""
+    one of them stands in the expression at this place, also what comes there of a type that is not known yet, and what
+    is beside that."""
     free = {v for typ in beside(t.holes, t) for v in open_vars(typ)}
     there = {v for path, typ in t.types.items() if lies_in(path, place) for v in open_vars(typ)}
-    return free | {v for v in there if free & there and only_waits(v, t)}
+    comes = [v for v in there if free & there and only_waits(v, t)]
+    return {v for typ in beside([*free, *comes], t) for v in open_vars(typ)}
 
 
 def fixed_alone(typ, place, what, t, before):

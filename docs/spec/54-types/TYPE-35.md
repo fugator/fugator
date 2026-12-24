@@ -272,6 +272,31 @@ Ob im Startwert `a` eine `Float` steht, sagt vielleicht erst das Loch; dass eine
   (pair _ b))
 ```
 
+Das geht auch weiter: Welchen Typ das `raise` hat, sagt die Summe, und deren Typ sagt das Loch:
+
+```fuga clean value=_ unfinished=2
+(+ (raise "x")
+   (sum _))
+```
+
+```fuga finding=W-HINWEIS-30@1 value=_ unfinished=1
+(let [n (prev n (+ (raise "x") (sum _)))]
+  (+ n 1))
+```
+
+Ruft jemand auf, was die Zelle hält, hat jeder Ausdruck im Loch einen Befund: eine Zahl `E-TYP-09` am Aufruf, eine Funktion `E-FUNKTION-02` ([[FN-27]]). Gemeldet wird der, den ein passender bekäme, und zum Aufruf passt nur eine Funktion:
+
+```fuga finding=E-FUNKTION-02@1 unfinished=1
+(let [x (prev x _)]
+  (x 1))
+```
+
+```fuga finding=E-FUNKTION-02@1 unfinished=1
+(let [x (prev x _)
+      f (fn [g] (g 1))]
+  (f x))
+```
+
 Dasselbe gilt für den `:default` eines Controls ([[SRC-25]]):
 
 ```fuga clean open=holes unfinished=1
@@ -463,6 +488,14 @@ Im Loch kann ein Name stehen, den nichts sonst braucht. Dann legt vielleicht ers
 ```fuga clean value=_ unfinished=2
 (let [xs []]
   (_ 1))
+```
+
+Der Name, in dessen Wert das Loch selbst steht, zählt dabei nicht. Zwar könnte dort `(prev w 0)` stehen und den Typ von `w` festlegen; dann hätte ein Ausdruck aber in `(let [w …] w)` einen Befund weniger als allein ([[ZS-22]]):
+
+```fuga finding=E-TYP-01@2 unfinished=1
+(let [w (let [x _]
+          (raise "x"))]
+  w)
 ```
 
 Ein `prev` liest die Zelle seiner Bindung; ist sein Startwert ein Loch, ist es also immer noch, was `y` ist:

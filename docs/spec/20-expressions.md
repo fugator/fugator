@@ -85,7 +85,7 @@ def apart(node, parts, scope, owner, facts):
     under = [resolve(n, scope, None).binding for n in leaves if is_name(n) or begins_with_name(n)]
     facts.notes.setdefault('under-unknown', []).extend(b for b in under if b is not None)
     if any(is_blank(n) for n in leaves):
-        under_a_hole(scope, facts)
+        under_a_hole(node, scope, facts)
 
 
 def unchecked(node, facts, itself=True):
@@ -198,10 +198,10 @@ def scan(node, scope, owner, facts):
             literal_finite(node, facts)
     elif is_blank(node):
         facts.note('holes', node)
-        under_a_hole(scope, facts)
+        under_a_hole(node, scope, facts)
     elif is_call(node) and is_blank(node.items[0]):      # an operator that is not chosen yet: its arguments compute (HOLE-03)
         facts.note('holes', node.items[0])
-        under_a_hole(scope, facts)
+        under_a_hole(node, scope, facts)
         for item in node.items[1:]:
             scan(item, scope, owner, facts)
     elif begins_with_digit(node) or begins_with_other_digit(node) or begins_with_other_minus(node):
@@ -255,9 +255,10 @@ def resolve(atom, scope, owner, in_prev=False):
     return Use(name, atom.line, None, 'ready', in_prev, owner, atom.path)
 
 
-def under_a_hole(scope, facts):
-    """An expression in a hole here may fix the type of every name it can use (TYPE-35)."""
-    facts.notes.setdefault('under-unknown', []).extend(in_sight(scope))
+def under_a_hole(hole, scope, facts):
+    """An expression in a hole here may fix the type of every name it can use, but not of one in whose value the hole
+    stands (TYPE-35)."""
+    facts.notes.setdefault('under-unknown', []).extend(b for b in in_sight(scope) if hole.path[:len(b.place) + 2] != b.place + (1, 2 * b.index + 1))
 
 
 def in_sight(scope):
