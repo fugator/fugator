@@ -348,10 +348,10 @@ fn turn(
                 post.send(output, sent, leaves, &effect.value)?;
                 // PORT-45.
                 if let Some(sink) = outside.outputs[output].to {
-                    lights.give(outside, sink, &effect.value);
+                    lights.give((sent, leaves), outside, sink, &effect.value);
                 }
             }
-            Goal::Shown(sink) => lights.give(outside, sink, &effect.value),
+            Goal::Shown(sink) => lights.give((sent, leaves), outside, sink, &effect.value),
             Goal::Stored(stored) => {
                 let stored = &outside.stored.all[stored];
                 let store = &mut post.store;

@@ -205,8 +205,8 @@ impl<'l> Line<'l> {
     }
 
     /// A colour holds its channels multiplied with its opacity (RASTER-53), and `rgba` multiplies what it gets.
-    /// So an opaque one is written with `rgb`, and any other as the sum of its channels without an opacity and
-    /// that alone.
+    /// So an opaque one is written with `rgb`, and any other as its opacity alone less the channels taken from an
+    /// opaque black: each number comes out to the bit, as what else is added or taken away is -0.0.
     fn color(&mut self) -> Result<(), Unwritten> {
         let (channels, left) = self.left.split_at_checked(4).ok_or(Unwritten::Unfit)?;
         self.left = left;
@@ -220,9 +220,9 @@ impl<'l> Line<'l> {
         self.text += &match texts[3].as_str() {
             "1.0" => opaque,
             a => {
-                // To add -0.0 changes no number.
                 let none = if a.starts_with('-') { "0.0" } else { "-0.0" };
-                format!("(+ (- {opaque} (rgb 0.0 0.0 0.0)) (rgba {none} {none} {none} {a}))")
+                let alone = format!("(rgba {none} {none} {none} {a})");
+                format!("(- {alone} (- (rgb -0.0 -0.0 -0.0) {opaque}))")
             }
         };
         Ok(())

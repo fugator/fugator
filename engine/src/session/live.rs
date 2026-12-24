@@ -116,7 +116,7 @@ pub(crate) fn play<'v>(
         {
             break;
         }
-        host.shines(&session.lights(&version));
+        host.shines(&session.lights(&version, end - 1));
         if waiting.is_none()
             && let Some(new) = host.changes()
         {
@@ -169,14 +169,14 @@ impl Version<'_> {
 }
 
 impl Session {
-    /// Where the channels of each device with lamps stand, by its name.
-    fn lights<'n>(&self, version: &'n Version<'_>) -> Vec<(&'n str, Levels)> {
+    /// Where the channels of each device with lamps stand at this time, by its name.
+    fn lights<'n>(&mut self, version: &'n Version<'_>, now: i128) -> Vec<(&'n str, Levels)> {
         let outside = &version.scoped.outside;
         let with_lamps = version
             .devices()
             .filter(|(_, of)| of.kind.ports == Ports::Lamps);
         let levels = with_lamps.map(|(number, of)| {
-            let levels = self.lights.levels(&version.tree, outside, number);
+            let levels = self.lights.levels(now, &version.tree, outside, number);
             (of.name.as_str(), levels)
         });
         levels.collect()

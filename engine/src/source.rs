@@ -345,7 +345,7 @@ impl Show {
             devices.push(Delivering {
                 is_there: of.is_set_up(),
                 has_delivered: false,
-                last: match of.lets_go(tree) {
+                last: match of.lets_go(tree) || of.falls_without_types(tree) {
                     true => Err(FAULT),
                     false => last.collect(),
                 },

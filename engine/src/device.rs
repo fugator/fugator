@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::collection::Operation;
 use crate::leaf::{self, Kind as Leaf};
 use crate::port::{Entry, Outside};
 use crate::read::Tree;
@@ -13,6 +14,9 @@ use crate::time;
 /// (DEVICE-51), and that it delivered something, with whether that was an event (DEVICE-46).
 pub(crate) const THERE: &str = ":there";
 pub(crate) const HEARD: &str = ":heard";
+
+/// The outputs that have their start value again when a device goes (DEVICE-43).
+const FALLING: [&str; 3] = ["held", "level", "audio"];
 
 /// The options that a swap may change without the host opening the device again (DEVICE-54).
 const KEEPS_OPEN: [&str; 3] = [":out", ":in", ":timeout"];
@@ -136,8 +140,8 @@ impl Declaration {
 
     /// What it delivers last when it goes (DEVICE-43): its outputs that then have their start value again.
     pub(crate) fn outputs_that_fall(&self) -> Vec<usize> {
-        let names = ["held", "level", "audio"];
-        names.iter().filter_map(|name| self.output(name)).collect()
+        let names = FALLING.iter();
+        names.filter_map(|name| self.output(name)).collect()
     }
 
     /// Whether the model lets go of notes or of what is held there when the device goes (DEVICE-42), by the names
@@ -150,6 +154,21 @@ impl Declaration {
             || self
                 .entry("held")
                 .is_some_and(|held| !is_a_state(held) || self.entry("released").is_some())
+    }
+
+    /// Whether the model computes what it delivers last without the types that the start value needs: there `[x]` is
+    /// an empty list, and an operation over a collection fails.
+    pub(crate) fn falls_without_types(&self, tree: &Tree<'_>) -> bool {
+        let entries = FALLING.iter().filter_map(|name| self.entry(name));
+        let mut nodes: Vec<usize> = entries.filter_map(|entry| entry.init).collect();
+        while let Some(node) = nodes.pop() {
+            let is_one = tree.square(node).is_some_and(|items| items.len() == 1);
+            if is_one || tree.head(node).and_then(Operation::of).is_some() {
+                return true;
+            }
+            nodes.extend(tree.children(node));
+        }
+        false
     }
 
     /// Whether the host can open it (DEVICE-58).
