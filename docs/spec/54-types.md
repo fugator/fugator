@@ -1712,6 +1712,16 @@ PARTS = []                # functions(type, typing) -> the types of its fields o
 HOLDERS = []              # the same for a type that is no enum and no record, which no pool carries (COLL-73; chapter 85: Pair)
 
 
+def held(typ, t, met=()):
+    """A type and every type a value of it holds: in an element, in a field or in a payload. A type that holds itself in a
+    list is met once."""
+    typ = resolved(typ)
+    if not isinstance(typ, Con) or typ in met:
+        return []
+    parts = [*typ.args, *(part for of in PARTS for part in of(typ, t) or ())]
+    return [typ] + [inner for part in parts for inner in held(part, t, (*met, typ))]
+
+
 def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve', 'Mesh', 'Anim')):
     """A part of the type without a fixed size: a collection, a function, a curve, a mesh or an animation (DRAW-01,
     DRAW-16, ANIM-01), also in a field, in a payload or behind Some; None if there is none. A type that holds itself has its finding

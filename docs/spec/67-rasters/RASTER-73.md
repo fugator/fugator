@@ -114,6 +114,13 @@ Liegt in der Zelle eine Liste ohne Raster, ist es derselbe Fehler; ein Raster in
   s)
 ```
 
+Ebenso ein Raster in einer Liste in einer Liste:
+
+```fuga clean value=0 size=2x1
+(let [s (prev s (list (List (Texture Float))) :resize :nearest)]
+  (count s))
+```
+
 Ein Record, der sich selbst enthält, ist `E-TYP-15` ([[TYPE-11]]); ein Raster hat er deshalb nicht:
 
 ```fuga finding=E-TYP-15@1,E-GROESSE-03@2 size=2x1
@@ -155,13 +162,9 @@ def not_resizes(shown):
     return [v for v in shown if not (v is None or is_blank(v) or is_keyword(v) and v.text in RESIZES)]
 
 
-def holds_raster(typ, t, met=()):
+def holds_raster(typ, t):
     """Does a raster lie in a value of this type: the value itself, an element or a part of it?"""
-    typ = resolved(typ)
-    if not isinstance(typ, Con) or typ.name in met:
-        return False
-    parts = [*typ.args, *(part for of in PARTS for part in of(typ, t) or ())]
-    return bool(shape(typ)) or any(holds_raster(part, t, (*met, typ.name)) for part in parts)
+    return any(shape(inner) for inner in held(typ, t))
 
 
 @rule('RASTER-73')
