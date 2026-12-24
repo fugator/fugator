@@ -189,8 +189,8 @@ impl Painter {
     }
 
     /// Takes the textures of egui that are new or have changed.
-    pub fn take(&mut self, changed: &TexturesDelta) {
-        for (&id, deltas) in &changed.set {
+    pub fn take(&mut self, changed: &mut TexturesDelta) {
+        for (id, deltas) in changed.set.drain() {
             for delta in deltas {
                 let ImageDelta {
                     image: ImageData::Color(image),
@@ -206,9 +206,9 @@ impl Painter {
     }
 
     /// Forgets the textures that egui does not need any more, once the frame is drawn.
-    pub fn let_go(&mut self, changed: &TexturesDelta) {
-        for id in &changed.free {
-            self.textures.remove(id);
+    pub fn let_go(&mut self, changed: &mut TexturesDelta) {
+        for id in changed.free.drain() {
+            self.textures.remove(&id);
         }
     }
 

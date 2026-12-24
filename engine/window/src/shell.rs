@@ -189,7 +189,7 @@ impl Shell {
         }
         let input = drawing.input.take_egui_input(&window);
         let mut asked = Vec::new();
-        let output = drawing
+        let mut output = drawing
             .context
             .run_ui(input, |ui| asked.extend(self.desk.show(ui)));
         for of in asked {
@@ -210,7 +210,7 @@ impl Shell {
         self.next = root.and_then(|of| Instant::now().checked_add(of.repaint_delay));
         let pixels_per_point = output.pixels_per_point;
         let primitives = drawing.context.tessellate(output.shapes, pixels_per_point);
-        drawing.painter.take(&output.textures_delta);
+        drawing.painter.take(&mut output.textures_delta);
         if let Some(frame) = drawing.frame() {
             let view = frame.texture.create_view(&Default::default());
             let target = Target {
@@ -222,7 +222,7 @@ impl Shell {
             window.pre_present_notify();
             drawing.painter.present(frame);
         }
-        drawing.painter.let_go(&output.textures_delta);
+        drawing.painter.let_go(&mut output.textures_delta);
     }
 
     /// Whether a GPU draws into the window. Where it was lost, as when its driver starts anew, it looks for one again

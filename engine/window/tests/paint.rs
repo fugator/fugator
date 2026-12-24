@@ -71,16 +71,16 @@ fn drawn(
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, points)),
             ..RawInput::default()
         };
-        let output = context.run_ui(input, |ui| assert!(desk.show(ui).is_empty()));
+        let mut output = context.run_ui(input, |ui| assert!(desk.show(ui).is_empty()));
         let primitives = context.tessellate(output.shapes, output.pixels_per_point);
-        painter.take(&output.textures_delta);
+        painter.take(&mut output.textures_delta);
         let target = Target {
             view: &view,
             size: SIZE,
             pixels_per_point: output.pixels_per_point,
         };
         painter.paint(target, &primitives);
-        painter.let_go(&output.textures_delta);
+        painter.let_go(&mut output.textures_delta);
     }
     gpu.read(&texture)
 }
