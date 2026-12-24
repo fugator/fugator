@@ -255,8 +255,9 @@ without one it computes:
   of a pool keeps from tick to tick, as in `(prev d (seconds 1.0))`, in an `every-when` or in the
   payload of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a
   loop; at `first`, `last`, `remove-where`, `update-where`, `flatten`, `take`, `take-last`,
-  `drop-last`, `find` and `find-last`; at two lists with gaps, which a `filter` in the body leaves,
-  beside each other, and at `:wrap` where a later list has gaps; in the body of a `for-each` over a pool at a swap that asks more of a
+  `drop-last`, `find` and `find-last`;
+  at two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap`
+  where a later list has gaps; in the body of a `for-each` over a pool at a swap that asks more of a
   second `for-each` than whether it had elements: where its body has an `if`, to which branches they
   came, and where the pool goes over to the CPU, which ones they were; where a texel needs a reader of
   a port with an `:init` that the engine does not know to be the same in all of them, whether it is or

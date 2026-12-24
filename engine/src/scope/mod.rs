@@ -643,8 +643,8 @@ pub(crate) struct Scoped {
     /// For each node the innermost `every-when` in whose body it stands, also through a `fn`; empty
     /// where the program does not read the time (EVERY-07).
     pub(crate) slower: Vec<Option<usize>>,
-    /// The forms that are not written as their chapters say.
-    pub(crate) broken: HashSet<usize>,
+    /// The forms whose head the checker knows, but which are not written as their chapters say.
+    pub(crate) unread: HashSet<usize>,
     /// The call sites of `random`, `new-id` and the operators of the program (RAND-02), where it
     /// calls one of the first two; or why it has none.
     pub(crate) sites: Result<HashMap<usize, String>, &'static str>,
@@ -1182,7 +1182,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 lerp: 0,
                 maybe_given: Vec::new(),
                 slower: Vec::new(),
-                broken: HashSet::new(),
+                unread: HashSet::new(),
                 sites: Ok(HashMap::new()),
                 makes_ids: false,
                 defaults: HashSet::new(),

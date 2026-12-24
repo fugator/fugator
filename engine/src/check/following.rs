@@ -405,7 +405,10 @@ impl<'c, 'a> Following<'c, 'a> {
                 self.has_a_fault |= head == Some("every") && of.may_carry();
                 of
             }
-            (Role::Prev { delay: None, .. }, _) => Shape::of(Is::NONE), // COLL-08
+            (Role::Apart(_), _) if !self.scoped.unread.contains(&node) => Shape::of(Is::UNHEARD),
+            (Role::Prev { delay: None, .. }, _) | (Role::Apart(_), Some("prev")) => {
+                Shape::of(Is::NONE) // COLL-08
+            }
             // What is in the payload is stored there; the other value goes on.
             (
                 Role::Generic {
@@ -428,7 +431,6 @@ impl<'c, 'a> Following<'c, 'a> {
                 Shape::list(Shape::one_of(given))
             }
             (Role::Other, _) => Shape::of(Is::UNHEARD),
-            (Role::Apart(_), _) if !self.scoped.broken.contains(&node) => Shape::of(Is::UNHEARD),
             // Another delegate gets elements of the collections beside it, also in a form that is not written as its
             // chapter says.
             _ => self.elements_given(given, (node, way)),
