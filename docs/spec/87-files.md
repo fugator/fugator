@@ -518,7 +518,7 @@ def picture_of(name, which, node, run, otherwise=None, own_size=True):
         return transparent(reference_size(node, run)) if otherwise is None else otherwise     # FILE-24, FILE-35, FILE-36
     size = content.size if own_size and says(tree, ':size', ':original') else reference_size(node, run)    # FILE-26, FILE-27
     fit = option(read_parts(tree, 1)[1], ':fit')
-    if which is None:
+    if kind == 'Video' and which is None:
         return transparent(size)                                                              # FILE-18
     number = {'Image': lambda: 1, 'Images': lambda: picture_in(content, which), 'Video': lambda: frame_at(content, which, loop)}[kind]()
     return on_the_target(number, content.size, size, ':contain' if fit is None else fit.text)
