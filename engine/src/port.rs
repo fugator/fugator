@@ -19,7 +19,7 @@ use crate::column::{Column, Data};
 use crate::compute::{self, Side};
 use crate::effect::Goal;
 use crate::island::{Clock, Island};
-use crate::kernel::Device;
+use crate::kernel::{Blocks, By};
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Declared, Scoped};
@@ -584,8 +584,7 @@ pub(crate) struct Turn<'r> {
     /// For each output of the program the type of its values; none where the engine sends none of it.
     pub(crate) elements: &'r [Option<Declared>],
     pub(crate) post: &'r mut Post,
-    /// What computes the texels of rasters, where the CPU does not.
-    pub(crate) device: Option<&'r mut (dyn Device + 'static)>,
+    pub(crate) by: By<'r>,
 }
 
 impl<'r> Turn<'r> {
@@ -602,7 +601,7 @@ impl<'r> Turn<'r> {
             exact: false,
             elements: &[],
             post,
-            device: None,
+            by: By::Cpu(Blocks::NONE),
         }
     }
 }

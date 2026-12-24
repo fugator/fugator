@@ -26,7 +26,16 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::ExitCode;
 
 use compare::{Judgement, Said, case_of, judge};
-use fugator::{Finding, Outcome, Program, Recording, run, run_on};
+use fugator::kernel::Blocks;
+use fugator::{Finding, Outcome, Program, Recording, run_in_blocks, run_on};
+
+/// The CPU computes the texels of a raster in one of two ways, by its size. Here it computes each program
+/// in both of them: without blocks, and every raster in blocks, however small it is.
+const IN_BLOCKS: Blocks = Blocks {
+    from: 1,
+    threads: 2,
+    for_a_part: 0,
+};
 
 /// The deviations shown in full; the others are counted.
 const SHOWN: usize = 20;
@@ -264,9 +273,13 @@ fn compare_all(verdicts: &str, lists: &Lists) -> Result<Vec<String>, String> {
             size: case.size,
         };
         let recording = Recording::of_block(program.text, case.ticks);
-        let outcome = catch_unwind(AssertUnwindSafe(|| run(&program, &recording)));
+        let answers = [Blocks::NONE, IN_BLOCKS].map(|blocks| {
+            catch_unwind(AssertUnwindSafe(|| {
+                run_in_blocks(&program, &recording, blocks)
+            }))
+        });
         let may_have_a_kernel = WITH_A_KERNEL.iter().any(|word| program.text.contains(word));
-        if let (Ok(outcome), true) = (&outcome, may_have_a_kernel) {
+        if let (Ok(outcome), true) = (&answers[0], may_have_a_kernel) {
             match on_a_device(&program, &recording, outcome, &lists.device) {
                 Ok(OnADevice::Same { kernel }) => tally.on_a_device += usize::from(kernel),
                 Ok(OnADevice::Stopped(reason)) => {
@@ -277,7 +290,8 @@ fn compare_all(verdicts: &str, lists: &Lists) -> Result<Vec<String>, String> {
                     .push(format!("{} {:?}: {problem}", case.source, case.case)),
             }
         }
-        if let (Said::Crash { text }, true, Ok(_)) = (&case.said, broken(&case.source), &outcome) {
+        let no_panic = answers.iter().all(Result::is_ok);
+        if let (Said::Crash { text }, true, true) = (&case.said, broken(&case.source), no_panic) {
             let crash = text.split(": ").next().unwrap_or_default();
             if !lists.crashes.contains_key(crash) {
                 tally
@@ -288,10 +302,16 @@ fn compare_all(verdicts: &str, lists: &Lists) -> Result<Vec<String>, String> {
             *tally.crashed.entry(crash.to_string()).or_default() += 1;
             continue;
         }
-        let judgement = match outcome {
+        let [judgement, in_blocks] = answers.map(|outcome| match outcome {
             Ok(outcome) => judge(&case.said, &outcome),
             Err(_) => Judgement::Deviation("the engine panicked".to_string()),
-        };
+        });
+        if in_blocks != judgement {
+            tally.deviations.push(format!(
+                "{} {:?}: with its rasters in blocks another answer: {in_blocks:?}",
+                case.source, case.case
+            ));
+        }
         match judgement {
             Judgement::Same => tally.same += 1,
             Judgement::Allowed(None) => tally.nothing += 1,
@@ -443,6 +463,7 @@ fn summary(tally: &Tally, lists: &Lists) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fugator::run;
 
     #[test]
     fn reads_the_list_of_reasons() {
