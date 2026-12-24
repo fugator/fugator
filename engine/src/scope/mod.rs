@@ -29,6 +29,7 @@
 //! - [`stored`]: `Stored`, `stored` and `Save` (`65-stored`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
+//! - [`text`]: the functions over text, and the pattern of a `format` (`82-text`);
 //! - [`unknown`]: forms that are not written as they must be, and what nobody knows (ADR-0109, ADR-0010);
 //! - [`eager`]: which bindings a tick computes though nobody reads them (`INCR-01`, `INCR-27`).
 //!
@@ -68,6 +69,7 @@ mod source;
 mod state;
 mod stored;
 mod texel;
+mod text;
 mod time;
 mod unknown;
 
@@ -89,6 +91,7 @@ use crate::part;
 use crate::port::Outside;
 use crate::read::{Bracket, Item, Tree};
 use crate::reading::{Edge, Filter};
+use crate::text::{Part, Text};
 use crate::time::{Moment, Timed};
 use crate::{Finding, Size};
 use definitions::{Definitions, Meaning};
@@ -308,6 +311,10 @@ pub(crate) enum Role {
     Timed(Timed),
     /// A call of a function of `75-identity` over the other children.
     Make(Maker),
+    /// A call of a function of `82-text` over the other children.
+    Text(Text),
+    /// A `format` with the parts of its pattern, over the other children (TEXT-12).
+    Format(Vec<Part>),
     /// A `defisland` on the top level.
     Island,
     /// A `defop` on the top level or a method in an instance: this one of [`Scoped::defops`]. It
@@ -1032,7 +1039,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             // They are declarations on the top level alone.
             "Stored" => self.stored_elsewhere(node, children),
             _ if source::is_source(head) => self.hole(node, part::LIBRARY),
-            _ if self.is_timed(node, head) || self.is_made(node, head) => {
+            "format" => self.format_form(node, children, context),
+            _ if self.is_timed(node, head)
+                || self.is_made(node, head)
+                || self.is_of_a_text(node, head) =>
+            {
                 self.children(node, &children[1..], context);
             }
             _ if collections::is_of_collections(head) => {

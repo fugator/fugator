@@ -1,0 +1,182 @@
+//! What the functions over text and `format` give (`82-text`), lane by lane.
+
+use std::borrow::Cow;
+use std::rc::Rc;
+
+use super::Walk;
+use crate::column::{Column, Data, Lists};
+use crate::module;
+use crate::text::{self, Part, Place, Text};
+
+/// No number and no `Bool` has a longer text.
+const LONGEST_NUMBER: usize = 64;
+
+impl Walk<'_, '_, '_> {
+    pub(super) fn compute_text(
+        &mut self,
+        instance: usize,
+        of: Text,
+        nodes: &[usize],
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        // What it makes is no more than a few times as long as what it reads.
+        let read = self.length_of_texts(instance, nodes, &active);
+        match of {
+            Text::Graphemes | Text::StartsWith => self.more_steps(read)?,
+            _ => self.more_elements(read)?,
+        }
+        let args = nodes.iter().map(|&k| &self.computed((instance, k)).data);
+        let args: Vec<&Data> = args.collect();
+        let string = |k: usize, lane: usize| match args[k] {
+            Data::String(texts) => &*texts[lane],
+            _ => unreachable!("the checker gives a String"),
+        };
+        let first = |lane: usize| string(0, lane);
+        let data = match of {
+            Text::Str => strings(&active, |lane| {
+                Ok(args.iter().map(|of| text_of(of, lane)).collect())
+            })?,
+            Text::Upper => strings(&active, |lane| text::upper(first(lane)))?,
+            Text::Lower => strings(&active, |lane| text::lower(first(lane)))?,
+            Text::Trim => strings(&active, |lane| Ok(text::trimmed(first(lane))?.into()))?,
+            Text::DropLastGrapheme => strings(&active, |lane| {
+                Ok(text::without_the_last(first(lane))?.into())
+            })?,
+            Text::Join => {
+                let Data::List(lists) = args[0] else {
+                    unreachable!("the checker gives a List")
+                };
+                strings(&active, |lane| {
+                    let (of, begin, length) = lists.piece(lane);
+                    let texts = (begin..begin + length).map(|k| text_of(of, k));
+                    Ok(texts.collect::<Vec<_>>().join(string(1, lane)))
+                })?
+            }
+            Text::Split => lists(&active, |lane| {
+                Ok(text::split(first(lane), string(1, lane)))
+            })?,
+            Text::Chars => lists(&active, |lane| text::clusters(first(lane)))?,
+            Text::Graphemes => {
+                let count = |lane| Ok(text::clusters(first(lane))?.len() as i32);
+                Data::Int(each(&active, 0, count)?)
+            }
+            Text::StartsWith => Data::Bool(each(&active, false, |lane| {
+                Ok(first(lane).starts_with(string(1, lane)))
+            })?),
+        };
+        Ok(Column::new(data, active))
+    }
+
+    /// The pattern of a `format` with an argument at each of its places (TEXT-12).
+    pub(super) fn compute_format(
+        &mut self,
+        instance: usize,
+        parts: &[Part],
+        nodes: &[usize],
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        self.more_elements(self.length_of_texts(instance, nodes, &active))?;
+        let args = nodes[1..].iter();
+        let args: Vec<&Data> = args.map(|&k| &self.computed((instance, k)).data).collect();
+        let data = strings(&active, |lane| {
+            let mut args = args.iter();
+            let mut next = || *args.next().expect("the checker counts the arguments");
+            let texts = parts.iter().map(|part| match part {
+                Part::Written(text) => text.into(),
+                Part::Place(Place::Text) => text_of(next(), lane),
+                Part::Place(Place::Rounded(places)) => match next() {
+                    Data::Float(x) => text::rounded(x[lane], *places).into(),
+                    _ => unreachable!("the checker gives a Float"),
+                },
+                Part::Place(Place::Filled(digits)) => match next() {
+                    Data::Int(n) => text::filled(n[lane], *digits).into(),
+                    _ => unreachable!("the checker gives an Int"),
+                },
+            });
+            Ok(texts.collect())
+        })?;
+        Ok(Column::new(data, active))
+    }
+
+    /// How many bytes the texts of these arguments have at most in the lanes that compute, and one more for each of
+    /// them; where the first is a list, the others stand between each two of its texts (TEXT-23).
+    fn length_of_texts(&self, instance: usize, nodes: &[usize], active: &[bool]) -> usize {
+        let lanes = active.iter().enumerate().filter(|&(_, &a)| a);
+        let args = nodes.iter().map(|&k| &self.computed((instance, k)).data);
+        let args: Vec<&Data> = args.collect();
+        let mut all = 0usize;
+        for (lane, _) in lanes {
+            let mut times = 1;
+            for &of in &args {
+                let length = match of {
+                    Data::List(lists) => {
+                        let (of, begin, length) = lists.piece(lane);
+                        times = length;
+                        let texts = (begin..begin + length).map(|k| length_of(of, k));
+                        texts.fold(0, usize::saturating_add)
+                    }
+                    _ => length_of(of, lane).saturating_mul(times),
+                };
+                all = all.saturating_add(length);
+            }
+        }
+        all
+    }
+}
+
+fn length_of(of: &Data, lane: usize) -> usize {
+    1 + match of {
+        Data::String(texts) | Data::Keyword(texts) => texts[lane].len(),
+        Data::Case(_) => text_of(of, lane).len(),
+        _ => LONGEST_NUMBER,
+    }
+}
+
+/// The text of a value (TEXT-08).
+fn text_of(of: &Data, lane: usize) -> Cow<'_, str> {
+    match of {
+        Data::String(texts) | Data::Keyword(texts) => (&*texts[lane]).into(),
+        Data::Int(n) => n[lane].to_string().into(),
+        Data::Float(x) => text::of_float(x[lane]).into(),
+        Data::Bool(b) => b[lane].to_string().into(),
+        _ => {
+            let (names, cases) = of.names_of_cases().zip(of.cases()).expect("it has a text");
+            module::written(&names.parts[cases[lane]]).into()
+        }
+    }
+}
+
+/// What this gives in each lane that computes, and in the others something of no meaning.
+fn each<T: Clone>(
+    active: &[bool],
+    nothing: T,
+    value: impl Fn(usize) -> Result<T, &'static str>,
+) -> Result<Vec<T>, &'static str> {
+    let lanes = active.iter().enumerate();
+    lanes
+        .map(|(lane, &a)| match a {
+            true => value(lane),
+            false => Ok(nothing.clone()),
+        })
+        .collect()
+}
+
+fn strings(
+    active: &[bool],
+    text: impl Fn(usize) -> Result<String, &'static str>,
+) -> Result<Data, &'static str> {
+    each(active, Rc::from(""), |lane| Ok(text(lane)?.into())).map(Data::String)
+}
+
+fn lists<'s>(
+    active: &[bool],
+    parts: impl Fn(usize) -> Result<Vec<&'s str>, &'static str>,
+) -> Result<Data, &'static str> {
+    let parts = each(active, Vec::new(), parts)?;
+    let texts = parts.iter().flatten().map(|&text| text.into());
+    let texts = Data::String(texts.collect());
+    Ok(Data::List(Lists::of_lengths(
+        parts.iter().map(Vec::len),
+        texts,
+    )))
+}

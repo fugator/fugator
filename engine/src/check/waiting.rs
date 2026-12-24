@@ -138,6 +138,11 @@ pub(super) enum Later<'a> {
         node: usize,
         call: usize,
     },
+    /// The value is an argument of `str` or `format`, which gives its text (TEXT-07).
+    Shown {
+        of: Type,
+        node: usize,
+    },
     /// The value is a part of the `Id` that this call makes.
     PartOfAnId {
         of: Type,
@@ -238,6 +243,7 @@ impl Later<'_> {
                 | Later::Key { .. }
                 | Later::FixedSize { .. }
                 | Later::Mixed { .. }
+                | Later::Shown { .. }
                 | Later::PartOfAnId { .. }
                 | Later::ReadBack { .. }
                 | Later::ByRaster { .. }
@@ -279,6 +285,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::Key { of, .. }
             | Later::FixedSize { of, .. }
             | Later::Mixed { of, .. }
+            | Later::Shown { of, .. }
             | Later::PartOfAnId { of, .. }
             | Later::ReadBack { got: of, .. }
             | Later::ByRaster { got: of, .. }
@@ -494,6 +501,7 @@ impl<'a> Checker<'_, 'a> {
                 on_the_gpu,
             } => self.fixed_size(of, node, on_the_gpu),
             Later::Mixed { of, node, call } => self.mixes(of, node, call),
+            Later::Shown { of, node } => self.has_a_text(of, node),
             Later::PartOfAnId { of, call } => self.part_of_an_id(of, call),
             Later::ReadBack {
                 got,

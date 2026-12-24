@@ -434,6 +434,8 @@ impl<'t, 'a> Checker<'t, 'a> {
                 found.push(node);
             }
         }
+        // The lines are looked for in the order of the text.
+        found.sort_unstable();
         self.found_at(code, &found);
     }
 

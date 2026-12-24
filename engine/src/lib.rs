@@ -53,6 +53,7 @@ pub mod shown;
 mod sign;
 mod source;
 mod stored;
+mod text;
 mod time;
 mod unicode;
 

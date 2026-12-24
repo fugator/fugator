@@ -19,7 +19,7 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 
 - of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`) colours,
   `Option` and what gives one, such as `first` and `find`, the names over lists, such as `take` and `flatten`,
-  those over texts, `sin`, `exp`, `pow` and their like, `length`, `dot` and the others over vectors alone,
+  `parse-int` and `parse-float`, `sin`, `exp`, `pow` and their like, `length`, `dot` and the others over vectors alone,
   `step`, noise, `random2` and `random3`, poses, the operators with state, such as `history` and
   `smooth`, and `not=` (#326); lists and records under `=`, `<`, `hash` and `lerp` (#610); pairs and
   maps (#611); `hold-when`, and `prev` with `:reset` (#612);
@@ -195,7 +195,8 @@ The program goes through these steps, and the first reason that comes up counts:
    that cannot be seen stops it for `unicode`: the model does not know there whether it is a digit
    (box `unicode` of `10-reading`), as it asks the tables of its Python, and Python 3.11 has those
    of Unicode 14.0. Every other leaf the engine tells apart by a table of its own, made from the
-   newest Unicode (READ-13, READ-15, READ-22).
+   newest Unicode (READ-13, READ-15, READ-22). While it computes, a text can stop it for the same
+   reason ("What nobody knows yet").
 5. The walk over the program (`src/scope/`) stops at the first node in the order of the text whose part
    the engine lacks.
 6. The checker gives the findings. Beside a form that is written wrong it goes on (FIND-02), and what
@@ -269,8 +270,16 @@ chapters of `docs/spec/`, or the number of an open question:
 | `island-rasters`, `raster-signatures`, `NR-204` | `67-rasters` |
 | `gpu-state`, `structure`, `shapes`, `NR-203`, `NR-207` | `69-swap` |
 | `small-instances`, `gpu-work`, `rates` | `71-incremental` |
+| `unicode` | `10-reading`, `82-text` |
 | `event-ids`, `call-sites`, `salt-reads` | `75-identity` |
 | `NR-125` | `83-state-operators` |
+
+What `upper`, `lower`, `trim` and the names over grapheme clusters do hangs on the version of Unicode
+(TEXT-31). The model asks its Python and stops for `unicode` where two versions could differ, or where it does
+not have the rules: at a character that Unicode 14.0 does not know, for `upper` at eight letters that got a capital
+later, and for a cluster at Hangul in parts, at scripts such as those of India and at a joiner between two characters
+that are not both pictures it knows. The engine has the newest Unicode, from the standard library of its Rust and
+from its own tables, and stops at the same places (ADR-0054 sentence 4).
 
 Two reasons have a name of their own here: `sizes that differ in a tick` where two rasters meet and only the
 tick says that their sizes differ (RASTER-24, box `failure` of `50-fn`), and `a program of several versions is
@@ -317,8 +326,8 @@ src/lib.rs            fugator::run(program, recording): what the engine says to 
 src/read.rs           the reader: from the text a tree of leaves and brackets, each with its
                       line and place, and the counters of its size and depth (ADR-0053 sentence 5)
 src/leaf.rs           what a leaf is, by its text
-src/unicode/          which characters are digits: the table, what makes it, and the licence of
-                      Unicode for it
+src/unicode/          which characters are digits, which ones the model knows, and where a grapheme
+                      cluster ends: the tables, what makes them, and the licence of Unicode for them
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
 src/module.rs         several modules as one program: which belong to it, and what each name means
 src/part.rs           the reasons to stop: the part a program needs next
@@ -332,6 +341,7 @@ src/op.rs             the eight operators and how many arguments each takes
 src/collection.rs     the operations over collections and what each takes
 src/library.rs        the names of the library over numbers, Bool and vectors, and how many arguments
                       each takes
+src/text.rs           the functions over text, the pattern of a format, and the text of a number
 src/check/            the checker of types, and all findings together
 src/column.rs         columns of values with their masks
 src/compute/          one tick: a column for each expression, the instances of the calls and their
@@ -380,6 +390,7 @@ which matches the head or the role of a node and calls into the file of its part
 | leaves that are values | `mod.rs` | `mod.rs` | `literal.rs` |
 | the eight operators | `mod.rs` | `operators.rs` | `operators.rs` |
 | the names of the library over numbers, `Bool` and vectors | `mod.rs` | `operators.rs` | `library.rs` |
+| the functions over text, `format` | `text.rs` | `text.rs` | `text.rs` |
 | own signs | `sign.rs` | `signs.rs` | |
 | names, field paths, `let`, `do` | `names.rs` | `names.rs` | `names.rs` |
 | `if` | `branch.rs` | `state.rs` | `branch.rs` |

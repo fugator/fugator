@@ -55,6 +55,7 @@ pub(crate) fn makes_a_collection(role: &Role) -> bool {
             ..
         } => matches!(of, Operation::Append | Operation::IterateAll),
         Role::Miscalled { gives, .. } => matches!(gives, Given::Pool { .. }),
+        Role::Text(of) => of.gives_a_list(),
         _ => matches!(role, Role::List(_) | Role::Empty(_) | Role::Pool { .. }),
     }
 }
