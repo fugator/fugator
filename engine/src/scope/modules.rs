@@ -115,9 +115,9 @@ impl Walk<'_, '_> {
                         .and_then(|form| self.tree.call_of(form));
                     match form {
                         Some(&[head, of, ..]) if of == node && self.leaf(head) == Some("count") => {
-                            self.unstated(part::LIBRARY);
+                            self.unstated_at(node, part::LIBRARY);
                         }
-                        _ => self.open(part::LIBRARY),
+                        _ => self.open_at(node, part::LIBRARY),
                     }
                     continue;
                 }
@@ -137,13 +137,13 @@ impl Walk<'_, '_> {
             if declared.is_some_and(|name| {
                 self.is_defined_or_bound_at(node) || self.is_defined_beside_the_top(name).is_some()
             }) {
-                self.unstated(part::FAULT);
+                self.unstated_at(node, part::FAULT);
                 continue;
             }
             if hidden[place] {
                 // The model looks where the word stands in the text, before a chain hands it on (DEFOP-31).
                 if !hidden_in_the_text[place] {
-                    self.unstated(part::FAULT);
+                    self.unstated_at(node, part::FAULT);
                 }
                 continue;
             }
@@ -186,12 +186,12 @@ impl Walk<'_, '_> {
                 None => false,
             };
             if is_a_fault {
-                self.unstated(part::FAULT);
+                self.unstated_at(node, part::FAULT);
                 continue;
             }
             // The model asks what a form with a name as `control` reads, also where a `let` binds that name.
             if !unseen.unique && !is_meant && self.has_the_place_of_a_source(node) {
-                self.unstated(part::FAULT);
+                self.unstated_at(node, part::FAULT);
                 continue;
             }
             // LET-08: a binding is meant, not the name of a module. An island or a declaration is no value.
@@ -212,7 +212,7 @@ impl Walk<'_, '_> {
             let beside = (!unseen.unique).then(|| self.is_defined_beside_the_top(word));
             if let Some(is_followed) = beside.flatten() {
                 if !(is_itself && is_followed && is_meant) {
-                    self.unstated(part::FAULT);
+                    self.unstated_at(node, part::FAULT);
                 }
                 continue;
             }

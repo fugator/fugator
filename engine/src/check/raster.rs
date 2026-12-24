@@ -2,7 +2,7 @@
 //! its texels, not its size (RASTER-82, RASTER-92), a size and the place of a texel the dimensions of the
 //! raster (RASTER-86).
 
-use super::types::{ANY, FLOAT, INT, Left, Name, Shape, Type};
+use super::types::{ANY, FLOAT, INT, Left, Name, Shape, Type, UNIT};
 use super::waiting::Later;
 use super::{BOOL, Checker, MISFIT, Step};
 use crate::library::Vector;
@@ -31,6 +31,8 @@ pub(super) enum ByRaster {
     Place,
     /// Of a size a new raster with such texels.
     New(Type),
+    /// Of a size nothing more than that it is one.
+    IsASize,
     /// Of a raster its size.
     Size,
     /// Of a raster where a `texel` or a `sample` reads it.
@@ -62,7 +64,7 @@ impl Checker<'_, '_> {
     }
 
     /// What this says for the type of the item, once that is known.
-    fn by_raster(&mut self, what: ByRaster, item: usize, node: usize) -> Type {
+    pub(super) fn by_raster(&mut self, what: ByRaster, item: usize, node: usize) -> Type {
         let out = self.types.left(self.line(node), Left::Waits);
         self.soon(Later::ByRaster {
             what,
@@ -84,7 +86,7 @@ impl Checker<'_, '_> {
         node: usize,
         out: Type,
     ) {
-        let is_a_size = matches!(what, ByRaster::Place | ByRaster::New(_));
+        let is_a_size = matches!(what, ByRaster::Place | ByRaster::New(_) | ByRaster::IsASize);
         let over = match self.types.name(got) {
             Some(Name::Size(over)) if is_a_size => over,
             Some(Name::Raster(over)) if !is_a_size && over.has_sides() => over,
@@ -92,7 +94,7 @@ impl Checker<'_, '_> {
                 if !self.types.is_any(got) {
                     let code = self.mismatch(out, got, MISFIT);
                     let (line, _) = self.blamed(item, MISFIT);
-                    self.report(code, line);
+                    self.unfit(got, code, line);
                 }
                 return self.give_up(&[out]);
             }
@@ -100,6 +102,7 @@ impl Checker<'_, '_> {
         let of = match what {
             ByRaster::Place => self.types.atom(Name::Place(over)),
             ByRaster::New(texel) => self.types.raster(over, texel),
+            ByRaster::IsASize => UNIT,
             ByRaster::Size => self.types.atom(Name::Size(over)),
             ByRaster::ReadAt { of_int } => self.types.atom(vector_in(over, of_int)),
         };
@@ -110,6 +113,21 @@ impl Checker<'_, '_> {
     fn new_raster(&mut self, size: usize, texel: Type, node: usize) -> Type {
         self.soon(Later::Texel { of: texel, node });
         self.by_raster(ByRaster::New(texel), size, node)
+    }
+
+    /// `paper-grain`: a picture in colour, how strong the grain is, and how fine (MATH-49).
+    pub(super) fn grain(&mut self, picture: usize, strength: usize, scale: Option<usize>) -> Type {
+        let of = self.type_of_a_picture();
+        self.expect(of, self.typ(picture), picture, MISFIT);
+        for number in [strength].into_iter().chain(scale) {
+            self.expect(FLOAT, self.typ(number), number, MISFIT);
+        }
+        of
+    }
+
+    pub(super) fn type_of_a_picture(&mut self) -> Type {
+        let colour = self.types.atom(Name::Vector(Vector::COLOR));
+        self.types.raster(Dimensions::Two, colour)
     }
 
     /// The size of a `generate` says which place its delegate gets (RASTER-82).
@@ -213,17 +231,23 @@ impl Checker<'_, '_> {
             return false;
         };
         let (value, _) = self.origin(value, MISFIT);
-        let makes = self.types.has_sides(self.typ(value))
+        let makes_one = self.types.has_sides(self.typ(value))
             && (self.lifts.contains(&value)
                 || matches!(
                     self.scoped.roles[value],
-                    Role::Generate { .. } | Role::Fill { .. }
+                    Role::Generate { .. }
+                        | Role::Fill { .. }
+                        | Role::Grain { .. }
+                        | Role::Miscalled {
+                            gives: Given::Picture,
+                            ..
+                        }
                 ));
-        // The model reports at a chain what it does not at the calls that the chain stands for (DEFOP-31).
-        if makes && self.tree.is_a_chain(value) {
+        // The model takes a chain for something else than the call that it stands for (DEFOP-31).
+        if makes_one && self.tree.is_a_chain(value) {
             self.unstated.get_or_insert(FAULT);
         }
-        makes
+        makes_one
     }
 
     /// `(fill size value)`: every texel is the value (RASTER-89).
@@ -257,6 +281,23 @@ impl Checker<'_, '_> {
             out: texel,
         });
         self.types.raster(Dimensions::Zero, texel)
+    }
+
+    /// An output for a picture takes a raster of `Float` or `Color` with two axes (DEVICE-67).
+    pub(super) fn is_shown(&mut self, of: Type, node: usize) {
+        let texel = match self.types.shape(of) {
+            Shape::Raster(Dimensions::Two) => self.types.texel_of(of),
+            _ => None,
+        };
+        let is_of_a_picture = |texel: Type| {
+            let name = self.types.name(texel);
+            matches!(name, Some(Name::Float | Name::Vector(Vector::COLOR)))
+                || self.types.is_any(texel)
+        };
+        if !self.types.is_any(of) && !texel.is_some_and(is_of_a_picture) {
+            let (line, _) = self.blamed(node, MISFIT);
+            self.report(MISFIT, line);
+        }
     }
 
     /// What is read of a raster has the type of its texels.
@@ -348,7 +389,7 @@ impl Checker<'_, '_> {
             self.report(MISFIT, self.line(node)); // RASTER-80
         }
         match self.types.shape(got) {
-            Shape::Raster(Dimensions::Two) => self.leave_open(LIBRARY),
+            Shape::Raster(Dimensions::Two) => self.leave_open_at(node, LIBRARY),
             Shape::Raster(Dimensions::Three) => {}
             _ if self.types.name(got) == Some(Name::Pool) && self.is_on_the_gpu(read) => {
                 let element = self.types.args(got)[0];

@@ -16,6 +16,7 @@
 //! - [`generic`]: `Some`, `None`, `or-else` and the functions over lists (`73-library`);
 //! - [`raster`]: `rel`, `vox`, `size-of`, `generate` and what reads a raster (`67-rasters`);
 //! - [`texel`]: what a raster and a pool hold (`67-rasters`, `64-collections`);
+//! - [`library`]: the calls of the library with named arguments, `pi` and `tau` (`78-math`);
 //! - [`gpu`]: which bodies are written to compute on the GPU (`66-gpu`);
 //! - [`interface`]: interfaces, their instances and `derive` (`59-interfaces`);
 //! - [`record`]: records and enums, what builds a value of one, and `with` (`56-records`);
@@ -26,7 +27,8 @@
 //! - [`island`]: `defisland` (`60-islands`);
 //! - [`port`]: `port`, and what goes in and out of an island (`61-ports`);
 //! - [`events`]: where a value is events (`61-ports`);
-//! - [`source`]: Controls, triggers and devices, `control` and `fired?` (`72-sources`);
+//! - [`source`]: Controls and triggers, `control` and `fired?` (`72-sources`);
+//! - [`device`]: devices, the outputs for a picture, `ok?`, `ready?` and `age` (`86-devices`);
 //! - [`stored`]: `Stored`, `stored` and `Save` (`65-stored`);
 //! - [`stateful`]: the operators with state of the library, such as `rising` (`83-state-operators`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
@@ -46,6 +48,8 @@ mod branch;
 mod collections;
 mod definitions;
 mod defop;
+mod device;
+mod draw;
 mod each;
 mod eager;
 mod effect;
@@ -56,6 +60,7 @@ mod gpu;
 mod identity;
 mod interface;
 mod island;
+mod library;
 pub(crate) mod matching;
 mod messages;
 mod modules;
@@ -88,7 +93,8 @@ use crate::effect::Goal;
 use crate::hints;
 use crate::identity::Maker;
 use crate::leaf::{self, Initial, Kind};
-use crate::library::{Generic, Vector};
+use crate::library::{Generic, Noise, Vector};
+use crate::message;
 use crate::module::{self, Modules};
 use crate::op::Op;
 use crate::part;
@@ -105,11 +111,13 @@ use purity::Site;
 
 pub(crate) use collections::{Kinds, kinds};
 pub(crate) use defop::{Declared, Defop, Fit};
+pub(crate) use device::Status;
+pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use identity::CallSite;
 pub(crate) use interface::{Common, Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
-pub(crate) use raster::SIGNATURES as RASTER_SIGNATURES;
+pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
 pub(crate) use record::{Defined, KEYWORD_AS_VALUE, Parts};
 pub(crate) use small::Small;
 pub(crate) use source::declared_name;
@@ -298,7 +306,7 @@ pub(crate) enum Role {
     Hole { args: Vec<usize>, of: Hole },
     /// `(nothing)`, also the one that `when` stands for (EFFECT-03, EFFECT-18).
     Nothing,
-    /// A `send` with its value (PORT-13).
+    /// A `send` (PORT-13) or an `output` (DEVICE-62) with its value.
     Send { value: usize, goal: Goal },
     /// Another call of the type `Unit` (EFFECT-19) that the engine does not compute.
     Act,
@@ -320,9 +328,14 @@ pub(crate) enum Role {
     },
     /// `(fired? t)`: this one of [`Outside::reads`].
     Fired(usize),
+    /// `(ok? g)`, `(ready? g)` or `(age g)`: this one of [`Sources::devices`](crate::source::Sources), none
+    /// where the program has no such device.
+    Status { of: Option<usize>, status: Status },
     /// `now`, `tick-dt` or `tick-rate` (TIME-03, TIME-04, ISLAND-30), also at the head of a field
     /// path.
     Moment(Moment),
+    /// `pi` or `tau`, also at the head of a field path (MATH-07, MATH-08).
+    Constant(f32),
     /// A call of `seconds` or `cycle` over the other children (TIME-09, TIME-12).
     Timed(Timed),
     /// A call of a function of `75-identity` over the other children.
@@ -450,6 +463,23 @@ pub(crate) enum Role {
         edge: Option<Edge>,
         filter: Option<Filter>,
     },
+    /// `camera` (CAM-04): each value with the number of its field in [`FIELDS_OF_A_CAMERA`].
+    Camera(Vec<(usize, usize)>),
+    /// `(curve xs)` or `(mesh xs)`: what the vertices of a list make (DRAW-03, DRAW-19).
+    Geometry { of: Geometry, list: usize },
+    /// `(fit-curve xs :tolerance e)`: the curve along the vertices of a list (DRAW-73).
+    FitCurve { list: usize, tolerance: usize },
+    /// `draw` or `draw-strokes` (DRAW-21, DRAW-54), also one that does not take what it is called with.
+    Draw(Drawing),
+    /// A call of a name of the library some of whose arguments have a name: all of them, in the order in which
+    /// the name takes them ([`Head::Noise`](crate::library::Head::Noise)). None where the call does not fit.
+    Named { op: Option<Op>, args: Vec<usize> },
+    /// `paper-grain` over a picture (MATH-49).
+    Grain {
+        picture: usize,
+        strength: usize,
+        scale: Option<usize>,
+    },
     /// `vec2`, `vec3`, `ivec2` or `ivec3` over these (LIB-31).
     Vector { of: Vector, parts: Vec<usize> },
     /// A call of one of these names of the library, which take values of any type.
@@ -482,6 +512,10 @@ pub(crate) enum Given {
     /// A list or an `Option`, and nobody knows of what.
     List,
     Option,
+    /// A camera (CAM-04).
+    Camera,
+    /// A picture in colour (MATH-49).
+    Picture,
     /// Nobody knows.
     Hole,
 }
@@ -512,6 +546,8 @@ impl Role {
                 | Role::Fill { .. }
                 | Role::Select(_)
                 | Role::Texel { .. }
+                | Role::Draw(_)
+                | Role::Grain { .. }
                 | Role::Vector { .. }
                 | Role::Prev { delay: Some(_), .. }
         )
@@ -544,7 +580,10 @@ impl Role {
             | Role::Empty(_)
             | Role::Operation { .. }
             | Role::Pool { .. }
-            | Role::ForEach { .. } => true,
+            | Role::ForEach { .. }
+            | Role::Geometry { .. }
+            | Role::FitCurve { .. }
+            | Role::Draw(_) => true,
             Role::Generic { of, .. } => of.goes_over_a_collection(),
             _ => false,
         }
@@ -644,6 +683,8 @@ pub(crate) struct Scoped {
     pub(crate) unstated: Option<&'static str>,
     /// The box or the question the model stops at where the program has no error (FIND-01).
     pub(crate) open: Option<&'static str>,
+    /// Of the reasons to stop those that one node gives, with the first such node of each.
+    places: Vec<(&'static str, usize)>,
     /// The names in the forms where the checker does not look (FIND-04, FIND-14).
     pub(crate) under_unknown: Vec<Unseen>,
     /// Each `fn` in the expression of a binding, and that binding (FN-08).
@@ -676,6 +717,8 @@ pub(crate) struct Scoped {
     defaults: HashSet<usize>,
     /// The types of the texels that the definitions write, each with the node of the raster (RASTER-90).
     pub(crate) texels: Vec<(Declared, usize)>,
+    /// The same for the vertices of curves and meshes (DRAW-06, DRAW-17).
+    pub(crate) vertices: Vec<(Declared, usize)>,
     /// The variables of the types in their signatures (TYPE-08).
     pub(crate) variables: Vec<Variable>,
     /// The operators of which an own sign is not read (FIND-12).
@@ -720,6 +763,8 @@ pub(crate) struct Scoped {
     pub(crate) binds_values: bool,
     /// It is one of several versions of a program.
     pub(crate) versions: bool,
+    /// The names of [`message::WORDS`] that mean something of the program.
+    pub(crate) hides: Vec<&'static str>,
 }
 
 impl Scoped {
@@ -731,6 +776,19 @@ impl Scoped {
     /// The model is not determined here (FIND-01).
     pub(crate) fn open(&mut self, reason: &'static str) {
         self.open.get_or_insert(reason);
+    }
+
+    /// This node is why the engine stops for a reason, unless one before it is.
+    fn stops_at(&mut self, node: usize, reason: &'static str) {
+        if self.place(reason).is_none() {
+            self.places.push((reason, node));
+        }
+    }
+
+    /// The first node that is why the engine stops for a reason, where one is.
+    pub(crate) fn place(&self, reason: &str) -> Option<usize> {
+        let mut places = self.places.iter();
+        places.find(|of| of.0 == reason).map(|of| of.1)
     }
 
     /// The `defop` in whose body or defaults a node lies, if it lies in one.
@@ -961,6 +1019,18 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.open(reason);
     }
 
+    /// The same as `unstated`, because of this node.
+    fn unstated_at(&mut self, node: usize, reason: &'static str) {
+        self.out.stops_at(node, reason);
+        self.unstated(reason);
+    }
+
+    /// The same as `open`, because of this node.
+    fn open_at(&mut self, node: usize, reason: &'static str) {
+        self.out.stops_at(node, reason);
+        self.open(reason);
+    }
+
     fn walk(&mut self) {
         while let Some(step) = self.steps.pop() {
             match step {
@@ -1033,7 +1103,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let is_top = tree.tops().binary_search(&node).is_ok();
                 if matches!(meaning, Meaning::Builder(_)) && is_top && unknown::declares(tree, node)
                 {
-                    self.open(part::LIBRARY);
+                    self.open_at(node, part::LIBRARY);
                 }
                 if is_top && head == "derive" {
                     // The model takes it for no expression of `main`, though the name means what is defined (LET-11).
@@ -1080,6 +1150,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             "do" => self.do_form(node, children, context),
             "rel" | "vox" | "pixels" | "size-of" | "generate" | "fill" | "select" | "texel"
             | "sample" => self.raster_form(node, head, children, context),
+            "camera" | "curve" | "mesh" | "fit-curve" | "draw" | "draw-strokes" => {
+                self.drawing_form(node, head, children, context);
+            }
+            _ if let Some(of) = Noise::of(head) => self.noise_call(node, of, children, context),
+            "paper-grain" => self.grain_call(node, children, context),
             _ if let Some(of) = Vector::of(head) => {
                 let parts = children[1..].to_vec();
                 self.children(node, &parts, context);
@@ -1095,6 +1170,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "port" => self.port_form(node, children, context),
             "control" => self.control_form(node, children, context),
             "fired?" => self.fired_form(node, children),
+            "ok?" | "ready?" | "age" => self.status_form(node, head, children),
             "stored" => self.stored_call(node, children),
             "Save" => self.save_call(node, children, context),
             // They are declarations on the top level alone.
@@ -1150,7 +1226,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 // One without a point is a `Float` only by its type (NUM-10).
                 let is_a_float = kind == Kind::Number && text.contains('.');
                 if is_a_float && !text.parse::<f32>().is_ok_and(f32::is_finite) {
-                    self.open(NON_FINITE);
+                    self.open_at(node, NON_FINITE);
                 }
                 self.out.roles[node] = Role::Literal;
                 return self.out.order.push(node);
@@ -1230,9 +1306,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 findings: Vec::new(),
                 of_types: Vec::new(),
                 texels: Vec::new(),
+                vertices: Vec::new(),
                 eager: Vec::new(),
                 unstated: None,
                 open: None,
+                places: Vec::new(),
                 under_unknown: Vec::new(),
                 functions: Vec::new(),
                 defined: Vec::new(),
@@ -1266,6 +1344,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,
+                hides: Vec::new(),
             },
             frames: Vec::new(),
             sight: HashMap::new(),
@@ -1304,6 +1383,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn after(mut self) -> Scoped {
         let (tree, modules) = (self.tree, self.modules);
         self.holes_of_the_unmet();
+        let is_hidden = |word: &&str| self.definitions.meanings.contains_key(word);
+        self.out.hides = message::WORDS.into_iter().filter(is_hidden).collect();
         self.names_of_definitions();
         self.types_of_texels();
         self.circles();
@@ -1318,6 +1399,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.stateful_in_branches();
         self.readers();
         self.sources();
+        self.devices();
+        self.types_at_devices();
         self.stored();
         self.of_modules();
         self.effects();

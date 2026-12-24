@@ -32,7 +32,7 @@ impl Checker<'_, '_> {
             return self.report("E-FUNKTION-04", line);
         }
         if !self.has(Common::Eq, of, node) {
-            self.report("E-TYP-12", line);
+            self.unfit(of, "E-TYP-12", line);
         }
     }
 
@@ -107,6 +107,11 @@ impl Checker<'_, '_> {
                 self.scoped.is_maybe_given(interface.name(), &named)
                     || self.has_inside(interface, self.types.args(of)[0])
             }
+            // Whether two curves or two meshes compare, only the library says.
+            (Some(Name::Geometry(_)), _) if interface == Common::Eq => {
+                self.leave_open(LIBRARY);
+                true
+            }
             (_, Some(of)) => self.scoped.has(interface, &of),
             _ if self
                 .scoped
@@ -128,7 +133,9 @@ impl Checker<'_, '_> {
     fn is_computed(&mut self, interface: Common, of: Type) -> bool {
         let is_defined = matches!(self.types.name(of), Some(Name::Defined(_)));
         match interface {
-            Common::Eq => !self.carries(of, |types, of| types.name(of) == Some(Name::List)),
+            Common::Eq => !self.carries(of, |types, of| {
+                matches!(types.name(of), Some(Name::List | Name::Geometry(_)))
+            }),
             Common::Ord => !is_defined && self.types.now(of) != STRING,
             Common::Hash => self.parts_of(of).is_none_or(|parts| parts.is_empty()),
             Common::Lerp => {
@@ -192,7 +199,7 @@ impl Checker<'_, '_> {
                     self.holes_there.insert(node);
                 }
             }
-            _ => self.report("E-TYP-12", self.line(node)),
+            _ => self.unfit(of, "E-TYP-12", self.line(node)),
         }
     }
 
