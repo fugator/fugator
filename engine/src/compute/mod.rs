@@ -55,6 +55,7 @@ mod defop;
 mod each;
 mod effect;
 mod fade;
+mod fading;
 mod function;
 mod held;
 mod identity;
