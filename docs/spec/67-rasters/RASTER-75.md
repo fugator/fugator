@@ -11,16 +11,16 @@ decisions:
 
 > Ein solches `sample` gibt den Hinweis `W-HINWEIS-17`.
 
-Satz S27 aus F10 ([[ADR-0104]], ohne Karte; beantwortet [[NR-83]]); „ein solches“ ist das `sample` aus [[RASTER-74]]. Der Hinweis sagt, was ein Mensch übersehen kann: dass seine Instanz hier nicht gilt. Der Prüfer gibt ihn, wo der Text zeigt, dass die Texel Records eines solchen Typs sind, an `generate` durch den Körper seines Delegate, auch über einen Namen, den ein `let` bindet. Die Instanz eines Interface der Bibliothek kennt das Modell nicht, und es hält an (Kasten `library`):
+Satz S27 aus F10 ([[ADR-0104]], ohne Karte; beantwortet [[NR-83]]); „ein solches“ ist das `sample` aus [[RASTER-74]]. Der Hinweis sagt, was ein Mensch übersehen kann: dass seine Instanz hier nicht gilt. Der Prüfer gibt ihn, wo der Text zeigt, dass die Texel Records eines solchen Typs sind, an `generate` durch den Körper seines Delegate, auch über einen Namen, den ein `let` bindet:
 
-```fuga finding=W-HINWEIS-17@4 open=library size=2x1
+```fuga finding=W-HINWEIS-17@4 size=2x1
 (defrecord Ton (h Float) (s Float))
 (instance Lerp Ton (lerp [a b w] (if (< w 0.5) a b)))
 (let [r (generate (rel 1.0) (fn [p] (Ton :h 0.9 :s 1.0)))]
   (sample r (vec2 0.5 0.5)))
 ```
 
-```fuga finding=W-HINWEIS-17@3 open=library size=2x1
+```fuga finding=W-HINWEIS-17@3 size=2x1
 (defrecord Ton (h Float) (s Float))
 (instance Lerp Ton (lerp [a b w] (if (< w 0.5) a b)))
 (sample (generate (rel 1.0) (fn [p] (Ton :h 0.9 :s 1.0))) (vec2 0.5 0.5))
@@ -28,21 +28,21 @@ Satz S27 aus F10 ([[ADR-0104]], ohne Karte; beantwortet [[NR-83]]); „ein solch
 
 Mit `:filter :nearest` filtert `sample` nicht, mit `derive` schreibt das Programm die Instanz feldweise ([[IFACE-07]]), und ohne Instanz gibt es nichts zu übergehen; dort gibt es keinen Hinweis:
 
-```fuga clean open=library size=2x1
+```fuga clean size=2x1
 (defrecord Ton (h Float) (s Float))
 (instance Lerp Ton (lerp [a b w] (if (< w 0.5) a b)))
 (let [r (generate (rel 1.0) (fn [p] (Ton :h 0.9 :s 1.0)))]
   (sample r (vec2 0.5 0.5) :filter :nearest))
 ```
 
-```fuga clean open=library size=2x1
+```fuga clean size=2x1
 (defrecord Ton (h Float) (s Float))
 (derive Lerp Ton)
 (let [r (generate (rel 1.0) (fn [p] (Ton :h 0.9 :s 1.0)))]
   (sample r (vec2 0.5 0.5)))
 ```
 
-```fuga clean open=library size=2x1
+```fuga clean size=2x1
 (defrecord Ton (h Float) (s Float))
 (defrecord Hell (v Float))
 (instance Lerp Hell (lerp [a b w] (if (< w 0.5) a b)))
