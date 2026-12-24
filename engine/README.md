@@ -230,12 +230,11 @@ needs it:
   to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an `every-when` or in the payload
   of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at two lists with
   gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later list has gaps;
-  in the body of a `for-each` over a pool at a `smooth` whose time is another one from element to element or
-  that lies in an `every-when`, at a `changed?` over a time or a list from outside, and at a swap that asks more of a second `for-each` than whether it
-  had elements: where its body has an `if`, to which branches they came, and where the pool goes over to the
-  CPU, which ones they were; at a reader of a port or a Control of which nobody knows the type (NR-137),
-  also where no texel needs it; and at a reading with an `:edge` or a `:filter` that no text names, also
-  where no texel is read;
+  in the body of a `for-each` over a pool at a `changed?` over a time or a list from outside, and at a swap
+  that asks more of a second `for-each` than whether it had elements: where its body has an `if`, to which
+  branches they came, and where the pool goes over to the CPU, which ones they were; at a reader of a port or
+  a Control of which nobody knows the type (NR-137), also where no texel needs it; and at a reading with an
+  `:edge` or a `:filter` that no text names, also where no texel is read;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or bodies
   of calls, at more than 32 loops in one another, where there can be more than 32 rasters or times
   that a loop chooses between, each round counted as if every texel came to it, at values from outside
