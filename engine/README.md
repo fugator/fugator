@@ -153,9 +153,9 @@ needs it:
 
 - for `GPU body without a kernel` (#564) at a time that a texel, a round or an element computes, as in
   `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in
-  the body, since a kernel computes with `Int` and `Float` only; at a time or a raster that an element
-  of a pool keeps from tick to tick, as in `(prev d (seconds 1.0))`, in an `every-when` or in the
-  payload of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a
+  the body, since a kernel computes with `Int` and `Float` only; at a raster that an element of a pool
+  keeps from tick to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an `every-when`
+  or in the payload of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a
   loop; at two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap`
   where a later list has gaps; in the body of a `for-each` over a pool at a swap that asks more of a
   second `for-each` than whether it had elements: where its body has an `if`, to which branches they

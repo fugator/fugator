@@ -43,7 +43,7 @@ use crate::reading::{Filter, Reading};
 use crate::scope::{Declared, Role, Target};
 
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a
-/// round or an element computes; a time or a raster that an element keeps; a list or a function as the
+/// round or an element computes; a raster or a time that an element keeps; a list or a function as the
 /// value so far of a loop; two lists with gaps beside each other; what a swap asks of a second `for-each`
 /// in the body; and a reading with an edge rule or a filter that no text names. The README says all of them.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
