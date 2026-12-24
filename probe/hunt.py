@@ -51,11 +51,12 @@ def smaller(x):
 
 lines = subprocess.run([sys.executable, gen, seed, n], capture_output=True, text=True).stdout.splitlines()
 texts = lines
-found, other = [], 0
+found, other, rasters = [], 0, 0
 def search(part):
-    global other
+    global other, rasters
     code, out = run(part)
     if code <= 2:
+        rasters += int(re.search(r'(\d+) rasters, \d+ texels compared', out).group(1))
         if ', 0 with other bits' not in out:
             other += 1
             print('OTHER', out[:3000])
@@ -70,8 +71,9 @@ def search(part):
 for k in range(0, len(texts), 14):
     at = time.time()
     search(texts[k:k + 14])
-    print(f'  {time.time() - at:.0f} s', flush=True)
-print(f'seed {seed}: {len(texts)} programs, {len(found)} break the compiler, {other} parts with other bits')
+    if time.time() - at > 30:
+        print(f'  {time.time() - at:.0f} s', flush=True)
+print(f'seed {seed}: {len(texts)} programs, {rasters} rasters compared, {len(found)} break the compiler, {other} parts with other bits')
 for text in found[:4]:
     if '=== swap' in text:
         continue

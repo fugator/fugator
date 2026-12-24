@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [tests, 81, 82, 83, 84, 85, 86]
+        what: [71, 72, 73, 74, 75, 76]
     name: ${{ matrix.what }}
     runs-on: windows-latest
     timeout-minutes: 50
@@ -36,5 +36,5 @@ jobs:
           cd branch/engine/gpu && cargo build --release --locked --bins
           bad=0
           c=../target/gpu/release/compare.exe
-          for part in 1 2 3; do python ../../../probe/hunt.py $c ../../../probe/gen603.py ${{ matrix.what }}$part 42 || bad=1; done
+          for part in 1 2 3; do python ../../../probe/hunt.py $c ../../../probe/gen603.py ${{ matrix.what }}$part 420 || bad=1; done
           exit $bad
