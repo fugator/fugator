@@ -51,6 +51,15 @@ Das gilt auch für einen Namen, dessen Typ erst ein Gebrauch im GPU-Körper fest
   (h a))
 ```
 
+Auch ein Interface braucht dort nur für den Texel eine Instanz ([[IFACE-11]]). Kennt der Prüfer das Raster nicht, ist der Texel wie ein Loch, und an ihm fehlt keine ([[TYPE-07]]):
+
+```fuga open=library size=2x1
+(definterface Hell [t] (heller [(x t)] -> t))
+(instance Hell Float (heller [x] (+ x 0.5)))
+(defop h [(x t)] -> t :where [(Hell t)] (heller x))
+(generate (rel 1.0) (fn [p] (h (texel nix p.px))))
+```
+
 Auf oberster Ebene sind es zwei Typen, und ein Wert auf der GPU steht nicht neben einem der CPU:
 
 ```fuga finding=E-TYP-09@2 size=2x1

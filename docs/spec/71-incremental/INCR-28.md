@@ -401,7 +401,7 @@ def deciding(path, facts, joined):
     """What decides whether the contexts around this place run or begin anew (ENTER-01): the condition, the value, the
     weights or the collection of each form that makes one; joined, in a defop also of those around each place that
     names it."""
-    return [form.items[1] for form, k in forms_through(path, facts, joined) if form.items[0].text in CONTEXTS + ('match',) and k >= 2]
+    return [form.items[1] for form, k in forms_through(path, facts, joined) if form.items[0].text in CONTEXTS and k >= 2]
 
 
 def name_parts(b, facts, joined):

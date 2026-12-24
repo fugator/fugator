@@ -875,6 +875,8 @@ def has_events(node, facts, heads, seen=()):
         return False if b is None else bound_events(b, facts, heads, seen)
     if head == 'if':
         return either([has_events(x, facts, heads, seen) for x in node.items[2:]])
+    if any(n is node for n in facts.notes.get('matches', [])):
+        return either([has_events(pair.items[1], facts, heads, seen) for pair in node.items[2:]])
     if head == 'let':
         return has_events(node.items[-1], facts, heads, seen)
     if head in ('count', 'control', 'gather') or not is_call(node):
