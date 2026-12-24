@@ -550,6 +550,16 @@ Wandert ein Körper in eine neue Definition, heißt ihr Eingang darum am besten 
 (let [takt (+ (prev takt 0) 1) a (g takt)] a)
 ```
 
+Ein Name, den kein Zuordnungshinweis nennt, zählt, wie er dasteht, auch wo ihn vorher ein Draht band und jetzt ein Eingang. Der Draht heißt draußen jetzt `u`, der Körper liest weiter `s`:
+
+```fuga clean value=8,8,108,108
+(let [t (+ (prev t 0) 1) s (* 1 t) a (every-when (= t 1) (+ s 7))] a)
+;; === swap 2
+(Moved [main a] [main a g a])
+(defop g [(t Int) (s Int)] -> Int (let [a (every-when (= t 1) (+ s 7))] a))
+(let [t (+ (prev t 0) 1) u (* 1 t) a (g t u)] (+ 100 a))
+```
+
 Verschieden sind zwei, die verschiedene Zuordnungshinweise nennen:
 
 ```fuga clean value=5,5,107,107

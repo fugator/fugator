@@ -148,6 +148,64 @@ Eine Bindung und der Aufruf, der ihr ganzer Wert ist, sind zweierlei: `licht` he
   lampe)
 ```
 
+Ebenso, wo das äußere Genannte zuerst dasteht und das innere eine Form nennt, hier das `every-when`, das der ganze Wert von `b` ist. Es heißt jetzt `roh`, und der Wert, den es hält, geht mit:
+
+```fuga clean value=5,5,105,105
+(let [t (+ (prev t 0) 1)
+      b (every-when (= t 1) (* 5 t))]
+  b)
+;; === swap 2
+(Moved [main b] [main x])
+(Moved [main b every-when] [main roh])
+(let [t (+ (prev t 0) 1)
+      roh (every-when (= t 1) (* 5 t))
+      x (+ 100 roh)]
+  x)
+```
+
+Ist es nur ein Teil des Werts, gilt dasselbe:
+
+```fuga clean value=6,6,105,105
+(let [t (+ (prev t 0) 1)
+      b (+ 1 (every-when (= t 1) (* 5 t)))]
+  b)
+;; === swap 2
+(Moved [main b] [main x])
+(Moved [main b every-when] [main roh])
+(let [t (+ (prev t 0) 1)
+      roh (every-when (= t 1) (* 5 t))
+      x (+ 100 roh)]
+  x)
+```
+
+Nennt das innere den Namen eines Elements oder einen Eingang, die hinter einem `for-each` oder einem Aufruf liegen, auch:
+
+```fuga clean value=[1|2],[1|2],[1|2],[1|2]
+(let [t (+ (prev t 0) 1)
+      b (for-each [v [t (* 2 t)]] (- v (prev v 0)))]
+  b)
+;; === swap 2
+(Moved [main b] [main x])
+(Moved [main b for-each v] [main x for-each w])
+(let [t (+ (prev t 0) 1)
+      x (for-each [w [t (* 2 t)]] (- w (prev w 0)))]
+  x)
+```
+
+```fuga clean value=2,2,2,2
+(defop g [(s Int)] -> Int (- s (prev s 0)))
+(let [t (+ (prev t 0) 1)
+      b (g (* 2 t))]
+  b)
+;; === swap 2
+(Moved [main b] [main x])
+(Moved [main b g s] [main x g r])
+(defop g [(r Int)] -> Int (- r (prev r 0)))
+(let [t (+ (prev t 0) 1)
+      x (g (* 2 t))]
+  x)
+```
+
 ```fuga clean value=1,2,30,0,10
 (defop schritt [(s Int)] -> Int
   (let [n (+ (prev n 0) s)] (mod n 4)))
