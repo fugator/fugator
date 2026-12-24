@@ -38,6 +38,17 @@ Welche Deklarationen Nachrichten annehmen, sagt [[86-devices]]: `OscOut`, `MidiO
 (send 1.0 -> fader)
 ```
 
+Auch in einer Liste auf der obersten Ebene steht der `send` in `main`:
+
+```fuga finding=E-PORT-04@2
+(Control fader)
+[(+ 1 2) (do (send 1.0 -> fader) 2)]
+```
+
+```fuga clean value=[3|2] effects=1->p
+[(+ 1 2) (do (send 1 -> p) 2)]
+```
+
 ```fuga clean value=() effects=/go->qlab
 (OscOut qlab :address "10.0.0.5" :port 53000)
 (send (osc "/go") -> qlab)
