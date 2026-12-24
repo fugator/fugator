@@ -24,6 +24,8 @@ pub struct Traced {
     pub subnormal: Vec<bool>,
 }
 
+const ON_THE_CPU: &str = "whoever computes on the CPU gives texels that lie there";
+
 /// Which lanes have met a number of these kinds.
 #[derive(Clone)]
 struct Met {
@@ -185,6 +187,7 @@ impl Trace<'_> {
                 Slice::Int(of) => Data::Int(of[texels.clone()].to_vec()),
                 Slice::Float(of) => Data::Float(of[texels.clone()].to_vec()),
                 Slice::Bool(of) => Data::Bool(of[texels.clone()].to_vec()),
+                Slice::There(_) => unreachable!("{ON_THE_CPU}"),
             },
             Step::Side(k, direction) => {
                 all(Scalar::Float(outside.rasters[*k].sides[*direction] as f32))
@@ -197,6 +200,7 @@ impl Trace<'_> {
                     Slice::Int(of) => Data::Int(read_of(of, &texel)),
                     Slice::Float(of) => Data::Float(read_of(of, &texel)),
                     Slice::Bool(of) => Data::Bool(read_of(of, &texel)),
+                    Slice::There(_) => unreachable!("{ON_THE_CPU}"),
                 }
             }
             Step::Place(field, k) => field_of_a_place(places, *field, *k),

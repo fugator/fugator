@@ -148,6 +148,17 @@ in the delegate, which gives its start value in the first tick (PREV-06); a keyw
 does not stand in the text, where the kernel mixes keywords into a `hash`, as it holds their texts; and
 at a time that a loop chooses, that two of those it chooses between become equal or cease to be.
 
+A device may keep the texels of a raster where it computed them (`Device::keep`). Then a column holds what
+the device gave for them (`There` in `src/kernel.rs`) in the place of numbers, and so does a cell or a
+record, and the next kernel gets just that, in this tick or in a later one. So one raster is never taken for
+another by where it lies. The CPU asks for the texels once it reads one of them, all of that raster together
+and only once: for the value of `main`, for what is sent or an event carries, at a `texel`, a `sample` or an
+aggregate outside a GPU body, so also for a `readback` of one, and in the body of a `for-each` for each
+element that it computes itself. What nobody reads stays there and is gone with its last reader. Whether a
+number is not finite the kernel says at once, so that stops the program in the same tick as without a device.
+What the body of a `for-each` over a pool gives comes back at once, since the CPU keeps the elements, and so
+does a raster with colours, since the CPU rounds them (RASTER-50).
+
 The elements of a pool are the texels of a raster of one row, one for each filled place, and what the
 binders and `:index` give lies in rasters from outside. The body may have state (GPU-63), and that lies
 in the cells of the CPU (`src/compute/pooled.rs`). The kernel gets what the cells of each element hold
@@ -192,8 +203,9 @@ needs it:
   `0.0`: a kernel says there what it says of a number that is not finite;
 - for `larger sizes than the engine counts` also at a raster that the device does not take, and where
   it takes each raster that one kernel gets, but not all of them in one buffer (`gpu/README.md`);
-- for `lost GPU` where the device goes while it computes, as after a crash of its driver or where memory
-  runs out in the middle of a pass: nothing moves to the CPU in its place (GPU-09);
+- for `lost GPU` where the device goes while it computes or before the CPU has the texels that it needs, as
+  after a crash of its driver, or where it has no memory left: nothing moves to the CPU in its place
+  (GPU-09);
 - for any reason to stop, such as `non-finite` or `depth`, in what a name from outside or the `:init` of
   a port in the head of an island stands for that only a branch reads which no texel and no element
   takes, or the body of a loop over nothing: nobody knows that before the kernel has run. So also where the
@@ -259,7 +271,8 @@ above (`library`, `sequence`, `anim`) these are:
   where a port is called `module` or `use`. Those of #572 are about drawing: `:depth true` at a target whose
   fields all have one probe for a texel, as the model gives no depths there (DRAW-47, DRAW-49), an `id` of a
   type without equality, of which no rule says when two are the same, and a type of the program called
-  `Camera` or `StrokePoint` beside the one of the library, which the model takes for the same.
+  `Camera` or `StrokePoint` beside the one of the library, which the model takes for the same. So it is where a
+  field, a case or a pattern is called `draw` or `draw-strokes`, which the model takes for a target.
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives
 a verdict: `capital and small letters` (#454), at a name on the top level or of a case that begins beyond
@@ -358,7 +371,7 @@ src/column.rs         columns of values with their masks
 src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells; and in kernel.rs, held.rs, loops.rs, outside.rs, pooled.rs and same.rs
                       what computes on the GPU as a kernel
-src/kernel.rs         a kernel, and what a device has to do that computes one
+src/kernel.rs         a kernel, and what a device has to do that computes one and may keep what comes of it
 src/draw/             drawing as computing with numbers: the camera, triangles, curves, tubes, the probes
                       they cover, how values mix there, and fit-curve
 src/shelf.rs          values that come one after another and all stay, such as the versions of a program
