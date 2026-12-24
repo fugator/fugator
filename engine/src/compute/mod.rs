@@ -412,7 +412,12 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Body { body, .. } => (instance, *body.last()?),
             Role::Call { .. } if !self.generated.contains_key(&at) => {
-                self.result_of(self.called[&at])
+                let result = self.result_of(self.called[&at]);
+                // What a GPU body gives has the format of its colours only outside of that (RASTER-50).
+                if self.is_on_the_gpu(result) && !self.is_on_the_gpu(at) {
+                    return None;
+                }
+                result
             }
             _ => return None,
         };
