@@ -111,6 +111,18 @@ Ebenso, wo das falsch Geschriebene im Körper eines Operators, einer Methode ode
 (for-each [x [1 2] :key x] (g x))
 ```
 
+Was nur die Sammlung oder das `:key` aufruft, ändert am Körper nichts, und der Hinweis kommt:
+
+```fuga finding=E-FORM-02@1,W-HINWEIS-01@2
+(defop g [] -> (List Int) (if true))
+(for-each [x (g) :key x] x)
+```
+
+```fuga finding=E-FORM-02@1,W-HINWEIS-01@2
+(defop g [(y Int)] -> Int (if true))
+(for-each [x [1 2] :key (g x)] x)
+```
+
 Bindet der Körper den Namen einer falsch geschriebenen Definition selbst, meint er nicht sie, und der Hinweis kommt:
 
 ```fuga finding=E-FORM-03@1,W-HINWEIS-01@2

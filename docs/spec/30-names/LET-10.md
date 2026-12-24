@@ -136,12 +136,18 @@ In jedem Modul eines Programms gilt dasselbe ([[70-modules]]); `(if true 1 2)` i
 (defop if [(_ Int)] -> Int 1)
 ```
 
+In einer Form, in der der Prüfer nichts prüft ([[FIND-10]]), steht der Befund nicht:
+
+```fuga finding=E-FORM-03@1
+(for-each [x] (defop if [] -> Int 1))
+```
+
 ## Modell
 
 ```python
 @rule('LET-10')
 def binds_core_form(facts):
     for b in facts.bindings:
-        if b.name in CORE_FORMS:
+        if b.name in CORE_FORMS and not unchecked(node_at(facts, b.place), facts, False):
             yield Finding('E-NAME-04', b.line, f"'{b.name}' ist der Name einer Kernform; kein Programm bindet ihn")
 ```

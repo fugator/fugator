@@ -238,10 +238,11 @@ def named_twice(facts):
     a case that only the second of two enums of one name has."""
     places = {}
     named = [(b.name, node.path[0]) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n.path[0]) for n, *_ in type_names_of(facts)]
-    for name, place in named + [(m.items[0].text, m.path) for m in methods_of(facts)]:
+    methods = [m.items[0].text for m in methods_of(facts)]
+    for name, place in named + [(m.items[0].text, m.path[0]) for m in methods_of(facts)]:
         places.setdefault(name, set()).add(place)
     second = {n.text for n, kind, *_ in type_names_of(facts) if kind == 'case'} - set(defined_in(facts).cases)
-    facts.notes.setdefault('like-holes', set()).update(second, (name for name, found in places.items() if len(found) > 1),
+    facts.notes.setdefault('like-holes', set()).update(second, (name for name, found in places.items() if len(found) > 1 or methods.count(name) > 1),
                                                        *(names(facts) for names in LIKE_HOLES))
 
 
@@ -292,6 +293,12 @@ def declare_interfaces(t):
         found[name.text] = (param.text, sigs)
 
 
+def may_name(name, typ):
+    """Does this name of an instance name this type, or may it, because a hole in the type leaves that open (TYPE-07)?"""
+    typ = resolved(typ)
+    return name == show_type(typ) or ANY in parts_of(typ) and name.startswith(f'({typ.name} ')
+
+
 def call_method(sig, node, t):
     """A call of a method. Over a raster for which there is no instance it is lifted, where it is a texel operator with
     the type of the texels (IFACE-36); where there is one, that instance comes first (RASTER-32)."""
@@ -307,7 +314,7 @@ def call_method(sig, node, t):
         if not own and interface not in t.facts.notes.get('like-holes', ()):
             return fit(True)
         out = t.var(node.line, left=WAITS)
-        t.soon(lambda: t.becomes(fit(not any(show_type(got) in own or may_give(interface, got, t.facts) for got in at_variable)), out, node),
+        t.soon(lambda: t.becomes(fit(not any(any(may_name(name, got) for name in own) or may_give(interface, got, t.facts) for got in at_variable)), out, node),
                lambda: all(shape(got) is not None and not open_vars(got) for got in at_variable))
         return out
     return call_with(sig, node, t, choose)
@@ -584,7 +591,7 @@ def define_instances(t):
         fresh = {param: type_from(typ_node, t)}
         for m, params, body in methods:
             sig = sigs.get(m.items[0].text)
-            if sig is None and m.items[0].text in sigs:
+            if sig is None and m.items[0].text in sigs and all(is_name(p) for p in params):
                 body_type(body, t)                       # what its parameters are says neither of the two
                 continue
             if sig is None or len(params) != len(sig.positional) or not all(is_name(p) for p in params):
@@ -595,7 +602,10 @@ def define_instances(t):
             t.expect(substituted(sig.result, fresh), body_type(body, t), body[-1], f'das Ergebnis von {sig.name}')
     for node in t.facts.notes.get('instances-of-a-hole', []):
         for m, params, body in instance_parts(node)[2]:
-            body_type(body, t)                           # no interface says what the parameters are (FIND-12)
+            if all(is_name(p) for p in params):
+                body_type(body, t)                       # no interface says what the parameters are (FIND-12)
+            else:
+                t.report('E-TYP-16', m.line, 'in einer Instanz stehen die Parameter einer Methode ohne Typen')
 
 
 DEFOP_FAULTS.append(where_fault)

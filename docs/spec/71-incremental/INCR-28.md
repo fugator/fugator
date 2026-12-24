@@ -170,6 +170,12 @@ Bekommt ein `fold` nichts, was eine Rate hat, haben auch die Parameter seiner Fu
 (+ (seconds now) (fold 0.0 [1.0] (fn [a x] (+ a (fold 0.0 [x] (fn [b y] (+ b y)))))))
 ```
 
+Bindet das Programm `every` selbst, ist der Aufruf keine Umschreibung ([[LET-11]]), und was er bekommt, rechnet in jedem Tick:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1
+(let [every (fn [a b] b)] (every 2 (count [(random)])))
+```
+
 Auf der GPU ist feste Arbeit je Texel und je Element klein ([[INCR-15]], F2 in [[ADR-0085]]). Das `generate` und das `iterate` in seinem Delegate bekommen deshalb keinen Hinweis, der `for-each` über einen Pool auf der GPU auch nicht:
 
 ```fuga clean size=2x1
@@ -518,7 +524,7 @@ def runs_where(path, facts):
 def called_where(path, facts, seen):
     for form, k in forms_around(path, facts):
         head = form.items[0].text
-        if head in ('every-when', 'every') and k >= 2 or form.items[k].path in start_values(facts):
+        if built_in(form, facts) in ('every-when', 'every') and k >= 2 or form.items[k].path in start_values(facts):
             return {'in'}
         if head == 'instance':
             return {'value'}

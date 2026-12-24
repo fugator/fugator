@@ -619,10 +619,10 @@ def of_no_use(use, t):
     return use.name in t.facts.notes.get('like-holes', ()) and (use.binding is None or use.binding.index is None or use.binding in t.schemes)
 
 
-def incomplete(node, facts):
+def incomplete(node, facts, but=()):
     """Does something compute in this node, also in the operators it calls, that is like a hole (FIND-03, FIND-12)? Then
-    nothing can be missing in it."""
-    places = reached([node.path], facts)
+    nothing can be missing in it. What a part at one of the places of but calls does not count."""
+    places = reached([node.path], facts, but)
     return any(lies_in(path, place) for place in places for path in
                [*facts.notes.get('apart', {}), *facts.notes.get('unread-signs', ()), *(u.path for u in facts.uses if of_no_use(u, typing(facts)))])
 
@@ -1055,13 +1055,13 @@ def either_number(types, t):
 
 def findings_now(t):
     """What the checks that wait find with the types as they are now; nothing of it stays."""
-    start, later, found, sides, stops, places = len(t.trail), t.later, t.found, t.sides, len(t.facts.undetermined), t.places
+    start, later, found, sides, stops, places, lifts = len(t.trail), t.later, t.found, t.sides, len(t.facts.undetermined), t.places, len(t.lifts)
     t.later, t.found, t.sides, t.places = list(later), {}, list(sides), {}
     waiting(t)
     wrong, t.later, t.found, t.sides = {at: (f, t.places.get(at, NOWHERE)) for at, f in t.found.items()}, later, found, sides
     t.places = places
     undo(t.trail, start)
-    del t.facts.undetermined[stops:]
+    del t.facts.undetermined[stops:], t.lifts[lifts:]
     return wrong
 
 

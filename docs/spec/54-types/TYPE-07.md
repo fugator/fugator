@@ -56,6 +56,27 @@ Ein Loch am Kopf eines Aufrufs sagt nichts über die Argumente. `p` ist die 1 un
   (+ p.x (g p)))
 ```
 
+Lässt ein Loch offen, welchen Typ die Texel haben, kann eine Instanz für das Raster selbst die richtige sein. Sie mischt nicht Texel für Texel ([[FADE-18]], [[RASTER-32]]), und zwei Größen sind dann kein Fehler:
+
+```fuga clean value=1 size=2x1 unfinished=3,3
+(instance Lerp (Texture Int) (lerp [a b w] a))
+(defenum S (L) (R))
+(let [q (xfade (L) ((L) (fill (rel 1.0) _)) ((R) (fill (rel 0.5) _)))] 1)
+```
+
+```fuga clean value=1 size=2x1 unfinished=3,3
+(definterface H [t] (g [(a t) (b t)] -> t))
+(instance H (Texture Int) (g [a b] a))
+(let [q (g (fill (rel 1.0) _) (fill (rel 0.5) _))] 1)
+```
+
+Ohne eine solche Instanz mischt `xfade` sie Texel für Texel:
+
+```fuga finding=E-GROESSE-01@2 size=2x1 unfinished=2,2
+(defenum S (L) (R))
+(let [q (xfade (L) ((L) (fill (rel 1.0) _)) ((R) (fill (rel 0.5) _)))] 1)
+```
+
 Über einem Loch sagt auch ein `for-each` nicht, ob es eine Liste oder Events gibt. Es passt an beide Stellen:
 
 ```fuga clean value=1 unfinished=1
