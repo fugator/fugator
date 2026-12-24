@@ -1,5 +1,5 @@
-//! `conformance VERDICTS [--stops FILE] [--crashes FILE] [--report]`: the comparison of the engine
-//! with the model.
+//! `conformance VERDICTS [--stops FILE] [--crashes FILE] [--device FILE] [--report]`: the comparison of
+//! the engine with the model.
 //!
 //! VERDICTS is what `model.py` wrote for the model of the commit `engine/spec-commit` names. The
 //! comparison runs the engine on every program in it and judges each answer by ADR-0054. It fails
@@ -10,8 +10,14 @@
 //! failure is a fault of the model, and it holds if it stands in the list of its crashes, which is
 //! kept like the list of reasons. With `--report` it says the same and fails at nothing, for the
 //! run on `main` against the newest model.
+//!
+//! It also runs the engine a second time on every program that can have a kernel, with a device that
+//! takes the steps of each on the CPU, and fails where the engine then says something else: what
+//! computes on the GPU means what it means on the CPU (GPU-16). It may stop there for a reason of a
+//! third list.
 
 mod compare;
+mod device;
 mod json;
 
 use std::collections::BTreeMap;
@@ -20,7 +26,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::ExitCode;
 
 use compare::{Judgement, Said, case_of, judge};
-use fugator::{Program, Recording, run};
+use fugator::{Finding, Outcome, Program, Recording, run, run_on};
 
 /// The deviations shown in full; the others are counted.
 const SHOWN: usize = 20;
@@ -30,17 +36,17 @@ fn main() -> ExitCode {
         verdicts,
         stops,
         crashes,
+        device,
         report,
     }) = asked(std::env::args().skip(1))
     else {
-        eprintln!("usage: conformance VERDICTS [--stops FILE] [--crashes FILE] [--report]");
+        eprintln!(
+            "usage: conformance VERDICTS [--stops FILE] [--crashes FILE] [--device FILE] [--report]"
+        );
         return ExitCode::from(2);
     };
-    let stops =
-        stops.unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/stops.txt").to_string());
-    let crashes =
-        crashes.unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/crashes.txt").to_string());
-    match compare_all(&verdicts, &stops, &crashes) {
+    let lists = Lists::read(stops, crashes, device);
+    match lists.and_then(|lists| compare_all(&verdicts, &lists)) {
         Ok(lines) => {
             let passed = lines.last().is_some_and(|l| l == "Result: ok");
             for line in lines {
@@ -68,17 +74,20 @@ struct Asked {
     verdicts: String,
     stops: Option<String>,
     crashes: Option<String>,
+    device: Option<String>,
     report: bool,
 }
 
 /// Reads the arguments; `None` at any it does not know, at one given twice and at a list without a file.
 fn asked(mut args: impl Iterator<Item = String>) -> Option<Asked> {
-    let (mut verdicts, mut stops, mut crashes, mut report) = (None, None, None, false);
+    let (mut verdicts, mut report) = (None, false);
+    let (mut stops, mut crashes, mut device) = (None, None, None);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--report" if !report => report = true,
             "--stops" if stops.is_none() => stops = Some(args.next()?),
             "--crashes" if crashes.is_none() => crashes = Some(args.next()?),
+            "--device" if device.is_none() => device = Some(args.next()?),
             _ if verdicts.is_none() && !arg.starts_with("--") => verdicts = Some(arg),
             _ => return None,
         }
@@ -87,12 +96,41 @@ fn asked(mut args: impl Iterator<Item = String>) -> Option<Asked> {
         verdicts: verdicts?,
         stops,
         crashes,
+        device,
         report,
     })
 }
 
-/// The list of reasons to stop or of crashes of the model: reason -> issue, read from lines
-/// `<reason> #<issue>`.
+/// The three lists the comparison goes by, each reason or crash -> issue.
+#[derive(Default)]
+struct Lists {
+    /// `stops.txt`: the reasons to stop where the model gives values or reports an error.
+    stops: BTreeMap<String, u32>,
+    /// `crashes.txt`: how the model fails itself at broken programs.
+    crashes: BTreeMap<String, u32>,
+    /// `device.txt`: the reasons to stop with a device where the engine says something without one.
+    device: BTreeMap<String, u32>,
+}
+
+impl Lists {
+    /// Each from its file; where none is named, from the one beside this program.
+    fn read(
+        stops: Option<String>,
+        crashes: Option<String>,
+        device: Option<String>,
+    ) -> Result<Lists, String> {
+        let of = |file: Option<String>, name: &str| {
+            read_list(&file.unwrap_or_else(|| format!("{}/{name}", env!("CARGO_MANIFEST_DIR"))))
+        };
+        Ok(Lists {
+            stops: of(stops, "stops.txt")?,
+            crashes: of(crashes, "crashes.txt")?,
+            device: of(device, "device.txt")?,
+        })
+    }
+}
+
+/// A list, read from lines `<reason> #<issue>`.
 fn read_list(file: &str) -> Result<BTreeMap<String, u32>, String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     list_of(&text).map_err(|e| format!("{file} {e}"))
@@ -134,12 +172,74 @@ struct Tally {
     crashed: BTreeMap<String, usize>,
     /// crash not in the list -> the first program at which the model failed with it
     unknown: BTreeMap<String, String>,
+    /// programs of which a device computed a kernel, and the engine says the same as without it
+    on_a_device: usize,
+    /// reason of the list -> programs at which the engine stops for it only with a device
+    stopped_there: BTreeMap<String, usize>,
     deviations: Vec<String>,
 }
 
-fn compare_all(verdicts: &str, stops: &str, crashes: &str) -> Result<Vec<String>, String> {
-    let list = read_list(stops)?;
-    let known = read_list(crashes)?;
+/// Without one of these words in its text a program has no raster and no pool, so no kernel either, and
+/// a run with a device would only take the same way again.
+const WITH_A_KERNEL: [&str; 2] = ["generate", "pool"];
+
+/// What the engine says to a program with a device, where that is allowed.
+#[derive(Debug, PartialEq)]
+enum OnADevice {
+    /// The same as without it, and whether the device computed a kernel.
+    Same { kernel: bool },
+    /// It stops, for a reason of the list.
+    Stopped(String),
+}
+
+/// Runs the engine on the program with a device that takes the steps of each kernel on the CPU. The
+/// error says how that differs from what it says without one.
+fn on_a_device(
+    program: &Program<'_>,
+    recording: &Recording,
+    without: &Outcome,
+    list: &BTreeMap<String, u32>,
+) -> Result<OnADevice, String> {
+    let mut device = device::StepByStep::default();
+    let with = catch_unwind(AssertUnwindSafe(|| run_on(program, recording, &mut device)));
+    let stopped = beside(with.ok(), without, list)?;
+    let kernel = !device.kernels.is_empty();
+    Ok(stopped.map_or(OnADevice::Same { kernel }, OnADevice::Stopped))
+}
+
+/// What the engine says with a device, nothing where it panicked, beside what it says without one: the
+/// reason where it stops for one of the list, nothing where it says the same, and else the difference.
+fn beside(
+    with: Option<Outcome>,
+    without: &Outcome,
+    list: &BTreeMap<String, u32>,
+) -> Result<Option<String>, String> {
+    let with = with.ok_or("the engine panicked with a device")?;
+    if format!("{with:?}") == format!("{without:?}") {
+        return Ok(None);
+    }
+    match with {
+        Outcome::Stop { reason, findings }
+            if list.contains_key(&reason) && findings == *found(without) =>
+        {
+            Ok(Some(reason))
+        }
+        with => Err(format!(
+            "with a device the engine says {with:?}, without one {without:?}"
+        )),
+    }
+}
+
+/// The findings of an answer.
+fn found(outcome: &Outcome) -> &Vec<Finding> {
+    match outcome {
+        Outcome::Values { findings, .. }
+        | Outcome::Error { findings }
+        | Outcome::Stop { findings, .. } => findings,
+    }
+}
+
+fn compare_all(verdicts: &str, lists: &Lists) -> Result<Vec<String>, String> {
     let file = std::fs::File::open(verdicts).map_err(|e| format!("{verdicts}: {e}"))?;
     let mut tally = Tally::default();
     for (k, line) in BufReader::new(file).lines().enumerate() {
@@ -163,12 +263,23 @@ fn compare_all(verdicts: &str, stops: &str, crashes: &str) -> Result<Vec<String>
             text: &case.program,
             size: case.size,
         };
-        let outcome = catch_unwind(AssertUnwindSafe(|| {
-            run(&program, &Recording::of_block(program.text, case.ticks))
-        }));
+        let recording = Recording::of_block(program.text, case.ticks);
+        let outcome = catch_unwind(AssertUnwindSafe(|| run(&program, &recording)));
+        let may_have_a_kernel = WITH_A_KERNEL.iter().any(|word| program.text.contains(word));
+        if let (Ok(outcome), true) = (&outcome, may_have_a_kernel) {
+            match on_a_device(&program, &recording, outcome, &lists.device) {
+                Ok(OnADevice::Same { kernel }) => tally.on_a_device += usize::from(kernel),
+                Ok(OnADevice::Stopped(reason)) => {
+                    *tally.stopped_there.entry(reason).or_default() += 1;
+                }
+                Err(problem) => tally
+                    .deviations
+                    .push(format!("{} {:?}: {problem}", case.source, case.case)),
+            }
+        }
         if let (Said::Crash { text }, true, Ok(_)) = (&case.said, broken(&case.source), &outcome) {
             let crash = text.split(": ").next().unwrap_or_default();
-            if !known.contains_key(crash) {
+            if !lists.crashes.contains_key(crash) {
                 tally
                     .unknown
                     .entry(crash.to_string())
@@ -186,7 +297,7 @@ fn compare_all(verdicts: &str, stops: &str, crashes: &str) -> Result<Vec<String>
             Judgement::Allowed(None) => tally.nothing += 1,
             Judgement::Allowed(Some(reason)) => tally.stopped.entry(reason).or_default().1 += 1,
             Judgement::Stopped(reason) => {
-                if !list.contains_key(&reason) {
+                if !lists.stops.contains_key(&reason) {
                     tally
                         .unlisted
                         .entry(reason.clone())
@@ -207,7 +318,7 @@ fn compare_all(verdicts: &str, stops: &str, crashes: &str) -> Result<Vec<String>
         let count = tally.crashed[crash];
         tally.deviations.push(format!("the model fails with {crash:?}, which the list of its crashes does not name, at {count} programs, first at {first}"));
     }
-    Ok(summary(&tally, &list, &known))
+    Ok(summary(&tally, lists))
 }
 
 /// Whether a source holds broken programs, at which the model may fail with a crash of its list.
@@ -215,11 +326,8 @@ fn broken(source: &str) -> bool {
     matches!(source, "damaged" | "kept")
 }
 
-fn summary(
-    tally: &Tally,
-    list: &BTreeMap<String, u32>,
-    known: &BTreeMap<String, u32>,
-) -> Vec<String> {
+fn summary(tally: &Tally, lists: &Lists) -> Vec<String> {
+    let (list, known) = (&lists.stops, &lists.crashes);
     let mut out = Vec::new();
     let total: usize = tally.programs.values().sum();
     out.push(format!("programs: {total}"));
@@ -271,6 +379,22 @@ fn summary(
                 "  {reason} (not in the list): {determined} / {open}"
             ));
         }
+    }
+    out.push(format!(
+        "with a device: {} programs with a kernel say the same",
+        tally.on_a_device
+    ));
+    for (reason, issue) in &lists.device {
+        let count = tally.stopped_there.get(reason).copied().unwrap_or_default();
+        failed |= count == 0;
+        out.push(format!(
+            "  stops for {reason} #{issue}: {count}{}",
+            if count == 0 {
+                "  the engine stops there nowhere: strike the line"
+            } else {
+                ""
+            }
+        ));
     }
     if !tally.crashed.is_empty() || !known.is_empty() {
         out.push("crashes of the model at broken programs, where nothing is compared:".to_string());
@@ -339,41 +463,102 @@ mod tests {
         assert!(list_of("").unwrap().is_empty());
     }
 
+    /// The last line of the report about this tally with one of the lists.
+    fn result(tally: &Tally, lists: Lists) -> String {
+        summary(tally, &lists).pop().unwrap()
+    }
+
     #[test]
     fn a_line_at_which_the_engine_stops_nowhere_fails() {
-        let list = list_of("reading #1\nnever #2\n").unwrap();
+        let lists = |text| Lists {
+            stops: list_of(text).unwrap(),
+            ..Lists::default()
+        };
         let mut tally = Tally::default();
         tally.programs.insert(("small".into(), "values"), 1);
         tally.stopped.insert("reading".into(), (1, 0));
-        assert_eq!(
-            summary(&tally, &list, &BTreeMap::new()).last().unwrap(),
-            "Result: FAIL"
-        );
-        let list = list_of("reading #1\n").unwrap();
-        assert_eq!(
-            summary(&tally, &list, &BTreeMap::new()).last().unwrap(),
-            "Result: ok"
-        );
+        let unused = lists("reading #1\nnever #2\n");
+        assert_eq!(result(&tally, unused), "Result: FAIL");
+        assert_eq!(result(&tally, lists("reading #1\n")), "Result: ok");
     }
 
     #[test]
     fn a_crash_of_the_list_that_comes_nowhere_fails() {
-        let known = list_of("KeyError in f #3\n").unwrap();
+        let lists = || Lists {
+            crashes: list_of("KeyError in f #3\n").unwrap(),
+            ..Lists::default()
+        };
         let mut tally = Tally::default();
         tally.programs.insert(("damaged".into(), "crash"), 1);
-        let result = |tally: &Tally| summary(tally, &BTreeMap::new(), &known).pop().unwrap();
-        assert_eq!(result(&tally), "Result: FAIL");
+        assert_eq!(result(&tally, lists()), "Result: FAIL");
         tally.crashed.insert("KeyError in f".into(), 1);
-        assert_eq!(result(&tally), "Result: ok");
+        assert_eq!(result(&tally, lists()), "Result: ok");
+    }
+
+    #[test]
+    fn a_line_at_which_the_engine_stops_nowhere_with_a_device_fails() {
+        let lists = || Lists {
+            device: list_of("no kernel #5\n").unwrap(),
+            ..Lists::default()
+        };
+        let mut tally = Tally::default();
+        tally.programs.insert(("examples".into(), "values"), 1);
+        assert_eq!(result(&tally, lists()), "Result: FAIL");
+        tally.stopped_there.insert("no kernel".into(), 1);
+        assert_eq!(result(&tally, lists()), "Result: ok");
+    }
+
+    #[test]
+    fn a_device_may_only_say_the_same_or_stop_for_a_reason_of_its_list() {
+        let list = list_of("no kernel #5\n").unwrap();
+        let findings = |line| {
+            vec![Finding {
+                code: "W-X".to_string(),
+                line,
+            }]
+        };
+        let values = |line| Outcome::Values {
+            findings: findings(line),
+            ticks: Vec::new(),
+        };
+        let stop = |reason: &str, line| Outcome::Stop {
+            reason: reason.to_string(),
+            findings: findings(line),
+        };
+        let without = values(1);
+        assert_eq!(beside(Some(values(1)), &without, &list), Ok(None));
+        let listed = beside(Some(stop("no kernel", 1)), &without, &list);
+        assert_eq!(listed, Ok(Some("no kernel".to_string())));
+        for with in [
+            None,
+            Some(values(2)),
+            Some(stop("another", 1)),
+            Some(stop("no kernel", 2)),
+            Some(Outcome::Error {
+                findings: findings(1),
+            }),
+        ] {
+            let shown = format!("{with:?}");
+            assert!(beside(with, &without, &list).is_err(), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_kernel_is_computed_where_a_raster_arises() {
+        let recording = Recording::ticks(4);
+        for (text, kernel) in [
+            ("(generate (vox 2 1 1) (fn [p] p.uvw.x))", true),
+            ("1", false),
+        ] {
+            let program = Program::new(text);
+            let without = run(&program, &recording);
+            let with = on_a_device(&program, &recording, &without, &BTreeMap::new());
+            assert_eq!(with, Ok(OnADevice::Same { kernel }), "{text}");
+        }
     }
 
     #[test]
     fn no_program_is_no_pass() {
-        assert_eq!(
-            summary(&Tally::default(), &BTreeMap::new(), &BTreeMap::new())
-                .last()
-                .unwrap(),
-            "Result: FAIL"
-        );
+        assert_eq!(result(&Tally::default(), Lists::default()), "Result: FAIL");
     }
 }

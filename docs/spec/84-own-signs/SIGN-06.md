@@ -128,6 +128,18 @@ Eine Zahl mit einem Namen ist überall dieselbe. `k` steht neben `(* 3 b)`, eine
 (let [b (Bruch :z 1 :n 2)
       k 2
       q (/ k b)
+      z (* 3 b)]
+  (+ (max k z) q))
+```
+
+```fuga clean value=202.0
+(defrecord Bruch (z Int) (n Int))
+(defop * [(k Int) (b Bruch)] -> Float (/ (float (* k b.z)) (float b.n)))
+(defop / [(k Int) (b Bruch)] -> Float 100.0)
+(defop / [(k Float) (b Bruch)] -> Float 200.0)
+(let [b (Bruch :z 1 :n 2)
+      k 2
+      q (/ k b)
       z (if true k (* 3 b))]
   (+ z q))
 ```
@@ -160,9 +172,9 @@ Ebenso, wo eine Zelle sagt, was die Zahl ist: `y` hält einen `Float`, also ist 
   (+ y q))
 ```
 
-Ob eine Zahl ohne Punkt an einem Port vom Typ `Float` einer ist, fragt [[NR-136]]. Solange das offen ist, wählt das Modell nach ihr kein Zeichen, auch wo es nur eines gibt:
+Ebenso, wo ein Port es sagt: An einem Ausgang vom Typ `Float` ist auch `k` einer ([[PORT-43]]), und gerechnet wird mit dem Zeichen für `Float`. Gibt es nur das für `Int`, passt keines ([[SIGN-05]]):
 
-```fuga clean open=NR-136
+```fuga clean value=0.0,200.0
 (defrecord Bruch (z Int) (n Int))
 (defop / [(k Int) (b Bruch)] -> Float 100.0)
 (defop / [(k Float) (b Bruch)] -> Float 200.0)
@@ -173,7 +185,7 @@ Ob eine Zahl ohne Punkt an einem Port vom Typ `Float` einer ist, fragt [[NR-136]
 (port a q)
 ```
 
-```fuga clean open=NR-136
+```fuga finding=E-TYP-09@6
 (defrecord Bruch (z Int) (n Int))
 (defop / [(k Int) (b Bruch)] -> Float 100.0)
 (defisland a :tick 60 :out [(n Float :init 0.0) (q Float :init 0.0)]
@@ -183,7 +195,7 @@ Ob eine Zahl ohne Punkt an einem Port vom Typ `Float` einer ist, fragt [[NR-136]
 (port a q)
 ```
 
-Macht das Zeichen sie zu einem `Float`, ist nichts offen:
+Macht das Zeichen `k` zu einem `Float`, passt es auch an den Port:
 
 ```fuga clean value=0.0,2.0
 (defrecord Bruch (z Int) (n Int))

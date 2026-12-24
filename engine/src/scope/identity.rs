@@ -130,7 +130,7 @@ fn sites(
             at[expression] = Some(way(Some(here), case.into()));
         }
         let kind = match scoped.roles[id] {
-            Role::Make(maker) if maker.reads_its_place() => Kind::Maker(maker),
+            Role::Make(maker) if maker.reads_its_place() => Kind::Maker(maker.numbered_with()),
             Role::Call { defop, .. } if scoped.defops[defop].method.is_none() => Kind::Defop(defop),
             _ => continue,
         };

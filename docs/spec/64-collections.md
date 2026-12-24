@@ -243,7 +243,12 @@ def type_operation(node, t):
         t.expect(INT, texel_view(args[1], t), argument(node, 1), f'die Schrittzahl von {head}')
         t.expect(fn_type([args[0], INT], args[0]), args[2], argument(node, 2), f'der Delegate von {head}')
         expect_steps(options, node, t)
-        return list_type(args[0]) if head == 'iterate-all' else args[0]
+        if head == 'iterate':
+            return args[0]
+        stage = t.var(node.line)
+        unify(stage, args[0], t.trail)
+        no_function(args[0], argument(node, 0), t, 'E-FUNKTION-02', stage)            # a function is no element of a list (FN-27)
+        return list_type(stage)
     if head == 'iterate-until':
         t.expect(fn_type([args[0], INT], args[0]), args[1], argument(node, 1), 'der Schritt von iterate-until')
         t.expect(fn_type([args[0]], one_or_raster(node.line, BOOL, near=False)), args[2], argument(node, 2), 'die Bedingung von iterate-until')
@@ -488,7 +493,7 @@ def bound_expression(node, facts):
     for use in facts.uses:
         if use.path == node.path and use.binding is not None:
             if bound_by_let(use.binding, facts):
-                return as_read(let_parts(node_at(facts, use.binding.place))[1][use.binding.index], facts)
+                return let_parts(node_at(facts, use.binding.place))[1][use.binding.index]
     return None
 
 
@@ -513,7 +518,6 @@ def kinds_of(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return {None} if e is None else kinds_of(e, facts, seen)
-    node = as_read(node, facts)
     head = built_in(node, facts)
     if head is None:
         return {None}
@@ -570,7 +574,6 @@ def fixed_length(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return None if e is None else fixed_length(e, facts, seen)
-    node = as_read(node, facts)
     head = built_in(node, facts)
     if head is None:
         return None
@@ -604,6 +607,18 @@ def kinds_in(node, facts):
 def known(node, kinds, facts):
     """The kinds, where the text shows each; where it does not, the type of the collection, as far as it tells them apart."""
     return [kind_by_type(c, node, facts) if k is None else k for (name, c), k in zip(each_parts(node)[0], kinds)]
+
+
+def line_beside(node, are, wrong, facts):
+    """The line where the collections of this for-each may not stand beside each other, each being what are says, or None
+    where wrong says that they may: the line of the for-each, or where they may without a parameter whose type a call
+    brought, that of the argument (TYPE-32)."""
+    t, beside = typing(facts), []
+    for c, what in sorted(((c, what) for (name, c), what in zip(each_parts(node)[0], are)), key=lambda one: t.brought(one[0]) is not None):
+        beside.append(what)
+        if wrong(beside):
+            return node.line if t.brought(c) is None else t.origin(c).line
+    return None
 
 
 def kind_by_type(collection, node, facts):
@@ -748,20 +763,12 @@ Den Typ eines `prev` gibt sein Startwert ([[PREV-07]]); hier ist der innere `for
 
 ![[COLL-64]]
 
-`:init` ist der Startwert jedes Platzes (kern 4.2 Nr. 2) und bekommt deshalb zu E-REIN-01 aus [[FN-02]], [[FN-12]] und [[FN-13]] auch E-REIN-05 ([[PURE-12]]). Ein `:init` ist eine Stelle: Liegen in ihm `fn` ineinander, zählt für E-REIN-05 nur der äußerste, denn er umfasst die anderen; jeder `fn` bekommt sein E-REIN-01 ([[ADR-0069]]). Liegt ein `:init` in einem anderen, bekommt jeder sein E-REIN-05, mit derselben Meldung, wie [[COLL-58]] es für zwei `:key` ineinander tut:
+`:init` ist der Startwert jedes Platzes (kern 4.2 Nr. 2) und bekommt deshalb zu E-REIN-01 aus [[FN-02]], [[FN-12]] und [[FN-13]] auch E-REIN-05 ([[PURE-12]]), gefunden wie im `:init` eines Lesers ([[PORT-31]]). Ein `:init` ist eine Stelle: Was in ihm Zustand hat, bekommt E-REIN-05 einmal, wie viele `fn` auch darum liegen; jeder `fn` bekommt sein E-REIN-01 ([[ADR-0069]]). Liegt ein `:init` in einem anderen, bekommt jeder sein E-REIN-05, mit derselben Meldung, wie [[COLL-58]] es für zwei `:key` ineinander tut:
 
 ```python
-from dataclasses import replace
-
-
 @rule('PURE-12')
 def state_in_init(facts):
-    for i in facts.notes.get('inits', []):
-        inside = [(f, owner) for f, owner in facts.notes.get('fns', []) if lies_in(f.path, i.path)]
-        outer = [(f, owner) for f, owner in inside if not any(g is not f and lies_in(f.path, g.path) for g, _ in inside)]
-        only = replace(facts, notes={**facts.notes, 'fns': outer})
-        for f in [*state_in_fn(only), *reading_call_in_branch_of_fn(only), *stateful_call_in_fn(only)]:
-            yield Finding('E-REIN-05', f.line, ':init ist der Startwert jedes Platzes und hat keinen eigenen Zustand')
+    return state_in_init_of(':init, der Startwert jedes Platzes,', facts.notes.get('inits', []), facts)
 ```
 
 ## `append`
@@ -959,7 +966,6 @@ class Following:
         self.calls = 0
         self.meant = {use.path: use.binding for use in facts.uses if use.binding is not None}
         self.defops = {node.path for node in facts.notes.get('defop-bodies', [])}
-        self.pipes = {node.path: whole for node, whole in facts.notes.get('pipes', [])}
         self.heard = {node.path for node in facts.notes.get('forms', []) + [node for node, head in facts.notes.get('calls', [])]}
         before = None
         while before != (self.gives, self.endless):      # until what the functions give no longer changes
@@ -981,8 +987,6 @@ class Following:
         return [self.follow(n, names, way) for n in nodes]
 
     def shape(self, node, names, way):
-        if node.path in self.pipes:
-            return self.follow(self.pipes[node.path], names, way)
         if not isinstance(node, Seq):
             return self.name(node, names) if node.path in self.meant else PLAIN
         if not is_call(node):

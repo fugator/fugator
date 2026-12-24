@@ -752,7 +752,7 @@ impl Scoped {
                 | Declared::Duration,
             ) => true,
             (Common::Lerp, Declared::Float) => true,
-            (Common::Lerp, Declared::Vector(of)) => ["Vec2", "Vec3"].contains(&of.name()),
+            (Common::Lerp, Declared::Vector(of)) => ["Vec2", "Vec3", "Color"].contains(&of.name()),
             _ => false,
         };
         is_there

@@ -4,7 +4,8 @@
 //!
 //! - [`literal`]: leaves that are values;
 //! - [`operators`]: calls of the eight operators (`20-expressions`);
-//! - [`library`]: calls of the names of the library over single numbers and `Bool` (`73-library`);
+//! - [`library`]: calls of the names of the library over single numbers and `Bool`, and [`components`]
+//!   of those that go over all the components of a vector (`73-library`, `79-poses`);
 //! - [`text`]: the functions over text and `format` (`82-text`);
 //! - [`names`]: names, `let` and `do` (`30-names`);
 //! - [`branch`]: `if` (`35-if`);
@@ -18,7 +19,7 @@
 //! - [`effect`]: `send` and `(nothing)` (`62-effects`);
 //! - [`port`]: readers of ports, `count` over events (`61-ports`) and `fired?` (`72-sources`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
-//! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
+//! - [`identity`]: `random`, `random2`, `random3`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`collections`]: lists and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`raster`]: sizes and rasters (`67-rasters`);
@@ -50,10 +51,12 @@
 mod branch;
 mod cells;
 mod collections;
+mod components;
 mod defop;
 mod each;
 mod effect;
 mod fade;
+mod fading;
 mod function;
 mod held;
 mod identity;
@@ -88,20 +91,21 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::check::{NON_FINITE, Typed};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Pools};
 use crate::effect::Goal;
+use crate::half::in_format;
 use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
 use crate::reading::Reading;
-use crate::scope::{RASTER_SIGNATURES, Role, Scoped};
+use crate::scope::{Declared, Dimensions, RASTER_SIGNATURES, Role, Scoped};
 use crate::{Effect, Value};
 use cells::Key;
 use collections::{EXPRESSION, Loop, empty_lists};
 use effect::Act;
 use fade::Share;
 use function::Applied;
-use instances::{Frame, Lanes, TOP};
+use instances::{Frame, Frames, Lanes, TOP};
 use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
 
@@ -129,17 +133,18 @@ const LARGE_VALUES: &str = "larger values than the engine counts";
 #[derive(Clone)]
 struct Task {
     at: Key,
-    active: Vec<bool>,
+    active: Rc<[bool]>,
 }
 
 impl Task {
     /// These nodes of one instance, all under the same lanes.
     fn each(instance: usize, nodes: impl IntoIterator<Item = usize>, active: &[bool]) -> Vec<Task> {
         let nodes = nodes.into_iter();
+        let active: Rc<[bool]> = active.into();
         nodes
             .map(|node| Task {
                 at: (instance, node),
-                active: active.to_vec(),
+                active: Rc::clone(&active),
             })
             .collect()
     }
@@ -154,7 +159,7 @@ struct Walk<'t, 'a, 'r> {
     /// The tick of the island that computes: what goes in and out there.
     turn: &'t mut Turn<'r>,
     /// The instances it computes, by their numbers.
-    frames: BTreeMap<usize, Frame>,
+    frames: Frames,
     /// How many places the expressions of these instances have together.
     places: usize,
     /// How many parts of values it has made and compared.
@@ -233,13 +238,15 @@ pub(crate) fn tick(
     cells: &mut Cells,
     turn: &mut Turn<'_>,
 ) -> Result<Given, &'static str> {
+    let mut frames = Frames::default();
+    frames.insert(TOP, Frame::top(tree.nodes().len()));
     let mut walk = Walk {
         tree,
         scoped,
         typed,
         cells,
         turn,
-        frames: BTreeMap::from([(TOP, Frame::top(tree.nodes().len()))]),
+        frames,
         places: 0,
         parts: 0,
         written: Vec::new(),
@@ -275,6 +282,7 @@ pub(crate) fn tick(
         // Lists that share their elements are written out apart. The texels of a raster are counted
         // as such.
         let value = walk.computed((TOP, last));
+        value.data.bring_in(&[true])?;
         let size = match value.data {
             Data::Raster(_) => 1,
             _ => value.size(0),
@@ -314,7 +322,10 @@ impl<'t> Walk<'t, '_, '_> {
         let mut todo = Task::each(TOP, roots.iter().rev().copied(), &[true]);
         while let Some(task) = todo.last() {
             let at = task.at;
-            let active = self.missing(at, &task.active);
+            let active: Rc<[bool]> = match self.column(at) {
+                None => Rc::clone(&task.active),
+                Some(_) => self.missing(at, &task.active).into(),
+            };
             if !active.contains(&true) {
                 todo.pop();
                 continue;
@@ -322,19 +333,36 @@ impl<'t> Walk<'t, '_, '_> {
             self.begin(at, &active)?;
             let needs = self.needs(at, &active).into_iter();
             let mut needs: Vec<Task> = needs.map(|task| self.of_the_owner(task)).collect();
-            needs.retain(|task| self.missing(task.at, &task.active).contains(&true));
+            needs.retain(|task| task.active.contains(&true) && !self.has(task.at, &task.active));
             if !needs.is_empty() {
                 todo.extend(needs.into_iter().rev());
                 continue;
             }
             self.more_steps(EXPRESSION + active.len() + self.outward(at, active.len()))?;
+            if let Some(column) = self.of_another(at, &active) {
+                // It counts like one of its own: where lanes come to it later, it becomes one.
+                self.weigh(at, &column)?;
+                let (instance, id) = at;
+                if let Role::Body { bound, .. } = &self.scoped.roles[id] {
+                    self.write_bound(instance, bound);
+                }
+                let frame = self.frames.get_mut(&instance).expect("it computes");
+                frame.share(id, column);
+                todo.pop();
+                continue;
+            }
             let compared = self.compared(at);
             self.more_steps(compared.saturating_mul(active.len()))?;
             self.parts += compared;
-            let column = Column {
-                active: active.clone(),
-                ..self.compute(at, active)?
+            let column = self.compute(at, active.to_vec())?;
+            let column = match column.active[..] == active[..] {
+                true => column,
+                false => Column {
+                    active: active.to_vec(),
+                    ..column
+                },
             };
+            let column = self.in_its_format(at, column)?;
             // What it has copied.
             self.more_steps(column.data.entries(false))?;
             if !column.is_finite() {
@@ -347,6 +375,37 @@ impl<'t> Walk<'t, '_, '_> {
             todo.pop();
         }
         Ok(())
+    }
+
+    /// The column of another node that is that of this one as it is: that of what a name stands for, or
+    /// of the last expression of a body or of an operator that is called.
+    fn of_another(&self, at: Key, active: &[bool]) -> Option<Rc<Column>> {
+        let (instance, id) = at;
+        if self.frames[&instance].column(id).is_some() {
+            return None;
+        }
+        let (owner, node) = match &self.scoped.roles[id] {
+            Role::Name(used) => {
+                let Item::Leaf(text) = self.tree.nodes()[id].item else {
+                    return None;
+                };
+                if crate::leaf::kind(text) == crate::leaf::Kind::FieldPath {
+                    return None;
+                }
+                let expression = self.expression(*used);
+                match self.owner(instance, expression) {
+                    (owner, None) => (owner, expression),
+                    _ => return None,
+                }
+            }
+            Role::Body { body, .. } => (instance, *body.last()?),
+            Role::Call { .. } if !self.generated.contains_key(&at) => {
+                self.result_of(self.called[&at])
+            }
+            _ => return None,
+        };
+        let column = self.frames[&owner].shared(node)?;
+        (column.active == active).then(|| Rc::clone(column))
     }
 
     /// Counts the parts of the values that this node has made, or gives the reason to stop at too
@@ -609,7 +668,16 @@ impl<'t> Walk<'t, '_, '_> {
             Role::List(items) => self.compute_list(instance, items, active)?,
             Role::Empty(_) => empty_lists(active),
             Role::Operation { of, args, options } => {
-                self.compute_operation(at, *of, args, options, active)?
+                let column = self.compute_operation(at, *of, args, options, active)?;
+                let is_there = |pools: &Pools| pools.kinds.iter().any(|kind| kind.on_the_gpu);
+                match &self.computed((instance, args[0])).data {
+                    // What is on the GPU gives a value there (GPU-61), also to a GPU body.
+                    Data::Pool(pools) if of.is_aggregate() && is_there(pools) => {
+                        let data = in_format(column.data, &column.active).ok_or(NON_FINITE)?;
+                        Column::new(data, column.active)
+                    }
+                    _ => column,
+                }
             }
             Role::Pool { kind, .. } => self.compute_pool(at, *kind, active),
             Role::ForEach { .. } => self.compute_each(at, active)?,
@@ -649,6 +717,22 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Vector { of, parts } => self.compute_vector(instance, *of, parts, active)?,
             _ => unreachable!("the checker passes no other expression"),
         })
+    }
+
+    /// The column of a node as a value on the GPU holds it: colours in fewer digits (RASTER-50), which only what
+    /// computes on the GPU has all.
+    fn in_its_format(&self, at: Key, column: Column) -> Result<Column, &'static str> {
+        let of = self.typed.gpu_values.get(&at.1);
+        let Some(of) = of.filter(|_| !self.is_on_the_gpu(at)) else {
+            return Ok(column);
+        };
+        match self.stands_for(at.0, of) {
+            Declared::Raster(Dimensions::Zero, _) => {
+                let data = in_format(column.data, &column.active).ok_or(NON_FINITE)?;
+                Ok(Column::new(data, column.active))
+            }
+            _ => Ok(column),
+        }
     }
 
     /// The tick has ended: the cells take over what it wrote (TICK-02).
@@ -696,10 +780,10 @@ impl<'t> Walk<'t, '_, '_> {
             None => task.active,
             Some(lanes) => {
                 let mut there = vec![false; self.frames[&owner].lanes()];
-                for (&lane, _) in lanes.iter().zip(&task.active).filter(|&(_, &a)| a) {
+                for (&lane, _) in lanes.iter().zip(&task.active[..]).filter(|&(_, &a)| a) {
                     there[lane] = true;
                 }
-                there
+                there.into()
             }
         };
         Task {
@@ -739,7 +823,8 @@ impl<'t> Walk<'t, '_, '_> {
 
 /// Whether every lane that is on here is on there, too.
 fn within(these: &[bool], those: &[bool]) -> bool {
-    these.iter().zip(those).all(|(&a, &b)| b || !a)
+    // Mostly they are the same, which is seen many lanes at a time.
+    these == those || these.iter().zip(those).all(|(&a, &b)| b || !a)
 }
 
 /// The lanes that are on in both.
