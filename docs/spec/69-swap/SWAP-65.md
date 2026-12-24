@@ -64,15 +64,15 @@ Sagt erst der Tick, welcher von zwei Pools in der Zelle liegt, und lag vor dem S
   t)
 ```
 
-Ändert der Swap daran nichts, bleibt der Pool, wo er ist:
+Ändert der Swap daran nichts, bleibt der Pool, wo er ist, mit dem Wert aus dem ersten Tick:
 
-```fuga clean value=gpu<0|0>,gpu<0|0>,gpu<0|0>
+```fuga clean value=gpu<1|1>,gpu<1|1>,gpu<1|1>
 (let [t (+ (prev t 0) 1)
-      ps (prev ps (if (< t 9) (pool Int :capacity 2 :init (fn [i] 0)) (pool Int :capacity 2 :domain :cpu)))]
+      ps (prev ps (if (< t 9) (pool Int :capacity 2 :init (fn [i] t)) (pool Int :capacity 2 :domain :cpu)))]
   ps)
 ;; === swap 2
 (let [t (+ (prev t 0) 1)
-      ps (prev ps (if (< t 9) (pool Int :capacity 2 :init (fn [i] 0)) (pool Int :capacity 2 :domain :cpu)))]
+      ps (prev ps (if (< t 9) (pool Int :capacity 2 :init (fn [i] t)) (pool Int :capacity 2 :domain :cpu)))]
   ps)
 ```
 
@@ -80,7 +80,7 @@ Das ist zugleich die einzige Art, den Ort zu wechseln: „Die Domäne eines Pool
 
 ## Modell
 
-`cpu` in `Written` sagt, wo ein `pool` seinen Pool anlegt ([[SWAP-28]]), `in_gpu_body` dasselbe für die Zellen in seinen Elementen ([[SWAP-58]]).
+`cpu` in `Written` sagt, wo ein `pool` seinen Pool anlegt ([[SWAP-28]]), `within_gpu_body` dasselbe für die Zellen in seinen Elementen ([[SWAP-58]]).
 
 ```python
 def where_it_lies(value, line, old, new):
@@ -93,10 +93,9 @@ def where_it_lies(value, line, old, new):
     return replace(value, gpu=not all(there))
 
 
-def comes_back(cell, there, value, p):
+def leaves_gpu(cell, there, value, p):
     """Does a pool on the GPU, or a cell in one of its elements, lie on the CPU in B? Then nothing takes it over."""
     if isinstance(value, Pool):
-        [(node, calls)] = cell_sources(there, p.b, False)
-        return value.gpu and 'gpu-pool' not in kinds_of(node, p.b.facts)
-    return in_gpu_body(cell[0], p.a) and not in_gpu_body(there[0], p.b)
+        return value.gpu and all(written_pool(*x, p.b).cpu for x in cell_sources(there, p.b, True))
+    return within_gpu_body(cell[0], p.a) and not within_gpu_body(there[0], p.b)
 ```

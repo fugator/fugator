@@ -195,7 +195,7 @@ Hat die Zelle in Fassung B schon einen Wert, weil sie zu einer anderen von A geh
 
 ## Modell
 
-`bodies_run` gibt jeden Körper einer Island mit den Aufrufen, die zu ihm führen. `standing` gibt daraus die Zellen, die im Text einer Fassung stehen: die Aufrufe um sie, ihren Ort, ihren Namen und ihren Ausdruck. `by_content` sucht zu jeder übrigen flüchtigen Zelle von A die eine von B mit demselben Hash. Wo die Zelle von B in mehr oder weniger Schleifen steht als die von A, sagt kein Text, welches Element welches wäre; dort hält das Modell an.
+`bodies_run` gibt jeden Körper einer Island mit den Aufrufen, die zu ihm führen. `written_cells` gibt daraus die Zellen, die im Text einer Fassung stehen: die Aufrufe um sie, ihren Ort, ihren Namen und ihren Ausdruck. `by_content` sucht zu jeder übrigen flüchtigen Zelle von A die eine von B mit demselben Hash. Wo die Zelle von B in mehr oder weniger Schleifen steht als die von A, sagt kein Text, welches Element welches wäre; dort hält das Modell an.
 
 ```python
 def bodies_run(side, island):
@@ -206,7 +206,7 @@ def bodies_run(side, island):
     return found
 
 
-def standing(side, island):
+def written_cells(side, island):
     """The cells that the text of an island holds: (the calls around it, its place, its name or None, its expression)."""
     facts = side.facts
     named = [(b.place, b.name, bound_value(side.nodes[b.place], b.name)) for b in facts.bindings if b.place in side.nodes]
@@ -237,7 +237,7 @@ def place_in_run(calls, place, keys, side):
 def by_content(left, taken, state, top, island):
     """For each of these cells of A, which found no place, the cell of B with the same content, if each version has just one and
     no other cell of A has it."""
-    a, b, out = standing(top.a, island), standing(top.b, island), {}
+    a, b, out = written_cells(top.a, island), written_cells(top.b, island), {}
     for cell in left:
         own = of_cell(cell, top.a)
         here = [x for x in a if (x[0], x[1], x[2]) == (calls_around(own), site(own), own[1])]
@@ -248,12 +248,12 @@ def by_content(left, taken, state, top, island):
         found = place_in_run(calls, place, [k for k in own[0] if isinstance(k, tuple)], top.b)
         if found is None:
             raise Unspecified('gpu-state', f'zu welchem Element der Wert in Zeile {node.line} gehört')
-        if (found, name) not in taken and fits(own, (found, name), state, top):
-            out[cell] = beside(cell, own, (found, name), top)
+        if (found, name) not in taken and fits_there(own, (found, name), state, top):
+            out[cell] = goes_along(cell, own, (found, name), top)
     return out
 
 
-def beside(cell, own, there, top):
+def goes_along(cell, own, there, top):
     """Where what belongs to a cell goes when that one goes there."""
     if cell == own:
         return there

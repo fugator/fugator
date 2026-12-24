@@ -195,7 +195,7 @@ def of_cell(cell, side):
     return (name[1] if isinstance(name, tuple) and name[0] == ENTRY else place), None
 
 
-def in_gpu_body(place, side):
+def within_gpu_body(place, side):
     """Does this place, of the text or of the run, lie in an element of a pool on the GPU?"""
     loops = [written(place[:i]) for i, step in enumerate(place) if isinstance(step, tuple)] or loops_around(written(place), side)
     return any('gpu-pool' in known(n, kinds_in(n, side.facts), side.facts) for n in map(side.nodes.get, loops))
@@ -211,7 +211,7 @@ def on_gpu(cell, state, side):
     pool?"""
     own = of_cell(cell, side)
     value = state.get(own)
-    return (isinstance(value, Raster) or isinstance(value, Pool) and value.gpu or in_gpu_body(own[0], side)
+    return (isinstance(value, Raster) or isinstance(value, Pool) and value.gpu or within_gpu_body(own[0], side)
             or own[1] is None and built_in(side.nodes[site(own)], side.facts) == 'readback')
 
 
@@ -235,7 +235,7 @@ def fleeting(side, island):
     names = {p.place: p.target.binding for p in side.facts.notes.get('prevs', []) if p.target and p.target.binding}
     cells = [(cell_place(names[p], side.facts), names[p].name) if p in names else (p, None) for p in state_places(side.facts)]
     there = [(p, cell) for p, cell in zip(state_places(side.facts), cells) if p in side.nodes and head_of(side.nodes[p]) != 'xfade'
-             and (gives_gpu(side.nodes[p], side) or in_gpu_body(p, side) or built_in(side.nodes[p], side.facts) == 'readback')]
+             and (gives_gpu(side.nodes[p], side) or within_gpu_body(p, side) or built_in(side.nodes[p], side.facts) == 'readback')]
     kept = {place for place, calls in read_back(side, island)} if there else ()
     return [p for p, cell in there if expression_of(cell, side)[0] not in kept]
 

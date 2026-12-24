@@ -70,10 +70,10 @@ Das gilt auch für ein Bild mit einem Weg in die Logik ([[SWAP-59]]), aber dort 
 ## Modell
 
 ```python
-def fits(here, there, state, p):
+def fits_there(here, there, state, p):
     """Does a cell on the GPU have the same type in B, and stay there (SWAP-65)? Where a hole leaves the type open or the definition
     of a type in it changes, E17 decides (box shapes)."""
-    if comes_back(here, there, state.get(here), p):
+    if leaves_gpu(here, there, state.get(here), p):
         return False
     ta, tb = cell_type(here, p.a), cell_type(there, p.b)
     if None in (ta, tb) or ta == tb or ANY.name in ta or ANY.name in tb:

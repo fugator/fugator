@@ -675,7 +675,7 @@ def takes_over(cell, there, top, state):
         return True
     own = of_cell(cell, top.a)
     whole = there if cell == own else follows(own, top)
-    return bool(whole) and fits(own, whole, state, top)
+    return bool(whole) and fits_there(own, whole, state, top)
 
 
 def follows(cell, top):

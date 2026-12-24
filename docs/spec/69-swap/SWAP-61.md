@@ -96,19 +96,19 @@ Wo nicht feststeht, ob ein geändertes Literal Struktur ist, steht auch der Hash
 ## Modell
 
 ```python
-OWN = '(own)'                         # stands for the name of a cell in its own expression; no name in Fuga looks like it
+OWN_NAME = '(own)'                    # stands for the name of a cell in its own expression; no name in Fuga looks like it
 
 
-def content(x, side, top):
+def content_seen(x, side, top):
     """The expression of a cell as its hash sees it: a form with a gap for each literal and for its own name, and the literals."""
     calls, place, name, node = x
     uses = {u.path for u in side.facts.uses if name and u.binding and (cell_place(u.binding, side.facts), u.binding.name) == (place, name)}
-    return parted(named_as(top.reads(side)(node, tuple(k for at in calls for k in at + (AT,))), lambda path: OWN if path in uses else None))
+    return parted(named_as(top.reads(side)(node, tuple(k for at in calls for k in at + (AT,))), lambda path: OWN_NAME if path in uses else None))
 
 
 def same_content(x, y, side, top):
     """Have a cell of A and one of this version the same content: the same but for literals that only give a value (SWAP-24)?"""
-    (form, xs), (other, ys) = content(x, top.a, top), content(y, side, top)
+    (form, xs), (other, ys) = content_seen(x, top.a, top), content_seen(y, side, top)
     if (x[2] is None) != (y[2] is None) or form != other:
         return False
     pairs = [(m, n) for m, n in zip(xs, ys) if m.text != n.text]
