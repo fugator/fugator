@@ -84,6 +84,8 @@ pub(super) struct Version<'v> {
     pub(super) origins: Origins<'v>,
     /// Of each node, whether a literal there is of structure; only where it matters.
     pub(super) sure: OnceCell<Vec<Sure>>,
+    /// An `is` is the `match` that it stands for (LIB-56).
+    pub(super) is_as_a_match: bool,
 }
 
 impl<'v> Version<'v> {
@@ -113,6 +115,7 @@ impl<'v> Version<'v> {
     fn head(&self, node: usize) -> Option<&'v str> {
         match &self.side.scoped.roles[node] {
             Role::Pulse { .. } => Some("pulse-every"),
+            Role::Is { .. } if self.is_as_a_match => Some("match"),
             _ if self.side.is_an_every(node) => Some("every-when"),
             _ => self.side.tree.head(node),
         }
