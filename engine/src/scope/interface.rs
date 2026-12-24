@@ -645,8 +645,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 });
                 // Such a type is a type variable to the model, as in [`Self::derive`].
                 let is_small = |held: &&Declared| {
-                    matches!(held.innermost(), Declared::Named(of)
-                    if self.out.types[*of].begins_small())
+                    held.innermost().into_iter().any(|held| {
+                        matches!(held, Declared::Named(of) if self.out.types[*of].begins_small())
+                    })
                 };
                 let is_unsure = others.iter().any(is_small);
                 let (rasters, others) = (rasters.is_empty(), others.is_empty());
@@ -747,7 +748,7 @@ impl Scoped {
     }
 
     /// Whether the values of a type have what this interface of the library asks for: of themselves (IFACE-01,
-    /// IFACE-21, IFACE-25, FADE-19, LIB-35, LIB-40, DATA-38), by a `derive`, or by an instance. A hole has it, and
+    /// IFACE-21, IFACE-25, FADE-19, LIB-35, LIB-40, DATA-07, DATA-38), by a `derive`, or by an instance. A hole has it, and
     /// so may what a form that is no `derive` names (FIND-15).
     pub(crate) fn has(&self, common: Common, of: &Declared) -> bool {
         let interface = &self.interfaces[self.common(common)];
@@ -764,6 +765,9 @@ impl Scoped {
             (_, Declared::Named(of)) => interface.derived.contains_key(of),
             // An `Option` is an enum that holds it (LIB-44).
             (Common::Eq, Declared::List(of) | Declared::Option(of)) => self.has(common, of),
+            // Its keys always do.
+            (Common::Eq, Declared::Map(of)) => self.has(common, &of[1]),
+            (_, Declared::Pair(of)) => of.iter().all(|part| self.has(common, part)),
             (Common::Eq, Declared::Id) => true,
             // Whoever asks looks for them, too ([`Self::holds_a_drawing`]).
             (Common::Eq, Declared::Geometry(..)) => true,
@@ -793,8 +797,11 @@ impl Scoped {
     pub(crate) fn holds_a_drawing(&self, of: &Declared) -> bool {
         let (mut todo, mut met) = (vec![of], HashSet::new());
         while let Some(of) = todo.pop() {
-            match of.innermost() {
+            match of {
                 Declared::Geometry(..) => return true,
+                Declared::List(_) | Declared::Option(_) | Declared::Pair(_) | Declared::Map(_) => {
+                    todo.extend(of.args());
+                }
                 Declared::Named(of) if self.types[*of].is_an_enum() && met.insert(*of) => {
                     todo.extend(self.types[*of].held());
                 }
@@ -821,6 +828,10 @@ impl Scoped {
             Declared::Events(of) => format!("(Events {})", self.written(of)),
             Declared::Raster(raster, of) => format!("({} {})", raster.name(), self.written(of)),
             Declared::Geometry(kind, of) => format!("({} {})", kind.name(), self.written(of)),
+            Declared::Pair(of) => {
+                format!("(Pair {} {})", self.written(&of[0]), self.written(&of[1]))
+            }
+            Declared::Map(of) => format!("(Map {} {})", self.written(&of[0]), self.written(&of[1])),
             Declared::Vector(of) => of.name().to_string(),
             Declared::Function(parts) => {
                 let params: Vec<String> = parts.0.iter().map(|of| self.written(of)).collect();
@@ -839,47 +850,46 @@ impl Declared {
     pub(crate) fn holds(&self, variable: usize) -> bool {
         match self {
             Declared::Variable(v) => *v == variable,
-            Declared::List(of)
-            | Declared::Option(of)
-            | Declared::Events(of)
-            | Declared::Raster(_, of)
-            | Declared::Geometry(_, of) => of.holds(variable),
             Declared::Function(parts) => {
                 let mut parts = parts.0.iter().chain([&parts.1]);
                 parts.any(|part| part.holds(variable))
             }
-            _ => false,
+            _ => self.args().iter().any(|part| part.holds(variable)),
         }
     }
 
-    /// What lies in a list or an `Option` of others in the end; of another type, itself.
-    pub(crate) fn innermost(&self) -> &Declared {
-        let mut at = self;
-        while let Declared::List(of) | Declared::Option(of) = at {
-            at = of;
+    /// What lies in the end in a list, an `Option` or a pair, and as a value in a map; of another type, itself.
+    pub(crate) fn innermost(&self) -> Vec<&Declared> {
+        let (mut innermost, mut todo) = (Vec::new(), vec![self]);
+        while let Some(of) = todo.pop() {
+            match of {
+                Declared::List(of) | Declared::Option(of) => todo.push(of),
+                Declared::Pair(of) => todo.extend(of.iter()),
+                Declared::Map(of) => todo.push(&of[1]),
+                other => innermost.push(other),
+            }
         }
-        at
+        innermost
+    }
+
+    /// The records and enums of the program that it names.
+    pub(crate) fn named(&self) -> Vec<usize> {
+        match self {
+            Declared::Named(of) => vec![*of],
+            _ => self.args().iter().flat_map(Declared::named).collect(),
+        }
     }
 
     /// The type with this one for a type variable.
     pub(super) fn with(&self, variable: usize, of: &Declared) -> Declared {
         match self {
             Declared::Variable(v) if *v == variable => of.clone(),
-            Declared::List(element) => Declared::List(Rc::new(element.with(variable, of))),
-            Declared::Option(value) => Declared::Option(Rc::new(value.with(variable, of))),
-            Declared::Events(element) => Declared::Events(Rc::new(element.with(variable, of))),
-            Declared::Raster(raster, texel) => {
-                Declared::Raster(*raster, Rc::new(texel.with(variable, of)))
-            }
-            Declared::Geometry(kind, vertex) => {
-                Declared::Geometry(*kind, Rc::new(vertex.with(variable, of)))
-            }
             Declared::Function(parts) => {
                 let params = parts.0.iter().map(|part| part.with(variable, of));
                 let result = parts.1.with(variable, of);
                 Declared::Function(Rc::new((params.collect(), result)))
             }
-            plain => plain.clone(),
+            other => other.with_args(|part| part.with(variable, of)),
         }
     }
 }

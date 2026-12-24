@@ -43,6 +43,10 @@ pub(super) enum Name {
     Pool,
     /// What is in a `Some` (LIB-44).
     Option,
+    /// A pair of values of two types (DATA-01).
+    Pair,
+    /// From keys of a type to values of one (DATA-08).
+    Map,
     /// The events of a port (PORT-05).
     Events,
     /// An element of what `retain` gives (FADE-42): the type of its value.
@@ -741,6 +745,8 @@ impl Types {
             Name::Rigid(of) => Declared::Variable(of),
             Name::List => Declared::List(Rc::new(part(0)?)),
             Name::Option => Declared::Option(Rc::new(part(0)?)),
+            Name::Pair => Declared::Pair(Rc::new([part(0)?, part(1)?])),
+            Name::Map => Declared::Map(Rc::new([part(0)?, part(1)?])),
             Name::Raster(of) => Declared::Raster(of, Rc::new(part(0)?)),
             Name::Geometry(of) => Declared::Geometry(of, Rc::new(part(0)?)),
             Name::Camera => Declared::Camera,

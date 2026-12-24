@@ -260,9 +260,8 @@ impl Checker<'_, '_> {
                 Role::Body { body, .. } if self.tree.head(id) == Some("let") => {
                     todo.extend(body.last())
                 }
-                Role::List(_) | Role::Empty(_) if self.tree.head(id).is_none() => {
-                    shown.literals.push(id);
-                }
+                // In a `[…]` or a `{…}` nobody sees a size.
+                _ if matches!(self.tree.bracket(id), Some("[" | "{")) => shown.literals.push(id),
                 _ => shown.is_unseen = true,
             }
         }

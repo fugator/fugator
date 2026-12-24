@@ -157,6 +157,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.children(node, items, context);
     }
 
+    /// `{k v …}` (DATA-09). Where a key has no value, nobody knows to what an expression belongs (DATA-10).
+    pub(super) fn map(&mut self, node: usize, items: &[usize], context: Context) {
+        if !items.len().is_multiple_of(2) {
+            return self.broken(node, "E-FORM-03", items, context);
+        }
+        self.out.roles[node] = Role::Map(items.to_vec());
+        self.children(node, items, context);
+    }
+
     /// A call of `list`, `pool` or an operation over collections.
     pub(super) fn operation(
         &mut self,

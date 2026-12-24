@@ -71,13 +71,18 @@ impl Checker<'_, '_> {
         is_one
     }
 
-    /// Whether it is a list or an `Option`, also one of others, that holds values of such a type.
-    fn is_a_list_of_such(&self, mut of: Type) -> bool {
-        while let Some(Name::List | Name::Option) = self.types.name(of) {
-            of = self.types.args(of)[0];
+    /// Whether it is a list or an `Option`, also one of others, a pair or a map that holds values of such a type.
+    fn is_a_list_of_such(&self, of: Type) -> bool {
+        let mut todo = vec![of];
+        while let Some(of) = todo.pop() {
+            match self.types.name(of) {
+                Some(Name::List | Name::Option | Name::Pair) => todo.extend(self.types.args(of)),
+                Some(Name::Map) => todo.push(self.types.args(of)[1]),
+                Some(Name::Defined(of)) if self.scoped.types[of].begins_small() => return true,
+                _ => {}
+            }
         }
-        matches!(self.types.name(of), Some(Name::Defined(of))
-            if self.scoped.types[of].begins_small())
+        false
     }
 
     fn has_inside(&mut self, interface: Common, of: Type) -> bool {
@@ -96,12 +101,19 @@ impl Checker<'_, '_> {
         }
         let written = self.types.written(of);
         match (name, written) {
-            // DATA-38, and of an enum that holds one value (LIB-44).
-            (Some(Name::List | Name::Option), written) if interface == Common::Eq => {
+            // DATA-38, and of an enum that holds one value (LIB-44); a pair has what both of its parts have
+            // (DATA-07).
+            (Some(name @ (Name::List | Name::Option | Name::Map | Name::Pair)), written)
+                if interface == Common::Eq || name == Name::Pair =>
+            {
                 let named =
                     written.map_or(interface.name().to_string(), |of| self.scoped.written(&of));
+                let parts = match name {
+                    Name::Map => self.types.args(of)[1..].to_vec(),
+                    _ => self.types.args(of).to_vec(),
+                };
                 self.scoped.is_maybe_given(interface.name(), &named)
-                    || self.has_inside(interface, self.types.args(of)[0])
+                    || self.each_has(interface, &parts)
             }
             // Whether two curves or two meshes compare, only the library says.
             (Some(Name::Geometry(_)), _) if interface == Common::Eq => {
@@ -128,6 +140,12 @@ impl Checker<'_, '_> {
             }
             _ => false,
         }
+    }
+
+    fn each_has(&mut self, interface: Common, parts: &[Type]) -> bool {
+        // Each is asked, as each may be a variable whose definition lacks the interface.
+        let has_it: Vec<bool> = (parts.iter().map(|&of| self.has_inside(interface, of))).collect();
+        has_it.into_iter().all(|has_it| has_it)
     }
 
     /// The definition lacks an interface in its `:where` (IFACE-03); one that is not written as such has

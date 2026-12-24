@@ -3,6 +3,7 @@
 use super::types::{ANY, Left, Name, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
+use crate::column::FIELDS_OF_A_PAIR;
 use crate::leaf;
 use crate::library::Vector;
 
@@ -101,6 +102,11 @@ impl<'a> Checker<'_, 'a> {
                 _ => None,
             },
             Some(Name::Defined(of)) => self.field_of_a_record(of, field),
+            // DATA-03.
+            Some(Name::Pair) => {
+                let mut parts = FIELDS_OF_A_PAIR.iter().zip(self.types.args(of));
+                parts.find(|&(name, _)| *name == field).map(|(_, &of)| of)
+            }
             Some(Name::Place(over)) => self.field_of_a_place(over, field),
             Some(Name::Camera) => self.field_of_a_camera(field),
             Some(Name::StrokePoint) => self.field_of_a_stroke_point(field),

@@ -29,6 +29,31 @@ impl Checker<'_, '_> {
         self.types.list(element)
     }
 
+    /// `{k v …}` (DATA-09): its keys have one type, which is that of a key (DATA-08), and its values have one, which
+    /// is no function (FN-27).
+    pub(super) fn map_of(&mut self, id: usize, items: &[usize]) -> Type {
+        let line = self.line(id);
+        let [keys, values] = [0, 1].map(|side| {
+            let one = match items {
+                [] => self.types.left(line, Left::Empty),
+                _ => self.types.var(line),
+            };
+            for &item in items.iter().skip(side).step_by(2) {
+                let got = self.typ(item);
+                if self.expect(one, got, item, MISFIT) && side == 1 {
+                    self.soon(Later::Held {
+                        got,
+                        node: item,
+                        element: Some(one),
+                    });
+                }
+            }
+            one
+        });
+        self.soon(Later::Key { of: keys, node: id });
+        self.types.made(Name::Map, &[keys, values])
+    }
+
     /// What is an element, or held in a cell, is no function and holds none (FN-27): `E-FUNKTION-02`. The
     /// collection around an element with this finding has elements of any type, so that nothing outside of
     /// it finds the function again.

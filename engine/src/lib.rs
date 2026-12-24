@@ -220,6 +220,10 @@ pub enum Value {
     Keyword(String),
     /// The elements of a list in their order (COLL-05).
     List(Vec<Value>),
+    /// The two parts of a pair (DATA-02).
+    Pair(Box<[Value; 2]>),
+    /// The entries of a map in their order, each a key with its value (DATA-14).
+    Map(Vec<(Value, Value)>),
     /// A pool.
     Pool {
         /// Its places, each with its value or empty (COLL-14).

@@ -1,4 +1,5 @@
-//! What the cases of `Option` and `or-else` give (`73-library`).
+//! What the names of the library give that take values of any type: the cases of `Option` and `or-else`
+//! (`73-library`); the rest stands in `lists.rs` and `maps.rs`.
 
 use super::Walk;
 use super::cells::Key;
@@ -24,6 +25,7 @@ impl Walk<'_, '_, '_> {
                 self.more_elements(column.data.entries(false))?;
                 Ok(column)
             }
+            _ if of.is_of_pairs() => self.compute_of_pairs(at, of, args, active),
             _ => self.compute_over_lists(at, of, args, active),
         }
     }

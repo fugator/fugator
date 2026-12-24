@@ -201,6 +201,13 @@ fn shown(value: &Option<Value>) -> String {
             let payload: String = payload.iter().map(|v| format!(" {}", one(v))).collect();
             format!("({name}{payload})")
         }
+        Some(Value::Pair(parts)) => format!("(pair {} {})", one(&parts[0]), one(&parts[1])),
+        Some(Value::Map(entries)) => {
+            let entries = entries
+                .iter()
+                .map(|(k, v)| format!("{} {}", one(k), one(v)));
+            format!("{{{}}}", entries.collect::<Vec<_>>().join(" "))
+        }
         Some(Value::List(values)) => in_a_row(values.iter().map(one).collect()),
         Some(Value::Pool { places, on_the_gpu }) => {
             let of = if *on_the_gpu { "gpu" } else { "" };
@@ -421,6 +428,35 @@ fn others(value: &Option<Value>) -> Vec<String> {
             // As a record with a name, and without its brackets.
             others.push(format!("(Layers {}", &whole(&names, &texts)[1..]));
             others.push(texts.join(" "));
+            others
+        }
+        Some(Value::Pair(parts)) => {
+            let whole = |texts: &[String]| format!("(pair {})", texts.join(" "));
+            let [a, b] = parts.each_ref().map(one);
+            let mut others = with_another_part(&parts[..], whole);
+            others.push(whole(&[b.clone(), a.clone()]));
+            others.push(whole(std::slice::from_ref(&a)));
+            // As a list, as a vector, and as an entry of a map.
+            others.push(in_a_row(vec![a.clone(), b.clone()]));
+            others.push(format!("({a} {b})"));
+            others.push(format!("{{{a} {b}}}"));
+            others
+        }
+        Some(Value::Map(entries)) => {
+            let whole = |texts: &[String]| format!("{{{}}}", texts.join(" "));
+            let parts = entries.iter().flat_map(|(k, v)| [k.clone(), v.clone()]);
+            let parts: Vec<Value> = parts.collect();
+            let texts: Vec<String> = parts.iter().map(one).collect();
+            let mut others = with_another_part(&parts, whole);
+            // The entries stand in the order in which their keys came first (DATA-14).
+            let turned: Vec<String> = texts.chunks(2).rev().flatten().cloned().collect();
+            others.push(whole(&turned));
+            others.push(whole(&texts[2.min(texts.len())..]));
+            others.push(whole(
+                &[&texts[..], &["0".to_string(), "0".to_string()]].concat(),
+            ));
+            others.push(in_a_row(texts.clone()));
+            others.push(texts.join(" ") + ".");
             others
         }
         Some(Value::Curve(vertices)) => with_other_vertices(vertices, "curve", "mesh"),
