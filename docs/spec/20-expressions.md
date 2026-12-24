@@ -189,6 +189,7 @@ def scan(node, scope, owner, facts):
             literal_finite(node, facts)
     elif is_blank(node):
         leave_open(facts, 'holes', f'_ in Zeile {node.line}')
+        facts.notes.setdefault('under-unknown', []).extend(in_sight(scope))    # an expression there may fix the type of each of them (TYPE-48)
     elif begins_with_digit(node) or begins_with_other_digit(node) or begins_with_other_minus(node):
         leaf_no_number(node, facts)
     elif isinstance(node, Seq) and node.open in BRACKETS:
@@ -238,6 +239,13 @@ def resolve(atom, scope, owner, in_prev=False):
         if found is not None:
             return Use(name, atom.line, found[0], found[1], in_prev, owner, atom.path)
     return Use(name, atom.line, None, 'ready', in_prev, owner, atom.path)
+
+
+def in_sight(scope):
+    """The bindings an expression in this scope can use, with a prev also one that comes later in the same form."""
+    names = [b.name for frame in scope for b in frame.bindings]
+    found = [next(filter(None, (lookup(name, scope, True) for lookup in LOOKUPS)), None) for name in dict.fromkeys(names)]
+    return [f[0] for f in found if f is not None and f[0] is not None]
 
 
 def gather(trees):

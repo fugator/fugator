@@ -44,6 +44,7 @@ class Con:
 
 INT, FLOAT, BOOL, STRING, KEYWORD, UNIT_TYPE, ID = (Con(n) for n in ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id'))
 ANY = Con('?')                # a hole, or what only the library knows: it fits every type and fixes none
+NUMBER = Con('Number')        # what an earlier round found of a start value: an Int or a Float, and beside a hole nothing says which (typing)
 ADDED = [INT, FLOAT, ANY]     # what may stand for a type that is added; 73-library adds its own
 WAITS = 'waits'               # what comes of a type that is not known yet, such as its element: where nothing fixes that one, it alone is E-TYP-01
 LEFT_OPEN = ('empty', 'call', 'parameter')    # at which of them E-TYP-01 stands, the first kind first (TYPE-29)
@@ -248,6 +249,7 @@ class Typing:
     sides: list = field(default_factory=list)               # (node, text, code) for each place where a (GpuValue T) met a T (expect); what is wrong with it, chapter 66 says
     unplaced: list = field(default_factory=list)            # the expressions whose place expects nothing (each_alone, miscalled)
     unseen: list = field(default_factory=list)              # the bindings with a use that is like a hole (of_name)
+    holes: list = field(default_factory=list)               # the type of each hole and of what is like one (hole)
 
     def binding(self, place, index):
         if not self.bound:
@@ -259,6 +261,12 @@ class Typing:
         if left:
             self.vars.append(v)
         return v
+
+    def hole(self, node):
+        """The type of a hole, or of what is like one: one type nothing has fixed. The other places fix it as they do
+        any, and what is wrong with every type is a finding (TYPE-48); what is still open then, an expression there may fix (settle)."""
+        self.holes.append(self.var(node.line))
+        return self.holes[-1]
 
     def report(self, code, line, text):
         self.found.setdefault((code, line), Finding(code, line, text))    # one per code and line (TYPE-21)
@@ -479,7 +487,9 @@ def type_of(node, t):
     if node.path in t.given:
         return t.given[node.path]
     parts = t.facts.notes.get('apart', {}).get(node.path)
-    got = t.types[node.path] = typed(node, t) if parts is None else each_alone(parts, t)
+    if parts is not None:
+        each_alone(parts, t)
+    got = t.types[node.path] = typed(node, t) if parts is None else t.hole(node)
     return got
 
 
@@ -504,7 +514,7 @@ def typed(node, t):
         return of_call(node, t)
     if isinstance(node, Seq) and node.open in BRACKETS and node.open in TYPERS:
         return TYPERS[node.open](node, t)
-    return ANY                                            # a hole, or what stops the checker already (scan)
+    return t.hole(node)                                   # also of what stops the checker already (scan)
 
 
 def of_name(node, t):
@@ -517,10 +527,10 @@ def of_name(node, t):
         return fields_of(node, GIVEN[use.name], t)
     if use.binding is None:
         leave_open(t.facts, 'library', f'Name {use.name} in Zeile {node.line}')    # F4: in every branch
-        return ANY
+        return t.hole(node)
     if like_a_hole(use, t):
         t.unseen.append(use.binding)
-        return ANY                # reported as E-NAME-01, as a circle or as E-NAME-02; its type says nothing more (TYPE-23)
+        return t.hole(node)       # reported as E-NAME-01, as a circle or as E-NAME-02; its type says nothing more (TYPE-23)
     if use.binding in t.own and resolved(t.own[use.binding]) == ANY:
         t.wanted.setdefault(use.binding, [])             # the name is used (unused)
         return fields_of(node, resolved(t.own[use.binding]), t)    # depends on a hole or on what only the library knows (TYPE-07)
@@ -589,7 +599,7 @@ def of_call(node, t):
     if head is None:                                      # a form, an operation of a later chapter, or a stop of scan
         if text in TYPERS and text in SCANNERS:
             return TYPERS[text](node, t)
-        return ANY
+        return t.hole(node)
     if head.binding in t.callers and not like_a_hole(head, t):
         return t.callers[head.binding](node, t)
     args = [type_of(a, t) for a in node.items[1:]]
@@ -625,6 +635,15 @@ def takes(count, n):
 ALWAYS = {'not': BOOL, '=': BOOL, '<': BOOL, 'mod': INT}    # head -> the type of its calls, whatever their arguments are (chapter 73 adds the library's)
 
 
+def any_of(args, t):
+    """Has one of these arguments, now that it is known, any type? Then the checker checks no further, and what that one
+    turns out to be may fix the others (settle)."""
+    unknown = any(seen(a, t) == ANY for a in args)
+    if unknown:
+        t.holes += args
+    return unknown
+
+
 def always(head, args, t):
     """The type of a call with a finding (TYPE-30): what the rule of its name says whatever the arguments are, else any;
     any too beside a hole or what only the library knows (TYPE-07)."""
@@ -646,7 +665,7 @@ def of_texels(head, node, args, t):
         return always(head, args, t)
     if head in ('not', 'mod'):
         return each_of(ALWAYS[head], args, node, t)
-    if any(seen(a, t) == ANY for a in args):           # depends on a hole or on what only the library knows (TYPE-07)
+    if any_of(args, t):
         return ANY
     if head in OPERATOR_TYPES:
         return OPERATOR_TYPES[head](head, node, args, t)      # + - * / the library types (chapter 73)
@@ -884,8 +903,9 @@ def settle(t):
     for check in t.at_end:
         check()
         waiting(t)
-    under = [t.own.get(b, ANY) for b in t.facts.notes.get('under-unknown', []) + t.unseen]
+    under = beside([t.own.get(b, ANY) for b in t.facts.notes.get('under-unknown', []) + t.unseen] + t.holes, t)
     alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
+    numbers = {node.path: NUMBER for node, own, cell, written in t.cells if resolved(own) in open_numbers(under)}
     either_number(under + alone, t)
     t.give_up(*under, *alone)                             # what the checker does not know there may fix them (FIND-04, FIND-13)
     unused(t)
@@ -898,7 +918,7 @@ def settle(t):
             literal_finite(node, t.facts)
         if resolved(v) == INT and not INT_MIN <= integer(node.text) <= INT_MAX:
             t.report('E-TYP-09', node.line, f'das Literal {node.text} ist ein Int außerhalb von -2147483648 bis 2147483647')    # NUM-12, NUM-19
-    t.next = t.starts | {node.path: whole(own, t) for node, own, cell, written in t.cells if settled(seen(own, t))}
+    t.next = t.starts | numbers | {node.path: whole(own, t) for node, own, cell, written in t.cells if settled(seen(own, t))}
     for node, own, cell, written in t.cells:
         if open_vars(seen(own, t)):                       # the start value has no whole type, and E-TYP-01 stands where it is open
             if not fits(own, written, t.trail):
@@ -907,6 +927,20 @@ def settle(t):
         t.give_up(cell)
     for path, typ in t.types.items():
         still_open(path, typ, t)
+
+
+def beside(types, t):
+    """These types, and with them those of each call that still waits for one of them: what fixes the one may fix the others."""
+    found, more = [], types
+    while more:
+        found, there = found + more, {id(v) for typ in found + more for v in open_vars(typ)}
+        more = [typ for key in ('waits', 'own-waits') for args, out in t.facts.notes.get(key, []) if any(id(v) in there for a in (*args, out) for v in open_vars(a))
+                for typ in (*args, out) if any(id(v) not in there for v in open_vars(typ))]
+    return found
+
+
+def open_numbers(types):
+    return [v for typ in types for v in open_vars(typ) if v.number]
 
 
 def numbers_are_int(types, t):
@@ -940,7 +974,7 @@ def one_value(t):
 def either_number(types, t):
     """What the checker does not know there may make an Int or a Float of a number in these types: what is wrong with
     both is wrong whatever it is (FIND-02)."""
-    numbers, start, wrong = [v for typ in types for v in open_vars(typ) if v.number], len(t.trail), []
+    numbers, start, wrong = open_numbers(types), len(t.trail), []
     for number in (INT, FLOAT) if numbers else ():
         for v in numbers:
             unify(v, number, t.trail)
@@ -1371,20 +1405,23 @@ def type_prev(node, t):
         if lies_in(b.place, start.path):
             meet(b, t)
     waiting(t)
+    free = [v for typ in beside(t.holes, t) for v in open_vars(typ)]
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
-        numbers_are_int([v for n, v in t.literals if lies_in(n.path, start.path)], t)     # as settle does (PREV-08)
+        numbers_are_int([v for n, v in t.literals if lies_in(n.path, start.path) and resolved(v) not in free], t)     # as settle does (PREV-08)
         for v in open_vars(own):
-            if not (has_function(own) or v.texel):        # whether it is a raster, settle says
+            if not (has_function(own) or v.texel or v in free):        # whether it is a raster, settle says
                 t.report('E-TYP-01', left_open(v, t), f'der Startwert {text_of(start)} hat keinen ganzen Typ')
-                unify(v, ANY, t.trail)
-    cell = seen(own, t) if closed(own, t) else t.starts.get(node.path) or t.var(node.line)
+                t.holes.append(v)
+    hole = any(v in free or v in t.holes for v in open_vars(own))    # an expression there says more of the start value (TYPE-48)
+    found = t.starts.get(node.path) or t.var(node.line)
+    cell = seen(own, t) if hole or closed(own, t) else t.var(node.line, number=True) if found == NUMBER else found
     if has_function(cell):
         t.report('E-FUNKTION-02', t.origin(start).line, f'{text_of(start)} gibt eine Funktion')
         t.give_up(seen(own, t), cell)
     written = type_of(target, t)
-    if not closed(own, t):
+    if not (hole or closed(own, t)):
         t.cells.append((node, own, cell, written))
-    if isinstance(cell, Var):
+    if isinstance(cell, Var) and not (hole or cell.number):
         return cell                                       # a type no round has found yet expects nothing (settle)
     if any(reads(t) for reads in READS_EVENTS):
         t.at_end.append(lambda: fits_cell(cell, written, target, t))

@@ -43,7 +43,7 @@ def library_types(head, node, t, least, most):
     if not right_number(args, least, most):
         t.miscalled(node, f'{head} mit {len(args)} Argumenten')
         return None
-    return None if any(seen(a, t) == ANY for a in args) else args
+    return None if any_of(args, t) else args
 
 
 def library_placed(head, node, t, least, most, wanted):
@@ -97,11 +97,6 @@ def library_calls(*heads):
     """Names of the library that the model reads like a call of an operator: it reads what stands under them."""
     for head in heads:
         SCANNERS[head] = scan_arguments
-
-
-def any_of(args, t):
-    """Has one of these arguments, now that it is known, any type? Then the checker checks no further."""
-    return any(seen(a, t) == ANY for a in args)
 
 
 def waiting_type(node, t, args, typed, takes=None, results=()):
@@ -221,7 +216,7 @@ def pair_type(head, a, b, node, t):
     is wrong whatever it becomes (waiting_type). A type of the program stands in the rows the program itself writes
     (84-own-signs)."""
     A, B = seen(a, t), seen(b, t)
-    if ANY in (A, B):
+    if any_of((a, b), t):
         return ANY
     own = own_type(head, (a, b), node, t)
     if own is not None:
