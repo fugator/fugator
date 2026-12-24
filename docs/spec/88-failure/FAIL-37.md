@@ -76,12 +76,55 @@ Zeigt der Text, dass sie gleich groß sind, auch durch Namen hindurch, gibt es k
   z)
 ```
 
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(defop gleich [(r (Texture Float))] -> (Texture Float) r)
+(let [r (fill (pixels 2 1) 1.0)
+      z (+ (prev z r) (gleich r))]
+  z)
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(let [r (fill (pixels 2 1) 1.0)
+      z (+ (prev z r) (match (Some 1) ((Some _) r) ((None) r)))]
+  z)
+```
+
 ```fuga finding=W-HINWEIS-30@4 value=2x1[2.0;2.0],2x1[3.0;3.0]
 (defop weiter [(r (Texture Float)) (n Int)] -> (Texture Float)
   (if (< n 1) r (weiter r (- n 1))))
 (let [r (fill (pixels 2 1) 1.0)
       z (+ (prev z r) (weiter r 1))]
   z)
+```
+
+Ein Zweig, der anders groß ist, genügt, und ebenso ein Raster, dessen Größe sich mit einer Zahl ändert: Die Zelle behält die Größe vom Anfang ([[RASTER-76]]).
+
+```fuga finding=W-HINWEIS-30@4 value=_,2x1[2.0;2.0]
+(let [t (+ (prev t 0) 1)
+      r (fill (pixels 2 1) 1.0)
+      s (fill (pixels 1 1) 1.0)
+      z (+ (prev z r) (if (< t 2) s r))]
+  z)
+```
+
+```fuga finding=W-HINWEIS-30@3 value=1x1[2.0],_
+(let [n (+ (prev n 0) 1)
+      a (fill (pixels n 1) 1.0)
+      z (+ (prev z a) a)]
+  z)
+```
+
+Auch in einem `fn` kann es an der Größe scheitern, und dann fehlt der Wert dem, der ihn aufruft:
+
+```fuga finding=W-HINWEIS-30@3
+(let [r (fill (pixels 2 1) 1.0)
+      z (fold r [1 2] (fn [a n]
+          (+ a (fill (pixels n 1) 1.0))))]
+  (prev z r))
+```
+
+```fuga finding=E-FUNKTION-02@1
+(fn [x] (+ (fill (pixels 1 1) 1.0) (fill (pixels x 1) 1.0)))
 ```
 
 Auch die Zelle eines `prev` ohne Namen behält ihren Wert, und auch aus einem Zweig eines `xfade` kommt keiner:
@@ -126,6 +169,61 @@ Rekursion ist kein Hinweis, obwohl sie an ihrer Grenze scheitern kann ([[PURE-59
 ```fuga clean value=() effects=3->p
 (defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
 (send (tief 3) -> p)
+```
+
+Woher der Wert fehlt, ist gleich: aus dem letzten Ausdruck eines Körpers, durch einen Namen, den ein `fn` von außen liest, oder durch eine Kette. Ein Ausdruck vor dem letzten fehlt niemandem ([[FAIL-04]]):
+
+```fuga finding=W-HINWEIS-30@3 value=0,2
+(let [y (do
+          (nothing)
+          (at! [1 2] 1))]
+  (prev y 0))
+```
+
+```fuga finding=W-HINWEIS-30@1 value=_
+(let [x (at! [1] 1)
+      z (+ (prev z 0)
+           (fold 0 [1 2] (fn [a y] (+ a x))))]
+  z)
+```
+
+```fuga clean value=0,5
+(let [y (do (when (at! [true] 1) (nothing)) 5)]
+  (prev y 0))
+```
+
+Auf oberster Ebene steht nichts darum herum:
+
+```fuga finding=W-HINWEIS-30@1 effects=2->p
+(send (at! [1 2] 1) -> p)
+```
+
+Wie die Hinweise nennen, was stehen bliebe:
+
+```pycon
+>>> for p in ('(output main (at! [(fill (pixels 1 1) 1.0)] 1))',
+...           '(defop malt [(h Float)] -> Unit (output main (fill (pixels 1 1) h)))\n(malt (at! [0.5] 1))',
+...           '(hold-when true (at! [1] 1) :init 0)',
+...           '(defisland a :tick 60 :out [(n Int :init (at! [1] 1))] (send 1 -> n))',
+...           '(let [z (|> (at! [[1]] 1) (for-each [x] (let [n (+ (prev n 0) x)] n)))] z)',
+...           '(sequence (wait (at! [1.0] 1)) (send 1 -> p))',
+...           '(sequence (stay (at! [1] 1) :for 1.0) (stay 0))',
+...           '(let [x (sequence (stay (at! [1] 1)))] (prev x 0))',
+...           '(sequence (when (at! [true] 1) (wait 1.0)) (send 1 -> p))',
+...           '(defenum W (A) (B))\n(let [y (xfade (A) :time (at! [1.0] 1) ((A) 1.0) ((B) 2.0))] (prev y 0.0))',
+...           '(defenum W (A) (B))\n(let [y (xfade (A) :time 1.0 ((A) (at! [1.0] 1)) ((B) 2.0))] (prev y 0.0))'):
+...     [f.text.partition('ohne neuen Wert: ')[2] for f in fails_unseen(gather(read(p)))]
+['der Ausgang main']
+['die Wirkung in malt']
+['die Zelle eines hold-when']
+['der Port n']
+['die Zelle n']
+['der Zustand von sequence in Zeile 1']
+[]
+['die Zelle x']
+['der Zustand von sequence in Zeile 1']
+['der Zustand von xfade in Zeile 2, die Zelle y']
+['die Zelle y']
 ```
 
 ## Modell

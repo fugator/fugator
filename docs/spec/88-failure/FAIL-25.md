@@ -46,6 +46,12 @@ Was darin steht, prüft `check` trotzdem ([[FIND-12]]):
 (try (if 1 2 3))
 ```
 
+```fuga finding=E-FORM-03@1,E-TYP-09@2,E-TYP-09@3
+(catch
+  (if 1 2 3)
+  (if 1 2 3))
+```
+
 ## Modell
 
 ```python
@@ -62,7 +68,5 @@ def scan_catch(node, scope, owner, facts):
 def scan_try(node, scope, owner, facts):
     if attempted(node) is None:
         facts.malformed.append((node.line, 'try ist nicht als (try ausdruck :else ersatz) oder (try ausdruck :hold start) geschrieben'))
-        return apart(node, node.items[1:], scope, owner, facts)
-    for item in node.items[1:]:
-        scan(item, scope, owner, facts)
+        apart(node, node.items[1:], scope, owner, facts)
 ```

@@ -51,6 +51,6 @@ def act(node, ago, env, run):
         return Past(ago, value)
     del run.effects[effects:]
     left_behind(node.path, run)
-    run.fresh[(node.path, BEFORE)] = True
+    run.fresh[(node.path, BEFORE)] = BEFORE
     return Stands(lacks[0])
 ```

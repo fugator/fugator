@@ -50,6 +50,15 @@ Ein Zahlliteral neben dem Loch bekommt seinen Typ weiter vom Gebrauch ([[TYPE-04
 (+ (prev 1 _) 0.5)
 ```
 
+Was nicht zum Rest eines Startwerts passt, in dem ein Loch steht, ist falsch, wo das `prev` es schreibt ([[PREV-12]]):
+
+```fuga finding=E-TYP-05@3 unfinished=4
+(let [x "a"]
+  (prev
+    x
+    [_ 1]))
+```
+
 Auch neben einem Loch kommt in eine Zelle keine Funktion ([[FN-29]]):
 
 ```fuga finding=E-FUNKTION-02@1,W-ZUSTAND-03@1 unfinished=1

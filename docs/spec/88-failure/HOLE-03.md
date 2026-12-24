@@ -32,3 +32,12 @@ Wie viele Argumente ein solcher Aufruf hat und welche Typen sie haben, prüft ni
 ```fuga finding=E-TYP-09@1 unfinished=1
 (_ (if 1 2 3))
 ```
+
+```fuga finding=E-NAME-01@2,E-NAME-01@3 unfinished=1
+(let [x (_
+          y
+          z)
+      y 1
+      z 2]
+  1)
+```

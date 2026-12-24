@@ -71,3 +71,10 @@ Ist der Wert da, geht er weiter:
       (do (wait 0.05) (send 1 -> p))
       (nothing))))
 ```
+
+Er kommt in dem Tick an, in dem der Wert da ist, und nicht davor: Die 25 ms zählen ab Tick 1 und enden in Tick 3 ([[STEP-10]]).
+
+```fuga clean effects=-,-,-,1->p,- unfinished=2
+(let [n (+ (prev n -1) 1)]
+  (sequence (when (< (if (= n 0) _ 1) 2) (wait 0.025)) (send 1 -> p)))
+```

@@ -36,7 +36,7 @@ def below_the_limit(inst, env, run):
     run = replace(run, calls=run.calls + (inst.path,))
     calls = calls_in_circle(run.calls, env) if len(run.calls) > DEPTH[0] else ()
     if len(calls) > DEPTH[0]:
-        raise Missing(NoValue('depth'), pure=calls[0])
+        raise Missing(NoValue('depth'), pure=min(calls, key=len))
     return run
 
 

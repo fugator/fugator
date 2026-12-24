@@ -91,7 +91,7 @@ TYPED.append(unfinished_kernels)
 def whole_kernel(call, run):
     """A call with such a GPU body has no value, whatever its other arguments are."""
     if run.types.get((KERNEL, written(call.path))):
-        raise Missing(NoValue('_', True))
+        raise Missing(HOLE)
 
 
 def as_one_kernel(original):

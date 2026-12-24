@@ -141,10 +141,21 @@ def run_by(node, facts):
     defop it names."""
     if is_call(node) and node.items[0].text == 'fn':
         return [node.path]
-    if built_in(node, facts) in ('let', 'do'):
-        return run_by(node.items[-1], facts)
-    e = bound_expression(node, facts) if is_name(node) else None
+    e = bound_expression(node, facts)
     return [d.path for use, d in operator_names(facts) if use.path == node.path] + ([] if e is None else run_by(e, facts))
+
+
+def defaults_run(call, defop):
+    """The parameters of the defop whose default this call computes, for it gives them nothing."""
+    return [p for word, p in param_parts(defop_parts(defop)[1])[1] if p.items[0].text not in dict(passed(call, defop))]
+
+
+def computed_at(use, facts):
+    """The parts of the defop or of the methods this name leads to that are computed where it is used: a call leaves out the
+    defaults of what it gives."""
+    call = next((call for call, head in facts.notes.get('calls', []) if head is use), None)
+    return [e.path for form in led_to(use, facts)
+            for e in ([form] if call is None or form.items[0].text != 'defop' else [*form.items[3:], *defaults_run(call, form)])]
 
 
 def failing(facts):
@@ -157,7 +168,7 @@ def failing(facts):
     while more:
         more = False
         for call in calls:
-            parts = [form.path for form in led_to(heads[call.path], facts)] if call.path in heads else []
+            parts = computed_at(heads[call.path], facts) if call.path in heads else []
             parts += [p for a in call.items[1:] for p in run_by(a, facts)]
             why = next((what for q, (n, what) in found.items() for p in parts if lies_in(q, p) and not caught(q, p, facts)), None)
             if call.path not in found and why is not None:
@@ -243,6 +254,8 @@ def way_on(q, facts, outward, into):
     b = let_binding(q, facts)
     if b is not None:
         return used_at(b, facts), [], []
+    if any(p.path == q[:-1] for defop, own in facts.notes.get('defops', []) for word, p in param_parts(defop_parts(defop)[1])[1]):
+        return [call.path for call, defop in operator_calls(facts) if outward and any(p.path == q[:-1] for p in defaults_run(call, defop))], [], []
     up = around(q, facts)
     k = next((k for k, e in enumerate(up.items) if e.path == q), 1)      # what a chain gives a for-each goes to its binders
     head, last = built_in(up, facts), q == up.items[-1].path
@@ -251,9 +264,9 @@ def way_on(q, facts, outward, into):
         return found
     if head in ASKING and k == 1:
         rest = [e.path for e in up.items[2:]]
-        bound = [b for b in facts.bindings if b.place == up.path or head != 'for-each' and b.place in rest] if into else []
+        bound = [b for b in facts.bindings if b.place == up.path or head in ('match', 'xfade') and b.place in rest] if into else []
         return [up.path] + [u for b in bound for u in used_at(b, facts)], [up.path], rest
-    if head in ('catch', 'defisland') or head in BODY_FROM and not last and (k >= BODY_FROM[head] or head == 'let'):
+    if head in ('catch', 'defisland') or head in BODY_FROM and not last:
         return [], [], []
     if head == 'prev':
         return [up.path] if k > 1 else [], [], []
@@ -263,8 +276,7 @@ def way_on(q, facts, outward, into):
         calls, elsewhere = goes_to(up, facts)
         return [c for c, args in calls] + [around(e, facts).path for e in elsewhere if outward and len(e) > 1], [], []
     if head == 'defop':
-        calls = [(call, passed(call, up)) for call, callee in operator_calls(facts) if callee is up]
-        return [c.path for c, args in calls if outward and last or k == 2 and len(args) < len(up.items[2].items)], [], []
+        return [call.path for call, callee in operator_calls(facts) if callee is up and outward and last], [], []
     if up.path in effect_places(facts):
         return [], [up.path], []
     call, parameter = parameter_given(q, facts)

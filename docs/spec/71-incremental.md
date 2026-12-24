@@ -141,7 +141,7 @@ class Report:
     def lacked(self, run):
         """An expression has no value in this tick: so say all around it, also where it is caught (INCR-25)."""
         for lacks in self.lacks:
-            lacks.append(True)
+            lacks.append(NoValue)
 
     def read(self, evaluate):
         """A form that reads what no name of the program holds: a port, a control, a Stored, the bit of a context; or a

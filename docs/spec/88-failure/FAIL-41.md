@@ -41,6 +41,20 @@ Wer eine Wirkung verhindern will, setzt die Bedingung um sie:
   t)
 ```
 
+Ebenso in jedem Zweig eines `if`:
+
+```fuga finding=W-HINWEIS-34@2 value=1,2,3
+(let [t (+ (prev t 0) 1)]
+  (if (< t 3) (raise "x") (nothing))
+  t)
+```
+
+```fuga finding=W-HINWEIS-34@2 value=1,2,3
+(let [t (+ (prev t 0) 1)]
+  (if (< t 3) (nothing) (raise "x"))
+  t)
+```
+
 ## Modell
 
 ```python

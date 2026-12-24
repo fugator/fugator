@@ -54,6 +54,21 @@ Ruft der Körper dagegen eine Funktion auf, die er bekommt, kann die scheitern:
 (sicher (fn [i] (at! [1 2] i)))
 ```
 
+Er sagt, was von beiden es ist:
+
+```pycon
+>>> [f.text for p in ('(try 3 :else 0)', '(catch 3)') for f in nothing_to_catch(gather(read(p)))]
+['in diesem try kann nichts scheitern', 'in diesem catch kann nichts scheitern']
+```
+
+Ein Vorgabewert zählt nur, wo der Aufruf ihn braucht ([[FAIL-34]]):
+
+```fuga finding=W-HINWEIS-31@3 value=[3|3]
+(defop f [:x (x Int :default (at! [1] 1)) :z (z Int :default 0)] -> Int (+ x z))
+[(try (f :z 3) :else 3)
+ (try (f :x 3) :else 0)]
+```
+
 ## Modell
 
 ```python
@@ -71,15 +86,15 @@ def may_lack(e, facts):
     lacking = [n.path for n in facts.notes.get('forms', []) if n.items[0].text == 'raise' or n.items[0].text.endswith('!')
                or any(text_of(a) == ':blend' and not is_keyword(b) for a, b in zip(n.items, n.items[1:]))]               # DRAW-96
     lacking += [n.path for n in facts.notes.get('holes', []) + loose_sizes(facts)] + [*facts.notes.get('missing-cases', {}), *facts.notes.get('apart', {})]
-    leads = [(u, form.path) for u in facts.uses for form in led_to(u, facts)]
+    leads = [(u, p) for u in facts.uses for p in computed_at(u, facts)]
     parts = [e.path]
     for p in parts:                                       # it grows
         here = lambda q: lies_in(q, p) and (p == e.path or not caught(q, p, facts))
-        if any(map(here, lacking)) or any(here(u.path) and lies_in(u.path, form) for u, form in leads):
+        if any(map(here, lacking)) or any(here(u.path) and lies_in(u.path, part) for u, part in leads):
             return True
         for u in facts.uses:
             if here(u.path) and u.binding is not None and not u.in_prev:
-                forms = [form for v, form in leads if v is u]
+                forms = [part for v, part in leads if v is u]
                 if bound_by_let(u.binding, facts):
                     forms = [u.binding.place + (1, 2 * u.binding.index + 1)]
                 elif not forms and any(u is c for c in facts.notes.get('called', [])) and u.binding.index is not None:

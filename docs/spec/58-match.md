@@ -341,7 +341,7 @@ def eval_match(node, env, run):
     for note in BRANCHING:
         note(node, None if k is None else node.items[2:][k], run)     # the branch is the pair of pattern and expression (ENTER-16)
     if k is None:                                         # the branch that is missing is a hole (MATCH-06)
-        raise Missing(NoValue('_', True))
+        raise Missing(HOLE)
     pattern, expression = branches[k]
     inner = Env(dict(env.values), dict(env.places))
     place = branch_place(node, k)

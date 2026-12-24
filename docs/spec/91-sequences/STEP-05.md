@@ -105,8 +105,8 @@ def go_match(node, ago, env, run):
             return end
         fitting = [(k, got) for k, (pattern, e) in enumerate(branches) if (got := matched(pattern, end.answer)) is not None]
         if not fitting:                                   # the branch is still missing (MATCH-07): it comes to the value again
-            run.fresh[(value.path, BEFORE)] = True
-            return Stands(NoValue('_', True))
+            run.fresh[(value.path, BEFORE)] = BEFORE
+            return Stands(HOLE)
         (k, got), ago = fitting[0], end.ago
     pattern, e = branches[k]
     for n, v in zip(pattern_names(pattern), got):

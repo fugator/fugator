@@ -40,6 +40,58 @@ Ohne `:exact` oder ohne Zelle gibt es keinen:
 (port licht n)
 ```
 
+In die Zelle geht er auch durch das Ergebnis eines Operators, durch einen Parameter und durch den Namen eines Musters oder eines `for-each`:
+
+```fuga finding=W-HINWEIS-32@2 value=0
+(defop lies [(i Int)] -> Int
+  (try (at! [1 2] i) :else 0))
+(defisland licht :tick 4 :replicate :exact :out [(n Int :init 0)]
+  (let [i (+ (prev i 0) 1)
+        s (+ (prev s 0) (lies i))]
+    (send s -> n)))
+(port licht n)
+```
+
+```fuga finding=W-HINWEIS-32@6 value=0
+(defop summe [(x Int)] -> Int
+  (let [s (+ (prev s 0) x)] s))
+(defisland licht :tick 4 :replicate :exact :out [(n Int :init 0)]
+  (let [i (+ (prev i 0) 1)]
+    (send (summe
+            (try (at! [1 2] i) :else 0)) -> n)))
+(port licht n)
+```
+
+```fuga finding=W-HINWEIS-32@4 value=0
+(defisland licht :tick 4 :replicate :exact :out [(n Int :init 0)]
+  (let [i (+ (prev i 0) 1)]
+    (send (match
+            (try (at! [(Some 1)] i) :else (None))
+            ((Some x) (let [s (+ (prev s 0) x)] s))
+            ((None) 0)) -> n)))
+(port licht n)
+```
+
+```fuga finding=W-HINWEIS-32@4 value=0
+(defisland licht :tick 4 :replicate :exact :out [(n Int :init 0)]
+  (let [i (+ (prev i 0) 1)]
+    (send (sum (for-each [x
+                          (try (at! [[1] [2]] i) :else [0]) :key x]
+                 (let [s (+ (prev s 0) x)] s))) -> n)))
+(port licht n)
+```
+
+Sagt der Ersatz nur, ob etwas läuft, geht er in keine Zelle:
+
+```fuga clean value=0
+(defisland licht :tick 4 :replicate :exact :out [(n Int :init 0)]
+  (let [i (+ (prev i 0) 1)]
+    (send (if (try (at! [true] i) :else false)
+            (let [s (+ (prev s 0) 1)] s)
+            0) -> n)))
+(port licht n)
+```
+
 ## Modell
 
 ```python

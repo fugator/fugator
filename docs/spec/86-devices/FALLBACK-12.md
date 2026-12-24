@@ -43,11 +43,18 @@ Eine Dauer steht hinter einem Schritt, ist größer als 0 und steht dort einmal:
 (Venue Foyer (Output wand :display 1 :fallback [:last-frame 2.0 3.0 :black]))
 ```
 
-Ohne Dauer ist ein Schritt richtig geschrieben:
+Mit einer kurzen Dauer und ohne eine ist ein Schritt richtig geschrieben:
 
 ```fuga clean value=1
-(Venue Foyer (Output wand :display 1 :fallback [:last-frame :black]))
+(Venue Foyer (Output wand :display 1 :fallback [:last-frame 0.5 (still "pause.png") :black]))
 1
+```
+
+Der Fehler nennt den Ausgang und was dort stehen darf:
+
+```pycon
+>>> [f.text for f in no_chain(gather(read('(Venue Foyer (Output wand :display 1 :fallback :black))')))]
+['das :fallback von wand ist keine Kette aus :last-frame, :black und (still …), je mit einer Dauer über 0 oder ohne']
 ```
 
 Ein Standbild nennt eine Datei, und ein Wert ist einer:

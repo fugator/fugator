@@ -125,7 +125,7 @@ def differs_with(types, again, first):
     lacks, before = [{(node.line, *rows) for node, rows in facts.notes.get('missing-cases', {}).values()} for facts in (again, first.facts)]
     return ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
             + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if resolved(v) != kinds[n.path]]
-            + [f'ein fehlender Fall in Zeile {case[0]}' for case in lacks ^ before]
+            + [f'ein fehlender Fall in Zeile {line}' for line, *cases in lacks ^ before]
             + [stop for stop in again.undetermined if stop not in first.facts.undetermined])
 
 

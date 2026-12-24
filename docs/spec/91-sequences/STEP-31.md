@@ -31,3 +31,18 @@ Ohne das Loch sendet er beides sofort:
 (let [n (+ (prev n -1) 1)]
   (sequence (send (if (< n 3) 5 4) -> p) (send 6 -> p)))
 ```
+
+Fehlt der Wert mitten in einer Handlung, wartet sie als Ganze; nichts von ihr geschieht vorher:
+
+```fuga clean effects=-,-,1->p;2->q;3->p,- unfinished=2
+(let [n (+ (prev n -1) 1)]
+  (sequence (do (send (if (< n 2) _ 1) -> p) (send 2 -> q)) (send 3 -> p)))
+```
+
+Solange er vor ihr steht, hält sie nichts. Ein Swap, der das Loch füllt, darf darin auch den Typ einer Zelle ändern:
+
+```fuga finding=W-HINWEIS-26@1,W-HINWEIS-26@3 effects=-,-,1.5->p,- unfinished=1
+(sequence (let [k (+ (prev k 0) 1)] (send (+ k _) -> p)))
+;; === swap 2
+(sequence (let [k (+ (prev k 0.5) 1.0)] (send k -> p)))
+```

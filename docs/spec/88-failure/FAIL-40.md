@@ -31,6 +31,36 @@ An einem Port, der einen Wert trägt, ist Halten genau das, was er ohnehin tut (
 (port a e)
 ```
 
+Auch durch einen Operator, einen Parameter und den Namen eines `for-each` geht er dorthin:
+
+```fuga finding=W-HINWEIS-33@2
+(defop lies [(i Int)] -> Int
+  (try (at! [1 2] i) :hold 0))
+(defisland a :tick 60 :out [(e (Events Int))]
+  (let [i (+ (prev i 0) 1)]
+    (send (lies i) -> e)))
+(port a e)
+```
+
+```fuga finding=W-HINWEIS-33@4
+(defisland a :tick 60 :out [(e (Events Int))]
+  (let [i (+ (prev i 0) 1)]
+    (for-each [x
+               (try (at! [[1] [2]] i) :hold (list Int))]
+      (send x -> e))))
+(port a e)
+```
+
+Sagt er nur, ob gesendet wird, geht nichts Altes hinaus:
+
+```fuga clean
+(defisland a :tick 60 :out [(e (Events Int))]
+  (let [i (+ (prev i 0) 1)]
+    (when (try (at! [true] i) :hold false)
+      (send i -> e))))
+(port a e)
+```
+
 ## Modell
 
 ```python

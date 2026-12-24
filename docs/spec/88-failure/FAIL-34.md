@@ -36,6 +36,25 @@ Bekommt ein Aufruf eine Funktion, die scheitern kann, kann er es auch. Der Opera
 [(2, 'f: zweimal, darin at! in Zeile 3')]
 ```
 
+In welcher Folge die Operatoren im Text stehen, ist gleich; ebenso, ob die Funktion einen Namen hat:
+
+```pycon
+>>> list(can_fail(gather(read('(defop a [] -> Int (b))\n(defop b [] -> Int (c))\n(defop c [] -> Int (raise "x"))\n(a)'))))
+[(1, 'a: b, darin c, darin raise in Zeile 3'), (2, 'b: c, darin raise in Zeile 3'), (3, 'c: raise in Zeile 3')]
+>>> p = '(defop zweimal [(g (Fn [Int] Int)) (x Int)] -> Int (g (g x)))\n(defop f [(xs (List Int))] -> Int\n  (let [g (fn [i] (at! xs i))] (zweimal g 0)))\n(f [1])'
+>>> list(can_fail(gather(read(p))))
+[(2, 'f: at! in Zeile 3')]
+```
+
+Ein Vorgabewert zählt zum Körper, wo der Aufruf ihn braucht, und sonst nicht:
+
+```fuga finding=W-HINWEIS-30@3 value=0,2,2
+(defop f [:x (x Int :default (at! [1 2] 1)) :z (z Int :default 0)] -> Int (+ x z))
+(let [a (f :x 3)
+      b (f :z 0)]
+  (prev b (prev a 0)))
+```
+
 ## Modell
 
 ```python

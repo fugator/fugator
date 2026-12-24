@@ -34,3 +34,11 @@ Auch die Zeit steht in ihm, wie in einem Zweig, der nicht läuft. Eine Uhr, die 
 (let [t (+ (prev t 0) 1) an (< 1 t)]
   (if an (blende (if (= t 2) (raise "x") t)) -1))
 ```
+
+Was in einem Aufruf hinter einem Argument ohne Wert steht, läuft trotzdem ([[FAIL-04]]); der Zähler rechts hat im dritten Tick schon 3:
+
+```fuga clean value=_,_,3
+(let [t (+ (prev t 0) 1)]
+  (+ (if (< t 3) (raise "x") 0)
+     (let [k (+ (prev k 0) 1)] k)))
+```

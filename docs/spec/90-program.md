@@ -125,6 +125,8 @@ Neben einem bekannten Typ hat das Loch den seinen ([[TYPE-34]]), im Zweig eines 
 [(1, '_, erwartet: (List Float)')]
 >>> unfinished_text('(sequence (stay _ :for 0.1) (stay true))')
 [(1, '_, erwartet: Bool')]
+>>> unfinished_text('(match (Some (Some 1)) ((None) 1))')
+[(1, 'einem match fehlt (Some _)')]
 ```
 
 Ebenso kein Befund ist, dass ein `defop` scheitern kann ([[FAIL-34]]); auch das zeigt `check` daneben, mit dem, woran es liegt:

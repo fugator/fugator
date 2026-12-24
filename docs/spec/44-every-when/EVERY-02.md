@@ -80,7 +80,7 @@ def eval_every_when(node, env, run):
     condition, body = every_when_parts(node)
     c = tried(evaluate, condition, env, run)
     if isinstance(c, NoValue):
-        waited(node, run, False, False)                  # the body does not run, and the time since its last run goes on (EVERY-07)
+        waited(node, run)                                # the body does not run, and the time since its last run goes on (EVERY-07)
         raise Missing(c)
     return run_slower(node, c, env, run)
 

@@ -746,6 +746,9 @@ class NoValue:
         return '_'
 
 
+HOLE = NoValue('_', True)     # what an expression a hole leaves without a value says (HOLE-01)
+
+
 class Missing(Exception):
     """An expression has no value in this tick; node is the expression it was last seen in, on its way out. pure is the place
     of an instance in which nothing holds state or has an effect (chapter 53)."""
@@ -826,7 +829,7 @@ def value_at(node, env, run):
     if leaf_written(node) is not None:
         return leaf_written(node)[1]
     if is_blank(node) or is_call(node) and is_blank(node.items[0]):    # never a value (HOLE-01, HOLE-03)
-        raise Missing(NoValue('_', True), None if is_blank(node) else node.items[0])
+        raise Missing(HOLE, None if is_blank(node) else node.items[0])
     head = node.items[0].text if is_call(node) else ''
     if is_name(node) or begins_with_name(node):
         value = value_of_name(node, env, False, run)

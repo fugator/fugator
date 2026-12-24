@@ -49,3 +49,13 @@ Fehlt dem Wert hinter `stay` etwas, ist das der Wert des Ablaufs in diesem Tick 
 (let [n (+ (prev n -1) 1)]
   (sequence (stay (if (= n 1) (raise "x") n) :until (= n 3)) (stay 8)))
 ```
+
+Läuft die Zeit ab, während eine `Option` fehlt, ist die Antwort `(None)` ([[STEP-14]]):
+
+```fuga clean effects=-,0->p,- unfinished=3
+(let [n (+ (prev n -1) 1)]
+  (sequence
+    (match (wait-for (if (< n 9) _ (Some 7)) :timeout 0.02)
+      ((Some x) (send x -> p))
+      ((None) (send 0 -> p)))))
+```

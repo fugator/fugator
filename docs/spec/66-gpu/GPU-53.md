@@ -18,6 +18,13 @@ Der Satz aus E10, wörtlich ([[ADR-0058]], Z1.52). Das Modell rechnet ohne Echtz
   (readback (mean (generate (rel 1.0) (fn [p] t)) :else 0.0) 0.0 :delay 3))
 ```
 
+Fehlt der Startwert im ersten Tick, fehlt auch der Wert; im nächsten Tick wird er wieder gerechnet:
+
+```fuga clean value=_,5.0,1.0 size=2x1
+(let [t (+ (prev t 0) 1)]
+  (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) (if (= t 1) (raise "x") 5.0) :delay 2))
+```
+
 ## Modell
 
 Ein `readback` hält in Zellen an seinem Ort, was `g` in den Ticks davor gab, je Tick eine, und seinen Startwert ([[GPU-59]]). Daneben hält es die Zahl hinter `:scale`; ist sie nicht mehr die aus dem Tick des Bildes, hält das Modell an der Frage an, welche gilt ([[NR-202]]). Liest es einen Namen, als bloßen Namen oder über einen Feldpfad ([[LET-07]]), ist die erste Zelle die dieses Namens, wie bei `prev` ([[PREV-02]]), und hinter einem Feldpfad liest es aus ihr die Felder; sonst seine eigene. So rechnet ein `readback`, das über einen Feldpfad nach vorn blickt, ihn nicht dort, wo es steht. Ein Record mit einem Feld auf der GPU nennt dessen Typ ([[RASTER-91]]):
