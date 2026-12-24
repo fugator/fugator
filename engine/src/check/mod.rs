@@ -77,7 +77,7 @@ use crate::library::Vector;
 use crate::module::written;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Declared, Fit, Given, Hole, Kinds, Role, Scoped, Status};
+use crate::scope::{Common, Declared, Fit, Given, Hole, Kinds, Role, Scoped, Status};
 use crate::sign::Calls;
 use operators::Call;
 use places::Places;
@@ -139,6 +139,9 @@ pub(crate) struct Typed {
     /// For each call and each bare name of an operator whose signature has type variables, what
     /// they stand for there: in a body, maybe a variable of the operator around it.
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
+    /// Where the program has an instance of `Lerp` with a method of its own: for each `lerp`, `mix` and `xfade`
+    /// the type of the values that it mixes (IFACE-28), as in `fixed`.
+    pub(crate) mixed: HashMap<usize, Declared>,
     /// The `for-each` that give `Unit`, as their bodies do (EFFECT-05).
     pub(crate) units: HashSet<usize>,
     /// The calls that compute texel by texel where an argument is a raster (RASTER-31, LIB-59).
@@ -202,6 +205,7 @@ struct Cell {
 /// A place that asks a type for an interface of the library, and gets it.
 #[derive(Clone, Copy)]
 struct Met {
+    interface: Common,
     node: usize,
     of: Type,
     /// The `:where` of a definition asks for it, and only a form that is no instance may give it (FIND-15). The
@@ -264,6 +268,8 @@ struct Checker<'t, 'a> {
     there: Vec<(u32, &'static str)>,
     /// Each place that asks a type for an interface of the library other than `Lerp`, and gets it.
     interfaces_met: Vec<Met>,
+    /// For each place that needs an instance of `Lerp` the type that does ([`Typed::mixed`]).
+    mixed: HashMap<usize, Type>,
     /// For each `prev` the type of its start value, as an earlier round found it, and as this one does.
     starts: HashMap<usize, Type>,
     next: HashMap<usize, Type>,
@@ -372,6 +378,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 .collect(),
             there: Vec::new(),
             interfaces_met: Vec::new(),
+            mixed: HashMap::new(),
             next: starts.clone(),
             starts,
             cells: Vec::new(),
