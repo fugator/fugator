@@ -116,6 +116,21 @@ Der Zweig hinter `_` heißt `_`, auch wenn er jetzt seinen Fall nennt:
   ((Sturm) (let [n (+ (prev n 0) 10)] n)))
 ```
 
+Die Fälle eines `cond` nennt eine Stelle wie die Zweige der Treppe, für die es steht ([[COND-07]]): den ersten mit `(then)`, den zweiten mit `(else) (then)`:
+
+```fuga clean value=0,1,101,5,2,102 ticks=6
+(let [t (+ (prev t 0) 1) s (mod t 3)]
+  (cond ((= s 1) 0)
+        ((= s 2) (let [n (+ (prev n 0) 1)] n))
+        :else    (let [n (+ (prev n 100) 1)] n)))
+;; === swap 3
+(Moved [main (else) (then) n] [main (else) (then) m])
+(let [t (+ (prev t 0) 1) s (mod t 3)]
+  (cond ((= s 1) 5)
+        ((= s 2) (let [m (+ (prev m 0) 1)] m))
+        :else    (let [n (+ (prev n 100) 1)] n)))
+```
+
 Steht der Zweig im Ausdruck einer Bindung, kommt die äußerste davor, wie bei einer Zelle ([[SWAP-39]]):
 
 ```fuga clean value=1,2,12,22
