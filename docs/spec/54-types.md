@@ -950,9 +950,9 @@ def settle(t):
     either_number(under + alone, t)
     t.give_up(*under, *alone)                             # what the checker does not know there may fix them (FIND-04, FIND-13)
     unused(t)
-    one_value(t)
     for first in NUMBERS:
         first(t)
+    one_value(t)
     numbers_are_int([v for node, v in t.literals], t)
     for node, v in t.literals:
         if resolved(v) == FLOAT:

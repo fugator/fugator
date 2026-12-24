@@ -41,6 +41,13 @@ Neben einer Zahl erwarten die Rechenzeichen eine Zahl dieses Typs oder einen Vek
 (+ (raise "x") (vec2 1.0 2.0))
 ```
 
+Neben einem Raster und einem Wert auf der GPU ist es eine Zahl für jedes Texel ([[RASTER-31]]):
+
+```fuga clean value=_ size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (+ (raise "x") (mean a :else 0.0)))
+```
+
 Neben einem Loch weiß noch niemand, welchen Typ die Stelle erwartet; das ist kein Fehler ([[TYPE-07]]):
 
 ```fuga clean value=_ unfinished=1
@@ -61,10 +68,12 @@ Neben einem Loch weiß noch niemand, welchen Typ die Stelle erwartet; das ist ke
 def raised_beside(t):
     """Beside a number, + and the like take a number or a vector of such numbers; of a raise there, where nothing else fixes
     its type, they expect the number."""
+    raised = [resolved(r) for r in t.facts.notes.get('raised', [])]
+    raised += [resolved(r.texel) for r in raised if isinstance(r, Var) and r.texel]      # beside a raster it is one of its texels
     for args, out in t.facts.notes.get('waits', []):
         known = [a for a in args if numeric(seen(a, t))]
         for a in args:
-            if known and any(resolved(a) is resolved(r) for r in t.facts.notes.get('raised', [])) and plain(resolved(a)):
+            if known and any(resolved(a) is r for r in raised) and plain(resolved(a)):
                 unify(known[0], a, t.trail)
                 waiting(t)
 
