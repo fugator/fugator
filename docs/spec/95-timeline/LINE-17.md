@@ -50,13 +50,6 @@ Wie `(texture film)` ist es ein Raster aus `Color` mit zwei Dimensionen:
 (+ (texture stueck.v (seconds 0.0)) (generate (vox 2 2 2) (fn [p] 1.0)))
 ```
 
-Ein gebundener Name an `texture` meint weiter seinen Wert ([[87-files]]):
-
-```fuga clean open=library
-(Timeline stueck (Track v (Key 0:00 0.0)))
-(let [stueck 1] (texture stueck.v))
-```
-
 ## Modell
 
 ```python

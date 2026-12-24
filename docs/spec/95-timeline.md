@@ -135,7 +135,7 @@ def timeline_faults(tree):
             for e in entries:
                 out += piece_faults(e, *kinds)
             out += order_faults(pieces_in(entries, *kinds))
-            out += endless(pieces_in(entries, 'Clip'))
+            out += endless(pieces_in(entries, 'Clip')) + fades_below_zero(pieces_in(entries, 'Clip'))
     return out + loop_faults([p for p in map(piece, parts_of(tree, 'Loop')) if p is not None])
 
 
@@ -178,7 +178,7 @@ def piece_faults(node, head):
 
 ## Eine Stelle lesen
 
-`track`, `passed?` und `playhead` nennen immer eine `Timeline`, `texture` und `audio` nur, wo der Name vor dem Punkt eine ist; sonst lesen sie eine Quelle ([[87-files]]).
+`track`, `passed?` und `playhead` nennen immer eine `Timeline`, `texture` und `audio` nur manchmal ([[LINE-38]]); sonst lesen sie eine Quelle ([[87-files]]).
 
 ```python
 READS_TRACK = {'track': 'Key', 'texture': 'Clip', 'audio': 'Clip'}      # a form that reads a track -> what the track is made of
@@ -275,6 +275,8 @@ def share(part, whole):
 
 ![[LINE-28]]
 
+![[LINE-38]]
+
 ![[LINE-10]]
 
 ## Werte
@@ -331,6 +333,8 @@ def clips_at(clips, k):
 ![[LINE-34]]
 
 ![[LINE-20]]
+
+![[LINE-39]]
 
 ## Der Kopf
 

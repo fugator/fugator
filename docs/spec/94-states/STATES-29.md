@@ -17,3 +17,13 @@ Aus dem Bau des Pakets ([[ADR-0145]], Nachtrag 2). Eine Zeit hinter `:after` end
 (defenum Z (A) (B))
 (let [z (states (A) ((A) (to (B) :after 0.036)))] (seconds (state-time z)))
 ```
+
+In `(state-time)` ebenso. In Tick 2, dem des Wechsels, ist sie genau null:
+
+```fuga clean effects=-,-,true->p,false->p ticks=4
+(defenum Z (A) (B))
+(let [z (states (A)
+          ((A) (to (B) :after 0.036))
+          ((B) (to (A) :when (do (send (= (state-time) (seconds 0.0)) -> p) false))))]
+  1)
+```

@@ -86,6 +86,34 @@ Liest die neue Fassung keine Events mehr, gehen sie verloren, und der Swap brauc
   ((A) 1) ((B) 2) ((C) 3))
 ```
 
+Haben die neuen Events oder die Zustände einen anderen Typ, entscheidet das E17, und das Modell hält an ([[SWAP-11]], Kasten `shapes` in [[69-swap]]):
+
+```fuga clean open=shapes ticks=5
+(defenum Z (A) (B))
+(defenum T (Tipp))
+(defenum U (Tapp))
+(defisland pult :tick 60 :out [(op (Events T)) (oq (Events U))]
+  (let [n (+ (prev n -1) 1)] (when (= n 1) (do (send (Tipp) -> op) (send (Tipp) -> op)))))
+(states (A) :events (port pult op) ((A) (to (B) :on (Tipp))) ((B) (to (A) :on (Tipp))))
+;; === swap 3
+(defenum Z (A) (B))
+(defenum T (Tipp))
+(defenum U (Tapp))
+(defisland pult :tick 60 :out [(op (Events T)) (oq (Events U))]
+  (let [n (+ (prev n -1) 1)] (when (= n 1) (do (send (Tipp) -> op) (send (Tipp) -> op)))))
+(states (A) :events (port pult oq) ((A) (to (B) :on (Tapp))) ((B) (to (A) :on (Tapp))))
+```
+
+```fuga clean open=shapes ticks=4
+(defenum Z (A) (B))
+(defenum Y (C) (D))
+(let [z (states (A) ((A) (to (B) :when true)))] 1)
+;; === swap 2
+(defenum Z (A) (B))
+(defenum Y (C) (D))
+(let [z (states (C) ((C) (to (D) :when true)))] 1)
+```
+
 ## Modell
 
 ```python

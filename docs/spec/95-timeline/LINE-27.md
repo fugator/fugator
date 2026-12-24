@@ -8,11 +8,11 @@ decisions:
 ---
 # LINE-27 Über eine Marke springen
 
-> Ist `k` kleiner als im vorigen Tick oder um mehr als vier `tick-dt` größer, und im ersten Tick, zählt statt der Stelle des vorigen Ticks die, die ein `tick-dt` vor `k` liegt.
+> Ist `k` um mehr als vier `tick-dt` kleiner oder größer als im vorigen Tick, und im ersten Tick, zählt statt der Stelle des vorigen Ticks die, die ein `tick-dt` vor `k` liegt.
 
-T21 des Pakets ([[ADR-0145]], Karte 9: „A: Nein“, und P16). Ein Sprung von Tick 1 auf Tick 30 über die Marke bei Tick 12 zündet sie nicht; einer genau auf sie schon, auch zurück. Gezeigt ist der Tick, bei dem der Kopf steht, mit einem Minus, wo sie zündet:
+T21 des Pakets ([[ADR-0145]], Karte 9: „A: Nein“, und P16). Ein Sprung von Tick 2 auf Tick 30 über die Marke bei Tick 12 zündet sie nicht; einer genau auf sie schon, auch zurück. Einen Tick zurück auf sie ist kein Sprung. Gezeigt ist der Tick, bei dem der Kopf steht, mit einem Minus, wo sie zündet:
 
-```fuga clean value=1,2,30,-12,13,-12
+```fuga clean value=1,2,30,-12,13,12
 (defop tick [(k Duration)] -> Int (round-int (* 60.0 (seconds k))))
 (Timeline stueck (Marker m 0:00.2))
 (let [n (+ (prev n 0) 1)
@@ -30,10 +30,17 @@ Vier Ticks auf einmal sind noch kein Sprung, wie wenn jemand einen Regler zieht;
   [(passed? stueck.m (weit 0.0666)) (passed? stueck.m (weit 0.0834))])
 ```
 
-Im ersten Tick zündet eine Marke bei 0, und eine am Anfang eines Kreises bei jedem Durchgang:
+Zieht jemand den Regler langsam zurück über eine Marke, zündet sie nicht, denn hinter der vorigen Stelle liegt sie nie ([[LINE-26]]):
 
-```fuga clean value=[true|false],[false|false],[false|false],[false|true],[false|false],[false|false],[false|true]
-(Timeline stueck (Loop 0:00.05 0:00.1) (Marker start 0:00) (Marker runde 0:00.05))
+```fuga clean value=false,false,false,false,false,false
+(Timeline stueck (Marker m 0:10))
+(let [n (+ (prev n -1) 1)] (passed? stueck.m (seconds (- 10.03 (* 0.008 (float n))))))
+```
+
+Im ersten Tick zündet eine Marke bei 0, und eine am Anfang eines Kreises bei jedem Durchgang, wenn der Kreis länger ist als fünf Ticks:
+
+```fuga clean value=[true|false],[false|false],[false|false],[false|true],[false|false],[false|false],[false|false],[false|false],[false|false],[false|true],[false|false]
+(Timeline stueck (Loop 0:00.05 0:00.15) (Marker start 0:00) (Marker runde 0:00.05))
 (let [k (playhead stueck)] [(passed? stueck.start k) (passed? stueck.runde k)])
 ```
 
@@ -42,5 +49,5 @@ Im ersten Tick zündet eine Marke bei 0, und eine am Anfang eines Kreises bei je
 ```python
 def came_from(before, k, dt):
     """The place from which this tick came to k."""
-    return k - dt if before is None or k < before or k > before + 4 * dt else before
+    return k - dt if before is None or abs(k - before) > 4 * dt else before
 ```

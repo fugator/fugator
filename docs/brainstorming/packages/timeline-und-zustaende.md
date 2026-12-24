@@ -658,3 +658,33 @@ Gebaut sind beide Formen im Entwurf zu Pull Request 547. Aus S1 bis S20 wurden `
 - Rechnet `(entered?)` hinter `:when` zum ersten Mal erst in einem späteren Tick, etwa in einem Zweig, fragt es den Kontext um das `states` und nicht den Zustand; `STATES-18` hat ein Beispiel dafür. Gefunden haben das die kleinen Programme.
 - Der Korpus: `03-foyer`, `10-video` und `29-springen` stehen in der neuen Schreibweise als neue Dateien unter `korpus/neu/`; die alten bleiben als Geschichte stehen, und `10-video` und `29-springen` geben jetzt Fehler, die ADR-0145 aufzählt. Geändert sind dort SZ-05, SZ-07 und SZ-11.
 - Zweite Rechnung: `model/drivers/states.py` rechnet jeden Automaten aus bis zu zwei Zeilen, 1332 an der Zahl, ein zweites Mal als Programm aus `let`, `if`, `prev` und `fold`. Alle geben in neun Ticks dasselbe.
+
+## Nachtrag 3, 24.12.2026, 14:31 Uhr UTC: Karte 10 und was das Gegenlesen ergab
+
+**Karte 10.** „Zündet eine Marke, wenn man langsam rückwärts über sie zieht?“ Johannes, 24.12.2026, 14:29:07 Uhr UTC: „A: Nein, nur vorwärts“. Die Frage kam erst beim Gegenlesen auf. T21 ließ jeden Schritt zurück wie einen Sprung gelten, und dann zählte die Stelle ein `tick-dt` davor: Zog jemand den Regler langsam zurück, zündete die Marke kurz hinter dem Überqueren, je nach Tempo einmal, mehrmals oder gar nicht.
+
+Eine Durchsicht mit frischem Kontext hat den Bau einmal gegen den entschiedenen Text gehalten: 14 Einwände, 7 davon zwingend. Alle sind eingearbeitet.
+
+**Drei Sätze mehr**
+
+- `STATES-30`: „In dem Tick, in dem der Zustand wechselt, rechnet, was hinter `:when` und `:after` steht, erst in den Gruppen, die auf den alten Zustand passen, mit diesem und seiner Zeit, dann in denen, die nur auf den neuen passen, mit dem neuen.“
+- `LINE-38`: „`texture` und `audio` lesen eine `Timeline`, wo hinter ihnen ein Name mit Punkt oder der Name einer `Timeline` steht und keine Bindung seinen Anfang verdeckt; sonst lesen sie eine Quelle.“
+- `LINE-39`: „Eine Blende von weniger als null Sekunden ist `E-TIMELINE-01`.“
+
+`STATES-30` sagt, was im Tick eines Wechsels hinter `:when` gilt; vorher hing es daran, ob ein Event oder eine Bedingung gewechselt hatte. `LINE-38` zieht die Grenze zu [[FILE-76]]: Bei `(texture stuck.wind k)` fehlt eine Spur und keine Datei. `LINE-39` schließt eine Blende unter null aus.
+
+**Sechs Sätze sind genauer als im Dokument und in Nachtrag 2**
+
+- `STATES-09`: „Was das Muster hinter `:on` bindet, gilt im Ziel und hinter `:when` dieser Zeile, was das Muster der Gruppe bindet, in allen ihren Zeilen, und was ein Muster hinter `back-to` bindet, nirgends.“ S7 schrieb nur „`m`“, und so hieß es auch hinter `back-to`.
+- `STATES-15`: „Mit einem Wechsel durch `(to …)` beginnt die Zeit des neuen Zustands; war es eine Zeile mit `:after`, an dem Zeitpunkt, an dem ihre Zeit ablief, höchstens ein `tick-dt` vor dem Tick.“ Nach einem `back-to` geht die Zeit weiter ([[STATES-19]]).
+- `STATES-22`: „`(state-time)`, das nicht hinter `:when` einer Zeile steht, und `(state-time x)`, dessen `x` kein Name ist, den ein `let` an ein `states` bindet, sind `E-AUTOMAT-01`.“ S17 sagte „an jeder anderen Stelle“.
+- `STATES-23`: „Führt zu einem Fall des Enums weder `start` noch eine Zeile `(to …)`, gibt `check` den Hinweis `W-HINWEIS-29`; ein Ziel, das erst beim Rechnen feststeht, führt zu jedem Fall.“ Ein `back-to` führt nur, wohin schon ein Weg führte.
+- `LINE-04`: „Ein Blatt an der Stelle einer Zeit in einer `Timeline`, das weder `m:ss` noch `h:mm:ss` noch eine Zahl ist, ist `E-TIMELINE-01`.“ T2 sagte „jedes andere Blatt“ und meinte Minuten, Stunden und Zahlen.
+- `LINE-27`: „Ist `k` um mehr als vier `tick-dt` kleiner oder größer als im vorigen Tick, und im ersten Tick, zählt statt der Stelle des vorigen Ticks die, die ein `tick-dt` vor `k` liegt.“ So steht Karte 10 in der Regel: Ein kleiner Schritt zurück ist kein Sprung, und hinter der vorigen Stelle liegt die Marke dann nicht.
+
+**Was sich sonst ändert**
+
+- Ein `states` hält für jeden Fall, der schon galt, den letzten Zustand mit seiner Zeit, und nicht einen je `back-to`, wie es unter „Zusagen“ steht. So findet auch ein Pfeil zurück, der im laufenden Programm dazukommt, den Weg.
+- R9 sagt zu `kern.md` 1.4 das Falsche: `StateMachine` steht dort nicht. Dort steht, dass man eine Deklaration im Code beim Namen nennt, „(`(run Modus …)`)“, und dass sie in einer Island ausgewertet wird. Mit `states` hat der Korpus dafür kein Beispiel mehr; ob eine andere Deklaration es braucht, sagen NK und NI.
+- Vier entschiedene Sätze über Dateien bekommen eine Ausnahme: [[FILE-02]] durch `LINE-10` (eine Spur braucht ihre Stelle), [[FILE-12]] durch `LINE-36` (jeder `Clip` eine Stimme), [[FILE-27]] durch `LINE-31` (`:size` zählt in einer Spur nicht) und [[FILE-76]] durch `LINE-38`. An ihrem Wortlaut ändert sich nichts.
+- P16 und P17 gelten mit Karte 10 so: Mehr als vier Ticks auf einmal sind ein Sprung, vorwärts wie rückwärts, und eine Marke am Anfang eines Kreises zündet bei jedem Durchgang, wenn der Kreis länger ist als fünf Ticks.

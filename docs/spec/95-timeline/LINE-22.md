@@ -28,12 +28,12 @@ Auch im ersten Tick, und auch, wenn er steht:
   (tick (playhead stueck :run false :to (if (= n 0) (Some (seconds 0.5)) (if (= n 2) (Some (seconds 0.1)) (None))))))
 ```
 
-Ein Kreis hält den Sprung nicht auf: Vom Kreis aus geht es genau auf sein Ende und von dort weiter, ohne Rücksprung:
+Ein Kreis hält den Sprung nicht auf: Vom Kreis aus geht es genau auf sein Ende und von dort weiter, ohne Rücksprung. Gezeigt sind halbe Ticks; 0,125 Sekunden sind siebeneinhalb:
 
-```fuga clean value=0,1,2,3,4,6,7
-(defop tick [(k Duration)] -> Int (round-int (* 60.0 (seconds k))))
-(Timeline stueck (Loop 0:00.05 0:00.1))
-(let [n (+ (prev n -1) 1)] (tick (playhead stueck :to (if (= n 5) (Some (seconds 0.1)) (None)))))
+```fuga clean value=0,2,4,6,8,15,17
+(Timeline stueck (Loop 0:00.05 0:00.125))
+(let [n (+ (prev n -1) 1) k (playhead stueck :to (if (= n 5) (Some (seconds 0.125)) (None)))]
+  (round-int (* 120.0 (seconds k))))
 ```
 
 Eine Stelle vor 0 ist auch eine; dort gilt, was vor dem ersten `Key` gilt ([[LINE-11]]):

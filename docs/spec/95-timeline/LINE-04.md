@@ -9,7 +9,7 @@ diagnostic: E-TIMELINE-01
 ---
 # LINE-04 Keine Zeit
 
-> Jedes andere Blatt an der Stelle einer Zeit ist `E-TIMELINE-01`.
+> Ein Blatt an der Stelle einer Zeit in einer `Timeline`, das weder `m:ss` noch `h:mm:ss` noch eine Zahl ist, ist `E-TIMELINE-01`.
 
 Aus T2 des Pakets ([[ADR-0145]], Karte 7). `1:75` gibt es nicht, `0:5` ist nicht so geschrieben, ein Timecode mit Bildern steht hier nicht, und ein Name ist keine Zeit:
 

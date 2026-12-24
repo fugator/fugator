@@ -9,7 +9,7 @@ diagnostic: W-HINWEIS-29
 ---
 # STATES-23 Ein Zustand ohne Weg
 
-> Führt zu einem Fall des Enums weder `start` noch eine Zeile, gibt `check` den Hinweis `W-HINWEIS-29`; ein Ziel, das erst beim Rechnen feststeht, führt zu jedem Fall.
+> Führt zu einem Fall des Enums weder `start` noch eine Zeile `(to …)`, gibt `check` den Hinweis `W-HINWEIS-29`; ein Ziel, das erst beim Rechnen feststeht, führt zu jedem Fall.
 
 S18 des Pakets ([[ADR-0145]], P8). Der Hinweis steht am Fall:
 
@@ -18,6 +18,14 @@ S18 des Pakets ([[ADR-0145]], P8). Der Hinweis steht am Fall:
   (A)
   (B)
   (C))
+(match (states (A) ((A) (to (B) :when true))) ((A) 1) ((B) 2) ((C) 3))
+```
+
+```fuga finding=W-HINWEIS-29@2 value=1,2
+(defenum Z
+  (C)
+  (A)
+  (B))
 (match (states (A) ((A) (to (B) :when true))) ((A) 1) ((B) 2) ((C) 3))
 ```
 

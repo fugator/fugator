@@ -20,11 +20,13 @@ S2 des Pakets ([[ADR-0145]], R1). Eine Gruppe ohne Zeile, ein Zustand ohne Grupp
   ((A)))
 ```
 
-```fuga finding=E-FORM-03@3,E-FORM-03@4
+```fuga finding=E-FORM-03@3,E-FORM-03@4,E-FORM-03@5,E-FORM-03@6
 (defenum Z (A) (B))
 (states (A)
   (A)
-  ((A) (go (B) :when true)))
+  7
+  [(A) (to (B) :when true)]
+  ((A) (go (B) :when true) (to (B) :when true)))
 ```
 
 Außerhalb ist `to` ein Name wie jeder andere: Bindet ihn niemand, gibt es ihn nicht ([[LET-08]]), und ein Programm darf ihn selbst vergeben. In einem `states` heißt `(to …)` auch dann der Pfeil:

@@ -38,7 +38,8 @@ def time_on(node):
     none."""
     if is_number(node):
         number, parts, negative = exact(node.text)
-        return (-number if negative else number) * SECOND // parts
+        units = number * SECOND // parts
+        return -units if negative else units
     clock, dot, fraction = node.text.partition('.')
     first, *others = clock.split(':')
     if not (len(others) in (1, 2) and of_digits(first) and all(two_digits(x) and digits(x) < 60 for x in others) and (of_digits(fraction) or not dot)):

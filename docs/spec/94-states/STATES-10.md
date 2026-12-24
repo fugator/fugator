@@ -31,3 +31,10 @@ Der Ablauf neben ihm wechselt im selben Tick:
 (= (states (A) ((A) (to (B) :after 0.04)))
    (sequence (stay (A) :for 0.04) (stay (B))))
 ```
+
+Dafür liest ein `states` in jedem Tick `tick-dt` ([[ISLAND-34]]):
+
+```pycon
+>>> tick_inputs(read('(defenum Z (A) (B))\n(states (A) ((A) (to (B) :when true)))'))
+{'main': ('tick-dt',)}
+```

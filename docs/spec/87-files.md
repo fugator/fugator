@@ -505,7 +505,7 @@ def eval_texture(node, env, run):
     args, options = call_parts(node)
     kind = run.island.islands.heads.devices[args[0].text].items[0].text
     otherwise = evaluate(options[':else'], env, run) if ':else' in options else None
-    which = evaluate(args[1], env, run) if kind == 'Images' else time_read(node, args, options, env, run) if kind == 'Video' else 1
+    which = evaluate(args[1], env, run) if kind == 'Images' else time_read(node, args, options, env, run) if kind == 'Video' else None
     return picture_of(args[0].text, which, node, run, otherwise)
 
 

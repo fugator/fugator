@@ -61,15 +61,7 @@ Ohne eine `Timeline`, mit einem Ausdruck statt eines Namens und ohne alles:
   1)
 ```
 
-An `texture` und `audio` gilt das, wo der Name einen Punkt hat oder eine `Timeline` nennt; sonst fehlt ihm eine Quelle ([[FILE-76]]):
-
-```fuga finding=E-TIMELINE-02@2,E-TIMELINE-02@3,E-DATEI-03@4 size=1x1
-(Timeline stueck (Track wind (Key 0:00 0.0)))
-(let [a (texture stuck.wind (seconds 0.0))
-      b (audio stueck (seconds 0.0))
-      c (texture stuck (seconds 0.0))]
-  1)
-```
+Wann `texture` und `audio` eine `Timeline` meinen, sagt [[LINE-38]].
 
 Die Meldung sagt, was es gibt:
 

@@ -11,7 +11,7 @@ implementation: "`Tick.ask` in [[94-states]]"
 
 > Was hinter `:when` und `:after` einer Zeile ohne `:on` steht, rechnet in jedem Tick, in dem das Muster der Gruppe passt.
 
-Der erste Teil von S15 des Pakets ([[ADR-0145]], P5, R8). Er rechnet also schon in dem Tick, in dem der Zustand beginnt, auch wenn dort noch keine Zeile zutrifft. Eine Kante wie `rising` sieht darum, was seit dem Beginn geschieht: In Tick 1 ist `c` falsch, in Tick 2 wahr:
+Der erste Teil von S15 des Pakets ([[ADR-0145]], P5, R8). Welcher Zustand in dem Tick eines Wechsels zählt, sagt [[STATES-30]]. Er rechnet also schon in dem Tick, in dem der Zustand beginnt, auch wenn dort noch keine Zeile zutrifft. Eine Kante wie `rising` sieht darum, was seit dem Beginn geschieht: In Tick 1 ist `c` falsch, in Tick 2 wahr:
 
 ```fuga clean value=1,2,3
 (defenum Z (A) (B) (C))

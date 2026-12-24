@@ -66,7 +66,61 @@ Gilt er schon, läuft seine Zeit weiter; die nächste Zeile, auf die das Event p
 ;; @ 3 pult op (Tipp)
 ```
 
-Jede Zeile merkt sich ihren eigenen. Ändert ein Swap das Muster, und passt es nicht mehr auf den, den sie hält, gab es für sie noch keinen:
+Auch nach einem `:after` geht sie dort weiter, wo sie stand; ein Rest zählt nicht dazu ([[STATES-15]]). Hier dauert `(B)` 2,52 Ticks und endet in Tick 5, und die Zeit in `(A)` geht von einem Tick auf zwei:
+
+```fuga clean value=0,1,0,1,2,2,3
+(defenum Z (A) (B))
+(let [n (+ (prev n -1) 1)
+      z (states (A) ((A) (to (B) :when (= n 2))) ((B) (back-to (A) :after 0.042)))]
+  (round-int (* 60.0 (seconds (state-time z)))))
+```
+
+Welche Zustände galten, hält das `states` und nicht die Zeile. Zieht jemand den Pfeil erst während der Pause, führt er zurück:
+
+```fuga clean value=1,1,2,2,2,2,1,1
+(defenum Z (Lauf) (Pause))
+(let [n (+ (prev n -1) 1)]
+  (match (states (Lauf) ((Lauf) (to (Pause) :when (= n 2)))) ((Lauf) 1) ((Pause) 2)))
+;; === swap 4
+(defenum Z (Lauf) (Pause))
+(let [n (+ (prev n -1) 1)]
+  (match (states (Lauf) ((Lauf) (to (Pause) :when (= n 2))) ((Pause) (back-to (Lauf) :when (> n 5)))) ((Lauf) 1) ((Pause) 2)))
+```
+
+Ebenso, wenn er in der Pause das Muster weiter macht. Zuletzt lief `(Show (Malen))`:
+
+```fuga clean value=1,2,3,3,3,2,2
+(defenum Akt (Intro) (Malen))
+(defenum Z (Show Akt) (Pause))
+(let [n (+ (prev n -1) 1)]
+  (match (states (Show (Intro))
+           ((Show (Intro)) (to (Show (Malen)) :when true))
+           ((Show (Malen)) (to (Pause) :when (= n 2)))
+           ((Pause) (back-to (Show (Intro)) :when (= n 5))))
+    ((Show (Intro)) 1) ((Show (Malen)) 2) ((Pause) 3)))
+;; === swap 4
+(defenum Akt (Intro) (Malen))
+(defenum Z (Show Akt) (Pause))
+(let [n (+ (prev n -1) 1)]
+  (match (states (Show (Intro))
+           ((Show (Intro)) (to (Show (Malen)) :when true))
+           ((Show (Malen)) (to (Pause) :when (= n 2)))
+           ((Pause) (back-to (Show _) :when (= n 5))))
+    ((Show (Intro)) 1) ((Show (Malen)) 2) ((Pause) 3)))
+```
+
+Von Zuständen, die sich nur in einem Payload unterscheiden, der kein Enum ist, zählt immer der letzte, denn kein Muster kennt sie auseinander:
+
+```fuga clean value=1,2,3,0,3,4
+(defenum Z (Zahl Int) (Pause))
+(let [n (+ (prev n -1) 1)]
+  (match (states (Zahl 1)
+           ((Zahl k) (to (Pause) :when (= n 3)) (to (Zahl (+ k 1)) :when true))
+           ((Pause) (back-to (Zahl _) :when true)))
+    ((Zahl k) k) ((Pause) 0)))
+```
+
+Galt nie ein Zustand, auf den das Muster passt, trifft die Zeile auch nach einem Swap nicht zu:
 
 ```fuga clean value=1,2,3,3,1,2
 (defenum Z (A) (B) (C))
@@ -88,10 +142,4 @@ Jede Zeile merkt sich ihren eigenen. Ändert ein Swap das Muster, und passt es n
          ((A) (to (B) :when true)) ((B) (to (C) :when true))
          ((C) (back-to (D) :after 0.0333)) ((D) (to (D) :when true)))
   ((A) 1) ((B) 2) ((C) 3) ((D) 4))
-```
-
-## Modell
-
-```python
-CELL_TYPES[BACK] = lambda node, side: side.types[node.path[:-2]]    # the line lies in its group, the group in its states
 ```

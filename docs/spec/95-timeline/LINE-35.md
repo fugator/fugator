@@ -25,6 +25,6 @@ Aus dem Bau des Pakets ([[ADR-0145]], Nachtrag 2). `0.1` sind genau sechs Ticks,
 Feiner als die Einheit der Show-Zeit geht es nicht; was darunter liegt, fällt weg:
 
 ```pycon
->>> time_on(Atom('0:00.1', 1)) == SECOND // 10, time_on(Atom('0.00000000000001', 1))
-(True, 0)
+>>> time_on(Atom('0:00.1', 1)) == SECOND // 10, time_on(Atom('0.00000000000001', 1)), time_on(Atom('-0.00000000000001', 1))
+(True, 0, 0)
 ```

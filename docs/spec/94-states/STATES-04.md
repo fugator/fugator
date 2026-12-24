@@ -23,6 +23,15 @@ Der zweite Teil von S3 des Pakets ([[ADR-0145]], Karte 1). Den Fehler zweier Zwe
 (states 1 (_ (to 2 :when true)))
 ```
 
+Ist ein Ziel falsch, ist nur das der Fehler, und nicht auch, wo der Wert gebraucht wird ([[TYPE-25]]):
+
+```fuga finding=E-TYP-09@4
+(defenum Z (A) (B))
+(+ 1
+  (states (A)
+    ((A) (to 3 :when true))))
+```
+
 Auch ein Enum der Bibliothek ist eines:
 
 ```fuga clean value=false,true,true

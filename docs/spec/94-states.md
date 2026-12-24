@@ -74,7 +74,7 @@ class Line:
 
 def line_parts(node):
     """The Line of a form (to ziel :on m :when c), or None where it is not written as one (STATES-02, STATES-07)."""
-    if not (is_call(node) and len(node.items) > 1 and isinstance(node.items[0], Atom) and node.items[0].text in ('to', 'back-to')):
+    if not (is_call(node) and isinstance(node.items[0], Atom) and node.items[0].text in ('to', 'back-to')):
         return None
     words, values = node.items[2::2], node.items[3::2]
     behind = {w.text: v for w, v in zip(words, values) if is_keyword(w) and w.text in LINE_WORDS}
@@ -192,20 +192,26 @@ def type_states(node, t):
 
 ## Ein Tick
 
-Ein `states` hält den Zustand, der gilt, wie lange schon, und die Events, die warten ([[STATES-13]]); jede Zeile `back-to` hält den Zustand, zu dem sie führt. In jedem Tick zählen erst die Events, eines nach dem anderen, bis eines den Zustand wechselt (`by_event`), sonst die Zeilen ohne `:on` (`asked`, [[STATES-12]]). Danach rechnet, was hinter den Zeilen des Zustands steht, der neu gilt ([[STATES-17]]). Die Wirkungen, die dabei geschehen, folgen dem Text ([[EFFECT-14]]).
+Ein `states` hält den Zustand, der gilt, wie lange schon, die Events, die warten ([[STATES-13]]), und die Zustände, die vorher galten, für die Zeilen `back-to`. In jedem Tick rechnet zuerst, was hinter den Zeilen des Zustands steht, der gilt (`ask`). Dann zählen die Events, eines nach dem anderen, bis eines den Zustand wechselt (`by_event`), sonst die Zeilen ohne `:on` ([[STATES-12]]). Danach rechnet, was hinter den Zeilen des Zustands steht, der neu gilt ([[STATES-30]]). Die Wirkungen, die dabei geschehen, folgen dem Text ([[EFFECT-14]]).
 
 ```python
 IN_STATE = '(states)'     # the cell of a states: what it holds
-BACK = '(back-to)'        # the cell of a line back-to: the last state its pattern fitted, with its time
 STATE_TIME = '(state-time)'    # the name under which a :when finds the time of the state that holds; no program can bind it
 
 
 @dataclass(frozen=True)
 class Holds:
-    """What a states holds: the state, for how long, in units of show time, and the events that wait."""
+    """What a states holds: the state, for how long, in units of show time, the events that wait, and (state, time) of
+    the states that held, the last one first; of those that every pattern fits alike only the last (STATES-19)."""
     state: object
     time: int
     waiting: tuple = ()
+    past: tuple = ()
+
+
+def alike(a, b):
+    """Does every pattern that fits one of these values fit the other? Then they are the same case, all the way down."""
+    return not isinstance(a, Case) or a.name == b.name and all(alike(x, y) for x, y in zip(a.payload, b.payload))
 
 
 @form('states')
@@ -226,17 +232,11 @@ class Tick:
         new = () if self.events is None else tuple(self.compute(self.events, self.env, run))
         if cell in run.cells:
             was = run.cells[cell]
-            now = self.goes_on(Holds(was.state, was.time + self.dt, was.waiting + new))
+            now = self.goes_on(Holds(was.state, was.time + self.dt, was.waiting + new, was.past))
         else:                                             # the first tick: the events in it are used up (STATES-05)
             now = Holds(self.compute(self.start, self.env, run), 0)
-            self.ask(now, lambda group: False)
-        run.fresh[cell] = now
-        for line in [line for group in self.groups for line in group.lines if line.head == 'back-to']:
-            here = (line.node.path, BACK)
-            if matched(line.aim, now.state) is not None:
-                run.fresh[here] = Holds(now.state, now.time)
-            elif here in run.cells:
-                run.fresh[here] = run.cells[here]
+            self.ask(now, True)
+        run.fresh[cell] = replace(now, past=((now.state, now.time), *[p for p in now.past if not alike(p[0], now.state)]))
         run.effects[effects:] = [effect for place, said in sorted(self.said, key=lambda s: s[0]) for effect in said]
         return now.state
 
@@ -248,11 +248,12 @@ class Tick:
 
     def goes_on(self, holds):
         """What the states holds after this tick, from what it would hold if no line were true."""
+        asked = self.ask(holds, True)                     # STATES-30
         for k, event in enumerate(holds.waiting):
             to = self.by_event(event, holds)
             if to is not None:
                 return replace(to, waiting=holds.waiting[k + 1:])    # STATES-13
-        for line, length, true, env in self.ask(holds, lambda group: True):
+        for line, length, true, env in asked:
             if true and (length is None or runs_out(length, holds.time, self.dt)):
                 to = self.leads(line, holds, 0 if length is None else min(holds.time - length, self.dt), env)    # STATES-15
                 if to is not None:
@@ -276,26 +277,27 @@ class Tick:
         """What the states holds behind a line that is true, with this time in the new state; None where the line does
         not count (STATES-16, STATES-19)."""
         if line.head == 'back-to':
-            last = self.run.cells.get((line.node.path, BACK))
-            if last is None or matched(line.aim, holds.state) is not None or matched(line.aim, last.state) is None:
+            last = next((p for p in holds.past if matched(line.aim, p[0]) is not None), None)
+            if last is None or matched(line.aim, holds.state) is not None:
                 return None
-            to, goes_back = Holds(last.state, last.time + self.dt), True
+            state, time = last[0], last[1] + self.dt
         else:
-            to, goes_back = Holds(self.compute(line.aim, env, self.run), time), False
-            if to.state == holds.state and not {':on', ':after'} & set(line.behind):
+            state = self.compute(line.aim, env, self.run)
+            if state == holds.state and not {':on', ':after'} & set(line.behind):
                 return None
-        self.ask(to, lambda group: goes_back or matched(group.pattern, holds.state) is not None)
+        to = Holds(state, time, past=holds.past)
+        self.ask(to, line.head == 'back-to')
         return to
 
     def ask(self, holds, goes_on):
         """What stands behind the lines without :on of each group that fits this state, computed once in a tick; the
-        state in it goes on where goes_on says so of the group, and else begins anew (STATES-18)."""
+        state in it goes on or begins anew (STATES-18)."""
         out = []
         for group in self.fitting(holds.state):
             if group.node.path in self.asked:
                 continue
             self.asked.add(group.node.path)
-            run = self.run if goes_on(group) else begun(group.node.path, self.run)
+            run = self.run if goes_on else begun(group.node.path, self.run)
             env = self.inside(group, holds)
             for name in pattern_names(group.pattern):    # a prev on the name reads its cell (PREV-02)
                 run.fresh[(group.node.path, name.text)] = env.values[name.text]
@@ -349,6 +351,8 @@ AT_TICK_DT.append(lambda facts: facts.notes.get('states', []))                  
 ![[STATES-16]]
 
 ![[STATES-17]]
+
+![[STATES-30]]
 
 ![[STATES-18]]
 
@@ -412,7 +416,7 @@ READING.append('state-time')                              # what stands does not
 
 ## Beim Swap
 
-Der Zustand eines `states` ist eine Zelle wie jede andere, und ein Swap findet sie über ihre Bindung ([[SWAP-18]]); ein neuer Pfeil ändert an ihr nichts. Was hinter den Zeilen steht und was ein `back-to` hält, ordnet der Swap wie Zustand in den Zweigen eines `match` ([[SWAP-19]]).
+Der Zustand eines `states` ist eine Zelle wie jede andere, und ein Swap findet sie über ihre Bindung ([[SWAP-18]]); ein neuer Pfeil ändert an ihr nichts. Was hinter den Zeilen steht, ordnet der Swap wie Zustand in den Zweigen eines `match` ([[SWAP-19]]). Wohin ein `back-to` führt, sagt der Zustand selbst; eine Zeile, die ein Swap dazubringt, weiß es darum auch ([[STATES-19]]).
 
 ![[STATES-28]]
 

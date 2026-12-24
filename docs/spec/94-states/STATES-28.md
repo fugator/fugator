@@ -59,6 +59,22 @@ Fehlt eine Gruppe mit Zustand in der neuen Fassung, geht er verloren, und der Sw
 (match (states (A) ((B) (to (B) :when false))) ((A) 1) ((B) 2))
 ```
 
+Stehen zwei `states` ohne Namen nebeneinander, behält jedes, was in ihm steht, auch wenn im ersten ein `prev` dazukommt ([[SWAP-20]]). Das neue liest seinen Startwert null, und das zweite `states` liest nach dem Swap seine 20 weiter:
+
+```fuga finding=W-ZUSTAND-03@4,W-ZUSTAND-03@5,W-ZUSTAND-03@10,W-ZUSTAND-03@10,W-ZUSTAND-03@11 value=0,0,0,0 effects=0->p;0->q,1->p;10->q,2->p;20->q,9006->p;60->q
+(defenum Z (A) (B))
+(defop f [(z Z)] -> Int 0)
+(let [n (+ (prev n 0) 1)]
+  (+ (f (states (A) ((A) (to (B) :when (do (send (prev (* 1 n) 0) -> p) false)))))
+     (f (states (A) ((A) (to (B) :when (do (send (prev (* 10 n) 0) -> q) false)))))))
+;; === swap 2
+(defenum Z (A) (B))
+(defop f [(z Z)] -> Int 0)
+(let [n (+ (prev n 0) 1)]
+  (+ (f (states (A) ((A) (to (B) :when (do (send (+ (prev (* 2 n) 0) (* 1000 (prev (* 3 n) 0))) -> p) false)))))
+     (f (states (A) ((A) (to (B) :when (do (send (prev (* 20 n) 0) -> q) false)))))))
+```
+
 ## Modell
 
 ```python
