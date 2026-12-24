@@ -30,6 +30,10 @@ class G:
         z = c('AB'); x = c([x for x in s.names(z, 'F')])
         of = c([f'(sum {x})', f'(mean {x} :else 0.0)', f'(texel {x} (ivec3 1 0 0))'])
         return f'(* 0.1 (readback {of} 1.0{c(["", " :delay 2", " :delay 3"])}))'
+    def pooled(s, k):
+        """What an aggregate over a pool of colours gives, on either side."""
+        ps = c(['pc', 'pc', 'pk', f'(for-each [k pc] (* 0.3 k))', '(for-each [x pf] (rgb x 0.1 h))', f'(filter pc (fn [k] (< k.b {c(["0.05","0.15","0.0"])})))', f'(for-each [k pk] (* {s.big()} k))', f'(if (< {k} 1) pc (for-each [k pc] (* 0.7 k)))'])
+        return c([f'(sum {ps})', f'(mean {ps} :else (rgb 0.1 0.2 0.3))', f'(* 0.3 (sum {ps}))'])
     def big(s): return c(['3.0', '0.0001', '0.00001', '0.0000007', '700.0', '65000.0', '0.3', '1.7'])
     def edge(s): return c(['', '', ' :edge :wrap', ' :edge :mirror', ' :edge :zero', ' :edge :clamp', ' :filter :nearest', ' :filter :nearest :edge :wrap'])
     def within(s, of):
@@ -62,6 +66,7 @@ class G:
         """A texel of a raster of this size, or a sample of another one."""
         if t == 'F' and R.random() < .3:
             z2 = c('ABC'); return f'(sample {c(s.names(z2,"F")) if R.random() < .6 else s.old(z2,"F")} p.uvw)'
+        if t == 'C' and s.state and R.random() < .2: return s.pooled('p.px.x')
         if t == 'C' and R.random() < .5:
             z2 = c('ABC'); place = c(['p.uvw', '(* 1.3 p.uvw)', '(vec3 p.uvw.y 0.4 p.uvw.x)', '(- p.uvw 0.2)'])
             return f'(sample {c(s.names(z2,"C")) if R.random() < .6 else s.old(z2,"C")} {place}{s.edge()})'
@@ -92,6 +97,9 @@ class G:
         s.at = len(s.plan); return out[0]
     def main(s):
         z = c('AAB'); F = lambda: c(s.names(z, 'F')[-6:])
+        if s.state and R.random() < .25:
+            x = s.pooled('i'); y = c(['c', '(prev c (rgb 0.0 0.0 0.0))', x, f'(texel {c(s.names(z, "C"))} (ivec3 1 0 0))'])
+            return c([f'(for-each [c pc :index i] (* 0.3 (+ {y} {x})))', f'(for-each [c pc :index i] (let [q {x}] (- (* q.r c.g) (/ q.b 3.0))))', f'(for-each [x pf :index i] (let [q {x}] (+ x (* 0.3 q.g))))', f'(sum (for-each [c pc :index i] (+ c (* 0.1 {x}))))', x])
         if R.random() < .5:
             C = lambda: c(s.names(z, 'C')[-6:])
             return c([C(), f'(+ {C()} (* 0.3 {C()}))', f'(sum {C()})', f'[{C()} {s.r(z,"C",1)}]', f'(for-each [i (range 2)] (* (+ 0.1 (float i)) {C()}))', f'(* 0.3 (texel {C()} (ivec3 1 0 0)))', f'(sample {C()} (vec3 0.4 0.3 0.5))'])
@@ -108,7 +116,10 @@ HEAD = '(defenum Cell (Dead) (Alive)) (defrecord Two (a (Volume Float)) (b (Volu
     f'f{z} (generate ({of}) (fn [p] (+ (* h p.uvw.x) p.uvw.y))) v{z} (generate ({of}) (fn [p] (vec2 p.uvw.x h))) i{z} (generate ({of}) (fn [p] (+ p.px.x (* t p.px.y)))) '
     f'b{z} (generate ({of}) (fn [p] (< p.uvw.x (- h 0.25)))) e{z} (generate ({of}) (fn [p] (if (= (mod (+ p.px.x t) 2) 0) (Dead) (Alive)))) '
     f'c{z} (generate ({of}) (fn [p] (rgba (* h p.uvw.x) p.uvw.y 0.3 h))) l{z} (generate ({of}) (fn [p] (Lit :c (rgb 0.1 (* 0.7 h) p.uvw.y) :x (* 0.1 h))))' for z, of in SIZES.items())
-def text(b, main): return f'{HEAD}\n  ' + '\n  '.join(b) + f']\n  {main})'
+POOLS = '''pc (append (filter (for-each [c (prev pc (pool Color :capacity 4))] (* 0.7 c)) (fn [c] (< 0.2 c.g))) (for-each [i (range (mod t 3))] (rgb h 0.7 (* 0.1 (float i)))))
+  pf (pool Float :capacity 5 :init (fn [i] (- 1.5 (* 0.3 (float i))))) pk (pool Color :capacity 3 :domain :cpu :init (fn [i] (rgb (float i) 0.1 0.7)))
+  '''
+def text(b, main): return f'{HEAD}\n  ' + (POOLS if state else '') + '\n  '.join(b) + f']\n  {main})'
 for _ in range(n):
     state = R.random() < .75; g = G(state)
     b = [g.one(k) for k in range(len(g.plan))]; m = g.main(); all = text(b, m)

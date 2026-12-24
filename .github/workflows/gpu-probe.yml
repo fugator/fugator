@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [tests, colours]
+        what: [tests, 71, 72, 73, 74, 75, 76, 77, 78]
     name: ${{ matrix.what }}
     runs-on: windows-latest
     timeout-minutes: 50
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: d76afb220ca18a474a18d277ffbee46d8468a5e4
+          ref: ca025e4303c1d041afdc2180fba832890de26612
           path: branch
       - uses: actions/setup-python@v7
         with:
@@ -36,6 +36,5 @@ jobs:
           cd branch/engine/gpu && cargo build --release --locked --bins
           bad=0
           c=../target/gpu/release/compare.exe
-          case ${{ matrix.what }} in loops) g=gen32;; pools) g=gen31;; ticks) g=gen50;; colours) g=gen87;; esac
-          for seed in 71 72 73 74; do python ../../../probe/hunt.py $c ../../../probe/$g.py $seed 500 || bad=1; done
+          for part in 1 2 3 4 5 6; do python ../../../probe/hunt.py $c ../../../probe/gen87.py ${{ matrix.what }}$part 42 || bad=1; done
           exit $bad
