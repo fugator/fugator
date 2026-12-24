@@ -52,7 +52,7 @@ pub(super) enum Loop {
         /// How many elements there are, each a lane of the call.
         calls: usize,
     },
-    /// A `retain`: the key of each element is one lane of the call.
+    /// A `retain`, an `added` or a `removed`: the key of each element is one lane of the call.
     Retain {
         active: Vec<bool>,
         lists: Lists,
@@ -156,7 +156,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// Whether these are events: where a list or a pool must stand, the model does not say what they are.
-    fn no_events(&self, at: Key) -> Result<(), &'static str> {
+    pub(super) fn no_events(&self, at: Key) -> Result<(), &'static str> {
         match &self.computed(at).data {
             Data::Events(_) => Err(SIGNATURES),
             _ => Ok(()),

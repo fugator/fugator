@@ -122,7 +122,7 @@ fn run_answers_as_the_command_does() {
         of_whole_numbers,
         &long,
         "(",
-        "(camera)",
+        "(sequence)",
         "(not 1)",
         "(send 1 -> a)",
     ] {
@@ -328,7 +328,7 @@ fn a_picture_belongs_to_its_tick() {
 fn a_program_that_ends_by_itself_says_why() {
     let mut server = Server::default();
     let later = "(let [n (+ (prev n 0) 1)] (sqrt (- 2.0 (float n))))";
-    for (program, name) in [("(", "findings"), ("(camera)", "stops"), (later, "stops")] {
+    for (program, name) in [("(", "findings"), ("(Pen)", "stops"), (later, "stops")] {
         let play = Json::object([("program", text(program))]);
         let mut data = given(&mut server, "play", play).0;
         // Sent to nobody.

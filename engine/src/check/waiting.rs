@@ -35,6 +35,11 @@ pub(super) enum Later<'a> {
         of: Type,
         node: usize,
     },
+    /// What an operator keeps for a later tick is no function (STATE-06, STATE-28, STATE-29).
+    Kept {
+        of: Type,
+        node: usize,
+    },
     /// A type needs an instance of an interface (IFACE-03).
     Needs {
         interface: usize,
@@ -138,6 +143,11 @@ pub(super) enum Later<'a> {
         node: usize,
         call: usize,
     },
+    /// The value is an argument of `str` or `format`, which gives its text (TEXT-07).
+    Shown {
+        of: Type,
+        node: usize,
+    },
     /// The value is a part of the `Id` that this call makes.
     PartOfAnId {
         of: Type,
@@ -196,6 +206,37 @@ pub(super) enum Later<'a> {
         node: usize,
         out: Type,
     },
+    /// The vertex of a curve or a mesh, also of one that a call builds.
+    Vertex {
+        of: Type,
+        node: usize,
+        is_built: bool,
+    },
+    /// What the slots of a `draw` get of these `:instances`.
+    Instance {
+        got: Type,
+        item: usize,
+        node: usize,
+        out: Type,
+    },
+    /// The fields of an element that `draw-strokes` reads: the types of its vertices and of its id.
+    Stroke {
+        element: Type,
+        node: usize,
+        wants: [Type; 2],
+    },
+    /// A target from `:into`, and a new one for such a value.
+    Target {
+        got: Type,
+        item: usize,
+        node: usize,
+        out: Type,
+    },
+    Drawn {
+        value: Type,
+        node: usize,
+        out: Type,
+    },
     /// A value at a port has the type of the port.
     AtAPort {
         want: Type,
@@ -231,6 +272,7 @@ impl Later<'_> {
             Later::Field { .. }
                 | Later::Chosen { .. }
                 | Later::NoFunction { .. }
+                | Later::Kept { .. }
                 | Later::With { .. }
                 | Later::Covered { .. }
                 | Later::Word { .. }
@@ -238,11 +280,17 @@ impl Later<'_> {
                 | Later::Key { .. }
                 | Later::FixedSize { .. }
                 | Later::Mixed { .. }
+                | Later::Shown { .. }
                 | Later::PartOfAnId { .. }
                 | Later::ReadBack { .. }
                 | Later::ByRaster { .. }
                 | Later::Texel { .. }
                 | Later::TexelOf { .. }
+                | Later::Vertex { .. }
+                | Later::Instance { .. }
+                | Later::Stroke { .. }
+                | Later::Target { .. }
+                | Later::Drawn { .. }
         )
     }
 }
@@ -272,6 +320,7 @@ impl<'a> Checker<'_, 'a> {
             }
             Later::Chosen { got: of, .. }
             | Later::NoFunction { of, .. }
+            | Later::Kept { of, .. }
             | Later::With { of, .. }
             | Later::Covered { of, .. }
             | Later::Word { of, .. }
@@ -279,11 +328,17 @@ impl<'a> Checker<'_, 'a> {
             | Later::Key { of, .. }
             | Later::FixedSize { of, .. }
             | Later::Mixed { of, .. }
+            | Later::Shown { of, .. }
             | Later::PartOfAnId { of, .. }
             | Later::ReadBack { got: of, .. }
             | Later::ByRaster { got: of, .. }
             | Later::Texel { of, .. }
-            | Later::TexelOf { got: of, .. } => root(&mut self.types, *of),
+            | Later::TexelOf { got: of, .. }
+            | Later::Vertex { of, .. }
+            | Later::Instance { got: of, .. }
+            | Later::Stroke { element: of, .. }
+            | Later::Target { got: of, .. }
+            | Later::Drawn { value: of, .. } => root(&mut self.types, *of),
             Later::Element { collection: of, .. } | Later::Same { collection: of, .. } => {
                 self.open_kind(*of)
             }
@@ -455,6 +510,7 @@ impl<'a> Checker<'_, 'a> {
                     self.report("E-FUNKTION-03", self.line(node));
                 }
             }
+            Later::Kept { of, node } => self.kept(of, node),
             Later::Needs {
                 interface,
                 of,
@@ -494,6 +550,7 @@ impl<'a> Checker<'_, 'a> {
                 on_the_gpu,
             } => self.fixed_size(of, node, on_the_gpu),
             Later::Mixed { of, node, call } => self.mixes(of, node, call),
+            Later::Shown { of, node } => self.has_a_text(of, node),
             Later::PartOfAnId { of, call } => self.part_of_an_id(of, call),
             Later::ReadBack {
                 got,
@@ -537,6 +594,25 @@ impl<'a> Checker<'_, 'a> {
                 node,
                 out,
             } => self.is_aggregated(of, collection, over, node, out),
+            Later::Vertex { of, node, is_built } => self.vertex(of, node, is_built),
+            Later::Instance {
+                got,
+                item,
+                node,
+                out,
+            } => self.instance(got, item, node, out),
+            Later::Stroke {
+                element,
+                node,
+                wants,
+            } => self.stroke(element, node, wants),
+            Later::Target {
+                got,
+                item,
+                node,
+                out,
+            } => self.target(got, item, node, out),
+            Later::Drawn { value, node, out } => self.new_target(value, node, out),
             Later::AtAPort { want, got, node } => self.at_a_port(want, got, node),
             Later::Cell {
                 cell,

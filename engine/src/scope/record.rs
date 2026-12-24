@@ -13,7 +13,7 @@ use super::interface::Common;
 use super::names::circles;
 use super::{Context, Declared, Role, Scoped, Walk};
 use crate::check::LARGE_TYPES;
-use crate::column::Names;
+use crate::column::{Names, Of};
 use crate::leaf::{self, Initial};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
@@ -38,6 +38,8 @@ pub(crate) struct Defined {
     /// Its name, and those of its fields or its cases.
     pub(crate) names: Rc<Names>,
     pub(crate) parts: Parts,
+    /// Each type that stands behind a name that two fields of a record have, with the number of the field.
+    pub(crate) twice: Vec<(usize, Declared)>,
 }
 
 impl Scoped {
@@ -291,8 +293,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.types_in_types(&written);
         for of in written {
             let number = self.out.types.len();
+            let mut twice = Vec::new();
             let (names, parts) = match of.is_record {
-                true => self.fields(&of.written),
+                true => self.fields(&of.written, &mut twice),
                 false => self.cases(number, &of.written),
             };
             self.out.types.push(Defined {
@@ -300,9 +303,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 names: Rc::new(Names {
                     name: of.name.to_string(),
                     parts: names.into_iter().map(str::to_string).collect(),
-                    of_a_vector: false,
+                    of: Of::Named,
                 }),
                 parts,
+                twice,
             });
         }
         self.depth_of_types();
@@ -310,7 +314,11 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The fields of a record: what a name means that two of them have, only the repair shows (REC-17,
     /// TYPE-33).
-    fn fields(&mut self, written: &Written) -> (Vec<&'a str>, Parts) {
+    fn fields(
+        &mut self,
+        written: &Written,
+        twice: &mut Vec<(usize, Declared)>,
+    ) -> (Vec<&'a str>, Parts) {
         let mut names: Vec<&'a str> = Vec::new();
         let mut types = Vec::new();
         for (field, of) in &written.parts {
@@ -318,7 +326,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             let of = self.type_at(of[0]);
             match names.iter().position(|&other| other == name) {
                 Some(first) => {
-                    types[first] = Declared::Untyped;
+                    let before = std::mem::replace(&mut types[first], Declared::Untyped);
+                    twice.extend([(first, before), (first, of)]);
                     self.found("E-NAME-02", self.line(*field));
                 }
                 None => {

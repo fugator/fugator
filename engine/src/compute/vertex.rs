@@ -1,0 +1,227 @@
+//! The vertices of curves and meshes (`77-draw`) as the numbers that drawing computes with: where they lie, and
+//! what their fields give between them (DRAW-12, DRAW-13, DRAW-36) and at the handles of `fit-curve` (DRAW-80,
+//! DRAW-81).
+
+use super::Walk;
+use super::cells::Key;
+use crate::check::NON_FINITE;
+use crate::column::{Column, Data, Lists, Names, Of, Piece};
+use crate::draw::{self, V3, Watched};
+use crate::library::Vector;
+use crate::scope::{FIELDS_OF_A_CAMERA, Geometry};
+
+/// The numbers of a `Float`, a vector of them or a colour, for each component those of all lanes; none for
+/// values of any other type.
+pub(super) fn numbers(of: &Data) -> Option<Vec<&[f32]>> {
+    fn component(of: &Data) -> Option<&[f32]> {
+        match of {
+            Data::Float(numbers) => Some(numbers),
+            _ => None,
+        }
+    }
+    match of.vector() {
+        Some(_) => of.fields().iter().map(component).collect(),
+        None => Some(vec![component(of)?]),
+    }
+}
+
+/// Values of the type of `of` with these numbers.
+fn with_numbers(of: &Data, numbers: impl Iterator<Item = Vec<f32>>, lanes: usize) -> Data {
+    let mut components = numbers.map(Data::Float);
+    match of.vector() {
+        Some(names) => Data::record(names, components.collect(), lanes),
+        None => components.next().expect("a Float is one number"),
+    }
+}
+
+/// Vertices of the type of these: each field, or the whole vertex where it is a vector, given by `made` from its
+/// name and its values.
+fn by_fields(vertices: &Data, lanes: usize, made: impl Fn(Option<&str>, &Data) -> Data) -> Data {
+    match vertices {
+        Data::Record(record) if vertices.vector().is_none() => {
+            let names = record.names();
+            let fields = names.parts.iter().zip(vertices.fields());
+            let fields = fields.map(|(name, field)| made(Some(name), field));
+            Data::record(names, fields.collect(), lanes)
+        }
+        _ => made(None, vertices),
+    }
+}
+
+/// The vertices between others: each row names the first of `N` in a row, with the weight of each. A value that
+/// does not mix comes from the first.
+pub(super) fn between<const N: usize>(
+    vertices: &Data,
+    rows: &[(usize, [f32; N])],
+    steps: &Watched,
+) -> Data {
+    let firsts: Vec<usize> = rows.iter().map(|&(first, _)| first).collect();
+    by_fields(vertices, rows.len(), |_, field| match numbers(field) {
+        Some(numbers) => {
+            let mixed = numbers.into_iter().map(|of| {
+                let at = |&(first, weights): &(usize, [f32; N])| {
+                    draw::mixed(steps, weights, std::array::from_fn(|n| of[first + n]))
+                };
+                rows.iter().map(at).collect()
+            });
+            with_numbers(field, mixed, rows.len())
+        }
+        None => field.pick(&firsts),
+    })
+}
+
+/// The components of where vertices lie: of themselves, or of their field `pos` (DRAW-06, DRAW-17).
+fn components(vertices: &Data) -> Vec<&[f32]> {
+    let place = vertices.field("pos").unwrap_or(vertices);
+    numbers(place).expect("the checker gives a vertex a place")
+}
+
+/// The points of the world where vertices lie: a `Vec2` in the plane of x and y (CAM-02).
+pub(super) fn places(vertices: &Data) -> Vec<V3> {
+    let of = components(vertices);
+    let place = |lane: usize| std::array::from_fn(|n| of.get(n).map_or(0.0, |of| of[lane]));
+    (0..vertices.len()).map(place).collect()
+}
+
+/// The vectors with these places in the plane of x and y.
+pub(super) fn in_the_plane(places: &[V3]) -> Data {
+    let vec2 = Vector {
+        count: 2,
+        ..Vector::VEC3
+    };
+    vectors(vec2, places)
+}
+
+/// Vectors of `Float` or colours from their components; what is beyond their number is left out.
+pub(super) fn vectors<const N: usize>(of: Vector, values: &[[f32; N]]) -> Data {
+    let component = |n: usize| Data::Float(values.iter().map(|value| value[n]).collect());
+    Data::record(
+        &of.names(),
+        (0..of.count).map(component).collect(),
+        values.len(),
+    )
+}
+
+/// The vertices of the curve through these (DRAW-73 to DRAW-81).
+fn fitted(vertices: &Data, tolerance: f32, steps: &Watched) -> Data {
+    let of = components(vertices);
+    let same = |a: usize, b: usize| of.iter().all(|of| of[a] == of[b]);
+    // DRAW-74.
+    let lanes = 0..vertices.len();
+    let kept: Vec<usize> = lanes.filter(|&k| k == 0 || !same(k, k - 1)).collect();
+    if kept.len() < 2 {
+        return vertices.pick(&vec![0; 4 * kept.len()]);
+    }
+    let vertices = vertices.pick(&kept);
+    match of.len() {
+        2 => through::<2>(&vertices, tolerance, steps),
+        _ => through::<3>(&vertices, tolerance, steps),
+    }
+}
+
+/// The curve through at least two vertices, of which no two in a row lie at the same place, that have so many
+/// components.
+fn through<const N: usize>(vertices: &Data, tolerance: f32, steps: &Watched) -> Data {
+    let of = components(vertices);
+    let lanes = 0..vertices.len();
+    let places: Vec<[f32; N]> = lanes.map(|k| std::array::from_fn(|n| of[n][k])).collect();
+    let pieces = draw::fit(&places, tolerance, steps);
+    let firsts: Vec<usize> = pieces.iter().flat_map(|piece| [piece.first; 2]).collect();
+    let handles = by_fields(vertices, firsts.len(), |name, field| match numbers(field) {
+        Some(numbers) if matches!(name, None | Some("pos")) => {
+            let places = pieces.iter().flat_map(|piece| piece.handles);
+            let component = |n: usize| places.clone().map(|place| place[n]).collect();
+            with_numbers(field, (0..numbers.len()).map(component), firsts.len())
+        }
+        Some(numbers) => {
+            let handles = numbers.into_iter().map(|of| {
+                let of_a_piece = |piece: &draw::Piece<N>| {
+                    draw::handles(&of[piece.first..=piece.last], &piece.shares, steps)
+                };
+                pieces.iter().flat_map(of_a_piece).collect()
+            });
+            with_numbers(field, handles, firsts.len())
+        }
+        None => field.pick(&firsts),
+    });
+    let mut out: Vec<Piece<'_>> = vec![(vertices, 0, 1)];
+    for (k, piece) in pieces.iter().enumerate() {
+        out.extend([(&handles, 2 * k, 2), (vertices, piece.last, 1)]);
+    }
+    Data::joined(&out)
+}
+
+impl Walk<'_, '_, '_> {
+    /// CAM-04, CAM-05.
+    pub(super) fn compute_camera(
+        &self,
+        instance: usize,
+        given: &[(usize, usize)],
+        active: Vec<bool>,
+    ) -> Column {
+        let field = |(number, name): (usize, &&str)| {
+            let mut given = given.iter();
+            match (given.find(|(field, _)| *field == number), *name) {
+                (Some(&(_, value)), _) => self.computed((instance, value)).data.clone(),
+                (None, "near") => Data::Float(vec![draw::NEAR; active.len()]),
+                (None, _) => Data::Float(vec![draw::FAR; active.len()]),
+            }
+        };
+        let fields = FIELDS_OF_A_CAMERA.iter().enumerate().map(field);
+        let camera = Data::record(&Names::of_a_camera(), fields.collect(), active.len());
+        Column::new(camera, active)
+    }
+
+    /// DRAW-03, DRAW-19.
+    pub(super) fn compute_geometry(&self, of: Geometry, list: Key, active: Vec<bool>) -> Column {
+        let vertices = Data::List(self.elements_in(list));
+        Column::new(Data::geometry(of, vertices, active.len()), active)
+    }
+
+    pub(super) fn compute_fit(
+        &mut self,
+        list: Key,
+        tolerance: Key,
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        let lists = self.elements_in(list);
+        let Data::Float(tolerance) = &self.computed(tolerance).data else {
+            unreachable!("the checker gives it the type Float")
+        };
+        let tolerance = tolerance.clone();
+        let mut curves = Vec::with_capacity(active.len());
+        for (lane, &active) in active.iter().enumerate() {
+            let (vertices, begin, length) = lists.piece(lane);
+            if !active || length == 0 {
+                curves.push(Data::joined(&[]));
+                continue;
+            }
+            // Each split looks at all vertices of its section again.
+            self.more_steps(length.saturating_mul(length))?;
+            let steps = Watched::default();
+            let curve = fitted(
+                &vertices.part(begin..begin + length),
+                tolerance[lane],
+                &steps,
+            );
+            if !steps.sound() {
+                return Err(NON_FINITE);
+            }
+            self.more_elements(curve.len())?;
+            curves.push(curve);
+        }
+        let pieces: Vec<Piece<'_>> = curves.iter().map(|of| (of, 0, of.len())).collect();
+        let curves = Lists::of_lengths(curves.iter().map(Data::len), Data::joined(&pieces));
+        let curves = Data::geometry(Geometry::Curve, Data::List(curves), active.len());
+        Ok(Column::new(curves, active))
+    }
+}
+
+/// The names of what `:fragment` of `draw-strokes` gets of a stroke (DRAW-65).
+pub(super) fn names_of_a_stroke_point() -> Names {
+    Names {
+        name: String::from("StrokePoint"),
+        parts: ["color", "u", "normal"].map(String::from).to_vec(),
+        of: Of::Named,
+    }
+}

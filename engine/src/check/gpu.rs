@@ -13,6 +13,7 @@ use crate::part::FAULT;
 use crate::read::{Bracket, Item};
 use crate::reading::Filter;
 use crate::scope::{Dimensions, Given, Kinds, Parts, Role, Target, makes_a_collection, most};
+use crate::stateful::Stateful;
 
 /// Whether a cell in a GPU body may hold a time, is an open question.
 const TIME_IN_A_CELL: &str = "NR-125";
@@ -25,6 +26,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     pub(super) fn on_the_gpu(&mut self, following: &OnceCell<Following<'t, 'a>>) {
         self.in_gpu_bodies(following);
         self.pools_on_the_gpu();
+        self.state_over_a_raster();
         if super::raster::computes_on_the_gpu(self.scoped) {
             self.counts_on_the_gpu();
             self.conditions_on_the_gpu();
@@ -37,7 +39,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// What does not stand in a GPU body: by its form alone ([`Checker::forms_there`]), a field of no fixed size
-    /// (GPU-28), a list whose length is not fixed (GPU-41), state per element of a `Seq` (GPU-63), a `String`
+    /// (GPU-28), a curve or a mesh (GPU-24), a list whose length is not fixed (GPU-41), state per element of a `Seq` (GPU-63), a `String`
     /// (GPU-41), an `Id` (ID-08) and what makes a raster (GPU-83).
     fn in_gpu_bodies(&mut self, following: &OnceCell<Following<'t, 'a>>) {
         let scoped = self.scoped;
@@ -58,6 +60,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let typed = (0..inside.len()).filter(|&id| inside[id] && self.of[id].is_some());
         let typed: Vec<usize> = typed.collect();
         self.fields_there(&typed);
+        self.geometry_there(&typed);
         self.lists_there(&typed, following);
         self.state_there(following);
         self.values_there("E-GPU-04", STRING, &typed);
@@ -66,13 +69,14 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.lists_as_texels(following);
     }
 
-    /// Where the cell of a `prev` in a GPU body holds a time.
+    /// Where a cell in a GPU body holds a time, of a `prev` or of an operator that counts one (STATE-03).
     fn times_there(&mut self) {
         let cells = self.scoped.roles.iter().enumerate();
         let cells: Vec<usize> = cells
             .filter(|(_, role)| {
                 matches!(role, Role::Prev { start: Some(start), .. }
                     if matches!(self.types.now(self.typ(*start)), SHOW_TIME | DURATION))
+                    || role.stateful().is_some_and(Stateful::is_timed)
             })
             .map(|(id, _)| id)
             .collect();
@@ -247,13 +251,25 @@ impl<'t, 'a> Checker<'t, 'a> {
             let is_a_list = self.types.name(of) == Some(Name::List);
             let is_one = |checker: &Checker<'_, '_>, of: Type| {
                 let name = checker.types.name(of);
-                matches!(name, Some(Name::List | Name::Pool | Name::Events))
+                matches!(
+                    name,
+                    Some(Name::List | Name::Pool | Name::Events | Name::Geometry(_))
+                )
             };
             if self.holds(of, true, is_one) && !(is_a_list && bounded.contains(&id)) {
                 found.push(id);
             }
         }
         self.found_at("E-GPU-03", &found);
+    }
+
+    /// E-GPU-03 where a body reads a curve or a mesh by a name that is bound outside of it (GPU-24).
+    fn geometry_there(&mut self, typed: &[usize]) {
+        let is_one = |&&id: &&usize| {
+            matches!(self.types.name(self.typ(id)), Some(Name::Geometry(_))) && !self.is_a_path(id)
+        };
+        let names: Vec<usize> = typed.iter().filter(is_one).copied().collect();
+        self.found_in("E-GPU-03", self.lines_of_what_is_captured(&names));
     }
 
     /// E-GPU-04 where a list whose length is not fixed comes into a GPU body or arises there, once: not at what gives
@@ -441,6 +457,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 }
             }
         }
+        // The lines are looked for in the order of the text.
         unsure.sort_unstable();
         if !self.lines_on_the_gpu(&unsure).is_empty() {
             self.unstated.get_or_insert(FAULT);

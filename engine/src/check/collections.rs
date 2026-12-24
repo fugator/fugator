@@ -65,7 +65,7 @@ impl Checker<'_, '_> {
         }
         if !self.types.is_any(collection) {
             let (line, _) = self.blamed(node, MISFIT);
-            self.report("E-TYP-07", line);
+            self.unfit(collection, "E-TYP-07", line);
         }
         let mut given_up = vec![out];
         given_up.extend(self.types.args(collection));

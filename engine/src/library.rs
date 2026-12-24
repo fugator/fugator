@@ -1,12 +1,13 @@
 //! The names of the library (`docs/spec/73-library.md`) that compute with numbers, `Bool`, vectors and
-//! colours, and how many arguments each takes. Their types are in `check/operators.rs`, what they give in
-//! `compute/library.rs` and, over all the components of a vector, in `compute/components.rs`. What the
-//! names give over a list or an `Option` is still among the reasons to stop.
+//! colours, the curves of `83-state-operators` among them, and how many arguments each takes. Their types
+//! are in `check/operators.rs`, what they give in `compute/library.rs` and, over all the components of a
+//! vector, in `compute/components.rs`. What the names give over a list or an `Option` is still among the
+//! reasons to stop.
 
 use std::rc::Rc;
 
 use crate::Value;
-use crate::column::Names;
+use crate::column::{Names, Of};
 
 /// The type of a vector: `Vec2`, `Vec3`, `IVec2` or `IVec3` (LIB-30); or `Color`, which computes like a
 /// vector of its four channels (LIB-43).
@@ -91,7 +92,7 @@ impl Vector {
         Rc::new(Names {
             name: self.name().to_string(),
             parts: self.fields().iter().map(ToString::to_string).collect(),
-            of_a_vector: true,
+            of: Of::Vector,
         })
     }
 }
@@ -155,6 +156,14 @@ pub enum Head {
     Rgb,
     /// `rgba`
     Rgba,
+    /// `over`
+    Over,
+    /// `ease-in`
+    EaseIn,
+    /// `ease-out`
+    EaseOut,
+    /// `ease-in-out`
+    EaseInOut,
 }
 
 impl Head {
@@ -189,18 +198,22 @@ impl Head {
             "normalize" => Head::Normalize,
             "rgb" => Head::Rgb,
             "rgba" => Head::Rgba,
+            "over" => Head::Over,
+            "ease-in" => Head::EaseIn,
+            "ease-out" => Head::EaseOut,
+            "ease-in-out" => Head::EaseInOut,
             _ => return None,
         })
     }
 
-    /// Whether it takes this many arguments: `and` and `or` two or more (LIB-03), the others as
-    /// many as their rules write (LIB-11 to LIB-41, POSE-01). Another number is `E-AUFRUF-01`
+    /// Whether it takes this many arguments: `and` and `or` two or more (LIB-03), the others as many as their
+    /// rules write (LIB-11 to LIB-41, POSE-01, DRAW-05, STATE-36 to STATE-38). Another number is `E-AUFRUF-01`
     /// (DEFOP-34).
     pub(crate) fn takes(self, count: usize) -> bool {
         match self {
             Head::And | Head::Or => count >= 2,
             Head::Greater | Head::AtMost | Head::AtLeast | Head::Min | Head::Max => count == 2,
-            Head::Dot | Head::Cross | Head::Distance => count == 2,
+            Head::Dot | Head::Cross | Head::Distance | Head::Over => count == 2,
             Head::Clamp | Head::Mix | Head::Lerp | Head::Rgb => count == 3,
             Head::Rgba => count == 4,
             Head::Abs
@@ -214,6 +227,9 @@ impl Head {
             | Head::RoundInt
             | Head::Int
             | Head::Float
+            | Head::EaseIn
+            | Head::EaseOut
+            | Head::EaseInOut
             | Head::Length
             | Head::Normalize => count == 1,
         }
@@ -230,6 +246,7 @@ impl Head {
                 | Head::Normalize
                 | Head::Rgb
                 | Head::Rgba
+                | Head::Over
         )
     }
 }

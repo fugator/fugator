@@ -198,7 +198,10 @@ pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
         | Value::Record { .. }
         | Value::Case { .. }
         | Value::Size(_)
-        | Value::Raster { .. } => {
+        | Value::Raster { .. }
+        | Value::Layers(_)
+        | Value::Curve(_)
+        | Value::Mesh(_) => {
             unreachable!("the checker passes only types that hash mixes")
         }
     }

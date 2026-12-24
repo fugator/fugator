@@ -27,8 +27,10 @@
 //! - [`events`]: where a value is events (`61-ports`);
 //! - [`source`]: Controls, triggers and devices, `control` and `fired?` (`72-sources`);
 //! - [`stored`]: `Stored`, `stored` and `Save` (`65-stored`);
+//! - [`stateful`]: the operators with state of the library, such as `rising` (`83-state-operators`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
+//! - [`text`]: the functions over text, and the pattern of a `format` (`82-text`);
 //! - [`unknown`]: forms that are not written as they must be, and what nobody knows (ADR-0109, ADR-0010);
 //! - [`eager`]: which bindings a tick computes though nobody reads them (`INCR-01`, `INCR-27`).
 //!
@@ -43,6 +45,7 @@ mod branch;
 mod collections;
 mod definitions;
 mod defop;
+mod draw;
 mod each;
 mod eager;
 mod effect;
@@ -66,8 +69,10 @@ mod sign;
 mod small;
 mod source;
 mod state;
+mod stateful;
 mod stored;
 mod texel;
+mod text;
 mod time;
 mod unknown;
 
@@ -89,6 +94,8 @@ use crate::part;
 use crate::port::Outside;
 use crate::read::{Bracket, Item, Tree};
 use crate::reading::{Edge, Filter};
+use crate::stateful::Stateful;
+use crate::text::{Part, Text};
 use crate::time::{Moment, Timed};
 use crate::{Finding, Size};
 use definitions::{Definitions, Meaning};
@@ -97,6 +104,7 @@ use purity::Site;
 
 pub(crate) use collections::{Kinds, kinds};
 pub(crate) use defop::{Declared, Defop, Fit};
+pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use interface::{Common, Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
@@ -265,8 +273,16 @@ pub(crate) enum Role {
         branch: Option<usize>,
         reader: Option<usize>,
     },
+    /// A call of an operator with state of the library (STATE-01), its arguments as [`Stateful::args`] gives them, and
+    /// the context it stands in, as for [`Role::Entered`].
+    Stateful {
+        of: Stateful,
+        args: Vec<usize>,
+        branch: Option<usize>,
+        reader: Option<usize>,
+    },
     /// A call of a built-in form with arguments it does not take (DEFOP-34), and what it gives all the
-    /// same. That of a `pulse-every` counts (EVERY-14).
+    /// same. That of a form with a cell of its own counts (EVERY-14, STATE-02).
     Miscalled {
         args: Vec<usize>,
         gives: Given,
@@ -308,6 +324,10 @@ pub(crate) enum Role {
     Timed(Timed),
     /// A call of a function of `75-identity` over the other children.
     Make(Maker),
+    /// A call of a function of `82-text` over the other children.
+    Text(Text),
+    /// A `format` with the parts of its pattern, over the other children (TEXT-12).
+    Format(Vec<Part>),
     /// A `defisland` on the top level.
     Island,
     /// A `defop` on the top level or a method in an instance: this one of [`Scoped::defops`]. It
@@ -427,6 +447,14 @@ pub(crate) enum Role {
         edge: Option<Edge>,
         filter: Option<Filter>,
     },
+    /// `camera` (CAM-04): each value with the number of its field in [`FIELDS_OF_A_CAMERA`].
+    Camera(Vec<(usize, usize)>),
+    /// `(curve xs)` or `(mesh xs)`: what the vertices of a list make (DRAW-03, DRAW-19).
+    Geometry { of: Geometry, list: usize },
+    /// `(fit-curve xs :tolerance e)`: the curve along the vertices of a list (DRAW-73).
+    FitCurve { list: usize, tolerance: usize },
+    /// `draw` or `draw-strokes` (DRAW-21, DRAW-54), also one that does not take what it is called with.
+    Draw(Drawing),
     /// `vec2`, `vec3`, `ivec2` or `ivec3` over these (LIB-31).
     Vector { of: Vector, parts: Vec<usize> },
 }
@@ -438,6 +466,8 @@ pub(crate) enum Given {
     Unit,
     /// What this operation gives whatever its arguments are (TYPE-30).
     Of(Operation),
+    /// The same for this operator with state.
+    State(Stateful),
     /// A pool of this type, which is written there. Where its options cannot be told apart, one may say that
     /// it lies on the CPU.
     Pool {
@@ -446,6 +476,8 @@ pub(crate) enum Given {
         on_the_gpu: bool,
         is_read: bool,
     },
+    /// A camera (CAM-04).
+    Camera,
     /// Nobody knows.
     Hole,
 }
@@ -476,6 +508,7 @@ impl Role {
                 | Role::Fill { .. }
                 | Role::Select(_)
                 | Role::Texel { .. }
+                | Role::Draw(_)
                 | Role::Vector { .. }
                 | Role::Prev { delay: Some(_), .. }
         )
@@ -488,10 +521,10 @@ impl Role {
     }
 
     /// How many cells of its own a form of the library has, which no `prev` of the text shows
-    /// (EVERY-14, FADE-30, FADE-41).
+    /// (EVERY-14, FADE-30, FADE-41, STATE-02).
     pub(crate) fn cells(&self) -> usize {
         match self {
-            Role::Pulse { .. } | Role::Miscalled { counts: true, .. } => 1,
+            Role::Pulse { .. } | Role::Stateful { .. } | Role::Miscalled { counts: true, .. } => 1,
             Role::Fade { time, resets, .. } => usize::from(time.is_some()) + usize::from(*resets),
             Role::Operation {
                 of: Operation::Retain,
@@ -510,6 +543,9 @@ impl Role {
                 | Role::Operation { .. }
                 | Role::Pool { .. }
                 | Role::ForEach { .. }
+                | Role::Geometry { .. }
+                | Role::FitCurve { .. }
+                | Role::Draw(_)
         )
     }
 }
@@ -625,6 +661,8 @@ pub(crate) struct Scoped {
     defaults: HashSet<usize>,
     /// The types of the texels that the definitions write, each with the node of the raster (RASTER-90).
     pub(crate) texels: Vec<(Declared, usize)>,
+    /// The same for the vertices of curves and meshes (DRAW-06, DRAW-17).
+    pub(crate) vertices: Vec<(Declared, usize)>,
     /// The variables of the types in their signatures (TYPE-08).
     pub(crate) variables: Vec<Variable>,
     /// The operators of which an own sign is not read (FIND-12).
@@ -1042,6 +1080,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             "do" => self.do_form(node, children, context),
             "rel" | "vox" | "pixels" | "size-of" | "generate" | "fill" | "select" | "texel"
             | "sample" => self.raster_form(node, head, children, context),
+            "camera" | "curve" | "mesh" | "fit-curve" | "draw" | "draw-strokes" => {
+                self.drawing_form(node, head, children, context);
+            }
             _ if let Some(of) = Vector::of(head) => {
                 let parts = children[1..].to_vec();
                 self.children(node, &parts, context);
@@ -1059,8 +1100,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             // They are declarations on the top level alone.
             "Stored" => self.stored_elsewhere(node, children),
             _ if source::is_source(head) => self.hole(node, part::LIBRARY),
-            _ if self.is_timed(node, head) || self.is_made(node, head) => {
+            "format" => self.format_form(node, children, context),
+            _ if self.is_timed(node, head)
+                || self.is_made(node, head)
+                || self.is_of_a_text(node, head) =>
+            {
                 self.children(node, &children[1..], context);
+            }
+            _ if let Some(of) = Stateful::of(head) => {
+                self.stateful_call(node, of, children, context);
             }
             _ if collections::is_of_collections(head) => {
                 self.operation(node, head, children, context)
@@ -1173,6 +1221,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 findings: Vec::new(),
                 of_types: Vec::new(),
                 texels: Vec::new(),
+                vertices: Vec::new(),
                 eager: Vec::new(),
                 unstated: None,
                 open: None,
@@ -1252,6 +1301,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.state_in_delegates();
         self.start_values();
         self.edges_by_hand();
+        self.histories_of_outer_names();
+        self.stateful_in_branches();
         self.readers();
         self.sources();
         self.stored();

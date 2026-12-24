@@ -17,6 +17,7 @@
 //! - [`outside`]: ports, effects, Controls and `Stored` (`60-islands`, `61-ports`, `62-effects`,
 //!   `65-stored`, `72-sources`); [`sources`]: the numbers in a Control;
 //! - [`time`]: times, ids and random numbers (`74-time`, `75-identity`);
+//! - [`text`]: the functions over text and `format` (`82-text`);
 //! - [`raster`]: the forms of rasters and what comes back from the GPU (`66-gpu`, `67-rasters`);
 //!   [`texels`]: what computes over texels as over values; [`places`]: which bodies compute on the GPU;
 //!   [`gpu`] and [`sizes`]: what is wrong there, and with a raster;
@@ -39,6 +40,7 @@
 //! and left once everything in it has its type ([`Step`]).
 
 mod collections;
+mod draw;
 mod each;
 mod following;
 mod function;
@@ -56,8 +58,10 @@ mod signs;
 mod sizes;
 mod sources;
 mod state;
+mod stateful;
 mod swap;
 mod texels;
+mod text;
 mod time;
 mod types;
 mod waiting;
@@ -66,6 +70,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
 use crate::Finding;
+use crate::draw::FieldDrawn;
 use crate::leaf::{self, Kind};
 use crate::library::Vector;
 use crate::module::written;
@@ -88,6 +93,9 @@ pub(crate) const NON_FINITE: &str = "non-finite";
 
 /// The box of the model where no decided text gives a type (`20-expressions`).
 const SIGNATURES: &str = "signatures";
+
+/// The question of the model whether a record of rasters is a raster of records too.
+const RECORD_OF_RASTERS: &str = "NR-152";
 
 /// The reason to stop where the value of `main` holds a function (box `function-inside` of `50-fn`).
 const FUNCTION_INSIDE: &str = "function-inside";
@@ -147,6 +155,8 @@ pub(crate) struct Typed {
     /// Where the program has a GPU body, the type of each expression that a name reads, and of each
     /// `prev`, if a signature can name it.
     pub(crate) outside: HashMap<usize, FromOutside>,
+    /// What each `draw` and each `draw-strokes` gives its target.
+    pub(crate) drawn: HashMap<usize, Vec<FieldDrawn>>,
 }
 
 /// What the walk does next.
@@ -290,6 +300,8 @@ struct Checker<'t, 'a> {
     own_calls: Calls,
     /// The calls that a raster may lift ([`texels`]).
     lifts: HashSet<usize>,
+    /// What is drawn.
+    drawn: Vec<draw::Drawn>,
     /// Each place where a `(GpuValue T)` met a `T`, with the code of what does not fit there: whether it
     /// does, the GPU bodies say ([`places`]).
     sides: Vec<(usize, &'static str)>,
@@ -378,6 +390,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             computed: Vec::new(),
             own_calls: Calls::new(),
             lifts: HashSet::new(),
+            drawn: Vec::new(),
             sides: Vec::new(),
             holes_there: HashSet::new(),
             places: Places::default(),
@@ -458,6 +471,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 let of = self.declared(of);
                 self.at_end.push(Later::Texel { of, node: *node });
             }
+        }
+        for (of, node) in &self.scoped.vertices {
+            let of = self.declared(of);
+            self.vertex(of, *node, false);
         }
         // The definitions, those of the operators before those of the instances.
         let defops = 0..self.scoped.defops.len();
@@ -622,6 +639,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Role::Vector { .. }
             | Role::Timed(_)
             | Role::Make(_)
+            | Role::Text(_)
+            | Role::Format(_)
             | Role::Pulse { .. }
             | Role::Texel { .. } => self.args(id).to_vec(),
             Role::Call { args, .. } => {
@@ -633,7 +652,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Miscalled { args, .. } | Role::Apart(args) | Role::Hole { args, .. } => {
                 args.clone()
             }
-            Role::List(items) => items.clone(),
+            Role::List(items) | Role::Stateful { args: items, .. } => items.clone(),
             Role::Operation { args, options, .. } => {
                 let mut parts = args.clone();
                 parts.extend(options.iter().map(|&(_, value)| value));
@@ -678,6 +697,18 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Sides(sides) => sides.clone(),
             Role::Select(sides) => sides.to_vec(),
             Role::Fill { size, value } => vec![*size, *value],
+            Role::Camera(fields) => fields.iter().map(|&(_, value)| value).collect(),
+            Role::Geometry { list, .. } => vec![*list],
+            Role::FitCurve { list, tolerance } => {
+                let mut parts = vec![*list, *tolerance];
+                parts.sort_unstable();
+                parts
+            }
+            Role::Draw(drawing) => {
+                let mut parts = drawing.parts();
+                parts.sort_unstable();
+                parts
+            }
             _ => Vec::new(),
         }
     }
@@ -759,6 +790,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Apart(parts) | Role::Hole { args: parts, .. } => self.apart(parts),
             Role::Vector { of, parts } => self.vector(id, *of, parts),
             Role::List(items) => self.list_of(id, items),
+            Role::Stateful { of, args, .. } => self.stateful(id, *of, args),
             Role::Empty(of) => {
                 let element = self.declared(of);
                 self.types.list(element)
@@ -783,12 +815,18 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Moment(moment) => self.moment(id, *moment),
             Role::Timed(timed) => self.timed(id, *timed),
             Role::Make(maker) => self.make(id, *maker),
+            Role::Text(of) => self.text(id, *of),
+            Role::Format(parts) => self.format(id, parts),
             Role::Rel(k) => self.rel(*k),
             Role::Sides(sides) => self.size_of_sides(sides),
             Role::SizeOf(raster) => self.size_of(id, *raster),
             Role::Generate { size, delegate } => self.generate(id, *size, *delegate),
             Role::Fill { size, value } => self.fill(id, *size, *value),
             Role::Select(args) => self.select(id, *args),
+            Role::Camera(fields) => self.camera(fields),
+            Role::Geometry { of, list } => self.geometry(id, *of, *list),
+            Role::FitCurve { list, tolerance } => self.fit_curve(id, *list, *tolerance),
+            Role::Draw(drawing) => self.drawing(id, drawing),
             Role::Texel {
                 raster,
                 place,
@@ -871,6 +909,11 @@ impl<'t, 'a> Checker<'t, 'a> {
                 let texel = self.declared(texel);
                 self.types.raster(*of, texel)
             }
+            Declared::Geometry(of, vertex) => {
+                let vertex = self.declared(vertex);
+                self.types.made(Name::Geometry(*of), &[vertex])
+            }
+            Declared::Camera => self.types.atom(Name::Camera),
             Declared::Function(parts) => {
                 let params: Vec<Type> = parts.0.iter().map(|part| self.declared(part)).collect();
                 let result = self.declared(&parts.1);
@@ -913,8 +956,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         match given {
             Given::Bool => BOOL,
             Given::Unit => UNIT,
+            Given::Camera => self.type_of_a_camera(),
             Given::Hole => ANY,
             Given::Of(operation) => self.of_a_wrong_call(*operation),
+            Given::State(of) => self.of_a_wrong_stateful(*of),
             Given::Pool {
                 of,
                 written,
@@ -956,9 +1001,34 @@ impl<'t, 'a> Checker<'t, 'a> {
         let (line, code) = self.blamed(node, code);
         if self.are_events_beside_a_list(want, got) {
             self.leave_open_at(node, SIGNATURES);
+        } else if self.may_be_records(want, got) || self.may_be_records(got, want) {
+            self.leave_open_at(node, RECORD_OF_RASTERS);
         } else {
             let code = self.mismatch(want, got, code);
             self.report(code, line);
+        }
+    }
+
+    /// The finding that a value of this type does not fit its place. Whether a record of rasters is a raster of
+    /// records too, the model asks.
+    fn unfit(&mut self, of: Type, code: &'static str, line: u32) {
+        match self.types.name(of) {
+            Some(Name::Layers(_)) => self.leave_open(RECORD_OF_RASTERS),
+            _ => self.report(code, line),
+        }
+    }
+
+    /// Whether this is a record of rasters where a raster of records, or such a record that a raster lifts, could
+    /// stand, or where nothing says what stands there.
+    fn may_be_records(&mut self, of: Type, place: Type) -> bool {
+        if !matches!(self.types.name(of), Some(Name::Layers(_))) {
+            return false;
+        }
+        let texel = self.types.texel_view(place);
+        match self.types.name(texel) {
+            Some(Name::Defined(of)) => !self.scoped.types[of].is_an_enum(),
+            Some(_) => false,
+            None => true,
         }
     }
 
