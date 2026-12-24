@@ -287,8 +287,9 @@ impl<'t> Walk<'t, '_, '_> {
         of: &OfATexel,
         size: Extent,
     ) -> Result<Raster, &'static str> {
-        // The CPU reads few of them, and the next kernel does so on the device.
-        let texels = self.ask_the_device(&of.ready, size, true)?;
+        // The CPU reads few of them, and the next kernel does so on the device. A colour it rounds itself.
+        let stay = !of.value.has_a_colour();
+        let texels = self.ask_the_device(&of.ready, size, stay)?;
         let texels = texels.into_iter().map(|of| match of {
             Computed::Here(texels) => Data::of_a_kernel(texels),
             Computed::There(there) => Data::Away(Rc::new(Away::new(there))),

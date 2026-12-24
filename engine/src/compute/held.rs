@@ -168,6 +168,16 @@ impl Held {
         matches!(self.one().what, What::Same(_))
     }
 
+    /// Whether it is a colour or a record that holds one.
+    pub(super) fn has_a_colour(&self) -> bool {
+        match &self.what {
+            What::Record(of) => {
+                of.names == Vector::COLOR.names() || of.fields.iter().any(Held::has_a_colour)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether it is a list out of which a `filter` takes elements.
     pub(super) fn has_gaps(&self) -> bool {
         matches!(&self.what, What::List(list) if list.has_gaps)

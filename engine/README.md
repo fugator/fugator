@@ -142,7 +142,8 @@ and only once: for the value of `main`, for what is sent or an event carries, at
 aggregate outside a GPU body, so also for a `readback` of one, and in the body of a `for-each` for each
 element that it computes itself. What nobody reads stays there and is gone with its last reader. Whether a
 number is not finite the kernel says at once, so that stops the program in the same tick as without a device.
-What the body of a `for-each` over a pool gives comes back at once, since the CPU keeps the elements.
+What the body of a `for-each` over a pool gives comes back at once, since the CPU keeps the elements, and so
+does a raster with colours, since the CPU rounds them (RASTER-50).
 
 The elements of a pool are the texels of a raster of one row, one for each filled place, and what the
 binders and `:index` give lies in rasters from outside. The body may have state (GPU-63), and that lies
