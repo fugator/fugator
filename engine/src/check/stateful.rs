@@ -1,0 +1,174 @@
+//! The types of the operators with state (`83-state-operators`), and what is wrong with one over a raster.
+
+use super::types::{ANY, BOOL, DURATION, FLOAT, INT, Left, Name, Shape, Type};
+use super::waiting::Later;
+use super::{Checker, MISFIT};
+use crate::scope::Common;
+use crate::stateful::Stateful;
+
+impl Checker<'_, '_> {
+    /// A call of an operator with state, whose arguments are these.
+    pub(super) fn stateful(&mut self, id: usize, of: Stateful, args: &[usize]) -> Type {
+        let given = self.given(args);
+        match of {
+            Stateful::Rising | Stateful::Falling => self.per_texel_of(BOOL, BOOL, &given, id),
+            Stateful::PulseRate => self.per_texel_of(FLOAT, BOOL, &given, id),
+            // Over a raster it is lifted, which STATE-07 reports.
+            Stateful::TimeTrue => match self.types.shape(given[0].0) {
+                Shape::Raster(_) => self.per_texel_of(BOOL, DURATION, &given, id),
+                _ => {
+                    self.are(&[BOOL], &given);
+                    DURATION
+                }
+            },
+            Stateful::First => BOOL,
+            Stateful::SinceEnter => DURATION,
+            Stateful::Changed => {
+                self.keeps(id, &[], &given);
+                BOOL
+            }
+            Stateful::Debounce => self.keeps(id, &[FLOAT], &given),
+            Stateful::History => {
+                let kept = self.keeps(id, &[INT], &given);
+                self.types.list(kept)
+            }
+            Stateful::Smooth => self.smoothed(id, &given),
+            Stateful::Gather => {
+                let element = self.types.left(self.line(id), Left::Call);
+                let events = self.types.made(Name::Events, &[element]);
+                let fit = self.are(&[BOOL, events], &given);
+                let known = if fit[1] { element } else { ANY };
+                self.soon(Later::NoFunction {
+                    of: known,
+                    node: id,
+                });
+                self.types.list(known)
+            }
+            Stateful::Added | Stateful::Removed => self.compared(id, &given),
+        }
+    }
+
+    /// What it gives where its arguments do not fit in number: what its rule says whatever they are (TYPE-30).
+    pub(super) fn of_a_wrong_stateful(&mut self, of: Stateful) -> Type {
+        match of {
+            Stateful::Rising
+            | Stateful::Falling
+            | Stateful::Changed
+            | Stateful::First
+            | Stateful::PulseRate => BOOL,
+            Stateful::TimeTrue | Stateful::SinceEnter => DURATION,
+            Stateful::Smooth | Stateful::Debounce => ANY,
+            Stateful::History | Stateful::Gather | Stateful::Added | Stateful::Removed => {
+                self.types.list(ANY)
+            }
+        }
+    }
+
+    /// Each value has the type that is wanted at its place; for each whether it has.
+    fn are(&mut self, want: &[Type], given: &[(Type, usize)]) -> Vec<bool> {
+        let mut fit = Vec::new();
+        for (&want, &(got, node)) in want.iter().zip(given) {
+            fit.push(self.expect(want, got, node, MISFIT));
+        }
+        fit
+    }
+
+    /// One that takes a value of a texel type and gives one, for each texel where it gets a raster (RASTER-30).
+    pub(super) fn per_texel_of(
+        &mut self,
+        want: Type,
+        out: Type,
+        given: &[(Type, usize)],
+        id: usize,
+    ) -> Type {
+        let seen = self.seen_as_texels(given);
+        self.are(&[want], &seen);
+        self.per_texel(out, given, id)
+    }
+
+    /// One that keeps its first value, whatever type that has, but no function (STATE-06, STATE-28); behind it stand
+    /// values of these types. The type of what it keeps.
+    fn keeps(&mut self, id: usize, behind: &[Type], given: &[(Type, usize)]) -> Type {
+        let of = self.types.left(self.line(id), Left::Call);
+        let mut want = vec![of];
+        want.extend(behind);
+        let known = if self.are(&want, given)[0] { of } else { ANY };
+        self.soon(Later::Kept {
+            of: known,
+            node: id,
+        });
+        known
+    }
+
+    /// `(smooth x t)`: a value of a type that has `Lerp` (STATE-24).
+    fn smoothed(&mut self, id: usize, given: &[(Type, usize)]) -> Type {
+        let of = self.types.left(self.line(id), Left::Call);
+        let known = if self.are(&[of, FLOAT], given)[0] {
+            of
+        } else {
+            ANY
+        };
+        self.soon(Later::NoFunction {
+            of: known,
+            node: id,
+        });
+        self.soon(Later::Needs {
+            interface: self.scoped.common(Common::Lerp),
+            of: known,
+            node: id,
+        });
+        known
+    }
+
+    /// `(added xs :key f)` and `(removed xs :key f)`: two lists of one type, and what `f` gives is a key (STATE-16).
+    fn compared(&mut self, id: usize, given: &[(Type, usize)]) -> Type {
+        let line = self.line(id);
+        let element = self.types.left(line, Left::Call);
+        let key = self.types.left(line, Left::Call);
+        let (list, function) = (
+            self.types.list(element),
+            self.types.function(&[element], key),
+        );
+        let fit = self.are(&[list, function], given);
+        let known = if fit[0] && fit[1] { element } else { ANY };
+        let known_key = if fit[1] { key } else { ANY };
+        for of in [known, known_key] {
+            self.soon(Later::NoFunction { of, node: id });
+        }
+        self.soon(Later::Key { of: key, node: id });
+        self.types.list(known)
+    }
+
+    /// A value that is kept for a later tick is no function.
+    pub(super) fn kept(&mut self, of: Type, node: usize) {
+        if self.types.is_function(of) {
+            self.report("E-FUNKTION-02", self.line(node));
+            self.give_up(&[of]);
+        }
+    }
+
+    /// No operator with state is lifted (STATE-07, GPU-31).
+    pub(super) fn state_over_a_raster(&mut self) {
+        let roles = self.scoped.roles.iter().enumerate();
+        let over = roles.filter(|(_, role)| {
+            let of = role.stateful();
+            of.is_some_and(|of| {
+                matches!(
+                    of,
+                    Stateful::Rising
+                        | Stateful::Falling
+                        | Stateful::TimeTrue
+                        | Stateful::Changed
+                        | Stateful::Debounce
+                )
+            })
+        });
+        let over: Vec<usize> = over.map(|(id, _)| id).collect();
+        for id in over {
+            let first = self.tree.children(id).get(1).copied();
+            if first.is_some_and(|first| self.of[first].is_some() && self.over(first).is_some()) {
+                self.found_there("E-LIFT-02", self.line(id));
+            }
+        }
+    }
+}

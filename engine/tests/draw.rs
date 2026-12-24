@@ -387,3 +387,24 @@ fn a_field_can_be_called_as_a_drawing() {
         assert!(stops, "{text}: {without:?}");
     }
 }
+
+/// NR-121: whether two values are compared that hold rasters, no rule says, and the model does not see those of a
+/// `draw` with depths (#593). A `history` compares nothing.
+#[test]
+fn the_rasters_of_a_drawing_are_not_compared() {
+    let of = |form: &str| {
+        format!(
+            "(let [d (draw (mesh [(vec2 -1.0 -1.0) (vec2 1.0 -1.0) (vec2 0.0 1.0)])
+               :depth true :fragment (fn [p i] (rgb 1.0 0.5 0.25)))] {form})"
+        )
+    };
+    for form in ["(changed? d)", "(changed? [d])", "(debounce d 0.1)"] {
+        assert_eq!(stop(&of(form)), "fault of the model", "{form}");
+    }
+    let program = Program {
+        text: &of("(history d :depth 2)"),
+        size: SIZE,
+    };
+    let kept = run(&program, &Recording::ticks(2));
+    assert!(matches!(kept, Outcome::Values { .. }), "{kept:?}");
+}

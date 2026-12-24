@@ -222,6 +222,15 @@ impl Held {
     }
 }
 
+/// How two values agree.
+#[derive(Clone, Copy)]
+pub(super) enum Agree {
+    /// As `=` takes them (NUM-05).
+    Equal,
+    /// Bit for bit (STATE-27).
+    Bits,
+}
+
 /// The leaves of a value, and other steps that count.
 type LeavesAndMore = (Vec<usize>, Vec<usize>);
 
@@ -850,25 +859,33 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// Whether two values are equal: numbers, `Bool` and keywords by themselves, two values of an
     /// enum in one case with equal payloads (IFACE-01), two of a record field by field (IFACE-14).
     pub(super) fn equal(&mut self, a: &Held, b: &Held) -> Result<Held, &'static str> {
-        let equal = self.equal_step(a, b)?;
+        let equal = self.agree(a, b, Agree::Equal)?;
         self.with(Held::of_step(equal), a.step.into_iter().chain(b.step))
     }
 
-    fn equal_step(&mut self, a: &Held, b: &Held) -> Result<usize, &'static str> {
+    /// Whether the two agree in this way.
+    pub(super) fn agree(&mut self, a: &Held, b: &Held, how: Agree) -> Result<usize, &'static str> {
         self.more_parts(1)?;
         match (&a.what, &b.what) {
             (What::Unknown, _) | (_, What::Unknown) => Ok(0),
             (What::Value, What::Value) | (What::Keyword, What::Keyword) => {
                 let [a, b] = [a, b].map(|of| of.step.expect("a value has a step"));
-                self.push(Step::Call(Op::Equal, vec![a, b]))
+                self.push(match how {
+                    Agree::Equal => Step::Call(Op::Equal, vec![a, b]),
+                    Agree::Bits => Step::Same(a, b),
+                })
             }
             _ if a.is_the_same() && b.is_the_same() => {
                 let of = [a.clone(), b.clone()];
-                let equal =
-                    self.computed_before(&of, &mut |_, of| Ok(Data::Bool(of[0].equal(of[1], 1))))?;
-                self.number(&equal)
+                let agree = self.computed_before(&of, &mut |_, of| {
+                    Ok(Data::Bool(match how {
+                        Agree::Equal => of[0].equal(of[1], 1),
+                        Agree::Bits => of[0].same(of[1], &[[0, 0]], true),
+                    }))
+                })?;
+                self.number(&agree)
             }
-            (What::Record(a), What::Record(b)) => self.all_equal(&a.fields, &b.fields),
+            (What::Record(a), What::Record(b)) => self.all_agree(&a.fields, &b.fields, how),
             (What::Case(a), What::Case(b)) => {
                 // Only where both have one case is there anything in both payloads.
                 let mut all = vec![self.push(Step::Call(Op::Equal, vec![a.case, b.case]))?];
@@ -877,9 +894,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
                         && !payload.is_empty()
                     {
                         let here = self.is_the_case(a.case, *of)?;
-                        let equal = self.all_equal(payload, other)?;
+                        let agree = self.all_agree(payload, other, how)?;
                         let holds = self.push(Step::Literal(Scalar::Bool(true)))?;
-                        all.push(self.push(Step::If(here, equal, holds))?);
+                        all.push(self.push(Step::If(here, agree, holds))?);
                     }
                 }
                 self.all(all)
@@ -888,9 +905,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
     }
 
-    fn all_equal(&mut self, a: &[Held], b: &[Held]) -> Result<usize, &'static str> {
+    fn all_agree(&mut self, a: &[Held], b: &[Held], how: Agree) -> Result<usize, &'static str> {
         let parts = a.iter().zip(b);
-        let parts = parts.map(|(a, b)| self.equal_step(a, b));
+        let parts = parts.map(|(a, b)| self.agree(a, b, how));
         let parts = parts.collect::<Result<_, _>>()?;
         self.all(parts)
     }

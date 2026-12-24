@@ -125,6 +125,30 @@ pub(crate) fn is_shorter(units: i128, seconds: f32) -> bool {
     }
 }
 
+/// Whether a time is at least so many seconds, exactly (STATE-28). It is not below zero, and the seconds are
+/// finite.
+pub(crate) fn is_at_least(units: i64, seconds: f32) -> bool {
+    seconds <= 0.0 || !is_shorter(units.into(), seconds)
+}
+
+/// Whether a time that goes on from `before` to `now` reaches another multiple of one over `rate` seconds, exactly
+/// (STATE-34). The rate is finite and above zero.
+pub(crate) fn reaches_another(before: i64, now: i64, rate: f32) -> bool {
+    let (whole, exponent) = parts(rate);
+    let (before, now) = (i128::from(before), i128::from(now));
+    match exponent {
+        // So high a rate has a multiple in each unit.
+        15.. => now > before,
+        _ => {
+            let multiples = |units: i128| {
+                let all = units * (whole << exponent.max(0));
+                all.div_euclid(SECOND) >> (-exponent).clamp(0, 127)
+            };
+            multiples(now) > multiples(before)
+        }
+    }
+}
+
 /// So many seconds (TIME-09), outside the range of a `Duration` the nearer bound (TIME-17).
 pub(crate) fn of_int(seconds: i32) -> i64 {
     bounded(i128::from(seconds) * SECOND)

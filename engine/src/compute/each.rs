@@ -441,6 +441,10 @@ impl<'t> Walk<'t, '_, '_> {
         if self.is_stateless(at) {
             self.leave(at);
         }
+        if each.over_events {
+            // Each event has a copy of its text.
+            self.more_elements(of.text())?;
+        }
         let values = Lists::of_lengths(each.lengths, of);
         let data = match each.pools {
             // The effects are what the body does (EFFECT-05).
