@@ -90,6 +90,20 @@ Eine Angabe ohne Wert und eine, die zweimal dasteht:
 (Pen)
 ```
 
+Auch dort, wo eine Zeile des Drehbuchs für ein Gerät steht, das so nicht geschrieben ist:
+
+```fuga open=library
+(OscIn sensor :port 9000 :out)
+;; @ 3 sensor abstand 0.8
+1
+```
+
+```fuga open=library
+(AudioIn mic mic)
+;; @ 3 mic :gone
+1
+```
+
 Die Ausgänge der Geräte, der Controls und der Trigger stehen bei den Köpfen der Islands, damit `port`, `:from` und die Regeln von [[61-ports]] sie finden wie die Ausgänge einer Island: `show` hat einen Ausgang je Control und je Trigger, ein Gerät die, die seine Art nennt.
 
 ```python
@@ -214,39 +228,99 @@ def numbers_of(node, facts):
 
 def computed_options(declaration, program):
     (node,), facts = by_itself([declaration], program)
+    facts.notes[('numbers', node.path)] = None           # the rules that compare these numbers wait for them
     pairs = read_parts(node, 1)[1]
     default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
     t, lines = typing(facts), {n.line for n in inside(node)}
     parts = [x for x in (default, slew) + bounds_of(bounds) if x is not None]
     if (default is None or bounds is None and slew is None or any(line in lines for code, line in t.found) or stops_in(lines, facts)
-            or incomplete(node, facts) or faulty([x for x in parts if not is_number(x)], program)):
+            or incomplete(node, facts) or not all(is_number(x) for x in parts) and faulty(node.path, facts)):
         return None
     typ = final_type(default, t)
     if typ not in (INT, FLOAT) or slew is not None and typ != FLOAT:
         leave_open(program, 'library', f'der :default des Control in Zeile {declaration.line} ist keine Zahl, die :range oder :slew kennt')
         return None
     run = Run({}, {}, types=types_of(tuple(facts.top)))
-    numbers = [None if x is None else tried(evaluate, x, defined_env(tuple(facts.top)), run) for x in (default, *(bounds_of(bounds) or (None, None)), slew)]
-    return None if any(isinstance(x, NoValue) for x in numbers) else tuple(numbers)
+    value = lambda x: None if x is None else tried(evaluate, x, defined_env(tuple(facts.top)), run)
+    try:
+        numbers = [value(x) for x in (default, *(bounds_of(bounds) or (None, None)), slew)]
+        return None if any(isinstance(x, NoValue) for x in numbers) else tuple(numbers)
+    except (Unspecified, RecursionError) as stop:         # the stack of Python ends before the limit of PURE-59
+        leave_open(program, getattr(stop, 'question', 'depth'), f'was das Modell für den Control in Zeile {declaration.line} rechnet')
 
 
-def faulty(parts, program):
-    """Does the checker report a fault in what these parts of a declaration compute, or stop there? It reads each part as
-    the :default of a Control."""
-    alone = [Seq('(', (Atom('Control', p.line), Atom(f'_{k}', p.line), Atom(':default', p.line), p), p.line) for k, p in enumerate(parts)]
-    nodes, facts = by_itself(alone, program)
-    there = [n for place in computing_for([node.path for node in nodes], facts) for n in inside(node_at(facts, place))]
+def faulty(place, facts):
+    """Does the checker report a fault in the declaration at this place and what it computes, or stop there, or does it
+    compute something whose type the checker does not know, or ask for an instance that it does not read (FIND-12, FIND-15)?"""
+    t = with_merges(typing(facts))
+    places = computing_for([place], facts, t)
+    there = [n for place in places for n in inside(node_at(facts, place))]
     holes, lines = set(facts.notes.get('like-holes', ())), {n.line for n in there}
     holes |= {case for case, enum in defined_in(facts).cases.items() if enum in holes}
-    return any(text_of(n) in holes for n in there) or any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
+    unread = [n for n in there if text_of(n) in holes or n.path in t.types and final_type(n, t) == ANY and in_use(n.path, t)]
+    unread += [typ for interface, typ in asked_at(places, t) if None in givers(interface, typ, t)]
+    return bool(unread) or any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
 
 
-def computing_for(places, facts):
-    """These places, the bodies they reach (52-defop) and each instance with a method that is named there, again for those."""
-    places = reached(places, facts)
-    named = {u.name for u in facts.uses if any(lies_in(u.path, p) for p in places)}
-    more = [i.path for i in definitions(facts.top, 'instance') if i.path not in places and any(is_call(m) and m.items[0].text in named for m in i.items[3:])]
-    return computing_for(places + more, facts) if more else places
+def in_use(path, t):
+    """Not in a fn that nobody uses: there the types stay open, and nothing computes."""
+    return not any(lies_in(path, place) for place in t.exempt)
+
+
+def asked_at(places, t):
+    """The interface and the type wherever something at these places asks a type for an interface (where_holds, note_yes)."""
+    asks = t.facts.notes.get('asks', []) + [(node, interface, typ) for interface, typ, node in t.facts.notes.get('has', [])]
+    return [(interface, typ) for node, interface, typ in asks if in_use(node.path, t) and any(lies_in(node.path, p) for p in places)]
+
+
+def givers(interface, typ, t):
+    """The places of the instances and derives that give a type an interface, also one written for its value on the GPU
+    (where_holds), and what a type in it has, where the library asks for that; None among them where the type is not known, or
+    only one that is not written as it must be may say so (may_give)."""
+    table, derived = t.facts.notes['instance-of'], t.facts.notes['derived'].get(interface, {})
+    places, todo, seen = [], [typ], []
+    while todo:
+        typ = resolved(todo.pop())
+        if open_vars(typ) or typ == ANY:
+            return [None]
+        if typ in seen:
+            continue
+        seen.append(typ)
+        if (interface, show_type(typ)) in table:
+            places.append(table[(interface, show_type(typ))].path)
+            continue
+        if (interface, f'(GpuValue {show_type(typ)})') in table:
+            places.append(table[(interface, f'(GpuValue {show_type(typ)})')].path)
+        if typ.name in derived:
+            places.append(derived[typ.name].path)
+        elif asks_the_program(interface, typ, t) and may_give(interface, typ, t.facts):
+            places.append(None)
+        if interface in HAS:
+            todo += [part for of in PARTS for part in of(typ, t) or ()] + list(typ.args)
+    return places
+
+
+def asks_the_program(interface, typ, t):
+    """Does only the program say whether this type has the interface? Any type may have one of its own, and what stands for a
+    type variable the call says; one of the library has a record, but for Eq (IFACE-01) an enum, and for Lerp any type the
+    library does not mix itself."""
+    if interface not in HAS:
+        return not is_variable(typ)
+    return is_record(typ, t) or is_enum(typ, t) and interface != 'Eq' or interface == 'Lerp' and (interface, show_type(typ)) not in LIBRARY_INSTANCES
+
+
+def with_merges(t):
+    """The types with what each merge gives, which the first typing leaves open (typed_readers in 61-ports)."""
+    merges = {port: None for port in t.facts.notes.get('unseen-reads', ()) if port[0] == 'merge'}
+    return typed_again(t, {'given-types': merges}) if merges else t
+
+
+def computing_for(places, facts, t):
+    """These places, the bodies they reach (52-defop), but for a fn that nobody uses, and each instance and derive that
+    something there asks for, again for those."""
+    places = reached(places, facts, t.exempt)
+    more = {place for interface, typ in asked_at(places, t) for place in givers(interface, typ, t)} - {None, *places}
+    return computing_for(places + sorted(more), facts, t) if more else places
 
 
 def by_itself(nodes, facts):
@@ -310,87 +384,9 @@ Was sie aufruft, rechnet das Modell mit:
 
 ![[SRC-25]]
 
+![[SRC-29]]
+
 ![[NR-134]]
-
-Bis zur Antwort hat für den Prüfer jeden Typ, was ein Leser von einem Control ohne `:default` liest ([[NR-134]]). Damit das Modell an der Frage anhält, wo sie etwas ändert, liest der Prüfer ein solches Programm ein zweites Mal, und dabei geben alle Leser eines solchen Controls ihm zusammen einen Typ. Kommt beim zweiten Mal ein Befund oder ein Halt dazu, fällt ein Befund weg oder ist eine Zahl ohne Punkt nur einmal ein `Float`, hängt an der Antwort, was das Programm gibt.
-
-```python
-def typed_together(facts):
-    """Does what the checker says depend on the type of a Control without a :default (NR-134)? It types the program a
-    second time, where the readers of such a Control give it one type together: a finding more or less, a stop more,
-    or a number literal of another type, and the model stops."""
-    bare = {n.path for n in facts.notes.get('controls', []) if option(read_parts(n, 1)[1], ':default') is None}
-    if not bare:
-        return
-    first = typing(facts)
-    second = typed_again(first, {'open-controls': bare})
-    kinds = {n.path: resolved(v) for n, v in second.literals}
-    differs = ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys() if code != 'E-TYP-01' or (code, line) in first.found]
-               + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if (resolved(v) == FLOAT) != (kinds[n.path] == FLOAT)]
-               + cases_apart(first, second) + [stop for stop in second.facts.undetermined if stop not in facts.undetermined])
-    if differs:
-        leave_open(facts, 'NR-134', f'an dem Typ eines Controls ohne :default hängt: {min(differs)}')
-    given = second.facts.notes.get('control-types', {})
-    facts.notes['open-control-types'] = {path: show_type(given[path]) for path in bare if path in given and not open_vars(given[path])}
-
-
-AFTER.append(typed_together)
-
-
-@functools.lru_cache(maxsize=32)
-def open_controls(trees):
-    """For the run: the type the readers of a Control without a :default give it together (NR-134), by the place of the
-    declaration."""
-    return gather(trees).notes.get('open-control-types', {})
-
-
-TYPED.append(open_controls)
-```
-
-Den Typ, den ihm beim zweiten Mal seine Leser geben, gibt der Prüfer dem Lauf mit den Typen (`open_controls`); steht der Fader auf einem Wert eines anderen, hält `control_value` an. Liest niemand das Control, hat es keinen, und jeder Wert darf dort stehen:
-
-```fuga clean value=1,1
-(Control c)
-1
-;; @ 1 c :blau
-```
-
-Wo beide Male dasselbe herauskommt, ist das Programm bestimmt:
-
-```fuga clean value=[1|2],[1|2]
-(Control c)
-[(control c :init 1) 2]
-```
-
-```fuga clean value=true,true
-(Control c)
-(control c :init true)
-```
-
-```fuga clean open=NR-134
-(Control c)
-[(control c :init 1.0) 2]
-```
-
-Fehlt an einem Leser ein Teil des Typs, ist das heute `E-TYP-01`; nennt ihn ein anderer Leser, hinge an der Antwort, ob der Befund bleibt, und das Modell nennt beides. Ebenso hängt an ihr, ob einem `match` ein Fall fehlt ([[MATCH-06]]):
-
-```fuga finding=E-TYP-01@2
-(Control c)
-(count (control c :init []))
-```
-
-```pycon
->>> facts = gather(read('(Control c)\n(let [a (control c :init []) b (control c :init [1])] 1)'))
->>> [code for code, line in typing(facts).found], [stop.split(':')[0] for stop in facts.undetermined]
-(['E-TYP-01'], ['NR-134'])
-```
-
-```fuga clean open=NR-134
-(defenum Tor (Auf) (Zu))
-(Control c)
-(match (control c :init (Auf))
-  ((Auf) 1))
-```
 
 ![[SRC-11]]
 
@@ -410,7 +406,7 @@ Fehlt an einem Leser ein Teil des Typs, ist das heute `E-TYP-01`; nennt ihn ein 
 
 ![[SRC-18]]
 
-Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert eines anderen Typs hat als der `:default` ([[SRC-25]], [[SRC-28]]), hält an wie ein gesendeter Wert ([[PORT-17]]); an einem Control ohne `:default` zählt der Typ, den ihm seine Leser zusammen geben, und das Modell hält an der Frage an ([[NR-134]]).
+Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert eines anderen Typs hat als der `:default` ([[SRC-25]], [[SRC-28]]), hält an wie ein gesendeter Wert ([[PORT-17]]); an einem Control ohne `:default` zählt der Typ, den ihm seine Leser zusammen geben ([[SRC-29]]).
 
 ```python
 def of_type(islands, place, value):
@@ -438,7 +434,7 @@ def control_value(islands, declared, k):
     if not isinstance(start, (NoValue, type(None))) and not of_control(islands, default, f, start):
         not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, der :default ist {show_value(start)}')
     if default is None and declared.path in types_of(islands.trees) and not of_type(islands, declared.path, f):
-        open_question('NR-134', f'der Fader von {name} steht auf {show_value(f)}, ein Control ohne :default')
+        not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, seine Leser geben ihm den Typ {types_of(islands.trees)[declared.path]}')
     if bounds is None:
         return f
     lo, hi = (once(islands, b, turn) for b in bounds_of(bounds))
@@ -616,10 +612,11 @@ def script_line(n, line, words, before):
         port, _, rest = rest.strip().partition(' ')
         head = island_head(tree) if kind == 'island' else None
         inputs = entries(head, ':in') if head is not None else None    # an island not written so has E-FORM-03 (FORM-01)
-        outputs = DEVICES[tree.items[0].text].delivers(tree) if kind == 'device' else {}
+        known = kind == 'device' and read_parts(tree, 1) is not None    # one not written so stops the model at the box library
+        outputs = DEVICES[tree.items[0].text].delivers(tree) if known else {}
         if kind == 'device' and DEVICES[tree.items[0].text].content is not None:
             return content_line(k, n, word, tree, (port + ' ' + rest).strip(), wrong)
-        names = [':gone', ':back', *outputs] if kind == 'device' else None if inputs is None else [e.name.text for e in inputs]
+        names = [':gone', ':back', *outputs] if known else None if inputs is None else [e.name.text for e in inputs]
         if names is not None and port not in names:
             raise ValueError(f'Zeile {n}: {word} hat keinen ' + ('Ausgang ' if kind == 'device' else 'Eingang ') + port)
         if port in (':gone', ':back') or port in outputs and text_of(outputs[port].type) == '(Events Unit)':

@@ -290,7 +290,7 @@ def names_itself(tree):
 def island_entries(node):
     """(i, j, entry) for each entry (name Typ :from i …) in a vector of the head of an island or of a device."""
     return [(i, j, e) for i, v in enumerate(node.items) if isinstance(v, Seq) and v.open == '['
-            for j, e in enumerate(v.items) if isinstance(e, Seq)]
+            for j, e in enumerate(v.items) if isinstance(e, Seq) and e.items]
 
 
 def named_after(node, *words):
@@ -619,7 +619,7 @@ def meant_here(place, word, facts):
     use = next((u for u in facts.uses if u.path == place), None)
     if use is not None:
         return use.binding is None or defines(use.binding, facts)
-    if word[:1].islower() and not is_prefixed(word):
+    if small(word) and not is_prefixed(word):
         return False                                      # a type variable (TYPE-08) or the name of a method in an instance
     return not any(b.name == word and b.place == place[:len(b.place)] and not defines(b, facts) for b in facts.bindings)
 
@@ -691,6 +691,8 @@ def forced_findings(facts, code, prefixed):
 ![[MOD-30]]
 
 ![[MOD-31]]
+
+![[MOD-54]]
 
 ## Namen mit Vorsatz
 

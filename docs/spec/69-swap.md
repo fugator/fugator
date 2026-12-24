@@ -647,6 +647,8 @@ def pair_inside(p, here, there, step):
 
 ![[SWAP-27]]
 
+![[SWAP-54]]
+
 ![[NR-203]]
 
 ![[SWAP-06]]
@@ -703,6 +705,8 @@ def own_place(cell, top, wire=False):
     there = here and (same_wire if wire else partner)(here, name, p)
     if not there:
         return None
+    if holds(there.node) and ending(str(name)):
+        name = holds(there.node)                         # as many hold-when and try as stand around it there (SWAP-53)
     before = before if last else before + (AT,)          # the body of an element lies behind it
     if there is p.new.element:
         return before[:-1], name
@@ -793,14 +797,15 @@ def of_branch(name):
 
 def binder(s, name, p, old, new):
     """The spot of B that binds this name as this form or branch of A does, both by these names of the two bodies."""
+    held = held_pairs(p) if holds(s.node) else {}
+    if s in held:
+        return held[s]
     key = next(k for k, places in old.items() if s.node.path in places and k[2] == name)
-    there = new.get(found(key, old, new), ())            # by its Stelle or its name (SWAP-08, SWAP-10)
-    if there and nested(old, key) != nested(new, found(key, old, new)):
-        open_question('NR-124', 'der Swap ändert, wie viele hold-when ineinander stehen')
+    there = [q for q in new.get(found(key, old, new), ()) if p.new.at[q] not in held.values()]    # by its Stelle or its name (SWAP-08, SWAP-10)
     if len(old[key]) == len(there) == 1:
         return p.new.at[there[0]]
     if head_of(s.node) == 'let':
-        return twin(let_kind(name, s.node, p.a), s, p)
+        return None if holds(s.node) else twin(let_kind(name, s.node, p.a), s, p)
     if s.role == 'branch':                               # a pattern binds its names at its branch
         mate = twin(BRANCH, s, p)
         return mate if mate and mate.node.path in new.get(stelle(mate.labels, mate.bound, name), ()) else None
@@ -829,12 +834,6 @@ def partner(s, name, p):
         there = value and p.new.at.get(value.path)       # none where a hint names it
         there = there if there and form_kind(there, p.b) == form_kind(s, p.a) else None
     return there if there and (name != ':time' or name in xfade_parts(there.node)[1]) else None    # without :time it holds none
-
-
-def nested(names, key):
-    """The names of the hold-when and the try with :hold in the same binding or in this one: each says how many others stand around it
-    (REWRITE-03, FAIL-23)."""
-    return {k[2] for k in names if k[1] in key[1:] and any(word in k[2] for word in HELD)}
 
 
 CELL_TYPES = {}           # name of a cell that no program can bind -> function(node, side): the type of what it holds; later chapters add theirs
@@ -878,6 +877,8 @@ def bound_value(node, name):
 
 ![[NR-60]]
 
+![[SWAP-53]]
+
 ![[NR-124]]
 
 ![[SWAP-09]]
@@ -911,6 +912,8 @@ Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung
 ![[NR-205]]
 
 ![[NR-206]]
+
+![[SWAP-55]]
 
 ![[NR-207]]
 
@@ -1078,15 +1081,15 @@ def main_reads(trees):
 def port_types(trees):
     """The type of each port that an island, main or show sends to, by its sender: each output of an island and each
     input without :from, as its head writes it, and each output of main and each Control, as the typing gives it
-    (PORT-34, SRC-25), or where a hole leaves it open as its reader has it (TYPE-34); ? for a Control without a :default (NR-134)."""
+    (PORT-34, SRC-25, SRC-29), or where a hole leaves it open as its reader has it (TYPE-34); ? for a Control without a
+    :default that nobody reads."""
     types = types_of(trees)
     out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types).items()}
     out.update({k: typ for k, typ in main_reads(trees).items() if out.get(k) == ANY.name})
     for name, head in island_heads(trees).items():
         out.update({(name, e.name.text): text_of(e.type) for e in entries(head, ':out')})
         out.update({('show', (name, e.name.text)): text_of(e.type) for e in entries(head, ':in') if e.get(':from') is None})
-    defaults = {t.items[1].text: option(read_parts(t, 1)[1], ':default') for t in trees if head_of(t) == 'Control'}
-    out.update({('show', name): '?' if default is None else types[default.path] for name, default in defaults.items()})
+    out.update({('show', t.items[1].text): types.get(t.path, '?') for t in trees if head_of(t) == 'Control'})
     return out
 
 
@@ -1204,7 +1207,7 @@ Ebenso, wo der Typ des Ports die geänderte Definition nur mittelbar nennt, hier
 (count (port a ps))
 ```
 
-Ein Control hat den Typ seines `:default` ([[SRC-25]]). Ändert ihn der Swap, läse `main` im Tick danach noch die 1 der alten Fassung, wo der Prüfer einen `Float` kennt. Ebenso, wo der `:default` in der neuen Fassung fehlt und ihr Control keinen bekannten Typ hat ([[NR-134]]). Ein anderer Wert desselben Typs ist erlaubt:
+Ein Control hat den Typ seines `:default` ([[SRC-25]]). Ändert ihn der Swap, läse `main` im Tick danach noch die 1 der alten Fassung, wo der Prüfer einen `Float` kennt. Ebenso, wo in der neuen Fassung der `:default` fehlt und die Leser dem Control einen anderen Typ geben ([[SRC-29]]) oder es keiner liest. Ein anderer Wert desselben Typs ist erlaubt:
 
 ```fuga clean open=shapes ticks=6
 (Control c :default 1)
@@ -1220,6 +1223,22 @@ Ein Control hat den Typ seines `:default` ([[SRC-25]]). Ändert ihn der Swap, l�
 ;; === swap 3
 (Control c)
 [(control c :init 0.5) 0.5]
+```
+
+```fuga clean open=shapes ticks=6
+(Control c :default 1)
+(control c)
+;; === swap 3
+(Control c)
+2
+```
+
+```fuga clean value=1,1,1,1,1,1 ticks=6
+(Control c :default 1)
+(control c)
+;; === swap 3
+(Control c)
+(control c :init 2)
 ```
 
 ```fuga clean value=1,1,1,1,2,2 ticks=6

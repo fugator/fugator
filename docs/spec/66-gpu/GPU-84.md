@@ -125,7 +125,7 @@ def only_texels(typ, node, t):
     whole = seen(typ, t)
     part = no_texel_at(whole, node, t)
     if part is not None and not (node.items[0].text == 'generate' and whole.name in ('String', 'List')):
-        t.unfit(whole, 'E-TYP-09', node.line, NO_TEXEL + show_type(part))
+        t.report('E-TYP-09', node.line, NO_TEXEL + show_type(part))
 
 
 NO_TEXEL = 'ein Texel hat einen Texel-Typ, nicht '

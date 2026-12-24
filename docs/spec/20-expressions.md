@@ -81,8 +81,11 @@ def apart(node, parts, scope, owner, facts):
     facts.notes.setdefault('apart', {})[node.path] = parts
     for part in parts:
         scan(part, scope, owner, facts)
-    under = [resolve(n, scope, None).binding for n in atoms(node) if (is_name(n) or begins_with_name(n)) and unchecked(n, facts)]
+    leaves = [n for n in atoms(node) if unchecked(n, facts)]
+    under = [resolve(n, scope, None).binding for n in leaves if is_name(n) or begins_with_name(n)]
     facts.notes.setdefault('under-unknown', []).extend(b for b in under if b is not None)
+    if any(is_blank(n) for n in leaves):
+        under_a_hole(scope, facts)
 
 
 def unchecked(node, facts, itself=True):
@@ -195,8 +198,10 @@ def scan(node, scope, owner, facts):
             literal_finite(node, facts)
     elif is_blank(node):
         facts.note('holes', node)
+        under_a_hole(scope, facts)
     elif is_call(node) and is_blank(node.items[0]):      # an operator that is not chosen yet: its arguments compute (HOLE-03)
         facts.note('holes', node.items[0])
+        under_a_hole(scope, facts)
         for item in node.items[1:]:
             scan(item, scope, owner, facts)
     elif begins_with_digit(node) or begins_with_other_digit(node) or begins_with_other_minus(node):
@@ -248,6 +253,17 @@ def resolve(atom, scope, owner, in_prev=False):
         if found is not None:
             return Use(name, atom.line, found[0], found[1], in_prev, owner, atom.path)
     return Use(name, atom.line, None, 'ready', in_prev, owner, atom.path)
+
+
+def under_a_hole(scope, facts):
+    """An expression in a hole here may fix the type of every name it can use (TYPE-35)."""
+    facts.notes.setdefault('under-unknown', []).extend(in_sight(scope))
+
+
+def in_sight(scope):
+    """The bindings an expression in this scope can use, with a prev also one that comes later in the same form."""
+    names = dict.fromkeys(b.name for frame in scope for b in frame.bindings)
+    return [next(filter(None, (lookup(name, scope, False) for lookup in LOOKUPS)))[0] for name in names]
 
 
 def scanned(trees):
@@ -632,7 +648,7 @@ Ein Feldpfad findet sein Feld im Typ des Werts ([[REC-04]]); ein `Int` hat keine
 ```
 
 > [!missing] signatures
-> Den Typ dessen, was ein Leser von `main`, von einem Trigger oder von einem Gerät der Art `Pen` liest, und dessen, was das Drehbuch schickt, kennt der Prüfer der Typen noch nicht ([[54-types]], [[61-ports]], [[72-sources]]), ebenso den eines Controls ohne `:default` ([[NR-134]]); dort ist ein Wert für ihn von jedem Typ. Wo ein solcher Wert nicht den Typ hat, den sein Port nennt, wo dieser Typ einen Befund oder den Typ einer Zahl ohne Punkt ändert, wo ein Port einen Funktionstyp nennt, wo ein Leser oder ein `send` nicht so geschrieben ist, wie [[61-ports]] und [[62-effects]] es lesen, oder wo Events an eine Stelle kommen, an der eine Liste erwartet wird oder für die das Kapitel keinen Typ nennt, ist das Programm deshalb nicht bestimmt statt falsch.
+> Den Typ dessen, was ein Leser von `main`, von einem Trigger oder von einem Gerät der Art `Pen` liest, und dessen, was das Drehbuch schickt, kennt der Prüfer der Typen noch nicht ([[54-types]], [[61-ports]], [[72-sources]]); dort ist ein Wert für ihn von jedem Typ. Wo ein solcher Wert nicht den Typ hat, den sein Port nennt, wo dieser Typ einen Befund oder den Typ einer Zahl ohne Punkt ändert, wo ein Port einen Funktionstyp nennt, wo ein Leser oder ein `send` nicht so geschrieben ist, wie [[61-ports]] und [[62-effects]] es lesen, oder wo Events an eine Stelle kommen, für die kein Kapitel einen Typ nennt, wie in eine Liste oder ein Paar, ist das Programm deshalb nicht bestimmt statt falsch.
 
 > [!missing] values
 > Ein Feldpfad, vor dessen erstem Punkt kein Name steht ([[LET-07]]), kommt mit dem Kapitel seiner Form, ebenso eine Klammer ohne Namen am Kopf; was in einer solchen Klammer steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]). Ein Vektor ist eine Liste ([[COLL-05]]), geschweifte Klammern sind eine Map ([[DATA-09]]).
@@ -894,7 +910,10 @@ def behind(part, node, env):
 
 def value_at(node, env, run):
     if is_number(node):
-        return as_float(node) if '.' not in node.text and run.types.get(written(node.path)) == 'Float' else number_of(node)
+        if '.' in node.text:
+            return number_of(node)
+        whole = run.types.get(written(node.path)) != 'Float' and INT_MIN <= integer(node.text) <= INT_MAX    # beside a hole one that is too big for an Int is a Float (TYPE-39)
+        return number_of(node) if whole else as_float(node)
     if is_bool(node):
         return node.text == 'true'
     if is_string(node):

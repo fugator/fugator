@@ -110,6 +110,8 @@ BESIDE.append(signs_called)
 
 ![[SIGN-06]]
 
+![[SIGN-09]]
+
 ![[SIGN-07]]
 
 ## Über Rastern

@@ -187,7 +187,7 @@ Einen Port, dessen Typ eine Funktion ist, kennt das Modell nicht; dort hält es 
 0
 ```
 
-Sendet `main` ein Loch, trägt der Port einen Typ, den noch nichts festlegt; dann passt jeder Startwert ([[TYPE-07]]):
+Sendet `main` ein Loch, trägt der Port einen Typ, den noch nichts festlegt; dann passt jeder Startwert ([[TYPE-35]]):
 
 ```fuga clean value=0 unfinished=1
 (send _ -> p)
