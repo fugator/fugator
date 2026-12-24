@@ -76,7 +76,7 @@ L L L L  (count [(g)])
 L L L L  [(g)]
 ```
 
-Hinter `:key` rechnet ein Ausdruck in einem Tick für jedes Element ([[EACH-12]]). Im ersten Tick läuft die Liste hier für das erste Element und steht für das zweite; im Bericht gilt das stärkere Zeichen:
+Hinter `:key` rechnet ein Ausdruck in einem Tick für jedes Element ([[INCR-09]]). Im ersten Tick läuft die Liste hier für das erste Element und steht für das zweite; im Bericht gilt das stärkere Zeichen:
 
 ```pycon
 >>> report('(for-each [x [5 6] :key (+ x (count [1 2]))] x)')

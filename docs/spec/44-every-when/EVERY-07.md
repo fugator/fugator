@@ -25,7 +25,7 @@ Das Beispiel aus P7: `main` rechnet mit 60 Hz, und der Körper läuft in den Tic
   (every-when (= (mod t 3) 0) (seconds tick-dt)))
 ```
 
-Die Summe ist genau, auf die Einheit des Rasters ([[ISLAND-27]]). `tick-rate` und `seconds` sind gerundet ([[ISLAND-30]]) und zeigten eine Einheit mehr nicht. Hier ist sie im ersten Lauf eine Periode ([[EVERY-08]]) und danach drei; wäre sie weder das eine noch das andere, käme 0:
+Die Summe ist genau, auf die Einheit des Rasters ([[ISLAND-27]]). `tick-rate` und `seconds` sind gerundet ([[ISLAND-30]], [[TIME-10]]) und zeigen bei 60 Ticks je Sekunde eine Einheit mehr nicht. Hier ist die Summe im ersten Lauf eine Periode ([[EVERY-08]]) und danach drei; wäre sie weder das eine noch das andere, käme 0:
 
 ```fuga clean value=1,1,1,3,3,3,3
 (let [d tick-dt
