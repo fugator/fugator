@@ -45,6 +45,7 @@ pub mod line;
 pub mod mcp;
 mod meaning;
 mod module;
+mod noise;
 mod op;
 mod part;
 pub mod picture;

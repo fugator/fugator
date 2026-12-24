@@ -4,10 +4,12 @@
 use super::plan::{Plan, Register};
 use super::{Block, Here, Lanes, middle};
 use crate::arithmetic;
+use crate::exact;
 use crate::half::half;
 use crate::identity::Hash;
 use crate::kernel::{Field, Kind, Read, Scalar, Step};
 use crate::library::Head;
+use crate::noise::noise;
 use crate::op::Op;
 use crate::reading::{self, Edge};
 
@@ -177,6 +179,19 @@ impl<const N: usize> Registers<N> {
                 let (to, hash) = (&mut self.floats[to.number], &self.ints[of(*hash)]);
                 each(to, hash, |hash| Hash::after(hash).float());
             }
+            Step::Noise(place, seed) => {
+                let seeds = &self.ints[of(*seed)];
+                let (all, to) = split(&mut self.floats, to.number);
+                let place: Vec<&Lanes<f32, N>> = place.iter().map(|&k| &all[of(k)]).collect();
+                let lanes = to.iter_mut().zip(seeds).enumerate();
+                match place[..] {
+                    [x, y] => lanes.for_each(|(k, (to, &seed))| *to = noise([x[k], y[k]], seed)),
+                    [x, y, z] => {
+                        lanes.for_each(|(k, (to, &seed))| *to = noise([x[k], y[k], z[k]], seed));
+                    }
+                    _ => unreachable!("a place has two components or three"),
+                }
+            }
             Step::Half(value) => {
                 let (all, to) = split(&mut self.floats, to.number);
                 each(to, &all[of(*value)], |x| half(x).unwrap_or(f32::INFINITY));
@@ -237,6 +252,16 @@ impl<const N: usize> Registers<N> {
                     Op::Library(Head::Ceil) => each(to, a, |x| -floor(-x)),
                     Op::Library(Head::Round) => each(to, a, f32::round_ties_even),
                     Op::Library(Head::Fract) => each(to, a, |x| x - floor(x)),
+                    Op::Library(Head::Sin) => each(to, a, exact::sin),
+                    Op::Library(Head::Cos) => each(to, a, exact::cos),
+                    Op::Library(Head::Tan) => each(to, a, exact::tan),
+                    Op::Library(Head::Asin) => each(to, a, exact::asin),
+                    Op::Library(Head::Acos) => each(to, a, exact::acos),
+                    Op::Library(Head::Atan) => each(to, a, exact::atan),
+                    Op::Library(Head::Exp) => each(to, a, exact::exp),
+                    Op::Library(Head::Log) => each(to, a, exact::log),
+                    Op::Library(Head::Atan2) => both(to, a, &all[of(1)], exact::atan2),
+                    Op::Library(Head::Pow) => both(to, a, &all[of(1)], exact::pow),
                     _ => unreachable!("no operator from Float to Float"),
                 }
             }

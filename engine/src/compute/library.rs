@@ -9,7 +9,9 @@ use std::cmp::Ordering;
 use super::operators::zip;
 use crate::arithmetic;
 use crate::column::{Column, Data};
+use crate::exact;
 use crate::library::Head;
+use crate::noise::noise;
 
 /// What a call gives, lane by lane; a lane that does not compute keeps a value of no meaning.
 pub(super) fn apply(head: Head, args: &[&Column]) -> Data {
@@ -66,14 +68,44 @@ pub(super) fn apply(head: Head, args: &[&Column]) -> Data {
                 false => 1.0 - 2.0 * (rest * rest),
             }
         })),
-        Head::Dot
-        | Head::Cross
-        | Head::Length
-        | Head::Distance
-        | Head::Normalize
-        | Head::Rgb
-        | Head::Rgba
-        | Head::Over => unreachable!("they go over all the components (`compute/components.rs`)"),
+        // MATH-09 to MATH-19: each rounded exactly (NUM-20).
+        Head::Sin => Data::Float(floats(args[0], exact::sin)),
+        Head::Cos => Data::Float(floats(args[0], exact::cos)),
+        Head::Tan => Data::Float(floats(args[0], exact::tan)),
+        Head::Asin => Data::Float(floats(args[0], exact::asin)),
+        Head::Acos => Data::Float(floats(args[0], exact::acos)),
+        Head::Atan => Data::Float(floats(args[0], exact::atan)),
+        Head::Exp => Data::Float(floats(args[0], exact::exp)),
+        Head::Log => Data::Float(floats(args[0], exact::log)),
+        Head::Atan2 => Data::Float(pairs(args, exact::atan2)),
+        Head::Pow => Data::Float(pairs(args, exact::pow)),
+        _ => unreachable!("`compute/components.rs` and `compute/composed.rs` compute the others"),
+    }
+}
+
+fn pairs(args: &[&Column], operation: impl Fn(f32, f32) -> f32) -> Vec<f32> {
+    match (&args[0].data, &args[1].data) {
+        (Data::Float(a), Data::Float(b)) => zip(a, b, operation),
+        _ => unreachable!("the checker gives this name two Float"),
+    }
+}
+
+/// `noise2` or `noise3` over the components of the places and the seeds (MATH-30).
+pub(super) fn noises(at: &[&Column], seeds: &Column) -> Vec<f32> {
+    let Data::Int(seeds) = &seeds.data else {
+        unreachable!("the checker gives a seed the type Int")
+    };
+    let at = at.iter().map(|component| match &component.data {
+        Data::Float(of) => &of[..],
+        _ => unreachable!("the checker gives a noise a vector of Float"),
+    });
+    let lanes = seeds.iter().enumerate();
+    match at.collect::<Vec<_>>()[..] {
+        [x, y] => lanes.map(|(k, &seed)| noise([x[k], y[k]], seed)).collect(),
+        [x, y, z] => lanes
+            .map(|(k, &seed)| noise([x[k], y[k], z[k]], seed))
+            .collect(),
+        _ => unreachable!("a place has two components or three"),
     }
 }
 
