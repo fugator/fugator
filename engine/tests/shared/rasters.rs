@@ -114,6 +114,32 @@ const BODIES: &[&str] = &[
     "(hash p.px.x p.uvw.y (< p.px.x 1) count)",
     "(hash (* p.uvw.x (- p.uvw.y 0.5)))",
     "(hash-float p.px.x p.px.y count)",
+    // Vectors and colours: component by component, a number beside them, and what takes them as one.
+    "(let [q (- (* p.uvw 2.0) (vec3 h 0.5 (float count)))] (dot q (max (abs q) (vec3 0.3))))",
+    "(let [q (+ (* p.px 65537) p.size count)] (dot q (- p.px 1)))",
+    "(length (- p.uvw 0.5))",
+    "(let [q (max (vec3 0.25 0.6 -1.0) p.uvw.x)] (- q.y (* q.z h)))",
+    "(let [q (clamp (* 2.0 p.uvw) (vec3 h) (vec3 1.0))] (- q.x (* q.y 0.5)))",
+    "(distance (vec2 p.uvw.x h) (vec2 p.uvw.y 0.1))",
+    "(let [q (normalize (- p.uvw (vec3 -1.0 h 2.0)))] (- q.x (* q.y q.z)))",
+    "(let [q (normalize (- p.uvw p.uvw))] p.uvw.x)",
+    "(if (< p.uvw.x 2.0) p.uvw.x (length (/ p.uvw 0.0)))",
+    "(let [q (cross p.uvw (vec3 h 1.0 -0.5))] (+ q.x (* q.y q.z)))",
+    "(let [q (cross (vec3 1.0 h 0.0) (vec3 0.25 0.5 h))] (dot q p.uvw))",
+    "(let [q (rgba p.uvw.x h 2.0 p.uvw.y)] (- (+ q.r q.g q.b) q.a))",
+    "(let [q (lerp (rgb p.uvw.x h 0.1) (rgba 1.0 p.uvw.y 0.5 h) p.uvw.x)] (+ q.r (* q.g q.a)))",
+    "(let [q (if (< p.uvw.x 0.5) (rgb 1.0 h 0.2) (* (rgb h 0.5 1.0) 0.5))] (+ q.g q.a))",
+    // What stands before a vector and gives no part of it is computed with it.
+    "(length (reset-when (< (/ 1.0 (- p.uvw.x p.uvw.x)) 1.0) p.uvw))",
+    "(let [q (* (reset-when (< (/ 1.0 (- p.uvw.x p.uvw.x)) 1.0) p.uvw) 2.0)] q.x)",
+    "(let [f (fn [x] (fn [v] v)) g (f (/ 1.0 (- p.uvw.x 0.5))) q (- (g p.uvw))] q.y)",
+    "(= (rgb p.uvw.x 1.0 h) (rgba p.uvw.x 1.0 h (if (< p.uvw.y 0.5) 1.0 0.5)))",
+    "(let [f (fn [c i] (+ c (* 0.25 (rgb p.uvw.x (float i) h)))) q (fold (rgb h 0.0 0.0) (range 3) f)] \
+     (- q.r (* q.g q.a)))",
+    // They as salts, and vectors of random numbers.
+    "(hash p.px p.uvw.y)",
+    "(hash-float (rgb p.uvw.x h 0.2) (* p.uvw 2.0))",
+    "(let [q (random2 p.px.x) w (random3 p.px count)] (- (+ q.x w.z) (* q.y w.x)))",
 ];
 
 /// Rasters that the bodies of [`READING`] read, of sizes of their own.
@@ -590,6 +616,8 @@ const OTHERS: &[(&str, &str)] = &[
         "e",
         "(if (< p.px.x 1) (Ka) (if (< p.px.x count) (Kb) (Kc)))",
     ),
+    ("c", "(rgba p.uvw.x h 0.7 p.uvw.y)"),
+    ("g", "(rgb 40000.0 p.uvw.x h)"),
 ];
 
 /// Expressions over those rasters: they compute texel by texel, or over all texels of one.
@@ -627,6 +655,21 @@ const LIFTED_OTHERS: &[&str] = &[
     "(sum v)",
     "(sum r.pos)",
     "(sum r.n)",
+    // Colours, which a raster holds with fewer digits than a body (RASTER-50).
+    "(* c 0.3)",
+    "c.g",
+    "(rgb f h f)",
+    "(lerp c (fill (size-of f) (rgb h 0.1 1.0)) f)",
+    "(select m c (rgb 0.1 h 0.3))",
+    "(sum c)",
+    "(* (sum c) 0.3)",
+    "(random2 i)",
+    "(random3 v c)",
+    "(hash c v)",
+    "(dot v w)",
+    // Beyond what it holds of one.
+    "(+ g g)",
+    "(sum g)",
     // One value for all texels (RASTER-89).
     "(fill (size-of f) h)",
     "(+ f (fill (size-of f) 0.5))",
@@ -655,6 +698,11 @@ const READING_OTHERS: &[&str] = &[
     "(fold (texel q p.px) (range 3) (fn [a k] (with a :on (not a.on) :p (texel r p.px))))",
     "(if (< p.px.x 1) (texel e p.px) (Ka))",
     "(+ (texel v p.px) (sum w))",
+    "(* (texel c p.px) 0.3)",
+    "(let [x (texel c p.px) y (sum c)] (- (+ x.r y.g) x.a))",
+    "(+ (sample c p.uvw :filter :nearest) (sum c))",
+    "(let [x (sum g)] (if (< p.px.x 9) h x.r))",
+    "(let [x (sum g)] x.g)",
 ];
 
 /// Sizes that begin, fill and leave a row of 4096 texels.

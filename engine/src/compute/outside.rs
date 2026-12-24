@@ -91,6 +91,19 @@ impl Shape {
             }
         }
     }
+
+    /// Whether a texel is a colour or holds one.
+    pub(super) fn has_a_colour(&self) -> bool {
+        match self {
+            Shape::Value(_) | Shape::Keyword(_) | Shape::Case(..) => false,
+            Shape::List { .. } | Shape::Raster(..) | Shape::Unread => {
+                unreachable!("no texel has such a part")
+            }
+            Shape::Record(names, fields) => {
+                *names == Vector::COLOR.names() || fields.iter().any(Shape::has_a_colour)
+            }
+        }
+    }
 }
 
 /// The shape of a texel that is one of the cases of this enum, whose numbers are the texels of this raster. No

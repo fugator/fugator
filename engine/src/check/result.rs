@@ -20,7 +20,7 @@ use crate::library::Vector;
 use crate::part::FAULT;
 use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
-use crate::scope::{Declared, Role, Scoped};
+use crate::scope::{Declared, Dimensions, Role, Scoped};
 
 /// How often the checker looks for the types of the outputs of `main`: one of them can have the type
 /// of what `main` reads from another.
@@ -267,6 +267,33 @@ impl Checker<'_, '_> {
         there
     }
 
+    /// The type of each expression that is a value on the GPU or can be one ([`Typed::gpu_values`]).
+    fn gpu_values(&self) -> HashMap<usize, Declared> {
+        let nodes = 0..self.scoped.roles.len();
+        let values = nodes.filter_map(|id| {
+            let of = self.typ(id);
+            let can_be_one = matches!(
+                self.types.name(of),
+                Some(Name::Raster(Dimensions::Zero) | Name::Rigid(_))
+            );
+            let of = self.types.written(of).filter(|_| can_be_one)?;
+            Some((id, of))
+        });
+        values.collect()
+    }
+
+    /// What stands in a `fill` ([`Typed::filled`]).
+    fn filled(&self) -> HashSet<usize> {
+        let parts = self.scoped.roles.iter().filter_map(|role| match *role {
+            Role::Fill { size, value } => Some([size, value]),
+            _ => None,
+        });
+        let parts = parts.flatten();
+        parts
+            .flat_map(|part| part..self.scoped.ends[part])
+            .collect()
+    }
+
     /// The types of what kernels can get from outside ([`Typed::outside`]).
     fn types_outside(&self) -> HashMap<usize, FromOutside> {
         let mut types = HashMap::new();
@@ -325,6 +352,8 @@ impl Checker<'_, '_> {
                 units: self.each_of_units(),
                 lifted: self.lifts.clone(),
                 on_the_gpu: self.values_on_the_gpu(),
+                gpu_values: self.gpu_values(),
+                filled: self.filled(),
                 outside: self.types_outside(),
             },
             elements: outputs.iter().map(element).collect(),
