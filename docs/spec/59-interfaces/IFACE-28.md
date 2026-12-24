@@ -116,7 +116,7 @@ def interpolated(typ, a, b, w, node, env, run):
         for define in DEFINED:
             define(trees, own)
         method = instance_parts(inst)[2][0][0]
-        return Bound(method, own, trees)([a, b, w], run, node)
+        return Bound(method, own, trees).__call__([a, b, w], run, node)    # .__call__: calling the object counts three times in Python 3.13, too often on Windows for 1000 calls
     if isinstance(a, Record):
         return Record(a.name, tuple((f, interpolated(fields_in(trees)[a.name][f], x, y, w, node, env, run))
                                     for (f, x), (_, y) in zip(a.fields, b.fields)))
