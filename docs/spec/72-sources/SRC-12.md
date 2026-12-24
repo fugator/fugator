@@ -123,6 +123,13 @@ Ein anderer `:default` in demselben Programm hat seinen Befund:
 (Control c :default (+ 3 4) :range [0 5])
 ```
 
+```fuga finding=E-NAME-02@2,E-QUELLE-01@4
+(defrecord P (x Int))
+(defrecord P (y Int))
+(defenum Seite (Links) (Rechts))
+(Control c :default (match (Rechts) ((Links) 1) ((Rechts) 7)) :range [0 5])
+```
+
 ## Modell
 
 ```python

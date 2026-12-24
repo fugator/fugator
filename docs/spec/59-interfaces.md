@@ -392,7 +392,7 @@ def declare_instances(t):
         known = typ != ANY or is_name(typ_node) and typ_node.text[:1].isupper() and typ_node.text not in t.facts.notes.get('like-holes', ())
         key = (iface.text, show_type(typ) if typ != ANY else text_of(typ_node))
         t.facts.note('own-instances', (key, node))
-        if known and (key in table or iface.text in HAS and has(iface.text, typ, node, t)):
+        if known and key in table or typ != ANY and iface.text in HAS and has(iface.text, typ, node, t):
             t.report('E-TYP-14', node.line, f'({" ".join(key)}) hat schon eine Instanz')
         else:
             table[key] = node
