@@ -240,7 +240,7 @@ Ein Aufruf, durch den beide Stellen gehen, ist der Fall nicht; seine Eingänge f
 
 ## Modell
 
-`wire` gibt den Namen, der an einer Stelle des Laufs steht, `argument` den Namen draußen, für den ein Eingang steht, über jeden der Aufrufe hinweg. `crossings` sammelt die Aufrufe, durch die nur eine der beiden Stellen geht, und `handed` die Zellen, die einander entsprechen.
+`wire` gibt den Namen, der an einer Stelle des Laufs steht, `wire_outside` den Namen draußen, für den ein Eingang steht, über jeden der Aufrufe hinweg. `crossings` sammelt die Aufrufe, durch die nur eine der beiden Stellen geht, und `handed_over` die Zellen, die einander entsprechen.
 
 ```python
 def wire(place, side):
@@ -260,7 +260,7 @@ def wire(place, side):
     return around + cell_place(b, side.facts), b.name
 
 
-def argument(cell, side, calls):
+def wire_outside(cell, side, calls):
     """The cell of the name that an input of one of these calls gets its value from, over each of them; None where an argument
     is no name."""
     defops = defops_at(side.facts)
@@ -276,10 +276,10 @@ def crossings(state, top):
     """Of each hint, wherever it holds in the run, the calls that only its Stelle in A goes through, and only the one in B."""
     out = []
     for place, name in state:
-        for body in bodies(place):
+        for body in bodies_around(place):
             f = frame(body, top)
             for move in f[0].hints.here if f and f[0] else ():
-                on = along(move.old.way, place[len(body):])
+                on = along_way(move.old.way, place[len(body):])
                 if on:
                     old, new = ({start + place_behind(way[:i], on[0]) + at: defops_at(side.facts)[at].items[1].text
                                  for i, (at, key) in enumerate(way) if key == AT}
@@ -289,11 +289,11 @@ def crossings(state, top):
     return [x for i, x in enumerate(out) if any(x) and x not in out[:i]]
 
 
-def handed(state, top):
+def handed_over(state, top):
     """The cells of A and of B that belong together as an input of such a call and the name outside that is its argument."""
     def homes(cell):
         """The names in B that are this one of A."""
-        around, there = same_value(cell, top)
+        around, there = holds_value(cell, top)
         own = own_place(cell, top) or own_place(cell, top, wire=True)
         return list(there) if around else [own] * bool(own)
 
@@ -302,7 +302,7 @@ def handed(state, top):
         inputs = [((call + (AT,) + b.place, b.name), side, calls) for side, calls in ((top.a, gone), (top.b, come)) for call in calls
                   for b in side.facts.bindings if b.place == defops_at(side.facts)[written(call)].path and keeps_value((b.place, b.name), side)]
         for cell, side, calls in inputs:
-            name = argument(cell, side, calls)
+            name = wire_outside(cell, side, calls)
             if name and side is top.b:
                 out += [(c, cell) for c in state if name in homes(c)]
             elif name and cell in state:
