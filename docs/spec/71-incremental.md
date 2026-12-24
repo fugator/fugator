@@ -481,7 +481,7 @@ L S  [3]
 ```
 
 > [!missing] rates
-> Die Raten leitet das Modell je Name ab, nicht je Ausprägung ([[INCR-28]]): Einem Parameter gibt es die Raten aller Argumente, mit denen seine Funktion aufgerufen wird, und `(entered?)` und dem Zustand in ihrem Körper die Raten der Kontexte und Resets um alle ihre Aufrufe ([[INCR-38]], [[INCR-39]]). Hat etwas, das nicht klein ist, eine Rate nur darüber, und läuft seine Funktion an einer Stelle im Körper eines `every-when` und an einer anderen außerhalb, weiß es nicht, ob die Rate zu einem Aufruf außerhalb gehört. Rufen `iterate`, `iterate-until`, `iterate-all`, `pool`, `retain`, `draw` oder `draw-strokes` die Funktion auf, oder haben der Aufruf oder die Parameter ein Schlüsselwort, gibt es jedem Parameter die Raten aller Argumente, mehr als nötig. Geht die Funktion als Wert weiter, an einen Parameter oder an etwas anderes als einen Aufruf, weiß es nicht, wo sie läuft und was sie bekommt; ebenso bei einem Namen, dessen Wert es nicht herleitet, wie der Methode eines Interface, und im Körper einer Methode. Wo davon abhängt, ob etwas, das nicht klein ist, die Rate „in jedem Tick“ hat, hält es an, und die Meldung nennt den Ausdruck. Hier rechnet `g` mit `now` nur im Körper des `every-when`:
+> Die Raten leitet das Modell je Name ab, nicht je Ausprägung ([[INCR-28]]): Einem Parameter gibt es die Raten aller Argumente, mit denen seine Funktion aufgerufen wird, und `(entered?)` und dem Zustand in ihrem Körper die Raten der Kontexte und Resets um alle ihre Aufrufe ([[INCR-38]], [[INCR-39]]). Hat etwas, das nicht klein ist, eine Rate nur darüber, und läuft seine Funktion an einer Stelle im Körper eines `every-when` und an einer anderen außerhalb, weiß es nicht, ob die Rate zu einem Aufruf außerhalb gehört. Rufen `iterate`, `iterate-until`, `iterate-all`, `pool`, `retain`, `draw` oder `draw-strokes` die Funktion auf, oder haben der Aufruf oder die Parameter ein Schlüsselwort, gibt es jedem Parameter die Raten aller Argumente, mehr als nötig. Geht die Funktion als Wert weiter, an einen Parameter oder an etwas anderes als einen Aufruf, weiß es nicht, wo sie läuft und was sie bekommt; ebenso bei einem Namen, dessen Wert es nicht herleitet, und im Körper einer Methode bei deren Parametern. Wo davon abhängt, ob etwas, das nicht klein ist, die Rate „in jedem Tick“ hat, hält es an, und die Meldung nennt den Ausdruck. Hier rechnet `g` mit `now` nur im Körper des `every-when`:
 
 ```fuga clean open=rates
 (defop g [(k Int)] -> Int (count [k]))
@@ -514,7 +514,7 @@ Hat keines der Argumente eine Rate, hat auch der Parameter keine:
 (+ (round-int (seconds now)) (f 2.0 1))
 ```
 
-Hier geht ein `fn` als Wert an `ruf`, und hier kommt ein Wert aus der Methode eines Interface:
+Hier geht ein `fn` als Wert an `ruf`, und hier rechnet eine Methode mit ihrem Parameter:
 
 ```fuga clean open=rates
 (defop ruf [(f (Fn [Int] Int))] -> Int (f 1))
@@ -522,6 +522,14 @@ Hier geht ein `fn` als Wert an `ruf`, und hier kommt ein Wert aus der Methode ei
 ```
 
 ```fuga clean open=rates
+(definterface Groesse [t] (groesse [(x t)] -> Int))
+(instance Groesse Int (groesse [x] (count [x])))
+(+ (round-int (seconds now)) (groesse 3))
+```
+
+Was eine Methode ohne ihre Parameter liest, steht in ihrem Text wie bei einem `defop`; hier ist das nichts, also hat ihr Aufruf keine Rate und die Liste auch nicht:
+
+```fuga clean
 (definterface Groesse [t] (groesse [(x t)] -> Int))
 (instance Groesse Int (groesse [x] x))
 (+ (round-int (seconds now)) (count [(groesse 3)]))
