@@ -336,13 +336,14 @@ def control_value(islands, declared, k):
         return None
     if start is not None and type(f) is not type(start):
         not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, der :default ist {show_value(start)}')
+    before = slew_from(islands, name, start)              # stops where show sent a value of another kind before a swap
     if bounds is None:
         return f
     lo, hi = (once(islands, b, turn) for b in bounds_of(bounds))
     f = clamped(f, lo, hi)
     if slew is None:
         return f
-    return slewed(slew_from(islands, name, start), f, step_of(lo, hi, once(islands, slew, turn)))
+    return slewed(before, f, step_of(lo, hi, once(islands, slew, turn)))
 
 
 def show_sends(islands, k):

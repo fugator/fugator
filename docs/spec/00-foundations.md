@@ -26,6 +26,11 @@ class Finding:
 
 def is_error(finding):
     return finding.code.startswith('E-')
+
+
+def copies(value, n):
+    """A list of n times this value: [-0.0] * 3 is [0.0, 0.0, 0.0] under PyPy 8.0.1."""
+    return [value for _ in range(n)]
 ```
 
 ## Das dritte Urteil
