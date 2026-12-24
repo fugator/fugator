@@ -370,17 +370,15 @@ def from_show(node):
     return {(i, j, 0) for i, j, k in sources if text_of(node.items[i].items[j].items[k]) == 'show'}
 
 
-def unique_words(node, place, taken, refs=frozenset(), own=frozenset(), plain=frozenset()):
+def unique_words(node, place, taken, refs=frozenset(), own=frozenset()):
     """(place, word) for each name of an island or a declaration that a form reads, saves or gives something to (MOD-13,
     MOD-14), a lamp as the name of its device; not where a send names an output of its own island, own (PORT-36)."""
     if isinstance(node, Atom):
         return [(place, node.text.partition('.')[0])] if () in refs else []
-    taken = taken | names_bound(node) | ({text_of(node.items[0])} if () in plain and node.items else set())
+    taken = taken | names_bound(node)
     own = {text_of(e.items[0]) for i, j, e in island_entries(node)} if is_form(node, 'defisland') else own
     refs = refs | unique_refs(node, taken) | from_show(node) | {p for p in targets(node) if text_of(node.items[p[0]]) not in own}
-    plain = plain | no_calls(node, taken)
-    return [w for i, item in enumerate(node.items)
-            for w in unique_words(item, place + (i,), taken, {p[1:] for p in refs if p[:1] == (i,)}, own, {p[1:] for p in plain if p[:1] == (i,)})]
+    return [w for i, item in enumerate(node.items) for w in unique_words(item, place + (i,), taken, {p[1:] for p in refs if p[:1] == (i,)}, own)]
 
 
 def definition(tree, trees, brought=()):
