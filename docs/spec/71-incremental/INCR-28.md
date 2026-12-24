@@ -448,8 +448,8 @@ def deciding(path, facts, joined, bit=False):
 def name_parts(b, facts, joined):
     """What gives a name its value, as groups of expressions, each with the word for how its rate comes: the value of a
     let, a collection of a for-each, what a match or an xfade looks at, the start value and the source of an input of
-    an island, a defop by its text, a record or an enum by nothing, a method too, which reads nothing but its parameters (E-FREI-01), a parameter by its arguments. Any other name has
-    a rate only an instance knows (kern 9.4)."""
+    an island, a defop by its text, a record or an enum by nothing, a method too, which reads nothing but its parameters
+    (E-FREI-01), a parameter by its arguments. Any other name has a rate only an instance knows (kern 9.4)."""
     form = node_at(facts.top, b.place)
     around = node_at(facts.top, b.place[:-1]) if len(b.place) > 1 else None
     head = form.items[0].text if is_call(form) else None
