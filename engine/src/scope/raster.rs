@@ -1,9 +1,9 @@
 //! Rasters (`67-rasters`): the forms `rel`, `vox`, `pixels`, `size-of`, `generate`, `fill`, `select`, `texel`
-//! and `sample`, and the findings on them that need no types: a `(rel k)` without a size of reference
-//! (RASTER-17), and a size at the head of an island (RASTER-67, RASTER-68). State in a delegate (RASTER-14)
+//! and `sample`, and the findings on them that need no types: a `(rel k)` or a target without a size of
+//! reference (RASTER-17, DRAW-22), and a size at the head of an island (RASTER-67, RASTER-68). State in a delegate (RASTER-14)
 //! finds [`super::purity`], what is wrong with their types the checker (`check/raster.rs`).
 
-use super::{Given, Role, Walk};
+use super::{Given, Role, Says, Walk};
 use crate::Size;
 use crate::effect::head_of;
 use crate::leaf::{self, Kind};
@@ -127,8 +127,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// RASTER-17, RASTER-64: without a size of reference each `(rel k)` that `main` measures has a finding, but
-    /// none that another island reaches, or that stands in an operator which `main` does not reach.
+    /// RASTER-17, RASTER-64, DRAW-22: without a size of reference each `(rel k)` that `main` measures has a
+    /// finding, and each target that takes it, but none that another island reaches, or that stands in an operator
+    /// which `main` does not reach.
     fn without_a_size(&mut self) {
         let is_without = match self.out.size {
             Size::Of(..) => false,
@@ -139,7 +140,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         if !is_without {
             return;
         }
-        let mut each = self.out.all(|role| matches!(role, Role::Rel(_)));
+        let mut each = self.out.all(|role| match role {
+            Role::Rel(_) => true,
+            Role::Draw(drawing) => {
+                let of = [Says::Size, Says::Into].map(|says| drawing.option(says));
+                of == [None, None]
+            }
+            _ => false,
+        });
         if each.is_empty() {
             return;
         }

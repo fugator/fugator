@@ -196,4 +196,22 @@ impl Checker<'_, '_> {
         }
         lines
     }
+
+    /// The same for names, where a body reads one that is bound outside of it.
+    pub(super) fn lines_of_what_is_captured(&self, names: &[usize]) -> BTreeSet<u32> {
+        let mut lines = BTreeSet::new();
+        for body in &self.places.bodies {
+            let inside = body.node..self.scoped.ends[body.node];
+            let captured = names.iter().filter(|id| inside.contains(id));
+            let captured = captured.filter(|&&id| match self.scoped.roles[id] {
+                Role::Name(used) => {
+                    let binding = self.scoped.uses[used].binding;
+                    !inside.contains(&self.scoped.bindings[binding].name)
+                }
+                _ => false,
+            });
+            lines.extend(captured.map(|&id| body.line.unwrap_or(self.line(id))));
+        }
+        lines
+    }
 }

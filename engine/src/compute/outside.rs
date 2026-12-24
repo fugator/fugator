@@ -521,6 +521,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Declared::Function(_)
             | Declared::Events(_)
             | Declared::Raster(..)
+            | Declared::Geometry(..)
+            | Declared::Camera
             | Declared::Variable(_)
             | Declared::Untyped => return Ok(None),
         }))

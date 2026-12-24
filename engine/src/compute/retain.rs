@@ -12,7 +12,7 @@ use super::Walk;
 use super::cells::{ElementKey, Entry, Key, Retained};
 use super::collections::Loop;
 use super::each::keys_of;
-use crate::column::{Column, Data, Lists, Names, Piece};
+use crate::column::{Column, Data, Lists, Names, Of, Piece};
 use crate::time;
 
 impl Walk<'_, '_, '_> {
@@ -100,7 +100,7 @@ impl Walk<'_, '_, '_> {
         let names = Names {
             name: String::from("Retained"),
             parts: ["value", "alive", "weight"].map(String::from).to_vec(),
-            of_a_vector: false,
+            of: Of::Named,
         };
         let values = Data::joined(&pieces);
         let fields = vec![

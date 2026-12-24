@@ -79,6 +79,8 @@ pub(super) struct Frame {
     outward: usize,
     /// A column for each node of its code that has been computed.
     columns: Vec<Option<Column>>,
+    /// How many of the elements of the tick are parts of the values in these.
+    pub(super) elements: usize,
     /// The branch of an `if` that is the context of `(entered?)` around the call, none on the top
     /// level (ENTER-02).
     branch: Option<Context>,
@@ -104,6 +106,7 @@ impl Frame {
             around: None,
             outward: 0,
             columns: vec![None; nodes],
+            elements: 0,
             branch: None,
             reader: None,
             slower: None,
@@ -365,8 +368,9 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Forgets the instances that the call at this place has in this tick, with all that is called
-    /// from them: nobody reads them any more. They have no state.
-    pub(super) fn leave(&mut self, at: Key) {
+    /// from them: nobody reads them any more. They have no state. Gives how many of the elements of the
+    /// tick were parts of the values in them.
+    pub(super) fn leave(&mut self, at: Key) -> usize {
         fn clear<V>(map: &mut BTreeMap<Key, V>, instance: usize) -> Vec<V> {
             let range = (instance, 0)..=(instance, usize::MAX);
             let keys: Vec<Key> = map.range(range).map(|(&key, _)| key).collect();
@@ -375,9 +379,11 @@ impl<'t> Walk<'t, '_, '_> {
         let callees = |parts: Vec<Applied>| parts.into_iter().map(|part| part.callee);
         let mut inside: Vec<usize> = self.called.remove(&at).into_iter().collect();
         inside.extend(self.applied.remove(&at).into_iter().flat_map(callees));
+        let mut elements = 0;
         while let Some(instance) = inside.pop() {
             if let Some(frame) = self.frames.remove(&instance) {
                 self.places -= weight(&frame.columns, frame.lanes);
+                elements += frame.elements;
             }
             inside.extend(clear(&mut self.called, instance));
             let applied = clear(&mut self.applied, instance).into_iter();
@@ -389,7 +395,9 @@ impl<'t> Walk<'t, '_, '_> {
             clear(&mut self.read, instance);
             clear(&mut self.loops, instance);
             clear(&mut self.generated, instance);
+            clear(&mut self.drawn, instance);
         }
+        elements
     }
 
     /// The names that an instance of this code gets its values under.
@@ -504,6 +512,7 @@ impl<'t> Walk<'t, '_, '_> {
             around: of.around,
             outward,
             columns,
+            elements: 0,
             branch: of.branch,
             reader: of.reader,
             slower: of.slower,
