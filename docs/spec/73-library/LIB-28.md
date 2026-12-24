@@ -47,6 +47,14 @@ Die Null hat kein Vorzeichen:
 (not (float 1))
 ```
 
+Das gilt auch, wo noch nichts den Typ des Arguments nennt. `a` steht hier neben einer `Float` und ist damit selbst eine ([[TYPE-02]]):
+
+```fuga clean value=1.0
+(let [a 1
+      f (fn [x] (+ (float x) a))]
+  a)
+```
+
 ## Modell
 
 ```python

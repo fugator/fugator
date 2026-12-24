@@ -39,6 +39,13 @@ Der Befund steht an der Definition, auch wo der Name in der nächsten Zeile steh
 (Stroke 1)
 ```
 
+Auf oberster Ebene ist ein Aufruf mit einem großgeschriebenen Kopf eine Deklaration ([[TICK-05]]) und kein Ausdruck, auch wo der Kopf ein `defop` ist. Was in ihr steht, bekommt keinen Befund dazu:
+
+```fuga finding=E-NAME-04@1
+(defop Stroke [(x Int)] -> Int x)
+(Stroke (prev 1))
+```
+
 Mit einem Kleinbuchstaben am Anfang hat das Programm keinen Befund. Was danach kommt, prüft der Satz nicht, auch kein `def` in der Mitte:
 
 ```fuga clean value=1
