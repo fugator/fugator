@@ -232,6 +232,8 @@ struct Checker<'t, 'a> {
     /// place.
     found: BTreeSet<(u32, &'static str)>,
     there: Vec<(u32, &'static str)>,
+    /// Each place that asks a type for an interface of the library other than `Lerp`, and gets it.
+    interfaces_met: Vec<(usize, Type)>,
     /// For each `prev` the type of its start value, as an earlier round found it, and as this one does.
     starts: HashMap<usize, Type>,
     next: HashMap<usize, Type>,
@@ -336,6 +338,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 .map(|&(code, line)| (line, code))
                 .collect(),
             there: Vec::new(),
+            interfaces_met: Vec::new(),
             next: starts.clone(),
             starts,
             cells: Vec::new(),
@@ -593,7 +596,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Role::Vector { .. }
             | Role::Timed(_)
             | Role::Make(_)
-            | Role::Pulse(_)
+            | Role::Pulse { .. }
             | Role::Texel { .. } => self.args(id).to_vec(),
             Role::Call { args, .. } => {
                 let is_written = |&arg: &usize| !self.scoped.is_default(arg);
@@ -694,9 +697,9 @@ impl<'t, 'a> Checker<'t, 'a> {
                 let of = self.body(body);
                 self.no_function(of, id)
             }
-            Role::Pulse(n) => {
+            Role::Pulse { every, .. } => {
                 // The `n` of an `every` is a literal that nobody else looks at (REWRITE-02).
-                if self.tree.leaf(id).is_some() && i32::try_from(*n).is_err() {
+                if self.tree.leaf(id).is_some() && i32::try_from(*every).is_err() {
                     self.report(MISFIT, self.line(id));
                 }
                 BOOL
@@ -964,6 +967,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             return code;
         }
         match (self.types.is_many(want), self.types.is_many(got)) {
+            // STATE-33.
+            (true, false) if self.types.name(want) == Some(Name::Events) => code,
             (true, false) => "E-TYP-07",
             (false, true) => "E-TYP-06",
             _ => code,

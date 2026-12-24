@@ -289,7 +289,7 @@ impl Checker<'_, '_> {
         let mut there = HashMap::new();
         for value in values {
             let of = self.typ(value);
-            if self.types.has_a_raster(of) {
+            if self.holds_a_raster(of) {
                 there.extend(self.types.written(of).map(|of| (value, of)));
             }
         }

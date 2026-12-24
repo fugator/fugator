@@ -1,35 +1,73 @@
 //! Interfaces, their instances and `derive` (`59-interfaces`): the names of the methods, which
 //! instance a type has, and what a signature needs of its type variables (IFACE-03 to IFACE-10,
-//! IFACE-13, IFACE-14, IFACE-17 to IFACE-19, IFACE-34, TYPE-08).
+//! IFACE-13, IFACE-14, IFACE-17 to IFACE-22, IFACE-25, IFACE-29 to IFACE-32, IFACE-34, IFACE-35, TYPE-08).
 //!
 //! A method stands among the operators twice: as its interface declares it, which is what its name
 //! means, and as each instance defines it, which is what a call takes (IFACE-11).
+//!
+//! Behind the interfaces of the program stand those of the library that `derive` writes ([`Common`]). A program
+//! that defines one of their names has that one too, and means its own.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
 use super::defop::Reading;
-use super::record::{Derived, Equality, begins_small};
-use super::{Declared, Defop, Dimensions, Parts, Role, Scoped, Walk};
-use crate::library::Vector;
+use super::record::begins_small;
+use super::{Declared, Defop, Dimensions, Role, Scoped, Walk};
 use crate::part::{self, LIBRARY};
 use crate::read::Tree;
 
 /// The question whether a program may have an instance for a value on the GPU.
 const ON_THE_GPU: &str = "NR-153";
-/// The interface of `lerp`, `mix` and `xfade` (FADE-19, FADE-20).
-const LERP: &str = "Lerp";
+/// The question what `derive Lerp` gives a record with a raster in a field.
+const RASTERS_IN_FIELDS: &str = "NR-122";
 
-/// An interface that the program defines, or [`LERP`].
+/// An interface of the library that `derive` writes (IFACE-35).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Common {
+    /// `=` (IFACE-15).
+    Eq,
+    /// `<` (IFACE-16).
+    Ord,
+    /// What `hash` takes, and an `Id` is made of (IFACE-26, IFACE-27).
+    Hash,
+    /// `lerp`, `mix` and `xfade` (FADE-19, FADE-20), and the only one of which a program writes an `instance`
+    /// (IFACE-32).
+    Lerp,
+}
+
+impl Common {
+    const ALL: [Common; 4] = [Common::Eq, Common::Ord, Common::Hash, Common::Lerp];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Common::Eq => "Eq",
+            Common::Ord => "Ord",
+            Common::Hash => "Hash",
+            Common::Lerp => "Lerp",
+        }
+    }
+
+    fn named(name: &str) -> Option<Common> {
+        Common::ALL.into_iter().find(|of| of.name() == name)
+    }
+}
+
+/// An interface that the program defines, or one of the library.
 #[derive(Debug)]
 pub(crate) struct Interface {
     pub(crate) name: String,
+    /// Which one of the library it is, if it is one.
+    pub(crate) common: Option<Common>,
+    /// Its `definterface`; none has the number of one of the library.
     definition: usize,
     /// Its methods as it declares them.
     methods: Vec<Method>,
     /// For each type with an instance, the operator that defines each of these methods.
     pub(crate) instances: HashMap<Declared, Vec<Option<usize>>>,
+    /// The records and enums that have it by a `derive`, each with that.
+    derived: HashMap<usize, usize>,
 }
 
 impl Interface {
@@ -42,7 +80,8 @@ impl Interface {
 /// A method as its interface declares it.
 #[derive(Debug)]
 struct Method {
-    /// Its form, `(name [(p Type) …] -> Type)`.
+    called: String,
+    /// Its form, `(name [(p Type) …] -> Type)`, and the leaf of its name. One of the library has none.
     node: usize,
     name: usize,
     params: Vec<usize>,
@@ -61,8 +100,6 @@ pub(crate) struct Variable {
     pub(crate) definition: usize,
     /// The interfaces that a type it stands for needs (IFACE-03).
     pub(crate) needs: Vec<usize>,
-    /// Those that `:where` names beside them and that only the library knows.
-    pub(crate) of_the_library: Vec<String>,
     /// The signature can say what it needs: that of a `defop`, and not that of a method.
     pub(crate) bounded: bool,
     /// In the signature it stands for the type of a texel (RASTER-88).
@@ -75,7 +112,6 @@ impl Variable {
             name: name.to_string(),
             definition,
             needs: Vec::new(),
-            of_the_library: Vec::new(),
             bounded,
             of_texels: false,
         }
@@ -112,8 +148,11 @@ struct Written<'t> {
 #[derive(Clone, Copy)]
 enum Meant {
     Interface(usize),
+    /// Only `derive` writes instances of it (IFACE-32).
+    Derived,
     /// The name is like a hole (FIND-12).
     Hole,
+    /// One that only the library knows.
     Library,
 }
 
@@ -189,6 +228,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let written = self.written_types();
         self.define_types(written);
         self.define_interfaces();
+        self.find_not_given();
         let tree = self.tree;
         // The operators stand in the order of the text.
         for &top in tree.tops() {
@@ -197,17 +237,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Some("defop") => self.define_defop(top, children),
                 Some("definterface") => self.define_methods(top),
                 Some("instance") => self.define_instance(top, &children[1..]),
-                Some("derive") => self.define_derive(top, &children[1..]),
                 _ => {}
             }
         }
-        self.derived();
+        self.define_derives();
         self.give_meanings();
     }
 
-    /// Reads the interfaces on the top level, and behind them that of the library which `lerp` needs unless
-    /// the program has one of its name: a `Float` has it (FADE-19), and a vector of them
-    /// (LIB-40).
+    /// Reads the interfaces on the top level, and behind them those of the library.
     fn define_interfaces(&mut self) {
         let tree = self.tree;
         for &top in tree.tops() {
@@ -227,17 +264,38 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
-        let own = self.definitions.interfaces.get(LERP).copied();
-        self.out.lerp = own.unwrap_or(self.out.interfaces.len());
-        if own.is_none() {
-            let vectors = ["Vec2", "Vec3"].into_iter().filter_map(Vector::named);
-            let of = std::iter::once(Declared::Float).chain(vectors.map(Declared::Vector));
+        for common in Common::ALL {
+            let methods = match common {
+                Common::Lerp => vec![self.method_of_lerp()],
+                _ => Vec::new(),
+            };
             self.out.interfaces.push(Interface {
-                name: LERP.to_string(),
+                name: common.name().to_string(),
+                common: Some(common),
                 definition: usize::MAX,
-                methods: Vec::new(),
-                instances: of.map(|of| (of, Vec::new())).collect(),
+                methods,
+                instances: HashMap::new(),
+                derived: HashMap::new(),
             });
+        }
+    }
+
+    /// `(lerp [(a t) (b t) (w Float)] -> t)`, the method of the interface of the library that a program writes
+    /// instances of (FADE-18).
+    fn method_of_lerp(&mut self) -> Method {
+        let variable = self.out.variables.len();
+        self.out
+            .variables
+            .push(Variable::new("t", usize::MAX, false));
+        let of = Declared::Variable(variable);
+        Method {
+            called: "lerp".to_string(),
+            node: usize::MAX,
+            name: usize::MAX,
+            params: vec![usize::MAX; 3],
+            types: vec![of.clone(), of.clone(), Declared::Float],
+            result: of,
+            variables: variable..variable + 1,
         }
     }
 
@@ -282,6 +340,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             self.out.roles[node] = Role::Definition;
             methods.push(Method {
+                called: self.leaf(name).expect("a name").to_string(),
                 node,
                 name,
                 params: params.into_iter().map(|(param, _)| param).collect(),
@@ -293,9 +352,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         let name = self.leaf(written.name).expect("a name");
         self.out.interfaces.push(Interface {
             name: name.to_string(),
+            common: None,
             definition: written.definition,
             methods,
             instances: HashMap::new(),
+            derived: HashMap::new(),
         });
         self.definitions.interfaces.insert(name, interface);
     }
@@ -359,43 +420,41 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn define_instance(&mut self, top: usize, items: &[usize]) {
         let line = self.line(top);
         let Some((name, of, written)) = self.instance_parts(items) else {
-            self.wrong.insert(top, vec![line]);
             return;
         };
         self.out.roles[top] = Role::Definition;
-        let meant = match self.definitions.interfaces.get(name) {
+        let meant = match (self.definitions.interfaces.get(name), Common::named(name)) {
             _ if self.definitions.holes.contains(name) => Meant::Hole,
-            Some(&interface) => Meant::Interface(interface),
-            None => Meant::Library,
+            (Some(&interface), _) => Meant::Interface(interface),
+            (None, Some(Common::Lerp)) => Meant::Interface(self.out.common(Common::Lerp)),
+            (None, Some(_)) => Meant::Derived,
+            (None, None) => Meant::Library,
         };
         let of = match meant {
-            Meant::Hole => Declared::Untyped,
-            _ => self.type_at(of),
+            Meant::Interface(_) => self.type_at(of),
+            _ => Declared::Untyped,
         };
         let mut second = false;
         match meant {
             Meant::Hole => {}
+            Meant::Derived => self.of_a_type("E-TYP-16", line),
+            // What it says of the types that only the library knows, nobody knows (IFACE-07).
+            Meant::Library => self.open_at(top, LIBRARY),
             Meant::Interface(interface) => {
                 // Which one a GPU body takes, no rule says.
                 if let Declared::Raster(Dimensions::Zero, _) = of {
                     self.open_at(top, ON_THE_GPU);
                 }
-                second = self.out.interfaces[interface].instances.contains_key(&of);
+                let of_the_library = self.out.interfaces[interface].common;
+                second = self.out.interfaces[interface].instances.contains_key(&of)
+                    || of != Declared::Untyped
+                        && of_the_library.is_some_and(|common| self.out.has(common, &of));
                 if second {
                     self.of_a_type("E-TYP-14", line);
                     // The model takes all that is no type for one.
                     if of == Declared::Untyped {
                         self.unstated(part::FAULT);
                     }
-                }
-            }
-            // What it says of the types that only the library knows, nobody knows (IFACE-07).
-            Meant::Library => {
-                self.open_at(top, LIBRARY);
-                if name == LERP {
-                    let lerp = self.out.lerp;
-                    let instances = &mut self.out.interfaces[lerp].instances;
-                    instances.entry(of.clone()).or_default();
                 }
             }
         }
@@ -433,7 +492,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.of_a_type("E-TYP-16", line);
             }
             let instances = &mut self.out.interfaces[interface].instances;
-            instances.insert(of, defined);
+            instances.insert(of.clone(), defined);
+            self.given.insert((interface, of), top);
         }
         self.methods
             .insert(top, written.iter().map(|m| m.node).collect());
@@ -476,50 +536,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn number_of(&self, interface: usize, name: usize) -> Option<usize> {
         let name = self.leaf(name);
         let mut methods = self.out.interfaces[interface].methods.iter();
-        methods.position(|method| self.leaf(method.name) == name)
-    }
-
-    /// `(derive Interface Type)` on the top level (IFACE-06, IFACE-07): only `Eq` for a record is
-    /// what the rules give, all else the library.
-    fn define_derive(&mut self, top: usize, items: &[usize]) {
-        let names: Option<Vec<&'a str>> = items.iter().map(|&item| self.name(item)).collect();
-        let Some(names) = names.filter(|names| names.len() >= 2) else {
-            self.wrong.insert(top, vec![self.line(top)]);
-            return;
-        };
-        self.out.roles[top] = Role::Definition;
-        let &[interface, _] = &names[..] else {
-            self.open_at(top, LIBRARY);
-            if let Some(record) = self.record_of(names[names.len() - 1]) {
-                self.out.types[record].is_in_a_long_derive = true;
-            }
-            return;
-        };
-        let of = self.type_at(items[1]);
-        if self.definitions.holes.contains(interface) {
-            return;
-        }
-        if interface != "Eq" {
-            return self.open_at(top, LIBRARY);
-        }
-        // The model takes one that the program defines for that of the library.
-        if self.definitions.interfaces.contains_key(interface) {
-            self.unstated(part::FAULT);
-        }
-        if let Declared::Named(record) = of
-            && let Parts::Record(_) = self.out.types[record].parts
-            && self.out.types[record].derived == Derived::Not
-        {
-            self.out.types[record].derived = Derived::At(top);
-        } else if of != Declared::Untyped {
-            self.derives.push((top, of));
-        }
-    }
-
-    /// The record of this name.
-    fn record_of(&self, name: &str) -> Option<usize> {
-        let mut types = self.out.types.iter();
-        types.position(|of| !of.is_an_enum() && of.names.name == name)
+        methods.position(|method| Some(&method.called[..]) == name)
     }
 
     /// A form that would be an instance or a `derive`, but is not written as one or does not stand on the
@@ -536,46 +553,117 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// The findings on `derive`, once every one is read: a type that has `=` already gets no second
-    /// one (IFACE-05), and every field of a record needs `=` (IFACE-14).
-    fn derived(&mut self) {
-        // An instance or a `derive` below the top level or written wrong counts, too (FIND-15).
-        let tops = self.tree.tops();
-        for node in 0..self.tree.size() {
+    /// The instances and the `derive`s on the top level that are not written as one, and what those and all below
+    /// the top level name (FIND-15).
+    fn find_not_given(&mut self) {
+        let tree = self.tree;
+        for &top in tree.tops() {
+            let items = tree.children(top).get(1..).unwrap_or_default();
+            let is_written = match tree.head(top) {
+                Some("instance") => self.instance_parts(items).is_some(),
+                Some("derive") => items.len() >= 2 && items.iter().all(|&k| self.name(k).is_some()),
+                _ => true,
+            };
+            if !is_written {
+                self.wrong.insert(top, vec![self.line(top)]);
+            }
+        }
+        let tops = tree.tops();
+        for node in 0..tree.size() {
             if self.wrong.contains_key(&node) || tops.binary_search(&node).is_err() {
                 self.not_given(node);
             }
         }
-        for of in 0..self.out.types.len() {
-            let is_not = self.out.types[of].derived == Derived::Not;
-            let name = &self.out.types[of].names.name;
-            if is_not && self.out.is_maybe_given("Eq", name) {
-                self.out.types[of].derived = Derived::Maybe;
+    }
+
+    /// `(derive Interface … Type)` on the top level (IFACE-06, IFACE-20), once every instance is read: which
+    /// records and enums have an interface of the library by it, and what is wrong with it.
+    fn define_derives(&mut self) {
+        let tree = self.tree;
+        // What may have its instance without this `derive`: that is asked once all are known.
+        let mut again = Vec::new();
+        for &top in tree.tops() {
+            if tree.head(top) != Some("derive") || self.wrong.contains_key(&top) {
+                continue;
+            }
+            self.out.roles[top] = Role::Definition;
+            let names = &tree.children(top)[1..];
+            let (&of, interfaces) = names.split_last().expect("two names");
+            let of = self.type_at(of);
+            for &interface in interfaces {
+                if let Some(common) = self.derive(top, interface, &of) {
+                    again.push((top, common, of.clone()));
+                }
             }
         }
         self.out.find_equalities();
-        for (top, of) in std::mem::take(&mut self.derives) {
-            let is_a_record =
-                matches!(&of, Declared::Named(of) if !self.out.types[*of].is_an_enum());
-            match self.out.has_equality(&of) {
-                Equality::Has | Equality::Unknown => self.of_a_type("E-TYP-14", self.line(top)),
-                _ if is_a_record => self.of_a_type("E-TYP-14", self.line(top)),
-                Equality::Lacks | Equality::OfTheLibrary => self.open_at(top, LIBRARY),
-            }
-        }
-        for of in 0..self.out.types.len() {
-            let Derived::At(top) = self.out.types[of].derived else {
-                continue;
+        for (top, common, of) in again {
+            let code = match self.out.has(common, &of) {
+                true => "E-TYP-14",
+                // IFACE-31.
+                false => "E-TYP-12",
             };
-            let held = self.out.types[of].held();
-            let held: Vec<Equality> = held.map(|held| self.out.has_equality(held)).collect();
-            if held.contains(&Equality::Lacks) {
-                self.of_a_type("E-TYP-12", self.line(top));
-            }
-            if held.contains(&Equality::OfTheLibrary) {
-                self.open_at(top, LIBRARY);
+            self.of_a_type(code, self.line(top));
+        }
+        // Every field and every payload needs the interface (IFACE-14, IFACE-29).
+        for common in Common::ALL {
+            let derived = &self.out.interfaces[self.out.common(common)].derived;
+            for (of, top) in derived.clone() {
+                let lacks = |held: &&Declared| !self.out.has(common, held);
+                let held = self.out.types[of].held().filter(lacks);
+                let (rasters, others): (Vec<_>, Vec<_>) = held.partition(|held| {
+                    matches!(held, Declared::Raster(_, texel)
+                        if common == Common::Lerp && self.out.has(common, texel))
+                });
+                let (rasters, others) = (rasters.is_empty(), others.is_empty());
+                if !rasters {
+                    self.open_at(top, RASTERS_IN_FIELDS);
+                }
+                if !others {
+                    self.of_a_type("E-TYP-12", self.line(top));
+                }
             }
         }
+    }
+
+    /// One interface that a `derive` names, for this type. The interface comes back where the type may have it
+    /// without this `derive`, or cannot have it by one.
+    fn derive(&mut self, top: usize, interface: usize, of: &Declared) -> Option<Common> {
+        let name = self.leaf(interface).expect("a name");
+        let line = self.line(top);
+        if self.definitions.holes.contains(name) {
+            return None;
+        }
+        // IFACE-32.
+        if self.definitions.interfaces.contains_key(name) {
+            self.of_a_type("E-TYP-16", line);
+            return None;
+        }
+        let Some(common) = Common::named(name) else {
+            self.open_at(interface, LIBRARY);
+            return None;
+        };
+        let number = self.out.common(common);
+        // Of an instance and a `derive` the later one is the second (IFACE-05).
+        if let Some(&instance) = self.given.get(&(number, of.clone())) {
+            self.of_a_type("E-TYP-14", self.line(top.max(instance)));
+            return None;
+        }
+        let of = match of {
+            Declared::Untyped => return None,
+            Declared::Named(of) => *of,
+            _ => return Some(common),
+        };
+        let is_an_enum = self.out.types[of].is_an_enum();
+        if is_an_enum && common == Common::Eq || self.out.has(common, &Declared::Named(of)) {
+            return Some(common);
+        }
+        match is_an_enum && common == Common::Lerp {
+            // IFACE-30.
+            true => self.of_a_type("E-TYP-12", line),
+            false => _ = self.out.interfaces[number].derived.insert(of, top),
+        }
+        None
     }
 
     /// What `:where` says of a type variable of a signature (IFACE-03): an interface whose name is like a
@@ -584,19 +672,60 @@ impl<'t, 'a> Walk<'t, 'a> {
         if self.definitions.holes.contains(interface) {
             return;
         }
-        let known = self.definitions.interfaces.get(interface).copied();
-        let of = &mut self.out.variables[variable];
-        match known.or((interface == LERP).then_some(self.out.lerp)) {
-            Some(interface) => of.needs.push(interface),
-            None => {
-                of.of_the_library.push(interface.to_string());
-                self.open(LIBRARY);
-            }
+        let own = self.definitions.interfaces.get(interface).copied();
+        let common = || Common::named(interface).map(|common| self.out.common(common));
+        match own.or_else(common) {
+            Some(interface) => self.out.variables[variable].needs.push(interface),
+            None => self.open(LIBRARY),
         }
     }
 }
 
 impl Scoped {
+    /// The number of an interface of the library.
+    pub(crate) fn common(&self, common: Common) -> usize {
+        self.interfaces.len() - Common::ALL.len() + common as usize
+    }
+
+    /// Whether the values of a type have what this interface of the library asks for: of themselves (IFACE-01,
+    /// IFACE-21, IFACE-25, FADE-19, LIB-35, LIB-40, DATA-38), by a `derive`, or by an instance. A hole has it, and
+    /// so may what a form that is no `derive` names (FIND-15).
+    pub(crate) fn has(&self, common: Common, of: &Declared) -> bool {
+        let interface = &self.interfaces[self.common(common)];
+        let is_there = match (common, of) {
+            (_, Declared::Untyped | Declared::Variable(_)) => true,
+            (Common::Eq, Declared::Named(of)) if self.types[*of].is_an_enum() => {
+                return self.equalities[*of];
+            }
+            (Common::Hash, Declared::Named(of))
+                if self.types[*of].is_an_enum() && self.types[*of].held().next().is_none() =>
+            {
+                true
+            }
+            (_, Declared::Named(of)) => interface.derived.contains_key(of),
+            (Common::Eq, Declared::List(of)) => self.has(common, of),
+            (Common::Eq, Declared::Id) => true,
+            (
+                Common::Eq | Common::Hash,
+                Declared::Bool | Declared::Keyword | Declared::Vector(_),
+            ) => true,
+            (
+                Common::Eq | Common::Ord | Common::Hash,
+                Declared::Int
+                | Declared::Float
+                | Declared::String
+                | Declared::ShowTime
+                | Declared::Duration,
+            ) => true,
+            (Common::Lerp, Declared::Float) => true,
+            (Common::Lerp, Declared::Vector(of)) => ["Vec2", "Vec3"].contains(&of.name()),
+            _ => false,
+        };
+        is_there
+            || interface.instances.contains_key(of)
+            || !self.maybe_given.is_empty() && self.is_maybe_given(common.name(), &self.written(of))
+    }
+
     /// Whether a form that is no instance and no `derive` names this interface or this type, and no other
     /// (FIND-15).
     pub(crate) fn is_maybe_given(&self, interface: &str, of: &str) -> bool {

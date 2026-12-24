@@ -18,11 +18,13 @@ impl Walk<'_, '_> {
         self.out.roles[node] = Role::Definition;
     }
 
-    /// Whether the `use` of a module that does not exist may bring a name to this node: then that the
-    /// name is unknown is no finding (MOD-52).
-    pub(super) fn may_be_brought(&self, node: usize) -> bool {
-        let top = top_of(self.tree, node);
-        self.modules.is_unsure(self.modules.of(self.tree, top))
+    /// Whether the `use` of a module that does not exist may bring the name at this node: then that the
+    /// name is unknown is no finding (MOD-52). Nor is it one where the module does not see what has the name
+    /// (MOD-13, MOD-23).
+    pub(super) fn may_be_brought(&self, name: usize) -> bool {
+        let top = top_of(self.tree, name);
+        self.tree.nodes()[name].unseen().is_some()
+            || self.modules.is_unsure(self.modules.of(self.tree, top))
     }
 
     /// Notes a word that no `let`, parameter or pattern binds.
@@ -80,16 +82,24 @@ impl Walk<'_, '_> {
                 let call = self.tree.call_of(form);
                 call.is_some_and(|call| call[0] == node)
             });
-            // LET-08: a binding is meant, not the name of a module.
-            if used.contains(&node) || hidden[form.unwrap_or(node)] {
+            // LET-08: a binding is meant, not the name of a module. An island or a declaration is no value.
+            if !unseen.unique && used.contains(&node) || hidden[form.unwrap_or(node)] {
                 continue;
             }
-            if !self.meant.contains(&node) {
-                let word = self.leaf(node).unwrap_or("");
+            let word = self.leaf(node).unwrap_or("");
+            // The model takes the name of an island or of a declaration for a call that nobody knows (MOD-23).
+            if unseen.prefixed && !unseen.unique && form.is_some() && !module::is_prefixed(word) {
+                let is_known = self.definitions.meanings.contains_key(word);
+                if !is_known {
+                    self.unstated(part::FAULT);
+                    continue;
+                }
+            }
+            if !unseen.unique && !self.meant.contains(&node) {
                 // A variable of a type (TYPE-08), a method in an instance, or a word that the
                 // checker does not read.
                 let small = word.starts_with(char::is_lowercase) && !module::is_prefixed(word);
-                if small && !unseen.island || self.is_bound_around(node, word) {
+                if small || self.is_bound_around(node, word) {
                     continue;
                 }
             }

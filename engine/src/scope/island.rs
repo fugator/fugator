@@ -4,8 +4,10 @@
 //! The model is not determined at a word of the head that another package brings (ISLAND-12) and at
 //! the display clock with `:replicate :exact`.
 
-use super::{Context, Frame, Role, Step, Walk};
+use super::{Context, Frame, NON_FINITE, Role, Step, Walk};
 use crate::island::{Clock, Island, MAX_DT, SECOND};
+use crate::leaf::{self, Kind};
+use crate::time;
 
 /// The box of the model at what several machines make of an island.
 const CLUSTER: &str = "cluster";
@@ -23,7 +25,7 @@ const WORDS: [(&str, Option<&str>); 15] = [
     (":out", None),
     (":replicate", None),
     (":resume", None),
-    (":max-dt", Some("time-values")),
+    (":max-dt", None),
     (":on-overrun", Some("overrun")),
     (":max-catchup", Some("overrun")),
     (":nan-guard", Some("non-finite")),
@@ -72,6 +74,10 @@ impl Walk<'_, '_> {
             self.unstated(FAST);
             clock = Clock::DISPLAY;
         }
+        let longest = match of(":max-dt") {
+            Some(node) => self.above_zero(node)?,
+            None => MAX_DT,
+        };
         let exact = of(":replicate").and_then(text) == Some(":exact");
         let mut boxes: Vec<&'static str> = Vec::new();
         for (word, value) in &pairs {
@@ -89,6 +95,7 @@ impl Walk<'_, '_> {
             clock,
             samples: of(":block").is_some(),
             exact,
+            longest,
             boxes,
             resume: of(":resume"),
             size: of(":size"),
@@ -103,6 +110,24 @@ impl Walk<'_, '_> {
     fn positive(&self, node: usize) -> Option<i128> {
         let counted = self.counted(node)?;
         Some(i128::try_from(counted).unwrap_or(i128::MAX))
+    }
+
+    /// A number above 0, written as a literal: so many seconds (ISLAND-40, ISLAND-41).
+    fn above_zero(&mut self, node: usize) -> Option<i128> {
+        let text = self.leaf(node)?;
+        if leaf::kind(text) != Kind::Number || text.starts_with('-') {
+            return None;
+        }
+        if !text.contains('.') {
+            let seconds = text.parse().unwrap_or(i32::MAX);
+            return (seconds > 0).then(|| time::of_int(seconds).into());
+        }
+        let seconds: f32 = text.parse().expect("a number with a point");
+        if seconds.is_infinite() {
+            self.unstated(NON_FINITE);
+            return Some(MAX_DT);
+        }
+        (seconds > 0.0).then(|| time::of_float(seconds).into())
     }
 
     /// `(block n :of f)` (ISLAND-10).
@@ -166,7 +191,8 @@ impl Walk<'_, '_> {
             }
         }
         // ISLAND-31.
-        if !island.exact && SECOND * island.clock.step > MAX_DT * island.clock.rate {
+        let too_long = |longest| SECOND * island.clock.step > longest * island.clock.rate;
+        if island.longest().is_some_and(too_long) {
             self.found("W-HINWEIS-09", self.line(node));
         }
         self.output_entries(index);

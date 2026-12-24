@@ -19,6 +19,11 @@ use crate::source::{Control, DEVICES};
 /// The words of a declaration `Control` (SRC-10, SRC-14, SRC-18, PORT-29).
 const WORDS: [&str; 4] = [":default", ":range", ":slew", ":owner"];
 
+/// The names of the islands that every program has, and the question that says whether a declaration may have
+/// one.
+const BUILT_IN: [&str; 3] = ["main", "show", "system"];
+const BUILT_IN_NAMES: &str = "NR-156";
+
 /// Whether a declaration with this head brings something that islands read.
 pub(super) fn is_source(head: &str) -> bool {
     matches!(head, "Control" | "Trigger") || DEVICES.iter().any(|&(kind, _)| kind == head)
@@ -124,7 +129,7 @@ impl<'a> Walk<'_, 'a> {
         self.out.roles[node] = Role::Source(control);
         let Some(control) = control else {
             if children.len() > 2 {
-                self.open_at(node, part::SOURCES);
+                self.unstated_at(node, part::DEVICES);
             }
             return self.out.order.push(node);
         };
@@ -163,6 +168,7 @@ impl<'a> Walk<'_, 'a> {
         let Some((name, pairs)) = parts else {
             return self.nobody_knows(node, SIGNATURES);
         };
+        let is_brought = self.may_be_brought(children[1]);
         let options = reader_options(self.tree, &pairs, &[":init", ":read"]);
         if options.unknown {
             self.open_at(node, part::LIBRARY);
@@ -185,7 +191,7 @@ impl<'a> Walk<'_, 'a> {
             self.found("E-QUELLE-03", line);
         }
         // PORT-18.
-        if output.is_none() && !self.may_be_brought(node) {
+        if output.is_none() && !is_brought {
             self.found("E-PORT-03", line);
         }
         // PORT-30.
@@ -240,7 +246,7 @@ impl<'a> Walk<'_, 'a> {
         };
         let output = self.out.outside.sources.triggers.get(name).copied();
         // SRC-21.
-        if output.is_none() && !self.may_be_brought(node) {
+        if output.is_none() && !self.may_be_brought(children[1]) {
             self.found("E-QUELLE-03", self.line(node));
         }
         self.out.roles[node] = Role::Fired(self.out.outside.reads.len());
@@ -261,6 +267,14 @@ impl<'a> Walk<'_, 'a> {
     /// script (ADR-0091).
     pub(super) fn sources(&mut self) {
         let mut found = self.named_twice();
+        let (tree, mut declared) = (self.tree, self.tree.tops().iter().copied());
+        let has_the_name_of_an_island = |top: usize| {
+            let name = tree.children(top).get(1).and_then(|&name| tree.leaf(name));
+            unknown::declares(tree, top) && name.is_some_and(|name| BUILT_IN.contains(&name))
+        };
+        if let Some(top) = declared.find(|&top| has_the_name_of_an_island(top)) {
+            self.open_at(top, BUILT_IN_NAMES);
+        }
         let sources = &self.out.outside.sources;
         if !self.tree.values().is_empty() {
             let needing = self.needing_their_place();
@@ -296,36 +310,49 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
-    /// The islands, Controls, triggers and devices whose name another one has.
+    /// The islands and declarations whose name another one has. Two islands and two `Stored` have rules of
+    /// their own (ISLAND-16, STORE-12).
     fn named_twice(&self) -> Vec<(&'static str, usize)> {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Named {
+            Island,
+            Stored,
+            Source,
+        }
         let outside = &self.out.outside;
-        let islands = outside
-            .met
-            .iter()
-            .map(|(node, name)| (*node, name.as_str(), true));
+        let islands = outside.met.iter();
+        let islands = islands.map(|(node, name)| (*node, name.as_str(), Named::Island));
+        let stored = outside.stored.all.iter();
+        let stored = stored.map(|of| (of.node, of.name.as_str(), Named::Stored));
         let sources = outside.sources.declared.iter();
-        let sources = sources.map(|(node, name)| (*node, name.as_str(), false));
-        let mut by_name: HashMap<&str, Vec<(usize, bool)>> = HashMap::new();
-        for (node, name, is_an_island) in islands.chain(sources) {
-            by_name.entry(name).or_default().push((node, is_an_island));
+        let sources = sources.map(|(node, name)| (*node, name.as_str(), Named::Source));
+        let mut by_name: HashMap<&str, Vec<(usize, Named)>> = HashMap::new();
+        for (node, name, what) in islands.chain(stored).chain(sources) {
+            by_name.entry(name).or_default().push((node, what));
         }
         let module = |node: usize| self.modules.of(self.tree, node);
         let mut found = Vec::new();
         for named in by_name.values().filter(|named| named.len() > 1) {
-            let islands: Vec<usize> = named.iter().filter(|of| of.1).map(|of| of.0).collect();
-            // ISLAND-16.
-            found.extend(islands.iter().skip(1).copied());
-            // MOD-16.
-            if let Some((&first, rest)) = islands.split_first() {
-                let elsewhere = rest.iter().any(|&other| module(other) != module(first));
-                found.extend(elsewhere.then_some(first));
+            for what in [Named::Island, Named::Stored] {
+                let alike = named.iter().filter(|of| of.1 == what).map(|of| of.0);
+                let alike: Vec<usize> = alike.collect();
+                if what == Named::Island {
+                    // ISLAND-16; STORE-12 is found where the walk meets the `Stored`.
+                    found.extend(alike.iter().skip(1).copied());
+                }
+                // MOD-16.
+                if let Some((&first, rest)) = alike.split_first() {
+                    let elsewhere = rest.iter().any(|&other| module(other) != module(first));
+                    found.extend(elsewhere.then_some(first));
+                }
             }
-            // MOD-15: at the later one, and in two modules at both.
-            for &(node, is_an_island) in named {
-                let mut others = named
-                    .iter()
-                    .filter(|of| of.0 != node && !(of.1 && is_an_island));
-                if others.any(|&(other, _)| other < node || module(other) != module(node)) {
+            // MOD-15: at the later one, and in two modules at both, unless one of the rules above says it.
+            for &(node, what) in named {
+                let others = named.iter().filter(|&&(other, _)| {
+                    other < node || other != node && module(other) != module(node)
+                });
+                let others: Vec<Named> = others.map(|of| of.1).collect();
+                if !others.is_empty() && (what == Named::Source || !others.contains(&what)) {
                     found.push(node);
                 }
             }

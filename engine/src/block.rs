@@ -30,6 +30,13 @@ pub(crate) fn script(text: &str) -> impl Iterator<Item = (u32, &str)> {
     lines.filter(|(_, line)| is_of_a_script(line))
 }
 
+/// Whether a line of a script stands in the text of a module after the first one.
+pub(crate) fn has_a_script_behind(text: &str) -> bool {
+    let lines = text.split('\n');
+    let mut behind = lines.skip_while(|line| line.trim_matches(is_space) != ";; ---");
+    behind.any(is_of_a_script)
+}
+
 /// The text with one more `;` before each line of a script, so that it is none.
 pub(crate) fn without_script(text: &str) -> String {
     let lines = text.split('\n');
