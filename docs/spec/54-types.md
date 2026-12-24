@@ -1863,7 +1863,7 @@ def call_with(sig, node, t, choose=None):
     def fit(lifts):
         """The type of the call where it is lifted, or where it is not."""
         known = dict(fresh)
-        for (p, a, what), got in zip(placed, given):
+        for (p, a, what), got in sorted(zip(placed, given), key=lambda pair: seen(pair[1], t) == ANY):      # a hole last: the others say its type (TYPE-34)
             if not t.expect(substituted(p, fresh), texel_view(got, t) if lifts else got, a, what):
                 known.update(dict.fromkeys(variables_in(p, sig), ANY))
         answer_for(sig, known, node, t)

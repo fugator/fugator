@@ -36,6 +36,16 @@ Welcher der beiden Typen gemeint ist, sagt das erste Argument oder eine andere S
 (or-else 1 0)
 ```
 
+Steht an der ersten Stelle ein Loch, kann es beides werden. Steht es an der zweiten, sagt die erste, was dort erwartet wird, und welchen Typ das Ganze hat ([[TYPE-34]]):
+
+```fuga clean value=_ unfinished=1
+(or-else _ (None))
+```
+
+```fuga finding=E-TYP-09@1 unfinished=1
+(+ 1 (or-else (Some "a") _))
+```
+
 ```fuga finding=E-AUFRUF-01@1
 (or-else (Some 1))
 ```
@@ -51,8 +61,8 @@ def over_either(head, of_option, of_a_result):
         args, out = [(a, type_of(a, t)) for a in node.items[1:]], t.var(node.line, left=WAITS)
 
         def check():
-            if of_option.positional[1:] != of_a_result.positional[1:] and t.unknown([got for a, got in args]):
-                return t.becomes(ANY, out, node)          # beside a hole it may be either
+            if seen(args[0][1], t) == ANY and t.unknown([got for a, got in args]):
+                return t.becomes(ANY, out, node)          # a hole there may be either
             t.given.update({a.path: got for a, got in args})
             sig = of_a_result if of_result(seen(args[0][1], t), t) else of_option
             t.becomes(call_with(sig, node, t), out, node)

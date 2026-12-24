@@ -67,7 +67,7 @@ Sagt er nur, ob gesendet wird, geht nichts Altes hinaus:
 @rule('FAIL-40')
 def held_events(facts):
     for node, c, held in tries(facts):
-        ports = [k.name for k in kept_after(node.path, facts, False, outward=True, into=True) if k.kind == 'events'] if held else []
+        ports = [k.name for k in kept_after(node.path, facts, resting=False, outward=True, into=True) if k.kind == 'events'] if held else []
         if ports:
             yield Finding('W-HINWEIS-33', node.line, f'mit :hold geht der alte Wert in jedem Tick, in dem er fehlt, noch einmal an {", ".join(dict.fromkeys(ports))}, als neues Event')
 ```

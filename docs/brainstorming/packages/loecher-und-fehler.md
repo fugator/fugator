@@ -697,3 +697,23 @@ S15b geht an einem Loch [[STEP-34]] und [[STEP-42]] vor: Dort zählt der Text vo
 11. Eine Kette `:fallback` zählt vom Beginn der Show an, wenn noch nie etwas kam; an einem Kanal, für den es eine gibt, geht sie [[DEVICE-69]] und [[DEVICE-88]] vor, die ohne Kette gelten. Ihr letzter Schritt gilt ohne Ende, auch wenn eine Dauer dahinter steht. S14g, S14h und S14m sind Sätze für den Host; im Modell haben sie keinen Code.
 12. `check` und `run` zeigen neben den Befunden, was unfertig ist und welcher `defop` scheitern kann (S4b, S2a), und ebenso der Dienst für Sprachmodelle ([[ADR-0120]]). Damit der Treiber der kleinen Programme bis zur Grenze der Rekursion kommt, rechnet er mit fünf Aufrufen statt 1000.
 13. Legt ein Swap ein `repeat :times` um den laufenden Schritt und fehlt die Zahl, geht die laufende Runde weiter, und die Zahl wird in jedem Tick wieder gefragt; kommt sie bis zum Ende der Runde nicht, geht der Ablauf dahinter weiter ([[STEP-44]], [[STEP-58]]).
+
+## Nachtrag vom 24.12.2026, 01:20 UTC: Was viele veränderte Programme gezeigt haben
+
+In rund 25 000 Programmen aus den Beispielen der Spezifikation hat der Bau je einen Ausdruck durch ein Loch oder ein `raise` ersetzt. Wo der Prüfer dann einen Fehler meldete, den das Loch nur nach sich zog, oder das Modell abbrach, ist das behoben. Kein Satz ändert sich. Was hier steht, folgt für mich aus den Sätzen, aber keiner sagt es wörtlich; die Zählung geht weiter.
+
+14. Ersetzt man in einem laufenden Programm etwas durch ein Loch, bleibt der Stand eines Namens, den ein `prev` liest. Den Typ der Zelle sagt der Startwert allein ([[PREV-07]]), und der neue Wert fehlt nur ([[FAIL-07]]). Füllt man das Loch, geht es von dort weiter:
+
+| Programm | Werte |
+| --- | --- |
+| `(let [x (+ (prev x 0) 1)] x)`, nach zwei Ticks getauscht gegen `(let [x (+ (prev x 0) _)] x)`, nach vier gegen `(let [x (+ (prev x 0) 10)] x)` | 1, 2, _, _, 12, 22 |
+
+    Ebenso bei einem `send`, dessen Wert zum Loch wird, während Nachrichten unterwegs sind: Der Typ des Ports ist der, den das `:init` des Lesers sagt, und was unterwegs ist, kommt an ([[SWAP-11]]).
+15. Hält eine Zelle etwas, dessen Typ kein Startwert sagt, etwa die eines `every-when`, und steht dort nach dem Swap ein Loch, hält das Modell am Kasten `shapes` an. `ne-abschluss.md` 6.1a F4 sagt, dass sie einfriert; das gehört zu der Frage, wann ein Swap ein unfertiges Programm annimmt, die dieses Dokument unter „Nicht in diesem Paket“ nennt.
+16. Welche Instanz einer Methode gilt, sagt der Typ ihres Arguments. Lässt ein Loch ihn offen, hat der Aufruf keinen Wert, und dass eine Instanz fehlt, ist kein Befund ([[HOLE-01]]).
+17. Verlangt eine Form eine Zahl, einen Text oder einen Typ, der im Programm steht, ist dort kein Ausdruck gemeint und ein Loch deshalb ein Fehler wie jeder andere Ausdruck: `(every _ e)`, `:phase _`, `(format _ x)`, `(pool _ :capacity 4)`, `:delay _`.
+18. Ein Name, dessen Typ nichts festlegt, bekommt `E-TYP-01`, auch wenn daneben ein Loch steht, in dem man ihn brauchen will: `(let [xs []] _)`. Das ist [[TYPE-13]] wörtlich; `(list Int)` statt `[]` hilft.
+19. Scheitert der `:default` eines `Control`, liest der Leser nichts, bis der Fader sich bewegt; ein `:init` am Leser gilt trotzdem ([[PORT-29]]). Fehlt `:slew` der Wert, von dem es ausgeht, oder eine seiner Angaben, sendet `show` nichts ([[SRC-24]]).
+20. Setzt ein Swap neben den laufenden Schritt eines Ablaufs einen Teil mit einem Loch, wartet der Ablauf auch dort ([[STEP-55]]). Füllt er ein Loch mit einer Gruppe, in die er den anderen laufenden Schritt mit hineinzieht, ist die Stelle verloren ([[STEP-52]]).
+21. Eine Vorgabe eines Parameters zählt für „kann scheitern“ zu einem Aufruf nur, wenn er sie braucht ([[FAIL-34]]), und für das, was an einen Parameter `_` geht, gibt es keinen Hinweis.
+22. `(raise "x")` in einem GPU-Körper bekommt zwei Meldungen, eine für das `raise` und eine für den Text ([[GPU-18]], [[GPU-41]]). Beide Sätze sagen es so.

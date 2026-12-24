@@ -55,6 +55,13 @@ Auch die Elemente einer Liste haben einen Typ ([[COLL-05]]), ebenso die Schlüss
   m)
 ```
 
+Ebenso bei einem eigenen Operator, dessen Parameter dieselbe Typvariable haben ([[TYPE-08]]); das Loch darf vor dem anderen Argument stehen:
+
+```fuga finding=E-TYP-09@2 unfinished=2
+(defop erstes [(a t) (b t)] -> t a)
+(+ 1 (erstes _ "a"))
+```
+
 Eine Funktion ist auch neben einem Loch kein Element ([[FN-27]]); der Fehler steht an ihr und nicht am Loch:
 
 ```fuga finding=E-FUNKTION-02@2 unfinished=1

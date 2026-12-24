@@ -275,7 +275,7 @@ def fails_unseen(facts):
     places = [(call, what, False) for call, what in failing(facts).values()]
     places += [(n, f'{n.items[0].text} über zwei Raster, deren Größen der Text nicht zeigt', True) for n in loose_sizes(facts)]
     for node, what, outward in places:
-        kept = kept_after(node.path, facts, outward=outward)
+        kept = kept_after(node.path, facts, resting=True, outward=outward, into=False)
         if kept:
             yield Finding('W-HINWEIS-30', node.line, f'hier kann etwas scheitern ({what}); dann bleibt ohne neuen Wert: {", ".join(dict.fromkeys(k.name for k in kept))}')
 ```

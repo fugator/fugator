@@ -284,7 +284,7 @@ def way_on(q, facts, outward, into):
     return used_at(parameter, facts) if into and parameter is not None else [up.path], [up.path], []
 
 
-def lost_after(place, facts, outward=False, into=False):
+def lost_after(place, facts, outward, into):
     """All a value that lacks at this place leads to, in the three parts of way_on."""
     values, forms, idle = [place], [], []
     for q in values:                                      # it grows
@@ -337,10 +337,10 @@ def to_events(node, facts):
 STAYS.extend([cells_kept, effects_kept])
 
 
-def kept_after(place, facts, resting=True, **ways):
+def kept_after(place, facts, resting, outward, into):
     """What stays as it was where the value at this place lacks, in the order of the text; without resting only what the
     value itself would go to, not what does not run without it."""
-    values, forms, idle = lost_after(place, facts, **ways)
+    values, forms, idle = lost_after(place, facts, outward, into)
     return sorted({k for find in STAYS for k in find(facts) if k.path in (forms if k.of_form else values)
                    or resting and any(lies_in(k.path, i) for i in idle)}, key=lambda k: (k.path, k.name))
 ```
