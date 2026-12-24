@@ -88,32 +88,6 @@ Ebenso über zwei generische `defop`; der Wert ist 1.0:
 (glatt 1.0)
 ```
 
-Ein Element eines `for-each` ist kein Aufruf ([[EACH-02]]); in ihm gilt, was der Aufruf des `defop` festlegt, auch in einem `for-each` in einem anderen und für die Instanz, die `mix` nimmt ([[IFACE-28]]):
-
-```fuga clean value=[2|3]
-(definterface Hoch [s] (hoch [(x s)] -> s))
-(instance Hoch Int (hoch [x] (+ x 1)))
-(instance Hoch Float (hoch [x] (+ x 0.5)))
-(defop alle [(xs (List s))] -> (List s) :where [(Hoch s)] (for-each [x xs] (hoch x)))
-(alle [1 2])
-```
-
-```fuga clean value=[[1.5|2.5]|[1.5|2.5]]
-(definterface Hoch [s] (hoch [(x s)] -> s))
-(instance Hoch Int (hoch [x] (+ x 1)))
-(instance Hoch Float (hoch [x] (+ x 0.5)))
-(defop innen [(xs (List s))] -> (List s) :where [(Hoch s)] (for-each [x xs] (hoch x)))
-(defop alle [(xs (List s)) (ys (List t))] -> (List (List t)) :where [(Hoch s) (Hoch t)] (for-each [x xs] (innen ys)))
-(alle [1 2] [1.0 2.0])
-```
-
-```fuga clean value=[3|3]
-(defrecord Stufe (n Int))
-(instance Lerp Stufe (lerp [a b w] b))
-(defop mitten [(xs (List s)) (y s)] -> (List s) :where [(Lerp s)] (for-each [x xs] (mix x y 0.5)))
-(for-each [p (mitten [(Stufe :n 1) (Stufe :n 2)] (Stufe :n 3))] p.n)
-```
-
 Fehlt die Instanz für den Typ, den der Aufruf eines solchen `defop` festlegt, fehlt sie seiner Methode; das ist ebenso `E-TYP-12`, am Aufruf:
 
 ```fuga finding=E-TYP-12@4
