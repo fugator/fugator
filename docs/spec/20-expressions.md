@@ -123,10 +123,10 @@ def definitions(trees, *heads, no_calls=frozenset()):
 
 def nameless(node, scope, facts):
     """A definition the checker does not look at: whatever its name means is like a hole (FIND-12)."""
-    if len(node.items) > 1 and is_name(node.items[1]):
-        facts.notes.setdefault('like-holes', set()).add(node.items[1].text)
-    given = [e for v in node.items[1:] if isinstance(v, Seq) for e in (v.items if v.open == '[' else () if node.items[0].text == 'defop' else [v])]
-    apart(node, (), scope, None, facts, {text_of(next(atoms(e), e)) for e in (*node.items[1:2], *given)})    # its name, its parameters, its fields
+    own = {node.items[1].text} if len(node.items) > 1 and is_name(node.items[1]) else set()
+    facts.notes.setdefault('like-holes', set()).update(own)
+    given = [e for v in node.items if isinstance(v, Seq) for e in (v.items if v.open == '[' else () if node.items[0].text == 'defop' else [v])]
+    apart(node, (), scope, None, facts, own | {text_of(next(atoms(e), e)) for e in given})     # and its parameters, its fields
 
 
 def atoms(node):

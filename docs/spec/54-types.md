@@ -1851,7 +1851,8 @@ def written_head(node):
 def type_from(node, t, rigid=None):
     """The type written at the place of a type (T3). rigid: the type variables of a defop or an interface by name;
     None where no type variable may stand (TYPE-09)."""
-    if is_name(node) and any(waits(node.text) for waits in WAITING_TYPES) or written_head(node) in t.facts.notes.get('like-holes', ()):
+    waiting = any(waits(written_head(node)) for waits in WAITING_TYPES)
+    if is_name(node) and waiting or not waiting and written_head(node) in t.facts.notes.get('like-holes', ()):    # (x/T Int) is no type (FAIL-42)
         return ANY
     if is_name(node) and node.text in KNOWN:
         return Con(node.text)

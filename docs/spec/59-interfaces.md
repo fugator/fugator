@@ -36,7 +36,7 @@ def interface_parts(node):
 def one_parameter(node):
     """Is the definterface written so, with one type parameter (IFACE-34)?"""
     parts = interface_parts(node)
-    return parts is not None and len(parts[1]) == 1 and is_name(parts[1][0]) and parts[1][0].text[:1].islower()    # TYPE-08
+    return parts is not None and len(parts[1]) == 1 and is_name(parts[1][0])
 
 
 def named_low(node):

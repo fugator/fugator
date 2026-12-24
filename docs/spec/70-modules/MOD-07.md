@@ -133,6 +133,16 @@ Vor den Zweigen steht ein Aufruf: `(control lang)` liest das Control, auch wo ei
 (defop lang [] -> Int 2)
 ```
 
+```fuga clean value=1.0
+(module haupt)
+(use zeit)
+(match 1 (_ (control lang)))
+;; ---
+(module zeit)
+(Control lang :default 1.0)
+(defop lang [] -> Int 2)
+```
+
 ```fuga clean value=0.5
 (module haupt)
 (use zeit)
