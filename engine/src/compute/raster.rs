@@ -20,6 +20,9 @@ use crate::{Size, Texels};
 /// The reason to stop at a size with a side, or a raster with texels, beyond what the engine counts.
 pub(super) const LARGE: &str = "larger sizes than the engine counts";
 
+/// The device went while it computed. Nothing moves to the CPU in its place (GPU-09).
+const LOST: &str = "lost GPU";
+
 /// The largest side of a size of reference that a `Float` holds exactly, and so does every
 /// smaller one.
 const MOST_IN_A_FLOAT: u32 = 1 << 24;
@@ -314,6 +317,7 @@ impl<'t> Walk<'t, '_, '_> {
                 port::without_a_value(&ready.readers, &needed).unwrap_or(NON_FINITE)
             }
             Refusal::TooLarge => LARGE,
+            Refusal::Lost(_) => LOST,
         })?;
         self.read_in(&ready.readers, &given.needed)?;
         let texels = given.texels.into_iter().map(|texels| {
