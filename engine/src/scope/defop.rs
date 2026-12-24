@@ -788,6 +788,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         context: Context,
     ) {
         self.out.defined.push(node);
+        if let Meaning::Hole(Some(of)) = meaning
+            && !self.out.defops[of].is_typed
+        {
+            // Of two definitions the model takes the first for one that nothing is wrong with, where that has an
+            // option that no rule explains (TYPE-33).
+            self.unstated(part::FAULT);
+        }
         match (meaning, children) {
             (Meaning::Operator(of), []) => self.bare_name(node, of, context, false),
             (Meaning::Operator(of), _) => self.call(node, of, children, context, false),

@@ -56,7 +56,7 @@ Der Befund nennt den Trigger:
 def not_a_trigger(facts):
     triggers = island_heads(facts.top).triggers
     for node in facts.notes.get('fired-reads', []):
-        if node.items[1].text not in triggers and not from_show_outside('show', node, facts):
+        if node.items[1].text not in triggers and not from_show_outside('show', node, node.items[1].text, facts):
             yield Finding('E-QUELLE-03', node.line, f'{node.items[1].text} ist kein Trigger')
     for node in facts.notes.get('control-reads', []):
         if node.items[1].text in triggers:

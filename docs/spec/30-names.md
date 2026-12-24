@@ -97,6 +97,20 @@ def bound_by_let(binding, facts):
 Über einen Kreis, der durch den Aufruf eines `defop` läuft, urteilt [[DEFOP-05]] statt [[CYCLE-01]]. Dafür trägt das spätere Kapitel eine Funktion in `ELSEWHERE` ein; sie sagt, ob eine andere Regel über diesen Kreis urteilt.
 
 ```python
+def names_given(binder):
+    """The names a binder of a fn or a for-each gives: itself, none for _, and of a vector that takes a pair apart, which
+    the reader has made one name (DATA-04), the names in it."""
+    if binder.text[:1] == '[':
+        return [n for n in binder.text[1:binder.text.index(']')].replace('(', '/').split(' ') if n != '_']
+    return [] if is_blank(binder) else [binder.text]
+
+
+def names_twice(binders):
+    """(name, line) of each name a binder gives that an earlier one of the same form gives too."""
+    given = [names_given(b) for b in binders]
+    return [(n, b.line) for i, b in enumerate(binders) for n in given[i] if any(n in earlier for earlier in given[:i])]
+
+
 ELSEWHERE = []    # functions(group, facts) -> True where a later rule judges this circle (chapter 52)
 ```
 

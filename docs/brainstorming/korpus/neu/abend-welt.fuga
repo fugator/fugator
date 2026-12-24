@@ -1,4 +1,4 @@
-;; Heutige Fassung von korpus/projekt/welt.fuga (16.12.2026): ein eigener Modulname; (list (Stroke …)) an append (COLL-27); benutzt weiter abend.controls aus dem Projekt, unveraendert.
+;; Heutige Fassung von korpus/projekt/welt.fuga (16.12.2026): ein eigener Modulname; (list (Stroke …)) an append (COLL-27); benutzt weiter abend.controls aus dem Projekt, unveraendert; seit ADR-0124 mit (Pen huion), denn eine Deklaration steht im Programm (PORT-44).
 (module neu.abend.welt)
 (use core input)
 (use abend.controls)
@@ -9,8 +9,8 @@
 
 ;; BEFUND P.7: eine Island in einem Modul. Wer das Modul benutzt, bekommt die Island genau einmal,
 ;;             auch wenn drei Module es benutzen. Module sind keine Vorlagen (K11).
-;; BEFUND P.8: huion steht im Venue, nicht hier. Die Island nennt ein Geraet, das sie nicht kennt.
-;;             Gleiche Schnittstellen-Frage wie P.2.
+;; BEFUND P.8: huion stand im Venue, nicht hier. Die Island nannte ein Geraet, das sie nicht kennt.
+(Pen huion)
 (defisland world :tick 120 :replicate :exact
   :in  [(pen (Events PenEvent) :from huion)
         (cmd (Events CanvasCmd))]

@@ -59,3 +59,49 @@ Ein Eingang, der die Island über ihren Vorsatz liest; vor der ersten Nachricht 
 (module takt)
 (defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 ```
+
+Ebenso eine Deklaration: ein Control, ein Trigger, ein Gerät, ein `Stored`:
+
+```fuga clean value=1.5,1.5
+(module haupt)
+(use pult :as p)
+(if (fired? p/los) 0.0 (+ (control p/hell) (stored p/start)))
+;; ---
+(module pult)
+(Control hell :default 1.0)
+(Trigger los)
+(Stored start :type Float :else 0.5)
+```
+
+`(port show p/hell)` liest dasselbe Control ([[PORT-04]]):
+
+```fuga clean value=2.0,2.0
+(module haupt)
+(use pult :as p)
+(+ (port show p/hell) 1.0)
+;; ---
+(module pult)
+(Control hell :default 1.0)
+```
+
+```fuga clean value=0,1,2
+(module haupt)
+(use pult :as p)
+(let [v (+ (stored p/n) 1)]
+  (Save p/n v)
+  (stored p/n))
+;; ---
+(module pult)
+(Stored n :type Int :else 0)
+```
+
+Ohne den Vorsatz sieht das Modul sie nicht ([[MOD-19]], [[MOD-13]]):
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use pult :as p)
+(+ (control hell) (control p/hell))
+;; ---
+(module pult)
+(Control hell :default 1.0)
+```

@@ -24,9 +24,9 @@ Satz N14 zu P4 ([[ADR-0088]]). Bei Gleichstand kommt das erste Argument heraus, 
 (min 1 2 3)
 ```
 
-An einem Typ, dessen `<` nur die Bibliothek kennt, hält das Modell an, wie an `(< true false)`:
+An einem Typ ohne `<` ist es `E-TYP-12`, wie an `(< true false)` ([[IFACE-22]]):
 
-```fuga clean open=library
+```fuga finding=E-TYP-12@1
 (min true false)
 ```
 

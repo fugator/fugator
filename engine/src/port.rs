@@ -48,8 +48,8 @@ const SPARE: Load = Load {
     written: MOST_IN_LETTERS / 2,
 };
 
-/// The reason to stop where only the types of the ports, or of what stands under `:init` in the head
-/// of an island, show an error: the model does not see them yet (#356).
+/// The reason to stop where only the types of the outputs of `main` and of the Controls show an error, or
+/// where a value of another type comes to a reader: the model does not know these types (NR-137, #388).
 pub(crate) const TYPE_AT_A_PORT: &str = "type at a port";
 
 /// Who has an output, or computes.
@@ -74,6 +74,8 @@ pub(crate) struct Entry {
     pub(crate) of: usize,
     pub(crate) declared: Declared,
     pub(crate) events: bool,
+    /// It gives events, but names not one type for them: what `(Events Int Int)` is, only the library knows.
+    pub(crate) is_unread: bool,
     /// What stands after `:from`.
     pub(crate) from: Option<usize>,
     pub(crate) init: Option<usize>,
@@ -122,6 +124,8 @@ pub(crate) struct Output {
     /// Two outputs of its island have its name: then its type says nothing.
     pub(crate) is_double: bool,
     pub(crate) events: bool,
+    /// [`Entry::is_unread`].
+    pub(crate) is_unread: bool,
     /// Its `:init`, at a Control its `:default` (PORT-29).
     pub(crate) init: Option<usize>,
     /// Where no one names the type, the expression that gives it: for an output of `main` what its
@@ -139,6 +143,7 @@ impl Output {
             to: None,
             is_double: false,
             events: false,
+            is_unread: false,
             init: None,
             first: None,
         }
@@ -153,7 +158,8 @@ pub(crate) struct Read {
     pub(crate) output: Option<usize>,
     /// It gives events.
     pub(crate) events: bool,
-    /// The model sees that by what is written (EVERY-11): an input says so itself.
+    /// The checker takes what it gives for events: of an input that is what its entry says, whatever it
+    /// reads (PORT-20), and no reader of what does not exist has any (EVERY-11).
     pub(crate) seen: bool,
     /// Its own `:init` (PORT-09).
     pub(crate) init: Option<usize>,

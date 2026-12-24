@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-TYP-07
 decisions:
   - "[[ADR-0063]]"
+  - "[[ADR-0112]]"
 implementation: "`mismatch` in [[54-types]] und `element_of` in [[64-collections]], der Befund in [[COLL-27]]"
 ---
 # COLL-61 Ein Element, wo eine Sammlung erwartet wird
