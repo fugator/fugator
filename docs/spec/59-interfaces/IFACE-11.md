@@ -69,6 +69,30 @@ Als Funktionswert nimmt der Name die Instanz für den Typ, den sein Gebrauch fes
 (zweimal halb 1.0)
 ```
 
+Legt der Gebrauch einen Typ fest, für den es keine Instanz gibt, ist das `E-TYP-12` in der Zeile des Namens, ob ein `fold` die Methode aufruft oder ein Name, an den sie gebunden ist:
+
+```fuga finding=E-TYP-12@3
+(definterface Summe [t] (summe [(x t) (y t)] -> t))
+(instance Summe Int (summe [n m] (+ n m)))
+(fold 0.0 [1.0 2.0] summe)
+```
+
+```fuga finding=E-TYP-12@4
+(definterface Mass [t] (mass [(x t)] -> Int))
+(instance Mass Int (mass [n] n))
+(for-each [x [1.5 2.5]]
+  (let [f mass]
+    (f x)))
+```
+
+Mit `Int` gibt es sie:
+
+```fuga clean value=3
+(definterface Summe [t] (summe [(x t) (y t)] -> t))
+(instance Summe Int (summe [n m] (+ n m)))
+(fold 0 [1 2] summe)
+```
+
 Im Körper eines generischen `defop` nimmt der Aufruf die Instanz für den Typ, den der Aufruf des `defop` festlegt ([[IFACE-03]]); der Wert ist 1.5:
 
 ```fuga clean value=1.5
