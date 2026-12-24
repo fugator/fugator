@@ -77,7 +77,7 @@ impl<'a> Tree<'a> {
                 Part::Old(node) => {
                     let old = &self.nodes[node];
                     let (item, parts) = match &old.item {
-                        Item::Leaf(text) => (Item::Leaf(*text), Vec::new()),
+                        Item::Leaf(text) => (Item::Leaf(text), Vec::new()),
                         Item::Seq { bracket, children } => {
                             let parts = children.iter().map(|&k| Part::Old(k)).collect();
                             let (bracket, children) = (*bracket, Vec::new());

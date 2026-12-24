@@ -1866,3 +1866,7 @@
 ["(defrecord R (a Int) (b Int :else 1))\n(every-when true [(pool Int :capacity (let [r (R :a 1 :b 1)] r.b) :domain :cpu)])\n;; === swap 1\n(defrecord R (a Int) (b Int :else 2))\n(every-when true [(pool Int :capacity (let [r (R :a 1 :b 1)] r.b) :domain :cpu)])", "what a cell with a pool in it depends on goes through a call of a record to its definition, so a swap that changes that asks for its shape (SWAP-28)"]
 ["(let [p (append (prev p (pool Int :capacity 1 :domain :cpu :overflow :ring)) [1])] (changed? p))", "whether two pools are the same value where their places show the same, no rule says (STATE-06, #642)"]
 ["(let [t (+ (prev t 0) 1) p (append (prev p (pool Int :capacity 3 :domain :cpu)) (if (= t 3) [t] (list Int)))] (changed? p))", "a pool changes with what its places show (STATE-06)"]
+["(defrecord S (draw Int) (width Float))\n1", "a field that is called `draw` draws nothing (REC-01); the model takes it for a drawing without a size (#593)"]
+["(definterface H [t] (draw [(a t)] -> t))\n1", "a method that is called `draw` draws nothing (IFACE-01); the model takes it for a drawing without a size (#593)"]
+["(match 1 ((draw m :closed true) 1))", "a pattern that begins with `draw` draws nothing (MATCH-02); the model takes it for a drawing without a size (#593)"]
+["(defop f [(x (draw m))] -> Int 1)\n1", "the same in a `defop` that nobody calls, where nothing is measured (RASTER-64)"]

@@ -3,10 +3,13 @@
 //! (RASTER-17), and a size at the head of an island (RASTER-67, RASTER-68). State in a delegate (RASTER-14)
 //! finds [`super::purity`], what is wrong with their types the checker (`check/raster.rs`).
 
-use super::{Given, Role, Walk};
+use std::collections::HashSet;
+
+use super::{Given, Role, Walk, rates};
 use crate::Size;
 use crate::effect::head_of;
 use crate::leaf::{self, Kind};
+use crate::part;
 use crate::read::{Bracket, Item};
 use crate::reading::{Edge, Filter};
 
@@ -140,7 +143,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             return;
         }
         let mut each = self.out.all(|role| matches!(role, Role::Rel(_)));
-        if each.is_empty() {
+        let mut drawings = rates::misread(self.tree, &self.out, rates::is_a_drawing);
+        drawings.retain(|&node| self.is_without_a_target(node));
+        if each.is_empty() && drawings.is_empty() {
             return;
         }
         let tops = self.tree.tops().iter().copied();
@@ -149,8 +154,32 @@ impl<'t, 'a> Walk<'t, 'a> {
         let main = tops.filter(|top| !is_defined(top)).collect();
         let main = self.out.inside(&self.out.reached(self.tree, main));
         let elsewhere = self.out.in_other_islands(self.tree);
-        each.retain(|&id| !elsewhere[id] && (main[id] || self.lies_in(id).is_none()));
+        let is_measured = |id: usize| !elsewhere[id] && (main[id] || self.lies_in(id).is_none());
+        // The model takes the bracket of a case or a field for a drawing that needs a size, too (DRAW-22).
+        if drawings.into_iter().any(is_measured) {
+            self.unstated(part::FAULT);
+            return;
+        }
+        each.retain(|&id| is_measured(id));
         self.found_at_each("E-GROESSE-02", &each);
+    }
+
+    /// Whether what stands in this bracket would be a call whose options name neither a size nor a target.
+    fn is_without_a_target(&self, node: usize) -> bool {
+        let parts = self.tree.children(node);
+        let first = parts.iter().position(|&part| self.keyword(part).is_some());
+        let options = parts[first.unwrap_or(parts.len())..].chunks(2);
+        let words: Vec<Option<&str>> = options
+            .map(|option| {
+                (option.len() == 2)
+                    .then(|| self.keyword(option[0]))
+                    .flatten()
+            })
+            .collect();
+        let mut seen = HashSet::new();
+        words.iter().all(|&word| {
+            word.is_some_and(|word| seen.insert(word) && !matches!(word, ":size" | ":into"))
+        })
     }
 
     /// The same finding at each of these forms, also where two begin in one line.

@@ -568,10 +568,23 @@ pub(crate) struct EveryTick {
 
 /// What is not small and runs in every tick by the rates, outside of the body of an `every-when` (INCR-30); none
 /// where the model finds something else because it takes the bracket of a branch, a parameter or a method for a call
-/// (`part::FAULT`): one of `count` for a loop, one of `random` for a value that is another in every tick.
+/// (`part::FAULT`): one of `count` for a loop, one of `random` for a value that is another in every tick, one of
+/// `draw` with something random in it for a picture that is another one (DRAW-71).
 pub(crate) fn every_tick(small: &Small<'_, '_>) -> Option<EveryTick> {
     let mut found = every_tick_beside(small, &[]);
-    let misread = misread(small);
+    let (tree, out) = (small.tree, small.out);
+    let is_looked_at = |&node: &usize| is_looked_at(tree, out, node);
+    let mut draws = misread(tree, out, is_a_drawing);
+    draws.retain(is_looked_at);
+    let is_random = |id: usize| tree.head(id).is_some_and(|head| RATED.contains(&head));
+    let mut drawn = draws.iter().flat_map(|&id| id..out.ends[id]);
+    if drawn.any(is_random) {
+        return None;
+    }
+    let mut misread = misread(tree, out, |head| {
+        goes_over_something(head) || RATED.contains(&head) || matches!(head, "port" | "stored")
+    });
+    misread.retain(is_looked_at);
     if !misread.is_empty() {
         let other = every_tick_beside(small, &misread);
         if other.lines != found.lines {
@@ -584,31 +597,32 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> Option<EveryTick> {
     Some(found)
 }
 
+pub(super) fn is_a_drawing(head: &str) -> bool {
+    matches!(head, "draw" | "draw-strokes")
+}
+
 /// Whether a form with this head goes over a collection, the texels of a raster or a text, `for-each` among them.
 fn goes_over_something(head: &str) -> bool {
     head == "for-each" || is_a_word_for_a_loop(head)
 }
 
-/// The brackets that are no calls but begin with a word for a loop, for what is another value in every tick or for
-/// what an island gives or saves: they compute nothing by themselves (MATCH-02, FADE-22, FIND-10).
-fn misread(small: &Small<'_, '_>) -> Vec<usize> {
-    let (tree, out) = (small.tree, small.out);
-    let is_word = |head: &str| {
-        goes_over_something(head) || RATED.contains(&head) || matches!(head, "port" | "stored")
-    };
+/// The brackets that are no calls but begin with such a word, for instance one for a loop, for what is another value
+/// in every tick or for what an island gives or saves: they compute nothing by themselves (MATCH-02, FADE-22,
+/// FIND-10).
+pub(super) fn misread(tree: &Tree<'_>, out: &Scoped, is_word: impl Fn(&str) -> bool) -> Vec<usize> {
     let is_bound = |call: usize| {
         let head = tree.children(call).first();
         out.uses.iter().any(|used| Some(&used.node) == head)
     };
     let is_one = |&node: &usize| {
         let is_no_call = match out.roles[node] {
-            Role::Other | Role::Branch { .. } | Role::Pattern { .. } => true,
+            Role::Other | Role::Definition | Role::Branch { .. } | Role::Pattern { .. } => true,
             // The pattern of a case that nobody knows.
             Role::Hole { of, .. } => of == Hole::Anything && !is_bound(node),
             Role::Defop(_) => tree.head(node) != Some("defop"),
             _ => false,
         };
-        is_no_call && tree.head(node).is_some_and(is_word) && is_looked_at(tree, out, node)
+        is_no_call && tree.head(node).is_some_and(&is_word)
     };
     (0..out.roles.len()).filter(is_one).collect()
 }
