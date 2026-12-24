@@ -290,7 +290,7 @@ def names_itself(tree):
 def island_entries(node):
     """(i, j, entry) for each entry (name Typ :from i …) in a vector of the head of an island or of a device."""
     return [(i, j, e) for i, v in enumerate(node.items) if isinstance(v, Seq) and v.open == '['
-            for j, e in enumerate(v.items) if isinstance(e, Seq)]
+            for j, e in enumerate(v.items) if isinstance(e, Seq) and e.items]
 
 
 def named_after(node, *words):
