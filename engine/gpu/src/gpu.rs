@@ -523,8 +523,9 @@ fn software_is_tried_last() {
     assert_eq!((kinds[0], kinds[4]), (DiscreteGpu, Cpu));
 }
 
-/// GPU-09: where the card has no more memory for the rasters that a program keeps, it stops with a reason, and
-/// a smaller program computes on the same card after that.
+/// GPU-09: where the card has no more memory for the rasters that a program keeps, it stops with a reason.
+/// After that a smaller program computes on the same card, or stops too: where wgpu found no memory for its
+/// own copy of what it writes, it gives the device up.
 #[test]
 fn a_program_that_finds_no_memory_stops() {
     use fugator::{Outcome, Program, Recording, Size, run, run_on};
@@ -571,7 +572,11 @@ fn a_program_that_finds_no_memory_stops() {
             Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU"),
             other => panic!("{}: {other:?}", gpu.name()),
         }
+        let was_lost = gpu.card.ask(|| Ok(())).is_err();
         let after = run_on(&small, &three, &mut gpu);
-        assert_eq!(after, computed, "{}", gpu.name());
+        match after {
+            Outcome::Stop { reason, .. } if was_lost => assert_eq!(reason, "lost GPU"),
+            after => assert_eq!(after, computed, "{}", gpu.name()),
+        }
     }
 }
