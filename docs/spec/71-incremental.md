@@ -67,10 +67,10 @@ class Report:
         self.told, self.held, self.seen, self.now, self.given = told, {}, {}, {}, {}
         self.tick, self.begun, self.run, self.trees = 0, 0, None, None
         self.contexts, self.frames, self.operators, self.reads, self.lacks = [], [], [], [], []
-        self.parts = {}                                   # the methods each mix called so far, by its place
 
     def defined(self, trees):
-        """The program of this tick; in a new version, what the swap finds is the same expression (INCR-40)."""
+        """The program of this tick; in a new version, what the swap finds is the same expression (INCR-40). parts: the methods
+        each mix of it called so far, by its place."""
         if trees is self.trees:
             return
         self.over()
@@ -78,7 +78,7 @@ class Report:
             self.now, self.given = {}, {}
         else:
             self.now, self.given = swapped(self, trees)
-        self.trees, self.version = trees, self.tick
+        self.trees, self.version, self.parts = trees, self.tick, {}
 
     def restarted(self):
         """After a restart nothing stands (STORE-21, INCR-19); a program that begins with it finds nothing."""
@@ -250,18 +250,18 @@ class Report:
 
 
 def where(report, key):
-    """The context of an expression, in words: the elements and the calls it lies in (INCR-19, INCR-20)."""
-    words = []
-    for path in key[0] + (key[1],):
+    """The context of an expression, in words: the elements and the calls it lies in (INCR-19, INCR-20); of a mix that calls
+    an instance more than once, also the how manieth call (often)."""
+    words, often = [], {path[:-1]: path[-1][1] for path in key[0] if isinstance(path[-1], tuple)}
+    for path in [p for p in key[0] if not isinstance(p[-1], tuple)] + [key[1]]:
         for i, step in enumerate(path):
             if step == AT and not isinstance(path[i - 1], tuple):          # an instance; after an element, its body
-                words.append(f'im Aufruf {text_of(node_at(report.trees, written(path[:i])))}')
+                words.append(f'im Aufruf {text_of(node_at(report.trees, written(path[:i])))}'
+                             + (f' zum {often[path[:i]]}. Mal' if often.get(path[:i], 1) > 1 else ''))
             if isinstance(step, tuple) and step[:1] == (EACH,):
                 keyed = ':key' in each_parts(node_at(report.trees, written(path[:i])))[1]
                 words.append(f'beim Schlüssel {show_value(step[1])}' if keyed else f'im Element {step[1]}')
-            if isinstance(step, tuple) and step[0] == PART and step[1] > 1:
-                words.append(f'zum {step[1]}. Mal')
-        if path in key[0] and not isinstance(path[-1], tuple):
+        if path in key[0]:
             words.append(f'im Aufruf {text_of(node_at(report.trees, written(path)))}')
     return ', '.join(dict.fromkeys(words))
 
