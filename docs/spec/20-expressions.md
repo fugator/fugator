@@ -894,6 +894,7 @@ def value_at(node, env, run):
         value = FORMS[head](node, env, run)
     elif head.split('.')[0] in env.places:
         called = value_of_name(node.items[0], env, True, run)
+        # Python counts a call of an object among its C calls, which 1000 calls inside each other exceed (PURE-59)
         value = called.__call__([tried(evaluate, a, env, run) if k in getattr(called, 'unread', ()) else evaluate(a, env, run)
                                  for k, a in enumerate(node.items[1:])], run, node)
     elif head in OPERATORS:

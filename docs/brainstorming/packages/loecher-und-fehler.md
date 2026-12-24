@@ -744,3 +744,39 @@ Eine zweite Runde mit noch einmal so vielen veränderten Programmen hat zwei Feh
 | --- | --- |
 | `(sequence (if (wait-for _ :timeout 0.02) (send 1 -> p) (send 2 -> p)))` | 2, sobald die Frist um ist |
 | `(sequence (let [e (wait-for _ :timeout 0.02)] (match e ((Some x) (send x -> p)) ((None) (send 0 -> p)))))` | 0, sobald die Frist um ist |
+
+## Nachtrag vom 24.12.2026, 03:05 UTC: Was die Prüfung des Baus geändert hat
+
+Eine Prüfung mit frischem Kontext hat den Bau gegen die Sätze gehalten (16 Einwände, 11 davon zwingend). Ein Satz kommt dazu, eine Lesart fällt weg, eine Frage bleibt offen, und zwei Stellen waren falsch dargestellt.
+
+**Ein Loch, wo eine Zahl im Programm stehen muss: ein Satz statt Lesart 17.** Lesart 17 sagte, in `(every _ e)` sei das Loch ein Fehler. Das widerspricht dem entschiedenen Text: „Ein Loch … ist … kein Fehler“ (`kern.md` 2 Nr. 13), und F3 in `ne-abschluss.md` 6.1a sagt, was dort gilt: „Steht die Baustelle, wo die Struktur von ihr abhängt (Größe, Takt, Typ; …), ist das Kleinste, das sich noch übersetzen lässt, entsprechend größer: der Aufruf, …; ihre Zellen frieren dann ein“. Lesart 17 gilt nicht mehr. Dafür kommt ein Satz dazu:
+
+> S4e: Steht ein Loch, wo eine Form eine Zahl, einen Text oder einen Typ im Programm verlangt, ist der ganze Aufruf unfertig: Er hat keinen Wert, und nichts in ihm läuft.
+
+| Programm | Ergebnis |
+| --- | --- |
+| `(every _ 1)`, `(format _ 0.5)`, `(pool _ :capacity 4)`, `(pulse-every 2 :phase _)` | kein Wert, unfertig, kein Fehler |
+| `(+ _ (do (send 1 -> p) 2))` | kein Wert; an `p` geht in jedem Tick eine 1 |
+| `(history (do (send 1 -> p) 2) :depth _)` | kein Wert; an `p` geht nichts |
+| `(let [n (every 2 (+ (prev n 0) 1))] n)`, nach zwei Ticks getauscht gegen `(every _ …)`, nach vier zurück | 1, 1, _, _, 2, 2 |
+| `(let [n 2] (every n 1))` | `E-FORM-03`, wie bisher |
+
+**Ein Loch in einer Deklaration.** Nachtrag 4 schrieb: „kein Satz sagt es“. Das stimmt nicht. G5 in `ne-abschluss.md` 6.1b sagt es: „Fehlt eine Angabe, die nur den Host betrifft (Adresse, Port, Pfad, Name der Quelle), ist das Gerät "nicht eingerichtet": Es wird nicht geöffnet, und für das Programm ist es ein Gerät, das nicht da ist … Fehlt eine Angabe, die den Typ bestimmt …, ist die Deklaration eine Baustelle; was sie liest, wartet, ohne Folgefehler“. Das Modell rechnet das noch nicht; es gehört in ein eigenes Issue. Neu ist, dass es jedes Loch in einer Deklaration als unfertig führt, an ihm keinen Fehler meldet und dann am Kasten `holes` anhält, auch in `(OscIn s :port _ …)`, an einem Eintrag, an einem Typ und hinter `:fallback`. Vorher fehlte es an manchen Stellen in der Liste, und an anderen war es ein Fehler.
+
+**Eine offene Frage.** Was leuchtet eine Lampe, wenn `x` in ihrem `(value x)` selbst keinen Wert hat, etwa in `[:hold 2.0 (value (at! [1.0] 3))]`? Kein Satz sagt es. Das steht als [[NR-165]]; das Modell hält dort an. Was das Programm rechnet, hängt nicht daran.
+
+**Wo P14 vom entschiedenen Text abweicht.** Nachtrag 3 nannte das unter „Was davon neu ist und warum“, aber nicht als Ausnahme. Es sind zwei:
+
+- `ne-abschluss.md` 6.3 Punkt 3: „in `:develop` hält der Ausgang immer, damit beim Patchen kein Notbild aufspringt“, und Punkt 7: „Andere Senken tragen dasselbe Wort `:fallback`“. Nach S14j gilt die Kette einer Lampe auch in `:develop`. Nur der `Output` hält dort.
+- Punkt 3: „Übergänge blenden (Vorgabe eine halbe Sekunde)“. Nach S14g springt eine Lampe von einem Schritt zum nächsten.
+
+Dazu drei Zahlen und Fristen, die 6.3 offen lässt oder weicher sagt: Die halbe Sekunde gilt auch in `:installation`, wo Punkt 2 „langsam nach Schwarz“ sagt (S14g, S14i). Zurück blendet ein `Output` so lange, wie das Bild fehlte, höchstens eine halbe Sekunde (S14h). Für Noten ist die „kurze Zeit“ eine Sekunde (S14m).
+
+**Lesarten; die Zählung geht weiter.**
+
+26. Ein Schritt `_` in einer Kette ist ein Aufruf, dessen Operator fehlt: `(|> x _ (* 3))` rechnet `x` und hat keinen Wert ([[HOLE-03]]).
+27. Ist der Körper eines `for-each` ein Loch, kann es noch eine Wirkung werden. Vor dem letzten Ausdruck eines Körpers ist `(for-each [x xs] _)` deshalb kein Fehler ([[TYPE-07]]).
+28. Ein `:init` eines Ports, eines Eingangs oder eines Geräts und der `:default` eines `Control` können scheitern; dann bleibt der Port ohne Wert, und der Hinweis `W-HINWEIS-30` steht an der Deklaration ([[FAIL-37]]). Ein `try` um den Leser hat dann etwas zu fangen, und `W-HINWEIS-31` schweigt ([[FAIL-38]]).
+29. S15b meint einen Schritt, der selbst `_` ist. Fehlt nur der Wert einer Handlung, wie in `(send _ -> p)`, findet der Swap sie wie jede andere über ihren Text ([[STEP-56]]).
+
+Behoben, ohne dass ein Satz sich ändert: Ein eigener Typ namens `Result`, den das Programm benutzt, ließ den Prüfer abstürzen und bekommt jetzt `E-NAME-02`; ein Zweig für einen Typ, den es bei einem Aufruf nicht gibt, zählte bei der Tiefe der Rekursion mit; an einem Port fehlte der erwartete Typ eines Lochs; ein `raise` in einem Startwert neben einem bekannten Typ war `E-TYP-01`; und 1000 Aufrufe durch einen übergebenen Operator reichten für einen Absturz.
