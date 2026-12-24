@@ -16,16 +16,18 @@ them all into one copy of the engine, each behind a switch that is off
 ([ADR-0150](../../docs/decisions/ADR-0150.md)), builds that once and turns on one after another:
 
 - `switch/` writes them: where the code says `a < b`, the copy asks whether fault 17 is on, which makes it `a <= b`,
-  or fault 18, or none. The question is a function of a module that the copy gets, `switch/src/fault.rs`. Reading Rust
-  takes two crates from outside, `syn` and `proc-macro2`; the engine itself gets neither.
+  or fault 18, or none. The question is a function of a module that the copy gets, `switch/src/fault.rs`. Where a row
+  of operators binds anew with the fault, such as `a || b || c` with `&&` for the second, the whole row stands there
+  once more as the fault makes it. Reading Rust takes two crates from outside, `syn` and `proc-macro2`; the engine
+  itself gets neither.
 - `hunt/` runs the programs of the comparison in the copy: each once without a fault, which also shows the faults it
   reaches, and then with each of these that nothing has noticed so far.
 - `together.py` builds the copy, starts both, and runs the tests of the engine in the same way: each test only with
   the faults that it reaches.
 
-What has no such form is built alone, by cargo-mutants, as every fault was before: a fault in a `const` or in a function
-that gives back an `impl Trait`, and what the compiler refuses only because of the switch. With `--alone` the run does
-that for every fault it is asked for, and should say the same.
+What has no such form is built alone, by cargo-mutants, as every fault was before: a fault in a `const` or in a
+function that gives back an `impl Trait`, what the compiler refuses only because of the switch, and what ended the
+process of the hunt. With `--alone` the run does that for every fault it is asked for, and should say the same.
 
 ## What counts as noticed
 
@@ -36,23 +38,26 @@ A fault is noticed if, with it,
 - the tests or the program take much longer or do not end, or the tests use more than 1.5 GB.
 
 How many only the time gave away is printed apart. A fault that cannot be built is counted, not listed. The second is
-more than the comparison of a pull request asks for: that one lets the engine stop at more programs or at fewer, as long
-as the reason stands in `../conformance/stops.txt`, or in `../conformance/device.txt` for a stop with a device only.
-A fault in the program `conformance` itself is noticed if its whole report is another one, line for line; so is every
-fault that is built alone.
+more than the comparison of a pull request asks for: that one lets the engine stop at more programs or at fewer, as
+long as the reason stands in `../conformance/stops.txt`, or in `../conformance/device.txt` for a stop with a device
+only. For a fault in the comparison itself its whole report counts too, line for line, and for one that is built alone
+only that.
 
 There are three stages, and each takes exactly the faults the one before it left. The first runs only the comparison, on
 the examples, the corpus and the damaged programs, and it notices most faults. The second runs the tests, the third the
 comparison on every program.
 
 The run must be able to say both. So it starts at the crate `probe/`, which has each kind of fault in one file where a
-test notices it and in another where none does, and it must tell them apart with switches and without. In the copy with
-every fault all tests must pass while none is on, one by one, before the tests and after them, and the report of the
-comparison must be the same as in the engine itself; the hunt turns on a fault that is nowhere every so often, and that
-must change nothing. For the faults built alone the comparison must fail at a changed report, and a copy of the engine
-without a fault, outside the repository like the copies with one, must build and pass before each stage and all stages
-once more at the end. If one of these fails, or no fault at all can be built, the run says so, prints no
-`Result: complete` and says nothing about the engine.
+test notices it and in another where none does. It must tell them apart with switches and without, and with a switch
+the functions there must give the very values that they give with the fault alone. A kind of fault that the engine has
+and `probe/` has not ends the run. The hunt brings four faults of its own (`probe` in `switch/src/fault.rs`): one does
+nothing and must stay unnoticed at every program, one changes what the comparison counts, one never ends, and one ends
+the process. In the copy with every fault all tests must pass while none is on, one by one, before the tests and after
+them, and the report of the comparison must be the one of the engine itself, at the beginning and at the end. For the
+faults built alone the comparison must fail at a changed report, and a copy of the engine without a fault, outside the
+repository like the copies with one, must build and pass before each stage and all stages once more at the end. If one
+of these fails, or no fault at all can be built, the run says so, prints no `Result: complete` and says nothing about
+the engine.
 
 ## How to run it
 
@@ -64,13 +69,14 @@ python engine/mutation/run.py ../verdicts.jsonl --only 'src/read.rs'
 ```
 
 `--only` takes a regular expression over the names of the faults, such as a file, a file with a line or the name of a
-function. Without it the run takes every fault: hours on 4 cores for 11713 faults; `--part 1/4` takes a quarter
-of them, in about one. The list of a night names what is new since the run before by the file and by what the fault does, not by its
-line; where a file has several alike, the place it names as new can be that of an older one.
+function. Without it the run takes every fault: hours on 4 cores for 11713 faults; `--part 1/4` takes a quarter of
+them, in about one. The list of a night names what is new since the run before by the file and by what the fault does,
+not by its line; where a file has several alike, the place it names as new can be that of an older one.
 
-`switch/` and `hunt/` are workspaces of their own, which the checks of the engine do not build. For `switch/`:
-`cargo fmt --check` and `cargo clippy --release --locked -- -D warnings` there. `hunt/` builds only in a copy that
-`switch/` has written.
+`switch/` and `hunt/` are workspaces of their own, which the checks of the engine do not build. For `switch/`: `cargo
+fmt --check` and `cargo clippy --release --locked -- -D warnings` there. `hunt/` builds only in a copy that `switch/`
+has written, and with the files of `../conformance/src/` that it uses. `probe/src/values.txt` holds what the functions
+of `probe/` give; its test prints it where it fails.
 
 ## What to do with a fault nobody notices
 

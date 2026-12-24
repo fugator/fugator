@@ -7,6 +7,12 @@
 use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
 
+/// Faults that the run brings itself, to show that it tells them apart (`probe`); all others come after them.
+const SILENT: u32 = 0;
+const TELLS: u32 = 1;
+const SLOW: u32 = 2;
+const ENDS: u32 = 3;
+
 /// No fault is on.
 pub const NONE: u32 = u32::MAX;
 /// No fault is on, and `reached` tells which could have been.
@@ -100,6 +106,17 @@ fn written(n: u32) {
         file.and_then(|mut file| file.write_all(format!("{n}\n").as_bytes()))
             .expect("the file of REACHED can be written");
     }
+}
+
+/// Stands in the program that judges the others, which must say something else where this is true. It is with `TELLS`
+/// on; `SLOW` takes steps without an end, `ENDS` ends the process, and `SILENT` does nothing.
+pub fn probe() -> bool {
+    on(SILENT);
+    while on(SLOW) {}
+    if on(ENDS) {
+        std::process::abort();
+    }
+    on(TELLS)
 }
 
 /// Turns a fault, `LOOK` or `NONE` on in this thread, for so many steps.

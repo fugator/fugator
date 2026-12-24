@@ -1,13 +1,12 @@
-//! `hunt FAULTS SAID NOW ANSWERS`: which faults change what the comparison with the model says to a program?
+//! `hunt FAULTS SAID NOW ANSWERS THREADS`: which faults change what the comparison with the model says to a program?
 //!
 //! Every program of ANSWERS (`../../conformance/model.py`) runs once as the engine is, which also tells the faults
 //! it reaches, and once more with each of these that no program before has noticed. FAULTS holds the numbers to
 //! look for, one in a line. To SAID the hunt adds a line for each fault it finds: `noticed N`, or `time N` where
-//! the program takes much longer with it, and at the end `end`. Every so often it turns on a fault that is nowhere:
-//! if that changes anything, the hunt says nothing about any other and ends with 1.
+//! the program takes much longer with it, and at the end `end`.
 //!
-//! A fault can end this whole process, as with too much memory. Then NOW still holds the faults that were on, eight
-//! digits for each thread, and a hunt begun anew goes on at the line of `from`, the last one of its kind in SAID.
+//! A fault can end this whole process, as with too much memory. Then NOW still holds the faults that were on, one line
+//! for each thread, and a hunt begun anew goes on at the line of `from`, the last one of its kind in SAID.
 
 #[path = "../../../conformance/src/compare.rs"]
 mod compare;
@@ -35,21 +34,22 @@ use tally::Tally;
 
 /// The lines that a thread takes at once.
 const BATCH: usize = 32;
-/// The number of no fault.
-const NOWHERE: u32 = 1 << 30;
 /// How long one program may take with a fault that never asks whether it is on.
 const HANG: Duration = Duration::from_secs(20);
 /// The steps a program may take with a fault: so many times those without it, and so many more. Enough for a fault
 /// that only makes a program slower, and too few for an endless recursion to end the process, but for a rare one.
 const SLOWER: u64 = 40;
 const MORE: u64 = 300_000;
+/// A fault may let the engine call itself without an end: its steps give out before this does.
+const STACK: usize = 1 << 30;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [faults, said, now, answers] = args.as_slice() else {
-        eprintln!("usage: hunt FAULTS SAID NOW ANSWERS");
+    let [faults, said, now, answers, threads] = args.as_slice() else {
+        eprintln!("usage: hunt FAULTS SAID NOW ANSWERS THREADS");
         std::process::exit(2);
     };
+    let threads: usize = threads.parse().unwrap();
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../conformance");
     let list = |name: &str| Some(format!("{folder}/{name}.txt"));
     let lists = Lists::read(list("stops"), list("crashes"), list("device")).unwrap();
@@ -76,7 +76,6 @@ fn main() {
             left[number.parse::<usize>().unwrap()] = AtomicBool::new(false);
         }
     }
-    let threads = thread::available_parallelism().map_or(1, usize::from);
     let hunt = Hunt {
         lists,
         left,
@@ -96,29 +95,40 @@ fn main() {
         done: AtomicBool::new(false),
     };
     hunt.skip(from);
-    // The engine catches some of the panics that faults make, and the hunt the others.
-    std::panic::set_hook(Box::new(|_| ()));
+    (0..threads).for_each(|k| hunt.write_now(k, None));
     let end = thread::scope(|scope| {
+        // However this ends, the thread that watches ends too.
+        let _done = Done(&hunt.done);
         scope.spawn(|| hunt.watch());
         let workers: Vec<_> = (0..threads)
             .map(|k| {
                 let hunt = &hunt;
                 thread::Builder::new()
-                    // A fault may let the engine call itself without an end: its steps give out first.
-                    .stack_size(1 << 30)
+                    .stack_size(STACK)
                     .spawn_scoped(scope, move || hunt.work(k))
                     .unwrap()
             })
             .collect();
-        let end: Result<Vec<()>, _> = workers.into_iter().map(|w| w.join()).collect();
-        hunt.done.store(true, Relaxed);
-        end
+        // The engine catches some of the panics that faults make, and the hunt the others.
+        std::panic::set_hook(Box::new(|_| ()));
+        workers
+            .into_iter()
+            .map(|worker| worker.join())
+            .collect::<Result<Vec<()>, _>>()
     });
     if end.is_err() {
         eprintln!("the hunt itself failed");
         std::process::exit(1);
     }
     hunt.say("end");
+}
+
+struct Done<'a>(&'a AtomicBool);
+
+impl Drop for Done<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Relaxed);
+    }
 }
 
 struct Lines {
@@ -197,7 +207,10 @@ impl Hunt {
                 if let Some((number, since)) = at.and_then(|at| at.fault)
                     && since.elapsed() > HANG
                 {
-                    self.say(&format!("time {number}"));
+                    // Nobody writes a line after this one.
+                    let mut said = self.said.lock().unwrap();
+                    said.write_all(format!("time {number}\n").as_bytes())
+                        .unwrap();
                     std::process::exit(3);
                 }
             }
@@ -210,24 +223,17 @@ impl Hunt {
             if batch.is_empty() {
                 return;
             }
-            for (at, line) in batch.iter().enumerate() {
-                self.program(k, line.trim_end(), at == 0);
+            for line in batch {
+                self.program(k, line.trim_end());
             }
         }
     }
 
-    fn program(&self, k: usize, line: &str, check: bool) {
+    fn program(&self, k: usize, line: &str) {
         fault::turn(fault::LOOK, 0);
         let without = self.compared(line);
         let (steps, reached) = fault::reached();
         let limit = steps * SLOWER + MORE;
-        if check {
-            fault::turn(NOWHERE, limit);
-            if self.compared(line) != without {
-                eprintln!("without a fault the comparison says something else the second time");
-                std::process::exit(1);
-            }
-        }
         for number in reached {
             let left = self.left.get(number as usize);
             if !left.is_some_and(|left| left.load(Relaxed)) {
@@ -253,16 +259,24 @@ impl Hunt {
 
     /// What the comparison counts at the program alone.
     fn compared(&self, line: &str) -> Result<Tally, String> {
-        let mut tally = Tally::default();
-        tally.count(&compare::case_of(line)?, &self.lists);
+        let (mut tally, case) = (Tally::default(), compare::case_of(line)?);
+        tally.count(&case, &self.lists);
+        if fault::probe() {
+            tally.count(&case, &self.lists);
+        }
         Ok(tally)
     }
 
-    fn turned(&self, k: usize, number: Option<u32>) {
-        let digits = number.map_or(" ".repeat(8), |number| format!("{number:08}"));
+    fn write_now(&self, k: usize, number: Option<u32>) {
+        let line = number.map_or(String::new(), |number| number.to_string());
+        let line = format!("{line:>8}\n");
         self.now
-            .write_all_at(digits.as_bytes(), 8 * k as u64)
+            .write_all_at(line.as_bytes(), (line.len() * k) as u64)
             .unwrap();
+    }
+
+    fn turned(&self, k: usize, number: Option<u32>) {
+        self.write_now(k, number);
         if let Some(at) = self.at[k].lock().unwrap().as_mut() {
             at.fault = number.map(|number| (number, Instant::now()));
         }

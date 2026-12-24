@@ -54,6 +54,11 @@ def faults_in(folder, *args):
     return {fault['name']: fault for fault in json.loads(done.stdout)}
 
 
+def outcomes(out):
+    """What the last run of cargo-mutants into this folder found."""
+    return json.loads((out / 'mutants.out' / 'outcomes.json').read_text(encoding='utf-8'))['outcomes']
+
+
 def mutants(folder, out, chosen, everything, *args, **variables):
     """What cargo-mutants says to each chosen fault: name -> (package, summary)."""
     # It leaves out what an earlier run noticed (--iterate), so everything not chosen stands there as noticed. Its own
@@ -68,7 +73,7 @@ def mutants(folder, out, chosen, everything, *args, **variables):
     found = {}
     # In every other case, such as a compiler that was killed, nothing was found out about the fault.
     known = {'CaughtMutant', 'MissedMutant', 'Timeout', 'Unviable'}
-    for outcome in json.loads((out / 'mutants.out' / 'outcomes.json').read_text(encoding='utf-8'))['outcomes']:
+    for outcome in outcomes(out):
         if outcome['scenario'] == 'Baseline':
             continue
         fault = outcome['scenario']['Mutant']
@@ -80,27 +85,43 @@ def mutants(folder, out, chosen, everything, *args, **variables):
     return found
 
 
+def kind_of(fault):
+    """What a fault does, without its place: `replace + with -`; for a function only that it gives something else."""
+    what = {'BinaryOperator': r'replace \S+ with \S+', 'UnaryOperator': r'delete \S+'}.get(fault['genre'])
+    if what:
+        return re.search(f': ({what})', fault['name'])[1]
+    return fault['genre'] + (f' {fault["replacement"]}' if fault['genre'] == 'MatchArmGuard' else '')
+
+
 def probe(out, jobs):
-    """In the crate probe/ the run must notice every fault in one file and none in the other, both ways, and say
-    which cannot be built."""
+    """The crate probe/ holds the same code twice. The run must notice every fault in the one file and none in the
+    other, alone and behind a switch, and with a switch each must do what it does alone. Gives the kinds of the faults
+    it has seen there."""
     crate = HERE / 'probe'
     every = faults_in(crate)
-    wrong = []
-
-    def look(way, fault, summary):
-        # `Pair` there has no default, so a function that gives one back cannot be built.
-        builds = fault['replacement'] != 'Default::default()'
-        if summary != (PROBE[fault['file']] if builds else 'Unviable'):
-            wrong.append(f'{way}: {fault["name"]}: {summary}')
     alone = mutants(crate, out, every, every, '--baseline', 'skip', '--timeout', '20', '--jobs', str(jobs))
-    for name, (_, summary) in alone.items():
-        look('alone', every[name], summary)
-    together = Together(crate, 'probe', dict(enumerate(every.values())), out, jobs)
+    logs = {outcome['scenario']['Mutant']['name']: out / 'mutants.out' / outcome['log_path']
+            for outcome in outcomes(out) if outcome['scenario'] != 'Baseline'}
+    together = Together(crate, 'probe', every.values(), out, jobs)
     together.test()
+    program, = together.programs()
+    wrong, seen = [], set()
     for n, fault in together.faults.items():
-        look('together', fault, together.summary(n))
-    if wrong or {fault['file'] for fault in every.values()} != set(PROBE):
+        name = fault['name']
+        expected = {alone[name][1], together.summary(n)}
+        if expected != {'Unviable'} and expected != {PROBE[fault['file']]}:
+            wrong.append(f'{name}: alone {alone[name][1]}, with a switch {together.summary(n)}')
+            continue
+        # What the test prints where it fails: the value of each function.
+        says = [re.search(r'^ *left: .*$', text, re.M) for text in (
+            logs[name].read_text(encoding='utf-8'), together.said(program, [], 20, FAULT=str(n))[1])]
+        if expected == {'CaughtMutant'} and (None in says or says[0][0] != says[1][0]):
+            wrong.append(f'{name}: with a switch it does something else than alone')
+        if expected != {'Unviable'}:
+            seen.add(kind_of(fault))
+    if wrong or not seen:
         raise Stop('\n'.join(['the faults in probe/ are not told apart:', *wrong]))
+    return seen
 
 
 def left_out():
@@ -170,15 +191,18 @@ def missed(faults):
     return sorted(name for name, (_, summary) in faults.items() if summary == 'MissedMutant')
 
 
-def all_in_one(chosen, stages, out, jobs):
-    """What is said of each fault that can stand behind a switch: name -> (package, summary)."""
+def all_in_one(chosen, kinds, stages, out, jobs):
+    """What is said of each fault that can stand behind a switch, all of these kinds: name -> (package, summary)."""
     began = time.time()
 
     def tell(what):
         print(f'{(time.time() - began) / 60:.1f} minutes: {what}, {len(together.left())} faults left',
               file=sys.stderr, flush=True)
-    together = Together(ENGINE, 'fugator', dict(enumerate(chosen.values())), out, jobs)
+    together = Together(ENGINE, 'fugator', chosen.values(), out, jobs)
     tell('all in one engine')
+    unseen = {kind_of(together.faults[n]) for n in together.left()} - kinds
+    if unseen:
+        raise Stop(f'probe/ has no fault of the kind {", ".join(sorted(unseen))}')
     # The comparison notices most and costs least, so it comes first; only what is left meets every program.
     for tests, variables in stages:
         if tests:
@@ -246,11 +270,12 @@ def run(args):
     try:
         for folder in ('probe', 'together', 'alone'):
             (out / folder).mkdir()
-        probe(out / 'probe', args.jobs)
+        kinds = probe(out / 'probe', args.jobs)
         stages = stages_of(args.answers, out)
         began = time.time()
         if not args.alone:
-            faults = all_in_one({name: everything[name] for name in chosen}, stages, out / 'together', args.jobs)
+            faults = all_in_one({name: everything[name] for name in chosen}, kinds, stages, out / 'together',
+                                args.jobs)
         after.append(time.time() - began)
         alone = [name for name in chosen if name not in faults]
         if alone:

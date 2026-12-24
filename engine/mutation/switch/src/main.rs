@@ -14,6 +14,7 @@ mod code;
 // Compiled here too, so that the checks of this crate see it.
 #[allow(dead_code)]
 mod fault;
+mod row;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;

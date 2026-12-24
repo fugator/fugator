@@ -2,12 +2,14 @@
 
 use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use proc_macro2::{LineColumn, Span};
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{BinOp, Expr};
+
+use crate::row::{Row, assigns};
 
 /// A fault as cargo-mutants names it.
 pub struct Fault {
@@ -65,6 +67,9 @@ pub fn switched(text: &str, faults: &[Fault], root: &str) -> syn::Result<Switche
         on: format!("{root}::__fault::on"),
         changes: Vec::new(),
         never: Vec::new(),
+        seen: HashSet::new(),
+        apart: HashSet::new(),
+        anew: HashMap::new(),
     };
     walk.visit_file(&file);
     let writer = Writer {
@@ -113,6 +118,12 @@ struct Walk<'a> {
     changes: Vec<Change>,
     /// As in `Switched`.
     never: Vec<u32>,
+    /// The operators whose row `row` has looked at; here and in `anew` by the byte where they stand.
+    seen: HashSet<usize>,
+    /// The faults of operators that do not only change what their own operator does.
+    apart: HashSet<u32>,
+    /// The faults for which all that an operator joins is written anew, and how.
+    anew: HashMap<usize, Vec<(&'a Fault, String)>>,
 }
 
 impl<'a> Walk<'a> {
@@ -171,6 +182,43 @@ impl<'a> Walk<'a> {
         parts.extend(otherwise);
         parts.push(text(" }"));
         parts
+    }
+
+    /// Looks at each fault in a row of operators: does the row still bind as it did?
+    fn row(&mut self, top: &syn::ExprBinary) {
+        let row = Row::of(top);
+        let binds = row.operands.iter().any(|e| matches!(e, Expr::Let(_)));
+        for (at, b) in row.operators.iter().enumerate() {
+            let (from, to) = self.bytes(b.op.span());
+            self.seen.insert(from);
+            for fault in self.faults("BinaryOperator", b.op.span()) {
+                let with = |(start, end): (usize, usize)| {
+                    let (before, after) = (&self.text[start..from], &self.text[to..end]);
+                    format!("{before}{}{after}", fault.instead)
+                };
+                // No `||` may stand beside a `let`.
+                if binds && fault.instead == "||" {
+                    self.never.push(fault.number);
+                    self.apart.insert(fault.number);
+                    continue;
+                }
+                let new = syn::parse_str(&with(self.bytes(top.span())));
+                let new = match &new {
+                    Ok(Expr::Binary(new)) => Row::of(new),
+                    _ => Row::default(),
+                };
+                // What it reads otherwise, such as `a as usize < b`, is left to the compiler.
+                if new.operators.len() != row.operators.len() {
+                    self.apart.insert(fault.number);
+                } else if new.joins[at] != row.joins[at] {
+                    let around = row.operators[row.around(at, &new)];
+                    let text = with(self.bytes(around.span()));
+                    let place = self.byte(around.op.span().start());
+                    self.anew.entry(place).or_default().push((fault, text));
+                    self.apart.insert(fault.number);
+                }
+            }
+        }
     }
 
     /// A function that gives something else back before its first statement.
@@ -258,10 +306,24 @@ impl<'ast> Visit<'ast> for Walk<'_> {
 
     fn visit_expr_binary(&mut self, b: &'ast syn::ExprBinary) {
         use BinOp::*;
-        let faults = self.faults("BinaryOperator", b.op.span());
-        if binds(&b.left) || binds(&b.right) {
-            self.never.extend(numbers(&faults));
-        } else if !faults.is_empty() {
+        let place = self.byte(b.op.span().start());
+        if !assigns(&b.op) && !self.seen.contains(&place) {
+            self.row(b);
+        }
+        if let Some(anew) = self.anew.remove(&place) {
+            let faults: Vec<&Fault> = anew.iter().map(|(fault, _)| *fault).collect();
+            let text_of = |fault: &Fault| {
+                let anew = anew.iter().find(|(f, _)| f.number == fault.number);
+                anew.unwrap().1.clone()
+            };
+            let mut parts = vec![text("(")];
+            parts.extend(self.choice(&faults, text_of, vec![self.source(b.span())]));
+            parts.push(text(")"));
+            self.change(self.bytes(b.span()), &faults, parts);
+        }
+        let mut faults = self.faults("BinaryOperator", b.op.span());
+        faults.retain(|fault| !self.apart.contains(&fault.number));
+        if !faults.is_empty() {
             let op = self.flat(b.op.span());
             let (left, right) = (self.source(b.left.span()), self.source(b.right.span()));
             let sides = |with: &str| format!("__l {with} __r");

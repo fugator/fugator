@@ -6,6 +6,7 @@ and this file does it for the tests. A fault that it cannot judge so it leaves i
 import collections
 import concurrent.futures
 import contextlib
+import itertools
 import json
 import os
 import pathlib
@@ -16,16 +17,18 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 
 HERE = pathlib.Path(__file__).resolve().parent
 SLOWER = 5                            # how many times as long as without a fault the tests may run with it
 LEAST = 20                            # seconds they may run in any case
 MEMORY = 1_500_000_000                # bytes for one test program: a fault can make a loop that never ends eat all
-HUNTING = 8_000_000_000               # bytes for the hunt, which has a fault on in each of its threads
+HUNTING = 4_000_000_000               # bytes for the hunt, which has a fault on in each of its threads, and
+STACK = 1 << 30                       # for the stack of each
 QUICK = 1                             # seconds: tests that take less run in one process, one after the other
 ALONE = ('--quiet', '--test-threads=1', '--exact')      # and the names of the tests to run
 NOTICED, TIME = 'CaughtMutant', 'Timeout'      # as cargo-mutants calls them
-FLAGS = '--cap-lints allow -A arithmetic_overflow'      # what a fault makes of the code is no reason to refuse it
+SILENT, TELLS, SLOW, ENDS = range(4)      # faults of its own (switch/src/fault.rs); the numbers of the others follow
 # Errors that come from the form a switch needs, not from the fault: every other error at what the fault puts there
 # would be the same if it stood there alone.
 OF_THE_SWITCH = {'E0004', 'E0282', 'E0283', 'E0381', 'E0382', 'E0499', 'E0502', 'E0503', 'E0505', 'E0506', 'E0507',
@@ -43,11 +46,15 @@ Test = collections.namedtuple('Test', 'program name seconds reached')
 
 class Together:
     def __init__(self, folder, root, faults, out, jobs):
-        """`faults`: number -> what cargo-mutants says of it; `root`: the crate in `folder` that all others use."""
-        self.root, self.faults, self.jobs, self.out = root, faults, jobs, out
+        """`faults`: what cargo-mutants says of each; `root`: the crate in `folder` that all others use."""
+        self.root, self.jobs, self.out = root, jobs, out
+        self.faults = dict(enumerate(faults, ENDS + 1))
         self.source, self.folder = folder, out / 'together' / folder.name
         shutil.copytree(folder, self.folder, ignore=shutil.ignore_patterns('target', '__pycache__'))
-        self.settings = {'RUSTFLAGS': FLAGS, 'CARGO_TARGET_DIR': str(out / 'target'), 'CARGO_PROFILE_DEV_DEBUG': '0',
+        toolchain = tomllib.loads((HERE.parent / 'rust-toolchain.toml').read_text(encoding='utf-8'))['toolchain']
+        # A switch gives warnings of its own; what the compiler denies it denies in the copy too.
+        self.settings = {'RUSTUP_TOOLCHAIN': toolchain['channel'], 'RUSTFLAGS': '-A warnings',
+                         'CARGO_TARGET_DIR': str(out / 'target'), 'CARGO_PROFILE_DEV_DEBUG': '0',
                          'CARGO_PROFILE_DEV_OPT_LEVEL': '2'}
         self.found = {}               # number -> how it was noticed
         self.unbuilt, self.alone = set(), set()
@@ -155,27 +162,41 @@ class Together:
         done = self.cargo('build', '--quiet', '--release', '--manifest-path', 'mutation/hunt/Cargo.toml')
         if done.returncode:
             raise Stop('the hunt does not build')
+        few = self.out / 'few'
+        with open(answers, encoding='utf-8') as lines, open(few, 'w', encoding='utf-8') as some:
+            some.writelines(itertools.islice(lines, 100))
+        if self.hunted([ENDS], few) != ({}, {ENDS}):
+            raise Stop('the hunt does not find the fault that ends it')
+        found, ended = self.hunted([SILENT, TELLS, SLOW, *self.left()], answers)
+        for n, expected in ((SILENT, None), (TELLS, NOTICED), (SLOW, TIME)):
+            if n not in ended and found.pop(n, None) != expected:
+                raise Stop(f'the hunt does not tell its own faults apart: {n}')
+        self.found |= found
+        self.alone |= ended - {SILENT, TELLS, SLOW}
+
+    def hunted(self, numbers, answers):
+        """How the hunt noticed each of these faults, and those that may have ended it."""
         said, now, list_ = self.out / 'said', self.out / 'now', self.out / 'list'
         said.write_text('')
+        ended = set()
         while True:
-            list_.write_text(''.join(f'{n}\n' for n in self.left()))
-            done = subprocess.run(['prlimit', f'--as={HUNTING}', self.out / 'target' / 'release' / 'hunt', list_, said,
-                                   now, answers], stderr=subprocess.PIPE, text=True)
+            list_.write_text(''.join(f'{n}\n' for n in numbers if n not in ended))
+            done = subprocess.run(['prlimit', f'--as={HUNTING + self.jobs * STACK}',
+                                   self.out / 'target' / 'release' / 'hunt', list_, said, now, answers, str(self.jobs)],
+                                  stderr=subprocess.PIPE, text=True)
             lines = said.read_text().splitlines()
-            for line in lines:
-                kind, _, n = line.partition(' ')
-                if kind in ('noticed', 'time'):
-                    self.found[int(n)] = NOTICED if kind == 'noticed' else TIME
-            if lines and lines[-1] == 'end':
-                return
-            if lines and lines[-1].startswith('time ') and done.returncode == 3:
+            found = {int(n): NOTICED if kind == 'noticed' else TIME
+                     for kind, _, n in (line.partition(' ') for line in lines) if kind in ('noticed', 'time')}
+            if done.returncode == 0 and lines[-1] == 'end':
+                return found, ended
+            if done.returncode == 3 and lines[-1].startswith('time '):
                 continue
             # The process ended with these on, and nobody knows which of them it was. Where another thread has noticed
             # them meanwhile, they do not come on again.
             on = {int(n) for n in now.read_text().split()} if now.exists() else set()
             if done.returncode >= 0 or not on:
                 raise Stop(f'the hunt ended with {done.returncode}: {done.stderr[-2000:]}')
-            self.alone |= on & set(self.left())
+            ended |= on - set(found)
 
     def reports(self, answers, report):
         """The faults in the program `conformance` itself: is its report another one?"""
@@ -184,15 +205,22 @@ class Together:
             raise Stop('the comparison does not build')
         program = Program(self.out / 'target' / 'release' / 'conformance', self.folder, None)
         expected = report.read_text(encoding='utf-8')
-        began = time.time()
-        if self.said(program, [answers, '--report'], 3600)[1] != expected:
-            raise Stop('with the switches the comparison says something else, though no fault is on')
-        seconds = max(LEAST, SLOWER * (time.time() - began))
 
-        def one(n):
-            kind, said = self.said(program, [answers, '--report'], seconds, FAULT=str(n))
-            return n, kind or (NOTICED if said != expected else None)
-        self.each(one, [n for n in self.left() if self.faults[n]['package'] == 'conformance'])
+        def judged(n, file=answers, seconds=3600):
+            kind, said = self.said(program, [file, '--report'], seconds, FAULT=str(n))
+            return kind or (NOTICED if said != expected else None)
+
+        def unchanged():
+            if judged(SILENT):
+                raise Stop('with the switches the comparison says something else, though no fault is on')
+        began = time.time()
+        unchanged()
+        seconds = max(LEAST, SLOWER * (time.time() - began))
+        if not judged(SILENT, self.out / 'few'):
+            raise Stop('another report goes unnoticed')
+        self.each(lambda n: (n, judged(n, seconds=seconds)),
+                  [n for n in self.left() if self.faults[n]['package'] == 'conformance'])
+        unchanged()                   # had the machine given out, every fault would be noticed
 
     # The tests.
 
