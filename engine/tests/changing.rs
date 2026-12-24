@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use fugator::command::{CONFIRM, Changed, LOSS, Performance, Told, in_short, perform};
-use fugator::files::{Watched, as_recorded};
+use fugator::files::{NOTHING_IN_IT, Watched, as_recorded};
 use fugator::play::{Change, Host, New, VERSIONS, play, swap_line};
 use fugator::project::{File, Project};
 use fugator::{Finding, Outcome, Program, Recording, Tick, run};
@@ -684,12 +684,17 @@ impl Playing {
         Playing { child, out }
     }
 
-    /// The next lines, up to one that begins so.
+    /// The next lines, up to one that begins so. A file is empty for a moment while it is written, and where that
+    /// moment is long the command says that nothing stands in it: this is no answer to what is written there.
     fn until(&mut self, with: &str) -> Vec<String> {
+        let end = Instant::now() + Duration::from_secs(60);
         let mut lines: Vec<String> = Vec::new();
         while lines.last().is_none_or(|line| !line.starts_with(with)) {
-            let next = self.out.recv_timeout(Duration::from_secs(60));
-            lines.push(next.unwrap_or_else(|_| panic!("no {with} behind {lines:?}")));
+            // The ticks go on, so a wait for the next line alone would not end.
+            let left = end.saturating_duration_since(Instant::now());
+            let next = self.out.recv_timeout(left);
+            let next = next.unwrap_or_else(|_| panic!("no {with} behind {lines:?}"));
+            lines.extend((!next.contains(NOTHING_IN_IT)).then_some(next));
         }
         lines
     }

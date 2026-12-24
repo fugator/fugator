@@ -198,7 +198,7 @@ impl Watched {
 }
 
 /// Why a file that has become empty is no other version.
-const NOTHING_IN_IT: &str = "there is nothing in it";
+pub const NOTHING_IN_IT: &str = "there is nothing in it";
 
 /// A problem with a file, as one line.
 pub fn told(path: &Path, problem: &io::Error) -> String {
