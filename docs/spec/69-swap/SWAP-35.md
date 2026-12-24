@@ -105,6 +105,13 @@ Steht ein `_` für eine ganze Stelle, fehlt sie noch: ein Loch und kein Fehler (
 (let [t (+ (prev t 0) 1)] t)
 ```
 
+```fuga clean open=holes unfinished=3 ticks=4
+(let [t (+ (prev t 0) 1)] t)
+;; === swap 2
+(Moved _ [main t])
+(let [t (+ (prev t 0) 1)] t)
+```
+
 ```fuga finding=E-FORM-04@1
 [1 (Moved [main t] [main takt])]
 ```
