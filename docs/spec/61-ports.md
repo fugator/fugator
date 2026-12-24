@@ -1224,6 +1224,7 @@ class Islands:
     present: dict = field(default_factory=dict)     # device -> is it there when the run begins (72-sources)
     since: dict = field(default_factory=dict)       # device -> the time since which it stands in the program (65-stored, 86-devices)
     loaded: dict = field(default_factory=dict)      # source from a file -> what stood in it when the run began (72-sources, 87-files)
+    late: dict = field(default_factory=dict)        # (tick of show, film or folder, picture) -> the picture that stands instead, None for none (87-files)
     given: dict = field(default_factory=dict)       # target of a Sink -> [(time, value)] for what the ticks gave it (86-devices)
 
     def clock(self, name):

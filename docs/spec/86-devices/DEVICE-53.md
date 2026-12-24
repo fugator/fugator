@@ -28,7 +28,7 @@ Satz N53 zu E18 Regel 2 ([[ADR-0124]]). Nur was sich ändert, beginnt neu. Eine 
 ['true', 'true']
 ```
 
-Eine Quelle aus einer Datei behält ihren Inhalt, solange sie dieselbe Datei als dasselbe liest ([[ADR-0133]], Z7); ist die Datei oder der Typ ein anderer, ist sie eine neue Quelle, und was in der Datei steht, sagt erst das Drehbuch:
+Eine Quelle aus einer Datei behält ihren Inhalt, solange sie dieselbe Datei als dasselbe liest ([[ADR-0133]], Z7); ist die Datei oder der Typ ein anderer, ist sie eine neue Quelle, und was in der Datei steht, sagt erst das Drehbuch ([[MEDIA-02]]):
 
 ```pycon
 >>> def after_swap(before, after, lines):

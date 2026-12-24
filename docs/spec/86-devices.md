@@ -457,6 +457,8 @@ def since_heard(turn, device):
 
 ![[DEVICE-55]]
 
+![[NR-238]]
+
 ![[DEVICE-56]]
 
 ## Die Deklaration
