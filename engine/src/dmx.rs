@@ -113,6 +113,13 @@ impl Universe {
         self.number
     }
 
+    /// Someone new listens, and is not to wait for the next change.
+    pub fn starts_again(&mut self) {
+        if let Some((_, _, times)) = &mut self.last {
+            *times = 0;
+        }
+    }
+
     /// When the next packet is to be sent if the channels stand so; times count from any one moment.
     pub fn due(&self, levels: &Levels) -> Duration {
         match &self.last {

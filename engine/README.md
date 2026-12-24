@@ -596,9 +596,11 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
   `:address` it goes to the multicast group of the universe, on the network that the system takes for that,
   with `:address "10.0.0.7"` to there alone.
 - With `:protocol :art-net` it goes out as Art-Net (LIGHT-03), whose universes count from 0; without `:address`
-  to the devices that answer that they take the universe (LIGHT-06). The engine asks every 2.5 seconds, and who
-  has not answered for 10 gets no more. `play` says to whom the light goes, also when that changes. The answers
-  come in on port 6454, which one program of a computer has at a time; with `:address` it is not needed. The
+  to the devices that answer that they take the universe (LIGHT-06). Art-Net counts those among them that only
+  give light of it to the network. The engine asks every 2.5 seconds, and who has not answered for 10 gets no
+  more. `play` says to whom the light goes, also when that changes, and of a device that cannot be sent to why.
+  The answers come in on port 6454, which one program of a computer has at a time; with `:address` it is not
+  needed. No packet of Art-Net says that no more comes, so a light stays as it was when the program ends. The
   question goes into each network of the computer on Linux, elsewhere into the one that the system takes for that
   (#639). The engine does not answer the questions of others.
 - A `DmxOut` with another word behind `:protocol` than `:art-net` and `:sacn` stays closed, as no rule says what

@@ -34,6 +34,8 @@ pub(crate) struct Kind {
     needed: &'static [&'static str],
     /// Those by which the host tells two of them apart (DEVICE-59).
     known_by: &'static [&'static str],
+    /// What holds for an option that is not there, beside a `:device`, which is that of the computer.
+    left_out: &'static [(&'static str, &'static str)],
     pub(crate) ports: Ports,
 }
 
@@ -65,6 +67,7 @@ static KINDS: [Kind; 3] = [
         options: &[":device", ":api", ":filter", ":fit", ":timeout"],
         needed: &[],
         known_by: &[":device"],
+        left_out: &[],
         ports: Ports::Events("pen"),
     },
     Kind {
@@ -72,6 +75,7 @@ static KINDS: [Kind; 3] = [
         options: &[":port", ":out", ":timeout"],
         needed: &[":port"],
         known_by: &[":port"],
+        left_out: &[],
         ports: Ports::Outputs,
     },
     Kind {
@@ -79,6 +83,7 @@ static KINDS: [Kind; 3] = [
         options: &[":universe", ":protocol", ":address", ":in"],
         needed: &[":universe"],
         known_by: &[":universe", ":address"],
+        left_out: &[(":protocol", ":sacn")],
         ports: Ports::Lamps,
     },
 ];
@@ -178,11 +183,13 @@ impl Declaration {
     }
 
     /// Its options with what the host opens it with: all but those that a swap may change while it stays open
-    /// (DEVICE-54). A `:device` left out is that of the computer.
+    /// (DEVICE-54). One left out and what holds without it are the same.
     pub(crate) fn opening(&self, tree: &Tree<'_>) -> BTreeMap<String, String> {
         let options = self.options.iter();
         let options = options.map(|(word, node)| (word.clone(), tree.text(*node)));
-        let mut opening = BTreeMap::from([(":device".to_string(), ":default".to_string())]);
+        let left_out = [(":device", ":default")].iter().chain(self.kind.left_out);
+        let left_out = left_out.map(|(word, holds)| (word.to_string(), holds.to_string()));
+        let mut opening: BTreeMap<_, _> = left_out.collect();
         opening.extend(options.filter(|(word, _)| !KEEPS_OPEN.contains(&word.as_str())));
         opening
     }

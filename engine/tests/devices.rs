@@ -820,14 +820,18 @@ fn a_program_goes_on_without_its_devices() {
     assert!(states(&told).is_empty() && heard(&told).is_empty());
 }
 
-/// DEVICE-54: a swap closes what the new version does not have, opens what it brings, and leaves alone what stays.
+/// DEVICE-54, LIGHT-04: a swap closes what the new version does not have, opens what it brings, and leaves alone what
+/// stays, also where the new version names the protocol that held before without a word.
 #[test]
 fn a_swap_opens_and_closes_devices() {
     let [a, b, c] = [free_port(), free_port(), free_port()];
     let device = |name: &str, port: u16| format!("(OscIn {name} :port {port} :out [])\n");
+    let light = |more: &str| {
+        format!("(DmxOut l :universe 7 {more} :address \"127.0.0.1\" :in [(x Int :at 1)])\n1")
+    };
     let [before, after] = [
-        device("a", a) + &device("b", b) + "1",
-        device("b", b) + &device("c", c) + "1",
+        device("a", a) + &device("b", b) + &light(""),
+        device("b", b) + &device("c", c) + &light(":protocol :sacn"),
     ];
     let version = Changed::Version {
         project: Ok(project(&after)),
@@ -838,7 +842,13 @@ fn a_swap_opens_and_closes_devices() {
         Told::Device { name, state } => Some((name.as_str(), matches!(state, State::Open(_)))),
         _ => None,
     });
-    let expected = [("a", true), ("b", true), ("a", false), ("c", true)];
+    let expected = [
+        ("a", true),
+        ("b", true),
+        ("l", true),
+        ("a", false),
+        ("c", true),
+    ];
     assert_eq!(of_devices.collect::<Vec<_>>(), expected, "{told:?}");
 }
 

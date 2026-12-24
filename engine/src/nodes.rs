@@ -7,15 +7,15 @@ use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::time::Duration;
 
 /// How often the devices are asked.
-const ASKS: Duration = Duration::from_millis(2500);
+pub(crate) const ASKS: Duration = Duration::from_millis(2500);
 /// How long a device has to answer.
 const ANSWERS: Duration = Duration::from_secs(3);
 /// How long an answer counts: a few of the next ones may get lost.
 const COUNTS: Duration = Duration::from_secs(10);
 /// How many packets are taken in at once, and how many answers are kept.
 const MANY: usize = 1000;
-/// More than any packet of Art-Net has.
-const LONGEST: usize = 2048;
+/// The longest packet that UDP carries. Windows calls it an error where one from anyone has no room.
+const LONGEST: usize = 65_535;
 
 /// The question: fourth version of Art-Net, and answer again when something changes, too.
 const QUESTION: &[u8; 14] = b"Art-Net\0\x00\x20\x00\x0E\x02\x00";
@@ -69,7 +69,7 @@ impl Nodes {
 
     /// Takes in the answers, and asks again when it is time to; fails where nobody can be asked any more.
     pub(crate) fn goes_on(&mut self, now: Duration) -> io::Result<()> {
-        let mut packet = [0; LONGEST];
+        let mut packet = vec![0; LONGEST];
         for _ in 0..MANY {
             match self.socket.recv_from(&mut packet) {
                 Ok((length, SocketAddr::V4(from))) => {
@@ -111,11 +111,6 @@ impl Nodes {
         })
     }
 
-    /// A device cannot be sent to; it takes light again when it answers again.
-    pub(crate) fn forgets(&mut self, device: Ipv4Addr) {
-        self.answers.retain(|(of, _), _| *of != device);
-    }
-
     fn asks(&mut self, now: Duration) -> io::Result<()> {
         self.asked = now;
         let devices = match self.ports.only {
@@ -140,8 +135,8 @@ fn answer(packet: &[u8]) -> Option<(u8, Vec<u16>)> {
     if !packet.starts_with(b"Art-Net\0\x00\x21") || packet.len() < 194 {
         return None;
     }
-    // Four ports, each of which sends the light on or gives some to the network; the universe of one that gives
-    // counts too, as Art-Net says.
+    // Four ports, each of which sends light on or gives some to the network. Art-Net says that a device takes the
+    // universes of both.
     let above = u16::from(packet[18] & 0x7F) << 8 | u16::from(packet[19] & 0x0F) << 4;
     let ports = [(0x80, 190), (0x40, 186)]
         .into_iter()
@@ -246,7 +241,7 @@ mod tests {
         };
         let at = Duration::from_millis;
         let mut nodes = Nodes::begin(ports, at(0)).unwrap();
-        let mut packet = [0; LONGEST];
+        let mut packet = vec![0; LONGEST];
         let asker = device.recv_from(&mut packet).unwrap().1;
         assert_eq!(nodes.takers(0x125, at(0)), None);
         nodes.goes_on(at(2999)).unwrap();
