@@ -252,6 +252,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     missing: Vec<Missing>,
     /// How many parts it has looked at ([`MOST_PARTS`]).
     parts: usize,
+    /// In how many lists without an element it stands with what it looks at ([`super::outside`]).
+    pub(super) empty: usize,
     /// Where its texels are the elements of a pool: which ones, and what of their state it reads.
     pub(super) elements: Option<Elements<'w>>,
 }
@@ -421,6 +423,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             readers: Vec::new(),
             missing: Vec::new(),
             parts: 0,
+            empty: 0,
             elements: None,
         }
     }
