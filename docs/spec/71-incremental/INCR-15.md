@@ -100,7 +100,7 @@ Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativen Cod
 ## Modell
 
 ```python
-def fixed_work(node, facts):
+def fixed_work(node, facts, seen=()):
     """Is the work of this form fixed per texel or per element on the GPU, and so small? The delegate of a generate,
     the body of a for-each over a pool there, without state, the delegate of a filter over one, and that of an iterate
     in a GPU body with its number of steps written down, where all they compute is small."""
@@ -116,7 +116,7 @@ def fixed_work(node, facts):
         not_modelled('gpu-work', f'ob {text_of(node)} in Zeile {node.line} feste Arbeit auf der GPU ist')
     else:
         return False
-    return not any(computes_not_small(computing(e), facts) for e in computed)
+    return not any(computes_not_small(computing(e), facts, seen) for e in computed)
 
 
 def over_gpu_pool(call, facts):
