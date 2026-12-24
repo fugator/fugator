@@ -43,7 +43,8 @@ impl<'a> Walk<'_, 'a> {
                 self.declare(top, head);
             }
             match tree.head(top) {
-                Some("Stored") => self.stored_name(children),
+                // One that the program gives the name to declares nothing (LET-11).
+                Some("Stored") if !self.has_the_name("Stored") => self.stored_name(children),
                 Some("defisland") => {
                     if let Some(island) = self.head_of_island(top, children) {
                         self.outputs_of(island, faulty.contains(&top));

@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::slice::Chunks;
 
+use super::write::Part;
 use super::{Bracket, Item, Tree};
 use crate::part;
 
@@ -16,8 +17,8 @@ use crate::part;
 pub(crate) const UNNAMED: &str = "NR-120";
 
 /// The names of the fields of each pair that a program takes apart, by the vector that does. The pair is called as
-/// the vector is written, which no leaf of a text is (READ-01), and so is a second one alike in the same form with a
-/// `#` behind it.
+/// the vector is written, which no leaf of a text is (READ-01), and a second one alike in the same form with a `#`
+/// and a number behind it.
 pub(crate) struct Names(HashMap<usize, [String; 2]>);
 
 impl Names {
@@ -30,10 +31,14 @@ impl Names {
                 if tree.takes_apart(of[0]) {
                     // A `/` would name a module.
                     let text = tree.text(of[0]).replace('/', "(");
-                    let marks = "#".repeat(*alike.get(&text).unwrap_or(&0));
-                    let fields = ["first", "second"].map(|field| format!("{text}{marks}.{field}"));
+                    let before = alike.entry(text.clone()).or_default();
+                    let mark = match *before {
+                        0 => String::new(),
+                        k => format!("#{k}"),
+                    };
+                    let fields = ["first", "second"].map(|field| format!("{text}{mark}.{field}"));
                     names.insert(of[0], fields);
-                    *alike.entry(text).or_default() += 1;
+                    *before += 1;
                 }
             }
         }
@@ -51,18 +56,6 @@ impl Names {
 /// Whether this is the name of a pair that is taken apart.
 pub(crate) fn is_a_pair(name: &str) -> bool {
     name.starts_with('[')
-}
-
-/// A node of the tree that is written out.
-enum Part<'a> {
-    /// One of the text, with what stands in it.
-    Old(usize),
-    /// A bracket of the text, with this in it.
-    Within(usize, Vec<Part<'a>>),
-    /// A leaf that comes in for this node.
-    Word(&'a str, usize),
-    /// A bracket that comes in for this node.
-    New(Bracket, usize, Vec<Part<'a>>),
 }
 
 impl Tree<'_> {
@@ -139,7 +132,7 @@ impl Tree<'_> {
             }
             // Its `let` is the next one, unless both of its names are `_`.
             let of_it = |form: usize| {
-                let &[_, vector, within] = self.call_of(form)? else {
+                let &[_, vector, within, ..] = self.call_of(form)? else {
                     return None;
                 };
                 let field = self.leaf(*self.square(vector)?.get(1)?)?;
@@ -169,59 +162,12 @@ impl<'a> Tree<'a> {
         if (0..self.nodes.len()).any(|form| self.is_misread(form)) {
             return Err(part::FAULT);
         }
-        let mut out = Tree::default();
-        let mut open = Vec::new();
-        // The parts still to write, the next on top; none closes the bracket that is open.
-        let mut todo: Vec<Option<Part<'b>>> =
-            (self.tops.iter().rev().map(|&top| Some(Part::Old(top)))).collect();
-        while let Some(next) = todo.pop() {
-            let Some(part) = next else {
-                open.pop();
-                continue;
-            };
-            let part = match part {
-                Part::Old(form) => match self.bound_in(form) {
-                    Some(bound) if bound.clone().any(|of| names.at(of[0]).is_some()) => {
-                        self.written_apart(form, bound, names)
-                    }
-                    _ => part,
-                },
-                part => part,
-            };
-            let (node, bracket, parts) = match part {
-                Part::Word(word, node) => {
-                    let of = &self.nodes[node];
-                    out.add(&open, of.line, of.from, Item::Leaf(word));
-                    continue;
-                }
-                Part::Old(node) => match &self.nodes[node].item {
-                    Item::Leaf(text) => {
-                        let of = &self.nodes[node];
-                        out.add(&open, of.line, of.from, Item::Leaf(text));
-                        continue;
-                    }
-                    Item::Seq { bracket, children } => {
-                        let parts = children.iter().map(|&k| Part::Old(k)).collect();
-                        (node, *bracket, parts)
-                    }
-                },
-                Part::Within(node, parts) => {
-                    let Item::Seq { bracket, .. } = self.nodes[node].item else {
-                        unreachable!("only a bracket has something in it")
-                    };
-                    (node, bracket, parts)
-                }
-                Part::New(bracket, node, parts) => (node, bracket, parts),
-            };
-            let of = &self.nodes[node];
-            let children = Vec::new();
-            let new = out.add(&open, of.line, of.from, Item::Seq { bracket, children });
-            out.nodes[new].written = of.written;
-            open.push(new);
-            todo.push(None);
-            todo.extend(parts.into_iter().rev().map(Some));
-        }
-        Ok(out)
+        Ok(self.written_out((), |form, ()| {
+            let bound = self.bound_in(form)?;
+            let mut vectors = bound.clone();
+            let is_one = vectors.any(|of| names.at(of[0]).is_some());
+            is_one.then(|| (self.written_apart(form, bound, names), ()))
+        }))
     }
 
     /// A form with one name for each pair that it takes apart, and the names in the vectors as names for the fields:

@@ -744,7 +744,7 @@ mod tests {
             return 0;
         };
         let scoped = scope::resolve(&program.tree(&written), &program.modules, Size::Unknown);
-        if scoped.unstated.is_some() {
+        if scoped.unstated.is_some() || !scoped.rewrites.is_empty() {
             return 0;
         }
         let leaves = (0..tree.size()).filter(|&node| tree.leaf(node).is_some());

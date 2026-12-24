@@ -199,7 +199,17 @@ fn many_vectors_end() {
     let each: String = (0..500).map(|k| format!("[a{k} b{k}] x ")).collect();
     let each = |keys: &str| format!("(let [x [(pair 1 2)]] (for-each [{each}{keys}] a7))");
     let keys = each(&":key a7 ".repeat(deep));
-    for text in [nested, wide, long, each(""), each(":key a7"), keys] {
-        let _ = answer(&text);
+    // The same vector again and again, and types whose two parts stay open for long.
+    let alike = format!("(let [f (fn [{}] 1)] 1)", "[_ _] ".repeat(20_000));
+    let names: String = (0..10_000).map(|k| format!("a{k} p ")).collect();
+    let one = format!("(let [p (pair 1 2) {names}] 1)");
+    let pairs: String = (0..10_000).map(|k| format!("(pair {k} {k}) ")).collect();
+    let listed = format!("(count [{pairs}])");
+    let keyed = [each(""), each(":key a7"), keys];
+    for text in [nested, wide, long, alike, one, listed]
+        .iter()
+        .chain(&keyed)
+    {
+        let _ = answer(text);
     }
 }

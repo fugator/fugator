@@ -201,14 +201,15 @@ fn what_no_texel_needs_is_not_read() {
         "(generate (vox 2 1 1) (fn [p] (match (if (< p.px.x BELOW) (A) (B)) ((A) 1) ((B) READER))))",
         "(generate (vox 2 1 1) (fn [p] (fold 1 (range ROUNDS) (fn [a j] READER))))",
         "(generate (vox 2 1 1) (fn [p] (iterate 1 ROUNDS (fn [a j] READER))))",
-        "(generate (vox 2 1 1) (fn [p] (if (< p.px.x BELOW) 1 (control c :init READER))))",
+        "(generate (vox 2 1 1) (fn [p] (if (< p.px.x BELOW) 1 (g (control c :init READER)))))",
         "(f (generate (vox 2 1 1) (fn [p] p.px.x)))",
         "(for-each [x (pool Int :capacity 2 :init (fn [k] k))] (g (if (< x BELOW) x READER)))",
     ] {
         let outcome = |needed: bool| {
             let (below, rounds) = if needed { ("0", "2") } else { ("9", "0") };
             let text = format!("{defined}\n{body}\n;; @ 2 c 0.5").replace("BELOW", below);
-            let text = text.replace("READER", "(control c :init 1)");
+            // The signature of `g` says of which type its value is: beside a number no one knows that (NR-137).
+            let text = text.replace("READER", "(g (control c :init 1))");
             let text = text.replace("ROUNDS", rounds);
             let (program, recording) = (Program::new(&text), Recording::of_block(&text, 4));
             let mut device = StepByStep::default();

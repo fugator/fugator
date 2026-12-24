@@ -3,7 +3,7 @@
 //! not `show` and no trigger.
 
 use super::events::Paths;
-use super::{Declared, Role, Scoped, Target};
+use super::{Role, Scoped, Target};
 use crate::calls::LARGE;
 use crate::effect::SIGNATURES;
 use crate::part::FAULT;
@@ -180,10 +180,13 @@ impl<'s, 'a> Messages<'s, 'a> {
         }
     }
 
-    /// Whether this call gives events: the text shows it only of a `defop`.
+    /// Whether this call gives events: the text shows it only of a `defop`, by the word of its result, whatever
+    /// stands behind that word.
     fn gives_events(&self, node: usize) -> Option<bool> {
         let defop = &self.scoped.defops[self.scoped.called(node)?];
-        Some(matches!(defop.result, Declared::Events(_)))
+        let mut words = self.tree.children(defop.node).iter();
+        words.find(|&&word| self.tree.leaf(word) == Some("->"))?;
+        Some(self.tree.head(*words.next()?) == Some("Events"))
     }
 
     /// Whether this call reads events from outside: in the body of the `defop` that it calls, or of the `fn` whose

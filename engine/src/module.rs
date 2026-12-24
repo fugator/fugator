@@ -367,6 +367,8 @@ pub(crate) struct Modules {
     pub(crate) findings: Vec<Finding>,
     /// Why these are not known.
     pub(crate) unstated: Option<&'static str>,
+    /// The names of the cells of its `hold-when` ([`read::names_of_cells`]).
+    pub(crate) names_of_cells: String,
 }
 
 impl Modules {
@@ -511,7 +513,10 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
     let mut out = Written {
         tops: Vec::new(),
         words: Words::default(),
-        modules: Modules::default(),
+        modules: Modules {
+            names_of_cells: read::names_of_cells(text),
+            ..Modules::default()
+        },
     };
     // The islands and declarations of the program.
     let unique = program.iter().flat_map(|m| &m.carried);
@@ -604,16 +609,23 @@ fn in_calls(
         has_a_fault: read.words.has_a_fault || said.has_a_fault,
         ..Words::default()
     };
-    // Where a word stands in the text, with what it is: one that takes a pair apart stands where its name does.
+    // Where a word stands in the text, with what it is: one that takes a pair apart stands where its name does. What
+    // stands several times at one place, such as the names of a pair around an expression of `:key` and around the
+    // body, does so in the same order in both.
     let place = |of: &read::Node<'_>| (of.range().start, of.written().to_string());
     let nodes = tree.nodes().iter().enumerate();
-    let words = nodes.filter(|(_, of)| matches!(of.item, Item::Leaf(_)));
-    let words: HashMap<_, usize> = words.map(|(node, of)| (place(of), node)).collect();
+    let mut words: HashMap<_, Vec<usize>> = HashMap::new();
+    for (node, of) in nodes.rev() {
+        if matches!(of.item, Item::Leaf(_)) {
+            words.entry(place(of)).or_default().push(node);
+        }
+    }
     for (node, of) in calls.nodes().iter().enumerate() {
         let Item::Leaf(text) = of.item else {
             continue;
         };
-        let there = words[&place(of)];
+        let here = words.get_mut(&place(of)).and_then(Vec::pop);
+        let there = here.expect("a chain writes no word anew");
         let (word, mark) = (said.written.remove(&node), said.unseen.get(&node).copied());
         let in_the_text = (
             read.words.written.get(&there),
@@ -1316,11 +1328,13 @@ impl<'a> Within<'_, '_, 'a> {
             own: Rc::default(),
             stays: false,
         }];
-        // To the model a call in the vector of a Control or of a `Stored` is an entry, whose name is its own.
+        // To the model a bracket in the vector of a Control or of a `Stored` is an entry, whose name is its own.
         if is_a_declaration(tree, form) && !self.view.has_entries(form) {
             let entries = self.view.entries(tree.children(form)).into_iter();
-            let mut heads = entries.filter_map(|entry| tree.head(entry));
-            if heads.any(|head| self.meaning(without_fields(head)) != (head.into(), None)) {
+            let names = entries.filter_map(|entry| tree.children(entry).first().copied());
+            let mut words =
+                names.flat_map(|name| (name..tree.end(name)).filter_map(|k| self.view.path(k)));
+            if words.any(|word| self.meaning(word) != (word.into(), None)) {
                 out.has_a_fault = true;
             }
         }
@@ -1345,9 +1359,11 @@ impl<'a> Within<'_, '_, 'a> {
                 let is_kept_there = !self.is_taken(name, place.bound.as_deref());
                 let stays_there = matches!(name, "module" | "use");
                 let mut kept = self.view.kept(children).into_iter();
+                let is_misread = |of: usize| {
+                    self.is_told(of) && (name.starts_with("def") || !self.is_known_to_none(of))
+                };
                 out.has_a_fault |= !stays
-                    && (is_kept_there && kept.any(|of| self.is_told(of))
-                        || stays_there && self.is_told(node));
+                    && (is_kept_there && kept.any(is_misread) || stays_there && self.is_told(node));
                 head = None;
             }
             let stays = stays || matches!(head, Some("module" | "use"));
@@ -1407,6 +1423,17 @@ impl<'a> Within<'_, '_, 'a> {
         })
     }
 
+    /// Whether this is a word with a prefix whose name no module of the program has. The model finds what it finds
+    /// anywhere (MOD-23).
+    fn is_known_to_none(&self, node: usize) -> bool {
+        let word = self.view.path(node).filter(|word| is_prefixed(word));
+        word.is_some_and(|word| {
+            let mut all = self.program.iter().flat_map(|u| &u.carried);
+            let name = without_a_prefix(word);
+            self.meaning(word).1 == Some(Why::Hidden) && all.all(|of| of.name != name)
+        })
+    }
+
     /// Whether this head of a call means a definition that the module sees, or what a `let` or a parameter
     /// binds, and not the form of that name (DEFOP-08, LET-08).
     fn is_taken(&self, head: &str, mut bound: Option<&Bound<'_>>) -> bool {
@@ -1449,8 +1476,12 @@ impl<'a> Within<'_, '_, 'a> {
         if word != first {
             out.written.insert(node, format!("{word}{rest}"));
         }
+        let is_sought = match why {
+            Some(why) => why == Why::Hidden,
+            None => self.sight.unsure && !self.is_taken(first, None),
+        };
+        out.has_a_fault |= is_sought && self.many && self.is_behind_an_island(first);
         if let Some(why) = why {
-            out.has_a_fault |= why == Why::Hidden && self.is_behind_an_island(first);
             let mark = Unseen {
                 why,
                 prefixed: is_prefixed(first),
@@ -1461,13 +1492,15 @@ impl<'a> Within<'_, '_, 'a> {
     }
 
     /// Whether the first other module that has the name defines it, and an island of that name before it. The model
-    /// takes the word for the island, and does not find that the module sees no definition (MOD-23).
+    /// takes the word for the island, and does not find that the module sees no definition (MOD-23). Behind a prefix
+    /// that the module does not know, its own name counts like that of another.
     fn is_behind_an_island(&self, word: &str) -> bool {
         let name = without_a_prefix(word);
         let mut others = self.program.iter();
         let first = others.find_map(|u| {
             let of = u.carried.iter().find(|of| of.name == name);
-            Some((u, of.filter(|_| u.index != self.module.index)?))
+            let is_another = u.index != self.module.index || is_prefixed(word);
+            Some((u, of.filter(|_| is_another)?))
         });
         first.is_some_and(|(u, of)| {
             let mut islands = u.carried.iter().filter(|of| of.sort == Sort::Island);
