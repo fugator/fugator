@@ -170,6 +170,21 @@ Ebenso, wo ein Parameter falsch geschrieben ist, wo ein Zeichen an der falschen 
 (+ (Meter :wert 1.0) (Meter :wert 2.0))
 ```
 
+Ebenso, wo der Typ eines Parameters einen Vorsatz hat, den niemand kennt, oder ein Feldpfad ist:
+
+```fuga finding=E-NAME-07@2
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b q/Meter)] -> Meter a)
+(+ (Meter :wert 1.0) (Meter :wert 2.0))
+```
+
+```fuga finding=E-TYP-03@2,E-TYP-09@4
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b x.y)] -> Meter a)
+(+ (Meter :wert 1.0) (Meter :wert 2.0))
+(+ 1 true)
+```
+
 ```fuga finding=E-FORM-03@1,E-FORM-03@2
 (defop + [(a Meter) (b Meter)] Meter a)
 (defop + [(a Meter) (b Meter)] Meter a)

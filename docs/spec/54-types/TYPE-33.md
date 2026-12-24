@@ -46,6 +46,20 @@ Ebenso ein Fall, den zwei Enums haben ([[MOD-17]]), und eine Methode, die wie ei
 (halb true)
 ```
 
+Auch eine Methode, die zweimal in ihrem Interface steht. Welche der beiden eine Instanz schreibt, zeigt erst die Reparatur; ihren Körper prüft der Prüfer weiter:
+
+```fuga finding=E-NAME-02@1
+(definterface Halb [t] (halb [(a t)] -> Int) (halb [(a t) (b t)] -> t))
+(instance Halb Float (halb [a] a))
+(not (halb 1.0))
+```
+
+```fuga finding=E-NAME-02@1,E-TYP-09@2
+(definterface Halb [t] (halb [(a t)] -> Int) (halb [(a t) (b t)] -> t))
+(instance Halb Float (halb [a] (+ 1 true)))
+1
+```
+
 Auch ein Fall ohne seine Klammern ist ein Gebrauch. Sein `E-AUFRUF-02` ([[ENUM-05]]) ist ein Befund der Typen ([[TYPE-21]]) und kommt, sobald nur noch ein `A` dasteht:
 
 ```fuga finding=E-NAME-02@2

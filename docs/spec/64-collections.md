@@ -920,7 +920,7 @@ PLAIN, UNSEEN = Shape(), Shape(frozenset())
 METHOD = Shape(functions=frozenset([(None, None)]))      # which instance it is, the checker does not follow
 LOST = Shape(frozenset([None]))              # what the checker does not follow
 UNHEARD = Shape(frozenset(['?']))            # from an operator the model does not have; there it stops at the box library anyway; or from a hole
-LAST = ('do', 'reset-when', 'every-when')    # they give what their last expression gives
+LAST = ('do', 'reset-when', 'every-when', 'every')     # they give what their last expression gives
 IN_PARENTHESES = ('match', 'xfade')                # their branches stand in parentheses: (muster ausdruck)
 
 
@@ -1089,6 +1089,8 @@ class Following:
             return Shape(frozenset([True]), first.inside, passed=frozenset([None]))
         if name == 'prev':
             return PLAIN
+        if name == 'list':
+            return Shape(inside=one_of(given))           # [a b] is (list a b) (COLL-05)
         delegates = OPERATIONS[name][2] if name in OPERATIONS else ()
         if delegates and len(given) > max(delegates):
             state, before = first, None

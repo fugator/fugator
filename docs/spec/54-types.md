@@ -1280,6 +1280,14 @@ Die Gebräuche eines Namens, den der Startwert bindet, treffen sich dort einmal;
   1)
 ```
 
+```fuga finding=E-TYP-10@4
+(let [x (prev x
+          (let [f (fn [z] z)]
+            (+ (f 1)
+               (if (f true) 1 2))))]
+  x)
+```
+
 Hat der Startwert keinen ganzen Typ, steht der Befund an dem, was ihn offen lässt, hier an der leeren Liste ([[TYPE-29]]), und kein zweiter am `prev`:
 
 ```fuga finding=E-TYP-01@2

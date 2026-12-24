@@ -115,6 +115,18 @@ In einem Feld ist die Folge gespeichert und eine Liste ([[COLL-08]]):
   (append r.xs [9]))
 ```
 
+In einer Liste liegt sie, wie sie ist, auch wo die Liste mit ihrem Namen geschrieben ist ([[COLL-05]]):
+
+```fuga finding=E-SAMMLUNG-08@1
+(for-each [x (list (range 2))] (append x [1]))
+```
+
+Ein `every` gibt weiter, was sein Körper gibt:
+
+```fuga finding=E-SAMMLUNG-08@1
+(append (every 2 (range 2)) [1])
+```
+
 Ein Operator, der sich selbst aufruft, gibt seine Folge weiter:
 
 ```fuga finding=E-SAMMLUNG-08@2
