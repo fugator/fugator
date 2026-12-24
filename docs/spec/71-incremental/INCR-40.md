@@ -162,6 +162,18 @@ L S S S  (count [1 2])
 L S S S  [1 2]
 ```
 
+Eine Zelle, die der Swap nicht findet, gibt es danach nicht mehr, auch nicht für einen weiteren Swap. Hier geht mit dem ersten `n` verloren, und der `count` steht über beide hinweg:
+
+```pycon
+>>> report('''(let [n (+ (prev n 0) 1)] (+ n (count [1 2])))
+... ;; === swap 2 confirm
+... (let [k 1] (+ k (count [1 2])))
+... ;; === swap 3
+... (let [k 2] (+ k (count [1 2])))''')
+L S S S  (count [1 2])
+L S S S  [1 2]
+```
+
 Bekommt ein Pool durch den Swap mehr Plätze ([[SWAP-28]]), ist das für den, der ihn liest, ein anderer Wert. Hier ist der eine Platz ab Tick 1 voll, und in Tick 3 kommt der zweite dazu:
 
 ```pycon
@@ -187,7 +199,7 @@ def swapped(report, trees):
         if None not in there:
             now.setdefault((there[:-1], there[-1]), key)
     for u, cells in report.given.items():
-        given[u] = {follows(c, top): v for c, v in cells.items()}
+        given[u] = {there: v for c, v in cells.items() for there in [follows(c, top)] if there}
     return now, given
 
 

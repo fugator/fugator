@@ -26,9 +26,9 @@ Steht derselbe Operator in zwei Zweigen, hält das Modell an, weil es die Warnun
 (if true (zaehle) (zaehle))
 ```
 
-Das Beispiel aus Z15, `(for-each [x xs] (if (> x 0.0) (smooth x 0.1) (smooth x 0.1)))` mit `W-ZUSTAND-01`, rechnet das Modell nicht: `smooth` gehört zur Bibliothek.
+Das Beispiel aus Z15 ist `(for-each [x xs] (if (> x 0.0) (smooth x 0.1) (smooth x 0.1)))` mit `W-ZUSTAND-01`. Seit [[ADR-0113]] kennt das Modell `smooth`, und auch hier hält es an, weil es die Warnung nicht gibt:
 
-```fuga clean open=library
+```fuga clean open=instances
 (for-each [x [0.5 -0.5]]
   (if (< 0.0 x) (smooth x 0.1) (smooth x 0.1)))
 ```

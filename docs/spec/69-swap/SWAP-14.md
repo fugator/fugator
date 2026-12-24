@@ -5,7 +5,7 @@ title: "Ohne Bestätigung abgelehnt"
 status: decided
 decisions:
   - "[[ADR-0074]]"
-implementation: "`swap` ([[69-swap]]) gibt den alten Lauf zurück, wenn eine Zelle mit Zustand keine Stelle in der neuen Fassung findet und die Trennzeile kein `confirm` trägt"
+implementation: "`swap` ([[69-swap]]) gibt den alten Lauf zurück, wenn eine Zelle mit Zustand keinen Platz in der neuen Fassung findet, die ein Verlust ist (`is_loss` in [[SWAP-34]]), und die Trennzeile kein `confirm` trägt"
 ---
 # SWAP-14 Ohne Bestätigung abgelehnt
 

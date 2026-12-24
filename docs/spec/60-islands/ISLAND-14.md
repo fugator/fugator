@@ -52,5 +52,5 @@ def head_fault(head):
         return fault
     if clock_written(head.get(':tick')) is None:
         return f'hinter :tick steht {text_of(head.get(":tick"))}'
-    return block_fault(head)
+    return limit_fault(head) or block_fault(head)        # ISLAND-41
 ```

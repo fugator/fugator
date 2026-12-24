@@ -51,7 +51,7 @@ const MOST_PLACES: usize = 1 << 22;
 pub(super) const INSTANCES: &str = "more instances than the engine counts";
 
 /// How many calls of recursive operators may lie in one another before the engine stops: as many as the
-/// model computes. The limit itself is no decided rule yet (PURE-59).
+/// model computes, which cannot go as deep as PURE-59 says.
 const MOST_DEEP: usize = 20;
 
 /// The reason to stop at more.
@@ -67,6 +67,8 @@ pub(super) struct Frame {
     lanes: usize,
     /// Whether no state can arise in it.
     stateless: bool,
+    /// Whether it computes on the GPU (GPU-01).
+    on_the_gpu: bool,
     /// What the type variables of its operator stand for.
     types: Types,
     /// For the call of a `fn`, the instance the `fn` stands in, and for the elements of a
@@ -97,6 +99,7 @@ impl Frame {
             base: 0,
             lanes: 1,
             stateless: false,
+            on_the_gpu: false,
             types: Types::default(),
             around: None,
             outward: 0,
@@ -384,6 +387,21 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(callee)
     }
 
+    /// Whether this computes on the GPU (GPU-05).
+    pub(super) fn is_on_the_gpu(&self, (instance, id): Key) -> bool {
+        self.frames[&instance].on_the_gpu || self.typed.filled.contains(&id)
+    }
+
+    /// What this calls computes on the GPU, and so does what that calls (GPU-05).
+    pub(super) fn calls_on_the_gpu(&mut self, at: Key) {
+        let applied = self.applied.get(&at).into_iter().flatten();
+        let called = self.called.get(&at).copied().into_iter();
+        for callee in called.chain(applied.map(|part| part.callee)) {
+            let frame = self.frames.get_mut(&callee);
+            frame.expect("it has begun").on_the_gpu = true;
+        }
+    }
+
     /// Adds these lanes to an instance.
     pub(super) fn reach(&mut self, callee: usize, of: Callee, active: &[bool]) {
         let frame = self.frames.get_mut(&callee).expect("it computes");
@@ -522,7 +540,7 @@ impl<'t> Walk<'t, '_, '_> {
         let (called, counts) = match scoped.roles[base] {
             Role::Defop(defop) => (true, scoped.defops[defop].is_counted),
             // PURE-31 counts calls, and the elements of a `for-each` are none; the model counts
-            // them where it is written in such an operator (#471), and where the model has no answer
+            // them where it is written in such an operator (#593), and where the model has no answer
             // the engine gives none.
             Role::ForEach { .. } if at.1 == base => (false, scoped.is_in_a_circle(base)),
             _ => (false, false),
@@ -550,6 +568,7 @@ impl<'t> Walk<'t, '_, '_> {
             base,
             lanes,
             stateless,
+            on_the_gpu: self.is_on_the_gpu(at),
             types: of.types,
             around: of.around,
             outward,

@@ -33,6 +33,7 @@ class Mesh:
 
 
 CURVE, MESH = 'Curve', 'Mesh'
+LIBRARY_NAMES.extend([CURVE, MESH])
 library_calls('curve', 'over', 'mesh', 'draw', 'draw-strokes', 'fit-curve')
 
 
@@ -58,7 +59,7 @@ class Layers:
         return '(' + ' '.join(f':{f} {show_value(v)}' for f, v in self.fields) + ')'
 
 
-FIELDS.append(lambda value, name: dict(value.fields).get(name) if isinstance(value, Layers) else None)
+FIELDS.append(lambda value, name, run: dict(value.fields).get(name) if isinstance(value, Layers) else None)
 
 
 def layers_type(texels):

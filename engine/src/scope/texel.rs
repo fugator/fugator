@@ -132,6 +132,14 @@ impl Scoped {
 }
 
 impl Declared {
+    /// The type of its texel, of a value on the GPU.
+    pub(crate) fn off_the_gpu(&self) -> &Declared {
+        match self {
+            Declared::Raster(Dimensions::Zero, of) => of,
+            _ => self,
+        }
+    }
+
     /// The type variables that stand for the type of a texel in it (RASTER-88).
     fn variables_of_texels(&self, is_behind: bool, found: &mut Vec<usize>) {
         match self {

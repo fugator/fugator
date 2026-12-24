@@ -29,6 +29,10 @@ Ebenso hinter `:key` ([[COLL-58]]) und in einem Delegate, auch wo er kein `fn` i
   (fold 0 [1 2] (let [u (when true (nothing))] f)))
 ```
 
+```fuga finding=E-REIN-02@1
+(filter [1 2] (let [u (when true (nothing))] (fn [x] true)))
+```
+
 Im Startwert eines `prev` ist es `E-REIN-05` ([[PREV-10]]), ebenso im `:init` eines Lesers ([[PORT-31]]):
 
 ```fuga finding=E-REIN-05@1

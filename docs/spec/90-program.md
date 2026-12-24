@@ -117,8 +117,8 @@ def run_text(text, ticks, size=None):
 Traceback (most recent call last):
     ...
 Rejected: E-KAUSAL-01
->>> run_text('(smooth 3)', 1)
+>>> run_text('(no-such-op 3)', 1)
 Traceback (most recent call last):
     ...
-Unspecified: library: Operator smooth in Zeile 1
+Unspecified: library: Operator no-such-op in Zeile 1
 ```

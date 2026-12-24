@@ -47,6 +47,28 @@ Ohne Vorsatz bringt es auch `glow` nicht ([[MOD-13]]):
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 ```
 
+Eine Island und eine Deklaration wählt `:only` ebenso ([[MOD-14]]):
+
+```fuga clean value=1.0
+(module haupt)
+(use pult :only [hell] :as p)
+(control p/hell)
+;; ---
+(module pult)
+(Control hell :default 1.0)
+(Control tief :default 0.5)
+```
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use pult :only [hell] :as p)
+(+ (control p/hell) (control p/tief))
+;; ---
+(module pult)
+(Control hell :default 1.0)
+(Control tief :default 0.5)
+```
+
 Die Reihenfolge der beiden Angaben zählt nicht:
 
 ```fuga clean value=5.0

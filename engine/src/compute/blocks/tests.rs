@@ -120,26 +120,37 @@ impl Compared {
     }
 }
 
-/// The blocks compute every kernel whose texels have all they need, with the bits that each step alone
-/// gives, and no other one (IF-02).
-#[test]
-fn blocks_give_what_the_steps_give() {
+/// How many kernels it computes, how many need something, and how many it refuses, over these programs with
+/// every raster in blocks, for so many ticks.
+fn compared_for(ticks: usize, programs: impl Iterator<Item = String>) -> [usize; 3] {
     COMPARED.set(Some(Compared::default()));
     let blocks = Blocks {
         from: 1,
         threads: 1,
         for_a_part: 0,
     };
-    for text in rasters::all_programs().chain(late::programs()) {
-        let recording = Recording::of_block(&text, 3);
+    for text in programs {
+        let recording = Recording::of_block(&text, ticks);
         run_in_blocks(&rasters::program(&text), &recording, blocks);
     }
-    let Compared {
-        computed,
-        needed,
-        refused,
-    } = COMPARED.take().expect("it is there");
-    assert!(computed.min(needed).min(refused) > 0);
+    let of = COMPARED.take().expect("it is there");
+    [of.computed, of.needed, of.refused]
+}
+
+/// The blocks compute every kernel whose texels have all they need, with the bits that each step alone
+/// gives, and no other one (IF-02).
+#[test]
+fn blocks_give_what_the_steps_give() {
+    let of = compared_for(3, rasters::all_programs().chain(late::programs()));
+    assert!(!of.contains(&0), "{of:?}");
+}
+
+/// They round a colour as the steps do, at every number of `binary16` and between two of them (RASTER-50).
+#[test]
+fn blocks_round_a_colour_as_the_steps_do() {
+    let program = String::from(rasters::ROUNDED);
+    let of = compared_for(rasters::TICKS_OF_ROUNDED, std::iter::once(program));
+    assert!(of[0] >= rasters::TICKS_OF_ROUNDED, "{of:?}");
 }
 
 /// LIB-21: `floor` in steps is the one of the library, bit for bit, at every exponent and around the whole

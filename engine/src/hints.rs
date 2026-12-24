@@ -40,6 +40,20 @@ struct Reading<'r> {
     context: &'r [Option<usize>],
 }
 
+/// The branches of an `if`, also of one with too few or too many parts, of a `match` or of an `xfade`, or the
+/// body of a `for-each`.
+fn branches_of<'s>(tree: &'s Tree<'_>, scoped: &'s Scoped, node: usize) -> &'s [usize] {
+    match &scoped.roles[node] {
+        Role::If { .. } => &tree.children(node)[2..],
+        Role::Apart(_) if tree.head(node) == Some("if") => {
+            tree.children(node).get(2..).unwrap_or_default()
+        }
+        Role::Match { branches, .. } | Role::Fade { branches, .. } => branches,
+        Role::ForEach { body, .. } => body,
+        _ => &[],
+    }
+}
+
 /// For each node the innermost branch of an `if`, a `match` or an `xfade`, or expression in the body of a
 /// `for-each`, `every-when` or `reset-when`, around it (FN-18).
 fn contexts(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
@@ -50,16 +64,8 @@ fn contexts(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
             contexts[child] = contexts[node];
         }
         let inside: &[usize] = match &scoped.roles[node] {
-            Role::If { .. } => &tree.children(node)[2..],
-            Role::Match { branches, .. } | Role::Fade { branches, .. } => branches,
-            Role::ResetWhen { body, .. }
-            | Role::EveryWhen { body, .. }
-            | Role::ForEach { body, .. } => body,
-            // An `if` with too few or too many parts.
-            Role::Apart(_) if tree.head(node) == Some("if") => {
-                tree.children(node).get(2..).unwrap_or_default()
-            }
-            _ => &[],
+            Role::ResetWhen { body, .. } | Role::EveryWhen { body, .. } => body,
+            _ => branches_of(tree, scoped, node),
         };
         for &child in inside {
             contexts[child] = Some(child);
@@ -279,12 +285,7 @@ fn reads_the_bit(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
             }
             _ => false,
         };
-        let branches: &[usize] = match &scoped.roles[node] {
-            Role::If { .. } => &tree.children(node)[2..],
-            Role::Match { branches, .. } | Role::Fade { branches, .. } => branches,
-            Role::ForEach { body, .. } => body,
-            _ => &[],
-        };
+        let branches = branches_of(tree, scoped, node);
         let mut here = tree
             .children(node)
             .iter()

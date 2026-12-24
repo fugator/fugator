@@ -23,6 +23,49 @@ pub(super) const FLOW: &str = "fn-flow";
 /// The reason to stop where following the values takes more than the engine spends on it.
 const FOLLOWED: &str = "a Seq that a function passes on";
 
+/// The forms that a program can write wrong: what one of those gives is no `Seq`. What a form gives that nobody
+/// knows, nobody says.
+const FORMS: [&str; 38] = [
+    "control",
+    "defenum",
+    "definterface",
+    "defisland",
+    "defop",
+    "defrecord",
+    "derive",
+    "do",
+    "emit",
+    "entered?",
+    "every",
+    "every-when",
+    "fired?",
+    "fn",
+    "for-each",
+    "if",
+    "instance",
+    "is",
+    "lerp",
+    "let",
+    "merge",
+    "module",
+    "nothing",
+    "output",
+    "port",
+    "prev",
+    "pulse-every",
+    "readback",
+    "reset-when",
+    "retain",
+    "Save",
+    "send",
+    "sequence",
+    "stored",
+    "use",
+    "when",
+    "with",
+    "|>",
+];
+
 /// How many expressions the engine follows, each on each of its ways, and how deep in one another: one takes
 /// a few hundred bytes of the stack.
 const MOST_FOLLOWED: usize = 2_000_000;
@@ -387,6 +430,14 @@ impl<'c, 'a> Following<'c, 'a> {
                 };
                 self.call(&called, &given, (node, way), true)
             }
+            // One that is not written as it must be gives what the branches give that are.
+            Role::Apart(_) if matches!(tree.head(node), Some("match" | "xfade")) => {
+                let branches = items[1..].iter().filter_map(|&branch| tree.call_of(branch));
+                let pairs =
+                    branches.filter_map(|branch| branch.get(1).filter(|_| branch.len() == 2));
+                let pairs: Vec<usize> = pairs.copied().collect();
+                Shape::one_of(&self.each(&pairs, names, way))
+            }
             role => {
                 let given = self.each(&items[1..], names, way);
                 self.of_a_form(node, role, &given, way)
@@ -426,6 +477,12 @@ impl<'c, 'a> Following<'c, 'a> {
                 // The model does not see that `(list a)` is `[a]` (COLL-05).
                 self.has_a_fault |= given.iter().any(Shape::may_carry);
                 Shape::list(Shape::one_of(given))
+            }
+            (Role::Apart(_), Some("reset-when" | "every-when" | "do")) if !given.is_empty() => {
+                given.last().cloned().expect("it has one")
+            }
+            (Role::Apart(_), Some(head)) if FORMS.contains(&head) => {
+                self.elements_given(given, (node, way))
             }
             (Role::Other | Role::Apart(_), _) => Shape::of(Is::UNHEARD),
             // Another delegate gets elements of the collections beside it.

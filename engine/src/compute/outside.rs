@@ -30,6 +30,21 @@ use crate::scope::{Declared, Dimensions, Parts, Role};
 /// How deep the types lie in one another whose values stand for a case that is not there.
 const DEEPEST: usize = 8;
 
+/// How deep lists without an element lie in one another whose elements have a shape: a type can hold itself in a
+/// list (TYPE-11), and then each such shape holds the next one.
+const MOST_EMPTY: usize = 2;
+
+/// How deep values may lie in one another in one that a kernel takes from outside: on the way to its rasters each
+/// takes some calls. A value of the walk can lie deeper ([`super::DEEPEST_VALUE`]).
+const DEEPEST_OUTSIDE: usize = 64;
+
+fn is_not_too_deep(data: &Data) -> Result<(), &'static str> {
+    match data.depth() > DEEPEST_OUTSIDE {
+        true => Err(STEPS),
+        false => Ok(()),
+    }
+}
+
 /// What is known of the type of a value from outside.
 #[derive(Clone, Copy)]
 pub(super) enum Type<'t> {
@@ -140,6 +155,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         of: Type<'t>,
     ) -> Result<Held, &'static str> {
         self.more_parts(1)?;
+        is_not_too_deep(data)?;
         if let Some((what, value)) = self.scalar(data, lane) {
             let step = self.outside(value)?.step;
             return Ok(Held { what, step });
@@ -154,7 +170,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     .filled(lane)
                     .map(|k| i32::try_from(k).map_err(|_| STEPS));
                 let places = places.collect::<Result<_, _>>()?;
-                self.list_outside(&pools.values, Some(places), lane, of)?
+                let is_on_the_gpu = pools.kinds[lane].on_the_gpu;
+                self.list_outside(&pools.values, Some((places, is_on_the_gpu)), lane, of)?
             }
             Data::Record(record) => {
                 let types = self.types_of_fields(of);
@@ -224,11 +241,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// The list of this lane of a column outside the delegate, or what stands in these places of a
-    /// pool.
+    /// pool, which is on the GPU or not.
     fn list_outside(
         &mut self,
         lists: &Lists,
-        places: Option<Vec<i32>>,
+        pool: Option<(Vec<i32>, bool)>,
         lane: usize,
         of: Type<'t>,
     ) -> Result<Held, &'static str> {
@@ -239,21 +256,25 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let length = i32::try_from(length).map_err(|_| STEPS)?;
         let length = self.outside(Scalar::Int(length))?;
         let length = self.number(&length)?;
-        let places = match places {
+        let pool = match pool {
             None => None,
-            Some(places) if places.is_empty() => Some(self.row(Data::Int(vec![0]))?),
-            Some(places) => Some(self.row(Data::Int(places))?),
+            Some((places, is_on_the_gpu)) => {
+                let places = match places.is_empty() {
+                    true => vec![0],
+                    false => places,
+                };
+                Some((self.row(Data::Int(places))?, is_on_the_gpu))
+            }
         };
-        Ok(loops::list_from_outside(
-            Rc::new(shape),
-            None,
-            places,
-            length,
-        ))
+        Ok(loops::list_from_outside(Rc::new(shape), None, pool, length))
     }
 
     /// The shape of these elements of a list, one in each lane, which are of this type.
     fn shape_of_elements(&mut self, of: Data, element: Type<'t>) -> Result<Shape, &'static str> {
+        let is_empty = of.len() == 0;
+        if is_empty && self.empty == MOST_EMPTY {
+            return Ok(Shape::Unread);
+        }
         let any = match (of.len(), element) {
             // A raster has a texel, though no round reads it.
             (0, Type::Of(of)) => self.anything(of, 0)?,
@@ -261,12 +282,19 @@ impl<'t> Builder<'_, 't, '_, '_> {
             (0, _) => None,
             _ => Some(of),
         };
-        self.shape_of(&any.unwrap_or_else(|| Data::Int(vec![0])), element)
+        let Some(any) = any else {
+            return Ok(Shape::Unread);
+        };
+        self.empty += usize::from(is_empty);
+        let shape = self.shape_of(&any, element);
+        self.empty -= usize::from(is_empty);
+        shape
     }
 
     /// The shape of this column, one value for each lane, which are of this type.
     pub(super) fn shape_of(&mut self, data: &Data, of: Type<'t>) -> Result<Shape, &'static str> {
         self.more_copied(data.len())?;
+        is_not_too_deep(data)?;
         Ok(match data {
             Data::Int(_) | Data::Float(_) | Data::Bool(_) => Shape::Value(self.row(data.clone())?),
             Data::Keyword(_) => {
