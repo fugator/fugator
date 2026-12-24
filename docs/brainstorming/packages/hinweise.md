@@ -411,3 +411,43 @@ hat das alte `t` genau den Wert des genannten `c`, das neue nach dem Wortlaut ni
 Das Beispiel gibt damit `10, 10, 10, 10`. Alle Beispiele oben bleiben, wie sie sind, auch die unter K2. Nennen zwei Zuordnungshinweise in einer Fassung denselben Wert, wie bei `k` mit dem Ausdruck `ort`, zählen sie für den Vergleich als einer.
 
 **Berichtigt.** Der dritte Vergleich unter „Geprüft“ hat genau die Programme übergangen, in denen ein `prev` in der neuen Definition auf deren Eingang schaut, ohne es zu sagen; „nichts geht verloren“ galt für sie nicht. Er läuft mit H19 noch einmal, mit ihnen.
+
+## Nachtrag 2, 24.12.2026, 14:45 UTC: die zweite Antwort, und eine Geste je Swap
+
+K2 ist beantwortet; Johannes wählte am 24.12.2026 um 13:34:44 UTC „A: Ja, er bleibt stehen“. Nachtrag 1 stand da schon.
+
+**„Heißt er gleich, bleibt der Wert stehen“ gilt für eine Geste je Swap.** Der Satz steht unter „Was auch unter A neu geholt wird“ und meint einen Körper, der beim Gruppieren in die neue Definition wandert. Nennst du im selben Swap auch den Draht um, den er liest, nennt nach H16 ein Zuordnungshinweis diesen Draht, der Eingang gleichen Namens ist ein anderer, und der Körper holt seinen Wert neu. Zwei Swaps nacheinander, erst gruppieren und dann umbenennen, geben `8, 8, 8, 8`:
+
+```
+(let [t (+ (prev t 0) 1)
+      a (every-when (= t 1) (+ t 7))]
+  a)
+;; === swap 2
+(Moved [main a] [main a g a])
+(defop g [(t Int)] -> Int
+  (let [a (every-when (= t 1) (+ t 7))] a))
+(let [t (+ (prev t 0) 1) a (g t)] a)
+;; === swap 3
+(Moved [main t] [main takt])
+(defop g [(t Int)] -> Int
+  (let [a (every-when (= t 1) (+ t 7))] a))
+(let [takt (+ (prev takt 0) 1) a (g takt)] a)
+```
+
+Dasselbe in einem Swap gibt `8, 8, 10, 10`:
+
+```
+(let [t (+ (prev t 0) 1)
+      a (every-when (= t 1) (+ t 7))]
+  a)
+;; === swap 2
+(Moved [main a] [main a g a])
+(Moved [main t] [main takt])
+(defop g [(t Int)] -> Int
+  (let [a (every-when (= t 1) (+ t 7))] a))
+(let [takt (+ (prev takt 0) 1) a (g takt)] a)
+```
+
+Es geht auch hier nur um einen Wert, den der nächste Lauf ohnehin holt, und nie um einen Zustand. Wer ihn halten will, macht aus den zwei Gesten zwei Swaps. **Gegenposition:** H16 sieht den Eingang als den umbenannten Draht an, weil sein Argument der Draht ist. Dann hinge der Vergleich zweier Texte daran, was außen übergeben wird, und ein Eingang mit zwei Aufrufen wäre im einen Aufruf derselbe Name und im anderen nicht.
+
+**Die drei Vergleiche** laufen mit H19 und dem neuen H16 noch einmal, auf dem Stand mit den Pull Requests, die vor diesem auf `main` kommen. Ihre Zahlen stehen in der Entscheidung.
