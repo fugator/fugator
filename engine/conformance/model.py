@@ -1,49 +1,83 @@
 """model.py: what the model says to every program the engine is compared on.
 
-    python engine/conformance/model.py CHECKOUT [SOURCE ...] > verdicts.jsonl
+    python engine/conformance/model.py CHECKOUT [SOURCE ...] [--seed SEED] [--rounds N] [--with WORD] > verdicts.jsonl
 
 CHECKOUT is a checkout of this repository at the commit engine/spec-commit names (ADR-0054 sentence 8). The
 script loads the model of that checkout and asks it about every program of ADR-0054 sentence 1: every example in
 Fuga with attributes that `check` runs, every small program of model/drivers/small.py and every file of the corpus
-as model/drivers/korpus.py reads it, with the modules it reaches, as one block. SOURCE limits it to some of them: examples,
-small, korpus.
+as model/drivers/korpus.py reads it, with the modules it reaches, as one block. Beside them it asks about programs
+that are broken: damaged copies of the examples and of the corpus (damage.py), and the programs of kept.jsonl, each kept
+because a fault of the model or of the engine showed at it, or would show nowhere else. SOURCE limits it to some of
+them: kept, examples, small, korpus, damaged. --seed and --rounds draw other and more damaged copies, for a hunt by
+hand, and --with leaves only the programs that hold WORD; the comparison is the one without them.
 
 It writes one JSON array per program, in a fixed order:
 
     [source, case, program or null, ticks, size, verdict]
 
 where program is null when it is the case itself, size is [width, height] where an example names one, [] for
-an example that names none and null for a program of a driver (the model tells these apart, RASTER-17), and
-the verdict is one of
+an example that names none and null for a program of a driver (the model tells these apart, RASTER-17); a damaged
+copy has the ticks and the size of its program, a kept program those of an example that names none. The verdict is
+one of
 
-    ["values", findings, values]             the model gives values; the examples add a fourth entry,
-    ["values", findings, values, effects]    the effects of each tick
+    ["values", findings, values]             the model gives values; where size is not null, there is a
+    ["values", findings, values, effects]    fourth entry, the effects of each tick
     ["error", findings]                      the checker reports an error
     ["open", question, findings]             the model is not determined: it stops at a box or an open question
-    ["crash", text]                          the model itself failed on the program
+    ["crash", text]                          the model itself failed on the program; the text begins with the
+                                             error and the function it came from, "KeyError in f: ..."
+    ["left out", why]                        a damaged copy the model comes to no end with, below
 
 findings is a list of [code, line], values a list of what the model shows of the value of each tick, effects a
 list per tick of what it shows of each effect. Values and effects are shown as the model shows them (show_value,
 show_effect); a Float so shown reads back to the same 32 bits. The small programs and the corpus show no effects
 (ADR-0057, "Folgen"), so for them none are compared.
 
+A damaged copy can make a size so large that the model does not come to an end; no rule bounds sizes. A copy the
+model needs more than LIMIT seconds for, or more memory than there is, is left out, and the comparison counts it.
+
 Nothing here judges: the script only asks the model, the way spec.py verdicts and the drivers do, and keeps the
 line of each finding, which spec.py verdicts leaves out. A file of the corpus is asked as the program its block
 writes, with every finding at its line in that block; korpus.py then counts a finding of a reached file for the
-file it reads (ADR-0075), which is how that driver reports, not what the model says to the program. It runs the programs on all cores, each share in a process of its own.
+file it reads (ADR-0075), which is how that driver reports, not what the model says to the program. It runs the
+programs on all cores, each share in a process of its own.
 """
 import json
 import multiprocessing
 import os
 import runpy
+import signal
 import sys
+import traceback
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-SOURCES = ('examples', 'small', 'korpus')
+import damage
+
+SOURCES = ('kept', 'examples', 'small', 'korpus', 'damaged')
+KEPT = Path(__file__).with_name('kept.jsonl')
 SHARE = 2000                    # programs per share of the work
+LIMIT = 10                      # seconds for a damaged copy
 
 model = None                    # in each process: the loaded model of the checkout (Model)
+
+
+class TooLong(BaseException):
+    """A damaged copy took more than LIMIT seconds; no Exception, so that no code of the model catches it."""
+
+
+def too_long(*_):
+    raise TooLong
+
+
+def failure(e):
+    """An error of the model itself: its kind, the function it came from and its text. A frame without a name of its
+    own, such as that of a lambda or a comprehension, is skipped for the one that called it, since PyPy 3.11 has more
+    of them than CPython. How deep a recursion went before it ended is chance, so there the function is left out."""
+    if isinstance(e, RecursionError):
+        return f'RecursionError: {e}'
+    names = [frame.name for frame in traceback.extract_tb(e.__traceback__) if not frame.name.startswith('<')]
+    return f'{type(e).__name__} in {names[-1]}: {e}'
 
 
 class Model:
@@ -68,36 +102,49 @@ class Model:
 
     def judge(self, source, text, ticks, size):
         """What the model says to one program, as the driver of its source or spec.py verdicts asks it: an example
-        with the size it names or, without one, with (); a program of a driver with none (RASTER-17)."""
-        size = tuple(size) if size else None
+        with the size it names or, without one, with (); a program of a driver with none (RASTER-17). A damaged copy
+        is asked as the program it was made from, a kept program as an example."""
+        if source == 'damaged' and hasattr(signal, 'SIGALRM'):         # Windows has none and waits
+            signal.signal(signal.SIGALRM, too_long)
+            signal.alarm(LIMIT)
+        try:
+            return self.judge_small(text) if source == 'small' else self.judge_block(text, ticks, size)
+        except TooLong:
+            return ['left out', f'more than {LIMIT} seconds']
+        except Exception as e:                         # noqa: BLE001 (the model failed; the comparison says so)
+            if source == 'damaged' and isinstance(e, MemoryError):
+                return ['left out', 'more memory than there is']
+            return ['crash', failure(e)]
+        finally:
+            if source == 'damaged' and hasattr(signal, 'SIGALRM'):
+                signal.alarm(0)
+
+    def judge_block(self, text, ticks, size):
+        example, size = size is not None, tuple(size) if size else None
         ns, found = self.ns, []
         try:
-            if source == 'small':
-                return self.judge_small(text)
             program = self.block(text)
             sized = self.spec.sized
             # an example names its size or gives (); the corpus driver gives none, as every driver (RASTER-17)
-            given = sized(ns['check_text'], size) if source == 'examples' else ()
+            given = sized(ns['check_text'], size) if example else ()
             findings, undetermined = ns['check_text'](program, *given)
             found = [[f.code, f.line] for f in findings]
             if any(ns['is_error'](f) for f in findings):
                 return ['error', found]
             if undetermined:
                 return ['open', undetermined[0].split(':')[0], found]
-            if source == 'korpus':                     # as korpus.py runs a file: values only
+            if not example:                            # as korpus.py runs a file: values only
                 seen = [(v, []) for v in ns['run_program'](ns['read'](program), ticks)]
             else:                                      # as spec.py verdicts runs an example
                 session = ns.get('run_session')
                 seen = (session(program, ticks, *sized(session, size)) if session else
                         ns['run_ticks'](ns['read'](program), ticks, *sized(ns['run_ticks'], size)))
             out = ['values', found, [ns['show_value'](v) for v, _ in seen]]
-            if source == 'examples':
+            if example:
                 out.append([[ns['show_effect'](e) for e in effects] for _, effects in seen])
             return out
         except ns['Unspecified'] as stop:
             return ['open', stop.question, found]
-        except Exception as e:                         # noqa: BLE001 (the model failed; the comparison says so)
-            return ['crash', f'{type(e).__name__}: {e}']
 
     def judge_small(self, text):
         """A small program, as small.py checks and runs it: the plain text, four ticks, values only."""
@@ -119,9 +166,28 @@ class Model:
         except api.Unspecified as stop:
             return ['open', stop.question, found]
 
-    def cases(self, sources):
+    def cases(self, sources, seed=damage.SEED, rounds=damage.ROUNDS):
         """(source, case, program or None, ticks, size) for every program, in a fixed order; size as in a line."""
+        whole = []                                     # the programs damaged copies are made of
+        for case in self.whole_cases([*sources, 'examples', 'korpus'] if 'damaged' in sources else sources):
+            if case[0] in sources:
+                yield case
+            if case[0] in ('examples', 'korpus'):
+                whole.append(case)
+        if 'damaged' in sources:
+            seen = {(program or case, ticks, str(size)) for _, case, program, ticks, size in whole}
+            for _, case, program, ticks, size in whole:
+                for copy in damage.copies(program or case, seed, rounds):
+                    if (copy, ticks, str(size)) not in seen:
+                        seen.add((copy, ticks, str(size)))
+                        yield 'damaged', copy, None, ticks, size
+
+    def whole_cases(self, sources):
+        """The same for the programs that are written down or generated, all but the damaged copies."""
         spec, ns = self.spec, self.ns
+        if 'kept' in sources:
+            for line in KEPT.read_text(encoding='utf-8').strip().split('\n'):
+                yield 'kept', json.loads(line)[0], None, 4, []
         if 'examples' in sources:
             programs = {}
             for b in spec.examples_of(self.loaded):
@@ -154,12 +220,20 @@ def judge_share(share):
 
 
 def main(argv):
-    if len(argv) < 2 or not Path(argv[1]).is_dir() or any(a not in SOURCES for a in argv[2:]):
+    argv, drawn = argv[1:], {'--seed': str(damage.SEED), '--rounds': str(damage.ROUNDS), '--with': ''}
+    for option in drawn:
+        if option in argv[:-1]:
+            at = argv.index(option)
+            drawn[option] = argv[at + 1]
+            del argv[at:at + 2]
+    if (not argv or not Path(argv[0]).is_dir() or any(a not in SOURCES for a in argv[1:])
+            or not drawn['--rounds'].isdecimal()):
         print(__doc__, file=sys.stderr)
         return 2
-    checkout, sources = argv[1], argv[2:] or SOURCES
+    checkout, sources = argv[0], argv[1:] or SOURCES
     start(checkout)
-    cases = list(model.cases(sources))
+    cases = [case for case in model.cases(sources, drawn['--seed'], int(drawn['--rounds']))
+             if drawn['--with'] in (case[2] or case[1])]
     shares = [cases[k:k + SHARE] for k in range(0, len(cases), SHARE)]
     cores = len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count() or 1
     if cores > 1 and len(shares) > 1:

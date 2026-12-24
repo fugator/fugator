@@ -19,6 +19,13 @@ Der Satz aus E12, wörtlich ([[ADR-0058]], Z1.59); W03 ist der Fall des Warnungs
   (generate (rel 1.0) (fn [p] x)))
 ```
 
+Ebenso, wenn eine Kette sie anlegt ([[DEFOP-31]]):
+
+```fuga finding=W-KOSTEN-01@2
+(for-each [x [1.0 2.0]]
+  (|> (vox 2 1 1) (generate (fn [p] x)) (mean :else 0.0)))
+```
+
 `draw` legt ebenso eine Textur an ([[DRAW-22]], [[ADR-0094]]):
 
 ```fuga finding=W-KOSTEN-01@2 size=2x2
@@ -33,9 +40,9 @@ Ein Wert mit null Dimensionen je Element kostet keine Textur, auch wenn eine Tex
   (for-each [x [1.0 2.0]] (* m x)))
 ```
 
-Über einen Pool auf der GPU ist der Körper selbst ein GPU-Körper ([[GPU-05]]); dort gibt es die Warnung nicht. Was das Ergebnis eines solchen `for-each` ist, sagen die Typen:
+Über einen Pool auf der GPU ist der Körper selbst ein GPU-Körper ([[GPU-05]]); dort gibt es die Warnung nicht. Ein Raster im Körper ist dort `E-GPU-04` ([[GPU-83]]):
 
-```fuga clean open=raster-signatures size=2x1
+```fuga finding=E-GPU-04@2 size=2x1
 (for-each [x (append (pool Float :capacity 2) [1.0 2.0])]
   (* x (sum (generate (rel 1.0) (fn [p] 1.0)))))
 ```

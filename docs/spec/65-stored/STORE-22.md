@@ -11,11 +11,11 @@ source: "kern 4.2 Nr. 4"
 
 > `:resume true` an der Island: Start aus Snapshot und Journal; CPU-Zustand zugesichert, GPU-Zustand auf Wunsch; ein Snapshot schlägt `Stored`.
 
-Aus kern 4.2 Nr. 4 ([[ADR-0074]], Satz N22). Für das Modell legt [[STORE-23]] den Satz aus: Die Island rechnet weiter, als hätte sie nicht angehalten; Snapshot und Journal sind, wie ein Host das erreicht. Den GPU-Zustand kennt das Modell in einer Island außer `main` nicht (Kasten `island-rasters` in [[67-rasters]]), und `main` hat kein `:resume` ([[65-stored]]); was „auf Wunsch“ heißt, gehört deshalb zum Kasten `gpu-state` in [[69-swap]].
+Aus kern 4.2 Nr. 4 ([[ADR-0074]], Satz N22). Für das Modell legt [[STORE-23]] den Satz aus: Die Island rechnet weiter, als hätte sie nicht angehalten; Snapshot und Journal sind, wie ein Host das erreicht. Den GPU-Zustand kennt das Modell in einer Island außer `main` nicht (Kasten `island-rasters` in [[67-rasters]]), und `main` hat kein `:resume` ([[65-stored]]); was „auf Wunsch“ heißt, gehört deshalb zum Kasten `gpu-state` in [[69-swap]]. Eine Ausnahme von „CPU-Zustand zugesichert“ ist die Instanz eines nativen Operators ohne `:snapshot`; sie beginnt neu ([[NATIVE-46]]), und `check` sagt es vorher ([[NATIVE-47]]).
 
-Die Island aus Z4 mit `:resume true`: `heute` rechnet nach dem Neustart weiter, 4 und 5, obwohl `besucher` 2 hält; der Snapshot schlägt `Stored`. `(entered?)` ist nach dem Neustart nicht wieder wahr:
+Die Island aus Z4 mit `:resume true`: `heute` rechnet nach dem Neustart weiter, 4 und 5, obwohl `besucher` 2 hält; der Snapshot schlägt `Stored`. `(entered?)` ist nach dem Neustart nicht wieder wahr; `frisch` steht als 1 oder 0 in der Liste, wie in [[STORE-21]]:
 
-```fuga clean value=[0|false],[1|true],[2|false],[0|false],[4|false],[5|false]
+```fuga clean value=[0|0],[1|1],[2|0],[0|0],[4|0],[5|0]
 (Stored besucher :type Int :else 0)
 (defisland logik :tick 60 :resume true
   :out [(zahl Int :init 0) (frisch Bool :init false)]
@@ -24,7 +24,7 @@ Die Island aus Z4 mit `:resume true`: `heute` rechnet nach dem Neustart weiter, 
     (when (< t 3) (Save besucher heute))
     (send (entered?) -> frisch)
     (send heute -> zahl)))
-[(port logik zahl) (port logik frisch)]
+[(port logik zahl) (if (port logik frisch) 1 0)]
 ;; === restart 3
 ```
 

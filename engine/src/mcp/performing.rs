@@ -1,0 +1,263 @@
+//! The program that plays beside the server, in a thread of its own.
+
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+
+use super::request::Given;
+use super::{in_brief, named};
+use crate::Size;
+use crate::command::{Changed, Keep, Opened, Performance, Told, computes, perform};
+use crate::files::{Record, as_recorded};
+use crate::json::Json;
+use crate::picture::Picture;
+use crate::project::Project;
+
+/// What has been told of it, as far as someone may still ask for it.
+#[derive(Debug, Default)]
+struct Known {
+    findings: Option<Told>,
+    /// What became of the lines, in their order, until the call that sent them has it.
+    judged: Vec<Told>,
+    /// What became of another version, until the call that sent it has it.
+    changed: Option<Told>,
+    tick: Option<Told>,
+    /// The picture of that tick.
+    picture: Option<Picture>,
+    /// What the engine lacks to go on.
+    stops: Option<Told>,
+    /// The performance has ended, and with a problem if there was one.
+    ended: Option<Result<(), String>>,
+    /// Someone wants it to end.
+    is_to_end: bool,
+}
+
+#[derive(Debug, Default)]
+struct Shared {
+    known: Mutex<Known>,
+    changed: Condvar,
+}
+
+impl Shared {
+    fn known(&self) -> MutexGuard<'_, Known> {
+        // Nothing here is half done where a thread panics.
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn change(&self, change: impl FnOnce(&mut Known)) {
+        change(&mut self.known());
+        self.changed.notify_all();
+    }
+
+    /// Waits until this holds, or until the performance has ended.
+    fn wait(&self, holds: impl Fn(&Known) -> bool) -> MutexGuard<'_, Known> {
+        let goes_on = |known: &mut Known| known.ended.is_none() && !holds(known);
+        let known = self.changed.wait_while(self.known(), goes_on);
+        known.unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Ends with what is told of it: also where the engine panics, nobody waits for ever.
+struct Ending(Arc<Shared>);
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.0.change(|known| {
+            let broken =
+                || Err("the engine broke down, which is a fault of the engine".to_string());
+            known.ended.get_or_insert_with(broken);
+        });
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Performing {
+    lines: Sender<Result<String, String>>,
+    changes: Sender<Changed>,
+    /// Where the recording goes.
+    record: Option<PathBuf>,
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Performing {
+    pub(super) fn begin(
+        project: Project,
+        size: Size,
+        mut device: Option<Opened>,
+        mut record: Option<Record>,
+    ) -> Performing {
+        let (send, lines) = channel();
+        let (changes, changed) = channel();
+        let recorded = record.as_ref().map(|record| record.to().to_path_buf());
+        let shared = Arc::new(Shared::default());
+        let ending = Ending(Arc::clone(&shared));
+        let thread = std::thread::spawn(move || {
+            let shared = &ending.0;
+            let performance = Performance {
+                size,
+                ticks: None,
+                lines: &lines,
+                changes: Some(&changed),
+            };
+            // It is there before its tick is told.
+            let next = Cell::new(None);
+            let mut keep = |_, picture| {
+                next.set(Some(picture));
+                Ok(None)
+            };
+            let mut hear = |of: Told| {
+                if let Some(record) = &mut record {
+                    record.hear(&of)?;
+                }
+                let mut is_to_end = false;
+                shared.change(|known| {
+                    is_to_end = known.is_to_end;
+                    match of {
+                        Told::Findings(_) => known.findings = Some(of),
+                        Told::Took { .. } | Told::Refused { .. } => known.judged.push(of),
+                        Told::Swapped { .. } | Told::Kept { .. } => known.changed = Some(of),
+                        Told::Tick { .. } => {
+                            known.tick = Some(of);
+                            known.picture = next.take();
+                        }
+                        Told::Stops(_) => known.stops = Some(of),
+                    }
+                });
+                match is_to_end {
+                    true => Err(String::new()),
+                    false => Ok(()),
+                }
+            };
+            let device = computes(&mut device);
+            let keep = Some(&mut keep as Keep<'_>);
+            let ended = perform(&project, &performance, device, in_brief, keep, &mut hear);
+            shared.change(|known| {
+                let ended = if known.is_to_end { Ok(()) } else { ended };
+                known.ended = Some(ended);
+            });
+        });
+        Performing {
+            lines: send,
+            changes,
+            record: recorded,
+            shared,
+            thread: Some(thread),
+        }
+    }
+
+    /// The file into which the program is recorded.
+    pub(super) fn record(&self) -> Option<&Path> {
+        self.record.as_deref()
+    }
+
+    pub(super) fn goes_on(&self) -> bool {
+        self.shared.known().ended.is_none()
+    }
+
+    /// What the checker says, and whether the program plays.
+    pub(super) fn begun(&self) -> Given {
+        let known = self.shared.wait(|known| known.tick.is_some());
+        let findings = known.findings.as_ref().map(Told::entries);
+        known.given(findings.unwrap_or_default())
+    }
+
+    /// What became of these lines.
+    pub(super) fn sent(&self, lines: Vec<String>) -> Result<Given, String> {
+        let count = lines.len();
+        for line in lines {
+            // Where nobody takes it any more, the answer says so.
+            let _ = self.lines.send(Ok(line));
+        }
+        let mut known = self.shared.wait(|known| known.judged.len() >= count);
+        let judged = std::mem::take(&mut known.judged);
+        let judged = Json::list(&judged, Told::json);
+        Ok(known.given(vec![("lines", judged)]))
+    }
+
+    /// What became of another version of the program.
+    pub(super) fn swapped(&self, project: Project, confirm: bool) -> Result<Given, String> {
+        if self.record.is_some() {
+            as_recorded(&project)?;
+        }
+        let project = Ok(project);
+        let _ = self.changes.send(Changed::Version { project, confirm });
+        let mut known = self.shared.wait(|known| known.changed.is_some());
+        let changed = known.changed.take();
+        let entries = changed.as_ref().map(Told::entries);
+        Ok(known.given(entries.unwrap_or_default()))
+    }
+
+    /// Its last tick, with the picture.
+    pub(super) fn looked_at(&self) -> Given {
+        let known = self.shared.known();
+        let mut entries = known.tick.as_ref().map(Told::entries).unwrap_or_default();
+        let mut pictures = Vec::new();
+        let picture = known.picture.as_ref();
+        entries.extend(picture.map(|of| ("picture", Json::Text(named(&mut pictures, of)))));
+        let given = known.given(entries);
+        Given { pictures, ..given }
+    }
+
+    pub(super) fn stop(&mut self) {
+        self.shared.change(|known| known.is_to_end = true);
+        drop(self.shared.wait(|_| false));
+        if let Some(thread) = self.thread.take() {
+            // A panic of it has been told already.
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The server ends with its input, and the program with the server.
+impl Drop for Performing {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Known {
+    /// The data of an answer, and behind it whether the program goes on, or why not.
+    fn given(&self, mut entries: Vec<(&'static str, Json)>) -> Given {
+        entries.push(("plays", Json::Bool(self.ended.is_none())));
+        entries.extend(self.stops.iter().flat_map(Told::entries));
+        if let Some(Err(problem)) = &self.ended {
+            entries.push(("problem", problem.as_str().into()));
+        }
+        Given {
+            data: Json::object(entries),
+            pictures: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arc, Ending, Performing, Project, Shared, Size};
+    use crate::project::File;
+
+    #[test]
+    fn it_ends_with_whoever_has_it() {
+        let file = File {
+            name: String::new(),
+            text: "1".to_string(),
+        };
+        let project = Project::new(file, Vec::new()).unwrap();
+        let performing = Performing::begin(project, Size::Unknown, None, None);
+        performing.begun();
+        assert!(performing.goes_on());
+        let shared = Arc::clone(&performing.shared);
+        drop(performing);
+        assert_eq!(shared.known().ended, Some(Ok(())));
+    }
+
+    #[test]
+    fn nobody_waits_for_a_performance_that_broke_down() {
+        let shared = Arc::new(Shared::default());
+        drop(Ending(Arc::clone(&shared)));
+        let known = shared.wait(|known| known.tick.is_some());
+        assert!(known.ended.as_ref().unwrap().is_err());
+    }
+}

@@ -59,6 +59,13 @@ Eine Meldung, die von einem Rückblick über einem Ausdruck ohne Namen spricht, 
 ['prev über einem Ausdruck ohne Namen', 'readback']
 ```
 
+Ein `prev` ohne Startwert bleibt Zustand. Dass ein `fn` keinen eigenen haben darf ([[FN-12]]), ist ein zweiter Fehler und bleibt nach der Reparatur des ersten:
+
+```fuga finding=E-ZUSTAND-02@1,E-REIN-01@1
+(let [f (fn [x] (prev x))]
+  (f 1))
+```
+
 ## Modell
 
 Der Prüfer schreibt zu jedem `prev` auf, worauf es zurückblickt, mit welchem Startwert und wo es steht. Ebenso schreibt er ein `readback` auf, mit seinem Kopf ([[GPU-54]]); ohne Startwert ist es nicht `E-ZUSTAND-02`, sondern `E-GPU-13` ([[GPU-49]]).
@@ -68,6 +75,7 @@ Der Prüfer schreibt zu jedem `prev` auf, worauf es zurückblickt, mit welchem S
 class PrevNote:
     line: int
     place: tuple
+    of: object            # the expression prev looks back at
     target: object        # the Use if prev looks back at a name, else None
     start: object         # the start expression as written, or None
     unclear: bool         # at _ or a field path with no name before its first point: whether that is a name is open
@@ -79,10 +87,10 @@ def scan_prev(node, scope, owner, facts):
     items = node.items
     if len(items) < 2:
         facts.malformed.append((node.line, 'prev ohne Ausdruck'))
-        return
-    if len(items) > 3:
-        leave_open(facts, 'rewrites', f'prev mit Optionen in Zeile {node.line}')
-        return
+        return apart(node, (), scope, owner, facts)
+    wrong = len(items) != 3 and reset_reader(node) is None                            # a :reset written right the reader writes out (PREV-15)
+    if wrong and len(items) > 3:
+        facts.malformed.append((node.line, 'hinter dem Startwert eines prev steht nur :reset mit einer Bedingung oder :resize'))      # PREV-16
     target, unclear = None, False
     if is_name(items[1]) or begins_with_name(items[1]):  # as a bare name or a field path (LET-03, LET-07)
         target = resolve(items[1], scope, owner, True)
@@ -90,9 +98,11 @@ def scan_prev(node, scope, owner, facts):
     else:
         scan(items[1], scope, owner, facts)
         unclear = is_blank(items[1]) or is_field_path(items[1])
-    facts.note('prevs', PrevNote(node.line, node.path, target, items[2] if len(items) == 3 else None, unclear))
-    for start in items[2:]:
-        scan(start, scope, owner, facts)
+    facts.note('prevs', PrevNote(node.line, node.path, items[1], target, items[2] if len(items) > 2 else None, unclear))
+    for item in items[2:]:
+        scan(item, scope, owner, facts)
+    if wrong:                                            # E-ZUSTAND-02 (PREV-01) or PREV-16; it is like a hole (FIND-12), but what stands in it is read
+        facts.notes.setdefault('apart', {})[node.path] = items[1:]
 
 
 def unnamed(p):

@@ -26,6 +26,14 @@ Ein Record und ein Enum desselben Namens:
 (defenum P (A) (B))
 ```
 
+Welches der beiden Enums gemeint ist, zeigt erst die Reparatur. Ein Fall, den nur das zweite hat, gilt deshalb wie ein Loch ([[TYPE-33]]), und es bleibt bei dem einen Befund:
+
+```fuga finding=E-NAME-02@2
+(defenum Ampel (Rot))
+(defenum Ampel (Gruen))
+(let [a (Gruen)] a)
+```
+
 Zwei Fälle desselben Namens in einem Enum:
 
 ```fuga finding=E-NAME-02@1
@@ -62,7 +70,7 @@ Ein eigenes Interface, das wie eines der Interfaces heißt, die K5 der Bibliothe
 ## Modell
 
 ```python
-LIBRARY_NAMES = list(KNOWN + TYPE_HEADS + ('Option', 'Result', 'Some', 'None', 'Ok', 'Err',     # names decided text gives the library
+LIBRARY_NAMES = list(KNOWN + TYPE_HEADS + RASTERS + ('Pool', 'Retained', 'Option', 'Result', 'Some', 'None', 'Ok', 'Err',     # names decided text gives the library
                                           'Lerp', 'Eq', 'Hash', 'Ord'))                           # the interfaces K5 names (IFACE-07); chapter 73 adds
 
 
@@ -71,8 +79,8 @@ def type_named_twice(facts):
     """Two records, enums or interfaces of one name, and two cases of one name in one enum, are E-NAME-02 (N17); a case
     named like a case of another enum or like a type, and a name of the language, are chapter 70's (ADR-0073)."""
     names = type_names_of(facts)
-    for k, (name, kind, enum) in enumerate(names):
-        before = [(kd, e) for n, kd, e in names[:k] if n.text == name.text]
+    for k, (name, kind, enum, line) in enumerate(names):
+        before = [(kd, e) for n, kd, e, _ in names[:k] if n.text == name.text]
         if any(kd != 'case' and kind != 'case' or kd == kind == 'case' and e == enum for kd, e in before):
-            yield Finding('E-NAME-02', name.line, f'{name.text} ist schon definiert')
+            yield Finding('E-NAME-02', line, f'{name.text} ist schon definiert')
 ```

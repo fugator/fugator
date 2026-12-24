@@ -78,7 +78,7 @@ Auf oberster Ebene aufgerufen verlangt niemand Reinheit, und das Modell rechnet:
 (neu)
 ```
 
-Nativen Zustand kennt das Modell nicht (Kasten `library` in [[20-expressions]]); das Beispiel dazu steht in [[PURE-01]].
+Nativen Zustand haben `delay` ([[NATIVE-01]]) und ein `defnative` mit `:state :opaque` ([[NATIVE-40]]); Beispiele dazu stehen in [[89-native]] und in [[PURE-01]].
 
 ## Modell
 
@@ -111,7 +111,7 @@ def way_to_cell(defop, facts, seen=()):
     name, cells = defop.items[1].text, own_cells(defop, facts)
     if cells:
         return f'{name}: {cells[0][1]} in Zeile {cells[0][0]}'
-    for call, callee in operator_calls(facts):
+    for call, callee in calls_and_names(facts):
         if lies_in(call.path, defop.path):
             rest = way_to_cell(callee, facts, seen + (id(defop),))
             if rest is not None:
@@ -120,7 +120,7 @@ def way_to_cell(defop, facts, seen=()):
 
 
 def derive(facts):
-    return [(call, way_to_cell(callee, facts), reads_at_call(callee, facts)) for call, callee in operator_calls(facts)]
+    return [(call, way_to_cell(callee, facts), reads_at_call(callee, facts)) for call, callee in calls_and_names(facts)]
 
 
 DERIVED.append(derive)

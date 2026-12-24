@@ -5,13 +5,14 @@ title: "Den Ausgang eines Geräts lesen"
 status: decided
 decisions:
   - "[[ADR-0090]]"
+  - "[[ADR-0124]]"
 diagnostic: E-PORT-03
 ---
 # SRC-02 Den Ausgang eines Geräts lesen
 
 > Ein Eingang `(n Typ :from g)` liest den Ausgang `n` des Geräts `g`, und `(port g n)` liest ihn ebenso; hat `g` keinen, meldet der Prüfer `E-PORT-03`.
 
-Aus F1, Antwort A ([[ADR-0090]], Karte K1), als Satz N2: wie [[PORT-18]] und [[PORT-19]] es für eine Island sagen. Gelesen wird ein Gerät wie eine Island, mit `:latest` oder als Events, je nach dem Typ seines Ausgangs ([[PORT-17]]); `input_source` und `output_of` in [[61-ports]] finden den Ausgang bei den Köpfen ([[72-sources]]).
+Aus F1, Antwort A ([[ADR-0090]], Karte K1), als Satz N2: wie [[PORT-18]] und [[PORT-19]] es für eine Island sagen. Gelesen wird ein Gerät wie eine Island, mit `:latest` oder als Events, je nach dem Typ seines Ausgangs ([[PORT-17]]); `input_source` und `output_of` in [[61-ports]] finden den Ausgang bei den Köpfen ([[72-sources]]). Für die Arten in [[86-devices]] gilt der Satz ebenso (Z1 in [[ADR-0124]]).
 
 Ein Eingang liest den Ausgang `pen`; ohne Drehbuch kommt nichts an:
 
@@ -43,7 +44,7 @@ Ein Eingang liest den Ausgang `pen`; ohne Drehbuch kommt nichts an:
 @rule('SRC-02')
 def no_device_output(facts):
     heads = island_heads(facts.top)
-    devices = {d.items[1].text for d in facts.notes.get('devices', [])} - set(heads)
+    devices = {d.items[1].text for d in facts.notes.get('devices', []) if not unfinished(d)} - set(heads)
     for node in facts.notes.get('port-reads', []):
         (q, n), pairs = read_parts(node, 2)
         if q.text in devices and output_of(heads, q.text, n.text) is None:

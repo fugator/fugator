@@ -46,20 +46,23 @@ def resumed_first(before, after, names):
 
 
 RESUMED.append(resumed_first)
+
+
+def counted_on(s, new):
+    """A swap begins no run: an island counts its ticks on, also at another rate; one that is gone does not come back,
+    and a later one of its name begins at 0 (RAND-03, SWAP-03)."""
+    starts = new.islands.starts = s.islands.starts
+    for name, first in list(starts):
+        if name in new.done:
+            starts[(name, first)] += new.done[name] - s.done[name]
+        else:
+            del starts[(name, first)]
+
+
+SWAPPED.append(counted_on)
 ```
 
-Wie [[TICK-01]] einen Tick rechnet, sieht das Programm nur über seine Definitionen; die Aufrufstelle und die Nummer eines Falls ([[RAND-05]]) brauchen das ganze Programm. Jeder Tick legt es deshalb unter einen Namen, den kein Wort tragen kann ([[READ-01]]).
-
-```python
-PROGRAM = '{program}'         # no word carries a curly bracket (READ-01)
-
-
-def keep_program(trees, env):
-    env.values[PROGRAM] = trees
-
-
-DEFINED.append(keep_program)
-```
+Die Aufrufstelle und die Nummer eines Falls ([[RAND-05]]) brauchen das ganze Programm; jeder Tick legt es unter `PROGRAM` ab ([[53-purity]]).
 
 ## `Id`
 
@@ -81,6 +84,8 @@ library_calls('event-id', 'new-id', 'id-of')
 ```
 
 ![[ID-01]]
+
+![[ID-08]]
 
 ![[NR-13]]
 
@@ -108,6 +113,31 @@ MASK = 2**WORD - 1
 
 ![[RAND-06]]
 
+`hash`, `hash-float`, `random`, `random2` und `random3` rechnen über einem Raster Texel für Texel ([[LIB-59]]), im GPU-Körper und auf oberster Ebene. Ob `id-of` und `new-id` einen Wert auf der GPU nehmen, sagt kein Text; dort hält das Modell an ([[NR-13]]):
+
+```fuga clean value=2x1x1[56370892;56370892]
+(let [q (generate (vox 2 1 1) (fn [p] 0.75))]
+  (generate (vox 2 1 1) (fn [p] (hash (texel q (ivec3 p.px.x 0 0))))))
+```
+
+```fuga clean value=gpu[0.24448341131210327] size=2x1
+(random (sample (generate (rel 1.0) (fn [p] p.uv.x)) (vec2 0.5 0.5)))
+```
+
+```fuga clean open=library
+(id-of (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
+```fuga clean open=library
+(new-id (sample (generate (vox 2 1 1) (fn [p] 0.5)) (vec3 0.5 0.5 0.5)))
+```
+
+Der Parameter `p` im Delegate von `generate` hat keine Wörter:
+
+```fuga finding=E-TYP-09@1 size=2x1
+(generate (rel 1.0) (fn [p] (hash-float p)))
+```
+
 ## Zufall
 
 ```python
@@ -118,6 +148,8 @@ library_calls('random', 'random2', 'random3')
 ![[RAND-01]]
 
 ![[RAND-02]]
+
+![[RAND-09]]
 
 ![[RAND-03]]
 
@@ -151,6 +183,13 @@ Liest der `fn` auch `(entered?)`, steht an einem Aufruf in einem anderen Kontext
   (if (if true (g) false) (f) 0.0))
 ```
 
+Stehen zwei Aufrufe in einer Zeile, bekommt jeder den seinen:
+
+```fuga finding=W-HINWEIS-03@2,W-HINWEIS-03@2
+(let [f (fn [] (if (entered?) (random 1) 0.0))]
+  (+ (f) (if true (f) 0.0)))
+```
+
 ```python
 def site_where_it_stands(part, facts, pure, seen=()):
     """The way to a random or new-id that this fn or defop reads where it stands, as a text; None if it reads none.
@@ -170,12 +209,11 @@ def site_where_it_stands(part, facts, pure, seen=()):
 def hint_for_sites(facts):
     fns = facts.notes.get('fns', [])
     pure = {id(call) for call, cell, read in derived(facts) if cell is None} if fns else set()
-    other = [f for code in ('FN-17', 'FN-19') for f in RULES[code](facts)]     # where a hint stands already
+    elsewhere = (lambda part: bit_it_reads(part, facts), contexts_between), (lambda part: time_where_it_stands(part, facts, pure), bodies_between)
+    there = {call for way in elsewhere for call, *_ in hints_at_calls(facts, *way)}     # where a hint stands already (FN-17, FN-19)
     for fn, owner in fns:
         what = site_where_it_stands(fn, facts, pure)
-        if owner is None or what is None:
-            continue
-        for call, head in facts.notes.get('calls', []):
-            if head.binding is owner and not any(f.line == call.line and f.text.startswith(f'der fn aus Zeile {fn.line} ') for f in other):
+        for call in calls_through(fn.path, facts) if what is not None else ():
+            if call.path not in there:
                 yield hint(call, fn, what)
 ```

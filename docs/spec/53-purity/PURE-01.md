@@ -5,7 +5,7 @@ title: "Was eine Zelle anlegt"
 status: decided
 decisions:
   - "[[ADR-0042]]"
-implementation: "im `fn` [[FN-02]], im Startwert [[PREV-06]], [[EVERY-03]] und [[ENTER-09]], im Körper eines Operators [[DEFOP-19]], im Körper eines `for-each` `has_state` in [[64-collections]]; nativen Zustand kennt das Modell nicht (Kasten `library` in [[20-expressions]])"
+implementation: "im `fn` [[FN-02]], im Startwert [[PREV-06]], [[EVERY-03]] und [[ENTER-09]], im Körper eines Operators [[DEFOP-19]], im Körper eines `for-each` `has_state` in [[64-collections]], nativer Zustand über `CELLS` in [[89-native]]"
 ---
 # PURE-01 Was eine Zelle anlegt
 
@@ -35,7 +35,7 @@ In der Bedingung eines `if` steht `(entered?)` in keinem eigenen Zweig (kern 4.4
   (f))
 ```
 
-Ebenso ein `for-each` mit Zustand im Körper und nativer Zustand: [[FN-13]] verlangt E-REIN-01 am Aufruf in Zeile 2 und in Zeile 4. Der `for-each` läuft hier über eine Liste im Operator; über einen Parameter hielte das Modell dazu an, weil es die Länge der Sammlung dort nicht kennt ([[NR-54]]):
+Ebenso ein `for-each` mit Zustand im Körper und nativer Zustand: [[FN-13]] verlangt E-REIN-01 am Aufruf in Zeile 2 und in Zeile 4. Der `for-each` läuft hier über eine Liste im Operator; über einen Parameter käme dazu `W-ZUSTAND-02`, weil die Länge der Sammlung dort nicht feststeht ([[COLL-68]]):
 
 ```fuga finding=E-REIN-01@2
 (defop verzoegere [] -> (List Int) (for-each [x [1 2]] (prev x 0)))
@@ -43,9 +43,9 @@ Ebenso ein `for-each` mit Zustand im Körper und nativer Zustand: [[FN-13]] verl
   (f))
 ```
 
-`defnative` steht hier in der Schreibweise aus `23-auswege`, die noch nicht entschieden ist (NJ). Das Modell kennt es nicht (Kasten `library` in [[20-expressions]]):
+Nativen Zustand sagt ein `defnative` mit `:state :opaque` an ([[NATIVE-26]]):
 
-```fuga open=library
+```fuga finding=E-REIN-01@4 open=native-code
 (defnative zaehle-nativ [] -> Int
   :crate "zaehler" :symbol "Zaehler"
   :state :opaque)

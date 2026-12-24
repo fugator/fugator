@@ -84,7 +84,7 @@ def entries(head, side):
     return found
 ```
 
-Den Körper liest der Prüfer mit den Eingängen als innerster Ebene, alle von Anfang an mit Wert: Ein Eingang steht im Körper für das, was er liest ([[PORT-20]]). Um den Körper liegt die oberste Ebene wie um jede ihrer Formen; einen `let` von außen gibt es nicht, denn eine Island steht nur auf oberster Ebene ([[ISLAND-17]]). Ein `:init` im Kopf liest der Prüfer auf oberster Ebene; was es lesen darf, sagt [[PORT-22]].
+Den Körper liest der Prüfer mit den Eingängen als innerster Ebene, alle von Anfang an mit Wert: Ein Eingang steht im Körper für das, was er liest ([[PORT-20]]). Um den Körper liegt die oberste Ebene wie um jede ihrer Formen; einen `let` von außen gibt es nicht, denn eine Island steht nur auf oberster Ebene ([[ISLAND-17]]). Ein `:init` im Kopf und das `:size` liest der Prüfer auf oberster Ebene; was ein `:init` lesen darf, sagt [[PORT-22]].
 
 ```python
 @dataclass
@@ -94,17 +94,33 @@ class Inputs(Frame):
 
 class Heads(dict):
     """The heads of the islands by name; main has none, its outputs stand under main (PORT-32). Show and the devices
-    have outputs too, by (source, port) under outside, and each trigger its one output under triggers (72-sources)."""
+    have outputs too, by (source, port) under outside, and each trigger its one output under triggers (72-sources).
+    The devices of the program stand by name under devices, and what it gives something to beside the outputs of its
+    islands under sinks (61-ports)."""
     main = {}
     outside = {}
     triggers = {}
+    devices = {}
+    sinks = {}
+
+    def copy(self):
+        return self                                      # a round of the types (notes_copy in 54-types) changes nothing in them
 
 
 HEAD_PARTS = []           # functions(trees, heads): what a later chapter adds to the heads (61-ports: the outputs of main)
+HEAD_FAULTS = []          # functions(head, heads) -> True where a later chapter finds a fault in the head, which its rule reports (chapters 61, 65)
 
 
 def island_heads(trees):
-    """The heads of the islands written on the top level, by name; of two with the same name the first (ISLAND-16)."""
+    """The heads of the islands written on the top level, by name; of two with the same name the first (ISLAND-16). An
+    island whose head has a fault is not among them: what one reads from it is like a hole (FIND-12)."""
+    heads = read_heads(trees)
+    for name in [name for name, head in heads.items() if any(wrong(head, heads) for wrong in HEAD_FAULTS)]:
+        del heads[name]
+    return heads
+
+
+def read_heads(trees):
     heads = Heads()
     for tree in trees:
         if is_call(tree) and tree.items[0].text == 'defisland':
@@ -117,22 +133,29 @@ def island_heads(trees):
 
 
 def written_islands(trees):
-    """The names of the islands written on the top level, also of those not written as one."""
-    return [t.items[1].text for t in trees if is_call(t) and t.items[0].text == 'defisland' and len(t.items) > 1 and is_name(t.items[1])]
+    """The names of the islands of the program, also of those not written as one (FIND-11)."""
+    return [node.items[1].text for node in definitions(trees, 'defisland')]
+
+
 
 
 @scanner('defisland')
 def scan_defisland(node, scope, owner, facts):
+    if len(node.items) > 1 and is_name(node.items[1]):
+        facts.note('island-names', node)
     if len(node.path) > 1:
         facts.note('nested-islands', node)
-        return
+        return apart(node, (), scope, owner, facts)
     head = island_head(node)
     fault = 'defisland ist nicht als (defisland name :tick … körper) geschrieben' if head is None else head_fault(head)
     if fault is None and None in (entries(head, ':in'), entries(head, ':out')):
         fault = f'ein Eintrag unter :in oder :out der Island {head.name.text} ist nicht als (name Typ angaben…) geschrieben'
     if fault is not None:
         facts.malformed.append((node.line, fault))
-        return
+        return apart(node, (), scope, owner, facts)
+    if any(wrong(head, read_heads(facts.top)) for wrong in HEAD_FAULTS):
+        facts.note('faulty-heads', (node, head))
+        return apart(node, (), scope, owner, facts)
     facts.note('islands', node)
     words_elsewhere(head, facts)
     replicate_elsewhere(head, facts)
@@ -143,6 +166,8 @@ def scan_defisland(node, scope, owner, facts):
     for entry in entries(head, ':in') + entries(head, ':out'):
         if entry.get(':init') is not None:
             scan(entry.get(':init'), scope, None, facts)
+    if head.get(':size') is not None:
+        scan(head.get(':size'), scope, None, facts)
     inputs = entries(head, ':in')
     frame = Inputs([Binding(e.name.text, e.name.line, node.path, i) for i, e in enumerate(inputs)], len(inputs), head)
     facts.bindings.extend(frame.bindings)
@@ -164,6 +189,14 @@ def scan_defisland(node, scope, owner, facts):
 ![[ISLAND-18]]
 
 ![[ISLAND-19]]
+
+Logik mit Zustand über Nachrichten von außen steht auf oberster Ebene einer Island auf dem Raster (kern 7 Nr. 11, W5 Regeln 4 und 5). Steht sie in einem Zweig oder in einer Island im Bildtakt, gibt `check` einen Hinweis; den Code dafür bringt [[61-ports]], das die Ports kennt.
+
+![[ISLAND-37]]
+
+![[ISLAND-38]]
+
+![[ISLAND-39]]
 
 ## Der Takt
 
@@ -230,6 +263,10 @@ class Clock:
 
 ![[ISLAND-28]]
 
+![[ISLAND-40]]
+
+![[ISLAND-41]]
+
 ![[ISLAND-31]]
 
 ![[ISLAND-30]]
@@ -237,20 +274,20 @@ class Clock:
 `tick-dt`, `tick-rate` und `now` kennt das Modell; die Werte von `tick-dt` und `now` geben [[TIME-04]] und [[TIME-03]] in [[74-time]]. Was ein `fn` liest, liest er dort, wo er steht, nicht dort, wo er aufgerufen wird (kern 3 Nr. 4); das hält das Modell ein, denn `tick-dt` hängt am Ort ([[EVERY-07]]), und der Körper eines `fn` liest dort, wo er steht ([[FN-03]]), auch wo er an einem anderen Ort gerechnet wird ([[INCR-20]]).
 
 ```python
-TIME = ('tick-dt', 'now')
+TIME = ('tick-dt', 'now', 'wall-clock')
 
 
 def time_values(facts):
-    """Where the model stops: a prev over tick-rate, tick-dt or now."""
+    """Where the model stops: a prev over tick-rate or a name of TIME."""
     for p in facts.notes.get('prevs', []):
-        if p.target is not None and p.target.binding is None and p.target.name in ('tick-rate', 'tick-dt', 'now'):
+        if p.target is not None and p.target.binding is None and p.target.name in ('tick-rate', *TIME):
             leave_open(facts, 'time-values', f'prev über {p.target.name} in Zeile {p.line}')
 
 
 AFTER.append(time_values)
 ```
 
-Wo `tick-rate`, `tick-dt` und `now` definiert sind, kennt das Modell nicht: Dort liegt die Zelle eines `prev` über dem Namen ([[PREV-02]], [[ADR-0067]]). An einem `prev` über einem dieser Namen hält das Modell deshalb an, auch im Körper eines Operators:
+Wo `tick-rate`, `tick-dt`, `now` und `wall-clock` definiert sind, kennt das Modell nicht: Dort liegt die Zelle eines `prev` über dem Namen ([[PREV-02]], [[ADR-0067]]). An einem `prev` über einem dieser Namen hält das Modell deshalb an, auch im Körper eines Operators:
 
 ```fuga clean open=time-values
 (let [t (+ (prev t 0) 1)]
@@ -262,6 +299,10 @@ Wo `tick-rate`, `tick-dt` und `now` definiert sind, kennt das Modell nicht: Dort
 (vorher)
 ```
 
+```fuga clean open=time-values
+(prev wall-clock.time 00:00)
+```
+
 Bindet ein `let` den Namen, liegt die Zelle dort:
 
 ```fuga clean value=0.0,1.0,1.0
@@ -271,27 +312,31 @@ Bindet ein `let` den Namen, liegt die Zelle dort:
 
 ### Der Hinweis zu `tick-dt` und `tick-rate`
 
-Wird ein `fn` im Körper eines `every-when` aufgerufen, in dem er nicht steht, gibt `check` den Hinweis `W-HINWEIS-03`, wenn er `tick-dt` oder `tick-rate` liest ([[FN-17]], [[FN-19]]), am Aufruf ([[FN-21]]). Er liest es dort, wo er steht, wenn es in seinem Körper außerhalb der Körper eines `every-when` darin steht, auch in einem `fn` darin, oder wenn er dort einen reinen Operator aufruft, der es an seiner Aufrufstelle liest ([[FN-22]]); rein ist ein Operator ohne Zustand und ohne Wirkung ([[PURE-05]]). Wie [[FN-17]] und [[FN-22]] sieht der Hinweis dabei nur auf den Zustand ([[DEFOP-19]]): Wirkungen meldet das Modell noch nicht als unrein (Kasten `effect-purity` in [[62-effects]]). Ein Operator liest es an seiner Aufrufstelle, wenn es in seinem Körper ebenso steht (kern 3 Nr. 8). Den Hinweis zu `(entered?)` gibt [[FN-17]]; wo er an einem Aufruf schon steht, kommt kein zweiter. Wie dort entscheidet der Text ([[FN-26]]), und Aufrufe sind die des Namens, an den ein `let` den `fn` bindet.
+Wird ein `fn` im Körper eines `every-when` aufgerufen, in dem er nicht steht, gibt `check` den Hinweis `W-HINWEIS-03`, wenn er `tick-dt` oder `tick-rate` liest ([[FN-17]], [[FN-19]]), am Aufruf ([[FN-21]]). Er liest es dort, wo er steht, wenn es in seinem Körper außerhalb der Körper eines `every-when` darin steht, auch in einem `fn` darin, oder wenn er dort einen reinen Operator aufruft, der es an seiner Aufrufstelle liest ([[FN-22]]); rein ist ein Operator ohne Zustand und ohne Wirkung ([[PURE-05]]). Wie [[FN-17]] und [[FN-22]] sieht der Hinweis dabei nur auf den Zustand ([[DEFOP-19]]): Wirkungen meldet das Modell noch nicht als unrein (Kasten `effect-purity` in [[62-effects]]). Ein Operator liest es an seiner Aufrufstelle, wenn es in seinem Körper ebenso steht (kern 3 Nr. 8). Den Hinweis zu `(entered?)` gibt [[FN-17]]; wo er an einem Aufruf schon steht, kommt kein zweiter. Wie dort entscheidet der Text ([[FN-26]]), und Aufrufe sind die des Namens, an den ein `let` den `fn` bindet. Steht statt des `fn` der bloße Name eines Operators, gilt dasselbe ([[FN-16]]), und bekommt ein `defop` die Funktion als Argument, steht der Hinweis an dem Aufruf, der sie übergibt ([[FN-24]]).
 
 ```python
-def bodies_between(start, path, facts):
-    """The bodies of an every-when, or of an every that stands for one, the way from this expression down to the place goes into (FN-19)."""
+def bodies_between(start, node, facts):
+    """The bodies of an every-when, or of an every that stands for one, the way from this expression down to the node goes into (FN-19)."""
     here, found = start, []
-    for k in path[len(start.path):]:
+    for k in node.path[len(start.path):]:
         if is_call(here) and k >= 2 and (here.items[0].text == 'every-when' or any(n is here for n in facts.notes.get('everys', []))):
             found.append(here.items[k])
         here = here.items[k]
     return found
 
 
+def tick_names(facts):
+    return [u for u in facts.uses if u.binding is None and u.name in ('tick-dt', 'tick-rate')]
+
+
 def time_where_it_stands(part, facts, pure, seen=()):
     """The way to a tick-dt or tick-rate that this fn or defop reads where it stands, as a text; None if it reads none.
     pure holds the calls of an operator without state (DEFOP-19)."""
-    for u in facts.uses:
-        if u.binding is None and u.name in ('tick-dt', 'tick-rate') and lies_in(u.path, part.path) and not bodies_between(part, u.path, facts):
+    for u in tick_names(facts):
+        if lies_in(u.path, part.path) and not bodies_between(part, u, facts):
             return f'{u.name} in Zeile {u.line}'
     for call, callee in operator_calls(facts):
-        if lies_in(call.path, part.path) and not bodies_between(part, call.path, facts) and id(call) in pure and id(callee) not in seen:
+        if lies_in(call.path, part.path) and not bodies_between(part, call, facts) and id(call) in pure and id(callee) not in seen:
             rest = time_where_it_stands(callee, facts, pure, seen + (id(callee),))
             if rest is not None:
                 return f'{callee.items[1].text}, {rest}'
@@ -300,17 +345,15 @@ def time_where_it_stands(part, facts, pure, seen=()):
 
 @rule('FN-19')
 def hint_for_time(facts):
-    fns = facts.notes.get('fns', [])
-    pure = {id(call) for call, cell, read in derived(facts) if cell is None} if fns else set()
-    for fn, owner in fns:
-        what = time_where_it_stands(fn, facts, pure)
-        if owner is None or what is None:
-            continue
-        for call, head in facts.notes.get('calls', []):
-            start = facts.top[call.path[0]]
-            hinted = reads_where_it_stands(fn, facts) is not None and any(not lies_in(fn.path, k.path) for k in contexts_between(start, call, facts))
-            if head.binding is owner and not hinted and any(not lies_in(fn.path, b.path) for b in bodies_between(start, call.path, facts)):
-                yield hint(call, fn, what)
+    if not tick_names(facts):
+        return
+    pure = {id(call) for call, cell, read in derived(facts) if cell is None}
+    ways = (hints_at_calls, hints_at_names, hints_at_passing)     # FN-17, FN-16, FN-24: one hint for a call (FIND-06)
+    there = {call for hints in ways for call, *_ in hints(facts, lambda part: bit_it_reads(part, facts), contexts_between)}
+    for hints in ways:
+        for call, _, found in hints(facts, lambda part: time_where_it_stands(part, facts, pure), bodies_between):
+            if call not in there:
+                yield found
 ```
 
 `an` ist in jedem zweiten Tick wahr. Ruft `f` einen Operator auf, der `tick-rate` liest, liest der Operator dort, wo `f` steht, und der Hinweis steht am Aufruf `(f)` in Zeile 4 ([[FN-22]]):
@@ -478,4 +521,4 @@ Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:late
 > Eine Island im Bildtakt mit `:replicate :exact`: Ohne Bildschirm hat sie einen festen Takt ([[ISLAND-23]]), mit einem nicht. Was beim Rechnen ohne Echtzeit gilt, sagt die Gruppe NI.
 
 > [!missing] time-values
-> `:max-dt` mit einem anderen Wert als 100 ms (kern 7 Nr. 4), ein `prev` über `tick-rate`, `tick-dt` oder `now`, dessen Zelle dort liegt, wo der Name definiert ist, und der Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet ([[TIME-03]]).
+> Ein `prev` über `tick-rate`, `tick-dt` oder `now`, dessen Zelle dort liegt, wo der Name definiert ist, und der Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet ([[TIME-03]]).

@@ -24,6 +24,12 @@ Satz N50 zu P15 ([[ADR-0088]]).
 (take [1 2 3] 0)
 ```
 
+Ein Wert auf der GPU ist auf oberster Ebene kein Wert der CPU ([[GPU-82]]):
+
+```fuga finding=E-TYP-09@1
+(take [1 2 3] (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
+```
+
 ## Modell
 
 ```python

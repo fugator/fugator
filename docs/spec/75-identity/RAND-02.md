@@ -31,9 +31,9 @@ Zwei Namen sind zwei Aufrufstellen, und unter demselben Namen zählt die Nummer,
 [(2, '/main/x/case:A#0'), (2, '/main/x/case:B#0')]
 ```
 
-Darum gibt `(random 1)` unter `a` an zwei Stellen zwei Zahlen. Ob `check` dazu den Hinweis `W-KOSTEN-02` gibt, leitet das Modell nicht ab (Kasten `rates` in [[71-incremental]]); ohne den Prüfer gerechnet:
+Darum gibt `(random 1)` unter `a` an zwei Stellen zwei Zahlen. Die Liste ist nicht klein und hat die Rate „in jedem Tick“, und `check` gibt dazu den Hinweis `W-KOSTEN-02` ([[INCR-28]]); gerechnet:
 
-```fuga clean open=rates
+```fuga finding=W-KOSTEN-02@1
 (let [a [(random 1) (random 1)]] a)
 ```
 
@@ -69,7 +69,7 @@ Die Folge des Texts ist die des Ausdrucks, den ein `|>` ausschreibt ([[DEFOP-31]
 
 Ein Element eines `for-each` gehört nicht dazu (F7): Ohne Salz geben alle Elemente dieselbe Zahl, mit dem Index als Salz verschiedene.
 
-```fuga clean open=rates
+```fuga finding=W-KOSTEN-02@1
 (for-each [i (range 3)] (random))
 ```
 
@@ -118,15 +118,14 @@ Ein `when` ist der Dann-Zweig; seine Bedingung liegt davor ([[EFFECT-18]]):
 [(1, '/a#0'), (1, '/a/then#0')]
 ```
 
-In einer anderen Definition als einem `defop` oder einer Island kennt das Modell die Aufrufstelle nicht (Kasten `call-sites`). In der Methode einer `instance` ist `random` ein Fehler: Eine Methode ist umgebungsfrei ([[PURE-22]]), und `random` liest ([[RAND-07]]). Den Fehler `E-FREI-01` meldet der Prüfer dort nicht, so wenig wie an `port` in einer Methode, denn `not_free_of_environment` in [[59-interfaces]] sucht nur Zellen, `(entered?)` und Aufrufe von Operatoren; darum hält das Modell an `random` dort erst im Lauf an.
+In einer anderen Definition als einem `defop` oder einer Island kennt das Modell die Aufrufstelle nicht: N46 nennt „Island oder Definition“, aber nicht, wie eine andere Definition im Weg steht. In der Methode einer `instance` fragt kein Lauf danach, denn dort ist `random` der Fehler `E-FREI-01` ([[PURE-22]], [[RAND-07]]).
 
 > [!missing] call-sites
-> Die Aufrufstelle in einer Definition, die kein `defop` und keine Island ist: N46 nennt „Island oder Definition“, aber nicht, wie eine andere Definition im Weg steht. Das Modell hält dort an, auch in der Methode einer `instance`, wo [[PURE-22]] einen Fehler verlangt, den der Prüfer nicht meldet.
+> Die Aufrufstelle, wo ein Operator über seinen bloßen Namen läuft: Der Name steht für den `fn`, der den Operator dort aufruft ([[FN-05]]), aber N46 sagt nicht, ob er unter den Aufrufen derselben Art mitzählt. Das Modell hält an, wenn in einem solchen Operator `random` oder `new-id` rechnet, ebenso in jeder Definition, die kein `defop` und keine Island ist.
 
-```fuga open=call-sites
-(definterface Wuerfel [t] (wurf [(x t)] -> Float))
-(instance Wuerfel Int (wurf [x] (random x)))
-(wurf 1)
+```fuga clean open=call-sites
+(defop wuerfel [(y Int)] -> Float (random y))
+(let [g wuerfel] (g 3))
 ```
 
 ## Modell
@@ -148,7 +147,7 @@ def labels_of(path, facts):
         elif head == 'if' and k in (2, 3) or head == 'when' and k == 2:
             out += ('then' if k == 2 else 'else',)
         elif head == 'match' and k >= 2 and match_parts(node) is not None:
-            out += ('case:' + written_name(case_of(node.items[k].items[0])),)
+            out += ('case:' + case_of(node.items[k].items[0]),)
         node = node.items[k]
     return out
 
@@ -158,21 +157,7 @@ def frame_of(top, facts):
     module = facts.modules and module_of(top, facts).name or ''
     if is_call(top) and top.items[0].text in ('defop', 'defisland'):
         return f'{module}/{written_name(top.items[1].text)}'
-    return None if definition(top) else f'{module}/main'
-
-
-def text_order(facts):
-    """The written places in the order of the text, each |> read as the nested calls it stands for (DEFOP-31, ZS-26)."""
-    pipes = {node.path: whole for node, whole in facts.notes.get('pipes', [])}
-    order = []
-    def walk(node):
-        node = pipes.get(node.path, node)
-        order.append(node.path)
-        for item in node.items if isinstance(node, Seq) else ():
-            walk(item)
-    for top in facts.top:
-        walk(top)
-    return {path: k for k, path in enumerate(order)}
+    return None if definition(top, facts.top) else f'{module}/main'
 
 
 @functools.lru_cache(maxsize=32)
@@ -182,8 +167,8 @@ def sites_in(trees):
     facts = gather(trees)
     kinds = {node.path: SITES[built_in(node, facts)] for node in calls_of(facts, lambda head: head in SITES)}
     kinds.update({call.path: ('op', defop.items[1].text) for call, defop in operator_calls(facts)})
-    counted, out, order = {}, {}, text_order(facts)
-    for path in sorted(kinds, key=order.__getitem__):
+    counted, out = {}, {}
+    for path in sorted(kinds):
         frame = frame_of(facts.top[path[0]], facts)
         if frame is not None:
             labels = labels_of(path, facts)
@@ -202,6 +187,8 @@ def call_site(node, env):
         written = tuple(parts.pop())
         if written not in sites:
             not_modelled('call-sites', f'die Aufrufstelle in Zeile {node.line}')
+        if '/[' in sites[written]:
+            open_question('NR-120', f'die Aufrufstelle in Zeile {node.line} liegt in einem Ausdruck, den ein Vektor zerlegt')
         text = sites[written] + text
         while parts and parts[-1] and isinstance(parts[-1][-1], tuple):
             keys = (parts.pop()[-1],) + keys            # an element: its for-each lies in the same part as its body

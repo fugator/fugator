@@ -26,10 +26,17 @@ Aus P2 ([[ADR-0074]], Satz N10). Dateien kennt das Modell nicht ([[65-stored]]);
 ## Modell
 
 ```python
+def no_file(node):
+    file = option(read_parts(node, 1)[1], ':file')
+    return None if file is None or is_string(file) else f'hinter :file steht {text_of(file)}, kein String-Literal'
+
+
+STORED_FAULTS.append(no_file)
+
+
 @rule('STORE-10')
 def stored_file(facts):
-    for node in facts.notes.get('stored', []):
-        file = option(read_parts(node, 1)[1], ':file')
-        if file is not None and not is_string(file):
-            yield Finding('E-FORM-03', node.line, f'hinter :file steht {text_of(file)}, kein String-Literal')
+    for node in facts.notes.get('stored-written', []):
+        if no_file(node):
+            yield Finding('E-FORM-03', node.line, no_file(node))
 ```

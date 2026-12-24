@@ -47,16 +47,27 @@ Die Null hat kein Vorzeichen:
 (not (float 1))
 ```
 
+Das gilt auch, wo noch nichts den Typ des Arguments nennt. `a` steht hier neben einer `Float` und ist damit selbst eine ([[TYPE-02]]):
+
+```fuga clean value=1.0
+(let [a 1
+      f (fn [x] (+ (float x) a))]
+  a)
+```
+
 ## Modell
 
 ```python
 @typer('float')
 def type_float(node, t):
-    return type_one('float', node, t, lambda a: FLOAT if t.expect(INT, a, node.line, 'float') else ANY)
+    def wants(a):
+        t.expect(INT, a, node.items[1], 'float')
+        return FLOAT
+    return type_one('float', node, t, wants)
 
 
 @form('float')
 def eval_float(node, env, run):
-    (n,) = library_values('float', node, env, run)
+    (n,) = library_values(node, env, run)
     return rounded(abs(n), 1, n < 0, f'float mit {n}')
 ```

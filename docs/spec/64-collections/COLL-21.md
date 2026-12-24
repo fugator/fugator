@@ -36,11 +36,60 @@ Listen und `Seq` dürfen nebeneinander stehen:
 (for-each [x [5 6] i (range 2)] (* x i))
 ```
 
-Für `(for-each [e pen i (range 3)] i)` mit Events `pen` gab das Dokument `E-SAMMLUNG-05`. Das Modell hält am Port an, denn `stift` ist ein Gerät und keine Island des Programms (Kasten `sources` in [[61-ports]]):
+Neben Events, dem Beispiel des Dokuments:
 
-```fuga clean open=sources
-(let [pen (port stift druck)]
+```fuga finding=E-SAMMLUNG-05@3
+(Pen stift)
+(let [pen (port stift pen)]
   (for-each [e pen i (range 3)] i))
+```
+
+Kann der Pool auf der CPU oder auf der GPU liegen, hält das Modell an (Kasten `pool-domains` in [[64-collections]]):
+
+```fuga clean open=pool-domains
+(let [q (pool Int :capacity 2)]
+  (for-each [x (do (append (pool Int :capacity 2 :domain :cpu) [1 2]))
+             y [1 2]]
+    (+ x y)))
+```
+
+Der Satz gilt auch, wo erst der Typ sagt, dass es eine Liste ist. Bringt ein Aufruf eines `fn` sie, ist das Argument der Fehler ([[TYPE-32]]); im `defop` nennt die Signatur sie, und der Fehler steht im Körper:
+
+```fuga finding=E-SAMMLUNG-05@3
+(let [f (fn [ys] (for-each [p (pool Int :capacity 1 :domain :cpu) y ys] p))]
+  (f
+    [1]))
+```
+
+```fuga finding=E-SAMMLUNG-05@2
+(defop f [(ys (List Int))] -> Int
+  (count (for-each [p (pool Int :capacity 1 :domain :cpu) y ys] p)))
+(f [1])
+```
+
+Ist der `for-each` auch ohne den Aufruf falsch, bleibt der Fehler an ihm:
+
+```fuga finding=E-SAMMLUNG-05@2
+(let [f (fn [ys]
+          (for-each [p (pool Int :capacity 1 :domain :cpu) l [1] y ys] p))]
+  (f
+    [1]))
+```
+
+Ebenso neben Events:
+
+```fuga finding=E-SAMMLUNG-05@4
+(Pen stift)
+(let [f (fn [ys] (for-each [e (port stift pen) y ys] y))]
+  (f
+    [1]))
+```
+
+Stehen neben Events ein Pool und eine Liste, ist es ein Fehler, nicht zwei:
+
+```fuga finding=E-SAMMLUNG-05@2
+(Pen stift)
+(for-each [e (port stift pen) p (pool Int :capacity 1 :domain :cpu) y [1]] y)
 ```
 
 ## Modell
@@ -50,6 +99,17 @@ Für `(for-each [e pen i (range 3)] i)` mit Events `pen` gab das Dokument `E-SAM
 def pool_beside(facts):
     for node in facts.notes.get('for-eachs', []):
         kinds = kinds_in(node, facts)
-        if len(kinds) > 1 and {'pool', 'gpu-pool'} & set(known(node, kinds, facts)) and any(k in ('list', 'seq') for k in kinds):
-            yield Finding('E-SAMMLUNG-05', node.line, 'neben einem Pool steht eine Liste oder Seq; :index oder (prev p.feld start) statt dessen')
+        with place(facts):
+            events = [shows_events(c, facts) for name, c in each_parts(node)[0]] if len(kinds) > 1 else []
+            if any(events):
+                yield Finding('E-SAMMLUNG-05', line_beside(node, events, lambda beside: len(beside) > 1 and any(beside), facts),
+                              'neben Events steht eine zweite Sammlung; ein for-each geht über Events allein')
+                continue
+            line = len(kinds) > 1 and line_beside(node, known(node, kinds, facts), pool_and_list, facts)
+            if line:
+                yield Finding('E-SAMMLUNG-05', line, 'neben einem Pool steht eine Liste oder Seq; :index oder (prev p.feld start) statt dessen')
+
+
+def pool_and_list(kinds):
+    return {'pool', 'gpu-pool'} & {*kinds} and {'list', 'seq'} & {*kinds}
 ```

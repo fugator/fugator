@@ -6,7 +6,6 @@ status: decided
 decisions:
   - "[[ADR-0085]]"
 source: "kern 7 Nr. 15"
-implementation: "`not_small` in [[INCR-18]]"
 ---
 # INCR-15 Was klein ist
 
@@ -31,4 +30,105 @@ Auf der GPU ist feste Arbeit je Texel klein, auch wenn sie ein ganzes Raster fü
 >>> report('(* (generate (rel 1.0) (fn [p] 0.5)) 2.0)', ticks=2, size=(2, 1))
 ```
 
-Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativen Code kennt das Modell nicht (Kasten `library`). Ob eine Rechnung auf `Bool` klein ist, sagt [[INCR-34]].
+Fest ist die Arbeit je Texel oder je Element auch in einem `iterate`, dessen Zahl von Schritten im Text steht, in einem `for-each` über einen Pool auf der GPU ohne Zustand im Körper (`nf-abschluss.md` Abschnitt 5, Punkt 4) und in einem `filter` über einen, denn er „leert Plätze und schiebt nicht zusammen“ ([[COLL-36]]), wenn in ihren Körpern nichts steht, das nicht klein ist. `append` an einen solchen Pool ist nicht klein: Welchen Platz ein Element bekommt, hängt an den anderen ([[COLL-22]]), und eine Sammlung der CPU geht als Upload auf die GPU ([[GPU-62]]). Von den vier Formen nach der Liste zeigt der Bericht deshalb nur `append` und `count`:
+
+```pycon
+>>> report("""(let [n (+ (prev n 0.0) 1.0)
+...       ps (append (pool Float :capacity 4) [1.0 2.0])]
+...   (count (filter (for-each [p ps] (* p n)) (fn [p] (< p 5.0)))))""")
+L S S S  (append (pool Float :capacity 4) [1.0 2.0])
+L S S S  (pool Float :capacity 4)
+L S S S  [1.0 2.0]
+L L L L  (count (filter (for-each [p ps] (* p n)) (fn [p] (< p 5.0))))
+```
+
+Liegt derselbe Pool auf der CPU, ist keine davon klein ([[INCR-17]]):
+
+```pycon
+>>> report("""(let [n (+ (prev n 0.0) 1.0)
+...       ps (append (pool Float :capacity 4 :domain :cpu) [1.0 2.0])]
+...   (count (filter (for-each [p ps] (* p n)) (fn [p] (< p 5.0)))))""")
+L S S S  (append (pool Float :capacity 4 :domain :cpu) [1.0 2.0])
+L S S S  (pool Float :capacity 4 :domain :cpu)
+L S S S  [1.0 2.0]
+L L L L  (count (filter (for-each [p ps] (* p n)) (fn [p] (< p 5.0))))
+L L L L  (filter (for-each [p ps] (* p n)) (fn [p] (< p 5.0)))
+L L L L  (for-each [p ps] (* p n))
+```
+
+Zeigt der Text nicht, dass die Sammlung ein Pool auf der GPU ist, sagt es ihr Typ, hier am Wert eines `do`. Liegt der Pool auf der GPU, bleibt der `for-each` klein und bekommt keinen Hinweis ([[INCR-28]]), auf der CPU schon:
+
+```fuga clean
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))]
+  (for-each [p (do ps)] (* p (seconds now))))
+```
+
+```fuga finding=W-KOSTEN-02@2
+(let [ps (pool Float :capacity 2 :domain :cpu)]
+  (for-each [p (do ps)] (* p (seconds now))))
+```
+
+Steht im Delegate etwas, das nicht klein ist, ist auch der `filter` nicht klein, hier wegen der Liste `[p]`; ebenso, wo ein Name den Delegate nennt:
+
+```fuga finding=W-KOSTEN-02@2
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))]
+  (filter ps (fn [p] (< (sum [p]) (seconds now)))))
+```
+
+```fuga finding=W-KOSTEN-02@3
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))
+      f (fn [p] (< (sum [p]) (seconds now)))]
+  (filter ps f))
+```
+
+```fuga clean
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))
+      f (fn [p] (< p (seconds now)))]
+  (filter ps f))
+```
+
+Ein `for-each`, der nicht so geschrieben ist, wie ihn [[48-for-each]] verlangt, bekommt nur diesen Befund, keinen über seine Kosten:
+
+```fuga finding=E-FORM-03@1
+(for-each [x [5 6] (new-id x)] x)
+```
+
+Steht in einem GPU-Körper anderes, das sonst nicht klein ist, weiß das Modell nicht, ob seine Arbeit fest ist, und hält am Kasten `gpu-work` in [[71-incremental]] an.
+
+Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativer Code nur mit `:small` ([[NATIVE-30]]), `delay` also nicht ([[89-native]]). Ob eine Rechnung auf `Bool` klein ist, sagt [[INCR-34]].
+
+## Modell
+
+```python
+def fixed_work(node, facts, seen=()):
+    """Is the work of this form fixed per texel or per element on the GPU, and so small? The delegate of a generate,
+    the body of a for-each over a pool there, without state, the delegate of a filter over one, and that of an iterate
+    in a GPU body with its number of steps written down, where all they compute is small."""
+    head = node.items[0].text
+    in_body = any(lies_in(node.path, place) for place, line in gpu_bodies(facts))
+    if head == 'generate' and len(node.items) > 2 or head == 'filter' and len(node.items) > 2 and over_gpu_pool(node, facts):
+        computed = delegate_body(node.items[2], facts)
+    elif head == 'for-each' and over_gpu_pool(node, facts) and not has_state(node, facts):
+        computed = each_parts(node)[2]
+    elif head == 'iterate' and in_body and len(node.items) > 3 and is_number(node.items[2]):
+        computed = delegate_body(node.items[3], facts)
+    elif in_body or head == 'for-each' and over_gpu_pool(node, facts):
+        not_modelled('gpu-work', f'ob {text_of(node)} in Zeile {node.line} feste Arbeit auf der GPU ist')
+    else:
+        return False
+    return not any(computes_not_small(computing(e), facts, seen) for e in computed)
+
+
+def over_gpu_pool(call, facts):
+    """Does this for-each or filter run over a pool on the GPU?"""
+    collection = each_parts(call)[0][0][1] if call.items[0].text == 'for-each' else call.items[1]
+    return (collection_kind(collection, facts) or kind_by_type(collection, call, facts)) == 'gpu-pool'
+
+
+def delegate_body(delegate, facts):
+    """What a delegate computes: the body of the fn written there, or of the function its name names (INCR-20)."""
+    if is_call(delegate) and delegate.items[0].text == 'fn' and fn_parts(delegate) is not None:
+        return fn_parts(delegate)[1]
+    use = next((u for u in facts.uses if u.path == delegate.path and u.binding is not None), None)
+    return body_called(use, facts, ()) if use is not None else []
+```

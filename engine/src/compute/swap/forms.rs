@@ -1,0 +1,569 @@
+//! What a swap finds again in a pair of bodies: the names (SWAP-08, SWAP-10), the forms with state
+//! and the branches (SWAP-18 to SWAP-20), and the calls of operators and the `for-each` (SWAP-04 to
+//! SWAP-06).
+//!
+//! What only a number tells apart goes in four steps: first what lies in the same form around it, with
+//! the same text and then in its order, and then what is left, again with the same text and then in its
+//! order ([`alike`]). Each pair can tell that more lies in the same form, and so the first two steps go on
+//! from it.
+
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use super::alike::{self, Pairs, Unnamed};
+use super::body::{Body, Names, Part, Spot};
+use super::code::{Code, Codes};
+use super::slower::Slower;
+use super::structure::{self, Origins, Sure};
+use super::{NEW, OLD, Side};
+use crate::part::FAULT;
+use crate::scope::{Role, Target};
+
+/// The forms whose state a spot may fail to tell apart (SWAP-20).
+const HOLDING: [&str; 9] = [
+    "let",
+    "if",
+    "when",
+    "match",
+    "xfade",
+    "prev",
+    "every-when",
+    "pulse-every",
+    "retain",
+];
+
+/// The forms with branches: these are also forms of their own where they are the whole value of a
+/// binding.
+const PARTING: [&str; 3] = ["if", "match", "xfade"];
+
+/// What a form is to the ones it may be taken for (SWAP-19).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Kind<'v> {
+    Branch,
+    /// A `let` that binds this name, and whether that has a cell.
+    Let(&'v str, bool),
+    /// A form with this head; that of a `when` is the `if` it stands for.
+    Form(&'v str),
+}
+
+/// The binding in whose expression something stands, as the new version has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Bound<'v> {
+    Nowhere,
+    At(Spot<'v>),
+    /// The new version has none for it.
+    Lost,
+}
+
+/// Which names of a version have a cell: a `prev` reads it, or a `readback`, which looks back like one. Any
+/// other is computed anew in each tick, and so it is nothing to take over (SWAP-12).
+pub(super) fn cells(side: Side<'_>) -> HashSet<usize> {
+    let bindings = side.scoped.bindings.iter().enumerate();
+    bindings
+        .filter(|(_, of)| of.looked)
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// One version of a swap with what is gathered of it once.
+pub(super) struct Version<'v> {
+    pub(super) side: Side<'v>,
+    pub(super) code: Code,
+    /// The bindings of each form.
+    pub(super) forms: HashMap<usize, Vec<usize>>,
+    /// Which bindings have a cell.
+    pub(super) cells: HashSet<usize>,
+    /// Of each operator, whether it has state or reads the context of its call.
+    pub(super) stateful: Vec<bool>,
+    /// What its `every-when` run.
+    pub(super) run: Slower,
+    /// Where its names get their values.
+    pub(super) origins: Origins<'v>,
+    /// Of each node, whether a literal there is of structure; only where it matters.
+    pub(super) sure: OnceCell<Vec<Sure>>,
+}
+
+impl<'v> Version<'v> {
+    /// Of each node, whether a literal there is of structure.
+    pub(super) fn structure(&self) -> &[Sure] {
+        self.sure.get_or_init(|| structure::of(&self.origins))
+    }
+
+    /// Where the way from a name to what gives it its value begins: its first use.
+    pub(super) fn reads(&self, binding: usize) -> usize {
+        let of = &self.side.scoped.bindings[binding];
+        self.origins.first_use(binding).unwrap_or(of.expression)
+    }
+
+    /// The binding of this name at this form.
+    pub(super) fn binding(&self, form: usize, name: &str, by_module: bool) -> Option<usize> {
+        let mut of = self.forms.get(&form)?.iter().copied();
+        of.find(|&k| {
+            self.side
+                .local(self.side.scoped.bindings[k].name, by_module)
+                == name
+        })
+    }
+
+    /// The head of the form at this node: an `every` is an `every-when` over a `pulse-every`
+    /// (REWRITE-02).
+    fn head(&self, node: usize) -> Option<&'v str> {
+        match &self.side.scoped.roles[node] {
+            Role::Pulse(_) => Some("pulse-every"),
+            _ if self.side.is_an_every(node) => Some("every-when"),
+            _ => self.side.tree.head(node),
+        }
+    }
+
+    /// The same, as SWAP-19 tells the forms apart: a `when` is an `if`, a `prev` that reads the cell of a
+    /// name holds nothing of its own, and what has no head goes by its bracket.
+    fn sort(&self, node: usize) -> Option<&'v str> {
+        match self.side.scoped.roles[node] {
+            Role::Prev {
+                target: Target::Name(_),
+                delay: None,
+                ..
+            } => None,
+            _ => match self.head(node) {
+                Some("when") => Some("if"),
+                Some(head) => Some(head),
+                None => self.side.tree.bracket(node),
+            },
+        }
+    }
+
+    /// The form at this place whose state a spot may fail to tell.
+    fn holds(&self, node: usize) -> bool {
+        self.head(node).is_some_and(|head| HOLDING.contains(&head))
+    }
+
+    /// Whether the call, the bare name of an operator or the `for-each` at this node can have state, and
+    /// its operator; none where another form stands there. The call of a method is none (IFACE-11).
+    fn operator(&self, node: usize) -> Option<(bool, u32)> {
+        match self.side.scoped.roles[node] {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                let is_a_method = self.side.scoped.defops[defop].method.is_some();
+                (!is_a_method).then(|| (self.stateful[defop], self.code.head(self.side.tree, node)))
+            }
+            Role::ForEach { .. } => Some((true, self.code.head(self.side.tree, node))),
+            _ => None,
+        }
+    }
+
+    /// The kinds of the form at this place: a branch, a `let` for each name, another form.
+    fn kinds(&self, body: &Body<'v>, place: usize, by_module: bool) -> Vec<Kind<'v>> {
+        let place = body.places[place];
+        let mut out = Vec::new();
+        if place.part == Part::Branch {
+            out.push(Kind::Branch);
+        }
+        match self.sort(place.node) {
+            Some("let") => {
+                let bound = self.forms.get(&place.node).into_iter().flatten();
+                out.extend(bound.filter_map(|&k| {
+                    let name = self.side.scoped.bindings[k].name;
+                    let name = self.side.local(name, by_module);
+                    (name != "_").then(|| Kind::Let(name, self.cells.contains(&k)))
+                }));
+            }
+            // Also what holds nothing: where the way from a literal leads on, no rule says which form of
+            // those that are alike the swap finds, and the model stops there.
+            Some(head) => {
+                // SWAP-18 names the cell of the whole value of a binding, but not its branches.
+                if place.part != Part::Value || PARTING.contains(&head) {
+                    out.push(Kind::Form(head));
+                }
+            }
+            None => {}
+        }
+        out
+    }
+}
+
+/// A form or a branch in a body, beside its [`Unnamed`].
+struct Form<'v> {
+    kind: Kind<'v>,
+    place: usize,
+}
+
+/// A call of an operator, its bare name or a `for-each` in a body, beside its [`Unnamed`].
+struct Call<'v> {
+    bound: Bound<'v>,
+    /// Whether it can have state.
+    is_stateful: bool,
+    /// The form around it that no spot tells from another one.
+    around: Around,
+}
+
+/// Numbers for what tells forms or calls apart.
+fn number<K: std::hash::Hash + Eq>(numbers: &mut HashMap<K, usize>, of: K) -> usize {
+    let next = numbers.len();
+    *numbers.entry(of).or_insert(next)
+}
+
+/// The form of the new version around something, one that no spot tells from another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Around {
+    Nothing,
+    Form(usize),
+    /// The new version has none for it.
+    Lost,
+}
+
+/// The forms of two bodies, and for each place the innermost of those around it that no spot tells from
+/// another one.
+struct Forms<'v> {
+    all: [Vec<Form<'v>>; 2],
+    unnamed: [Vec<Unnamed>; 2],
+    /// Of the places of such forms, which form that is.
+    alike: [HashMap<usize, usize>; 2],
+    around: [Vec<Option<usize>>; 2],
+}
+
+impl<'v> Forms<'v> {
+    fn of(
+        versions: [&Version<'v>; 2],
+        bodies: [&Body<'v>; 2],
+        all: [Vec<Form<'v>>; 2],
+        unnamed: [Vec<Unnamed>; 2],
+    ) -> Self {
+        let mut often: HashMap<usize, [usize; 2]> = HashMap::new();
+        for (side, of) in unnamed.iter().enumerate() {
+            for form in of {
+                often.entry(form.class).or_default()[side] += 1;
+            }
+        }
+        let alike = [OLD, NEW].map(|side| {
+            let holds =
+                |form: &Form<'v>| versions[side].holds(bodies[side].places[form.place].node);
+            let is_alike = |k: usize| {
+                often[&unnamed[side][k].class]
+                    .iter()
+                    .any(|&count| count > 1)
+            };
+            let forms = all[side].iter().enumerate();
+            let alike = forms.filter(|&(k, form)| is_alike(k) && holds(form));
+            alike
+                .map(|(k, form)| (form.place, k))
+                .collect::<HashMap<_, _>>()
+        });
+        let around = [OLD, NEW].map(|side| {
+            let mut out: Vec<Option<usize>> = Vec::new();
+            for place in &bodies[side].places {
+                let next = |around: usize| alike[side].get(&around).copied().or(out[around]);
+                out.push(place.around.and_then(next));
+            }
+            out
+        });
+        Forms {
+            all,
+            unnamed,
+            alike,
+            around,
+        }
+    }
+
+    /// Finds the forms again (SWAP-19, SWAP-20).
+    fn pairs(&self, codes: &mut Codes, versions: [&Version<'v>; 2]) -> Result<Pairs, &'static str> {
+        let homes = [OLD, NEW].map(|side| {
+            let all = self.all[side].iter();
+            all.map(|form| self.around[side][form.place])
+                .collect::<Vec<_>>()
+        });
+        let inside = homes.each_ref().map(|homes| {
+            let mut inside: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
+            for (k, &around) in homes.iter().enumerate() {
+                inside.entry(around).or_default().push(k);
+            }
+            inside
+        });
+        let at_home = |is_pair: &dyn Fn([usize; 2]) -> bool, [a, b]: [usize; 2]| match (
+            homes[OLD][a],
+            homes[NEW][b],
+        ) {
+            (None, None) => true,
+            (Some(a), Some(b)) => is_pair([a, b]),
+            _ => false,
+        };
+        let unnamed = self.unnamed.each_ref().map(Vec::as_slice);
+        alike::paired(codes, versions, unnamed, at_home, |texts| {
+            self.by(texts, &inside)
+        })
+    }
+
+    /// Pairs the forms by these texts.
+    fn by(&self, texts: [&[u32]; 2], inside: &[HashMap<Option<usize>, Vec<usize>>; 2]) -> Pairs {
+        let mut pairs = Pairs::new(self.all[OLD].len(), self.all[NEW].len());
+        let all = [OLD, NEW].map(|side| (0..self.all[side].len()).collect::<Vec<_>>());
+        let key = |same_text: bool| {
+            move |side: usize, k: usize| {
+                let class = self.unnamed[side][k].class;
+                (class, same_text.then_some(texts[side][k]))
+            }
+        };
+        let holds = |&[old, new]: &[usize; 2]| {
+            [old, new]
+                .into_iter()
+                .enumerate()
+                .all(|(side, k)| self.alike[side].get(&self.all[side][k].place) == Some(&k))
+        };
+        let mut todo = vec![[None, None]];
+        for same_text in [None, Some(true), Some(false)] {
+            if let Some(same_text) = same_text {
+                let found = pairs.step(all.each_ref().map(Vec::as_slice), key(same_text));
+                todo.extend(found.into_iter().filter(holds).map(|of| of.map(Some)));
+            }
+            while let Some(around) = todo.pop() {
+                let inside = |side: usize| inside[side].get(&around[side]).map_or(&[][..], |of| of);
+                for same_text in [true, false] {
+                    let found = pairs.step([inside(OLD), inside(NEW)], key(same_text));
+                    todo.extend(found.into_iter().filter(holds).map(|of| of.map(Some)));
+                }
+            }
+        }
+        pairs
+    }
+}
+
+/// A body of the old version and the one of the new version that the swap finds for it, with what it
+/// finds in them.
+pub(super) struct Found<'v> {
+    pub(super) bodies: [Rc<Body<'v>>; 2],
+    /// The place in the new body of each form and each branch of the old one; or why that is open, which
+    /// matters only where one is asked for.
+    forms: Result<HashMap<(usize, Kind<'v>), usize>, &'static str>,
+    /// The node of each call and each `for-each` that is found again, and that of the new one.
+    calls: Result<HashMap<usize, usize>, &'static str>,
+    by_module: bool,
+}
+
+impl<'v> Found<'v> {
+    pub(super) fn new(
+        codes: &mut Codes,
+        versions: [&Version<'v>; 2],
+        bodies: [Rc<Body<'v>>; 2],
+        by_module: bool,
+    ) -> Result<Found<'v>, &'static str> {
+        let mut out = Found {
+            bodies,
+            forms: Err(FAULT),
+            calls: Err(FAULT),
+            by_module,
+        };
+        let (mut all, mut unnamed) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
+        let mut classes = HashMap::new();
+        for side in [OLD, NEW] {
+            let version = versions[side];
+            for (k, place) in out.bodies[side].inside() {
+                let kinds = version.kinds(&out.bodies[side], k, by_module);
+                if kinds.is_empty() {
+                    continue;
+                }
+                let bound = out.bound(side, place.bound)?;
+                let node = place.node;
+                let masked = codes.of_a_form(version.side, node, version.code.masked[node]);
+                for kind in kinds {
+                    all[side].push(Form { kind, place: k });
+                    unnamed[side].push(Unnamed {
+                        node,
+                        class: number(&mut classes, (kind, place.branches, bound)),
+                        masked,
+                    });
+                }
+            }
+        }
+        let bodies = out.bodies.each_ref().map(|body| &**body);
+        let forms = Forms::of(versions, bodies, all, unnamed);
+        let pairs = forms.pairs(codes, versions);
+        out.calls = match &pairs {
+            Ok(pairs) => out.found_calls(codes, versions, &forms, pairs)?,
+            Err(reason) => Err(reason),
+        };
+        out.forms = pairs.map(|pairs| {
+            let pairs = forms.all[OLD].iter().zip(&pairs.to);
+            let pairs = pairs.filter_map(|(form, to)| Some((form, forms.all[NEW][(*to)?].place)));
+            pairs
+                .map(|(form, there)| ((form.place, form.kind), there))
+                .collect()
+        });
+        Ok(out)
+    }
+
+    /// The spot in the new body of a name that the old one binds at this spot: the same, or that of the
+    /// same name where each body binds it once (SWAP-08, SWAP-10). Of the names with a cell alone or of
+    /// all.
+    fn spot(&self, spot: Spot<'v>, of: Names) -> Result<Option<Spot<'v>>, &'static str> {
+        let [old, new] = &self.bodies;
+        if !new.binders(spot, of).is_empty() {
+            return Ok(Some(spot));
+        }
+        // To the model the name of an operator is bound where its parameters are.
+        if of == Names::All && (old.is_of(spot.name) || new.is_of(spot.name)) {
+            return Err(FAULT);
+        }
+        Ok(old.only(spot.name, of).and(new.only(spot.name, of)))
+    }
+
+    /// The binding around something, as the new body has it.
+    fn bound(&self, side: usize, bound: Option<Spot<'v>>) -> Result<Bound<'v>, &'static str> {
+        Ok(match bound {
+            None => Bound::Nowhere,
+            Some(spot) if side == NEW => Bound::At(spot),
+            Some(spot) => (self.spot(spot, Names::All)?).map_or(Bound::Lost, Bound::At),
+        })
+    }
+
+    /// The calls with the ones that the swap finds for them (SWAP-04 to SWAP-06).
+    fn found_calls(
+        &self,
+        codes: &mut Codes,
+        versions: [&Version<'v>; 2],
+        forms: &Forms<'v>,
+        pairs: &Pairs,
+    ) -> Result<Result<HashMap<usize, usize>, &'static str>, &'static str> {
+        let (mut calls, mut unnamed) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
+        let mut classes = HashMap::new();
+        for side in [OLD, NEW] {
+            let version = versions[side];
+            for (k, place) in self.bodies[side].inside() {
+                let Some(of) = version.operator(place.node) else {
+                    continue;
+                };
+                let bound = self.bound(side, place.bound)?;
+                calls[side].push(Call {
+                    bound,
+                    is_stateful: of.0,
+                    around: match (forms.around[side][k], side) {
+                        (None, _) => Around::Nothing,
+                        (Some(form), NEW) => Around::Form(form),
+                        (Some(form), _) => pairs.to[form].map_or(Around::Lost, Around::Form),
+                    },
+                });
+                unnamed[side].push(Unnamed {
+                    node: place.node,
+                    class: number(&mut classes, (bound, of)),
+                    masked: version.code.masked[place.node],
+                });
+            }
+        }
+        let at_home = |_: &dyn Fn([usize; 2]) -> bool, [a, b]: [usize; 2]| {
+            calls[OLD][a].around == calls[NEW][b].around
+        };
+        let lists = unnamed.each_ref().map(Vec::as_slice);
+        let found = alike::paired(codes, versions, lists, at_home, |texts| {
+            calls_by(&calls, &unnamed, texts)
+        });
+        Ok(found.map(|pairs| {
+            let found = unnamed[OLD].iter().zip(&pairs.to);
+            found
+                .filter_map(|(call, to)| Some((call.node, unnamed[NEW][(*to)?].node)))
+                .collect()
+        }))
+    }
+
+    /// The `for-each` or the call of the new version that takes over the instance of this one.
+    pub(super) fn call(&self, node: usize) -> Result<Option<usize>, &'static str> {
+        Ok((self.calls.as_ref().map_err(|reason| *reason)?)
+            .get(&node)
+            .copied())
+    }
+
+    /// The place in the new body that binds the name which the form at this place binds: of the names with
+    /// a cell alone, where its cell goes, or of all.
+    pub(super) fn binder(
+        &self,
+        versions: [&Version<'v>; 2],
+        place: usize,
+        name: &'v str,
+        of: Names,
+    ) -> Result<Option<usize>, &'static str> {
+        let [old, new] = &self.bodies;
+        let here = old.places[place];
+        let spot = here.spot(name);
+        let there = self.spot(spot, of)?;
+        let there = there.map_or(&[][..], |spot| new.binders(spot, of));
+        if let ([_], &[there]) = (old.binders(spot, of), there) {
+            return Ok(Some(there));
+        }
+        if versions[OLD].head(here.node) == Some("let") {
+            let binding = versions[OLD].binding(here.node, name, self.by_module);
+            let has_a_cell = binding.is_some_and(|k| versions[OLD].cells.contains(&k));
+            return self.form(place, Kind::Let(name, has_a_cell));
+        }
+        if here.part == Part::Branch {
+            // A pattern binds its names at its branch.
+            let there = self.form(place, Kind::Branch)?;
+            return Ok(there.filter(|there| {
+                let spot = new.places[*there].spot(name);
+                new.binders(spot, of).contains(there)
+            }));
+        }
+        let mut there = there.iter().copied();
+        Ok(there.find(|&there| {
+            let place = &new.places[there];
+            place.part != Part::Branch && versions[NEW].head(place.node) != Some("let")
+        }))
+    }
+
+    /// The place in the new body of the form or the branch at this place.
+    pub(super) fn form(&self, place: usize, kind: Kind<'v>) -> Result<Option<usize>, &'static str> {
+        let forms = self.forms.as_ref().map_err(|reason| *reason)?;
+        Ok(forms.get(&(place, kind)).copied())
+    }
+
+    /// The place in the new body where the state of the form at this place goes that has no name: with
+    /// the binding whose whole value it is (SWAP-18), or that of the form that is the same.
+    pub(super) fn state(
+        &self,
+        versions: [&Version<'v>; 2],
+        place: usize,
+    ) -> Result<Option<usize>, &'static str> {
+        let here = self.bodies[OLD].places[place];
+        let Some(sort) = versions[OLD].sort(here.node) else {
+            return Err(FAULT);
+        };
+        let (Part::Value, Some(bound), Some(around)) = (here.part, here.bound, here.around) else {
+            return self.form(place, Kind::Form(sort));
+        };
+        let new = &self.bodies[NEW];
+        let there = self.binder(versions, around, bound.name, Names::All)?;
+        let value = there.and_then(|there| new.value(new.places[there].node, bound.name));
+        let there = value.filter(|&value| versions[NEW].sort(value) == Some(sort));
+        Ok(there.and_then(|value| new.place_of(value)))
+    }
+}
+
+/// Pairs these calls by these texts, and then those of which one is left on each side at a binding,
+/// whatever operator they call (SWAP-06).
+fn calls_by(calls: &[Vec<Call<'_>>; 2], unnamed: &[Vec<Unnamed>; 2], texts: [&[u32]; 2]) -> Pairs {
+    let mut pairs = Pairs::new(calls[OLD].len(), calls[NEW].len());
+    let all = [OLD, NEW].map(|side| (0..calls[side].len()).collect::<Vec<_>>());
+    let all = all.each_ref().map(Vec::as_slice);
+    for (same_form, same_text) in [(true, true), (true, false), (false, true), (false, false)] {
+        pairs.step(all, |side, k| {
+            let around = same_form.then_some(calls[side][k].around);
+            let text = same_text.then_some(texts[side][k]);
+            (unnamed[side][k].class, around, text)
+        });
+    }
+    let mut left: HashMap<_, [Vec<usize>; 2]> = HashMap::new();
+    for (side, of) in calls.iter().enumerate() {
+        for (k, call) in of.iter().enumerate() {
+            let is_paired = match side {
+                OLD => pairs.to[k].is_some(),
+                _ => pairs.taken[k],
+            };
+            if !is_paired && call.bound != Bound::Nowhere {
+                left.entry((call.bound, call.is_stateful)).or_default()[side].push(k);
+            }
+        }
+    }
+    for [old, new] in left.into_values() {
+        if let (&[old], &[new]) = (&old[..], &new[..]) {
+            pairs.to[old] = Some(new);
+            pairs.taken[new] = true;
+        }
+    }
+    pairs
+}

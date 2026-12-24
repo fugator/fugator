@@ -23,7 +23,7 @@ Ein Volumen braucht keine Bezugsgröße:
 (generate (vox 1 1 1) (fn [p] 1.0))
 ```
 
-Im Beispiel gilt das auch, wenn `main` mit `output` schreibt: Für das Modell ist `size=` die Größe des Geräts, und ohne das Attribut hat `main` im Beispiel keine ([[ADR-0062]]). Wo niemand eine Größe nennt, etwa in den Programmen der Treiber, die keine Beispiele sind, hat `main` nach [[RASTER-16]] die Größe des Geräts, an das es mit `output` schreibt; die kennt das Modell nicht, es meldet nichts und hält bei den Ausgängen (Kasten `outputs` in [[62-effects]]). Ohne `output` hat `main` dort keine Bezugsgröße. Ein Beispiel ohne Attribut gibt dem Prüfer die Größe `()`, die Treiber geben `None`. Weil das Programm mit `output` zugleich einen Befund hat und anhält, steht es als Sitzung in Python:
+Im Beispiel gilt das auch, wenn `main` mit `output` schreibt: Für das Modell ist `size=` die Größe des Geräts, und ohne das Attribut hat `main` im Beispiel keine ([[ADR-0062]]). Wo niemand eine Größe nennt, etwa in den Programmen der Treiber, die keine Beispiele sind, hat `main` nach [[RASTER-16]] die Größe des Geräts, an das es mit `output` schreibt; die kennt das Modell nicht: Es meldet nichts und hält im Lauf an (Kasten `output-size` in [[67-rasters]]). Ohne `output` hat `main` dort keine Bezugsgröße. Ein Beispiel ohne Attribut gibt dem Prüfer die Größe `()`, die Treiber geben `None`. Weil das Programm mit `output` zugleich einen Befund hat und anhält, steht es als Sitzung in Python:
 
 ```pycon
 >>> facts = gather(read('(output main (generate (rel 0.5) (fn [p] 1.0)))'))
@@ -39,15 +39,15 @@ Im Beispiel gilt das auch, wenn `main` mit `output` schreibt: Für das Modell is
 [('E-GROESSE-02', 1)]
 ```
 
-Mit dem Attribut hält das Modell erst bei den Ausgängen:
+Mit dem Attribut:
 
-```fuga clean open=outputs size=2x1
+```fuga clean value=() effects=1x1[1.0]->main size=2x1
 (output main (generate (rel 0.5) (fn [p] 1.0)))
 ```
 
 ## Modell
 
-Ein `(rel k)`, das eine Island außer `main` erreicht, misst die Regel nicht an der Bezugsgröße von `main`; dort hält das Modell an (Kasten `island-rasters` in [[67-rasters]]). Steht es im Körper eines `defop`, den keine Island aufruft, hängt an der Antwort auf [[NR-06]], ob es überhaupt gemessen wird; dort hält das Modell auch an. Einen `defop`, den `main` aufruft, misst die Regel an `main`; der Befund steht an der Zeile des `(rel k)`:
+Ein `(rel k)`, das eine Island außer `main` erreicht, misst die Regel nicht an der Bezugsgröße von `main`; dort hält das Modell an (Kasten `island-rasters` in [[67-rasters]]). Im Körper eines `defop` misst es an der Island, die ihn aufruft ([[RASTER-62]]): einen `defop`, den `main` aufruft, an `main`, und der Befund steht an der Zeile des `(rel k)` ([[RASTER-63]]); einen, den keine Island aufruft, misst die Regel nicht ([[RASTER-64]]):
 
 ```fuga finding=E-GROESSE-02@1
 (defop g [(x Float)] -> Float (let [b (generate (rel 1.0) (fn [p] x))] x))
@@ -68,10 +68,6 @@ def rel_without_size(facts):
     # () : an example without size= (ADR-0062); None: no one names a size, and an output gives main its device's (RASTER-16)
     if facts.size == () or facts.size is None and not facts.notes.get('outputs'):
         for node in facts.notes.get('rel', []):
-            if in_other_island(node, facts):
-                continue
-            if in_uncalled_defop(node, facts):
-                leave_open(facts, 'NR-06', f'(rel k) in Zeile {node.line} steht in einem defop, das keine Island aufruft')
-            else:
+            if measured_at_main(node, facts):
                 yield Finding('E-GROESSE-02', node.line, '(rel k) braucht die Bezugsgröße der Island: :size oder einen Ausgang')
 ```

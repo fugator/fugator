@@ -28,3 +28,5 @@ N10 zu F3, Karte 3 ([[ADR-0073]]).
 (module licht)
 (defop glow [(x Float)] -> Float (+ x 0.5))
 ```
+
+Ein eigenes Rechenzeichen ist kein Name und verdeckt nichts, was `use` bringt ([[SIGN-02]]).

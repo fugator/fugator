@@ -5,7 +5,7 @@ title: "merge führt Events jeder Herkunft zusammen"
 status: decided
 decisions:
   - "[[ADR-0052]]"
-implementation: "`eval_merge` in [[73-library]], über die Position jedes Werts in der Tick-Ordnung, die `read_port` ([[PORT-04]]) und `result_of` ([[EACH-03]]) mitgeben; von einem Gerät hält das Modell an der Quelle an (Kasten `sources` in [[61-ports]])"
+implementation: "`eval_merge` in [[73-library]], über die Position jedes Werts in der Tick-Ordnung, die `read_port` ([[PORT-04]]) und `result_of` ([[EACH-03]]) mitgeben"
 ---
 # EACH-33 `merge` führt Events jeder Herkunft zusammen
 
@@ -47,15 +47,39 @@ Ein Argument ohne Events kann `merge` geben, wie es will, oder ein Fehler sein; 
   (merge (for-each [x es] 0.5) (for-each [x es] true)))
 ```
 
+Von welchem Typ die Events sind, die ein Leser von `main` liest, sagt dem Prüfer nichts ([[PORT-17]]); wo wie hier etwas daran hängt, was `main` sendet, hält das Modell an ([[61-ports]]):
+
+```fuga clean open=signatures ticks=3
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland a :tick 60 :out [(n Int :init 0)]
+  (send (count (merge (port main p :read :all) (port takt e))) -> n))
+(send 0.5 -> p)
+(port a n)
+```
+
 ```fuga clean open=signatures
 (merge)
 ```
 
-Von einem Gerät hält das Modell an der Quelle an, denn `stift` ist keine Island des Programms (Kasten `sources` in [[61-ports]]):
+Ebenso Events eines Geräts:
 
-```fuga clean open=sources
-(let [pen (port stift pen)]
-  (merge (for-each [e pen] 1) (for-each [e pen] 2)))
+```fuga clean value=[],[1|2]
+(OscIn stift :port 9000 :out [(punkte (Events Int))])
+(let [es (port stift punkte)]
+  (merge (for-each [e es] 1) (for-each [e es] 2)))
+;; @ 1 stift punkte 5
 ```
 
 Den Code trägt [[73-library]], denn der Prüfer der Typen steht erst in [[54-types]].
+
+Mit einem Argument ist es dieses, und auch hier hält das Modell an, wo sein Typ etwas ändert ([[73-library]]):
+
+```fuga clean value=[]
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(merge (port takt e))
+```
+
+```fuga clean open=signatures
+(defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(for-each [x (merge (port takt e) (port takt e))] (sqrt x))
+```

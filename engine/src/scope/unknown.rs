@@ -1,0 +1,124 @@
+//! Forms that are not written as they must be, and what nobody knows (ADR-0109, ADR-0010, `92-findings`).
+//!
+//! The checker goes on beside such a form (FIND-02). Of one that is written wrong it looks at some parts,
+//! each for itself, but at nothing in one that would bind names (FIND-09, FIND-10); of one that nobody
+//! knows at none. The form is like a hole (FIND-03, FIND-12), and so is what comes out of `_`, of a field
+//! path without a name before its first point, and of a name that nobody knows.
+//!
+//! At a part that Fuga has and the engine lacks, the engine stops (`part.rs`): what the checker says around
+//! it depends on what the part means.
+
+use super::{Context, Hole, Role, Step, Walk, rates};
+use crate::effect::SIGNATURES;
+use crate::part;
+use crate::read::Tree;
+
+impl Walk<'_, '_> {
+    /// A form that is not written as its chapter says: a finding in its line (FIND-07), and these parts of it
+    /// are read.
+    pub(super) fn broken(&mut self, node: usize, code: &str, parts: &[usize], context: Context) {
+        self.found(code, self.line(node));
+        self.apart(node, parts, context);
+    }
+
+    /// A form of which the checker looks at these parts alone, in the order of the text. A name that stands
+    /// in it elsewhere may get its type there (FIND-04, FIND-14).
+    pub(super) fn apart(&mut self, node: usize, parts: &[usize], context: Context) {
+        let parts: Vec<(usize, Context)> = parts.iter().map(|&part| (part, context)).collect();
+        self.apart_in(node, &parts);
+    }
+
+    /// The same with a context for each of the parts.
+    pub(super) fn apart_in(&mut self, node: usize, parts: &[(usize, Context)]) {
+        self.out.roles[node] = Role::Apart(parts.iter().map(|of| of.0).collect());
+        let mut at = node;
+        for &(part, _) in parts {
+            self.may_be_fixed_in(at..part);
+            at = self.out.ends[part];
+        }
+        self.may_be_fixed_in(at..self.out.ends[node]);
+        self.steps.push(Step::Leave(node));
+        for &(part, context) in parts.iter().rev() {
+            self.steps.push(Step::Enter(part, context));
+        }
+    }
+
+    fn may_be_fixed_in(&mut self, nodes: std::ops::Range<usize>) {
+        for node in nodes {
+            if self.leaf(node).is_some() {
+                self.may_be_fixed(node);
+            }
+        }
+    }
+
+    /// A form that the model does not know (ADR-0010).
+    pub(super) fn nobody_knows(&mut self, node: usize, reason: &'static str) {
+        self.open(reason);
+        self.apart(node, &[], Context::default());
+    }
+
+    /// A form of the language that the engine lacks.
+    pub(super) fn is_lacking(&mut self, node: usize, part: &'static str) {
+        self.unstated(part);
+        self.apart(node, &[], Context::default());
+    }
+
+    /// A leaf, or a declaration, of which nobody knows what it gives.
+    pub(super) fn hole(&mut self, node: usize, reason: &'static str) {
+        self.open(reason);
+        self.out.roles[node] = Role::Hole {
+            args: Vec::new(),
+            of: Hole::Anything,
+        };
+        self.out.order.push(node);
+    }
+
+    /// A name that nothing in the program defines and that names no part the engine has: as a value, or at
+    /// the head of this call.
+    pub(super) fn unknown_name(&mut self, node: usize, name: &str) {
+        let part = part::of_head(name);
+        if part != part::UNKNOWN {
+            return self.is_lacking(node, part);
+        }
+        match self.leaf(node) {
+            Some(_) => self.hole(node, part),
+            None => self.nobody_knows(node, part),
+        }
+    }
+
+    /// A call on the top level whose head begins with a capital letter and that no definition means
+    /// (TICK-05). What it means, the chapter of its form says.
+    pub(super) fn declaration(
+        &mut self,
+        node: usize,
+        head: &str,
+        children: &[usize],
+        context: Context,
+    ) {
+        match head {
+            _ if super::source::is_source(head) => self.source_form(node, children, context),
+            "Stored" => self.stored_form(node, children, context),
+            // What it saves there, no rule says (TICK-05), and so neither in which ticks that is another value.
+            "Save" if children.len() == 3 => {
+                let inside = children[2]..self.out.ends[children[2]];
+                if inside
+                    .clone()
+                    .any(|k| rates::has_its_own_rate(self.tree.head(k)))
+                {
+                    self.unstated(part::LIBRARY);
+                }
+                self.hole(node, part::LIBRARY);
+            }
+            "Save" => self.nobody_knows(node, SIGNATURES),
+            _ => self.unknown_name(node, head),
+        }
+    }
+}
+
+/// Whether a form on the top level is a declaration, which is no expression of `main` (TICK-05):
+/// its head is a name with a capital letter first. That of a chain is `|>`, whatever it is written
+/// out as (DEFOP-31).
+pub(super) fn declares(tree: &Tree<'_>, top: usize) -> bool {
+    let head = tree.head(top).filter(|_| !tree.is_a_chain(top));
+    head.is_some_and(|head| head.starts_with(char::is_uppercase))
+}

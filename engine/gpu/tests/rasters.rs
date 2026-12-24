@@ -1,0 +1,226 @@
+//! Whole programs with a `generate`, its texels computed on the GPU and on the CPU (ADR-0119
+//! sentence 2). What they give is not stated here (AGENTS.md rule 30), only that both give the same
+//! bits. Only a GPU made of software has to: a graphics card may round otherwise (AN-03), and there
+//! the tests say how many texels differ.
+
+#[path = "shared/gpus.rs"]
+mod gpus;
+#[path = "../../tests/shared/rasters.rs"]
+mod rasters;
+
+use fugator::{Outcome, Program, Recording, Size, run, run_on};
+use fugator_gpu::{Compared, Gpu};
+use gpus::gpus;
+
+fn is_exact(gpu: &Gpu) -> bool {
+    gpu.is_software()
+}
+
+/// RASTER-09 to RASTER-11, GPU-11, GPU-16, AN-03: every texel has the same bits.
+#[test]
+fn every_texel_is_the_same_on_the_gpu() {
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for text in rasters::all_programs() {
+            let recording = Recording::of_block(&text, 4);
+            let program = rasters::program(&text);
+            let before = compared.rasters;
+            let on_the_gpu = run_on(&program, &recording, &mut compared);
+            // By what is shown, so that 0.0 and -0.0 are two.
+            let shown =
+                [on_the_gpu, run(&program, &recording)].map(|outcome| format!("{outcome:?}"));
+            assert_eq!(shown[0], shown[1], "{text}");
+            assert!(compared.rasters > before, "{text} has a raster");
+            assert!(
+                !compared.differs() || !is_exact(compared.gpu()),
+                "{text}: {}",
+                compared.counted()
+            );
+        }
+        assert!(compared.not_finite > 0, "some leave the finite numbers");
+        println!("{}", compared.counted());
+    }
+}
+
+/// NUM-02, NUM-10: a zero in a branch keeps its sign, whatever stands in the other one. A compiler of a
+/// shader that sees both numbers can lose it.
+#[test]
+fn a_zero_in_a_branch_keeps_its_sign() {
+    let numbers = [
+        "0.0",
+        "-0.0",
+        "1.0",
+        "-1.0",
+        "(float 0)",
+        "(float 1)",
+        "(float -1)",
+        "(- p.uv.x p.uv.x)",
+        "(* p.uv.x -0.0)",
+    ];
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for one in numbers {
+            for other in numbers {
+                let text = format!("(generate (rel 1.0) (fn [p] (if (< p.px.x 1) {one} {other})))");
+                let program = rasters::program(&text);
+                let recording = Recording::ticks(1);
+                run_on(&program, &recording, &mut compared);
+                assert!(
+                    !compared.differs() || !is_exact(compared.gpu()),
+                    "{text}: {}",
+                    compared.counted()
+                );
+            }
+        }
+        assert_eq!(compared.rasters, numbers.len() * numbers.len());
+    }
+}
+
+/// LIB-21, LIB-22: a number whose sign is turned or taken away is rounded to a whole one as on
+/// the CPU. The compiler of Windows gave up at `(round (- 1.0))` while a shader said it with `-`.
+#[test]
+fn a_number_without_its_sign_is_rounded() {
+    let numbers = [
+        "1.0",
+        "0.7",
+        "3.0",
+        "-0.3",
+        "-0.0",
+        "p.uv.x",
+        "(* p.uv.x -7.0)",
+    ];
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for whole in ["floor", "ceil", "round"] {
+            for sign in ["-", "abs"] {
+                for number in numbers {
+                    let text = format!("(generate (rel 1.0) (fn [p] ({whole} ({sign} {number}))))");
+                    let program = rasters::program(&text);
+                    let recording = Recording::ticks(1);
+                    run_on(&program, &recording, &mut compared);
+                    assert!(
+                        !compared.differs() || !is_exact(compared.gpu()),
+                        "{text}: {}",
+                        compared.counted()
+                    );
+                }
+            }
+        }
+        assert_eq!(compared.rasters, 3 * 2 * numbers.len());
+    }
+}
+
+/// RASTER-10, RASTER-11: the place of a texel is the same in every row, layer and size, also where
+/// the texels take more than one row of workgroups.
+#[test]
+fn every_place_is_the_same_on_the_gpu() {
+    let recording = Recording::ticks(1);
+    let sizes = [
+        "(rel 1.0)",
+        "(vox 255 1 1)",
+        "(vox 1 257 1)",
+        "(vox 3 5 7)",
+        "(vox 4099 13 2)",
+        "(vox 8388607 1 1)",
+        // As many texels as the engine counts.
+        "(vox 8192 4096 1)",
+    ];
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for size in sizes {
+            let volume = size != "(rel 1.0)";
+            let field = if volume { "uvw" } else { "uv" };
+            let bodies = [
+                format!("(if (< p.px.y 3) p.{field}.x p.{field}.y)"),
+                if volume { "p.uvw.z" } else { "p.px.x" }.to_string(),
+            ];
+            for body in bodies {
+                let text = format!("(generate {size} (fn [p] {body}))");
+                let program = Program {
+                    text: &text,
+                    size: Size::Of(1921, 1081),
+                };
+                let on_the_gpu = run_on(&program, &recording, &mut compared);
+                assert!(
+                    matches!(on_the_gpu, Outcome::Values { .. }),
+                    "{text} has a value"
+                );
+                assert!(
+                    !compared.differs() || !is_exact(compared.gpu()),
+                    "{text}: {}",
+                    compared.counted()
+                );
+            }
+        }
+        println!("{}", compared.counted());
+    }
+}
+
+/// A raster that a kernel gets more than once goes to the GPU once: five of this size would not fit
+/// into the largest buffer that every device has to take (`README.md`).
+#[test]
+fn a_raster_goes_up_once() {
+    for mut gpu in gpus() {
+        let text = "(let [a (generate (vox 3840 2160 1) (fn [p] p.uvw.x))] (+ a a a a a))";
+        let outcome = run_on(&Program::new(text), &Recording::ticks(1), &mut gpu);
+        assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+    }
+}
+
+/// GPU-09: loops lie in one another as deep as a compiler of shaders goes; deeper ones stop before it
+/// gets them.
+#[test]
+fn a_shader_goes_as_deep_as_the_engine_counts() {
+    let recording = Recording::ticks(1);
+    let loops = |deep: usize| {
+        let begin = "(fold p.px.x (range 0) (fn [s i] (+ s ".repeat(deep);
+        format!(
+            "(generate (vox 2 1 1) (fn [p] {begin}1{}))",
+            ")))".repeat(deep)
+        )
+    };
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for (deep, stops) in [(1, false), (32, false), (33, true), (126, true)] {
+            let text = loops(deep);
+            let program = Program::new(&text);
+            match run_on(&program, &recording, &mut compared) {
+                Outcome::Stop { reason, .. } => {
+                    assert_eq!(reason, "larger kernels than the engine counts");
+                    assert!(stops, "{text}");
+                }
+                with => {
+                    assert_eq!(
+                        format!("{with:?}"),
+                        format!("{:?}", run(&program, &recording))
+                    );
+                    assert!(!stops, "{text}");
+                }
+            }
+        }
+        assert!(!compared.differs(), "{}", compared.counted());
+    }
+}
+
+/// GPU-09: a raster that the GPU cannot compute stops the program, and the CPU, which could, does
+/// not compute it instead.
+#[test]
+fn what_the_gpu_cannot_compute_stops() {
+    let recording = Recording::ticks(1);
+    for mut gpu in gpus() {
+        for (size, body) in [
+            (
+                "(vox 2 1 1)",
+                "(count (iterate (range 2) 2 (fn [x i] (range 3))))",
+            ),
+            ("(vox 8388609 1 1)", "1"),
+        ] {
+            let text = format!("(generate {size} (fn [p] {body}))");
+            let program = Program::new(&text);
+            let without = run(&program, &recording);
+            assert!(matches!(without, Outcome::Values { .. }), "{text}");
+            let with = run_on(&program, &recording, &mut gpu);
+            assert!(matches!(with, Outcome::Stop { .. }), "{text}");
+        }
+    }
+}

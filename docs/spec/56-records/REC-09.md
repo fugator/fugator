@@ -45,6 +45,21 @@ Der neue Wert hat den Typ des Felds ([[TYPE-05]]):
   (with d :x true))
 ```
 
+Kennt erst ein Aufruf den Record, wie hier an einem Parameter ([[TYPE-02]]), gilt dasselbe:
+
+```fuga clean value=2.0
+(defrecord Dot (id Int) (x Float))
+(let [f (fn [r] (with r :x 2))
+      e (f (Dot :id 1 :x 0.5))]
+  e.x)
+```
+
+Ein Wert auf der GPU ist auf oberster Ebene kein Wert der CPU ([[GPU-82]]):
+
+```fuga finding=E-TYP-09@1
+(with (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) :x 2.0)
+```
+
 ## Modell
 
 ```python

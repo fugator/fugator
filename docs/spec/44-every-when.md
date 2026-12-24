@@ -28,7 +28,7 @@ def scan_every_when(node, scope, owner, facts):
     parts = every_when_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'every-when ist nicht als (every-when c körper) geschrieben'))
-        return
+        return apart(node, node.items[1:], scope, owner, facts)
     condition, body = parts
     facts.note('every-whens', node)
     scan(condition, scope, owner, facts)
@@ -109,7 +109,7 @@ Events gibt es nur im Tick, in dem sie ankommen ([[PORT-05]]). Ein Körper, der 
 
 ![[EVERY-11]]
 
-Zum Lesen über die Grenze gibt E14 noch einen Hinweis, wenn `history` oder `delay` im Körper auf einem äußeren Namen steht. Beide gehören der Bibliothek (Kasten `library` in [[20-expressions]]).
+Zum Lesen über die Grenze gibt E14 noch einen Hinweis, wenn `history` oder `delay` im Körper auf einem äußeren Namen steht. Er heißt `W-HINWEIS-22`, für `history` nach [[STATE-32]] und für `delay` nach [[NATIVE-21]].
 
 ## Ein `reset-when` im Körper
 
@@ -162,7 +162,10 @@ def scan_every(node, scope, owner, facts):
     whole = rewritten_every(node)
     if every_when_parts(whole) is None:
         facts.malformed.append((node.line, 'every ist nicht als (every n körper) geschrieben'))
-        return
+        return apart(node, node.items[1:], scope, owner, facts)
+    if not counted(node.items[1]):
+        facts.note('miscounted', node)                   # E-FORM-03 (EVERY-21)
+        return apart(node, node.items[1:], scope, owner, facts)
     facts.note('everys', node)
     facts.note('every-whens', whole)
     SCANNERS['pulse-every'](whole.items[1], scope, owner, facts)    # the beat of the library, whatever binds the name
@@ -176,11 +179,7 @@ def eval_every(node, env, run):
     return run_slower(whole, FORMS['pulse-every'](whole.items[1], env, run), env, run)
 ```
 
-Ohne Körper ist `every` falsch geschrieben, wie ein `every-when` ohne Körper ([[EVERY-01]]):
-
-```fuga finding=E-FORM-03@1
-(every 2)
-```
+![[EVERY-22]]
 
 Auf oberster Ebene läuft der Kontext in jedem Tick; `(every 2 t)` läuft in den Ticks 1, 3 und 5 und hält dazwischen:
 
@@ -217,6 +216,10 @@ Den Körper liest der Prüfer wie den eines `every-when`, hier ein `prev` ohne N
 ![[NR-52]]
 
 ![[EVERY-21]]
+
+![[EVERY-23]]
+
+![[EVERY-24]]
 
 ![[NR-88]]
 

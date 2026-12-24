@@ -1,89 +1,60 @@
 //! The parts of Fuga that the engine cannot compute yet, as reasons to stop: one for each issue
 //! that is cut, and beyond those one for each chapter of `docs/spec/`.
 //!
-//! The engine meets parts in the order of reading. Since it computes nothing yet, the first node of
-//! the tree is the first whose part it lacks.
+//! The engine meets parts in the order of reading (`scope/`): the first node of the tree whose part
+//! it lacks names the reason. Over what nobody knows ([`HEADLESS`], [`MAPS`], [`NAMELESS_PATH`],
+//! [`HOLES`], [`UNKNOWN`]) it passes (`scope/unknown.rs`); that is a reason only for a program
+//! without an error, which has no value (ADR-0010). The parts it has are the leaves that are
+//! values, the calls of the eight operators, `let`, `do`, the names they bind, `if`, `prev`,
+//! `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
+//! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
+//! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
+//! `send`, `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the
+//! names of time, ids, `hash` and `random`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
+//! `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s
+//! that get one, vectors, and own signs.
 
-use crate::leaf::{self, Kind};
-use crate::read::{Bracket, Item, Tree};
-
-pub(crate) const VALUES: &str = "values and operators";
-pub(crate) const NAMES: &str = "names and let";
-pub(crate) const TICK: &str = "tick, prev and if";
-const RESETS: &str = "reset-when, every-when and entered?";
-const DEFINITIONS: &str = "fn and defop";
-const COLLECTIONS: &str = "collections";
-const STORED: &str = "stored";
-/// A block with lines `;; ===`: versions of a program and their runs (ADR-0076).
-pub(crate) const VERSIONS: &str = "versions";
-pub(crate) const MODULES: &str = "modules";
+/// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
+/// `20-expressions`).
+pub(crate) const HEADLESS: &str = "call without a name";
+/// A map (box `values` of `20-expressions`).
+pub(crate) const MAPS: &str = "maps";
+/// A field path with no name before its first point, such as `.5` (LET-07; box `values`).
+pub(crate) const NAMELESS_PATH: &str = "field path without a name";
+/// `_` where an expression stands (box `holes` of `20-expressions`).
+pub(crate) const HOLES: &str = "holes";
+/// `prev` with more than its expression and start value: a rewrite (box `rewrites` of
+/// `40-state`).
+pub(crate) const REWRITES: &str = "rewrites";
+/// What the packages of the devices and the outputs bring (box `sources` of `61-ports`).
 pub(crate) const SOURCES: &str = "sources";
+/// What the library brings and the engine lacks: a function of it, or what an operator does at
+/// values that are no numbers.
+pub(crate) const LIBRARY: &str = "library";
+/// A name that nothing binds and that is no name of a part.
+pub(crate) const UNKNOWN: &str = "unknown name";
 
-/// The part a name brings at the head of a call.
-fn of_head(head: &str) -> &'static str {
+/// The reason to stop where the model gives something that a rule excludes.
+pub(crate) const FAULT: &str = "fault of the model";
+
+/// The part that a call with this head needs and the engine lacks; [`UNKNOWN`] for a name that names none.
+pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "+" | "-" | "*" | "/" | "mod" | "<" | "=" | "not" => VALUES,
-        "if" | "prev" => TICK,
-        "reset-when" | "every-when" | "every" | "pulse-every" | "entered?" => RESETS,
-        "fn" | "defop" | "|>" => DEFINITIONS,
-        "for-each" => "for-each",
-        "defrecord" | "defenum" | "with" => "records",
-        "match" => "match",
-        "definterface" | "instance" | "derive" => "interfaces",
-        "defisland" | "tick-rate" => "islands",
-        "port" | "control" | "Control" => "ports",
-        "send" | "emit" | "nothing" | "when" | "output" => "effects",
-        "xfade" | "lerp" | "retain" => "transitions",
-        "list" | "range" | "bounded" | "pool" | "count" | "append" | "filter" | "iterate"
-        | "fold" | "iterate-until" | "iterate-all" | "any" | "all" | "sum" | "mean" | "min-of"
-        | "max-of" => COLLECTIONS,
-        "Stored" | "stored" | "Save" => STORED,
-        "readback" => "gpu",
-        "generate" | "size-of" | "rel" | "vox" | "select" | "texel" | "sample" => "rasters",
-        "Keep" | "Moved" => "swap",
-        "module" | "use" => MODULES,
-        "Pen" | "Trigger" | "fired?" => SOURCES,
-        "or" | "and" | ">" | ">=" | "<=" | "min" | "max" | "clamp" | "abs" | "fract" | "round"
-        | "ceil" | "floor" | "sqrt" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
-        | "mix" | "rgb" | "rgba" | "vec2" | "vec3" | "ivec2" | "ivec3" | "dot" | "length"
-        | "distance" | "normalize" | "Some" | "None" | "or-else" | "first" | "last"
-        | "remove-where" | "update-where" | "flatten" | "take" | "take-last" | "drop-last"
-        | "find" | "find-last" | "is" | "merge" => "library",
-        "seconds" | "cycle" | "now" | "tick-dt" => "time",
-        "new-id" | "id-of" | "event-id" | "hash" | "hash-float" | "random" | "random2"
-        | "random3" => "identity",
-        "camera" => "camera",
+        "sequence" | "wait" | "wait-for" | "stay" | "repeat" | "together" => "sequence",
+        "anim" | "anim-at" | "fit-anim" | "fade" => "anim",
+        "camera" | "project" => "camera",
         "curve" | "over" | "mesh" | "draw" | "draw-strokes" | "fit-curve" => "draw",
-        // `let`, `do` and every other name: what it means is a matter of names first.
-        _ => NAMES,
-    }
-}
-
-/// The reason to stop at a program the engine has read: the part of its first node. A program with
-/// no node has an empty `main` (TICK-04), which only the tick brings.
-pub(crate) fn first(tree: &Tree<'_>) -> &'static str {
-    let Some(node) = tree.nodes().first() else {
-        return TICK;
-    };
-    match &node.item {
-        Item::Leaf(text) => match leaf::kind(text) {
-            Kind::Name | Kind::FieldPath | Kind::Blank => NAMES,
-            _ => VALUES,
-        },
-        Item::Seq {
-            bracket: Bracket::Square,
-            ..
-        } => COLLECTIONS,
-        Item::Seq {
-            bracket: Bracket::Curly,
-            ..
-        } => "maps",
-        Item::Seq {
-            bracket: Bracket::Round,
-            children,
-        } => match children.first().map(|&k| &tree.nodes()[k].item) {
-            Some(Item::Leaf(head)) if matches!(leaf::kind(head), Kind::Name) => of_head(head),
-            _ => VALUES,
-        },
+        "Pen" => SOURCES,
+        ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
+        | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
+        | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
+        | "log" | "pow" | "step" | "smoothstep" | "fbm" | "noise2" | "noise3" | "pi" | "tau"
+        | "dot" | "cross" | "length" | "distance" | "normalize" | "angle-of" | "limit-length"
+        | "unit-circle" | "rgb" | "rgba" | "luma" | "shift-hue" | "gradient-map"
+        | "paper-grain" | "pose" | "compose" | "invert" | "rotate" | "place" | "turn" | "Pose"
+        | "Quat" | "Hit" | "Some" | "None" | "or-else" | "is" | "first" | "last" | "find"
+        | "find-last" | "take" | "take-last" | "drop-last" | "remove-where" | "update-where"
+        | "flatten" | "merge" | "event-id" | "random2" | "random3" => LIBRARY,
+        _ => UNKNOWN,
     }
 }

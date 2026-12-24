@@ -1,0 +1,5 @@
+;; Eine CSV-Datei lesen: name;punkte
+(defrecord Zeile (name String) (punkte Int))
+(File daten :file "punkte.csv" :type (List Zeile) :else (list Zeile) :watch true)
+(join (for-each [z (sort-by (file daten) (fn [z] (- z.punkte)))] (format "{}: {}" z.name z.punkte)) ", ")
+;; @ 0 daten [(Zeile :name "Anna" :punkte 12) (Zeile :name "Ben" :punkte 7) (Zeile :name "Cem" :punkte 31)]

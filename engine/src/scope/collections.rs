@@ -1,0 +1,333 @@
+//! Lists, pools and the operations over collections (`64-collections`): COLL-01, COLL-05, COLL-14,
+//! COLL-60, DEFOP-34, PURE-12.
+
+use super::defop::Reading;
+use super::{Context, Declared, Given, Role, Scoped, Walk};
+use crate::collection::{Operation, PoolKind};
+use crate::leaf::{self, Kind};
+use crate::part;
+use crate::read::{Bracket, Item, Tree};
+
+/// The heads of the types that are written with others in brackets.
+const TYPE_HEADS: [&str; 12] = [
+    "List", "Fn", "Events", "Op", "Seq", "Texture", "Volume", "GpuValue", "Option", "Curve",
+    "Mesh", "Anim",
+];
+
+/// The words that name an option of a pool (COLL-14).
+const OF_A_POOL: [&str; 4] = [":capacity", ":init", ":domain", ":overflow"];
+
+/// The arguments of a call, and its options, each with the leaf of its keyword and its value.
+pub(crate) type Parts = (Vec<usize>, Vec<(usize, usize)>);
+
+/// The kinds a collection can have (COLL-06, COLL-07), as far as the text shows them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Kinds(u8);
+
+impl Kinds {
+    pub(crate) const LIST: Kinds = Kinds(1);
+    pub(crate) const SEQ: Kinds = Kinds(2);
+    /// A pool on the CPU.
+    pub(crate) const POOL: Kinds = Kinds(4);
+    /// A pool on the GPU (GPU-03).
+    pub(crate) const GPU_POOL: Kinds = Kinds(8);
+    /// The text does not show one.
+    pub(crate) const UNKNOWN: Kinds = Kinds(16);
+    /// It is like a hole (FIND-12), and so none that counts beside another.
+    pub(crate) const NONE: Kinds = Kinds(0);
+
+    /// The one kind it has, where the text shows it.
+    pub(crate) fn only(self) -> Option<Kinds> {
+        [Kinds::LIST, Kinds::SEQ, Kinds::POOL, Kinds::GPU_POOL]
+            .into_iter()
+            .find(|&kind| kind == self)
+    }
+
+    pub(crate) fn holds(self, kind: Kinds) -> bool {
+        self.0 & kind.0 != 0
+    }
+
+    fn or(self, other: Kinds) -> Kinds {
+        Kinds(self.0 | other.0)
+    }
+
+    /// With another kind where it can be a `Seq`.
+    fn seq_as(self, other: Kinds) -> Kinds {
+        if self.holds(Kinds::SEQ) {
+            Kinds(self.0 & !Kinds::SEQ.0 | other.0)
+        } else {
+            self
+        }
+    }
+}
+
+/// For each expression the kinds that its value can have. An expression gives a value where its type is
+/// none of `Unit` (EACH-03).
+pub(crate) fn kinds(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    has_a_value: impl Fn(usize) -> bool,
+) -> Vec<Kinds> {
+    let mut of = vec![Kinds::UNKNOWN; scoped.roles.len()];
+    // An expression comes after what stands in it and after the bindings it can read.
+    for &id in &scoped.order {
+        of[id] = match &scoped.roles[id] {
+            Role::Apart(_) => Kinds::NONE,
+            Role::List(_) | Role::Empty(_) => Kinds::LIST,
+            Role::Pool { kind, .. } if kind.on_the_gpu => Kinds::GPU_POOL,
+            Role::Pool { .. } => Kinds::POOL,
+            Role::Operation { of: head, .. }
+            | Role::Miscalled {
+                gives: Given::Of(head),
+                ..
+            } => match (head, tree.children(id).get(1)) {
+                (Operation::Range | Operation::Bounded, _) => Kinds::SEQ,
+                (Operation::IterateAll, _) => Kinds::LIST,
+                (Operation::Filter | Operation::Append, Some(&k)) => of[k],
+                _ => Kinds::UNKNOWN,
+            },
+            // It lies on the GPU as far as its options are read (GPU-03).
+            Role::Miscalled {
+                gives: Given::Pool { on_the_gpu, .. },
+                ..
+            } => match on_the_gpu {
+                true => Kinds::GPU_POOL,
+                false => Kinds::POOL,
+            },
+            Role::Name(used) if tree.leaf(id).is_some_and(|text| !text.contains('.')) => {
+                of[scoped.bindings[scoped.uses[*used].binding].expression]
+            }
+            // Where a `Seq` goes into a cell, it becomes a list (COLL-08).
+            Role::Prev {
+                start: Some(start),
+                delay: None,
+                ..
+            } => of[*start].seq_as(Kinds::LIST),
+            Role::If {
+                then, otherwise, ..
+            } => of[*then].or(of[*otherwise]),
+            Role::Body { body, .. } if tree.head(id) == Some("let") => of[body[body.len() - 1]],
+            Role::ForEach { pairs, body, .. } => match has_a_value(body[body.len() - 1]) {
+                true => of[pairs[0].1],
+                false => Kinds::UNKNOWN,
+            },
+            _ => Kinds::UNKNOWN,
+        };
+    }
+    // A name that a `prev` or a `readback` looks back at: its expression may come later.
+    for used in scoped.uses.iter().filter(|used| used.in_prev) {
+        if tree.leaf(used.node).is_some_and(|text| !text.contains('.')) {
+            of[used.node] = of[scoped.bindings[used.binding].expression];
+        }
+    }
+    of
+}
+
+impl Tree<'_> {
+    /// The arguments up to the first keyword, and the options from there on. None where one has no value or
+    /// stands twice (DEFOP-34).
+    pub(crate) fn options_apart(&self, given: &[usize]) -> Option<Parts> {
+        let first = given.iter().position(|&k| self.keyword(k).is_some());
+        let (args, rest) = given.split_at(first.unwrap_or(given.len()));
+        let mut options: Vec<(usize, usize)> = Vec::new();
+        for pair in rest.chunks(2) {
+            let &[word, value] = pair else {
+                return None;
+            };
+            let text = self.keyword(word)?;
+            if options
+                .iter()
+                .any(|&(other, _)| self.leaf(other) == Some(text))
+            {
+                return None;
+            }
+            options.push((word, value));
+        }
+        Some((args.to_vec(), options))
+    }
+}
+
+impl<'t, 'a> Walk<'t, 'a> {
+    /// `[a b c]` or `(list a b c)` (COLL-05). In the call every keyword is a value, as it takes any
+    /// number of arguments (DEFOP-26).
+    pub(super) fn list(&mut self, node: usize, items: &[usize], context: Context) {
+        self.out.roles[node] = Role::List(items.to_vec());
+        self.children(node, items, context);
+    }
+
+    /// A call of `list`, `pool` or an operation over collections.
+    pub(super) fn operation(
+        &mut self,
+        node: usize,
+        head: &str,
+        children: &[usize],
+        context: Context,
+    ) {
+        let given = &children[1..];
+        if head == "list" {
+            return match *given {
+                // COLL-60: the empty list of this type.
+                [only] if self.is_a_type(only) => {
+                    self.out.roles[node] = Role::Empty(self.type_written(only));
+                    self.out.order.push(node);
+                }
+                _ => self.list(node, given, context),
+            };
+        }
+        let parts = self.tree.options_apart(given);
+        let Some(of) = Operation::of(head) else {
+            return self.pool(node, given, parts, context);
+        };
+        let Some((args, options)) = parts else {
+            let counts = of == Operation::Retain;
+            return self.called_wrong(node, given, Given::Of(of), counts, context);
+        };
+        let walked: Vec<usize> = args
+            .iter()
+            .copied()
+            .chain(options.iter().map(|o| o.1))
+            .collect();
+        let is_an_init = |&&(word, _): &&(usize, usize)| self.leaf(word) == Some(":init");
+        let init = options.iter().find(is_an_init).map(|&(_, value)| value);
+        self.inits.extend(init);
+        self.out.roles[node] = Role::Operation { of, args, options };
+        if of == Operation::Retain {
+            self.site(node, context);
+        }
+        self.children(node, &walked, context);
+    }
+
+    /// A call of a built-in form that takes other arguments (DEFOP-34): the checker looks at each alone, but
+    /// at no keyword.
+    pub(super) fn called_wrong(
+        &mut self,
+        node: usize,
+        given: &[usize],
+        gives: Given,
+        counts: bool,
+        context: Context,
+    ) {
+        let args = given.iter().copied().filter(|&k| self.keyword(k).is_none());
+        let args: Vec<usize> = args.collect();
+        self.out.roles[node] = Role::Miscalled {
+            args: args.clone(),
+            gives,
+            counts,
+        };
+        if counts {
+            self.site(node, context);
+        }
+        self.children(node, &args, context);
+    }
+
+    /// Whether the argument of a `list` or a `pool` is written as a type: a name with a capital letter first
+    /// that nothing binds but the definition of a record, or a type with others in brackets.
+    fn is_a_type(&self, node: usize) -> bool {
+        match &self.tree.nodes()[node].item {
+            Item::Leaf(text) => {
+                text.starts_with(char::is_uppercase)
+                    && leaf::kind(text) == Kind::Name
+                    && self.sight.get(text).is_none_or(Vec::is_empty)
+                    && self.is_no_value(text)
+            }
+            Item::Seq {
+                bracket: Bracket::Round,
+                children,
+            } => {
+                let head = children.first().and_then(|&k| self.leaf(k));
+                head.is_some_and(|head| TYPE_HEADS.contains(&head))
+            }
+            Item::Seq { .. } => false,
+        }
+    }
+
+    fn type_written(&mut self, node: usize) -> Declared {
+        let mut reading = Reading::default();
+        let of = self.declared(node, 0, &mut reading);
+        self.read_types(&reading);
+        of
+    }
+
+    /// `(pool T :capacity n :init f :domain d :overflow o)` (COLL-14).
+    fn pool(&mut self, node: usize, given: &[usize], parts: Option<Parts>, context: Context) {
+        // The first argument, and only at the head of the pool is it its type.
+        let first = match &parts {
+            Some((args, _)) => args.first().copied(),
+            None => given.iter().copied().find(|&k| self.keyword(k).is_none()),
+        };
+        let unread = first.filter(|&k| self.is_a_type(k));
+        let written = unread.filter(|&k| k == given[0]);
+        let of = written.map(|written| self.type_written(written));
+        let option = |word: &str| {
+            let (_, options) = parts.as_ref()?;
+            let found = options.iter().find(|&&(k, _)| self.leaf(k) == Some(word));
+            found.map(|&(_, value)| value)
+        };
+        let (capacity, init) = (option(":capacity"), option(":init"));
+        // A pool lies on the GPU unless it says otherwise (GPU-03, GPU-04).
+        let domain = option(":domain").map(|k| self.leaf(k));
+        let on_the_gpu = domain != Some(Some(":cpu"));
+        let overflow = option(":overflow").map(|k| self.leaf(k));
+        let fits = parts.as_ref().is_some_and(|(args, options)| {
+            let is_known = |&(word, _): &(usize, usize)| {
+                self.leaf(word)
+                    .is_some_and(|word| OF_A_POOL.contains(&word))
+            };
+            args.len() == 1 && options.iter().all(is_known)
+        });
+        let words = [option(":domain"), option(":overflow")];
+        self.inits.extend(init);
+        let Some(capacity) = capacity.filter(|_| fits) else {
+            let gives = Given::Pool {
+                of: of.unwrap_or(Declared::Untyped),
+                written,
+                on_the_gpu,
+                is_read: parts.is_some(),
+            };
+            let rest = given.iter().copied();
+            let rest = rest.filter(|&k| Some(k) != unread && self.keyword(k).is_none());
+            let rest: Vec<usize> = rest.collect();
+            self.out.roles[node] = Role::Miscalled {
+                args: rest.clone(),
+                gives,
+                counts: false,
+            };
+            return self.children(node, &rest, context);
+        };
+        // What stands there and is neither the type nor a word the checker looks at alone.
+        let words = words.into_iter().flatten();
+        let no_type = given.first().copied().filter(|_| written.is_none());
+        let beside: Vec<usize> = no_type
+            .into_iter()
+            .chain(words.filter(|&k| self.keyword(k).is_none()))
+            .collect();
+        // Which other words there are, the library says.
+        let is_known = matches!(domain, None | Some(Some(":cpu" | ":gpu")))
+            && matches!(overflow, None | Some(Some(":ring")));
+        if !is_known {
+            self.open(part::LIBRARY);
+        }
+        let mut walked: Vec<usize> = [capacity]
+            .into_iter()
+            .chain(init)
+            .chain(beside.iter().copied())
+            .collect();
+        walked.sort_unstable();
+        self.out.roles[node] = Role::Pool {
+            of,
+            capacity,
+            init,
+            beside,
+            kind: PoolKind {
+                ring: overflow.is_some(),
+                on_the_gpu,
+            },
+        };
+        self.children(node, &walked, context);
+    }
+}
+
+/// Whether the head of a call is that of a list, a pool or an operation over collections.
+pub(super) fn is_of_collections(head: &str) -> bool {
+    matches!(head, "list" | "pool") || Operation::of(head).is_some()
+}

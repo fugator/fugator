@@ -1,0 +1,157 @@
+//! Records, enums and `with` (`56-records`).
+
+use super::types::{ANY, Name, Type};
+use super::{Checker, MISFIT};
+use crate::scope::{Declared, KEYWORD_AS_VALUE, Parts};
+
+impl<'t> Checker<'t, '_> {
+    /// The types of the fields of a record.
+    fn fields_of_type(&self, of: usize) -> Option<&'t [Declared]> {
+        match &self.scoped.types[of].parts {
+            Parts::Record(fields) => Some(fields),
+            Parts::Enum(_) => None,
+        }
+    }
+
+    /// The record of this name. A name with two definitions names both, a record and an enum, so that a value
+    /// of the enum has the fields of the record beside the finding on the names (E-NAME-02).
+    fn record_of(&self, of: usize) -> usize {
+        let types = &self.scoped.types;
+        let is_it = |other: &usize| {
+            !types[*other].is_an_enum() && types[*other].names.name == types[of].names.name
+        };
+        match types[of].is_an_enum() {
+            true => (0..types.len()).find(is_it).unwrap_or(of),
+            false => of,
+        }
+    }
+
+    /// The type of the field of this name in a record (REC-04).
+    pub(super) fn field_of_a_record(&mut self, of: usize, name: &str) -> Option<Type> {
+        let of = self.record_of(of);
+        let number = self.scoped.types[of].field(name)?;
+        let declared = &self.fields_of_type(of)?[number];
+        Some(self.declared(declared))
+    }
+
+    /// A record is built by field names, every field once, also one with `:else` (REC-01, REC-02,
+    /// REC-07): otherwise `E-TYP-04`. Each value has the type of its field (TYPE-05); a field of a type of
+    /// a function is no data here (REC-03).
+    pub(super) fn record(
+        &mut self,
+        id: usize,
+        of: usize,
+        values: &[(Option<usize>, usize)],
+        paired: bool,
+    ) -> Type {
+        let fields = self.fields_of_type(of).expect("a record is built");
+        let line = self.line(id);
+        for &(field, value) in values {
+            let given = self.typ(value);
+            match field.filter(|_| paired) {
+                Some(field) => {
+                    let want = self.declared(&fields[field]);
+                    self.expect(want, given, value, MISFIT);
+                }
+                None => self.give_up(&[given]),
+            }
+        }
+        if !paired || values.len() != fields.len() {
+            self.report("E-TYP-04", line);
+        }
+        if fields.iter().any(Declared::holds_a_function) {
+            self.report("E-FUNKTION-02", line);
+        }
+        self.types.atom(Name::Defined(of))
+    }
+
+    /// The payload of a case stands by position (ENUM-05), each part with its type (TYPE-05); otherwise
+    /// `E-AUFRUF-02`.
+    pub(super) fn case(&mut self, id: usize, of: usize, case: usize, parts: &[usize]) -> Type {
+        let Parts::Enum(cases) = &self.scoped.types[of].parts else {
+            unreachable!("a case is one of an enum")
+        };
+        let payload = &cases[case];
+        let given: Vec<Type> = parts.iter().map(|&part| self.typ(part)).collect();
+        let is_a_word = |&part: &usize| self.tree.keyword(part).is_some();
+        if parts.len() != payload.len() || parts.iter().any(is_a_word) {
+            self.report("E-AUFRUF-02", self.line(id));
+            self.give_up(&given);
+        } else {
+            for ((want, got), &part) in payload.iter().zip(given).zip(parts) {
+                let want = self.declared(want);
+                self.expect(want, got, part, MISFIT);
+            }
+        }
+        self.types.atom(Name::Defined(of))
+    }
+
+    /// `(with r :field value …)` has the type of `r` (REC-09, REC-10).
+    pub(super) fn with(&mut self, id: usize, record: usize) -> Type {
+        let of = self.typ(record);
+        self.soon(super::Later::With { of, node: id });
+        of
+    }
+
+    /// The type of the record that `with` changes is known: each value has the type of its field; an
+    /// unknown field or one twice is `E-TYP-04`.
+    pub(super) fn with_of(&mut self, of: Type, node: usize) {
+        let crate::scope::Role::With {
+            record,
+            values,
+            paired,
+        } = &self.scoped.roles[node]
+        else {
+            unreachable!("only `with` waits so")
+        };
+        let given: Vec<Type> = values.iter().map(|&(_, value)| self.typ(value)).collect();
+        let of = self.one_texel(of, *record);
+        if self.types.is_any(of) {
+            self.give_up(&given);
+            return;
+        }
+        let defined = match self.types.name(of) {
+            Some(Name::Defined(of)) => {
+                let of = self.record_of(of);
+                self.fields_of_type(of).map(|fields| (of, fields))
+            }
+            _ => None,
+        };
+        let Some((number, fields)) = defined else {
+            let (line, _) = self.blamed(*record, MISFIT);
+            self.report(MISFIT, line);
+            self.give_up(&[of]);
+            return;
+        };
+        let mut numbers = Vec::new();
+        for &(word, _) in values {
+            let name = word.and_then(|word| self.tree.keyword(word));
+            let field = name.and_then(|name| self.scoped.types[number].field(&name[1..]));
+            numbers.extend(field.filter(|field| !numbers.contains(field)));
+        }
+        if !paired || numbers.len() != values.len() {
+            self.report("E-TYP-04", self.line(node));
+            self.give_up(&given);
+            return;
+        }
+        for ((field, got), &(_, value)) in numbers.into_iter().zip(given).zip(values) {
+            let fits = matches!(fields[field], Declared::Keyword | Declared::Untyped);
+            if self.tree.keyword(value).is_some() && !fits {
+                self.unstated.get_or_insert(KEYWORD_AS_VALUE);
+                continue;
+            }
+            let want = self.declared(&fields[field]);
+            self.expect(want, got, value, MISFIT);
+        }
+    }
+
+    /// The type of a case that a pattern names, and those of its payload.
+    pub(super) fn payload(&mut self, of: usize, case: usize) -> (Type, Vec<Type>) {
+        let Parts::Enum(cases) = &self.scoped.types[of].parts else {
+            return (ANY, Vec::new());
+        };
+        let payload = cases[case].iter().map(|part| self.declared(part));
+        let payload = payload.collect();
+        (self.types.atom(Name::Defined(of)), payload)
+    }
+}

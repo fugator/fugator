@@ -32,17 +32,13 @@ Jeder `defop` auf oberster Ebene definiert einen Namen, der im ganzen Programm g
 ```python
 @dataclass
 class TopLevel(Frame):
-    defined: list = field(default_factory=list)     # one Binding per defop on the top level; its place is the defop
+    defined: list = field(default_factory=list)     # one Binding per defop that names something; its place is the defop
 
 
 def top_level(trees):
     """The names the defops on the top level define, around every tree."""
-    frame = TopLevel([])
-    for tree in trees:
-        if is_call(tree) and tree.items[0].text == 'defop' and defop_parts(tree) is not None:
-            name = tree.items[1]
-            frame.defined.append(Binding(name.text, name.line, tree.path, None))    # its only name, in no vector; the binding stands at the name
-    return (frame,) if frame.defined else ()
+    found = [Binding(node.items[1].text, node.items[1].line, node.path, None) for node in definitions(trees, 'defop')]
+    return (TopLevel([], defined=found),) if found else ()    # its only name, in no vector; the binding stands at the name
 
 
 AROUND.append(top_level)
@@ -140,30 +136,36 @@ def param_parts(params):
     return positional, named
 
 
+DEFOP_FAULTS = []         # functions(defop, facts) -> True where a later chapter finds that it is not written as it must be, which they note (chapter 59)
+
+
 @scanner('defop')
 def scan_defop(node, scope, owner, facts):
+    binding = next((b for frame in scope if isinstance(frame, TopLevel) for b in frame.defined if b.place == node.path), None)
+    if binding is not None:
+        facts.bindings.append(binding)
+        facts.note('defop-names', (node, binding))
     if len(node.path) > 1:
         facts.note('nested-defops', node)
-        return
+        return nameless(node, facts)
     parts = defop_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'defop ist nicht als (defop name [(p Typ) …] -> Typ körper) geschrieben'))
-        return
+        return nameless(node, facts)
     name, params, result, body = parts
-    binding = next(b for frame in scope if isinstance(frame, TopLevel) for b in frame.defined if b.place == node.path)
-    facts.bindings.append(binding)
-    facts.note('defops', (node, binding))
     if options_fault(body) is not None:
         line, text = options_fault(body)
         facts.malformed.append((line, f'defop {name.text}: {text}'))
-        return
+        return nameless(node, facts)
     if param_parts(params) is None:
         facts.malformed.append((node.line, f'die Parameter von {name.text} sind nicht als (p Typ) oder :p (p Typ :default wert) geschrieben'))
-        return
+        return nameless(node, facts)
+    if any(fault(node, facts) for fault in DEFOP_FAULTS):
+        return nameless(node, facts)
+    facts.note('defops', (node, binding or Binding(name.text, name.line, node.path, None)))    # a defop named _ too, whose binding no use finds (DEFOP-37)
     if split_options(body) is None:
-        leave_open(facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
-        return
-    frame = Frame([Binding(p.items[0].text, p.line, node.path, i) for i, p in enumerate(params) if not is_keyword(p)], len(params))
+        return unread(node, scope, facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')
+    frame = Frame([Binding(p.items[0].text, p.items[0].line, node.path, i) for i, p in enumerate(params) if not is_keyword(p)], len(params))
     facts.bindings.extend(frame.bindings)
     facts.note('defop-bodies', node)
     hidden = Frame(frame.bindings)                       # a default does not see the parameters (DEFOP-39)
@@ -198,7 +200,7 @@ def scan_defop(node, scope, owner, facts):
 
 ![[DEFOP-37]]
 
-Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch.
+Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch und durch die bloßen Namen dort, die für einen Aufruf stehen ([[FN-05]]). Was sonst liest, etwa `tick-rate` und `(control x)`, kennen erst spätere Kapitel; sie hängen es an `READERS` an ([[PORT-22]]).
 
 ```python
 def operator_calls(facts):
@@ -213,8 +215,16 @@ def state_places(facts):
             + [n.path for n in facts.notes.get('entered', [])] + [n.path for n, what in library_cells(facts)])
 
 
+READERS = []              # functions(facts) -> [(line, path, what)]: where the program reads something other than (entered?) (chapter 61)
+
+
+def readings(facts):
+    """Each place where the program reads something other than (entered?): (line, path, what it reads)."""
+    return [entry for reads in READERS for entry in reads(facts)]
+
+
 def in_body(defop, places, facts):
-    """Does one of these places lie in the body of the defop or in the body of a defop it calls?"""
+    """Does one of these places lie in the body of the defop or in the body of a defop it calls or names as a value (FN-05)?"""
     todo, seen = [defop], set()
     while todo:
         node = todo.pop()
@@ -223,11 +233,19 @@ def in_body(defop, places, facts):
         seen.add(id(node))
         if any(lies_in(place, node.path) for place in places):
             return True
-        todo += [callee for call, callee in operator_calls(facts) if lies_in(call.path, node.path)]
+        todo += [callee for use, callee in operator_names(facts) if lies_in(use.path, node.path)]
     return False
 ```
 
 ## Der Name und der Aufruf
+
+Ein eigenes Rechenzeichen, ein `defop` mit dem Namen `+`, `-`, `*` oder `/` für einen Typ des Programms, ist kein Name ([[SIGN-02]]). Der Leser gibt ihm einen Namen, den kein Text schreiben kann, sein Zeichen mit den Typen seiner Parameter ([[84-own-signs]]); an der Klammer darin erkennen es die Regeln, die es ausnehmen.
+
+```python
+def is_sign(name):
+    """The name the reader gives an own sign, such as *(Matrix Vektor) (84-own-signs): no word of a text holds a bracket (READ-01)."""
+    return '(' in name
+```
 
 Bevor eine Instanz rechnet, fragt der Operator die späteren Kapitel, ob das Modell anhalten muss ([[DEFOP-02]]); [[53-purity]] zählt dort die Tiefe der Rekursion.
 
@@ -267,7 +285,7 @@ CALLING = []              # functions(instance, env) asked before an instance of
 
 ![[DEFOP-27]]
 
-![[DEFOP-28]]
+![[DEFOP-40]]
 
 ## Parameter und `let` im Körper
 
@@ -317,14 +335,14 @@ Zum Körper einer Form gehören für manche Regeln auch die Operatoren, die er a
 
 ```python
 def reached(places, facts):
-    """These places and the bodies of the defop they call and of the fn whose names they read, also through those."""
+    """These places and the bodies of the defop they call or name and of the fn whose names they read, also through those."""
     named = [(node, owner) for node, owner in facts.notes.get('fns', []) if owner is not None]
     todo, seen = list(places), []
     while todo:
         p = todo.pop()
         if p not in seen:
             seen.append(p)
-            todo += [defop.path for call, defop in operator_calls(facts) if lies_in(call.path, p)]
+            todo += [defop.path for call, defop in calls_and_names(facts) if lies_in(call.path, p)]
             todo += [node.path for node, owner in named for u in facts.uses if u.binding is owner and lies_in(u.path, p)]
     return seen
 ```
@@ -356,6 +374,11 @@ def bare_operator_names(facts):
     return [(use, defop) for use, defop in operator_names(facts) if id(use) not in heads]
 
 
+def calls_and_names(facts):
+    """The calls of operators, and their bare names, each of which stands for a fn that calls the operator there (FN-05)."""
+    return operator_calls(facts) + bare_operator_names(facts)
+
+
 @dataclass
 class Bare:
     """The bare name of a defop: the fn that calls the operator at the place of the name (FN-16)."""
@@ -382,23 +405,30 @@ def stateful_name_as_value(facts):
     effects = [e.path for e in facts.notes.get('effects', [])]
     for use, defop in bare_operator_names(facts):
         cell = way_to_cell(defop, facts)
-        if cell is not None:
+        if cell is not None and not any(lies_in(use.path, fn.path) for fn, owner in facts.notes.get('fns', [])):    # in a fn FN-13 reports it
             yield Finding('E-REIN-01', use.line, f'der Name {use.name} steht als Funktionswert für einen Operator mit Zustand: {cell}')
         if in_body(defop, effects, facts):
             leave_open(facts, 'effect-purity', f'{use.name} in Zeile {use.line} steht als Funktionswert für einen Operator mit Wirkung')
 
 
+def bit_it_reads(part, facts):
+    """The (entered?) that a fn, or the bare name of this defop, reads where it stands, as a text; None if it reads none."""
+    return (reads_at_call if part.items[0].text == 'defop' else reads_where_it_stands)(part, facts)
+
+
+def hints_at_names(facts, reads, between):
+    """W-HINWEIS-03 where a name, whose expression in a let holds the bare name of a defop that reads at its call, or a
+    further name of it, is called in another context than the bare name stands (FN-16, FN-17), as for a fn (hints_at_calls)."""
+    for use, defop in bare_operator_names(facts):
+        what = reads(defop)
+        for call in calls_through(use.path, facts) if what is not None else ():
+            if away_from(use, call, facts, between):
+                yield call.path, use.path, Finding('W-HINWEIS-03', call.line, f'der Name {use.name} aus Zeile {use.line} liest {what} dort, wo er steht, nicht hier')
+
+
 @rule('FN-16')
 def hint_at_bound_name(facts):
-    """W-HINWEIS-03 where a name, whose expression in a let holds the bare name of a defop that reads at its call, is called
-    in another context than the bare name stands (FN-16, FN-17), as for a fn (hint_elsewhere)."""
-    for use, defop in bare_operator_names(facts):
-        what, owner = reads_at_call(defop, facts), use.owner
-        if what is None or owner is None:                # owner: the name of a let whose expression holds the bare name
-            continue
-        for call, head in facts.notes.get('calls', []):
-            if head.binding is owner and any(not lies_in(use.path, k.path) for k in contexts_between(facts.top[call.path[0]], call, facts)):
-                yield Finding('W-HINWEIS-03', call.line, f'der Name {use.name} aus Zeile {use.line} liest {what} dort, wo er steht, nicht hier')
+    return [found for *_, found in hints_at_names(facts, lambda defop: bit_it_reads(defop, facts), contexts_between)]
 
 
 def passed(call, defop):
@@ -411,55 +441,103 @@ def passed(call, defop):
     return pairs + [(words[w.text], a) for w, a in zip(rest[::2], rest[1::2]) if is_keyword(w) and w.text in words]
 
 
-def called_elsewhere(defop, name, facts, seen=()):
-    """Where the defop calls its parameter of this name in another context than its body, or passes it on to a defop that
-    does: the way, as a text; None if nowhere."""
-    if id(defop) in seen:
+def parameter_given(path, facts):
+    """The call that gets the expression at this path as an argument, and the parameter it goes to, where the call is one
+    of a defop or of a fn a let binds; else None for both."""
+    call, head, at = next(((call, head, k) for call, head in facts.notes.get('calls', [])
+                           for k, e in enumerate(call.items[1:]) if e.path == path), (None, None, None))
+    if call is None:
+        return None, None
+    for node, own in facts.notes.get('defops', []):
+        if head.binding is own and param_parts(defop_parts(node)[1]) is not None:
+            name = next((p for p, a in passed(call, node) if a.path == path), None)
+            return call, next((b for b in facts.bindings if b.place == node.path and b.name == name and b.index is not None), None)
+    for node, owner in facts.notes.get('fns', []):
+        if head.binding is not None and let_binding(node.path, facts) is head.binding:
+            return call, next((b for b in facts.bindings if b.place == node.path and b.index == at), None)
+    return None, None
+
+
+def body_end(param, facts):
+    """The place whose value a call of the defop or the fn with this parameter gives."""
+    return node_at(facts, param.place).items[-1].path
+
+
+def gives_back(path, facts):
+    """The call that gives back the argument at this path: the value of its parameter arrives at the end of the body."""
+    call, param = parameter_given(path, facts)
+    if param is None:
         return None
-    own = defop.items[1].text
-    for call, head in facts.notes.get('calls', []):
-        if head.name == name and head.binding is not None and head.binding.place == defop.path and contexts_between(defop, call, facts):
-            return f'{own} ruft {name} in Zeile {call.line} in einem anderen Kontext auf'
-    uses = {u.path: u for u in facts.uses}
-    for call, callee in operator_calls(facts):
-        if lies_in(call.path, defop.path) and defop_parts(callee) is not None and param_parts(defop_parts(callee)[1]) is not None:
-            for param, arg in passed(call, callee):
-                use = uses.get(arg.path)
-                if use is not None and use.binding is not None and use.binding.place == defop.path and use.name == name:
-                    if contexts_between(defop, call, facts):
-                        return f'{own} übergibt {name} in Zeile {call.line} in einem anderen Kontext an {callee.items[1].text}'
-                    rest = called_elsewhere(callee, param, facts, seen + (id(defop),))
-                    if rest is not None:
-                        return f'{own} übergibt {name} in Zeile {call.line} an {callee.items[1].text}, {rest}'
+    known = facts.notes.setdefault('given-back', {})      # asked once for each parameter
+    if id(param) not in known:
+        known[id(param)] = False                          # an operator that calls itself on the way to the end gives nothing back
+        known[id(param)] = any(body_end(param, facts) in way_of(u.path, facts) for u in uses_of([param], facts))
+    return call if known[id(param)] else None
+
+
+GIVES_BACK.append(gives_back)
+
+
+def called_elsewhere(param, facts, between, away, seen=()):
+    """The way on which this parameter is called in another context than the body it belongs to, through the names a let
+    binds to it and the defops and the fns it is passed on to, as a text; None if there is none. An operator of the
+    library, or what else gets it, counts as calling it there (FN-23), but what only gives it back calls it nowhere.
+    away: the way here went through another context."""
+    if (id(param), away) in seen:
+        return None
+    node = node_at(facts, param.place)
+    own = node.items[1].text if node.items[0].text == 'defop' else f'der fn in Zeile {node.line}'
+    calls = {id(head): call for call, head in facts.notes.get('calls', [])}
+    for use in uses_of([param], facts):
+        for place in way_of(use.path, facts):
+            if let_binding(place, facts) is not None or place == body_end(param, facts):
+                continue
+            to, its = parameter_given(place, facts)
+            call = calls.get(id(use), use) if its is None else to
+            there = ' in einem anderen Kontext' if between(node, call, facts) else ''
+            if its is not None:
+                rest = called_elsewhere(its, facts, between, away or there != '', seen + ((id(param), away),))
+                if rest is not None:
+                    return f'{own} übergibt {param.name} in Zeile {call.line}{there} an {to.items[0].text}, {rest}'
+            elif away or there:
+                return f'{own} {"ruft" if id(use) in calls else "gibt"} {param.name} in Zeile {call.line}{there} {"auf" if id(use) in calls else "weiter"}'
     return None
+
+
+def hints_at_passing(facts, reads, between):
+    """W-HINWEIS-03 at the call of a defop that passes a function which reads where it stands, a fn or the bare name of a
+    defop, itself or under a name a let binds to it, to a parameter the defop calls in another context (FN-24); the hint
+    names the way."""
+    parts = [(fn, fn) for fn, owner in facts.notes.get('fns', [])] + bare_operator_names(facts)
+    parts = [(at, what, arrivals(at.path, facts)) for at, part in parts for what in [reads(part)] if what is not None]
+    for call, defop in operator_calls(facts):
+        for name, arg in passed(call, defop):
+            param = parameter_given(arg.path, facts)[1]
+            ways = [(at, what, called_elsewhere(param, facts, between, away_from(at, call, facts, between)))
+                    for at, what, places in parts if arg.path in places]
+            ways = [w for w in ways if w[2] is not None]
+            if ways:
+                at, what, way = ways[0]
+                yield call.path, at.path, Finding('W-HINWEIS-03', call.line, f'die Funktion aus Zeile {at.line} liest {what} dort, wo sie steht; {way}')
+                break                                     # one hint for the call, also where it passes several (FIND-06)
 
 
 @rule('FN-24')
 def hint_at_passing_call(facts):
-    """W-HINWEIS-03 at the call of a defop that passes a function which reads where it stands, a fn or the bare name of a
-    defop, to a parameter the defop calls in another context (FN-24); the hint names the way."""
-    fns = {id(fn): fn for fn, owner in facts.notes.get('fns', [])}
-    bare = {use.path: defop for use, defop in bare_operator_names(facts)}
-    for call, defop in operator_calls(facts):
-        if defop_parts(defop) is None or param_parts(defop_parts(defop)[1]) is None:
-            continue
-        for param, arg in passed(call, defop):
-            what = (reads_where_it_stands(arg, facts) if id(arg) in fns
-                    else reads_at_call(bare[arg.path], facts) if arg.path in bare else None)
-            way = called_elsewhere(defop, param, facts) if what is not None else None
-            if way is not None:
-                yield Finding('W-HINWEIS-03', call.line, f'die Funktion aus Zeile {arg.line} liest {what} dort, wo sie steht; {way}')
+    return [found for *_, found in hints_at_passing(facts, lambda part: bit_it_reads(part, facts), contexts_between)]
 ```
 
 ## Die Pipe
 
-`|>` ist eine Umschreibung (kern 1.2, K2): Der Prüfer liest und der Lauf rechnet den Aufruf, für den sie steht.
+`|>` ist eine Umschreibung (kern 1.2, K2): Der Leser setzt den Aufruf, für den sie steht, an ihre Stelle, bevor ein Prüfer den Text sieht (`written_out` in [[70-modules]]). Eine Pipe, die anders geschrieben ist, bleibt stehen, und der Prüfer meldet sie.
 
 ![[DEFOP-29]]
 
 ![[DEFOP-31]]
 
 ![[DEFOP-32]]
+
+![[DEFOP-41]]
 
 ## Die beantworteten Fragen
 
@@ -484,9 +562,9 @@ def hint_at_passing_call(facts):
 ```
 
 > [!missing] instances
-> "Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt (S5, W01)." (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`) Mehrere Instanzen hat das Modell schon ([[DEFOP-03]]); die Warnung gibt es nicht. Es hält an, wo ein `defop`, der Zustand hat ([[DEFOP-19]]), an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht ([[DEFOP-04]]).
+> "Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt (S5, W01)." (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`) Mehrere Instanzen hat das Modell schon ([[DEFOP-03]]); die Warnung gibt es nicht. Es hält an, wo ein `defop`, der Zustand hat ([[DEFOP-19]]), an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht ([[DEFOP-04]]); ebenso bei den Operatoren mit Zustand aus [[83-state-operators]] und an `delay` ([[89-native]]).
 
-`defop-`, `defnative` und `defprocess` sind keine Formen des Modells: `defop-` gehört zur Sichtbarkeit in der offenen Gruppe NH, `defnative` ist die Gruppe NJ, und Abläufe wie `defprocess` im Korpus gehören zu NI (kern 10.3). An ihnen hält der Prüfer an wie an jedem Kopf, den er nicht kennt (Kasten `library` in [[20-expressions]]), und den Namen, den sie definieren, kennt er nicht:
+`defop-` und `defprocess` sind keine Formen des Modells: `defop-` gehört zur Sichtbarkeit in der offenen Gruppe NH, und für `defprocess` im Korpus steht heute ein `defop` mit einem Ablauf ([[91-sequences]]). Einen `defnative` liest der Prüfer als `defop` mit fremdem Körper ([[89-native]]). An den beiden anderen hält er an wie an jedem Kopf, den er nicht kennt (Kasten `library` in [[20-expressions]]), und den Namen, den sie definieren, kennt er nicht:
 
 ```fuga clean open=library
 (defop- weich [(x Int)] -> Int x)

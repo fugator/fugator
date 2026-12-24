@@ -19,6 +19,15 @@ N33 zu F9, Karte 9 ([[ADR-0073]]).
 (send true -> p)
 ```
 
+Der Befund steht in der Zeile des Werts ([[TYPE-26]]):
+
+```fuga finding=E-TYP-09@3
+(send 1 -> p)
+(send
+  true
+  -> p)
+```
+
 An zwei Ausgänge darf `main` verschiedene Typen senden:
 
 ```fuga clean value=() effects=1->p;true->q ticks=1
@@ -34,6 +43,28 @@ An zwei Ausgänge darf `main` verschiedene Typen senden:
 (send true -> show)
 ```
 
+Eine Textur, ein Volumen und ein Wert auf der GPU haben einen anderen Typ als eine Zahl ([[RASTER-91]], [[GPU-79]]):
+
+```fuga finding=E-TYP-09@3
+(let [r (generate (vox 2 1 1) (fn [p] 1.0))]
+  (send 1.0 -> p)
+  (send r -> p))
+```
+
+```fuga finding=E-TYP-09@3
+(let [r (generate (vox 2 1 1) (fn [p] 1.0))]
+  (send (mean r :else 0.0) -> p)
+  (send 1.0 -> p))
+```
+
+Zwei Volumen aus `Float` haben denselben:
+
+```fuga clean value=() effects=2x1x1[1.0;1.0]->p;2x1x1[2.0;2.0]->p ticks=1
+(let [r (generate (vox 2 1 1) (fn [p] 1.0))]
+  (send r -> p)
+  (send (generate (vox 2 1 1) (fn [p] 2.0)) -> p))
+```
+
 ## Modell
 
 ```python
@@ -42,5 +73,5 @@ def main_port_type(node, got, t):
     if any(n is node for n in t.facts.notes.get('main-targets', [])):
         target = node.items[3].text
         want = t.facts.notes.setdefault('main-port-types', {}).setdefault(target, got)
-        t.expect(want, got, node.line, f'was main an {target} sendet')
+        t.expect(want, got, node.items[1], f'was main an {target} sendet')
 ```

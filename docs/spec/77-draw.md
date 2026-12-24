@@ -33,6 +33,7 @@ class Mesh:
 
 
 CURVE, MESH = 'Curve', 'Mesh'
+LIBRARY_NAMES.extend([CURVE, MESH])
 library_calls('curve', 'over', 'mesh', 'draw', 'draw-strokes', 'fit-curve')
 
 
@@ -58,7 +59,25 @@ class Layers:
         return '(' + ' '.join(f':{f} {show_value(v)}' for f, v in self.fields) + ')'
 
 
-FIELDS.append(lambda value, name: dict(value.fields).get(name) if isinstance(value, Layers) else None)
+FIELDS.append(lambda value, name, run: dict(value.fields).get(name) if isinstance(value, Layers) else None)
+
+
+def layers_type(texels):
+    """The type of a record of rasters: it has no name; each field with the type of its raster, from the types of the texels."""
+    return Con(LAYERS, tuple(Con(name, (Con('Texture', (texel,)),)) for name, texel in texels.items()))
+
+
+def layers_in(typ):
+    """The fields of a record of rasters with the types of their texels; None for any other type."""
+    return {field.name: field.args[0].args[0] for field in typ.args} if is_layers(typ) else None
+
+
+def type_of_layer(typ, name, node, t):
+    texels = layers_in(typ)
+    return None if texels is None or name not in texels else Con('Texture', (texels[name],))
+
+
+FIELD_TYPES.append(type_of_layer)
 
 ```
 
@@ -77,6 +96,12 @@ FIELDS.append(lambda value, name: dict(value.fields).get(name) if isinstance(val
 ![[DRAW-06]]
 
 ![[DRAW-07]]
+
+![[NR-133]]
+
+![[DRAW-97]]
+
+![[NR-195]]
 
 ### Die Form
 
@@ -116,12 +141,14 @@ Eine Kurve besteht aus kubischen Bezier-Stücken ([[DRAW-08]], [[DRAW-09]]); fü
 
 ## `draw`
 
-`draw` und `draw-strokes` zeichnen nach demselben Ablauf: Das Ziel beginnt leer oder mit dem Inhalt von `:into` ([[DRAW-22]]); jede Form, ein Dreieck oder ein Strich, deckt Probepunkte ([[DRAW-41]], [[DRAW-53]]) und mischt ihren Wert hinein, in der Reihenfolge der Instanzen ([[DRAW-42]]); das Texel bekommt den Mittelwert seiner Probepunkte. Die Typen der Raster kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]): Ein Aufruf von `draw` hat für ihn einen Typ, der zu jedem passt, und wo ein Argument zur Laufzeit nicht die Art hat, die eine Regel verlangt, hält das Modell an. Ein Ziel, dessen Felder der Wert von `:fragment` nicht hat, ein Ziel mit drei Achsen und eine andere Art zu mischen kennt kein Satz ([[NR-03]], [[NR-04]], [[NR-05]]). Ein Raster aus `Color` oder aus Vektoren, wie `draw` es gibt, hält und zeigt das Modell und gibt es an `:into` weiter; wo eine Form von [[67-rasters]] seine Texel liest, hält es an.
+`draw` und `draw-strokes` zeichnen nach demselben Ablauf: Das Ziel beginnt leer oder mit dem Inhalt von `:into` ([[DRAW-22]]); jede Form, ein Dreieck oder ein Strich, deckt Probepunkte ([[DRAW-41]], [[DRAW-53]]) und mischt ihren Wert hinein, in der Reihenfolge der Instanzen ([[DRAW-42]]); das Texel bekommt den Mittelwert seiner Probepunkte. Welche Raster ein Aufruf gibt, weiß der Prüfer aus dem Typ des Werts von `:fragment`, bei einem Record je Feld ein Raster ([[DRAW-38]]), und aus dem Ziel von `:into` ([[DRAW-22]]); daran prüft er, ob der Wert zu dem Ziel passt ([[DRAW-92]], [[DRAW-93]]) und ob Größe und Ziel zwei Achsen haben ([[DRAW-94]]). Ob ein `draw` eine Tiefe gibt, sieht er nur, wo `:depth true` oder `:depth false` dasteht; steht es erst im Lauf fest, hält das Modell an ([[NR-150]]).
 
 ```python
 DRAW_OPTIONS = (':instances', ':size', ':into', ':vertex', ':fragment', ':blend', ':order', ':depth', ':camera')
-STROKE_OPTIONS = (':size', ':into', ':blend', ':order', ':camera', ':depth', ':curve', ':width', ':color', ':id',
-                  ':grow', ':offset', ':fragment')
+STROKE_OPTIONS = [':size', ':into', ':blend', ':order', ':camera', ':depth', ':curve', ':width', ':color', ':id',
+                  ':grow', ':offset', ':fragment']      # a later chapter adds the slots it gives draw-strokes (79-poses)
+STROKE_READS = []         # functions(typed, element, node, typing): what a later chapter lets draw-strokes read of an element (79-poses)
+PLACING = []              # functions(points, element, options, run, node): the points of a stroke in the world, after :grow and :offset (79-poses)
 
 
 def draw_options(node, env, run):
@@ -131,7 +158,8 @@ def draw_options(node, env, run):
 
 def slot_value(options, word, args, run, node):
     """What the slot of this keyword gives for these arguments."""
-    return call(options[word], args, run, node)
+    level = SLOTS[node.items[0].text].get(word, 'cpu')                       # :order lies on the CPU too
+    return call(options[word], args, run if level == 'cpu' else in_gpu_body(run), node)
 ```
 
 ### Aufruf, Ziel und Instanzen
@@ -139,6 +167,14 @@ def slot_value(options, word, args, run, node):
 ![[DRAW-21]]
 
 ![[DRAW-22]]
+
+![[DRAW-91]]
+
+![[DRAW-92]]
+
+![[DRAW-93]]
+
+![[DRAW-94]]
 
 ![[NR-03]]
 
@@ -180,6 +216,30 @@ def slot_value(options, word, args, run, node):
 
 ![[DRAW-38]]
 
+![[DRAW-84]]
+
+![[DRAW-85]]
+
+![[DRAW-86]]
+
+![[DRAW-87]]
+
+![[DRAW-88]]
+
+![[DRAW-98]]
+
+![[DRAW-99]]
+
+![[NR-104]]
+
+![[NR-105]]
+
+![[NR-150]]
+
+![[NR-151]]
+
+![[NR-152]]
+
 ![[NR-01]]
 
 ![[DRAW-39]]
@@ -194,13 +254,18 @@ MIDDLE = 16               # the index of the middle of a texel among its probes,
 
 @dataclass
 class Canvas:
-    """The target while draw or draw-strokes paints: its size; for each field its kind and per texel the values of
-    its 16 probes and of its middle; per texel the depths of the same 17, None without :depth; the way to mix."""
+    """The target while draw or draw-strokes paints: its size; for each field the value of :fragment mixes into its
+    kind and per texel the values of its 16 probes and of its middle; per texel the depths of the same 17, None without
+    :depth; the way to mix; the other fields of a target from :into, as they are (DRAW-91); the names of all fields of
+    the target in their order, None for a raster that is no record; of a raster of records the name of the record."""
     size: tuple
-    kinds: dict           # name of the field -> its kind; None names the one field of a raster of Color
+    kinds: dict           # name of the field -> its kind; None names the one field of a raster that is no record
     probes: dict          # name of the field -> per texel a list of 17 values
     depths: list
     blend: str
+    kept: dict            # name of a field -> its raster
+    order: tuple
+    record: str = None
 
     @property
     def aspect(self):
@@ -224,11 +289,17 @@ class Part:
 
 ![[DRAW-43]]
 
+![[DRAW-95]]
+
+![[DRAW-96]]
+
 ![[NR-05]]
 
 ![[DRAW-44]]
 
 ![[DRAW-45]]
+
+![[DRAW-90]]
 
 ![[NR-02]]
 
@@ -253,6 +324,8 @@ class Part:
 ![[DRAW-53]]
 
 ![[DRAW-54]]
+
+![[DRAW-89]]
 
 ![[DRAW-55]]
 

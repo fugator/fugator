@@ -1,0 +1,467 @@
+//! Relations between the answers to programs in which an operator, a `defop` or a `select` gets
+//! rasters (AGENTS.md rule 30). What such a program gives is not stated here; the comparison with the
+//! model judges that.
+
+use fugator::{Outcome, Program, Recording, Size, run};
+
+const TICKS: usize = 3;
+
+/// The size of reference of every program.
+const REFERENCE: Size = Size::Of(3, 2);
+
+fn answer(text: &str) -> Outcome {
+    let program = Program {
+        text,
+        size: REFERENCE,
+    };
+    run(&program, &Recording::ticks(TICKS))
+}
+
+/// The value of each tick, as it is shown: 0.0 and -0.0 are two.
+fn values(text: &str) -> String {
+    match answer(text) {
+        Outcome::Values { ticks, .. } => format!("{ticks:?}"),
+        other => panic!("no values for {text}: {other:?}"),
+    }
+}
+
+/// The findings as code and line, where the program has an error.
+fn errors(text: &str) -> Vec<(String, u32)> {
+    match answer(text) {
+        Outcome::Error { findings } => findings.into_iter().map(|f| (f.code, f.line)).collect(),
+        other => panic!("no error in {text}: {other:?}"),
+    }
+}
+
+/// A program that ends with this expression.
+fn program(last: &str) -> String {
+    format!(
+        "(defop twice [(x Float)] -> Float (if (< x 1.0) (+ x x) (* x 2.0)))
+(defop first [(x Float) (y Float)] -> Float x)
+(defop scaled [(x Float) :k (k Float :default 0.5)] -> Float (* x k))
+(defop nearer [(x Float) (n Int) (up Bool)] -> Float
+  (let [y (scaled (twice x) :k 0.7)] (if up (if (< n 2) y (- x)) (first x y))))
+(defop at [(x Float) (n Int)] -> Int (if (< x 0.4) n (mod n 2)))
+(defop within [(x Float) (y Float)] -> Float (clamp (abs x) (min y 0.25) 1.0))
+(let [t (+ (prev t 0) 1) even (= (mod t 2) 0) h (if even 0.25 0.7)] {last})"
+    )
+}
+
+/// What the capital letters stand for in a delegate over a texture and over a volume: two `Float`, an
+/// `Int` and a `Bool` that hang on the texel and on the tick.
+const LETTERS: [(char, [&str; 2]); 4] = [
+    ('A', ["(- (* p.uv.x 3.0) h)", "(- (* p.uvw.x 3.0) h)"]),
+    ('B', ["(+ p.uv.y 0.5)", "(+ p.uvw.z 0.5)"]),
+    (
+        'I',
+        [
+            "(- (+ p.px.x (* 3 p.px.y)) t)",
+            "(- (+ p.px.x (* 3 p.px.z)) t)",
+        ],
+    ),
+    ('M', ["(< p.uv.x h)", "(< p.uvw.y h)"]),
+];
+
+/// Sizes of rasters, one of them of more texels than are computed at once; and whether it is a
+/// volume.
+const SIZES: [(&str, usize); 4] = [
+    ("(rel 1.0)", 0),
+    ("(rel 23.4)", 0),
+    ("(vox 2 3 2)", 1),
+    ("(vox t 1 2)", 1),
+];
+
+/// The text with something else for each capital letter.
+fn with(text: &str, instead: impl Fn(char) -> String) -> String {
+    let each = text.chars().map(|c| match c.is_ascii_uppercase() {
+        true => instead(c),
+        false => c.to_string(),
+    });
+    each.collect()
+}
+
+/// Over rasters for the letters, and in one raster over what the texels of those come from.
+fn both_ways(over_rasters: &str, over_texels: &str, (size, volume): (&str, usize)) -> [String; 2] {
+    let body = |letter| {
+        let mut letters = LETTERS.iter().filter(|(of, _)| *of == letter);
+        letters.next().expect("a letter").1[volume]
+    };
+    let raster = |letter| format!("(generate {size} (fn [p] {}))", body(letter));
+    let texel = with(over_texels, |letter| body(letter).to_string());
+    [
+        program(&with(over_rasters, raster)),
+        program(&format!("(generate {size} (fn [p] {texel}))")),
+    ]
+}
+
+/// RASTER-29 to RASTER-31: an operator and a `defop` over rasters give at each texel what they give
+/// over the texels there, beside values of the CPU too.
+#[test]
+fn what_is_lifted_computes_texel_by_texel() {
+    let calls = [
+        "(+ A B)",
+        "(+ h A 1.0 B)",
+        "(- A)",
+        "(- I)",
+        "(- I 1 I)",
+        "(* A 2.0)",
+        "(/ 1.0 B)",
+        "(/ 7 I)",
+        "(mod I 3)",
+        "(mod t I)",
+        "(< A B)",
+        "(< I t)",
+        "(= A h)",
+        "(= M even)",
+        "(not M)",
+        "(not (< (* A B) (- h B)))",
+        "(twice A)",
+        "(twice (twice (- A B)))",
+        "(first A 1.0)",
+        "(first h A)",
+        "(first B A)",
+        "(scaled A)",
+        "(scaled h :k A)",
+        "(scaled A :k (twice B))",
+        "(nearer A I M)",
+        "(nearer h I even)",
+        "(nearer A t (not M))",
+        "(at A t)",
+        "(+ (at h I) (at B I))",
+        "(within A B)",
+    ];
+    for call in calls {
+        for size in SIZES {
+            let [over_rasters, over_texels] = both_ways(call, call, size);
+            assert_eq!(
+                values(&over_rasters),
+                values(&over_texels),
+                "{over_rasters}"
+            );
+        }
+    }
+}
+
+/// RASTER-35: a `select` takes for each texel what an `if` takes there.
+#[test]
+fn a_select_chooses_texel_by_texel() {
+    let sides = ["A B", "A h", "h B", "I t", "1 I", "M even", "h 0.5"];
+    for condition in ["M", "(< A B)", "(= I 2)", "even"] {
+        for sides in sides {
+            let select = format!("(select {condition} {sides})");
+            if !select.contains(['A', 'B', 'I', 'M']) {
+                continue;
+            }
+            for size in SIZES {
+                let one_by_one = format!("(if {condition} {sides})");
+                let [over_rasters, over_texels] = both_ways(&select, &one_by_one, size);
+                assert_eq!(
+                    values(&over_rasters),
+                    values(&over_texels),
+                    "{over_rasters}"
+                );
+            }
+        }
+    }
+}
+
+/// RASTER-36: a `select` computes both sides, also one of which it takes no texel: where a side stops
+/// the program, the whole does.
+#[test]
+fn a_select_computes_the_side_it_does_not_take() {
+    let raster = |body: &str| format!("(generate (rel 1.0) (fn [p] {body}))");
+    let side = format!("(/ {} 0.0)", raster("p.uv.x"));
+    let alone = answer(&side);
+    assert!(matches!(alone, Outcome::Stop { .. }), "{alone:?}");
+    for (condition, sides) in [("true", "OTHER SIDE"), ("false", "SIDE OTHER")] {
+        let sides = sides
+            .replace("SIDE", &side)
+            .replace("OTHER", &raster("1.0"));
+        let text = format!("(select {} {sides})", raster(condition));
+        assert_eq!(answer(&text), alone, "{text}");
+    }
+}
+
+/// RASTER-05: whether a raster has a name, comes from a `let` or from the branch of an `if` changes no
+/// answer, neither a value nor a finding. Behind a `let` or an `if` the text shows no size (RASTER-22),
+/// so there only programs without a finding are looked at.
+#[test]
+fn a_name_for_a_raster_changes_nothing() {
+    let rasters = [
+        "(generate (rel 1.0) (fn [p] p.uv.x))",
+        "(generate (rel 1.0) (fn [p] (- p.uv.y h)))",
+        "(generate (rel 0.5) (fn [p] p.uv.x))",
+        "(generate (vox 3 2 1) (fn [p] 0.5))",
+        "(generate (vox 3 2 2) (fn [p] 0.5))",
+    ];
+    let calls = [
+        "(+ X Y)",
+        "(+ (* X 2.0) (- Y))",
+        "(select (< X Y) X 0.0)",
+        "(scaled X :k Y)",
+        "(size-of (first (- X) Y))",
+        "(generate (size-of (+ X Y)) (fn [p] 1))",
+        "(if (< X Y) 1 2)",
+        "(rel (twice X))",
+    ];
+    let ways = [
+        ("(let [x X y Y] CALL)", true),
+        ("(let [y Y z X x z] CALL)", true),
+        ("(let [x (let [z X] z) y (let [z 1] Y)] CALL)", false),
+        ("(let [x (if even X X) y Y] CALL)", false),
+    ];
+    let (mut same, mut wrong) = (0, 0);
+    for call in calls {
+        for x in rasters {
+            for y in rasters {
+                let put = |text: &str| text.replace('X', x).replace('Y', y);
+                let plain = answer(&program(&put(call)));
+                let named = call.replace('X', "x").replace('Y', "y");
+                for (way, plainly) in ways {
+                    if !plainly && matches!(plain, Outcome::Error { .. }) {
+                        continue;
+                    }
+                    let text = put(&program(&way.replace("CALL", &named)));
+                    let outcome = answer(&text);
+                    assert_eq!(format!("{outcome:?}"), format!("{plain:?}"), "{text}");
+                }
+                match plain {
+                    Outcome::Values { .. } => same += 1,
+                    Outcome::Error { .. } => wrong += 1,
+                    other => panic!("{} stops: {other:?}", put(call)),
+                }
+            }
+        }
+    }
+    assert!(same > 0 && wrong > 0, "some fit and some do not");
+}
+
+/// RASTER-22, RASTER-24: whether two sizes differ in the text or only in the tick, nothing is
+/// computed; where they are equal, it is.
+#[test]
+fn rasters_of_two_sizes_are_never_computed_together() {
+    let calls = [
+        "(+ X Y)",
+        "(first X Y)",
+        "(select (< X 1.0) 1.0 Y)",
+        "(+ (- X) (twice Y))",
+    ];
+    for call in calls {
+        let of = |x: &str, y: &str| {
+            let raster = |size| format!("(generate {size} (fn [p] 0.5))");
+            let call = call.replace('X', &raster(x)).replace('Y', &raster(y));
+            answer(&program(&format!("(let [k 0.5 n 3] {call})")))
+        };
+        let written = of("(rel 1.0)", "(rel 0.5)");
+        assert!(matches!(written, Outcome::Error { .. }), "{written:?}");
+        for (x, y) in [("(rel 1.0)", "(rel k)"), ("(vox n 1 1)", "(vox 1 n 1)")] {
+            let different = of(x, y);
+            assert!(matches!(different, Outcome::Stop { .. }), "{different:?}");
+            let equal = of(x, x);
+            assert!(matches!(equal, Outcome::Values { .. }), "{equal:?}");
+        }
+    }
+}
+
+/// GPU-31: state that arises in a `defop`, or in one it calls, is wrong where the `defop` gets a
+/// raster, at the line of the call, and nowhere else.
+#[test]
+fn state_is_as_wrong_in_what_the_lifted_calls() {
+    let states = [
+        "(let [s (+ (prev s 0.0) x)] s)",
+        "(if (entered?) x 1.0)",
+        "(if (< x 0.5) (if (entered?) 0.0 x) x)",
+        "(every-when true x)",
+    ];
+    for state in states {
+        let own = format!("(defop f [(x Float)] -> Float {state})\n");
+        let called = format!(
+            "(defop g [(x Float)] -> Float {state}) (defop f [(x Float)] -> Float (g x))\n"
+        );
+        let raster = "(generate (rel 1.0) (fn [p] 1.0))";
+        let wrong = errors(&format!("{own}(f {raster})"));
+        assert_eq!(errors(&format!("{called}(f {raster})")), wrong, "{state}");
+        let below = errors(&format!("{own}\n\n(let [a {raster}]\n (f (- a)))"));
+        assert_eq!(below.len(), wrong.len(), "{state}");
+        for definitions in [&own, &called] {
+            values(&format!("{definitions}(f 0.5)"));
+        }
+    }
+}
+
+/// RASTER-31, EVERY-07: a lifted `defop` reads as `tick-dt` what it reads in a delegate that calls it at
+/// each texel, in the body of an `every-when` the time since its last run.
+#[test]
+fn what_is_lifted_has_the_time_of_its_place() {
+    let moved = "(defop moved [(x Float)] -> Float (+ x (seconds tick-dt)))
+(defop beside [(x Float) (t Int)] -> Float (+ x (seconds tick-dt)))";
+    let raster = "(generate (rel 1.0) (fn [p] (* p.uv.x 3.0)))";
+    let calls = [
+        "(moved X)",
+        "(beside X t)",
+        "(moved (moved X))",
+        "(+ X (moved X))",
+    ];
+    let places = [
+        "Y",
+        "(every-when (= (mod t 2) 0) Y)",
+        "(every-when (= (mod t 3) 2) (every-when (< 1 t) Y))",
+        "(every-when (< 3 t) Y)",
+    ];
+    for (call, place) in calls
+        .iter()
+        .flat_map(|c| places.iter().map(move |p| (c, p)))
+    {
+        let texel = call.replace('X', "(* p.uv.x 3.0)");
+        let [lifted, one_by_one] = [
+            call.replace('X', raster),
+            format!("(generate (rel 1.0) (fn [p] {texel}))"),
+        ]
+        .map(|call| {
+            let last = place.replace('Y', &call);
+            let text = format!("{moved}\n(let [t (+ (prev t 0) 1)] {last})");
+            let program = Program {
+                text: &text,
+                size: REFERENCE,
+            };
+            match run(&program, &Recording::ticks(6)) {
+                Outcome::Values { ticks, .. } => format!("{ticks:?}"),
+                other => panic!("no values for {text}: {other:?}"),
+            }
+        });
+        assert_eq!(lifted, one_by_one, "{call} in {place}");
+    }
+}
+
+/// RASTER-31: what a lifted `defop` computes in a record, an enum or a `match` is what it computes
+/// without them.
+#[test]
+fn a_lifted_defop_may_build_records_and_match_them() {
+    let types = "(defrecord P (a Float) (b Int)) (defenum E (A Float) (B))\n";
+    let bodies = [
+        (
+            "(let [q (P :a x :b n)] (if (< q.b 2) q.a (- q.a)))",
+            "(if (< n 2) x (- x))",
+        ),
+        (
+            "(match (if (< x 0.5) (A x) (B)) ((A y) (+ y 1.0)) ((B) x))",
+            "(if (< x 0.5) (+ x 1.0) x)",
+        ),
+    ];
+    for (body, plain) in bodies {
+        let answer = |body: &str| {
+            let raster = "(generate (rel 1.0) (fn [p] p.uv.x))";
+            values(&format!(
+                "{types}(defop f [(x Float) (n Int)] -> Float {body})
+(f {raster} (generate (rel 1.0) (fn [p] p.px.y)))"
+            ))
+        };
+        assert_eq!(answer(body), answer(plain), "{body}");
+    }
+}
+
+/// GPU-68: a raster for each element has the hint in the line that makes it, whether it is generated
+/// there or lifted.
+#[test]
+fn what_is_lifted_for_each_element_has_the_hint_of_a_generate() {
+    let hints = |body: &str| {
+        let text = format!(
+            "(defop twice [(x Float)] -> Float (+ x x))
+(let [r (generate (rel 1.0) (fn [p] p.uv.x))]
+  (for-each [w [0.25 0.5]]
+
+    {body}))"
+        );
+        match answer(&text) {
+            Outcome::Values { findings, .. } => format!("{findings:?}"),
+            other => panic!("no values for {text}: {other:?}"),
+        }
+    };
+    let of_a_generate = hints("(generate (rel 1.0) (fn [p] w))");
+    for body in ["(+ r w)", "(< r w)", "(twice r)", "(select (< r w) r w)"] {
+        assert_eq!(hints(body), of_a_generate, "{body}");
+    }
+    assert_ne!(hints("(+ w 1.0)"), of_a_generate);
+}
+
+/// DEFOP-31: a chain of `|>` answers as the calls it stands for, also where the sizes of its rasters
+/// differ (RASTER-22) and where one of its calls has state (GPU-31).
+#[test]
+fn a_chain_over_rasters_is_the_calls_it_writes() {
+    let chains = [
+        ("(|> X (+ Y))", "(+ X Y)"),
+        ("(|> X (* 2.0) (+ Y))", "(+ (* X 2.0) Y)"),
+        ("(|> h (+ X) (- Y) (* h))", "(* (- (+ h X) Y) h)"),
+        ("(|> X (twice) (scaled :k Y))", "(scaled (twice X) :k Y)"),
+        ("(|> X (< h) (select Y 0.0))", "(select (< X h) Y 0.0)"),
+        ("(|> X (- 1.0) (held) (+ Y))", "(+ (held (- X 1.0)) Y)"),
+        (
+            "(|> X (size-of) (generate (fn [p] h)) (+ Y))",
+            "(+ (generate (size-of X) (fn [p] h)) Y)",
+        ),
+    ];
+    let held = "(defop held [(x Float)] -> Float (if (entered?) x 1.0))\n";
+    let rasters = [
+        "(generate (rel 1.0) (fn [p] p.uv.x))",
+        "(generate (rel 0.4) (fn [p] (- p.uv.y h)))",
+        "(generate (vox 3 2 1) (fn [p] 0.5))",
+    ];
+    for (chain, calls) in chains {
+        for x in rasters {
+            for y in rasters {
+                let [chain, calls] = [chain, calls].map(|text| {
+                    let text = text.replace('X', x).replace('Y', y);
+                    held.to_string() + &program(&text)
+                });
+                assert_eq!(answer(&chain), answer(&calls), "{chain}");
+            }
+        }
+    }
+}
+
+/// NUM-10: what a literal beyond the finite numbers differs from, no rule says. As a size it stops the
+/// program, whatever size stands beside it (RASTER-22), be it for its own sake or for that of the comparison.
+#[test]
+fn a_size_that_is_no_number_differs_from_none() {
+    let huge = format!("1{}.0", "0".repeat(39));
+    let raster = |k: &str| format!("(generate (rel {k}) (fn [p] 1.0))");
+    let alone = answer(&raster(&huge));
+    assert!(matches!(alone, Outcome::Stop { .. }), "{alone:?}");
+    for (one, other) in [("1.0", &*huge), (&huge, "1.0"), (&huge, &huge)] {
+        let text = format!("(+ {} {})", raster(one), raster(other));
+        let beside = answer(&text);
+        // Where the engine compares the two sizes first, it stops for that.
+        let is_a_fault =
+            matches!(&beside, Outcome::Stop { reason, .. } if reason == "fault of the model");
+        assert!(is_a_fault || beside == alone, "{text}: {beside:?}");
+    }
+}
+
+/// A call of a `defop` over a `select` gets an answer in a program without a raster too, and in one
+/// that is too tangled to look for them.
+#[test]
+fn a_select_reaches_a_defop_without_a_raster() {
+    let tangled: String = (0..30)
+        .map(|k| format!(" n{k} (+ n{0} n{0})", (k + 1) % 30))
+        .collect();
+    let texts = [
+        program("(twice (select true 1.0 2.0))"),
+        program(&format!(
+            "(let [r (generate (rel 1.0) (fn [p] 1.0)){tangled}] (twice r))"
+        )),
+    ];
+    for text in texts {
+        assert_eq!(answer(&text), answer(&text), "{text}");
+    }
+}
+
+/// The answer comes in a time that grows with the length of the program and not with its square.
+#[test]
+fn a_long_way_to_a_raster_is_gone_once() {
+    let mut names = "a (generate (rel 1.0) (fn [p] p.uv.x)) n0 (twice a)".to_string();
+    for k in 1..20_000 {
+        names += &format!(" n{k} (if even n{0} n{0})", k - 1);
+    }
+    let text = program(&format!("(let [{names}] 1)"));
+    assert_eq!(answer(&text), answer(&text));
+}

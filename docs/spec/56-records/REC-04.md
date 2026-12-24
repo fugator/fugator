@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-TYP-11
 decisions:
   - "[[ADR-0036]]"
+  - "[[ADR-0121]]"
 ---
 # REC-04 Ein Feldpfad auf ein fehlendes Feld
 
@@ -32,6 +33,15 @@ Ein `Int` hat gar keine Felder:
 ```fuga finding=E-TYP-11@2
 (let [p 1]
   p.farbe)
+```
+
+Was das Feld wäre, ist danach offen, und aus seinem Gebrauch folgt kein zweiter Befund ([[TYPE-06]]):
+
+```fuga finding=E-TYP-11@3
+(defrecord R (x Float))
+(let [r (R :x 1.0)
+      a r.zz]
+  (if a (+ a 1) 2))
 ```
 
 ## Modell

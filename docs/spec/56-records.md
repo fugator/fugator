@@ -53,16 +53,17 @@ def enum_parts(node):
     """(name, cases) of a defenum, each case (name, payload), each part of a payload its type;
     None if it is not written as (defenum Name (Fall) (Fall (feld Typ)) (Fall Typ) …) (Z1.3, ENUM-01, TYPE-10)."""
     items = node.items[1:]
-    if not items or not is_name(items[0]) or not all(is_call(c) for c in items[1:]):
+    if not items or not is_name(items[0]) or not all(is_call(c) and is_name(c.items[0]) for c in items[1:]):
         return None
-    return items[0], [(c.items[0], [payload_part(p) for p in c.items[1:]]) for c in items[1:]]
+    cases = [(c.items[0], [payload_part(p) for p in c.items[1:]]) for c in items[1:]]
+    return None if any(None in payload for case, payload in cases) else (items[0], cases)
 
 
 def payload_part(node):
     """The type of a part: (id StrokeId) names its field, which only the text reads; a type alone, such as PenEvent or
-    (List Int), does not (ENUM-01)."""
+    (List Int), does not (ENUM-01). None where the field has no name, as in (x.y Int)."""
     if is_call(node) and len(node.items) == 2 and node.items[0].text[:1].islower():
-        return node.items[1]
+        return node.items[1] if is_name(node.items[0]) else None
     return node
 
 
@@ -74,9 +75,14 @@ class Defined:
     cases: dict = field(default_factory=dict)        # case -> name of its enum
 
 
+LIBRARY_DEFINITIONS = []  # the records and enums of the library that a chapter writes as the program would (86-devices)
+
+
 def defined(trees):
+    """The records and enums of the program, then those of the library; what the program defines hides one of the
+    library by another name in the program (in_program in 70-modules)."""
     out = Defined()
-    for tree in trees:
+    for tree in [*trees, *LIBRARY_DEFINITIONS]:
         head = tree.items[0].text if is_call(tree) else None
         if head == 'defrecord' and record_parts(tree) is not None:
             name, options, fields = record_parts(tree)
@@ -117,15 +123,11 @@ class TypeNames(Frame):
 
 
 def type_names(trees):
-    """One binding per record and per case on the top level; a record's lies at its defrecord, a case's at its
-    defenum with its number among the cases."""
-    found = []
+    """One binding per record that names itself and per case on the top level; a record's lies at its defrecord, a case's
+    at its defenum with its number among the cases."""
+    found = [Binding(node.items[1].text, node.items[1].line, node.path, None) for node in definitions(trees, 'defrecord')]
     for tree in trees:
-        head = tree.items[0].text if is_call(tree) else None
-        if head == 'defrecord' and record_parts(tree) is not None:
-            name = record_parts(tree)[0]
-            found.append(Binding(name.text, name.line, tree.path, None))
-        if head == 'defenum' and enum_parts(tree) is not None:
+        if is_call(tree) and tree.items[0].text == 'defenum' and enum_parts(tree) is not None:
             found += [Binding(c.text, c.line, tree.path, k) for k, (c, payload) in enumerate(enum_parts(tree)[1])]
     return (TypeNames([], defined=found),) if found else ()
 
@@ -145,35 +147,33 @@ LOOKUPS.append(lookup_type_name)       # after let and defop: a let of the same 
 
 
 def scan_type_definition(node, scope, owner, facts):
+    if len(node.items) > 1 and is_name(node.items[1]):
+        facts.note('type-definitions', node)
+    facts.bindings.extend(b for frame in scope if isinstance(frame, TypeNames) for b in frame.defined if b.place == node.path)
     if len(node.path) > 1:
         facts.note('nested-definitions', node)           # E-FORM-04 (REC-12)
-        return
+        return nameless(node, facts)
     head = node.items[0].text
-    parts = record_parts(node) if head == 'defrecord' else enum_parts(node)
-    if parts is None:
+    if (record_parts(node) if head == 'defrecord' else enum_parts(node)) is None:
         facts.malformed.append((node.line, f'{head} ist nicht so geschrieben, wie kern 2 Nr. 3 und 4 es zeigen'))
-        return
-    facts.note('type-definitions', node)
-    facts.bindings.extend(b for frame in scope if isinstance(frame, TypeNames) for b in frame.defined if b.place == node.path)
+        nameless(node, facts)
 
 
 SCANNERS['defrecord'] = scan_type_definition
 SCANNERS['defenum'] = scan_type_definition
 
 
-TYPE_NAMES = []           # functions(facts) -> (name, kind, None) for each interface the program defines (chapter 59)
+TYPE_NAMES = []           # functions(facts) -> (name, kind, None, line) for each interface the program defines (chapter 59)
 
 
 def type_names_of(facts):
-    """(name, kind, enum) for each record, enum and case on the top level, in the order of the text, and what chapter 59 adds;
-    enum is the name of the enum of a case, else None."""
+    """(name, kind, enum, line) for each record, enum and case that a definition names, in the order of the text, and what
+    chapter 59 adds; enum is the name of the enum of a case, else None; the line is that of the definition (FIND-07)."""
     out = []
     for node in facts.notes.get('type-definitions', []):
-        if node.items[0].text == 'defrecord':
-            out.append((node.items[1], 'record', None))
-        else:
-            name, cases = enum_parts(node)
-            out += [(name, 'enum', None)] + [(c, 'case', name.text) for c, payload in cases]
+        out.append((node.items[1], 'type', None, node.line))
+        if node.items[0].text == 'defenum' and node.path not in facts.notes.get('apart', {}):
+            out += [(c.items[0], 'case', node.items[1].text, c.line) for c in node.items[2:]]
     return out + [entry for more in TYPE_NAMES for entry in more(facts)]
 ```
 
@@ -192,10 +192,16 @@ def type_names_of(facts):
 Der Prüfer nimmt die Typen der Felder und der Payloads aus ihren Definitionen ([[TYPE-09]]). Ein Aufruf mit dem Namen eines Records baut ihn, einer mit dem Namen eines Falls baut den Fall; am Feld und am Payload wird ihr Typ erwartet ([[TYPE-05]]). Ein Funktionstyp im Payload ist `E-FUNKTION-02` ([[FN-27]]). Ein Fall ohne Klammern, wo ein Wert steht, ist `E-AUFRUF-02` ([[ENUM-02]]); ebenso der Name eines Records ([[REC-16]], [[NR-90]]). Ein Feldpfad findet das Feld im Typ des Records ([[REC-04]]); ein Enum ist ein Schlüssel, wenn jeder Teil jedes Payloads einer ist ([[EACH-21]], [[EACH-24]]), und hat `=`, wenn jeder Teil es hat ([[IFACE-08]]).
 
 ```python
+def written_twice(fields):
+    """The fields a record names twice (REC-17): each use is like a hole (TYPE-33)."""
+    names = [f.text for f, typ, options in fields]
+    return {name: ANY for name in names if names.count(name) > 1}
+
+
 def declare_types(t):
     """The types of the fields and of the payloads, as their definitions write them (TYPE-09)."""
     found = defined_in(t.facts)
-    t.facts.notes['fields'] = {name: {f.text: type_from(typ, t) for f, typ, options in fields}
+    t.facts.notes['fields'] = {name: {f.text: type_from(typ, t) for f, typ, options in fields} | written_twice(fields)
                                for name, (node, fields) in found.records.items()}
     t.facts.notes['payloads'] = {case: [type_from(typ, t) for typ in found.enums[enum][1][case]]
                                  for case, enum in found.cases.items()}
@@ -216,7 +222,10 @@ def declare_types(t):
 
 
 def contained(node, found):
-    """The records and enums a written type holds directly: not in a List, a function or a type of the library."""
+    """The records and enums a written type holds other than in a List: itself, or in a type of the library such as
+    Option, a Pair or a Map."""
+    if is_call(node) and node.items[0].text in (*WITH_ONE_TYPE, *WITH_TWO_TYPES) and node.items[0].text != 'List':
+        return {c for x in node.items[1:] for c in contained(x, found)}
     return {node.text} if is_name(node) and (node.text in found.records or node.text in found.enums) else set()
 
 
@@ -266,7 +275,7 @@ def build_record(name, call, t):
             got = type_of(a, t)
             if given is not None:
                 word = args[k - 1].text[1:]
-                t.expect(fields[word], got, a.line, f'das Feld {word} von {name}')
+                t.expect(fields[word], got, a, f'das Feld {word} von {name}')
             else:
                 t.give_up(got)
     if given is None or len(given) != len(fields):
@@ -285,7 +294,7 @@ def build_case(case, call, t):
         t.give_up(*args)
     else:
         for want, got, a in zip(payload, args, parts):
-            t.expect(want, got, a.line, f'der Payload von {case}')
+            t.expect(want, got, a, f'der Payload von {case}')
     return Con(defined_in(t.facts).cases[case])
 
 
@@ -297,11 +306,21 @@ def is_enum(typ, t):
     return isinstance(typ, Con) and typ.name in defined_in(t.facts).enums
 
 
+LIBRARY_RECORDS = {}      # name -> {field: its type}, in their order: a record the library brings (79-poses)
+LIBRARY_VALUES.append(LIBRARY_RECORDS)
+
+
+def fields_in(typ, t):
+    """The fields of a record with their types: of one the program defines, which hides one of the library (MOD-30), else
+    of one the library brings; None where the type is no record."""
+    if is_record(typ, t):
+        return t.facts.notes['fields'][typ.name]
+    return LIBRARY_RECORDS.get(typ.name) if isinstance(typ, Con) else None
+
+
 def field_type(whole, name, node, t):
     """The field of a record (REC-04): None where the type is no record or has no such field."""
-    if is_record(whole, t):
-        return t.facts.notes['fields'][whole.name].get(name)
-    return None
+    return (fields_in(whole, t) or {}).get(name)
 
 
 def enum_payloads(typ, t):
@@ -332,9 +351,9 @@ DECLARE.append(contains_itself)
 FIELD_TYPES.append(field_type)
 KEYS.append(enum_key)
 EQUALITY.append(enum_equality)
-POOLED.append(is_record)
-POOLED.append(lambda typ, t: is_enum(typ, t) and not any(enum_payloads(typ, t)))     # a texel type (RASTER-31)
-PARTS.append(lambda typ, t: (list(t.facts.notes['fields'][typ.name].values()) if is_record(typ, t)
+RECORDS.append(lambda typ, t: fields_in(typ, t) is not None)
+RECORDS.append(lambda typ, t: is_enum(typ, t) and not any(enum_payloads(typ, t)))
+PARTS.append(lambda typ, t: (list(fields_in(typ, t).values()) if fields_in(typ, t) is not None
                              else enum_payloads(typ, t) if is_enum(typ, t) else None))
 ```
 
@@ -421,7 +440,7 @@ def type_with(node, t):
     """(with r :feld wert …) has the type of r, a record (N8, N21); an unknown field or one twice is E-TYP-04 (N9)."""
     args = node.items[1:]
     if not args:
-        t.report('E-AUFRUF-01', node.line, 'with ohne Record')
+        t.miscalled(node, 'with ohne Record')
         return ANY
     got, values = type_of(args[0], t), []
     for k, a in enumerate(args[1:]):
@@ -429,24 +448,28 @@ def type_with(node, t):
             values.append((a, args[k], type_of(a, t)))
 
     def check():
-        whole = seen(got, t)
+        whole = t.one_texel(got, args[0], 'with')
         if whole == ANY:
             for a, word, typ in values:
                 unify(ANY, typ, t.trail)                  # what meets a type only the library knows is fixed by nothing else
-            return
-        if not is_record(whole, t):
-            t.report('E-TYP-09', node.line, f'with braucht einen Record, nicht {show_type(whole)}')
-            return
-        fields = t.facts.notes['fields'][whole.name]
+            return got
+        fields = fields_in(whole, t)
+        if fields is None:
+            t.unfit(whole, 'E-TYP-09', t.origin(args[0]).line, f'with braucht einen Record, nicht {show_type(whole)}')
+            t.give_up(whole)                              # TYPE-20
+            return ANY                                    # no record, and so no type (TYPE-30)
         if pairs_of(args[1:], [':' + f for f in fields]) is None:
             t.report('E-TYP-04', node.line, f'with nennt jedes Feld von {whole.name} höchstens einmal, und nur seine Felder')
             t.give_up(*[typ for a, word, typ in values])
-            return
+            return got
         for a, word, typ in values:
             name = word.text[1:]
-            t.expect(fields[name], typ, a.line, f'das Feld {name} von {whole.name}')
-    t.known(got, check)
-    return got
+            t.expect(fields[name], typ, a, f'das Feld {name} von {whole.name}')
+        return got
+    if isinstance(seen(got, t), Var) and not seen(got, t).number:
+        t.known(got, check)
+        return got
+    return check()
 ```
 
 Nennt `with` ein Feld, das der Record nicht hat, ist es `E-TYP-04`, und der Wert dahinter legt keinen Typ mehr fest:
@@ -456,9 +479,10 @@ Nennt `with` ein Feld, das der Record nicht hat, ist es `E-TYP-04`, und der Wert
 (with (P :x 0.5) :y [])
 ```
 
-Ist der Record ein Wert, dessen Typ nur die Bibliothek kennt, legt nichts sonst die Typen der Werte fest; ein `(None)` dort ist kein `E-TYP-01` ([[TYPE-13]]). Hier hält das Modell am Gerät an (Kasten `sources` in [[61-ports]]):
+Ist der Record ein Wert, dessen Typ nur die Bibliothek kennt, legt nichts sonst die Typen der Werte fest; ein `(None)` dort ist kein `E-TYP-01` ([[TYPE-13]]). Hier hält das Modell am Typ `Karte` an, den niemand definiert (Kasten `library` in [[20-expressions]]):
 
-```fuga clean open=sources
+```fuga clean open=library
+(OscIn tisch :port 9000 :out [(karte Karte :init 1)])
 (let [k (port tisch karte)]
   (with k :halter (None)))
 ```
@@ -472,6 +496,24 @@ Ist der Record ein Wert, dessen Typ nur die Bibliothek kennt, legt nichts sonst 
 ## Enums
 
 ![[ENUM-01]]
+
+Ein Fall und ein Feld haben einen Namen. Eine Zahl, ein Feldpfad oder `true` an ihrer Stelle ist eine andere Schreibweise ([[FORM-01]]):
+
+```fuga finding=E-FORM-03@1
+(defenum Form (1 Int))
+```
+
+```fuga finding=E-FORM-03@1
+(defenum Form (Kreis.r Int))
+```
+
+```fuga finding=E-FORM-03@1
+(defenum Form (Kreis (r.x Float)))
+```
+
+```fuga finding=E-FORM-03@1
+(defenum Form (Kreis (true Float)))
+```
 
 ![[ENUM-02]]
 
@@ -504,8 +546,9 @@ class Case:
 
 def written_name(name):
     """The name as the program writes it: in a program of several modules without the number of its module, which
-    only the model gives it (70-modules)."""
-    return name.partition('{')[0]
+    only the model gives it (70-modules); in the name of an own sign, at each of its types (84-own-signs)."""
+    first, *rest = name.split('{')
+    return first + ''.join(part.partition('}')[2] for part in rest)
 
 
 @dataclass
@@ -515,8 +558,6 @@ class Builder:
     fields: tuple         # the names of the fields of a record; None for a case
 
     def __call__(self, args, run, call):
-        for check in BUILDING:
-            check(self.name, args, call)
         if self.fields is None:
             return Case(self.name, tuple(args))
         given = {k.text[1:]: v for k, v in zip(args[::2], args[1::2])}
@@ -532,10 +573,29 @@ def define_types(trees, env):
 
 
 DEFINED.append(define_types)
-FIELDS.append(lambda value, name: dict(value.fields)[name] if isinstance(value, Record) else None)
+FIELDS.append(lambda value, name, run: dict(value.fields)[name] if isinstance(value, Record) else None)
+
+
+@dataclass(frozen=True)
+class PairValue:
+    """The value of a pair: its two parts (DATA-02)."""
+    first: object
+    second: object
+
+    def __str__(self):
+        return f'(pair {show_value(self.first)} {show_value(self.second)})'
+
+
+@dataclass(frozen=True)
+class MapValue:
+    """The value of a map: its entries, each (key, value), in the order in which the keys came first (DATA-14)."""
+    entries: tuple
+
+    def __str__(self):
+        return '{' + ' '.join(f'{show_value(k)} {show_value(v)}' for k, v in self.entries) + '}'
 ```
 
-So zeigen sich die Werte:
+`PairValue` und `MapValue` sind die Werte eines Paars und einer Map; ihre Regeln stehen in [[85-data]], ihre Klassen hier, weil auch die Kapitel dazwischen Paare rechnen. So zeigen sich die Werte:
 
 ```pycon
 >>> str(Record('Dot', (('id', 1), ('x', 0.5))))
@@ -544,6 +604,8 @@ So zeigen sich die Werte:
 '(Kreis 2.0)'
 >>> str(Case('Punkt', ()))
 '(Punkt)'
+>>> str(PairValue('a', 1)), str(MapValue((('a', 1), ('b', 2))))
+('(pair "a" 1)', '{"a" 1 "b" 2}')
 ```
 
 ## Deklarationen

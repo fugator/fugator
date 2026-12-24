@@ -33,6 +33,12 @@ Hat der erste Binder eine Sammlung, bekommt der nächste ohne eine den Wert; mit
 (|> [5 6] (for-each [x :index i] i))
 ```
 
+Auch in einer Kette darf eine stehen, vorn wie in einem Glied: `(+ (+ 1 2) (+ 3 4))` ist 10.
+
+```fuga clean value=10
+(|> (|> 1 (+ 2)) (+ (|> 3 (+ 4))))
+```
+
 Hat jeder Binder eine Sammlung, hat der Wert keinen Platz, und `|>` ist anders geschrieben, als der Satz es zeigt (`E-FORM-03`, [[FORM-01]]):
 
 ```fuga finding=E-FORM-03@1
@@ -76,6 +82,186 @@ Die Kette rechnet, was sie ausschreibt, auch den Zustand: Hier zählt `prev` in 
   n)
 ```
 
+Ebenso über einen Swap: Der `for-each`, den die Kette ausschreibt, findet seine Elemente wieder wie jeder andere ([[SWAP-07]]), und die Zähler laufen weiter:
+
+```fuga clean value=[1|2],[2|4],[3|6],[4|8]
+(|> [1 2] (for-each [x] (let [c (+ (prev c 0) x)] c)))
+;; === swap 2
+(|> [1 2] (for-each [x] (let [c (+ (prev c 0) x)] c)))
+```
+
+Der Leser setzt den Aufruf an die Stelle der Kette ([[70-modules]]), und der Prüfer findet, was er dort fände. Eine `Seq` ist kein Ziel von `append` ([[COLL-65]]), und zwei Sammlungen haben verschiedene Längen ([[EACH-10]]):
+
+```fuga finding=E-SAMMLUNG-08@1
+(append (|> 3 (range)) [1])
+```
+
+```fuga finding=W-HINWEIS-05@1 value=[0|8]
+(for-each [i (|> 2 (range)) x [7 8 9]] (* i x))
+```
+
+Ebenso an Rastern: zwei verschiedene Größen ([[RASTER-22]]), ein Raster als Bedingung, auch über den Startwert von `iterate` ([[GPU-30]]), Texel aus `Int` unter einem Filter ([[GPU-40]]) und eine übergangene Instanz von `Lerp` ([[RASTER-75]]); zwei Raster gleicher Art stehen in den Zweigen eines `if`:
+
+```fuga finding=E-GROESSE-01@1
+(+ (|> (vox 0 2 2) (generate (fn [p] 1.0)))
+   (generate (vox 1 2 2) (fn [p] 1.0)))
+```
+
+```fuga finding=E-LIFT-01@2
+(|> (generate (vox 2 1 1) (fn [p] true))
+    (iterate 2 (fn [t i] (if t t t))))
+```
+
+```fuga finding=E-LIFT-01@2
+(let [ps (pool Float :capacity 8)]
+  (if (< 0 (|> ps (count))) 1 2))
+```
+
+```fuga finding=E-GPU-14@1 size=2x1
+(sample (|> (rel 1.0) (generate (fn [p] 1))) (vec2 0.5 0.5))
+```
+
+```fuga finding=W-HINWEIS-17@3 size=2x1
+(defrecord Ton (h Float) (s Float))
+(instance Lerp Ton (lerp [a b w] (if (< w 0.5) a b)))
+(sample (|> (rel 1.0) (generate (fn [p] (Ton :h 0.9 :s 1.0)))) (vec2 0.5 0.5))
+```
+
+```fuga clean value=2x1x1[0.25;0.75]
+(if true
+    (|> (vox 2 1 1) (generate (fn [p] p.uvw.x)))
+    (generate (vox 2 1 1) (fn [p] 2.0)))
+```
+
+An Events: Zustand über ihnen ([[EACH-31]]) und Zustand aus Nachrichten von außen ([[ISLAND-37]]) sieht er auch, wo eine Kette sie weiterreicht; `n` ist hier eine Zahl, und der Körper liest keine Events ([[EVERY-11]]):
+
+```fuga finding=E-ZUSTAND-01@2
+(Pen stift)
+(for-each [e (|> (port stift pen) (for-each [x] 1)) :key e] (let [n (+ (prev n 0) 1)] n))
+```
+
+```fuga finding=W-HINWEIS-20@2 value=0
+(Pen stift)
+(let [s (+ (prev s 0) (|> (port stift pen) (count)))] s)
+```
+
+```fuga clean value=0,2,2
+(defisland ohr :tick 120 :out [(beat (Events Float))] (send 1.0 -> beat))
+(let [n (|> (port ohr beat) (count))]
+  (every-when true n))
+```
+
+Der Anfang einer Kette geht an ihren ersten Aufruf: Ist der ein `defop`, ist die Funktion sein Delegate ([[ID-06]]), an einer Funktion des Programms nicht:
+
+```fuga finding=W-HINWEIS-16@2 open=small-instances
+(defop d [(h (Fn [Int] Bool))] -> Bool (h 1))
+(|> (fn [x] (= (new-id) (new-id x))) (d))
+```
+
+```fuga clean value=false
+(let [ap (fn [g] (g 1))]
+  (|> (fn [x] (= (new-id) (new-id x))) (ap)))
+```
+
+Auch das Ziel hinter `:into` liest er durch die Kette: ob es ein Feld `depth` hat ([[DRAW-51]]) und welche Texel ([[DRAW-93]]), am Namen und an der Stelle selbst:
+
+```fuga finding=E-ZEICHNEN-07@3 size=2x2
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      z (|> m (draw :fragment (fn [f i] (rgb 1.0 1.0 1.0))))]
+  (draw m :into z :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
+```
+
+```fuga finding=E-ZEICHNEN-07@2 size=2x2
+(let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])]
+  (draw m :into (|> m (draw :fragment (fn [f i] (rgb 1.0 1.0 1.0)))) :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
+```
+
+```fuga finding=E-ZEICHNEN-08@1 size=2x2
+(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+      :into (|> (rel 1.0) (generate (fn [p] 0.5)))
+      :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
+```
+
+Ein Salz, das die Kette gibt, ist ein Salz: `random` bekommt hier `p.px`, liest also den Ort des Texels ([[RAND-08]]):
+
+```fuga clean value=2x1x1[0.0;0.0]
+(generate (vox 2 1 1) (fn [p] (* 0.0 (|> p.px (random)))))
+```
+
+Bei mehreren Gliedern steht im letzten alles, was davor steht: `(|> p.px.x (hash) (random))` ist `(random (hash p.px.x))`. Das Salz liest also auch hier den Ort; `(vox 2 1 1)` in der Kette ist kein Texel, und den Fehler hat nur das Raster im Delegate ([[GPU-84]]); jede der zwei Listen von `history` steht im GPU-Körper ([[STATE-03]]); und `(not (is (prev ph (Nass)) Trocken))` ist eine Kante von Hand ([[STATE-17]]):
+
+```fuga clean value=2x1x1[0.0;0.0]
+(generate (vox 2 1 1) (fn [p] (* 0.0 (|> p.px.x (hash) (random)))))
+```
+
+```fuga finding=E-GPU-04@1 size=2x1
+(generate (rel 1.0) (fn [p] (|> 2 (vox 1 1) (fill 1.0))))
+```
+
+```fuga finding=E-GPU-04@4,E-GPU-04@5
+(let [ps (pool Float :capacity 2 :init (fn [i] 0.5))]
+  (for-each [p ps]
+    (|> p
+        (history :depth 2)
+        (history :depth 3)
+        (count))))
+```
+
+```fuga finding=W-HINWEIS-21@3 value=false,false,true,false
+(defenum Farbe (Nass) (Trocken))
+(let [t (+ (prev t 0) 1) ph (if (< t 3) (Nass) (Trocken))]
+  (and (|> (prev ph (Nass)) (is Trocken) (not)) true (is ph Trocken)))
+```
+
+Eine Kette, die den Aufruf eines Records, eines Falls oder eines anderen großgeschriebenen Namens ausschreibt, ist auf oberster Ebene eine Deklaration wie er ([[TICK-05]], [[REC-15]]):
+
+```fuga clean open=library
+1
+(|> 1 (Foo 1))
+```
+
+```fuga clean open=library
+(defenum E (A Int) (B))
+(|> 1 (A))
+```
+
+In der Deklaration, die eine Kette ausschreibt, darf wieder eine stehen:
+
+```fuga clean value=2.0
+(|> x (Control :default (|> 1.0 (+ 1.0))))
+(control x)
+```
+
+Auch `readback` und `send` sind Glieder: Der Startwert von `readback` hat keinen eigenen Zustand ([[GPU-58]]) und fehlt nicht ([[GPU-49]]), und `p` ist ein Ausgang von `main` ([[PORT-32]]):
+
+```fuga finding=E-REIN-05@2
+(defop z [] -> Float (let [n (+ (prev n 0.0) 1.0)] n))
+(|> (mean (generate (vox 2 1 1) (fn [p] 1.0)) :else 0.0) (readback (z)))
+```
+
+```fuga finding=E-GPU-13@1
+(|> 1.0 (readback))
+```
+
+```fuga clean value=0,1,1
+(|> 1 (send -> p))
+(port main p :init 0)
+```
+
+Das gilt auch, wenn danach noch ein Glied kommt:
+
+```fuga clean value=0,1,1
+(|> 1 (send -> p) (do))
+(port main p :init 0)
+```
+
+Ein Wert auf der GPU in einer anderen Island als `main` steht auch in einer Kette für den Prüfer da (Kasten `island-rasters` in [[67-rasters]]):
+
+```fuga clean open=island-rasters
+(defisland a :tick 60
+  (|> (vox 2 1 1) (generate (fn [p] 1.0))))
+```
+
 Wie jeder Kopf einer Umschreibung verdeckt eine Bindung `|>` ([[LET-11]]); dann ist es der Aufruf ihres Werts, und der Wert ist 3:
 
 ```fuga clean value=3
@@ -86,7 +272,8 @@ Wie jeder Kopf einer Umschreibung verdeckt eine Bindung `|>` ([[LET-11]]); dann 
 ## Modell
 
 ```python
-KERN_FORMS = CORE_FORMS + ('frame', 'try', 'when', 'hold-when', 'every', 'xfade', 'derive', '|>')    # kern 1.1 and 1.2 (LET-11)
+BINDING = ('let', 'fn', 'for-each', 'match', 'xfade')     # the forms that bind names in an expression (FIND-10)
+KERN_FORMS = [*CORE_FORMS, 'frame', 'try', 'when', 'hold-when', 'every', 'xfade', 'derive', '|>']    # kern 1.1 and 1.2 (LET-11), and the steps of a sequence (chapter 91)
 
 
 def piped(node, is_form):
@@ -127,12 +314,9 @@ def scan_pipe(node, scope, owner, facts):
     whole = piped(node, lambda e: e.items[0].text in KERN_FORMS and (e.items[0].text in CORE_FORMS or resolve(e.items[0], scope, owner).binding is None))
     if whole is None:
         facts.malformed.append((node.line, '|> ist nicht als (|> wert (f a …) …) aus Aufrufen und for-each geschrieben'))
-        return
-    facts.note('pipes', (node, whole))                   # the checker reads the same calls (54-types)
+        value = node.items[1:2] if len(node.items) > 2 else ()    # one alone may be the value or a step
+        steps = [(e,) if not is_call(e) else () if e.items[0].text in BINDING else e.items[1:] for e in node.items[1 + len(value):]]
+        return apart(node, value + tuple(part for step in steps for part in step), scope, owner, facts)
+    facts.note('chains', (node, whole))                  # the reader puts the call in its place (chapter 70)
     scan(whole, scope, owner, facts)
-
-
-@form('|>')
-def eval_pipe(node, env, run):
-    return evaluate(piped(node, lambda e: e.items[0].text in KERN_FORMS and e.items[0].text not in env.places), env, run)    # no program binds a core form (LET-10)
 ```

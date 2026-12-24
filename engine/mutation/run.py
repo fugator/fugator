@@ -1,0 +1,291 @@
+"""run.py: faults built into the engine and its comparison one at a time, and which of them nothing notices.
+
+    python engine/mutation/run.py ANSWERS [--part K/N] [--jobs J] [--only REGEX]
+    python engine/mutation/run.py --list FOLDER [--before FOLDER]
+
+The first form asks cargo-mutants for every fault it can build into the Rust code of `engine/` and runs the
+tests on each, in three stages (README.md): first the comparison with the programs of the examples, the corpus and
+the damaged ones, then, for the faults left, every test, and for what is left then the comparison with every program
+in ANSWERS, the file `engine/conformance/model.py` writes. It prints one line for each fault that nothing notices and
+ends with `Result: complete`; without that line the run did not come to its end and says nothing about the engine. It
+writes into a folder of its own that it removes, and Cargo into `engine/target`.
+
+The second form puts what the parts of one run printed, `part-*.txt` in a folder, together into one list, and says
+which faults of it an earlier run, if there is one, did not name.
+"""
+import argparse
+import collections
+import json
+import math
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+
+HERE = pathlib.Path(__file__).resolve().parent
+ENGINE = HERE.parent
+VERSION = 'cargo-mutants 27.1.0'      # another version builds other faults: the number of them would say nothing
+PROBE = {'tested': 'CaughtMutant', 'untested': 'MissedMutant'}      # probe/src/lib.rs, by function
+COMPARISON = ('--features=conformance/answers', '--test=against_model')      # this test alone, without the others
+IN_CODE = re.compile(r'\bmutants\s*::')      # an attribute of cargo-mutants, such as mutants::skip
+SLOWER = 5                            # how many times as long as without a fault the tests of a stage may run
+LEAST = 60                            # seconds they may run in any case: --jobs faults run at once
+MEMORY = 1_500_000_000                # bytes for one test program: a fault can make a loop that never ends eat all
+UNNOTICED = '  UNNOTICED '
+COMPLETE = 'Result: complete'
+
+
+class Stop(Exception):
+    """The run cannot say anything about the engine."""
+
+
+def cargo_mutants(folder, *args, **more):
+    """Starts it in `engine/`, whatever the folder of the caller: there rust-toolchain.toml says which Rust builds."""
+    return subprocess.run(['cargo', 'mutants', '--dir', folder, '--colors', 'never', *args],
+                          cwd=ENGINE, text=True, **more)
+
+
+def names(folder, *args):
+    """Every fault it can build there, by its name."""
+    done = cargo_mutants(folder, '--list', *args, stdout=subprocess.PIPE)
+    if done.returncode:
+        raise Stop(f'cargo mutants --list ended with {done.returncode}')
+    return done.stdout.splitlines()
+
+
+def mutants(folder, out, chosen, everything, *args, **variables):
+    """What cargo-mutants says to each chosen fault: name -> (package, function, summary)."""
+    # It leaves out what an earlier run noticed (--iterate), so everything not chosen stands there as noticed. Its own
+    # --re does not do: it lets every fault through that deletes a field.
+    (out / 'mutants.out').mkdir(parents=True, exist_ok=True)
+    others = sorted(set(everything) - set(chosen))
+    (out / 'mutants.out' / 'caught.txt').write_text(''.join(f'{name}\n' for name in others), encoding='utf-8')
+    done = cargo_mutants(folder, '--output', out, '--no-shuffle', '--iterate', *args,
+                         env=os.environ | variables, stdout=sys.stderr)
+    if done.returncode not in (0, 2, 3):      # 2: some are missed, 3: some ran out of time
+        raise Stop(f'cargo mutants ended with {done.returncode}')
+    found = {}
+    # In every other case, such as a compiler that was killed, nothing was found out about the fault.
+    known = {'CaughtMutant', 'MissedMutant', 'Timeout', 'Unviable'}
+    for outcome in json.loads((out / 'mutants.out' / 'outcomes.json').read_text(encoding='utf-8'))['outcomes']:
+        if outcome['scenario'] == 'Baseline':
+            continue
+        fault = outcome['scenario']['Mutant']
+        function = (fault['function'] or {}).get('function_name', '')
+        if outcome['summary'] not in known:
+            raise Stop(f'cargo mutants says {outcome["summary"]} to {fault["name"]}')
+        found[fault['name']] = (fault['package'], function, outcome['summary'])
+    if set(found) != set(chosen):
+        raise Stop(f'cargo mutants ran on {len(found)} faults, not on the {len(chosen)} chosen')
+    return found
+
+
+def probe(out):
+    """At the crate probe/ the run must notice every fault in one function and none in the other."""
+    crate = HERE / 'probe'
+    every = names(crate)
+    seen = collections.defaultdict(set)
+    for _, function, summary in mutants(crate, out, every, every, '--baseline', 'skip', '--timeout', '20').values():
+        seen[function].add(summary)
+    if seen != {function: {summary} for function, summary in PROBE.items()}:
+        raise Stop(f'the faults in probe/ are not told apart: {dict(seen)}')
+
+
+def left_out():
+    """What `.cargo/mutants.toml` leaves out. cargo-mutants does it too, but not for a fault that deletes a field."""
+    file = ENGINE / '.cargo' / 'mutants.toml'
+    entries = tomllib.loads(file.read_text(encoding='utf-8')) if file.exists() else {}
+    return [re.compile(entry) for entry in entries.get('exclude_re', [])]
+
+
+def nothing_hidden():
+    """A fault is left out only in .cargo/mutants.toml, with its reason (ADR-0137), so not by a line of the code."""
+    for path in ENGINE.rglob('*.rs'):
+        if 'target' not in path.relative_to(ENGINE).parts and IN_CODE.search(path.read_text(encoding='utf-8')):
+            raise Stop(f'{path} leaves faults out: only engine/.cargo/mutants.toml does that, with the reason')
+
+
+def stages_of(file, out):
+    """Which tests each stage runs, with which answers and the report of the engine as it is on them."""
+    first = out / 'first.jsonl'
+    with open(file, encoding='utf-8') as lines, open(first, 'w', encoding='utf-8') as few:
+        few.writelines(line for line in lines if not line.startswith('["small"'))
+    answered = []
+    for answers in (first, pathlib.Path(file).resolve()):
+        done = subprocess.run(['cargo', 'run', '--quiet', '--release', '--locked', '-p', 'conformance', '--',
+                               str(answers), '--report'], cwd=ENGINE, text=True, stdout=subprocess.PIPE)
+        report = out / f'{len(answered)}.report'
+        report.write_text(done.stdout, encoding='utf-8')
+        answered.append({'ANSWERS': str(answers), 'REPORT': str(report)})
+    if done.returncode or not done.stdout.endswith('Result: ok\n'):
+        raise Stop('the engine does not pass its comparison without a fault:\n' + done.stdout)
+    few, every = answered
+    return [(COMPARISON, few), ((), {}), (COMPARISON, every)]
+
+
+class Unchanged:
+    """A copy of the engine without a fault, outside the repository, where cargo-mutants puts its copies too."""
+
+    def __init__(self, out, settings):
+        self.folder, self.settings = out / 'unchanged' / 'engine', settings
+        shutil.copytree(ENGINE, self.folder, ignore=shutil.ignore_patterns('target', '__pycache__'))
+
+    def cargo_test(self, stage, *args):
+        tests, answers = stage
+        return subprocess.run(['cargo', 'test', '--quiet', '--locked', '--workspace', *tests, *args],
+                              cwd=self.folder, env=os.environ | self.settings | answers, stdout=sys.stderr).returncode
+
+    def seconds(self, stage):
+        """Builds it anew and runs the tests, which must pass; gives how long they took."""
+        (self.folder / 'src' / 'lib.rs').touch()
+        if self.cargo_test(stage, '--no-run'):
+            raise Stop('the tests do not build without a fault')
+        began = time.time()
+        if self.cargo_test(stage):
+            raise Stop('the tests fail without a fault')
+        return time.time() - began
+
+    def notices(self, stage, out):
+        """The comparison must fail at a report that is not the engine's: only so it notices a fault."""
+        other = out / 'other.report'
+        tests, answers = stage
+        other.write_text(pathlib.Path(answers['REPORT']).read_text(encoding='utf-8') + '\n', encoding='utf-8')
+        if not self.cargo_test((tests, answers | {'REPORT': str(other)})):
+            raise Stop('the comparison passes with another report')
+
+
+def missed(faults):
+    return sorted(name for name, (_, _, summary) in faults.items() if summary == 'MissedMutant')
+
+
+def run(args):
+    if not shutil.which('cargo-mutants'):
+        raise Stop(f'{VERSION} is missing: cargo install --locked cargo-mutants@{VERSION.split()[1]}')
+    version = subprocess.run(['cargo', 'mutants', '--version'], text=True, stdout=subprocess.PIPE).stdout.strip()
+    if version != VERSION:
+        raise Stop(f'this is {version}, not {VERSION}')
+    nothing_hidden()
+    everything = names(ENGINE, '--workspace')
+    without = left_out()
+    chosen = [name for name in everything
+              if re.search(args.only or '', name) and not any(entry.search(name) for entry in without)]
+    if args.part:
+        k, n = map(int, args.part.split('/'))
+        chosen = chosen[k - 1::n]
+    if not chosen:
+        raise Stop('no fault is chosen')
+    out = pathlib.Path(tempfile.mkdtemp(prefix='engine-mutation-'))
+    try:
+        probe(out / 'probe')
+        host = subprocess.run(['rustc', '-vV'], cwd=ENGINE, text=True, stdout=subprocess.PIPE).stdout
+        host = re.search(r'^host: (.*)$', host, re.M)[1].upper().replace('-', '_')
+        # LTO also joins the parts of one crate anew after every change: most of the computing time of a build.
+        settings = {'CARGO_PROFILE_DEV_OPT_LEVEL': '1', 'CARGO_PROFILE_DEV_LTO': 'off', 'CARGO_PROFILE_DEV_DEBUG': '0'}
+        if shutil.which('prlimit'):
+            settings[f'CARGO_TARGET_{host}_RUNNER'] = f'prlimit --as={MEMORY}'
+        stages, unchanged = stages_of(args.answers, out), Unchanged(out, settings)
+        unchanged.notices(stages[0], out)
+        faults, after = {}, []
+        for stage in stages:
+            tests, answers = stage
+            began = time.time()
+            limit = max(LEAST, math.ceil(SLOWER * unchanged.seconds(stage)))
+            # The tests of the whole workspace, also for a fault in one crate of it: the comparison finds what the
+            # engine does wrong. --cargo-arg, not `--`: so it holds for building the tests too, not only for running.
+            found = mutants(ENGINE, out / 'engine', chosen, everything, '--workspace', '--test-workspace', 'true',
+                            '--baseline', 'skip', '--jobs', str(args.jobs), '--timeout', str(limit),
+                            *(f'--cargo-arg={test}' for test in tests), **settings, **answers)
+            # Only the second stage builds everything, the program `fugator` too: a fault can turn out there as one that
+            # cannot be built. What it could build, the third must build as well.
+            if stage is stages[-1] and any(summary == 'Unviable' for _, _, summary in found.values()):
+                raise Stop('a fault that could be built in the second stage cannot be built in the third')
+            faults |= found
+            after.append(time.time() - began)
+            chosen = missed(faults)
+            if not chosen:
+                break
+        for stage in stages:              # had the machine given out, everything would be noticed or not be built
+            unchanged.seconds(stage)
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    count = collections.Counter(summary for _, _, summary in faults.values())
+    if count['Unviable'] == len(faults):
+        raise Stop(f'none of the {len(faults)} faults can be built')
+    print(f'Faults: {len(faults)}, cannot be built: {count["Unviable"]}, '
+          f'noticed by a failure: {count["CaughtMutant"]}, noticed by the time: {count["Timeout"]}, '
+          f'unnoticed: {len(chosen)}')
+    print('Minutes: ' + ' + '.join(f'{seconds / 60:.1f}' for seconds in after))
+    for name in chosen:
+        print(f'{UNNOTICED}{faults[name][0]} {name}')
+    print(COMPLETE)
+
+
+def without_place(name):
+    """A fault by its file and what it does: a line put in above it moves its place, not the fault."""
+    return re.sub(r':\d+:\d+: ', ': ', name)
+
+
+def parts_of(folder):
+    """The counts and the faults left of all parts of one run."""
+    total, left = collections.Counter(), []
+    parts = sorted(pathlib.Path(folder).glob('part-*.txt'))
+    for part in parts:
+        lines = part.read_text(encoding='utf-8').splitlines()
+        if not lines or lines[-1] != COMPLETE:
+            raise Stop(f'{part.name} did not come to its end')
+        for what, n in re.findall(r'([a-zA-Z ]+): (\d+)(?:, |$)', lines[0]):
+            total[what] += int(n)
+        left += [line.removeprefix(UNNOTICED) for line in lines if line.startswith(UNNOTICED)]
+    if not parts:
+        raise Stop(f'no part-*.txt in {folder}')
+    return total, sorted(left)
+
+
+def listed(folder, before):
+    total, left = parts_of(folder)
+    print(', '.join(f'{what}: {n}' for what, n in total.items()))
+    known, new, old = None, [], []
+    if before:
+        try:
+            known = collections.Counter(map(without_place, parts_of(before)[1]))
+        except Stop as stop:
+            print(f'The run before cannot be read, so nothing is called new: {stop}', file=sys.stderr)
+    for name in left:
+        there = known is None or known[without_place(name)] > 0
+        if known and there:
+            known[without_place(name)] -= 1
+        (old if there else new).append(name)
+    for title, names in (('New since the last run', new), ('There before' if known is not None else 'Unnoticed', old)):
+        if names or known is not None:
+            print('\n'.join(['', f'{title}: {len(names)}', *(['```', *names, '```'] if names else [])]))
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Faults in the engine that nothing notices; README.md says how.')
+    parser.add_argument('answers', nargs='?', help='what the model says, from engine/conformance/model.py')
+    parser.add_argument('--part', metavar='K/N', help='part K of N of the faults, from 1/N to N/N')
+    parser.add_argument('--jobs', type=int, default=os.cpu_count())
+    parser.add_argument('--only', metavar='REGEX', help='only the faults whose name matches')
+    parser.add_argument('--list', metavar='FOLDER', help='put the parts of a run in this folder together')
+    parser.add_argument('--before', metavar='FOLDER', help='with --list: the parts of the run before')
+    args = parser.parse_args()
+    if bool(args.answers) == bool(args.list):
+        parser.error('either a file of answers or --list')
+    try:
+        if args.list:
+            listed(args.list, args.before)
+        else:
+            run(args)
+    except Stop as stop:
+        print(stop, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
