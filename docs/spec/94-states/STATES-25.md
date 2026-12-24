@@ -90,5 +90,5 @@ def no_effect_there(facts):
     facts.notes.setdefault('delegates', []).extend(e.path for at, parts in pure_parts(facts) for e in parts)
 
 
-AFTER.insert(0, no_effect_there)                          # before the box effect-purity asks
+AFTER.insert(AFTER.index(effect_where_no_effect), no_effect_there)    # which looks at them (62-effects)
 ```

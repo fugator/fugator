@@ -43,6 +43,18 @@ Neben einem `let` desselben Namens meint `track` die `Timeline` ([[MOD-14]]):
 (let [stueck 1] (track stueck.wind (seconds 0.0)))
 ```
 
+Was in der `Timeline` steht, ist ein Eingang der Form, die sie liest ([[INCR-09]]): Verschiebt jemand im laufenden Programm einen Wert, rechnet sie neu:
+
+```pycon
+>>> report('''(Timeline stueck (Track wind (Key 0:00 0.5)))
+... (count [(track stueck.wind (seconds 1.0))])
+... ;; === swap 2
+... (Timeline stueck (Track wind (Key 0:00 0.7)))
+... (count [(track stueck.wind (seconds 1.0))])''')
+L S L S  (count [(track stueck.wind (seconds 1.0))])
+L S L S  [(track stueck.wind (seconds 1.0))]
+```
+
 ## Modell
 
 ```python

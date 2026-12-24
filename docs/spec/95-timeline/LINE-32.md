@@ -36,5 +36,4 @@ Ein Programm darf eigene Namen so nennen ([[DEFOP-08]]):
 
 ```python
 LIBRARY_MODULES['media'].update({'Timeline', 'track', 'playhead', 'passed?'})
-LIBRARY_NAMES.extend(['Timeline', 'track', 'playhead', 'passed?'])
 ```

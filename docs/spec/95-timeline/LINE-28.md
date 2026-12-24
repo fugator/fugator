@@ -95,6 +95,13 @@ Nennt eine Form keinen Teil, ist das der einzige Fehler an ihr ([[TYPE-25]]):
 (let [x (None) a (track stueck.wnd x)] 1)
 ```
 
+Was nichts liest, hat auch keinen Typ; der Befund steht darum auch bei denen der Typen, und eine Zusage rechnet ein solches Programm nicht ([[ZS-30]]):
+
+```pycon
+>>> [f.line for f in typed_findings(gather(read('(Timeline stueck)\n(track stueck.wind (seconds 1.0))')), 'E-TIMELINE-02')]
+[2]
+```
+
 ## Modell
 
 ```python

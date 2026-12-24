@@ -223,7 +223,7 @@ for head in ('texture', 'audio'):
     SCANNERS[head] = or_a_source(SCANNERS[head])
 SCANNERS['track'] = scan_timeline_read
 READERS.append(lambda facts: [(n.line, n.path, text_of(n)) for n in facts.notes.get('timeline-files', [])])    # PURE-49
-READING.extend(('track', 'playhead', 'passed?'))          # what stands in the Timeline is an input of what reads it (INCR-09)
+READING.append('track')                                   # what stands in the Timeline is an input of what reads it (INCR-09)
 
 
 def reads_a_timeline(node, facts):
@@ -352,7 +352,7 @@ class Head:
     leaves: bool
 
 
-def holding_a_place(head, sig, cell, what):
+def holding_a_place(head, sig, what):
     """A form with state that names a Timeline first (LINE-21, LINE-26)."""
     @scanner(head)
     def scan_place(node, scope, owner, facts):
@@ -364,12 +364,11 @@ def holding_a_place(head, sig, cell, what):
         return rest_typed(sig, node, t)
     HOLDING.append(head)
     TIMED.append(head)
-    CELL_TYPES[cell] = lambda node, side: side.types[node.path]
 
 
 holding_a_place('playhead', Signature('playhead', [], {':run': (BOOL, 'true'), ':to': (Con(OPTION, (DURATION,)), '(None)'), ':leave': (BOOL, 'false')}, DURATION, {}),
-                HEAD, 'die Stelle auf einer Timeline')
-holding_a_place('passed?', Signature('passed?', [DURATION], {}, BOOL, {}), PASSED, 'passed? hält die Stelle des vorigen Ticks')
+                'die Stelle auf einer Timeline')
+holding_a_place('passed?', Signature('passed?', [DURATION], {}, BOOL, {}), 'passed? hält die Stelle des vorigen Ticks')
 
 
 @form('playhead')

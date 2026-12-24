@@ -51,6 +51,13 @@ Im ersten Tick steht er auf 0, auch wenn er nicht läuft oder schon wieder laufe
 (every-when (pulse-every 2) (tick (playhead stueck)))
 ```
 
+Ein `playhead` und ein `passed?` lesen `tick-dt`, auch wo es nicht dasteht ([[ISLAND-34]]):
+
+```pycon
+>>> [tick_inputs(read('(Timeline stueck (Marker m 0:01))\n' + text)) for text in ('(playhead stueck)', '(passed? stueck.m (seconds 1.0))')]
+[{'main': ('tick-dt',)}, {'main': ('tick-dt',)}]
+```
+
 Zwei Köpfe auf einer `Timeline` sind zwei (Z8), und als Zustand steht er nicht in einem `fn` ([[FN-02]]):
 
 ```fuga finding=E-REIN-01@2
@@ -65,6 +72,20 @@ Zwei Köpfe auf einer `Timeline` sind zwei (Z8), und als Zustand steht er nicht 
       c (playhead stueck :loop true)
       d (playhead stueck true)]
   1)
+```
+
+Was in ihm steht, bleibt in einem Swap bei ihm, auch neben einem zweiten ([[SWAP-20]]). Das `prev`, das im ersten dazukommt, beginnt mit null, und das zweite liest seine 20:
+
+```fuga finding=W-ZUSTAND-03@3,W-ZUSTAND-03@4,W-ZUSTAND-03@8,W-ZUSTAND-03@8,W-ZUSTAND-03@9 effects=0->p;0->q,1->p;10->q,2->p;20->q,9006->p;60->q ticks=4
+(Timeline stueck)
+(let [n (+ (prev n 0) 1)]
+  [(playhead stueck :run (do (send (prev (* 1 n) 0) -> p) true))
+   (playhead stueck :run (do (send (prev (* 10 n) 0) -> q) true))])
+;; === swap 2
+(Timeline stueck)
+(let [n (+ (prev n 0) 1)]
+  [(playhead stueck :run (do (send (+ (prev (* 2 n) 0) (* 1000 (prev (* 3 n) 0))) -> p) true))
+   (playhead stueck :run (do (send (prev (* 20 n) 0) -> q) true))])
 ```
 
 ## Modell
