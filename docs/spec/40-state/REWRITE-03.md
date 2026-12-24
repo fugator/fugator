@@ -93,6 +93,14 @@ Der Kopf ist ein Name wie die der Bibliothek; eine Bindung verdeckt ihn ([[LET-1
   (hold-when 1 2))
 ```
 
+Ebenso ein eigener Operator dieses Namens, auch als Glied einer Kette ([[DEFOP-31]]):
+
+```fuga clean value=3
+(defop hold-when [(a Bool) (b Int) :init (init Int :default 0)] -> Int
+  (+ b init))
+(|> true (hold-when 1 :init 2))
+```
+
 ## Modell
 
 ```python
