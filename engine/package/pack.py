@@ -112,8 +112,8 @@ def licences(crates):
         if 'Apache-2.0' not in licence:
             sys.exit(f'{whose} carries no text of its licence ({licence}); add it here by hand')
         texts[apache].append(whose)
-    root = subprocess.run(['rustc', '--print', 'sysroot'], cwd=ENGINE, check=True, capture_output=True, text=True).stdout
-    library = pathlib.Path(root.strip(), 'share', 'doc', 'rust', 'COPYRIGHT-library.html').read_text(encoding='utf-8')
+    asked = subprocess.run(['rustc', '--print', 'sysroot'], cwd=ENGINE, check=True, capture_output=True, text=True)
+    library = pathlib.Path(asked.stdout.strip(), 'share', 'doc', 'rust', 'COPYRIGHT-library.html').read_text(encoding='utf-8')
     holds(plain(library), 'Rust, die Standardbibliothek')
     holds((ENGINE / 'src' / 'unicode' / 'LICENSE').read_text(encoding='utf-8'), 'Daten von Unicode')
     listed = [f'{name} {version}: {crate["license"]}, {crate["repository"] or crate["source"]}'

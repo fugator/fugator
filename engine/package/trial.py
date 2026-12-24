@@ -3,11 +3,11 @@
     python engine/package/trial.py ZIP [--pictures FOLDER]
     python engine/package/trial.py ZIP --defects
 
-unpacks it into a new folder with a space and an umlaut in its name and looks at four things: whether each program asks
-only for libraries that a bare Windows has; whether both commands compute every program of the folder; whether the window
-opens as at a double click, shows a program, takes a fader, a saved file, F11 and a closed window; and whether it says
-what is wrong with a file. With --pictures it writes what the screen showed. With --defects it builds defects into a copy
-of the folder and fails unless each is noticed. The last line is `Result: ok` or `Result: failed`.
+unpacks it into a new folder with a space and an umlaut in its name and looks at four things: whether each program
+asks only for libraries that a bare Windows has; whether both commands compute every program of the folder; whether the
+window opens as at a double click, shows a program, takes a fader, a saved file, F11 and a closed window; and whether
+it stays where there is no such file. With --pictures it writes what the screen showed. With --defects it builds defects
+into the folder and fails unless each is noticed. The last line is `Result: ok` or `Result: failed`.
 
 It takes the mouse and the screen for a minute, so it is made for a computer that nobody uses, such as those of GitHub.
 Python 3.11 or newer, standard library only.
@@ -56,8 +56,8 @@ def main():
             passed = defects(folder)
         else:
             trial = Window(folder, args.pictures)
-            passed = [tried(name, lambda: of(folder)) for name, of in [('libraries', libraries), ('commands', commands)]]
-            passed += [tried(name, of) for name, of in trial.steps()]
+            passed = [tried('libraries', lambda: libraries(folder)), tried('commands', lambda: commands(folder))]
+            passed += [tried(name, step) for name, step in trial.steps()]
     print('Result:', 'ok' if all(passed) else 'failed')
     return not all(passed)
 
@@ -243,7 +243,7 @@ class Window:
         text = self.program.read_text(encoding='utf-8')
         # Another first line would do as well; so one sees it.
         self.program.write_text(text.replace('0.5625', '1.5'), encoding='utf-8')
-        self.waits(lambda: any(line.startswith(';; === swap') for line in self.recorded()), 'the new program does not come')
+        self.waits(lambda: any(line.startswith(';; === swap') for line in self.recorded()), 'it goes on as the old one')
         self.runs()
         self.shot('4-saved')
         self.program.write_text(text, encoding='utf-8')

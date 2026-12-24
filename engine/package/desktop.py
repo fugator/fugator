@@ -7,11 +7,13 @@ import time
 import typing
 import zlib
 
-USER, GDI, SHELL, KERNEL = (ctypes.WinDLL(name, use_last_error=True) for name in ('user32', 'gdi32', 'shell32', 'kernel32'))
+USER, GDI, SHELL, KERNEL = (ctypes.WinDLL(name, use_last_error=True)
+                            for name in ('user32', 'gdi32', 'shell32', 'kernel32'))
 for call, gives, takes in [
         (USER.GetDC, w.HDC, [w.HWND]), (USER.ReleaseDC, ctypes.c_int, [w.HWND, w.HDC]),
         (USER.PostMessageW, w.BOOL, [w.HWND, w.UINT, w.WPARAM, w.LPARAM]), (USER.SetForegroundWindow, w.BOOL, [w.HWND]),
-        (GDI.CreateCompatibleDC, w.HDC, [w.HDC]), (GDI.DeleteDC, w.BOOL, [w.HDC]), (GDI.DeleteObject, w.BOOL, [w.HANDLE]),
+        (GDI.CreateCompatibleDC, w.HDC, [w.HDC]), (GDI.DeleteDC, w.BOOL, [w.HDC]),
+        (GDI.DeleteObject, w.BOOL, [w.HANDLE]),
         (GDI.CreateCompatibleBitmap, w.HANDLE, [w.HDC, ctypes.c_int, ctypes.c_int]),
         (GDI.SelectObject, w.HANDLE, [w.HDC, w.HANDLE]),
         (GDI.BitBlt, w.BOOL, [w.HDC, *[ctypes.c_int] * 4, w.HDC, ctypes.c_int, ctypes.c_int, w.DWORD]),
