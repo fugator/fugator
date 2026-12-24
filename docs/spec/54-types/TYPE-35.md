@@ -5,7 +5,7 @@ title: "Befunde neben einem Loch"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "`hole` in [[54-types]]: Ein Loch hat einen Typ, den noch nichts festlegt; was am Ende noch an ihm hängt, lässt `settle` offen. `in_sight` in [[20-expressions]] nennt die Namen, die ein Ausdruck dort gebrauchen kann"
+implementation: "`hole` in [[54-types]]: Ein Loch hat einen Typ, den noch nichts festlegt; was am Ende noch an ihm hängt, lässt `settle` offen, und `whatever_there` sucht, was bei jedem Typ dort falsch wäre. `in_sight` in [[20-expressions]] nennt die Namen, die ein Ausdruck dort gebrauchen kann"
 ---
 # TYPE-35 Befunde neben einem Loch
 
@@ -39,6 +39,53 @@ Auch an einem Rechenzeichen, das neben dem Loch keinen `Bool` nimmt, was auch im
 
 ```fuga finding=E-TYP-09@1 open=holes
 (+ _ true)
+```
+
+Ebenso, wo der Prüfer sonst wartet, bis er den Typ kennt. Was `filter` gibt, ist eine Sammlung oder sind Events, also kein `Bool`; an eine Liste hängt `append` an, und `first` gibt eine `Option`:
+
+```fuga finding=E-TYP-06@1 open=holes
+(not (filter _ (fn [x] true)))
+```
+
+```fuga finding=E-TYP-06@1 open=holes
+(not (append _ [1]))
+```
+
+```fuga finding=E-TYP-09@2 open=holes
+(let [x _]
+  (not (first x)))
+```
+
+```fuga finding=E-TYP-11@2 open=holes
+(let [a (first _)]
+  a.n)
+```
+
+```fuga finding=E-TYP-11@2 open=holes
+(let [a (= _ 1)]
+  a.n)
+```
+
+Steht dort in der falschen Reihenfolge auch noch eine Liste, wo der `fn` hingehört, sind es zwei:
+
+```fuga finding=E-TYP-06@1,E-TYP-09@2 open=holes
+(not (filter _
+  [1]))
+```
+
+Mit einem passenden Ausdruck ist es keiner:
+
+```fuga clean open=holes
+(+ 1 (or-else (first _) _))
+```
+
+```fuga clean open=holes
+(let [a (or-else (first _) _)]
+  a.n)
+```
+
+```fuga clean open=holes
+(generate _ (fn [p] 1.0))
 ```
 
 Ein Loch ist ein Ausdruck und hat einen Typ. Zwei Gebräuche, die sich widersprechen, tun es bei jedem; der Befund steht, wo er bei einem Parameter stünde:
@@ -151,6 +198,22 @@ Ebenso, wenn der Typ des Startwerts erst aus dem Loch folgt: Mit `[1]` dort hat 
 ```fuga finding=E-TYP-01@1 open=holes
 (let [p (prev p (pair [] (sum _)))]
   1)
+```
+
+Ob im Startwert `a` eine `Float` steht, sagt vielleicht erst das Loch; dass eine Liste darin steht, sagt schon der Text. Eine Liste passt also in die Zelle, eine Zahl nicht:
+
+```fuga clean open=holes
+(let [a [1]
+      w [2.0]
+      b (prev w a)]
+  (pair _ b))
+```
+
+```fuga finding=E-TYP-05@3 open=holes
+(let [a [1]
+      w 2
+      b (prev w a)]
+  (pair _ b))
 ```
 
 Dasselbe gilt für den `:default` eines Controls ([[SRC-25]]):

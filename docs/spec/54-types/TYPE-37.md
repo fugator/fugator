@@ -25,6 +25,26 @@ Satz K14 ([[ADR-0150]]), zu Issue #434 (Punkt 27) und #465 (Punkt 4). [[TYPE-28]
 (h 1)
 ```
 
+Auch wo nicht der ganze Typ falsch ist, sondern nur, was in ihm steht:
+
+```fuga finding=E-TYP-09@3
+(defop d [(g (Fn [Int] (List Bool)))] -> Int 1)
+(d (fn [x]
+  [x]))
+```
+
+```fuga finding=E-TYP-09@3
+(defop d [(g (Fn [Int] (Option Bool)))] -> Int 1)
+(d (fn [x]
+  (Some x)))
+```
+
+```fuga finding=E-TYP-09@3
+(fold [true] [1 2]
+  (fn [a x]
+    [x]))
+```
+
 Auch über ein `let` im Körper, in einem `fn`, den ein `fn` gibt, und an einem Operator der Bibliothek:
 
 ```fuga finding=E-TYP-09@4

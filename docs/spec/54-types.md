@@ -1074,11 +1074,11 @@ def whatever_there(t):
         for shape in shapes(v.line, path, t):
             if unify(v, shape, t.trail):
                 fits_in.append(shape)
-                found.append({at: f for at, (f, _) in findings_now(t).items() if at[0] != 'E-TYP-12'})
+                found.append({at: f for at, (f, _) in findings_now(t).items() if at[0] != 'E-TYP-12' and at not in t.found})
             undo(t.trail, start)
         if all(found):
             fitting = [k for k, f in enumerate(found) if 'E-TYP-07' not in {code for code, _ in f}] or [*range(len(found))]
-            first, known = found[fitting[0]], t.found
+            first, known = found[fitting[0]], dict(t.found)
             unify(v, fits_in[fitting[0]], t.trail)
             waiting(t)                                    # what it is given up for is given up (give_up)
             t.found = {at: first[at] for at in [at for at in first if all(at in found[k] for k in fitting)] or [*first][:1]} | known
