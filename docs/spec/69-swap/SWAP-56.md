@@ -1,12 +1,12 @@
 ---
 type: rule
-id: SWAP-53
+id: SWAP-56
 title: "Eingänge eines Aufrufs, durch den nur eine Stelle geht"
 status: decided
 decisions:
   - "[[ADR-0144]]"
 ---
-# SWAP-53 Eingänge eines Aufrufs, durch den nur eine Stelle geht
+# SWAP-56 Eingänge eines Aufrufs, durch den nur eine Stelle geht
 
 > Geht nur eine der beiden Stellen durch einen Aufruf, gehört zu jedem Eingang dieses Aufrufs, dessen Argument ein Name ist, die Zelle dieses Namens: Der Eingang der neuen Fassung beginnt mit ihrem Wert, und der Wert eines Eingangs der alten geht an sie über.
 
@@ -103,6 +103,20 @@ Auch ein Eingang mit Schlüsselwort, und auch, wenn der Draht im selben Swap umb
 (let [ort (fahrt)
       tempo (g ort)]
   (+ 100 tempo))
+```
+
+Bekommt im selben Swap etwas einen neuen Namen, das in dem Gruppierten steht, braucht es einen eigenen Zuordnungshinweis ([[SWAP-37]]); der Eingang bekommt seinen Wert auch dann, in welcher Reihenfolge die beiden auch dastehen:
+
+```fuga clean value=3,6,106,106
+(let [t (+ (prev t 0) 1)
+      b (* 3 (let [y (- t (prev t 0))] (+ y (prev y 0))))]
+  b)
+;; === swap 2
+(Moved [main b] [main b g b])
+(Moved [main b y] [main b g b z])
+(defop g [(t Int)] -> Int
+  (let [b (* 3 (let [z (- t (prev t 0))] (+ z (prev z 0))))] b))
+(let [t (+ (prev t 0) 1) b (g t)] (+ 100 b))
 ```
 
 Ein Eingang, auf den kein `prev` schaut, ist keine Zelle und bekommt nichts:
@@ -253,6 +267,30 @@ In einem Element ist es ein Draht des Elements, sein eigener Name oder ein Draht
     (let [d (- t (prev t 0))] (+ 1000 d))))
 ```
 
+Hat das `for-each` beim Swap kein Element, gibt es den Eingang noch nirgends, der die Zelle von `ort` übernähme. Sie ist verloren, und der Swap wird abgelehnt ([[SWAP-14]]):
+
+```fuga finding=W-HINWEIS-01@2 value=[],[],[],[6|7],[6|7] ticks=5
+(let [t (+ (prev t 0) 1) ort (* 5 t) ps (if (< t 4) [] [1 2])]
+  (for-each [p ps :key p] (let [tempo (- ort (prev ort 0))] (+ p tempo))))
+;; === swap 2
+(Moved [main for-each tempo] [main for-each tempo g tempo])
+(defop g [(ort Int)] -> Int (let [tempo (- ort (prev ort 0))] tempo))
+(let [t (+ (prev t 0) 1) ort (* 5 t) ps (if (< t 4) [] [1 2])]
+  (for-each [p ps :key p] (let [tempo (g ort)] (+ 100 (+ p tempo)))))
+```
+
+Beim Auflösen ist es umgekehrt: Die Eingänge aller Elemente gehen an den einen Draht über. Haben sie alle im letzten Tick gerechnet, halten sie denselben Wert, seinen; halten sie verschiedene, sagt der Satz nicht, welcher gilt ([[NR-208]]):
+
+```fuga clean value=[2|2],[2|2],[2|2],[2|2],[2|2],[2|2] ticks=6
+(defop g [(p Int)] -> Int (let [d (- p (prev p 0))] d))
+(let [t (+ (prev t 0) 1) a (* 2 t)]
+  (for-each [x [1 2]] (if (< x 3) (g a) 0)))
+;; === swap 4
+(Moved [main for-each (then) g d] [main for-each (then) d])
+(let [t (+ (prev t 0) 1) a (* 2 t)]
+  (for-each [x [1 2]] (if (< x 3) (let [d (- a (prev a 0))] d) 0)))
+```
+
 Ist das Argument kein Name, hat der Eingang keine Zelle, der er entspräche. Hier ist `ort` weg, seine Zelle verloren, und der Swap abgelehnt:
 
 ```fuga clean value=5,5,5,5
@@ -341,7 +379,7 @@ def handed_over(state, top):
     def homes(cell):
         """The names in B that are this one of A."""
         around, there = holds_value(cell, top)
-        own = own_place(cell, top) or own_place(cell, top, wire=True)
+        own = None if around else own_place(cell, top) or own_place(cell, top, wire=True)
         return list(there) if around else [own] * bool(own)
 
     out = []
