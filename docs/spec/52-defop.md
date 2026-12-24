@@ -562,9 +562,9 @@ def hint_at_passing_call(facts):
 ```
 
 > [!missing] instances
-> "Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt (S5, W01)." (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`) Mehrere Instanzen hat das Modell schon ([[DEFOP-03]]); die Warnung gibt es nicht. Es hält an, wo ein `defop`, der Zustand hat ([[DEFOP-19]]), an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht ([[DEFOP-04]]); ebenso bei den Operatoren mit Zustand aus [[83-state-operators]].
+> "Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt (S5, W01)." (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`) Mehrere Instanzen hat das Modell schon ([[DEFOP-03]]); die Warnung gibt es nicht. Es hält an, wo ein `defop`, der Zustand hat ([[DEFOP-19]]), an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht ([[DEFOP-04]]); ebenso bei den Operatoren mit Zustand aus [[83-state-operators]] und an `delay` ([[89-native]]).
 
-`defop-`, `defnative` und `defprocess` sind keine Formen des Modells: `defop-` gehört zur Sichtbarkeit in der offenen Gruppe NH, `defnative` ist die Gruppe NJ, und für `defprocess` im Korpus steht heute ein `defop` mit einem Ablauf ([[91-sequences]]). An ihnen hält der Prüfer an wie an jedem Kopf, den er nicht kennt (Kasten `library` in [[20-expressions]]), und den Namen, den sie definieren, kennt er nicht:
+`defop-` und `defprocess` sind keine Formen des Modells: `defop-` gehört zur Sichtbarkeit in der offenen Gruppe NH, und für `defprocess` im Korpus steht heute ein `defop` mit einem Ablauf ([[91-sequences]]). Einen `defnative` liest der Prüfer als `defop` mit fremdem Körper ([[89-native]]). An den beiden anderen hält er an wie an jedem Kopf, den er nicht kennt (Kasten `library` in [[20-expressions]]), und den Namen, den sie definieren, kennt er nicht:
 
 ```fuga clean open=library
 (defop- weich [(x Int)] -> Int x)

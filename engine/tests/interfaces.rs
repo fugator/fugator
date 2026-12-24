@@ -95,9 +95,7 @@ fn other_instances_change_nothing() {
 }
 
 /// FN-24 speaks of a `defop` that calls a function in another context than it stands in, no rule of
-/// a method: the engine gives a hint for a `defop` alone, and what it gives for a method is what it
-/// gives for a `defop` with the same body that needs none. The same for two parameters of one name
-/// (DEFOP-10).
+/// a method: the hint is one for a `defop` alone, and the values are the same.
 #[test]
 fn what_a_rule_says_of_a_defop_it_does_not_say_of_a_method() {
     let interface = "(definterface Z [t] (z [(x t) (g (Fn [] Bool))] -> Int))";
@@ -122,15 +120,16 @@ fn what_a_rule_says_of_a_defop_it_does_not_say_of_a_method() {
             let defop =
                 format!("{others}\n(defop z [(x Int) (g (Fn [] Bool))] -> Int {body})\n{call}");
             let method = format!("{others}\n{interface} (instance Z Int (z [x g] {body}))\n{call}");
-            match answer(&defop) {
-                Outcome::Values { findings, .. } if findings.is_empty() => alike(&defop, &method),
-                Outcome::Values { .. } => assert_eq!(values(&method), None, "{method}"),
-                other => panic!("{defop}: {other:?}"),
-            }
+            assert!(values(&defop).is_some(), "{defop}");
+            assert_eq!(values(&method), values(&defop), "{method}");
+            let is_without_a_hint =
+                matches!(answer(&method), Outcome::Values { findings, .. } if findings.is_empty());
+            assert!(is_without_a_hint, "{method}");
         }
     }
+    // IFACE-18.
     let twice = answer(&format!("{interface} (instance Z Int (z [x x] 1))\n1"));
-    assert!(matches!(twice, Outcome::Stop { .. }), "{twice:?}");
+    assert!(matches!(twice, Outcome::Error { .. }), "{twice:?}");
 }
 
 /// TYPE-16, TYPE-18, IFACE-03: a generic operator gives at each call what the operator with the

@@ -117,10 +117,25 @@ impl Walk<'_, '_, '_> {
             for column in &mut given {
                 column.active.clone_from(&lanes);
             }
-            self.give(callee, given.clone());
+            let mut given = given.clone();
+            given.extend(self.defaults_of(functions[first].origin.node, &lanes));
+            self.give(callee, given);
         }
         self.applied.insert(at, parts);
         Ok(())
+    }
+
+    /// The defaults of the operator whose bare name stands here: a call of the function names none of
+    /// its keywords (FN-31).
+    fn defaults_of(&self, node: usize, active: &[bool]) -> Vec<Column> {
+        let Role::Bare { defop, .. } = self.scoped.roles[node] else {
+            return Vec::new();
+        };
+        let defaults = self.scoped.defops[defop].defaults.iter().flatten();
+        let values = defaults.map(|&default| self.default(default, active));
+        values
+            .map(|value| value.expect("it is a literal"))
+            .collect()
     }
 
     /// What the functions that this place calls have to compute for these lanes.

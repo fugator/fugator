@@ -102,9 +102,10 @@ fn a_trigger_fires_where_its_events_come() {
     }
 }
 
-/// SRC-20: a call of `fired?` is a `Bool`, whatever stands in it.
+/// SRC-20, SRC-02: a call of `fired?` with a name that no declaration has is a `Bool` all the same, and only
+/// the name is one finding more.
 #[test]
-fn a_fired_without_a_trigger_is_a_bool() {
+fn a_fired_without_its_trigger_is_a_bool() {
     for around in [
         "(+ {} 1)",
         "(if true {} 0.5)",
@@ -117,9 +118,12 @@ fn a_fired_without_a_trigger_is_a_bool() {
                 other => panic!("{text}: {other:?}"),
             }
         };
-        for call in ["(fired?)", "(fired? 1)", "(fired? t t)"] {
-            assert_eq!(of(call), of("(fired? t)"), "{around} {call}");
-        }
+        let mut unknown = of("(fired? x)");
+        let the_name = unknown
+            .iter()
+            .position(|finding| finding.code == "E-QUELLE-03");
+        unknown.remove(the_name.expect("a finding for the name"));
+        assert_eq!(unknown, of("(fired? t)"), "{around}");
     }
 }
 
@@ -174,6 +178,88 @@ fn a_slew_makes_no_jump() {
             for pair in seen.windows(2) {
                 let jump = (pair[1] - pair[0]).abs();
                 assert!(jump <= 2.0 * step + 4.0 * f32::EPSILON, "{text}: {jump}");
+            }
+        }
+    }
+}
+
+/// SRC-24, SRC-16, ZS-26: a swap is no jump either, whatever the new version says of the Control, and one that
+/// changes nothing is none at all. A Control that only the new version has begins at its `:default`.
+#[test]
+fn a_slew_goes_on_after_a_swap() {
+    let version = |name: &str, default: &str, options: &str| {
+        format!("(Control {name} :default {default} {options}) (control {name})")
+    };
+    let slewed = ":range [0 1] :slew 0.1";
+    let swapped = |first: &str, second: &str| floats(&format!("{first}\n;; === swap 3\n{second}"));
+    let step = 1.0 / (0.1 * 120.0);
+    for default in ["0.0", "0.25", "1.0"] {
+        for before in ["", ":range [0 1]", ":range [-1 2] :slew 2.0", slewed] {
+            let first = version("c", "0.5", before);
+            let values = swapped(&first, &version("c", default, slewed));
+            for two in values.windows(2) {
+                assert!((two[1] - two[0]).abs() <= 2.0 * step + 1e-6, "{two:?}");
+            }
+            let new = version("d", default, slewed);
+            let alone = floats(&new);
+            assert_eq!(swapped(&first, &new)[3..], alone[..alone.len() - 3]);
+        }
+        let same = version("c", default, slewed);
+        assert_eq!(swapped(&same, &same), floats(&same));
+    }
+}
+
+/// FIND-02, SRC-12, SRC-17: what the numbers of a Control are found to be does not change because the checker
+/// does not know another form, and neither does a script that fits no Control hide an error (ADR-0091).
+#[test]
+fn what_nobody_knows_hides_no_wrong_control() {
+    let found = |text: &str| match run(&Program::new(text), &Recording::of_block(text, 2)) {
+        Outcome::Error { findings } => findings,
+        other => panic!("{text}: {other:?}"),
+    };
+    for control in [
+        "(Control c :default 1.5 :range [0 1])",
+        "(Control c :default (* 2.0 3.0) :range [0 (- 3.0 2.0)])",
+        "(Control c :default 0.5 :range [0 1] :slew 0.0)",
+        "(Control c :default 0.5 :range [1 0])",
+    ] {
+        let alone = found(control);
+        for beside in ["(unheard-of 1)", "( 1 true)", "_"] {
+            assert_eq!(found(&format!("{control} {beside}")), alone);
+            assert_eq!(found(&format!("{beside} {control}")), alone);
+        }
+        assert_eq!(found(&format!("{control}\n;; @ 1 nobody 0.5")), alone);
+    }
+}
+
+/// SRC-12, SRC-17: whether the numbers of a Control fit asks for their values, whichever way they are computed,
+/// and whatever is wrong elsewhere (FIND-02).
+#[test]
+fn a_wrong_number_is_as_wrong_out_of_a_definition() {
+    let found = |text: &str| match run(&Program::new(text), &Recording::ticks(1)) {
+        Outcome::Error { findings } => findings,
+        other => panic!("{text}: {other:?}"),
+    };
+    for (control, number) in [
+        ("(Control c :default NUMBER :range [0.0 1.0])", "2.0"),
+        ("(Control c :default 0.5 :range [NUMBER 1.0])", "3.0"),
+        ("(Control c :default 0.5 :range [0.0 NUMBER])", "-1.0"),
+        ("(Control c :default 0.5 :slew NUMBER)", "0.0"),
+    ] {
+        for beside in ["1", "(+ 1 true)", "(nobody 1)"] {
+            let with = |number: &str| {
+                let control = control.replace("NUMBER", number);
+                found(&format!(
+                    "(defop same [(x Float)] -> Float x)\n{control}\n{beside}"
+                ))
+            };
+            let alone = with(number);
+            for call in ["(same IT)", "(let [f same] (f IT))", "(+ 0.0 (same IT))"] {
+                assert_eq!(
+                    with(&call.replace("IT", number)),
+                    alone,
+                    "{call}: {control}"
+                );
             }
         }
     }
@@ -269,6 +355,9 @@ fn no_broken_form_in_a_control_aborts_the_engine() {
         "(for-each)",
         "(+)",
         "(reset-when)",
+        // MOD-23: no module has the prefix.
+        "F/a",
+        "(F/a)",
     ] {
         for words in [
             format!(":slew {form}"),
