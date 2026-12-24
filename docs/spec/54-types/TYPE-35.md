@@ -190,6 +190,14 @@ Ob etwas auf der GPU liegt, ob es Events sind oder ein Pool, und ob ein Körper 
   xs)
 ```
 
+Gibt der Körper einen Wert, ist das Ergebnis über jeder Sammlung eine Sammlung und nie `Unit`:
+
+```fuga finding=E-TYP-06@2 open=holes
+(defop f [] -> Unit
+  (for-each [x _] 1))
+1
+```
+
 ```fuga clean open=holes
 (AudioOut boxen)
 (output boxen _)
