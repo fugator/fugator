@@ -45,6 +45,7 @@ pub mod read;
 pub mod reading;
 mod scope;
 mod session;
+mod shelf;
 pub mod shown;
 mod source;
 mod stored;
@@ -56,8 +57,10 @@ pub use library::Head;
 pub use op::Op;
 
 use std::ops::ControlFlow;
+use std::rc::Rc;
 
 use block::Versions;
+use column::Names;
 use port::Post;
 use session::Version;
 use source::Script;
@@ -343,8 +346,7 @@ pub fn run_each(
         Ok(None) => {
             let text = program.text;
             of_versions(&[text], size, recording, |versions, script, _| {
-                let script =
-                    script.happens(|value| value_beside(&versions[0], text, size, value))?;
+                let script = script.happens(|value| value_beside(&versions[0], size, value))?;
                 session::run(versions, &[], recording, script, device, each)
             })
         }
@@ -386,11 +388,9 @@ fn of_versions(
     let mut findings = Vec::new();
     let mut trees = Vec::new();
     for (k, text) in texts.iter().enumerate() {
-        match read::read(text) {
+        match read_as_far(text).map_err(nothing)? {
             Ok(tree) => trees.push((k, tree)),
-            Err(read::Failure::Error { line }) => findings.push(unreadable(line)),
-            Err(read::Failure::Unplaced) => return Err(nothing(UNPLACED)),
-            Err(read::Failure::Lines) => return Err(nothing(LINES)),
+            Err(finding) => findings.push(finding),
         }
     }
     let programs = trees
@@ -399,58 +399,99 @@ fn of_versions(
     let programs = programs.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
     let mut script = Script::default();
     let mut versions = Vec::new();
-    // Why the program is not computed, and why its findings are not all there beside an error.
-    let (mut open, mut boxed) = (None, None);
-    for ((_, read), program) in trees.iter().zip(&programs) {
-        let tree = program.tree(read);
-        let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
-        let mut scoped = resolved(&tree, &program.modules, size).map_err(nothing)?;
-        scoped.versions = texts.len() > 1;
-        // Values go from one version to the next.
-        scoped.name_as(versions.iter().map(|of: &Version<'_>| &of.scoped));
+    let mut names = Vec::new();
+    for ((k, read), program) in trees.iter().zip(&programs) {
+        let names = (texts.len() > 1).then_some(&mut names);
+        let version = version(texts[*k], read, program, size, names).map_err(nothing)?;
         if texts.len() == 1 {
-            script = Script::of(&tree, &scoped, recording).map_err(nothing)?;
+            script = Script::of(&version.tree, &version.scoped, recording).map_err(nothing)?;
         }
-        let checked = check::check(&tree, &scoped);
-        if let Some(reason) = checked.unstated {
-            return Err(nothing(reason));
-        }
-        if !checked.findings.iter().any(Finding::is_error) {
-            open = open.or(checked.open);
-            boxed = boxed.or(checked.withheld.then_some(check::NUMBER_OF_FINDINGS));
-        }
-        findings.extend(checked.findings.iter().cloned());
-        versions.push(Version {
-            written: program.tree(read),
-            modules: &program.modules,
-            tree,
-            scoped,
-            checked,
-        });
+        findings.extend(version.checked.findings.iter().cloned());
+        versions.push(version);
     }
     for (pair, places) in versions.windows(2).zip(trees.windows(2)) {
         // Between them no version is left out that cannot be read.
         if places[0].0 + 1 == places[1].0 {
-            let versions = [&pair[0], &pair[1]].map(|of| (&of.written, of.modules));
-            findings.extend(stored::renamed(versions).map_err(nothing)?);
+            findings.extend(renamed([&pair[0], &pair[1]]).map_err(nothing)?);
         }
     }
-    findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
-    if findings.iter().any(Finding::is_error) {
-        return match boxed {
-            None => Ok(Outcome::Error { findings }),
-            Some(reason) => Err(nothing(reason)),
-        };
-    }
-    if let Some(reason) = open {
-        return Err(stop(reason, findings));
-    }
+    let findings = passed(&versions, findings)?;
     match computed(&versions, &script, &findings) {
         Ok(()) => Ok(Outcome::Values {
             findings,
             ticks: Vec::new(),
         }),
         Err(reason) => Err(stop(reason, findings)),
+    }
+}
+
+/// The tree of a text, or the finding of one that cannot be read; or the reason to stop.
+fn read_as_far(text: &str) -> Result<Result<read::Tree<'_>, Finding>, &'static str> {
+    match read::read(text) {
+        Ok(tree) => Ok(Ok(tree)),
+        Err(read::Failure::Error { line }) => Ok(Err(unreadable(line))),
+        Err(read::Failure::Unplaced) => Err(UNPLACED),
+        Err(read::Failure::Lines) => Err(LINES),
+    }
+}
+
+/// A program resolved and checked, or the reason to stop. Where it is a version among others, `names`
+/// holds the names of the types of those before it, as values go from one to the next.
+fn version<'b>(
+    text: &'b str,
+    read: &read::Tree<'b>,
+    program: &'b module::Written,
+    size: Size,
+    names: Option<&mut Vec<Rc<Names>>>,
+) -> Result<Version<'b>, &'static str> {
+    let written = program.tree(read);
+    let tree = program.tree(read);
+    let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
+    let mut scoped = resolved(&tree, &program.modules, size)?;
+    if let Some(names) = names {
+        scoped.versions = true;
+        scoped.name_as(names);
+    }
+    let checked = check::check(&tree, &scoped);
+    match checked.unstated {
+        Some(reason) => Err(reason),
+        None => Ok(Version {
+            text,
+            written,
+            modules: &program.modules,
+            tree,
+            scoped,
+            checked,
+        }),
+    }
+}
+
+/// What is found between a version and the next one (STORE-19).
+fn renamed(versions: [&Version<'_>; 2]) -> Result<Vec<Finding>, &'static str> {
+    stored::renamed(versions.map(|of| (&of.written, of.modules)))
+}
+
+/// The findings in their order, where none is an error and the engine can compute these versions; else
+/// the outcome.
+fn passed(versions: &[Version<'_>], mut findings: Vec<Finding>) -> Result<Vec<Finding>, Outcome> {
+    let is_wrong = |findings: &[Finding]| findings.iter().any(Finding::is_error);
+    let without = || {
+        versions
+            .iter()
+            .map(|of| &of.checked)
+            .filter(|of| !is_wrong(&of.findings))
+    };
+    findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
+    if is_wrong(&findings) {
+        // Whether the findings beside an error are all there.
+        return Err(match without().any(|of| of.withheld) {
+            false => Outcome::Error { findings },
+            true => stop(check::NUMBER_OF_FINDINGS, Vec::new()),
+        });
+    }
+    match without().find_map(|of| of.open) {
+        Some(reason) => Err(stop(reason, findings)),
+        None => Ok(findings),
     }
 }
 
@@ -470,17 +511,12 @@ fn resolved(
 
 /// The value of an expression that a script writes. It is checked and computed with the definitions of
 /// the program, which has this text and no error, as one more expression behind it.
-fn value_beside(
-    version: &Version<'_>,
-    text: &str,
-    size: Size,
-    value: &str,
-) -> Result<Value, &'static str> {
+fn value_beside(version: &Version<'_>, size: Size, value: &str) -> Result<Value, &'static str> {
     // A single literal is the same beside every program, and to read a large one again can take
     // longer than a tick.
     let (text, forms) = match leaf::is_value(value) {
         true => ("", 0),
-        false => (text, version.tree.tops().len()),
+        false => (version.text, version.tree.tops().len()),
     };
     let behind = format!("{text}\n{value}\n");
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;

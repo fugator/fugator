@@ -177,7 +177,7 @@ impl Store {
     }
 
     /// Drops what no tick reads again: a `Save` before one that is `behind` every island.
-    pub(crate) fn forget(&mut self, behind: impl Fn(i128, i128) -> bool) {
+    pub(crate) fn forget(&mut self, mut behind: impl FnMut(i128, i128) -> bool) {
         for saves in self.saves.values_mut() {
             let rest = saves.all.iter().skip(1);
             let read = rest.take_while(|save| behind(save.sent, save.leaves));

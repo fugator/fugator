@@ -37,9 +37,15 @@ pub(crate) const ALL_AT_A_CONTROL: &str = "NR-75";
 const FAR: &str = "later events than the engine counts";
 /// The reason to stop where more than [`MOST_LETTERS`] messages are on their way.
 pub(crate) const MANY_LETTERS: &str = "more messages than the engine keeps";
+/// The reason not to go over to a version in which a tick may read a message that a program that plays
+/// has dropped, as no island of the version before could read it.
+const FORGOTTEN: &str = "messages that the engine has dropped";
 /// How many messages a run keeps at most (ADR-0053 sentence 5): those of the ticks that begin at one
 /// time and those that some tick may still read.
 pub(crate) const MOST_LETTERS: usize = 1 << 20;
+/// How many of them it keeps at most only for a version that may come: those that the program sends always
+/// find room.
+const SPARE: usize = MOST_LETTERS / 2;
 
 /// The reason to stop where only the types of the ports, or of what stands under `:init` in the head
 /// of an island, show an error: the model does not see them yet (#356).
@@ -351,12 +357,15 @@ struct Letter {
     value: Value,
 }
 
-/// Messages by the names of the island and the output that had them, and start values by the name
-/// of the island and the places that led to their reader.
+/// The reader of a start value in every version: the name of its island and the places that lead to it.
+type Reader = (String, Vec<Vec<usize>>);
+
+/// The outputs whose messages found no place, by the names of the island and the output, and the start
+/// value that each reader without a place read first.
 #[derive(Clone, Debug, Default)]
 struct Gone {
     outputs: HashSet<(String, String)>,
-    starts: HashSet<(String, Vec<Vec<usize>>)>,
+    starts: HashMap<Reader, Value>,
 }
 
 /// What a run keeps of the ports: the messages of each output that may still be read, in the order
@@ -370,6 +379,9 @@ pub(crate) struct Post {
     gone: Gone,
     /// The latest `:offset` of the program.
     latest: u64,
+    /// The latest times at which a message was sent and left that the run found every island to have
+    /// behind it: those before it may be dropped.
+    behind: Option<(i128, i128)>,
     /// How many messages it holds, and at how many it looks next for some to drop.
     held: usize,
     full: usize,
@@ -387,6 +399,7 @@ impl Post {
             store: Store::default(),
             gone: Gone::default(),
             latest,
+            behind: None,
             held: 0,
             full: 0,
         })
@@ -413,18 +426,41 @@ impl Post {
     }
 
     /// Drops what no tick reads again: a message before one that every island has behind it,
-    /// whether it reads it or not. It looks only once there are twice as many as it left, so that
-    /// a run looks at each message a few times.
-    pub(crate) fn forget(&mut self, islands: impl Fn() -> Vec<(Clock, u64)>) {
-        if self.held + self.store.len() < self.full {
+    /// whether it reads it or not; one that a version to come may bring counts as far as there is room.
+    /// It looks only once there are twice as many as it left, so that a run looks at each message a few
+    /// times.
+    pub(crate) fn forget(&mut self, islands: impl Fn() -> Vec<Reads>, to_come: Option<Reads>) {
+        if self.held() < self.full {
             return;
         }
-        let islands = islands();
-        let behind = |sent: i128, leaves: i128| {
-            islands.iter().all(|&(clock, begun)| {
-                let offset = self.latest.max(clock.block());
-                clock.arrival(sent, leaves, offset) < begun
-            })
+        let mut islands = islands();
+        let there = islands.len();
+        islands.extend(to_come);
+        self.drop_behind(&islands);
+        let has_room = self.held() <= SPARE;
+        if to_come.is_some() && !has_room {
+            self.drop_behind(&islands[..there]);
+        }
+        self.full = 2 * self.held() + self.letters.len() + 1;
+        if to_come.is_some() && has_room {
+            self.full = self.full.min(SPARE + 1);
+        }
+    }
+
+    /// How many messages it holds, each `Save` among them.
+    fn held(&self) -> usize {
+        self.held + self.store.len()
+    }
+
+    fn drop_behind(&mut self, islands: &[Reads]) {
+        let (latest, last) = (self.latest, &mut self.behind);
+        let mut behind = |sent: i128, leaves: i128| {
+            let is_behind = is_behind((sent, leaves), islands, latest);
+            if is_behind {
+                let (s, l) = last.unwrap_or((sent, leaves));
+                *last = Some((sent.max(s), leaves.max(l)));
+            }
+            is_behind
         };
         for letters in &mut self.letters {
             while (letters.get(1)).is_some_and(|letter| behind(letter.sent, letter.leaves)) {
@@ -433,8 +469,29 @@ impl Post {
         }
         self.store.forget(behind);
         self.held = self.letters.iter().map(VecDeque::len).sum();
-        self.full = 2 * (self.held + self.store.len()) + self.letters.len() + 1;
     }
+}
+
+/// An island as far as it says which messages it may still read.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Reads {
+    pub(crate) clock: Clock,
+    /// It computes on the sample clock: only there events have an `:offset` (PORT-23).
+    pub(crate) samples: bool,
+    /// How many of its ticks have begun.
+    pub(crate) begun: u64,
+}
+
+/// Whether a message with these times reaches a tick of each of the islands that has begun, under every
+/// `:offset` up to this one.
+fn is_behind((sent, leaves): (i128, i128), islands: &[Reads], latest: u64) -> bool {
+    islands.iter().all(|of| {
+        let offset = match of.samples {
+            true => latest.max(of.clock.block()),
+            false => 0,
+        };
+        of.clock.arrival(sent, leaves, offset) < of.begun
+    })
 }
 
 /// What a swap does with what goes in and out (`69-swap`).
@@ -483,24 +540,32 @@ impl Post {
     }
 
     /// The messages on their way still arrive, the start values stay what they were at first, and
-    /// what the `Stored` hold stays there.
+    /// what the `Stored` hold stays there. The islands begin with these ticks.
     pub(crate) fn take_over(
         &mut self,
-        mut before: Post,
+        before: &Post,
         [old, new]: [Side<'_>; 2],
+        islands: &[Reads],
     ) -> Result<(), &'static str> {
+        self.behind = before.behind;
+        if before
+            .behind
+            .is_some_and(|of| !is_behind(of, islands, self.latest))
+        {
+            return Err(FORGOTTEN);
+        }
         let [here, there] = [old, new].map(|side| &side.scoped.outside);
-        self.store = before.store;
-        self.gone = before.gone;
+        self.store = before.store.clone();
+        self.gone.outputs = before.gone.outputs.clone();
         let is_back = |(island, name): &(String, String)| there.output(island, name).is_some();
         if self.gone.outputs.iter().any(is_back) {
             return Err(FAULT);
         }
-        for (from, letters) in here.outputs.iter().zip(&mut before.letters) {
+        for (from, letters) in here.outputs.iter().zip(&before.letters) {
             let island = here.name_of(from.owner);
             match there.output(island, &from.name) {
                 _ if letters.is_empty() => {}
-                Some(to) => self.letters[to] = std::mem::take(letters),
+                Some(to) => self.letters[to] = letters.clone(),
                 None => {
                     let name = (island.to_string(), from.name.clone());
                     self.gone.outputs.insert(name);
@@ -518,23 +583,17 @@ impl Post {
                 && there.reads.iter().any(|of| of.node == read);
             is_way.then_some((owner, calls, read))
         };
-        let is_back =
-            |(island, places): &(String, Vec<Vec<usize>>)| reader(island, places).is_some();
-        if self.gone.starts.iter().any(is_back) {
-            return Err(FAULT);
-        }
-        for ((owner, calls, read), value) in before.starts {
-            let island = here.name_of(owner);
-            let nodes = calls.iter().chain([&read]);
-            let places: Vec<Vec<usize>> = nodes.map(|&node| old.tree.place(node)).collect();
-            match reader(island, &places) {
-                Some(key) => {
-                    self.starts.insert(key, value);
-                }
-                None => {
-                    self.gone.starts.insert((island.to_string(), places));
-                }
-            }
+        let starts = before.starts.iter().map(|((owner, calls, read), value)| {
+            let nodes = calls.iter().chain([read]);
+            let places = nodes.map(|&node| old.tree.place(node)).collect();
+            ((here.name_of(*owner).to_string(), places), value.clone())
+        });
+        // Where a reader comes back, what it reads is what it read first, as with one that stayed.
+        for (of, value) in before.gone.starts.clone().into_iter().chain(starts) {
+            match reader(&of.0, &of.1) {
+                Some(key) => self.starts.insert(key, value),
+                None => self.gone.starts.insert(of, value),
+            };
         }
         Ok(())
     }
@@ -752,4 +811,43 @@ impl Turn<'_> {
             _ => Ok(()),
         }
     }
+}
+
+/// What is kept for a version to come takes no room from what the program sends: it sends far more than there
+/// is room for, and still an island to come finds what was sent last.
+#[test]
+fn a_message_for_a_version_to_come_takes_no_room() {
+    let mut post = Post {
+        letters: vec![VecDeque::new(); 2],
+        starts: HashMap::new(),
+        store: Store::default(),
+        gone: Gone::default(),
+        latest: 0,
+        behind: None,
+        held: 0,
+        full: 0,
+    };
+    let reads = |clock: Clock, begun: u64| Reads {
+        clock,
+        samples: false,
+        begun,
+    };
+    let to_come = Clock::raster(1);
+    for k in 0..50 {
+        let (now, then) = (Clock::DISPLAY.begins(k), Clock::DISPLAY.begins(k + 1));
+        for _ in 0..MOST_LETTERS / 32 {
+            for output in 0..2 {
+                let sent = post.send(output, now, then, &Value::Int(k as i32));
+                assert_eq!(sent, Ok(()), "in tick {k}");
+            }
+        }
+        let there = || vec![reads(Clock::DISPLAY, k + 1)];
+        post.forget(there, Some(reads(to_come, 0)));
+        for letters in &post.letters {
+            assert_eq!(letters.back().map(|of| of.sent), Some(now));
+        }
+    }
+    // And what it dropped it knows.
+    let behind = post.behind.expect("it dropped some");
+    assert!(!is_behind(behind, &[reads(to_come, 0)], 0));
 }
