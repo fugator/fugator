@@ -36,6 +36,15 @@ Ein Wert, der kein Keyword ist, hat den falschen Typ:
 (layout "a" :align "left")
 ```
 
+Diese gibt es:
+
+```fuga clean value=1 size=4x2
+(let [a (layout "a" :align :left :anchor :top :digits :fixed)
+      b (text "a" :align :center :anchor :middle :digits :natural)
+      c (layout "a" :align :right :anchor :bottom)]
+  1)
+```
+
 ## Modell
 
 ```python

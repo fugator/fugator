@@ -368,3 +368,32 @@ Von außen, gelesen am 24.12.2026:
 - Inter: <https://rsms.me/inter/>, „over 2000 glyphs covering 147 languages“, `tnum` für Ziffern gleicher Breite, SIL Open Font License 1.1. Dass man eine solche Schrift mit einem Programm weitergeben und verkaufen darf, sagen die Fragen und Antworten zur Lizenz unter 1.4, <https://ctan.math.washington.edu/tex-archive/fonts/stix2-otf/OFL-FAQ.txt>.
 - Ahem, die Probeschrift der Browser: 1000 Einheiten je Schriftgröße, 800 über und 200 unter der Grundlinie, fast jedes Zeichen ein gefülltes Quadrat, <https://www.w3.org/Style/CSS/Test/Fonts/Ahem/README>.
 - Web Audio, <https://chromium.googlesource.com/external/w3c/web-platform-tests.git/+/HEAD/webaudio/resources/panner-formulas.js>: ein Kanal mit `cos` und `sin` wie in N48; zwei Kanäle links von der Mitte `outL = srcL + srcR * gainL`, `outR = srcR * gainR`, wie in N49. Ableton Live: in der Mitte 0 dB, ganz außen +3 dB, <https://ableton.com/ja/manual/audio-fact-sheet>.
+
+## Nachtrag 1, 24.12.2026, 17:15 UTC: deine Antworten und der Bau
+
+Du hast am 24.12.2026 auf vier Karten viermal A gewählt: um 15:07:42 UTC „Kurzes Wort und zwei Schritte“, um 15:08:43 UTC „Wie Orte und Striche im Bild“, um 15:11:27 UTC „Fugator bringt eine mit (Inter)“ und um 16:05:01 UTC „Die andere Hälfte rückt mit“. Um 16:26:34 UTC kam auf „Soll ich Text und Stereo jetzt ins Modell von Fuga einbauen?“ dein „Ja, jetzt bauen“. Es gelten also N1 bis N61, wie sie oben stehen. Beim Bau sind drei Sätze dazugekommen; keiner hat eine Karte, dein Merge entscheidet sie:
+
+- **N62 (P10)** „Kommt an einer Stimme ein `pan` dazu oder fällt eines weg, gleiten ihre Faktoren von denen oder zu denen, mit denen sie ohne es klingt: ein Kanal auf beiden Seiten mal 1, zwei Kanäle jeder auf seiner.“ N54 lässt eine Stelle gleiten, sagt aber nicht, wovon, wenn es vorher keine gab. In `(let [x (audio gong t)] (if links (pan x -1.0) x))` ist es dieselbe Stimme, einmal mit und einmal ohne `pan`; ohne den Satz spränge sie. Nach der Hälfte des Ticks spielt die rechte Box noch halb so laut.
+- **N63 (P3, P4)** „Jede Lage, Breite und Höhe in einem gesetzten Text ist das genaue Ergebnis aus den Maßen der Schrift, `:size` und `:line`, gerundet zur nächsten `Float`.“ Sonst hinge eine Lage davon ab, in welcher Folge jemand die Breiten der Zeichen addiert, und Modell und Engine ließen sich nicht vergleichen. `(extent (layout "abcdefghij"))` ist genau 1.0 breit; zehnmal 0.1 nacheinander addiert ergibt 1.0000001.
+- **N64 (P4)** „Ein `k` unter 0.0 hinter `:line` zählt als 0.0.“ `(layout "a\nb" :size 1.0 :line -2.0)`: beide Zeilen übereinander wie mit 0.0. Sonst stünde die zweite über der ersten, und der Text hätte eine Höhe unter 0.
+
+**Was im Dokument nicht stimmte.**
+
+- N22 und N45 geben ein Ergebnis für einen Aufruf, der scheitert. Was dann geschieht, rechnet das Modell noch nicht; das bringt das Paket „Löcher und Fehler“ (Pull Request 407). Bis dahin hält es an beiden Beispielen am Kasten `failure` an, wie bei [[DRAW-96]].
+- P11 sagt, der Kasten `sound-types` behalte nur `Block`. Er behält auch einen Operator mit `audio` oder `silence`, den eine Island im Sample-Takt und eine andere rufen: Er hätte zwei Typen, und der Prüfer liest einen Körper einmal.
+- Z1 sagt, `check` melde ein `layout` in einem `fn` an `draw-text` nach [[INCR-31]]. Diese Regel hatte bisher keinen Code; jetzt hat sie welchen, und sie meldet an `draw-text` und `text` alles, was dort nicht klein ist, auch ein `fold` über eine Liste. An `draw` und `draw-strokes` ändert sich nichts.
+
+**Was der Bau festgelegt hat,** wo das Dokument nichts Genaues sagt:
+
+- **Eine Schrift nennen.** Hinter `:font` steht immer der Name einer Deklaration, auch wo ein `let` denselben Namen bindet, wie hinter `audio`. Ein Pfad, ein `if` und jeder andere Ausdruck dort sind `E-DATEI-03`. Bei der Endung zählen Groß und Klein: `.TTF` ist `E-DATEI-01`, wie `.JSON` ([[FILE-50]]).
+- **Setzen.** Mit einem `:size`, das nicht größer als 0 ist, hat ein gesetzter Text keine Zeichen und die Ausdehnung (0, 0). `=` an zwei `Layout` kennt nur die Bibliothek, wie an zwei Kurven; dort hält das Modell an `library` an. Das Modell zeigt einen gesetzten Text als `Satz[1.0|a@-1.0/-0.5|b@0.0/-0.5]`: die Größe, dann je Zeichen die linke untere Ecke seines Felds.
+- **Von rechts nach links.** Die Tabellen zu N25 kennt das Modell für ASCII, lateinische, hebräische und arabische Buchstaben. Steht ein anderes Zeichen neben Schrift, die von rechts nach links läuft, hält es an (Kasten `unicode`). Die Regeln für Klammern (N0 in UAX 9) gelten. An 180 000 zufälligen Zeilen gab es dieselbe Folge wie die Bibliothek python-bidi 0.6.12.
+- **Zeichnen.** Zeichnet `draw-text` ein einzelnes `Layout`, bekommt ein `fn` an `:at` oder `:color` ein Element, dessen Feld `text` es ist. `hud` nimmt nur ein Bild aus `Color`. Hinter einem leeren Text ist das dunkle Feld von `hud` 0.04 breit, denn N44 macht es auf jeder Seite 0.02 größer als den Text.
+- **Ein eigener Name.** Ein Feld oder ein Parameter, der `text`, `layout` oder `hud` heißt, zeichnet nichts. Bisher las der Prüfer schon ein Feld, das `draw` heißt, als Aufruf und meldete dort `E-GROESSE-02`; das ist behoben.
+- **T4 Ton im Sample-Takt.** Der Ton einer Datei und eines Mikrofons mit zwei Kanälen ist im Modell dort still, `(stereo 0.0 0.0)`, denn es öffnet keine Datei. Jedes Produkt und jede Summe eines Samples wird für sich gerundet. In einer Island mit `:tick (block n :of f)` hält `pan` am Kasten `sound-types` an. `pan` in einem Operator, den keine Island ruft, bekommt keinen Fehler.
+- **Rechnen mit `Stereo`.** `hash`, `length` und was sonst einen Vektor nimmt, nehmen kein `Stereo`, und ein Texel ist es nicht.
+- **Zwei `pan` hintereinander** stehen hinter der Stimme als `(0.5)(0.0)`, die innere Stelle zuerst.
+
+**Programme.** In `korpus/neu/` ist die Schriftgröße in `16-abend`, `SZ-07` und `36-bedienung` verdoppelt, in `36-bedienung` am Gruß auch `:width`. `text`, `layout`, `Font`, `draw-text` und `hud` halten das Modell in keinem Programm mehr an.
+
+**Wo die Sätze liegen.** Satz Nn ist die Regel `LETTER-n` in [[96-lettering]] für N1 bis N46, N63 und N64 und `STEREO-n` in [[97-stereo]] für N47 bis N62; N55 ist der neue Wortlaut von [[FILE-20]].

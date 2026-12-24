@@ -24,6 +24,13 @@ Satz N40 zu Karte K1 ([[ADR-0161]]), wie bei `draw-strokes` ([[DRAW-57]]). Ein `
 (draw-text (list Punkt))
 ```
 
+Hinter `:text` genügt ein Satz für alle:
+
+```fuga clean value=1 size=4x2
+(let [b (draw-text ["a" "b"] :text (layout "a"))]
+  1)
+```
+
 ## Modell
 
 ```python

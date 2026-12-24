@@ -25,6 +25,14 @@ Satz N7 zu P1 ([[ADR-0161]]). Groß- und Kleinbuchstaben zählen ([[FILE-75]]):
 (ok? a)
 ```
 
+Diese beiden sind recht:
+
+```fuga clean value=false
+(Font a :file "a.ttf")
+(Font b :file "schriften/b.otf")
+(ok? a)
+```
+
 ## Modell
 
 ```python

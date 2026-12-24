@@ -28,6 +28,14 @@ Satz N39 zu Karte K1 ([[ADR-0161]]), wie `draw` und `draw-strokes` ([[DRAW-45]],
   (generate (rel 1.0) (fn [p] (zeile b))))
 ```
 
+Das Bild eines Texts liest ein GPU-Körper wie jedes andere:
+
+```fuga clean value=1 size=4x2
+(let [b (text "a")
+      g (generate (rel 1.0) (fn [p] (sample b p.uv)))]
+  1)
+```
+
 ## Modell
 
 ```python
