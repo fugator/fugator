@@ -38,7 +38,7 @@ is not given (ADR-0101). Loading, and each example, may also compute only TIMES 
 long as the longest of them did unchanged, and at least as many seconds (ADR-0149), so
 that an endless loop does not hold a core for the time of all examples; Windows has no
 such timer. A change that runs into a limit counts as noticed, and the report
-says how many did. On Linux, as at GitHub, it may also take no more than MOST bytes of
+says for each limit how many did. On Linux, as at GitHub, it may also take no more than MOST bytes of
 memory, because a changed loop may grow without end and take the whole machine with
 it: a change that wants more counts as noticed too, and the report says how many did
 (ADR-0139). Standard library only; nothing is written to disk.
@@ -493,8 +493,8 @@ def forked(limit, work, *job):
             os._exit(0)
     os.close(into)
     ready = select.select([out], [], [], limit)[0]
-    text = os.read(out, 65536) if ready else b''
-    os.close(out)
+    with open(out, 'rb') as answer:                      # all of it: a pipe takes 64 KB at a time, a detail may be longer
+        text = answer.read() if ready else b''
     if not ready:
         os.kill(pid, signal.SIGKILL)
     os.waitpid(pid, 0)
@@ -705,7 +705,7 @@ def main(argv):
                 out = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
             verdict = 'survived' if out.returncode == 0 else 'noticed'
             ended = hasattr(signal, 'SIGPROF') and out.returncode == -signal.SIGPROF
-            where = '?\tdoes not end' if ended else out.stdout.strip().split('\n')[-1] if out.stdout.strip() else '?\t?'
+            where = '?\tcomputes too long' if ended else out.stdout.strip().split('\n')[-1] if out.stdout.strip() else '?\t?'
         except subprocess.TimeoutExpired:
             verdict, where = 'noticed', '?\tdoes not end'
         return note, where, verdict, 'all'
@@ -717,18 +717,20 @@ def main(argv):
         server.communicate()                             # no more jobs: it ends
     alive = [(note, where) for note, where, verdict, _ in results if verdict == 'survived']
     endless = sum(1 for _, where, _, _ in results if where.endswith('\tdoes not end'))
+    long = sum(1 for _, where, _, _ in results if where.endswith('\tcomputes too long'))
     large = sum(1 for _, where, _, _ in results if where.endswith('\twants too much memory'))
     if parts > 1:
         print(f'Part {part} of {parts}: {len(jobs)} of the {len(every)} changes, numbers {part}, {part + parts}, {part + 2 * parts} and so on')
     print(made)
     print(f'Changes: {len(results)} in {len(notes)} notes, noticed: {len(results) - len(alive)}, survived: {len(alive)}')
     way = [how for *_, how in results]
-    print(f"Loaded anew: {len(way) - way.count('loaded once')} of {len(way)}, {way.count('chapter')} of them noticed by an example of "
-          'their chapter; the others were noticed in the model loaded once, by an example that reaches them')
-    print(f'Time limit: {limit:.0f} s per change, {TIMES} times the {took:.0f} s the unchanged model took, and {each:.0f} s of '
-          f'computing for loading and for each example, at least {least:g} each; {endless} changes ran into one and count as noticed')
-    print(f'Memory limit: {MOST // 10**6} MB per change; {large} changes wanted more and count as noticed' if resource else
-          'Memory limit: none, only Linux has one')
+    print(f"Loaded anew: {len(way) - way.count('loaded once')} of {len(way)}, {way.count('chapter')} of these noticed by an example of "
+          'their chapter; all not loaded anew were noticed in the model loaded once, by an example that reaches them')
+    print(f'Noticed by a limit: computing {long}, time {endless}, memory {large}')
+    print(f'Computing limit: {each:.0f} s for loading and for each example, {TIMES} times the longest of them with the unchanged '
+          f'model and at least {least:g}' if hasattr(signal, 'setitimer') else 'Computing limit: none, Windows has no such timer')
+    print(f'Time limit: {limit:.0f} s per change, {TIMES} times the {took:.0f} s the unchanged model took and at least {least:g}')
+    print(f'Memory limit: {MOST // 10**6} MB per change' if resource else 'Memory limit: none, only Linux has one')
     for note, where in alive:
         line, text = where.split('\t')
         print(f'  SURVIVED {note.path.name}:{line} {text}')
