@@ -572,7 +572,8 @@ impl<'s, 'a> Program<'s, 'a> {
         false
     }
 
-    /// Whether the node is a part of the form around it that has an own bit of `entered?` (ENTER-01, ENTER-06).
+    /// Whether the node is a part of the form around it that has an own bit of `entered?` (ENTER-01, ENTER-06,
+    /// STEP-37).
     fn has_an_own_bit(&self, node: usize, form: usize) -> bool {
         match &self.scoped.roles[form] {
             Role::If {
@@ -580,6 +581,8 @@ impl<'s, 'a> Program<'s, 'a> {
             } => node == *then || node == *otherwise,
             Role::Branch { expression, .. } => node == *expression,
             Role::ForEach { body, .. } => body.contains(&node),
+            // Each thing it comes to is a context of its own (STEP-37).
+            Role::Sequence(_) => true,
             _ => false,
         }
     }

@@ -141,6 +141,21 @@ pub(super) struct Entry {
     pub(super) weight: f32,
 }
 
+/// How a `sequence` stands in one of its steps, in one lane.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Standing {
+    #[default]
+    Not,
+    /// It has waited in this one for so long (STEP-08).
+    Since(i128),
+    /// This one lasts as long as a sequence of its own (STEP-28).
+    Lasting,
+    /// This one is over since so long: the last step of all (STEP-19), or a part of a `together` (STEP-26).
+    Over(i128),
+    /// It is in a `repeat` that has so many rounds behind this one (STEP-24).
+    Rounds(i32),
+}
+
 /// What the state of a program holds between two ticks, each at its place.
 #[derive(Default)]
 pub(crate) struct Cells {
@@ -165,6 +180,8 @@ pub(crate) struct Cells {
     pub(super) fades: BTreeMap<Key, Vec<Fading>>,
     /// What each `retain` keeps.
     pub(super) retained: BTreeMap<Key, Retained>,
+    /// Where each `sequence` stands: how in each of its steps. One that has begun stands in one of them.
+    pub(super) steps: BTreeMap<Key, Vec<Standing>>,
     /// For a context and an `every-when` in it, how often the context was entered up to the last
     /// run of the body (ENTER-08); at the place of the context, so a reset around it takes it
     /// away (ENTER-06) and one inside it does not (ENTER-07).
@@ -304,6 +321,41 @@ impl Cells {
         }
     }
 
+    /// This instance and all that are called from there, however deep, with the lanes that lie in these lanes of it.
+    pub(super) fn within(&self, instance: usize, lanes: &[bool]) -> BTreeMap<usize, Vec<bool>> {
+        let mut out = BTreeMap::from([(instance, lanes.to_vec())]);
+        let mut todo = vec![instance];
+        while let Some(instance) = todo.pop() {
+            for (_, callee) in self.calls(instance) {
+                let lanes = &out[&instance];
+                let there = match self.elements.get(&callee) {
+                    None => lanes.clone(),
+                    Some(elements) => {
+                        let is_there = |of: &Element| lanes[of.around];
+                        elements
+                            .iter()
+                            .map(|of| of.as_ref().is_some_and(is_there))
+                            .collect()
+                    }
+                };
+                out.insert(callee, there);
+                todo.push(callee);
+            }
+        }
+        out
+    }
+
+    /// How the sequence stands in this step in this lane.
+    pub(super) fn standing(&self, step: Key, lane: usize) -> Standing {
+        self.steps.get(&step).map_or(Standing::Not, |of| of[lane])
+    }
+
+    /// Now it stands so there, in one of so many lanes.
+    pub(super) fn stand(&mut self, step: Key, (lane, lanes): (usize, usize), standing: Standing) {
+        let of = self.steps.entry(step);
+        of.or_insert_with(|| vec![Standing::Not; lanes])[lane] = standing;
+    }
+
     /// Whether a kernel had the elements of this `for-each`, and so has not told which ones they are.
     pub(super) fn are_untold(&self, instance: usize) -> bool {
         let mut elements = self.elements.get(&instance).into_iter().flatten().flatten();
@@ -398,9 +450,12 @@ impl Cells {
                 fading.value.grow(lanes);
                 fading.weight.resize(lanes, 0.0);
             }
-            for (_, retained) in self.retained.range_mut(range) {
+            for (_, retained) in self.retained.range_mut(range.clone()) {
                 retained.values.grow(lanes);
                 retained.entries.resize(lanes, Vec::new());
+            }
+            for (_, standing) in self.steps.range_mut(range) {
+                standing.resize(lanes, Standing::Not);
             }
             let contexts = ((instance, 0), (0, 0))..((instance + 1, 0), (0, 0));
             for (_, seen) in self.seen.range_mut(contexts) {
@@ -460,6 +515,10 @@ impl Cells {
             some_go_on
         });
         clear(&mut self.branches, range.clone(), |held| {
+            off(held, lanes);
+            some_go_on
+        });
+        clear(&mut self.steps, range.clone(), |held| {
             off(held, lanes);
             some_go_on
         });

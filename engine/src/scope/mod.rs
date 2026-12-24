@@ -630,6 +630,8 @@ pub(crate) struct Scoped {
     cell_names: Vec<Option<usize>>,
     /// For each `for-each`, whether its elements have state; empty where there is none.
     pub(crate) state_of_elements: Vec<bool>,
+    /// For each node, whether state arises in it: a cell, or the bit of a context that something in it reads.
+    pub(crate) state_inside: Vec<bool>,
     /// The `defop` on the top level and the methods of interfaces and instances, in reading order.
     pub(crate) defops: Vec<Defop>,
     /// The defaults of their parameters, which stand in the definitions (DEFOP-30).
@@ -1186,6 +1188,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 ends: ends.to_vec(),
                 cell_names: vec![None; count],
                 state_of_elements: Vec::new(),
+                state_inside: Vec::new(),
                 defops: Vec::new(),
                 variables: Vec::new(),
                 interfaces: Vec::new(),

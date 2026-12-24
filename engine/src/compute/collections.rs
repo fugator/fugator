@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use super::cells::Key;
 use super::each::Each;
+use super::sequence::Running;
 use super::{Task, Walk, port};
 use crate::arithmetic;
 use crate::check::NON_FINITE;
@@ -66,6 +67,8 @@ pub(super) enum Loop {
     Steps(Steps),
     /// A `for-each`.
     Each(Each),
+    /// A `sequence`.
+    Sequence(Running),
 }
 
 /// A `fold` or a form of `iterate`.
@@ -230,7 +233,7 @@ impl Walk<'_, '_, '_> {
                 | Loop::Pool { calls: 0, .. },
             ) => Vec::new(),
             Some(Loop::Steps(Steps { call: None, .. })) => Vec::new(),
-            Some(Loop::Each(_)) => unreachable!("an operation is no for-each"),
+            Some(Loop::Each(_) | Loop::Sequence(_)) => unreachable!("no operation"),
             Some(Loop::Steps(steps)) => self.needs_of_the_applied(at, &steps.running),
             Some(
                 Loop::Filter { calls, .. } | Loop::Retain { calls, .. } | Loop::Pool { calls, .. },

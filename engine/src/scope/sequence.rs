@@ -70,6 +70,9 @@ pub(crate) struct Sequences {
     what: HashMap<usize, What>,
     /// The number of each sequence.
     numbers: HashMap<usize, usize>,
+    /// For each `let` and each `match` through which a sequence goes, the names that it holds (STEP-45): the leaf
+    /// and the expression of each, which for a name in a pattern is the leaf.
+    names: HashMap<usize, Vec<(usize, usize)>>,
 }
 
 /// What a sequence asks when it comes to a form, and the ways on from there, each as its steps (STEP-05).
@@ -99,6 +102,11 @@ impl Sequences {
     /// The number of the sequence at this node.
     pub(crate) fn number(&self, node: usize) -> usize {
         self.numbers[&node]
+    }
+
+    /// The names that a sequence holds as long as it stands in this step: the leaf and the expression of each.
+    pub(crate) fn names(&self, step: usize) -> &[(usize, usize)] {
+        self.names.get(&step).map_or(&[], Vec::as_slice)
     }
 
     /// Whether the sequence computes this expression by itself: an action, a step in which it stands, or what it
@@ -344,6 +352,30 @@ impl<'t, 'a> Walk<'t, 'a> {
 }
 
 impl Scoped {
+    /// The steps on one of the ways on from this form, or of a sequence, in the order of [`Scoped::ways`].
+    pub(crate) fn steps_on(&self, form: usize, way: usize) -> &[usize] {
+        use std::slice::from_ref;
+        match &self.roles[form] {
+            Role::Sequence(steps) | Role::Repeat { steps, .. } => steps,
+            Role::Body { body, .. } => body,
+            Role::If {
+                condition,
+                then,
+                otherwise,
+            } => match way {
+                0 => from_ref(then),
+                // `when` has none there.
+                _ if otherwise < condition => &[],
+                _ => from_ref(otherwise),
+            },
+            Role::Match { branches, .. } => match &self.roles[branches[way]] {
+                Role::Branch { expression, .. } => from_ref(expression),
+                _ => unreachable!("a branch"),
+            },
+            _ => unreachable!("a form through which a sequence goes"),
+        }
+    }
+
     /// What a sequence asks when it comes to this form, and the ways on from there; none where it does not go
     /// through it.
     pub(crate) fn ways(&self, tree: &Tree<'_>, node: usize) -> Option<Ways> {
@@ -465,6 +497,20 @@ impl Scoped {
             let steps = self.steps_in(tree, items, &what);
             out.what.extend(steps.iter().copied());
             out.all.push(Sequence { node, steps });
+        }
+        if out.is_empty() {
+            return out;
+        }
+        for binding in &self.bindings {
+            let form = binding.form();
+            let holder = match self.roles[form] {
+                Role::Branch { .. } => tree.parent(form),
+                _ => Some(form),
+            };
+            if let Some(holder) = holder.filter(|&of| out.what(of) == Some(What::Through)) {
+                let names = out.names.entry(holder).or_default();
+                names.push((binding.name, binding.expression));
+            }
         }
         out
     }

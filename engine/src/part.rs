@@ -9,7 +9,7 @@
 //! `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
-//! `send`, `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the
+//! `send`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the
 //! names of time, ids, `hash` and `random`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
 //! `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s
 //! that get one, vectors, and own signs.
@@ -61,7 +61,6 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
 /// The part that a call with this head needs and the engine lacks; [`UNKNOWN`] for a name that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "sequence" | "wait" | "wait-for" | "stay" | "repeat" | "together" => "sequence",
         "anim" | "anim-at" | "fit-anim" | "fade" => "anim",
         "camera" | "project" => "camera",
         "curve" | "over" | "mesh" | "draw" | "draw-strokes" | "fit-curve" => "draw",

@@ -256,7 +256,6 @@ impl Checker<'_, '_> {
         if scoped.sequences.is_empty() {
             return;
         }
-        self.leave_open("sequence"); // TODO
         let is_unit = |node: usize| self.types.now(self.typ(node)) == UNIT;
         let [never, maybe_never] =
             [false, true].map(|hole| scoped.never_ending(tree, hole, is_unit));

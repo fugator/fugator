@@ -36,6 +36,26 @@ pub(super) struct Written {
     places: usize,
 }
 
+impl Written {
+    /// Whether it still writes anything once these lanes, by the instance they are in, are gone.
+    pub(super) fn without(&mut self, gone: &BTreeMap<usize, Vec<bool>>) -> bool {
+        let Some(gone) = gone.get(&self.place.0) else {
+            return true;
+        };
+        let off = |lanes: &mut [bool]| {
+            for (lane, &gone) in lanes.iter_mut().zip(gone) {
+                *lane &= !gone;
+            }
+        };
+        off(&mut self.start.active);
+        for (_, lanes, goes) in &mut self.older {
+            off(lanes);
+            goes.iter_mut().for_each(|goes| off(&mut goes.active));
+        }
+        self.start.active.contains(&true)
+    }
+}
+
 impl Held {
     pub(super) fn columns(&mut self) -> impl Iterator<Item = &mut Column> {
         self.start.iter_mut().chain(self.older.iter_mut().flatten())
