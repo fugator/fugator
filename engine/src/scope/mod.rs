@@ -730,8 +730,8 @@ pub(crate) struct Scoped {
     /// where the program does not read the time (EVERY-07).
     pub(crate) slower: Vec<Option<usize>>,
     /// The call sites of `random`, `new-id` and the operators of the program (RAND-02), where it
-    /// calls one of the first two; or why it has none.
-    pub(crate) sites: Result<HashMap<usize, String>, &'static str>,
+    /// calls one of the first two.
+    pub(crate) sites: HashMap<usize, String>,
     /// Whether it calls `new-id`, which asks for the elements around it (ID-03).
     pub(crate) makes_ids: bool,
     /// The size of the device `main` writes to (RASTER-16).
@@ -1332,7 +1332,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 unread_signs: Vec::new(),
                 maybe_given: Vec::new(),
                 slower: Vec::new(),
-                sites: Ok(HashMap::new()),
+                sites: HashMap::new(),
                 makes_ids: false,
                 defaults: HashSet::new(),
                 size,

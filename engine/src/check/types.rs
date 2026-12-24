@@ -720,6 +720,16 @@ impl Types {
         self.written_in(t, 0)
     }
 
+    /// Whether a type is too deep to be written.
+    pub(super) fn is_too_deep(&self, t: Type) -> bool {
+        self.is_deeper(t, DEEPEST_WRITTEN)
+    }
+
+    fn is_deeper(&self, t: Type, than: usize) -> bool {
+        let deeper = |&of: &Type| than == 0 || self.is_deeper(of, than - 1);
+        self.args(t).iter().any(deeper)
+    }
+
     fn written_in(&self, t: Type, depth: usize) -> Option<Declared> {
         if depth > DEEPEST_WRITTEN {
             return None;

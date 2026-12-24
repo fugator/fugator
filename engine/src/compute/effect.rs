@@ -13,6 +13,7 @@ use super::Walk;
 use super::cells::Key;
 use super::collections::Loop;
 use super::reading::on_the_gpu;
+use crate::check::LARGE_TYPES;
 use crate::column::{Column, Data};
 use crate::device::Shows;
 use crate::effect::{Goal, target_of};
@@ -129,7 +130,10 @@ impl Walk<'_, '_, '_> {
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
-        let from_the_gpu = self.typed.on_the_gpu.get(&value);
+        let from_the_gpu = match self.typed.on_the_gpu.get(&value) {
+            Some(of) => Some(of.as_ref().ok_or(LARGE_TYPES)?),
+            None => None,
+        };
         self.turn.carries(goal)?;
         let given = self.computed((instance, value));
         // A picture that stays where it is given is no message, and all who hold it share its texels.

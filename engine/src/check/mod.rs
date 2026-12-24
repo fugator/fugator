@@ -129,6 +129,16 @@ pub(crate) struct Checked {
     pub(crate) seen: Option<HashMap<usize, Written>>,
 }
 
+/// What a `changed?` or a `debounce` compares, where a value on the GPU can lie in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Compared {
+    /// Its type, untyped where that is too deep to be written or no signature names it.
+    pub(crate) of: Declared,
+    /// Whether all that lies in it is made in the same body on the GPU, if it computes there: the body reads a
+    /// single value on the GPU as its number (GPU-79), so that none lies in what it makes of that.
+    pub(crate) made_there: bool,
+}
+
 /// What a tick needs to know of the types.
 #[derive(Default, PartialEq)]
 pub(crate) struct Typed {
@@ -153,13 +163,16 @@ pub(crate) struct Typed {
     /// The calls that compute texel by texel where an argument is a raster (RASTER-31, LIB-59).
     pub(crate) lifted: HashSet<usize>,
     /// The last expression of `main` and those that are sent, where one on the GPU lies in the value, each
-    /// with its type (RASTER-33).
-    pub(crate) on_the_gpu: HashMap<usize, Declared>,
+    /// with its type (RASTER-33), none where that is too deep to be written.
+    pub(crate) on_the_gpu: HashMap<usize, Option<Declared>>,
     /// The `:default` of each Control that is a function: no value, and what reads the Control stops (NR-137).
     pub(crate) functions: HashSet<usize>,
     /// The type of each expression whose value lies on the GPU by itself, or does where a variable of a type
     /// stands for such a value (RASTER-33).
     pub(crate) gpu_values: HashMap<usize, Declared>,
+    /// What each `changed?` and each `debounce` compares, by its node, where a value on the GPU can lie in it
+    /// (NR-121). Of a value only a raster and a pool say themselves that they lie there.
+    pub(crate) compared: HashMap<usize, Compared>,
     /// The expressions that compute on the GPU although no body does: what stands in a `fill` (GPU-79).
     pub(crate) filled: HashSet<usize>,
     /// Where the program has a GPU body, the type of each expression that a name reads, and of each
