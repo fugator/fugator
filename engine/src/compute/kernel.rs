@@ -1013,11 +1013,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 nodes
             }
             Role::Call { args, .. } => handed_on(args),
-            Role::Case { parts, .. } | Role::Generic { args: parts, .. } => here(parts),
+            Role::Case { parts, .. } | Role::Generic { args: parts, .. } => handed_on(parts),
             Role::Vector { parts, .. } => here(parts),
-            Role::Record { values, .. } => here(&values_of(values)),
+            Role::Record { values, .. } => handed_on(&values_of(values)),
             Role::With { record, values, .. } => {
-                here(&[&[*record], &values_of(values)[..]].concat())
+                [here(&[*record]), handed_on(&values_of(values))].concat()
             }
             role @ (Role::Match { value, .. } | Role::Fade { value, .. }) => {
                 match self.bodies[body].branches.get(&node) {
@@ -1026,7 +1026,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                             Role::Fade { time, .. } => *time,
                             _ => None,
                         };
-                        here(&[*value].into_iter().chain(time).collect::<Vec<_>>())
+                        handed_on(&[*value].into_iter().chain(time).collect::<Vec<_>>())
                     }
                     Some(branches) => {
                         let expressions = branches.iter().map(|branch| branch.expression);
@@ -1143,6 +1143,22 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
     }
 
+    /// The text shows that no value on the GPU lies in what a `changed?` compares (NR-121).
+    fn can_be_compared(&self, body: usize, id: usize) -> Result<(), &'static str> {
+        let Some(compared) = self.walk.typed.compared.get(&id) else {
+            return Ok(());
+        };
+        if self.is_on_the_gpu && compared.made_there {
+            return Ok(());
+        }
+        match self.stands_for(body, &compared.of) {
+            // The body reads it as its number (GPU-79).
+            Declared::Raster(Dimensions::Zero, _) if self.is_on_the_gpu => Ok(()),
+            of if of.can_be_sent(&self.walk.scoped.types) => Ok(()),
+            _ => Err(NO_KERNEL),
+        }
+    }
+
     /// What the node gives. None where it is a call whose body was not written out yet, or a `match`
     /// whose branches were not known; now it is begun.
     fn give(&mut self, at: At) -> Result<Option<Held>, &'static str> {
@@ -1230,6 +1246,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             | Role::Fade {
                 value, branches, ..
             } => {
+                let steps = self.steps_of(body, &[*value]);
                 let value = self.given((body, *value));
                 let Some(taken) = self.bodies[body].branches.get(&node).cloned() else {
                     let Some(taken) = self.branches(body, &value, branches)? else {
@@ -1250,7 +1267,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     let branch = self.given((body, expression));
                     held = self.either(fits, &branch, &held)?;
                 }
-                self.with(held, value.step)?
+                self.with(held, steps)?
             }
             // Both sides are computed (RASTER-36).
             Role::Select(args) => {
@@ -1260,26 +1277,30 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Record { of, values, .. } => {
                 let names = Rc::clone(&walk.scoped.types[*of].names);
-                let values = values_of(values).into_iter();
-                let fields = values.map(|value| self.given((body, value)));
+                let values = values_of(values);
+                let fields = values.iter().map(|&value| self.given((body, value)));
                 let fields = fields.collect();
-                self.record(names, fields)?
+                let made = self.record(names, fields)?;
+                self.with(made, self.steps_of_elements(body, &values))?
             }
             Role::Case { of, case, parts } => {
-                let parts = parts.iter().map(|&part| self.given((body, part)));
-                let payload = parts.collect();
-                self.case_of(*of, *case, payload)?
+                let payload = parts.iter().map(|&part| self.given((body, part)));
+                let payload = payload.collect();
+                let made = self.case_of(*of, *case, payload)?;
+                self.with(made, self.steps_of_elements(body, parts))?
             }
             Role::Generic { of, args } => {
+                let elements = self.steps_of_elements(body, args);
                 let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
-                match (of, &args[..]) {
+                let given = match (of, &args[..]) {
                     (Generic::OrElse, [option, otherwise]) => self.or_else(option, otherwise)?,
                     _ => match of.case() {
                         Some(case) => self.case_of(walk.scoped.option, case, args)?,
                         // The functions over lists.
                         None => return Err(NO_KERNEL),
                     },
-                }
+                };
+                self.with(given, elements)?
             }
             Role::Is { value, case } => {
                 let value = self.given((body, *value));
@@ -1301,7 +1322,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         }
                         let names = Rc::clone(&of.names);
                         let changed = self.record(names, fields)?;
-                        self.with(changed, held.step)?
+                        let elements = self.steps_of_elements(body, &values_of(values));
+                        self.with(changed, held.step.into_iter().chain(elements))?
                     }
                     // What stands for the element of a list that has none.
                     _ => return Err(NO_KERNEL),
@@ -1441,6 +1463,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Pulse { every, first } => self.pulse(at, *every, *first)?,
             Role::Stateful { of, args, .. } => {
+                if of.compares_any_value() {
+                    self.can_be_compared(body, args[0])?;
+                }
                 let args: Vec<Held> = args.iter().map(|&k| self.given((body, k))).collect();
                 self.stateful(at, *of, &args)?
             }
@@ -1668,13 +1693,15 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
 
     /// The steps of these nodes, and those of the elements of a list that is handed on.
     fn steps_of(&self, body: usize, nodes: &[usize]) -> Vec<usize> {
-        let mut steps = Vec::new();
-        for &k in nodes {
-            steps.extend(self.given((body, k)).step);
-            let elements = self.held((body, self.elements_of(k)));
-            steps.extend(elements.and_then(|elements| elements.step));
-        }
-        steps
+        let steps = nodes.iter().filter_map(|&k| self.given((body, k)).step);
+        let elements = self.steps_of_elements(body, nodes);
+        steps.chain(elements).collect()
+    }
+
+    /// Of these nodes those of the elements alone: a value with parts has the steps of the others.
+    fn steps_of_elements(&self, body: usize, nodes: &[usize]) -> Vec<usize> {
+        let elements = nodes.iter().map(|&k| (body, self.elements_of(k)));
+        elements.filter_map(|at| self.held(at)?.step).collect()
     }
 
     /// The context of what stands in this branch of an `if` and in the body of this `every-when`, as

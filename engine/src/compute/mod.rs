@@ -111,7 +111,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-use crate::check::{NON_FINITE, Typed};
+use crate::check::{LARGE_TYPES, NON_FINITE, Typed};
 use crate::column::{Column, Data, Pools};
 use crate::effect::Goal;
 use crate::half::in_format;
@@ -337,11 +337,12 @@ pub(crate) fn tick(
     }
     let value = last.map(|&last| {
         let value = walk.computed((TOP, last)).value(0);
-        match typed.on_the_gpu.get(&last) {
-            Some(of) => on_the_gpu(value, of, &scoped.types),
+        Ok(match typed.on_the_gpu.get(&last) {
+            Some(of) => on_the_gpu(value, of.as_ref().ok_or(LARGE_TYPES)?, &scoped.types),
             None => value,
-        }
+        })
     });
+    let value = value.transpose()?;
     let effects = effect::in_order(std::mem::take(&mut walk.acts));
     walk.end();
     Ok((value, effects))
