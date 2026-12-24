@@ -120,6 +120,37 @@ L - - -  [1]  (im Aufruf (h))
 L L S S  (h)
 ```
 
+Ein Ausdruck hinter `:key` läuft für jedes Element, und der Name des Elements ist dort ein Eingang:
+
+```pycon
+>>> report('(for-each [x [1 2] :key (count (range x))] (prev x 0))')
+L L L L  (for-each [x [1 2] :key (count (range x))] (prev x 0))
+L S S S  [1 2]
+L L L L  (count (range x))
+L L L L  (range x)
+```
+
+An Events zählt auch, wann sie ankamen, denn danach ordnet `merge` sie ([[EACH-33]]). Die Island sendet in jedem ihrer Ticks 1 und 2; der erste `for-each` gibt jedes Mal 10 und 20, und doch läuft er:
+
+```fuga clean value=[],[10|3|20|4|10|3|20|4],[10|4|20|5|10|4|20|5]
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e) (send 2 -> e))
+(let [n (+ (prev n 0) 1)
+      es (port takt e)]
+  (merge (for-each [x es] (* x 10))
+         (for-each [x es] (+ x n))))
+```
+
+```pycon
+>>> report('''(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e) (send 2 -> e))
+... (let [n (+ (prev n 0) 1)
+...       es (port takt e)]
+...   (merge (for-each [x es] (* x 10))
+...          (for-each [x es] (+ x n))))''')
+L L L L  (merge (for-each [x es] (* x 10)) (for-each [x es] (+ x n)))
+L L L L  (for-each [x es] (* x 10))
+L L L L  (for-each [x es] (+ x n))
+```
+
 Gelesen ist ebenso, was ein Port gibt ([[PORT-04]]), und was `control` und `stored` geben, auch im Körper eines Operators, den der Ausdruck aufruft. Die Island `a` sendet zweimal 1, dann 2; `main` liest im ersten Tick den Startwert 0:
 
 ```fuga clean value=[0|0],[1|2],[1|2],[2|4]
@@ -152,6 +183,26 @@ Die Literale sind Eingänge: Ein Swap, der eines ändert, lässt den Ausdruck la
 ... (fold 0 [1 2 4] (fn [a x] (+ a x)))''')
 L S L S  (fold 0 [1 2 4] (fn [a x] (+ a x)))
 L S L S  [1 2 4]
+```
+
+Ein Literal ändert sich auch, wo sein Text bleibt: Wird durch den Swap ein `Float` erwartet, ist die `1` 1.0 ([[NUM-08]]), und der `fold` läuft:
+
+```fuga clean value=3,3,3.0,3.0
+(defop f [(x Int)] -> Int x)
+(f (fold 0 [1 2] (fn [a x] (+ a x))))
+;; === swap 2
+(defop f [(x Float)] -> Float x)
+(f (fold 0 [1 2] (fn [a x] (+ a x))))
+```
+
+```pycon
+>>> report('''(defop f [(x Int)] -> Int x)
+... (f (fold 0 [1 2] (fn [a x] (+ a x))))
+... ;; === swap 2
+... (defop f [(x Float)] -> Float x)
+... (f (fold 0 [1 2] (fn [a x] (+ a x))))''')
+L S L S  (fold 0 [1 2] (fn [a x] (+ a x)))
+L S L S  [1 2]
 ```
 
 Nach einem Swap findet das Modell einen Ausdruck in seinem Körper und in seinem Kontext wieder ([[INCR-40]]): in `main` unter den Ausdrücken der obersten Ebene, denn Definitionen und Deklarationen gehören nicht zu `main` ([[TICK-03]], [[TICK-05]]), im Körper eines Operators in der Instanz, die der Swap findet ([[SWAP-04]]). Was der Swap dort nicht ändert, steht ([[SWAP-15]], [[SWAP-16]]); was es dort nicht gab, läuft zum ersten Mal, denn bei ihm steht noch nichts ([[INCR-19]]). Kommt vor dem `fold` ein Operator dazu, steht der `fold` weiter, ebenso ein Aufruf und sein Körper, wenn sein Operator dadurch weiter unten steht:
@@ -222,7 +273,7 @@ L L L L  (range n)
 
 ## Modell
 
-Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, der Text jedes Operators, den er aufruft oder als Funktion nennt, auch über andere, und der Text jeder Deklaration, die eine Form darin nennt, die liest ([[INCR-12]]); dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält, auch wo der Name noch keinen Wert hat, weil der Ausdruck selbst ihn rechnet oder weil er erst später im `let` steht ([[LET-03]]). Gelesen ist außerdem, was beim Rechnen ein `port`, ein `control`, ein `stored`, `(entered?)`, `random`, `random2`, `random3` und `new-id` geben ([[RAND-07]]) und was `now`, `tick-dt` und `tick-rate` sind, je Stelle des Lesens und Kontext (`Report.read` in [[71-incremental]]); was eine Deklaration ändert, ändert, was dort gelesen wird ([[INCR-12]]). Was gelesen ist, vergleicht der Bericht in der Folge, in der es gelesen wurde.
+Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, jedes als `Int` oder `Float`, wie es dort steht ([[NUM-08]]), der Text jedes Operators und jeder Methode, die er aufruft oder als Funktion nennt, auch über andere, bei einer Methode der ihrer Instanz ([[IFACE-11]]), Aufruf für Aufruf (`Code` in [[59-interfaces]]), und der Text jeder Deklaration, die eine Form darin nennt, die liest ([[INCR-12]]); dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält, auch wo der Name noch keinen Wert hat, weil der Ausdruck selbst ihn rechnet oder weil er erst später im `let` steht ([[LET-03]]). Gelesen ist außerdem, was beim Rechnen ein `port`, ein `control`, ein `stored`, `(entered?)`, `random`, `random2`, `random3` und `new-id` geben ([[RAND-07]]) und was `now`, `tick-dt` und `tick-rate` sind, je Stelle des Lesens und Kontext (`Report.read` in [[71-incremental]]); was eine Deklaration ändert, ändert, was dort gelesen wird ([[INCR-12]]). Was gelesen ist, vergleicht der Bericht in der Folge, in der es gelesen wurde.
 
 ```python
 READING = ('port', 'control', 'stored', 'entered?', 'random', 'random2', 'random3', 'new-id')     # what reads what no name of the program holds (RAND-07)
@@ -231,24 +282,35 @@ READ_NAMES = ('now', 'tick-dt', 'tick-rate')             # names the island give
 
 def inputs(report, node, env, run):
     """The inputs of an expression as they are now, besides what it read while it computed."""
-    facts, w = facts_of(report.trees), written(node.path)
-    out = {'code': code_of(report.trees, w)}
-    for u in facts.uses:
+    out = {'code': code_of(report.trees, node.path)}
+    for u in names_read(written(node.path), facts_of(report.trees)):
         name = u.name.split('.')[0]
-        if lies_in(u.path, w) and u.binding is not None and not lies_in(u.binding.place, w) and name in env.places:
-            cell = (env.places[name], name)
-            out[(name, u.in_prev)] = value_of(
-                report, run.cells.get(cell, START) if u.in_prev else env.values[name], run)
+        if name in (env.places if u.in_prev else env.values):    # a :key has no cell of its own names
+            now = run.cells.get((env.places[name], name), START) if u.in_prev else env.values[name]
+            out[(name, u.in_prev)] = value_of(report, now, run)
     return out
 
 
+def names_read(path, facts):
+    """The uses of names in the part of the program at this place that are bound outside it."""
+    return [u for u in facts.uses if u.binding is not None and lies_in(u.path, path) and not lies_in(u.binding.place, path)]
+
+
 def code_of(trees, path):
-    """The code of a part of the program: its text, the text of each defop it reaches, and the text of each declaration
-    that a form in them reads (INCR-12)."""
-    facts = facts_of(trees)
+    """The code of what computes at a place of the run: its text, with what its literals are, and that of each defop and of
+    each method it reaches, of a method that of the instance taken there (IFACE-11), and the text of each declaration that
+    a form in them reads (INCR-12)."""
+    facts, types = facts_of(trees), types_of(trees)
     declared = {text_of(t.items[1]): t for t in trees if is_declaration(t)}
-    parts = [node_at(trees, p) for p in reach(path, facts)]
-    return [text_of(n) for n in parts] + [text_of(declared[text_of(n.items[1])]) for part in parts for n in nodes_in(part)
-                                         if is_call(n) and n.items[0].text in READING and len(n.items) > 1
-                                         and text_of(n.items[1]) in declared]
+
+    def text(p):
+        node = node_at(trees, written(p))
+        return (text_of(node), [types.get(n.path) for n in nodes_in(node) if is_number(n)],
+                [text_of(declared[text_of(n.items[1])]) for n in nodes_in(node)
+                 if is_call(n) and n.items[0].text in READING and len(n.items) > 1 and text_of(n.items[1]) in declared])
+
+    def calls(p):
+        return ([(use.path, place_beside(p, use.path) + (AT,) + defop.path) for use, defop in calls_and_names(facts) if lies_in(use.path, written(p))]
+                + [(use.path, place) for use, place in instances_taken(p, trees)])
+    return Code([path], text, calls, trees)
 ```
