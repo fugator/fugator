@@ -362,6 +362,7 @@ src/message.rs        a message as the line of a script that delivers it
 src/dmx.rs            light as sACN and as Art-Net, and when a packet of it is due
 src/light.rs          where the lamps of a program stand, at each time of `show`
 src/network.rs        the devices that a program opens on the network while it plays
+src/nodes.rs          who in the network answers that it takes light as Art-Net
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
 src/shown.rs          a value and an effect as text, as the model shows them
@@ -593,8 +594,15 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
   with Ctrl-C it cannot, and a receiver finds out after 2.5 seconds; so a show ends with the line `;; end`.
   Which universes it sends it does not announce (universe discovery). Without
   `:address` it goes to the multicast group of the universe, on the network that the system takes for that,
-  with `:address "10.0.0.7"` to there alone. Nothing says yet how `:protocol` is written, so a device that has
-  one stays closed. Art-Net the engine can write, but nothing asks for it.
+  with `:address "10.0.0.7"` to there alone.
+- With `:protocol :art-net` it goes out as Art-Net (LIGHT-03), whose universes count from 0; without `:address`
+  to the devices that answer that they take the universe (LIGHT-06). The engine asks every 2.5 seconds, and who
+  has not answered for 10 gets no more. `play` says to whom the light goes, also when that changes. The answers
+  come in on port 6454, which one program of a computer has at a time; with `:address` it is not needed. The
+  question goes into each network of the computer on Linux, elsewhere into the one that the system takes for that
+  (#639). The engine does not answer the questions of others.
+- A `DmxOut` with another word behind `:protocol` than `:art-net` and `:sacn` stays closed, as no rule says what
+  it is to do (NR-220).
 - What a tick gives a lamp counts from the time of that tick on, also in an island whose ticks are computed
   together with those before it.
 - A device that cannot be opened, as another program has its port or the network is not there, is gone for the

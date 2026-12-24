@@ -45,16 +45,24 @@ impl Protocol {
         }
     }
 
-    /// Where a universe goes when nobody says to whom: with sACN to whoever listens to its number, with
-    /// Art-Net to everyone.
-    pub fn everyone(self, universe: u16) -> Ipv4Addr {
+    /// The address at which whoever wants a universe listens to it (LIGHT-02); Art-Net has none (LIGHT-06).
+    pub fn everyone(self, universe: u16) -> Option<Ipv4Addr> {
         match self {
             Protocol::Sacn => {
                 let [high, low] = universe.to_be_bytes();
-                Ipv4Addr::new(239, 255, high, low)
+                Some(Ipv4Addr::new(239, 255, high, low))
             }
-            Protocol::ArtNet => Ipv4Addr::BROADCAST,
+            Protocol::ArtNet => None,
         }
+    }
+}
+
+impl fmt::Display for Protocol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Protocol::Sacn => "sACN",
+            Protocol::ArtNet => "Art-Net",
+        })
     }
 }
 
@@ -86,11 +94,7 @@ const REPEATED: u32 = 3;
 
 impl fmt::Display for Universe {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let protocol = match self.protocol {
-            Protocol::Sacn => "sACN",
-            Protocol::ArtNet => "Art-Net",
-        };
-        write!(f, "universe {} as {protocol}", self.number)
+        write!(f, "universe {} as {}", self.number, self.protocol)
     }
 }
 
@@ -103,6 +107,10 @@ impl Universe {
             sequence: protocol.first(),
             last: None,
         }
+    }
+
+    pub fn number(&self) -> u16 {
+        self.number
     }
 
     /// When the next packet is to be sent if the channels stand so; times count from any one moment.

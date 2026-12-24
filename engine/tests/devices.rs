@@ -807,6 +807,7 @@ fn a_program_goes_on_without_its_devices() {
         "(DmxOut s :universe 0 :in [])\n1",
         "(DmxOut s :universe 1 :address \"nirgends\" :in [])\n1",
         "(DmxOut s :universe 1 :address 7 :in [])\n1",
+        "(DmxOut s :universe 1 :protocol :dali :in [])\n1",
     ] {
         let told = performed(of, 3, Vec::new(), |_| {});
         assert!(
@@ -841,34 +842,36 @@ fn a_swap_opens_and_closes_devices() {
     assert_eq!(of_devices.collect::<Vec<_>>(), expected, "{told:?}");
 }
 
-/// The channels go out as they stand, again and again, and the last packets say that no more come.
+/// The channels go out as they stand, again and again, as sACN or where the program says so as Art-Net (LIGHT-01,
+/// LIGHT-03), and the last packets of sACN say that no more come.
 #[test]
 fn light_goes_out_over_the_network() {
-    let receiver = UdpSocket::bind(("127.0.0.1", 5568)).unwrap();
-    receiver
-        .set_read_timeout(Some(Duration::from_millis(100)))
-        .unwrap();
-    let of = "(DmxOut s :universe 9 :address \"127.0.0.1\" :in [(a Int :at 2)])\n\
-              (let [n (+ (prev n 0) 1)] (output s.a (if (< n 20) 100 200)))";
-    let begun = Instant::now();
-    let told = performed(of, 40, Vec::new(), |_| {});
-    assert!(matches!(states(&told)[..], [State::Open(_)]), "{told:?}");
-    let mut packets = Vec::new();
-    let mut packet = [0; 1000];
-    while let Ok(length) = receiver.recv(&mut packet) {
-        assert_eq!(length, 638);
-        packets.push((
-            packet[112],
-            packet[125],
-            packet[126],
-            packet[127],
-            packet[128],
-        ));
+    // The port of each, the place before the channels, where both have a 0, and how many packets say the end.
+    for (protocol, port, before, ends) in [("", 5568, 125, 3), (":protocol :art-net", 6454, 17, 0)]
+    {
+        let receiver = UdpSocket::bind(("127.0.0.1", port)).unwrap();
+        receiver
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        let of = format!(
+            "(DmxOut s :universe 9 {protocol} :address \"127.0.0.1\" :in [(a Int :at 2)])\n\
+             (let [n (+ (prev n 0) 1)] (output s.a (if (< n 20) 100 200)))"
+        );
+        let begun = Instant::now();
+        let told = performed(&of, 40, Vec::new(), |_| {});
+        assert!(matches!(states(&told)[..], [State::Open(_)]), "{told:?}");
+        let mut packets = Vec::new();
+        let mut packet = [0; 1000];
+        while let Ok(length) = receiver.recv(&mut packet) {
+            assert_eq!(length, before + 1 + 512);
+            let [zero, a, b, c] = packet[before..before + 4].try_into().unwrap();
+            packets.push((packet[112], (zero, a, b, c)));
+        }
+        let levels: Vec<(u8, u8, u8, u8)> = packets.iter().map(|of| of.1).collect();
+        let changes: Vec<_> = levels.chunk_by(|a, b| a == b).map(|run| run[0]).collect();
+        assert_eq!(changes, [(0, 0, 100, 0), (0, 0, 200, 0)], "{packets:?}");
+        let ended = packets.iter().filter(|of| of.0 == 0x40).count();
+        assert_eq!(ended, ends, "{protocol}");
+        assert!(packets.len() as u32 <= begun.elapsed().as_millis() as u32 * 44 / 1000 + 4);
     }
-    let levels: Vec<_> = packets.iter().map(|of| (of.1, of.2, of.3, of.4)).collect();
-    let changes: Vec<_> = levels.chunk_by(|a, b| a == b).map(|run| run[0]).collect();
-    assert_eq!(changes, [(0, 0, 100, 0), (0, 0, 200, 0)], "{packets:?}");
-    let ended = packets.iter().filter(|of| of.0 == 0x40).count();
-    assert_eq!(ended, 3);
-    assert!(packets.len() as u32 <= begun.elapsed().as_millis() as u32 * 44 / 1000 + 4);
 }

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use crate::command::{State, Told};
 use crate::compute::string_of;
 use crate::dmx::{Levels, Protocol, Sender, Universe};
+use crate::nodes::{Nodes, Ports};
 use crate::osc::{self, Message};
 use crate::play::{Incoming, Peripheral};
 
@@ -32,6 +33,9 @@ const MISSED: usize = 100;
 pub(crate) struct Network {
     begun: Instant,
     devices: Vec<Open>,
+    /// Who takes light as Art-Net, as long as a device of the program goes to whoever does.
+    nodes: Option<Nodes>,
+    ports: Ports,
     /// The device and the address of the messages that no entry took; without one, a packet that was no message.
     missed: HashSet<(String, Option<String>)>,
     /// The devices that went away with the tick of `show` that begins.
@@ -55,7 +59,25 @@ enum Plan {
     /// Messages of OSC come in on this port.
     Osc(u16),
     /// Light goes out to there. The packets are counted on when the device is opened again.
-    Light(Box<Universe>, SocketAddrV4),
+    Light(Box<Universe>, To),
+}
+
+/// To whom light goes.
+#[derive(Debug, PartialEq, Eq)]
+enum To {
+    /// To this address.
+    This(SocketAddrV4),
+    /// To the devices that answer that they take it (LIGHT-06); none as long as the first may still answer.
+    Answering(Option<Vec<SocketAddrV4>>),
+}
+
+impl To {
+    fn all(&self) -> &[SocketAddrV4] {
+        match self {
+            To::This(to) => std::slice::from_ref(to),
+            To::Answering(to) => to.as_deref().unwrap_or_default(),
+        }
+    }
 }
 
 /// The number of a sender of light, which no other one has: as good as drawn by lot, and the bits that say so
@@ -73,6 +95,12 @@ impl Default for Network {
         Network {
             begun: Instant::now(),
             devices: Vec::new(),
+            nodes: None,
+            ports: Ports {
+                here: SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, Protocol::ArtNet.port()),
+                there: Protocol::ArtNet.port(),
+                only: None,
+            },
             missed: HashSet::new(),
             gone: Vec::new(),
         }
@@ -110,9 +138,12 @@ impl Network {
                 // Where the one before went away with this tick, the program has heard that of this one.
                 is_there: !self.gone.contains(&of.name),
             };
-            let state = open.opens(self.begun.elapsed());
+            let state = open.opens(self.begun.elapsed(), &mut self.nodes, self.ports);
             told.push(is_now(&of.name, state));
             self.devices.push(open);
+        }
+        if !self.devices.iter().any(Open::asks) {
+            self.nodes = None;
         }
         told
     }
@@ -122,7 +153,26 @@ impl Network {
         let now = self.begun.elapsed();
         let (mut incoming, mut told) = (Vec::new(), Vec::new());
         self.gone.clear();
+        let lost = self
+            .nodes
+            .as_mut()
+            .and_then(|nodes| nodes.goes_on(now).err());
+        if lost.is_some() {
+            self.nodes = None;
+        }
         for open in &mut self.devices {
+            if open.link.is_some() && open.asks() {
+                let state = match (&lost, &self.nodes) {
+                    (Some(problem), _) => {
+                        open.closes(now);
+                        Some(State::Gone(problem.to_string()))
+                    }
+                    (None, nodes) => nodes
+                        .as_ref()
+                        .and_then(|of| open.goes_to_whom_answers(of, now)),
+                };
+                told.extend(state.map(|state| is_now(&open.of.name, state)));
+            }
             let name = &open.of.name;
             if let (Some(socket), Ok(Plan::Osc(_))) = (&open.link, &open.plan) {
                 match packets(socket) {
@@ -145,7 +195,7 @@ impl Network {
                 }
             } else if open.link.is_none() && now >= open.again && open.plan.is_ok() {
                 // Why it cannot be opened was told when it was tried first.
-                let state = open.opens(now);
+                let state = open.opens(now, &mut self.nodes, self.ports);
                 if matches!(state, State::Open(_)) {
                     told.push(is_now(&open.of.name, state));
                 }
@@ -180,7 +230,18 @@ impl Network {
             if universe.due(levels) > now {
                 continue;
             }
-            if let Err(problem) = sent(socket, *to, &universe.packet(levels, now)) {
+            let packet = universe.packet(levels, now);
+            let mut problem = None;
+            for &address in to.all() {
+                let Err(of) = sent(socket, address, &packet) else {
+                    continue;
+                };
+                match (&*to, &mut self.nodes) {
+                    (To::Answering(_), Some(nodes)) => nodes.forgets(*address.ip()),
+                    _ => problem = Some(of),
+                }
+            }
+            if let Some(problem) = problem {
                 told.push(is_now(name, State::Gone(problem.to_string())));
                 open.closes(now);
             }
@@ -202,13 +263,13 @@ fn is_now(device: &str, state: State) -> Told {
 
 impl Open {
     /// Tries to open it, and says how it is then.
-    fn opens(&mut self, now: Duration) -> State {
+    fn opens(&mut self, now: Duration, nodes: &mut Option<Nodes>, ports: Ports) -> State {
         let plan = match &self.plan {
             Ok(plan) => plan,
             Err(reason) => return State::Gone(reason.clone()),
         };
         let says = plan.says();
-        match plan.link() {
+        match plan.link(now, nodes, ports) {
             Ok(link) => {
                 self.link = Some(link);
                 State::Open(says)
@@ -220,7 +281,28 @@ impl Open {
         }
     }
 
+    /// Whether it sends to whoever answers.
+    fn asks(&self) -> bool {
+        matches!(&self.plan, Ok(Plan::Light(_, To::Answering(_))))
+    }
+
+    /// Sends from now on to the devices that answer now; says so where they are others than before.
+    fn goes_to_whom_answers(&mut self, nodes: &Nodes, now: Duration) -> Option<State> {
+        let Ok(Plan::Light(universe, To::Answering(to))) = &mut self.plan else {
+            return None;
+        };
+        let answering = nodes.takers(universe.number(), now);
+        if *to == answering {
+            return None;
+        }
+        *to = answering;
+        self.plan.as_ref().ok().map(|plan| State::Open(plan.says()))
+    }
+
     fn closes(&mut self, now: Duration) {
+        if let Ok(Plan::Light(_, To::Answering(to))) = &mut self.plan {
+            *to = None;
+        }
         self.link = None;
         self.again = now + AGAIN;
     }
@@ -231,8 +313,10 @@ impl Drop for Open {
     fn drop(&mut self) {
         if let (Some(socket), Ok(Plan::Light(universe, to))) = (&self.link, &mut self.plan) {
             for packet in universe.ends() {
-                // Nobody is left to hear that it did not get there.
-                let _ = sent(socket, *to, &packet);
+                for &address in to.all() {
+                    // Nobody is left to hear that it did not get there.
+                    let _ = sent(socket, address, &packet);
+                }
             }
         }
     }
@@ -259,8 +343,11 @@ impl Plan {
         number: impl Fn(&str, u16, u16) -> Result<u16, String>,
     ) -> Result<Plan, String> {
         let protocol = match option(":protocol") {
-            None => Protocol::Sacn,
-            Some(written) => return Err(format!("no rule says what {written} is as a protocol")),
+            None | Some(":sacn") => Protocol::Sacn,
+            Some(":art-net") => Protocol::ArtNet,
+            Some(written) => {
+                return Err(format!(":protocol {written} is neither :sacn nor :art-net"));
+            }
         };
         let universes = protocol.universes();
         let universe = number(":universe", *universes.start(), *universes.end())?;
@@ -269,23 +356,40 @@ impl Plan {
             Some(written) => {
                 let is_a_text = written.starts_with('"');
                 let address = is_a_text.then(|| string_of(written).parse().ok()).flatten();
-                address.ok_or_else(|| format!(r#"{written} is no address such as "10.0.0.7""#))?
+                let problem = || format!(r#"{written} is no address such as "10.0.0.7""#);
+                Some(address.ok_or_else(problem)?)
             }
         };
         let (id, name) = (drawn(), "fugator".to_string());
         let universe = Universe::new(protocol, universe, Sender { id, name });
-        let to = SocketAddrV4::new(to, protocol.port());
+        let to = match to {
+            Some(to) => To::This(SocketAddrV4::new(to, protocol.port())),
+            None => To::Answering(None),
+        };
         Ok(Plan::Light(Box::new(universe), to))
     }
 
-    fn link(&self) -> io::Result<UdpSocket> {
+    /// What it is open through. The devices that send to whoever answers share one, on which the answers come in.
+    fn link(
+        &self,
+        now: Duration,
+        nodes: &mut Option<Nodes>,
+        ports: Ports,
+    ) -> io::Result<UdpSocket> {
         match self {
             Plan::Osc(port) => {
                 let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, *port))?;
                 socket.set_nonblocking(true)?;
                 Ok(socket)
             }
-            Plan::Light(_, to) => {
+            Plan::Light(_, To::Answering(_)) => {
+                let nodes = match nodes {
+                    Some(nodes) => nodes,
+                    None => nodes.insert(Nodes::begin(ports, now)?),
+                };
+                nodes.socket()
+            }
+            Plan::Light(_, To::This(to)) => {
                 // Whether there is a way to it shows a socket that is bound to it. The one that sends is not, as it
                 // is not to fail where nobody listens yet.
                 let bound = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
@@ -302,7 +406,15 @@ impl Plan {
     fn says(&self) -> String {
         match self {
             Plan::Osc(port) => format!("OSC on port {port}"),
-            Plan::Light(universe, to) => format!("{universe} to {}", to.ip()),
+            Plan::Light(universe, To::This(to)) => format!("{universe} to {}", to.ip()),
+            Plan::Light(universe, To::Answering(to)) => match to.as_deref() {
+                None => format!("{universe} to the devices that answer"),
+                Some([]) => format!("{universe}, but no device answers that it takes it"),
+                Some(to) => {
+                    let devices: Vec<_> = to.iter().map(|to| to.ip().to_string()).collect();
+                    format!("{universe} to {}", devices.join(", "))
+                }
+            },
         }
     }
 }
@@ -342,7 +454,22 @@ fn sent(socket: &UdpSocket, to: SocketAddrV4, packet: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Incoming, Network, Peripheral, UdpSocket};
+    use std::time::{Duration, Instant};
+
+    use super::{Incoming, Network, Peripheral, Plan, Ports, State, To, Told, UdpSocket};
+
+    fn light(more: &[(&str, &str)]) -> Peripheral {
+        let options = [&[(":universe", "1")], more].concat();
+        Peripheral {
+            name: "s".to_string(),
+            kind: "DmxOut",
+            options: options
+                .iter()
+                .map(|(word, value)| (word.to_string(), value.to_string()))
+                .collect(),
+            is_set_up: true,
+        }
+    }
 
     /// DEVICE-52, DEVICE-54: the program hears of a device that goes in the tick in which a swap changes it, and
     /// that the new one comes back.
@@ -365,5 +492,93 @@ mod tests {
         network.opens(&[device("b")]);
         assert!(matches!(network.comes_in().0[..], [Incoming::Back(_)]));
         assert!(network.comes_in().0.is_empty());
+    }
+
+    /// LIGHT-01 to LIGHT-04, LIGHT-06: `:protocol` says how light goes out, and without an address it goes to more
+    /// than one.
+    #[test]
+    fn light_says_how_it_goes_out_and_to_whom() {
+        let plan = |more: &[(&str, &str)]| match Plan::of(&light(more)).unwrap() {
+            Ok(Plan::Light(universe, to)) => Ok((universe.to_string(), to)),
+            Ok(Plan::Osc(_)) => panic!("light is no OSC"),
+            Err(why) => Err(why),
+        };
+        let art_net = (":protocol", ":art-net");
+        assert_eq!(plan(&[]), plan(&[(":protocol", ":sacn")]));
+        let (name, to) = plan(&[]).unwrap();
+        assert!(matches!(to, To::This(to) if to.ip().is_multicast()));
+        let (other, to) = plan(&[art_net]).unwrap();
+        assert!(name != other && to == To::Answering(None));
+        let address = (":address", "\"10.0.0.7\"");
+        for protocol in [(":protocol", ":sacn"), art_net] {
+            let (_, to) = plan(&[protocol, address]).unwrap();
+            assert!(matches!(to, To::This(to) if to.ip().to_string() == "10.0.0.7"));
+        }
+        let open = plan(&[(":protocol", ":dali"), address]);
+        assert!(open.is_err(), "NR-220 asks what this is");
+    }
+
+    /// LIGHT-06: Art-Net without an address goes to a device once it has answered that it takes the universe.
+    #[test]
+    fn light_goes_to_the_devices_that_answer() {
+        let device = UdpSocket::bind("127.0.0.1:0").unwrap();
+        device
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut network = Network {
+            ports: Ports {
+                here: "127.0.0.1:0".parse().unwrap(),
+                there: device.local_addr().unwrap().port(),
+                only: Some([127, 0, 0, 1].into()),
+            },
+            ..Network::default()
+        };
+        let art_net = light(&[(":protocol", ":art-net")]);
+        let told = network.opens(std::slice::from_ref(&art_net));
+        assert!(matches!(
+            &told[..],
+            [Told::Device {
+                state: State::Open(_),
+                ..
+            }]
+        ));
+        let mut packet = [0; 600];
+        let (length, asker) = device.recv_from(&mut packet).unwrap();
+        assert_eq!(length, 14);
+        // Nobody has answered, so nothing goes out.
+        assert!(network.shines(&[("s", [1; 512])]).is_empty());
+
+        let mut answer = [0; 239];
+        answer[..10].copy_from_slice(b"Art-Net\0\x00\x21");
+        (answer[174], answer[190]) = (0x80, 1);
+        device.send_to(&answer, asker).unwrap();
+        let begun = Instant::now();
+        let told = loop {
+            let (incoming, told) = network.comes_in();
+            assert!(incoming.is_empty() && begun.elapsed() < Duration::from_secs(5));
+            if !told.is_empty() {
+                break told;
+            }
+        };
+        let [
+            Told::Device {
+                state: State::Open(how),
+                ..
+            },
+        ] = &told[..]
+        else {
+            panic!("{told:?}")
+        };
+        assert!(how.ends_with(" to 127.0.0.1"), "{how}");
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(network.shines(&[("s", [2; 512])]).is_empty());
+        let (length, from) = device.recv_from(&mut packet).unwrap();
+        assert_eq!((length, from), (530, asker));
+        assert_eq!(packet[18..530], [2; 512]);
+
+        // Without the device nobody asks any more, and the port is free.
+        network.opens(&[]);
+        assert!(network.nodes.is_none());
+        UdpSocket::bind(asker).unwrap();
     }
 }
