@@ -77,6 +77,7 @@ use std::rc::Rc;
 use crate::calls;
 use crate::check::NON_FINITE;
 use crate::collection::{Operation, PoolKind};
+use crate::column::Names;
 use crate::effect::Goal;
 use crate::hints;
 use crate::identity::Maker;
@@ -705,14 +706,16 @@ impl Scoped {
     }
 
     /// Takes over the names of the types that the programs before it define alike, so that a value of
-    /// one is a value of the other.
-    pub(crate) fn name_as<'s>(&mut self, before: impl IntoIterator<Item = &'s Scoped> + Clone) {
+    /// one is a value of the other, and adds those that none of them has.
+    pub(crate) fn name_as(&mut self, before: &mut Vec<Rc<Names>>) {
+        let mut own = Vec::new();
         for of in &mut self.types {
-            let mut before = before.clone().into_iter().flat_map(|of| &of.types);
-            if let Some(before) = before.find(|before| before.names == of.names) {
-                of.names = Rc::clone(&before.names);
+            match before.iter().find(|&names| *names == of.names) {
+                Some(names) => of.names = Rc::clone(names),
+                None => own.push(Rc::clone(&of.names)),
             }
         }
+        before.append(&mut own);
     }
 
     /// The expressions of `main`: the forms on the top level that are no definition (TICK-03) and

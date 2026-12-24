@@ -324,6 +324,7 @@ src/compute/          one tick: a column for each expression, the instances of t
                       cells; and in kernel.rs, held.rs, loops.rs, outside.rs, pooled.rs and same.rs
                       what computes on the GPU as a kernel
 src/kernel.rs         a kernel, and what a device has to do that computes one
+src/shelf.rs          values that come one after another and all stay, such as the versions of a program
 src/reading.rs        which texels a `texel` or a `sample` reads, and how they are mixed
 src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
 src/island.rs         the clocks of the islands
@@ -337,10 +338,10 @@ src/effect.rs, src/time.rs, src/identity.rs
 src/shown.rs          a value and an effect as text, as the model shows them
 src/project.rs        a program out of several files, and in which of them a line of it stands
 src/picture.rs        a value as a picture, and that as a PNG
-src/play.rs           a program that runs on while values come in, and its recording
+src/play.rs           a program that runs on while values and new versions come in, and its recording
 src/command.rs        what one can ask the engine for: data in, data out
 src/json.rs           data as JSON
-src/files.rs          what the commands read from files and write into them
+src/files.rs          what the commands read from files, also when they change, and write into them
 src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
@@ -478,12 +479,56 @@ cmd 7` for an input without `:from`.
   on the same GPU. In this way a film of an evening can be computed the day
   after with `--pictures`.
 - The lines `;; @` of the file itself are the comments that they are for Fuga: they belong to a
-  rehearsal. A program of several versions, with lines `;; ===`, is only rehearsed.
+  rehearsal. A file of several versions, with lines `;; ===`, is only rehearsed.
 - No tick is left out. One that was done only after the next was to begin says how `late` it was, and
   those after it follow without a pause until they are on time again. What `:on-overrun` and
   `:max-catchup` do instead no rule says yet (box `overrun` of `60-islands`).
 - What a tick gives is told at once. Where the engine stops at a tick of an island before the next one of
   `main`, that of `main` has been told already; `run` leaves it out.
+
+#### Changing it while it plays
+
+Save one of its files, and the program goes on as the new version from the next tick of `main` on: with
+its state, as a swap keeps it (chapter `69-swap`), and with each Control where it was moved to (SRC-16) and
+what `show` sent of it last (SRC-24). A file that comes into a folder that was named, or leaves it, counts as
+well. This is the swap that a block with a line `;; === swap k` rehearses, and `run` gives such a block the
+same values.
+
+What cannot take its place does not end the run. The old version plays on, standard error says `kept` with
+the reason, and the next time a file is saved is the next try:
+
+- The new version has an error: its findings stand behind the reason. A file that cannot be read, or that has
+  become empty, is no version either.
+- It has no place for something that the old one holds, such as a counter whose name is gone (SWAP-12,
+  SWAP-14). It waits: the line `;; confirm` on standard input takes it and lets go what is lost, and
+  `--confirm` says so beforehand for every version of this run. A line that came before the loss was told is
+  refused. The agent that changes a program does not decide this for the one who plays it.
+- The engine stops at it, in the swap or in its first tick. It does so where the model that judges it
+  (`spec-commit`) does, at a raster or a pool on the GPU that a `prev` or a `readback` reads, so at every
+  feedback of a picture (box `gpu-state`, #575), and at what its list of reasons names, above all at a program
+  that brings back an island that a swap took away (`fault of the model`, #471).
+- It could read messages that the run has dropped, as no island of the old one could read them any more
+  (`messages that the engine has dropped`). The run keeps what was sent in the last second at least, as long
+  as that is no more than half a million messages; so this takes a longer `:offset`, a slower island, or very
+  many messages.
+
+The run itself reads and checks a version, between two ticks, and computes its first tick before it takes it.
+One of 600 lines costs about 15 ms, once, and that tick, so the ticks behind it can be late; a version whose
+first tick takes long holds up the old one, also when it is refused then. Each version that was read stays
+in memory, about 30 to 50 KB for one of 20 KB.
+
+The command looks at the files 20 times a second and reads one once it stands still between two looks. A
+program that writes a file in pieces, with a pause between them, had better write another file and give that
+its name: the first piece can be a version by itself, and with `--confirm` it lets go what the whole still
+needs.
+
+`--record` writes each version behind a line `;; === swap k`, with `confirm` where a loss was let go. If
+nothing came in meanwhile, `run` computes the recording again. With lines `;; @` as well it does not yet, as
+ADR-0091 refuses a script beside several versions; the recording holds both all the same. While it plays,
+the recording is none of the modules in a folder that was named, but the next time it is one like any other
+`*.fuga`, so it belongs in another folder.
+
+#### What is told
 
 With `--json` each thing that is told is one line of data, in the order it happens:
 
@@ -492,14 +537,17 @@ With `--json` each thing that is told is one line of data, in the order it happe
 {"took", "at"}
 {"refused", "reason"}
 {"tick", "value", "effects", "picture", "late"}
+{"swapped", "findings"}
+{"kept", "findings"}
 {"stops"}
 ```
 
 `findings` stands first and once; where one is an error, nothing follows. `at` is the tick of `show`,
 `tick` the number of the tick of `main`, counted from 1, and `late` stands there in milliseconds, only
-where the tick was late. Without `--json` the ticks are the lines that `run` prints, and what was refused
-or late stands on standard error. The same comes from `fugator::command::perform`, and without a clock
-from `fugator::play`.
+where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
+why the old one plays on; the findings beside them are those of the new one. Without `--json` the ticks are
+the lines that `run` prints, and what was refused, swapped, kept or late stands on standard error. The
+same comes from `fugator::command::perform`, and without a clock from `fugator::play`.
 
 ### For a language model
 
@@ -514,6 +562,7 @@ output, and call the same things by the same names.
 | `run` | `program` or `file`, `others`, `size`, `ticks`, `pictures` | what `fugator run` does, with the pictures of up to eight ticks, or else that of the last one |
 | `play` | `program` or `file`, `others`, `size`, `record` | begins what `fugator play` does, beside the server; one program plays at a time |
 | `send` | `lines` | gives the program that plays its lines, and says of each what became of it |
+| `swap` | `program` or `file`, `others`, `confirm` | gives the program that plays a new version, and says whether it goes on as that or why not |
 | `look` | | the last tick of the program that plays, with its picture |
 | `stop` | | the same, and ends it |
 
