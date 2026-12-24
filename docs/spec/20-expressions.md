@@ -109,11 +109,13 @@ def unread(node, scope, facts, question=None, what=None):
 
 def definitions(trees, *heads):
     """Each form with one of these heads that names something, in the order of the text, also one that is not written as
-    it must be or does not stand on the top level: its name is taken all the same (FIND-11)."""
+    it must be or does not stand on the top level: its name is taken all the same (FIND-11). What stands in a record or an
+    enum are fields and cases."""
     for tree in trees:
         if is_call(tree) and tree.items[0].text in heads and len(tree.items) > 1 and is_name(tree.items[1]):
             yield tree
-        yield from definitions(getattr(tree, 'items', ()), *heads)
+        if not (is_call(tree) and tree.items[0].text in ('defrecord', 'defenum')):
+            yield from definitions(getattr(tree, 'items', ()), *heads)
 
 
 def nameless(node, scope, facts):

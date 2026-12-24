@@ -97,6 +97,15 @@ Auch in einem Zweig, der wie das Lesen eines `Stored` aussieht, und hinter einem
 (defop h [] -> Int 2)
 ```
 
+```fuga finding=E-MUSTER-04@3
+(use m :as x)
+(defenum Look (Hell))
+(let [h 1.0] (xfade (Hell) (stored h)))
+;; ---
+(module m)
+(defop h [] -> Float 2.0)
+```
+
 ```fuga finding=E-KAUSAL-01@2,E-TYP-09@2
 (use m :as x)
 (let [control 1] (let [h (control h)] h))
