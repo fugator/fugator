@@ -3,13 +3,13 @@
 
 use std::rc::Rc;
 
-use super::Walk;
-use super::cells::Key;
 use super::components::over_all;
+use super::composed::over_lanes;
 use super::library;
 use super::lifted::Texel;
 use super::mixing::Way;
 use super::time::over_times;
+use super::{Key, Walk};
 use crate::arithmetic;
 use crate::column::{Column, Data, Names};
 use crate::library::Head;
@@ -18,15 +18,16 @@ use crate::op::Op;
 impl Walk<'_, '_, '_> {
     pub(super) fn compute_operator(
         &mut self,
-        (instance, id): Key,
+        at: Key,
+        nodes: &[usize],
         op: Op,
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
-        if let Some(mean) = self.all_mixed((instance, id)) {
+        let instance = at.0;
+        if let Some(mean) = self.all_mixed(at) {
             return Ok(Column::new(mean, active));
         }
-        let nodes = self.arguments(id);
-        let texel = match self.way_of_the_texels((instance, id)) {
+        let texel = match self.way_of_the_texels(at) {
             Way::Library => Texel::Operator(op),
             way => Texel::Mixed(way),
         };
@@ -46,6 +47,11 @@ impl Walk<'_, '_, '_> {
 /// An operator over its arguments, lane by lane; a lane that does not compute keeps a value of no
 /// meaning.
 pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
+    if let Op::Library(head) = op
+        && head.is_composed()
+    {
+        return over_lanes(head, args, &active);
+    }
     if let Op::Library(head) = op
         && !head.is_per_component()
     {

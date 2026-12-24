@@ -444,7 +444,7 @@ impl Walk<'_, '_, '_> {
                     let (texel, args) = portions.texel(lane, way);
                     let size = self.common_size(args.iter().copied(), lane)?;
                     self.count(size)?;
-                    match self.in_blocks_over(&texel, &args, lane, size) {
+                    match self.in_blocks_over(&texel, &args, lane, size)? {
                         Some(raster) => done[lane] = raster,
                         None => left.push((lane, size)),
                     }

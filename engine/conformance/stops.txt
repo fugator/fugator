@@ -5,14 +5,12 @@ keyword as the value of a field #457
 type at a port #388
 tick-rate beyond binary32 #452
 library #326
-draw #327
-camera #327
 sequence #558
 anim #559
 fault of the model #593
 is over a swap #635
-device #510
-outputs #510
+device #598
+device beside modules #606
 file #607
 maps #611
 names in a vector #611

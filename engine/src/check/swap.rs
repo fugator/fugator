@@ -48,6 +48,7 @@ impl Written {
             Declared::ShowTime => self.add("ShowTime"),
             Declared::Duration => self.add("Duration"),
             Declared::Id => self.add("Id"),
+            Declared::Camera => self.add("Camera"),
             Declared::Vector(of) => self.add(of.name()),
             Declared::Named(of) => {
                 self.add(&scoped.types[*of].names.name);
@@ -60,6 +61,7 @@ impl Written {
             Declared::List(_)
             | Declared::Option(_)
             | Declared::Raster(..)
+            | Declared::Geometry(..)
             | Declared::Events(_)
             | Declared::Function(_)
             | Declared::Untyped => return None,
@@ -151,6 +153,7 @@ impl Checker<'_, '_> {
             Name::Pool => "Pool",
             Name::Option => "Option",
             Name::Retained => "Retained",
+            Name::Geometry(of) => of.name(),
             Name::Raster(of) => {
                 out.raster = true;
                 of.name()

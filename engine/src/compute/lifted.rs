@@ -1,5 +1,5 @@
 //! What is lifted over rasters (`67-rasters`, "Lifting"; `93-library-over-rasters`): an operator, a
-//! `select`, a vector, a `hash` or `random` and the mean of an `xfade` compute for each texel of the
+//! `select`, a vector, a `hash` or `random`, `paper-grain` and the mean of an `xfade` compute for each texel of the
 //! common size of their rasters, with the texel at the same place of each and with a value of the CPU
 //! for every one (RASTER-30, RASTER-35, LIB-59, FADE-52). A `defop` does so in instances
 //! (`compute/raster.rs`). Where a device computes the texels, all of them become kernels.
@@ -13,7 +13,7 @@ use super::kernel::Builder;
 use super::mixing::Way;
 use super::operators::{self, zip};
 use super::raster::{AT_ONCE, InBlocks};
-use super::{Walk, reading};
+use super::{Walk, grain, reading};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::identity::Maker;
@@ -33,6 +33,8 @@ pub(super) enum Texel {
     Vector(Vector),
     /// This call of `hash`, `hash-float` or `random`.
     Made(Maker, Key),
+    /// `paper-grain`: where the noise of the texels lies, in each column of the picture and in each row.
+    Grain([Raster; 2]),
     /// The mean of two values and more, each with what `lerp` gives to it against the mean of those before
     /// it; the first one has no share.
     Mean(Vec<f32>, Way),
@@ -98,7 +100,7 @@ impl Walk<'_, '_, '_> {
             let kernel = self.kernel_over(of, args, lane)?;
             return self.texels_of_the_device(&kernel, size);
         }
-        if let Some(raster) = self.in_blocks_over(of, args, lane, size) {
+        if let Some(raster) = self.in_blocks_over(of, args, lane, size)? {
             return Ok(raster);
         }
         let count = size.texels() as usize;
@@ -107,10 +109,12 @@ impl Walk<'_, '_, '_> {
             let part = first..count.min(first + AT_ONCE);
             let args = args.iter().map(|arg| texels_of(arg, lane, part.clone()));
             let args: Vec<Column> = args.collect();
-            let column = self.texel(of, &args.iter().collect::<Vec<_>>(), part.len())?;
+            let texels = part.len();
+            let column = self.texel(of, &args.iter().collect::<Vec<_>>(), part)?;
             if !column.is_finite() {
                 return Err(NON_FINITE);
             }
+            self.more_texels(column.data.size(), texels)?;
             parts.push(column.data);
         }
         Raster::held(size, one_of(parts)).ok_or(NON_FINITE)
@@ -123,32 +127,40 @@ impl Walk<'_, '_, '_> {
         args: &[&Column],
         lane: usize,
         size: Extent,
-    ) -> Option<Raster> {
+    ) -> Result<Option<Raster>, &'static str> {
         if !self.comes_in_blocks(size) {
-            return None;
+            return Ok(None);
         }
         self.to_look_at.set(self.parts_for(size));
-        let kernel = self.kernel_over(of, args, lane).ok()?;
-        match self.texels_in_blocks(&kernel, size, true) {
+        let Ok(kernel) = self.kernel_over(of, args, lane) else {
+            return Ok(None);
+        };
+        Ok(match self.counted_in_blocks(&kernel, size)? {
             InBlocks::Computed(texels) => Some(Raster::new(size, Rc::new(texels))),
             _ => None,
-        }
+        })
     }
 
-    /// What this gives for so many texels, of which these are the arguments. No method of the program has a part
-    /// in it: with one the lanes of a call are the texels (`compute/mixing.rs`).
-    fn texel(&self, of: &Texel, args: &[&Column], texels: usize) -> Result<Column, &'static str> {
-        let active = vec![true; texels];
+    /// What this gives for these texels, of which these are the arguments. No method of the program has a part in
+    /// it: with one the lanes of a call are the texels (`compute/mixing.rs`).
+    fn texel(
+        &self,
+        of: &Texel,
+        args: &[&Column],
+        texels: Range<usize>,
+    ) -> Result<Column, &'static str> {
+        let active = vec![true; texels.len()];
         Ok(match of {
             Texel::Operator(op) => operators::apply(*op, args, active),
             Texel::Select => selected(args, &active),
             Texel::Vector(of) => reading::vector(*of, args, active),
             Texel::Made(maker, at) => self.made(*at, *maker, args, active)?,
+            Texel::Grain(places) => grain::over_lanes(args, grain::noises(places, texels)),
             Texel::Mixed(_) => unreachable!("a method has a part in it"),
             Texel::Mean(shares, _) => {
                 let mut mean = args[0].clone();
                 for (arg, &share) in args.iter().zip(shares).skip(1) {
-                    let share = Column::new(Data::Float(vec![share; texels]), active.clone());
+                    let share = Column::new(Data::Float(vec![share; texels.len()]), active.clone());
                     mean = operators::apply(LERP, &[&mean, arg, &share], active.clone());
                 }
                 mean
@@ -201,6 +213,7 @@ impl Builder<'_, '_, '_, '_> {
                 let before = self.walk.before_its_salts(*maker, *at)?;
                 self.mixed_behind(before, *maker, args)
             }
+            Texel::Grain(places) => self.grained(args, places),
             Texel::Mixed(way) => {
                 let [a, b, share] = args else {
                     unreachable!("a lerp has three arguments")

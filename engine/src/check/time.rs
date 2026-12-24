@@ -36,7 +36,7 @@ impl Checker<'_, '_> {
         };
         let on_a_hole = self.has_a_hole(&args);
         if maker == Maker::EventId && nodes.len() == 1 {
-            self.leave_open(EVENT_IDS);
+            self.leave_open_at(id, EVENT_IDS);
         }
         if !maker.takes(nodes.len()) {
             self.miscalled(id, nodes);

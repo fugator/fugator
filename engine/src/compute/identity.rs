@@ -60,7 +60,7 @@ impl Walk<'_, '_, '_> {
             let frame = &self.frames[&instance];
             let held = self.cells.elements.get(&instance);
             let held = held.and_then(|held| held.get(lane)?.as_ref());
-            elements.extend(held.or_else(|| frame.elements.get(lane)));
+            elements.extend(held.or_else(|| frame.for_ids.get(lane)));
             (instance, lane) = match (frame.call(), frame.around()) {
                 (Some((caller, _)), _) => (caller, lane),
                 (None, Some((around, lanes))) => (*around, lanes[lane]),

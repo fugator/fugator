@@ -32,7 +32,7 @@ impl Checker<'_, '_> {
             return self.report("E-FUNKTION-04", line);
         }
         if !self.has(Common::Eq, of, node) {
-            self.report("E-TYP-12", line);
+            self.unfit(of, "E-TYP-12", line);
         }
     }
 
@@ -103,7 +103,19 @@ impl Checker<'_, '_> {
                 self.scoped.is_maybe_given(interface.name(), &named)
                     || self.has_inside(interface, self.types.args(of)[0])
             }
-            (_, Some(of)) => self.scoped.has(interface, &of),
+            // Whether two curves or two meshes compare, only the library says.
+            (Some(Name::Geometry(_)), _) if interface == Common::Eq => {
+                self.leave_open(LIBRARY);
+                true
+            }
+            (_, Some(of)) => {
+                let has_it = self.scoped.has(interface, &of);
+                // The same of an enum that holds one.
+                if has_it && interface == Common::Eq && self.scoped.holds_a_drawing(&of) {
+                    self.leave_open(LIBRARY);
+                }
+                has_it
+            }
             _ if self
                 .scoped
                 .is_maybe_given(interface.name(), interface.name()) =>
@@ -175,7 +187,7 @@ impl Checker<'_, '_> {
                     self.holes_there.insert(node);
                 }
             }
-            _ => self.report("E-TYP-12", self.line(node)),
+            _ => self.unfit(of, "E-TYP-12", self.line(node)),
         }
     }
 

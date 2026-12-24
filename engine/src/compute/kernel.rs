@@ -577,6 +577,16 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         Ok(self.given(result))
     }
 
+    /// An operator over what these nodes of a body give.
+    fn operator_at(&mut self, at: At, op: Op, args: &[usize]) -> Result<Held, &'static str> {
+        let args: Vec<Held> = args.iter().map(|&arg| self.given((at.0, arg))).collect();
+        no_raster(&args)?;
+        match self.way_at(at) {
+            Way::Library => self.operator(op, &args),
+            way => self.mixed_by(&way, [&args[0], &args[1]], &args[2]),
+        }
+    }
+
     /// An operator over these values, from the left (LIB-04).
     pub(super) fn operator(&mut self, op: Op, args: &[Held]) -> Result<Held, &'static str> {
         // Whether it is a number or a vector nobody knows yet.
@@ -601,7 +611,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         if let Op::Library(head) = op
             && !head.is_per_component()
         {
-            let held = self.over_all(head, args)?;
+            let held = match head.is_composed() {
+                true => self.composed(head, args)?,
+                false => self.over_all(head, args)?,
+            };
             return self.with(held, ways);
         }
         let vector = args.iter().find_map(|arg| match &arg.what {
@@ -960,6 +973,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         };
         match &self.walk.scoped.roles[node] {
             Role::Operator(_) => here(self.walk.arguments(node)),
+            Role::Named { args, .. } => here(args),
             Role::Name(used) => read(*used).into_iter().collect(),
             Role::Body { bound, body: last } => {
                 let mut nodes = handed_on(&self.eager(bound));
@@ -1141,15 +1155,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     None => Held::the_same(literal.data),
                 }
             }
-            Role::Operator(op) => {
-                let args = walk.arguments(node).iter();
-                let args: Vec<Held> = args.map(|&arg| self.given((body, arg))).collect();
-                no_raster(&args)?;
-                match self.way_at(at) {
-                    Way::Library => self.operator(*op, &args)?,
-                    way => self.mixed_by(&way, [&args[0], &args[1]], &args[2])?,
-                }
+            Role::Operator(op) => self.operator_at(at, *op, walk.arguments(node))?,
+            Role::Named { op, args } => {
+                let op = op.expect("the checker passes no call that does not fit");
+                self.operator_at(at, op, args)?
             }
+            Role::Constant(x) => self.value(Step::Literal(Scalar::Float(*x)))?,
             Role::Name(used) => {
                 let text = self.leaf(node);
                 let path = match leaf::kind(text) {
@@ -1339,6 +1350,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.computed_before(&args, &mut |_, args| Ok(time::apply(*timed, args, &[true])))?
             }
             Role::Moment(moment) => self.moment(at, *moment)?,
+            Role::Status { of, status } => {
+                let data = Data::of(&walk.status(*of, *status)?, 1, &walk.scoped.types);
+                self.held_outside(&data, 0, Type::Unknown)?
+            }
             Role::Fn { branch, reader, .. } => {
                 let code = (node, Types::default());
                 What::Function(self.inside(at, code, (*branch, *reader))).into()
@@ -1553,6 +1568,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 args.iter().copied().chain(options).collect()
             }
             Some(Role::Operator(_)) => self.walk.arguments(node).to_vec(),
+            Some(Role::Named { args, .. }) => args.clone(),
             Some(Role::Select(args)) => args.to_vec(),
             Some(Role::Call { args, .. }) => args.clone(),
             Some(Role::Texel { raster, place, .. }) => vec![*raster, *place],

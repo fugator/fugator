@@ -3,7 +3,7 @@
 
 use super::held::{Case, Held, What};
 use super::kernel::{Builder, NO_KERNEL};
-use crate::column::Data;
+use crate::column::{Data, Of};
 use crate::kernel::{Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
@@ -21,7 +21,7 @@ impl Builder<'_, '_, '_, '_> {
     /// compares numbers or the components of a vector (LIB-33).
     pub(super) fn ordered(&mut self, op: Op, args: &[Held]) -> Result<Option<Held>, &'static str> {
         let is_one = match &args[0].what {
-            What::Record(of) => !of.names.of_a_vector,
+            What::Record(of) => of.names.of != Of::Vector,
             What::Case(_) => true,
             _ => false,
         };

@@ -15,9 +15,10 @@ use super::mixing::{Mixer, Way};
 use super::retain::there;
 use super::{Walk, both};
 use crate::check::NON_FINITE;
-use crate::column::{Column, Data, Lists, Names, Piece, Raster};
+use crate::column::{Column, Data, Lists, Names, Of, Piece, Raster};
 use crate::effect::SIGNATURES;
 use crate::exact;
+use crate::part::FAULT;
 use crate::scope::RASTER_SIGNATURES;
 use crate::stateful::Stateful;
 use crate::time::{self, LONG};
@@ -144,10 +145,16 @@ impl Walk<'_, '_, '_> {
             Data::Pool(pools) => lanes.iter().any(|&lane| pools.kinds[lane].on_the_gpu),
             _ => false,
         };
+        // The model does not see the rasters in what a `draw` gives.
+        let is_of_a_draw = |data: &Data, _: &[usize], _: Option<&_>| match data {
+            Data::Record(of) => of.names().of == Of::Rasters,
+            _ => false,
+        };
         match data {
             Data::Events(_) => Err(SIGNATURES),
             _ if of == Stateful::History => Ok(()),
             Data::Raster(_) => Err(RASTER_SIGNATURES),
+            _ if data.any_within(&lanes, None, types, &is_of_a_draw) => Err(FAULT),
             _ if data.any_within(&lanes, None, types, &is_there) => Err(HOLDS_ONE_ON_THE_GPU),
             _ => Ok(()),
         }
@@ -303,7 +310,7 @@ impl Walk<'_, '_, '_> {
         let names = Names {
             name: String::from("Debounced"),
             parts: PARTS.map(String::from).to_vec(),
-            of_a_vector: false,
+            of: Of::Named,
         };
         let fields = vec![value.clone(), Data::Duration(spans), result.clone()];
         Ok((result, Data::record(&Rc::new(names), fields, lanes)))
