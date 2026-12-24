@@ -4,7 +4,7 @@ use std::ops::ControlFlow;
 
 use super::{Session, Version};
 use crate::island::Clock;
-use crate::kernel::Device;
+use crate::kernel::By;
 use crate::play::Host;
 use crate::source::Show;
 
@@ -15,7 +15,7 @@ pub(crate) type Takes<'t> = &'t mut dyn FnMut(&mut Show, u64, &str) -> Result<()
 /// tick that begins before the next one.
 pub(crate) fn play(
     version: &Version<'_>,
-    mut device: Option<&mut (dyn Device + 'static)>,
+    mut by: By<'_>,
     host: &mut dyn Host,
     takes: Takes<'_>,
 ) -> Result<(), &'static str> {
@@ -30,7 +30,7 @@ pub(crate) fn play(
         k += 1;
         let end = Clock::SHOW.begins(k);
         while let Some(now) = session.next_before(end) {
-            session.compute(now, &mut ticks, device.as_deref_mut())?;
+            session.compute(now, &mut ticks, by.again())?;
             session.forget();
         }
         let mut ticks = ticks.drain(..);

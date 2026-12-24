@@ -46,6 +46,7 @@
 //! need it later, such as a name read in both branches of an `if`, it goes through the three steps
 //! again for those alone, and its column takes them over.
 
+mod blocks;
 mod branch;
 mod cells;
 mod collections;
@@ -204,6 +205,8 @@ struct Walk<'t, 'a, 'r> {
     elements: usize,
     /// How many steps the texels that a device computes make at most.
     on_the_device: u64,
+    /// How many more the CPU may make for those that it computes in blocks.
+    in_blocks: u64,
     /// How many texels its rasters have together, with those that are gone by now.
     texels: usize,
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
@@ -267,6 +270,7 @@ pub(crate) fn tick(
         steps: 0,
         elements: 0,
         on_the_device: 0,
+        in_blocks: blocks::MOST_STEPS,
         texels: 0,
         aggregates: RefCell::default(),
         strangers: RefCell::default(),

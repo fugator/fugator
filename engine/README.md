@@ -141,7 +141,7 @@ computes on the GPU because a `generate` does (`66-gpu`, GPU-05): state in a del
 recursion and strings there or in what is called from there (GPU-37, GPU-41), a raster as the
 condition of a form (GPU-30, RASTER-41), a raster as a side of a size (RASTER-28), and a `(rel k)`
 without a size of reference (RASTER-17). It computes the sizes (RASTER-18, RASTER-20) and the texels,
-each from its place `p` (RASTER-09 to RASTER-11), 1024 at a time, so that a large raster takes no
+each from its place `p` (RASTER-09 to RASTER-11), some at a time, so that a large raster takes no
 more memory than its texels. In a delegate it computes numbers, `Bool`, records, enums, vectors,
 loops and lists. A list there needs a length that the text shows, or a `bounded` (GPU-41, GPU-42), and a
 loop a number of steps that it shows, or a `:max` (GPU-46); a field with a collection in it is an error
@@ -181,6 +181,15 @@ again, needs one of the two as well (GPU-46).
 or `k` ticks ago with `:delay k` (GPU-55, GPU-57), and its start value until there is one (GPU-53,
 GPU-59). The engine has each of them when its tick comes, so no deadline is missed (GPU-50). What a
 raster with sides or a pool gives there is open (`NR-78`), and so is `:scale` (`NR-81`).
+
+From 256 texels on the CPU computes a raster from its kernel, which the next paragraph describes: 256
+texels are a block, each step goes over a whole block at once, and the blocks go to as many threads as the
+computer computes at a time (`src/compute/blocks/`, `Blocks` in `src/kernel.rs`). A small raster it computes
+without one, node by node like everything else, and so it does wherever a delegate has no kernel or a texel
+needs a number that is not finite: then that way says why the engine stops. Both ways give the same bits.
+Neither computes outside the delegate what no texel needs (IF-02). The kernel is made with any value for a
+name that is not computed yet, and says of it whether a texel needs it (`Missing` in
+`src/compute/kernel.rs`); only then the CPU computes it and begins the raster again.
 
 With `fugator::run_on` a device computes the texels in the place of the CPU, and the body of a
 `for-each` over a pool on the GPU, and all else stays on the CPU, the size of a raster included. For
@@ -287,8 +296,10 @@ compares records and enums of more than 4 194 304 parts together; and for `more 
 engine counts` after 4 294 967 296 steps.
 To look at an element is a step; an expression takes one for each of its lanes and 256 more, and
 where it reads a name from outside a function or a `for-each`, some for each of them around it; an
-instance takes 1024 and 16 for each expression in it. So a tick that goes on to this limit takes
-some seconds and not hours, whatever it computes.
+instance takes 1024 and 16 for each expression in it. What the CPU computes in blocks counts apart: a tick
+has 17 179 869 184 steps of a kernel there, each for one texel, and what goes beyond them it computes
+without blocks. So a tick that goes on to these limits takes some seconds and not hours, whatever it
+computes.
 
 It also stops for `instances` where a program without an error calls an operator with state at more
 than one place, one of them in a branch (box of `52-defop`, DEFOP-04), and for `fn-flow` where a

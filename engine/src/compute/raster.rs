@@ -1,7 +1,8 @@
 //! Rasters (`67-rasters`): the sizes that `rel` and `vox` give, and the texels that a `generate`
 //! computes, in an instance of its delegate with a lane for each texel (RASTER-09), or a call that
 //! lifts a `defop`, in such an instance of that (RASTER-31). Where a device computes them, it gets
-//! the delegate as a kernel instead.
+//! the delegate as a kernel instead, and so do the blocks (`blocks/`), which the CPU tries first at a
+//! raster that is large enough ([`Blocks`](crate::kernel::Blocks)).
 
 use std::rc::Rc;
 
@@ -10,11 +11,11 @@ use super::function::APPLIED;
 use super::instances::Callee;
 use super::kernel::{Built, OfATexel, Ready};
 use super::lifted::{one_of, texels_of};
-use super::{Task, Walk, port};
+use super::{Task, Walk, blocks, port};
 use crate::Size;
 use crate::check::NON_FINITE;
 use crate::column::{Away, Column, Data, Extent, LOST, Raster, TexelPlace};
-use crate::kernel::{self, Computed, Field, Kept, Outside, Refusal};
+use crate::kernel::{By, Computed, Field, Kept, Outside, Refusal};
 use crate::library::Vector;
 
 /// The reason to stop at a size with a side, or a raster with texels, beyond what the engine counts.
@@ -108,7 +109,7 @@ pub(super) struct Generated {
     rasters: Vec<Option<Raster>>,
     /// The raster it computes.
     current: Option<Current>,
-    /// What the kernel for a device needs from outside, as far as it is not computed yet.
+    /// What a kernel needs from outside, as far as it is not computed yet.
     outside: Vec<Task>,
 }
 
@@ -120,6 +121,16 @@ struct Current {
     done: usize,
     /// How many it computes now.
     lanes: usize,
+    /// Whether the blocks may still compute the raster.
+    in_blocks: bool,
+}
+
+/// What the blocks say to a raster.
+pub(super) enum InBlocks {
+    Computed(Raster),
+    /// Some texel needs these expressions outside the delegate, which are not computed yet.
+    Needs(Vec<Task>),
+    Never,
 }
 
 impl<'t> Walk<'t, '_, '_> {
@@ -177,9 +188,9 @@ impl<'t> Walk<'t, '_, '_> {
         active: &[bool],
         generated: &mut Generated,
     ) -> Result<bool, &'static str> {
-        match self.turn.device {
-            Some(_) => self.on_the_device(at, of, active, generated),
-            None => self.in_parts(at, of, active, generated),
+        match self.turn.by {
+            By::Device(_) => self.on_the_device(at, of, active, generated),
+            By::Cpu(_) => self.in_parts(at, of, active, generated),
         }
     }
 
@@ -193,25 +204,30 @@ impl<'t> Walk<'t, '_, '_> {
         generated: &mut Generated,
     ) -> Result<bool, &'static str> {
         if let Some(mut current) = generated.current.take() {
-            let part = self.compute_called(at, vec![true; current.lanes]).data;
-            self.leave(at);
-            current.parts.push(part);
-            current.done += current.lanes;
-            generated.current = self.next_part(at, of, current, &mut generated.rasters)?;
+            if current.lanes > 0 {
+                let part = self.compute_called(at, vec![true; current.lanes]).data;
+                self.leave(at);
+                current.parts.push(part);
+                current.done += current.lanes;
+            }
+            generated.current = self.next_part(at, of, current, active, generated)?;
         }
         while generated.current.is_none() {
             let mut lanes = active.iter().zip(&generated.rasters);
             let Some(lane) = lanes.position(|(&a, raster)| a && raster.is_none()) else {
                 break;
             };
+            let size = self.size_in(at, of, lane)?;
+            self.count(size)?;
             let current = Current {
                 lane,
-                size: self.size_in(at, of, lane)?,
+                size,
                 parts: Vec::new(),
                 done: 0,
                 lanes: 0,
+                in_blocks: self.comes_in_blocks(size),
             };
-            generated.current = self.next_part(at, of, current, &mut generated.rasters)?;
+            generated.current = self.next_part(at, of, current, active, generated)?;
         }
         Ok(generated.current.is_none())
     }
@@ -250,25 +266,7 @@ impl<'t> Walk<'t, '_, '_> {
                 continue;
             }
             let size = self.size_in(at, of, lane)?;
-            let built = match of {
-                Texelwise::Places { delegate, .. } => {
-                    let Data::Function(functions) = &self.computed((at.0, delegate)).data else {
-                        unreachable!("the checker gives a generate its delegate")
-                    };
-                    self.kernel(functions[lane], size.sides().len())?
-                }
-                Texelwise::Lifted { defop, args } => {
-                    let defaults = args.iter().map(|&arg| self.default(arg, active));
-                    let defaults: Vec<Option<Column>> = defaults.collect();
-                    let given = args.iter().zip(&defaults);
-                    let given = given.map(|(&arg, default)| match default {
-                        Some(default) => default,
-                        None => self.computed((at.0, arg)),
-                    });
-                    self.kernel_of_a_defop(at, defop, &given.collect::<Vec<_>>(), lane)?
-                }
-            };
-            let kernel = match built {
+            let kernel = match self.kernel_in(at, of, active, (lane, size))? {
                 Built::Needs(tasks) => {
                     generated.outside = tasks;
                     return Ok(false);
@@ -279,6 +277,35 @@ impl<'t> Walk<'t, '_, '_> {
             generated.rasters[lane] = Some(self.texels_of_the_device(&kernel, size)?);
         }
         Ok(true)
+    }
+
+    /// The kernel of the texels of this lane's raster, which has this size, or what must be computed
+    /// before.
+    fn kernel_in(
+        &self,
+        at: Key,
+        of: Texelwise<'_>,
+        active: &[bool],
+        (lane, size): (usize, Extent),
+    ) -> Result<Built, &'static str> {
+        match of {
+            Texelwise::Places { delegate, .. } => {
+                let Data::Function(functions) = &self.computed((at.0, delegate)).data else {
+                    unreachable!("the checker gives a generate its delegate")
+                };
+                self.kernel(functions[lane], size.sides().len())
+            }
+            Texelwise::Lifted { defop, args } => {
+                let defaults = args.iter().map(|&arg| self.default(arg, active));
+                let defaults: Vec<Option<Column>> = defaults.collect();
+                let given = args.iter().zip(&defaults);
+                let given = given.map(|(&arg, default)| match default {
+                    Some(default) => default,
+                    None => self.computed((at.0, arg)),
+                });
+                self.kernel_of_a_defop(at, defop, &given.collect::<Vec<_>>(), lane)
+            }
+        }
     }
 
     /// The raster of this size whose texels the device computes with this kernel.
@@ -322,16 +349,14 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Vec<Computed>, &'static str> {
         // They are counted already.
         self.more_on_the_device(ready, size.texels() as usize)?;
-        let rasters = ready.rasters.iter().map(|of| kernel::Raster {
-            sides: of.size.sides(),
-            texels: of.texels().slice(),
-        });
-        let rasters: Vec<kernel::Raster<'_>> = rasters.collect();
+        let By::Device(device) = &mut self.turn.by else {
+            unreachable!("a device computes it")
+        };
+        let rasters = ready.rasters_of_a_kernel();
         let outside = Outside {
             values: &ready.values,
             rasters: &rasters,
         };
-        let device = self.turn.device.as_mut().expect("there is one");
         let given = match stay {
             true => device.keep(&ready.kernel, size.sides(), outside),
             false => {
@@ -351,6 +376,66 @@ impl<'t> Walk<'t, '_, '_> {
             return Err(reason);
         }
         Ok(given.texels)
+    }
+
+    /// Whether the blocks may compute a raster of this size.
+    pub(super) fn comes_in_blocks(&self, size: Extent) -> bool {
+        match self.turn.by {
+            By::Cpu(blocks) => size.texels() >= blocks.from as u128,
+            By::Device(_) => false,
+        }
+    }
+
+    /// The raster of this size whose texels the CPU computes in blocks with this kernel, if they can say
+    /// what each texel gives.
+    pub(super) fn texels_in_blocks(&mut self, of: &OfATexel, size: Extent) -> InBlocks {
+        let (By::Cpu(blocks), ready) = (&self.turn.by, &of.ready) else {
+            return InBlocks::Never;
+        };
+        // Every texel needs what such a reader does not give.
+        if ready.readers.iter().any(|reader| reader.always) {
+            return InBlocks::Never;
+        }
+        let rasters = ready.rasters_of_a_kernel();
+        let outside = Outside {
+            values: &ready.values,
+            rasters: &rasters,
+        };
+        let worth = (blocks.threads, ready.made);
+        let left = &mut self.in_blocks;
+        match blocks::texels(&ready.kernel, size.sides(), outside, worth, left) {
+            Ok(given) => {
+                let mut leaves = given.into_iter().map(|of| Rc::new(Data::of_a_kernel(of)));
+                let texels = self.data_of(&of.value, &mut leaves, size.texels() as usize);
+                InBlocks::Computed(Raster::new(size, Rc::new(texels)))
+            }
+            Err(needed) => {
+                // The marks of the readers come first.
+                let missing = ready.missing.iter().rev().zip(needed.iter().rev());
+                let missing = missing.filter(|&(_, &needed)| needed);
+                let missing: Vec<Task> = missing.map(|(of, _)| of.task.clone()).collect();
+                match missing.is_empty() {
+                    true => InBlocks::Never,
+                    false => InBlocks::Needs(missing),
+                }
+            }
+        }
+    }
+
+    /// Lets the blocks compute the raster that the walk is at. What they cannot do is no reason to stop:
+    /// the walk goes on.
+    fn in_blocks(
+        &mut self,
+        at: Key,
+        of: Texelwise<'_>,
+        current: &Current,
+        active: &[bool],
+    ) -> InBlocks {
+        match self.kernel_in(at, of, active, (current.lane, current.size)) {
+            Ok(Built::Kernel(kernel)) => self.texels_in_blocks(&kernel, current.size),
+            Ok(Built::Needs(tasks)) => InBlocks::Needs(tasks),
+            Err(_) => InBlocks::Never,
+        }
     }
 
     /// Counts the texels of a raster that is computed next.
@@ -388,16 +473,28 @@ impl<'t> Walk<'t, '_, '_> {
         at: Key,
         of: Texelwise<'_>,
         mut current: Current,
-        rasters: &mut [Option<Raster>],
+        around: &[bool],
+        generated: &mut Generated,
     ) -> Result<Option<Current>, &'static str> {
-        let first = current.done;
-        if first == 0 {
-            self.count(current.size)?;
+        generated.outside.clear();
+        if current.in_blocks {
+            match self.in_blocks(at, of, &current, around) {
+                InBlocks::Computed(raster) => {
+                    generated.rasters[current.lane] = Some(raster);
+                    return Ok(None);
+                }
+                InBlocks::Needs(tasks) => {
+                    generated.outside = tasks;
+                    return Ok(Some(current));
+                }
+                InBlocks::Never => current.in_blocks = false,
+            }
         }
+        let first = current.done;
         let lanes = AT_ONCE.min(current.size.texels() as usize - first);
         if lanes == 0 {
             let texels = Rc::new(one_of(current.parts));
-            rasters[current.lane] = Some(Raster::new(current.size, texels));
+            generated.rasters[current.lane] = Some(Raster::new(current.size, texels));
             return Ok(None);
         }
         let active = vec![true; lanes];
@@ -518,14 +615,9 @@ pub(super) fn field_of_a_place(places: &[TexelPlace], field: Field, k: usize) ->
         // No raster has more texels than an `Int` counts.
         Field::Px => Data::Int(of_place.map(|(texel, _)| texel as i32).collect()),
         Field::Size => Data::Int(of_place.map(|(_, side)| side as i32).collect()),
-        // The middle of the texel. Both numbers are exact in binary64, and their quotient rounded
-        // there lies on the same side of every middle between two binary32 as before: it is so
-        // near to none, as both are below 2^27.
         Field::Uv => Data::Float(
             of_place
-                .map(|(texel, side)| {
-                    ((2.0 * f64::from(texel) + 1.0) / (2.0 * f64::from(side))) as f32
-                })
+                .map(|(texel, side)| blocks::middle(texel, side))
                 .collect(),
         ),
     }

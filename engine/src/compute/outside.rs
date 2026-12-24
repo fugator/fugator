@@ -594,6 +594,29 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }))
     }
 
+    /// Any value of this type, as a column of one lane, also a raster. None where nobody knows the type, and
+    /// where there is none for it.
+    pub(super) fn any_outside(&mut self, of: Type<'t>) -> Result<Option<Data>, &'static str> {
+        Ok(match of {
+            Type::Unknown => None,
+            Type::Of(Declared::Raster(raster, of)) => {
+                let texel = self.anything(of, 0)?;
+                let directions = match raster {
+                    Dimensions::Three => 3,
+                    _ => 2,
+                };
+                let size = Extent::of(&vec![1; directions]);
+                texel.map(|texel| Data::Raster(vec![Raster::new(size, Rc::new(texel))]))
+            }
+            Type::Of(of) => self.anything(of, 0)?,
+            Type::Vector(of) => Some(any_vector(of)),
+            Type::Vectors(of) => Some(Data::List(Lists {
+                spans: vec![(0, 0)],
+                of: Rc::new(any_vector(of)),
+            })),
+        })
+    }
+
     fn all_of_anything(
         &mut self,
         of: &[Declared],

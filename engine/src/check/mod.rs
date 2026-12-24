@@ -134,7 +134,7 @@ pub(crate) struct Typed {
     /// with its type (RASTER-33).
     pub(crate) on_the_gpu: HashMap<usize, Declared>,
     /// Where the program has a GPU body, the type of each expression that a name reads, and of each
-    /// `prev`, if a signature can name it and it holds other values.
+    /// `prev`, if a signature can name it.
     pub(crate) outside: HashMap<usize, FromOutside>,
 }
 

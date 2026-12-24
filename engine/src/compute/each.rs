@@ -293,7 +293,7 @@ impl<'t> Walk<'t, '_, '_> {
         let stateless = self.is_stateless(at);
         let lie_there = |pools: &Pools| pools.kinds.iter().any(|kind| kind.on_the_gpu);
         let on_the_device =
-            self.turn.device.is_some() && each.pools.as_ref().is_some_and(lie_there);
+            self.turn.by.is_a_device() && each.pools.as_ref().is_some_and(lie_there);
         if stateless {
             let elements = each.around.len();
             if on_the_device {

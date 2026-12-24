@@ -14,7 +14,7 @@ use std::ops::ControlFlow;
 use std::time::Duration;
 
 use crate::island::{Clock, SECOND};
-use crate::kernel::Device;
+use crate::kernel::{By, Device};
 use crate::source::{NO_LINE, Script, Show};
 use crate::{Finding, Input, Outcome, Program, Recording, Tick, block, read, session};
 
@@ -68,7 +68,7 @@ pub fn play(
             happens.try_for_each(|of| show.take(of, &version.scoped, &version.checked))
         };
         host.begins(findings);
-        session::play(version, device, host, &mut takes)
+        session::play(version, By::of(device), host, &mut takes)
     });
     outcome.unwrap_or_else(|outcome| outcome)
 }

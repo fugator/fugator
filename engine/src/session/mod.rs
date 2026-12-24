@@ -22,7 +22,7 @@ use crate::check::Checked;
 use crate::compute::{self, Cells};
 use crate::effect::Goal;
 use crate::island::Clock;
-use crate::kernel::Device;
+use crate::kernel::By;
 use crate::module::Modules;
 use crate::port::{Owner, Post, Turn};
 use crate::read::Tree;
@@ -100,7 +100,7 @@ pub(crate) fn run(
     stages: &[Stage],
     recording: &Recording,
     script: Vec<Happens>,
-    mut device: Option<&mut (dyn Device + 'static)>,
+    mut by: By<'_>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
 ) -> Result<(), &'static str> {
     let mut session = Session::begin(&versions[0], 0, 0, script, !stages.is_empty())?;
@@ -122,7 +122,7 @@ pub(crate) fn run(
         // Every tick that begins before the next one of `main` does.
         let end = Clock::DISPLAY.begins(wanted as u64);
         while let Some(now) = session.next_before(end) {
-            session.compute(now, &mut ticks, device.as_deref_mut())?;
+            session.compute(now, &mut ticks, by.again())?;
             // A version to come may have an island that reads what no one here reads again.
             if stages.peek().is_none() {
                 session.forget();
@@ -209,7 +209,7 @@ impl<'v> Session<'v> {
         &mut self,
         now: i128,
         ticks: &mut Vec<Tick>,
-        mut device: Option<&mut (dyn Device + 'static)>,
+        mut by: By<'_>,
     ) -> Result<(), &'static str> {
         let Session {
             version,
@@ -224,7 +224,7 @@ impl<'v> Session<'v> {
         }
         for island in running {
             while island.begins() == now {
-                let tick = turn(version, *number, island, post, device.as_deref_mut())?;
+                let tick = turn(version, *number, island, post, by.again())?;
                 if island.owner == Owner::Main {
                     ticks.push(tick);
                 }
@@ -281,7 +281,7 @@ fn turn(
     run: u32,
     island: &mut Running<'_>,
     post: &mut Post,
-    device: Option<&mut (dyn Device + 'static)>,
+    by: By<'_>,
 ) -> Result<Tick, &'static str> {
     let Version {
         tree,
@@ -302,7 +302,7 @@ fn turn(
         exact: island.exact,
         elements: &checked.elements,
         post,
-        device,
+        by,
     };
     let cells = &mut island.cells;
     let typed = &checked.typed;

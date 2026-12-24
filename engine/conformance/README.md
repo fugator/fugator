@@ -14,7 +14,8 @@ The comparison of the engine with the model ([ADR-0054](../../docs/decisions/ADR
   asks it. Where a finding lies in a module that `uses` reaches, `korpus.py` then counts it to the
   file it was reached from ([ADR-0075](../../docs/decisions/ADR-0075.md)); that is how the driver
   reports, not what the model says to the program, so the comparison takes the model's own answer.
-- `src/` is the program `conformance`: it runs the engine on every line and judges each answer.
+- `src/` is the program `conformance`: it runs the engine on every line, in each of the two ways in which
+  the CPU computes the texels of a raster ([../README.md](../README.md)), and judges each answer.
   `tests/` runs that program on answers made up there, to see that it fails where it has to.
 
 Nothing here says what a program gives: every value, finding and effect the engine must give
@@ -126,6 +127,11 @@ Where `main` has no expression, a tick of the model has no value, and it shows t
 | anything | anything else, or a finding the model does not give, an error without a finding that is an error, or a panic | a deviation |
 | fails itself | anything | a deviation: the comparison cannot judge the program; at a broken program allowed if the failure stands in `crashes.txt` and the engine does not panic |
 | came to no end with a damaged copy | is not asked | allowed and counted |
+
+The engine computes a large raster in blocks and a small one without them, and the programs here have
+small ones. So it answers each program twice: once without blocks and once with every raster in blocks,
+on two threads. What the table says of its answer holds for both, and where the two are not judged alike,
+that is a deviation, too.
 
 Findings are compared as a list without their order: the same codes in the same lines, each as
 often. The comparison fails at every deviation, at every stop whose reason the list does not name,

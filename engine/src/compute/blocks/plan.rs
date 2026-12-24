@@ -1,0 +1,308 @@
+//! What is known of a kernel before its first block is computed: in which register each step puts its
+//! value, which steps give the same in every texel, which of them can leave the finite numbers, and
+//! under which conditions a texel needs them.
+
+use std::collections::BTreeMap;
+
+use super::{Around, Here, N};
+use crate::kernel::{Field, Kernel, Kind, Need, Scalar, Step};
+use crate::library::Head;
+use crate::op::Op;
+
+/// Where the values of a step lie: in this one of the registers of its type.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Register {
+    pub(super) kind: Kind,
+    pub(super) number: usize,
+}
+
+/// That a condition holds, or that it does not, where another guard lets a texel come to it.
+pub(super) struct Guard {
+    pub(super) around: usize,
+    pub(super) condition: usize,
+    pub(super) holding: bool,
+    /// The step with which all of its conditions are known.
+    known: usize,
+}
+
+/// The guard of what every texel needs.
+pub(super) const ALWAYS: usize = 0;
+
+pub(super) struct Plan<'k> {
+    pub(super) kernel: &'k Kernel,
+    /// For each step its register; one without a value has one that nothing reads, and one that hands
+    /// on what another gives has that of the other.
+    pub(super) registers: Vec<Register>,
+    /// For each [`Step::Loop`] the registers of its states, for any other step none.
+    pub(super) states: Vec<Vec<Register>>,
+    /// For each [`Step::Loop`] its [`Step::Next`].
+    pub(super) ends: Vec<usize>,
+    /// How many registers there are of each type, in the order of [`Kind`].
+    pub(super) counts: [usize; 3],
+    /// The steps that give the same in all texels: they are computed once.
+    pub(super) same: Vec<bool>,
+    /// The steps that can give a `Float` that is not finite from finite ones.
+    pub(super) rounds: Vec<bool>,
+    /// Of these the ones that no other one shows: where they are not finite, it is not finite either.
+    pub(super) shows: Vec<bool>,
+    pub(super) has_loops: bool,
+    /// The first is [`ALWAYS`]; every other one comes behind the one around it.
+    pub(super) guards: Vec<Guard>,
+    /// For each step the guard without which no texel needs it, as far as that is known before it: more
+    /// texels may pass than need it.
+    pub(super) guard: Vec<usize>,
+    /// The steps that take a mark for which the kernel asks.
+    pub(super) takes_a_mark: Vec<bool>,
+    /// For each step the guards that are known with it.
+    pub(super) known: Vec<Vec<usize>>,
+    needs: Vec<Vec<Need>>,
+    /// In each direction the number of each texel (RASTER-10) and its middle (RASTER-11).
+    pub(super) places: Vec<(Vec<i32>, Vec<f32>)>,
+}
+
+impl<'k> Plan<'k> {
+    pub(super) fn of(kernel: &'k Kernel, sides: &[u32], outside: Around<'_>) -> Plan<'k> {
+        let steps = kernel.steps();
+        let loops = kernel.loops();
+        let mut ends = vec![0; steps.len()];
+        for of in &loops {
+            ends[of.begin] = of.next;
+        }
+        let mut kinds: Vec<Kind> = Vec::with_capacity(steps.len());
+        let mut same: Vec<bool> = Vec::with_capacity(steps.len());
+        for step in steps {
+            kinds.push(kind(step, steps, &kinds, outside));
+            same.push(is_the_same(step, &same));
+        }
+        let mut counts = [0; 3];
+        let mut register = |kind: Kind| {
+            let count = &mut counts[kind as usize];
+            *count += 1;
+            Register {
+                kind,
+                number: *count - 1,
+            }
+        };
+        let mut registers: Vec<Register> = Vec::with_capacity(steps.len());
+        let mut states: Vec<Vec<Register>> = vec![Vec::new(); steps.len()];
+        for (k, step) in steps.iter().enumerate() {
+            if let Step::Loop(first) = step {
+                states[k] = first.iter().map(|&of| register(kinds[of])).collect();
+            }
+            registers.push(match step {
+                Step::State(begin, state) | Step::After(begin, state) => states[*begin][*state],
+                Step::With(value, _) => registers[*value],
+                _ => register(kinds[k]),
+            });
+        }
+        let needs = kernel.needs();
+        let (guards, guard) = guards(&needs);
+        let mut takes_a_mark = vec![false; steps.len()];
+        for by in kernel.asks().iter().flat_map(|&mark| &needs[mark]) {
+            takes_a_mark[by.by] = true;
+        }
+        let mut known = vec![Vec::new(); steps.len()];
+        for (number, guard) in guards.iter().enumerate().skip(1) {
+            known[guard.known].push(number);
+        }
+        let rounds = steps.iter().zip(&kinds);
+        let rounds = rounds.map(|(step, &kind)| kind == Kind::Float && can_leave(step));
+        let rounds: Vec<bool> = rounds.collect();
+        // Where a round leaves off some texels it is another one from there on. The loops end from the
+        // inside out.
+        let mut round = vec![0; steps.len()];
+        for of in loops.iter().rev() {
+            round[of.begin + 1..=of.leave].fill(of.begin);
+            round[of.leave + 1..=of.next].fill(of.leave);
+        }
+        let mut shows = rounds.clone();
+        let mut is_seen = rounds.clone();
+        for step in (0..steps.len()).rev() {
+            let by_another = needs[step].iter().any(|need| {
+                need.under.is_none()
+                    && is_seen[need.by]
+                    && guard[need.by] == guard[step]
+                    && round[need.by] == round[step]
+                    && hands_on(&steps[need.by], step)
+            });
+            shows[step] &= !by_another;
+            is_seen[step] |= by_another && kinds[step] == Kind::Float;
+        }
+        let places = sides.iter().map(|&side| {
+            let middles = (0..side).map(|texel| super::middle(texel, side));
+            ((0..side as i32).collect(), middles.collect())
+        });
+        Plan {
+            kernel,
+            registers,
+            states,
+            ends,
+            counts,
+            same,
+            rounds,
+            shows,
+            has_loops: !loops.is_empty(),
+            guards,
+            guard,
+            takes_a_mark,
+            known,
+            needs,
+            places: places.collect(),
+        }
+    }
+
+    /// The lanes that need each step of a kernel without loops, once its values are there: `holds` gives
+    /// those of a condition.
+    pub(super) fn needed<'r>(
+        &self,
+        lanes: usize,
+        holds: impl Fn(Register) -> &'r [bool; N],
+    ) -> Vec<[bool; N]> {
+        let last = self.needs.len() - 1;
+        let mut needed = vec![[false; N]; last + 1];
+        needed[last][..lanes].fill(true);
+        for step in (0..last).rev() {
+            let mut on = [false; N];
+            for need in &self.needs[step] {
+                let by = &needed[need.by];
+                match need.under {
+                    None => on.iter_mut().zip(by).for_each(|(on, by)| *on |= by),
+                    Some((condition, holding)) => {
+                        let holds = holds(self.registers[condition]);
+                        for ((on, &by), &holds) in on.iter_mut().zip(by).zip(holds) {
+                            *on |= by && holds == holding;
+                        }
+                    }
+                }
+            }
+            needed[step] = on;
+        }
+        needed
+    }
+}
+
+/// The guards of a kernel, and for each step which one it has.
+fn guards(needs: &[Vec<Need>]) -> (Vec<Guard>, Vec<usize>) {
+    let mut guards = vec![Guard {
+        around: ALWAYS,
+        condition: 0,
+        holding: true,
+        known: 0,
+    }];
+    let mut numbers = BTreeMap::new();
+    let mut guard = vec![ALWAYS; needs.len()];
+    for (step, needs) in needs.iter().enumerate().rev() {
+        let mut of_all: Option<usize> = None;
+        for need in needs {
+            let around = guard[need.by];
+            let mut one = match need.under {
+                None => around,
+                Some((condition, holding)) => {
+                    let number = numbers.entry((around, condition, holding));
+                    *number.or_insert_with(|| {
+                        guards.push(Guard {
+                            around,
+                            condition,
+                            holding,
+                            known: condition.max(guards[around].known),
+                        });
+                        guards.len() - 1
+                    })
+                }
+            };
+            // The one around both: it comes before them.
+            let mut other = of_all.unwrap_or(one);
+            while one != other {
+                match one > other {
+                    true => one = guards[one].around,
+                    false => other = guards[other].around,
+                }
+            }
+            of_all = Some(one);
+        }
+        let mut one = of_all.unwrap_or(ALWAYS);
+        while one != ALWAYS && guards[one].known >= step {
+            one = guards[one].around;
+        }
+        guard[step] = one;
+    }
+    (guards, guard)
+}
+
+/// The type of the value of this step, where `kinds` are those of the steps before it.
+fn kind(step: &Step, steps: &[Step], kinds: &[Kind], outside: Around<'_>) -> Kind {
+    let of_texels = |raster: usize| match outside.rasters[raster].texels {
+        Here::Int(_) => Kind::Int,
+        Here::Float(_) => Kind::Float,
+        Here::Bool(_) => Kind::Bool,
+    };
+    let of_scalar = |value: Scalar| match value {
+        Scalar::Int(_) => Kind::Int,
+        Scalar::Float(_) => Kind::Float,
+        Scalar::Bool(_) => Kind::Bool,
+    };
+    match step {
+        Step::Literal(value) => of_scalar(*value),
+        Step::Outside(k) => of_scalar(outside.values[*k]),
+        Step::Texel(raster) => of_texels(*raster),
+        Step::Read(read) => of_texels(read.raster),
+        Step::Side(..) | Step::HashFloat(_) | Step::Place(Field::Uv, _) => Kind::Float,
+        Step::Place(..) | Step::Hash(..) => Kind::Int,
+        Step::Call(op, args) => match op {
+            Op::Less | Op::Equal | Op::Not => Kind::Bool,
+            Op::Library(Head::And | Head::Or | Head::Greater | Head::AtMost | Head::AtLeast) => {
+                Kind::Bool
+            }
+            Op::Library(Head::FloorInt | Head::CeilInt | Head::RoundInt | Head::Int) => Kind::Int,
+            Op::Library(Head::Float) => Kind::Float,
+            _ => kinds[args[0]],
+        },
+        Step::If(_, value, _) | Step::With(value, _) => kinds[*value],
+        Step::State(begin, state) | Step::After(begin, state) => match &steps[*begin] {
+            Step::Loop(first) => kinds[first[*state]],
+            _ => unreachable!("a state is one of a loop"),
+        },
+        // Only a mark has a value.
+        Step::Loop(_) | Step::While(..) | Step::Next(..) | Step::Mark | Step::Give(..) => {
+            Kind::Bool
+        }
+    }
+}
+
+/// Whether this step gives the same in all texels, and in each round of a loop, where `same` says it of
+/// the steps before it.
+fn is_the_same(step: &Step, same: &[bool]) -> bool {
+    match step {
+        Step::Literal(_)
+        | Step::Outside(_)
+        | Step::Side(..)
+        | Step::Mark
+        | Step::Place(Field::Size, _) => true,
+        Step::With(value, _) => same[*value],
+        Step::Call(..) | Step::If(..) | Step::Hash(..) | Step::HashFloat(_) => {
+            step.takes().iter().all(|&(of, _)| same[of])
+        }
+        _ => false,
+    }
+}
+
+/// Whether this step gives no finite number where the other one, which it takes, does not.
+fn hands_on(step: &Step, of: usize) -> bool {
+    match step {
+        Step::Call(Op::Add | Op::Subtract | Op::Multiply, _) => true,
+        Step::Call(Op::Divide, args) => args[0] == of && args[1] != of,
+        Step::Call(Op::Library(Head::Sqrt | Head::Abs), _) => true,
+        _ => false,
+    }
+}
+
+/// Whether this step can give a `Float` that is not finite where all it takes are.
+fn can_leave(step: &Step) -> bool {
+    match step {
+        Step::Call(Op::Subtract, args) => args.len() > 1,
+        Step::Call(Op::Add | Op::Multiply | Op::Divide, _) => true,
+        // The root of a negative number is none.
+        Step::Call(Op::Library(Head::Sqrt | Head::Fract), _) => true,
+        _ => false,
+    }
+}

@@ -15,7 +15,10 @@
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::num::NonZero;
 use std::rc::Rc;
+use std::sync::OnceLock;
+use std::thread::available_parallelism;
 
 use crate::Texels;
 use crate::op::Op;
@@ -518,5 +521,66 @@ pub trait Device {
         outside: Outside<'_>,
     ) -> Result<Kept, Refusal> {
         self.texels(kernel, sides, outside).map(Kept::from)
+    }
+}
+
+/// Which rasters the CPU computes as kernels, too, many texels at once, in place of going through the
+/// program for them. Both give the same bits; only a tick that reaches a limit of the engine may get further
+/// with them, as a step costs less there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Blocks {
+    /// How many texels such a raster has at least: for fewer the kernel is not worth its making.
+    pub from: usize,
+    /// How many threads compute it at most.
+    pub threads: usize,
+}
+
+impl Blocks {
+    /// None of them.
+    pub const NONE: Blocks = Blocks {
+        from: usize::MAX,
+        threads: 1,
+    };
+}
+
+/// As many threads as the computer has processors for.
+impl Default for Blocks {
+    fn default() -> Self {
+        static THREADS: OnceLock<usize> = OnceLock::new();
+        let threads = || available_parallelism().map_or(1, NonZero::get);
+        Blocks {
+            from: 256,
+            threads: *THREADS.get_or_init(threads),
+        }
+    }
+}
+
+/// What computes the texels of rasters.
+pub(crate) enum By<'d> {
+    /// The CPU, some of them in blocks.
+    Cpu(Blocks),
+    /// A device, and what a program has on the GPU beside them.
+    Device(&'d mut (dyn Device + 'static)),
+}
+
+impl<'d> By<'d> {
+    /// This device, or the CPU where there is none.
+    pub(crate) fn of(device: Option<&'d mut (dyn Device + 'static)>) -> Self {
+        match device {
+            Some(device) => By::Device(device),
+            None => By::Cpu(Blocks::default()),
+        }
+    }
+
+    /// The same, for a while.
+    pub(crate) fn again(&mut self) -> By<'_> {
+        match self {
+            By::Cpu(blocks) => By::Cpu(*blocks),
+            By::Device(device) => By::Device(*device),
+        }
+    }
+
+    pub(crate) fn is_a_device(&self) -> bool {
+        matches!(self, By::Device(_))
     }
 }
