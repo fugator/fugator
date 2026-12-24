@@ -15,7 +15,6 @@ use std::rc::Rc;
 use super::instances::Lanes;
 use super::readback::Held;
 use super::renew::OUTERMOST;
-use crate::Value;
 use crate::column::{Column, Names};
 use crate::identity::Id;
 
@@ -127,24 +126,6 @@ impl ElementKey {
                 [case.name()].into_iter().chain(parts).collect()
             }
             _ => Vec::new(),
-        }
-    }
-
-    /// What it is as a value that no other key has.
-    pub(super) fn value(&self) -> Value {
-        match self {
-            ElementKey::Int(key) => Value::Int(*key),
-            ElementKey::String(key) => Value::String(key.to_string()),
-            ElementKey::Id(key) => Value::Id(key.clone()),
-            ElementKey::Case(case, parts) => Value::Case {
-                name: case.name().to_string(),
-                payload: parts.iter().map(ElementKey::value).collect(),
-            },
-            ElementKey::Place(place, generation) => {
-                let place = u32::try_from(*place).expect("far fewer places");
-                Value::Size(vec![place, *generation])
-            }
-            ElementKey::Some => Value::Unit,
         }
     }
 }

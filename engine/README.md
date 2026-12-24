@@ -40,13 +40,14 @@ What the library says by `<` and `=`, `> >= <= min max clamp`, takes times as we
 port, with `or-else` (LIB-45). Beside the operations of `64-collections` it has the functions over
 lists of LIB-46 to LIB-55: `first`, `last`, `remove-where`, `update-where`, `flatten`, `take`,
 `take-last`, `drop-last`, `find` and `find-last`; those that take a function call it for all
-elements at once, and a raster whose body uses one is computed on the CPU, node by node. Of the
-library it lacks `is` (LIB-56), what colours bring, and of the vectors (LIB-30 to LIB-32) all but
-what a raster needs: the names above over a value of these (LIB-33), and a vector as a field of a
-record or an enum or as a parameter of a `defop`. `sin`, `exp`, `pow` and their like wait for the
-decision on their bits (NR-77). `lerp`, and `mix`, which is the same (LIB-29), it has for `Float`,
-step by step as FADE-18 writes it, and for the types with an `instance` of an interface `Lerp` that
-the program defines itself; an `instance` of the one of the library stops for `library`.
+elements at once. None of them has a kernel: without a device a GPU body that uses one is computed
+node by node, with a device the engine stops there (below). Of the library it lacks `is` (LIB-56),
+what colours bring, and of the vectors (LIB-30 to LIB-32) all but what a raster needs: the names
+above over a value of these (LIB-33), and a vector as a field of a record or an enum or as a
+parameter of a `defop`. `sin`, `exp`, `pow` and their like wait for the decision on their bits
+(NR-77). `lerp`, and `mix`, which is the same (LIB-29), it has for `Float`, step by step as FADE-18
+writes it, and for the types with an `instance` of an interface `Lerp` that the program defines
+itself; an `instance` of the one of the library stops for `library`.
 
 An `if` computes its condition and each branch that a lane takes; in the other a cell keeps what it
 holds (IF-02, PREV-03). A cell is found by its place in the program: the name it belongs to, or
@@ -253,8 +254,9 @@ without one it computes:
   the body, since a kernel computes with `Int` and `Float` only; at a time or a raster that an element
   of a pool keeps from tick to tick, as in `(prev d (seconds 1.0))`, in an `every-when` or in the
   payload of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a
-  loop; at two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap`
-  where a later list has gaps; in the body of a `for-each` over a pool at a swap that asks more of a
+  loop; at `first`, `last`, `remove-where`, `update-where`, `flatten`, `take`, `take-last`,
+  `drop-last`, `find` and `find-last`; at two lists with gaps, which a `filter` in the body leaves,
+  beside each other, and at `:wrap` where a later list has gaps; in the body of a `for-each` over a pool at a swap that asks more of a
   second `for-each` than whether it had elements: where its body has an `if`, to which branches they
   came, and where the pool goes over to the CPU, which ones they were; where a texel needs a reader of
   a port with an `:init` that the engine does not know to be the same in all of them, whether it is or

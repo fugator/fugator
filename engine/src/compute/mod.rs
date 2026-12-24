@@ -88,7 +88,7 @@ mod time;
 mod trace;
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use crate::check::{NON_FINITE, Typed};
@@ -99,7 +99,7 @@ use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
 use crate::scope::{Role, Scoped};
 use crate::{Effect, Value};
-use cells::Key;
+use cells::{ElementKey, Key};
 use collections::{EXPRESSION, Loop, empty_lists};
 use effect::Act;
 use fade::Share;
@@ -224,6 +224,9 @@ struct Walk<'t, 'a, 'r> {
     /// The strangers: keywords that kernels take from outside, as from a message or a cell, and that do
     /// not stand in the text.
     strangers: RefCell<Vec<Rc<str>>>,
+    /// The elements in which a `new-id` has made an `Id`, each by the keys and the ranks of itself and of those
+    /// around it, with its number.
+    makers: RefCell<HashMap<Vec<(ElementKey, usize)>, usize>>,
 }
 
 /// What a tick gives: its value, none where there is no expression (TICK-04), and its effects in
@@ -285,6 +288,7 @@ pub(crate) fn tick(
         texels: 0,
         aggregates: RefCell::default(),
         strangers: RefCell::default(),
+        makers: RefCell::default(),
     };
     walk.no_events_from_before()?;
     walk.walk(roots)?;

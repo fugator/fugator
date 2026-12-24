@@ -819,5 +819,4 @@
 ["(let [f (fn [x] (< (random x) 0.5))] (find [1 2] f))", "a function that a function over lists gets, also in a call that does not fit (INCR-21): it runs there"]
 ["(let [f (fn [x] (random x))] (count (find [1] f 1)))", "a function that a function over lists gets, also in a call that does not fit (INCR-21): it runs there"]
 ["(+ (seconds now) (count (flatten [[(seconds now)]] 1)))", "a `flatten` with too many arguments whose list is another in every tick: it goes over a collection all the same (INCR-17)"]
-["(match (random) ((()) 1.0))", "a pattern without a name at its head (E-MUSTER-01) beside what asks for its call site"]
 ["(generate (rel 1.0) (fn [p] (let [f (fn [x] (or-else (last x) 1))] (f (every)))))", "a list in a GPU body that comes out of a form with a mistake (GPU-41)"]

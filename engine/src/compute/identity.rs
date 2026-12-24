@@ -1,8 +1,6 @@
 //! `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`), lane by lane; and those of them
 //! that give a number, in a kernel.
 
-use std::hash::{DefaultHasher, Hash as _, Hasher};
-
 use super::Walk;
 use super::cells::{Element, Key};
 use super::held::Held;
@@ -74,18 +72,15 @@ impl Walk<'_, '_, '_> {
     fn places_of_ids(&self, at: Key, active: &[bool]) -> Result<Vec<Made>, &'static str> {
         let site = self.call_site(at)?;
         Ok(each(active, |lane| {
-            let elements = self.elements_around(at.0, lane);
-            let mut mixed = DefaultHasher::new();
-            for of in &elements {
-                (&of.key, of.rank).hash(&mut mixed);
-            }
-            let elements = elements.iter().map(|of| (of.key.value(), of.rank));
+            let around = self.elements_around(at.0, lane);
+            let around = around.iter().map(|of| (of.key.clone(), of.rank));
+            let mut makers = self.makers.borrow_mut();
+            let next = makers.len();
             Made {
                 run: self.turn.run,
                 site: site.clone(),
                 tick: self.turn.since,
-                elements: elements.collect(),
-                mixed: mixed.finish(),
+                elements: *makers.entry(around.collect()).or_insert(next),
             }
         }))
     }

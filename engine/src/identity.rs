@@ -85,7 +85,7 @@ struct Parts {
 }
 
 /// Where and when a `new-id` made an `Id` (ID-03).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub(crate) struct Made {
     /// The number of the run.
     pub(crate) run: u32,
@@ -93,11 +93,10 @@ pub(crate) struct Made {
     pub(crate) site: String,
     /// The number of the tick.
     pub(crate) tick: u64,
-    /// The elements of the `for-each` around the call, each with its key and its rank among those with the
-    /// same key (EACH-29).
-    pub(crate) elements: Vec<(Value, usize)>,
-    /// What only equal elements have the same of, but for chance.
-    pub(crate) mixed: u64,
+    /// The number of the elements of the `for-each` around the call, by their keys and their ranks (EACH-29),
+    /// among those that made one in this tick. It does not hold the keys: one of them can be an `Id`, which
+    /// would hold the one before it, and so on.
+    pub(crate) elements: usize,
 }
 
 /// No number in it is a NaN (NUM-02), so each `Id` is equal to itself.
@@ -105,9 +104,7 @@ impl Eq for Id {}
 
 impl std::hash::Hash for Id {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        let made = self.0.made.as_ref();
-        let made = made.map(|of| (of.run, &of.site, of.tick, of.mixed));
-        std::hash::Hash::hash(&(made, self.0.from.len()), state);
+        std::hash::Hash::hash(&(&self.0.made, self.0.from.len()), state);
     }
 }
 
@@ -255,29 +252,22 @@ mod tests {
     /// ID-03 to ID-05: an `Id` is equal only to one of the same parts of the same types.
     #[test]
     fn an_id_is_what_it_comes_from() {
-        let made = |run, tick, elements: &[(i32, usize)]| {
-            let elements = elements.iter();
+        let made = |run, tick, elements| {
             Some(Made {
                 run,
                 site: "/main#0".to_string(),
                 tick,
-                elements: elements
-                    .map(|&(key, rank)| (Value::Int(key), rank))
-                    .collect(),
-                mixed: 0,
+                elements,
             })
         };
         let ids = [
             Id::new(None, vec![Value::Int(1)]),
             Id::new(None, vec![Value::Float(1.0)]),
             Id::new(None, vec![Value::Int(1), Value::Int(1)]),
-            Id::new(made(0, 0, &[]), vec![Value::Int(1)]),
-            Id::new(made(0, 1, &[]), vec![Value::Int(1)]),
-            Id::new(made(1, 0, &[]), vec![Value::Int(1)]),
-            Id::new(made(0, 0, &[(1, 0)]), vec![Value::Int(1)]),
-            Id::new(made(0, 0, &[(1, 1)]), vec![Value::Int(1)]),
-            Id::new(made(0, 0, &[(2, 0)]), vec![Value::Int(1)]),
-            Id::new(made(0, 0, &[(1, 0), (2, 0)]), vec![Value::Int(1)]),
+            Id::new(made(0, 0, 0), vec![Value::Int(1)]),
+            Id::new(made(0, 1, 0), vec![Value::Int(1)]),
+            Id::new(made(1, 0, 0), vec![Value::Int(1)]),
+            Id::new(made(0, 0, 1), vec![Value::Int(1)]),
         ];
         for (k, a) in ids.iter().enumerate() {
             for (l, b) in ids.iter().enumerate() {

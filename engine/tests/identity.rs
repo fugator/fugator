@@ -108,6 +108,32 @@ fn each_element_makes_its_own_ids() {
     }
 }
 
+/// ID-03, EACH-29: an id that an element makes whose key is the id of the tick before is a new one, and equal to
+/// itself. It does not hold the ids before it: what it costs would grow from tick to tick, here twofold where one
+/// `for-each` stands in the other, and to drop a long chain needs more stack than there is.
+#[test]
+fn an_id_does_not_hold_the_ones_before() {
+    for (ids, count) in [
+        ("(for-each [a o :key a] (new-id))", 20_000),
+        (
+            "(flatten (for-each [a o :key a] (for-each [b o :key b] (new-id))))",
+            2_000,
+        ),
+    ] {
+        let text = format!(
+            "(let [o (prev ids [(id-of 1)]) ids {ids} id (first ids)]
+               (and (= id id) (if (= id (first o)) false true) (= (count ids) 1)))"
+        );
+        let Outcome::Values { ticks, .. } = run(&Program::new(&text), &Recording::ticks(count))
+        else {
+            panic!("{text}");
+        };
+        assert_eq!(ticks.len(), count);
+        let holds = |tick: &Tick| tick.value == Some(Value::Bool(true));
+        assert!(ticks.iter().all(holds), "{ids}");
+    }
+}
+
 /// RAND-01, RAND-05: a random number and that of a hash lie from 0 to below 1.
 #[test]
 fn random_numbers_stay_in_their_bounds() {
