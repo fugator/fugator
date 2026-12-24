@@ -1008,7 +1008,7 @@ def meet(b, t):
     library knows fixes nothing (TYPE-06); it only leaves open what no other use fixes."""
     own, held, dropped, spoiled, start = t.own[b], [], [], [], len(t.trail)
     uses = sorted(t.wanted.get(b, []), key=lambda use: use[1].path)
-    before = findings_now(t) if len(uses) > 1 else {}     # what is wrong without this name is no fault of a use
+    before = findings_now(t)     # what is wrong without this name is no fault of a use
     hint = ', Vorschlag: defop' if b in t.fns else ''
     value = b.place if b.index is None else (*b.place, 1, 2 * b.index + 1)      # where its own expression stands
     for want, node in uses:
