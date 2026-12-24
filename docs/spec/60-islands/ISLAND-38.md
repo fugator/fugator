@@ -168,3 +168,11 @@ Ein Sender, den es nicht gibt, und eine Island, deren Kopf einen Fehler hat, sin
 (defisland welt :tick 60 :in [(p (Events Int) :from quelle)]
   (let [s (if true (+ (prev s 0) (count p)) 1)] (nothing)))
 ```
+
+Trägt ein Gerät den Namen einer Island, ist der Name eine Island des Programms:
+
+```fuga finding=E-NAME-02@2
+(Pen x)
+(defisland x :tick 60 :out [(p (Events Int))] (nothing))
+(let [s (if true (+ (prev s 0) (count (port x p))) 1)] s)
+```

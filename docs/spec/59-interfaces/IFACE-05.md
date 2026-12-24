@@ -64,12 +64,21 @@ Für einen Record ohne `=` ist `(derive Eq Dot)` die erste Instanz und gültig:
 (= (Dot :id 1) (Dot :id 1))
 ```
 
-Wo der Typ keiner ist, steht nicht fest, dass beide für denselben sind:
+Wo der Typ keiner ist, steht nicht fest, dass beide für denselben sind. Die Körper beider prüft der Prüfer trotzdem:
 
-```fuga finding=E-TYP-03@2,E-TYP-03@3
+```fuga finding=E-TYP-03@2,E-TYP-09@2,E-TYP-03@3
 (definterface N [t] (m [(x t)] -> Int))
+(instance N (List) (m [x] (+ 1 true)))
 (instance N (List) (m [x] 1))
-(instance N (List) (m [x] 1))
+1
+```
+
+Ebenso den Körper einer zweiten Instanz:
+
+```fuga finding=E-TYP-14@3,E-TYP-09@3
+(definterface N [t] (m [(x t)] -> Int))
+(instance N Int (m [x] 1))
+(instance N Int (m [x] (+ x true)))
 1
 ```
 

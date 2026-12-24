@@ -1659,10 +1659,15 @@ BARE_TYPES = {}           # name -> function(node, typing) giving the type where
 WRITTEN = []              # functions(type, node, typing) told of each type written with one type or two as arguments (chapters 77, 85)
 
 
+def written_head(node):
+    """The name of a written type, with or without types as arguments."""
+    return text_of(node.items[0]) if is_call(node) else text_of(node)
+
+
 def type_from(node, t, rigid=None):
     """The type written at the place of a type (T3). rigid: the type variables of a defop or an interface by name;
     None where no type variable may stand (TYPE-09)."""
-    if is_name(node) and (any(waits(node.text) for waits in WAITING_TYPES) or node.text in t.facts.notes.get('like-holes', ())):
+    if is_name(node) and any(waits(node.text) for waits in WAITING_TYPES) or written_head(node) in t.facts.notes.get('like-holes', ()):
         return ANY
     if is_name(node) and node.text in KNOWN:
         return Con(node.text)

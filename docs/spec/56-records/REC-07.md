@@ -36,7 +36,7 @@ Steht ein Wert vor dem ersten Feldnamen, gehört er zu keinem Feld; was in ihm o
   d.x)
 ```
 
-Einen Fehler in einem solchen Wert findet er trotzdem ([[FIND-09]]):
+Einen Fehler in einem solchen Wert findet er trotzdem:
 
 ```fuga finding=E-TYP-04@2,E-TYP-09@2
 (defrecord Dot (id Int) (x Float))

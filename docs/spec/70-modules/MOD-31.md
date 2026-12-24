@@ -31,7 +31,7 @@ N36 zu F11, Karte 11 ([[ADR-0073]]).
 1
 ```
 
-Was die Sprache selbst schreibt, behält dabei seinen Typ. Wo das Programm den Namen gebraucht, zeigt erst die Reparatur, was er meint, und es bleibt bei dem einen Befund ([[TYPE-33]]):
+Was die Sprache selbst schreibt, behält dabei seinen Typ. Wo das Programm den Namen gebraucht, zeigt erst die Reparatur, was er meint; der Gebrauch ist wie ein Loch ([[FIND-12]]):
 
 ```fuga finding=E-NAME-02@1
 (defrecord Float (x Int))
@@ -41,6 +41,66 @@ Was die Sprache selbst schreibt, behält dabei seinen Typ. Wo das Programm den N
 ```fuga finding=E-NAME-02@1
 (defrecord List (x Int))
 (= [1] [2])
+```
+
+So ist es auch in einem Programm mit einer Island, mit dem Namen als Kopf eines Typs und in einem Feld des Records selbst, der sich darum nicht enthält ([[TYPE-11]]):
+
+```fuga finding=E-NAME-02@2
+(defisland i :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(defrecord Float (x Int))
+(defop f [(x Float)] -> Float x)
+(f 1.5)
+```
+
+```fuga finding=E-NAME-02@1
+(defrecord List (x Int))
+(defop f [(xs (List Int))] -> Int (count xs))
+(f [1 2])
+```
+
+```fuga finding=E-NAME-02@1
+(defrecord Int (x Int))
+1
+```
+
+Eine Instanz für den Namen kann die für den Typ der Sprache sein oder die für den des Programms, und eine Instanz oder ein `:where` mit einem solchen Interface meint wohl dieses:
+
+```fuga finding=E-NAME-02@2
+(definterface N [t] (m [(x t)] -> Int))
+(defrecord Float (x Int))
+(instance N Float (m [x] 1))
+(m 1.0)
+```
+
+```fuga finding=E-NAME-02@1
+(defenum Seq (Klein) (Gross))
+(derive Ord Seq)
+(< (Klein) (Gross))
+```
+
+```fuga finding=E-NAME-02@1
+(definterface Float [t] (halb [(x t)] -> t))
+(instance Float Int (halb [x] x))
+(defop f [(x t)] -> t :where [(Float t)] (halb x))
+(f 1)
+```
+
+Wo keine Instanz den Typ und das Interface nennt, fehlt sie auch nach der Reparatur ([[IFACE-11]]):
+
+```fuga finding=E-NAME-02@2,E-TYP-12@4
+(definterface N [t] (m [(x t)] -> Int))
+(defrecord Float (x Int))
+(instance N Float (m [x] 1))
+(m 1)
+```
+
+```fuga finding=E-NAME-02@3,E-TYP-12@6
+(definterface N [t] (m [(x t)] -> Int))
+(definterface M [t] (k [(x t)] -> Int))
+(defrecord Float (x Int))
+(instance N Float (m [x] 1))
+(instance M Int (k [x] 1))
+(k 1.0)
 ```
 
 ## Modell
@@ -68,5 +128,5 @@ def taken_from_the_language(facts):
     facts.notes.setdefault('like-holes', set()).update(name.text for name, *_ in type_names_of(facts) if name.text.split('{')[0] in BUILT_IN)
 
 
-AFTER.append(taken_from_the_language)
+AFTER.insert(0, taken_from_the_language)                # before anyone asks for the types
 ```
