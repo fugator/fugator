@@ -434,6 +434,9 @@ def modules_read(text, trees):
 PROGRAMS.append(modules_read)
 
 
+BESIDE = []               # functions(trees) -> the program with a tree read beside it as its last, as the run computes that one (84-own-signs)
+
+
 def read_beside(modules, tree, place):
     """A tree that stands beside the program, as the module reads it in whose text its line lies, and what is forced."""
     m, forced = modules.block[sum(m.line < tree.line for m in modules.block[1:])], []

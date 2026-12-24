@@ -94,11 +94,14 @@ def signs_read(text, trees):
     if tuple(named) == tuple(trees):
         return trees
     named.modules = trees.modules
-    while True:                                           # the type a call gives may tell what the next one means
-        notes = typing(gather(named)).facts.notes
-        if 'own-calls' not in notes:
-            return named
-        named = with_names(named, notes['own-calls'])
+    return signs_called(named)
+
+
+def signs_called(trees):
+    """The program with the calls of its own signs, again while there are any: the type one gives may tell what the next one means."""
+    while (calls := typing(gather(trees)).facts.notes.get('own-calls')) is not None:
+        trees = with_names(trees, calls)
+    return trees
 
 
 def with_names(trees, calls):
@@ -106,11 +109,12 @@ def with_names(trees, calls):
     written = [called(tree, calls) for tree in trees]
     now = dict(pair for k, tree in enumerate(written) for pair in places(tree, (k,)))
     out = Program(placed(tree, (k,)) for k, tree in enumerate(written))
-    out.modules = replace(trees.modules, forced=[(code, now[place], word, m) for code, place, word, m in trees.modules.forced])
+    out.modules = trees.modules and replace(trees.modules, forced=[(code, now[place], word, m) for code, place, word, m in trees.modules.forced])
     return out
 
 
 PROGRAMS.append(signs_read)
+BESIDE.append(signs_called)
 ```
 
 ![[SIGN-05]]

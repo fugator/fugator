@@ -718,8 +718,10 @@ def script_value(islands, line, own):
         if open_ not in own:
             box, _, what = open_.partition(': ')
             not_modelled(box, what)
-    trees = tuple(islands.trees) + (written,)          # the types tell [7], a list, from (list Int), a type (COLL-05)
-    return evaluate(value, defined_env(islands.trees), Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', line.k, ())))
+    trees = Program(tuple(islands.trees) + (written,))          # the types tell [7], a list, from (list Int), a type (COLL-05)
+    for in_run in BESIDE:
+        trees = in_run(trees)
+    return evaluate(trees[-1].items[1], defined_env(islands.trees), Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', line.k, ())))
 
 
 def behind(trees, value):
@@ -741,6 +743,17 @@ Der Prüfer liest einen Wert wie einen Ausdruck des Programms in der Zeile des D
 ```pycon
 >>> island_values('(defop doppelt [(x Float)] -> Float (* 2.0 x))\n(Control c :default 0.0)\n(control c)\n;; @ 1 c (let [h 0.125] (doppelt h))', 'main', 2)
 [0.0, 0.25]
+```
+
+Auch ein eigenes Zeichen rechnet im Wert ([[84-own-signs]]):
+
+```fuga clean value=1.0,5.0
+(defrecord Punkt (x Float))
+(defop + [(p Punkt) (q Punkt)] -> Punkt (Punkt :x (+ p.x q.x)))
+(defop breite [(p Punkt)] -> Float p.x)
+(Control c :default 1.0)
+(control c)
+;; @ 1 c (breite (+ (Punkt :x 2.0) (Punkt :x 3.0)))
 ```
 
 Auch die Zone des Rechners liest ein Wert, wo das Drehbuch sie davor nennt ([[74-time]]), denn dann steht sie darin:
