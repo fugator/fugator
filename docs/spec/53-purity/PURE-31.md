@@ -221,5 +221,5 @@ def in_circle(env):
 def calls_in_circle(calls, env):
     """Those of the instances at these places whose defop or method lies in a circle."""
     circle = in_circle(env)
-    return [place for place in calls if written(place) in circle]
+    return tuple(place for place in calls if written(place) in circle)
 ```
