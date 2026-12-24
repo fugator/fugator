@@ -311,6 +311,26 @@ impl Checker<'_, '_> {
         values.collect()
     }
 
+    /// The types of what may hold a value on the GPU and is compared ([`Typed::compared`]).
+    fn types_compared(&mut self) -> HashMap<usize, Declared> {
+        let args = self.scoped.roles.iter().filter_map(|role| match role {
+            Role::Stateful { of, args, .. } if of.compares_any_value() => Some(args[0]),
+            _ => None,
+        });
+        let args: Vec<usize> = args.collect();
+        let mut types = HashMap::new();
+        for id in args {
+            let of = self.typ(id);
+            let can_be_one = |types: &Types, of| {
+                matches!(types.name(of), Some(Name::Raster(_) | Name::Rigid(_)))
+            };
+            if self.carries(of, can_be_one) {
+                types.extend(self.types.written(of).map(|of| (id, of)));
+            }
+        }
+        types
+    }
+
     /// What stands in a `fill` ([`Typed::filled`]).
     fn filled(&self) -> HashSet<usize> {
         let parts = self.scoped.roles.iter().filter_map(|role| match *role {
@@ -397,6 +417,7 @@ impl Checker<'_, '_> {
                 on_the_gpu: self.values_on_the_gpu(),
                 functions: self.functions_of_controls(),
                 gpu_values: self.gpu_values(),
+                compared: self.types_compared(),
                 filled: self.filled(),
                 outside: self.types_outside(),
             },

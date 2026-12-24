@@ -12,10 +12,6 @@ use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
 
-/// What stands for the name of a branch of an `xfade`: a call site names the branches around it
-/// (RAND-02), but no rule says how it names this one, and the model leaves it out.
-const FADED: &str = "1";
-
 /// The reason to stop where no one sees whether a salt reads the place of a texel (box `salt-reads`).
 const SALT: &str = "salt-reads";
 
@@ -49,11 +45,7 @@ pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
 /// it from outside in, and the number of the call among those of its kind under the innermost of
 /// them. A call in a method of an instance has none, and neither has one of a method (box
 /// `call-sites`).
-fn sites(
-    tree: &Tree<'_>,
-    modules: &Modules,
-    scoped: &Scoped,
-) -> Result<HashMap<usize, String>, &'static str> {
+fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, String> {
     /// What counts together under one name.
     #[derive(PartialEq, Eq, Hash)]
     enum Kind {
@@ -113,14 +105,7 @@ fn sites(
             at[then] = Some(way(Some(here), "then".into()));
             at[otherwise] = Some(way(Some(here), "else".into()));
         }
-        if let Role::Branch {
-            expression,
-            fade: Some(_),
-            ..
-        } = scoped.roles[id]
-        {
-            at[expression] = Some(way(Some(here), FADED.into()));
-        }
+        // A branch of an `xfade` is no part of it (RAND-09).
         if let Role::Branch {
             pattern,
             expression,
@@ -145,14 +130,11 @@ fn sites(
         let mut next = Some(way);
         while let Some(way) = next {
             let (last, name) = &ways[way];
-            if name == FADED {
-                return Err(FAULT);
-            }
             names.push(name.as_ref());
             next = *last;
         }
         names.reverse();
-        Ok((id, format!("{}#{number}", names.join("/"))))
+        (id, format!("{}#{number}", names.join("/")))
     };
     numbered.into_iter().map(text).collect()
 }

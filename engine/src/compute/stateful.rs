@@ -17,7 +17,7 @@ use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Lists, Names, Piece, Raster};
 use crate::effect::SIGNATURES;
 use crate::exact;
-use crate::scope::RASTER_SIGNATURES;
+use crate::scope::{Declared, RASTER_SIGNATURES};
 use crate::stateful::Stateful;
 use crate::time::{self, LONG};
 
@@ -50,7 +50,7 @@ impl Walk<'_, '_, '_> {
         let given = args.iter().map(|&k| self.computed((instance, k)).clone());
         let given: Vec<Column> = given.collect();
         if of.keeps_any_value() {
-            self.can_be_kept(of, &given[0].data, &active)?;
+            self.can_be_kept(of, (instance, args[0]), &given[0].data, &active)?;
         }
         let before = self.cells.values.get(&at).cloned();
         let ran = |lane: usize| before.as_ref().is_some_and(|cell| cell.active[lane]);
@@ -133,19 +133,33 @@ impl Walk<'_, '_, '_> {
     }
 
     /// What a cell keeps for a later tick holds no events (STATE-29); and what is compared then, nothing on the GPU.
-    fn can_be_kept(&self, of: Stateful, data: &Data, active: &[bool]) -> Result<(), &'static str> {
+    fn can_be_kept(
+        &self,
+        of: Stateful,
+        (instance, id): Key,
+        data: &Data,
+        active: &[bool],
+    ) -> Result<(), &'static str> {
         let lanes: Vec<usize> = (0..active.len()).filter(|&lane| active[lane]).collect();
         let types = &self.scoped.types;
-        let is_there = |data: &Data, lanes: &[usize], _: Option<&_>| match data {
+        // A single value on the GPU is known by its type alone.
+        let typed = self.typed.compared.get(&id);
+        let typed = typed.map(|of| self.stands_for(instance, of));
+        let is_there = |data: &Data, lanes: &[usize], of: Option<&Declared>| match data {
             Data::Raster(_) => true,
             Data::Pool(pools) => lanes.iter().any(|&lane| pools.kinds[lane].on_the_gpu),
-            _ => false,
+            _ => matches!(of, Some(Declared::Raster(..))),
         };
         match data {
             Data::Events(_) => Err(SIGNATURES),
             _ if of == Stateful::History => Ok(()),
             Data::Raster(_) => Err(RASTER_SIGNATURES),
-            _ if data.any_within(&lanes, None, types, &is_there) => Err(HOLDS_ONE_ON_THE_GPU),
+            _ if !lanes.is_empty() && matches!(typed, Some(Declared::Raster(..))) => {
+                Err(RASTER_SIGNATURES)
+            }
+            _ if data.any_within(&lanes, typed.as_ref(), types, &is_there) => {
+                Err(HOLDS_ONE_ON_THE_GPU)
+            }
             _ => Ok(()),
         }
     }

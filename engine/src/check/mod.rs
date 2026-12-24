@@ -144,6 +144,9 @@ pub(crate) struct Typed {
     /// The type of each expression whose value lies on the GPU by itself, or does where a variable of a type
     /// stands for such a value (RASTER-33).
     pub(crate) gpu_values: HashMap<usize, Declared>,
+    /// The type of what each `changed?` and each `debounce` compares, by its node, where a value on the GPU can lie
+    /// in it (NR-121). Of a value only a raster and a pool say themselves that they lie there.
+    pub(crate) compared: HashMap<usize, Declared>,
     /// The expressions that compute on the GPU although no body does: what stands in a `fill` (GPU-79).
     pub(crate) filled: HashSet<usize>,
     /// Where the program has a GPU body, the type of each expression that a name reads, and of each

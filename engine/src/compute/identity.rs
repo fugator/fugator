@@ -27,7 +27,7 @@ impl Walk<'_, '_, '_> {
 
     /// The text of the place of this call.
     fn site(&self, id: usize) -> Result<&str, &'static str> {
-        let sites = self.scoped.sites.as_ref().map_err(|&reason| reason)?;
+        let sites = &self.scoped.sites;
         sites.get(&id).map(String::as_str).ok_or(CALL_SITES)
     }
 
