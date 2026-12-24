@@ -186,6 +186,35 @@ fn any_key_of_its_own_will_do() {
     }
 }
 
+/// EACH-16, EACH-18, EACH-21, EACH-24: many elements that go past one another in each tick keep their
+/// state, also where others between them come and go.
+#[test]
+fn many_elements_keep_their_state_in_any_order() {
+    for order in [
+        "(mod (+ i (* 5 t)) 12)",
+        "(mod (+ i t) 12)",
+        "(if odd i (- 11 i))",
+        "(if odd i (mod (* 5 i) 12))",
+        "(if (= (mod i 4) 0) i (if odd i (- 12 i)))",
+    ] {
+        let of = format!("(append [] (for-each [i (range 12)] {order}))");
+        for key in ["x", "(- x)", "(id-of x)", "(B x)"] {
+            for there in ["true", "(< x (+ 6 (mod t 5)))", "(or (< x 6) (= x t))"] {
+                let program = |state: &str| {
+                    let body = format!("(if (< x 6) {state} 0)");
+                    let of = format!("(filter {of} (fn [x] {there}))");
+                    let main = format!("(for-each [x {of} :key {key}] {body})");
+                    format!("(defenum K (A) (B Int))\n{}", around(&main))
+                };
+                same(
+                    &program("(let [n (+ (prev n 0) x)] n)"),
+                    &program("(* x t)"),
+                );
+            }
+        }
+    }
+}
+
 /// EACH-14, EACH-18: an element that comes again begins anew, and what stands beside it goes on.
 #[test]
 fn an_element_that_comes_again_begins_anew() {
@@ -352,6 +381,25 @@ fn elements_rest_with_what_is_around_them() {
                 )),
             );
         }
+    }
+}
+
+/// IF-02, PREV-03: a name in a branch has state only where the branch runs, whatever it stands for: a name
+/// from outside as well as a value of its own.
+#[test]
+fn a_name_in_a_branch_has_the_state_of_its_branch() {
+    for when in [
+        "(= (mod v 3) 0)",
+        "(= (mod x 2) (mod t 2))",
+        "(< x (mod t 4))",
+    ] {
+        let program = |value: &str| {
+            around(&format!(
+                "(for-each [x (range 5)] (let [v (+ x t)] \
+                 (+ (* 100 v) (if {when} (let [n {value}] (prev n -1)) 0))))"
+            ))
+        };
+        same(&program("v"), &program("(+ v 0)"));
     }
 }
 

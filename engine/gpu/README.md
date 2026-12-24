@@ -12,17 +12,17 @@ So far it computes the texels of a `generate` (RASTER-09), also where its delega
 rasters (RASTER-42, RASTER-49), and of an operator, a `defop` and a `select` over rasters
 (RASTER-30, RASTER-31, RASTER-35), with the loops, the lists and the rasters in such a body:
 `fugator::run_on(program, recording, &mut gpu)` runs a program and leaves its rasters to the GPU, and
-with them the body of a `for-each` over a pool on the GPU (GPU-05). All else stays on the CPU, and the
-texels come back to it; a raster that another one is computed from, or that a cell held since the tick
-before, is given to the GPU again, and so is the state of each element of a pool. A `texel`, a `sample`,
-an aggregate or a `readback` outside a delegate the CPU computes, and `:init`, `append` and `filter`.
+with them the body of a `for-each` over a pool on the GPU (GPU-05). All else stays on the CPU: a `texel`, a
+`sample`, an aggregate or a `readback` outside a delegate, and `:init`, `append` and `filter`. What goes up
+and what comes back, the next section says.
 
 ```
 Cargo.toml          wgpu with Vulkan, Direct3D 12 and Metal; no other crate from outside
 src/kernel.rs       a kernel: the steps every lane goes through, each with its type
 src/wgsl.rs         a kernel as WGSL
 src/watch.rs        where the shader looks whether a number that a texel needs is finite
-src/gpu.rs          the devices wgpu finds, and one kernel run on one of them and read back
+src/gpu.rs          the devices wgpu finds, and one kernel run on one of them
+src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
 src/lanes.rs        values of one type, one for each lane
 src/main.rs         the command fugator-gpu
 src/compared.rs     a device that lets the GPU and the CPU compute every raster and compares them
@@ -31,6 +31,7 @@ tests/operators.rs  the same computations on the GPU and on the CPU, compared bi
 tests/rasters.rs    the same for whole programs with rasters
 tests/pools.rs      the same for bodies over the elements of a pool, with their state and with swaps
 tests/command.rs    the command fugator-gpu
+tests/stays.rs      rasters that stay on the GPU over the ticks, and how much goes up and comes back
 tests/lost.rs       a GPU that goes while a program runs
 tests/shared/       the GPUs that the tests ask
 ../deny.toml        the licences a crate may carry (ADR-0083)
@@ -55,10 +56,32 @@ that is computed has a process of its own, which opens the GPU anew.
 Where the GPU goes while it computes, the program ends at that tick with the reason `lost GPU`; the ticks
 before it are treated as at every other reason to stop. It goes after a crash or a restart of its driver,
 and wgpu also gives it up where memory runs out in the middle of a pass or the driver gives an error that
-wgpu does not know, as it can for a shader of the engine that it refuses. Which it was stands only on
+wgpu does not know, as it can for a shader of the engine that it refuses. The same reason stands where
+the GPU is still there but has no memory left for a buffer, also not after the engine has let go of all that
+it does not use. Which it was stands only on
 standard error, after `lost` and the name of the GPU, as far as wgpu says it, often with a message of wgpu
-itself before that. Nothing of a program lies only on the GPU, but whether the engine may open one again by
-itself no rule says yet (#534).
+itself before that. With it go the rasters that lay only there, also those of a cell. Whether the engine may
+open one again by itself, and what holds then of such a cell, no rule says yet (#534).
+
+## What goes up and what comes back
+
+A raster stays on the GPU after its pass, and a later one reads it there, also in a later tick by `prev`: a
+pass copies each raster that it reads from the buffer of the one that gave it, on the card, into the one
+that its shader gets. Up go only the numbers from outside, a `sum` among them, the lists, the elements of a
+pool with their state, and a raster that the CPU has computed, which only a `fill` is: whole, for each pass
+that reads it. Back come the few words that the shader says for all lanes together, what it gives for a
+pool, and a raster once the CPU reads one of its texels (`../README.md`). At 1920 × 1080 a chain of seven
+passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many
+back while each raster came to the CPU. `Gpu::travelled` counts them.
+
+The engine holds a raster by what the device gave for it and never by a place in memory, and as long as one
+holds it, its buffer is given to no other pass. After that the buffer is free, and the next pass that needs
+one of that size takes it, with whatever stands in it: a shader writes every word of what it gives, and gets
+no more of a buffer than that. Where a new buffer has to be made, the oldest free ones go until no more
+bytes are free than in use, and all of them where memory runs out. So a show that changes its sizes does not
+fill the card, but what it needed at one time can stay reserved until it needs something of another size. A
+raster in a cell takes its place on the card until the cell gets another one, and two of them at 3840 × 2160
+take 64 MiB, so memory can run out there earlier than it did.
 
 ## From a delegate to a shader
 
@@ -86,6 +109,10 @@ WGSL chooses with `select`, which computes both branches of an `if`. In the bran
 not take, a number may leave the finite ones without any effect (IF-02), so the shader says of each
 number that rounds whether its texel needs it, and the engine stops for `non-finite` only at one that
 does, as on the CPU. Where the engine stops only with a device, says `../README.md`.
+
+A channel of a colour in a raster has the digits of binary16 (RASTER-50). The shader rounds it in the bits
+of the number: WGSL has a conversion for that, but leaves open to which side it rounds. It lies in the
+buffer as a word all the same, like every number.
 
 A `sample` is written out step by step, as the CPU computes it, and does not use the filter that a
 graphics card has: that mixes with fewer bits (RASTER-49 says binary32), and no two cards alike. Where a

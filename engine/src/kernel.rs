@@ -12,7 +12,10 @@
 //! each texel reads the one at its own place, or one at a place that it computes. It is no part of the
 //! kernel: a kernel that comes again in a later tick, with other values from outside, is the same one.
 
+use std::any::Any;
 use std::collections::BTreeMap;
+use std::fmt;
+use std::rc::Rc;
 
 use crate::Texels;
 use crate::op::Op;
@@ -89,6 +92,9 @@ pub enum Step {
     Hash(usize, usize),
     /// What `hash-float` makes of the `Int` that `hash` gives (RAND-06).
     HashFloat(usize),
+    /// The `Float` of the step rounded to binary16, as a raster holds a channel of a colour (RASTER-50); no
+    /// finite number where it is beyond that.
+    Half(usize),
     /// An `if`: the second step where the first one holds, else the third. The one that is not
     /// taken has no effect on the run (IF-02).
     If(usize, usize, usize),
@@ -162,7 +168,7 @@ impl Step {
             Step::Read(read) => read.at.iter().map(|&(of, _)| (of, None)).collect(),
             Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) | Step::Give(of, ..) => all(of),
             Step::Hash(before, value) => all(&[*before, *value]),
-            Step::HashFloat(of) | Step::While(_, of) => all(&[*of]),
+            Step::HashFloat(of) | Step::Half(of) | Step::While(_, of) => all(&[*of]),
             Step::If(condition, then, otherwise) => vec![
                 (*condition, None),
                 (*then, Some((*condition, true))),
@@ -193,7 +199,10 @@ impl Step {
                 }
             }
             Step::Hash(a, b) | Step::While(a, b) => [a, b].into_iter().for_each(of),
-            Step::HashFloat(step) | Step::State(step, _) | Step::After(step, _) => of(step),
+            Step::HashFloat(step)
+            | Step::Half(step)
+            | Step::State(step, _)
+            | Step::After(step, _) => of(step),
             Step::If(a, b, c) => [a, b, c].into_iter().for_each(of),
             Step::With(step, steps) | Step::Next(step, steps) => {
                 of(step);
@@ -380,6 +389,14 @@ pub struct Raster<'a> {
     pub texels: Slice<'a>,
 }
 
+/// The type of a texel, as a kernel reads and gives one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Int,
+    Float,
+    Bool,
+}
+
 /// The texels of a raster, those of the first row first (RASTER-10).
 #[derive(Clone, Copy, Debug)]
 pub enum Slice<'a> {
@@ -389,6 +406,51 @@ pub enum Slice<'a> {
     Float(&'a [f32]),
     /// Of a `Bool` each.
     Bool(&'a [bool]),
+    /// Those that a device has computed and kept ([`Device::keep`]).
+    There(&'a Rc<dyn There>),
+}
+
+impl Slice<'_> {
+    pub fn kind(&self) -> Kind {
+        match self {
+            Slice::Int(_) => Kind::Int,
+            Slice::Float(_) => Kind::Float,
+            Slice::Bool(_) => Kind::Bool,
+            Slice::There(there) => there.kind(),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        match self {
+            Slice::Int(texels) => texels.len(),
+            Slice::Float(texels) => texels.len(),
+            Slice::Bool(texels) => texels.len(),
+            Slice::There(there) => there.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// Texels that lie where a device computed them, as long as someone has this. Whoever reads them later
+/// has them by this alone, so that no others can be taken for them.
+pub trait There: fmt::Debug {
+    fn kind(&self) -> Kind;
+
+    /// How many they are.
+    fn len(&self) -> usize;
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Brings them to the CPU, or says why the device is gone.
+    fn read(&self) -> Result<Texels, String>;
+
+    /// What the device made, by which it knows them.
+    fn as_any(&self) -> &dyn Any;
 }
 
 /// What a device computes for a raster.
@@ -400,6 +462,34 @@ pub struct Given {
     pub texels: Vec<Texels>,
     /// For each mark that the kernel asks for ([`Kernel::asks`]) whether any texel needs it.
     pub needed: Vec<bool>,
+}
+
+/// The same where the texels may stay on the device.
+#[derive(Clone, Debug)]
+pub struct Kept {
+    /// As [`Given::texels`].
+    pub texels: Vec<Computed>,
+    /// As [`Given::needed`].
+    pub needed: Vec<bool>,
+}
+
+impl From<Given> for Kept {
+    fn from(Given { texels, needed }: Given) -> Kept {
+        let texels = texels.into_iter().map(Computed::Here);
+        Kept {
+            texels: texels.collect(),
+            needed,
+        }
+    }
+}
+
+/// Where texels are that a device has computed.
+#[derive(Clone, Debug)]
+pub enum Computed {
+    /// On the CPU.
+    Here(Texels),
+    /// Where they were computed.
+    There(Rc<dyn There>),
 }
 
 /// Why there are no texels.
@@ -424,4 +514,15 @@ pub trait Device {
         sides: &[u32],
         outside: Outside<'_>,
     ) -> Result<Given, Refusal>;
+
+    /// The same for texels that the CPU may never read. The device can keep them, and then a kernel can
+    /// read them there ([`Slice::There`]); one that keeps nothing gives them at once.
+    fn keep(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Kept, Refusal> {
+        self.texels(kernel, sides, outside).map(Kept::from)
+    }
 }

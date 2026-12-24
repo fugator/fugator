@@ -1,15 +1,21 @@
 //! A GPU whose every raster is compared with the CPU, texel by texel and to the bit.
 
-use fugator::Texels;
-use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
+use std::any::Any;
+use std::rc::Rc;
 
-use crate::gpu::Gpu;
+use fugator::Texels;
+use fugator::kernel::{
+    Computed, Device, Given, Kept, Kernel, Kind, Outside, Raster, Refusal, Slice, There,
+};
+
+use crate::gpu::{Gpu, slice};
 
 /// How many texels the CPU computes at once.
 const AT_ONCE: usize = 1 << 12;
 
 /// Computes every raster on the GPU and step by step on the CPU, and counts what they say. A run
-/// goes on with what the CPU gives, so that no raster is judged by one before it.
+/// goes on with what the CPU gives, so that no raster is judged by one before it. Of one that stays on the
+/// GPU the next kernels read there what lies there, as long as every bit of it is the same.
 ///
 /// Set aside is a texel for which a subnormal number occurs, also between two steps: WGSL lets a GPU
 /// take it as zero, and what that means at a comparison is open (NR-100).
@@ -68,22 +74,26 @@ impl Compared {
             self.gpu.name()
         )
     }
-}
 
-impl Device for Compared {
-    fn texels(
+    /// What the CPU gives for this kernel beside what the GPU has given, and whether every bit is the same.
+    fn judged(
         &mut self,
         kernel: &Kernel,
         sides: &[u32],
         outside: Outside<'_>,
-    ) -> Result<Given, Refusal> {
-        let gpu = self.gpu.texels(kernel, sides, outside);
+        gpu: Result<Given, Refusal>,
+    ) -> Result<(Given, bool), Refusal> {
+        let rasters = each(outside.rasters, |both| slice(&both.cpu));
+        let here = Outside {
+            rasters: &rasters,
+            ..outside
+        };
         match gpu {
             Err(Refusal::TooLarge) => {
                 self.too_large += 1;
-                return gpu;
+                return gpu.map(|gpu| (gpu, false));
             }
-            Err(Refusal::Lost(_)) => return gpu,
+            Err(Refusal::Lost(_)) => return gpu.map(|gpu| (gpu, false)),
             Ok(_) | Err(Refusal::NotFinite(_)) => {}
         }
         self.rasters += 1;
@@ -92,8 +102,9 @@ impl Device for Compared {
         let all = sides.iter().map(|&side| side as usize).product();
         let mut cpu: Option<Given> = None;
         let (mut finite, mut subnormal, mut other) = (true, 0, 0);
+        let mut same = true;
         for first in (0..all).step_by(AT_ONCE) {
-            let traced = kernel.trace(sides, outside, first..all.min(first + AT_ONCE));
+            let traced = kernel.trace(sides, here, first..all.min(first + AT_ONCE));
             finite &= !traced.not_finite.contains(&true);
             let small = traced.subnormal;
             subnormal += small.iter().filter(|&&small| small).count();
@@ -105,6 +116,7 @@ impl Device for Compared {
                     *differs |= cpu != gpu;
                 }
             }
+            same &= !differs.contains(&true);
             let judged = differs.iter().zip(&small);
             other += judged
                 .filter(|&(&differs, &small)| differs && !small)
@@ -138,9 +150,107 @@ impl Device for Compared {
             _ => self.subnormal += subnormal,
         }
         match finite {
-            true => Ok(cpu),
+            true => Ok((cpu, same)),
             false => Err(Refusal::NotFinite(cpu.needed)),
         }
+    }
+}
+
+/// A raster that lies on the GPU and has the same bits on the CPU.
+#[derive(Debug)]
+struct Both {
+    gpu: Rc<dyn There>,
+    cpu: Texels,
+}
+
+impl There for Both {
+    fn kind(&self) -> Kind {
+        self.gpu.kind()
+    }
+
+    fn len(&self) -> usize {
+        self.gpu.len()
+    }
+
+    fn read(&self) -> Result<Texels, String> {
+        Ok(self.cpu.clone())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// These rasters, each as this says of one that lies in both places.
+fn each<'a>(rasters: &[Raster<'a>], of: impl Fn(&'a Both) -> Slice<'a>) -> Vec<Raster<'a>> {
+    let rasters = rasters.iter();
+    let rasters = rasters.map(|&raster| match raster.texels {
+        Slice::There(there) => {
+            let both = there.as_any().downcast_ref();
+            let texels = of(both.expect("only a comparison gives some"));
+            Raster { texels, ..raster }
+        }
+        _ => raster,
+    });
+    rasters.collect()
+}
+
+impl Device for Compared {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        let rasters = each(outside.rasters, |both| Slice::There(&both.gpu));
+        let there = Outside {
+            rasters: &rasters,
+            ..outside
+        };
+        let gpu = self.gpu.texels(kernel, sides, there);
+        let (given, _) = self.judged(kernel, sides, outside, gpu)?;
+        Ok(given)
+    }
+
+    fn keep(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Kept, Refusal> {
+        let rasters = each(outside.rasters, |both| Slice::There(&both.gpu));
+        let there = Outside {
+            rasters: &rasters,
+            ..outside
+        };
+        let kept = self.gpu.keep(kernel, sides, there);
+        let gpu = kept.as_ref().map_err(Clone::clone).and_then(|kept| {
+            let texels = kept.texels.iter().map(|of| match of {
+                Computed::Here(texels) => Ok(texels.clone()),
+                Computed::There(there) => there.read().map_err(Refusal::Lost),
+            });
+            Ok(Given {
+                texels: texels.collect::<Result<_, _>>()?,
+                needed: kept.needed.clone(),
+            })
+        });
+        let (given, same) = self.judged(kernel, sides, outside, gpu)?;
+        let kept = match kept {
+            Ok(kept) if same => kept,
+            _ => return Ok(given.into()),
+        };
+        let both = kept.texels.iter().zip(given.texels);
+        let both = both.map(|(of, cpu)| match of {
+            Computed::Here(_) => Computed::Here(cpu),
+            Computed::There(gpu) => Computed::There(Rc::new(Both {
+                gpu: Rc::clone(gpu),
+                cpu,
+            })),
+        });
+        Ok(Kept {
+            texels: both.collect(),
+            needed: given.needed,
+        })
     }
 }
 

@@ -866,6 +866,8 @@ pub(super) fn aggregate(
     active: &[bool],
     float: bool,
 ) -> Data {
+    // They may be the texels of a raster.
+    let elements = elements.here();
     let lanes = 0..active.len();
     let on = |lane: usize| match active[lane] {
         true => spans[lane],
