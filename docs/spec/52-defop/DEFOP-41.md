@@ -26,7 +26,15 @@ Satz 1 von [[ADR-0147]]. Die Kette ist der Aufruf ihres letzten Glieds ([[DEFOP-
 3
 ```
 
-Passt nicht das Ganze, sondern der Wert vorn oder ein Glied zum nächsten, steht der Befund dort, wo dieser Wert oder dieses Glied steht:
+Ein `(do)` am Ende gibt nur weiter, was vor ihm steht. Der Wert kommt dann vom Glied davor, und dort steht der Befund, wie bei jedem `do` ([[TYPE-28]]):
+
+```fuga finding=E-TYP-09@2
+(if (|> 4.0
+        (sqrt)
+        (do)) 1 2)
+```
+
+Ist im Inneren einer Kette etwas falsch, steht der Befund, wo er in den geschriebenen Aufrufen steht ([[FIND-07]]). Hat der Wert vorn oder ein Glied nicht den Typ, den das nächste dort braucht, ist es die Zeile dieses Werts oder dieses Glieds:
 
 ```fuga finding=E-TYP-09@1
 (|> true
@@ -38,6 +46,13 @@ Passt nicht das Ganze, sondern der Wert vorn oder ein Glied zum nächsten, steht
 (|> 1
     (= 1)
     (* 2))
+```
+
+Fehlt dem Typ dagegen die Instanz, die ein Glied braucht, ist es dessen Aufruf ([[IFACE-22]]):
+
+```fuga finding=E-TYP-12@2
+(|> true
+    (< false))
 ```
 
 Ist die Kette selbst anders geschrieben, als der Satz es zeigt, steht der Befund an ihrem Anfang ([[DEFOP-32]]):

@@ -140,6 +140,14 @@ Ein String ist ein Wert ([[TYPE-19]]). Im GPU-Körper ist er `E-GPU-04`, ob er d
 (generate (rel 1.0) (fn [p] (if (= "a" "a") 1.0 2.0)))
 ```
 
+Er steht an jedem String, nicht noch einmal am Vergleich:
+
+```fuga finding=E-GPU-04@2,E-GPU-04@3 size=2x1
+(generate (rel 1.0) (fn [p] (if (=
+  "a"
+  "b") 1.0 2.0)))
+```
+
 ```fuga finding=E-GPU-04@2 size=2x1
 (let [s "a"]
   (generate (rel 1.0) (fn [p] (if (= s "a") 1.0 2.0))))
