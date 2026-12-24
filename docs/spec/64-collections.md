@@ -1006,7 +1006,8 @@ class Following:
         if not isinstance(node, Seq):
             return self.name(node, names) if node.path in self.meant else UNHEARD if is_blank(node) else PLAIN
         if not is_call(node):
-            return Shape(inside=one_of(self.each(node.items, names, way)))
+            inside = one_of(self.each(node.items, names, way))
+            return UNHEARD if node.open == '(' else Shape(inside=inside)     # a call without a name is like a hole (box values)
         head, args = node.items[0], node.items[1:]
         known = None if head.path in self.meant else head.text
         if known == 'let' and let_parts(node) is not None:

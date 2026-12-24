@@ -581,6 +581,13 @@ Ein Loch ist keine Liste, deren Länge wechselt ([[TYPE-07]]):
 (let [xs _] (generate (rel 1.0) (fn [p] (summe xs))))
 ```
 
+Eine Klammer ohne Namen am Kopf liest der Prüfer nicht (Kasten `values` in [[20-expressions]]); ob aus ihr eine Liste kommt, weiß er nicht. Hier meldet er nur die leere Liste, die im Körper angelegt wird ([[GPU-29]]), und dass eine Liste kein Texel ist:
+
+```fuga finding=E-TYP-09@1,E-GPU-04@2 open=values size=3x1
+(generate (rel 1.0) (fn [p]
+  (fold [] ((if true 1 2)) (fn [a x] x))))
+```
+
 ## Modell
 
 ```python
