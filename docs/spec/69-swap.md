@@ -1137,7 +1137,7 @@ def swap(s, trees, confirm):
         own, given = {there: cell for cell, there in cells_of_b.items() if there}, {}
         for cell, there in more + inputs:
             if there not in own and show_value(state[given.setdefault(there, cell)]) != show_value(state[cell]):
-                asked = asked or f'welcher Wert an {there[1] or "die Zelle"} in Zeile {b.nodes[site(there)].line} übergeht'
+                asked = asked or f'welcher Wert auf die Zelle in Zeile {b.nodes[site(there)].line} übergeht'
         pairs = given | own
         lost = lost or any(is_loss(cell, a, name) for cell in {c for c, there in cells_of_b.items() if not there} - {c for c, there in inputs})
         for there, cell in pairs.items():
