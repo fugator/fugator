@@ -458,11 +458,18 @@ def pure_body(node, side):
 
 
 def port_types(trees):
-    """The type of each output of each island, as its head writes it, and of each output of main, as the typing gives
-    it (PORT-34)."""
-    out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types_of(trees)).items()}
-    out.update({(name, item.items[0].text): text_of(item.items[1]) for name, head in island_heads(trees).items()
-                for item in (head.get(':out').items if head.get(':out') else ())})
+    """The type of each port that an island, main or show sends to, by its sender: each output of an island and each
+    input without :from, as its head writes it, each output of main, as the typing gives it (PORT-34), and each control,
+    as it gives it for the :default."""
+    types = types_of(trees)
+    out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types).items()}
+    for name, head in island_heads(trees).items():
+        out.update({(name, e.name.text): text_of(e.type) for e in entries(head, ':out')})
+        out.update({('show', (name, e.name.text)): text_of(e.type) for e in entries(head, ':in') if e.get(':from') is None})
+    for t in trees:
+        if is_call(t) and t.items[0].text == 'Control':
+            default = option(read_parts(t, 1)[1], ':default')
+            out['show', t.items[1].text] = '?' if default is None else types[default.path]
     return out
 
 
@@ -488,9 +495,8 @@ def swap(s, trees, confirm):
     a, b, heads = side_of(s.islands.trees), side_of(trees), s.islands.heads
     sent_typed(s, trees)
     new = begin(trees, s.islands.kept, DISPLAY.begins(s.done['main']))
-    gone = port_types(s.islands.trees).keys() - port_types(trees).keys()     # a later port or island of that name is another one (SWAP-03)
+    gone = {port for port, typ in port_types(s.islands.trees).items() if not typ.startswith('(Events')} - port_types(trees).keys()
     new.islands.letters = {port: letters for port, letters in s.islands.letters.items() if port not in gone}
-    new.islands.starts = {key: k for key, k in s.islands.starts.items() if key[0] in new.cells}
     new.islands.arrivals, new.islands.saves = s.islands.arrivals, s.islands.saves
     lost = False
     for name, cells in s.cells.items():

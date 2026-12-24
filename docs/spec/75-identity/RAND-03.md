@@ -39,6 +39,16 @@ Ein Swap beginnt keinen Lauf ([[69-swap]]): Der Tick zählt weiter, und `r` beh�
 (let [z 1 r (random)] r)
 ```
 
+Auch in einem anderen Takt zählt eine Island weiter: Im ersten Takt rechnet sie die Ticks 0 und 1, im zweiten 2 und 3.
+
+```fuga clean value=0.0,0.7724543213844299,0.8736114501953125,0.6939045190811157,0.6939045190811157
+(defisland i :tick 60 :out [(o Float :init 0.0)] (send (random 1) -> o))
+(port i o)
+;; === swap 2
+(defisland i :tick 30 :out [(o Float :init 0.0)] (send (random 1) -> o))
+(port i o)
+```
+
 Eine Island, die eine Fassung lang fehlt, beginnt dagegen neu ([[SWAP-03]]), und ihr Tick wieder bei 0:
 
 ```fuga clean value=0.0,0.7724543213844299,1.0,0.0,0.7724543213844299,0.8736114501953125

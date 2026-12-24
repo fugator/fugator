@@ -111,6 +111,16 @@ Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports. Ändert der Swa
 (port a o)
 ```
 
+Ebenso, was `show` von einem Control gesendet hat; das hat den Typ des `:default` ([[SRC-10]]):
+
+```fuga clean open=shapes ticks=4
+(Control c :default 1.0)
+(control c)
+;; === swap 2
+(Control c :default false)
+(if (control c) 1.0 2.0)
+```
+
 Ebenso eine Nachricht an einen Ausgang von `main`, dessen Typ die Typprüfung aus dem gibt, was `main` an ihn sendet ([[PORT-34]]):
 
 ```fuga clean open=shapes ticks=4
