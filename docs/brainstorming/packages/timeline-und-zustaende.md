@@ -592,3 +592,21 @@ Auf Johannes' Wort. Ein Kapitel `94-states` mit den Regeln `STATES-01` ff. aus S
 ## Karten
 
 Die neun Karten kommen eine nach der anderen, in der Reihenfolge von oben. Unter Karte 1 B entfallen 2 und 3. Die Antworten stehen dann als Nachtrag unten und im Text des Pull Requests.
+
+## Nachtrag 1, 24.12.2026, 13:15 Uhr UTC: die Antworten
+
+Johannes hat die neun Karten am 24.12.2026 beantwortet, alle mit A, wie empfohlen. Kein Nachtrag stand im Dokument, als er wählte. Am Dokument ändern die Antworten nichts: Es gelten die Sätze S1 bis S20 und T1 bis T22 in der Fassung unter A.
+
+| Karte | seine Antwort | Uhrzeit (UTC) |
+| --- | --- | --- |
+| 1. Bekommen die Zustände einer Show eine eigene Form? | „A: Ja, eine eigene Form“ | 10:53:03 |
+| 2. Was geschieht bei zwei Befehlen in derselben Nachricht? | „A: Beide, der zweite einen Tick später“ | 10:53:34 |
+| 3. Wie geht es nach der Pause weiter, wo es stand? | „A: Ein eigener Pfeil 'zurück'“ | 10:54:25 |
+| 4. Wer bewegt die Stelle auf der Timeline? | „A: Das Programm“ | 12:09:46 |
+| 5. Wie läuft ein Teil im Kreis, bis Go kommt? | „A: Der Kreis steht auf der Timeline“ | 12:59:18 |
+| 6. Wie lange läuft ein Clip, an dem kein Ende steht? | „A: Bis der nächste ganz da ist“ | 13:05:50 |
+| 7. Wie schreibt man in der Timeline vier Minuten dreißig? | „A: Minuten und Sekunden, 4:30“ | 13:06:33 |
+| 8. Für welchen Weg gilt die Kurve an einem Punkt? | „A: Für den Weg zu diesem Punkt“ | 13:10:33 |
+| 9. Zündet eine Marke, über die man springt? | „A: Nein“ | 13:11:13 |
+
+Die Fragen standen auf den Karten kürzer als oben und ohne Code in den Antworten; vor jeder Karte stand ihr Beispiel. Die Punkte ohne Karte entscheidet erst sein Merge.
