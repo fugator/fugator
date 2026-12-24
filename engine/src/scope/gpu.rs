@@ -182,10 +182,15 @@ impl Scoped {
     /// Whether one stands here in a form that can take what it gives for a list, or holds a form itself.
     pub(crate) fn is_a_module_in_a_form(&self, tree: &Tree<'_>, node: usize) -> bool {
         let around = tree.parent(node).and_then(|form| tree.head(form));
+        self.is_a_nested_module(tree, node) && !matches!(around, Some("do" | "fn" | "prev"))
+            || self.is_a_module_over_a_form(tree, node)
+    }
+
+    /// Whether one that holds a form stands here.
+    pub(crate) fn is_a_module_over_a_form(&self, tree: &Tree<'_>, node: usize) -> bool {
         let mut parts = tree.children(node).iter();
         self.is_a_nested_module(tree, node)
-            && (!matches!(around, Some("do" | "fn" | "prev"))
-                || parts.any(|&part| self.holds_one_like_a_form(tree, part)))
+            && parts.any(|&part| self.holds_one_like_a_form(tree, part))
     }
 
     /// Whether a bracket with a word of Fuga at its head stands in what is written at this node.

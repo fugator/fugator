@@ -59,7 +59,11 @@ impl<'t, 'a> Checker<'t, 'a> {
         let is_misread =
             |&node: &usize| inside[node] && scoped.holds_one_like_a_form(self.tree, node);
         let is_a_module = |node: usize| {
-            inside[node] && !bodies.contains(&node) && scoped.is_a_module_in_a_form(self.tree, node)
+            inside[node]
+                && match bodies.contains(&node) {
+                    true => scoped.is_a_module_over_a_form(self.tree, node),
+                    false => scoped.is_a_module_in_a_form(self.tree, node),
+                }
         };
         if brackets.any(is_misread) || (0..inside.len()).any(is_a_module) {
             self.unstated.get_or_insert(FAULT);

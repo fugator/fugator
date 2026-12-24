@@ -287,6 +287,8 @@ struct Checker<'t, 'a> {
     /// is typed without it, where the engine looks at how the model does it.
     stored: Vec<Type>,
     is_blind: bool,
+    /// Whether a name whose type is known only when its uses have met it says what those are ([`Checker::known_late`]).
+    meets_again: bool,
     /// The nodes of the one declaration that is typed beside the definitions alone ([`sources`]).
     alone: Option<Range<usize>>,
     /// For each expression the kinds of its collection, once the types are known; and before that, once
@@ -314,6 +316,9 @@ struct Checker<'t, 'a> {
     unmet: Unmet,
     /// The names of which a GPU body left open what one of their uses is, when they met it (GPU-79).
     left_open: BTreeSet<usize>,
+    /// Whether a chain hands a name to a form that nobody knows, and nothing fixes the type of that name. The model
+    /// takes one for it all the same, and beside another error it finds something else at the other uses ([`FAULT`]).
+    hands_on_open: bool,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
     place: Option<(&'static str, usize)>,
@@ -386,6 +391,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             sent: HashMap::new(),
             stored: Vec::new(),
             is_blind: false,
+            meets_again: false,
             alone: None,
             kinds: Vec::new(),
             sides_of_pools: None,
@@ -399,6 +405,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             places: Places::default(),
             unmet: Unmet::default(),
             left_open: BTreeSet::new(),
+            hands_on_open: false,
             unstated: scoped.unstated,
             open: scoped.open,
             place: None,
@@ -428,6 +435,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             checker = Checker {
                 is_blind: checker.is_blind,
                 alone: checker.alone,
+                meets_again: checker.meets_again,
                 ..Checker::new(checker.tree, checker.scoped, checker.known, types, starts)
             };
             checker.round();
@@ -435,7 +443,33 @@ impl<'t, 'a> Checker<'t, 'a> {
         if checker.alone.is_none() {
             checker.at_last();
         }
-        checker
+        if checker.meets_again || !checker.has_open_uses() {
+            return checker;
+        }
+        let (tree, scoped, known) = (checker.tree, checker.scoped, checker.known);
+        let second = Checker {
+            is_blind: checker.is_blind,
+            alone: checker.alone,
+            meets_again: true,
+            ..Checker::new(tree, scoped, known, Types::new(), HashMap::new())
+        };
+        let mut second = second.rounds();
+        if second.found != checker.found {
+            second.unstated.get_or_insert(FAULT);
+        }
+        second
+    }
+
+    /// Whether a use of a name in a GPU body stays open though the type of the name is known, in a program in which
+    /// nothing else is wrong. The model leaves it so, for its values say what they are, and finds nothing at it, or
+    /// that nothing fixes a type beside it. A tick here needs the type of each, and gets it by looking at the program
+    /// once more: what is wrong then is what the rules say, and where the model says something else, that is a fault of
+    /// it ([`FAULT`]).
+    fn has_open_uses(&mut self) -> bool {
+        self.found.iter().all(|&(_, code)| code == "E-TYP-01")
+            && self.unstated.is_none()
+            && !self.scoped.findings.iter().any(Finding::is_error)
+            && !self.known_late().is_empty()
     }
 
     /// What is found by the types once no round changes them any more.
@@ -1282,13 +1316,14 @@ impl<'t, 'a> Checker<'t, 'a> {
         // The model says at what a chain hands to such a form that nothing fixes its type, and at what stands in a
         // definition beside the top level (DEFOP-31, FIND-09, FIND-14).
         for (unseen, &of) in under.iter().zip(&free) {
-            let is_handed_on = || self.scoped.handed_on.binary_search(&unseen.leaf).is_ok();
-            if (unseen.is_in_a_definition || is_handed_on())
-                && self
-                    .types
-                    .open(of)
-                    .into_iter()
-                    .any(|v| self.is_wrong_alone(v))
+            let is_handed_on = self.scoped.handed_on.binary_search(&unseen.leaf).is_ok();
+            let open = self.types.open(of);
+            let is_used_elsewhere = self.wanted[unseen.binding]
+                .as_ref()
+                .is_some_and(|uses| !uses.is_empty());
+            self.hands_on_open |= is_handed_on && is_used_elsewhere && !open.is_empty();
+            if (unseen.is_in_a_definition || is_handed_on)
+                && open.into_iter().any(|v| self.is_wrong_alone(v))
             {
                 self.unstated.get_or_insert(FAULT);
             }
@@ -1324,7 +1359,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.still_open(id, of, &left);
             }
         }
-        if self.found.is_empty() && self.scoped.findings.is_empty() {
+        if self.meets_again {
             self.meet_again();
         }
         if self.types.is_large() {
@@ -1470,7 +1505,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 continue;
             }
             let Some(next) = next.or_else(|| self.unmet.open.pop_first()) else {
-                return;
+                break;
             };
             let (found, name) = (self.found.len(), self.names[next]);
             let has_met = self.met[name].is_some() && !self.has_an_open_use(name);
@@ -1480,31 +1515,38 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.unstated.get_or_insert(FAULT);
             }
         }
+        if self.meets_again {
+            self.meet_again();
+        }
     }
 
-    /// A name whose type was open when its uses met it, and is known now, says what those uses are that a GPU body
-    /// left open (GPU-79); one with a hole in its type says nothing of them (TYPE-06). The model leaves them open, and
-    /// finds nothing at what stands on them ([`FAULT`]).
+    /// The names whose type was open when their uses met it, and is known now, where a GPU body left open what one of
+    /// those uses is (GPU-79). One with a hole in its type says nothing of them (TYPE-06).
+    fn known_late(&mut self) -> Vec<usize> {
+        let mut late: Vec<usize> = self.left_open.iter().copied().collect();
+        late.retain(|&name| {
+            let own = self.own[name].expect("its uses have met it");
+            self.has_an_open_use(name) && !self.types.has_hole(own)
+        });
+        late
+    }
+
+    /// Those names meet their uses once more.
     fn meet_again(&mut self) {
-        let mut late = std::mem::take(&mut self.left_open);
+        let sides = self.sides.len();
         while !self.types.is_large() {
-            let before = late.len();
-            late.retain(|&name| {
-                let own = self.own[name].expect("its uses have met it");
-                if !self.has_an_open_use(name) || self.types.has_hole(own) {
-                    return true;
-                }
-                self.meet(name);
-                self.run_waiting();
-                false
-            });
-            if late.len() == before {
+            let late = self.known_late();
+            if late.is_empty() {
                 break;
             }
+            for name in late {
+                self.left_open.remove(&name);
+                self.meet(name);
+                self.run_waiting();
+            }
         }
-        if !self.found.is_empty() {
-            self.unstated.get_or_insert(FAULT);
-        }
+        // Where a value of the GPU and one of the CPU meet only by that, they are in a GPU body.
+        self.sides.truncate(sides);
     }
 
     /// Whether a use of a name that has met it is still open, though the type of the name is known by now: in a GPU
@@ -1540,6 +1582,11 @@ impl<'t, 'a> Checker<'t, 'a> {
         let (mut held, mut dropped) = (Vec::new(), Vec::new());
         let mut all_join = true;
         for (want, node) in uses {
+            if self.is_handed_to_itself(node) {
+                // The model lets go of the whole chain, against DEFOP-31: what else is wrong with the call, it does
+                // not find.
+                self.unstated.get_or_insert(FAULT);
+            }
             let may_be_either = is_one_of_many
                 && self.scoped.is_in_a_written_body(node)
                 && self.types.has_open(own);
@@ -1567,11 +1614,6 @@ impl<'t, 'a> Checker<'t, 'a> {
             self.types.undo(start);
             for &(a, b) in &held {
                 self.types.unify_without_holes(a, b);
-            }
-            if !joins && self.is_handed_to_itself(node) {
-                // The model lets go of the whole chain, against DEFOP-31: what else is wrong with the call, it does
-                // not find.
-                self.unstated.get_or_insert(FAULT);
             }
             if joins && meets {
                 self.sides

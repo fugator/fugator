@@ -548,6 +548,10 @@ impl Role {
                 | Role::Texel { .. }
                 | Role::Draw(_)
                 | Role::Grain { .. }
+                | Role::Miscalled {
+                    gives: Given::Picture,
+                    ..
+                }
                 | Role::Vector { .. }
                 | Role::Prev { delay: Some(_), .. }
         )
