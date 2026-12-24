@@ -260,7 +260,7 @@ def by_itself(nodes, facts):
 def on_own_lines(node, lines):
     line = next(lines)
     if isinstance(node, Atom):
-        return Atom(node.text, line)
+        return type(node)(node.text, line)
     return Seq(node.open, tuple(on_own_lines(item, lines) for item in node.items), line)
 
 
@@ -822,7 +822,7 @@ def script_value(islands, line, own):
     tree, forced = read_beside(islands.trees.modules, behind(islands.trees, line.written), place)
     trees = Program(islands.trees + (placed(tree, place),))
     trees.modules = Modules([], [], forced, [])
-    trees = written_out(said, trees)                     # a chain in a call of an own operator is one only beside the program (DEFOP-31)
+    trees = written_out(said, conds_read(said, trees))   # a cond (36-cond) and a chain (DEFOP-31) in a call of an own operator is one only beside the program
     (facts, findings), value = checked(tuple(trees)), trees[-1].items[1]
     places = environment_places(facts)
     for p in [n.path for n in facts.notes.get('zone-reads', [])]:        # the script says the time zone itself (74-time)
@@ -880,6 +880,15 @@ Eine Kette `|>` steht im Wert für ihren Aufruf ([[DEFOP-31]]), auch als Argumen
 (Control c :default 0.0)
 (control c)
 ;; @ 1 c (doppelt (|> 2.0 (+ 1.0)))
+```
+
+Ebenso steht ein `cond` im Wert für seine Treppe aus `if` ([[COND-01]]), auch in einer Kette:
+
+```fuga clean value=0.0,8.0
+(defop doppelt [(x Float)] -> Float (* 2.0 x))
+(Control c :default 0.0)
+(control c)
+;; @ 1 c (doppelt (|> 1.0 (+ (cond (false 1.0) (true 3.0) :else 2.0))))
 ```
 
 Auch die Zone des Rechners liest ein Wert, wo das Drehbuch sie davor nennt ([[74-time]]), denn dann steht sie darin:
