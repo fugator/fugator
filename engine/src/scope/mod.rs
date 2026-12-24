@@ -13,7 +13,7 @@
 //! - [`defop`]: the signature of a `defop`, its body and its calls (`52-defop`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`collections`]: lists, pools and the operations over collections (`64-collections`);
-//! - [`generic`]: `Some`, `None`, `or-else` and `flatten` (`73-library`);
+//! - [`generic`]: `Some`, `None`, `or-else` and the functions over lists (`73-library`);
 //! - [`raster`]: `rel`, `vox`, `size-of`, `generate` and what reads a raster (`67-rasters`);
 //! - [`texel`]: what a raster and a pool hold (`67-rasters`, `64-collections`);
 //! - [`gpu`]: which bodies are written to compute on the GPU (`66-gpu`);
@@ -447,8 +447,9 @@ pub(crate) enum Given {
         on_the_gpu: bool,
         is_read: bool,
     },
-    /// A list, and nobody knows of what.
+    /// A list or an `Option`, and nobody knows of what.
     List,
+    Option,
     /// Nobody knows.
     Hole,
 }
@@ -506,18 +507,15 @@ impl Role {
 
     /// Whether it is a list, or goes over a collection: none of these is small (INCR-17).
     fn is_over_a_collection(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Role::List(_)
-                | Role::Empty(_)
-                | Role::Operation { .. }
-                | Role::Pool { .. }
-                | Role::ForEach { .. }
-                | Role::Generic {
-                    of: Generic::Flatten,
-                    ..
-                }
-        )
+            | Role::Empty(_)
+            | Role::Operation { .. }
+            | Role::Pool { .. }
+            | Role::ForEach { .. } => true,
+            Role::Generic { of, .. } => of.goes_over_a_collection(),
+            _ => false,
+        }
     }
 }
 
@@ -645,9 +643,13 @@ pub(crate) struct Scoped {
     /// For each node the innermost `every-when` in whose body it stands, also through a `fn`; empty
     /// where the program does not read the time (EVERY-07).
     pub(crate) slower: Vec<Option<usize>>,
+    /// The forms that are not written as their chapters say.
+    pub(crate) broken: HashSet<usize>,
     /// The call sites of `random`, `new-id` and the operators of the program (RAND-02), where it
     /// calls one of the first two; or why it has none.
     pub(crate) sites: Result<HashMap<usize, String>, &'static str>,
+    /// Whether it calls `new-id`, which asks for the elements around it (ID-03).
+    pub(crate) makes_ids: bool,
     /// The size of the device `main` writes to (RASTER-16).
     pub(crate) size: Size,
     /// What each `generate` computes with, behind the names that stand for it.
@@ -1180,7 +1182,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 lerp: 0,
                 maybe_given: Vec::new(),
                 slower: Vec::new(),
+                broken: HashSet::new(),
                 sites: Ok(HashMap::new()),
+                makes_ids: false,
                 defaults: HashSet::new(),
                 size,
                 delegates: HashSet::new(),

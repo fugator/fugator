@@ -37,6 +37,8 @@ pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
     if !scoped.roles.iter().any(placed) {
         return;
     }
+    let is_made = |role: &Role| matches!(role, Role::Make(Maker::NewId));
+    scoped.makes_ids = scoped.roles.iter().any(is_made);
     scoped.sites = sites(tree, modules, scoped);
     without_a_salt(tree, scoped);
     without_a_place(tree, scoped);

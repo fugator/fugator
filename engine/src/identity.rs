@@ -78,10 +78,26 @@ pub struct Id(Arc<Parts>);
 
 #[derive(PartialEq)]
 struct Parts {
-    /// Of a `new-id` the number of the run, its call site and its tick; none of an `id-of` (ID-05).
-    made: Option<(u32, String, u64)>,
+    /// Of a `new-id`; none of an `id-of` (ID-05).
+    made: Option<Made>,
     /// The arguments, each with its type.
     from: Vec<Value>,
+}
+
+/// Where and when a `new-id` made an `Id` (ID-03).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Made {
+    /// The number of the run.
+    pub(crate) run: u32,
+    /// The call site.
+    pub(crate) site: String,
+    /// The number of the tick.
+    pub(crate) tick: u64,
+    /// The elements of the `for-each` around the call, each with its key and its rank among those with the
+    /// same key (EACH-29).
+    pub(crate) elements: Vec<(Value, usize)>,
+    /// What only equal elements have the same of, but for chance.
+    pub(crate) mixed: u64,
 }
 
 /// No number in it is a NaN (NUM-02), so each `Id` is equal to itself.
@@ -89,12 +105,14 @@ impl Eq for Id {}
 
 impl std::hash::Hash for Id {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        std::hash::Hash::hash(&(&self.0.made, self.0.from.len()), state);
+        let made = self.0.made.as_ref();
+        let made = made.map(|of| (of.run, &of.site, of.tick, of.mixed));
+        std::hash::Hash::hash(&(made, self.0.from.len()), state);
     }
 }
 
 impl Id {
-    pub(crate) fn new(made: Option<(u32, String, u64)>, from: Vec<Value>) -> Id {
+    pub(crate) fn new(made: Option<Made>, from: Vec<Value>) -> Id {
         Id(Arc::new(Parts { made, from }))
     }
 }
@@ -237,14 +255,29 @@ mod tests {
     /// ID-03 to ID-05: an `Id` is equal only to one of the same parts of the same types.
     #[test]
     fn an_id_is_what_it_comes_from() {
-        let site = |run, tick| Some((run, "/main#0".to_string(), tick));
+        let made = |run, tick, elements: &[(i32, usize)]| {
+            let elements = elements.iter();
+            Some(Made {
+                run,
+                site: "/main#0".to_string(),
+                tick,
+                elements: elements
+                    .map(|&(key, rank)| (Value::Int(key), rank))
+                    .collect(),
+                mixed: 0,
+            })
+        };
         let ids = [
             Id::new(None, vec![Value::Int(1)]),
             Id::new(None, vec![Value::Float(1.0)]),
             Id::new(None, vec![Value::Int(1), Value::Int(1)]),
-            Id::new(site(0, 0), vec![Value::Int(1)]),
-            Id::new(site(0, 1), vec![Value::Int(1)]),
-            Id::new(site(1, 0), vec![Value::Int(1)]),
+            Id::new(made(0, 0, &[]), vec![Value::Int(1)]),
+            Id::new(made(0, 1, &[]), vec![Value::Int(1)]),
+            Id::new(made(1, 0, &[]), vec![Value::Int(1)]),
+            Id::new(made(0, 0, &[(1, 0)]), vec![Value::Int(1)]),
+            Id::new(made(0, 0, &[(1, 1)]), vec![Value::Int(1)]),
+            Id::new(made(0, 0, &[(2, 0)]), vec![Value::Int(1)]),
+            Id::new(made(0, 0, &[(1, 0), (2, 0)]), vec![Value::Int(1)]),
         ];
         for (k, a) in ids.iter().enumerate() {
             for (l, b) in ids.iter().enumerate() {

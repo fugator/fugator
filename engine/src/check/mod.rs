@@ -11,7 +11,7 @@
 //! - [`function`]: `fn`, definitions and their calls (`50-fn`, `52-defop`);
 //! - [`interface`]: what a type needs: `=`, `<`, an instance (`59-interfaces`);
 //! - [`record`] and [`matching`]: records, enums, `match` and `xfade` (`56-records`, `58-match`,
-//!   `63-transitions`); [`generic`]: `Option`, `or-else` and `flatten` (`73-library`);
+//!   `63-transitions`); [`generic`]: `Option`, `or-else` and the functions over lists (`73-library`);
 //! - [`collections`] and [`each`]: lists, pools, the operations over them and `for-each`
 //!   (`64-collections`, `48-for-each`);
 //! - [`outside`]: ports, effects, Controls and `Stored` (`60-islands`, `61-ports`, `62-effects`,
@@ -870,8 +870,13 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// What a call gives whose arguments do not fit.
     fn of_a_miscalled(&mut self, given: &Given, args: &[usize]) -> Type {
         match given {
-            Given::List if args.iter().any(|&arg| self.types.is_any(self.typ(arg))) => ANY,
+            Given::List | Given::Option
+                if args.iter().any(|&arg| self.types.is_any(self.typ(arg))) =>
+            {
+                ANY
+            }
             Given::List => self.types.list(ANY),
+            Given::Option => self.option(ANY),
             Given::Bool => BOOL,
             Given::Unit => UNIT,
             Given::Hole => ANY,

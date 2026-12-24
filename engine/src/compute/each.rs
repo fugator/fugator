@@ -103,6 +103,28 @@ fn are_apart(around: &[usize], keys: &[ElementKey]) -> bool {
     })
 }
 
+/// The elements in these lanes with these keys, each with its rank among those with the same key (EACH-28).
+fn elements_of(around: &[usize], keys: &[ElementKey]) -> Vec<Element> {
+    let mut ranks: HashMap<(usize, &ElementKey), usize, Quick> = HashMap::default();
+    let apart = are_apart(around, keys);
+    let elements = around.iter().zip(keys).map(|(&around, key)| {
+        let rank = match apart {
+            true => 0,
+            false => {
+                let next = ranks.entry((around, key)).or_default();
+                *next += 1;
+                *next - 1
+            }
+        };
+        Element {
+            around,
+            key: key.clone(),
+            rank,
+        }
+    });
+    elements.collect()
+}
+
 impl<'t> Walk<'t, '_, '_> {
     /// Whether nothing asks for the elements of this `for-each` in a later tick; a swap does.
     fn is_stateless(&self, (instance, id): Key) -> bool {
@@ -291,6 +313,11 @@ impl<'t> Walk<'t, '_, '_> {
         let (_, id) = at;
         let given = std::mem::take(&mut each.given);
         let stateless = self.is_stateless(at);
+        let ranked = !stateless || self.scoped.makes_ids;
+        let elements_there = match ranked {
+            true => elements_of(&each.around, &keys),
+            false => Vec::new(),
+        };
         let lie_there = |pools: &Pools| pools.kinds.iter().any(|kind| kind.on_the_gpu);
         let on_the_device =
             self.turn.by.is_a_device() && each.pools.as_ref().is_some_and(lie_there);
@@ -303,37 +330,18 @@ impl<'t> Walk<'t, '_, '_> {
                 let given = given.into_iter().map(|data| Column::new(data, all.clone()));
                 let callee = self.element_of_each(at, each.around.iter().copied(), true);
                 self.enter(at, callee, given.collect(), &all)?;
+                let inner = self.called[&at];
+                let frame = self.frames.get_mut(&inner).expect("just made");
+                frame.elements = elements_there;
             }
             each.lanes = Some((0..elements).collect());
             return self.with_the_device(at, each);
         }
-        let mut ranks: HashMap<(usize, &ElementKey), usize, Quick> = HashMap::default();
-        let apart = are_apart(&each.around, &keys);
-        let elements: Vec<Element> = each
-            .around
-            .iter()
-            .zip(&keys)
-            .map(|(&around, key)| {
-                let rank = match apart {
-                    true => 0,
-                    false => {
-                        let next = ranks.entry((around, key)).or_default();
-                        *next += 1;
-                        *next - 1
-                    }
-                };
-                Element {
-                    around,
-                    key: key.clone(),
-                    rank,
-                }
-            })
-            .collect();
         let inner = self.cells.instance(at);
         if self.cells.are_untold(inner) {
             return Err(NO_KERNEL);
         }
-        let (lanes, new) = self.cells.elements_of(inner, elements, active);
+        let (lanes, new) = self.cells.elements_of(inner, elements_there, active);
         if on_the_device {
             (each.given, each.device) = (given, Some(OnTheDevice::of(new)));
             each.lanes = Some(lanes);

@@ -5,7 +5,8 @@
 //! - [`literal`]: leaves that are values;
 //! - [`operators`]: calls of the eight operators (`20-expressions`);
 //! - [`library`]: calls of the names of the library over single numbers and `Bool` (`73-library`);
-//! - [`generic`]: `Some`, `None`, `or-else` and `flatten` (`73-library`);
+//! - [`generic`]: `Some`, `None` and `or-else` (`73-library`);
+//! - [`lists`]: the functions over lists that the library gives (`73-library`);
 //! - [`names`]: names, `let` and `do` (`30-names`);
 //! - [`branch`]: `if` (`35-if`);
 //! - [`state`]: `prev` (`40-state`);
@@ -64,6 +65,7 @@ mod instances;
 mod kernel;
 mod library;
 mod lifted;
+mod lists;
 mod literal;
 mod loops;
 mod matching;
@@ -92,7 +94,6 @@ use std::rc::Rc;
 use crate::check::{NON_FINITE, Typed};
 use crate::column::{Column, Data};
 use crate::effect::Goal;
-use crate::library::Generic;
 use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
@@ -421,16 +422,12 @@ impl<'t> Walk<'t, '_, '_> {
     /// Counts the parts of the values that this node has made, or gives the reason to stop at too
     /// many.
     fn weigh(&mut self, (_, id): Key, column: &Column) -> Result<(), &'static str> {
-        if matches!(
-            self.scoped.roles[id],
-            Role::Record { .. }
-                | Role::Case { .. }
-                | Role::Generic {
-                    of: Generic::Some,
-                    ..
-                }
-                | Role::With { .. }
-        ) {
+        let makes_one = match &self.scoped.roles[id] {
+            Role::Record { .. } | Role::Case { .. } | Role::With { .. } => true,
+            Role::Generic { of, .. } => of.gives_an_option(),
+            _ => false,
+        };
+        if makes_one {
             self.parts += column.data.parts();
         }
         let size = column.data.size();
@@ -476,6 +473,7 @@ impl<'t> Walk<'t, '_, '_> {
         match self.loops.get(&at) {
             None => {}
             Some(Loop::Each(_)) => return self.advance_each(at, active),
+            Some(Loop::Asking(_)) => return self.advance_asking(at),
             Some(_) => return self.advance(at),
         }
         let begun = self.begun.get(&at);
@@ -516,6 +514,9 @@ impl<'t> Walk<'t, '_, '_> {
             } => self.begin_call(at, *defop, args, (*branch, *reader), active)?,
             Role::Operation { of, args, options } if of.has_delegate() => {
                 self.begin_loop(at, *of, args, options, active)?
+            }
+            Role::Generic { of, args } if of.has_delegate() => {
+                self.begin_asking(at, args, active)?
             }
             Role::Pool { capacity, init, .. } => self.begin_pool(at, *capacity, *init, active)?,
             Role::ForEach { .. } => self.begin_each(at, active)?,
@@ -595,9 +596,8 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Record { values, .. } => {
                 Task::each(instance, values.iter().map(|&(_, value)| value), active)
             }
-            Role::Case { parts, .. } | Role::Generic { args: parts, .. } => {
-                Task::each(instance, parts.iter().copied(), active)
-            }
+            Role::Case { parts, .. } => Task::each(instance, parts.iter().copied(), active),
+            Role::Generic { args, .. } => self.needs_of_operation(at, args.iter().copied(), active),
             Role::With { record, values, .. } => {
                 let values = values.iter().map(|&(_, value)| value);
                 Task::each(instance, [*record].into_iter().chain(values), active)
@@ -697,7 +697,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Case { of, case, parts } => {
                 self.compute_case(instance, (*of, *case), parts, active)
             }
-            Role::Generic { of, args } => self.compute_generic(instance, *of, args, active)?,
+            Role::Generic { of, args } => self.compute_generic(at, *of, args, active)?,
             Role::With { record, values, .. } => self.compute_with(at, *record, values, active),
             Role::Nothing => self.compute_nothing(active),
             Role::Send { value, goal } => self.compute_send(at, *value, *goal, active)?,

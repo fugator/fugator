@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use super::cells::Key;
 use super::each::Each;
+use super::lists::Asking;
 use super::{Task, Walk, port};
 use crate::arithmetic;
 use crate::check::NON_FINITE;
@@ -64,6 +65,8 @@ pub(super) enum Loop {
         calls: usize,
     },
     Steps(Steps),
+    /// A function of the library that asks another about each element of its lists.
+    Asking(Asking),
     /// A `for-each`.
     Each(Each),
 }
@@ -159,14 +162,14 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    fn ints(&self, at: Key) -> &[i32] {
+    pub(super) fn ints(&self, at: Key) -> &[i32] {
         match &self.computed(at).data {
             Data::Int(values) => values,
             _ => unreachable!("the checker gives an Int"),
         }
     }
 
-    fn functions(&self, at: Key) -> Vec<Function> {
+    pub(super) fn functions(&self, at: Key) -> Vec<Function> {
         match &self.computed(at).data {
             Data::Function(values) => values.clone(),
             _ => unreachable!("the checker gives a function"),
@@ -227,13 +230,17 @@ impl Walk<'_, '_, '_> {
             Some(
                 Loop::Filter { calls: 0, .. }
                 | Loop::Retain { calls: 0, .. }
-                | Loop::Pool { calls: 0, .. },
+                | Loop::Pool { calls: 0, .. }
+                | Loop::Asking(Asking { calls: 0, .. }),
             ) => Vec::new(),
             Some(Loop::Steps(Steps { call: None, .. })) => Vec::new(),
             Some(Loop::Each(_)) => unreachable!("an operation is no for-each"),
             Some(Loop::Steps(steps)) => self.needs_of_the_applied(at, &steps.running),
             Some(
-                Loop::Filter { calls, .. } | Loop::Retain { calls, .. } | Loop::Pool { calls, .. },
+                Loop::Filter { calls, .. }
+                | Loop::Retain { calls, .. }
+                | Loop::Pool { calls, .. }
+                | Loop::Asking(Asking { calls, .. }),
             ) => self.needs_of_the_applied(at, &vec![true; *calls]),
         }
     }

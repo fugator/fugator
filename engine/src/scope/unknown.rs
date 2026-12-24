@@ -18,6 +18,7 @@ impl Walk<'_, '_> {
     /// are read.
     pub(super) fn broken(&mut self, node: usize, code: &str, parts: &[usize], context: Context) {
         self.found(code, self.line(node));
+        self.out.broken.insert(node);
         self.apart(node, parts, context);
     }
 

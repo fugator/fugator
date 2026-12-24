@@ -47,7 +47,7 @@ impl Is {
     const SEQ: Is = Is(2);
     /// Nobody follows it.
     const LOST: Is = Is(4);
-    /// It comes out of what the engine has no form for: there it stops anyway.
+    /// It comes out of a form that nobody knows.
     const UNHEARD: Is = Is(8);
 
     fn holds(self, of: Is) -> bool {
@@ -427,8 +427,10 @@ impl<'c, 'a> Following<'c, 'a> {
                 self.has_a_fault |= given.iter().any(Shape::may_carry);
                 Shape::list(Shape::one_of(given))
             }
-            (Role::Other | Role::Apart(_), _) => Shape::of(Is::UNHEARD),
-            // Another delegate gets elements of the collections beside it.
+            (Role::Other, _) => Shape::of(Is::UNHEARD),
+            (Role::Apart(_), _) if !self.scoped.broken.contains(&node) => Shape::of(Is::UNHEARD),
+            // Another delegate gets elements of the collections beside it, also in a form that is not written as its
+            // chapter says.
             _ => self.elements_given(given, (node, way)),
         }
     }

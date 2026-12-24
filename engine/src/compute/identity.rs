@@ -1,14 +1,16 @@
 //! `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`), lane by lane; and those of them
 //! that give a number, in a kernel.
 
+use std::hash::{DefaultHasher, Hash as _, Hasher};
+
 use super::Walk;
-use super::cells::Key;
+use super::cells::{Element, Key};
 use super::held::Held;
 use super::kernel::{Around, At, Builder, Caller, NO_KERNEL};
 use super::lifted::Texel;
 use crate::Value;
 use crate::column::{Column, Data};
-use crate::identity::{Hash, Id, Maker};
+use crate::identity::{Hash, Id, Made, Maker};
 use crate::kernel::{Scalar, Step};
 use crate::scope::Role;
 
@@ -50,6 +52,42 @@ impl Walk<'_, '_, '_> {
         }
         parts.reverse();
         Ok(parts.concat())
+    }
+
+    /// The elements of the `for-each` around this lane of an instance, the innermost first (ID-03).
+    fn elements_around(&self, mut instance: usize, mut lane: usize) -> Vec<&Element> {
+        let mut elements = Vec::new();
+        loop {
+            let frame = &self.frames[&instance];
+            let held = self.cells.elements.get(&instance);
+            let held = held.and_then(|held| held.get(lane)?.as_ref());
+            elements.extend(held.or_else(|| frame.elements.get(lane)));
+            (instance, lane) = match (frame.call(), frame.around()) {
+                (Some((caller, _)), _) => (caller, lane),
+                (None, Some((around, lanes))) => (*around, lanes[lane]),
+                (None, None) => return elements,
+            };
+        }
+    }
+
+    /// Where and when a `new-id` makes the `Id` of each lane.
+    fn places_of_ids(&self, at: Key, active: &[bool]) -> Result<Vec<Made>, &'static str> {
+        let site = self.call_site(at)?;
+        Ok(each(active, |lane| {
+            let elements = self.elements_around(at.0, lane);
+            let mut mixed = DefaultHasher::new();
+            for of in &elements {
+                (&of.key, of.rank).hash(&mut mixed);
+            }
+            let elements = elements.iter().map(|of| (of.key.value(), of.rank));
+            Made {
+                run: self.turn.run,
+                site: site.clone(),
+                tick: self.turn.since,
+                elements: elements.collect(),
+                mixed: mixed.finish(),
+            }
+        }))
     }
 
     /// What `random` at this call site has mixed before its salts (RAND-04).
@@ -124,9 +162,9 @@ impl Walk<'_, '_, '_> {
                 Data::Float(each(&active, |lane| mixed(before, lane).float()))
             }
             Maker::NewId => {
-                let site = self.call_site(at)?;
-                let made = || Some((self.turn.run, site.clone(), self.turn.since));
-                Data::Id(each(&active, |lane| Id::new(made(), values(lane))))
+                let made = self.places_of_ids(at, &active)?;
+                let id = |lane: usize| Id::new(Some(made[lane].clone()), values(lane));
+                Data::Id(each(&active, id))
             }
             Maker::IdOf => Data::Id(each(&active, |lane| Id::new(None, values(lane)))),
             Maker::Hash => Data::Int(each(&active, |lane| mixed(before, lane).int())),

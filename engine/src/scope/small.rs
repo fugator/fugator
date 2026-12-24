@@ -10,6 +10,7 @@ use super::defop::Defop;
 use super::{GpuBody, Hole, Role, Scoped};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
+use crate::library::Generic;
 use crate::read::{Bracket, Item, Tree};
 use crate::{module, part};
 
@@ -312,13 +313,25 @@ impl<'x, 'a> Small<'x, 'a> {
     /// Whether a node is a list, or goes over a collection or the texels of a raster (INCR-17).
     pub(super) fn is_a_loop(&self, id: usize) -> bool {
         let role = &self.out.roles[id];
+        let is_the_head_of_one = |head: &str| {
+            head == "generate"
+                || is_of_collections(head)
+                || Generic::of(head).is_some_and(Generic::goes_over_a_collection)
+        };
         role.is_over_a_collection()
             || matches!(role, Role::Generate { .. })
             || matches!(role, Role::Miscalled { .. })
-                && self
-                    .tree
-                    .head(id)
-                    .is_some_and(|head| head == "generate" || is_of_collections(head))
+                && self.tree.head(id).is_some_and(is_the_head_of_one)
+    }
+
+    /// Whether this is the call of a form over a collection, which runs a function that it gets (INCR-21): not a
+    /// `for-each`, whose body is none, and not a `generate`.
+    pub(super) fn runs_a_function(&self, id: usize) -> bool {
+        let is_another = matches!(
+            self.out.roles[id],
+            Role::Generate { .. } | Role::ForEach { .. }
+        );
+        self.tree.call_of(id).is_some() && self.is_a_loop(id) && !is_another
     }
 
     /// Whether this loop, or this call of a `defop`, is not small by itself, whatever its arguments are.
@@ -466,8 +479,7 @@ impl<'x, 'a> Small<'x, 'a> {
                         Item::Seq { bracket: Bracket::Round, children } if children[0] == place
                     )
                 });
-                let is_given_to_one = holder
-                    .is_some_and(|holder| matches!(self.out.roles[holder], Role::Operation { .. }));
+                let is_given_to_one = holder.is_some_and(|holder| self.runs_a_function(holder));
                 match (is_the_head, is_given_to_one) {
                     (true, _) => called.push(place),
                     (false, true) => {}

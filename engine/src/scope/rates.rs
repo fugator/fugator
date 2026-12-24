@@ -200,14 +200,14 @@ impl<'x, 'a> Program<'x, 'a> {
     /// The call that runs the function named at this place, and whether the name stands at its head: else a form
     /// over a collection gets it. None where it goes on as a value.
     fn calling(&self, place: usize) -> Option<(usize, bool)> {
-        let (tree, roles) = (self.small.tree, &self.small.out.roles);
-        let holder = tree.parent(place)?;
-        let items = tree.call_of(holder)?;
+        let holder = self.small.tree.parent(place)?;
+        let items = self.small.tree.call_of(holder)?;
         if items[0] == place {
             return Some((holder, true));
         }
-        let is_another = matches!(roles[holder], Role::Generate { .. } | Role::ForEach { .. });
-        (self.small.is_a_loop(holder) && !is_another).then_some((holder, false))
+        self.small
+            .runs_a_function(holder)
+            .then_some((holder, false))
     }
 
     /// Where each function computes: where it is called.

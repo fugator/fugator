@@ -83,6 +83,31 @@ fn new_ids_are_new() {
     }
 }
 
+/// ID-03, EACH-29: each element of a `for-each` makes its own ids, with a key and without one, also where two have the
+/// same key, where one stands in another and where an operator or a function makes them.
+#[test]
+fn each_element_makes_its_own_ids() {
+    let made = [
+        "(for-each [x xs] (new-id))",
+        "(for-each [x xs :key x] (new-id))",
+        "(for-each [x xs :key x] (let [n (+ (prev n 0) 1)] (new-id)))",
+        "(for-each [x xs] (new-id 7))",
+        "(for-each [x xs] (one x))",
+        "(for-each [x xs] (let [f (fn [] (new-id))] (f)))",
+        "(flatten (for-each [y [1 1]] (for-each [x xs :key x] (new-id))))",
+        "(flatten (for-each [y [1 1] :key y] (some xs)))",
+    ];
+    for ids in made {
+        let count = values(&format!(
+            "(defop one [(x Int)] -> Id (new-id))
+             (defop some [(xs (List Int))] -> (List Id) (for-each [x xs] (new-id)))
+             (let [xs [3 1 3] ids {ids}]
+               (= (count ids) (sum (for-each [a ids] (count (filter ids (fn [b] (= a b))))))))"
+        ));
+        assert_eq!(count, vec![Value::Bool(true); TICKS], "{ids}");
+    }
+}
+
 /// RAND-01, RAND-05: a random number and that of a hash lie from 0 to below 1.
 #[test]
 fn random_numbers_stay_in_their_bounds() {

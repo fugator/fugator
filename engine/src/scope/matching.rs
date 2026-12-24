@@ -184,7 +184,8 @@ pub(crate) fn name_of_a_pattern(tree: &Tree<'_>, pattern: usize) -> String {
             [] => text.push('_'),
             [case, parts @ ..] => {
                 text.push('(');
-                text += module::written(tree.leaf(*case).expect("a case"));
+                // One whose head is no name is a wrong pattern (E-MUSTER-01), and no call site is asked for.
+                text += tree.leaf(*case).map_or("_", module::written);
                 around.push(parts);
             }
         }

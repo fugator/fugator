@@ -1,7 +1,7 @@
-//! `Option` with its cases `Some` and `None`, `or-else` and `flatten` (`73-library`): what the library gives
-//! for values of any type.
+//! `Option` with its cases `Some` and `None`, `or-else` and the functions over lists (`73-library`): what the
+//! library gives for values of any type.
 
-use super::types::{ANY, Left, Name, Type};
+use super::types::{ANY, BOOL, INT, Left, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::library::Generic;
@@ -10,8 +10,7 @@ impl Checker<'_, '_> {
     pub(super) fn generic(&mut self, id: usize, of: Generic, args: &[usize]) -> Type {
         match of {
             Generic::Some | Generic::None => self.case_of_an_option(id, of, args),
-            Generic::OrElse => self.or_else(id, args),
-            Generic::Flatten => self.flatten(id, args),
+            _ => self.with_its_signature(id, of, args),
         }
     }
 
@@ -39,13 +38,29 @@ impl Checker<'_, '_> {
         self.option(held)
     }
 
-    /// `(or-else o x)`: an `(Option T)` and a `T` give a `T` (LIB-45).
-    fn or_else(&mut self, id: usize, args: &[usize]) -> Type {
-        let of = self.types.left(self.line(id), Left::Call);
-        let option = self.option(of);
-        let mut known = of;
-        for (want, &arg) in [option, of].into_iter().zip(args) {
-            if !self.expect(want, self.typ(arg), arg, MISFIT) {
+    /// A call with the signature that the library gives this name, whose variable stands for no function
+    /// (E-FUNKTION-03). A function over lists may give anything where nobody knows the type of an argument.
+    fn with_its_signature(&mut self, id: usize, of: Generic, args: &[usize]) -> Type {
+        let each = self.types.left(self.line(id), Left::Call);
+        let list = self.types.list(each);
+        let wants = match of {
+            Generic::Some | Generic::None => unreachable!("a case stands for itself"),
+            Generic::OrElse => vec![self.option(each), each],
+            Generic::First | Generic::Last | Generic::DropLast => vec![list],
+            Generic::RemoveWhere | Generic::Find | Generic::FindLast => {
+                vec![list, self.types.function(&[each], BOOL)]
+            }
+            Generic::UpdateWhere => {
+                let [test, change] = [BOOL, each].map(|of| self.types.function(&[each], of));
+                vec![list, test, change]
+            }
+            Generic::Flatten => vec![self.types.list(list)],
+            Generic::Take | Generic::TakeLast => vec![list, INT],
+        };
+        let mut known = each;
+        for (want, &arg) in wants.into_iter().zip(args) {
+            // An argument that does not fit says nothing of the variable in its type.
+            if !self.expect(want, self.typ(arg), arg, MISFIT) && want != INT {
                 known = ANY;
             }
         }
@@ -53,27 +68,12 @@ impl Checker<'_, '_> {
             of: known,
             node: id,
         });
-        known
-    }
-
-    /// `(flatten xss)`: a list of lists of `T` gives a list of `T` (LIB-49); of a value whose type nobody knows
-    /// it may give anything.
-    fn flatten(&mut self, id: usize, args: &[usize]) -> Type {
-        let of = self.types.left(self.line(id), Left::Call);
-        let lists = self.types.list(of);
-        let lists = self.types.list(lists);
-        let given = self.typ(args[0]);
-        let known = match self.expect(lists, given, args[0], MISFIT) {
-            true => of,
-            false => ANY,
-        };
-        self.soon(Later::NoFunction {
-            of: known,
-            node: id,
-        });
-        match self.types.is_any(given) {
-            true => ANY,
-            false => self.types.list(known),
+        let is_any = |&arg: &usize| self.types.is_any(self.typ(arg));
+        match of {
+            Generic::OrElse => known,
+            _ if args.iter().any(is_any) => ANY,
+            _ if of.gives_an_option() => self.option(known),
+            _ => self.types.list(known),
         }
     }
 }

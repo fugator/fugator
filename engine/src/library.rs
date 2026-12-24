@@ -4,7 +4,7 @@
 //! `vec3`, `ivec2` and `ivec3` build them (LIB-31), and their components are fields (LIB-32). What
 //! the names give over them per component (LIB-33), and over a colour or a list, is still among the
 //! reasons to stop. Beside these it has the names over values of any type of [`Generic`]: an `Option`
-//! (LIB-44) with `or-else`, and `flatten`.
+//! (LIB-44) with `or-else`, and the functions over lists (LIB-46 to LIB-55).
 
 use std::rc::Rc;
 
@@ -182,8 +182,23 @@ pub(crate) enum Generic {
     None,
     /// `(or-else o x)` (LIB-45).
     OrElse,
+    /// `(first xs)` and `(last xs)` (LIB-46).
+    First,
+    Last,
+    /// `(remove-where xs p)` (LIB-47).
+    RemoveWhere,
+    /// `(update-where xs p f)` (LIB-48).
+    UpdateWhere,
     /// `(flatten xss)` (LIB-49).
     Flatten,
+    /// `(take xs n)` and `(take-last xs n)` (LIB-50, LIB-51).
+    Take,
+    TakeLast,
+    /// `(drop-last xs)` (LIB-52, LIB-53).
+    DropLast,
+    /// `(find xs p)` and `(find-last xs p)` (LIB-54, LIB-55).
+    Find,
+    FindLast,
 }
 
 /// The number of the case `Some` of an `Option`, and that of `None`.
@@ -197,7 +212,16 @@ impl Generic {
             "Some" => Generic::Some,
             "None" => Generic::None,
             "or-else" => Generic::OrElse,
+            "first" => Generic::First,
+            "last" => Generic::Last,
+            "remove-where" => Generic::RemoveWhere,
+            "update-where" => Generic::UpdateWhere,
             "flatten" => Generic::Flatten,
+            "take" => Generic::Take,
+            "take-last" => Generic::TakeLast,
+            "drop-last" => Generic::DropLast,
+            "find" => Generic::Find,
+            "find-last" => Generic::FindLast,
             _ => return None,
         })
     }
@@ -207,7 +231,7 @@ impl Generic {
         match self {
             Generic::Some => Some(SOME),
             Generic::None => Some(NONE),
-            Generic::OrElse | Generic::Flatten => None,
+            _ => None,
         }
     }
 
@@ -215,9 +239,50 @@ impl Generic {
     pub(crate) fn takes(self) -> usize {
         match self {
             Generic::None => 0,
-            Generic::Some | Generic::Flatten => 1,
-            Generic::OrElse => 2,
+            Generic::Some
+            | Generic::First
+            | Generic::Last
+            | Generic::Flatten
+            | Generic::DropLast => 1,
+            Generic::OrElse
+            | Generic::RemoveWhere
+            | Generic::Take
+            | Generic::TakeLast
+            | Generic::Find
+            | Generic::FindLast => 2,
+            Generic::UpdateWhere => 3,
         }
+    }
+
+    /// Whether it gives an `Option`: a case that it builds, or an element that may not be there.
+    pub(crate) fn gives_an_option(self) -> bool {
+        matches!(
+            self,
+            Generic::Some
+                | Generic::None
+                | Generic::First
+                | Generic::Last
+                | Generic::Find
+                | Generic::FindLast
+        )
+    }
+
+    /// Whether it gives a list.
+    pub(crate) fn gives_a_list(self) -> bool {
+        !self.gives_an_option() && self != Generic::OrElse
+    }
+
+    /// Whether it goes over a collection (INCR-17): `first` and `last` take one element.
+    pub(crate) fn goes_over_a_collection(self) -> bool {
+        self.gives_a_list() || matches!(self, Generic::Find | Generic::FindLast)
+    }
+
+    /// Whether it calls a function with each element of its list.
+    pub(crate) fn has_delegate(self) -> bool {
+        matches!(
+            self,
+            Generic::RemoveWhere | Generic::UpdateWhere | Generic::Find | Generic::FindLast
+        )
     }
 }
 

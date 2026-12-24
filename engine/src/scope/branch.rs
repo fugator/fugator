@@ -28,6 +28,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let items = &children[1..];
         let &[condition, then, otherwise] = items else {
             self.found("E-FORM-02", self.line(node));
+            self.out.broken.insert(node);
             // What stands behind its condition is a branch all the same.
             let contexts = items.iter().enumerate().map(|(k, &item)| match k {
                 0 => (item, context),
