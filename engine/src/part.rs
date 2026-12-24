@@ -85,9 +85,7 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair" | "get" | "entries"
         | "keys" | "values" | "put" | "remove" | "from-entries" | "group-by" | "sort-by"
         | "sort" | "reverse" | "drop" | "set-at" | "contains?" | "distinct" | "points"
-        | "length-of" | "is-none" | "at" | "at!" | "parse-int" | "parse-float" | "became?" => {
-            LIBRARY
-        }
+        | "length-of" | "is-none" | "at" | "at!" | "became?" => LIBRARY,
         "wall-time" | "format-time" | "parse-time" | "parse-date" | "parse-wall-time"
         | "days-between" | "time-between?" => CALENDAR,
         _ => UNKNOWN,

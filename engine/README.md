@@ -18,10 +18,10 @@ to 30, and its work comes as issues of the kind `engine`.
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
 - of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`) the names
-  over lists, such as `first`, `find` and `take`, `parse-int` and `parse-float`, `sin`, `exp`, `pow` and their
-  like, `step`, noise, `angle-of`, `rotate`, `shift-hue` and the like, poses, `became?` of the operators with
-  state, and `not=` (#326); lists and records under `=`, `<`, `hash` and `lerp` (#610); pairs and maps
-  (#611); `hold-when`, and `prev` with `:reset` (#612);
+  over lists, such as `first`, `find` and `take`, `sin`, `exp`, `pow` and their like, `step`, noise,
+  `angle-of`, `rotate`, `shift-hue` and the like, poses, `became?` of the operators with state, and `not=`
+  (#326); lists and records under `=`, `<`, `hash` and `lerp` (#610); pairs and maps (#611); `hold-when`, and
+  `prev` with `:reset` (#612);
 - drawing and the camera (`77-draw`, `76-camera`; #327);
 - sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);

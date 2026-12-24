@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use super::Walk;
 use crate::column::{Column, Data, Lists};
+use crate::library::{NONE, SOME};
 use crate::module;
 use crate::text::{self, Part, Place, Text};
 
@@ -69,8 +70,27 @@ impl Walk<'_, '_, '_> {
             Text::StartsWith => Data::Bool(each(&active, false, |lane| {
                 Ok(first(lane).starts_with(string(1, lane)))
             })?),
+            Text::ParseInt => {
+                let numbers = each(&active, None, |lane| text::int_in(first(lane)))?;
+                self.options(&numbers, Data::Int)
+            }
+            Text::ParseFloat => {
+                let numbers = each(&active, None, |lane| text::float_in(first(lane)))?;
+                self.options(&numbers, Data::Float)
+            }
         };
         Ok(Column::new(data, active))
+    }
+
+    /// Each number as a `Some`, and a `None` where there is none (LIB-44).
+    fn options<T: Copy + Default>(&self, of: &[Option<T>], data: impl Fn(Vec<T>) -> Data) -> Data {
+        let names = &self.scoped.types[self.scoped.option].names;
+        let cases = of.iter().map(|of| if of.is_some() { SOME } else { NONE });
+        let numbers = of.iter().map(|of| of.unwrap_or_default()).collect();
+        // Of each case that a lane has.
+        let mut payloads = vec![(SOME, vec![data(numbers)]), (NONE, Vec::new())];
+        payloads.retain(|&(case, _)| of.iter().any(|of| of.is_some() == (case == SOME)));
+        Data::of_cases(names, cases.collect(), payloads)
     }
 
     /// The pattern of a `format` with an argument at each of its places (TEXT-12).
