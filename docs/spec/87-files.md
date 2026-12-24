@@ -594,6 +594,8 @@ TYPERS['audio'] = typed_read(sound_where)
 def eval_audio(node, env, run):
     args, options = call_parts(node)
     t = time_read(node, args, options, env, run)
+    if reads_samples(run.island):
+        return SILENT                                                                         # FILE-19
     if t is None or content_of(run.island, args[0].text) is None:
         return Audio()                                                                        # FILE-18, FILE-25
     return Audio((Voice(args[0].text, t, 1.0, node.path),))
