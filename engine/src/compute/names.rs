@@ -70,7 +70,7 @@ impl Walk<'_, '_, '_> {
     pub(super) fn has_name(&self, instance: usize, used: usize, active: &[bool]) -> bool {
         let read = Task {
             at: (instance, self.expression(used)),
-            active: active.to_vec(),
+            active: active.into(),
         };
         let there = self.of_the_owner(read);
         self.has(there.at, &there.active)
@@ -96,12 +96,17 @@ impl Walk<'_, '_, '_> {
         bound: &[usize],
         body: &[usize],
     ) -> Column {
+        self.write_bound(instance, bound);
+        self.value_of_body(instance, body).clone()
+    }
+
+    /// Writes down what the names of these bindings hold once the tick has ended.
+    pub(super) fn write_bound(&mut self, instance: usize, bound: &[usize]) {
         for &expression in bound {
             if let Some(name) = self.scoped.cell_of(expression) {
                 let written = self.computed((instance, expression)).clone();
                 self.written.push(((instance, name), written));
             }
         }
-        self.value_of_body(instance, body).clone()
     }
 }
