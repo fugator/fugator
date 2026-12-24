@@ -504,38 +504,38 @@ impl Scoped {
     }
 
     /// With what this expression ends: that of the body of a `let`, a `do` and a `reset-when`, and behind a call that of
-    /// the operator. What the walk finds on its way it notes.
+    /// the operator. The way ends at a call of an operator whose body it has been in. What the walk finds on a way
+    /// without such a call it notes: there it is the same from wherever it comes.
     fn end_of(&self, tree: &Tree<'_>, node: usize, known: &mut HashMap<usize, End>) -> End {
-        let mut way = Vec::new();
+        let (mut way, mut called) = (Vec::new(), HashSet::new());
         let mut at = node;
-        let end = loop {
+        let (end, is_known) = loop {
             if let Some(&end) = known.get(&at) {
-                break end;
+                break (end, true);
             }
-            // One that comes back to itself ends with a call.
-            known.insert(at, End::Other);
             way.push(at);
-            if self.is_no_known_step(tree, at) {
-                break End::Hole;
-            }
-            let body = match &self.roles[at] {
-                Role::Sequence(_) => break End::Sequence(at),
-                Role::Body { body, .. } | Role::ResetWhen { body, .. } => body,
-                Role::Call { defop, .. } => {
-                    let of = &self.defops[*defop];
-                    match of.method.is_none() && !of.free {
-                        true => &of.body,
-                        false => break End::Other,
-                    }
-                }
-                _ => break End::Other,
+            // A name that two definitions give is like a hole for its type alone (TYPE-33): the call goes on to the first.
+            let called_here = match self.roles[at] {
+                Role::Call { defop, .. } => Some((defop, &self.defops[defop])),
+                _ => None,
+            };
+            let called_here = called_here.filter(|(_, of)| of.method.is_none() && !of.free);
+            let is_met_again = called_here.is_some_and(|(defop, _)| !called.insert(defop));
+            let body = match (&self.roles[at], called_here) {
+                (_, Some((_, of))) if !is_met_again => &of.body,
+                _ if self.is_no_known_step(tree, at) => break (End::Hole, !is_met_again),
+                (Role::Sequence(_), _) => break (End::Sequence(at), true),
+                (Role::Body { body, .. } | Role::ResetWhen { body, .. }, _) => body,
+                _ => break (End::Other, !is_met_again),
             };
             match body.last() {
                 Some(&last) => at = last,
-                None => break End::Other,
+                None => break (End::Other, true),
             }
         };
-        known.extend(way.into_iter().map(|at| (at, end)));
+        if is_known {
+            known.extend(way.into_iter().map(|at| (at, end)));
+        }
         end
     }
 

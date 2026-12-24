@@ -1418,12 +1418,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             .map(|&top| Step::Enter(top, Context::default()))
             .collect();
         self.walk();
+        self.holes_of_the_unmet();
     }
 
     /// What only the whole program shows.
     fn after(mut self) -> Scoped {
         let (tree, modules) = (self.tree, self.modules);
-        self.holes_of_the_unmet();
         let is_hidden = |word: &&str| self.definitions.meanings.contains_key(word);
         self.out.hides = message::WORDS.into_iter().filter(is_hidden).collect();
         self.names_of_definitions();
