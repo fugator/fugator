@@ -729,7 +729,6 @@ def define_methods(trees, env):
 def may_mean(use, method, facts):
     """May the name at this use mean this method? Its type there says of which instance it is; where a type variable or a
     hole stands for the type, it may be any. What the library mixes with has no binding, and computes with those of Lerp."""
-    typing(facts)
     if use.binding is None:
         wanted = [typ for node, interface, typ in facts.notes.get('asks', []) if interface == 'Lerp' and node.path == use.path[:-1]]
         if not wanted or any(resolved(part) == ANY or is_variable(resolved(part)) for typ in wanted for part in parts_of(typ)):
