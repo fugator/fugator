@@ -358,8 +358,7 @@ def part_nodes(part):
 
 def declare_instances(t):
     """The instances by interface and type; a second for the same is E-TYP-14 (IFACE-05), also beside the one the
-    library has. Of Eq, Ord and Hash only derive writes them (IFACE-32). Which one a GPU body takes where a value on the
-    GPU has its own, no decided text says (NR-153)."""
+    library has. Of Eq, Ord and Hash only derive writes them (IFACE-32)."""
     table = t.facts.notes['instance-of'] = {}
     for node in t.facts.notes.get('instance-forms', []):
         iface, typ_node, methods = instance_parts(node)
@@ -376,7 +375,7 @@ def declare_instances(t):
         if typ.name == 'Fn':
             t.report('E-FUNKTION-03', node.line, f'eine Funktion erfüllt kein Interface, auch {iface.text} nicht')    # FN-27
         if shape(typ) == 'GpuValue':
-            leave_open(t.facts, 'NR-153', f'die Instanz ({iface.text} {show_type(typ)}) in Zeile {node.line}')
+            t.report('E-TYP-16', node.line, f'eine Instanz für {show_type(typ)}: es gilt die für {show_type(typ.args[0])}')    # IFACE-38
         key = (iface.text, show_type(typ))
         if key in table or iface.text in HAS and typ != ANY and has(iface.text, typ, node, t):
             t.report('E-TYP-14', node.line, f'({" ".join(key)}) hat schon eine Instanz')
@@ -541,7 +540,7 @@ def where_holds(interface, typ, node, t):
         """None where only the library knows."""
         if whole == ANY or may_give(interface, whole, t.facts):
             return True
-        written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in (whole, Con('GpuValue', (whole,))))     # NR-153
+        written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in (whole, Con('GpuValue', (whole,))))     # reported at itself (IFACE-38)
         return written or interface in HAS and has(interface, whole, node, t)
     t.soon(check, ready)
 
@@ -711,6 +710,8 @@ Eine Methode, die sich selbst aufruft, liegt so tief wie ein `defop`, der es tut
 ![[IFACE-11]]
 
 ![[IFACE-36]]
+
+![[IFACE-38]]
 
 ![[NR-153]]
 

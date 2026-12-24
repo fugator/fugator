@@ -100,6 +100,8 @@ FIELD_TYPES.append(type_of_layer)
 
 ![[DRAW-97]]
 
+![[LAYER-05]]
+
 ![[NR-195]]
 
 ### Die Form
@@ -233,13 +235,17 @@ def slot_value(options, word, args, run, node):
 
 ![[NR-105]]
 
-![[NR-150]]
-
-![[NR-151]]
-
 ![[LAYER-01]]
 
 ![[LAYER-02]]
+
+![[LAYER-03]]
+
+![[NR-150]]
+
+![[LAYER-04]]
+
+![[NR-151]]
 
 ![[NR-152]]
 

@@ -162,13 +162,11 @@ def target_without_size(facts):
 def target_type(typed, value, node, t):
     """The type of what draw and draw-strokes give: of the target from :into (DRAW-91), else a raster from the type of the
     value of :fragment (DRAW-37, DRAW-84, LAYER-01), or with :depth true a record of rasters (DRAW-48). Where :depth is
-    neither true nor false in the text, no sentence says the type (NR-150)."""
+    neither true nor false in the text (LAYER-03), the type is open."""
     options, out = call_parts(node)[1], t.var(node.line, left=WAITS)
     if ':size' in typed:
         by_raster({name: UNIT_TYPE for name in SIZES}, typed[':size'], A_SIZE, node, t, options[':size'])
     unsaid = ':depth' in typed and text_of(options[':depth']) not in ('true', 'false')
-    if unsaid:
-        leave_open(t.facts, 'NR-150', f':depth an {node.items[0].text} in Zeile {node.line} steht erst im Lauf fest')
 
     def from_target():
         whole = seen(typed[':into'], t)

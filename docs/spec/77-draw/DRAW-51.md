@@ -59,7 +59,7 @@ Im Kreis folgt er nicht; dort bleibt es beim Befund für den Kreis ([[CYCLE-01]]
   (draw m :into z :depth true :fragment (fn [f i] (rgb 1.0 0.0 0.0))))
 ```
 
-Auch hinter einem zweiten `let` kennt der Prüfer die Felder des Ziels aus seinem Typ; wo `:depth` erst im Lauf `true` oder `false` wird, hält das Modell an ([[NR-150]]):
+Auch hinter einem zweiten `let` kennt der Prüfer die Felder des Ziels aus seinem Typ; wo hinter `:depth` nicht `true` oder `false` steht, ist das der Fehler ([[LAYER-03]]):
 
 ```fuga finding=E-ZEICHNEN-07@3 size=2x2
 (let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
@@ -67,7 +67,7 @@ Auch hinter einem zweiten `let` kennt der Prüfer die Felder des Ziels aus seine
   (draw m :depth true :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
 ```
 
-```fuga clean open=NR-150 size=2x2
+```fuga finding=E-ZEICHNEN-07@2 size=2x2
 (let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
       z (draw m :depth (< 2.0 1.0) :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]
   (draw m :depth true :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
