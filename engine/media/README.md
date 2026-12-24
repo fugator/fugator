@@ -67,6 +67,8 @@ the one before it stands or it is silent there, and `play` says that once.
   An MP3 without a note on its length is counted through once.
 - **Again.** When the file of a film is replaced, the new one goes on where the old one stands. A folder of
   pictures that changes keeps the pictures that are the same.
+- **At the next start.** Of a picture, a film or a sound no copy is kept, as it is of a `File`: one that cannot be
+  read when the program begins is not there. FILE-47 does not say clearly whether it means these too.
 
 An `Image` keeps its file and what it is on up to four rasters. Of a folder the pictures stay that the program shows
 and those beside them; half a second after no one reads them any more they go. For a film 3 to 12 pictures are ready

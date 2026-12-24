@@ -703,9 +703,19 @@ fn a_log_comes_back_with_another_record() {
         logs(FIELDS, RECORDS, ":time false"),
         logs("(anders Int)", "(Zeile :anders 1)", ":time false"),
     ];
+    // What comes in at the time of a tick, the next one sees (ISLAND-03).
     let is_back = |told: &[Told]| {
-        let is_open = states(told, "p").iter().any(|state| !is_gone(state));
-        is_open && matches!(told.last(), Some(Told::Tick { .. }))
+        let is_open = |of: &Told| {
+            matches!(
+                of,
+                Told::Device {
+                    state: State::Open(_),
+                    ..
+                }
+            )
+        };
+        let open = told.iter().position(is_open);
+        open.is_some_and(|open| told[open..].iter().filter_map(value).count() == 2)
     };
     let told = blocked(&folder, versions.each_ref().map(String::as_str), is_back);
     assert!(matches!(
