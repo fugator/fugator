@@ -291,8 +291,8 @@ def items_type(args, node, t):
     """A list written out: its elements have one type (COLL-05), and a function is no element (FN-27)."""
     items = node.items[1:] if node.open == '(' else node.items
     e = t.var(node.line, left=None if items else 'empty')
-    for a, item in zip(args, items):
-        if t.expect(e, a, item, 'ein Element der Liste'):
+    for a, whole, item in zip(args, as_one(args), items):
+        if t.expect(e, whole, item, 'ein Element der Liste'):
             no_function(a, item, t, 'E-FUNKTION-02', e)
     return list_type(e)
 

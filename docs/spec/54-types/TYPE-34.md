@@ -30,6 +30,43 @@ Das gilt auch für ein Loch in einer Liste oder in einem Fall. Hier ist `x` eine
   (+ "a" (at! x 0)))
 ```
 
+Auch die Elemente einer Liste haben einen Typ ([[COLL-05]]), ebenso die Schlüssel und die Werte einer Map ([[DATA-09]]). Ein Loch, das vor den anderen steht, ändert daran nichts: Der Fehler steht weiter an dem Element, das nicht zu denen vor ihm passt.
+
+```fuga finding=E-TYP-09@2 unfinished=1
+[_ "a"
+ 1]
+```
+
+```fuga finding=E-TYP-09@2 unfinished=1
+(let [xs [(Some _) (Some "a")]
+      n (+ 1 (or-else (at! xs 0) 2))]
+  n)
+```
+
+```fuga finding=E-TYP-09@2 unfinished=1
+(let [m {1 _ 2 0.5}]
+  (+ "a" (or-else (get m 1) "b")))
+```
+
+```fuga finding=E-TYP-09@3 unfinished=1,2
+(let [m {_ 1
+         "a" _
+         2 1}]
+  m)
+```
+
+Eine Funktion ist auch neben einem Loch kein Element ([[FN-27]]); der Fehler steht an ihr und nicht am Loch:
+
+```fuga finding=E-FUNKTION-02@2 unfinished=1
+[_
+ (fn [x] 1)]
+```
+
+```fuga finding=E-FUNKTION-02@2 unfinished=1
+{1 _
+ 2 (fn [x] 1)}
+```
+
 Sagt auch die andere Stelle nichts, bleibt der Typ offen, und das ist kein Fehler ([[TYPE-07]]):
 
 ```fuga clean value=_ unfinished=1,1

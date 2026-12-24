@@ -169,6 +169,12 @@ def completed(typ, other):
     return typ
 
 
+def as_one(types):
+    """These types that must be one, each with what the others say where it has a hole (TYPE-34)."""
+    known = functools.reduce(completed, types, ANY)
+    return [completed(typ, known) for typ in types]
+
+
 def shape(typ):
     """Which raster this type is, one of RASTERS; '' for one value of the CPU, a hole too; None where that is open."""
     typ = resolved(typ)
