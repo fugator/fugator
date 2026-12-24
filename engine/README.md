@@ -222,23 +222,22 @@ between two ticks. `:init`, `append`, `filter` and the aggregates over a pool ar
 Nothing falls back to the CPU in silence (GPU-09). With a device the engine stops where
 without one it computes:
 
-- for `GPU body without a kernel` (#517) at a raster that arises in a GPU body, as in
-  `(texel (generate …) p.px)` or `(sum (+ r 1.0))` in a delegate, where the CPU computes one for each
-  texel; at a list, a raster or a function as the value so far of a loop, and at a time there that the
-  loop replaces; at a list from
-  outside whose elements hold more than numbers, `Bool` and keywords, such as rasters, lists, times or
-  records with a text; at a time that a texel or a round computes; at a list with gaps, which a
-  `filter` leaves, beside another one; at an `xfade` with a `:time` in the body of a `for-each` over a
-  pool, and there at a swap that asks more of a second `for-each` than whether it had elements: where
-  its body has an `if`, to which branches they came, and where the pool goes over to the CPU, which ones
-  they were; where a texel needs a reader of a port with an `:init` that the engine does not know to be
-  the same in all of them, whether it is or not: where it is not, it stops for `NR-74` without a device;
-  and at a reader of a port of which nobody knows the type (#356), also where no texel needs it;
-- for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
-  bodies of calls, so also where a `defop` calls itself, which a delegate reaches only through a name
-  outside it (#449), at more than 32 loops in one another, at values from outside whose types have too
-  many parts, and where a texel makes more than 4 194 304 steps, those of a loop once for each round,
-  as no one can stop a GPU that computes;
+- for `GPU body without a kernel` (#564) at a time that a texel, a round or an element computes, as in
+  `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in
+  the body, since a kernel computes with `Int` and `Float` only; at a list or a function as the value
+  so far of a loop; at two lists with gaps, which a `filter` in the body leaves, beside each other, and
+  at `:wrap` where a later list has gaps; in the body of a `for-each` over a pool at a swap that asks
+  more of a second `for-each` than whether it had elements: where its body has an `if`, to which
+  branches they came, and where the pool goes over to the CPU, which ones they were; where a texel
+  needs a reader of a port with an `:init` that the engine does not know to be the same in all of them,
+  whether it is or not: where it is not, it stops for `NR-74` without a device; and at a reader of a
+  port of which nobody knows the type (#356), also where no texel needs it;
+- for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or bodies
+  of calls, so also where a `defop` calls itself, which a delegate reaches only through a name outside
+  it (#449), at more than 32 loops in one another, where a loop chooses the raster or the time that it
+  keeps among more than 32, at values from outside whose types have too many parts, and where a texel
+  makes more than 4 194 304 steps, those of a loop once for each round, as no one can stop a GPU that
+  computes;
 - for `more steps than the engine counts` where all texels of a tick together can make more than
   68 719 476 736 of these steps. That is more than a tick has on the CPU, which therefore stops at
   programs that a device computes, also for `more elements than the engine counts`; what compares them

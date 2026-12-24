@@ -44,10 +44,9 @@ use crate::read::Item;
 use crate::reading::{Filter, Reading};
 use crate::scope::{Declared, Role, Target};
 
-/// The reason to stop at an expression in a GPU body that has no kernel yet: a raster that arises
-/// there; anything but numbers, `Bool`, keywords and what is made of them as the value so far of a loop,
-/// as in the elements of a list from outside, or as a time that a texel or a round computes; a list
-/// with gaps beside another one.
+/// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a
+/// round or an element computes; a list or a function as the value so far of a loop; two lists with
+/// gaps beside each other; and what a swap asks of a second `for-each` in the body.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// Stops at an operator or a call over a raster: what it gives arises in the GPU body.
@@ -176,9 +175,12 @@ pub(super) struct Body {
 #[derive(Clone, Copy)]
 pub(super) struct Branch {
     pub(super) branch: usize,
-    /// The step that says whether the pattern fits, none where it always does.
+    /// The step that says whether the pattern fits, none where it always does. With a weight, whether
+    /// the branch runs, which several can.
     pub(super) fits: Option<usize>,
-    expression: usize,
+    pub(super) expression: usize,
+    /// The step of its weight, in an `xfade` with a `:time`.
+    pub(super) weight: Option<usize>,
 }
 
 impl Body {
@@ -214,6 +216,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     /// What a name from outside gives: by the instance, the expression, the lane and the path to
     /// the field that is read.
     names: BTreeMap<(usize, usize, usize, &'t str), Held>,
+    /// The images of the fields that are read of others, by the number of that one and the path.
+    pub(super) fields: BTreeMap<(usize, String), usize>,
     pub(super) needs: Vec<Task>,
     /// The readers of ports that have no value.
     pub(super) readers: Vec<Reader>,
@@ -350,6 +354,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             rasters: Vec::new(),
             images: Vec::new(),
             names: BTreeMap::new(),
+            fields: BTreeMap::new(),
             needs: Vec::new(),
             readers: Vec::new(),
             parts: 0,
@@ -655,7 +660,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// The branches of a `match` over this value that a texel can take, in their order, and what the
     /// names in their patterns catch (MATCH-02, MATCH-03); none while a pattern asks for a value that
     /// is not computed yet.
-    fn branches(
+    pub(super) fn branches(
         &mut self,
         body: usize,
         value: &Held,
@@ -707,6 +712,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 branch,
                 fits,
                 expression,
+                weight: None,
             });
             if fits.is_none() {
                 break;
@@ -812,9 +818,15 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::With { record, values, .. } => {
                 here(&[&[*record], &values_of(values)[..]].concat())
             }
-            Role::Match { value, .. } | Role::Fade { value, .. } => {
+            role @ (Role::Match { value, .. } | Role::Fade { value, .. }) => {
                 match self.bodies[body].branches.get(&node) {
-                    None => here(&[*value]),
+                    None => {
+                        let time = match role {
+                            Role::Fade { time, .. } => *time,
+                            _ => None,
+                        };
+                        here(&[*value].into_iter().chain(time).collect::<Vec<_>>())
+                    }
                     Some(branches) => {
                         let expressions = branches.iter().map(|branch| branch.expression);
                         here(&expressions.collect::<Vec<_>>())
@@ -828,7 +840,18 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 here(&args.iter().copied().chain(options).collect::<Vec<_>>())
             }
             Role::ForEach { pairs, .. } => {
-                here(&pairs.iter().map(|&(_, list)| list).collect::<Vec<_>>())
+                let lists: Vec<usize> = pairs.iter().map(|&(_, list)| list).collect();
+                let held = lists.iter().map(|k| self.bodies[body].held.get(k));
+                let gaps: Vec<bool> = held.map(|of| of.is_some_and(Held::has_gaps)).collect();
+                match gaps.contains(&true) {
+                    // It does not come to all elements of the others.
+                    true => {
+                        let others = lists.iter().zip(gaps).filter(|&(_, gaps)| !gaps);
+                        let others: Vec<usize> = others.map(|(&k, _)| k).collect();
+                        [here(&lists), handed_on(&others)].concat()
+                    }
+                    false => here(&lists),
+                }
             }
             Role::SizeOf(of) | Role::Rel(of) => here(&[*of]),
             Role::Sides(sides) => here(sides),
@@ -948,8 +971,24 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let condition = self.number(&condition)?;
                 self.either(condition, &then, &otherwise)?
             }
-            // The weights that it keeps no kernel knows yet.
-            Role::Fade { time: Some(_), .. } => return Err(NO_KERNEL),
+            Role::Fade {
+                value,
+                time: Some(time),
+                branches,
+                ..
+            } => {
+                let Some(taken) = self.bodies[body].branches.get(&node).cloned() else {
+                    let given = [value, time].map(|&k| self.given((body, k)));
+                    let Some(taken) = self.fades(at, [&given[0], &given[1]], branches)? else {
+                        return Ok(Some(What::Unknown.into()));
+                    };
+                    self.bodies[body].branches.insert(node, taken);
+                    return Ok(None);
+                };
+                let mean = self.mean_of_the_branches(at, &taken)?;
+                let also = self.steps_of(body, &[*value, *time]);
+                self.with(mean, also)?
+            }
             // Without a `:time` an `xfade` gives the value of one branch (FADE-06, FADE-17).
             Role::Match { value, branches }
             | Role::Fade {
@@ -1036,10 +1075,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.looped(at, held)?
             }
             Role::ForEach { pairs, wrap, .. } => {
-                let lists = pairs.iter().map(|&(_, list)| self.given((body, list)));
-                let lists: Vec<Held> = lists.collect();
+                let nodes: Vec<usize> = pairs.iter().map(|&(_, list)| list).collect();
+                let lists: Vec<Held> = nodes.iter().map(|&k| self.given((body, k))).collect();
                 let held = self.each_of(at, &lists, *wrap)?;
-                self.with(held, lists.iter().filter_map(|list| list.step))?
+                let also = self.steps_of(body, &nodes);
+                self.with(held, also)?
             }
             Role::Make(maker) => {
                 let args = walk.arguments(node).iter();
@@ -1087,7 +1127,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         return self.called(at, callee, function.step, walk.arguments(node));
                     }
                     What::Unknown => function,
-                    _ => unreachable!("the checker calls only functions"),
+                    _ => return Err(NO_KERNEL),
                 }
             }
             Role::Call {

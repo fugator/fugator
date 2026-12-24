@@ -77,6 +77,24 @@ const OF_FLOATS: &[&str] = &[
        ((Calm) (float (ticks 9))) ((Up y) (summed y)) ((Turn k d) d.x))",
     "(match (if (< x h) (Calm) (Up x))
        ((Calm) (every 2 (if (entered?) 0.25 h))) ((Up y) (if (entered?) h y)) ((Turn k d) d.x))",
+    // The weights of an `xfade` with a `:time`: of each element its own, also in an `every-when`, whose
+    // runs are the ticks there, and gone after a `reset-when`.
+    "(xfade (if (< x h) (Calm) (Up x)) :time 0.06
+       ((Calm) (float (ticks 9))) ((Up y) (if (entered?) 1.0 (+ y (prev y 0.0)))) ((Turn k d) d.x))",
+    "(xfade (if (= (mod (+ t i) 3) 0) (Calm) (if (< x h) (Up x) (Turn i (Dot :x h :n t :up true))))
+       :time (* 0.05 x) :inactive :reset
+       ((Turn k d) (if (entered?) d.x (float k))) ((Calm) (summed 0.5)) ((Up y) y))",
+    "(xfade (if (= (mod (+ t i) 3) 0) (Calm) (if (< x h) (Up x) (Turn i (Dot :x h :n t :up true))))
+       :time 0.05 ((Up y) y) (_ h))",
+    "(xfade (if (< x h) (Bare) (With (if (< (mod t 5) i) (Calm) (Up x)))) :time 0.1
+       ((With (Up y)) y) ((With (Calm)) h) (_ 2.0))",
+    "(let [v (xfade (if (< (mod t 5) i) (Rest) (Go x)) :time 0.1
+              ((Rest) (vec2 x h)) ((Go y) (vec2 y 1.0)))]
+       (- v.x v.y))",
+    "(if (< (mod t 4) 2) (xfade (if (< x h) (Rest) (Go h)) :time 0.1 ((Rest) 1.0) ((Go y) y)) x)",
+    "(reset-when (= (mod t 4) i) (xfade (if (< (mod t 5) i) (Rest) (Go x)) :time 0.1 ((Rest) h) ((Go y) y)))",
+    "(every-when (= (mod (+ t i) 2) 0)
+       (xfade (if (< (mod t 5) i) (Rest) (Go x)) :time 0.1 ((Rest) h) ((Go y) y)))",
 ];
 
 /// Bodies of a `for-each` over `dots`, whose element is `d`.
@@ -180,6 +198,19 @@ const SWAPPED: &[[&str; 2]] = &[
         "(let [n (+ (prev n 0) i)] (one (for-each [k (range 2)] (+ n k))))",
         "(let [n (+ (prev n 7) i)] n)",
     ],
+    // The weights go on, also where no one reads what they give, or are gone with their `:time`.
+    [
+        "(xfade (if (< (mod t 3) i) (Rest) (Go x)) :time 0.1 ((Rest) h) ((Go y) y))",
+        "(xfade (if (< (mod t 3) i) (Rest) (Go x)) :time 0.2 ((Go y) (* 2.0 y)) ((Rest) 1.0))",
+    ],
+    [
+        "(let [m (xfade (if (< (mod t 3) i) (Rest) (Go x)) :time 0.1 ((Rest) h) ((Go y) y))] h)",
+        "(let [m (xfade (if (< (mod t 3) i) (Rest) (Go x)) :time 0.1 ((Rest) h) ((Go y) y))] m)",
+    ],
+    [
+        "(xfade (if (< (mod t 3) i) (Rest) (Go x)) :time 0.1 ((Rest) h) ((Go y) y))",
+        "(xfade (if (< (mod t 3) i) (Rest) (Go x)) ((Rest) h) ((Go y) y))",
+    ],
 ];
 
 /// Programs in whose third tick such a changed body takes over, and two ticks later the one before it
@@ -220,6 +251,7 @@ const PORTS: &str =
     (send (/ 1.0 (float u)) -> o)))
 (Control c :default 0.5)
 (Trigger go)
+(defenum Step (Rest) (Go Float))
 (defop heard [(x Float)] -> Float (+ (* x (port i o)) (control c)))
 (defop float-of [(x Float)] -> Float x)
 (defop int-of [(n Int)] -> Int n)
@@ -248,6 +280,11 @@ const HEARD: &[&str] = &[
     "(prev (int-of (port i late)) i)",
     "(fold x (range 3) (fn [a k] (float-of (+ a (* (control c) (float k))))))",
     "(int-of (port i late :init (if (< 1 2) (port i late) 5)))",
+    // How long the ticks of an `every-when` are where a `reset-when` takes away what has passed.
+    "(reset-when (= (mod t 5) i) (every-when (= (mod (+ t i) 2) 0) (every-when (= (mod t 3) 0)
+       (xfade (if (< (mod t 4) i) (Rest) (Go x)) :time 0.2 ((Rest) (float-of (port i o))) ((Go y) y)))))",
+    "(every-when (= (mod (+ t i) 2) 0) (reset-when (= (mod t 5) i) (every-when (= (mod t 3) 0)
+       (xfade (if (< (mod t 4) i) (Rest) (Go x)) :time 0.2 ((Rest) (float-of (port i o))) ((Go y) y)))))",
 ];
 
 /// Every program whose elements read that. Each has a script.
