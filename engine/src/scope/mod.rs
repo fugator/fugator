@@ -49,6 +49,7 @@ mod each;
 mod eager;
 mod effect;
 mod events;
+mod file;
 mod function;
 mod gpu;
 mod identity;
@@ -85,6 +86,7 @@ use crate::hints;
 use crate::identity::Maker;
 use crate::leaf::{self, Initial, Kind};
 use crate::library::Vector;
+use crate::medium::Look;
 use crate::message;
 use crate::module::{self, Modules};
 use crate::op::Op;
@@ -100,7 +102,7 @@ use purity::Site;
 
 pub(crate) use collections::{Kinds, kinds};
 pub(crate) use defop::{Declared, Defop, Fit};
-pub(crate) use device::Status;
+pub(crate) use device::{SOUND_TYPES, Status};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use interface::{Common, Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
@@ -308,6 +310,23 @@ pub(crate) enum Role {
     /// `(ok? g)`, `(ready? g)` or `(age g)`: this one of [`Sources::devices`](crate::source::Sources), none
     /// where the program has no such device.
     Status { of: Option<usize>, status: Status },
+    /// A read of a source from a file (FILE-76): which device it is, none where no source of the name gives that;
+    /// the arguments behind its name, and what stands behind `:on` and `:else`. What a `File` gives is a
+    /// [`Role::Read`].
+    Look {
+        look: Look,
+        of: Option<usize>,
+        args: Vec<usize>,
+        on: Option<usize>,
+        otherwise: Option<usize>,
+    },
+    /// `(silence)` (FILE-21).
+    Silence,
+    /// `(WriteText name text)` or `(WriteImage name picture)` (FILE-88) with its arguments.
+    ToWrite {
+        is_a_picture: bool,
+        args: Vec<usize>,
+    },
     /// `now`, `tick-dt` or `tick-rate` (TIME-03, TIME-04, ISLAND-30), also at the head of a field
     /// path.
     Moment(Moment),
@@ -504,6 +523,8 @@ impl Role {
                 of: Operation::Retain,
                 ..
             } => 1,
+            // The time since the last event (FILE-17).
+            Role::Look { on: Some(_), .. } => 1,
             _ => 0,
         }
     }
@@ -1064,6 +1085,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             "control" => self.control_form(node, children, context),
             "fired?" => self.fired_form(node, children),
             "ok?" | "ready?" | "age" => self.status_form(node, head, children),
+            "texture" | "audio" | "ended?" | "duration" | "count" | "file"
+                if self.look_form(node, head, children, context).is_some() => {}
+            "silence" => self.silence_form(node, children, context),
+            "WriteText" | "WriteImage" => self.file_to_write(node, children, context),
             "stored" => self.stored_call(node, children),
             "Save" => self.save_call(node, children, context),
             // They are declarations on the top level alone.

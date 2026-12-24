@@ -10,7 +10,8 @@
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
 //! `send`, `output`, `(nothing)`, `when`, `defisland`, `port`, Controls, triggers and the devices
-//! `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the
+//! `Pen`, `OscIn`, `DmxOut` and `AudioOut` with `ok?`, `ready?` and `age`, the pictures, films, sounds and files that
+//! a program reads and writes, `Stored` and `Save`, the
 //! names of time, ids, `hash` and `random`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
 //! `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s
 //! that get one, vectors, and own signs.
@@ -28,8 +29,6 @@ pub(crate) const HOLES: &str = "holes";
 pub(crate) const REWRITES: &str = "rewrites";
 /// A device whose kind the engine lacks, and what the library brings for the messages of one (`86-devices`).
 pub(crate) const DEVICES: &str = "device";
-/// A source from a file, or a file that a program writes (`87-files`).
-pub(crate) const FILES: &str = "file";
 /// A time of day, a day or the wall clock (`74-time`, from TIME-21 on).
 pub(crate) const CALENDAR: &str = "time of day";
 /// A name that a vector of two gives to a part of a pair (DATA-04).
@@ -52,9 +51,8 @@ pub(crate) const FAULT: &str = "fault of the model";
 /// The part that a declaration with this head needs and the engine lacks.
 pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
     Some(match head {
-        "Serial" | "AudioIn" | "MidiIn" | "Gpio" | "Keyboard" | "Touch" | "Camera" | "AudioOut"
-        | "OscOut" | "MidiOut" => DEVICES,
-        "Image" | "Images" | "Video" | "Sound" | "File" | "CsvLog" | "Folder" => FILES,
+        "Serial" | "AudioIn" | "MidiIn" | "Gpio" | "Keyboard" | "Touch" | "Camera" | "OscOut"
+        | "MidiOut" => DEVICES,
         _ => return None,
     })
 }
@@ -66,8 +64,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "anim" | "anim-at" | "fit-anim" | "fade" => "anim",
         "camera" | "project" => "camera",
         "osc" | "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
-        "texture" | "audio" | "duration" | "ended?" | "silence" | "file" | "WriteText"
-        | "WriteImage" => FILES,
         "curve" | "over" | "mesh" | "draw" | "draw-strokes" | "fit-curve" => "draw",
         "hold-when" => REWRITES,
         "wall-clock" | "Monday" | "Tuesday" | "Wednesday" | "Thursday" | "Friday" | "Saturday"

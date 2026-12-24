@@ -202,6 +202,7 @@ impl Checker<'_, '_> {
         self.without_a_binder();
         self.what_stands();
         self.no_function_is_sent();
+        self.sounds();
     }
 
     fn what_counts(&self) -> Counts {

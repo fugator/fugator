@@ -25,7 +25,7 @@ use crate::identity::Id;
 use crate::kernel::Slice;
 use crate::library::Vector;
 use crate::scope::{Declared, Defined, Parts};
-use crate::{Texels, Value};
+use crate::{Texels, Value, Voice, carried};
 
 /// What [`Data::any_within`] asks of values, of their lanes and of their type, as far as that is known.
 type Holds<'f> = dyn Fn(&Data, &[usize], Option<&Declared>) -> bool + 'f;
@@ -60,6 +60,10 @@ pub(crate) enum Data {
     Size(Vec<Extent>),
     TexelPlace(Vec<TexelPlace>),
     Raster(Vec<Raster>),
+    /// Sound that is played as a whole (FILE-19).
+    Audio(Vec<Rc<[Voice]>>),
+    /// What a `Folder` takes (FILE-88): the name of a file and what is to stand in it.
+    ToWrite(Vec<Rc<(String, Value)>>),
 }
 
 /// The names that the values of a record or an enum are shown with: its own, and those of its
@@ -329,6 +333,8 @@ impl Data {
             Data::Size(v) => v.len(),
             Data::TexelPlace(v) => v.len(),
             Data::Raster(v) => v.len(),
+            Data::Audio(v) => v.len(),
+            Data::ToWrite(v) => v.len(),
         }
     }
 
@@ -455,6 +461,8 @@ impl Data {
             Data::Size(v) => Data::Size(pick(v, lanes)),
             Data::TexelPlace(v) => Data::TexelPlace(pick(v, lanes)),
             Data::Raster(v) => Data::Raster(pick(v, lanes)),
+            Data::Audio(v) => Data::Audio(pick(v, lanes)),
+            Data::ToWrite(v) => Data::ToWrite(pick(v, lanes)),
         }
     }
 
@@ -493,6 +501,8 @@ impl Data {
             Data::Size(v) => grow(v, lanes),
             Data::TexelPlace(v) => grow(v, lanes),
             Data::Raster(v) => grow(v, lanes),
+            Data::Audio(v) => grow(v, lanes),
+            Data::ToWrite(v) => grow(v, lanes),
         }
     }
 
@@ -528,6 +538,8 @@ impl Data {
             Some(Data::Size(_)) => of!(Size),
             Some(Data::TexelPlace(_)) => of!(TexelPlace),
             Some(Data::Raster(_)) => of!(Raster),
+            Some(Data::Audio(_)) => of!(Audio),
+            Some(Data::ToWrite(_)) => of!(ToWrite),
             Some(Data::Record(first)) => Data::joined_records(&first.names, pieces),
             Some(Data::Case(first)) => Data::joined_cases(&first.names, pieces),
             Some(Data::List(_)) => {
@@ -683,6 +695,19 @@ impl Data {
                 v.values.spans.iter().zip(&v.spans).map(size).collect()
             }
             Data::Raster(v) => v.iter().map(|raster| 1 + raster.texels().len()).collect(),
+            Data::Audio(v) => v.iter().map(|voices| 1 + voices.len()).collect(),
+            Data::ToWrite(v) => {
+                let size = |(name, content): &(String, Value)| {
+                    let texels = match content {
+                        Value::Raster { size, .. } => {
+                            size.iter().map(|&side| side as usize).product()
+                        }
+                        content => carried::size(content),
+                    };
+                    1 + name.len() + texels
+                };
+                v.iter().map(|of| size(of)).collect()
+            }
             _ => vec![1; self.len()],
         }
     }
@@ -713,6 +738,14 @@ impl Data {
                     of => Texels::Others((0..of.len()).map(|k| of.value(k)).collect()),
                 },
             },
+            Data::Audio(v) => Value::Audio(v[lane].to_vec()),
+            Data::ToWrite(v) => {
+                let (name, content) = &*v[lane];
+                Value::ToWrite {
+                    name: name.clone(),
+                    content: Box::new(content.clone()),
+                }
+            }
             Data::Record(of) => {
                 let values: Vec<Value> = each(&of.fields);
                 if of.names.of_a_vector {
@@ -803,6 +836,12 @@ impl Data {
                     of: Rc::new(Data::joined(&pieces)),
                 })
             }
+            Value::Audio(voices) => Data::Audio(vec![voices.as_slice().into(); lanes]),
+            Value::ToWrite { name, content } => {
+                let one = Rc::new((name.clone(), (**content).clone()));
+                Data::ToWrite(vec![one; lanes])
+            }
+            Value::Medium(_) => unreachable!("a tick reads what it shows and how long it lasts"),
             Value::Pool { .. } => unreachable!("a port or a `Stored` has no pool"),
             Value::Size(_) | Value::Raster { .. } => {
                 unreachable!("the engine stops at a raster in a message or a `Stored`")
@@ -1019,6 +1058,9 @@ impl Data {
             (Data::Size(_) | Data::TexelPlace(_) | Data::Raster(_), _) => {
                 unreachable!("the checker compares no sizes, places and rasters")
             }
+            (Data::Audio(_) | Data::ToWrite(_), _) => {
+                unreachable!("the checker compares no sounds and no files")
+            }
             (
                 Data::Int(_)
                 | Data::Float(_)
@@ -1071,6 +1113,8 @@ impl Data {
             (Data::Size(a), Data::Size(b)) => Data::Size(pick(condition, a, b)),
             (Data::TexelPlace(a), Data::TexelPlace(b)) => Data::TexelPlace(pick(condition, a, b)),
             (Data::Raster(a), Data::Raster(b)) => Data::Raster(pick(condition, a, b)),
+            (Data::Audio(a), Data::Audio(b)) => Data::Audio(pick(condition, a, b)),
+            (Data::ToWrite(a), Data::ToWrite(b)) => Data::ToWrite(pick(condition, a, b)),
             (Data::Record(a), Data::Record(b)) => {
                 Data::record(&a.names, each(condition, &a.fields, &b.fields), a.lanes)
             }
@@ -1316,6 +1360,10 @@ impl Column {
     pub(crate) fn new(data: Data, active: Vec<bool>) -> Column {
         let finite = match &data {
             Data::Float(values) => values.iter().map(|x| x.is_finite()).collect(),
+            Data::Audio(values) => {
+                let is_finite = |voices: &Rc<[Voice]>| voices.iter().all(|of| of.factor.is_finite());
+                values.iter().map(is_finite).collect()
+            }
             // Its components are computed with it (LIB-39).
             Data::Record(of) if of.names.of_a_vector => {
                 let mut finite = vec![true; active.len()];
@@ -1345,6 +1393,7 @@ impl Column {
             | Data::Case(_)
             | Data::List(_)
             | Data::Pool(_)
+            | Data::ToWrite(_)
             | Data::Raster(_) => vec![true; active.len()],
         };
         Column {

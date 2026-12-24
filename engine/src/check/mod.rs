@@ -45,6 +45,7 @@ mod function;
 mod gpu;
 mod interface;
 mod matching;
+mod medium;
 mod names;
 mod operators;
 mod outside;
@@ -270,6 +271,8 @@ struct Checker<'t, 'a> {
     unread: VecDeque<(&'a str, Vec<Type>)>,
     /// The type of each output of `main`: that of the first send to it (PORT-34).
     sent: HashMap<usize, Type>,
+    /// The expressions that give an `Audio` to an output for sound.
+    heard: Vec<usize>,
     /// The type of each `Stored`, once its declaration is read; what stands in a definition before that
     /// is typed without it, where the engine looks at how the model does it.
     stored: Vec<Type>,
@@ -367,6 +370,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             unseen: Vec::new(),
             unread: VecDeque::new(),
             sent: HashMap::new(),
+            heard: Vec::new(),
             stored: Vec::new(),
             is_blind: false,
             alone: None,
@@ -671,6 +675,18 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Read(read) => self.scoped.outside.reads[*read].init.into_iter().collect(),
             Role::Sides(sides) => sides.clone(),
             Role::Select(sides) => sides.to_vec(),
+            Role::Look {
+                args,
+                on,
+                otherwise,
+                ..
+            } => {
+                let mut parts: Vec<usize> =
+                    args.iter().chain(on).chain(otherwise).copied().collect();
+                parts.sort_unstable();
+                parts
+            }
+            Role::ToWrite { args, .. } => args.clone(),
             Role::Fill { size, value } => vec![*size, *value],
             _ => Vec::new(),
         }
@@ -728,6 +744,24 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Status::Ok | Status::Ready => BOOL,
                 Status::Age => types::DURATION,
             },
+            Role::Look {
+                look,
+                of,
+                args,
+                on,
+                otherwise,
+            } => {
+                let read = medium::Read {
+                    look: *look,
+                    of: *of,
+                    args,
+                    on: *on,
+                    otherwise: *otherwise,
+                };
+                self.look(id, &read)
+            }
+            Role::Silence => self.sound(id),
+            Role::ToWrite { is_a_picture, args } => self.file_to_write(id, *is_a_picture, args),
             Role::Fn { params, body, .. } => self.leave_fn(params, body),
             Role::Call {
                 defop, args, fit, ..
@@ -852,6 +886,11 @@ impl<'t, 'a> Checker<'t, 'a> {
             Declared::Unit => UNIT,
             Declared::ShowTime => types::SHOW_TIME,
             Declared::Duration => types::DURATION,
+            Declared::Audio => types::AUDIO,
+            Declared::ToWrite { is_a_picture } => {
+                let is_a_picture = *is_a_picture;
+                self.types.atom(Name::ToWrite { is_a_picture })
+            }
             Declared::Id => types::ID,
             Declared::Untyped => ANY,
             Declared::Named(of) => self.types.atom(Name::Defined(*of)),

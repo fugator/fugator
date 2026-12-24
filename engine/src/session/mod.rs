@@ -361,7 +361,8 @@ fn turn(
                 let store = &mut post.store;
                 store.save(stored, &island.name, (sent, leaves), &effect.value)?;
             }
-            Goal::None => {}
+            // Whoever plays the program writes it.
+            Goal::Told(_) | Goal::None => {}
         }
         effects.push(effect);
     }

@@ -10,6 +10,7 @@ use super::defop::Defop;
 use super::{GpuBody, Hole, Role, Scoped, TOP_LEVEL_FORMS};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
+use crate::medium::Look;
 use crate::read::{Bracket, Item, Tree};
 use crate::{module, part};
 
@@ -432,6 +433,7 @@ impl<'x, 'a> Small<'x, 'a> {
         let role = &self.out.roles[id];
         role.is_over_a_collection()
             || matches!(role, Role::Generate { .. })
+            || matches!(role, Role::Look { look, .. } if *look == Look::Count)
             || matches!(role, Role::Miscalled { .. })
                 && self.tree.head(id).is_some_and(is_a_word_for_a_loop)
     }

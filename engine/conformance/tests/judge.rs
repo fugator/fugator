@@ -197,6 +197,9 @@ fn shown(value: &Option<Value>) -> String {
         Some(Value::Duration(units)) => format!("(Duration {units})"),
         Some(Value::Id(_)) => "Id".to_string(),
         Some(Value::Events(values)) => in_a_row(values.iter().map(one).collect()),
+        Some(of @ (Value::Audio(_) | Value::ToWrite { .. } | Value::Medium(_))) => {
+            unreachable!("no text here gives {of:?}")
+        }
     }
 }
 
@@ -441,6 +444,9 @@ fn others(value: &Option<Value>) -> Vec<String> {
             let mut others = another_row(&texts, in_a_row);
             others.extend(with_another_part(values, |texts| in_a_row(texts.to_vec())));
             others
+        }
+        Some(of @ (Value::Audio(_) | Value::ToWrite { .. } | Value::Medium(_))) => {
+            unreachable!("no text here gives {of:?}")
         }
     };
     others.retain(|other| *other != shown(value));

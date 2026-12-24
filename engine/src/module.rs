@@ -178,6 +178,11 @@ pub(crate) fn as_written(value: &mut Value) {
                 todo.extend(payload);
             }
             Value::List(values) | Value::Events(values) => todo.extend(values),
+            Value::Audio(voices) => {
+                for voice in voices {
+                    voice.name.truncate(written(&voice.name).len());
+                }
+            }
             Value::Pool { places, .. } => todo.extend(places.iter_mut().flatten()),
             Value::Int(_)
             | Value::Float(_)
@@ -190,6 +195,8 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Id(_)
             | Value::Vector(_)
             | Value::Size(_)
+            | Value::ToWrite { .. }
+            | Value::Medium(_)
             | Value::Raster { .. } => {}
         }
     }

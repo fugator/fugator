@@ -442,7 +442,9 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// Whether a form reads something of its surroundings beside `(entered?)`: a port, a Control, a
     /// `Stored`, a trigger, the time or its place (PORT-22, RAND-07).
     pub(super) fn reads(&self, node: usize) -> bool {
-        matches!(self.out.roles[node], Role::Moment(_)) || self.is_a_form_of(node, &READERS)
+        let role = &self.out.roles[node];
+        matches!(role, Role::Moment(_) | Role::Look { .. } | Role::Read(_))
+            || self.is_a_form_of(node, &READERS)
     }
 
     /// Whether the checker reads a node as a form with one of these heads, however it is written.

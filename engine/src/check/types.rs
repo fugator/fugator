@@ -35,6 +35,12 @@ pub(super) enum Name {
     /// A point of show time, and a span of it (TIME-02).
     ShowTime,
     Duration,
+    /// Sound that is played as a whole (FILE-19).
+    Audio,
+    /// What a `Folder` takes (FILE-88): with a picture a `WriteImage`, else a `WriteText`.
+    ToWrite {
+        is_a_picture: bool,
+    },
     /// A vector (LIB-30) or a colour (LIB-43).
     Vector(Vector),
     /// A function: the types of its parameters, then that of its result.
@@ -79,9 +85,10 @@ pub(super) const UNIT: Type = Type::Con(6);
 pub(super) const ID: Type = Type::Con(7);
 pub(super) const SHOW_TIME: Type = Type::Con(8);
 pub(super) const DURATION: Type = Type::Con(9);
+pub(super) const AUDIO: Type = Type::Con(10);
 
 /// Their names, in the order of their numbers.
-const FIRST: [Name; 10] = [
+const FIRST: [Name; 11] = [
     Name::Any,
     Name::Int,
     Name::Float,
@@ -92,6 +99,7 @@ const FIRST: [Name; 10] = [
     Name::Id,
     Name::ShowTime,
     Name::Duration,
+    Name::Audio,
 ];
 
 /// What leaves a type open where nothing fixes it: at which of them `E-TYP-01` stands, the first kind
@@ -690,6 +698,8 @@ impl Types {
             Name::Id => Declared::Id,
             Name::ShowTime => Declared::ShowTime,
             Name::Duration => Declared::Duration,
+            Name::Audio => Declared::Audio,
+            Name::ToWrite { is_a_picture } => Declared::ToWrite { is_a_picture },
             Name::Vector(of) => Declared::Vector(of),
             Name::Events => Declared::Events(Rc::new(part(0)?)),
             Name::Defined(of) => Declared::Named(of),

@@ -66,6 +66,7 @@ mod lifted;
 mod literal;
 mod loops;
 mod matching;
+mod medium;
 mod names;
 mod operators;
 mod outside;
@@ -534,6 +535,8 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Read(read) | Role::Fired(read) => self.needs_of_read(at, *read, active),
             Role::Content { of, .. } => self.needs_of_content(at, *of),
+            Role::Look { .. } => self.needs_of_look(at, self.look(id), active),
+            Role::ToWrite { args, .. } => Task::each(instance, args.iter().copied(), active),
             _ => Vec::new(),
         }
     }
@@ -644,6 +647,9 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Status { of, status } => {
                 Column::of(&self.status(*of, *status)?, &active, &self.scoped.types)
             }
+            Role::Look { .. } => self.compute_look(at, self.look(id), active)?,
+            Role::Silence => Column::new(Data::Audio(medium::silence(active.len())), active),
+            Role::ToWrite { args, .. } => self.compute_to_write(instance, args, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active),
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
             Role::Select(args) => self.compute_select(instance, args, active)?,

@@ -108,6 +108,16 @@ impl Walk<'_, '_, '_> {
         })
     }
 
+    /// The way to a node in each lane: each call and `for-each` around it and it itself, each with the number of the
+    /// element.
+    pub(super) fn ways(&self, at: Key, lanes: usize) -> Vec<Vec<usize>> {
+        let step = |&(_, Reverse(node), element): &(usize, Reverse<usize>, usize)| [node, element];
+        let places = self.places(at, lanes).into_iter();
+        places
+            .map(|place| place.iter().flat_map(step).collect())
+            .collect()
+    }
+
     pub(super) fn compute_nothing(&self, active: Vec<bool>) -> Column {
         Column::new(Data::Unit(vec![(); active.len()]), active)
     }

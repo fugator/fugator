@@ -9,6 +9,7 @@ use super::components::over_all;
 use super::library;
 use super::lifted::Texel;
 use super::time::over_times;
+use crate::Voice;
 use crate::arithmetic;
 use crate::column::{Column, Data, Names};
 use crate::op::Op;
@@ -50,6 +51,9 @@ pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
     }
     if let Op::Library(head) = op {
         return Column::new(library::apply(head, args), active);
+    }
+    if args.iter().any(|arg| matches!(arg.data, Data::Audio(_))) {
+        return over_sounds(op, args, active);
     }
     if let Some(data) = over_times(op, args) {
         return Column::new(data, active);
@@ -108,6 +112,46 @@ pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
     // A step from the left that leaves the finite numbers does not come back into them: the
     // arguments are finite, and infinity or NaN beside a finite number stays one or the other.
     Column::new(data, active)
+}
+
+/// Two sounds at once, or a sound with a factor (FILE-20), from the left.
+fn over_sounds(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
+    let (first, rest) = args
+        .split_first()
+        .expect("the checker counted the arguments");
+    let mut so_far = Column {
+        active,
+        ..(*first).clone()
+    };
+    for next in rest {
+        let active = so_far.active.clone();
+        so_far = match (&so_far.data, &next.data) {
+            (Data::Audio(a), Data::Audio(b)) => {
+                let both = a
+                    .iter()
+                    .zip(b)
+                    .map(|(a, b)| a.iter().chain(&**b).cloned().collect());
+                Column::new(Data::Audio(both.collect()), active)
+            }
+            (Data::Audio(sounds), factors) | (factors, Data::Audio(sounds)) => {
+                let factor = |lane: usize| match factors {
+                    Data::Int(of) => f64::from(of[lane]),
+                    Data::Float(of) => f64::from(of[lane]),
+                    _ => unreachable!("the checker saw a number"),
+                };
+                let louder = sounds.iter().enumerate().map(|(lane, voices)| {
+                    let voices = voices.iter().map(|voice| Voice {
+                        factor: (f64::from(voice.factor) * factor(lane)) as f32,
+                        ..voice.clone()
+                    });
+                    voices.collect()
+                });
+                Column::new(Data::Audio(louder.collect()), active)
+            }
+            _ => apply(op, &[&so_far, next], active),
+        };
+    }
+    so_far
 }
 
 /// What this gives over vectors or colours: for each component by itself, a number beside them with each

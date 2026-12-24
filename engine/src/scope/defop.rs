@@ -37,6 +37,12 @@ pub(crate) enum Declared {
     Unit,
     ShowTime,
     Duration,
+    /// Sound that is played as a whole (FILE-19).
+    Audio,
+    /// What a `Folder` takes (FILE-88): with a picture a `WriteImage`, else a `WriteText`.
+    ToWrite {
+        is_a_picture: bool,
+    },
     Id,
     /// A vector (LIB-30) or a colour (LIB-43).
     Vector(Vector),
@@ -77,6 +83,10 @@ impl Declared {
         Some(match name {
             "ShowTime" => Declared::ShowTime,
             "Duration" => Declared::Duration,
+            "Audio" => Declared::Audio,
+            "WriteText" | "WriteImage" => Declared::ToWrite {
+                is_a_picture: name == "WriteImage",
+            },
             _ => Declared::Vector(Vector::named(name)?),
         })
     }
@@ -104,7 +114,7 @@ fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
         ("Camera", 0) => part::of_head("camera"),
         ("Curve" | "Mesh", _) => part::of_head("draw"),
         ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
-        ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage" | "Audio", 0) => part::DEVICES,
+        ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage", 0) => part::DEVICES,
         ("WallTime" | "Date" | "TimeOfDay" | "Weekday", 0) => part::CALENDAR,
         _ => return None,
     })

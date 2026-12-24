@@ -41,6 +41,7 @@ mod light;
 pub mod line;
 pub mod mcp;
 mod meaning;
+pub mod medium;
 mod message;
 mod module;
 mod network;
@@ -70,9 +71,11 @@ pub use op::Op;
 
 use std::ops::ControlFlow;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use block::Versions;
 use column::Names;
+use medium::Medium;
 use port::Post;
 use read::{Item, Tree};
 use scope::Scoped;
@@ -253,6 +256,30 @@ pub enum Value {
         /// (RASTER-10).
         texels: Texels,
     },
+    /// Sound that is played as a whole (FILE-19): the voices that sound together, none for silence.
+    Audio(Vec<Voice>),
+    /// A message to a `Folder` (FILE-88).
+    ToWrite {
+        /// The name of the file.
+        name: String,
+        /// What is to stand in it: a string of a `WriteText`, or the raster of a `WriteImage`.
+        content: Box<Value>,
+    },
+    /// What stands in the file of a source. No expression of a program gives it.
+    Medium(Arc<Medium>),
+}
+
+/// One sound that the host plays (FILE-07).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Voice {
+    /// The name of the film or the sound.
+    pub name: String,
+    /// From which time in it, in the units of a `Duration`.
+    pub time: i128,
+    /// How loud (FILE-20).
+    pub factor: f32,
+    /// Which `audio` gives it (FILE-12): its place in the text, behind those of the calls that lead there.
+    pub call: Vec<usize>,
 }
 
 /// The texels of a raster, all of one type (RASTER-09).

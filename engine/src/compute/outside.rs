@@ -25,6 +25,7 @@ use crate::library::Vector;
 use crate::read::Item;
 use crate::reading::Edge;
 use crate::scope::{Declared, Dimensions, Parts, Role};
+use crate::{Texels, Value};
 
 /// How deep the types lie in one another whose values stand for a case that is not there.
 const DEEPEST: usize = 8;
@@ -542,6 +543,17 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Declared::ShowTime => Data::ShowTime(vec![0]),
             // The CPU computes with it; there is no `cycle` over a length of 0.
             Declared::Duration => Data::Duration(vec![1]),
+            Declared::Audio => Data::Audio(vec![Rc::new([])]),
+            &Declared::ToWrite { is_a_picture } => {
+                let content = match is_a_picture {
+                    true => Value::Raster {
+                        size: vec![1, 1],
+                        texels: Texels::Float(vec![0.0]),
+                    },
+                    false => Value::String(String::new()),
+                };
+                Data::ToWrite(vec![Rc::new((String::new(), content))])
+            }
             Declared::Id => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
                 let word = self.keywords().next().map(|(_, word)| word.into());

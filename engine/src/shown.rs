@@ -1,7 +1,7 @@
 //! The values and the effects as text, as the vault shows them (`spec.py`): the comparison with the
 //! model holds this text against the model's.
 
-use crate::{Effect, Texels, Value};
+use crate::{Effect, Texels, Value, Voice, time};
 
 /// How a value is written.
 #[derive(Clone, Copy)]
@@ -115,6 +115,27 @@ fn shown(value: &Value, way: Way) -> String {
         Value::Unit => "()".to_string(),
         Value::ShowTime(units) => format!("(ShowTime {units})"),
         Value::Duration(units) => format!("(Duration {units})"),
+        Value::Audio(voices) => {
+            let voice = |of: &Voice| {
+                let factor = match of.factor == 1.0 {
+                    true => String::new(),
+                    false => format!("{}*", (way.float)(of.factor)),
+                };
+                let begin = (way.float)(time::in_seconds(of.time));
+                format!("{factor}{}@{begin}", of.name)
+            };
+            let voices: Vec<String> = voices.iter().map(voice).collect();
+            format!("Ton[{}]", voices.join("|"))
+        }
+        Value::ToWrite { name, content } => {
+            let kind = match **content {
+                Value::Raster { .. } => "WriteImage",
+                _ => "WriteText",
+            };
+            let name = shown_value(&Value::String(name.clone()));
+            format!("{kind}[{name}|{}]", shown_value(content))
+        }
+        Value::Medium(of) => format!("({} …)", of.kind()),
         // It shows nothing of what it comes from.
         Value::Id(_) => "Id".to_string(),
         // Events as the model shows them: its values between bars.

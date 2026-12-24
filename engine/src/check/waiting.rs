@@ -195,6 +195,27 @@ pub(super) enum Later<'a> {
         of: Type,
         node: usize,
     },
+    /// Which picture of a folder a `texture` names (FILE-34, FILE-35).
+    Place {
+        of: Type,
+        node: usize,
+    },
+    /// What stands behind `:on` at a film or a sound (FILE-17).
+    Events {
+        of: Type,
+        node: usize,
+    },
+    /// What is given to an output for sound (DEVICE-76).
+    Heard {
+        of: Type,
+        node: usize,
+    },
+    /// What this device gets as a message (DEVICE-90).
+    Told {
+        of: Type,
+        device: usize,
+        node: usize,
+    },
     /// What `texel` and `sample` read of a raster.
     TexelOf {
         got: Type,
@@ -235,6 +256,10 @@ impl Later<'_> {
             self,
             Later::Field { .. }
                 | Later::Shown { .. }
+                | Later::Place { .. }
+                | Later::Events { .. }
+                | Later::Heard { .. }
+                | Later::Told { .. }
                 | Later::Chosen { .. }
                 | Later::NoFunction { .. }
                 | Later::With { .. }
@@ -278,6 +303,10 @@ impl<'a> Checker<'_, 'a> {
             }
             Later::Chosen { got: of, .. }
             | Later::NoFunction { of, .. }
+            | Later::Place { of, .. }
+            | Later::Events { of, .. }
+            | Later::Heard { of, .. }
+            | Later::Told { of, .. }
             | Later::With { of, .. }
             | Later::Covered { of, .. }
             | Later::Word { of, .. }
@@ -501,6 +530,10 @@ impl<'a> Checker<'_, 'a> {
             } => self.fixed_size(of, node, on_the_gpu),
             Later::Mixed { of, node, call } => self.mixes(of, node, call),
             Later::Shown { of, node } => self.is_shown(of, node),
+            Later::Place { of, node } => self.is_a_place(of, node),
+            Later::Events { of, node } => self.are_events(of, node),
+            Later::Heard { of, node } => self.is_heard(of, node),
+            Later::Told { of, device, node } => self.is_told(of, device, node),
             Later::PartOfAnId { of, call } => self.part_of_an_id(of, call),
             Later::ReadBack {
                 got,

@@ -13,7 +13,7 @@ use crate::port::{Owner, Reads};
 use crate::scope::Role;
 
 impl<'v> Version<'v> {
-    pub(super) fn side(&'v self) -> Side<'v> {
+    pub(crate) fn side(&'v self) -> Side<'v> {
         Side {
             tree: &self.tree,
             modules: self.modules,
@@ -53,7 +53,11 @@ impl<'v> Version<'v> {
             || others.any(|(_, role)| {
                 matches!(
                     role,
-                    Role::Read(_) | Role::Content { .. } | Role::Fired(_) | Role::Status { .. }
+                    Role::Read(_)
+                        | Role::Content { .. }
+                        | Role::Fired(_)
+                        | Role::Status { .. }
+                        | Role::Look { .. }
                 )
             })
             || !(scoped.outside.islands.iter()).all(|island| island.inputs.is_empty())
