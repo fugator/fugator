@@ -20,6 +20,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::hash::Hash;
 use std::ops::Range;
 use std::rc::Rc;
+use std::slice;
 
 use crate::collection::PoolKind;
 use crate::half::in_format;
@@ -500,7 +501,7 @@ impl Data {
             Some(&Declared::Named(number)) => Some(&types[number].parts),
             _ => None,
         };
-        let in_parts = |parts: &[Data], lanes: &[usize], of: Option<&Vec<Declared>>| {
+        let in_parts = |parts: &[Data], lanes: &[usize], of: Option<&[Declared]>| {
             let mut parts = parts.iter().enumerate();
             parts.any(|(k, part)| part.any_within(lanes, of.and_then(|of| of.get(k)), types, holds))
         };
@@ -509,14 +510,16 @@ impl Data {
             Data::Pool(v) => in_lists(&v.values),
             Data::Record(v) => {
                 let of = match parts {
-                    Some(Parts::Record(of)) => Some(of),
+                    Some(Parts::Record(of)) => Some(&of[..]),
                     _ => None,
                 };
                 in_parts(&v.fields, lanes, of)
             }
             Data::Case(v) => v.payloads.iter().any(|(case, payload)| {
-                let of = match parts {
-                    Some(Parts::Enum(cases)) => cases.get(*case),
+                let of = match (of, parts) {
+                    // Of its cases one has a payload.
+                    (Some(Declared::Option(of)), _) => Some(slice::from_ref(&**of)),
+                    (_, Some(Parts::Enum(cases))) => cases.get(*case).map(Vec::as_slice),
                     _ => None,
                 };
                 let with = lanes.iter().copied().filter(|&lane| v.case[lane] == *case);

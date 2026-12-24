@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use crate::Value;
-use crate::library::Vector;
+use crate::library::{Generic, Vector};
 use crate::scope::{Declared, Defined, Parts};
 
 impl Declared {
@@ -16,7 +16,7 @@ impl Declared {
         let mut todo = vec![self];
         while let Some(of) = todo.pop() {
             match of {
-                Declared::List(of) => todo.push(of),
+                Declared::List(of) | Declared::Option(of) => todo.push(of),
                 Declared::Named(k) => {
                     if !seen.insert(*k) {
                         continue;
@@ -62,6 +62,13 @@ impl Declared {
             }
             (Declared::List(of), Value::List(values)) => {
                 values.iter().all(|value| of.is_type_of(value, types))
+            }
+            (Declared::Option(of), Value::Case { name, payload }) => {
+                match (Generic::of(name), &payload[..]) {
+                    (Some(Generic::Some), [value]) => of.is_type_of(value, types),
+                    (Some(Generic::None), []) => true,
+                    _ => false,
+                }
             }
             (Declared::Named(k), Value::Record { name, fields }) => {
                 let Defined { names, parts, .. } = &types[*k];
