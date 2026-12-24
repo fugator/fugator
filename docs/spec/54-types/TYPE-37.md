@@ -5,7 +5,7 @@ title: "Das falsche Ergebnis eines fn"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "`misplaced` und `against_part` in [[54-types]]"
+implementation: "`misplaced` und `against` in [[54-types]]"
 ---
 # TYPE-37 Das falsche Ergebnis eines `fn`
 

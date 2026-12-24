@@ -112,7 +112,7 @@ def unify(a, b, trail, holes=True):
 
 
 def joined(a, b, trail, holes, by=None):
-    by = fixed_by(a) or fixed_by(b) or by
+    by = next(filter(None, (fixed_by(x) for x in (a, b) if known_of(resolved(x)))), by)
     a, b = resolved(a), resolved(b)
     if a is b or not holes and ANY in (a, b):
         return True
@@ -141,6 +141,11 @@ def joined(a, b, trail, holes, by=None):
             joined(v, ANY, trail, holes)
         return True
     return a.name == b.name and len(a.args) == len(b.args) and all(joined(x, y, trail, holes) for x, y in zip(a.args, b.args))
+
+
+def known_of(typ):
+    """Does this type say anything yet? Of one that does not, a place knows only which other type it is (TYPE-32)."""
+    return isinstance(typ, Con) or one_alone(typ) or typ.texel is not None
 
 
 def joined_texels(a, b, trail, holes, by):
@@ -371,17 +376,14 @@ class Typing:
         """A type that something had before it was known turns out to be another: a finding of the place that fixed it
         (expect), or at the node where no place did; of two functions each parameter and the result by itself. What it
         returns: the pairs of types that did fit, and the types of which nothing more is fixed after the finding."""
-        return self.against_part(own, want, node, True)
-
-    def against_part(self, own, want, node, whole):
         by, want, own = fixed_by(want), resolved(want), resolved(own)
         if by is None and isinstance(own, Con) and isinstance(want, Con) and own.name == want.name == 'Fn' and len(own.args) == len(want.args):
             held, dropped = [], []
             for a, b in zip(own.args, want.args):
-                more = ([(a, b)], []) if unify(a, b, self.trail) else self.against_part(a, b, node, False)
+                more = ([(a, b)], []) if unify(a, b, self.trail) else self.against(a, b, node)
                 held, dropped = held + more[0], dropped + more[1]
             return held, dropped
-        code, place, given, whole = by or ('E-TYP-09', node, True, whole)
+        code, place, given, whole = by or ('E-TYP-09', node, True, True)
         wanted, is_ = (want, own) if given else (own, want)
         self.misplaced(wanted, is_, place, text_of(place), code, whole)
         for v in [v for v, slot, _ in self.trail if by and slot != 'met' and v.by is by]:
