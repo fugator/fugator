@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0058]]"
   - "[[ADR-0080]]"
-implementation: "`held_anew` in [[RASTER-77]] mit `resized` aus [[RASTER-58]]; einen Swap und eine Bezugsgröße, die sich im Lauf ändert, kennt das Modell nicht."
+implementation: "`held_anew` in [[RASTER-77]] mit `resized` aus [[RASTER-58]]; eine Bezugsgröße, die sich im Lauf ändert, kennt das Modell nicht. Nach einem Swap rechnet `sized_anew` in [[SWAP-64]] um."
 ---
 # RASTER-60 Auch ohne Swap
 

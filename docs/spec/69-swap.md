@@ -1173,7 +1173,8 @@ def swap(s, trees, confirm):
             else:
                 value, less = refitted(value, cell, there, top, name in heads and is_exact(heads[name]))
                 lost, value = lost or less and cell not in light, unsized(value, cell, there, top)
-            new.cells[name][there] = value
+            if not out_of_reach(there, b):
+                new.cells[name][there] = value
         side_by_side(new.cells[name], b)
     if lost and not confirm:
         return s

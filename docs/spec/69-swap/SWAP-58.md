@@ -62,6 +62,22 @@ Der Zustand eines Elements liegt dort, wo sein Pool liegt. Hier zählt jeder Pla
 (pool Int :capacity 2 :init (fn [i] i))
 ```
 
+Was ein `readback` länger zurück sah, als es in der neuen Fassung blickt ([[GPU-57]]), hält es danach nicht mehr. Hier geht `:delay` von 3 auf 2 und wieder auf 3, und in dem Tick, für den es keinen Wert hat, gibt es seinen Startwert:
+
+```fuga clean value=0.0,0.0,0.0,1.0,3.0,0.0,4.0 size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      g (mean (fill (rel 1.0) t) :else 0.0)]
+  (readback g 0.0 :delay 3))
+;; === swap 4
+(let [t (+ (prev t 0.0) 1.0)
+      g (mean (fill (rel 1.0) t) :else 0.0)]
+  (readback g 0.0 :delay 2))
+;; === swap 5
+(let [t (+ (prev t 0.0) 1.0)
+      g (mean (fill (rel 1.0) t) :else 0.0)]
+  (readback g 0.0 :delay 3))
+```
+
 Es zählt der Typ der Zelle (B1 Regel 1, Satz 1). Eine Liste ist ein Wert der CPU, auch eine aus Texturen; sie zu verlieren braucht eine Bestätigung:
 
 ```fuga clean value=1,1,1 size=2x1
@@ -118,6 +134,12 @@ def awaited(cell, side):
         return None
     b = binding_at(form.items[1], side)
     return b and name_in_run(b, cell[0], side)
+
+
+def out_of_reach(cell, side):
+    """Is it what a readback saw longer ago than it looks back in this version (GPU-57)?"""
+    name = cell[1]
+    return isinstance(name, tuple) and name[0] == READBACK and name[-1] > delay_of(readback_parts(side.nodes[site(cell)])[2])
 
 
 def transient(state, side, island):

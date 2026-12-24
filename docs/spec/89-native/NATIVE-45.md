@@ -11,7 +11,7 @@ decisions:
 
 > Für den Verlust bei einem Swap zählt eine Instanz wie eine Zelle auf der CPU, mit `:domain :gpu` wie eine auf der GPU.
 
-Satz N45 zu P9 ([[ADR-0131]]). Nach [[SWAP-12]] braucht eine Bestätigung, was nicht flüchtig ist, und was flüchtig ist, folgt dem Typ der Zelle (B1 Regel 1). Eine Instanz hat keinen, denn hineinsehen kann niemand; darum entscheidet, wo sie rechnet. Auf der CPU ist sie nicht flüchtig, auf der GPU ist sie es, mit denselben Ausnahmen wie jede Zelle dort (Kasten `gpu-state` in [[69-swap]]).
+Satz N45 zu P9 ([[ADR-0131]]). Nach [[SWAP-12]] braucht eine Bestätigung, was nicht flüchtig ist, und was flüchtig ist, folgt dem Typ der Zelle (B1 Regel 1). Eine Instanz hat keinen, denn hineinsehen kann niemand; darum entscheidet, wo sie rechnet. Auf der CPU ist sie nicht flüchtig, auf der GPU ist sie es, mit derselben Ausnahme wie jede Zelle dort ([[SWAP-58]], [[SWAP-59]]).
 
 Dieser Swap braucht eine Bestätigung; stünde an `fluss` auch `:domain :gpu`, bräuchte er keine:
 
