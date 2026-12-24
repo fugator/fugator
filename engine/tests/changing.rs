@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use fugator::command::{CONFIRM, Changed, LOSS, Performance, Told, in_short, perform};
-use fugator::files::{Watched, as_recorded};
+use fugator::files::{Record, Watched, as_recorded, files_of};
 use fugator::play::{Change, Host, New, VERSIONS, play, swap_line};
 use fugator::project::{File, Project};
 use fugator::{Finding, Outcome, Program, Recording, Tick, run};
@@ -647,6 +647,32 @@ fn a_file_is_not_read_while_it_is_written() {
     }
     let changed = files.look().expect("it stands still").unwrap();
     assert_eq!(changed.text().trim(), format!("(+ 1 {})", "1".repeat(19)));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// The recordings of the program are none of its modules, also those with a number behind their name.
+#[test]
+fn a_recording_is_no_version() {
+    let folder = folder("recorded");
+    let show = folder.join("show.fuga");
+    let record = folder.join("evening.fuga");
+    std::fs::write(&show, "1").unwrap();
+    std::fs::write(folder.join("other.fuga"), "(defop other [] 1)").unwrap();
+    for name in ["evening.fuga", "evening-2.fuga", "evening-3.fuga"] {
+        assert_eq!(Record::unused(&record), folder.join(name));
+        std::fs::write(folder.join(name), "1").unwrap();
+    }
+    // Named otherwise, and in another folder, so they count.
+    std::fs::write(folder.join("evening-b.fuga"), "").unwrap();
+    std::fs::create_dir(folder.join("sub")).unwrap();
+    let apart = folder.join("sub").join("evening-2.fuga");
+    std::fs::write(&apart, "").unwrap();
+    let folders = [folder.clone(), folder.join("sub")];
+    let files = files_of(&folders, Some(&record)).unwrap();
+    let names = ["evening-b.fuga", "other.fuga", "show.fuga"];
+    let mut expected: Vec<PathBuf> = names.map(|name| folder.join(name)).to_vec();
+    expected.push(apart);
+    assert_eq!(files, expected);
     std::fs::remove_dir_all(folder).unwrap();
 }
 

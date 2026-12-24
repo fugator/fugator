@@ -45,17 +45,20 @@ pictures out, never a tick.
 **Whoever moves a Control** writes the line that `play` takes on standard input, such as `speed 1.5`, so with
 `--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.
 A Control of `Float` or `Int` with a `:range` is a slider, without one a number to drag, a `Bool` is a box, and for
-every other type one types an expression and Enter. A trigger is a button. Where the engine does not take a line, the
-fader goes back and the reason stands below. A Control shows where its fader stands, not what `show` sends on its way
-there under `:slew`.
+every other type one types an expression and Enter. A number can be typed, too, and counts with Enter. A trigger is a
+button. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where
+its fader stands, not what `show` sends on its way there under `:slew`.
 
-**F11** makes the picture fill the screen on which the window is, and F11 brings everything back; Escape does the
-latter too.
+**F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back;
+Escape does the latter too.
 
 **When a file is saved**, the program goes on as the new one, with what it holds, as `play` does it. Where the new one
 has an error or something would get lost, the one before plays on, and below stands why; for a loss there is a button
 that takes the new one all the same. Where the engine has stopped, or the first program had an error, the next one that
-is saved begins anew.
+is saved with another text begins anew, and so does the program as its files are, with the button for it.
+
+**When a graphics card is lost**, as when its driver starts anew, the engine stops with that reason, and whatever begins
+after it opens the card again. The window looks for a card by itself, twice a second.
 
 Below stand the findings, the effects of the last tick, how many pictures were shown within the last second, and how
 many ticks have been late.

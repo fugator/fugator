@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -11,7 +11,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use fugator::Size;
-use fugator::command::{Changed, Opened, Performance, Shown, Told, computes, in_short, perform};
+use fugator::command::{
+    Changed, Opened, Opens, Performance, Shown, Told, computes, in_short, perform,
+};
 use fugator::files::{Record, Watched};
 use fugator::picture::Picture;
 use fugator::project::Project;
@@ -38,7 +40,7 @@ pub enum News {
     Begins(String),
     Told(Told),
     /// The performance has ended, by an error or a stop that was told before, or by this problem. The next version of
-    /// the program begins anew.
+    /// the program begins anew, and so does [`Performer::again`].
     Ended(Option<String>),
 }
 
@@ -60,18 +62,20 @@ pub struct Performer {
     changes: Sender<Changed>,
     news: Receiver<News>,
     latest: Arc<Mutex<Option<Latest>>>,
+    begins_anew: Arc<AtomicBool>,
     is_over: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Performer {
-    /// Reads the program and lets it perform on this device, or without one on the CPU. Each time there is something
-    /// new, it wakes the window. The error says why there is nothing to perform.
+    /// Reads the program and lets it perform on a device that is opened so, or without one on the CPU. Each time there
+    /// is something new, it wakes the window. The error says why there is nothing to perform.
     pub fn of(
         call: &Call,
-        device: Option<Opened>,
+        opens: Option<Opens>,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Performer, String> {
+        let device = opens.map(|opens| opens()).transpose()?;
         let record = call.record.as_deref();
         let (project, watched) = Watched::gathered(&call.program, &call.others, record)?;
         if let Some(to) = record {
@@ -81,15 +85,17 @@ impl Performer {
         let (changes, changes_in) = channel();
         let (news_out, news) = channel();
         let latest = Arc::new(Mutex::new(None));
+        let begins_anew = Arc::new(AtomicBool::new(false));
         let is_over = Arc::new(AtomicBool::new(false));
         watched.tells(changes.clone(), call.confirm);
         let stage = Stage {
-            size: call.size,
-            record: call.record.clone(),
+            call: call.clone(),
+            opens,
             lines: lines_in,
             changes: changes_in,
             news: news_out,
             latest: Arc::clone(&latest),
+            begins_anew: Arc::clone(&begins_anew),
             is_over: Arc::clone(&is_over),
             wake: Box::new(wake),
         };
@@ -99,6 +105,7 @@ impl Performer {
             changes,
             news,
             latest,
+            begins_anew,
             is_over,
             thread: Some(thread),
         })
@@ -113,6 +120,11 @@ impl Performer {
     /// Lets the version come that waits because something would get lost.
     pub fn confirm(&self) {
         let _ = self.changes.send(Changed::Confirm(Instant::now()));
+    }
+
+    /// Lets the program begin anew where it has ended, as its files are now.
+    pub fn again(&self) {
+        self.begins_anew.store(true, Ordering::Relaxed);
     }
 
     /// What was told since the last time.
@@ -139,42 +151,38 @@ impl Drop for Performer {
 /// Why a performance has ended in which the engine panicked.
 const BROKEN: &str = "the engine broke down; standard error says where";
 
-/// Where the recording of the next performance goes: to this file, and once that is there, as the one before has
-/// written it, to one with a number behind its name, such as `evening-2.fuga`.
-fn unused(to: &Path) -> PathBuf {
-    let stem = to.file_stem().unwrap_or_default().to_string_lossy();
-    let ending = to.extension().map(|of| of.to_string_lossy());
-    let ending = ending.map_or_else(String::new, |of| format!(".{of}"));
-    let numbered = (2..).map(|k| to.with_file_name(format!("{stem}-{k}{ending}")));
-    let mut files = [to.to_path_buf()].into_iter().chain(numbered);
-    files
-        .find(|file| !file.exists())
-        .expect("there are more numbers than files")
-}
-
 /// How long the thread waits for a new version before it looks whether the window is still there.
 const PATIENCE: Duration = Duration::from_millis(50);
 
 /// The performance, as its thread has it.
 struct Stage {
-    size: Size,
-    record: Option<PathBuf>,
+    call: Call,
+    opens: Option<Opens>,
     lines: Receiver<Result<String, String>>,
     changes: Receiver<Changed>,
     news: Sender<News>,
     latest: Arc<Mutex<Option<Latest>>>,
+    begins_anew: Arc<AtomicBool>,
     is_over: Arc<AtomicBool>,
     wake: Box<dyn Fn() + Send>,
 }
 
 impl Stage {
-    fn performs(&self, mut project: Project, mut device: Option<Opened>) {
+    fn performs(&self, mut project: Project, mut first: Option<Opened>) {
         loop {
             // What was turned while nothing performed was turned at another program.
             self.lines.try_iter().for_each(drop);
+            self.begins_anew.store(false, Ordering::Relaxed);
             self.tell(News::Begins(project.text().to_string()));
-            // Whatever breaks down in the engine, the window stays, and the next version can begin.
-            let performance = AssertUnwindSafe(|| self.performance(&project, &mut device));
+            // Whatever breaks down in the engine, the window stays, and the program can begin anew.
+            let performance = AssertUnwindSafe(|| {
+                // The device of the performance before may be lost, so each one after the first opens its own.
+                let mut device = match first.take() {
+                    None => self.opens.map(|opens| opens()).transpose()?,
+                    device => device,
+                };
+                self.performance(&project, &mut device)
+            });
             let ended = catch_unwind(performance).unwrap_or_else(|_| Err(BROKEN.to_string()));
             if self.is_over() {
                 return;
@@ -188,10 +196,10 @@ impl Stage {
     }
 
     fn performance(&self, project: &Project, device: &mut Option<Opened>) -> Result<(), String> {
-        let record = self.record.as_deref().map(unused);
+        let record = self.call.record.as_deref().map(Record::unused);
         let mut record = record.map(|to| Record::of(project, &to)).transpose()?;
         let performance = Performance {
-            size: self.size,
+            size: self.call.size,
             ticks: None,
             lines: &self.lines,
             changes: Some(&self.changes),
@@ -240,17 +248,24 @@ impl Stage {
         )
     }
 
-    /// The next version of the program, once there is one; none where the window closes before that.
+    /// The program that begins next: its next version once there is one, or as its files are where it is to begin anew.
+    /// None where the window closes before that.
     fn next(&self) -> Option<Project> {
         while !self.is_over() {
-            match self.changes.recv_timeout(PATIENCE) {
-                Ok(Changed::Version { project, .. }) => match project {
-                    Ok(project) => return Some(project),
-                    Err(problem) => self.tell(News::Ended(Some(problem))),
-                },
-                // Nothing waits that it could mean.
-                Ok(Changed::Confirm(_)) | Err(RecvTimeoutError::Timeout) => {}
+            let project = match self.changes.recv_timeout(PATIENCE) {
+                Ok(Changed::Version { project, .. }) => project,
                 Err(RecvTimeoutError::Disconnected) => return None,
+                // Nothing waits that a confirmation could mean.
+                _ if self.begins_anew.swap(false, Ordering::Relaxed) => {
+                    let (program, others) = (&self.call.program, &self.call.others);
+                    let gathered = Watched::gathered(program, others, self.call.record.as_deref());
+                    gathered.map(|(project, _)| project)
+                }
+                _ => continue,
+            };
+            match project {
+                Ok(project) => return Some(project),
+                Err(problem) => self.tell(News::Ended(Some(problem))),
             }
         }
         None
