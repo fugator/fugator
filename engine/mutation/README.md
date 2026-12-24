@@ -21,7 +21,9 @@ them all into one copy of the engine, each behind a switch that is off
   once more as the fault makes it. Reading Rust takes two crates from outside, `syn` and `proc-macro2`; the engine
   itself gets neither.
 - `hunt/` runs the programs of the comparison in the copy: each once without a fault, which also shows the faults it
-  reaches, and then with each of these that nothing has noticed so far.
+  reaches, and then with each of these that nothing has noticed so far. It turns a fault on in one of its own
+  threads: in one that the engine starts there itself, as for a large raster, the fault stays off. In the tests it is
+  on in all of them.
 - `together.py` builds the copy, starts both, and runs the tests of the engine in the same way: each test only with
   the faults that it reaches.
 

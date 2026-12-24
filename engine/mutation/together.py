@@ -115,14 +115,18 @@ class Together:
         return subprocess.run(['cargo', *args], cwd=self.folder, text=True, env=os.environ | self.settings, **more)
 
     def errors(self):
-        done = self.cargo('check', '--workspace', '--all-targets', '--message-format=json',
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        said = [json.loads(line) for line in done.stdout.splitlines() if line.startswith('{')]
-        said = [line['message'] for line in said if line.get('reason') == 'compiler-message']
-        errors = [message for message in said if message['level'] == 'error' and message['spans']]
-        if done.returncode and not errors:
-            raise Stop('the copy with every fault does not build:\n' + done.stderr[-3000:])
-        return errors
+        """What the compiler refuses. Some it says only where it builds, such as `u32::MAX + 1`, so it does that too."""
+        for command in (['check', '--all-targets'], ['test', '--no-run']):
+            done = self.cargo(*command, '--workspace', '--message-format=json',
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            said = [json.loads(line) for line in done.stdout.splitlines() if line.startswith('{')]
+            said = [line['message'] for line in said if line.get('reason') == 'compiler-message']
+            errors = [message for message in said if message['level'] == 'error' and message['spans']]
+            if done.returncode and not errors:
+                raise Stop('the copy with every fault does not build:\n' + done.stderr[-3000:])
+            if errors:
+                return errors
+        return []
 
     def blame(self, error):
         """Takes the faults out that this error stands at."""
