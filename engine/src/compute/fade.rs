@@ -102,9 +102,6 @@ impl Walk<'_, '_, '_> {
                 self.cells.begin_anew(instance, range, &entering);
             }
         }
-        // Each branch that runs has asked for its bit.
-        self.asked |= resets;
-        self.cells.entered |= resets;
         Ok(true)
     }
 

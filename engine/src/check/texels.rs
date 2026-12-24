@@ -9,6 +9,7 @@
 use super::types::{ANY, Name, STRING, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
+use crate::part::FAULT;
 use crate::scope::{Dimensions, Holder, Role};
 
 /// How deep a type may be of which one use in a GPU body takes each part from either side.
@@ -90,6 +91,13 @@ impl Checker<'_, '_> {
         for &(of, node) in args {
             if is_beside_another && matches!(self.types.shape(of), Shape::Raster(_)) {
                 self.report(MISFIT, self.line(node));
+                if args
+                    .iter()
+                    .any(|&(_, arg)| self.tree.keyword(arg).is_some())
+                {
+                    // The model takes the keyword for the name of an argument and does not find the raster.
+                    self.unstated.get_or_insert(FAULT);
+                }
             }
         }
     }

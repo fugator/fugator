@@ -102,11 +102,13 @@ impl Declared {
 const DEFAULTS: &str = "default that is no literal";
 
 /// The part that a type of the library brings which the engine lacks: one that its name alone names, or one
-/// that is written with another type. None for a name that nobody knows.
-fn lacking_type(name: &str, has_one: bool) -> Option<&'static str> {
-    Some(match (name, has_one) {
-        ("Option", true) | ("Anim", _) => part::LIBRARY,
-        ("StrokeId" | "Hit" | "Pose" | "Quat", false) => part::LIBRARY,
+/// that is written with so many types. None for a name that nobody knows.
+fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
+    Some(match (name, count) {
+        ("Option", 1) | ("Anim", _) | ("Pair" | "Map", 2) => part::LIBRARY,
+        ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
+        ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage" | "Audio", 0) => part::DEVICES,
+        ("WallTime" | "Date" | "TimeOfDay" | "Weekday", 0) => part::CALENDAR,
         _ => return None,
     })
 }
@@ -274,6 +276,14 @@ pub(crate) enum Fit {
 }
 
 impl Tree<'_> {
+    /// Whether a vector of two names, or `_`, stands in place of a name, which takes a pair apart (DATA-04).
+    pub(crate) fn takes_apart(&self, node: usize) -> bool {
+        let parts = self.square(node);
+        parts.is_some_and(|parts| {
+            parts.len() == 2 && parts.iter().all(|&part| self.is_name_or_blank(part))
+        })
+    }
+
     /// Whether a leaf may be the name of a definition or of a parameter, which `_` stands for too.
     pub(crate) fn is_name_or_blank(&self, node: usize) -> bool {
         self.leaf(node)
@@ -660,7 +670,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             reading.bare.push(node);
             return Declared::Untyped;
         }
-        if let Some(part) = lacking_type(name, false) {
+        if let Some(part) = lacking_type(name, 0) {
             reading.lacks.get_or_insert(part);
         } else if initial == Initial::Capital && !["Op", "Seq"].contains(&name) {
             reading.is_open = true;
@@ -679,8 +689,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             return false;
         }
         let of_one = head == "Anim" && args == 0;
-        if let Some(part) = lacking_type(head, true)
-            && (args == 1 || of_one)
+        if let Some(part) = lacking_type(head, args)
+            && (args > 0 || of_one)
         {
             reading.lacks.get_or_insert(part);
             return true;
@@ -786,9 +796,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             reader: context.reader,
         };
         self.out.order.push(node);
-        if let Some(owner) = context.owner {
-            self.out.bare_names.push((node, owner));
-        }
         self.name_of_defop(node, context);
     }
 
@@ -813,16 +820,16 @@ impl<'t, 'a> Walk<'t, 'a> {
             (Meaning::Operator(of), _) => self.call(node, of, children, context, false),
             (Meaning::Hole(Some(of)), []) => self.bare_name(node, of, context, true),
             (Meaning::Hole(Some(of)), _) => self.call(node, of, children, context, true),
-            (Meaning::Builder(_), []) => {
+            (Meaning::Builder(_) | Meaning::OfASecond, []) => {
                 self.out.roles[node] = Role::BareBuilder;
                 self.out.order.push(node);
             }
             (Meaning::Builder(builder), _) => self.build(node, builder, &children[1..], context),
-            (Meaning::Hole(None) | Meaning::Unbuilt | Meaning::Unread, _) => {
+            (Meaning::Hole(None) | Meaning::Unbuilt | Meaning::OfASecond | Meaning::Unread, _) => {
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
                 let of = match meaning {
-                    Meaning::Unbuilt => Hole::Builder,
+                    Meaning::Unbuilt | Meaning::OfASecond => Hole::Builder,
                     Meaning::Unread => Hole::Defop,
                     _ => Hole::Anything,
                 };
@@ -840,6 +847,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let first = if children.len() > 2 { 2 } else { 1 };
         let mut parts = children[1..first].to_vec();
+        if children[first..]
+            .iter()
+            .any(|&step| self.tree.is_a_chain(step))
+        {
+            // The model reads the steps of such a chain without the value that it hands to them, against DEFOP-31.
+            self.unstated(part::FAULT);
+        }
         for &step in &children[first..] {
             let call = self.tree.call_of(step);
             match call.map(|call| (self.leaf(call[0]), call)) {

@@ -26,6 +26,11 @@ impl Checker<'_, '_> {
         let Role::Prev { target, start, .. } = scoped.roles[id] else {
             unreachable!("a prev")
         };
+        if scoped.miswritten.contains(&id) {
+            let parts = self.args(id).iter().rev();
+            self.steps.extend(parts.map(|&part| Step::Enter(part)));
+            return;
+        }
         self.steps.push(match target {
             Target::Name(used) => Step::Named(scoped.uses[used].node, used),
             Target::Expression(node) | Target::Unsaid(node) => Step::Enter(node),
@@ -121,6 +126,9 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn leave_prev(&mut self, id: usize, target: Target, start: Option<usize>) -> Type {
+        if self.scoped.miswritten.contains(&id) {
+            return self.apart(self.args(id));
+        }
         let target = match target {
             Target::Name(used) => self.scoped.uses[used].node,
             Target::Expression(node) | Target::Unsaid(node) => node,

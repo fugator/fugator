@@ -56,6 +56,36 @@ fn ticking(body: &str) -> String {
     format!("(let [t (+ (prev t 0) 1)] {body})")
 }
 
+/// COLL-30: what gives an operation its function has the finding of the function where it has an effect.
+#[test]
+fn no_effect_stands_in_a_delegate() {
+    for operation in [
+        "(filter [1 2] ?)",
+        "(fold 0 [1 2] ?)",
+        "(iterate 0 2 ?)",
+        "(iterate-all 0 2 ?)",
+    ] {
+        let binder = match operation.starts_with("(filter") {
+            true => "x",
+            false => "a x",
+        };
+        let value = match operation.starts_with("(filter") {
+            true => "true",
+            false => "a",
+        };
+        let program = |delegate: String| operation.replace('?', &delegate);
+        let effect = "(when true (nothing))";
+        let beside = program(format!("(let [u {effect}] (fn [{binder}] {value}))"));
+        let inside = program(format!("(fn [{binder}] (let [u {effect}] {value}))"));
+        let given = answer(&beside);
+        assert!(
+            matches!(given, Outcome::Error { .. }),
+            "{beside}: {given:?}"
+        );
+        assert_eq!(given, answer(&inside), "{operation}");
+    }
+}
+
 /// COLL-46, COLL-50: `sum` is the `fold` with `+` from 0, and `count` the one that adds 1.
 #[test]
 fn an_aggregate_is_a_fold() {
@@ -195,6 +225,31 @@ fn a_filter_empties_places_and_moves_nothing() {
             pool,
             &format!("(append (filter {pool} (fn [x] (not (= x {gone})))) [{gone}])"),
         );
+    }
+}
+
+/// COLL-21: events or a pool beside another collection of a `for-each` are an error, whichever of the two comes
+/// first.
+#[test]
+fn events_and_pools_stand_alone_in_a_for_each() {
+    const ISLAND: &str = "(defisland a :tick 60 :out [(e (Events Int))] (send 1 -> e))";
+    let found = |heads: [&str; 2]| {
+        let text = format!("{ISLAND}\n(for-each [x {} y {}] 1)", heads[0], heads[1]);
+        match answer(&text) {
+            Outcome::Error { findings } => findings,
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    let first = found(["(port a e)", "[1 2]"]);
+    for alone in [
+        "(port a e)",
+        "(pool Int :capacity 2 :domain :cpu)",
+        "(pool Int :capacity 2)",
+    ] {
+        for beside in ["[1 2]", "(iterate-all 0 3 (fn [s i] i))"] {
+            assert_eq!(found([alone, beside]), first, "{alone} {beside}");
+            assert_eq!(found([beside, alone]), first, "{alone} {beside}");
+        }
     }
 }
 
