@@ -20,8 +20,8 @@
 //! - [`LARGE_TYPES`]: the type of a cell is deeper or larger than what the engine writes to compare it.
 //! - [`FAULT`]: the model does not do what the rules say. It keeps bits in the body of a `fn` and behind a
 //!   `:key`, where the rules know no state (FN-02, COLL-58), and finds none again in a method; it does not see the methods that an
-//!   `every-when` calls (EVERY-20); it tells modules apart by their numbers in the block; and to it the
-//!   name of an operator is bound in its own body.
+//!   `every-when` calls (EVERY-20); it tells modules apart by their numbers in the block; to it the
+//!   name of an operator is bound in its own body; and what a `|>` writes into a step stands before that (STEP-34).
 
 mod alike;
 mod body;
@@ -1030,8 +1030,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             for (step, _) in &held {
                 let codes = match versions[OLD].steps.contains(step) {
                     false => between.codes,
-                    true => match both.partners.get(step) {
-                        Some(&there) => [*step, there].map(Whose::Step),
+                    true => match both.partner(*step)? {
+                        Some(there) => [*step, there].map(Whose::Step),
                         None => continue,
                     },
                 };
@@ -1043,7 +1043,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 let Some(callee) = cells.called_at((from, step)) else {
                     continue;
                 };
-                if let Some(&there) = both.partners.get(&step)
+                if let Some(there) = both.partner(step)?
                     && of.iter().any(stands)
                 {
                     self.moves.push([(from, step), (to, there)]);
@@ -1078,7 +1078,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 let way = ways
                     .entry((alike, standing))
                     .or_insert_with(|| both.way(&steps, standing));
-                let Some(way) = way else {
+                let Some(way) = way.as_ref().map_err(|reason| *reason)? else {
                     anew[lane] = true;
                     continue;
                 };

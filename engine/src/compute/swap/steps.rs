@@ -34,6 +34,9 @@ enum Mark<'v> {
 /// A bracket or a leaf before a step in the text: the number of all before that, how deep it stands, and what it is.
 type Before = (usize, usize, Option<u32>, Option<&'static str>);
 
+/// The step of a new version for each of the old one that has a partner.
+type Partners = HashMap<usize, usize>;
+
 /// A sequence of the old version and the one of the new version that takes it over.
 pub(super) struct Both<'c, 'v> {
     versions: [&'c Version<'v>; 2],
@@ -41,8 +44,9 @@ pub(super) struct Both<'c, 'v> {
     nodes: [usize; 2],
     /// Their steps, in the order of the text.
     steps: [&'v [(usize, What)]; 2],
-    /// The step of the new one for each of the old one that has a partner.
-    pub(super) partners: HashMap<usize, usize>,
+    partners: Partners,
+    /// What the model says of them, where a step can be a chain.
+    of_the_model: Option<Partners>,
     /// The actions, the waiting steps and those that last, each `do` taken apart, in the order of the text (STEP-55).
     leaves: [Vec<usize>; 2],
 }
@@ -85,38 +89,51 @@ fn is_in(version: &Version<'_>, node: usize, form: usize) -> bool {
     (form..version.side.scoped.ends[form]).contains(&node)
 }
 
-/// For each step of a sequence what it is and what tells it from the others.
-fn marked<'v>(
-    version: &Version<'v>,
+/// The number of all that stands before each node of a sequence. The text is that of the program in which a `|>` is the
+/// call that it stands for (REWRITE-02, ADR-0134). To the model, what a chain writes into a stage stands before that, as
+/// it does in the program itself.
+fn all_before(
+    version: &Version<'_>,
     sequence: usize,
-    steps: &[(usize, What)],
     numbers: &mut HashMap<Before, usize>,
-) -> Vec<(usize, [Option<Mark<'v>>; 3])> {
-    let tree: &'v Tree<'v> = version.side.tree;
-    let code = &version.code.whole;
-    let ends = &version.side.scoped.ends;
-    // Each as deep as in the text: a chain stands around its stages, and what it writes into one stands beside that.
+    as_the_model: bool,
+) -> HashMap<usize, usize> {
+    let tree = version.side.tree;
     let (mut deep, mut stages) = (HashMap::new(), HashMap::new());
-    let mut nodes: Vec<usize> = (sequence..ends[sequence]).collect();
+    let mut nodes: Vec<usize> = (sequence..version.side.scoped.ends[sequence]).collect();
     for &node in &nodes {
         let around = tree.parent(node).and_then(|of| deep.get(&of));
+        let depth: usize = around.map_or(0, |of| of + 1);
         let beside = stages.get(&node).map(|stage| deep[stage]);
-        let depth: usize = beside.unwrap_or(around.map_or(0, |of| of + 1));
-        deep.insert(node, depth + usize::from(tree.is_a_chain(node)));
-        if let Some(value) = tree.value_of_a_stage(node) {
+        let is_around = as_the_model && tree.is_a_chain(node);
+        deep.insert(node, beside.unwrap_or(depth) + usize::from(is_around));
+        if let Some(value) = tree.value_of_a_stage(node).filter(|_| as_the_model) {
             stages.insert(value, node);
         }
     }
-    nodes.sort_by_key(|&node| tree.nodes()[node].range().start);
+    if as_the_model {
+        nodes.sort_by_key(|&node| tree.nodes()[node].range().start);
+    }
     let mut before = HashMap::new();
     let mut all = 0;
     for node in nodes {
         before.insert(node, all);
-        let word = tree.leaf(node).map(|_| code[node]);
+        let word = tree.leaf(node).map(|_| version.code.whole[node]);
         let next = numbers.len() + 1;
         let one = (all, deep[&node], word, tree.bracket(node));
         all = *numbers.entry(one).or_insert(next);
     }
+    before
+}
+
+/// For each step of a sequence what it is and what tells it from the others.
+fn marked<'v>(
+    version: &Version<'v>,
+    steps: &[(usize, What)],
+    before: &HashMap<usize, usize>,
+) -> Vec<(usize, [Option<Mark<'v>>; 3])> {
+    let tree: &'v Tree<'v> = version.side.tree;
+    let code = &version.code.whole;
     let marks = |&(node, what): &(usize, What)| {
         let sort = match what {
             What::Waits => Sort::Waits,
@@ -135,6 +152,30 @@ fn marked<'v>(
         Some((node, marks))
     };
     steps.iter().filter_map(marks).collect()
+}
+
+/// The partners of the steps of two versions (STEP-34).
+fn partners(versions: [Vec<(usize, [Option<Mark<'_>>; 3])>; 2]) -> Partners {
+    let (mut partners, mut taken) = (HashMap::new(), HashSet::new());
+    for k in 0..3 {
+        let mut alike: HashMap<Mark<'_>, [Vec<usize>; 2]> = HashMap::new();
+        for (side, of) in versions.iter().enumerate() {
+            for (node, marks) in of {
+                if let Some(mark) = marks[k] {
+                    alike.entry(mark).or_default()[side].push(*node);
+                }
+            }
+        }
+        for [old, new] in alike.into_values() {
+            if let (&[old], &[new]) = (&old[..], &new[..])
+                && !partners.contains_key(&old)
+                && taken.insert(new)
+            {
+                partners.insert(old, new);
+            }
+        }
+    }
+    partners
 }
 
 /// The actions, the waiting steps and those that last among these steps, each `do` taken apart.
@@ -162,50 +203,58 @@ impl<'c, 'v> Both<'c, 'v> {
             let sequences = &versions[side].side.scoped.sequences;
             &sequences.all[sequences.number(nodes[side])].steps[..]
         });
-        let mut numbers = HashMap::new();
-        let marked =
-            [OLD, NEW].map(|side| marked(versions[side], nodes[side], steps[side], &mut numbers));
-        let (mut partners, mut taken) = (HashMap::new(), HashSet::new());
-        for k in 0..3 {
-            let mut alike: HashMap<Mark<'v>, [Vec<usize>; 2]> = HashMap::new();
-            for (side, of) in marked.iter().enumerate() {
-                for (node, marks) in of {
-                    if let Some(mark) = marks[k] {
-                        alike.entry(mark).or_default()[side].push(*node);
-                    }
-                }
-            }
-            for [old, new] in alike.into_values() {
-                if let (&[old], &[new]) = (&old[..], &new[..])
-                    && !partners.contains_key(&old)
-                    && taken.insert(new)
-                {
-                    partners.insert(old, new);
-                }
-            }
-        }
+        let found = |as_the_model: bool| {
+            let mut numbers = HashMap::new();
+            partners([OLD, NEW].map(|side| {
+                let version = versions[side];
+                let before = all_before(version, nodes[side], &mut numbers, as_the_model);
+                marked(version, steps[side], &before)
+            }))
+        };
+        let has_a_chain = |side: usize| {
+            let tree = versions[side].side.tree;
+            let mut all = nodes[side]..versions[side].side.scoped.ends[nodes[side]];
+            all.any(|node| tree.is_a_chain(node))
+        };
         Both {
             versions,
             nodes,
             steps,
-            partners,
+            partners: found(false),
+            of_the_model: [OLD, NEW].into_iter().any(has_a_chain).then(|| found(true)),
             leaves: [OLD, NEW].map(|side| leaves(versions[side], steps[side])),
+        }
+    }
+
+    /// The step of the new version that is the partner of this one of the old version.
+    pub(super) fn partner(&self, step: usize) -> Result<Option<usize>, &'static str> {
+        let partner = self.partners.get(&step);
+        match &self.of_the_model {
+            Some(of) if of.get(&step) != partner => Err(FAULT),
+            _ => Ok(partner.copied()),
         }
     }
 
     /// Where a sequence goes on that stands in the first `standing` of these steps, or that is over where there are none;
     /// the others are the parts of a `together`, or the last step, that are over. None where it begins anew.
-    pub(super) fn way(&self, steps: &[(usize, Standing)], standing: usize) -> Option<Way> {
+    pub(super) fn way(
+        &self,
+        steps: &[(usize, Standing)],
+        standing: usize,
+    ) -> Result<Option<Way>, &'static str> {
         let new = self.versions[NEW];
         let is_over = standing == 0;
         let behind = if is_over { 0..steps.len() } else { 0..standing };
         let running = steps[behind.clone()].iter();
-        let running = running.map(|(node, _)| self.partners.get(node).copied());
-        let running = running.collect::<Option<Vec<usize>>>()?;
+        let running = running.map(|&(node, _)| self.partner(node));
+        let running = running.collect::<Result<Option<Vec<usize>>, _>>()?;
+        let Some(running) = running else {
+            return Ok(None);
+        };
         if !self.stand_together(&running)
             || is_over && new.side.checked.never_ending.contains(&running[0])
         {
-            return None;
+            return Ok(None);
         }
         let names = running.iter().flat_map(|&step| self.names_behind(step));
         let names: Vec<(usize, bool)> = names.collect();
@@ -225,11 +274,11 @@ impl<'c, 'v> Both<'c, 'v> {
                 _ => stands.extend(behind.map(|k| (running[k], Since::As(k)))),
             }
         }
-        Some(Way {
+        Ok(Some(Way {
             needed: needed.map(|&(leaf, _)| leaf).collect(),
             held: names.iter().map(|&(leaf, _)| leaf).chain(counted).collect(),
             stands,
-        })
+        }))
     }
 
     /// Whether a sequence can stand in all these steps of the new version at once: any two of them lie in two parts of a
