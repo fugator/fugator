@@ -105,14 +105,30 @@ pub(crate) fn play<'v>(
         let mut given = None;
         let is_with_main = k > 0 && session.now() == Clock::SHOW.begins(k);
         if let Some(new) = waiting.take_if(|_| is_with_main) {
-            // What still came of the file that a source of this name read before is none of its content.
-            let is_read_anew = |of: &Incoming| match of {
-                Incoming::File(name, _) | Incoming::Gone(name) => {
-                    new.sources.iter().any(|source| source.name == *name)
+            // What still came of the file that a source of this name read before is none of its content, and that a
+            // device is gone says nothing of the one that is opened anew in its place.
+            let is_read_anew = |name: &str| new.sources.iter().any(|source| source.name == name);
+            let is_opened_anew = |name: &str| {
+                let [old, now] = [&version, &new.version].map(|version| {
+                    let mut all = version.peripherals().into_iter();
+                    all.find(|of| of.name == name)
+                });
+                let is_same = |old: &Peripheral, now: &Peripheral| {
+                    old.kind == now.kind && old.options == now.options
+                };
+                !old.zip(now).is_some_and(|(old, now)| is_same(&old, &now))
+            };
+            let is_of_the_one_before = |of: &Incoming| match of {
+                Incoming::File(name, _) => is_read_anew(name),
+                Incoming::Gone(name) | Incoming::Back(name) => {
+                    is_read_anew(name) || is_opened_anew(name)
                 }
                 _ => false,
             };
-            let come = incoming.iter().filter(|of| !is_read_anew(of)).cloned();
+            let come = incoming
+                .iter()
+                .filter(|of| !is_of_the_one_before(of))
+                .cloned();
             let come: Vec<Incoming> = new.loaded.into_iter().chain(come).collect();
             let swapped = session.swapped([&version, &new.version], new.confirm);
             // Whether the engine can compute it, only its ticks say, and until then the old one could

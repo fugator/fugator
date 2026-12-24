@@ -42,6 +42,8 @@ struct Held<T> {
     items: VecDeque<T>,
     /// What the thread is at: since when, and how many of what it is to do.
     at_work: Option<(Instant, usize)>,
+    /// It could not be done, and so the thread tries it again, also where nothing more is to do.
+    tries_again: bool,
     /// Nothing comes any more: the thread ends once all is done.
     is_over: bool,
     /// It ends also where something cannot be done, once it has tried it again.
@@ -64,6 +66,7 @@ impl<T> Todo<T> {
             held: Mutex::new(Held {
                 items: VecDeque::new(),
                 at_work: None,
+                tries_again: false,
                 is_over: false,
                 is_last: false,
                 is_done: false,
@@ -93,18 +96,20 @@ impl<T> Todo<T> {
         })
     }
 
-    /// Takes what is to be done next, once there is something, and says how many that are; none where nothing comes any
-    /// more, and with that the thread ends.
+    /// Takes what is to be done next, once there is something or it is to be tried again, and says how many that are;
+    /// none where nothing comes any more, and with that the thread ends.
     fn next<R>(&self, takes: impl FnOnce(&mut VecDeque<T>) -> (R, usize)) -> Option<R> {
-        let is_idle = |held: &mut Held<T>| held.items.is_empty() && !held.is_over;
+        let is_idle =
+            |held: &mut Held<T>| held.items.is_empty() && !held.is_over && !held.tries_again;
         let held = self.has_changed.wait_while(self.held(), is_idle);
         let mut held = held.unwrap_or_else(PoisonError::into_inner);
-        if held.items.is_empty() {
+        if held.items.is_empty() && held.is_over {
             held.is_done = true;
             drop(held);
             self.has_changed.notify_all();
             return None;
         }
+        held.tries_again = false;
         let (next, many) = takes(&mut held.items);
         held.at_work = Some((Instant::now(), many));
         Some(next)
@@ -273,7 +278,9 @@ fn writes_lines(place: &Place, todo: &Todo<Step>, file: &Mutex<Health>) {
     }) {
         Health::of(file).lost += lost;
         if let Some(Step::Begins(log, head)) = steps.first() {
-            writing = Some(Writing::of(place, *log, head, writing.is_none()));
+            // As long as nothing was written, it is the first time.
+            let is_first = writing.as_ref().is_none_or(|last| last.makes_its_folder);
+            writing = Some(Writing::of(place, *log, head, is_first));
         }
         let writing = writing.as_mut().expect("it begins with one");
         let log = writing.log;
@@ -286,6 +293,7 @@ fn writes_lines(place: &Place, todo: &Todo<Step>, file: &Mutex<Health>) {
         Health::of(file).last = Some(result.map_err(|problem| problem.to_string()));
         let (is_over, lost) = todo.change(|held| {
             held.at_work = None;
+            held.tries_again = !can_write;
             if can_write {
                 return (false, 0);
             }
@@ -300,7 +308,10 @@ fn writes_lines(place: &Place, todo: &Todo<Step>, file: &Mutex<Health>) {
             return;
         }
         drop(match can_write {
-            true => todo.waits(GATHERS, |held| held.is_over),
+            // Behind another head no more lines gather for this one.
+            true => todo.waits(GATHERS, |held| {
+                held.is_over || matches!(held.items.front(), Some(Step::Begins(..)))
+            }),
             false => todo.waits(AGAIN, |held| held.is_last),
         });
     }
@@ -626,11 +637,7 @@ mod tests {
         let in_the_way = place.whole();
         fs::create_dir_all(&in_the_way).unwrap();
         let lines = Lines::into(place.clone(), LOG, "m\n".to_string());
-        let begun = Instant::now();
-        while !matches!(lines.state(), Some(Err(_))) {
-            assert!(begun.elapsed() < LONG);
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        waits_for(&lines, false);
         sends(&lines, 0..LINES);
         assert!(lines.goes_on_as(LOG, "n\n".to_string()));
         sends(&lines, LINES..3 * LINES + 5);
@@ -642,6 +649,58 @@ mod tests {
         assert!(written == holds(2 * LINES + 5..3 * LINES + 5));
         // The run was not over, but nothing was to come any more.
         assert!(lines.is_done() && !lines.goes_on_as(LOG, "n\n".to_string()));
+        fs::remove_dir_all(place.folder).unwrap();
+    }
+
+    /// Waits until the log can write or cannot.
+    fn waits_for(lines: &Lines, can_write: bool) {
+        let begun = Instant::now();
+        while lines.state().map(|state| state.is_ok()) != Some(can_write) {
+            assert!(begun.elapsed() < LONG);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// FILE-86: a log that nothing was sent to hears, too, that it can write again, also behind another head and where
+    /// its folder is still to be made.
+    #[test]
+    fn a_log_without_lines_comes_back() {
+        for has_another in [false, true] {
+            let place = place(&format!("quiet-{has_another}"));
+            fs::create_dir(&place.folder).unwrap();
+            let in_the_way = place.folder.join("log");
+            fs::write(&in_the_way, "").unwrap();
+            let lines = Lines::into(place.clone(), LOG, "m\n".to_string());
+            waits_for(&lines, false);
+            if has_another {
+                lines.goes_on_as(LOG, "n\n".to_string());
+                std::thread::sleep(AGAIN + GATHERS);
+            }
+            fs::remove_file(in_the_way).unwrap();
+            waits_for(&lines, true);
+            let head = if has_another { "n\n" } else { "m\n" };
+            assert_eq!(fs::read_to_string(place.whole()).unwrap(), head);
+            fs::remove_dir_all(place.folder).unwrap();
+        }
+    }
+
+    /// FILE-83: many heads one after the other keep no line waiting.
+    #[test]
+    fn another_head_waits_for_no_lines() {
+        const HEADS: usize = 40;
+        let place = place("heads");
+        let begun = Instant::now();
+        let lines = Lines::into(place.clone(), LOG, "n\n".to_string());
+        for k in 0..HEADS {
+            sends(&lines, k..k + 1);
+            lines.goes_on_as(LOG, format!("n{k}\n"));
+        }
+        waits_for(&lines, true);
+        let last = place.whole().with_file_name(format!("p-{HEADS}.csv"));
+        while !last.exists() {
+            assert!(begun.elapsed() < GATHERS * HEADS as u32);
+            std::thread::sleep(Duration::from_millis(5));
+        }
         fs::remove_dir_all(place.folder).unwrap();
     }
 

@@ -630,82 +630,101 @@ fn a_log_comes_back_with_another_record() {
     assert_eq!([last], rehearsed(&versions[1], 1)[..]);
 }
 
+/// A host of a program that another version takes the place of after two ticks. Just then this comes in of the old
+/// one's files.
+struct Moved {
+    after: Option<String>,
+    late: Vec<Incoming>,
+    ticks: Vec<Tick>,
+}
+
+impl Host for Moved {
+    fn begins(&mut self, _: &[Finding]) {}
+
+    fn loads(&mut self, sources: &[Peripheral]) -> Vec<Incoming> {
+        let sources = sources
+            .iter()
+            .map(|of| content(&of.name, &of.options[":file"]));
+        sources.collect()
+    }
+
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
+        match k {
+            4 => Some(std::mem::take(&mut self.late)),
+            _ => (k < 8).then(Vec::new),
+        }
+    }
+
+    fn judged(&mut self, _: u64, _: &Incoming, line: &str, judged: Result<(), &'static str>) {
+        assert_eq!(judged, Ok(()), "{line}");
+    }
+
+    fn reads(&mut self, _: &str, _: &Contents, read: Result<(), Unreadable>) {
+        assert_eq!(read.err(), None);
+    }
+
+    fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
+        self.ticks.push(tick);
+        ControlFlow::Continue(())
+    }
+
+    fn changes(&mut self) -> Option<New> {
+        let (text, confirm) = (self.after.take_if(|_| self.ticks.len() == 2)?, true);
+        Some(New { text, confirm })
+    }
+
+    fn changed(&mut self, change: Change<'_>, _: &[Finding]) {
+        assert!(matches!(change, Change::Swapped { .. }));
+    }
+}
+
+/// What stands in a file: the number before the point in its name.
+fn content(source: &str, name: &str) -> Incoming {
+    let number = name.trim_matches('"').split('.').next().unwrap();
+    let contents = Contents {
+        bytes: Ok(number.as_bytes().to_vec()),
+        before: None,
+        is_whole: true,
+    };
+    Incoming::File(source.to_string(), contents)
+}
+
+/// The values of a run in which another version comes, while this still comes in of the old one's files.
+fn moved([before, after]: [&str; 2], late: Vec<Incoming>) -> Vec<String> {
+    let mut host = Moved {
+        after: Some(after.to_string()),
+        late,
+        ticks: Vec::new(),
+    };
+    let outcome = play(&Program::new(before), None, &mut host);
+    assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+    let value = |tick: &Tick| in_short(tick.value.as_ref().unwrap());
+    host.ticks.iter().map(value).collect()
+}
+
 /// FILE-65: what still came of the file that a source read before is none of the new one's.
 #[test]
 fn a_source_that_is_read_anew_hears_nothing_of_the_file_before() {
-    /// A host whose source `x` reads another file from the swap on, just when the one before is changed and goes.
-    struct Moved {
-        after: Option<String>,
-        ticks: Vec<Tick>,
-    }
-
-    impl Host for Moved {
-        fn begins(&mut self, _: &[Finding]) {}
-
-        fn loads(&mut self, sources: &[Peripheral]) -> Vec<Incoming> {
-            let sources = sources
-                .iter()
-                .map(|of| file(&of.name, &of.options[":file"]));
-            sources.collect()
-        }
-
-        fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
-            let late = [file("x", "\"7.json\""), Incoming::Gone("x".to_string())];
-            match k {
-                4 => Some(late.to_vec()),
-                _ => (k < 8).then(Vec::new),
-            }
-        }
-
-        fn judged(&mut self, _: u64, _: &Incoming, line: &str, judged: Result<(), &'static str>) {
-            assert_eq!(judged, Ok(()), "{line}");
-        }
-
-        fn reads(&mut self, _: &str, _: &Contents, read: Result<(), Unreadable>) {
-            assert_eq!(read.err(), None);
-        }
-
-        fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
-            self.ticks.push(tick);
-            ControlFlow::Continue(())
-        }
-
-        fn changes(&mut self) -> Option<New> {
-            let confirm = true;
-            self.after
-                .take_if(|_| self.ticks.len() == 2)
-                .map(|text| New { text, confirm })
-        }
-
-        fn changed(&mut self, change: Change<'_>, _: &[Finding]) {
-            assert!(matches!(change, Change::Swapped { .. }));
-        }
-    }
-
-    /// The number before the point in its name stands in the file.
-    fn file(source: &str, name: &str) -> Incoming {
-        let content = name.trim_matches('"').split('.').next().unwrap();
-        let contents = Contents {
-            bytes: Ok(content.as_bytes().to_vec()),
-            before: None,
-            is_whole: true,
-        };
-        Incoming::File(source.to_string(), contents)
-    }
-
     let [before, after] = ["1.json", "2.json"].map(|name| reads(name, "Int", "0"));
-    let mut host = Moved {
-        after: Some(after.clone()),
-        ticks: Vec::new(),
-    };
-    let outcome = play(&Program::new(&before), None, &mut host);
-    assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
-    let value = |tick: &Tick| in_short(tick.value.as_ref().unwrap());
-    let given: Vec<String> = host.ticks.iter().map(value).collect();
+    let late = vec![content("x", "7.json"), Incoming::Gone("x".to_string())];
     let script = |text: &str, line: &str| rehearsed(&format!("{text}\n;; @ {line}"), 2);
     // What comes with a tick is there in the next one.
     let as_scripted = [script(&before, "0 x 1"), script(&after, "1 x 2")];
-    assert_eq!(given, as_scripted.concat());
+    assert_eq!(moved([&before, &after], late), as_scripted.concat());
+}
+
+/// DEVICE-54: that a log is gone says nothing of the one with another file that comes in its place, but it does of the
+/// one that goes on.
+#[test]
+fn a_log_with_another_file_hears_nothing_of_the_one_before() {
+    let before = logs(FIELDS, RECORDS, "");
+    let gone = || vec![Incoming::Gone("p".to_string())];
+    let after = before.replace("log/p.csv", "log/q.csv");
+    let both = [rehearsed(&before, 2), rehearsed(&after, 2)];
+    assert_eq!(moved([&before, &after], gone()), both.concat());
+    let same = moved([&before, &format!("{before} ")], gone());
+    let script = format!("{before}\n;; @ 4 p :gone");
+    assert_eq!(same, rehearsed(&script, 4));
 }
 
 /// FILE-64: a file that is written all the time is read all the same, and what cannot be read of it is no fault.
