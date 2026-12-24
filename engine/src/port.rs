@@ -138,24 +138,14 @@ pub(crate) struct Read {
     pub(crate) output: Option<usize>,
     /// It gives events.
     pub(crate) events: bool,
-    /// The model sees that by what is written (EVERY-11): an input says so itself.
+    /// The checker takes what it gives for events: of an input that is what its entry says, whatever it
+    /// reads (PORT-20), and no reader of what does not exist has any (EVERY-11).
     pub(crate) seen: bool,
     /// Its own `:init` (PORT-09).
     pub(crate) init: Option<usize>,
     pub(crate) offset: Option<usize>,
     /// It is an input: its value goes into the cell of its name (PREV-02).
     pub(crate) is_input: bool,
-}
-
-impl Read {
-    /// Whether the checker takes what it gives for events: of an input that is what its entry says, whatever it
-    /// reads (PORT-20).
-    pub(crate) fn is_of_events(&self) -> bool {
-        match self.is_input {
-            true => self.seen,
-            false => self.events,
-        }
-    }
 }
 
 /// What a program has beside `main`, and what goes in and out there.

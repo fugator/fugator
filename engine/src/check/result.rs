@@ -17,6 +17,7 @@ use super::{Checked, Checker, Typed, sources};
 use crate::Finding;
 use crate::collection::Operation;
 use crate::library::Vector;
+use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
@@ -48,17 +49,42 @@ pub(super) struct Known {
     pub(super) outputs: Vec<Option<Declared>>,
 }
 
-/// Checks a program of which the engine lacks no part.
-pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
+/// A program without the numbers in its Controls, as the checker of the model sees it first.
+struct First {
+    checked: Checked,
+    counts: Counts,
+    outputs: Vec<Option<Declared>>,
+}
+
+fn first(tree: &Tree<'_>, scoped: &Scoped) -> First {
     let mut checker = Checker::typed(tree, scoped, None);
     checker.finish();
-    let first_counts = checker.what_counts();
-    let mut outputs = checker.types_of_outputs();
-    let mut first = checker.checked(&outputs);
+    let counts = checker.what_counts();
+    let outputs = checker.types_of_outputs();
+    let mut checked = checker.checked(&outputs);
     if in_bodies(scoped) {
-        blind_in_bodies(tree, scoped, &first_counts, &mut first);
+        blind_in_bodies(tree, scoped, &counts, &mut checked);
     }
-    sources::add_findings(tree, scoped, &mut first);
+    First {
+        checked,
+        counts,
+        outputs,
+    }
+}
+
+/// Checks the definitions that a Control uses together with it, but not its numbers.
+pub(super) fn alone(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
+    first(tree, scoped).checked
+}
+
+/// Checks a program of which the engine lacks no part.
+pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
+    let First {
+        checked: mut first,
+        counts: first_counts,
+        mut outputs,
+    } = first(tree, scoped);
+    sources::add_findings(tree, modules, scoped, &mut first);
     let is_determined = |checked: &Checked| {
         let is_wrong = checked.findings.iter().any(Finding::is_error);
         !is_wrong && checked.unstated.is_none() && checked.open.is_none()
@@ -173,6 +199,7 @@ impl Checker<'_, '_> {
         self.over_rasters();
         self.without_a_binder();
         self.what_stands();
+        self.no_function_is_sent();
     }
 
     fn what_counts(&self) -> Counts {
@@ -313,9 +340,10 @@ impl Checker<'_, '_> {
         };
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
+        let is_a_fault = self.is_counted_twice() || self.takes_two_types_for_one();
         Checked {
             findings: self.findings(),
-            unstated: self.unstated,
+            unstated: self.unstated.or(is_a_fault.then_some(FAULT)),
             open: self.open,
             typed: Typed {
                 floats: self.floats(),

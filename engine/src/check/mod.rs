@@ -1142,7 +1142,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 INT if text.parse::<i32>().is_err() => {
                     self.report("E-TYP-09", self.line(id)); // NUM-19
                 }
-                // Among the sides of a `vox` the model does not look (#471).
+                // Among the sides of a `vox` the model does not look.
                 ANY if text.parse::<i32>().is_err() => self.leave_open(FAULT),
                 _ => {}
             }
@@ -1355,6 +1355,23 @@ impl<'t, 'a> Checker<'t, 'a> {
             self.types.unify(a, b);
         }
         all_join
+    }
+
+    /// Whether a line has a finding of its types twice in the model: that of RASTER-67 and that of MOD-50 it
+    /// counts beside any other, though TYPE-21 has one for a code and a line ([`FAULT`]).
+    fn is_counted_twice(&self) -> bool {
+        let mut once: HashSet<(u32, &str)> = self.found.iter().copied().collect();
+        let mut others = self.scoped.findings.iter();
+        others.any(|of| of.code.starts_with("E-TYP-") && !once.insert((of.line, &of.code)))
+    }
+
+    /// Whether the model takes a type of the program for a built-in one because it has its name, which is
+    /// `E-NAME-02` (MOD-31): where the program computes with values or builds one of its own.
+    fn takes_two_types_for_one(&self) -> bool {
+        let is_built_in = |name: &str| crate::module::is_built_in(crate::module::written(name));
+        let mut types = self.scoped.types.iter();
+        let does_so = |role: &Role| matches!(role, Role::Operator(_)) || role.is_built();
+        types.any(|of| is_built_in(&of.names.name)) && self.scoped.roles.iter().any(does_so)
     }
 
     /// Every finding, one for each code and line where the rules say so (TYPE-21, FIND-06), in the order

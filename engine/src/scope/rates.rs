@@ -16,7 +16,7 @@ use std::ops::Range;
 
 use super::Role;
 use super::purity::spread;
-use super::small::Small;
+use super::small::{Small, is_a_word_for_a_loop};
 use crate::read::Tree;
 use crate::time::Moment;
 
@@ -524,35 +524,58 @@ fn ticks(tree: &Tree<'_>, roles: &[Role], node: usize) -> bool {
     }
 }
 
-/// INCR-28: the lines of the hints on what is not small and runs in every tick by the rates, outside of the body of
-/// an `every-when` (INCR-30); and why the model is not determined.
-pub(crate) fn every_tick(small: &Small<'_, '_>) -> (Vec<u32>, Vec<&'static str>) {
+/// What is not small and runs in every tick.
+#[derive(Default)]
+pub(crate) struct EveryTick {
+    /// The lines of the hints on it (INCR-28).
+    pub(crate) lines: Vec<u32>,
+    /// Why the model is not determined.
+    pub(crate) open: Vec<&'static str>,
+    /// The model takes a branch for a call that would stand here, too.
+    pub(crate) is_misread: bool,
+}
+
+/// What is not small and runs in every tick by the rates, outside of the body of an `every-when` (INCR-30).
+pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
     let (tree, out) = (small.tree, small.out);
-    let (mut found, mut open) = (Vec::new(), Vec::new());
+    let mut found = EveryTick::default();
     let ticks = |node: usize| ticks(tree, &out.roles, node);
     if !(0..out.roles.len()).any(ticks) {
-        return (found, open);
+        return found;
     }
     let program = Program::new(small);
     let mut nodes = 0..out.roles.len();
-    let costly: Vec<usize> = nodes
-        .clone()
-        .filter(|&node| program.is_costly(node))
-        .collect();
-    if costly.is_empty() || !nodes.any(|node| ticks(node) && !program.starts[node]) {
-        return (found, open);
+    let chosen = |wanted: &dyn Fn(usize) -> bool| -> Vec<usize> {
+        nodes.clone().filter(|&node| wanted(node)).collect()
+    };
+    let costly = chosen(&|node| program.is_costly(node));
+    // The name that a branch binds is no head of a call: a pattern computes nothing (MATCH-02, FADE-22).
+    let misread = chosen(&|node| {
+        matches!(out.roles[node], Role::Branch { .. })
+            && tree.head(node).is_some_and(is_a_word_for_a_loop)
+    });
+    let nothing_costs = costly.is_empty() && misread.is_empty();
+    if nothing_costs || !nodes.any(|node| ticks(node) && !program.starts[node]) {
+        return found;
     }
     let (joined, alone) = (program.rates(true), program.rates(false));
     let runs = program.runs();
-    for node in costly {
-        let runs = match program.around[node] {
-            Around::Runs(runs) => runs,
-            Around::Function(of) => match runs.get(&of) {
-                // One that only calls itself.
-                None | Some(0) => OUT,
-                Some(&runs) => runs,
-            },
+    let runs_of = |node: usize| match program.around[node] {
+        Around::Runs(runs) => runs,
+        Around::Function(of) => match runs.get(&of) {
+            // One that only calls itself.
+            None | Some(0) => OUT,
+            Some(&runs) => runs,
+        },
+    };
+    found.is_misread = misread.into_iter().any(|branch| {
+        let Role::Branch { expression, .. } = out.roles[branch] else {
+            unreachable!("it is a branch")
         };
+        joined[expression] != 0 && runs_of(branch) != IN
+    });
+    for node in costly {
+        let runs = runs_of(node);
         if joined[node] == 0 || runs == IN {
             continue;
         }
@@ -560,7 +583,7 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> (Vec<u32>, Vec<&'static str>)
             Ok(true) => {}
             Ok(false) => continue,
             Err(reason) => {
-                open.push(reason);
+                found.open.push(reason);
                 continue;
             }
         }
@@ -568,9 +591,9 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> (Vec<u32>, Vec<&'static str>)
         let is_sure =
             alone[node] & TICK != 0 && runs & OUT != 0 || joined[node] & TICK != 0 && is_exact;
         match is_sure {
-            true => found.push(tree.nodes()[node].line),
-            false => open.push(RATES),
+            true => found.lines.push(tree.nodes()[node].line),
+            false => found.open.push(RATES),
         }
     }
-    (found, open)
+    found
 }

@@ -84,7 +84,7 @@ pub struct Node<'a> {
     unseen: Option<Unseen>,
     /// It is what a chain writes, as a whole.
     whole: bool,
-    /// It is a call of an own sign: this form on the top level (SIGN-05).
+    /// It is a call of an own sign: that of this node on the top level (SIGN-05).
     sign: Option<usize>,
     /// What it is.
     pub item: Item<'a>,
@@ -101,7 +101,7 @@ impl<'a> Node<'a> {
         self.chain
     }
 
-    /// The own sign that this is a call of, by its number on the top level.
+    /// The own sign that this is a call of: its node on the top level.
     pub(crate) fn sign(&self) -> Option<usize> {
         self.sign
     }
@@ -400,6 +400,8 @@ impl<'a> Tree<'a> {
         let with: HashSet<usize> = calls.keys().map(|&(node, _)| node).collect();
         let mut out = Tree::default();
         let mut open = Vec::new();
+        // The number on the top level of the sign that a new node is a call of.
+        let mut signs = Vec::new();
         // The nodes still to write, the next on top, or this step of a call; none closes the bracket that is
         // open.
         let tops = self.tops.iter().chain(&self.values).rev();
@@ -435,9 +437,11 @@ impl<'a> Tree<'a> {
             out.nodes[new] = Node {
                 chain: old.chain,
                 whole: old.whole,
-                sign: step.map_or(old.sign, |step| calls.get(&(id, step)).copied()),
                 ..out.nodes[new].clone()
             };
+            let known = old.sign.and_then(|top| self.tops.binary_search(&top).ok());
+            let sign = step.map_or(known, |step| calls.get(&(id, step)).copied());
+            signs.extend(sign.map(|sign| (new, sign)));
             // A step that stands for itself has no text of its own.
             if step.is_none() {
                 out.nodes[new].written = old.written;
@@ -446,8 +450,19 @@ impl<'a> Tree<'a> {
             todo.push(None);
             todo.extend(parts.into_iter().rev().map(Some));
         }
+        for (node, sign) in signs {
+            out.nodes[node].sign = Some(out.tops[sign]);
+        }
         out.bindable = self.bindable;
         out.with_values_behind(self.tops.len())
+    }
+
+    /// The program of these forms on the top level alone.
+    pub(crate) fn only(&self, kept: &HashSet<usize>) -> Tree<'a> {
+        let mut out = self.clone();
+        out.tops.retain(|top| kept.contains(top));
+        out.values.clear();
+        out
     }
 
     /// What stands in a round bracket that is a part of a form, as a parameter or a branch. A chain is none:

@@ -121,12 +121,19 @@ impl Checker<'_, '_> {
     fn has_an_instance(&self, interface: usize, of: Type) -> bool {
         let interface = &self.scoped.interfaces[interface];
         let is_there = |of: &Declared| interface.instances.contains_key(of);
-        self.types.is_any(of)
-            || self.types.written(of).is_some_and(|of| {
-                let maybe = self
-                    .scoped
-                    .is_maybe_given(&interface.name, &self.scoped.written(&of));
-                maybe || is_there(&of) || is_there(&Declared::Raster(Dimensions::Zero, Rc::new(of)))
+        let of = match self.types.is_any(of) {
+            true => return true,
+            false => self.types.written(of),
+        };
+        let written = of.as_ref().map(|of| self.scoped.written(of));
+        let is_maybe_given = |written: Option<&str>| {
+            let interface = &interface.name;
+            self.scoped
+                .is_maybe_given(interface, written.unwrap_or(interface))
+        };
+        is_maybe_given(written.as_deref())
+            || of.is_some_and(|of| {
+                is_there(&of) || is_there(&Declared::Raster(Dimensions::Zero, Rc::new(of)))
             })
     }
 

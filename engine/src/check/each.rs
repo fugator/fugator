@@ -433,16 +433,31 @@ impl Checker<'_, '_> {
                 }
             }
         }
-        let (every_tick, more) = rates::every_tick(&small);
+        let every_tick = rates::every_tick(&small);
         for line in without {
             self.found_there("W-HINWEIS-01", line);
         }
-        for line in every_tick {
+        for line in every_tick.lines {
             self.found_there("W-KOSTEN-02", line);
         }
-        for reason in open.into_iter().chain(more) {
+        for reason in open.into_iter().chain(every_tick.open) {
             self.leave_open(reason);
         }
+        if every_tick.is_misread || self.holds_a_module_under_a_key() {
+            self.unstated.get_or_insert(FAULT);
+        }
+    }
+
+    /// Whether a `use` or a `module` stands in a `for-each` with a `:key`, where it does not belong: it is like a
+    /// hole (FIND-12), but the model gives the hint of COLL-56 beside it.
+    fn holds_a_module_under_a_key(&self) -> bool {
+        let scoped = self.scoped;
+        scoped.roles.iter().enumerate().any(|(each, role)| {
+            let mut inside = each..scoped.ends[each];
+            matches!(role, Role::ForEach { key: Some(_), .. })
+                && !scoped.state_of_elements[each]
+                && inside.any(|k| matches!(self.tree.head(k), Some("use" | "module")))
+        })
     }
 
     /// Where every pool that the program makes lies.

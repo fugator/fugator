@@ -307,6 +307,14 @@ impl<'a> Walk<'_, 'a> {
             Some(trigger) if is_a_trigger(trigger) => ("show", trigger),
             Some(source) => (source, entry.word.as_str()),
         };
+        // PORT-19, where an island has the name of a trigger too (E-NAME-02).
+        let has_none = |island: &str| {
+            outside.has_outputs(island) && outside.output(island, &entry.word).is_none()
+        };
+        let lacks_it = source.is_some_and(|source| is_a_trigger(source) && has_none(source));
+        if lacks_it {
+            self.found("E-PORT-03", self.line(entry.node));
+        }
         if entry.elsewhere || !is_known {
             self.open(part::SOURCES);
         }

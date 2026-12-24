@@ -945,7 +945,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             Bracket::Round => {}
         }
         if let Some(top) = tree.nodes()[node].sign() {
-            let Role::Defop(defop) = self.out.roles[tree.tops()[top]] else {
+            let Role::Defop(defop) = self.out.roles[top] else {
                 unreachable!("only a sign that is read has calls")
             };
             return self.call(node, defop, children, context, false);

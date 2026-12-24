@@ -222,11 +222,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             let name = self.leaf(of.name).expect("a name");
             let meaning = match self.out.roles[of.node] {
-                // Nor can it where the model does not know an option of it (box `options`).
-                Role::Defop(k) if holes.contains(name) || !self.out.defops[k].is_typed => {
-                    Meaning::Hole(Some(k))
-                }
-                Role::Defop(k) => Meaning::Operator(k),
+                Role::Defop(k) if holes.contains(name) => Meaning::Hole(Some(k)),
+                // With `:gpu` it is like one that is not written as it must be (box `options`).
+                Role::Defop(k) if self.out.defops[k].is_typed => Meaning::Operator(k),
                 _ => Meaning::Unread,
             };
             meanings.entry(name).or_insert(meaning);

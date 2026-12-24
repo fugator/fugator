@@ -209,6 +209,8 @@ above (`library`, `draw`, `camera`, `sequence`, `anim`) these are:
 - `default that is no literal` (#435): a default of a parameter that is no literal;
 - `chain beside a bound head of a rewrite` (#435): a `|>` in a program that may bind the head of a rewrite
   (LET-11), as the engine writes a `|>` out before it knows what is bound where;
+- `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
+  which something stands that no rule explains; the model computes it all the same;
 - `keyword as the value of a field` (#457): a keyword written as the value of a field of another type, where
   the model does not look at its type, or as a part of the payload of a case, where the model reports it
   whatever the type of the part is;
@@ -218,8 +220,9 @@ above (`library`, `draw`, `camera`, `sequence`, `anim`) these are:
   type;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
-- `fault of the model` (#471): the model says something else than a rule, and the issue says at which
-  programs. The comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`,
+- `fault of the model` (#593): the model says something else than a rule, and the issue says at which
+  programs. Those of #471 come on top, which the model of `main` no longer has and the one that judges
+  here still does. The comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`,
   `src/session/swap.rs` and `src/module.rs`. So it is, for one, at an `(entered?)` in the key of a `for-each`
   that is asked for the first time after the first tick (ENTER-03), at an effect in what gives `filter` its
   function (COLL-30), where a swap changes the clock of an island or brings back a port that was gone, and
@@ -227,8 +230,7 @@ above (`library`, `draw`, `camera`, `sequence`, `anim`) these are:
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives
 a verdict: `capital and small letters` (#454), at a name on the top level or of a case that begins beyond
-ASCII with a sign that is both or none of the two; `value of an operator with a finding`, at a Control whose
-number a `defop` with a finding computes; `no line of a script`, where the model never comes to the
+ASCII with a sign that is both or none of the two; `no line of a script`, where the model never comes to the
 script; `unicode`, where a newer Python than 3.11 runs the model, which needs no issue as long as
 `.github/workflows/engine.yml` judges with 3.11; and the limits of the engine, below.
 
@@ -274,7 +276,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `larger sizes than the engine counts` | a side beyond what 32 bits hold, a raster of more than 33 554 432 texels, or rasters of more than 134 217 728 in a tick |
 | `more messages than the engine keeps` | more than 1 048 576 messages on their way, or messages that hold more than 4 194 304 plain values together |
 | `more events than an Int counts`, `later events than the engine counts`, `longer times than the engine counts`, `faster clocks than the engine counts` | numbers of events, offsets, times and clocks beyond what the engine holds |
-| `larger types than the engine counts` | types that hold one another more than 64 deep, or more steps through the types of a program than 16 777 216 |
+| `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; more steps through the types of a program than 16 777 216 |
 | `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25) |
 | `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |

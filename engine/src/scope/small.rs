@@ -140,6 +140,11 @@ impl Within {
     }
 }
 
+/// Whether a form with this head goes over a collection or the texels of a raster.
+pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
+    head == "generate" || is_of_collections(head)
+}
+
 /// What is still to be looked at.
 enum Part {
     /// These nodes, up to the second one.
@@ -319,7 +324,7 @@ impl<'x, 'a> Small<'x, 'a> {
         })
     }
 
-    /// The body of a `defop`. The model takes what `:where` asks for as an expression of it (#471).
+    /// The body of a `defop`. The model takes what `:where` asks for as an expression of it.
     fn body_of(&self, defop: &'x Defop) -> Result<&'x [usize], &'static str> {
         let children = self.tree.children(defop.node).iter();
         let first = defop.body.first().copied().unwrap_or_default();
@@ -340,10 +345,7 @@ impl<'x, 'a> Small<'x, 'a> {
         role.is_over_a_collection()
             || matches!(role, Role::Generate { .. })
             || matches!(role, Role::Miscalled { .. })
-                && self
-                    .tree
-                    .head(id)
-                    .is_some_and(|head| head == "generate" || is_of_collections(head))
+                && self.tree.head(id).is_some_and(is_a_word_for_a_loop)
     }
 
     /// Whether this loop, or this call of a `defop`, is not small by itself, whatever its arguments are.
@@ -446,7 +448,7 @@ impl<'x, 'a> Small<'x, 'a> {
             };
             let binding = self.out.uses[used].binding;
             let of = &self.out.bindings[binding];
-            // The model follows a name through one binding of each `let` and stops at a second one (#471).
+            // The model follows a name through one binding of each `let` and stops at a second one.
             if !self.out.roles[of.form].is_let() || !seen.insert(of.form) {
                 return None;
             }

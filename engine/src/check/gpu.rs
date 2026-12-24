@@ -276,12 +276,22 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// For each node whether it is a list whose length nothing fixes, wherever it stands, but for one of which a
-    /// `bounded` takes some elements.
+    /// `bounded` takes some elements. The name that a `prev` looks back at gives no list there, and one without a
+    /// start value is like a hole (FIND-12).
     fn loose(&self) -> Vec<bool> {
         let (bounded, lengths) = (self.bounded(), self.lengths());
+        let mut is_none = vec![false; self.scoped.roles.len()];
+        for (id, role) in self.scoped.roles.iter().enumerate() {
+            if let Role::Prev { start, .. } = role {
+                is_none[id] |= start.is_none();
+                if let Some(&name) = self.args(id).first() {
+                    is_none[name] = true;
+                }
+            }
+        }
         let is_loose = |id: usize| {
             let is_a_list = self.types.name(self.typ(id)) == Some(Name::List);
-            is_a_list && lengths[id].is_none() && !bounded.contains(&id)
+            is_a_list && lengths[id].is_none() && !bounded.contains(&id) && !is_none[id]
         };
         (0..self.scoped.roles.len()).map(is_loose).collect()
     }

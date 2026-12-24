@@ -156,7 +156,11 @@ fn a_name_beside_an_unknown_part_is_judged_by_what_is_known() {
     ] {
         let around = |calls: &str| format!("(let [f (fn [k l] {body}) r {value}] {calls})");
         let known = around("[(f r r)]");
-        for calls in ["[(f r r) (f ? ?)]", "[(f ? ?) (f r r)]"] {
+        for calls in [
+            "[(f r r) (f ? ?)]",
+            "[(f ? ?) (f r r)]",
+            "[(f r ?) (f ? r)]",
+        ] {
             for unknown in UNKNOWN {
                 same(&around(&calls.replace('?', unknown)), &known);
             }

@@ -413,7 +413,7 @@ fn of_versions(
                 Err(reason) => unread = Some(reason),
             }
         }
-        let checked = check::check(&tree, &scoped);
+        let checked = check::check(&tree, &program.modules, &scoped);
         if let Some(reason) = checked.unstated {
             return Err(nothing(reason));
         }
@@ -498,7 +498,7 @@ fn value_beside(
     let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
     let tree = tree.with_values_behind(forms);
     let (tree, scoped) = resolved(tree, &program.modules, size)?;
-    let checked = check::check(&tree, &scoped);
+    let checked = check::check(&tree, &program.modules, &scoped);
     let node = tree.values()[0];
     // What has a finding, reads, acts or has state is no value of a script.
     let first = tree.nodes()[node].line;
