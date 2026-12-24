@@ -701,6 +701,17 @@ Im `:default` eines Control zählt die Instanz auch, wenn ihn niemand liest, und
 1
 ```
 
+Lässt ein Loch offen, welche Instanz es ist ([[HOLE-03]]), erreicht die Island keine davon:
+
+```fuga clean value=0.0 size=2x1 unfinished=5
+(defrecord Stufe (n Float))
+(definterface Wahl [t] (nimm [(a t)] -> t))
+(instance Wahl Stufe (nimm [a] (let [f (fill (rel 1.0) a.n)] a)))
+(instance Wahl Float (nimm [a] a))
+(defisland i :tick 60 :out [(n Float :init 0.0)] (send (nimm _) -> n))
+(port i n)
+```
+
 In `main` rechnet dasselbe:
 
 ```fuga clean value=2x1[0.5;0.5] size=2x1

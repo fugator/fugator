@@ -308,6 +308,17 @@ Ebenso rechnet auf der CPU nur die Methode, deren Typ ein Aufruf dort hat. `texe
   (generate (rel 1.0) (fn [p] (let [s (nimm (Bild :t r :n p.uv.x))] (+ k s.n)))))
 ```
 
+Lässt ein Loch offen, welche Instanz ein Aufruf auf der CPU nimmt ([[HOLE-03]]), bekommt keine von ihnen dafür einen Befund:
+
+```fuga clean value=_ size=2x1 unfinished=5
+(defrecord Bild (t (Texture Float)) (n Float))
+(definterface Wahl [t] (nimm [(a t)] -> t))
+(instance Wahl Bild (nimm [a] (if (< (texel a.t (ivec2 0 0)) 0.5) a a)))
+(instance Wahl Float (nimm [a] a))
+(let [r (fill (rel 1.0) 0.25) k (nimm _)]
+  (generate (rel 1.0) (fn [p] (let [s (nimm (Bild :t r :n p.uv.x))] (+ k s.n)))))
+```
+
 Einen Record ohne `(derive Lerp …)` mischt niemand Feld für Feld ([[IFACE-28]]); hier fehlt nur die Instanz:
 
 ```fuga finding=E-TYP-12@4 size=2x1
@@ -427,9 +438,14 @@ def ways_of(use, facts, texels=None):
     return [way for i, way in enumerate(ways) if way not in ways[:i]]
 
 
+def left_open(use, facts):
+    """Does a hole leave open which instance the name at this use takes (HOLE-03)? Then it leads to none."""
+    return any(ANY in parts_of(typ) for typ, calls in types_at_use(use, facts))
+
+
 def all_ways(use, facts):
     """The same, and each way there may be where no type says one, as in a generic defop that nothing calls."""
-    return ways_of(use, facts) or [[form] for form in led_to(use, facts)] + [[]] * (use.binding is None)
+    return ways_of(use, facts) or [[form] for form in led_to(use, facts) if not left_open(use, facts)] + [[]] * (use.binding is None)
 
 
 def leads(use, facts):
@@ -567,7 +583,7 @@ def runs_from(function, facts):
     places = [(call.path, call.path, ()) for call, defop in operator_calls(facts) if defop is function and not lifts(call.path, facts)]
     named = [use for use in facts.uses if use.binding is not None and use.binding.name == function.items[0].text
              and use.binding.place in [i.path for i in facts.notes.get('interfaces', [])] and not lifts(use.path[:-1], facts)]
-    ways = [(use, way) for use in named for way in ways_and_calls(use, facts) or [([function], ())]]
+    ways = [(use, way) for use in named for way in ways_and_calls(use, facts) or [([function], ())] * (not left_open(use, facts))]
     ways += [(use, way) for use in mixes(facts) for way in ways_and_calls(use, facts, False)]
     places += [(use.path, use.path, calls) for use, (forms, calls) in ways if any(m is function for m in forms)]
     for value in [use for use, defop in bare_operator_names(facts) if defop is function] + [fn for fn, owner in facts.notes.get('fns', []) if fn is function]:
