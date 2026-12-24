@@ -39,9 +39,10 @@ const BATCH: usize = 32;
 const NOWHERE: u32 = 1 << 30;
 /// How long one program may take with a fault that never asks whether it is on.
 const HANG: Duration = Duration::from_secs(20);
-/// The steps a program may take with a fault: so many times those without it, and so many more.
-const SLOWER: u64 = 8;
-const MORE: u64 = 50_000;
+/// The steps a program may take with a fault: so many times those without it, and so many more. Enough for a fault
+/// that only makes a program slower, and too few for an endless recursion to end the process, but for a rare one.
+const SLOWER: u64 = 40;
+const MORE: u64 = 300_000;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

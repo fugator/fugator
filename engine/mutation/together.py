@@ -170,9 +170,10 @@ class Together:
                 return
             if lines and lines[-1].startswith('time ') and done.returncode == 3:
                 continue
-            # The process ended with these on, and nobody knows which of them it was.
+            # The process ended with these on, and nobody knows which of them it was. Where another thread has noticed
+            # them meanwhile, they do not come on again.
             on = {int(n) for n in now.read_text().split()} if now.exists() else set()
-            if done.returncode >= 0 or not on & set(self.left()):
+            if done.returncode >= 0 or not on:
                 raise Stop(f'the hunt ended with {done.returncode}: {done.stderr[-2000:]}')
             self.alone |= on & set(self.left())
 
