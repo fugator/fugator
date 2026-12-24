@@ -29,12 +29,7 @@ fn main() -> ExitCode {
     report::keep_panics();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let shown = called(&args).and_then(|wish| {
-        let shown = catch_unwind(|| {
-            show(wish, |tells| {
-                // Nobody hears it any more only where the window is gone.
-                fugator_gpu::open_telling(move |line| drop(tells.send(line.to_string())))
-            })
-        });
+        let shown = catch_unwind(|| show(wish, Some(|| fugator_gpu::open_telling(report::tell))));
         shown.unwrap_or_else(|_| Err(format!("Fugator broke down: {}", report::last_panic())))
     });
     match shown {

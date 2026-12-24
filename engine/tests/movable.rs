@@ -25,7 +25,7 @@ fn control(name: &str, default: Option<Value>, range: Option<[Value; 2]>) -> Con
 fn a_program_says_what_one_can_move() {
     let text = "\
 (Trigger flash)
-(Control speed :default 1.0 :range [0 (* 2.0 2.0)] :slew 0.5)
+(Control speed :default 1.0 :range [0 4] :slew 0.5)
 (Trigger bang)
 (Control many :default 3 :range [1 9])
 (Control on :default false)

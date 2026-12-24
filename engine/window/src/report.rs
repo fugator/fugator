@@ -7,6 +7,22 @@ use std::sync::{Mutex, PoisonError};
 /// The last panic, with its place.
 static PANIC: Mutex<Option<String>> = Mutex::new(None);
 
+/// What devices have told, until the window takes it.
+static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Takes a line that a device tells about itself, for the window and for standard error. A device is opened by a
+/// function that holds nothing (`fugator::command::Opens`), so the line waits here.
+pub fn tell(line: &str) {
+    eprintln!("{line}");
+    let mut told = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
+    told.push(line.to_string());
+}
+
+/// The lines since the last time.
+pub fn told() -> Vec<String> {
+    std::mem::take(&mut TOLD.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
 /// Keeps what a panic says from now on, beside what standard error gets of it.
 pub fn keep_panics() {
     let before = take_hook();
