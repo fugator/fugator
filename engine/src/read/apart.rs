@@ -17,8 +17,8 @@ use crate::part;
 pub(crate) const UNNAMED: &str = "NR-120";
 
 /// The names of the fields of each pair that a program takes apart, by the vector that does. The pair is called as
-/// the vector is written, which no leaf of a text is (READ-01), and so is a second one alike in the same form with a
-/// `#` behind it.
+/// the vector is written, which no leaf of a text is (READ-01), and a second one alike in the same form with a `#`
+/// and a number behind it.
 pub(crate) struct Names(HashMap<usize, [String; 2]>);
 
 impl Names {
@@ -31,10 +31,14 @@ impl Names {
                 if tree.takes_apart(of[0]) {
                     // A `/` would name a module.
                     let text = tree.text(of[0]).replace('/', "(");
-                    let marks = "#".repeat(*alike.get(&text).unwrap_or(&0));
-                    let fields = ["first", "second"].map(|field| format!("{text}{marks}.{field}"));
+                    let before = alike.entry(text.clone()).or_default();
+                    let mark = match *before {
+                        0 => String::new(),
+                        k => format!("#{k}"),
+                    };
+                    let fields = ["first", "second"].map(|field| format!("{text}{mark}.{field}"));
                     names.insert(of[0], fields);
-                    *alike.entry(text).or_default() += 1;
+                    *before += 1;
                 }
             }
         }

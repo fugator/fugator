@@ -468,6 +468,8 @@ src/lib.rs            fugator::run(program, recording): what the engine says to 
 src/read.rs           the reader: from the text a tree of leaves and brackets, each with its
                       line and place, and the counters of its size and depth (ADR-0053 sentence 5);
                       src/read/rewrite.rs writes out what a rewrite stands for
+src/read/write.rs     a tree written out anew, where some of its brackets stand for others: rewrites
+                      and pairs that are taken apart
 src/leaf.rs           what a leaf is, by its text
 src/unicode/          which characters are digits, which ones the model knows, where a grapheme cluster
                       ends, and in `normal/` a text in the form NFC (DEVICE-61): the tables, what makes

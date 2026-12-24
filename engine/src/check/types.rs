@@ -249,6 +249,8 @@ pub(super) struct Types {
     skips: u32,
     /// Where the trail stood when the last of them came.
     skipped: usize,
+    /// The types that met behind the first step of a [`Types::unify`]: their ways may be long.
+    long: Vec<Type>,
 }
 
 impl Types {
@@ -275,6 +277,7 @@ impl Types {
             let_go: false,
             skips: 0,
             skipped: 0,
+            long: Vec::new(),
         }
     }
 
@@ -849,6 +852,10 @@ impl Types {
     }
 
     fn unify_with(&mut self, a: Type, b: Type, holes: bool) -> bool {
+        // Shortened behind a step, a way would hold only until the step is undone.
+        for of in std::mem::take(&mut self.long) {
+            self.shorten(of);
+        }
         let mark = self.mark();
         let mut todo = vec![Join::Both(a, b, None)];
         while let Some(join) = todo.pop() {
@@ -861,6 +868,8 @@ impl Types {
                     if self.trail.len() == mark {
                         self.shorten(a);
                         self.shorten(b);
+                    } else {
+                        self.long.extend([a, b]);
                     }
                     self.join(a, b, by, holes, &mut todo)
                 }

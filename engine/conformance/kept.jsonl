@@ -2061,6 +2061,8 @@
 ["(for-each [[a b] [(pair 1 2)] :key a :key b] (+ a b))", "a second `:key` beside a vector that takes a pair apart is written wrong (DATA-06, FORM-01)"]
 ["(|> [(pair 5 6)] (for-each [[c d] [(pair 5 6)] x :key x.first] (+ c d x.first)))", "a chain that puts its value behind a vector, with a `:key` that uses no name of it (DATA-06, DEFOP-31)"]
 ["(let [f (fn [x [x y]] 1 y y)] (f 1 (pair 2 3)))", "a name that a parameter and a vector behind it both give, in a body of several expressions (DATA-05, LET-18)"]
+["(module m)\n(use n)\n(for-each [[k v] [(pair 1 2)] :key k] v)\n;; ---\n(module n)\n(defop k [] -> Int (|> 1 (+ 1)))", "names of a pair in `:key` and in the body, beside another module with a chain that defines one of them (DATA-06, MOD-30)"]
+["(module m)\n(use n)\n(defop k [] -> Int 5)\n(let [q (|> 1 (+ 1))]\n  (for-each [[k v] [(pair 1 q)] :key (k)] v))\n;; ---\n(module n)", "a name of a pair as the head of `:key`, which the module defines too, beside a chain and another module (DATA-06, LET-11)"]
 ["(sample (generate (vox 2 1 1) (let [z (fn [p] (+ p.px.x p.px.y))] z)) (vec3 0.3 0.7 0.5))", "what the elements of a raster are, known late by way of a name: the model does not see that `sample` reads whole numbers (#593, RASTER-47)"]
 ["(sequence (stay (nothing) :for 1.0) (pause))\n(defop (defop pause))", "a sequence with a step whose name only a definition gives at a place where the checker does not look: the step is like a hole, and nothing is missing (FIND-02, STEP-20)"]
 ["(defop (defop pause))\n(sequence (repeat (pause)))", "a `repeat` with a step whose name only a definition gives at a place where the checker does not look: the step is like a hole, and no waiting step is missing (FIND-12, STEP-25)"]
