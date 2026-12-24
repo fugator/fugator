@@ -5,6 +5,7 @@
 //! that no text, however deeply its brackets nest, makes it recurse.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use crate::leaf::{self, Kind};
 use crate::module::Unseen;
@@ -92,6 +93,12 @@ impl<'a> Node<'a> {
         self.written
     }
 
+    /// Where the node stands in the text, in bytes. What lies between two nodes, such as a comment,
+    /// belongs to neither.
+    pub fn range(&self) -> Range<usize> {
+        self.from..self.from + self.written.len()
+    }
+
     /// The line in which the chain begins that writes this bracket, where one does (DEFOP-31).
     pub(crate) fn chain(&self) -> Option<u32> {
         self.chain
@@ -155,6 +162,11 @@ impl<'a> Tree<'a> {
     /// The node that this one stands in; none for one on the top level.
     pub(crate) fn around(&self, node: usize) -> Option<usize> {
         self.nodes[node].parent
+    }
+
+    /// The number of a node among those in its bracket, or among those on the top level.
+    pub(crate) fn number(&self, node: usize) -> usize {
+        self.nodes[node].number
     }
 
     /// The node at a place, if there is one.
@@ -666,12 +678,17 @@ impl Cursor<'_> {
     /// Goes over a leaf that is no string: up to white space, a bracket, a quote or a comment.
     fn atom(&mut self) {
         while let Some(c) = self.peek() {
-            if is_space(c) || matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '"' | ';') {
+            if !is_in_an_atom(c) {
                 break;
             }
             self.step(c);
         }
     }
+}
+
+/// Whether a leaf that is no string goes on over this character.
+pub(crate) fn is_in_an_atom(c: char) -> bool {
+    !is_space(c) && !matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '"' | ';')
 }
 
 /// Whether two texts have the same leaves, or neither can be read.
