@@ -4,6 +4,8 @@
 //! A form through which a sequence goes is no expression, and so it has no type: the steps in it have theirs, one
 //! after the other in the order of the text.
 
+use std::collections::HashSet;
+
 use super::types::{ANY, BOOL, FLOAT, INT, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
@@ -22,6 +24,8 @@ struct Given {
 #[derive(Default)]
 pub(super) struct Sequences {
     given: Vec<Given>,
+    /// The steps behind which nothing comes (STEP-20).
+    pub(super) never_ending: HashSet<usize>,
 }
 
 /// What is to do in a sequence; the number says which of [`Sequences`] a step gives its value to.
@@ -292,6 +296,8 @@ impl Checker<'_, '_> {
         for (code, node) in found {
             self.found_there(code, self.line(node));
         }
+        let never = never.into_iter().filter(|&(_, never)| never);
+        self.sequences.never_ending = never.map(|(step, _)| step).collect();
     }
 }
 

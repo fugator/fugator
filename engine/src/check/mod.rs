@@ -112,6 +112,8 @@ pub(crate) struct Checked {
     pub(crate) held_on_the_gpu: HashMap<usize, Option<Declared>>,
     /// There, too, what the type variables of an operator stand for in each call of it.
     pub(crate) variables: HashMap<usize, Written>,
+    /// The steps of its sequences behind which nothing comes (STEP-20).
+    pub(crate) never_ending: HashSet<usize>,
     /// The types of the values as far as the rules say them, where the engine knows more.
     pub(crate) seen: Option<HashMap<usize, Written>>,
 }

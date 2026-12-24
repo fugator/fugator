@@ -157,7 +157,7 @@ pub(super) enum Standing {
 }
 
 /// What the state of a program holds between two ticks, each at its place.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Cells {
     /// The number of the instance at the end of each way; 0 is the top level and at no end.
     ways: BTreeMap<Way, usize>,
@@ -196,6 +196,15 @@ pub(crate) struct Cells {
     pub(super) forced: BTreeMap<Key, Vec<bool>>,
     /// The highest generation of a place of a pool that fell away with a swap (SWAP-31).
     pub(super) dropped: u32,
+}
+
+/// Takes away what is held in these lanes.
+fn off<T: Default>(held: &mut [T], lanes: &[bool]) {
+    for (value, &gone) in held.iter_mut().zip(lanes) {
+        if gone {
+            *value = T::default();
+        }
+    }
 }
 
 impl Cells {
@@ -345,6 +354,16 @@ impl Cells {
         out
     }
 
+    /// Takes away what a name holds, or the rounds of a `repeat`, in these lanes.
+    pub(super) fn forget(&mut self, at: Key, lanes: &[bool]) {
+        if let Some(cell) = self.values.get_mut(&at) {
+            off(&mut cell.active, lanes);
+        }
+        if let Some(rounds) = self.steps.get_mut(&at) {
+            off(rounds, lanes);
+        }
+    }
+
     /// How the sequence stands in this step in this lane.
     pub(super) fn standing(&self, step: Key, lane: usize) -> Standing {
         self.steps.get(&step).map_or(Standing::Not, |of| of[lane])
@@ -475,13 +494,6 @@ impl Cells {
             for key in inside {
                 if !map.get_mut(&key).is_some_and(&mut keep) {
                     map.remove(&key);
-                }
-            }
-        }
-        fn off<T: Default>(held: &mut [T], lanes: &[bool]) {
-            for (value, &gone) in held.iter_mut().zip(lanes) {
-                if gone {
-                    *value = T::default();
                 }
             }
         }

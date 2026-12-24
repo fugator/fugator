@@ -505,6 +505,9 @@ impl Refit<'_, '_> {
         }
         let of = sources.iter().chain(&starts).filter_map(|of| of.init);
         let of: HashSet<In> = of.map(|init| init.of).collect();
+        // A name that a sequence holds is read not only by a `prev`.
+        let is_held = |binding: usize| version.held.contains(&scoped.bindings[binding].name);
+        changes |= matches!(cell, Cell::Named(binding) if is_held(binding));
         match sizes == HashSet::from([places]) && of.len() == 1 && !changes {
             true => Ok(true),
             false => Err(SHAPES),

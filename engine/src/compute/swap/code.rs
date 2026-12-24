@@ -6,7 +6,7 @@
 //! the calls that the tree has for it (REWRITE-02).
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use super::Side;
@@ -26,6 +26,9 @@ pub(super) struct Code {
     pub(super) whole: Vec<u32>,
     /// With a gap for each literal in it.
     pub(super) masked: Vec<u32>,
+    /// The same, but not in the steps in which a sequence can stand: these count as they are written (STEP-41).
+    /// Only where there is a sequence.
+    pub(super) between: Vec<u32>,
     /// For each call of an own sign the word that tells it from others.
     signs: HashMap<usize, u32>,
 }
@@ -48,10 +51,11 @@ impl Codes {
         *self.brackets.entry((bracket, parts)).or_insert(next)
     }
 
-    /// The code of a version, with this for each word.
+    /// The code of a version, with this for each word; a sequence can stand in `steps`.
     pub(super) fn of<'v>(
         &mut self,
         side: Side<'v>,
+        steps: &HashSet<usize>,
         told: impl Fn(usize, &'v str) -> Cow<'v, str>,
     ) -> Code {
         let nodes = side.tree.nodes().iter().enumerate();
@@ -67,25 +71,36 @@ impl Codes {
         let words: Vec<u32> = words.collect();
         let gap = self.word("_");
         let all = 0..words.len();
-        let whole = self.within(side, &signs, all.clone(), |id| words[id]);
-        let masked = self.within(side, &signs, all, |id| match side.is_a_literal(id) {
+        let whole = self.within(side, &signs, all.clone(), |id| words[id], |_| None);
+        let gaps = |id: usize| match side.is_a_literal(id) {
             true => gap,
             false => words[id],
-        });
+        };
+        let masked = self.within(side, &signs, all.clone(), gaps, |_| None);
+        let between = match steps.is_empty() {
+            true => Vec::new(),
+            false => {
+                let known = |id: usize| steps.contains(&id).then(|| whole[id]);
+                self.within(side, &signs, all, gaps, known)
+            }
+        };
         Code {
             whole,
             masked,
+            between,
             signs,
         }
     }
 
-    /// The codes of these nodes, which hold all that stands in one of them, with this for each leaf.
+    /// The codes of these nodes, which hold all that stands in one of them, with this for each leaf, and for each
+    /// bracket whose code is known, that.
     fn within(
         &mut self,
         side: Side<'_>,
         signs: &HashMap<usize, u32>,
         nodes: Range<usize>,
         leaf: impl Fn(usize) -> u32,
+        known: impl Fn(usize) -> Option<u32>,
     ) -> Vec<u32> {
         let first = nodes.start;
         let mut out = vec![0; nodes.len()];
@@ -95,6 +110,10 @@ impl Codes {
                 out[id - first] = leaf(id);
                 continue;
             };
+            if let Some(code) = known(id) {
+                out[id - first] = code;
+                continue;
+            }
             let mut parts: Vec<u32> = children.iter().map(|&child| out[child - first]).collect();
             if let Some(&sign) = signs.get(&id) {
                 parts[0] = sign;
@@ -123,12 +142,14 @@ impl Codes {
         }
     }
 
-    /// The codes of these forms, in their order, with this for each literal in them.
+    /// The codes of these forms, in their order, with this for each literal in them; what stands in `steps` counts as
+    /// it is written.
     pub(super) fn of_forms(
         &mut self,
         side: Side<'_>,
         code: &Code,
         forms: &[usize],
+        steps: Option<&HashSet<usize>>,
         literal: impl Fn(usize) -> u32,
     ) -> Vec<u32> {
         let ends = &side.scoped.ends;
@@ -140,12 +161,15 @@ impl Codes {
             let form = forms[k];
             if form >= nodes.end {
                 nodes = form..ends[form];
-                of = self.within(side, &code.signs, nodes.clone(), |id| {
-                    match side.is_a_literal(id) {
-                        true => literal(id),
-                        false => code.whole[id],
-                    }
-                });
+                let leaf = |id: usize| match side.is_a_literal(id) {
+                    true => literal(id),
+                    false => code.whole[id],
+                };
+                let known = |id: usize| {
+                    let is_one = steps.is_some_and(|steps| steps.contains(&id));
+                    is_one.then(|| code.whole[id])
+                };
+                of = self.within(side, &code.signs, nodes.clone(), leaf, known);
             }
             out[k] = self.of_a_form(side, form, of[form - nodes.start]);
         }

@@ -361,6 +361,7 @@ impl Checker<'_, '_> {
             held,
             held_on_the_gpu,
             variables,
+            never_ending: std::mem::take(&mut self.sequences.never_ending),
             seen: None,
         }
     }

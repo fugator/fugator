@@ -15,7 +15,7 @@ use crate::scope::Target;
 const VALUE: usize = 16;
 
 /// What a `readback` holds between two ticks beside the cell of what it reads.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Held {
     /// Its start value, computed in the first tick of its context (GPU-59).
     pub(super) start: Option<Column>,

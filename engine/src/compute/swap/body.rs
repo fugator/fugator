@@ -72,6 +72,8 @@ pub(super) struct Place<'v> {
     pub(super) around: Option<usize>,
     /// It stands in a `fn` or behind the `:key` of a `for-each`, where nothing has state (FN-02, COLL-58).
     pub(super) is_stateless: bool,
+    /// It is a step in which a sequence can stand, in what lies between these: a body of its own (STEP-41).
+    pub(super) is_a_step: bool,
 }
 
 impl<'v> Place<'v> {
@@ -116,14 +118,17 @@ pub(super) struct Walker<'v, 'c> {
     pub(super) forms: &'c HashMap<usize, Vec<usize>>,
     /// Which bindings have a cell.
     pub(super) cells: &'c HashSet<usize>,
+    /// The steps in which a sequence can stand, where the body is what lies between these.
+    pub(super) steps: Option<&'c HashSet<usize>>,
     /// Modules are told apart by their names and not by their numbers in the block.
     pub(super) by_module: bool,
     pub(super) branches: &'c mut Branches,
 }
 
 impl<'v> Walker<'v, '_> {
-    /// The body of these expressions; `head` is the `defisland` or the `for-each` whose names they see.
-    pub(super) fn walk(mut self, head: Option<usize>, roots: &[usize]) -> Body<'v> {
+    /// The body of these expressions, each of which is this; `head` is the `defisland` or the `for-each` whose names
+    /// they see.
+    pub(super) fn walk(mut self, head: Option<usize>, roots: &[usize], part: Part) -> Body<'v> {
         let mut out = Body::default();
         let top = |node: usize| Place {
             node,
@@ -132,13 +137,27 @@ impl<'v> Walker<'v, '_> {
             part: Part::Other,
             around: None,
             is_stateless: false,
+            is_a_step: false,
         };
         if let Some(head) = head {
             let part = Part::Head;
             self.enter(&mut out, Place { part, ..top(head) });
         }
-        let mut todo: Vec<Place<'v>> = roots.iter().rev().map(|&root| top(root)).collect();
+        let roots = roots.iter().rev();
+        let roots = roots.map(|&root| Place { part, ..top(root) });
+        let mut todo: Vec<Place<'v>> = roots.collect();
         while let Some(place) = todo.pop() {
+            if self.steps.is_some_and(|steps| steps.contains(&place.node)) {
+                // The bit of a branch lies at its place.
+                if place.part == Part::Branch {
+                    out.at.insert(place.node, out.places.len());
+                    out.places.push(Place {
+                        is_a_step: true,
+                        ..place
+                    });
+                }
+                continue;
+            }
             if !self.is_told(&place) {
                 continue;
             }
@@ -193,7 +212,7 @@ impl<'v> Walker<'v, '_> {
     }
 
     /// The places in a form, in their order. What stands in a `for-each` behind its collections is a body
-    /// of its own.
+    /// of its own, and so is each step in which a sequence can stand, and all that lies between these.
     fn inside(
         &mut self,
         out: &mut Body<'v>,
@@ -203,6 +222,9 @@ impl<'v> Walker<'v, '_> {
     ) {
         let Side { tree, scoped, .. } = self.side;
         let (children, role) = (tree.children(place.node), &scoped.roles[place.node]);
+        if matches!(role, Role::Sequence(_)) {
+            return;
+        }
         let inside = Place {
             part: Part::Other,
             around: Some(number),
