@@ -596,19 +596,26 @@ impl Rows {
 
     /// Orders the rows so that few wires cross.
     fn order(&mut self) {
+        // The pieces that end in each row.
+        let mut ending: Vec<Vec<Piece>> = vec![Vec::new(); self.rows.len()];
+        for piece in &self.pieces {
+            ending[self.row[piece.to]].push(*piece);
+        }
+        let mut places = self.places();
         let mut best = self.rows.clone();
-        let mut fewest = self.crossings();
+        let mut fewest = self.crossings(&ending, &places);
         for turn in 0..ORDERINGS {
             if fewest == 0 && turn > 1 {
                 break;
             }
+            let rows = 1..self.rows.len();
             match turn % 2 {
-                0 => (1..self.rows.len()).for_each(|row| self.order_by(row, true)),
-                _ => (0..self.rows.len().saturating_sub(1))
+                0 => rows.for_each(|row| self.order_by(row, true, &ending[row], &mut places)),
+                _ => rows
                     .rev()
-                    .for_each(|row| self.order_by(row, false)),
+                    .for_each(|row| self.order_by(row - 1, false, &ending[row], &mut places)),
             }
-            let now = self.crossings();
+            let now = self.crossings(&ending, &places);
             if now < fewest {
                 (fewest, best) = (now, self.rows.clone());
             }
@@ -632,24 +639,23 @@ impl Rows {
         places[item] + x / (self.items[item].width + 1.0)
     }
 
-    /// Orders a row by where the wires from the row above, or to the row below, lead.
-    fn order_by(&mut self, row: usize, above: bool) {
-        let places = self.places();
-        let mut means = vec![(0.0, 0.0); self.items.len()];
-        for piece in &self.pieces {
+    /// Orders a row by where the wires from the row above, or to the row below, lead: these pieces.
+    fn order_by(&mut self, row: usize, above: bool, pieces: &[Piece], places: &mut [f64]) {
+        let mut means: HashMap<usize, (f64, f64)> = HashMap::new();
+        means.extend(self.rows[row].iter().map(|&k| (k, (0.0, 0.0))));
+        for piece in pieces {
             let (item, other, x) = match above {
                 true => (piece.to, piece.from, piece.from_x),
                 false => (piece.from, piece.to, piece.to_x),
             };
-            if self.row[item] == row {
-                let (sum, count) = &mut means[item];
-                *sum += self.end(&places, other, x);
-                *count += 1.0;
-            }
+            let at = self.end(places, other, x);
+            means
+                .entry(item)
+                .and_modify(|(sum, count)| (*sum, *count) = (*sum + at, *count + 1.0));
         }
-        let mean = |k: usize| means[k].0 / means[k].1;
+        let mean = |k: usize| means[&k].0 / means[&k].1;
         let old = std::mem::take(&mut self.rows[row]);
-        let keeps = |k: usize| means[k].1 == 0.0 || row == 0 && k < self.fixed;
+        let keeps = |k: usize| means[&k].1 == 0.0 || row == 0 && k < self.fixed;
         let mut moved: Vec<usize> = old.iter().copied().filter(|&k| !keeps(k)).collect();
         moved.sort_by(|&a, &b| mean(a).total_cmp(&mean(b)));
         self.rows[row] = match row == 0 && self.first > 0 {
@@ -660,7 +666,7 @@ impl Rows {
                 let mut row = Vec::new();
                 while let Some(&k) = kept.peek() {
                     let of_the_words = self.items[k].of == Of::Face;
-                    let wanted = if means[k].1 == 0.0 { 0.0 } else { mean(k) };
+                    let wanted = if means[&k].1 == 0.0 { 0.0 } else { mean(k) };
                     match moved.peek() {
                         Some(&m) if !of_the_words && mean(m) < wanted => row.extend(moved.next()),
                         _ => row.extend(kept.next()),
@@ -685,19 +691,21 @@ impl Rows {
                 *k = held_ones.next().unwrap_or(*k);
             }
         }
+        for (k, &item) in self.rows[row].iter().enumerate() {
+            places[item] = k as f64;
+        }
     }
 
     /// How many pairs of wires cross.
-    fn crossings(&self) -> usize {
-        let places = self.places();
-        let mut between: Vec<Vec<(f64, f64)>> = vec![Vec::new(); self.rows.len()];
-        for piece in &self.pieces {
-            between[self.row[piece.to]].push((
-                self.end(&places, piece.from, piece.from_x),
-                self.end(&places, piece.to, piece.to_x),
-            ));
-        }
-        let each = between.into_iter().map(|mut ends| {
+    fn crossings(&self, ending: &[Vec<Piece>], places: &[f64]) -> usize {
+        let ends = |piece: &Piece| {
+            (
+                self.end(places, piece.from, piece.from_x),
+                self.end(places, piece.to, piece.to_x),
+            )
+        };
+        let each = ending.iter().map(|pieces| {
+            let mut ends: Vec<(f64, f64)> = pieces.iter().map(ends).collect();
             ends.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
             let mut lower: Vec<f64> = ends.into_iter().map(|(_, to)| to).collect();
             inversions(&mut lower)
@@ -728,7 +736,7 @@ impl Rows {
             // To and fro, and at the end by the wires of both sides, around the wires that are straight.
             let both = turn + STRAIGHTENINGS >= MOVES;
             if both {
-                self.straighten();
+                self.straighten(&near);
             }
             for k in 0..count {
                 let down = turn % 2 == 0;
@@ -741,7 +749,7 @@ impl Rows {
 
     /// Lets each wire over several rows run straight down as far as the items beside it let it, below
     /// where it begins if it can.
-    fn straighten(&mut self) {
+    fn straighten(&mut self, near: &[Vec<usize>]) {
         let mut beside = vec![(None, None); self.items.len()];
         for row in &self.rows {
             for pair in row.windows(2) {
@@ -753,10 +761,8 @@ impl Rows {
             let Some(way) = self.bends.get(&from).filter(|way| !way.is_empty()) else {
                 continue;
             };
-            let begins = self
-                .pieces
-                .iter()
-                .find(|p| p.from == from && p.to == way[0]);
+            let mut of_it = near[from].iter().map(|&k| &self.pieces[k]);
+            let begins = of_it.find(|p| p.from == from && p.to == way[0]);
             let wanted = self.x[from] + begins.map_or(0.0, |piece| piece.from_x);
             let room = |bend: usize| {
                 let (left, right) = beside[bend];
@@ -794,32 +800,42 @@ impl Rows {
         let count = self.items.len();
         let mut group: Vec<usize> = (0..count).collect();
         for piece in &self.pieces {
-            let (a, b) = (leader(&group, piece.from), leader(&group, piece.to));
+            let (a, b) = (leader(&mut group, piece.from), leader(&mut group, piece.to));
             group[a.max(b)] = a.min(b);
         }
-        let group: Vec<usize> = (0..count).map(|k| leader(&group, k)).collect();
-        let far = |x: &[f64], g: usize| {
-            let of_it = (0..count).filter(|&k| group[k] == g);
-            of_it.map(|k| x[k]).fold(f64::INFINITY, f64::min)
-        };
         self.shift_left();
-        let mut groups: Vec<usize> = (0..count).filter(|&k| group[k] == k).collect();
-        groups.sort_by(|&a, &b| far(&self.x, a).total_cmp(&far(&self.x, b)));
+        // The items of each group, and those of its items that lie to the right of another's.
+        let mut members: Vec<Vec<usize>> = vec![Vec::new(); count];
+        for k in 0..count {
+            members[leader(&mut group, k)].push(k);
+        }
+        let mut beside: Vec<Vec<(usize, usize)>> = vec![Vec::new(); count];
+        for row in &self.rows {
+            for pair in row.windows(2) {
+                let [left, right] = [pair[0], pair[1]].map(|k| leader(&mut group, k));
+                if left != right {
+                    beside[right].push((pair[0], pair[1]));
+                }
+            }
+        }
+        let far = |x: &[f64], g: usize| {
+            let places = members[g].iter().map(|&k| x[k]);
+            places.fold(f64::INFINITY, f64::min)
+        };
+        let groups = (0..count).filter(|&g| !members[g].is_empty());
+        let mut groups: Vec<(f64, usize)> = groups.map(|g| (far(&self.x, g), g)).collect();
+        groups.sort_by(|a, b| a.0.total_cmp(&b.0));
         for _ in 0..groups.len().min(TOGETHER) {
             let mut moved = false;
-            for &g in &groups {
-                let mut free = far(&self.x, g);
-                for row in &self.rows {
-                    for pair in row.windows(2) {
-                        if group[pair[1]] == g && group[pair[0]] != g {
-                            let ends = self.x[pair[0]] + self.apart(pair[0], pair[1]);
-                            free = free.min(self.x[pair[1]] - ends);
-                        }
-                    }
-                }
+            for &(_, g) in &groups {
+                let free = beside[g].iter().map(|&(left, right)| {
+                    let ends = self.x[left] + self.apart(left, right);
+                    self.x[right] - ends
+                });
+                let free = free.fold(far(&self.x, g), f64::min);
                 if free > 0.01 {
                     moved = true;
-                    for k in (0..count).filter(|&k| group[k] == g) {
+                    for &k in &members[g] {
                         self.x[k] -= free;
                     }
                 }
@@ -1048,10 +1064,11 @@ impl Rows {
     }
 }
 
-/// The first of a group: each names one before it, until one names itself.
-fn leader(group: &[usize], of: usize) -> usize {
+/// The first of a group: each names one before it, until one names itself. The way there gets shorter.
+fn leader(group: &mut [usize], of: usize) -> usize {
     let mut at = of;
     while group[at] != at {
+        group[at] = group[group[at]];
         at = group[at];
     }
     at

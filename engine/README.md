@@ -760,10 +760,13 @@ wires and places as data. Without it the page goes to standard output.
 - A call is a node, what it computes leaves it at the bottom, and values that stand in the text stand in
   the node. A name in a `let` is written under its node. A form with a body, such as `for-each`, `fn` or
   `match`, is a frame around the nodes in it, and what it takes from outside comes in at its upper edge.
-  A `prev` gets the value of the tick before by a dashed wire that leads back up.
+  A `prev` gets the value of the tick before by a dashed wire, which leads back up where it closes a
+  circle.
+- A call of an operator says whether state is kept in it (DEFOP-19) and what it reads from outside
+  (PURE-51), and each effect has its number in the order of its definition or island (EFFECT-14).
 - Of a block with several modules or versions it draws each by itself, one under the other.
-- An expression stands as its text in one node where it lies more than 80 deep in others, and so does a
-  definition where an expression belongs.
+- An expression stands as its text in one node where 80 others lie around it, and so does a definition
+  where an expression belongs.
 
 ## Where a new part of the language goes
 

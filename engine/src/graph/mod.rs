@@ -17,6 +17,7 @@ mod build;
 mod command;
 mod data;
 mod face;
+mod known;
 mod layout;
 mod page;
 mod svg;
@@ -33,9 +34,9 @@ pub use svg::svg;
 /// The graph of a text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Graph {
-    /// The nodes in the order of the text, a region before what lies in it.
+    /// The nodes as the text is gone through, a region before what lies in it.
     pub nodes: Vec<Node>,
-    /// The wires, in the order of the text of what they lead to.
+    /// The wires, those last that look back or lead to a name that is bound only later.
     pub wires: Vec<Wire>,
 }
 
@@ -79,7 +80,7 @@ pub struct Node {
     pub kind: Kind,
     /// The region it lies in; none on the sheet.
     pub parent: Option<usize>,
-    /// The nodes that lie in it, in the order of the text.
+    /// The nodes that lie in it, in the order of the list.
     pub inner: Vec<usize>,
     /// Whether it is a region: it has an inside, also where nothing lies in it.
     pub region: bool,
@@ -93,11 +94,12 @@ pub struct Node {
     pub lines: Vec<String>,
     /// Whether it gives a value.
     pub gives: bool,
-    /// Whether it keeps state from tick to tick, itself or in what it calls.
+    /// Whether it keeps state from tick to tick, itself or in what it calls (PURE-01, DEFOP-19).
     pub state: bool,
-    /// What it reads from outside through the operators that it calls.
+    /// What it reads from outside through the operators that it calls (PURE-51).
     pub reads: Vec<String>,
-    /// The number of an effect among those of its island or definition, from 1.
+    /// The number of an effect among those of its island or definition, from 1, in the order in
+    /// which they follow one another (EFFECT-14, EFFECT-15).
     pub effect: Option<u32>,
     /// The line it begins in, from 1.
     pub line: u32,

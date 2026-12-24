@@ -5,47 +5,21 @@
 //! input it goes to. No name of a wire is kept in the graph but the one the text gives: a call in a
 //! call is two nodes with a wire between them, and a `let` around them is no node at all.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
+use super::known::{EFFECTS, READERS, SIGNS, TIMES, Text};
 use super::{Carries, End, Entry, Graph, Input, Kind, Node, Wire};
 use crate::block::divides;
 use crate::meaning::{Meaning, Meanings, Slot, before_the_point};
 use crate::read::{self, Failure, Item, Tree};
 use crate::scope::TOP_LEVEL_FORMS;
 
-/// How deep expressions may stand in one another to be drawn; what stands deeper is shown as text.
+/// How many expressions may lie around one that is drawn; what stands deeper is shown as text.
 const DEEPEST: usize = 80;
-
-/// The names that stand for something from outside (kern 3 Nr. 8).
-const TIMES: [&str; 3] = ["now", "tick-dt", "tick-rate"];
-
-/// The forms that read something from outside, or of the place where they stand.
-const READERS: [&str; 7] = [
-    "control", "port", "fired?", "stored", "entered?", "new-id", "random",
-];
-
-/// The forms at which a cell arises (DEFOP-19, PURE-01).
-const KEEPERS: [&str; 7] = [
-    "prev",
-    "readback",
-    "every-when",
-    "every",
-    "pulse-every",
-    "hold-when",
-    "retain",
-];
-
-/// The effects (EFFECT-01).
-const EFFECTS: [&str; 4] = ["send", "output", "emit", "Save"];
 
 /// The expression that does nothing and gives no value (EFFECT-03).
 const NOTHING: &str = "(nothing)";
-
-/// The signs, all of whose arguments stand by their number: a keyword there is a value.
-const SIGNS: [&str; 13] = [
-    "+", "-", "*", "/", "mod", "<", "=", "not", "and", "or", ">", ">=", "<=",
-];
 
 /// What builds a value out of values, so that the whole is one where they are.
 const BUILDERS: [&str; 12] = [
@@ -153,21 +127,6 @@ struct Waiting {
     carries: Option<Carries>,
 }
 
-/// What is known of a `defop` without computing anything.
-#[derive(Clone, Debug, Default)]
-struct Known {
-    /// The names of its parameters that are given by their number.
-    parameters: Vec<String>,
-    /// What it reads from outside, in the order of the text, itself or in what it calls.
-    reads: Vec<String>,
-    /// Whether a cell arises in it, itself or in what it calls.
-    state: bool,
-    /// Whether an effect stands in it, itself or in what it calls.
-    effect: bool,
-    /// Whether it gives `Unit`.
-    unit: bool,
-}
-
 struct Builder<'t, 'a> {
     text: &'t str,
     tree: &'t Tree<'a>,
@@ -175,9 +134,8 @@ struct Builder<'t, 'a> {
     graph: Graph,
     /// For each node of the tree whether the text gives its value.
     fixed: Vec<bool>,
-    known: HashMap<&'a str, Known>,
-    /// The fields of the records and of the cases that the text defines.
-    fields: HashMap<&'a str, Vec<String>>,
+    /// What the text says of its operators and its forms.
+    known: Text<'a>,
     /// Where the value of each name comes from that is bound so far.
     bound: HashMap<usize, (End, Carries)>,
     /// The inputs through which a region takes something from outside.
@@ -196,8 +154,7 @@ impl<'t, 'a> Builder<'t, 'a> {
             meanings,
             graph: Graph::default(),
             fixed: Vec::new(),
-            known: HashMap::new(),
-            fields: HashMap::new(),
+            known: Text::of(tree, meanings),
             bound: HashMap::new(),
             through: HashMap::new(),
             waiting: Vec::new(),
@@ -205,7 +162,6 @@ impl<'t, 'a> Builder<'t, 'a> {
             depth: 0,
         };
         out.fixed = out.fixed_values();
-        out.know_the_definitions();
         out
     }
 
@@ -221,8 +177,8 @@ impl<'t, 'a> Builder<'t, 'a> {
             fixed[node] = match &self.tree.nodes()[node].item {
                 Item::Leaf("_") => self.meanings.slot(node) == Slot::Word,
                 Item::Leaf(text) => match self.meanings.means(node) {
-                    Meaning::Bound(binder) => self.is_a_definition(binder),
-                    Meaning::Free => !TIMES.contains(text),
+                    Meaning::Bound(binder) => self.known.is_a_definition(binder),
+                    Meaning::Free => !self.is_a_time(node, text),
                     Meaning::Doubt => false,
                 },
                 Item::Seq { children, .. } => {
@@ -241,146 +197,9 @@ impl<'t, 'a> Builder<'t, 'a> {
         fixed
     }
 
-    /// Whether a name is that of a `defop`.
-    fn is_a_definition(&self, binder: usize) -> bool {
-        let around = self.tree.parent(binder);
-        around.is_some_and(|form| {
-            self.tree.head(form) == Some("defop") && self.tree.number(binder) == 1
-        })
-    }
-
-    /// The `defop` that a name means.
-    fn definition(&self, leaf: usize) -> Option<&Known> {
-        match self.meanings.means(leaf) {
-            Meaning::Bound(binder) if self.is_a_definition(binder) => {
-                self.known.get(self.tree.leaf(binder)?)
-            }
-            _ => None,
-        }
-    }
-
-    fn know_the_definitions(&mut self) {
-        let tree = self.tree;
-        let mut calls: Vec<(&'a str, Vec<&'a str>)> = Vec::new();
-        for &top in tree.tops() {
-            let children = tree.children(top);
-            let Some(name) = children.get(1).and_then(|&k| tree.leaf(k)) else {
-                continue;
-            };
-            match tree.head(top) {
-                Some("defop") => {
-                    let (known, called) = self.of_a_definition(top, children);
-                    calls.push((name, called));
-                    self.known.entry(name).or_insert(known);
-                }
-                Some("defrecord") => {
-                    let fields = self.names_of(&children[2..]);
-                    self.fields.insert(name, fields);
-                }
-                Some("defenum") => {
-                    for &case in &children[2..] {
-                        if let Some(head) = tree.head(case) {
-                            let fields = self.names_of(&tree.children(case)[1..]);
-                            self.fields.insert(head, fields);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        // What an operator reads, keeps and does, those read, keep and do that call it.
-        loop {
-            let mut changed = false;
-            for (name, called) in &calls {
-                for other in called {
-                    let Some(called) = self.known.get(other).cloned() else {
-                        continue;
-                    };
-                    let known = self.known.get_mut(name).expect("a definition");
-                    changed |= called.state && !known.state || called.effect && !known.effect;
-                    known.state |= called.state;
-                    known.effect |= called.effect;
-                    for read in called.reads {
-                        if !known.reads.contains(&read) {
-                            known.reads.push(read);
-                            changed = true;
-                        }
-                    }
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-    }
-
-    /// The names of the entries `(name T)`.
-    fn names_of(&self, entries: &[usize]) -> Vec<String> {
-        let names = entries.iter().filter_map(|&entry| self.tree.head(entry));
-        names.map(str::to_string).collect()
-    }
-
-    /// What a `defop` says of itself, and which others it names.
-    fn of_a_definition(&self, form: usize, children: &[usize]) -> (Known, Vec<&'a str>) {
-        let tree = self.tree;
-        let entries = children.get(2).and_then(|&k| tree.square(k)).unwrap_or(&[]);
-        let by_number = |k: &usize| match k.checked_sub(1) {
-            Some(before) => tree.keyword(entries[before]).is_none(),
-            None => true,
-        };
-        let numbered: Vec<usize> = (0..entries.len()).filter(by_number).collect();
-        let numbered: Vec<usize> = numbered.into_iter().map(|k| entries[k]).collect();
-        let arrow = children.iter().position(|&k| tree.leaf(k) == Some("->"));
-        let gives = arrow.and_then(|k| children.get(k + 1));
-        let mut known = Known {
-            parameters: self.names_of(&numbered),
-            unit: gives.is_some_and(|&k| tree.leaf(k) == Some("Unit")),
-            ..Known::default()
-        };
-        let mut called = Vec::new();
-        for node in form..tree.end(form) {
-            if let Some(head) = self.meanings.form(node) {
-                let timed = || {
-                    let parts = tree.children(node).iter();
-                    parts.filter_map(|&k| tree.keyword(k)).any(|k| k == ":time")
-                };
-                known.state |= KEEPERS.contains(&head) || head == "xfade" && timed();
-                known.effect |= EFFECTS.contains(&head);
-            }
-            if let Some(read) = self.reading(node)
-                && !known.reads.contains(&read)
-            {
-                known.reads.push(read);
-            }
-            if tree.leaf(node).is_some()
-                && let Meaning::Bound(binder) = self.meanings.means(node)
-                && self.is_a_definition(binder)
-                && let Some(name) = tree.leaf(binder)
-                && !called.contains(&name)
-            {
-                called.push(name);
-            }
-        }
-        (known, called)
-    }
-
-    /// What this node of the tree reads from outside, as one says it at a call: the name of the
-    /// Control, the port, the time.
-    fn reading(&self, node: usize) -> Option<String> {
-        let tree = self.tree;
-        if let Some(text) = tree.leaf(node) {
-            let is_free = || self.meanings.means(node) == Meaning::Free;
-            let is_read = self.meanings.is_an_expression(node) && TIMES.contains(&text);
-            return (is_read && is_free()).then(|| text.to_string());
-        }
-        let head = self.meanings.form(node)?;
-        let words = tree.children(node)[1..].iter();
-        let words: Vec<&str> = words.map_while(|&k| tree.name(k)).collect();
-        match head {
-            "control" | "fired?" | "stored" => words.first().map(|name| name.to_string()),
-            "port" => (words.len() > 1).then(|| words[..2].join(".")),
-            _ => None,
-        }
+    /// Whether a leaf reads the time, which is no name of a Control or a target there.
+    fn is_a_time(&self, node: usize, text: &str) -> bool {
+        TIMES.contains(&text) && self.meanings.is_an_expression(node)
     }
 
     // The nodes.
@@ -395,7 +214,12 @@ impl<'t, 'a> Builder<'t, 'a> {
 
     /// Puts a node into the graph that stands for a node of the tree.
     fn add(&mut self, of: usize, kind: Kind, title: &str, parent: Option<usize>) -> usize {
+        let is_a_form = matches!(
+            kind,
+            Kind::Call | Kind::Effect | Kind::Source | Kind::Before | Kind::Form
+        );
         self.put(Node {
+            state: is_a_form && self.known.keeps(of),
             parent,
             line: self.tree.nodes()[of].line,
             place: self.tree.place(of),
@@ -430,10 +254,6 @@ impl<'t, 'a> Builder<'t, 'a> {
     /// An input of a node, with a wire where one comes in.
     fn give(&mut self, node: usize, name: Option<String>, of: usize, gives: Gives) {
         let range = self.span(of);
-        self.give_at(node, name, range, gives);
-    }
-
-    fn give_at(&mut self, node: usize, name: Option<String>, range: Range<usize>, gives: Gives) {
         let (entry, written) = match &gives {
             Gives::Text(text) => (Entry::Value, text.clone()),
             Gives::From { field, .. } | Gives::Later { field, .. } => (Entry::Wire, field.clone()),
@@ -515,16 +335,22 @@ impl<'t, 'a> Builder<'t, 'a> {
 
     /// Draws the wires at last that look back at a name, and those to a name that comes only later.
     fn look_back(&mut self) {
+        let mut without = HashSet::new();
         for waiting in std::mem::take(&mut self.waiting) {
             let name = self.tree.leaf(waiting.binder).unwrap_or_default();
             let Some(&(end, carries)) = self.bound.get(&waiting.binder) else {
                 // Nothing gives the name a value, as in `(let [a] a)`: it stands as its text.
                 if let End::Input(node, k) = waiting.to {
+                    without.insert(waiting.to);
                     let node = &mut self.graph.nodes[node];
                     let input = &mut node.inputs[k];
-                    input.of = Entry::Value;
-                    if node.kind != Kind::Before {
-                        input.written.insert_str(0, name);
+                    if input.of == Entry::Named {
+                        input.written = format!("in {name}{}", input.written);
+                    } else {
+                        input.of = Entry::Value;
+                        if node.kind != Kind::Before {
+                            input.written.insert_str(0, name);
+                        }
                     }
                 }
                 continue;
@@ -534,6 +360,15 @@ impl<'t, 'a> Builder<'t, 'a> {
                 self.wire(end, waiting.to, carries);
             }
         }
+        // A pattern takes nothing out of a value that is not there.
+        let nodes = &self.graph.nodes;
+        let is_there = |end: End| match end {
+            End::Input(node, k) if without.contains(&end) => {
+                nodes[node].inputs[k].of == Entry::Named
+            }
+            _ => true,
+        };
+        self.graph.wires.retain(|wire| is_there(wire.from));
     }
 
     // The forms on the top level.
@@ -597,9 +432,9 @@ impl<'t, 'a> Builder<'t, 'a> {
         let name = children.get(1).map_or("", |&k| self.written(k));
         let node = self.add(top, Kind::Definition, &format!("defop {name}"), None);
         self.graph.nodes[node].region = true;
-        if let Some(known) = self.known.get(name).cloned() {
+        if let Some(known) = self.known.definition(top) {
             self.graph.nodes[node].state = known.state;
-            self.graph.nodes[node].reads = known.reads;
+            self.graph.nodes[node].reads.clone_from(&known.reads);
         }
         let entries = children.get(2).and_then(|&k| tree.square(k)).unwrap_or(&[]);
         self.entries(node, entries);
@@ -698,44 +533,61 @@ impl<'t, 'a> Builder<'t, 'a> {
 
     /// The expressions of a body: the value of the last one is that of the region.
     fn body(&mut self, nodes: &[usize], region: usize) {
-        let mut last = None;
-        for &node in nodes {
-            last = Some(self.expression(node, region));
+        let Some((&last, before)) = nodes.split_last() else {
+            self.graph.nodes[region].gives = false;
+            return;
+        };
+        for &node in before {
+            self.unused(node, region);
         }
-        let gives = match last {
-            Some(Gives::From { end, .. }) if self.is_no_value(end) => None,
-            Some(Gives::Text(text)) if text == NOTHING => None,
-            Some(Gives::Text(text)) => {
-                let of = nodes[nodes.len() - 1];
-                let value = self.add(of, Kind::Value, &text, Some(region));
+        let gives = match self.expression(last, region) {
+            Gives::From { end, .. } if self.is_no_value(end) => None,
+            Gives::Text(text) if text == NOTHING => None,
+            Gives::Text(text) => {
+                let value = self.add(last, Kind::Value, &text, Some(region));
                 Some(from(End::Output(value)))
             }
-            Some(Gives::From {
-                end,
-                carries,
-                field,
-            }) if !field.is_empty() => {
-                let of = nodes[nodes.len() - 1];
-                let node = self.add(of, Kind::Value, "", Some(region));
-                let gives = Gives::From {
-                    end,
-                    carries,
-                    field,
-                };
-                self.give(node, None, of, gives);
-                Some(from(End::Output(node)))
+            gives => {
+                if matches!(&gives, Gives::From { field, .. } if field.is_empty()) {
+                    Some(gives)
+                } else {
+                    // A field of a value, or a hole, needs a node to stand on.
+                    let node = self.add(last, Kind::Value, "", Some(region));
+                    self.give(node, None, last, gives);
+                    Some(from(End::Output(node)))
+                }
             }
-            Some(Gives::Hole) => {
-                let of = nodes[nodes.len() - 1];
-                let node = self.add(of, Kind::Value, "", Some(region));
-                self.give(node, None, of, Gives::Hole);
-                Some(from(End::Output(node)))
-            }
-            gives => gives,
         };
         self.graph.nodes[region].gives = gives.is_some();
         if let Some(gives) = gives {
             self.lead(gives, End::Output(region), region);
+        }
+    }
+
+    /// An expression whose value nothing takes: it is there all the same, also where it makes no node
+    /// of its own.
+    fn unused(&mut self, node: usize, region: usize) {
+        let count = self.graph.nodes.len();
+        let gives = self.expression(node, region);
+        self.drop(node, count, gives, region);
+    }
+
+    /// Shows a value that nothing takes, but for one that a node made of it since there were so many.
+    fn drop(&mut self, of: usize, count: usize, gives: Gives, region: usize) {
+        match gives {
+            Gives::Text(text) if text == NOTHING => {}
+            Gives::Text(text) => {
+                self.add(of, Kind::Value, &text, Some(region));
+            }
+            Gives::From {
+                end: End::Output(node),
+                ref field,
+                ..
+            } if node >= count && field.is_empty() => {}
+            gives => {
+                let out = self.add(of, Kind::Value, "", Some(region));
+                self.give(out, None, of, gives);
+            }
         }
     }
 
@@ -781,7 +633,7 @@ impl<'t, 'a> Builder<'t, 'a> {
                     },
                 }
             }
-            Meaning::Free if TIMES.contains(&text) => from(End::Output(self.add(
+            Meaning::Free if self.is_a_time(node, text) => from(End::Output(self.add(
                 node,
                 Kind::Source,
                 text,
@@ -801,7 +653,7 @@ impl<'t, 'a> Builder<'t, 'a> {
         for leaf in within.clone() {
             if let Meaning::Bound(binder) = self.meanings.means(leaf)
                 && !within.contains(&binder)
-                && !self.is_a_definition(binder)
+                && !self.known.is_a_definition(binder)
                 && !met.contains(&binder)
             {
                 met.push(binder);
@@ -813,8 +665,8 @@ impl<'t, 'a> Builder<'t, 'a> {
         from(End::Output(out))
     }
 
-    /// A call, a form, a list or a map; in a chain with what the stage before gives.
-    fn bracket(&mut self, node: usize, region: usize, before: Option<Gives>) -> Gives {
+    /// A call, a form, a list or a map; in a chain with the stage before and what that gives.
+    fn bracket(&mut self, node: usize, region: usize, before: Option<(usize, Gives)>) -> Gives {
         let tree = self.tree;
         let children = tree.children(node);
         if tree.call_of(node).is_none() {
@@ -824,7 +676,8 @@ impl<'t, 'a> Builder<'t, 'a> {
                 "[ ]"
             };
             let out = self.add(node, Kind::Call, title, Some(region));
-            self.arguments(out, children, 0, &[], region);
+            let names = (title == "{ }").then_some(&[][..]);
+            self.arguments(out, children, 0, names, region);
             return from(End::Output(out));
         }
         let is_part =
@@ -836,17 +689,25 @@ impl<'t, 'a> Builder<'t, 'a> {
             Some("do") if children.len() > 1 => {
                 let (&last, effects) = children[1..].split_last().expect("an expression");
                 for &effect in effects {
-                    self.expression(effect, region);
+                    self.unused(effect, region);
                 }
                 self.expression(last, region)
             }
             Some("|>") if children.len() > 2 && before.is_none() => {
-                let mut gives = self.expression(children[1], region);
+                let mut from = children[1];
+                let mut count = self.graph.nodes.len();
+                let mut gives = self.expression(from, region);
                 for &stage in &children[2..] {
                     gives = match tree.call_of(stage) {
-                        Some(_) => self.bracket(stage, region, Some(gives)),
-                        None => self.expression(stage, region),
+                        Some(_) => self.bracket(stage, region, Some((from, gives))),
+                        // DEFOP-32: such a stage takes nothing.
+                        None => {
+                            self.drop(from, count, gives, region);
+                            count = self.graph.nodes.len();
+                            self.expression(stage, region)
+                        }
                     };
+                    from = stage;
                 }
                 gives
             }
@@ -906,17 +767,18 @@ impl<'t, 'a> Builder<'t, 'a> {
                 self.bound.entry(name).or_insert((end, carries));
             }
         }
-        let mut last = Gives::Hole;
-        for &node in children.get(2..).unwrap_or(&[]) {
-            last = self.expression(node, region);
+        let Some((&last, before)) = children.get(2..).and_then(<[usize]>::split_last) else {
+            return Gives::Hole;
+        };
+        for &node in before {
+            self.unused(node, region);
         }
-        last
+        self.expression(last, region)
     }
 
     /// `prev` and `readback`: what the name had a tick ago, and before that a start value.
     fn looks_back(&mut self, node: usize, children: &[usize], region: usize) -> Gives {
         let out = self.add(node, Kind::Before, self.written(children[0]), Some(region));
-        self.graph.nodes[out].state = true;
         let back = children[1];
         if self.meanings.slot(back) == Slot::Back {
             let range = self.span(back);
@@ -949,7 +811,7 @@ impl<'t, 'a> Builder<'t, 'a> {
             };
             self.give(out, None, back, gives);
         }
-        self.arguments(out, &children[2..], 0, &[], region);
+        self.arguments(out, &children[2..], 0, Some(&[]), region);
         from(End::Output(out))
     }
 
@@ -1005,7 +867,7 @@ impl<'t, 'a> Builder<'t, 'a> {
         node: usize,
         children: &[usize],
         region: usize,
-        before: Option<Gives>,
+        before: Option<(usize, Gives)>,
     ) -> Gives {
         let tree = self.tree;
         let out = self.add(node, Kind::Form, self.written(children[0]), Some(region));
@@ -1013,7 +875,7 @@ impl<'t, 'a> Builder<'t, 'a> {
         self.graph.nodes[out].gives = false;
         let mut k = 1;
         let subject = match before {
-            Some(gives) => (children[0], gives),
+            Some(before) => before,
             None => {
                 k += 1;
                 (children[1], self.expression(children[1], region))
@@ -1021,14 +883,12 @@ impl<'t, 'a> Builder<'t, 'a> {
         };
         let is_a_wire = matches!(subject.1, Gives::From { .. } | Gives::Later { .. });
         self.give(out, None, subject.0, subject.1);
-        self.graph.nodes[out].state = false;
         while k < children.len() {
             let child = children[k];
             k += 1;
             if tree.keyword(child).is_some() {
                 let word = self.written(child).to_string();
                 if let Some(&value) = children.get(k) {
-                    self.graph.nodes[out].state |= word == ":time";
                     let gives = self.expression(value, region);
                     self.give(out, Some(word), value, gives);
                     k += 1;
@@ -1079,28 +939,29 @@ impl<'t, 'a> Builder<'t, 'a> {
         node: usize,
         children: &[usize],
         region: usize,
-        before: Option<Gives>,
+        before: Option<(usize, Gives)>,
     ) -> Gives {
         let tree = self.tree;
         let out = self.add(node, Kind::Form, "for-each", Some(region));
         self.graph.nodes[out].region = true;
         let items = tree.children(children[1]);
+        let mut key = None;
         let mut before = before;
         let mut k = 0;
         while k < items.len() {
             let item = items[k];
             let next = items.get(k + 1).copied();
             if let Some(word) = tree.keyword(item) {
-                if let Some(next) = next {
-                    match word == ":index" && self.meanings.slot(next) == Slot::Binder {
-                        true => {
-                            self.named(out, next, word.to_string(), next, Carries::Value);
-                        }
-                        false => {
-                            let line = format!("{word} {}", self.written(next));
-                            self.graph.nodes[out].lines.push(line);
-                        }
+                match next {
+                    Some(next) if word == ":index" && self.meanings.slot(next) == Slot::Binder => {
+                        self.named(out, next, word.to_string(), next, Carries::Value);
                     }
+                    Some(next) if word == ":key" && !self.fixed[next] => key = Some((item, next)),
+                    Some(next) => {
+                        let line = format!("{word} {}", self.written(next));
+                        self.graph.nodes[out].lines.push(line);
+                    }
+                    None => {}
                 }
                 k += 2;
                 continue;
@@ -1108,7 +969,7 @@ impl<'t, 'a> Builder<'t, 'a> {
             let collection = next.filter(|&next| tree.keyword(next).is_none());
             let gives = match collection {
                 Some(of) => Some(self.expression(of, region)),
-                None => before.take(),
+                None => before.take().map(|(_, gives)| gives),
             };
             k += 1 + usize::from(collection.is_some());
             let written = match &gives {
@@ -1127,6 +988,15 @@ impl<'t, 'a> Builder<'t, 'a> {
             if let Some(gives) = gives {
                 self.lead(gives, pin, region);
             }
+        }
+        if let Some((word, key)) = key {
+            // EACH-08: it speaks of an element of the first collection.
+            let gives = self.expression(key, out);
+            let node = self.add(key, Kind::Value, "", Some(out));
+            let word = self.written(word).to_string();
+            self.graph.nodes[node].names.push(word);
+            self.graph.nodes[node].gives = false;
+            self.give(node, None, key, gives);
         }
         self.body(&children[2..], out);
         from(End::Output(out))
@@ -1153,7 +1023,6 @@ impl<'t, 'a> Builder<'t, 'a> {
     fn around(&mut self, node: usize, head: &str, children: &[usize], region: usize) -> Gives {
         let out = self.add(node, Kind::Form, head, Some(region));
         self.graph.nodes[out].region = true;
-        self.graph.nodes[out].state = KEEPERS.contains(&head);
         let mut bodies: BTreeMap<usize, (Option<usize>, Vec<usize>)> = BTreeMap::new();
         let mut word = None;
         for &child in &children[1..] {
@@ -1193,13 +1062,13 @@ impl<'t, 'a> Builder<'t, 'a> {
         node: usize,
         children: &[usize],
         region: usize,
-        before: Option<Gives>,
+        before: Option<(usize, Gives)>,
     ) -> Gives {
         let tree = self.tree;
         let head = children[0];
         let title = tree.leaf(head).unwrap_or("");
         let is_free = self.meanings.means(head) == Meaning::Free;
-        let known = self.definition(head).cloned();
+        let known = self.known.operator(self.meanings.means(head)).cloned();
         let kind = match title {
             _ if known.as_ref().is_some_and(|known| known.effect) => Kind::Effect,
             _ if !is_free => Kind::Call,
@@ -1210,48 +1079,52 @@ impl<'t, 'a> Builder<'t, 'a> {
         let out = self.add(node, kind, title, Some(region));
         let is_function = |&k: &usize| self.meanings.form(k) == Some("fn") && !self.fixed[k];
         self.graph.nodes[out].region = children[1..].iter().any(is_function);
-        self.graph.nodes[out].state = is_free && KEEPERS.contains(&title);
-        if kind == Kind::Effect {
-            self.number_the_effect(out);
-            self.graph.nodes[out].gives = false;
-        }
+        self.graph.nodes[out].gives = kind != Kind::Effect;
         let mut names = Vec::new();
+        let mut by_number = is_free && (SIGNS.contains(&title) || title == "list");
         if let Some(known) = known {
             let new = &mut self.graph.nodes[out];
-            (new.state, new.reads) = (known.state, known.reads);
+            new.reads = known.reads;
             new.gives = !known.unit;
             names = known.parameters;
-        } else if let Some(fields) = self.fields.get(title)
+        } else if let Some(fields) = self.known.fields(title)
             && is_free
         {
             names.clone_from(fields);
         } else if !is_free || tree.leaf(head).is_none() {
             // What is called is itself a value: a function that comes in at the head.
+            // FN-01: its parameters have no names outside.
+            by_number = true;
             let gives = self.expression(head, region);
             self.give(out, None, head, gives);
         }
         let mut given = 0;
-        if let Some(gives) = before {
-            // The bracket of a chain says what goes in only by the stage before it.
-            let start = self.span(node).start;
-            self.give_at(out, names.first().cloned(), start..start, gives);
+        if let Some((stage, gives)) = before {
+            self.give(out, names.first().cloned(), stage, gives);
             given = 1;
         }
-        self.arguments(out, &children[1..], given, &names, region);
+        let names = (!by_number).then_some(names.as_slice());
+        self.arguments(out, &children[1..], given, names, region);
+        if kind == Kind::Effect {
+            // EFFECT-15: after those of its arguments.
+            self.number_the_effect(out);
+        }
         from(End::Output(out))
     }
 
-    /// The arguments of a call: some by their number, and pairs of a keyword and a value.
+    /// The arguments of a call: some by their number, which have these names, and pairs of a keyword
+    /// and a value. Without names all stand by their number, and a keyword there is a value.
     fn arguments(
         &mut self,
         out: usize,
         children: &[usize],
         given: usize,
-        names: &[String],
+        names: Option<&[String]>,
         region: usize,
     ) {
         let tree = self.tree;
-        let by_number = SIGNS.contains(&self.graph.nodes[out].title.as_str());
+        let by_number = names.is_none();
+        let names = names.unwrap_or(&[]);
         let (mut k, mut number) = (0, given);
         while k < children.len() {
             let child = children[k];

@@ -2,12 +2,14 @@
 //! nowhere stated here: each test holds the graph against the text it was made from, against that of
 //! another text that says the same, or against its own layout.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use fugator::graph::{Carries, End, Entry, Graph, Kind, Layout, Rect, json, of_text, page, svg};
 use fugator::json::Json;
+use fugator::{Outcome, Program, Recording, Value, run};
 
 /// How far two places may lie from one another that are the same: they are sums of `f64`.
 const NEAR: f64 = 0.001;
@@ -27,61 +29,69 @@ impl Chance {
     }
 }
 
-/// An expression over the names `a`, `b` and `c`, with every form that has a shape of its own in the graph:
-/// `E` stands for an expression, `N` for a name.
+/// Every form that has a shape of its own in the graph: `E` stands for an expression, `N` for a name.
+const FORMS: &[&str] = &[
+    "(let [N E N E] E)",
+    "(let [N E] E E)",
+    "(let [N] E)",
+    "(do E E)",
+    "(|> E (g E) (map (fn [N] E)) f)",
+    "(for-each [N E] E)",
+    "(for-each [N [E] N [E] :index i :key N] E)",
+    "(for-each [N E :wrap true :key E] E)",
+    "(match E ((Some N) E) ((None) 1) (_ E))",
+    "(xfade E :time E ((Some N) E) (_ N))",
+    "(prev N E)",
+    "(prev E E)",
+    "(readback N 0)",
+    "(+ E E E)",
+    "(if E E E)",
+    "(if N 1 N)",
+    "(every-when E E)",
+    "(reset-when E E E)",
+    "(own E :b E)",
+    "(own E E)",
+    "(two E E)",
+    "(tell E)",
+    "(N E)",
+    "(fold E [E] (fn [N N] E))",
+    "(R :x E :y E)",
+    "(with E :x E)",
+    "(control level)",
+    "(entered?)",
+    "(port world out)",
+    "(send E -> out)",
+    "[E E]",
+    "{x E}",
+    "((fn [N] E) E)",
+    "()",
+    "(nothing)",
+];
+
+/// Whether at this place of a form a letter stands for a name or an expression: `None`, `Some` and `E` in
+/// a word stand for themselves.
+fn is_a_place(form: &str, at: usize) -> bool {
+    let edge = |c: Option<char>| c.is_none_or(|c| " ()[]{}.".contains(c));
+    edge(form[..at].chars().next_back()) && edge(form[at + 1..].chars().next())
+}
+
+/// An expression over the names `a`, `b` and `c`.
 fn expression(chance: &mut Chance, depth: usize) -> String {
     let leaves = [
         "a", "b", "c", "a.x", "b.x.y", "1.0", "true", ":k", "\"t<&\"", "_", "now", "Red", "f",
     ];
-    let forms = [
-        "(let [N E N E] E)",
-        "(let [N E] E E)",
-        "(do E E)",
-        "(|> E (g E) (map (fn [N] E)) f)",
-        "(for-each [N E] E)",
-        "(for-each [N [E] N [E] :index i :key N] E)",
-        "(match E ((Some N) E) ((None) 1) (_ E))",
-        "(xfade E :time E ((Some N) E) (_ N))",
-        "(prev N E)",
-        "(prev E E)",
-        "(readback N 0)",
-        "(+ E E E)",
-        "(if E E E)",
-        "(if N 1 N)",
-        "(every-when E E)",
-        "(reset-when E E E)",
-        "(own E :b E)",
-        "(own E E)",
-        "(N E)",
-        "(fold E [E] (fn [N N] E))",
-        "(R :x E :y E)",
-        "(with E :x E)",
-        "(control level)",
-        "(port world out)",
-        "(send E -> out)",
-        "[E E]",
-        "{x E}",
-        "((fn [N] E) E)",
-        "()",
-        "(nothing)",
-    ];
     let form = match depth {
         0 => chance.of(&leaves),
-        _ => chance.of(&forms),
+        _ => chance.of(FORMS),
     };
     let mut out = String::new();
-    for c in form.chars() {
+    for (at, c) in form.char_indices() {
         match c {
-            'E' => {
+            'E' if is_a_place(form, at) => {
                 let depth = depth - usize::from(chance.of(&["0", "1", "1"]) == "1");
                 out.push_str(&expression(chance, if depth > 4 { 0 } else { depth }));
             }
-            // `None` and `Some` begin with the letter too, and stand for themselves.
-            'N' if !form.contains("None")
-                || out.ends_with(['(', ' ', '[']) && !out.ends_with("((") =>
-            {
-                out.push_str(chance.of(&["a", "b", "c"]));
-            }
+            'N' if is_a_place(form, at) => out.push_str(chance.of(&["a", "b", "c"])),
             c => out.push(c),
         }
     }
@@ -91,10 +101,13 @@ fn expression(chance: &mut Chance, depth: usize) -> String {
 /// A program with definitions around such expressions.
 fn program(chance: &mut Chance) -> String {
     let mut part = |depth| expression(chance, depth);
-    let (body, method, inside, main) = (part(2), part(2), part(2), part(3));
+    let (body, other, method) = (part(2), part(2), part(2));
+    let (inside, main) = (part(2), part(3));
     format!(
         "(defrecord R (x Float) (y Float)) ; ä<\n\
          (defop own [(a Float) :b (b Float :default 1.0)] -> Float {body})\n\
+         (defop two [(a Float) (c Float)] -> Float {other})\n\
+         (defop tell [(b Float)] -> Float (send b -> out) (two b b))\n\
          (instance Lerp R (lerp [a b t] {method}))\n\
          (defisland world :tick 120 :in [(a (Events Float))] :out [(out Float)] {inside})\n\
          (Control level :default 0.5)\n{main}"
@@ -249,6 +262,12 @@ fn an_input_has_the_wires_it_says() {
                     Entry::Named => count <= 1,
                 };
                 assert!(fits, "{count} wires at {input:?} of {node:?} in\n{text}");
+                // MATCH-01: what a pattern takes out of a value comes from there.
+                if node.kind == Kind::Branch && input.of == Entry::Named {
+                    let form = &graph.nodes[node.parent.expect("a branch of a form")];
+                    let has_one = form.inputs[0].of == Entry::Wire;
+                    assert_eq!(count, usize::from(has_one), "{node:?} in\n{text}");
+                }
             }
         }
         for wire in &graph.wires {
@@ -258,6 +277,11 @@ fn an_input_has_the_wires_it_says() {
             };
             assert_eq!(region, graph.region_of(wire), "{wire:?} in\n{text}");
             assert!(region.is_some(), "no wire lies on the sheet: {text}");
+            if let End::Input(node, k) = wire.from {
+                let of = graph.nodes[node].inputs[k].of;
+                let has_one = !matches!(of, Entry::Value | Entry::Hole);
+                assert!(has_one, "a wire begins at {of:?} in\n{text}");
+            }
         }
     });
 }
@@ -430,6 +454,12 @@ fn the_page_holds_the_text_and_the_picture() {
         let (held, _) = held.split_once("</pre>").expect("its end");
         assert_eq!(plain(held), *text);
     });
+    let graph = of_text("(f \"\u{FFFE}\u{FFFF}\u{1}\")").expect("a text");
+    let picture = svg(&graph, &Layout::of(&graph));
+    assert!(
+        !picture.contains(['\u{FFFE}', '\u{FFFF}', '\u{1}']),
+        "no XML"
+    );
     let text = "(f \"a\r\n&lt;\")\r\n(g 1)\r\n";
     let graph = of_text(text).expect("a text");
     let shown = page("a.fuga", text, &graph, &Layout::of(&graph));
@@ -452,25 +482,38 @@ fn made_of(graph: &Graph, end: End) -> String {
         let name = input.name.as_deref().unwrap_or_default();
         format!(" {name}{from}{}", input.written)
     });
-    format!(
-        "({}{})",
-        graph.nodes[node].title,
-        inputs.collect::<String>()
-    )
+    let inputs: String = inputs.collect();
+    let of = &graph.nodes[node];
+    let (state, reads, effect) = (of.state, &of.reads, of.effect);
+    format!("({}{inputs} {state} {reads:?} {effect:?})", of.title)
 }
 
-/// What a text without a region gives and sends.
+/// What a text gives and does in its first region, which holds no other, in the order of its effects.
 fn said(text: &str) -> Vec<String> {
     let graph = of_text(text).expect("a text that can be read");
     let gives = into(&graph, End::Output(0));
-    let nodes = graph.nodes.iter().enumerate();
-    let effects = nodes.filter(|(_, node)| node.kind == Kind::Effect);
-    let effects = effects.map(|(k, _)| End::Output(k));
+    let mut effects = graph.nodes[0].inner.clone();
+    effects.retain(|&k| graph.nodes[k].kind == Kind::Effect);
+    effects.sort_by_key(|&k| graph.nodes[k].effect);
+    let effects = effects.into_iter().map(End::Output);
     let ends: Vec<End> = gives.into_iter().chain(effects).collect();
     let mut said: Vec<String> = ends.iter().map(|&end| made_of(&graph, end)).collect();
     said.push(format!("{} nodes", graph.nodes.len()));
     said
 }
+
+/// Operators that do something.
+const DOERS: &str = "\n\
+    (defop m [(x Int)] -> Int (send 1 -> p) x)\n\
+    (defop n [(x Int)] -> Int (send 2 -> p) x)";
+
+/// An operator that keeps something, one that reads where it is called, one that reads something from
+/// outside, and one that does nothing of it.
+const OPERATORS: &str = "\n\
+    (defop k [(x Int)] -> Int (prev x 0))\n\
+    (defop e [(x Int)] -> Int (if (entered?) x 0))\n\
+    (defop o [(x Int)] -> Int (+ x (control level)))\n\
+    (defop i [(x Int)] -> Int x)\n";
 
 /// DEFOP-31: a chain is the calls it stands for. A `let` is no node and only gives names, and `do` is none.
 #[test]
@@ -482,6 +525,405 @@ fn what_says_the_same_is_drawn_the_same() {
     same("(let [a (f now)] (g a a))", "(let [b (f now)] (g b b))");
     same("(do (send now -> x) (f now))", "(send now -> x) (f now)");
     assert_ne!(said("(- now 1)"), said("(- 1 now)"));
+    let same = |a: &str, b: &str| {
+        let with = |text: &str| [text, DOERS, OPERATORS].concat();
+        same(&with(a), &with(b))
+    };
+    same("(|> now (m) (k) (n))", "(n (k (m now)))");
+    same("(|> now (o) (e) (m) (m))", "(m (m (e (o now))))");
+    same("(do (m 1) (n 2) (k 3))", "(m 1) (n 2) (k 3)");
+    same("(let [a (m 1) b (n 2)] (+ a b))", "(+ (m 1) (n 2))");
+}
+
+/// What a graph is without the names that a program binds.
+fn shape(text: &str) -> Vec<String> {
+    let graph = of_text(text).expect("a text that can be read");
+    let nodes = graph.nodes.iter().map(|node| {
+        let title = match node.kind {
+            // The pattern of a branch names what it binds.
+            Kind::Branch => "",
+            _ => &node.title,
+        };
+        let inputs = node.inputs.iter().enumerate();
+        let inputs = inputs.map(|(k, input)| match input.of {
+            Entry::Named | Entry::Through => format!("{:?}", input.of),
+            // A `prev` shows the name that it looks back at.
+            _ if node.kind == Kind::Before && k == 0 => format!("{:?}", input.of),
+            _ => format!("{:?} {}", input.of, input.written),
+        });
+        let inputs: Vec<String> = inputs.collect();
+        format!("{:?} {title} {:?} {inputs:?}", node.kind, node.parent)
+    });
+    let wires = graph.wires.iter().map(|wire| format!("{wire:?}"));
+    nodes.chain(wires).collect()
+}
+
+/// LET-02, LET-03, EACH-13, FN-01, MATCH-01: a name means the innermost that is bound around it, so
+/// another name for it changes no wire.
+#[test]
+fn a_name_means_the_innermost() {
+    for (shadowed, apart) in [
+        ("(let [a (g a)] (h a))", "(let [b (g a)] (h b))"),
+        (
+            "(let [a (let [a (g a)] (h a))] a)",
+            "(let [b (let [c (g a)] (h c))] b)",
+        ),
+        (
+            "(for-each [a a :key a] (g a))",
+            "(for-each [b a :key b] (g b))",
+        ),
+        (
+            "(for-each [a [now]] (g a (let [a 1] a)))",
+            "(for-each [b [now]] (g b (let [c 1] c)))",
+        ),
+        (
+            "(g a (fn [a] (h a (fn [a] (h a)))))",
+            "(g a (fn [b] (h b (fn [c] (h c)))))",
+        ),
+        (
+            "(match a ((Some a) (g a)) (_ a))",
+            "(match a ((Some b) (g b)) (_ a))",
+        ),
+        (
+            "(match a ((Some _) a) (a (g a)))",
+            "(match a ((Some _) a) (b (g b)))",
+        ),
+        ("(+ (let [a 1] (g a)) a)", "(+ (let [b 1] (g b)) a)"),
+        (
+            "(for-each [b a] (prev b (h a)))",
+            "(for-each [c a] (prev c (h a)))",
+        ),
+    ] {
+        let around = |text: &str| format!("(let [a (f now)] {text})");
+        assert_eq!(
+            shape(&around(shadowed)),
+            shape(&around(apart)),
+            "{shadowed}"
+        );
+    }
+}
+
+/// Where a wire ends in the region it leads into, or in one inside of that.
+fn ends(graph: &Graph, from: End) -> Vec<End> {
+    let (mut todo, mut ends) = (vec![from], Vec::new());
+    while let Some(from) = todo.pop() {
+        for wire in graph.wires.iter().filter(|wire| wire.from == from) {
+            match wire.to {
+                to @ End::Input(node, k) if graph.nodes[node].inputs[k].of == Entry::Through => {
+                    todo.push(to);
+                }
+                to => ends.push(to),
+            }
+        }
+    }
+    ends
+}
+
+/// The graph leaves nothing out: wherever an expression stands in a form, a value there is seen, and to a
+/// name there leads a wire from what it names.
+#[test]
+fn nothing_of_a_form_is_lost() {
+    let mut count = 0;
+    for form in FORMS {
+        let places = form.char_indices();
+        let places = places.filter(|&(at, c)| c == 'E' && is_a_place(form, at));
+        let places: Vec<usize> = places.map(|(at, _)| at).collect();
+        for (&place, others) in places.iter().flat_map(|at| [(at, "(h 1)"), (at, "2")]) {
+            let with = |it: &str| {
+                let mut text = "(let [q (g now)] ".to_string();
+                let mut range = 0..0;
+                for (at, c) in form.char_indices() {
+                    match c {
+                        'E' if at == place => {
+                            range = text.len()..text.len() + it.len();
+                            text.push_str(it);
+                        }
+                        'E' if is_a_place(form, at) => text.push_str(others),
+                        'N' if is_a_place(form, at) => text.push('a'),
+                        c => text.push(c),
+                    }
+                }
+                (text + ")", range)
+            };
+            let (text, range) = with("q");
+            let graph = of_text(&text).expect("a text that can be read");
+            let named = graph.nodes.iter().position(|node| node.names == ["q"]);
+            let ends = ends(&graph, End::Output(named.expect("it has a name")));
+            assert!(!ends.is_empty(), "no wire leads to q in {text}");
+            for end in ends {
+                let is_there = match end {
+                    End::Input(node, k) => graph.nodes[node].inputs[k].range == range,
+                    End::Output(node) => graph.nodes[node].range.end >= range.end,
+                };
+                assert!(is_there, "{end:?} in {text}");
+            }
+            let (text, _) = with("\"lost\"");
+            let graph = of_text(&text).expect("a text that can be read");
+            let is_seen = graph.nodes.iter().any(|node| {
+                let written = node.inputs.iter().map(|input| &input.written);
+                let mut seen = written.chain(&node.lines).chain([&node.title]);
+                seen.any(|text| text.contains("lost"))
+            });
+            assert!(is_seen, "a value is lost in {text}");
+            count += 1;
+        }
+    }
+    assert!(count > 80, "{count}");
+}
+
+/// LIB-01, FN-01, DEFOP-40: where all stands by its number, a keyword is a value like any other. And where
+/// a word is the name of something outside, it is not the time.
+#[test]
+fn a_word_is_what_its_place_makes_it() {
+    let same = |text: &str, word: &str, other: &str| {
+        let changed: Vec<String> = said(text)
+            .iter()
+            .map(|said| said.replace(word, other))
+            .collect();
+        assert_eq!(changed, said(&text.replace(word, other)), "{text}");
+    };
+    for text in ["[:k 1]", "(list :k 1)", "(= :k 1)", "((g) :k 1)"] {
+        same(text, ":k", "2");
+    }
+    for text in [
+        "(control now)",
+        "(port now out)",
+        "(send 1 -> now)",
+        "(fired? now)",
+    ] {
+        same(text, "now", "later");
+    }
+    let signs = "\n(defop + [(l V) (r V)] -> V l)\n(defop + [(x W) (y W)] -> W x)";
+    let sum = |text: &str| said(text).swap_remove(0);
+    assert_eq!(sum(&format!("(+ now 1){signs}")), sum("(+ now 1)"));
+}
+
+/// The region in which a node of a program lies on the sheet.
+fn whole(graph: &Graph, node: usize) -> usize {
+    graph.nodes[node]
+        .parent
+        .map_or(node, |parent| whole(graph, parent))
+}
+
+/// Whether a value of this tick goes from one node of a region to another, or in a circle.
+fn leads_to(graph: &Graph, from: usize, to: usize) -> bool {
+    let (mut todo, mut met) = (vec![from], BTreeSet::new());
+    while let Some(at) = todo.pop() {
+        if at == to {
+            return true;
+        }
+        if met.insert(at) {
+            let wires = graph.wires.iter().filter(|w| w.from == End::Output(at));
+            todo.extend(wires.filter_map(|wire| match wire.to {
+                End::Input(node, _) if wire.carries == Carries::Value => Some(node),
+                _ => None,
+            }));
+        }
+    }
+    false
+}
+
+/// The one `defop` of a program with this name.
+fn definition(graph: &Graph, name: &str) -> Option<usize> {
+    let title = format!("defop {name}");
+    let is_it = |node: &fugator::graph::Node| node.kind == Kind::Definition && node.title == title;
+    graph.nodes.iter().position(is_it)
+}
+
+/// DEFOP-19, PURE-51, EFFECT-01, EFFECT-15: an operator keeps, reads and does what stands in it, and so
+/// does a call of it, whose inputs are called as its parameters. The effects of a definition have the numbers from 1, and an effect
+/// comes after those that feed it.
+#[test]
+fn a_call_says_what_the_operator_does() {
+    let mut chance = Chance(7);
+    let (mut calls, mut fed) = (0, 0);
+    for _ in 0..TEXTS {
+        let text = program(&mut chance);
+        let graph = of_text(&text).expect("a text that can be read");
+        let nodes = &graph.nodes;
+        let entered = "entered?";
+        for name in ["own", "two", "tell"] {
+            let of = definition(&graph, name).expect("it is defined");
+            let within = (0..nodes.len()).filter(|&k| k != of && whole(&graph, k) == of);
+            let within: Vec<usize> = within.collect();
+            let state = within.iter().any(|&k| nodes[k].state);
+            assert_eq!(nodes[of].state, state, "{name} in\n{text}");
+            let (mut reads, mut looked_back) = (BTreeSet::new(), Vec::new());
+            for &k in &within {
+                let node = &nodes[k];
+                let input = |k: usize| node.inputs[k].written.clone();
+                reads.extend(node.reads.iter().cloned());
+                match node.title.as_str() {
+                    "control" => drop(reads.insert(input(0))),
+                    "port" => drop(reads.insert(format!("{}.{}", input(0), input(1)))),
+                    "xfade" => drop(reads.insert("tick-dt".to_string())),
+                    "prev" | "readback" if node.inputs[0].of == Entry::Value => {
+                        let name = input(0);
+                        looked_back.extend(name.split('.').next().map(str::to_string));
+                    }
+                    title if node.kind == Kind::Source => drop(reads.insert(title.to_string())),
+                    _ => {}
+                }
+            }
+            let of_it: BTreeSet<String> = nodes[of].reads.iter().cloned().collect();
+            // In a branch of its own it is a cell instead (DEFOP-18).
+            assert!(
+                reads.contains(entered) || !of_it.contains(entered),
+                "{text}"
+            );
+            reads.remove(entered);
+            assert!(reads.is_subset(&of_it), "{name} in\n{text}");
+            // DEFOP-20: a `prev` reads a name that nothing binds.
+            reads.extend(looked_back);
+            let known = of_it
+                .iter()
+                .all(|read| read == entered || reads.contains(read));
+            assert!(known, "{name} in\n{text}");
+            let does = within.iter().any(|&k| nodes[k].kind == Kind::Effect);
+            let parameters = nodes[of].inputs.iter().filter_map(|i| i.name.clone());
+            let parameters: Vec<String> = parameters.collect();
+            for call in nodes.iter().filter(|node| node.title == name) {
+                calls += 1;
+                assert_eq!(call.reads, nodes[of].reads, "{call:?} in\n{text}");
+                assert_eq!(call.kind == Kind::Effect, does, "{call:?} in\n{text}");
+                let may_enter = of_it.contains(entered);
+                let fits = call.state == state || call.state && may_enter;
+                assert!(fits, "{call:?} in\n{text}");
+                let called = call.inputs.iter().map(|input| input.name.as_deref());
+                for (called, name) in called.zip(&parameters) {
+                    let by_word = called.is_some_and(|word| word == format!(":{name}"));
+                    let too_many = called.is_none() && call.title == "own";
+                    let fits = by_word || too_many || called == Some(name.as_str());
+                    assert!(fits, "{called:?} for {name} of {call:?} in\n{text}");
+                }
+            }
+        }
+        for region in (0..nodes.len()).filter(|&k| nodes[k].parent.is_none()) {
+            let effects = (0..nodes.len()).filter(|&k| whole(&graph, k) == region);
+            let mut numbers: Vec<u32> = effects.filter_map(|k| nodes[k].effect).collect();
+            numbers.sort_unstable();
+            let wanted: Vec<u32> = (1..).take(numbers.len()).collect();
+            // Each method of an instance has its own.
+            if nodes[region].kind != Kind::Island {
+                assert_eq!(numbers, wanted, "{text}");
+            }
+        }
+        for wire in graph.wires.iter().filter(|w| w.carries == Carries::Value) {
+            if let (End::Output(from), End::Input(to, _)) = (wire.from, wire.to)
+                && let (Some(before), Some(after)) = (nodes[from].effect, nodes[to].effect)
+                && !leads_to(&graph, to, from)
+            {
+                fed += 1;
+                assert!(before < after, "{wire:?} in\n{text}");
+            }
+        }
+    }
+    assert!(calls > 200 && fed > 5, "{calls} calls, {fed} fed");
+}
+
+/// The codes of what the checker finds, and the numbers that `main` sends to `p` in the first tick, where
+/// the engine knows all of the program.
+fn answer(text: &str) -> Option<(Vec<String>, Vec<i32>)> {
+    let (findings, ticks) = match run(&Program::new(text), &Recording::ticks(1)) {
+        Outcome::Error { findings } => (findings, Vec::new()),
+        Outcome::Values { findings, ticks } => (findings, ticks),
+        Outcome::Stop { .. } => return None,
+    };
+    let sent = ticks.iter().flat_map(|tick| &tick.effects);
+    let sent = sent.filter_map(|effect| match effect.value {
+        Value::Int(x) => Some(x),
+        _ => None,
+    });
+    let codes = findings.into_iter().map(|finding| finding.code);
+    Some((codes.collect(), sent.collect()))
+}
+
+/// FN-13, DEFOP-18, DEFOP-19: the graph says of an operator that it keeps state exactly where the checker
+/// lets no `fn` call it.
+#[test]
+fn an_operator_keeps_state_where_the_checker_says_so() {
+    let bodies = [
+        "x",
+        "(+ x 1)",
+        "(prev x 0)",
+        "(+ (prev (+ x 1) 0) 1)",
+        "(let [n (+ (prev n 0) 1)] n)",
+        "(every-when true x)",
+        "(every 2 x)",
+        "(if (entered?) x 0)",
+        "(if (= x 1) (if (entered?) 1 0) 0)",
+        "(i x)",
+        "(k x)",
+        "(e x)",
+        "(if (= x 1) (e x) 0)",
+        "(if (= (e x) 1) 1 0)",
+        "(if (= x 1) (k x) (i x))",
+        "(reset-when (= x 1) (i x))",
+        "(let [g (fn [y] (+ y 1))] (g x))",
+        "(count (for-each [y [1 2]] (i y)))",
+        "(count (for-each [y [1 2]] (e y)))",
+        "(count (for-each [y [1 2]] (k y)))",
+        "(count (for-each [y [1 2]] (if (entered?) y 0)))",
+        "(count (for-each [y [1 2] :key y] (prev y 0)))",
+        "(match (A) ((A) x) ((B) 0))",
+        "(match (A) ((A) (k x)) ((B) 0))",
+        "(int (xfade (A) ((A) 1.0) ((B) 0.0)))",
+        "(int (xfade (A) :time 1.0 ((A) 1.0) ((B) 0.0)))",
+    ];
+    let mut kept = [0, 0];
+    for body in bodies {
+        for around in [body, "(if (= x 1) (p x) 0)"] {
+            let text = format!(
+                "(defenum Look (A) (B))\n(Control level :default 1){OPERATORS}\
+                 (defop p [(x Int)] -> Int {body})\n\
+                 (defop q [(x Int)] -> Int {around})\n\
+                 (let [f (fn [x] (q x))] (f 1))"
+            );
+            let Some((codes, _)) = answer(&text) else {
+                continue;
+            };
+            let other = codes
+                .iter()
+                .find(|c| c.starts_with("E-") && *c != "E-REIN-01");
+            assert_eq!(other, None, "{text}");
+            let graph = of_text(&text).expect("a text that can be read");
+            let state = graph.nodes[definition(&graph, "q").expect("it")].state;
+            assert_eq!(state, codes.iter().any(|c| c == "E-REIN-01"), "{text}");
+            kept[usize::from(state)] += 1;
+        }
+    }
+    assert!(kept[0] > 5 && kept[1] > 15, "{kept:?}");
+}
+
+/// EFFECT-14, EFFECT-15: the effects of `main` have the numbers in whose order the engine does them.
+#[test]
+fn effects_are_numbered_as_they_follow() {
+    for main in [
+        "(send 1 -> p) (send 2 -> p)",
+        "(let [_ (send 1 -> p)] (send 2 -> p) (send 3 -> p))",
+        "(send (let [_ (send 1 -> p)] 2) -> p)",
+        "(let [x (let [_ (send 1 -> p)] 2) y (let [_ (send 3 -> p)] x)] (send 4 -> p) y)",
+        "(+ (let [_ (send 1 -> p)] 5) (let [_ (send 2 -> p)] 5))",
+        "(if (= (let [_ (send 1 -> p)] 5) 5) (send 2 -> p) (nothing))",
+        "(when (= (let [_ (send 1 -> p)] 5) 5) (send 2 -> p))",
+        "(do (send 1 -> p) (do (send 2 -> p) (send 3 -> p)))",
+        "(let [i (fn [x] (+ x 1))] (send (i (let [_ (send 1 -> p)] 5)) -> p))",
+        "(send (reset-when true (let [_ (send 1 -> p)] 5)) -> p)",
+    ] {
+        let Some((_, sent)) = answer(main) else {
+            panic!("the engine knows all of {main}");
+        };
+        let graph = of_text(main).expect("a text that can be read");
+        let mut effects = graph.nodes.clone();
+        effects.retain(|node| node.effect.is_some());
+        effects.sort_by_key(|node| node.effect);
+        assert_eq!(effects.len(), sent.len(), "{main}");
+        for (node, sent) in effects.iter().zip(sent) {
+            // Where a wire comes in, no number stands.
+            let number = node.inputs[0].written.parse();
+            assert!(number.is_err() || number == Ok(sent), "{main}");
+        }
+    }
 }
 
 /// MOD-01, ADR-0075, ADR-0076: of a block with several modules or versions each is drawn as if it stood
