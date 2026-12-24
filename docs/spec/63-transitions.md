@@ -181,9 +181,6 @@ def eval_xfade(node, env, run):
     return mixed(values, lambda typ, values: mean(list(zip(values, weights)), typ, node, env, run), node, env, 'xfade')
 
 
-OWN_NEEDS.append('xfade')
-
-
 def weight_of(share):
     """The weight of a branch: the sum of its entries (FADE-10)."""
     total = share[0][1]

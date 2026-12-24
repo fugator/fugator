@@ -350,9 +350,6 @@ def eval_match(node, env, run):
         inner.places[name.text] = place                  # a prev on the name reads its cell in this branch (PREV-02)
         run.fresh[(place, name.text)] = w
     return evaluate(expression, inner, run)
-
-
-OWN_NEEDS.append('match')
 ```
 
 ## Die Stelle eines Zweigs

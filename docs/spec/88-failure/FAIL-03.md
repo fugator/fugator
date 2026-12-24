@@ -35,6 +35,14 @@ Auch die Zeit steht in ihm, wie in einem Zweig, der nicht läuft. Eine Uhr, die 
   (if an (blende (if (= t 2) (raise "x") t)) -1))
 ```
 
+Ebenso auf oberster Ebene, die im ersten Tick eintritt ([[ENTER-03]]):
+
+```fuga clean value=_,2,3
+(defop blende [(farbe Int)] -> Int (if (entered?) 0 farbe))
+(let [t (+ (prev t 0) 1)]
+  (blende (if (= t 1) (raise "x") t)))
+```
+
 Was in einem Aufruf hinter einem Argument ohne Wert steht, läuft trotzdem ([[FAIL-04]]); der Zähler rechts hat im dritten Tick schon 3:
 
 ```fuga clean value=_,_,3

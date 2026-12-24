@@ -55,6 +55,32 @@ Ebenso in jedem Zweig eines `if`:
   t)
 ```
 
+Einen Körper haben auch ein `defop`, ein `fn`, ein `for-each` und die Formen mit Zustand:
+
+```fuga finding=W-HINWEIS-34@2,W-HINWEIS-34@5,W-HINWEIS-34@11,W-HINWEIS-34@14,W-HINWEIS-34@17,W-HINWEIS-34@20 value=[1|2|2|3|4|5]
+(defop f [(x Int)] -> Int
+  (raise "x")
+  x)
+(let [g (fn [y]
+          (raise "x")
+          y)]
+  [(f 1)
+   (g 2)
+   (count
+     (for-each [x [1 2]]
+       (raise "x")
+       x))
+   (reset-when false
+     (raise "x")
+     3)
+   (every-when true
+     (raise "x")
+     4)
+   (every 2
+     (raise "x")
+     5)])
+```
+
 ## Modell
 
 ```python

@@ -77,7 +77,4 @@ def eval_prev(node, env, run):
     if cell not in run.cells:
         return evaluate(start, env, run)
     return read_from_cell(node, cell, run.cells[cell], run)
-
-
-OWN_NEEDS.append('prev')
 ```

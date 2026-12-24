@@ -37,7 +37,4 @@ def type_catch(node, t):
 def eval_catch(node, env, run):
     value = tried(evaluate, node.items[1], env, run)
     return Case('Err', (error_of(value),)) if isinstance(value, NoValue) else Case('Ok', (value,))
-
-
-OWN_NEEDS.append('catch')
 ```

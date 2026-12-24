@@ -733,7 +733,7 @@ def written(path):
 
 ## Auswerten
 
-Hat ein Ausdruck in diesem Tick keinen Wert ([[88-failure]]), rechnet der Tick ihn trotzdem, soweit es geht: Ein Aufruf braucht alle seine Argumente ([[INCR-03]]), also rechnen auch die, die hinter dem fehlenden stehen, und erst dann fehlt der Wert des Aufrufs. Welche ihrer Teile eine Form braucht, die nicht alle braucht, sagt ihr Kapitel (`OWN_NEEDS`).
+Hat ein Ausdruck in diesem Tick keinen Wert ([[88-failure]]), rechnet der Tick ihn trotzdem, soweit es geht: Ein Aufruf braucht alle seine Argumente ([[INCR-03]]), also rechnen auch die, die hinter dem fehlenden stehen, und erst dann fehlt der Wert des Aufrufs. Eine Form, von der sonst etwas liefe, was nicht laufen darf, trägt ihr Kapitel in `OWN_NEEDS` ein.
 
 ```python
 @dataclass(frozen=True)
@@ -757,7 +757,7 @@ class Missing(Exception):
         self.error, self.node, self.pure = error, node, pure
 
 
-OWN_NEEDS = []            # the heads of the forms that say themselves which of their parts they need; any other call needs all its arguments (INCR-03)
+OWN_NEEDS = []            # the heads of the forms of which the parts behind one that lacks do not run; any other call needs all its arguments (INCR-03)
 LACKING = []              # functions(run), told that an expression has no value in this tick (chapter 46)
 
 
@@ -809,7 +809,7 @@ def evaluate(node, env, run):
 
 
 def behind(part, node, env):
-    """What stands behind the part of a call that has no value; nothing where the call says itself what it needs."""
+    """What stands behind the part of a call that has no value; nothing at a form of which it does not run then."""
     if not isinstance(node, Seq) or is_call(node) and node.items[0].text in OWN_NEEDS and form_here(node.items[0].text, env):
         return ()
     k = next((k for k, item in enumerate(node.items) if item is part), len(node.items))

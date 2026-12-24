@@ -65,7 +65,4 @@ def eval_let(node, env, run):
             inner.values[n.text] = value
             kept_in((node.path, n.text), value, run)
     return evaluate_body(body, inner, run)
-
-
-OWN_NEEDS.append('let')
 ```

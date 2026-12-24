@@ -237,7 +237,7 @@ def loose_sizes(facts):
 `lost_after` geht den Weg eines Werts, der fehlt, durch den Text: vom Ausdruck zu dem, in dem er steht, von einem Namen zu seinen Gebräuchen. Ein `prev` braucht den Wert nicht, auf den es zurückblickt ([[FAIL-07]]), und ein `catch` fängt ihn. Fehlt eine Bedingung, läuft nichts von dem, was unter ihr steht ([[FAIL-06]]). Am Ende eines `defop` hört der Weg auf, denn dort beginnt der seines Aufrufs; für zwei Raster geht er weiter (`outward`), weil deren Größen für den Aufruf nicht zählen. Mit `into` geht er auch dem Wert selbst nach: in die Parameter eines Operators und in die Namen eines Musters. Formen späterer Kapitel tragen ihren Weg in `WAYS` ein ([[40-state]]).
 
 ```python
-BODY_FROM = {'do': 1, 'let': 2, 'fn': 2, 'when': 2, 'reset-when': 2, 'every-when': 2, 'every': 2, 'for-each': 2, 'defop': 5}    # the part from which on a form holds a body
+BODY_FROM = {'do': 1, 'let': 2, 'fn': 2, 'reset-when': 2, 'every-when': 2, 'every': 2, 'for-each': 2, 'defop': 5}    # the part from which on a form holds a body
 ASKING = ('if', 'when', 'match', 'xfade', 'for-each', 'reset-when', 'every-when', 'every')      # the forms that need their first part to run any other (FAIL-06)
 
 

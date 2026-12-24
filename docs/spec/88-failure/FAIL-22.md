@@ -34,6 +34,14 @@ Ein Swap, der ein `try` mit `:else` um etwas legt, lässt darin alles, wie es is
   (try (hold-when (= t 2) t :init 0) :else 0))
 ```
 
+Es steht auch neben den anderen Umschreibungen, dem `:reset` eines `prev` und einem `hold-when`. In Tick 3 beginnt `n` neu, und gehalten wird die 2 aus Tick 2; in Tick 4 scheitert `e`:
+
+```fuga clean value=1,2,2,0,3
+(let [t (+ (prev t 0) 1)
+      n (+ (prev n 0 :reset (= t 3)) 1)]
+  (hold-when (not= t 3) (try (if (= t 4) (raise "x") n) :else 0) :init 9))
+```
+
 Scheitert auch der Ersatz, fehlt der Wert:
 
 ```fuga clean value=_

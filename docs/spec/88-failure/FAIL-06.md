@@ -19,6 +19,15 @@ Satz S5f, aus Regel 3 in `ne-abschluss.md` 5.2b; das „sie“ dort ist die Bedi
   (if an (if (entered?) 100 t) 0))
 ```
 
+Auch senden darf dann kein Zweig, obwohl ein Aufruf sonst alle seine Teile rechnet ([[INCR-03]]):
+
+```fuga finding=W-HINWEIS-30@2 effects=1->p,2->p,-,1->p
+(let [t (+ (prev t 0) 1)]
+  (if (= t (if (= t 3) (raise "x") 2))
+      (send 2 -> p)
+      (send 1 -> p)))
+```
+
 Der Körper eines `reset-when` läuft nicht und beginnt auch nicht neu; der Zähler steht einen Tick:
 
 ```fuga finding=W-HINWEIS-30@2 value=1,2,_,3,4

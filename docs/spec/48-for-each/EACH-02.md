@@ -86,7 +86,4 @@ def eval_for_each(node, env, run):
         results.append(tried(evaluate_body, [placed(e, place + (AT,) + written(e.path)) for e in body], inner, there))
     ended(node, places, run)
     return result_of(node, collections[0], rows, all_of(results), run)    # one missing, all missing (EACH-37)
-
-
-OWN_NEEDS.append('for-each')
 ```

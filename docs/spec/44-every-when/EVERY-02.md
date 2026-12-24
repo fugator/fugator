@@ -99,9 +99,6 @@ def run_slower(node, c, env, run):
     value = evaluate_body(body, env, run)
     run.fresh[cell] = value
     return value
-
-
-OWN_NEEDS.extend(['every-when', 'every'])
 ```
 
 Hat der Körper mehrere Ausdrücke ([[LET-05]]), laufen alle nur, wenn er läuft: Im zweiten Tick sendet er nichts und hält den Wert 1. Die Sitzung rechnet ohne den Prüfer:
