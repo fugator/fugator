@@ -153,7 +153,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                     // How many parts a case of the library has, the engine does not know (MATCH-04).
                     match (case, part::of_head(case)) {
                         ("Some" | "None", part) => self.unstated_at(node, part),
-                        (_, part @ (part::DEVICES | part::CALENDAR)) => self.unstated_at(node, part),
+                        (_, part @ (part::DEVICES | part::CALENDAR)) => {
+                            self.unstated_at(node, part)
+                        }
                         _ => self.open_at(node, part::LIBRARY),
                     }
                     Role::Hole {
