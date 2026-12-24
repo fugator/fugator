@@ -40,6 +40,7 @@
 //! and left once everything in it has its type ([`Step`]).
 
 mod collections;
+mod draw;
 mod each;
 mod following;
 mod function;
@@ -70,12 +71,13 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
 use crate::Finding;
+use crate::draw::FieldDrawn;
 use crate::leaf::{self, Kind};
 use crate::library::Vector;
 use crate::module::written;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Declared, Fit, Given, Hole, Kinds, Role, Scoped};
+use crate::scope::{Declared, Fit, Given, Hole, Kinds, Role, Scoped, Status};
 use crate::sign::Calls;
 use operators::Call;
 use places::Places;
@@ -93,6 +95,9 @@ pub(crate) const NON_FINITE: &str = "non-finite";
 /// The box of the model where no decided text gives a type (`20-expressions`).
 const SIGNATURES: &str = "signatures";
 
+/// The question of the model whether a record of rasters is a raster of records too.
+const RECORD_OF_RASTERS: &str = "NR-152";
+
 /// The reason to stop where the value of `main` holds a function (box `function-inside` of `50-fn`).
 const FUNCTION_INSIDE: &str = "function-inside";
 
@@ -103,6 +108,8 @@ pub(crate) struct Checked {
     pub(crate) unstated: Option<&'static str>,
     /// Why the program cannot be computed although it has no error.
     pub(crate) open: Option<&'static str>,
+    /// The first node that is why the engine stops for a reason, where one is.
+    pub(crate) place: Option<(&'static str, usize)>,
     pub(crate) typed: Typed,
     /// For each output of the program the type of its values; none where the engine sends none of it.
     pub(crate) elements: Vec<Option<Declared>>,
@@ -152,6 +159,8 @@ pub(crate) struct Typed {
     /// Where the program has a GPU body, the type of each expression that a name reads, and of each
     /// `prev`, if a signature can name it.
     pub(crate) outside: HashMap<usize, FromOutside>,
+    /// What each `draw` and each `draw-strokes` gives its target.
+    pub(crate) drawn: HashMap<usize, Vec<FieldDrawn>>,
 }
 
 /// What the walk does next.
@@ -295,6 +304,8 @@ struct Checker<'t, 'a> {
     own_calls: Calls,
     /// The calls that a raster may lift ([`texels`]).
     lifts: HashSet<usize>,
+    /// What is drawn.
+    drawn: Vec<draw::Drawn>,
     /// Each place where a `(GpuValue T)` met a `T`, with the code of what does not fit there: whether it
     /// does, the GPU bodies say ([`places`]).
     sides: Vec<(usize, &'static str)>,
@@ -306,6 +317,7 @@ struct Checker<'t, 'a> {
     unmet: Unmet,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
+    place: Option<(&'static str, usize)>,
 }
 
 impl<'t, 'a> Checker<'t, 'a> {
@@ -382,12 +394,14 @@ impl<'t, 'a> Checker<'t, 'a> {
             computed: Vec::new(),
             own_calls: Calls::new(),
             lifts: HashSet::new(),
+            drawn: Vec::new(),
             sides: Vec::new(),
             holes_there: HashSet::new(),
             places: Places::default(),
             unmet: Unmet::default(),
             unstated: scoped.unstated,
             open: scoped.open,
+            place: None,
         }
     }
 
@@ -439,7 +453,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             if self.types.is_function(of_main) {
                 self.report("E-FUNKTION-02", self.line(last)); // FN-32
             } else if !is_wrong && self.types.has_function(of_main) {
-                self.leave_open(FUNCTION_INSIDE);
+                self.leave_open_at(last, FUNCTION_INSIDE);
             }
         }
     }
@@ -461,6 +475,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 let of = self.declared(of);
                 self.at_end.push(Later::Texel { of, node: *node });
             }
+        }
+        for (of, node) in &self.scoped.vertices {
+            let of = self.declared(of);
+            self.vertex(of, *node, false);
         }
         // The definitions, those of the operators before those of the instances.
         let defops = 0..self.scoped.defops.len();
@@ -639,6 +657,16 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Role::Miscalled { args, .. }
             | Role::Apart(args)
             | Role::Hole { args, .. } => args.clone(),
+            Role::Named { args, .. } => {
+                let mut args = args.clone();
+                args.sort_unstable();
+                args
+            }
+            Role::Grain {
+                picture,
+                strength,
+                scale,
+            } => [*picture, *strength].into_iter().chain(*scale).collect(),
             Role::List(items) | Role::Stateful { args: items, .. } => items.clone(),
             Role::Operation { args, options, .. } => {
                 let mut parts = args.clone();
@@ -663,15 +691,11 @@ impl<'t, 'a> Checker<'t, 'a> {
                 parts
             }
             Role::Case { parts, .. } => parts.clone(),
-            // The name of an `output` is no expression.
+            // In an `output` that is not written as one the checker reads nothing.
+            Role::Act if self.tree.head(id) == Some("output") => Vec::new(),
             Role::Act => {
-                let first = if self.tree.head(id) == Some("output") {
-                    2
-                } else {
-                    1
-                };
                 let children = self.tree.children(id);
-                children.get(first..).unwrap_or_default().to_vec()
+                children.get(1..).unwrap_or_default().to_vec()
             }
             Role::With { record, values, .. } => {
                 let mut parts = vec![*record];
@@ -684,6 +708,18 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Sides(sides) => sides.clone(),
             Role::Select(sides) => sides.to_vec(),
             Role::Fill { size, value } => vec![*size, *value],
+            Role::Camera(fields) => fields.iter().map(|&(_, value)| value).collect(),
+            Role::Geometry { list, .. } => vec![*list],
+            Role::FitCurve { list, tolerance } => {
+                let mut parts = vec![*list, *tolerance];
+                parts.sort_unstable();
+                parts
+            }
+            Role::Draw(drawing) => {
+                let mut parts = drawing.parts();
+                parts.sort_unstable();
+                parts
+            }
             _ => Vec::new(),
         }
     }
@@ -695,6 +731,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Literal => self.literal(id),
             Role::Name(used) => self.name(id, *used),
             Role::Operator(op) => self.operator(id, *op),
+            Role::Named { op, args } => self.named(id, *op, args),
             Role::Apply(used) => self.apply(id, *used),
             Role::Body { body, .. } => self.let_or_do(id, body),
             Role::If {
@@ -737,6 +774,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 BOOL
             }
             Role::Entered { .. } | Role::Fired(_) => BOOL,
+            Role::Status { status, .. } => match status {
+                Status::Ok | Status::Ready => BOOL,
+                Status::Age => types::DURATION,
+            },
             Role::Fn { params, body, .. } => self.leave_fn(params, body),
             Role::Call {
                 defop, args, fit, ..
@@ -790,6 +831,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Content { of, .. } => self.of_a_stored(*of),
             Role::Save { of, value, .. } => self.save(*of, *value),
             Role::Moment(moment) => self.moment(id, *moment),
+            Role::Constant(_) => self.fields(id, FLOAT),
             Role::Timed(timed) => self.timed(id, *timed),
             Role::Make(maker) => self.make(id, *maker),
             Role::Text(of) => self.text(id, *of),
@@ -800,6 +842,15 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Generate { size, delegate } => self.generate(id, *size, *delegate),
             Role::Fill { size, value } => self.fill(id, *size, *value),
             Role::Select(args) => self.select(id, *args),
+            Role::Grain {
+                picture,
+                strength,
+                scale,
+            } => self.grain(*picture, *strength, *scale),
+            Role::Camera(fields) => self.camera(fields),
+            Role::Geometry { of, list } => self.geometry(id, *of, *list),
+            Role::FitCurve { list, tolerance } => self.fit_curve(id, *list, *tolerance),
+            Role::Draw(drawing) => self.drawing(id, drawing),
             Role::Texel {
                 raster,
                 place,
@@ -886,6 +937,11 @@ impl<'t, 'a> Checker<'t, 'a> {
                 let texel = self.declared(texel);
                 self.types.raster(*of, texel)
             }
+            Declared::Geometry(of, vertex) => {
+                let vertex = self.declared(vertex);
+                self.types.made(Name::Geometry(*of), &[vertex])
+            }
+            Declared::Camera => self.types.atom(Name::Camera),
             Declared::Function(parts) => {
                 let params: Vec<Type> = parts.0.iter().map(|part| self.declared(part)).collect();
                 let result = self.declared(&parts.1);
@@ -902,6 +958,12 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// The program is not determined where it has no error.
     fn leave_open(&mut self, reason: &'static str) {
         self.open.get_or_insert(reason);
+    }
+
+    /// The same, because of this node.
+    fn leave_open_at(&mut self, node: usize, reason: &'static str) {
+        self.place.get_or_insert((reason, node));
+        self.leave_open(reason);
     }
 
     /// A call whose arguments do not fit the parameters (DEFOP-34): which of them is one too many, or
@@ -929,6 +991,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             Given::Option => self.option(ANY),
             Given::Bool => BOOL,
             Given::Unit => UNIT,
+            Given::Camera => self.type_of_a_camera(),
+            Given::Picture => self.type_of_a_picture(),
             Given::Hole => ANY,
             Given::Of(operation) => self.of_a_wrong_call(*operation),
             Given::State(of) => self.of_a_wrong_stateful(*of),
@@ -972,10 +1036,35 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn misplaced(&mut self, want: Type, got: Type, node: usize, code: &'static str) {
         let (line, code) = self.blamed(node, code);
         if self.are_events_beside_a_list(want, got) {
-            self.leave_open(SIGNATURES);
+            self.leave_open_at(node, SIGNATURES);
+        } else if self.may_be_records(want, got) || self.may_be_records(got, want) {
+            self.leave_open_at(node, RECORD_OF_RASTERS);
         } else {
             let code = self.mismatch(want, got, code);
             self.report(code, line);
+        }
+    }
+
+    /// The finding that a value of this type does not fit its place. Whether a record of rasters is a raster of
+    /// records too, the model asks.
+    fn unfit(&mut self, of: Type, code: &'static str, line: u32) {
+        match self.types.name(of) {
+            Some(Name::Layers(_)) => self.leave_open(RECORD_OF_RASTERS),
+            _ => self.report(code, line),
+        }
+    }
+
+    /// Whether this is a record of rasters where a raster of records, or such a record that a raster lifts, could
+    /// stand, or where nothing says what stands there.
+    fn may_be_records(&mut self, of: Type, place: Type) -> bool {
+        if !matches!(self.types.name(of), Some(Name::Layers(_))) {
+            return false;
+        }
+        let texel = self.types.texel_view(place);
+        match self.types.name(texel) {
+            Some(Name::Defined(of)) => !self.scoped.types[of].is_an_enum(),
+            Some(_) => false,
+            None => true,
         }
     }
 
@@ -1200,13 +1289,13 @@ impl<'t, 'a> Checker<'t, 'a> {
             let text = self.tree.leaf(id).expect("a literal is a leaf");
             match self.types.now(of) {
                 FLOAT if !text.parse::<f32>().is_ok_and(f32::is_finite) => {
-                    self.leave_open(NON_FINITE); // NUM-10
+                    self.leave_open_at(id, NON_FINITE); // NUM-10
                 }
                 INT if text.parse::<i32>().is_err() => {
                     self.report("E-TYP-09", self.line(id)); // NUM-19
                 }
                 // Among the sides of a `vox` the model does not look.
-                ANY if text.parse::<i32>().is_err() => self.leave_open(FAULT),
+                ANY if text.parse::<i32>().is_err() => self.leave_open_at(id, FAULT),
                 _ => {}
             }
         }
