@@ -332,7 +332,12 @@ impl<'t> Walk<'t, '_, '_> {
             }
             self.more_steps(EXPRESSION + active.len() + self.outward(at, active.len()))?;
             if let Some(column) = self.of_another(at, &active) {
+                // It counts like one of its own: where lanes come to it later, it becomes one.
+                self.weigh(at, &column)?;
                 let (instance, id) = at;
+                if let Role::Body { bound, .. } = &self.scoped.roles[id] {
+                    self.write_bound(instance, bound);
+                }
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.share(id, column);
                 todo.pop();
@@ -365,7 +370,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The column of another node that is that of this one as it is: that of what a name stands for, or
     /// of the last expression of a body or of an operator that is called.
-    fn of_another(&mut self, at: Key, active: &[bool]) -> Option<Rc<Column>> {
+    fn of_another(&self, at: Key, active: &[bool]) -> Option<Rc<Column>> {
         let (instance, id) = at;
         if self.frames[&instance].column(id).is_some() {
             return None;
@@ -391,11 +396,7 @@ impl<'t> Walk<'t, '_, '_> {
             _ => return None,
         };
         let column = self.frames[&owner].shared(node)?;
-        let column = Some(Rc::clone(column)).filter(|column| column.active == active)?;
-        if let Role::Body { bound, .. } = &self.scoped.roles[id] {
-            self.write_bound(instance, bound);
-        }
-        Some(column)
+        (column.active == active).then(|| Rc::clone(column))
     }
 
     /// Counts the parts of the values that this node has made, or gives the reason to stop at too

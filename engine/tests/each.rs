@@ -384,6 +384,25 @@ fn elements_rest_with_what_is_around_them() {
     }
 }
 
+/// IF-02, PREV-03: a name in a branch has state only where the branch runs, whatever it stands for: a name
+/// from outside as well as a value of its own.
+#[test]
+fn a_name_in_a_branch_has_the_state_of_its_branch() {
+    for when in [
+        "(= (mod v 3) 0)",
+        "(= (mod x 2) (mod t 2))",
+        "(< x (mod t 4))",
+    ] {
+        let program = |value: &str| {
+            around(&format!(
+                "(for-each [x (range 5)] (let [v (+ x t)] \
+                 (+ (* 100 v) (if {when} (let [n {value}] (prev n -1)) 0))))"
+            ))
+        };
+        same(&program("v"), &program("(+ v 0)"));
+    }
+}
+
 /// EACH-02: one `for-each` in another computes each inner body with its outer element.
 #[test]
 fn one_in_another_has_the_state_of_both() {
