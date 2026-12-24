@@ -1020,7 +1020,7 @@ def islands_driver_crashes(root):
 
 def round_too_many(root):
     # a repeat with a number goes one round more than it says; the same steps without a sequence do not
-    sub(one(root, 'rule', r'^def go_repeat\('), r'^(        left = go\(.*\)\.answer) - 1$', r'\g<1>')
+    sub(one(root, 'rule', r'^def go_repeat\('), r'^(        left, ago = end\.answer) - 1, ', r'\g<1>, ')
 
 
 def islands_stop_planted(root):

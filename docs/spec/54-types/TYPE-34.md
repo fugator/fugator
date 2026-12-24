@@ -5,6 +5,7 @@ title: "Ein Loch neben einem bekannten Typ"
 status: decided
 decisions:
   - "[[ADR-0125]]"
+diagnostic: E-TYP-09
 implementation: "`completed`, `together` und `beside_a_hole` in [[54-types]]"
 ---
 # TYPE-34 Ein Loch neben einem bekannten Typ
