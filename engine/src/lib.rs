@@ -38,6 +38,7 @@ pub mod line;
 pub mod mcp;
 mod meaning;
 mod module;
+pub mod movable;
 mod op;
 mod part;
 pub mod picture;

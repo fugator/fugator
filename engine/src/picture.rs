@@ -39,6 +39,13 @@ impl Picture {
         (self.width, self.height)
     }
 
+    /// Its texels as a screen takes them, row by row: red, green, blue and an opacity, each of 8 bits, the
+    /// first three in sRGB.
+    pub fn rgba(&self) -> Vec<u8> {
+        let texel = |&grey: &u8| [grey, grey, grey, 255];
+        self.greys.iter().flat_map(texel).collect()
+    }
+
     /// The file: a PNG with one channel of 8 bits.
     pub fn png(&self) -> Vec<u8> {
         let mut rows = Vec::with_capacity(self.greys.len() + self.height as usize);

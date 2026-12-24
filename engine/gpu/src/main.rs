@@ -2,47 +2,12 @@
 
 use std::process::ExitCode;
 
-use fugator::command::Opened;
-use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
 use fugator::line::Engine;
-use fugator_gpu::Gpu;
 
 fn main() -> ExitCode {
     let engine = Engine {
         name: "fugator-gpu",
-        device: Some(open),
+        device: Some(fugator_gpu::open),
     };
     engine.called()
-}
-
-/// The GPU, told on standard error. Without one nothing computes in its place (GPU-09).
-fn open() -> Result<Opened, String> {
-    let passed_over = |of: &str| eprintln!("no use   {of}");
-    let gpu = Gpu::best(passed_over).map_err(|problem| {
-        format!("{problem}, so nothing was computed; the program fugator computes on the CPU")
-    })?;
-    let in_software = match gpu.is_software() {
-        true => ", which is software and no graphics card",
-        false => "",
-    };
-    eprintln!("device   {}{in_software}", gpu.name());
-    Ok(Box::new(Told(gpu)))
-}
-
-/// A GPU that says on standard error why it is gone: the answer has only that it is.
-struct Told(Gpu);
-
-impl Device for Told {
-    fn texels(
-        &mut self,
-        kernel: &Kernel,
-        sides: &[u32],
-        outside: Outside<'_>,
-    ) -> Result<Given, Refusal> {
-        let given = self.0.texels(kernel, sides, outside);
-        if let Err(Refusal::Lost(why)) = &given {
-            eprintln!("lost     {}: {why}", self.0.name());
-        }
-        given
-    }
 }

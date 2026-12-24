@@ -2,9 +2,10 @@
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
 use std::time::{Duration, SystemTime};
 
-use crate::command::Told;
+use crate::command::{Changed, Told};
 use crate::play::{recorded, script_line, swap_line};
 use crate::project::{File, Project};
 
@@ -184,6 +185,30 @@ impl Watched {
             }
             read => read,
         })
+    }
+
+    /// Sends the program again whenever one of its files has changed, as long as someone hears it; with
+    /// `confirm` what it has no place for may get lost. Where the performance is recorded, a program that no
+    /// recording can hold comes as the reason.
+    pub fn tells(mut self, changes: Sender<Changed>, confirm: bool) {
+        if !self.can_change() {
+            return;
+        }
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Watched::PAUSE);
+                let Some(mut project) = self.look() else {
+                    continue;
+                };
+                if self.record.is_some() {
+                    project = project.and_then(|of| as_recorded(&of).map(|_| of));
+                }
+                let changed = Changed::Version { project, confirm };
+                if changes.send(changed).is_err() {
+                    return;
+                }
+            }
+        });
     }
 
     /// Whether the files look another way than at the last look.

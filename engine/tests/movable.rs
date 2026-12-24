@@ -1,0 +1,117 @@
+//! `fugator::movable`: the Controls and the triggers of a program. What a program gives is not stated here
+//! (AGENTS.md rule 30): only what stands in its declarations.
+
+use std::ops::ControlFlow;
+
+use fugator::movable::{Control, Movable};
+use fugator::play::{Host, play};
+use fugator::{Finding, Program, Tick, Value};
+
+fn movable(text: &str) -> Option<Movable> {
+    Movable::of(&Program::new(text))
+}
+
+fn control(name: &str, default: Option<Value>, range: Option<[Value; 2]>) -> Control {
+    let name = name.to_string();
+    Control {
+        name,
+        default,
+        range,
+    }
+}
+
+/// Each stands there as it is declared, in the order of the text (SRC-09, SRC-10, SRC-16, SRC-19).
+#[test]
+fn a_program_says_what_one_can_move() {
+    let text = "\
+(Trigger flash)
+(Control speed :default 1.0 :range [0 (* 2.0 2.0)] :slew 0.5)
+(Trigger bang)
+(Control many :default 3 :range [1 9])
+(Control on :default false)
+(Control later)
+(if (control on) (control speed) (+ (control later :init 0.0) (float (control many))))";
+    let expected = Movable {
+        controls: vec![
+            control(
+                "speed",
+                Some(Value::Float(1.0)),
+                Some([Value::Float(0.0), Value::Float(4.0)]),
+            ),
+            control(
+                "many",
+                Some(Value::Int(3)),
+                Some([Value::Int(1), Value::Int(9)]),
+            ),
+            control("on", Some(Value::Bool(false)), None),
+            control("later", None, None),
+        ],
+        triggers: vec!["flash".to_string(), "bang".to_string()],
+    };
+    assert_eq!(movable(text), Some(expected));
+    assert_eq!(movable("1.0"), Some(Movable::default()));
+}
+
+/// Where nothing plays there is nothing to move.
+#[test]
+fn a_program_that_does_not_play_has_none() {
+    for text in [
+        "(",
+        "(Control a :default 2.0 :range [0 1])\n(control a)",
+        "(Control a :default 1.0)\n(control b)",
+    ] {
+        assert_eq!(movable(text), None, "{text}");
+    }
+}
+
+/// Moves everything in the first tick, and hears what becomes of it.
+struct Moves {
+    lines: Vec<String>,
+    judged: Vec<(String, Result<(), &'static str>)>,
+}
+
+impl Host for Moves {
+    fn begins(&mut self, _: &[Finding]) {}
+
+    fn comes_in(&mut self, k: u64) -> Option<Vec<String>> {
+        (k == 0).then(|| self.lines.clone())
+    }
+
+    fn judged(&mut self, _: u64, line: &str, judged: Result<(), &'static str>) {
+        self.judged.push((line.to_string(), judged));
+    }
+
+    fn gives(&mut self, _: Tick) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
+}
+
+/// A line with the name takes hold, also of what a module declares.
+#[test]
+fn a_line_with_the_name_moves_it() {
+    let texts = [
+        "(Control a :default 1.0)\n(Trigger b)\n(if (fired? b) (control a) 0.0)",
+        "\
+(module here)
+(use other)
+(half)
+;; ---
+(module other)
+(Control a :default 1.0)
+(defop half [] -> Float (* 0.5 (control a)))",
+    ];
+    for text in texts {
+        let movable = movable(text).unwrap();
+        let controls = movable.controls.iter();
+        let controls = controls.map(|of| format!("{} 2.0", of.name));
+        let lines: Vec<String> = controls.chain(movable.triggers).collect();
+        assert!(!lines.is_empty(), "{text}");
+        let taken: Vec<_> = lines.iter().map(|line| (line.clone(), Ok(()))).collect();
+        let mut host = Moves {
+            lines,
+            judged: Vec::new(),
+        };
+        play(&Program::new(text), None, &mut host);
+        assert_eq!(host.judged, taken, "{text}");
+    }
+}
