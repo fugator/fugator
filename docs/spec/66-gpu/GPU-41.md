@@ -622,7 +622,7 @@ def loose_lists(facts):
 
     def loose(node):
         kind = collection_kind(node, facts)
-        if not named_there('List', node, facts) or node.path in bounded or not kinds_of(node, facts) or fixed_length(node, facts, unknown=0) is not None:
+        if not named_there('List', node, facts) or node.path in bounded or not kinds_of(node, facts) or fixed_length(node, facts, unknown=math.inf) is not None:
             return set()                                  # also where a hole may be a Seq (TYPE-35)
         return set(reported(node, bodies)) if kind == 'list' else set() if kind == 'seq' else lines_unbounded(node, facts)
     return loose

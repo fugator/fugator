@@ -541,3 +541,11 @@ Von einem Typ, den nur die Bibliothek kennt, weiß das Modell nichts, und neben 
 (OscIn tisch :port 9000 :out [(x Wolke :init 1)])
 (+ (port tisch x) true)
 ```
+
+Was daneben feststeht, meldet es. `ys` hat Elemente vom Typ `Int`, was immer dort herauskommt:
+
+```fuga finding=E-TYP-09@3 open=library
+(OscIn tisch :port 9000 :out [(x Wolke :init 1)])
+(let [ys (for-each [y (port tisch x)] 1)]
+  (or-else (first ys) true))
+```
