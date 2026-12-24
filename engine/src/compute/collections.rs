@@ -11,6 +11,7 @@ use std::rc::Rc;
 use super::cells::Key;
 use super::each::Each;
 use super::lists::Asking;
+use super::long::Long;
 use super::{Task, Walk, port};
 use crate::arithmetic;
 use crate::check::NON_FINITE;
@@ -67,6 +68,9 @@ pub(super) enum Loop {
     Steps(Steps),
     /// A function of the library that asks another about each element of its lists.
     Asking(Asking),
+    /// A loop that makes no steps here, as a kernel makes them, and one whose value is there.
+    Long(Long),
+    Given(Column),
     /// A `for-each`.
     Each(Each),
 }
@@ -233,7 +237,8 @@ impl Walk<'_, '_, '_> {
                 | Loop::Pool { calls: 0, .. }
                 | Loop::Asking(Asking { calls: 0, .. }),
             ) => Vec::new(),
-            Some(Loop::Steps(Steps { call: None, .. })) => Vec::new(),
+            Some(Loop::Steps(Steps { call: None, .. }) | Loop::Given(_)) => Vec::new(),
+            Some(Loop::Long(long)) => long.needs.clone(),
             Some(Loop::Each(_)) => unreachable!("an operation is no for-each"),
             Some(Loop::Steps(steps)) => self.needs_of_the_applied(at, &steps.running),
             Some(
@@ -272,7 +277,7 @@ impl Walk<'_, '_, '_> {
         let limit = options.first().map(|&(_, k)| self.ints((instance, k)));
         let limited = |lane: usize, n: usize| limit.map_or(n, |limit| n.min(count(limit[lane])));
         let lanes = 0..active.len();
-        let (lists, most) = match of {
+        let (lists, most): (Option<Lists>, Vec<usize>) = match of {
             Operation::Fold => {
                 let lists = self.elements_in(arg(1));
                 let most = lanes.map(|lane| lists.length(lane)).collect();
@@ -289,6 +294,19 @@ impl Walk<'_, '_, '_> {
                 )
             }
         };
+        if of != Operation::IterateAll {
+            let nodes: Vec<usize> = options
+                .iter()
+                .map(|&(_, k)| k)
+                .chain(args.iter().copied())
+                .collect();
+            let can_end_before = of == Operation::IterateUntil;
+            if let Some(begun) = self.begin_long(at, &nodes, active, &most, can_end_before) {
+                let is_there = matches!(begun, Loop::Given(_));
+                self.loops.insert(at, begun);
+                return Ok(is_there);
+            }
+        }
         let (step, done) = match of {
             Operation::IterateUntil => (arg(1), Some(arg(2))),
             _ => (arg(2), None),
@@ -633,8 +651,10 @@ impl Walk<'_, '_, '_> {
             | Operation::Iterate
             | Operation::IterateUntil
             | Operation::IterateAll => {
-                let Some(Loop::Steps(steps)) = self.loops.remove(&at) else {
-                    unreachable!("it has begun")
+                let steps = match self.loops.remove(&at) {
+                    Some(Loop::Steps(steps)) => steps,
+                    Some(Loop::Given(value)) => return Ok(value),
+                    _ => unreachable!("it has begun"),
                 };
                 match steps.stages {
                     None => steps.value,
