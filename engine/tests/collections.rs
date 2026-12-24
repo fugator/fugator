@@ -284,6 +284,26 @@ fn a_tick_has_a_limit_of_elements() {
     assert_eq!(stop(&text), "more elements than the engine counts");
 }
 
+/// ADR-0053 sentence 5: each name of a value counts like a value of its own, although they share it until
+/// lanes come to them.
+#[test]
+fn names_of_a_large_value_count() {
+    let program = |names: usize| {
+        let fields = |of: &str| -> String { (0..64).map(|k| format!("{of}{k} ")).collect() };
+        let record = fields("(a").replace(' ', " Float) ");
+        let value = fields(":a").replace(' ', " x ");
+        let bound: String = (0..names).map(|k| format!("n{k} v ")).collect();
+        let read: String = (0..names).map(|k| format!("n{k}.a1 ")).collect();
+        format!(
+            "(defrecord R {record})\n(sum (for-each [y (range 2000)] \
+             (let [x (float y) v (R {value}) {bound}] (+ {read} x))))"
+        )
+    };
+    values(&program(9));
+    let text = program(300);
+    assert_eq!(stop(&text), "more elements than the engine counts");
+}
+
 /// ADR-0053 sentence 5: a program stops at a limit of the engine where a tick would have no end.
 #[test]
 fn a_tick_has_a_limit_of_steps() {

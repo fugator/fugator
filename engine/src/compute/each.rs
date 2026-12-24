@@ -14,7 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use super::cells::{CaseName, Element, ElementKey, Key};
+use super::cells::{CaseName, Element, ElementKey, Key, Quick};
 use super::collections::Loop;
 use super::instances::{Callee, Context, Lanes, Types};
 use super::kernel::NO_KERNEL;
@@ -85,6 +85,22 @@ pub(super) fn keys_of(values: &Data) -> Vec<ElementKey> {
         }
         _ => unreachable!("the checker gives a key"),
     }
+}
+
+/// Whether the keys rise in each lane, so that no two of them are the same.
+fn are_apart(around: &[usize], keys: &[ElementKey]) -> bool {
+    let number = |key: &ElementKey| match key {
+        ElementKey::Int(x) => Some(i64::from(*x)),
+        ElementKey::Place(place, _) => Some(*place as i64),
+        _ => None,
+    };
+    let mut before = None;
+    around.iter().zip(keys).all(|(&around, key)| {
+        let here = number(key).map(|key| (around, key));
+        let rises = here.is_some() && before < here;
+        before = here;
+        rises
+    })
 }
 
 impl<'t> Walk<'t, '_, '_> {
@@ -294,20 +310,29 @@ impl<'t> Walk<'t, '_, '_> {
             each.lanes = Some((0..elements).collect());
             return self.with_the_device(at, each);
         }
+        let mut ranks: HashMap<(usize, &ElementKey), usize, Quick> = HashMap::default();
         // Only a key that the program gives can be there twice.
-        let is_given = self.each(id).key.is_some();
-        let mut ranks: HashMap<(usize, ElementKey), usize> = HashMap::new();
-        let elements = each.around.iter().zip(keys).map(|(&around, key)| {
-            let rank = if is_given {
-                let next = ranks.entry((around, key.clone())).or_default();
-                *next += 1;
-                *next - 1
-            } else {
-                0
-            };
-            Element { around, key, rank }
-        });
-        let elements: Vec<Element> = elements.collect();
+        let apart = self.each(id).key.is_none() || are_apart(&each.around, &keys);
+        let elements: Vec<Element> = each
+            .around
+            .iter()
+            .zip(&keys)
+            .map(|(&around, key)| {
+                let rank = match apart {
+                    true => 0,
+                    false => {
+                        let next = ranks.entry((around, key)).or_default();
+                        *next += 1;
+                        *next - 1
+                    }
+                };
+                Element {
+                    around,
+                    key: key.clone(),
+                    rank,
+                }
+            })
+            .collect();
         let inner = self.cells.instance(at);
         if self.cells.are_untold(inner) {
             return Err(NO_KERNEL);

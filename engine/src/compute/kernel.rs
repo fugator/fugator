@@ -1569,7 +1569,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 active[lane] = true;
                 self.needs.push(Task {
                     at: (instance, expression),
-                    active,
+                    active: active.into(),
                 });
                 What::Unknown.into()
             }
