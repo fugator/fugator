@@ -6,6 +6,7 @@
 //! - [`operators`]: calls of the eight operators (`20-expressions`);
 //! - [`library`]: calls of the names of the library over single numbers and `Bool`, and [`components`]
 //!   of those that go over all the components of a vector (`73-library`, `79-poses`);
+//! - [`text`]: the functions over text and `format` (`82-text`);
 //! - [`names`]: names, `let` and `do` (`30-names`);
 //! - [`branch`]: `if` (`35-if`);
 //! - [`state`]: `prev` (`40-state`);
@@ -82,8 +83,10 @@ mod renew;
 mod retain;
 mod same;
 mod state;
+mod stateful;
 mod stored;
 mod swap;
+mod text;
 mod time;
 mod trace;
 
@@ -111,7 +114,6 @@ use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
 
 pub(crate) use cells::Cells;
-pub(crate) use literal::string_of;
 pub(crate) use swap::{Carried, Roots, Side, carried, ended, same_type};
 pub use trace::Traced;
 
@@ -456,6 +458,7 @@ impl<'t> Walk<'t, '_, '_> {
             | Role::Apply(_)
             | Role::Prev { .. }
             | Role::Entered { .. }
+            | Role::Stateful { .. }
             | Role::Fn { .. }
             | Role::Bare { .. }
             | Role::Moment(_)
@@ -519,6 +522,9 @@ impl<'t> Walk<'t, '_, '_> {
                 self.begin_loop(at, *of, args, options, active)?
             }
             Role::Pool { capacity, init, .. } => self.begin_pool(at, *capacity, *init, active)?,
+            Role::Stateful { of, args, .. } if of.compares_lists() => {
+                self.begin_compared(at, args, active)?
+            }
             Role::ForEach { .. } => self.begin_each(at, active)?,
             Role::Generate { size, delegate } => {
                 self.begin_generate(at, *size, *delegate, active)?
@@ -546,9 +552,11 @@ impl<'t> Walk<'t, '_, '_> {
     fn needs(&self, at: Key, active: &[bool]) -> Vec<Task> {
         let (instance, id) = at;
         match &self.scoped.roles[id] {
-            Role::Operator(_) | Role::Timed(_) | Role::Make(_) => {
-                Task::each(instance, self.arguments(id).iter().copied(), active)
-            }
+            Role::Operator(_)
+            | Role::Timed(_)
+            | Role::Make(_)
+            | Role::Text(_)
+            | Role::Format(_) => Task::each(instance, self.arguments(id).iter().copied(), active),
             Role::Name(used) => Task::each(instance, [self.expression(*used)], active),
             Role::Body { bound, body } => self.needs_of_a_body(instance, bound, body, active),
             Role::If {
@@ -580,6 +588,9 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Pool { capacity, init, .. } => {
                 let parts = init.iter().chain([capacity]).copied();
                 self.needs_of_operation(at, parts, active)
+            }
+            Role::Stateful { args, .. } => {
+                self.needs_of_operation(at, args.iter().copied(), active)
             }
             Role::ForEach { .. } => self.needs_of_each(at, active),
             Role::Rel(k) => Task::each(instance, [*k], active),
@@ -672,6 +683,12 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Entered { branch, reader } => {
                 self.compute_entered(at.0, *branch, *reader, active)
             }
+            Role::Stateful {
+                of,
+                args,
+                branch,
+                reader,
+            } => self.compute_stateful(at, *of, args, (*branch, *reader), active)?,
             Role::Fn { branch, reader, .. } | Role::Bare { branch, reader, .. } => {
                 self.compute_function(at, *branch, *reader, active)
             }
@@ -718,6 +735,10 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Timed(timed) => self.compute_timed(at, *timed, active),
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
+            Role::Text(of) => self.compute_text(instance, *of, self.arguments(id), active)?,
+            Role::Format(parts) => {
+                self.compute_format(instance, parts, self.arguments(id), active)?
+            }
             Role::Select(args) => self.compute_select(instance, args, active)?,
             Role::Texel {
                 raster,

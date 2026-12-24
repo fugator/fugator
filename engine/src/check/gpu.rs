@@ -13,6 +13,7 @@ use crate::part::FAULT;
 use crate::read::{Bracket, Item};
 use crate::reading::Filter;
 use crate::scope::{Dimensions, Given, Kinds, Parts, Role, Target, makes_a_collection, most};
+use crate::stateful::Stateful;
 
 /// Whether a cell in a GPU body may hold a time, is an open question.
 const TIME_IN_A_CELL: &str = "NR-125";
@@ -25,6 +26,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     pub(super) fn on_the_gpu(&mut self, following: &OnceCell<Following<'t, 'a>>) {
         self.in_gpu_bodies(following);
         self.pools_on_the_gpu();
+        self.state_over_a_raster();
         if super::raster::computes_on_the_gpu(self.scoped) {
             self.counts_on_the_gpu();
             self.conditions_on_the_gpu();
@@ -66,13 +68,14 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.lists_as_texels(following);
     }
 
-    /// Where the cell of a `prev` in a GPU body holds a time.
+    /// Where a cell in a GPU body holds a time, of a `prev` or of an operator that counts one (STATE-03).
     fn times_there(&mut self) {
         let cells = self.scoped.roles.iter().enumerate();
         let cells: Vec<usize> = cells
             .filter(|(_, role)| {
                 matches!(role, Role::Prev { start: Some(start), .. }
                     if matches!(self.types.now(self.typ(*start)), SHOW_TIME | DURATION))
+                    || role.stateful().is_some_and(Stateful::is_timed)
             })
             .map(|(id, _)| id)
             .collect();
@@ -441,6 +444,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 }
             }
         }
+        // The lines are looked for in the order of the text.
         unsure.sort_unstable();
         if !self.lines_on_the_gpu(&unsure).is_empty() {
             self.unstated.get_or_insert(FAULT);

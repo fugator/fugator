@@ -205,6 +205,15 @@ impl<'v> Origins<'v> {
             }
             out.push(node);
             if tree.leaf(node).is_none() {
+                match scoped.roles[node] {
+                    Role::Record { of, .. } => todo.push(scoped.types[of].node),
+                    // The name of a case is bound where its enum stands, like a parameter whose calls do not
+                    // show.
+                    Role::Case { of, .. } if !seen.contains(&scoped.types[of].node) => {
+                        return Depends::OnAll;
+                    }
+                    _ => {}
+                }
                 match self.built_in(node) {
                     Some("port" | "stored" | "ok?" | "ready?" | "age") => return Depends::OnAll,
                     _ => todo.extend(tree.children(node)),

@@ -32,6 +32,7 @@ mod device;
 pub mod dmx;
 pub mod edit;
 mod effect;
+mod exact;
 pub mod files;
 mod half;
 mod hints;
@@ -64,7 +65,9 @@ mod shelf;
 pub mod shown;
 mod sign;
 mod source;
+mod stateful;
 mod stored;
+mod text;
 mod time;
 mod unicode;
 

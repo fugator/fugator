@@ -3,6 +3,7 @@
 
 use super::{Role, Scoped, Target, Walk};
 use crate::read::Tree;
+use crate::stateful::Stateful;
 
 /// How many nodes the walks visit for one program before the engine stops.
 const MOST_VISITED: usize = 1 << 23;
@@ -102,7 +103,7 @@ fn shown(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Shown> {
                 }
             }
             _ => match tree.head(node) {
-                Some("count" | "control") | None => {}
+                Some("count" | "control" | "gather") | None => {}
                 Some("if") => {
                     for &branch in children.get(2..).unwrap_or(&[]) {
                         leads[branch].push((node, true));
@@ -173,6 +174,14 @@ impl Walk<'_, '_> {
                 if shown[of] == Shown::Events {
                     found.push(("E-ZUSTAND-01", node));
                 }
+            }
+        }
+        // STATE-29: these keep a value like a `prev`.
+        for (node, role) in roles() {
+            let keeps = role.stateful().is_some_and(Stateful::keeps_any_value);
+            let over = tree.children(node).get(1).filter(|_| keeps);
+            if over.is_some_and(|&of| shown[of] == Shown::Events) {
+                found.push(("E-ZUSTAND-01", node));
             }
         }
         // Each `port` and each name, also at the head of a call.

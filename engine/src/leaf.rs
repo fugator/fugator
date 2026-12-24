@@ -38,6 +38,25 @@ pub enum Kind {
 /// makes a name (READ-14, READ-22).
 const OTHER_MINUS: [char; 3] = ['\u{2212}', '\u{FE63}', '\u{FF0D}'];
 
+/// The characters of a string as it is written: what stands between its quotes, each escape as
+/// its character (READ-05, READ-10).
+pub(crate) fn string_of(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text[1..text.len() - 1].chars();
+    while let Some(c) = chars.next() {
+        out.push(match c {
+            '\\' => match chars.next().expect("the reader saw the escape") {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                other => other,
+            },
+            c => c,
+        });
+    }
+    out
+}
+
 /// The kind of a leaf that the reader gave.
 pub fn kind(text: &str) -> Kind {
     let unsigned = text.strip_prefix('-').unwrap_or(text);
@@ -121,6 +140,11 @@ pub(crate) fn is_value(text: &str) -> bool {
         kind(text),
         Kind::Number | Kind::TimeOfDay | Kind::Date | Kind::Bool | Kind::String | Kind::Keyword
     )
+}
+
+/// Whether a leaf is a number above 0, one with a point after rounding (NUM-10).
+pub(crate) fn is_above_zero(text: &str) -> bool {
+    kind(text) == Kind::Number && text.parse::<f32>().is_ok_and(|number| number > 0.0)
 }
 
 /// Whether the text is a row of the digits 0 to 9, at least one long (READ-12).
