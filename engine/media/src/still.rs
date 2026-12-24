@@ -350,7 +350,7 @@ mod tests {
             fit: Fit::Contain,
         };
         for threads in 1..4 {
-            let placed = Placed::of(&still, onto, threads).packed().placed();
+            let placed = Placed::of(&still, onto, threads);
             for (y, row) in rows(&still).iter().enumerate() {
                 for (x, texel) in row.iter().enumerate() {
                     let there = placed.texel(x as u32, y as u32);

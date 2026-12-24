@@ -14,7 +14,7 @@ use std::sync::Arc;
 use crate::Value;
 use crate::column::{Data, Extent, Raster};
 use crate::compute::string_of;
-use crate::half::{self, half};
+use crate::half::{from_bits, nearest};
 use crate::island::SECOND;
 use crate::leaf::{self, Kind as Leaf};
 use crate::library::Vector;
@@ -150,17 +150,17 @@ pub trait Picture: Sync {
     fn row(&self, y: u32, texels: &mut [[f32; 4]]);
 }
 
-/// The texels of a picture on a raster, as the raster holds them.
+/// The texels of a picture on a raster, whose channels are binary16, as those of every raster of colours (RASTER-50).
 pub struct Placed {
     size: [u32; 2],
-    channels: [Vec<f32>; 4],
+    channels: [Vec<u16>; 4],
 }
 
 impl Placed {
     /// Each texel of the raster from those of the picture around its centre ([`parts`]), computed by so many threads.
     pub fn of(picture: &dyn Picture, onto: Onto, threads: usize) -> Placed {
         let [width, height] = onto.size.map(|side| side as usize);
-        let mut channels = [(); 4].map(|()| vec![0.0; width * height]);
+        let mut channels = [(); 4].map(|()| vec![0; width * height]);
         let [left, top, w, h] = onto.fit.lies(picture.size(), onto.size);
         let across = Across::of(parts(picture.size()[0], left, w, onto.size[0]));
         let down = parts(picture.size()[1], top, h, onto.size[1]);
@@ -192,40 +192,50 @@ impl Placed {
     /// The texel at this place, counted from the upper left one on.
     pub fn texel(&self, x: u32, y: u32) -> [f32; 4] {
         let at = y as usize * self.size[0] as usize + x as usize;
-        self.channels.each_ref().map(|channel| channel[at])
+        self.channels
+            .each_ref()
+            .map(|channel| from_bits(channel[at]))
     }
 
-    /// The same in half of the memory, for one that is shown later.
-    pub fn packed(&self) -> Packed {
-        let packed = |channel: &Vec<f32>| channel.iter().map(|&x| half::to_bits(x)).collect();
-        Packed {
-            size: self.size,
-            channels: self.channels.each_ref().map(packed),
+    /// The same turned clockwise by so many quarters.
+    pub fn turned(self, quarters: u8) -> Placed {
+        let quarters = quarters % 4;
+        if quarters == 0 {
+            return self;
         }
-    }
-
-    fn raster(self) -> Raster {
         let [width, height] = self.size.map(|side| side as usize);
-        let channels = self.channels.map(Data::Float).into();
-        let texels = Data::record(&Vector::COLOR.names(), channels, width * height);
-        Raster::new(Extent::of(&self.size), Rc::new(texels))
+        let size = match quarters {
+            2 => self.size,
+            _ => [self.size[1], self.size[0]],
+        };
+        let [across, down] = size.map(|side| side as usize);
+        let turned = |channel: Vec<u16>| {
+            let place = |k: usize| {
+                let (x, y) = (k % across, k / across);
+                match quarters {
+                    1 => (height - 1 - x) * width + y,
+                    2 => (height - 1 - y) * width + (width - 1 - x),
+                    _ => x * width + (width - 1 - y),
+                }
+            };
+            (0..across * down).map(|k| channel[place(k)]).collect()
+        };
+        let channels = self.channels.map(turned);
+        Placed { size, channels }
+    }
+
+    fn raster(&self) -> Raster {
+        let all = |channel: &Vec<u16>| channel.iter().map(|&bits| from_bits(bits)).collect();
+        raster(self.size, self.channels.each_ref().map(all))
     }
 }
 
-/// A picture on a raster that is kept: its texels as binary16, which they are.
-pub struct Packed {
-    size: [u32; 2],
-    channels: [Vec<u16>; 4],
-}
-
-impl Packed {
-    pub fn placed(&self) -> Placed {
-        let placed = |channel: &Vec<u16>| channel.iter().map(|&x| half::from_bits(x)).collect();
-        Placed {
-            size: self.size,
-            channels: self.channels.each_ref().map(placed),
-        }
-    }
+/// A raster of colours with these channels.
+fn raster(size: [u32; 2], channels: [Vec<f32>; 4]) -> Raster {
+    let [width, height] = size.map(|side| side as usize);
+    let channels = channels.map(Data::Float).into();
+    let texels = Data::record(&Vector::COLOR.names(), channels, width * height);
+    Raster::new(Extent::of(&size), Rc::new(texels))
 }
 
 /// Which texels of a row of a picture each column of a raster shows.
@@ -268,7 +278,7 @@ fn lays(
     picture: &dyn Picture,
     across: &Across,
     down: &[Vec<(usize, f32)>],
-    mut channels: [&mut [f32]; 4],
+    mut channels: [&mut [u16]; 4],
 ) {
     let width = channels[0].len() / down.len();
     let mut texels = vec![[0.0; 4]; picture.size()[0] as usize];
@@ -284,6 +294,12 @@ fn lays(
         while let Some((_, row)) = rows.pop_front_if(|row| row.0 < *first) {
             spare.push(row);
         }
+        if let (&[(of, 1.0)], Across::One(first)) = (&down[..], across) {
+            // Texel for texel.
+            picture.row(of as u32, &mut texels);
+            holds(&texels[*first..*first + width], y, &mut channels);
+            continue;
+        }
         sums.fill([0.0; 4]);
         for &(of, share) in down {
             let held = rows.iter().position(|row| row.0 == of);
@@ -298,21 +314,19 @@ fn lays(
                 add(sum, *texel, share);
             }
         }
-        for (x, sum) in sums.iter().enumerate() {
-            for (channel, value) in channels.iter_mut().zip(sum) {
-                channel[y * width + x] = held(*value);
-            }
-        }
+        holds(&sums, y, &mut channels);
     }
 }
 
-/// A channel as a raster holds it (RASTER-50). What is beyond that is the largest number there is.
-fn held(x: f32) -> f32 {
-    half(x).unwrap_or(LARGEST.copysign(x))
+/// Writes a row of texels.
+fn holds(texels: &[[f32; 4]], y: usize, channels: &mut [&mut [u16]; 4]) {
+    for (k, channel) in channels.iter_mut().enumerate() {
+        let row = &mut channel[y * texels.len()..][..texels.len()];
+        for (held, texel) in row.iter_mut().zip(texels) {
+            *held = nearest(texel[k]);
+        }
+    }
 }
-
-/// The largest number of binary16.
-const LARGEST: f32 = 65504.0;
 
 fn add(sum: &mut [f32; 4], texel: [f32; 4], share: f32) {
     for (sum, channel) in sum.iter_mut().zip(texel) {
@@ -363,7 +377,7 @@ pub trait Inside: Any + Debug + Send + Sync {
     }
 
     /// The picture that stands so on this raster; none where it is not there any more.
-    fn placed(&self, _number: usize, _onto: Onto) -> Option<Placed> {
+    fn placed(&self, _number: usize, _onto: Onto) -> Option<Arc<Placed>> {
         None
     }
 
@@ -413,15 +427,12 @@ impl OnARaster {
     pub(crate) fn raster(&self) -> Raster {
         let Onto { size: target, fit } = self.onto;
         let [width, height] = target.map(|side| side as usize);
-        let clear = || Placed {
-            size: target,
-            channels: [(); 4].map(|()| vec![0.0; width * height]),
-        };
+        let clear = || [(); 4].map(|()| vec![0.0; width * height]);
         let (number, size) = match &self.of {
-            None => return clear().raster(),
+            None => return raster(target, clear()),
             Some(Shown::Picture(number, inside)) => {
                 let placed = inside.placed(*number, self.onto);
-                return placed.unwrap_or_else(clear).raster();
+                return placed.map_or_else(|| raster(target, clear()), |of| of.raster());
             }
             Some(Shown::Grey(number, size)) => (*number, *size),
         };
@@ -431,7 +442,7 @@ impl OnARaster {
             begin <= centre && centre < begin + length
         };
         let columns: Vec<bool> = (0..width).map(|x| is_in(x, left, w)).collect();
-        let Placed { size, mut channels } = clear();
+        let mut channels = clear();
         for y in (0..height).filter(|&y| is_in(y, top, h)) {
             for x in (0..width).filter(|&x| columns[x]) {
                 for (channel, value) in channels.iter_mut().zip([number as f32; 3]) {
@@ -441,7 +452,7 @@ impl OnARaster {
                 channels[3][y * width + x] = 1.0;
             }
         }
-        Placed { size, channels }.raster()
+        raster(target, channels)
     }
 }
 
@@ -936,7 +947,28 @@ mod tests {
     fn on(of: &Whole, size: [u32; 2], fit: Fit) -> [Vec<f32>; 4] {
         let channels = |threads| Placed::of(of, Onto { size, fit }, threads).channels;
         assert_eq!(channels(1), channels(3));
-        channels(1)
+        channels(1).map(|channel| channel.into_iter().map(from_bits).collect())
+    }
+
+    /// FILE-39: a quarter turn clockwise brings the lower left texel to the upper left, and four of them change nothing.
+    #[test]
+    fn a_picture_is_turned_by_quarters() {
+        let of = picture(3, 2);
+        let onto = Onto {
+            size: of.size,
+            fit: Fit::Contain,
+        };
+        let numbers = |quarters: u8| {
+            let placed = Placed::of(&of, onto, 1).turned(quarters);
+            let [width, height] = placed.size;
+            let row = |y| (0..width).map(|x| placed.texel(x, y)[0]).collect();
+            (0..height).map(row).collect::<Vec<Vec<f32>>>()
+        };
+        assert_eq!(numbers(0), [[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]]);
+        assert_eq!(numbers(1), [[3.0, 0.0], [4.0, 1.0], [5.0, 2.0]]);
+        assert_eq!(numbers(2), [[5.0, 4.0, 3.0], [2.0, 1.0, 0.0]]);
+        assert_eq!(numbers(3), [[2.0, 5.0], [1.0, 4.0], [0.0, 3.0]]);
+        assert_eq!(numbers(4), numbers(0));
     }
 
     /// FILE-26: on a raster as large as it is, a picture is the same.

@@ -5,14 +5,14 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use fugator::media::{Opened, Opening};
-use fugator::medium::{Fit, Inside, Medium, Onto, Packed, Picture, Placed};
+use fugator::medium::{Fit, Inside, Medium, Onto, Picture, Placed};
 
 use crate::still::{self, unpacked};
-use crate::threads;
+use crate::{guarded, locked, threads};
 
 /// How many texels a raster has at most that is as large as the picture (`:size :original`): half a gigabyte of them.
 const MOST: u64 = 1 << 25;
@@ -23,20 +23,16 @@ const KEPT: Duration = Duration::from_millis(500);
 /// How many threads look into the files of a folder at once: most of the time they wait for the disk.
 const LOOKS: usize = 8;
 
-fn locked<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
-    of.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// Unpacks a file and lays its picture on this raster, or on one as large as itself.
 fn laid(bytes: &[u8], size: Option<[u32; 2]>, fit: Fit, threads: usize) -> Result<Laid, String> {
     let still = unpacked(bytes)?;
     let size = size.unwrap_or(still.size());
     let onto = Onto { size, fit };
-    Ok((onto, Arc::new(Placed::of(&still, onto, threads).packed())))
+    Ok((onto, Arc::new(Placed::of(&still, onto, threads))))
 }
 
 /// A picture on a raster.
-type Laid = (Onto, Arc<Packed>);
+type Laid = (Onto, Arc<Placed>);
 
 /// Refuses a picture that is too large for a raster of its own size.
 fn is_not_too_large(size: [u32; 2], has_a_raster: bool) -> Result<(), String> {
@@ -78,14 +74,14 @@ impl Inside for Single {
         Some(number)
     }
 
-    fn placed(&self, _number: usize, onto: Onto) -> Option<Placed> {
+    fn placed(&self, _number: usize, onto: Onto) -> Option<Arc<Placed>> {
         let mut all = locked(&self.laid);
-        if let Some((_, packed)) = all.iter().find(|of| of.0 == onto) {
-            return Some(packed.placed());
+        if let Some((_, placed)) = all.iter().find(|of| of.0 == onto) {
+            return Some(Arc::clone(placed));
         }
         // Another version of the program has a raster of another size.
         let laid = laid(&self.file, Some(onto.size), onto.fit, threads()).ok()?;
-        let placed = laid.1.placed();
+        let placed = Arc::clone(&laid.1);
         if all.len() == RASTERS {
             all.remove(0);
         }
@@ -152,7 +148,7 @@ struct Kept {
 enum Is {
     Asked,
     InWork,
-    There(Arc<Packed>),
+    There(Arc<Placed>),
 }
 
 impl fmt::Debug for Shared {
@@ -279,8 +275,8 @@ impl Shared {
             let number = files.iter().position(|of| of.name == file.name)?;
             files[number].size.as_ref().ok()?;
             let is = match &kept.is {
-                Is::There(packed) if files[number].looks == file.looks => {
-                    Is::There(Arc::clone(packed))
+                Is::There(placed) if files[number].looks == file.looks => {
+                    Is::There(Arc::clone(placed))
                 }
                 _ => Is::Asked,
             };
@@ -398,16 +394,14 @@ impl Shared {
         let file = &self.files[number];
         let path = self.folder.join(&file.name);
         let read = fs::read(&path).map_err(|problem| problem.to_string());
-        let unpacks = || read.and_then(|bytes| laid(&bytes, Some(onto.size), onto.fit, threads));
-        // What unpacks a file comes from outside, and a broken file may find a fault in it.
-        let unpacked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(unpacks));
-        let unpacked = unpacked.unwrap_or_else(|_| Err("what reads it broke off".to_string()));
+        let lays = |bytes: Vec<u8>| laid(&bytes, Some(onto.size), onto.fit, threads);
+        let unpacked = guarded(|| lays(read?));
         let mut state = locked(&self.state);
         match unpacked {
-            Ok((_, packed)) => {
+            Ok((_, placed)) => {
                 let mut kept = state.pictures.iter_mut();
                 if let Some(kept) = kept.find(|kept| kept.number == number && kept.onto == onto) {
-                    kept.is = Is::There(packed);
+                    kept.is = Is::There(placed);
                 }
             }
             // One that someone is writing just now is read again when it is whole.
@@ -431,16 +425,14 @@ impl Inside for Folder {
         is_there.then_some(number)
     }
 
-    fn placed(&self, number: usize, onto: Onto) -> Option<Placed> {
+    fn placed(&self, number: usize, onto: Onto) -> Option<Arc<Placed>> {
         let state = locked(&self.shared.state);
         let mut kept = state.pictures.iter();
         let kept = kept.find(|kept| kept.number == number && kept.onto == onto)?;
-        let Is::There(packed) = &kept.is else {
-            return None;
-        };
-        let packed = Arc::clone(packed);
-        drop(state);
-        Some(packed.placed())
+        match &kept.is {
+            Is::There(placed) => Some(Arc::clone(placed)),
+            _ => None,
+        }
     }
 
     fn size_of(&self, number: usize) -> Option<[u32; 2]> {

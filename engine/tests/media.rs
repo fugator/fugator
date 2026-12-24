@@ -56,9 +56,9 @@ impl Inside for Greys {
         Some(number)
     }
 
-    fn placed(&self, number: usize, onto: Onto) -> Option<Placed> {
+    fn placed(&self, number: usize, onto: Onto) -> Option<Arc<Placed>> {
         let size = self.0.get(number).or(self.0.first())?;
-        Some(Placed::of(&Grey(number, *size), onto, 1))
+        Some(Arc::new(Placed::of(&Grey(number, *size), onto, 1)))
     }
 
     fn size_of(&self, number: usize) -> Option<[u32; 2]> {

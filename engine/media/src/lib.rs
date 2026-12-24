@@ -4,10 +4,16 @@
 //! [`Files`] is given to the engine as its [`Media`]. `README.md` says which files it reads.
 
 mod colours;
+mod container;
+mod film;
+mod h264;
+mod hap;
 mod pictures;
+mod plan;
 mod still;
 
 use std::num::NonZero;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use fugator::media::{Media, Opened, Opening, Output, Speaker};
 
@@ -15,6 +21,7 @@ use fugator::media::{Media, Opened, Opening, Output, Speaker};
 #[derive(Debug, Default)]
 pub struct Files {
     folders: pictures::Folders,
+    films: film::Films,
 }
 
 impl Media for Files {
@@ -22,6 +29,7 @@ impl Media for Files {
         match of.kind {
             "Image" => pictures::image(of),
             "Images" => self.folders.images(of),
+            "Video" => self.films.film(of),
             kind => Err(format!("no {kind} is read")),
         }
     }
@@ -35,4 +43,15 @@ impl Media for Files {
 fn threads() -> usize {
     let count = std::thread::available_parallelism().map_or(1, NonZero::get);
     count.saturating_sub(1).clamp(1, 4)
+}
+
+/// Does what crates from outside do. A broken file may find a fault in them, and then that is the reason why it is not
+/// read.
+fn guarded<T>(does: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(does));
+    done.unwrap_or_else(|_| Err("what reads it broke off".to_string()))
+}
+
+fn locked<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
 }

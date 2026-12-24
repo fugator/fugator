@@ -1,29 +1,16 @@
 //! Single pictures and folders of pictures: what is there, when it is, and what is told of files that no one can read.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use fugator::media::{Media, Opened, Opening};
+use fugator::media::Opened;
 use fugator::medium::{Fit, Inside, Onto};
 use fugator_media::Files;
 use image::{ExtendedColorType, ImageFormat};
 
-/// A folder of its own, which goes with the test.
-struct Folder(PathBuf);
+use super::{Folder, inside, number_of, opens, soon};
 
 impl Folder {
-    fn new() -> Folder {
-        static COUNT: AtomicU32 = AtomicU32::new(0);
-        let count = COUNT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("fugator-pictures-{}-{count}", std::process::id());
-        let folder = std::env::temp_dir().join(name);
-        fs::create_dir(&folder).unwrap();
-        Folder(folder)
-    }
-
     /// Writes a picture of one grey.
     fn grey(&self, name: &str, grey: u8, [width, height]: [u32; 2]) {
         let texels = vec![grey; (width * height) as usize];
@@ -40,37 +27,10 @@ impl Folder {
     }
 }
 
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn opens(
-    of: &Files,
-    kind: &'static str,
-    path: &Path,
-    files: &[String],
-    size: Option<[u32; 2]>,
-) -> Result<Opened, String> {
-    of.opens(&Opening {
-        kind,
-        path,
-        files,
-        size,
-        fit: Fit::Contain,
-        loops: false,
-    })
-}
-
 const SMALL: Onto = Onto {
     size: [4, 4],
     fit: Fit::Contain,
 };
-
-fn inside(of: &Opened) -> Arc<dyn Inside> {
-    Arc::clone(of.medium.inside().unwrap())
-}
 
 /// The grey of the picture that stands there, as the number of its file.
 fn grey(of: &dyn Inside, number: usize, onto: Onto) -> Option<u8> {
@@ -78,23 +38,7 @@ fn grey(of: &dyn Inside, number: usize, onto: Onto) -> Option<u8> {
     let texel = of
         .placed(stands, onto)?
         .texel(onto.size[0] / 2, onto.size[1] / 2);
-    let with_a_curve = match texel[1] <= 0.0031308 {
-        true => texel[1] * 12.92,
-        false => 1.055 * texel[1].powf(1.0 / 2.4) - 0.055,
-    };
-    Some((with_a_curve * 255.0).round() as u8)
-}
-
-/// Asks as the ticks do until there is something.
-fn soon<T>(mut of: impl FnMut() -> Option<T>) -> T {
-    let begin = Instant::now();
-    loop {
-        if let Some(it) = of() {
-            return it;
-        }
-        assert!(begin.elapsed() < Duration::from_secs(20), "it never comes");
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    Some(number_of(texel[1]).round() as u8)
 }
 
 #[test]
