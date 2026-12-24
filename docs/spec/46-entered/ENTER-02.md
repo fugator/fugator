@@ -9,7 +9,7 @@ source: "kern 4.4 Nr. 1 (E7); `match` steht als Kasten im Kapitel"
 
 > Kontext ist der nächste umgebende Zweig von `if` oder `match` oder der Element-Körper; für einen Operator die Aufrufstelle; für einen Delegate der Ort, an dem er steht.
 
-Von diesen Kontexten kennt das Modell die Zweige von `if`, den Element-Körper ([[EACH-14]]) und die Aufrufstelle eines `defop` ([[52-defop]]). Liest ein `fn` `(entered?)`, hält es an ([[50-fn]]); die übrigen Kontexte stehen als Kästen im Kapitel. Steht `(entered?)` in keinem Zweig, ist sein Kontext die oberste Ebene ([[ENTER-03]]). `let`, `prev`, `reset-when` und `every-when` bilden keinen Kontext in diesem Sinn; den Körper eines `every-when` nennt kern 4.4 Nr. 3 einen langsameren Kontext. Was ein Reset an `(entered?)` ändert und was es im Körper eines `every-when` liest, sagen [[ENTER-06]], [[ENTER-07]] und [[ENTER-08]].
+Bei einem `cond` ist jeder Fall ein solcher Zweig ([[COND-03]]). Von diesen Kontexten kennt das Modell die Zweige von `if`, den Element-Körper ([[EACH-14]]) und die Aufrufstelle eines `defop` ([[52-defop]]). Liest ein `fn` `(entered?)`, hält es an ([[50-fn]]); die übrigen Kontexte stehen als Kästen im Kapitel. Steht `(entered?)` in keinem Zweig, ist sein Kontext die oberste Ebene ([[ENTER-03]]). `let`, `prev`, `reset-when` und `every-when` bilden keinen Kontext in diesem Sinn; den Körper eines `every-when` nennt kern 4.4 Nr. 3 einen langsameren Kontext. Was ein Reset an `(entered?)` ändert und was es im Körper eines `every-when` liest, sagen [[ENTER-06]], [[ENTER-07]] und [[ENTER-08]].
 
 Es zählt der nächste Zweig. Im Beispiel läuft der äußere Zweig in jedem Tick, der innere nicht im zweiten:
 
