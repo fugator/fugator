@@ -3,12 +3,13 @@
 //! ([`fugator::kernel`]), and here each texel of its raster is a lane.
 
 use fugator::Op;
-use fugator::kernel::{self, Loop, Need, Outside, Raster, Scalar, Slice};
+use fugator::kernel::{self, Loop, Need, Note, Outside, Raster, Scalar, Slice};
 
 use crate::lanes::{Kind, Lanes};
 use crate::wgsl;
 
-/// The steps of a computation, each with the type of its value. The last one is the result.
+/// The steps of a computation, each with the type of its value. The last one is the result, or says which
+/// steps are.
 #[derive(Clone, Debug, Default)]
 pub struct Kernel {
     pub(crate) steps: Vec<(What, Kind)>,
@@ -16,8 +17,28 @@ pub struct Kernel {
     pub(crate) inputs: Vec<Kind>,
     /// Whether it reads a raster at a place that it computes.
     pub(crate) reads: bool,
-    /// Of the kernel of a raster, for each step who needs it, and its loops.
-    pub(crate) raster: Option<(Vec<Vec<Need>>, Vec<Loop>)>,
+    /// What only the kernel of a raster has.
+    pub(crate) raster: Option<OfARaster>,
+}
+
+/// What the kernel of a raster says of its steps.
+#[derive(Clone, Debug)]
+pub(crate) struct OfARaster {
+    /// For each step who needs it.
+    pub(crate) needs: Vec<Vec<Need>>,
+    /// For each step whether anything asks for it, a note among them.
+    pub(crate) used: Vec<bool>,
+    pub(crate) loops: Vec<Loop>,
+}
+
+/// What a lane gives for each result.
+pub(crate) enum Gives {
+    /// The value of a step.
+    Of(usize),
+    /// Whether it needs this mark.
+    Needs(usize),
+    /// The value of the second step where it needs the mark, else 0.
+    Where(usize, usize),
 }
 
 /// A step of the kernel that gave it.
@@ -42,6 +63,10 @@ pub(crate) enum What {
     While(usize, usize),
     /// Ends a round of that loop, with the value of each state in the next one.
     Next(usize, Vec<usize>),
+    /// A `true` that is only a place, of which a note says which lanes need it.
+    Mark,
+    /// The last step: the values of these are the results, and what the notes give.
+    Give(Vec<usize>, Vec<Note>, Vec<usize>),
 }
 
 impl Kernel {
@@ -116,9 +141,20 @@ impl Kernel {
                 kernel::Step::Next(begin, values) => {
                     of.push(What::Next(*begin, values.clone()), Kind::Bool);
                 }
+                kernel::Step::Mark => {
+                    of.push(What::Mark, Kind::Bool);
+                }
+                kernel::Step::Give(values, notes, asked) => {
+                    let give = What::Give(values.clone(), notes.clone(), asked.clone());
+                    of.push(give, Kind::Bool);
+                }
             }
         }
-        of.raster = Some((kernel.needs(), kernel.loops()));
+        of.raster = Some(OfARaster {
+            needs: kernel.needs(),
+            used: kernel.used(),
+            loops: kernel.loops(),
+        });
         of
     }
 
@@ -137,9 +173,36 @@ impl Kernel {
         Some(self.push(what, kind))
     }
 
-    /// The type of the result; none for a kernel without a step.
-    pub(crate) fn result(&self) -> Option<Kind> {
-        self.steps.last().map(|&(_, kind)| kind)
+    /// The results, each with its type; none for a kernel without a step.
+    pub(crate) fn results(&self) -> Vec<(Gives, Kind)> {
+        let results = match self.steps.last() {
+            Some((What::Give(steps, notes, _), _)) => {
+                let steps = steps.iter().map(|&k| Gives::Of(k));
+                let notes = notes.iter().flat_map(|note| {
+                    let given = note.gives.iter().map(|&k| Gives::Where(note.mark, k));
+                    [Gives::Needs(note.mark)].into_iter().chain(given)
+                });
+                steps.chain(notes).collect()
+            }
+            Some(_) => vec![Gives::Of(self.steps.len() - 1)],
+            None => Vec::new(),
+        };
+        let kind = |of: &Gives| match *of {
+            Gives::Of(k) | Gives::Needs(k) | Gives::Where(_, k) => self.steps[k].1,
+        };
+        let results = results.into_iter();
+        results
+            .map(|of| (kind(&of), of))
+            .map(|(kind, of)| (of, kind))
+            .collect()
+    }
+
+    /// The marks of which it says whether any lane needs them.
+    pub(crate) fn asks(&self) -> &[usize] {
+        match self.steps.last() {
+            Some((What::Give(.., asked), _)) => asked,
+            _ => &[],
+        }
     }
 
     fn push(&mut self, what: What, kind: Kind) -> Step {

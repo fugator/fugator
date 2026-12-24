@@ -87,7 +87,20 @@ fn is_a_place(form: &str, at: usize) -> bool {
 /// An expression over the names `a`, `b` and `c`.
 fn expression(chance: &mut Chance, depth: usize) -> String {
     let leaves = [
-        "a", "b", "c", "a.x", "b.x.y", "1.0", "true", ":k", "\"t<&\"", "_", "now", "Red", "f",
+        "a",
+        "b",
+        "c",
+        "a.x",
+        "b.x.y",
+        "1.0",
+        "true",
+        ":k",
+        "\"t<&\"",
+        "_",
+        "now",
+        "Red",
+        "f",
+        "wall-clock.time",
     ];
     let form = match depth {
         0 => chance.of(&leaves),
@@ -343,12 +356,17 @@ fn a_wire_comes_from_what_has_the_name() {
                 let leaf = &text[input.range.clone()];
                 // A `prev` shows the whole name that it looks back at.
                 let looks_back = node.kind == Kind::Before && k == 0;
-                if input.of != Entry::Wire || !is_a_leaf(leaf) || leaf == "now" {
+                if input.of != Entry::Wire || !is_a_leaf(leaf) {
                     continue;
                 }
                 let name = leaf.split('.').next().unwrap_or(leaf);
                 names += 1;
                 let has_it = match origin(graph, into(graph, End::Input(number, k))[0]) {
+                    // What stands for something from outside is a node with this name.
+                    End::Output(node) if graph.nodes[node].kind == Kind::Source => {
+                        let node = &graph.nodes[node];
+                        node.title == name || node.names.iter().any(|n| n == name)
+                    }
                     End::Output(node) => graph.nodes[node].names.iter().any(|n| n == name),
                     End::Input(node, k) => {
                         graph.nodes[node].inputs[k].name.as_deref() == Some(name)
@@ -904,8 +922,9 @@ fn a_call_says_what_the_operator_does() {
             if let (End::Output(from), End::Input(to, _)) = (wire.from, wire.to)
                 && let (Some(before), Some(after)) = (nodes[from].effect, nodes[to].effect)
                 && !leads_to(&graph, to, from)
-                // A name that stands in what it is bound to.
-                && !(nodes[from].range.contains(&nodes[to].range.start))
+                // A name that is used where it has no value yet, before what gives it or in there.
+                && !nodes[from].range.contains(&nodes[to].range.start)
+                && nodes[from].range.start < nodes[to].range.end
             {
                 fed += 1;
                 assert!(before < after, "{wire:?} in\n{text}");
@@ -1138,6 +1157,8 @@ fn an_operator_reads_what_stands_in_it() {
     for (body, other) in [
         ("(prev level 0)", "(control level)"),
         ("(prev level.x 0)", "(control level)"),
+        ("(file level)", "(control level)"),
+        ("wall-clock.time", "wall-clock"),
         ("(fired? level)", "(control level)"),
         ("(o x)", "(control level)"),
         ("(e x)", "(entered?)"),
@@ -1163,6 +1184,7 @@ fn an_operator_reads_what_stands_in_it() {
         "(entered?)",
         "tick-dt",
         "now",
+        "wall-clock",
         "(rel 1.0)",
         "(random)",
         "(new-id)",

@@ -228,14 +228,14 @@ Hier legt erst das erste `send` fest, dass `xs` eine Liste von `Punkt` ist; dami
 ```python
 def port_type(entry, t):
     """The type of the port an entry writes, read once per entry (PORT-17); a function type stops the model."""
-    types = t.facts.notes.setdefault('port-types', {})
-    if entry.node.path not in types:
+    types, port = t.facts.notes.setdefault('port-types', {}), (entry.node.path, entry.name.text)    # a device has several
+    if port not in types:
         typ = type_from(entry.type, t)
         if has_function(typ):
             leave_open(t.facts, 'signatures', f'der Port {entry.name.text} in Zeile {entry.node.line} hat einen Funktionstyp')
             typ = ANY
-        types[entry.node.path] = typ
-    return types[entry.node.path]
+        types[port] = typ
+    return types[port]
 
 
 def value_type(entry, t):
@@ -253,16 +253,20 @@ def read_type(entry, pairs, t):
 
 
 def heads_of(t):
-    if 'island-heads' not in t.facts.notes:
-        t.facts.notes['island-heads'] = island_heads(t.facts.top)
-    return t.facts.notes['island-heads']
+    return heads_in(t.facts)
 
 
 def island_output(names, t):
-    """The entry of the output a (port q n) reads, where q is an island of the program; None otherwise."""
+    """The entry of the output a (port q n) reads, where q is an island of the program or a device; None otherwise."""
     q, n = names
     head = heads_of(t).get(q.text)
-    return None if head is None else own_output(head, n.text)
+    return device_output(q.text, n.text, t) if head is None else own_output(head, n.text)
+
+
+def device_output(device, name, t):
+    """The entry of the output of a device; None where the checker does not know the type of its values."""
+    entry = output_of(heads_of(t), device, name) if device in heads_of(t).devices else None
+    return None if entry is None or text_of(carried(entry)) in UNTYPED else entry
 
 
 def own_output(head, name):
@@ -330,12 +334,12 @@ def type_entries(t):
 
 
 def input_port(head, e, t):
-    """The entry of the port an input reads, where the checker knows its type: an output of an island of the program,
-    or the input itself where the show sends to it (SRC-08); None for show with :from, a trigger and a device."""
+    """The entry of the port an input reads, where the checker knows its type: an output of an island of the program
+    or of a device, or the input itself where the show sends to it (SRC-08); None for show with :from and a trigger."""
     if e.get(':from') is None:
         return e
     sender, port, entry = input_source(heads_of(t), head.name.text, e)
-    return entry if heads_of(t).get(sender) is not None else None
+    return entry if sender in heads_of(t) else device_output(sender, port, t)
 
 
 DEFINE.append(type_entries)

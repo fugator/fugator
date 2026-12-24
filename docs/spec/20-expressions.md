@@ -195,9 +195,20 @@ def scan(node, scope, owner, facts):
         unread(node, scope, facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
 
+LEAVES = {}               # name of a type of the library -> function(text): the value a leaf writes that begins with a digit and is no number, such as 18:30, or None (74-time)
+
+
+def leaf_written(node):
+    """(the name of its type, its value) of such a leaf; None for any other node."""
+    values = [(name, read(node.text)) for name, read in LEAVES.items()] if isinstance(node, Atom) else []
+    return next((found for found in values if found[1] is not None), None)
+
+
 def leaf_no_number(node, facts):
-    """A leaf that begins with a digit and is no number (READ-20, READ-21, READ-23): in a declaration, what it reads there only
-    the library knows; anywhere else it is E-BLATT-01."""
+    """A leaf that begins with a digit and is no number (READ-20, READ-21, READ-23): a time of day or a day is a value; in a
+    declaration, what it reads there only the library knows; anywhere else it is E-BLATT-01."""
+    if leaf_written(node) is not None:
+        return
     if is_declaration(facts.top[node.path[0]]):
         leave_open(facts, 'library', f'Blatt {node.text} in der Deklaration in Zeile {node.line}')
     else:
@@ -207,7 +218,7 @@ def leaf_no_number(node, facts):
 @rule('READ-20')
 def leaves_no_numbers(facts):
     for node in facts.notes.get('leaves-no-numbers', []):
-        yield Finding('E-BLATT-01', node.line, f'{node.text} ist keine Zahl und steht nicht, wo eine Deklaration es liest')
+        yield Finding('E-BLATT-01', node.line, f'{node.text} ist weder eine Zahl noch eine Uhrzeit noch ein Tag und steht nicht, wo eine Deklaration es liest')
 
 
 def begins_with_name(node):
@@ -247,7 +258,7 @@ Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operato
 
 Am Kopf eines Aufrufs meint der Name einer der siebzehn Kernformen aus kern 1.1 immer die Form, denn kein Programm darf ihn binden ([[LET-10]]). Kennt das Modell die Form nicht, liest der Prüfer nichts darunter (Kasten `library`). Jeder andere Kopf ist ein Name wie jeder andere, auch der Kopf einer Umschreibung wie `every` und ein eingebauter Name wie `entered?`, die das Modell als Form liest: Verdeckt ihn eine Bindung in Sicht, ist der Aufruf der Aufruf ihres Werts ([[LET-08]], [[LET-11]]).
 
-Ein Blatt, das mit einer Ziffer beginnt und keine Zahl ist, wie `08:00`, meldet der Prüfer mit `E-BLATT-01` ([[READ-20]], [[READ-21]], [[READ-23]]). Steht es in einer Deklaration, liest sie es vielleicht; was sie dort liest, weiß erst die Bibliothek, und das Modell hält an (Kasten `library`).
+Ein Blatt, das mit einer Ziffer beginnt und weder eine Zahl noch eine Uhrzeit noch ein Tag ist, wie `2/60`, meldet der Prüfer mit `E-BLATT-01` ([[READ-20]], [[READ-21]], [[READ-23]]). Steht es in einer Deklaration, liest sie es vielleicht; was sie dort liest, weiß erst die Bibliothek, und das Modell hält an (Kasten `library`).
 
 ![[FORM-01]]
 
@@ -466,7 +477,7 @@ Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, 
 > Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel, diese acht Operatoren und die Namen, die [[73-library]], [[74-time]] und [[78-math]] bringen. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
 
 ```fuga clean open=library
-(smooth 3)
+(no-such-op 3)
 ```
 
 ```fuga clean open=library
@@ -476,12 +487,12 @@ Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, 
 Nicht bestimmt ist das Programm auch, wenn der unbekannte Kopf in einem Zweig steht, der nie läuft: Der Prüfer liest beide Zweige.
 
 ```fuga clean open=library
-(if (< 1 2) 1 (smooth 3))
+(if (< 1 2) 1 (no-such-op 3))
 ```
 
-Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Programmen des Korpus nennt das zweite `strokes` einen Port, und `p` in `fn` ist ein Parameter. `port` kennt das Modell inzwischen ([[61-ports]]); auch dort sind `world` und `strokes` keine Namen, und weil `world` keine Island des Programms ist, hält es am Kasten `sources` an:
+Was unter dem unbekannten Kopf steht, ist für den Prüfer kein Name. In den Programmen des Korpus nennt das zweite `strokes` einen Port, und `p` in `fn` ist ein Parameter. `port` kennt das Modell inzwischen ([[61-ports]]); auch dort sind `world` und `strokes` keine Namen, und weil das Programm kein `world` deklariert, meldet der Prüfer `E-PORT-03` ([[PORT-44]]):
 
-```fuga clean open=sources
+```fuga finding=E-PORT-03@1
 (let [strokes (port world strokes)]
   strokes)
 ```
@@ -495,7 +506,7 @@ Was außerhalb steht, prüft er weiter:
 
 ```fuga finding=W-ZUSTAND-03@2 open=library
 (let [a 3]
-  (prev (smooth a) 0))
+  (prev (no-such-op a) 0))
 ```
 
 Ein Kopf, den ein `let` bindet, ist bekannt, auch wenn er erst später gebunden wird:
@@ -601,16 +612,16 @@ Ein Feldpfad findet sein Feld im Typ des Werts ([[REC-04]]); ein `Int` hat keine
 > Den Typ dessen, was ein Leser von `main`, von `show`, von einem Control, einem Trigger oder einem Gerät liest, und dessen, was das Drehbuch schickt, kennt der Prüfer der Typen noch nicht ([[54-types]], [[61-ports]], [[72-sources]]); dort ist ein Wert für ihn von jedem Typ. Wo ein solcher Wert nicht den Typ hat, den sein Port nennt, wo dieser Typ einen Befund oder den Typ einer Zahl ohne Punkt ändert, wo ein Port einen Funktionstyp nennt, wo ein Leser oder ein `send` nicht so geschrieben ist, wie [[61-ports]] und [[62-effects]] es lesen, oder wo Events an eine Stelle kommen, an der eine Liste erwartet wird oder für die das Kapitel keinen Typ nennt, ist das Programm deshalb nicht bestimmt statt falsch.
 
 > [!missing] values
-> Maps kommen mit dem Kapitel ihrer Form, ebenso ein Feldpfad, vor dessen erstem Punkt kein Name steht ([[LET-07]]); ein Vektor ist eine Liste ([[COLL-05]]). Was in einer Map oder einer Klammer ohne Namen am Kopf steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]).
+> Ein Feldpfad, vor dessen erstem Punkt kein Name steht ([[LET-07]]), kommt mit dem Kapitel seiner Form, ebenso eine Klammer ohne Namen am Kopf; was in einer solchen Klammer steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]). Ein Vektor ist eine Liste ([[COLL-05]]), geschweifte Klammern sind eine Map ([[DATA-09]]).
 
-```fuga clean open=values
-{:a 1}
+Eine Map liest der Prüfer, auch in dem Zweig, der nicht läuft:
+
+```fuga clean value=1
+(if (< 1 2) 1 (count (keys {"a" 2})))
 ```
 
-Auch hier liest der Prüfer beide Zweige:
-
-```fuga clean open=values
-(if (< 1 2) 1 {:a 2})
+```fuga finding=E-TYP-09@1
+(if (< 1 2) 1 {"a" 2})
 ```
 
 Eine Klammer ohne Namen am Kopf liest er ebenso wenig:
@@ -687,7 +698,7 @@ DEFINED = []              # functions(trees, env) that give the names the defini
 MEANINGS = []             # functions(value, node, called, run) -> what the value of a name means at the place where it stands; called: the name is the head of a call (chapters 52, 59)
 TYPED = []                # functions(trees) -> {written place: name of its type} (chapter 54)
 NAMES = {}                # name -> function(node, run): the value of a name the language gives and no let binds (60-islands: tick-rate)
-FIELDS = []               # functions(value, name) giving the field of that name of a value; None where they do not know it (chapters 56, 67)
+FIELDS = []               # functions(value, name, run) giving the field of that name of a value; None where they do not know it (chapters 56, 67)
 OVER_TEXELS = [lambda args, compute, what: compute(args)]    # what a lifted call computes with (chapter 67)
 ON_GPU = [lambda value: value]                               # what a value is in a GPU body (chapter 67)
 
@@ -736,6 +747,8 @@ def evaluate(node, env, run):
         return string_of(node.text)
     if is_keyword(node):
         return Keyword(node.text)
+    if leaf_written(node) is not None:
+        return leaf_written(node)[1]
     head = node.items[0].text if is_call(node) else ''
     if is_name(node) or begins_with_name(node):
         value = value_of_name(node, env, False, run)
@@ -761,13 +774,13 @@ def value_of_name(node, env, called, run):
     for meaning in MEANINGS:
         value = meaning(value, node, called, run)
     for f in path:
-        value = field_of(value, f)
+        value = field_of(value, f, run)
     return value
 
 
-def field_of(value, name):
+def field_of(value, name, run):
     """The field of a value: what the chapter of its form says."""
-    return next(f for f in (read(value, name) for read in FIELDS) if f is not None)
+    return next(f for f in (read(value, name, run) for read in FIELDS) if f is not None)
 
 
 def evaluate_body(body, env, run):

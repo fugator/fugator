@@ -25,6 +25,7 @@ use super::function::Applied;
 use super::literal::literal;
 use super::{Task, Walk};
 use crate::column::Column;
+use crate::port::Route;
 use crate::read::Item;
 use crate::scope::{Declared, Role};
 
@@ -251,20 +252,22 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    /// The calls of operators that lead to this instance. A `fn` and the elements of a `for-each`
-    /// have no place of their own (FN-03, RAND-02): what they compute stands where the `fn` or the
-    /// `for-each` does.
-    pub(super) fn calls_to(&self, mut instance: usize) -> Vec<usize> {
-        let mut calls = Vec::new();
+    /// The way to this instance, before the parts that are known already. A `fn` and the elements of a
+    /// `for-each` have no place of their own (FN-03, RAND-02): what they compute stands where the `fn`
+    /// or the `for-each` does.
+    pub(super) fn route_to(&self, mut instance: usize, mut route: Route) -> Route {
         loop {
             let frame = &self.frames[&instance];
             instance = match (&frame.around, frame.call) {
-                (Some((around, _)), _) => *around,
+                (Some((around, _)), _) => {
+                    route.passes(&self.scoped.roles[frame.base]);
+                    *around
+                }
                 (None, Some((caller, call))) => {
-                    calls.push(call);
+                    route.calls.push(call);
                     caller
                 }
-                (None, None) => return calls,
+                (None, None) => return route,
             };
         }
     }

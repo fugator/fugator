@@ -124,3 +124,12 @@ impl Operation {
         )
     }
 }
+
+/// What a pool is by the place where it is made.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PoolKind {
+    /// A new value replaces the oldest where the pool is full (COLL-26).
+    pub(crate) ring: bool,
+    /// It lies on the GPU (GPU-03).
+    pub(crate) on_the_gpu: bool,
+}

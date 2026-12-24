@@ -36,10 +36,11 @@ Listen und `Seq` dürfen nebeneinander stehen:
 (for-each [x [5 6] i (range 2)] (* x i))
 ```
 
-Für `(for-each [e pen i (range 3)] i)` mit Events `pen` gab das Dokument `E-SAMMLUNG-05`. Das Modell hält am Port an, denn `stift` ist ein Gerät und keine Island des Programms (Kasten `sources` in [[61-ports]]):
+Neben Events, dem Beispiel des Dokuments:
 
-```fuga clean open=sources
-(let [pen (port stift druck)]
+```fuga finding=E-SAMMLUNG-05@3
+(Pen stift)
+(let [pen (port stift pen)]
   (for-each [e pen i (range 3)] i))
 ```
 
@@ -60,6 +61,8 @@ def pool_beside(facts):
     for node in facts.notes.get('for-eachs', []):
         kinds = kinds_in(node, facts)
         with place(facts):
-            if len(kinds) > 1 and {'pool', 'gpu-pool'} & set(known(node, kinds, facts)) and any(k in ('list', 'seq') for k in kinds):
+            if len(kinds) > 1 and any(shows_events(c, facts) for name, c in each_parts(node)[0]):
+                yield Finding('E-SAMMLUNG-05', node.line, 'neben Events steht eine zweite Sammlung; ein for-each geht über Events allein')
+            elif len(kinds) > 1 and {'pool', 'gpu-pool'} & set(known(node, kinds, facts)) and any(k in ('list', 'seq') for k in kinds):
                 yield Finding('E-SAMMLUNG-05', node.line, 'neben einem Pool steht eine Liste oder Seq; :index oder (prev p.feld start) statt dessen')
 ```

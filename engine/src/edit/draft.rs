@@ -192,7 +192,7 @@ impl<'t, 'a> Draft<'t, 'a> {
 
     /// The bracket of the chain a node is a stage of, and its number there.
     fn chain_of(&self, node: usize) -> Option<(usize, usize)> {
-        let around = self.tree.parent(node)?;
+        let around = self.tree.around(node)?;
         let number = self.tree.number(node);
         (number > 0 && self.meanings.form(around) == Some("|>")).then_some((around, number))
     }
@@ -255,8 +255,8 @@ impl<'t, 'a> Draft<'t, 'a> {
 
     /// The binding of a `let` that this node is the name or the value of.
     pub(super) fn binding_of(&self, node: usize) -> Option<(usize, usize)> {
-        let vector = self.tree.parent(node)?;
-        let form = self.tree.parent(vector)?;
+        let vector = self.tree.around(node)?;
+        let form = self.tree.around(vector)?;
         let in_let = match self.meanings.slot(node) {
             Slot::Bound => true,
             Slot::Binder => self.meanings.is_a_let(form),
@@ -539,7 +539,7 @@ impl<'t, 'a> Draft<'t, 'a> {
     /// (TICK-06).
     fn body_of(&self, node: usize) -> Vec<usize> {
         let slot = self.meanings.slot(node);
-        let around = match self.tree.parent(node) {
+        let around = match self.tree.around(node) {
             Some(around) => self.tree.children(around),
             None => self.tree.tops(),
         };
@@ -550,7 +550,7 @@ impl<'t, 'a> Draft<'t, 'a> {
             }
             Slot::Body { first, last } => around[first..=last].to_vec(),
             // LET-14: `(do a …)` is a body, and in a `sequence` one effect follows another.
-            Slot::Value => match self.tree.parent(node).and_then(|k| self.meanings.form(k)) {
+            Slot::Value => match self.tree.around(node).and_then(|k| self.meanings.form(k)) {
                 Some("do" | "sequence") => around[1..].to_vec(),
                 _ => Vec::new(),
             },
@@ -567,7 +567,7 @@ impl<'t, 'a> Draft<'t, 'a> {
 
     /// Whether the place of this body holds one expression and no more, such as a branch.
     fn holds_one(&self, node: usize) -> bool {
-        let around = self.tree.parent(node);
+        let around = self.tree.around(node);
         matches!(self.meanings.slot(node), Slot::Body { .. })
             && around.is_some_and(|around| {
                 let form = self.meanings.form(around);
@@ -813,7 +813,7 @@ impl<'t, 'a> Draft<'t, 'a> {
                     return self.range(self.pairs(form)[number].0).start;
                 }
                 Slot::Result | Slot::Body { .. } | Slot::Top | Slot::Form => return start,
-                _ => node = self.tree.parent(inner),
+                _ => node = self.tree.around(inner),
             }
         }
         at

@@ -126,7 +126,7 @@ impl Checker<'_, '_> {
             _ => Dimensions::Unknown,
         };
         if of_size == Dimensions::Unknown {
-            self.open.get_or_insert(RASTER_TYPES);
+            self.stops_later(RASTER_TYPES);
         }
         let mut texel = None;
         if let Given::Typed(of) = self.now(self.known[delegate].given) {
@@ -134,7 +134,7 @@ impl Checker<'_, '_> {
             match function.map(|(params, result)| (params.to_vec(), result)) {
                 Some((params, result)) => {
                     if params.len() != 1 {
-                        self.open.get_or_insert(RASTER_TYPES);
+                        self.stops_later(RASTER_TYPES);
                     }
                     if let Some(&place) = params.first() {
                         self.unify(place, Type::Place(of_size));
@@ -164,6 +164,18 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// Leaves open what the program computes, for this reason. A question that the engine met before
+    /// gives way to a reason that is none: the model may have a finding in spite of the question.
+    pub(super) fn stops_later(&mut self, reason: &'static str) {
+        let is_a_question = |reason: &str| reason.starts_with("NR-");
+        if self
+            .open
+            .is_none_or(|open| is_a_question(open) && !is_a_question(reason))
+        {
+            self.open = Some(reason);
+        }
+    }
+
     /// An argument of a form of rasters that is of another type than its values have there. Where
     /// nothing has fixed a part of it, no rule says whether that is a finding (TYPE-13). A type that
     /// a finding has touched says nothing more.
@@ -178,7 +190,7 @@ impl Checker<'_, '_> {
         // Nor does the model know that a loop gives a parameter a raster, and reports what does not fit
         // the uses of that.
         if open.is_empty() && !self.in_a_loop {
-            self.open.get_or_insert(RASTER_TYPES);
+            self.stops_later(RASTER_TYPES);
         } else {
             self.unstated(RASTER_TYPES);
         }
@@ -214,7 +226,7 @@ impl Checker<'_, '_> {
         let dimensions = match of {
             Type::Place(dimensions) => dimensions,
             _ if self.of_rasters(of) => {
-                self.open.get_or_insert(RASTER_TYPES);
+                self.stops_later(RASTER_TYPES);
                 return Some(Given::Spoiled(None));
             }
             _ => return None,
@@ -418,7 +430,7 @@ impl Checker<'_, '_> {
         let (dimensions, of) = match &lifted {
             Some(lifted) => (lifted.dimensions, lifted.of.clone()),
             None => {
-                self.open.get_or_insert(RASTER_TYPES);
+                self.stops_later(RASTER_TYPES);
                 let of = [condition, a, b].map(|k| self.known[k].given.any_type());
                 (Dimensions::Unknown, of.to_vec())
             }
@@ -444,7 +456,20 @@ impl Checker<'_, '_> {
 
     /// Stops where the body of a `for-each` lifts something over a raster that the text does not show:
     /// that makes a raster for each element, and the model has no hint for it (GPU-68).
+    ///
+    /// Stops also where a `for-each` over a pool gives numbers whose type hangs on the place of a texel:
+    /// the model does not know what that pool holds.
     pub(super) fn rasters_of_elements(&mut self) {
+        let scoped = self.scoped;
+        for (id, role) in scoped.roles.iter().enumerate() {
+            if let Role::ForEach { pairs, .. } = role
+                && self.is_a_pool(pairs[0].1)
+                && let Some(of) = self.known[id].given.any_type()
+                && self.of_rasters(of)
+            {
+                self.stops_later(RASTER_TYPES);
+            }
+        }
         let inside = self.scoped.in_a_for_each();
         for id in (0..inside.len()).filter(|&id| inside[id]) {
             let lifts = matches!(
@@ -576,7 +601,7 @@ impl Checker<'_, '_> {
                 if matches!(self.types.as_raster(of), Some((Dimensions::Zero, _)))
                     && !self.scoped.is_on_top(condition) =>
             {
-                self.open.get_or_insert(RASTER_TYPES);
+                self.stops_later(RASTER_TYPES);
                 return true;
             }
             Given::Typed(of) if self.is_raster(of) => {
@@ -635,7 +660,7 @@ impl Checker<'_, '_> {
                 // The model may find that they have two types.
                 self.unstated(RASTER_TYPES);
             } else if [a, b].map(|k| self.scoped.comes_from_a_select(self.tree, k)) != [false; 2] {
-                self.open.get_or_insert(RASTER_TYPES);
+                self.stops_later(RASTER_TYPES);
             }
             return;
         }
@@ -644,7 +669,7 @@ impl Checker<'_, '_> {
             Some((dimensions, self.scoped.shown_texel(k)?))
         });
         if a.is_none() || a != b {
-            self.open.get_or_insert(RASTER_TYPES);
+            self.stops_later(RASTER_TYPES);
         }
     }
 
@@ -660,6 +685,8 @@ impl Checker<'_, '_> {
     pub(super) fn texel(&mut self, of: Type) {
         match self.types.now(of) {
             Type::Number(_) | Type::Bool => {}
+            // What a port gives, the check with the types of the ports knows.
+            Type::Unknown if self.leaves_out_ports() => {}
             of => self.no_signature(of),
         }
     }
@@ -676,7 +703,16 @@ impl Checker<'_, '_> {
         self.of_nothing = scoped.roles.iter().any(of_nothing);
         for (id, role) in scoped.roles.iter().enumerate() {
             match role {
-                Role::Prev { delay: Some(_), .. } => self.lets_go(id),
+                &Role::Prev {
+                    target,
+                    delay: Some(_),
+                    ..
+                } => {
+                    self.lets_go(id);
+                    if let Target::Expression(k) | Target::Given(k) = target {
+                        self.elements_let_go(k);
+                    }
+                }
                 Role::Rel(k) | Role::SizeOf(k) => self.given_up_at(*k),
                 Role::Vox(sides) => sides.iter().for_each(|&k| self.given_up_at(k)),
                 Role::Generate { size, delegate } => {
@@ -689,7 +725,10 @@ impl Checker<'_, '_> {
                     self.given_up_at(*place);
                 }
                 Role::Operation { options, .. } if self.is_over_a_raster(id) => {
-                    options.iter().for_each(|&(_, value)| self.lets_go(value));
+                    for &(_, value) in options {
+                        self.lets_go(value);
+                        self.elements_let_go(value);
+                    }
                 }
                 _ => {}
             }
@@ -721,9 +760,74 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// Stops where the type of this argument is that of the elements of a `for-each` over a pool. The
+    /// model fixes that one only later, and gives it up here: then it does not know what the pool holds
+    /// that the `for-each` gives (EACH-03).
+    fn elements_let_go(&mut self, arg: usize) {
+        let scoped = self.scoped;
+        let mut todo = vec![(arg, false)];
+        let mut seen = HashSet::new();
+        while let Some((node, elements)) = todo.pop() {
+            if self.known[node].pointed || !seen.insert(node) {
+                continue;
+            }
+            match &scoped.roles[node] {
+                Role::Body { body, .. }
+                | Role::Fn { body, .. }
+                | Role::ResetWhen { body, .. }
+                | Role::EveryWhen { body, .. } => todo.extend(body.last().map(|&k| (k, elements))),
+                Role::If {
+                    then, otherwise, ..
+                } => todo.extend([(*then, elements), (*otherwise, elements)]),
+                Role::Operator(op) if !op.gives_a_bool() && *op != Op::Modulo => {
+                    if let Item::Seq { children, .. } = &self.tree.nodes()[node].item {
+                        todo.extend(children[1..].iter().map(|&k| (k, false)));
+                    }
+                }
+                Role::Operation {
+                    of: Operation::Count | Operation::Any | Operation::All,
+                    ..
+                } => {}
+                Role::Operation {
+                    of: Operation::Append,
+                    args,
+                    ..
+                } => todo.extend(args.iter().map(|&k| (k, true))),
+                Role::Operation {
+                    of: Operation::Fold,
+                    args,
+                    ..
+                } => todo.extend(args.get(1).map(|&k| (k, true))),
+                Role::Operation { of, args, .. }
+                    if of.is_aggregate() || *of == Operation::Filter =>
+                {
+                    todo.extend(args.first().map(|&k| (k, true)));
+                }
+                Role::Name(used) if elements => {
+                    todo.push((scoped.bindings[scoped.uses[*used].binding].expression, true));
+                }
+                Role::ForEach { pairs, .. } if elements && self.is_a_pool(pairs[0].1) => {
+                    match self.faults.is_empty() {
+                        true => self.stops_later(RASTER_TYPES),
+                        false => self.unstated(RASTER_TYPES),
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(super) fn is_a_pool(&mut self, id: usize) -> bool {
+        let of = self.known[id].given.any_type();
+        let of = of.map(|of| self.types.now(of));
+        let of = of.and_then(|of| self.types.as_collection(of));
+        matches!(of, Some((ShapeKind::Pool, _)))
+    }
+
     /// The same at one argument.
     fn given_up_at(&mut self, arg: usize) {
         self.lets_go(arg);
+        self.elements_let_go(arg);
         // Nothing has fixed what the argument is, such as `(sum [])`, and the model has no finding.
         if let Given::Typed(Type::Number(group)) = self.now(self.known[arg].given)
             && !self.numbers.settled(group)
@@ -760,7 +864,7 @@ impl Checker<'_, '_> {
                     self.given_up[node] = matches!(given, Some(Type::Number(_)));
                     // That it is a `Float` rests on what stands beside it.
                     if float.is_some() {
-                        self.open.get_or_insert(RASTER_TYPES);
+                        self.stops_later(RASTER_TYPES);
                     }
                     continue;
                 }
@@ -782,7 +886,7 @@ impl Checker<'_, '_> {
                     .iter()
                     .any(|&(_, _, of)| self.numbers.root(of) == group))
         {
-            self.open.get_or_insert(RASTER_TYPES);
+            self.stops_later(RASTER_TYPES);
         }
         if hangs && !self.faults.is_empty() {
             self.unstated(RASTER_TYPES);

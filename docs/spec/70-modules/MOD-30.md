@@ -20,9 +20,17 @@ N35 zu F11, Karte 11 ([[ADR-0073]]).
 1
 ```
 
-Auch in einem Programm aus einem Modul: Das eigene `Eq` verdeckt das der Bibliothek, also schreibt `derive` eine Instanz des eigenen, und was das gibt, weiß nur die Bibliothek ([[IFACE-07]]):
+Ebenso ein Record, der wie ein Typ der Bibliothek heißt, hier wie der eines Paars ([[DATA-01]]); was `pair` gibt, bleibt das Paar der Bibliothek:
 
-```fuga clean open=library
+```fuga clean value=true
+(defrecord Pair (links Int) (rechts Int))
+(let [p (Pair :links 2 :rechts 3)]
+  (= (pair p.links p.rechts) (pair 2 3)))
+```
+
+Auch in einem Programm aus einem Modul: Das eigene `Eq` verdeckt das der Bibliothek, und für ein Interface des Programms schreibt `derive` keine Instanz ([[IFACE-32]]):
+
+```fuga finding=E-TYP-16@3
 (definterface Eq [t] (gleich [(a t) (b t)] -> Bool))
 (defrecord P (x Int))
 (derive Eq P)

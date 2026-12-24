@@ -34,6 +34,7 @@ pub mod json;
 pub mod kernel;
 pub mod leaf;
 mod library;
+pub mod line;
 pub mod mcp;
 mod meaning;
 mod module;
@@ -198,8 +199,13 @@ pub enum Value {
     Keyword(String),
     /// The elements of a list in their order (COLL-05).
     List(Vec<Value>),
-    /// The places of a pool, each with its value or empty (COLL-14).
-    Pool(Vec<Option<Value>>),
+    /// A pool.
+    Pool {
+        /// Its places, each with its value or empty (COLL-14).
+        places: Vec<Option<Value>>,
+        /// Whether it lies on the GPU (GPU-03).
+        on_the_gpu: bool,
+    },
     /// A value of a record of the program (REC-01).
     Record {
         /// The name of the record.
@@ -297,8 +303,8 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
 }
 
 /// The same, where the device computes the texels of every raster: of a `generate`, and of what is
-/// lifted. What it cannot compute stops the program with a reason; nothing goes back to the CPU by
-/// itself (GPU-09).
+/// lifted; and the body of a `for-each` over a pool on the GPU for its elements. What it cannot
+/// compute stops the program with a reason; nothing goes back to the CPU by itself (GPU-09).
 pub fn run_on(
     program: &Program<'_>,
     recording: &Recording,

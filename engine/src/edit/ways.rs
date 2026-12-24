@@ -49,7 +49,7 @@ impl<'m, 't, 'a> Side<'m, 't, 'a> {
 
     /// The form on the top level a node stands in.
     fn top(&self, mut node: usize) -> usize {
-        while let Some(around) = self.of.tree().parent(node) {
+        while let Some(around) = self.of.tree().around(node) {
             node = around;
         }
         node
@@ -68,14 +68,14 @@ pub(super) fn moved(draft: &Draft<'_, '_>, drawn: &Drawn, now: &Meanings<'_, '_>
     // What stood on the top level can stand in a `let` now.
     let stays = |top: usize| {
         let image = walk.image(top, false);
-        image.is_none_or(|image| now.tree().parent(image).is_none())
+        image.is_none_or(|image| now.tree().around(image).is_none())
     };
     let tops = draft.tree.tops().iter();
     let tops = tops.map(|&top| (top, stays(top))).collect();
     let mut out = walk.pairs(tops, None);
     if let Some(call) = draft.dissolved
         && let Meaning::Bound(name) = draft.meanings.means(draft.tree.children(call)[0])
-        && let Some(definition) = draft.tree.parent(name)
+        && let Some(definition) = draft.tree.around(name)
     {
         out.extend(walk.pairs(vec![(definition, false)], Some(call)));
     }
@@ -152,7 +152,7 @@ impl Walk<'_, '_, '_, '_> {
         );
         let in_a_vector = slot == Slot::Part
             && tree
-                .parent(node)
+                .around(node)
                 .is_some_and(|form| self.old.of.form(form) == Some("let"));
         if in_a_vector {
             // The place of a binding is its name.
@@ -206,7 +206,7 @@ impl Walk<'_, '_, '_, '_> {
             let reader = (0..tree.size()).find(reads);
             to.extend(
                 reader
-                    .and_then(|k| tree.parent(k))
+                    .and_then(|k| tree.around(k))
                     .map(|k| self.new.range(k)),
             );
         }

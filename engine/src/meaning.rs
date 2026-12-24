@@ -106,8 +106,11 @@ pub(crate) struct Meanings<'t, 'a> {
     /// The binders of a form whose whole body sees them.
     binders: HashMap<usize, Vec<usize>>,
     definitions: HashMap<&'a str, usize>,
-    /// The words that stand somewhere other than at the head of a call: no other is bound.
-    apart: HashSet<&'a str>,
+    /// Every name that something but a `defop` binds: a head that is none of them need not be looked
+    /// for.
+    bound: HashSet<&'a str>,
+    /// The types of the program and the cases of its enums.
+    types: HashSet<&'a str>,
 }
 
 /// The part of a name before its first point: a field path refers to it (LET-07).
@@ -124,15 +127,9 @@ impl<'t, 'a> Meanings<'t, 'a> {
             binds: vec![Binds::Nothing; tree.size()],
             binders: HashMap::new(),
             definitions: HashMap::new(),
-            apart: HashSet::new(),
+            bound: HashSet::new(),
+            types: HashSet::new(),
         };
-        out.apart = (0..tree.size())
-            .filter(|&node| {
-                let around = tree.parent(node).and_then(|around| tree.call_of(around));
-                tree.number(node) > 0 || around.is_none()
-            })
-            .filter_map(|node| tree.leaf(node))
-            .collect();
         for &top in tree.tops() {
             let head = tree.head(top);
             // DEFOP-07: the name of a `defop` holds in the whole program. DEFOP-37: `_` is none.
@@ -141,6 +138,13 @@ impl<'t, 'a> Meanings<'t, 'a> {
                 && let Some(text) = tree.name(name)
             {
                 out.definitions.entry(text).or_insert(name);
+            }
+            if let Some("defrecord" | "defenum" | "definterface") = head {
+                let children = tree.children(top);
+                let name = children.get(1).and_then(|&name| tree.name(name));
+                let cases = children.iter().skip(2).filter_map(|&case| tree.head(case));
+                out.types.extend(name);
+                out.types.extend(cases.filter(|_| head == Some("defenum")));
             }
             let declares = |head: &str| {
                 TOP_LEVEL_FORMS.contains(&head) || head.starts_with(|c: char| c.is_uppercase())
@@ -176,14 +180,19 @@ impl<'t, 'a> Meanings<'t, 'a> {
     }
 
     /// The head of a call or a form, if the text means the form by it: a binding or a `defop` hides
-    /// the head of a rewrite, never a core form (LET-10, LET-11, DEFOP-08).
+    /// the head of a rewrite, never a core form (LET-10, LET-11, DEFOP-08), and a type or a case of
+    /// the program hides a name of the library (MOD-30), but not at the head of a declaration
+    /// (TICK-05).
     pub(crate) fn form(&self, node: usize) -> Option<&'a str> {
         let head = self.tree.head(node)?;
-        let bound = || {
+        let is_bound = || {
             let head_node = self.tree.children(node)[0];
-            self.apart.contains(head) && self.means(head_node) != Meaning::Free
+            let any = self.bound.contains(head) || self.definitions.contains_key(head);
+            any && self.means(head_node) != Meaning::Free
         };
-        (CORE_FORMS.contains(&head) || !bound()).then_some(head)
+        let is_hidden = || self.types.contains(head) || is_bound();
+        let stays = self.slots[node] == Slot::Form || CORE_FORMS.contains(&head);
+        (stays || !is_hidden()).then_some(head)
     }
 
     /// Whether a node is a `let` with a vector: not every bracket with this head is one.
@@ -191,9 +200,15 @@ impl<'t, 'a> Meanings<'t, 'a> {
         self.binds[node] == Binds::Let
     }
 
-    /// Says of what stands in a bracket what it is there.
+    /// Says of what stands in a bracket what it is there. A keyword and a type are no expressions;
+    /// that is asked here, where all that can bind the name of the type has been read.
     fn within(&mut self, node: usize) {
         let tree = self.tree;
+        if matches!(self.slots[node], Slot::Value | Slot::Result | Slot::Fixed)
+            && (tree.keyword(node).is_some() || self.is_a_type(node))
+        {
+            self.unread(&[node]);
+        }
         let Item::Seq { bracket, children } = &tree.nodes()[node].item else {
             return;
         };
@@ -222,20 +237,17 @@ impl<'t, 'a> Meanings<'t, 'a> {
         }
     }
 
-    /// These are expressions of this kind, but for keywords and types.
+    /// These are expressions of this kind.
     fn all(&mut self, nodes: &[usize], slot: Slot) {
         for &node in nodes {
             self.slots[node] = slot;
-            if self.tree.keyword(node).is_some() || self.is_a_type(node) {
-                self.unread(&[node]);
-            }
         }
     }
 
     /// Whether a node is a type, as in `(pool Int :capacity 4)` or `(list (List Int))`: a bare name
     /// that a capital leads (TICK-05) and that nothing binds, or a type over others.
     fn is_a_type(&self, node: usize) -> bool {
-        if let Some("List" | "Fn" | "Events" | "Op" | "Seq" | "Option") = self.tree.head(node) {
+        if let Some("List" | "Fn" | "Events" | "Op" | "Seq" | "Option") = self.form(node) {
             return true;
         }
         let name = self.tree.name(node);
@@ -264,14 +276,17 @@ impl<'t, 'a> Meanings<'t, 'a> {
     }
 
     /// A name that is bound here; `_` binds nothing (LET-09, DEFOP-36, EACH, MATCH-01).
-    fn binder(&self, node: usize) -> Slot {
+    fn binder(&mut self, node: usize) -> Slot {
         match self.tree.name(node) {
-            Some(_) => Slot::Binder,
+            Some(name) => {
+                self.bound.insert(name);
+                Slot::Binder
+            }
             None => Slot::Word,
         }
     }
 
-    fn pattern(&self, node: usize) -> Slot {
+    fn pattern(&mut self, node: usize) -> Slot {
         match self.tree.nodes()[node].item {
             Item::Leaf(_) => self.binder(node),
             Item::Seq { .. } => Slot::Pattern,
@@ -283,12 +298,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
         let tree = self.tree;
         self.slots[children[0]] = Slot::Head;
         let fixed = matches!(self.slots[node], Slot::Fixed | Slot::Form);
-        let head = match self.slots[node] {
-            // A core form or a declaration: no binding hides it.
-            Slot::Form => tree.head(node),
-            _ => self.form(node),
-        };
-        let Some(head) = head else {
+        let Some(head) = self.form(node) else {
             self.all(
                 &children[1..],
                 if fixed { Slot::Fixed } else { Slot::Value },
@@ -576,7 +586,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
         let mut doubt = false;
         let mut child = node;
         let mut below = 0;
-        while let Some(form) = tree.parent(child) {
+        while let Some(form) = tree.around(child) {
             let at = tree.number(child);
             let seen = match self.binds[form] {
                 Binds::Nothing => None,
@@ -626,10 +636,10 @@ impl<'t, 'a> Meanings<'t, 'a> {
         let tree = self.tree;
         let mut at = node;
         loop {
-            let parent = tree.parent(at);
+            let parent = tree.around(at);
             match self.slots[at] {
                 Slot::Bound => {
-                    let form = tree.parent(parent?)?;
+                    let form = tree.around(parent?)?;
                     let binding = tree.number(at) / 2;
                     return Some(Home::Let { form, binding });
                 }
@@ -772,6 +782,34 @@ mod tests {
             ));
         }
         assert!(names > 8_000, "{names}");
+    }
+
+    /// LET-11, MOD-30: what a parameter, a pattern or a `let` binds and what the program calls a case
+    /// hides a rewrite, a type and a name of the library, also where the name stands only at heads.
+    /// TICK-05: a declaration stays one.
+    #[test]
+    fn what_the_program_names_hides_a_form() {
+        let texts = [
+            "(defop ap [(every (Fn [Int Int] Int))] -> Int (let [q 3] (every q 1)))\n1",
+            "(let [q 3] (match (fn [a b] (+ a b)) (every (every q 1))))",
+            "(let [q 3 List (fn [x] x)] (List q))",
+            "(let [q 3] (for-each [List [(fn [x] x)]] (+ (List q) 1)))",
+            "(defenum Cmd (Save Int) (Load Int))\n(let [q 3] (Save q))",
+        ];
+        for text in texts {
+            let tree = read::read(text).expect("a text that can be read");
+            let meanings = Meanings::of(&tree);
+            let is_q = |&node: &usize| tree.leaf(node) == Some("q");
+            let read = (0..tree.size()).rfind(is_q).expect("a name");
+            let call = tree.around(read).expect("a call");
+            assert_eq!(meanings.form(call), None, "{text}");
+            assert_eq!(meanings.slot(read), Slot::Value, "{text}");
+            assert!(matches!(meanings.means(read), Meaning::Bound(_)), "{text}");
+        }
+        let text = "(defenum Cmd (Save Int) (Load Int))\n(Stored n :type Int :else 0)\n(Save n 1)";
+        let tree = read::read(text).expect("a text that can be read");
+        let top = *tree.tops().last().expect("a form");
+        assert_eq!(Meanings::of(&tree).form(top), Some("Save"));
     }
 
     /// Every node has a home or a reason to have none, and no text makes the walk fail.

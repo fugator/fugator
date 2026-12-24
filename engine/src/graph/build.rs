@@ -215,9 +215,9 @@ impl<'t, 'a> Builder<'t, 'a> {
         fixed
     }
 
-    /// Whether a leaf reads the time, which is no name of a Control or a target there.
+    /// Whether a leaf reads the time or a field of it, which is no name of a Control or a target there.
     fn is_a_time(&self, node: usize, text: &str) -> bool {
-        TIMES.contains(&text) && self.meanings.is_an_expression(node)
+        TIMES.contains(&before_the_point(text)) && self.meanings.is_an_expression(node)
     }
 
     // The nodes.
@@ -657,12 +657,14 @@ impl<'t, 'a> Builder<'t, 'a> {
                     },
                 }
             }
-            Meaning::Free if self.is_a_time(node, text) => from(End::Output(self.add(
-                node,
-                Kind::Source,
-                text,
-                Some(region),
-            ))),
+            Meaning::Free if self.is_a_time(node, text) => {
+                let name = before_the_point(text);
+                Gives::From {
+                    end: End::Output(self.add(node, Kind::Source, name, Some(region))),
+                    carries: Carries::Value,
+                    field: text[name.len()..].to_string(),
+                }
+            }
             Meaning::Free | Meaning::Doubt => Gives::Text(text.to_string()),
         }
     }

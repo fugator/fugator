@@ -10,10 +10,11 @@
 //!
 //! This looks at more than the model does, never at less: a use may be noted that the model sees.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::types::Type;
 use super::{Checker, Given};
+use crate::collection::Operation;
 use crate::effect::Goal;
 use crate::op::Op;
 use crate::read::Item;
@@ -75,6 +76,11 @@ impl Checker<'_, '_> {
     /// Whether the check leaves out the type of the `Stored` that the node reads or saves.
     pub(super) fn is_unread(&self, id: usize) -> bool {
         self.hidden.unread.contains(&id)
+    }
+
+    /// Whether the checker does not know the types of ports, and the program reads one.
+    pub(super) fn leaves_out_ports(&self) -> bool {
+        !self.hidden.readers.is_empty()
     }
 
     /// Whether the checker does not know the types of ports, and a reader of one stands in the same
@@ -194,6 +200,184 @@ impl Checker<'_, '_> {
     /// Whether a reader has a part in the type of the node, while those of the ports are not known.
     pub(super) fn is_from_a_reader(&self, id: usize) -> bool {
         self.hidden.blurred.get(id).is_some_and(|&of| of)
+    }
+
+    /// Whether the node has no type of its own, as a reader stands in its form and has a part in it.
+    pub(super) fn is_untyped_by_a_reader(&self, id: usize) -> bool {
+        let typed = matches!(self.known[id].given, Given::Typed(_));
+        !typed && self.is_beside_a_reader(id) && self.is_from_a_reader(id)
+    }
+
+    /// The nodes whose type the model does not know as long as it does not know those of the ports: what
+    /// they give comes from a reader, and nothing on the way says a type. This looks at more than the
+    /// model does as well.
+    pub(super) fn what_readers_give(&self) -> HashSet<usize> {
+        let mut found = HashSet::new();
+        if self.hidden.readers.is_empty() {
+            return found;
+        }
+        let scoped = self.scoped;
+        // Of each `fn` with a name the uses of that.
+        let is_fn = |of: usize| matches!(scoped.roles[of], Role::Fn { .. });
+        let named = scoped.bindings.iter().map(|binding| binding.expression);
+        let named = named.filter(|&of| is_fn(of)).map(|of| (of, Vec::new()));
+        let mut uses: HashMap<usize, Vec<usize>> = named.collect();
+        for (k, used) in scoped.uses.iter().enumerate() {
+            let of = scoped.bindings[used.binding].expression;
+            uses.entry(of).and_modify(|uses| uses.push(k));
+        }
+        let open = self.open_starts();
+        // For each node those that have their type from it.
+        let mut gives: Vec<Vec<usize>> = vec![Vec::new(); scoped.roles.len()];
+        let mut todo = Vec::new();
+        for (id, role) in scoped.roles.iter().enumerate() {
+            match role {
+                Role::Read(read) if !scoped.outside.reads[*read].events => todo.push(id),
+                Role::Fn { params, .. } => match self.given_to(id, uses.get(&id), &open) {
+                    Some(given) => given.iter().for_each(|&k| gives[k].extend(params)),
+                    None if self.is_beside_a_reader(id) => todo.extend(params),
+                    None => {}
+                },
+                _ => {}
+            }
+            self.type_from(id, &open)
+                .into_iter()
+                .for_each(|k| gives[k].push(id));
+        }
+        while let Some(id) = todo.pop() {
+            if found.insert(id) {
+                todo.extend(&gives[id]);
+            }
+        }
+        found
+    }
+
+    /// For each node whether it says no type of its own as the start value of a `prev`: it is a name,
+    /// whose uses meet at last (TYPE-02), or made of names alone.
+    fn open_starts(&self) -> Vec<bool> {
+        let scoped = self.scoped;
+        let mut open = self.hidden.loose.clone();
+        // What stands in a node comes behind it.
+        for (id, role) in scoped.roles.iter().enumerate().rev() {
+            open[id] = match role {
+                Role::Name(_) | Role::Apply(_) => true,
+                Role::Literal => false,
+                Role::Body { body, .. }
+                | Role::ResetWhen { body, .. }
+                | Role::EveryWhen { body, .. } => body.last().is_none_or(|&last| open[last]),
+                Role::If {
+                    then, otherwise, ..
+                } => open[*then] && open[*otherwise],
+                Role::Operator(_) => match &self.tree.nodes()[id].item {
+                    Item::Seq { children, .. } => children[1..].iter().all(|&k| open[k]),
+                    Item::Leaf(_) => true,
+                },
+                Role::Prev {
+                    start: Some(start), ..
+                } => open[*start],
+                _ => open[id],
+            };
+        }
+        open
+    }
+
+    /// The nodes from which this one has its type, those left out that say none. `open` is what
+    /// [`Checker::open_starts`] gives.
+    fn type_from(&self, id: usize, open: &[bool]) -> Vec<usize> {
+        let scoped = self.scoped;
+        let of_name = |used: usize| scoped.bindings[scoped.uses[used].binding].reads;
+        let parts = |node: usize| match &self.tree.nodes()[node].item {
+            Item::Seq { children, .. } => &children[..],
+            Item::Leaf(_) => &[],
+        };
+        match &scoped.roles[id] {
+            Role::Name(used) | Role::Apply(used) => vec![of_name(*used)],
+            Role::Element(of) => of.iter().copied().collect(),
+            Role::Fn { body, .. }
+            | Role::Body { body, .. }
+            | Role::ResetWhen { body, .. }
+            | Role::EveryWhen { body, .. }
+            | Role::ForEach { body, .. } => body.last().copied().into_iter().collect(),
+            Role::If {
+                then, otherwise, ..
+            } => vec![*then, *otherwise],
+            Role::Match { branches, .. } | Role::Fade { branches, .. } => {
+                branches.iter().map(|&k| self.expression_of(k)).collect()
+            }
+            Role::Prev { target, start, .. } => {
+                let back = match target {
+                    Target::Name(used) => Some(of_name(*used)),
+                    Target::Expression(back) => Some(*back),
+                    Target::Given(_) => None,
+                };
+                // A start value that says its type says that of the cell.
+                let back = back.filter(|_| start.is_none_or(|start| open[start]));
+                back.into_iter().chain(*start).collect()
+            }
+            Role::With { record, .. } => vec![*record],
+            Role::Call { defop, args, .. } => {
+                let of = &scoped.defops[*defop];
+                let says = |declared: &Declared| {
+                    let mut variables = of.variables.clone();
+                    variables.any(|v| of.result.holds(v) && declared.holds(v))
+                };
+                let args = args.iter().zip(&of.types);
+                let args = args.filter(|(_, declared)| says(declared));
+                args.map(|(&k, _)| k).collect()
+            }
+            Role::Operation {
+                of: Operation::Count,
+                ..
+            } => Vec::new(),
+            Role::Operation { args, options, .. } => {
+                let options = options.iter().map(|&(_, value)| value);
+                args.iter().copied().chain(options).collect()
+            }
+            Role::Operator(_)
+            | Role::Timed(_)
+            | Role::Make(_)
+            | Role::List(_)
+            | Role::Generate { .. }
+            | Role::Select(_)
+            | Role::Texel { .. }
+            | Role::Vector { .. } => parts(id).to_vec(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The nodes that can give a parameter of this `fn` its value, with the uses of its name, if it has
+    /// one; none where nobody follows them.
+    fn given_to(
+        &self,
+        function: usize,
+        uses: Option<&Vec<usize>>,
+        open: &[bool],
+    ) -> Option<Vec<usize>> {
+        let scoped = self.scoped;
+        let Some(uses) = uses else {
+            let around = self.tree.around(function)?;
+            return match scoped.roles[around] {
+                Role::Operation { .. } => Some(self.type_from(around, open)),
+                Role::Generate { .. } | Role::Pool { .. } => Some(Vec::new()),
+                _ => None,
+            };
+        };
+        let mut given = Vec::new();
+        for &used in uses {
+            let used = &scoped.uses[used];
+            let around = self.tree.around(used.node)?;
+            match (&scoped.roles[around], &self.tree.nodes()[around].item) {
+                (Role::Apply(head), Item::Seq { children, .. })
+                    if scoped.uses[*head].node == used.node =>
+                {
+                    given.extend(&children[1..]);
+                }
+                (Role::Operation { .. }, _) => given.extend(self.type_from(around, open)),
+                (Role::Generate { .. } | Role::Pool { .. }, _) => {}
+                _ => return None,
+            }
+        }
+        Some(given)
     }
 
     /// Whether nothing in the type is left to be fixed.

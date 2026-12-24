@@ -9,14 +9,15 @@ use super::reading::read_of;
 use crate::Texels;
 use crate::column::{Column, Data, Extent, TexelPlace};
 use crate::identity::Hash;
-use crate::kernel::{Kernel, Loop, Outside, Read, Scalar, Slice, Step};
+use crate::kernel::{Given, Kernel, Loop, Outside, Read, Scalar, Slice, Step};
 use crate::reading;
 
 /// What the CPU gives in some texels, and what each of them meets on the way there.
 #[derive(Clone, Debug)]
 pub struct Traced {
-    /// The texels.
-    pub texels: Texels,
+    /// The values of these texels and what the kernel says of all of them together, as a
+    /// [`crate::kernel::Device`] gives it.
+    pub given: Given,
     /// For each of them whether a `Float` that it needs is not finite.
     pub not_finite: Vec<bool>,
     /// For each of them whether a `Float` that it needs is a subnormal number.
@@ -82,16 +83,24 @@ impl Kernel {
             trace.columns[at] = Some(value);
             at += 1;
         }
-        let last = self.steps().len() - 1;
-        let (met, _) = trace.met(0, &[last], &vec![true; lanes]);
-        let texels = match &trace.column(last).data {
-            Data::Int(values) => Texels::Int(values.clone()),
-            Data::Float(values) => Texels::Float(values.clone()),
-            Data::Bool(values) => Texels::Bool(values.clone()),
-            _ => unreachable!("a step gives a number or a Bool"),
-        };
+        let (steps, notes) = self.gives();
+        let (met, marks) = trace.met(0, steps, &vec![true; lanes]);
+        let given = steps.iter().map(|&k| trace.column(k).data.clone());
+        let mut texels: Vec<Texels> = given.map(texels_of).collect();
+        for note in notes {
+            let nowhere = || vec![false; lanes];
+            let needed = marks.get(&note.mark).cloned();
+            let needed = needed.unwrap_or_else(nowhere);
+            let given = note.gives.iter().map(|&k| trace.column(k).data.clone());
+            let given = given.map(|data| only_where(data, &needed));
+            let given: Vec<Texels> = given.map(texels_of).collect();
+            texels.push(Texels::Bool(needed));
+            texels.extend(given);
+        }
+        let needed = |mark| marks.get(mark).is_some_and(|needed| needed.contains(&true));
+        let needed = self.asks().iter().map(needed).collect();
         Traced {
-            texels,
+            given: Given { texels, needed },
             not_finite: met.not_finite,
             subnormal: met.subnormal,
         }
@@ -147,6 +156,7 @@ impl Trace<'_> {
                 }
                 Some(begin + 1)
             }
+            Step::Give(..) => Some(at + 1),
             _ => None,
         }
     }
@@ -168,6 +178,8 @@ impl Trace<'_> {
         let on = vec![true; lanes];
         let data = match step {
             Step::Literal(value) => all(*value),
+            // Only a note says something of it.
+            Step::Mark => all(Scalar::Bool(true)),
             Step::Outside(k) => all(outside.values[*k]),
             Step::Texel(k) => match outside.rasters[*k].texels {
                 Slice::Int(of) => Data::Int(of[texels.clone()].to_vec()),
@@ -211,7 +223,7 @@ impl Trace<'_> {
                 return self.open.last().expect("it stands in its loop").states[*k].clone();
             }
             Step::After(begin, k) => return self.ended[begin].states[*k].clone(),
-            Step::Loop(_) | Step::While(..) | Step::Next(..) => {
+            Step::Loop(_) | Step::While(..) | Step::Next(..) | Step::Give(..) => {
                 unreachable!("it gives no value")
             }
         };
@@ -247,7 +259,7 @@ impl Trace<'_> {
     }
 
     /// What the lanes `on` that need these steps meet on the way to them, from the step `first` on,
-    /// and which steps before that they need.
+    /// and which steps before that and which marks they need.
     fn met(&self, first: usize, steps: &[usize], on: &[bool]) -> (Met, BTreeMap<usize, Vec<bool>>) {
         let mut met = Met::nothing(self.lanes);
         let mut needed: BTreeMap<usize, Vec<bool>> = BTreeMap::new();
@@ -256,7 +268,7 @@ impl Trace<'_> {
             needed.insert(step, on.to_vec());
         }
         while let Some((step, lanes)) = needed.pop_last() {
-            if step < first {
+            if step < first || matches!(self.kernel.steps()[step], Step::Mark) {
                 outer.insert(step, lanes);
                 continue;
             }
@@ -325,6 +337,32 @@ fn or(all: &mut [bool], more: impl IntoIterator<Item = bool>) {
     for (all, more) in all.iter_mut().zip(more) {
         *all |= more;
     }
+}
+
+/// The values of a step as the texels of a raster.
+fn texels_of(data: Data) -> Texels {
+    match data {
+        Data::Int(values) => Texels::Int(values),
+        Data::Float(values) => Texels::Float(values),
+        Data::Bool(values) => Texels::Bool(values),
+        _ => unreachable!("a step gives a number or a Bool"),
+    }
+}
+
+/// The same, with a 0 or a `false` in the other lanes.
+fn only_where(mut data: Data, lanes: &[bool]) -> Data {
+    fn clear<T: Default>(values: &mut [T], lanes: &[bool]) {
+        for (value, _) in values.iter_mut().zip(lanes).filter(|&(_, &on)| !on) {
+            *value = T::default();
+        }
+    }
+    match &mut data {
+        Data::Int(values) => clear(values, lanes),
+        Data::Float(values) => clear(values, lanes),
+        Data::Bool(values) => clear(values, lanes),
+        _ => unreachable!("a step gives a number or a Bool"),
+    }
+    data
 }
 
 /// The values of a condition.

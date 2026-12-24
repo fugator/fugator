@@ -158,14 +158,16 @@ Ebenso, wo ein Argument falsch ist, was ein anderes auch wird ([[FN-09]]); dann 
   (vec2 true y))
 ```
 
-Kennt der Prüfer den Typ eines Arguments erst, wenn die Gebräuche eines Namens sich treffen ([[TYPE-02]]), und ist er dann einer, den nur die Bibliothek kennt, prüft er dort nicht weiter (`any_of`). Hier hält das Modell erst am Gerät an (Kasten `sources` in [[61-ports]]):
+Kennt der Prüfer den Typ eines Arguments erst, wenn die Gebräuche eines Namens sich treffen ([[TYPE-02]]), und ist er dann einer, den nur die Bibliothek kennt, prüft er dort nicht weiter (`any_of`). Hier hält das Modell erst am Typ `Wolke` des Ausgangs an, den niemand definiert (Kasten `library` in [[20-expressions]]):
 
-```fuga clean open=sources
+```fuga clean open=library
+(OscIn tisch :port 9000 :out [(x Wolke :init 1)])
 (let [f (fn [x] (min (vec2 1.0 2.0) x))]
   (f (port tisch x)))
 ```
 
-```fuga clean open=sources
+```fuga clean open=library
+(OscIn tisch :port 9000 :out [(a Wolke :init 1) (b Wolke :init 1) (c Wolke :init 1)])
 (let [f (fn [x] (dot x x))
       g (fn [x] (length x))
       h (fn [x] (seconds x))]
@@ -639,7 +641,7 @@ def kept_where(xs, p, keep, run, node):
 Hat ein Argument einen Typ, den nur die Bibliothek kennt, sagt sie, was der Aufruf ergibt; der Prüfer nimmt dafür jeden Typ:
 
 ```fuga clean open=library
-(+ 1 (first (smooth 1.0)))
+(+ 1 (first (no-such-op 1.0)))
 ```
 
 ![[LIB-46]]
@@ -702,6 +704,30 @@ def eval_merge(node, env, run):
             not_modelled('signatures', f'merge in Zeile {node.line} über {show_value(value)}')
     merged = sorted(((at, v) for es in values for at, v in zip(es.at, es)), key=lambda e: e[0])    # stable: at one position the earlier argument first
     return events_at(events_of(None), [v for at, v in merged], [at for at, v in merged])
+```
+
+## Records und Enums der Bibliothek
+
+Records und Enums, die die Bibliothek gibt, schreibt ein Kapitel wie ein Programm; das Modell liest sie wie Definitionen eines Programms, ihre Namen aber gehören dem Modul der Bibliothek ([[74-time]], [[86-devices]]).
+
+```python
+def of_the_library(module, text):
+    """Records and enums of a module of the library, written as a program writes them (LIBRARY_DEFINITIONS in 56-records)."""
+    names = []
+    for tree in read(text):
+        LIBRARY_DEFINITIONS.append(tree)
+        names.append(tree.items[1].text)
+        if tree.items[0].text == 'defrecord':
+            builds = {tree.items[1].text: build_record}
+        else:
+            builds = {c.items[0].text: build_case for c in tree.items[2:]}
+        for name, build in builds.items():
+            library_calls(name)
+            TYPERS[name] = lambda node, t, build=build: build(node.items[0].text, node, t)
+            BARE[name] = lambda node, t: bare_name(node.text, t.use_at[node.path], t, f'{node.text} steht ohne Klammern')
+            names.append(name)
+    LIBRARY_MODULES[module].update(names)
+    LIBRARY_NAMES.extend(names)
 ```
 
 ## Typen mit Werten von außen

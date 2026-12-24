@@ -10,7 +10,7 @@ decisions:
 
 > Ein Gerät der Art `Pen` hat einen Ausgang `pen` vom Typ `(Events PenEvent)`.
 
-Aus F1 ([[ADR-0090]]), als Satz N3. Eine Angabe, die den Typ bestimmt, hat `Pen` nicht; was `:api`, `:filter` und `:fit` tun, wertet der Host aus, bevor das Gerät liefert (P8). `PenEvent` bringt das Modul `input` der Bibliothek ([[SRC-04]]). Andere Arten bringt das Paket Geräte.
+Aus F1 ([[ADR-0090]]), als Satz N3. Eine Angabe, die den Typ bestimmt, hat `Pen` nicht; was `:api`, `:filter` und `:fit` tun, wertet der Host aus, bevor das Gerät liefert (P8). `PenEvent` bringt das Modul `input` der Bibliothek ([[SRC-04]]). Die anderen Arten stehen in [[86-devices]].
 
 ```pycon
 >>> text_of(output_of(island_heads(read('(Pen stift)')), 'stift', 'pen').type)
@@ -22,5 +22,6 @@ True
 ## Modell
 
 ```python
-DEVICES = {'Pen': {'pen': '(Events PenEvent)'}}     # the kinds of device the model knows: their outputs and types
+UNTYPED.append('PenEvent')
+DEVICES['Pen'] = Kind((':device', ':api', ':filter', ':fit', ':timeout'), delivers=outputs_named(pen=('(Events PenEvent)',)))
 ```

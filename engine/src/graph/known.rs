@@ -7,12 +7,13 @@ use crate::leaf::{Initial, initial};
 use crate::meaning::{Meaning, Meanings, Slot, before_the_point};
 use crate::read::Tree;
 
-/// The names that stand for something from outside (PURE-49).
-pub(super) const TIMES: [&str; 3] = ["now", "tick-dt", "tick-rate"];
+/// The names that stand for something from outside (PURE-49, TIME-22).
+pub(super) const TIMES: [&str; 4] = ["now", "tick-dt", "tick-rate", "wall-clock"];
 
-/// The forms that read something from outside, or of the place where they stand (PURE-49).
-pub(super) const READERS: [&str; 9] = [
-    "control", "port", "fired?", "stored", ENTERED, "new-id", "random", "random2", "random3",
+/// The forms that read something from outside, or of the place where they stand (PURE-49, FILE-41).
+pub(super) const READERS: [&str; 10] = [
+    "control", "port", "fired?", "stored", "file", ENTERED, "new-id", "random", "random2",
+    "random3",
 ];
 
 /// The form that reads whether its context begins (ENTER-01).
@@ -121,8 +122,6 @@ impl Reads {
 
 /// What the text says of its forms.
 pub(super) struct Text<'a> {
-    /// For each node the bracket around it.
-    around: Vec<Option<usize>>,
     /// For each node whether a cell arises at it, itself or in the operator it calls.
     cells: Vec<bool>,
     /// For each node whether it is an effect, itself or through the operator it calls.
@@ -141,7 +140,6 @@ pub(super) struct Text<'a> {
 impl<'a> Text<'a> {
     pub(super) fn of(tree: &Tree<'a>, meanings: &Meanings<'_, 'a>) -> Self {
         let mut out = Text {
-            around: vec![None; tree.size()],
             cells: vec![false; tree.size()],
             effects: vec![false; tree.size()],
             named: HashMap::new(),
@@ -149,11 +147,6 @@ impl<'a> Text<'a> {
             definitions: HashMap::new(),
             built: HashMap::new(),
         };
-        for node in 0..tree.size() {
-            for &child in tree.children(node) {
-                out.around[child] = Some(node);
-            }
-        }
         let mut forms = Vec::new();
         for &top in tree.tops() {
             let children = tree.children(top);
@@ -314,12 +307,12 @@ impl<'a> Text<'a> {
     fn stand_apart(&self, tree: &Tree<'a>, meanings: &Meanings<'_, 'a>) -> Vec<bool> {
         let mut apart = vec![false; tree.size()];
         for node in 0..tree.size() {
-            let Some(around) = self.around[node] else {
+            let Some(around) = tree.around(node) else {
                 continue;
             };
             // STEP-37: whatever a `sequence` arrives at is a context.
             let is_a_step = form_of(meanings, around) == Some("sequence");
-            let is_a_branch = match self.around[around] {
+            let is_a_branch = match tree.around(around) {
                 // A branch of a `match` is a bracket of its form.
                 Some(form) if meanings.slot(around) == Slot::Part => {
                     matches!(meanings.form(form), Some("match" | "xfade"))
@@ -348,7 +341,7 @@ impl<'a> Text<'a> {
                 let place = match back.map(|back| meanings.means(back)) {
                     // A name that is bound later stands in a `let` around it all.
                     Some(Meaning::Bound(binder)) if binder < node => binder,
-                    Some(Meaning::Bound(binder)) => self.around[binder].unwrap_or(node),
+                    Some(Meaning::Bound(binder)) => tree.around(binder).unwrap_or(node),
                     _ => node,
                 };
                 last[node] = last[node].max(Some(place));
@@ -357,7 +350,7 @@ impl<'a> Text<'a> {
                 let body = tree.children(node).iter().skip(2);
                 self.cells[node] = body.filter_map(|&k| last[k]).any(|place| place >= node);
             }
-            if let Some(around) = self.around[node] {
+            if let Some(around) = tree.around(node) {
                 last[around] = last[around].max(last[node]);
             }
         }
@@ -414,7 +407,7 @@ fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<String> {
         // DEFOP-20: a `prev` on a name that nothing here binds reads it.
         let is_read = match meanings.slot(node) {
             Slot::Back => true,
-            _ => meanings.is_an_expression(node) && TIMES.contains(&text),
+            _ => meanings.is_an_expression(node) && TIMES.contains(&before_the_point(text)),
         };
         let is_free = || meanings.means(node) == Meaning::Free;
         return (is_read && is_free()).then(|| before_the_point(text).to_string());
@@ -429,7 +422,7 @@ fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<String> {
         does.then(|| TIMES[1].to_string())
     };
     match head {
-        "control" | "fired?" | "stored" => words.first().map(|name| name.to_string()),
+        "control" | "fired?" | "stored" | "file" => words.first().map(|name| name.to_string()),
         "port" => (words.len() > 1).then(|| words[..2].join(".")),
         "rel" => Some(head.to_string()),
         // FADE-32, FADE-44, STEP-09, STEP-13, STEP-15: what blends or waits counts its time.

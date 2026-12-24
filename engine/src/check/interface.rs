@@ -230,7 +230,7 @@ impl Checker<'_, '_> {
             .iter()
             .map(|binding| binding.expression);
         let cells = self.scoped.roles.iter().enumerate();
-        let cells = cells.filter(|(_, role)| matches!(role, Role::Prev { .. }));
+        let cells = cells.filter(|(_, role)| matches!(role, Role::Prev { .. } | Role::Read(_)));
         let all: Vec<usize> = named.chain(cells.map(|(id, _)| id)).collect();
         let mut types = HashMap::new();
         for id in all {
@@ -242,7 +242,12 @@ impl Checker<'_, '_> {
             let element = element.map(|(_, element)| self.types.now(element));
             let of = match element {
                 Some(Type::Vector { of, .. }) => Some(FromOutside::Vectors(of)),
-                _ => self.as_declared(of).map(FromOutside::Of),
+                // A kernel reads a pool as the list of what stands in it.
+                Some(element) => {
+                    let element = self.as_declared(element);
+                    element.map(|of| FromOutside::Of(Declared::List(Rc::new(of))))
+                }
+                None => self.as_declared(of).map(FromOutside::Of),
             };
             types.extend(of.map(|of| (id, of)));
         }

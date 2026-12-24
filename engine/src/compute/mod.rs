@@ -66,6 +66,7 @@ mod matching;
 mod names;
 mod operators;
 mod outside;
+mod pooled;
 mod port;
 mod raster;
 mod readback;
@@ -82,6 +83,7 @@ mod trace;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::check::{NON_FINITE, Typed};
 use crate::column::{Column, Data};
@@ -203,6 +205,9 @@ struct Walk<'t, 'a, 'r> {
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
     /// texels: a delegate asks it for each of its texels.
     aggregates: RefCell<Aggregates>,
+    /// The strangers: keywords that kernels take from outside, as from a message or a cell, and that do
+    /// not stand in the text.
+    strangers: RefCell<Vec<Rc<str>>>,
 }
 
 /// What a tick gives: its value, none where there is no expression (TICK-04), and its effects in
@@ -257,6 +262,7 @@ pub(crate) fn tick(
         on_the_device: 0,
         texels: 0,
         aggregates: RefCell::default(),
+        strangers: RefCell::default(),
     };
     walk.walk(roots)?;
     let is_an_island = matches!(walk.turn.owner, Owner::Island(_));
@@ -599,7 +605,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Operation { of, args, options } => {
                 self.compute_operation(at, *of, args, options, active)?
             }
-            Role::Pool { ring, .. } => self.compute_pool(at, *ring, active),
+            Role::Pool { kind, .. } => self.compute_pool(at, *kind, active),
             Role::ForEach { .. } => self.compute_each(at, active),
             Role::Rel(k) => self.compute_size(instance, &[*k], active)?,
             Role::Vox(sides) => self.compute_size(instance, sides, active)?,

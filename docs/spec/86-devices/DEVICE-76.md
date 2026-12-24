@@ -1,0 +1,113 @@
+---
+type: rule
+id: DEVICE-76
+title: "Was die Boxen nehmen"
+status: decided
+decisions:
+  - "[[ADR-0124]]"
+  - "[[ADR-0133]]"
+diagnostic: E-TYP-09
+---
+# DEVICE-76 Was die Boxen nehmen
+
+> Ein Gerät der Art `AudioOut` nimmt aus einer Island im Sample-Takt `Float` und `Stereo`, aus einer mit `:tick (block n :of f)` `(Block Float n)` und `(Block Stereo n)` und aus jeder anderen `Audio`; anderes ist `E-TYP-09`.
+
+Satz N76 zu P4 ([[ADR-0124]]), mit `Audio` aus Satz N22 ([[ADR-0133]], [[FILE-22]]). `Stereo` und `Block` kennt das Modell nicht (Kasten `sound-types` in [[86-devices]]).
+
+```fuga clean value=1
+(AudioOut boxen)
+(defisland klang :tick 48000 :block 256
+  (output boxen 0.5))
+1
+```
+```fuga finding=E-TYP-09@3
+(AudioOut boxen)
+(defisland klang :tick 48000 :block 256
+  (output boxen "laut"))
+1
+```
+
+Aus `main` und aus einer Island mit 60 Hz, auch über einen Operator und über `:to`:
+
+```fuga finding=E-TYP-09@2
+(AudioOut boxen)
+(output boxen 0.5)
+```
+```fuga finding=E-TYP-09@3
+(AudioOut boxen)
+(defop piep [] -> Unit
+  (output boxen 0.5))
+(piep)
+```
+```fuga finding=E-TYP-09@3
+(AudioOut boxen)
+(defisland bild :tick 60
+  :out [(ton Float :to boxen)]
+  (send 0.5 -> ton))
+```
+```fuga clean
+(AudioOut boxen)
+(defisland klang :tick 48000 :block 256 :out [(ton Float :to boxen)]
+  (send 0.5 -> ton))
+```
+```fuga clean open=sound-types
+(AudioOut boxen)
+(defisland klang :tick (block 256 :of 48000)
+  (output boxen 0.5))
+```
+
+Was der Kopf sagt, zählt, nicht wie groß der Block ist:
+
+```fuga clean value=1
+(AudioOut boxen)
+(defisland klang :tick 48000 :block 1 (output boxen 0.5))
+1
+```
+```fuga clean open=sound-types
+(AudioOut boxen)
+(defisland klang :tick (block 1 :of 48000) (output boxen 0.5))
+1
+```
+
+## Modell
+
+```python
+def for_the_boxes(sink, value, got, t):
+    """A sample as a Float, or an Audio; which of them fits the island that gives it, the rule says."""
+    def check():
+        if seen(got, t) == AUDIO:
+            t.facts.note('audio-given', value.path)
+        else:
+            t.expect(FLOAT, got, value, f'was {given_name(sink.node)} spielt')
+    t.known(got, check)
+
+
+TAKEN['sound'] = for_the_boxes
+
+
+def sound_given(facts):
+    """(island, form, target) for each output to an AudioOut that a tick of the island reaches, also through :to."""
+    sinks = {target for target, sink in heads_in(facts).sinks.items() if sink.what == 'sound'}
+    for name, places_ in islands_reaching(facts):
+        for node, target, how in named_targets(facts):
+            here = node.path[:1] == next((n.path for n in facts.notes.get('islands', []) if n.items[1].text == name), None) if how == ':to' else any(
+                lies_in(node.path, p) for p in places_)
+            if target in sinks and how != 'send' and here:
+                yield name, node, target
+
+
+def sound_stops(facts):
+    for name, node, target in sound_given(facts):
+        if sample_clocked(name, facts) == 'block':
+            leave_open(facts, 'sound-types', f'{target} in Zeile {node.line}')
+
+
+AFTER.append(sound_stops)
+
+
+@rule('DEVICE-76')
+def sound_from_elsewhere(facts):                         # where an Audio is given, the typer has noted (for_the_boxes)
+    wrong = {(node.line, target) for name, node, target in sound_given(facts) if (sample_clocked(name, facts) is None) != any(lies_in(p, node.path) for p in facts.notes.get('audio-given', []))}
+    for line, target in sorted(wrong):
+        yield Finding('E-TYP-09', line, f'an {target} gibt eine Island im Sample- oder Block-Takt Samples aus und jede andere Audio')
+```

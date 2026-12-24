@@ -120,7 +120,7 @@ fn run_answers_as_the_command_does() {
                 size: Size::Of(5, 3),
                 limit: None,
             };
-            let answer = rehearse(&project, rehearsal, in_short, Some(&mut keep)).unwrap();
+            let answer = rehearse(&project, rehearsal, None, in_short, Some(&mut keep)).unwrap();
             let mut arguments = vec![
                 ("program", text(program)),
                 ("size", text("5x3")),
@@ -505,7 +505,7 @@ fn an_answer_stays_small() {
         size: Size::Unknown,
         limit: None,
     };
-    let whole = rehearse(&whole.unwrap(), rehearsal, in_short, None).unwrap();
+    let whole = rehearse(&whole.unwrap(), rehearsal, None, in_short, None).unwrap();
     let ticks = data.get("ticks").and_then(Json::items).unwrap();
     assert_eq!(ticks.len(), whole.ticks.len());
     for (tick, whole) in ticks.iter().zip(&whole.ticks) {
@@ -568,7 +568,11 @@ fn programs_are_computed_apart_from_the_server() {
     let folder = folder("apart");
     let show = folder.join("show");
     let mut alone = Server::default().within(&show).unwrap();
-    let mut apart = Apart::new(computes(&[&show]), Duration::from_secs(600));
+    let mut apart = Apart::new(
+        Server::default(),
+        computes(&[&show]),
+        Duration::from_secs(600),
+    );
     let program =
         |text: &str| Json::object([("program", Json::from(text)), ("size", "5x3".into())]);
     for line in [
@@ -628,10 +632,18 @@ fn a_program_costs_only_its_own_call() {
         let text = result.get("content").and_then(Json::items).unwrap()[0].get("text");
         text.and_then(Json::text).unwrap().to_string()
     };
-    let mut hurried = Apart::new(computes(&[]), Duration::from_millis(300));
-    let mut broken = Apart::new(computes(&[Path::new("--no")]), Duration::from_secs(600));
+    let mut hurried = Apart::new(Server::default(), computes(&[]), Duration::from_millis(300));
+    let mut broken = Apart::new(
+        Server::default(),
+        computes(&[Path::new("--no")]),
+        Duration::from_secs(600),
+    );
     let nowhere = Path::new(env!("CARGO_BIN_EXE_fugator")).with_file_name("nowhere");
-    let mut missing = Apart::new(Command::new(nowhere), Duration::from_secs(600));
+    let mut missing = Apart::new(
+        Server::default(),
+        Command::new(nowhere),
+        Duration::from_secs(600),
+    );
     for (server, says) in [
         (&mut hurried, "no answer within 0.3 seconds"),
         (&mut broken, "broke down"),

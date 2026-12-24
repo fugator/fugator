@@ -284,9 +284,15 @@ pub(super) fn on_the_gpu(value: Value) -> Value {
         Value::Float(of) => Texels::Float(vec![of]),
         Value::Bool(of) => Texels::Bool(vec![of]),
         Value::List(of) => return Value::List(of.into_iter().map(on_the_gpu).collect()),
-        Value::Pool(of) => {
-            let places = of.into_iter().map(|place| place.map(on_the_gpu));
-            return Value::Pool(places.collect());
+        Value::Pool {
+            places,
+            on_the_gpu: lies_there,
+        } => {
+            let places = places.into_iter().map(|place| place.map(on_the_gpu));
+            return Value::Pool {
+                places: places.collect(),
+                on_the_gpu: lies_there,
+            };
         }
         other => return other,
     };

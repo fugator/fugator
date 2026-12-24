@@ -2,13 +2,11 @@
 //! (GPU-41, GPU-42), a field that holds a collection (GPU-28), a `String` (GPU-41), and state for the
 //! elements of a `Seq` (GPU-63). What the forms alone say is found before
 //! (`crate::scope::raster`).
-//!
-//! What the engine does not know there yet are pools, random numbers and events ([`NO_NUMBERS`]).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::types::{ShapeKind, Type};
-use super::{Checker, Given};
+use super::{Checker, Given, NUMBER_OF_FINDINGS};
 use crate::Finding;
 use crate::collection::Operation;
 use crate::scope;
@@ -16,8 +14,6 @@ use crate::scope::{
     Declared, Dimensions, ElementState, GPU_BODIES, Kinds, MANY_FINDINGS, RASTER_TYPES, Role,
 };
 
-/// The reason to stop where a GPU body meets what the engine computes on the CPU alone.
-const NO_NUMBERS: &str = "pools, random numbers and events in a GPU body";
 /// Whether an `Id` stands in a GPU body, the question NR-13 asks.
 const IDS: &str = "NR-13";
 /// Whether a GPU body reads a list whose length the text shows, or one of which it does not show that
@@ -39,7 +35,7 @@ impl Checker<'_, '_> {
         if scoped.gpu_bodies.len().saturating_mul(scoped.uses.len()) > MOST_LOOKED_AT {
             return self.unstated(MANY_FINDINGS);
         }
-        self.only_of_the_cpu();
+        self.ids_on_the_gpu();
         let asked = self.lists_on_the_gpu();
         let strings = self.strings_on_the_gpu();
         // Whether a list that a question asks about hides them, no rule says.
@@ -91,30 +87,22 @@ impl Checker<'_, '_> {
         }
         let mut bodies = scoped.gpu_bodies.iter();
         if bodies.any(|body| !scoped.of_those_in(&asked, body.node).is_empty()) {
-            self.open.get_or_insert(RASTER_TYPES);
+            self.stops_later(RASTER_TYPES);
         }
     }
 
-    /// Stops where a GPU body has what the engine computes on the CPU alone, or an `Id`.
-    fn only_of_the_cpu(&mut self) {
+    /// Whether an `Id` may stand in a GPU body, no rule says.
+    fn ids_on_the_gpu(&mut self) {
         let bodies = self.scoped.gpu_bodies.iter().map(|body| body.node);
         let bodies = bodies.chain(self.scoped.beside_gpu_bodies.iter().copied());
         let bodies: BTreeSet<usize> = bodies.collect();
-        let mut seen = HashMap::new();
         let mut next = 0;
         for body in bodies {
             for id in next.max(body)..self.scoped.ends[body] {
                 next = id + 1;
                 let given = self.known[id].given.any_type();
-                let given = given.map(|of| self.types.now(of));
-                if given == Some(Type::Id) {
+                if given.is_some_and(|of| self.types.now(of) == Type::Id) {
                     self.open.get_or_insert(IDS);
-                }
-                let not_yet = |shape| shape != ShapeKind::List;
-                if self.scoped.roles[id].is_of_the_cpu()
-                    || given.is_some_and(|of| self.holds(of, not_yet, &mut seen))
-                {
-                    return self.unstated(NO_NUMBERS);
                 }
             }
         }
@@ -234,6 +222,19 @@ impl Checker<'_, '_> {
         }
         if scoped.is_beside_the_gpu(&each) {
             self.unstated(GPU_BODIES);
+        }
+        // Whether two of them in one line are two findings, no rule says.
+        let lines_of = |nodes: &[usize]| -> Vec<u32> {
+            nodes.iter().map(|&id| self.tree.nodes()[id].line).collect()
+        };
+        let mut bodies = scoped.gpu_bodies.iter();
+        if bodies.any(|body| {
+            let inside = scoped.of_those_in(&each, body.node);
+            let mut lines = lines_of(inside);
+            lines.sort_unstable();
+            inside.len() > 1 && (body.line.is_some() || lines.windows(2).any(|w| w[0] == w[1]))
+        }) {
+            self.unstated(NUMBER_OF_FINDINGS);
         }
         let lines: Vec<u32> = scoped.lines_on_the_gpu(self.tree, &each).collect();
         self.found_on_the_gpu("E-GPU-15", lines);

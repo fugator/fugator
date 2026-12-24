@@ -99,7 +99,7 @@ class Pool:
 
 Ein `for-each` hat genau diese Schreibweise ([[FORM-01]]): `(for-each [name sammlung … :index name :key ausdruck :wrap true] körper)`. Im Vektor stehen Paare: mindestens ein Name mit seiner Sammlung und die Angaben `:index`, `:key` und `:wrap`, jede höchstens einmal; hinter `:index` steht ein Name oder `_`. Was anders geschrieben ist, meldet der Prüfer mit `E-FORM-03`. Der Körper ist wie jeder Körper eine Folge von Ausdrücken (kern 2 Nr. 12); vor dem letzten steht nur, was den Typ `Unit` hat ([[LET-12]]). Hinter `:wrap` steht nur `true` ([[EACH-04]]).
 
-Die Sammlungen liest der Prüfer, wo der `for-each` steht. Die Namen gelten im Körper und im Ausdruck hinter `:key`: je Sammlung ihr Element, hinter `:index` der Index. `_` an der Stelle eines Namens bindet nichts ([[LET-15]]). Ein Binder, der zerlegt, hält das Modell an (Kasten `destructuring` unten); zwei gleiche Namen meldet [[EACH-40]]. Steht ein `for-each` in einer Kette aus `|>`, liest der Prüfer ihn so, wie die Kette ihn ausschreibt ([[DEFOP-31]]); wer ihn später an seinem Ort sucht, findet ihn so (`for_each_at`).
+Die Sammlungen liest der Prüfer, wo der `for-each` steht. Die Namen gelten im Körper und im Ausdruck hinter `:key`: je Sammlung ihr Element, hinter `:index` der Index. `_` an der Stelle eines Namens bindet nichts ([[LET-15]]). Ein Vektor aus zwei Namen an der Stelle eines Namens zerlegt ein Paar ([[DATA-04]]); jeder andere ist `E-FORM-03` ([[DATA-05]]). Zwei gleiche Namen meldet [[EACH-40]]. Steht ein `for-each` in einer Kette aus `|>`, liest der Prüfer ihn so, wie die Kette ihn ausschreibt ([[DEFOP-31]]); wer ihn später an seinem Ort sucht, findet ihn so (`for_each_at`).
 
 ```python
 OPTIONS = (':index', ':key', ':wrap')
@@ -116,7 +116,7 @@ def each_parts(node):
     for a, b in zip(vector[0::2], vector[1::2]):
         if is_keyword(a) and a.text in OPTIONS and a.text not in options:
             options[a.text] = b
-        elif is_name(a) or is_blank(a) or isinstance(a, Seq):
+        elif is_name(a) or is_blank(a):
             pairs.append((a, b))
         else:
             return None
@@ -144,8 +144,6 @@ def scan_for_each(node, scope, owner, facts):
         return apart(node, (), scope, owner, facts)
     pairs, options, body = parts
     names = binders(pairs, options)
-    if any(isinstance(n, Seq) for n in names):
-        return unread(node, scope, facts, 'destructuring', f'ein Binder, der zerlegt, im for-each in Zeile {node.line}')
     if ':wrap' in options and text_of(options[':wrap']) != 'true':
         facts.malformed.append((node.line, f':wrap {text_of(options[":wrap"])}; der Satz schreibt :wrap true'))
         return apart(node, (), scope, owner, facts)
@@ -272,13 +270,16 @@ def state_in(node, facts):
 
 ![[EACH-38]]
 
-## Was das Modell noch nicht enthält
+## Ein Paar als Element
 
-> [!missing] destructuring
-> Ein Binder, der zerlegt, wie `[[zone liste] (entries gruppen)]` in `31-daten` (N31.7), gehört nicht zu diesem Paket (NH). Das Modell hält an einem Binder des `for-each`, der kein Name ist.
+Einen Binder, der zerlegt, wie `[[zone liste] (entries gruppen)]` in `31-daten` (N31.7), gibt es seit [[ADR-0112]] ([[DATA-04]]); davor hielt das Modell an ihm an. Die Elemente müssen dann Paare sein, und ein `Int` ist keines:
 
-```fuga clean open=destructuring
+```fuga finding=E-TYP-09@1
 (for-each [[a b] [1 2]] a)
+```
+
+```fuga clean value=[2|3]
+(for-each [[a b] [(pair 1 2) (pair 2 3)]] b)
 ```
 
 ## Kleine Programme
