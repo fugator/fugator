@@ -450,14 +450,16 @@ def pure_body(node, side):
 
 
 def port_types(trees):
-    """The type of each output of each island, as its head writes it, and of each output of main and each Control, as
-    the typing gives it (PORT-34, SRC-25); ? for a Control without a :default (NR-134)."""
+    """The type of each port that an island, main or show sends to, by its sender: each output of an island and each
+    input without :from, as its head writes it, and each output of main and each Control, as the typing gives it
+    (PORT-34, SRC-25); ? for a Control without a :default (NR-134)."""
     types = types_of(trees)
     out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types).items()}
+    for name, head in island_heads(trees).items():
+        out.update({(name, e.name.text): text_of(e.type) for e in entries(head, ':out')})
+        out.update({('show', (name, e.name.text)): text_of(e.type) for e in entries(head, ':in') if e.get(':from') is None})
     defaults = {t.items[1].text: option(read_parts(t, 1)[1], ':default') for t in trees if head_of(t) == 'Control'}
     out.update({('show', name): '?' if default is None else types[default.path] for name, default in defaults.items()})
-    out.update({(name, item.items[0].text): text_of(item.items[1]) for name, head in island_heads(trees).items()
-                for item in (head.get(':out').items if head.get(':out') else ())})
     return out
 
 
@@ -483,8 +485,9 @@ def swap(s, trees, confirm):
     a, b, heads = side_of(s.islands.trees), side_of(trees), s.islands.heads
     sent_typed(s, trees)
     new = begin(trees, s.islands.kept, DISPLAY.begins(s.done['main']))
-    new.islands.letters, new.islands.arrivals, new.islands.starts, new.islands.saves = (
-        s.islands.letters, s.islands.arrivals, s.islands.starts, s.islands.saves)
+    gone = {port for port, typ in port_types(s.islands.trees).items() if not typ.startswith('(Events')} - port_types(trees).keys()
+    new.islands.letters = {port: letters for port, letters in s.islands.letters.items() if port not in gone}
+    new.islands.arrivals, new.islands.saves = s.islands.arrivals, s.islands.saves
     lost = False
     for name, cells in s.cells.items():
         state = {c: v for c, v in cells.items() if not computed_anew(c, a)}
