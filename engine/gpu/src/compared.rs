@@ -259,7 +259,9 @@ fn bits(texels: &Texels) -> Vec<u32> {
         Texels::Int(texels) => texels.iter().map(|x| x.cast_unsigned()).collect(),
         Texels::Float(texels) => texels.iter().map(|x| x.to_bits()).collect(),
         Texels::Bool(texels) => texels.iter().map(|&x| u32::from(x)).collect(),
-        Texels::Others(_) => unreachable!("a kernel gives numbers and bits alone"),
+        Texels::Vector(_) | Texels::Others(_) => {
+            unreachable!("a kernel gives numbers and bits alone")
+        }
     }
 }
 

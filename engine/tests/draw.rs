@@ -69,9 +69,9 @@ fn colours(expression: &str) -> Vec<Vec<[f32; 4]>> {
     };
     let ticks = values(expression).into_iter().map(|value| match value {
         Value::Raster {
-            texels: Texels::Others(texels),
+            texels: texels @ Texels::Vector(_),
             ..
-        } => texels.iter().map(channels).collect(),
+        } => texels.values().map(|value| channels(&value)).collect(),
         other => panic!("no raster of colours for {expression}: {other:?}"),
     });
     ticks.collect()

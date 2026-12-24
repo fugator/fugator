@@ -257,8 +257,8 @@ fn a_raster_holds_colours_in_sixteen_bits() {
                 Texels::Float(texels) => {
                     floats.extend(texels.iter().map(|x| x.to_bits()));
                 }
-                Texels::Others(texels) => {
-                    let texels = texels.iter().flat_map(bits);
+                texels @ (Texels::Vector(_) | Texels::Others(_)) => {
+                    let texels = texels.values().flat_map(|value| bits(&value));
                     floats.extend(texels.map(|x| u32::from_str_radix(&x, 16).expect("a Float")));
                 }
                 other => panic!("no colours: {other:?}"),
@@ -373,5 +373,52 @@ fn a_component_that_is_no_number_stops_the_vector() {
             format!("{of_a_number:?}"),
             "{text}"
         );
+    }
+}
+
+/// The texels of a raster of vectors or colours come out component by component, each one as the raster of
+/// this component alone, and as a value for each texel they are the same; so does the one texel of a value
+/// on the GPU (RASTER-33).
+#[test]
+fn a_raster_hands_vectors_over_component_by_component() {
+    let texels_of = |body: &str| -> Vec<(Vec<u32>, Texels)> {
+        let text = format!("(let [{COUNT} {body})");
+        let Outcome::Values { ticks, .. } = answer(&text) else {
+            panic!("no values for {text}")
+        };
+        let raster = |value| match value {
+            Some(Value::Raster { size, texels }) => (size, texels),
+            other => panic!("no raster for {text}: {other:?}"),
+        };
+        ticks.into_iter().map(|tick| raster(tick.value)).collect()
+    };
+    for kind in KINDS {
+        let [first, second, _] = kind.values;
+        let whole = format!("b (generate (vox 3 2 1) (fn [p] (if (< p.px.x 1) {first} {second})))");
+        let alone = kind.fields.iter().map(|field| {
+            let of = format!("(fn [p] (let [v (texel b p.px)] v.{field}))");
+            texels_of(&format!("{whole}] (generate (vox 3 2 1) {of})"))
+        });
+        let alone: Vec<_> = alone.collect();
+        for (tick, (size, texels)) in texels_of(&format!("{whole}] b")).iter().enumerate() {
+            let components = alone.iter().map(|of| of[tick].1.clone()).collect();
+            assert_eq!(
+                (&size[..], texels),
+                (&[3, 2, 1][..], &Texels::Vector(components))
+            );
+            assert_eq!((texels.len(), texels.values().count()), (6, 6));
+            for (k, value) in texels.values().enumerate() {
+                let of = |of: &Vec<(Vec<u32>, Texels)>| of[tick].1.value(k);
+                assert_eq!(value, Value::Vector(alone.iter().map(of).collect()));
+            }
+        }
+        let pool = "ps (pool Int :capacity 2 :init (fn [i] i))";
+        for (size, texels) in texels_of(&format!("{pool}] (sum (for-each [i ps] {first}))")) {
+            let Texels::Vector(components) = &texels else {
+                panic!("no vector: {texels:?}")
+            };
+            assert_eq!((size.len(), texels.len()), (0, 1));
+            assert_eq!(components.len(), kind.fields.len());
+        }
     }
 }

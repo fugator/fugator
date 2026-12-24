@@ -256,8 +256,58 @@ pub enum Texels {
     Float(Vec<f32>),
     /// `Bool`.
     Bool(Vec<bool>),
+    /// Vectors and colours: for each component what all texels have there, the first component first.
+    /// So a picture in colour is four long rows of numbers and no value for each texel.
+    Vector(Vec<Texels>),
     /// Values of any other type (RASTER-08).
     Others(Vec<Value>),
+}
+
+impl Texels {
+    /// How many there are.
+    pub fn len(&self) -> usize {
+        match self {
+            Texels::Int(of) => of.len(),
+            Texels::Float(of) => of.len(),
+            Texels::Bool(of) => of.len(),
+            Texels::Vector(components) => components.first().map_or(0, Texels::len),
+            Texels::Others(of) => of.len(),
+        }
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The value of one of them.
+    pub fn value(&self, texel: usize) -> Value {
+        match self {
+            Texels::Int(of) => Value::Int(of[texel]),
+            Texels::Float(of) => Value::Float(of[texel]),
+            Texels::Bool(of) => Value::Bool(of[texel]),
+            Texels::Vector(components) => {
+                Value::Vector(components.iter().map(|of| of.value(texel)).collect())
+            }
+            Texels::Others(of) => of[texel].clone(),
+        }
+    }
+
+    /// All of them, the first one first.
+    pub fn values(&self) -> impl Iterator<Item = Value> + '_ {
+        (0..self.len()).map(|texel| self.value(texel))
+    }
+
+    /// The one texel of a value on the GPU (RASTER-33).
+    pub(crate) fn one(of: Value) -> Texels {
+        match of {
+            Value::Int(of) => Texels::Int(vec![of]),
+            Value::Float(of) => Texels::Float(vec![of]),
+            Value::Bool(of) => Texels::Bool(vec![of]),
+            Value::Vector(of) => Texels::Vector(of.into_iter().map(Texels::one).collect()),
+            other => Texels::Others(vec![other]),
+        }
+    }
 }
 
 /// An effect of a tick: a message that `main` sends to one of its outputs (EFFECT-01, PORT-32).

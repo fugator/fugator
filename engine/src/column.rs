@@ -793,12 +793,7 @@ impl Data {
             Data::Away(_) => self.here().value(lane),
             Data::Raster(v) => Value::Raster {
                 size: v[lane].size.sides().to_vec(),
-                texels: match v[lane].texels().here() {
-                    Data::Int(v) => Texels::Int(v.clone()),
-                    Data::Float(v) => Texels::Float(v.clone()),
-                    Data::Bool(v) => Texels::Bool(v.clone()),
-                    of => Texels::Others((0..of.len()).map(|k| of.value(k)).collect()),
-                },
+                texels: v[lane].texels().as_texels(),
             },
             Data::Record(of) => {
                 let values: Vec<Value> = each(&of.fields);
@@ -847,13 +842,28 @@ impl Data {
         }
     }
 
+    /// The texels of a raster that hold these, one for each lane, as a value has them.
+    fn as_texels(&self) -> Texels {
+        match self.here() {
+            Data::Int(v) => Texels::Int(v.clone()),
+            Data::Float(v) => Texels::Float(v.clone()),
+            Data::Bool(v) => Texels::Bool(v.clone()),
+            Data::Record(of) if of.names.of == Of::Vector => {
+                Texels::Vector(of.fields.iter().map(Data::as_texels).collect())
+            }
+            of => Texels::Others((0..of.len()).map(|k| of.value(k)).collect()),
+        }
+    }
+
     /// What a kernel gives, a number or a bit for each texel.
     pub(crate) fn of_a_kernel(texels: Texels) -> Data {
         match texels {
             Texels::Int(texels) => Data::Int(texels),
             Texels::Float(texels) => Data::Float(texels),
             Texels::Bool(texels) => Data::Bool(texels),
-            Texels::Others(_) => unreachable!("a kernel gives numbers and bits alone"),
+            Texels::Vector(_) | Texels::Others(_) => {
+                unreachable!("a kernel gives numbers and bits alone")
+            }
         }
     }
 

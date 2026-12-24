@@ -45,7 +45,9 @@ impl Mine {
             Texels::Int(texels) => Slice::Int(texels),
             Texels::Float(texels) => Slice::Float(texels),
             Texels::Bool(texels) => Slice::Bool(texels),
-            Texels::Others(_) => unreachable!("a kernel gives numbers and bits alone"),
+            Texels::Vector(_) | Texels::Others(_) => {
+                unreachable!("a kernel gives numbers and bits alone")
+            }
         }
     }
 }

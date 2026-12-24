@@ -258,6 +258,15 @@ fn each(texels: &Texels) -> Vec<String> {
         Texels::Int(texels) => texels.iter().map(|&n| of(Value::Int(n))).collect(),
         Texels::Float(texels) => texels.iter().map(|&x| of(Value::Float(x))).collect(),
         Texels::Bool(texels) => texels.iter().map(|&b| of(Value::Bool(b))).collect(),
+        Texels::Vector(components) => {
+            let components: Vec<Vec<String>> = components.iter().map(each).collect();
+            let texel =
+                |k: usize| -> Vec<&str> { components.iter().map(|of| &of[k][..]).collect() };
+            let texels = 0..components[0].len();
+            texels
+                .map(|k| format!("({})", texel(k).join(" ")))
+                .collect()
+        }
         Texels::Others(texels) => texels.iter().map(|value| of(value.clone())).collect(),
     }
 }
@@ -354,13 +363,7 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.push(raster(size, &turned));
             // Each texel counts, the last as the first.
             for k in [0, given.len() - 1] {
-                let one = match texels {
-                    Texels::Int(texels) => Value::Int(texels[k]),
-                    Texels::Float(texels) => Value::Float(texels[k]),
-                    Texels::Bool(texels) => Value::Bool(texels[k]),
-                    Texels::Others(texels) => texels[k].clone(),
-                };
-                for other in self::others(&Some(one)) {
+                for other in self::others(&Some(texels.value(k))) {
                     let mut given = given.clone();
                     given[k] = other;
                     others.push(raster(size, &given));
