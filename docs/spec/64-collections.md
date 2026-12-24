@@ -492,10 +492,17 @@ def bound_expression(node, facts):
     return None
 
 
+def computes(node, facts):
+    """Is this bracket an expression, a form or a call? A branch or a pattern of a match, a parameter and a type are none,
+    whatever name they begin with."""
+    return (any(form.path == node.path for form in facts.notes.get('forms', [])) or any(u.path == node.items[0].path for u in facts.uses)
+            or node.path in facts.notes.get('apart', {}))
+
+
 def built_in(node, facts):
     """The operation a call calls, where no binding hides its name; None for anything else, also for a form that is not
     written as it must be and where the checker does not look (unchecked)."""
-    if is_call(node) and not bound_here(node.items[0], facts) and not unchecked(node, facts, node.items[0].text in SCANNERS):
+    if is_call(node) and not bound_here(node.items[0], facts) and not unchecked(node, facts, node.items[0].text in SCANNERS) and computes(node, facts):
         return node.items[0].text
     return None
 
