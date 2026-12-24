@@ -168,16 +168,6 @@ impl Held {
         matches!(self.one().what, What::Same(_))
     }
 
-    /// Whether it is a colour or a record that holds one.
-    pub(super) fn has_a_colour(&self) -> bool {
-        match &self.what {
-            What::Record(of) => {
-                of.names == Vector::COLOR.names() || of.fields.iter().any(Held::has_a_colour)
-            }
-            _ => false,
-        }
-    }
-
     /// Whether it is a list out of which a `filter` takes elements.
     pub(super) fn has_gaps(&self) -> bool {
         matches!(&self.what, What::List(list) if list.has_gaps)
@@ -245,6 +235,26 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
         }
         Ok(Some(leaves))
+    }
+
+    /// The same value as a raster holds it: each channel of a colour, also of one in a record, in binary16
+    /// (RASTER-50).
+    pub(super) fn in_format(&mut self, held: &Held) -> Result<Held, &'static str> {
+        let What::Record(of) = &held.what else {
+            return Ok(held.clone());
+        };
+        self.more_parts(of.fields.len())?;
+        let is_a_colour = of.names == Vector::COLOR.names();
+        let fields = of.fields.iter().map(|field| match is_a_colour {
+            true => {
+                let channel = self.number(field)?;
+                self.value(Step::Half(channel))
+            }
+            false => self.in_format(field),
+        });
+        let fields = fields.collect::<Result<_, _>>()?;
+        let rounded = self.record(Rc::clone(&of.names), fields)?;
+        self.with(rounded, held.step)
     }
 
     /// The same leaves, but what stands in the payload of a case counts only where the value has that

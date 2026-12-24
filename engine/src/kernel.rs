@@ -92,6 +92,9 @@ pub enum Step {
     Hash(usize, usize),
     /// What `hash-float` makes of the `Int` that `hash` gives (RAND-06).
     HashFloat(usize),
+    /// The `Float` of the step rounded to binary16, as a raster holds a channel of a colour (RASTER-50); no
+    /// finite number where it is beyond that.
+    Half(usize),
     /// An `if`: the second step where the first one holds, else the third. The one that is not
     /// taken has no effect on the run (IF-02).
     If(usize, usize, usize),
@@ -165,7 +168,7 @@ impl Step {
             Step::Read(read) => read.at.iter().map(|&(of, _)| (of, None)).collect(),
             Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) | Step::Give(of, ..) => all(of),
             Step::Hash(before, value) => all(&[*before, *value]),
-            Step::HashFloat(of) | Step::While(_, of) => all(&[*of]),
+            Step::HashFloat(of) | Step::Half(of) | Step::While(_, of) => all(&[*of]),
             Step::If(condition, then, otherwise) => vec![
                 (*condition, None),
                 (*then, Some((*condition, true))),
@@ -196,7 +199,10 @@ impl Step {
                 }
             }
             Step::Hash(a, b) | Step::While(a, b) => [a, b].into_iter().for_each(of),
-            Step::HashFloat(step) | Step::State(step, _) | Step::After(step, _) => of(step),
+            Step::HashFloat(step)
+            | Step::Half(step)
+            | Step::State(step, _)
+            | Step::After(step, _) => of(step),
             Step::If(a, b, c) => [a, b, c].into_iter().for_each(of),
             Step::With(step, steps) | Step::Next(step, steps) => {
                 of(step);
