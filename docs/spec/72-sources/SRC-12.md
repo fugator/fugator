@@ -206,6 +206,15 @@ Steht eine Instanz für den Typ richtig da, zählt sie, was auch daneben steht:
 (Control hell :default (groesser 1) :range [0 1])
 ```
 
+Ein Record kann über eine Liste wieder sich selbst halten:
+
+```fuga finding=E-FORM-03@2
+(defrecord Baum (wert Int) (kinder (List Baum)))
+(derive Eq Baum 1)
+(defop blatt [(wert Int)] -> Baum (Baum :wert wert :kinder []))
+(Control c :default (if (= (blatt 1) (blatt 2)) 1 2) :range [5 6])
+```
+
 Was die Bibliothek ihrem Typ gibt, nimmt ihm auch ein falsch geschriebenes `derive` oder `instance` nicht, das keinen oder diesen Typ nennt: `Int` hat `<`, ein Enum `=` und `Float` `Lerp` ohne das Programm:
 
 ```fuga finding=E-FORM-03@1,E-QUELLE-01@2
@@ -230,6 +239,12 @@ Für einen Wert auf der GPU gibt es die Instanz vielleicht nur für sein `GpuVal
 (definterface Hell [t] (hell [(x t)] -> Float))
 (instance Hell (GpuValue Float) (hell [x] (* 10.0 x)))
 (Control zahl :default (count (list (generate (rel 1.0) (fn [p] (hell p.uv.x))))) :range [5 6])
+```
+
+```fuga open=NR-153
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell (GpuValue Float) (hell [x] 5.0))
+(Control zahl :default (hell 6.0) :range [0 1])
 ```
 
 Gibt es beide, nimmt die CPU die für `Float`, und an der anderen hält er nur für sich an:
