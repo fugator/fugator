@@ -93,6 +93,40 @@ fn an_edge_is_a_condition_that_was_not_so_before() {
     }
 }
 
+/// An enum with payloads, and values of it that change over the ticks.
+const MODES: &str = "(defenum Mode (Off) (On Int) (Mix Float Bool))\n";
+const OF_MODES: &[&str] = &[
+    "(Off)",
+    "(On t)",
+    "(if (< t 4) (Off) (On t))",
+    "(if (= (mod t 3) 0) (Mix 0.5 (< t 5)) (On t))",
+    "(let [m (if (= (mod t 2) 0) (Off) (match (prev m (Off)) ((Off) (On t)) (_ (Mix 1.0 true))))] m)",
+];
+
+/// STATE-09: a `became?` is the `rising` over the `is`, and that over the `match` of LIB-56.
+#[test]
+fn a_became_is_the_edge_of_its_case() {
+    for value in OF_MODES {
+        for (case, pattern) in [("Off", "(Off)"), ("On", "(On _)"), ("Mix", "(Mix _ _)")] {
+            for place in PLACES {
+                let of = |edge: &str| {
+                    let text = over_ticks(&place.replace("HERE", edge));
+                    shown(&values(&format!("{MODES}{text}")))
+                };
+                let became = of(&format!("(became? {value} {case})"));
+                let is = of(&format!("(rising (is {value} {case}))"));
+                let written = format!("(match {value} ({pattern} true) (_ false))");
+                assert_eq!(became, is, "{value} {case} {place}");
+                assert_eq!(
+                    became,
+                    of(&format!("(rising {written})")),
+                    "{value} {case} {place}"
+                );
+            }
+        }
+    }
+}
+
 /// STATE-06: a `Bool` changes at both of its edges, and a value that stays does not change.
 #[test]
 fn a_condition_changes_at_its_edges() {
@@ -317,6 +351,7 @@ const HELD: &[&str] = &[
     "(rising (= (mod t 3) 0))",
     "(falling (= (mod t 3) 0))",
     "(changed? [(/ t 2)])",
+    "(became? (if (= (mod t 3) 0) (Some t) (None)) Some)",
     "(first?)",
     "(time-true (< (mod t 7) 5))",
     "(since-enter)",
@@ -339,6 +374,46 @@ fn a_swap_to_the_same_program_changes_nothing() {
             assert_eq!(shown(&values(&text)), shown(&values(&swapped)), "{swapped}");
         }
     }
+}
+
+/// STATE-09, REWRITE-02: over a swap a `became?` holds what the `rising` over its `match` holds, or the engine stops,
+/// because no rule says whether it is one to a swap as well. It does not stop where it cannot matter.
+#[test]
+fn a_became_over_a_swap_is_the_edge_of_its_case() {
+    let modes = OF_MODES
+        .iter()
+        .map(|value| (*value, value.contains("prev")));
+    let modes: Vec<(&str, bool)> = modes.collect();
+    let program = |edge: &str| format!("{MODES}{}", over_ticks(&format!("[{edge}]")));
+    let mut stops = 0;
+    for &(old, one_holds) in &modes {
+        for &(new, other_holds) in &modes {
+            for (from, to) in [("Off", "Off"), ("Off", "On"), ("On", "Off")] {
+                for line in [";; === swap 4", ";; === swap 4 confirm"] {
+                    let over = |edge: &dyn Fn(&str, &str) -> String| {
+                        let [old, new] = [edge(old, from), edge(new, to)];
+                        answer(&format!("{}\n{line}\n{}", program(&old), program(&new)))
+                    };
+                    let became = over(&|value, case| format!("(became? {value} {case})"));
+                    let written = over(&|value, case| {
+                        let pattern = if case == "On" { "(On _)" } else { "(Off)" };
+                        format!("(rising (match {value} ({pattern} true) (_ false)))")
+                    });
+                    if let Outcome::Stop { .. } = became {
+                        // Of these values only the one with state in it has a `match` as well.
+                        assert!(
+                            one_holds || other_holds,
+                            "{old} {from} {new} {to}: {became:?}"
+                        );
+                        stops += 1;
+                    } else {
+                        assert_eq!(became, written, "{old} {from} {new} {to} {line}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(stops > 0);
 }
 
 /// STATE-30: after a swap to another depth a `history` gives as much of what it held as there is place for.

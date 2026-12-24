@@ -19,9 +19,8 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 
 - of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`)
   `parse-int` and `parse-float`, `sin`, `exp`, `pow` and their like, `step`, noise, `angle-of`, `rotate`,
-  `shift-hue` and the like, poses, `became?` of the operators with state, and `not=` (#326); lists and records
-  under `=`, `<`, `hash` and `lerp` (#610); pairs and maps (#611); `hold-when`, and `prev` with `:reset`
-  (#612);
+  `shift-hue` and the like, poses, and `not=` (#326); lists and records under `=`, `<`, `hash` and `lerp`
+  (#610); pairs and maps (#611); `hold-when`, and `prev` with `:reset` (#612);
 - drawing and the camera (`77-draw`, `76-camera`; #327);
 - sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);
@@ -306,7 +305,8 @@ themselves which one it is. The others are:
   as at `:tick 165`, and the model gives it in 64 bits;
 - `is over a swap` (#635): where it matters whether a swap sees an `is` as the `match` that it stands for, such as
   at one with a counter in its value that asks for another case, at one that becomes a `match` with an
-  `(entered?)`, or in an `every-when` where the case gets another payload;
+  `(entered?)`, or in an `every-when` where the case gets another payload; so too at a `became?`, which is the
+  `rising` over an `is`, where it changes beside a `rising` or a `match`, or asks for another case;
 - `fault of the model` (#593): the model says something else than a rule, and the issue says at which
   programs. The comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`,
   `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap changes the clock of an island,

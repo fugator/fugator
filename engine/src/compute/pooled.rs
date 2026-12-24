@@ -820,6 +820,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Stateful::Rising
             | Stateful::Falling
             | Stateful::Changed
+            | Stateful::Became
             | Stateful::First
             | Stateful::Smooth => self.cell_of_each(at, "", &like)?,
             _ => return Err(NO_KERNEL),
@@ -836,8 +837,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             _ => {
                 let [was, now] = [self.number(&before)?, self.number(&like)?];
                 let (was, now) = match of {
-                    Stateful::Rising => (self.push(not(was))?, now),
-                    _ => (was, self.push(not(now))?),
+                    Stateful::Falling => (was, self.push(not(now))?),
+                    _ => (self.push(not(was))?, now),
                 };
                 self.both(Some(was), now)?
             }

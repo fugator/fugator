@@ -452,7 +452,7 @@ pub(crate) enum Role {
     /// A call of one of these names of the library, which take values of any type.
     Generic { of: Generic, args: Vec<usize> },
     /// `(is value F)`: whether the value is of the case `F`, by the number of its enum and its own (LIB-56);
-    /// none where nobody knows a case of that name.
+    /// none where nobody knows a case of that name. In a `(became? value F)` it stands at the `F` (STATE-09).
     Is {
         value: usize,
         case: Option<(usize, usize)>,
@@ -1042,7 +1042,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "let" => self.binding_form(node, children, context),
             "if" => self.condition_form(node, children, context),
             "match" => self.match_form(node, children, context),
-            "is" => self.is_form(node, children, context),
+            "is" | "became?" => self.is_form(node, children, context),
             "xfade" => self.fade_form(node, context),
             "prev" => self.state_form(node, children, context),
             "readback" => self.readback_form(node, children, context),

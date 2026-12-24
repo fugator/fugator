@@ -11,7 +11,7 @@
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
 //! `send`, `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the
 //! names of time, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over lists from `first`
-//! to `find-last`, the operators with state but for `became?`, and of rasters `rel`, `vox`, `pixels`,
+//! to `find-last`, the operators with state, and of rasters `rel`, `vox`, `pixels`,
 //! `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the
 //! operators and `defop`s that get one, vectors, own signs, and the functions over text, `format` among them.
 
@@ -85,9 +85,7 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair" | "get" | "entries"
         | "keys" | "values" | "put" | "remove" | "from-entries" | "group-by" | "sort-by"
         | "sort" | "reverse" | "drop" | "set-at" | "contains?" | "distinct" | "points"
-        | "length-of" | "is-none" | "at" | "at!" | "parse-int" | "parse-float" | "became?" => {
-            LIBRARY
-        }
+        | "length-of" | "is-none" | "at" | "at!" | "parse-int" | "parse-float" => LIBRARY,
         "wall-time" | "format-time" | "parse-time" | "parse-date" | "parse-wall-time"
         | "days-between" | "time-between?" => CALENDAR,
         _ => UNKNOWN,

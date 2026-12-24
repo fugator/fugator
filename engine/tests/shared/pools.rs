@@ -86,6 +86,9 @@ const OF_FLOATS: &[&str] = &[
     "(match (if (< x h) (Calm) (Up x))
        ((Calm) (every 2 (if (entered?) 0.25 h))) ((Up y) (if (entered?) h y)) ((Turn k d) d.x))",
     "(rising (< x h))",
+    "(became? (if (< x h) (Calm) (Up x)) Up)",
+    "(if (became? (if (= (mod t 3) i) (Turn i (Dot :x x :n t :up true)) (Up x)) Turn) (ticks 9) i)",
+    "(reset-when (= (mod t 4) 3) (became? (if (< x h) (With (Calm)) (Bare)) With))",
     "(if (< (mod t 4) 3) (if (falling (< h (+ x 1.0))) (ticks 9) 0) 7)",
     "(changed? (Dot :x (if (< x h) x h) :n i :up (= (mod t 3) i)))",
     "(if (changed? (if (< x h) (Up x) (Turn i (Dot :x x :n t :up true)))) t i)",

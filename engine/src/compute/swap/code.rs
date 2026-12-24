@@ -217,7 +217,7 @@ impl<'v> Side<'v> {
     pub(super) fn asked(&self, node: usize) -> Option<Asked> {
         let tree = self.tree;
         match &self.scoped.roles[node] {
-            Role::Is { value, case } => Some(Asked {
+            Role::Is { value, case } if tree.leaf(node).is_none() => Some(Asked {
                 value: *value,
                 case: tree.children(node)[2],
                 parts: case.map_or(0, |(of, case)| self.scoped.types[of].parts_of(case)),
