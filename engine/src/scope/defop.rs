@@ -11,7 +11,7 @@ use std::rc::Rc;
 use super::definitions::Meaning;
 use super::interface::Variable;
 use super::texel::Dimensions;
-use super::{Context, Frame, LETTERS, Role, Step, Walk};
+use super::{Context, Frame, Hole, LETTERS, Role, Step, Walk};
 use crate::check::LARGE_TYPES;
 use crate::leaf::{self, Initial, Kind};
 use crate::library::Vector;
@@ -785,11 +785,15 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.order.push(node);
             }
             (Meaning::Builder(builder), _) => self.build(node, builder, &children[1..], context),
-            (Meaning::Hole(None) | Meaning::Unread, _) => {
+            (Meaning::Hole(None) | Meaning::Unbuilt | Meaning::Unread, _) => {
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
-                let is_a_defop = matches!(meaning, Meaning::Unread);
-                self.out.roles[node] = Role::Hole { args, is_a_defop };
+                let of = match meaning {
+                    Meaning::Unbuilt => Hole::Builder,
+                    Meaning::Unread => Hole::Defop,
+                    _ => Hole::Anything,
+                };
+                self.out.roles[node] = Role::Hole { args, of };
             }
         }
     }

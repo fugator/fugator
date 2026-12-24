@@ -8,13 +8,13 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use crate::carried;
 use crate::check::{Checked, NON_FINITE};
-use crate::column::Column;
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
 use crate::port::{Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
-use crate::scope::{Scoped, declared_name};
+use crate::scope::{Declared, Scoped, declared_name};
 use crate::{Input, Recording, Value, compute};
 
 /// The kinds of device the engine knows, each with the name of its output, which gives events
@@ -307,9 +307,9 @@ impl Show {
             Moves::Fire(output) => self.sends.push_back((k, output, value)),
             Moves::Send(output) => {
                 // PORT-17.
-                let element = checked.elements[output];
-                let sent = Column::of(&value, &[true], &scoped.types);
-                if !element.holds(&sent.data, scoped) {
+                let element = checked.elements[output].as_ref();
+                let is_of_its_type = |of: &Declared| of.is_type_of(&value, &scoped.types);
+                if !element.is_some_and(is_of_its_type) || !carried::is_carried(&value) {
                     return Err(SIGNATURES);
                 }
                 self.sends.push_back((k, output, value));
@@ -334,9 +334,9 @@ impl Show {
         };
         let output = self.faders[control].output;
         let mut reads = scoped.outside.reads.iter();
-        let sent = Column::of(&of.value, &[true], &scoped.types);
+        let element = checked.elements[output].as_ref();
         if reads.any(|read| read.output == Some(output))
-            && !checked.elements[output].holds(&sent.data, scoped)
+            && !element.is_some_and(|element| element.is_type_of(&of.value, &scoped.types))
         {
             return Err(TYPE_AT_A_PORT);
         }

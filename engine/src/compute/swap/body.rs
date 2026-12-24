@@ -70,8 +70,8 @@ pub(super) struct Place<'v> {
     pub(super) part: Part,
     /// The place around it, by its number in the body.
     pub(super) around: Option<usize>,
-    /// It stands in a `fn`.
-    pub(super) in_fn: bool,
+    /// It stands in a `fn` or behind the `:key` of a `for-each`, where nothing has state (FN-02, COLL-58).
+    pub(super) is_stateless: bool,
 }
 
 impl<'v> Place<'v> {
@@ -131,7 +131,7 @@ impl<'v> Walker<'v, '_> {
             bound: None,
             part: Part::Other,
             around: None,
-            in_fn: false,
+            is_stateless: false,
         };
         if let Some(head) = head {
             let part = Part::Head;
@@ -206,7 +206,7 @@ impl<'v> Walker<'v, '_> {
         let inside = Place {
             part: Part::Other,
             around: Some(number),
-            in_fn: place.in_fn || matches!(role, Role::Fn { .. }),
+            is_stateless: place.is_stateless || matches!(role, Role::Fn { .. }),
             ..place
         };
         let head = tree.head(place.node);
@@ -240,6 +240,12 @@ impl<'v> Walker<'v, '_> {
             Role::Fade { branches, .. } => children.len() - branches.len(),
             _ => 2,
         };
+        // The brackets of a `for-each` hold its key.
+        let of_the_brackets = tree.parent(place.node).map(|of| &scoped.roles[of]);
+        let key = match of_the_brackets {
+            Some(Role::ForEach { key, .. }) => *key,
+            _ => None,
+        };
         for (k, &node) in read.iter().enumerate() {
             let branch = match head {
                 Some("if" | "when") if k > 1 => Some(Branch::Argument(k)),
@@ -248,7 +254,11 @@ impl<'v> Walker<'v, '_> {
                 }
                 _ => None,
             };
-            let inside = Place { node, ..inside };
+            let inside = Place {
+                node,
+                is_stateless: inside.is_stateless || key == Some(node),
+                ..inside
+            };
             todo.push(match branch {
                 None => inside,
                 Some(branch) => Place {

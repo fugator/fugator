@@ -193,6 +193,8 @@ struct Walk<'t, 'a, 'r> {
     /// For a reader what it reads; none where that is its start value.
     read: BTreeMap<Key, Option<Column>>,
     acts: Vec<Act>,
+    /// How much is in the values of the effects, written out.
+    sent: usize,
     /// Whether it has computed an `(entered?)` or a function value.
     asked: bool,
     /// How many steps it has made, and how many elements of lists.
@@ -256,6 +258,7 @@ pub(crate) fn tick(
         generated: BTreeMap::new(),
         read: BTreeMap::new(),
         acts: Vec::new(),
+        sent: 0,
         asked: false,
         steps: 0,
         elements: 0,
@@ -553,7 +556,7 @@ impl<'t> Walk<'t, '_, '_> {
                 literal::literal(text, self.typed.floats[id], active)
             }
             Role::Operator(op) => self.compute_operator(at, *op, active)?,
-            Role::Name(used) => self.compute_name(at, *used, active),
+            Role::Name(used) => self.compute_name(at, *used, active)?,
             Role::Body { bound, body } => self.compute_body(instance, bound, body),
             Role::If {
                 condition,

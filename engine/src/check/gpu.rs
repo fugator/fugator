@@ -353,7 +353,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// call there that passes one on (GPU-63).
     fn state_there(&mut self, following: &OnceCell<Following<'t, 'a>>) {
         let scoped = self.scoped;
-        if !makes_a_seq(scoped) {
+        if !makes_a_seq(self.tree, scoped) {
             return;
         }
         for (id, role) in scoped.roles.iter().enumerate() {
