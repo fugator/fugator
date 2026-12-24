@@ -36,6 +36,6 @@ def protocol_of(tree):
     written = option(read_parts(tree, 1)[1], ':protocol')
     word = None if written is None else text_of(written)
     if word not in PROTOCOLS:
-        not_modelled('signatures', f':protocol {word} an {given_name(tree)}')
+        open_question('NR-220', f':protocol {word} an {given_name(tree)}')
     return PROTOCOLS[word]
 ```

@@ -9,9 +9,9 @@ implementation: "`protocol_of` in [[LIGHT-01]]"
 ---
 # LIGHT-03 Licht mit Art-Net
 
-> Art-Net gibt es mit `:protocol :art-net`.
+> Ein `DmxOut` mit `:protocol :art-net` sendet Art-Net.
 
-Johannes' Antwort vom 24.12.2026 ([[ADR-0152]]). So steht es schon im Korpus, in `28-ledraum`:
+Johannes' Antwort vom 24.12.2026 ([[ADR-0152]]). So steht es schon im Korpus, in `09-licht`, `28-ledraum` und `venue-tour`:
 
 ```pycon
 >>> band, = read('(DmxOut artnet :protocol :art-net :universe 4)')
@@ -20,18 +20,8 @@ Johannes' Antwort vom 24.12.2026 ([[ADR-0152]]). So steht es schon im Korpus, in
 ```
 
 ```fuga clean value=true effects=0.5->licht.front
-(DmxOut licht :universe 1 :protocol :art-net :in [(front Float :at 1)])
+(DmxOut licht :universe 1 :protocol :art-net :address "10.0.0.7" :in [(front Float :at 1)])
 (do (output licht.front 0.5) (ok? licht))
-```
-
-Was ein anderes Wort hinter `:protocol` heißt, sagt kein Satz. Der Prüfer liest es nicht, und womit der Host dann sendet, sagt das Modell nicht:
-
-```pycon
->>> licht, = read('(DmxOut licht :universe 1 :protocol :artnet :in [(front Float :at 1)])')
->>> protocol_of(licht)
-Traceback (most recent call last):
-    ...
-NotModelled: signatures: :protocol :artnet an licht
 ```
 
 ## Modell

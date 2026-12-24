@@ -10,7 +10,7 @@ implementation: "`protocol_of` in [[LIGHT-01]]"
 
 > `:protocol :sacn` ist dasselbe wie kein `:protocol`.
 
-Eine Auslegung: Die Karte zu [[ADR-0152]] nannte nur `:art-net`. Wer neben ein Gerät mit Art-Net eines mit sACN stellt, will es hinschreiben können, und geschrieben wird es klein, wie `:art-net` ([[LIGHT-03]]).
+Eine Auslegung: Die Karte zu [[ADR-0152]] nannte nur das Wort für Art-Net. Wer das eine hinschreiben kann ([[LIGHT-03]]), will auch das andere hinschreiben können, und klein geschrieben wie dort heißt es `:sacn`.
 
 ```pycon
 >>> licht, = read('(DmxOut licht :universe 1 :protocol :sacn :in [(front Float :at 1)])')
