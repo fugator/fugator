@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0058]]"
   - "[[ADR-0080]]"
-implementation: "E-EXAKT-01 prüft das Modell nicht; es hält an einer Island außer main an, die einen Wert auf der GPU oder readback erreicht (Kasten island-rasters in [[67-rasters]]); siehe [[GPU-64]]."
+implementation: "E-EXAKT-01 prüft das Modell nur am Zustand nativer Operatoren ([[GPU-65]]); sonst hält es an einer Island außer main an, die einen Wert auf der GPU oder readback erreicht (Kasten island-rasters in [[67-rasters]]); siehe [[GPU-64]]."
 ---
 # GPU-32 GPU-Zustand, GPU-Pool oder readback in einer :exact-Island
 

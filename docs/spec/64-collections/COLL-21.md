@@ -53,6 +53,45 @@ Kann der Pool auf der CPU oder auf der GPU liegen, hält das Modell an (Kasten `
     (+ x y)))
 ```
 
+Der Satz gilt auch, wo erst der Typ sagt, dass es eine Liste ist. Bringt ein Aufruf eines `fn` sie, ist das Argument der Fehler ([[TYPE-32]]); im `defop` nennt die Signatur sie, und der Fehler steht im Körper:
+
+```fuga finding=E-SAMMLUNG-05@3
+(let [f (fn [ys] (for-each [p (pool Int :capacity 1 :domain :cpu) y ys] p))]
+  (f
+    [1]))
+```
+
+```fuga finding=E-SAMMLUNG-05@2
+(defop f [(ys (List Int))] -> Int
+  (count (for-each [p (pool Int :capacity 1 :domain :cpu) y ys] p)))
+(f [1])
+```
+
+Ist der `for-each` auch ohne den Aufruf falsch, bleibt der Fehler an ihm:
+
+```fuga finding=E-SAMMLUNG-05@2
+(let [f (fn [ys]
+          (for-each [p (pool Int :capacity 1 :domain :cpu) l [1] y ys] p))]
+  (f
+    [1]))
+```
+
+Ebenso neben Events:
+
+```fuga finding=E-SAMMLUNG-05@4
+(Pen stift)
+(let [f (fn [ys] (for-each [e (port stift pen) y ys] y))]
+  (f
+    [1]))
+```
+
+Stehen neben Events ein Pool und eine Liste, ist es ein Fehler, nicht zwei:
+
+```fuga finding=E-SAMMLUNG-05@2
+(Pen stift)
+(for-each [e (port stift pen) p (pool Int :capacity 1 :domain :cpu) y [1]] y)
+```
+
 ## Modell
 
 ```python
@@ -61,8 +100,16 @@ def pool_beside(facts):
     for node in facts.notes.get('for-eachs', []):
         kinds = kinds_in(node, facts)
         with place(facts):
-            if len(kinds) > 1 and any(shows_events(c, facts) for name, c in each_parts(node)[0]):
-                yield Finding('E-SAMMLUNG-05', node.line, 'neben Events steht eine zweite Sammlung; ein for-each geht über Events allein')
-            elif len(kinds) > 1 and {'pool', 'gpu-pool'} & set(known(node, kinds, facts)) and any(k in ('list', 'seq') for k in kinds):
-                yield Finding('E-SAMMLUNG-05', node.line, 'neben einem Pool steht eine Liste oder Seq; :index oder (prev p.feld start) statt dessen')
+            events = [shows_events(c, facts) for name, c in each_parts(node)[0]] if len(kinds) > 1 else []
+            if any(events):
+                yield Finding('E-SAMMLUNG-05', line_beside(node, events, lambda beside: len(beside) > 1 and any(beside), facts),
+                              'neben Events steht eine zweite Sammlung; ein for-each geht über Events allein')
+                continue
+            line = len(kinds) > 1 and line_beside(node, known(node, kinds, facts), pool_and_list, facts)
+            if line:
+                yield Finding('E-SAMMLUNG-05', line, 'neben einem Pool steht eine Liste oder Seq; :index oder (prev p.feld start) statt dessen')
+
+
+def pool_and_list(kinds):
+    return {'pool', 'gpu-pool'} & {*kinds} and {'list', 'seq'} & {*kinds}
 ```
