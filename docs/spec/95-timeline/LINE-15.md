@@ -34,6 +34,15 @@ Karte 6: `intro` gilt, bis `loop` in 0:47 ganz da ist, und liegt so lange unter 
 [['intro'], ['intro', 'loop'], ['intro', 'loop'], ['loop'], ['loop'], []]
 ```
 
+Es zählt die Blende des nächsten und nicht die eines anderen. `a` gilt bis 0:12 und `b` bis 0:20:
+
+```pycon
+>>> text = '''(Timeline stueck (Track bild (Clip a 0:00) (Clip b 0:10 :fade-in 2.0) (Clip c 0:20)))'''
+>>> clips = pieces_in(track_of(read(text)[0], 'bild'), 'Clip')
+>>> [[source for n, source, t, shares in clips_at(clips, int(s * SECOND))] for s in (9.9, 11.9, 12, 19.9, 20)]
+[['a'], ['a', 'b'], ['b'], ['b'], ['c']]
+```
+
 Zwei, die einander nicht ablösen sollen, stehen in zwei Spuren oder mit `:until`:
 
 ```fuga clean value=[Ton[a@5.0|b@1.0]|Ton[b@3.0]]

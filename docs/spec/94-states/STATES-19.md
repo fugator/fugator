@@ -143,3 +143,26 @@ Galt nie ein Zustand, auf den das Muster passt, trifft die Zeile auch nach einem
          ((C) (back-to (D) :after 0.0333)) ((D) (to (D) :when true)))
   ((A) 1) ((B) 2) ((C) 3) ((D) 4))
 ```
+
+Zwei Zustände desselben Falls mit verschiedenem Payload sind zwei. Hier war `(Show (Malen))` der letzte, und zurück geht es zu `(Show (Intro))`, das drei Ticks gegolten hat; nach dem nächsten ist es wieder zu Ende:
+
+```fuga clean value=1,1,1,2,2,9,1,2
+(defenum Akt (Intro) (Malen))
+(defenum Z (Show Akt) (Pause))
+(defenum T (Halt) (Vorn))
+(OscIn pult :port 8000 :out [(op (Events T) :at "/op")])
+(match (states (Show (Intro)) :events (port pult op)
+         ((Show (Intro)) (to (Show (Malen)) :after 0.05))
+         ((Show _) (to (Pause) :on (Halt)))
+         ((Pause) (back-to (Show (Intro)) :on (Vorn))))
+  ((Show (Intro)) 1) ((Show (Malen)) 2) ((Pause) 9))
+;; @ 9 pult op (Halt)
+;; @ 11 pult op (Vorn)
+```
+
+Von zweien, auf die jedes Muster gleich passt, hält ein `states` nur den letzten. So wächst nicht, was es hält, auch wenn eine Show Monate läuft:
+
+```pycon
+>>> [alike(Case('Runde', (3,)), Case('Runde', (4,))), alike(Case('Show', (Case('Intro', ()),)), Case('Show', (Case('Malen', ()),)))]
+[True, False]
+```

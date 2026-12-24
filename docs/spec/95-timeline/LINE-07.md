@@ -27,6 +27,11 @@ Ihn legen die `Key` allein fest, wie der `:default` eines Controls den seinen ([
 (* 0.5 (track stueck.an (seconds 0.0)))
 ```
 
+```fuga finding=E-TYP-09@2
+(Timeline stueck (Track an (Key 0:00 (let [x 1] x))))
+(* 0.5 (track stueck.an (seconds 0.0)))
+```
+
 ```fuga clean value=0.25
 (Timeline stueck (Track an (Key 0:00 0) (Key 0:10 0.5)))
 (track stueck.an (seconds 5.0))
@@ -45,6 +50,13 @@ Eine Spur aus Funktionen kennt das Modell nicht, wie ein Control aus einer (Kast
 1
 ```
 
+Die Meldungen nennen die Spur:
+
+```pycon
+>>> [f.text for f in typing(gather(read('(Timeline stueck (Track an (Key 0:00 (None))) (Track aus (Key 0:00 1.0) (Key 0:10 true)))'))).found.values()]
+['die Spur an hat keinen ganzen Typ', 'die Werte der Spur aus: erwartet Float, ist Bool']
+```
+
 Was in einem Wert steht, prüft der Prüfer wie überall, auch wo niemand die Spur liest; eine Zeit steht dort nicht ([[READ-20]]):
 
 ```fuga finding=E-BLATT-01@1,E-TYP-09@2
@@ -58,7 +70,7 @@ Was in einem Wert steht, prüft der Prüfer wie überall, auch wo niemand die Sp
 ```python
 def track_type(part, t):
     """The type of the values of a Track, which nothing that reads it changes (SRC-25)."""
-    types, keys = t.facts.notes.setdefault('track-types', {}), pieces_in(part.items[2:], 'Key')
+    types, keys = t.facts.notes.setdefault('track-types', {}), pieces_in(part, 'Key')
     if part.path not in types:
         types[part.path] = ANY                            # while it is read: a value that reads its own Track is E-FREI-01 (LINE-37)
         typ = t.var(part.line) if keys else ANY
@@ -74,5 +86,5 @@ def track_type(part, t):
     return types[part.path]
 
 
-DEFINE.append(lambda t: [track_type(part, t) for tree in t.facts.notes.get('timelines', []) for part in parts_of(tree, 'Track')])
+DEFINE.append(lambda t: [track_type(part, t) for tree in t.facts.notes.get('timelines', []) for part in named_parts(tree, 'Track')])
 ```

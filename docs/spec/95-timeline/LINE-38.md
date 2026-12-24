@@ -23,6 +23,13 @@ Aus dem Bau des Pakets ([[ADR-0145]], Nachtrag 3). Er zieht die Grenze zwischen 
   1)
 ```
 
+Auch eine `Timeline` ohne Teile ist eine, und ohne Stelle ebenso:
+
+```fuga finding=E-TIMELINE-02@2 size=1x1
+(Timeline uhr)
+(texture uhr)
+```
+
 Ein gebundener Name an `texture` meint weiter seinen Wert ([[87-files]]); daran hält das Modell an, wie bei jedem, der kein Bild einer Datei ist:
 
 ```fuga clean open=library

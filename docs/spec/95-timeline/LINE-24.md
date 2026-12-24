@@ -49,3 +49,23 @@ Mit einem Sprung und Go in demselben Tick geht er am Ende weiter, und an zwei Kr
    (tick (playhead zwei))
    (tick (playhead zwei :leave (= n 3)))])
 ```
+
+Kommt Go nur im ersten Kreis, hält ihn der zweite fest:
+
+```fuga clean value=0,1,2,3,4,5,3,4
+(defop tick [(k Duration)] -> Int (round-int (* 60.0 (seconds k))))
+(Timeline zwei (Loop 0:00 0:00.05) (Loop 0:00.05 0:00.1))
+(let [n (+ (prev n -1) 1)] (tick (playhead zwei :leave (= n 1))))
+```
+
+Kommt ein Kreis im laufenden Programm um den Kopf herum dazu, beginnt er dort neu, und ein Go von vorher zählt nicht:
+
+```fuga clean value=0,1,2,3,4,5,0,1
+(defop tick [(k Duration)] -> Int (round-int (* 60.0 (seconds k))))
+(Timeline stueck)
+(let [n (+ (prev n -1) 1)] (tick (playhead stueck :leave (= n 2))))
+;; === swap 3
+(defop tick [(k Duration)] -> Int (round-int (* 60.0 (seconds k))))
+(Timeline stueck (Loop 0:00 0:00.1))
+(let [n (+ (prev n -1) 1)] (tick (playhead stueck :leave (= n 2))))
+```

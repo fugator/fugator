@@ -77,6 +77,24 @@ Kann der Name aus einem Modul kommen, das nicht im Programm steht, meldet ihn de
 (playhead stueck)
 ```
 
+Ebenso, wo der Name schon `E-NAME-07` ist, weil ihn das Modul so nicht sieht:
+
+```fuga finding=E-NAME-07@4,E-NAME-07@5
+(use core :as c)
+(use media)
+(Timeline stueck (Track wind (Key 0:00 0.0)))
+(let [a (track c/stueck.wind (seconds 0.0))
+      b (playhead c/stueck)]
+  1)
+```
+
+Nennt eine Form keinen Teil, ist das der einzige Fehler an ihr ([[TYPE-25]]):
+
+```fuga finding=E-TIMELINE-02@2
+(Timeline stueck (Track wind (Key 0:00 0.0)))
+(let [x (None) a (track stueck.wnd x)] 1)
+```
+
 ## Modell
 
 ```python
@@ -88,17 +106,17 @@ def readable(head, facts):
         if head == 'playhead':
             out.append(name)
         elif head == 'passed?':
-            out += [f'{name}.{text_of(p.items[1])}' for p in parts_of(tree, 'Marker') if len(p.items) > 1]
+            out += [f'{name}.{text_of(p.items[1])}' for p in named_parts(tree, 'Marker')]
         else:
-            out += [f'{name}.{text_of(p.items[1])}' for p in parts_of(tree, 'Track') if len(p.items) > 1 and reads_it(head, p.items[2:], facts)]
+            out += [f'{name}.{text_of(p.items[1])}' for p in named_parts(tree, 'Track') if reads_it(head, p, facts)]
     return out
 
 
-def reads_it(head, entries, facts):
-    """Can this form read a track of these entries? What is not written as it must be, its own rule reports."""
-    if any(is_form(e, 'Key' if READS_TRACK[head] == 'Clip' else 'Clip') for e in entries):
+def reads_it(head, track, facts):
+    """Can this form read this Track? What is not written as it must be, its own rule reports."""
+    if any(is_form(e, 'Key' if READS_TRACK[head] == 'Clip' else 'Clip') for e in track.items[2:]):
         return False
-    kinds = [kind_of(clip.args[0].text, facts) for clip in pieces_in(entries, 'Clip')]
+    kinds = [kind_of(clip.args[0].text, facts) for clip in pieces_in(track, 'Clip')]
     return head == 'track' or all(kind in GIVES[head] for kind in kinds if kind in CLIPS)
 
 
@@ -109,9 +127,9 @@ def named_part(node, facts):
 @rule('LINE-28')
 def no_part_to_read(facts):
     for node in facts.notes.get('timeline-reads', []):
-        head, name = node.items[0].text, named_in(node)[0]
-        if not named_part(node, facts) and not from_outside(node, name, facts):
-            there, said = ', '.join(readable(head, facts)), text_of(node.items[1]) if len(node.items) > 1 else 'nichts'
+        head, said = node.items[0].text, text_of(node.items[1]) if len(node.items) > 1 else 'nichts'
+        if not named_part(node, facts) and not from_outside(node, said, facts):
+            there = ', '.join(readable(head, facts))
             yield Finding('E-TIMELINE-02', node.line, f'{said} ist kein Teil, den {head} lesen kann' + (f'; das geht mit {there}' if there else ''))
 
 

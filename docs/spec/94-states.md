@@ -235,7 +235,7 @@ class Tick:
             now = self.goes_on(Holds(was.state, was.time + self.dt, was.waiting + new, was.past))
         else:                                             # the first tick: the events in it are used up (STATES-05)
             now = Holds(self.compute(self.start, self.env, run), 0)
-            self.ask(now, True)
+            self.ask(now)
         run.fresh[cell] = replace(now, past=((now.state, now.time), *[p for p in now.past if not alike(p[0], now.state)]))
         run.effects[effects:] = [effect for place, said in sorted(self.said, key=lambda s: s[0]) for effect in said]
         return now.state
@@ -248,7 +248,7 @@ class Tick:
 
     def goes_on(self, holds):
         """What the states holds after this tick, from what it would hold if no line were true."""
-        asked = self.ask(holds, True)                     # STATES-30
+        asked = self.ask(holds)                     # STATES-30
         for k, event in enumerate(holds.waiting):
             to = self.by_event(event, holds)
             if to is not None:
@@ -289,7 +289,7 @@ class Tick:
         self.ask(to, line.head == 'back-to')
         return to
 
-    def ask(self, holds, goes_on):
+    def ask(self, holds, goes_on=True):
         """What stands behind the lines without :on of each group that fits this state, computed once in a tick; the
         state in it goes on or begins anew (STATES-18)."""
         out = []

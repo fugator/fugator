@@ -36,7 +36,7 @@ Ein Wert, der keine liest, darf einen Operator rufen:
 def key_that_reads_a_track(facts):
     places = [n.path for n in facts.notes.get('timeline-reads', []) if n.items[0].text == 'track']
     for tree in facts.notes.get('timelines', []) if places else []:
-        for key in [key for part in parts_of(tree, 'Track') for key in pieces_in(part.items[2:], 'Key')]:
+        for key in [key for track in named_parts(tree, 'Track') for key in pieces_in(track, 'Key')]:
             if found_in(key.args[1], places, facts):
                 yield Finding('E-FREI-01', key.node.line, f'der Wert {text_of(key.args[1])} liest eine Timeline')
 ```

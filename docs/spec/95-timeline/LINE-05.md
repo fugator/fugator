@@ -29,6 +29,18 @@ Mit einem einzigen gilt er immer ([[LINE-11]]):
 (track stueck.wind (seconds 3.0))
 ```
 
+Eine Spur ohne Einträge ist auch keine, doch wer sie liest, macht damit keinen zweiten Fehler:
+
+```fuga finding=E-TIMELINE-01@1
+(Timeline stueck (Track leer))
+(track stueck.leer (seconds 0.0))
+```
+
+```pycon
+>>> said_of(gather(read('(Timeline stueck (Track leer))')), 'LINE-05')[0].text
+'die Spur leer besteht nicht aus Keys oder aus Clips'
+```
+
 ## Modell
 
 ```python

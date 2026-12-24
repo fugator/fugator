@@ -35,7 +35,7 @@ Null Sekunden sind erlaubt und keine Blende ([[LINE-19]]):
 ```python
 def fades_below_zero(clips):
     return [('LINE-39', c.node.line, f'{word} {c.options[word].text}: eine Blende dauert null Sekunden oder länger') for c in clips
-            for word in (':fade-in', ':fade-out') if (c.time(word) or 0) < 0]
+            for word in (':fade-in', ':fade-out') if c.time(word) is not None and c.time(word) < 0]
 
 
 @rule('LINE-39')

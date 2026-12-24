@@ -28,6 +28,13 @@ Aus T5 des Pakets ([[ADR-0145]], P15). Ein Film ohne Zeit läuft mit der Show ([
 (track stueck.wind (playhead stueck))
 ```
 
+Die Meldung sagt, wie es heißen muss:
+
+```pycon
+>>> [f.text for f in without_a_place(gather(read('(Timeline stueck (Track a (Key 0:00 0.0)))\n(track stueck.a)')))]
+['(track stueck.a) nennt keine Stelle; (track stueck.a k)']
+```
+
 ## Modell
 
 ```python

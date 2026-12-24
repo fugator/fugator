@@ -64,7 +64,7 @@ CLIPS = ('Image', 'Video', 'Sound')
 @rule('LINE-30')
 def no_source_of_a_clip(facts):
     for tree in facts.notes.get('timelines', []):
-        for clip in [c for part in parts_of(tree, 'Track') for c in pieces_in(part.items[2:], 'Clip')]:
+        for clip in [c for track in named_parts(tree, 'Track') for c in pieces_in(track, 'Clip')]:
             name = clip.args[0].text
             known = declaration_of(name, facts) is None or of_known_kind(name, facts)
             if kind_of(name, facts) not in CLIPS and known and not from_outside(clip.node, name, facts):

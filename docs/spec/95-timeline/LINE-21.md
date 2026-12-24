@@ -24,6 +24,13 @@ T15 des Pakets ([[ADR-0145]], Karte 4: „A: Das Programm“). In den Ticks 2 bi
 (tick (playhead stueck))
 ```
 
+Steht er, dann genau:
+
+```fuga clean value=true,true,true
+(Timeline stueck)
+(= (playhead stueck :run false) (seconds 0.0))
+```
+
 Im ersten Tick steht er auf 0, auch wenn er nicht läuft oder schon wieder laufen soll. Er ist Zustand seines Kontexts und macht mit ihm Pause ([[PREV-03]]), beginnt mit `reset-when` von vorn (Z3) und läuft in einem `every-when` mit dessen `tick-dt`:
 
 ```fuga clean value=0,1,-1,-1,2
@@ -65,11 +72,15 @@ Zwei Köpfe auf einer `Timeline` sind zwei (Z8), und als Zustand steht er nicht 
 ```python
 def moved(before, dt, loops, leave):
     """What a playhead holds after a tick in which it goes on by dt."""
-    loop = around(before.at, loops)
-    now, leaves = before.at + dt, before.leaves or leave    # LINE-24
-    if loop is not None and now >= loop[1] and not leaves:
+    loop, now = around(before.at, loops), before.at + dt
+    if loop is not None and now >= loop[1] and not (before.leaves or leave):    # LINE-24
         return Head(loop[0] + now - loop[1], False)       # LINE-23
-    return Head(now, leaves if loop is not None and around(now, loops) == loop else leave)
+    return head_at(now, loops, leave or before.leaves and around(now, loops) == loop)
+
+
+def head_at(place, loops, leaves):
+    """The head at this place; where it lies in no Loop there is nothing yet that :leave could lead out of."""
+    return Head(place, leaves and around(place, loops) is not None)
 
 
 def around(place, loops):

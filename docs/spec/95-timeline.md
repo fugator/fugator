@@ -59,7 +59,7 @@ class Piece:
 def piece(node):
     """The Piece of a form with one of these heads; None where it is written otherwise (LINE-29)."""
     places, options = SHAPES[node.items[0].text]
-    args, rest = node.items[1:1 + len(places)], node.items[1 + len(places):]
+    args, rest = node.items[1:][:len(places)], node.items[1:][len(places):]
     behind = {w.text: v for w, v in zip(rest[::2], rest[1::2]) if is_keyword(w) and w.text in options}
     if len(args) < len(places) or 2 * len(behind) != len(rest):
         return None
@@ -72,29 +72,29 @@ def at(p):
     return time_on(p.args[0] if p.node.items[0].text == 'Key' else p.args[1])
 
 
-def parts_of(tree, head):
-    """The parts of a Timeline with this head, as they stand."""
-    return [p for p in tree.items[2:] if is_form(p, head)]
+def named_parts(tree, head):
+    """The parts of a Timeline with this head, as they stand; a head alone is none (LINE-29)."""
+    return [p for p in tree.items[2:] if is_form(p, head) and len(p.items) > 1]
 
 
 def track_of(tree, name):
-    """The entries of the first Track of this name, as they stand; None where there is none."""
-    return next((p.items[2:] for p in parts_of(tree, 'Track') if len(p.items) > 1 and text_of(p.items[1]) == name), None)
+    """The first Track of this name; the forms that read one know that it is there (LINE-28)."""
+    return next(p for p in named_parts(tree, 'Track') if text_of(p.items[1]) == name)
 
 
-def pieces_in(entries, head):
-    """The Keys or the Clips of a track; an entry that is neither or is written otherwise is left out."""
-    return [p for p in (piece(e) for e in entries if is_form(e, head)) if p is not None]
+def pieces_in(track, head):
+    """The Keys or the Clips of a Track; an entry that is neither or is written otherwise is left out."""
+    return [p for p in (piece(e) for e in track.items[2:] if is_form(e, head)) if p is not None]
 
 
 def loops_of(tree):
     """(beginning, end) of each Loop."""
-    return [(time_on(p.args[0]), time_on(p.args[1])) for p in map(piece, parts_of(tree, 'Loop'))]
+    return [(time_on(p.args[0]), time_on(p.args[1])) for p in map(piece, named_parts(tree, 'Loop'))]
 
 
 def marker_of(tree, name):
     """The time of the Marker of this name; None where there is none."""
-    return next((at(p) for p in map(piece, parts_of(tree, 'Marker')) if p is not None and p.args[0].text == name), None)
+    return next((at(p) for p in map(piece, named_parts(tree, 'Marker')) if p is not None and p.args[0].text == name), None)
 
 
 @scanner('Timeline')
@@ -103,8 +103,8 @@ def scan_timeline(node, scope, owner, facts):
         leave_open(facts, 'library', f'Timeline in Zeile {node.line}')
         return
     facts.note('timelines', node)
-    for part in parts_of(node, 'Track'):
-        for key in pieces_in(part.items[2:], 'Key'):
+    for track in named_parts(node, 'Track'):
+        for key in pieces_in(track, 'Key'):
             scan(key.args[1], scope, owner, facts)
 
 
@@ -134,9 +134,9 @@ def timeline_faults(tree):
         else:
             for e in entries:
                 out += piece_faults(e, *kinds)
-            out += order_faults(pieces_in(entries, *kinds))
-            out += endless(pieces_in(entries, 'Clip')) + fades_below_zero(pieces_in(entries, 'Clip'))
-    return out + loop_faults([p for p in map(piece, parts_of(tree, 'Loop')) if p is not None])
+            out += order_faults(pieces_in(part, *kinds))
+            out += endless(pieces_in(part, 'Clip')) + fades_below_zero(pieces_in(part, 'Clip'))
+    return out + loop_faults([p for p in map(piece, named_parts(tree, 'Loop')) if p is not None])
 
 
 def piece_faults(node, head):
@@ -194,7 +194,7 @@ def named_in(node):
 def track_named(node, facts):
     """The Track a form reads; only where named_part says that there is one (LINE-28)."""
     name, part = named_in(node)
-    return next(p for p in parts_of(timeline_named(name, facts.top), 'Track') if len(p.items) > 1 and text_of(p.items[1]) == part)
+    return track_of(timeline_named(name, facts.top), part)
 
 
 def timeline_named(name, trees):
@@ -212,7 +212,7 @@ def or_a_source(before):
     """The scanner of texture or audio: of a Timeline, else as before."""
     def scan_either(node, scope, owner, facts):
         name, part = named_in(node)
-        if not (part or timeline_named(name, facts.top)) or resolve(Atom(name, node.line, node.path + (1,)), scope, owner).binding is not None:
+        if not (part or timeline_named(name, facts.top)) or resolve(Atom(name, node.line, node.items[1].path), scope, owner).binding is not None:
             return before(node, scope, owner, facts)
         facts.note('timeline-files', node)
         scan_timeline_read(node, scope, owner, facts)
@@ -378,9 +378,9 @@ def eval_playhead(node, env, run):
     loops = loops_of(timeline_read(node, run))
     leave, to = behind.get(':leave', False), behind.get(':to', Case('None', ()))
     if to.name == 'Some':
-        now = Head(to.payload[0].units, leave)            # LINE-22
+        now = head_at(to.payload[0].units, loops, leave)  # LINE-22
     elif (node.path, HEAD) not in run.cells:
-        now = Head(0, leave)
+        now = head_at(0, loops, leave)
     else:
         now = moved(run.cells[(node.path, HEAD)], tick_dt(node.path, run) if behind.get(':run', True) else 0, loops, leave)
     run.fresh[(node.path, HEAD)] = now

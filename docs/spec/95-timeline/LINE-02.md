@@ -39,13 +39,20 @@ In zwei Timelines darf derselbe Name stehen, und eine Spur darf heißen wie ihre
 (let [k (seconds 0.0)] (+ (track a.a k) (track b.film k)))
 ```
 
+Die Meldung nennt beide:
+
+```pycon
+>>> [f.text for f in two_parts_of_one_name(gather(read('(Timeline stueck (Track a (Key 0:00 0.0)) (Marker a 0:01))')))]
+['stueck hat schon einen Teil a']
+```
+
 ## Modell
 
 ```python
 @rule('LINE-02')
 def two_parts_of_one_name(facts):
     for tree in facts.notes.get('timelines', []):
-        named = [p for p in tree.items[2:] if (is_form(p, 'Track') or is_form(p, 'Marker')) and len(p.items) > 1]
+        named = sorted(named_parts(tree, 'Track') + named_parts(tree, 'Marker'), key=lambda p: p.path)
         for k, p in enumerate(named):
             if any(text_of(q.items[1]) == text_of(p.items[1]) for q in named[:k]):
                 yield Finding('E-NAME-02', p.line, f'{text_of(tree.items[1])} hat schon einen Teil {text_of(p.items[1])}')

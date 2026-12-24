@@ -37,7 +37,7 @@ Ein eigener Operator, der nichts liest, darf es sein:
 def key_not_free(facts):
     places = environment_places(facts) if facts.notes.get('timelines') else []
     for tree in facts.notes.get('timelines', []):
-        for key in [key for part in parts_of(tree, 'Track') for key in pieces_in(part.items[2:], 'Key')]:
+        for key in [key for track in named_parts(tree, 'Track') for key in pieces_in(track, 'Key')]:
             if found_in(key.args[1], places, facts):
                 yield Finding('E-FREI-01', key.node.line, f'der Wert {text_of(key.args[1])} ist nicht umgebungsfrei')
 ```
