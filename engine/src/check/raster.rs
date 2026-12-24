@@ -2,7 +2,7 @@
 //! its texels, not its size (RASTER-82, RASTER-92), a size and the place of a texel the dimensions of the
 //! raster (RASTER-86).
 
-use super::types::{ANY, FLOAT, INT, Left, Name, Shape, Type};
+use super::types::{ANY, FLOAT, INT, Left, Name, Shape, Type, UNIT};
 use super::waiting::Later;
 use super::{BOOL, Checker, MISFIT, Step};
 use crate::library::Vector;
@@ -31,6 +31,8 @@ pub(super) enum ByRaster {
     Place,
     /// Of a size a new raster with such texels.
     New(Type),
+    /// Of a size nothing more than that it is one.
+    IsASize,
     /// Of a raster its size.
     Size,
     /// Of a raster where a `texel` or a `sample` reads it.
@@ -62,7 +64,7 @@ impl Checker<'_, '_> {
     }
 
     /// What this says for the type of the item, once that is known.
-    fn by_raster(&mut self, what: ByRaster, item: usize, node: usize) -> Type {
+    pub(super) fn by_raster(&mut self, what: ByRaster, item: usize, node: usize) -> Type {
         let out = self.types.left(self.line(node), Left::Waits);
         self.soon(Later::ByRaster {
             what,
@@ -84,7 +86,7 @@ impl Checker<'_, '_> {
         node: usize,
         out: Type,
     ) {
-        let is_a_size = matches!(what, ByRaster::Place | ByRaster::New(_));
+        let is_a_size = matches!(what, ByRaster::Place | ByRaster::New(_) | ByRaster::IsASize);
         let over = match self.types.name(got) {
             Some(Name::Size(over)) if is_a_size => over,
             Some(Name::Raster(over)) if !is_a_size && over.has_sides() => over,
@@ -92,7 +94,7 @@ impl Checker<'_, '_> {
                 if !self.types.is_any(got) {
                     let code = self.mismatch(out, got, MISFIT);
                     let (line, _) = self.blamed(item, MISFIT);
-                    self.report(code, line);
+                    self.unfit(got, code, line);
                 }
                 return self.give_up(&[out]);
             }
@@ -100,6 +102,7 @@ impl Checker<'_, '_> {
         let of = match what {
             ByRaster::Place => self.types.atom(Name::Place(over)),
             ByRaster::New(texel) => self.types.raster(over, texel),
+            ByRaster::IsASize => UNIT,
             ByRaster::Size => self.types.atom(Name::Size(over)),
             ByRaster::ReadAt { of_int } => self.types.atom(vector_in(over, of_int)),
         };

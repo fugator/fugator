@@ -155,8 +155,10 @@ impl Within {
 
 /// Whether a form with this head goes over a collection, the texels of a raster or a text.
 pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
-    head == "generate"
-        || is_of_collections(head)
+    matches!(
+        head,
+        "generate" | "curve" | "fit-curve" | "mesh" | "draw" | "draw-strokes"
+    ) || is_of_collections(head)
         || goes_over_a_text(head)
         || Stateful::of(head).is_some_and(Stateful::is_over_a_collection)
 }

@@ -132,7 +132,9 @@ impl Declared {
         match self {
             Declared::Variable(of) if is_behind => found.push(*of),
             Declared::Raster(_, of) => of.variables_of_texels(true, found),
-            Declared::List(of) | Declared::Events(of) => of.variables_of_texels(is_behind, found),
+            Declared::List(of) | Declared::Events(of) | Declared::Geometry(_, of) => {
+                of.variables_of_texels(is_behind, found);
+            }
             Declared::Function(parts) => {
                 for part in parts.0.iter().chain([&parts.1]) {
                     part.variables_of_texels(is_behind, found);

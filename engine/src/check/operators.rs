@@ -79,7 +79,9 @@ impl Checker<'_, '_> {
             }
             Op::Library(Head::FloorInt | Head::CeilInt | Head::RoundInt | Head::Int) => INT,
             Op::Library(Head::Float | Head::Length | Head::Distance) => FLOAT,
-            Op::Library(Head::Rgb | Head::Rgba) => self.types.atom(Name::Vector(Vector::COLOR)),
+            Op::Library(Head::Rgb | Head::Rgba | Head::Over) => {
+                self.types.atom(Name::Vector(Vector::COLOR))
+            }
             Op::Library(Head::Cross) => self.types.atom(Name::Vector(Vector::VEC3)),
             _ => ANY,
         }
@@ -451,11 +453,12 @@ impl Checker<'_, '_> {
     /// A call of a name of the library that takes so many arguments.
     fn of_the_library(&mut self, id: usize, head: Head, args: Vec<(Type, usize)>) -> Type {
         let op = Op::Library(head);
-        // Of these each argument has one type, whatever stands beside it (LIB-05, LIB-41, POSE-01).
+        // Of these each argument has one type, whatever stands beside it (LIB-05, LIB-41, POSE-01, DRAW-05).
         let of_each = match head {
             Head::And | Head::Or => Some(BOOL),
             Head::Rgb | Head::Rgba => Some(FLOAT),
             Head::Cross => Some(self.types.atom(Name::Vector(Vector::VEC3))),
+            Head::Over => Some(self.types.atom(Name::Vector(Vector::COLOR))),
             _ => None,
         };
         if let Some(want) = of_each {

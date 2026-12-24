@@ -39,7 +39,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// What does not stand in a GPU body: by its form alone ([`Checker::forms_there`]), a field of no fixed size
-    /// (GPU-28), a list whose length is not fixed (GPU-41), state per element of a `Seq` (GPU-63), a `String`
+    /// (GPU-28), a curve or a mesh (GPU-24), a list whose length is not fixed (GPU-41), state per element of a `Seq` (GPU-63), a `String`
     /// (GPU-41), an `Id` (ID-08) and what makes a raster (GPU-83).
     fn in_gpu_bodies(&mut self, following: &OnceCell<Following<'t, 'a>>) {
         let scoped = self.scoped;
@@ -60,6 +60,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let typed = (0..inside.len()).filter(|&id| inside[id] && self.of[id].is_some());
         let typed: Vec<usize> = typed.collect();
         self.fields_there(&typed);
+        self.geometry_there(&typed);
         self.lists_there(&typed, following);
         self.state_there(following);
         self.values_there("E-GPU-04", STRING, &typed);
@@ -250,13 +251,25 @@ impl<'t, 'a> Checker<'t, 'a> {
             let is_a_list = self.types.name(of) == Some(Name::List);
             let is_one = |checker: &Checker<'_, '_>, of: Type| {
                 let name = checker.types.name(of);
-                matches!(name, Some(Name::List | Name::Pool | Name::Events))
+                matches!(
+                    name,
+                    Some(Name::List | Name::Pool | Name::Events | Name::Geometry(_))
+                )
             };
             if self.holds(of, true, is_one) && !(is_a_list && bounded.contains(&id)) {
                 found.push(id);
             }
         }
         self.found_at("E-GPU-03", &found);
+    }
+
+    /// E-GPU-03 where a body reads a curve or a mesh by a name that is bound outside of it (GPU-24).
+    fn geometry_there(&mut self, typed: &[usize]) {
+        let is_one = |&&id: &&usize| {
+            matches!(self.types.name(self.typ(id)), Some(Name::Geometry(_))) && !self.is_a_path(id)
+        };
+        let names: Vec<usize> = typed.iter().filter(is_one).copied().collect();
+        self.found_in("E-GPU-03", self.lines_of_what_is_captured(&names));
     }
 
     /// E-GPU-04 where a list whose length is not fixed comes into a GPU body or arises there, once: not at what gives

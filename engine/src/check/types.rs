@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::library::Vector;
-use crate::scope::{Declared, Dimensions};
+use crate::scope::{Declared, Dimensions, Geometry};
 
 /// A type: a variable, this one of [`Types::vars`], or this one of [`Types::cons`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -57,6 +57,14 @@ pub(super) enum Name {
     Size(Dimensions),
     Place(Dimensions),
     Raster(Dimensions),
+    /// What is made of vertices of a type (DRAW-01, DRAW-16).
+    Geometry(Geometry),
+    /// A camera (CAM-03), and the place of a stroke that `:fragment` gets (DRAW-65).
+    Camera,
+    StrokePoint,
+    /// A record of rasters, which has no name (DRAW-48): the names of its fields are these of
+    /// [`Types::layers`], and it is made of the type of each.
+    Layers(usize),
 }
 
 /// A type with a name.
@@ -214,6 +222,8 @@ pub(super) struct Types {
     vars: Vec<Variable>,
     /// The number of each type without arguments.
     atoms: HashMap<Name, u32>,
+    /// The names of the fields that a record of rasters has.
+    layers: Vec<Vec<String>>,
     places: Vec<Place>,
     trail: Vec<Step>,
     /// The number of the last time that a `(GpuValue T)` met a `T`, among those that no step took back
@@ -247,6 +257,7 @@ impl Types {
             args: Vec::new(),
             vars: Vec::new(),
             atoms: (0..).zip(FIRST).map(|(k, name)| (name, k)).collect(),
+            layers: Vec::new(),
             places: Vec::new(),
             trail: Vec::new(),
             met: 0,
@@ -361,6 +372,29 @@ impl Types {
 
     pub(super) fn list(&mut self, element: Type) -> Type {
         self.made(Name::List, &[element])
+    }
+
+    /// The type of a record of rasters with these fields, each with the type of its texels.
+    pub(super) fn record_of_rasters(&mut self, fields: &[(String, Type)]) -> Type {
+        let names: Vec<String> = fields.iter().map(|(name, _)| name.clone()).collect();
+        let known = self.layers.iter().position(|of| *of == names);
+        let number = known.unwrap_or(self.layers.len());
+        if known.is_none() {
+            self.layers.push(names);
+        }
+        let texels = fields.iter();
+        let rasters = texels.map(|&(_, texel)| self.raster(Dimensions::Two, texel));
+        let rasters: Vec<Type> = rasters.collect();
+        self.made(Name::Layers(number), &rasters)
+    }
+
+    /// The fields of a record of rasters, each with the type of its raster.
+    pub(super) fn layers(&self, t: Type) -> Option<impl Iterator<Item = (&str, Type)>> {
+        let Some(Name::Layers(number)) = self.name(t) else {
+            return None;
+        };
+        let names = self.layers[number].iter().map(String::as_str);
+        Some(names.zip(self.args(t).iter().copied()))
     }
 
     /// What a type stands for, as far as it is known.
@@ -696,6 +730,8 @@ impl Types {
             Name::Rigid(of) => Declared::Variable(of),
             Name::List => Declared::List(Rc::new(part(0)?)),
             Name::Raster(of) => Declared::Raster(of, Rc::new(part(0)?)),
+            Name::Geometry(of) => Declared::Geometry(of, Rc::new(part(0)?)),
+            Name::Camera => Declared::Camera,
             Name::Function => {
                 let last = self.args(t).len() - 1;
                 let params: Option<Vec<Declared>> = (0..last).map(part).collect();

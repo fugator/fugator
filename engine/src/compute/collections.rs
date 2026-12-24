@@ -156,7 +156,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// Whether these are events: where a list or a pool must stand, the model does not say what they are.
-    fn no_events(&self, at: Key) -> Result<(), &'static str> {
+    pub(super) fn no_events(&self, at: Key) -> Result<(), &'static str> {
         match &self.computed(at).data {
             Data::Events(_) => Err(SIGNATURES),
             _ => Ok(()),

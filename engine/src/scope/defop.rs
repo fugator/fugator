@@ -11,7 +11,7 @@ use std::rc::Rc;
 use super::definitions::Meaning;
 use super::interface::Variable;
 use super::texel::Dimensions;
-use super::{Context, Frame, Hole, LETTERS, Role, Step, Walk};
+use super::{Context, Frame, Geometry, Hole, LETTERS, Role, Step, Walk};
 use crate::check::LARGE_TYPES;
 use crate::leaf::{self, Initial, Kind};
 use crate::library::Vector;
@@ -44,6 +44,9 @@ pub(crate) enum Declared {
     Events(Rc<Declared>),
     /// `(GpuValue A)`, `(Texture A)` or `(Volume A)`: the type of the texels (RASTER-82).
     Raster(Dimensions, Rc<Declared>),
+    /// `(Curve A)` or `(Mesh A)`: the type of the vertices (DRAW-01, DRAW-16).
+    Geometry(Geometry, Rc<Declared>),
+    Camera,
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
     Function(Rc<(Vec<Declared>, Declared)>),
     /// A record or an enum: this one of [`super::Scoped::types`].
@@ -77,6 +80,7 @@ impl Declared {
         Some(match name {
             "ShowTime" => Declared::ShowTime,
             "Duration" => Declared::Duration,
+            "Camera" => Declared::Camera,
             _ => Declared::Vector(Vector::named(name)?),
         })
     }
@@ -85,9 +89,10 @@ impl Declared {
     pub(crate) fn holds_a_function(&self) -> bool {
         match self {
             Declared::Function(_) => true,
-            Declared::List(of) | Declared::Events(of) | Declared::Raster(_, of) => {
-                of.holds_a_function()
-            }
+            Declared::List(of)
+            | Declared::Events(of)
+            | Declared::Raster(_, of)
+            | Declared::Geometry(_, of) => of.holds_a_function(),
             _ => false,
         }
     }
@@ -101,8 +106,6 @@ const DEFAULTS: &str = "default that is no literal";
 fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
     Some(match (name, count) {
         ("Option", 1) | ("Anim", _) | ("Pair" | "Map", 2) => part::LIBRARY,
-        ("Camera", 0) => part::of_head("camera"),
-        ("Curve" | "Mesh", _) => part::of_head("draw"),
         ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
         ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage" | "Audio", 0) => part::DEVICES,
         ("WallTime" | "Date" | "TimeOfDay" | "Weekday", 0) => part::CALENDAR,
@@ -124,6 +127,10 @@ pub(super) struct Reading<'a> {
     lacks: Option<&'static str>,
     /// What each raster is written to be one of, with the node of its type.
     texels: Vec<(Declared, usize)>,
+    /// The same of the vertices of each curve and each mesh.
+    vertices: Vec<(Declared, usize)>,
+    /// The type of a curve or a mesh without that of its vertices.
+    bare: Vec<usize>,
 }
 
 impl<'a> Reading<'a> {
@@ -545,6 +552,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// The findings on the types of a definition (TYPE-09), and whether it names one that nobody knows.
     pub(super) fn read_types(&mut self, reading: &Reading<'a>) {
         self.out.texels.extend(reading.texels.iter().cloned());
+        self.out.vertices.extend(reading.vertices.iter().cloned());
+        for &node in &reading.bare {
+            self.of_a_type("E-ZEICHNEN-01", self.line(node)); // DRAW-02, DRAW-18
+        }
         for &node in &reading.wrong {
             self.of_a_type("E-TYP-03", self.line(node));
         }
@@ -595,6 +606,18 @@ impl<'t, 'a> Walk<'t, 'a> {
                 reading.texels.push((texel.clone(), node));
                 Declared::Raster(raster, Rc::new(texel))
             }
+            Some((head, args @ ([] | [_])))
+                if let Some(geometry) = Geometry::of(head)
+                    && !self.definitions.types.contains_key(head) =>
+            {
+                let Some(&of) = args.first() else {
+                    reading.bare.push(node);
+                    return Declared::Untyped;
+                };
+                let vertex = self.declared(of, depth + 1, reading);
+                reading.vertices.push((vertex.clone(), node));
+                Declared::Geometry(geometry, Rc::new(vertex))
+            }
             Some(("Fn", &[arguments, result])) if self.square(arguments).is_some() => {
                 let entries = self.square(arguments).expect("a vector").iter();
                 let arguments = entries.map(|&k| self.declared(k, depth + 1, reading));
@@ -643,6 +666,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(of) = Declared::of_the_library(name) {
             return of;
         }
+        if Geometry::of(name).is_some() {
+            reading.bare.push(node);
+            return Declared::Untyped;
+        }
         if let Some(part) = lacking_type(name, 0) {
             reading.lacks.get_or_insert(part);
         } else if initial == Initial::Capital && !["Op", "Seq"].contains(&name) {
@@ -661,7 +688,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         {
             return false;
         }
-        let of_one = ["Curve", "Mesh", "Anim"].contains(&head) && args == 0;
+        let of_one = head == "Anim" && args == 0;
         if let Some(part) = lacking_type(head, args)
             && (args > 0 || of_one)
         {

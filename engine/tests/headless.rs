@@ -28,7 +28,8 @@ const TEXTS: &[&str] = &[
     "(not 1)\n(not 2)",
     "(let [t (+ (prev t 0) 1)]\n  (reset-when (= t 6) (every 2 t)))",
     "(",
-    "(camera)",
+    "(Pen)",
+    "(defrecord V (pos Vec2) (color Color))\n(draw (mesh [(V :pos (vec2 -1.0 -1.0) :color (rgb 1.0 0.5 0.0)) (V :pos (vec2 1.0 -0.5) :color (rgb 0.0 0.5 1.0)) (V :pos (vec2 0.0 1.0) :color (rgba 0.0 1.0 0.0 0.5))]))",
     "(let [n (+ (prev n 0) 1)] (sqrt (- 2.0 (float n))))",
     "(let [n (+ (prev n 0) 1)] (/ 1.0 (- 3.0 (float n))))",
 ];

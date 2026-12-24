@@ -88,7 +88,8 @@ impl Walk<'_, '_, '_> {
 pub(super) const MOST_TEXELS: usize = 1 << 25;
 
 /// How many texels the rasters of a tick have at most together: rasters computed for the texels of
-/// others are held at once.
+/// others are held at once. One with more than the four numbers of a colour counts for as many as they
+/// fill.
 pub(super) const MOST_IN_A_TICK: usize = 1 << 27;
 
 /// How many texels are computed at once. What a delegate computes on the way to them is gone before
@@ -178,7 +179,6 @@ impl<'t> Walk<'t, '_, '_> {
         self.cells.lifted.insert(at);
         let mut generated = self.generated.remove(&at).unwrap_or_default();
         generated.rasters.resize(active.len(), None);
-        self.cells.lifted.insert(at);
         let of = Texelwise::Lifted { defop, args };
         let done = self.all_of(at, of, active, &mut generated)?;
         self.generated.insert(at, generated);
@@ -211,7 +211,8 @@ impl<'t> Walk<'t, '_, '_> {
         if let Some(mut current) = generated.current.take() {
             if current.lanes > 0 {
                 let part = self.compute_called(at, vec![true; current.lanes]).data;
-                self.leave(at);
+                self.elements -= self.leave(at);
+                self.more_texels(part.size(), current.lanes)?;
                 current.parts.push(part);
                 current.done += current.lanes;
             }
@@ -457,6 +458,21 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
+    /// The same, and what the raster holds beyond the four numbers of a colour is counted before it arises.
+    pub(super) fn counted_in_blocks(
+        &mut self,
+        of: &OfATexel,
+        size: Extent,
+    ) -> Result<InBlocks, &'static str> {
+        let counted = self.texels;
+        self.more_texels(of.value.size(), size.texels() as usize)?;
+        let given = self.texels_in_blocks(of, size, true);
+        if !matches!(given, InBlocks::Computed(_)) {
+            self.texels = counted;
+        }
+        Ok(given)
+    }
+
     /// Lets the blocks compute the raster that the walk is at. What they cannot do is no reason to stop:
     /// the walk goes on.
     fn in_blocks(
@@ -465,17 +481,17 @@ impl<'t> Walk<'t, '_, '_> {
         of: Texelwise<'_>,
         current: &mut Current,
         active: &[bool],
-    ) -> InBlocks {
+    ) -> Result<InBlocks, &'static str> {
         self.to_look_at.set(current.to_look_at);
         let kernel = self.kernel_in(at, of, active, (current.lane, current.size));
         current.to_look_at = self.to_look_at.get();
         match kernel {
-            Ok(Built::Kernel(kernel)) => self.texels_in_blocks(&kernel, current.size, true),
-            Ok(Built::Needs(tasks)) => InBlocks::Needs(tasks),
+            Ok(Built::Kernel(kernel)) => self.counted_in_blocks(&kernel, current.size),
+            Ok(Built::Needs(tasks)) => Ok(InBlocks::Needs(tasks)),
             Err(_) => {
                 let texels = current.size.texels();
                 self.without_a_kernel.insert(at.1, texels);
-                InBlocks::Never
+                Ok(InBlocks::Never)
             }
         }
     }
@@ -491,6 +507,16 @@ impl<'t> Walk<'t, '_, '_> {
             return Err(LARGE);
         }
         Ok(())
+    }
+
+    /// Counts what so many texels, each of so many plain values, hold beyond the four numbers of a colour.
+    pub(super) fn more_texels(&mut self, size: usize, texels: usize) -> Result<(), &'static str> {
+        let beyond = size.saturating_sub(2) / 4;
+        self.texels = self.texels.saturating_add(beyond.saturating_mul(texels));
+        match self.texels > MOST_IN_A_TICK {
+            true => Err(LARGE),
+            false => Ok(()),
+        }
     }
 
     /// Whether the rasters of all lanes have room beside those before them, asked before the first
@@ -520,7 +546,7 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Option<Current>, &'static str> {
         generated.outside.clear();
         if current.in_blocks {
-            match self.in_blocks(at, of, &mut current, around) {
+            match self.in_blocks(at, of, &mut current, around)? {
                 InBlocks::Computed(texels) => {
                     let raster = Raster::new(current.size, Rc::new(texels));
                     generated.rasters[current.lane] = Some(raster);
@@ -616,8 +642,13 @@ impl<'t> Walk<'t, '_, '_> {
         let mut rasters = vec![Raster::none(); active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
             self.count(sizes[lane])?;
-            let lanes = vec![lane; sizes[lane].texels() as usize];
-            let texels = self.computed((instance, value)).data.pick(&lanes);
+            let texels = sizes[lane].texels() as usize;
+            let size = self.computed((instance, value)).data.size();
+            self.more_texels(size, texels)?;
+            let texels = self
+                .computed((instance, value))
+                .data
+                .pick(&vec![lane; texels]);
             rasters[lane] = Raster::held(sizes[lane], texels).ok_or(NON_FINITE)?;
         }
         Ok(Column::new(Data::Raster(rasters), active))

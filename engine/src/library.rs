@@ -7,7 +7,7 @@
 use std::rc::Rc;
 
 use crate::Value;
-use crate::column::Names;
+use crate::column::{Names, Of};
 
 /// The type of a vector: `Vec2`, `Vec3`, `IVec2` or `IVec3` (LIB-30); or `Color`, which computes like a
 /// vector of its four channels (LIB-43).
@@ -92,7 +92,7 @@ impl Vector {
         Rc::new(Names {
             name: self.name().to_string(),
             parts: self.fields().iter().map(ToString::to_string).collect(),
-            of_a_vector: true,
+            of: Of::Vector,
         })
     }
 }
@@ -156,6 +156,8 @@ pub enum Head {
     Rgb,
     /// `rgba`
     Rgba,
+    /// `over`
+    Over,
     /// `ease-in`
     EaseIn,
     /// `ease-out`
@@ -196,6 +198,7 @@ impl Head {
             "normalize" => Head::Normalize,
             "rgb" => Head::Rgb,
             "rgba" => Head::Rgba,
+            "over" => Head::Over,
             "ease-in" => Head::EaseIn,
             "ease-out" => Head::EaseOut,
             "ease-in-out" => Head::EaseInOut,
@@ -203,14 +206,14 @@ impl Head {
         })
     }
 
-    /// Whether it takes this many arguments: `and` and `or` two or more (LIB-03), the others as
-    /// many as their rules write (LIB-11 to LIB-41, POSE-01, STATE-36 to STATE-38). Another number is `E-AUFRUF-01`
+    /// Whether it takes this many arguments: `and` and `or` two or more (LIB-03), the others as many as their
+    /// rules write (LIB-11 to LIB-41, POSE-01, DRAW-05, STATE-36 to STATE-38). Another number is `E-AUFRUF-01`
     /// (DEFOP-34).
     pub(crate) fn takes(self, count: usize) -> bool {
         match self {
             Head::And | Head::Or => count >= 2,
             Head::Greater | Head::AtMost | Head::AtLeast | Head::Min | Head::Max => count == 2,
-            Head::Dot | Head::Cross | Head::Distance => count == 2,
+            Head::Dot | Head::Cross | Head::Distance | Head::Over => count == 2,
             Head::Clamp | Head::Mix | Head::Lerp | Head::Rgb => count == 3,
             Head::Rgba => count == 4,
             Head::Abs
@@ -243,6 +246,7 @@ impl Head {
                 | Head::Normalize
                 | Head::Rgb
                 | Head::Rgba
+                | Head::Over
         )
     }
 }
