@@ -38,6 +38,15 @@ Sagt eine andere Stelle, was für ein Fehler es ist, gilt die:
 (match (if true (Ok 1) (Err (KeinNetz))) ((Ok v) v) ((Err (KeinNetz)) 0))
 ```
 
+Ein Loch daneben kann es noch sagen ([[TYPE-35]]), hier mit `(Err (KeinNetz))`:
+
+```fuga clean value=1 unfinished=3
+(defenum Grund (KeinNetz))
+(let [r (if false (Ok 1) (Err (KeinNetz)))
+      n (prev r (if true (Ok 1) _))]
+  1)
+```
+
 ## Modell
 
 ```python

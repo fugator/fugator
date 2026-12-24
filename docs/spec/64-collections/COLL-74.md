@@ -74,6 +74,18 @@ Auch die Operatoren über Zeichenketten, Maps und Formen, wenn sie eine Liste ne
 (count (points (curve (port a e))))
 ```
 
+Ebenso, wenn einer scheitern kann ([[FAIL-33]]), und `oks` ([[FAIL-30]]). In Tick 0 gibt es noch keinen Schlag, also hat `last!` keinen Wert:
+
+```fuga clean value=_,3,3
+(defisland a :tick 60 :out [(e (Events Int))] (send 5 -> e) (send 3 -> e))
+(last! (port a e))
+```
+
+```fuga clean value=[],[5],[5]
+(defisland a :tick 60 :out [(e (Events Int))] (send 5 -> e) (send 3 -> e))
+(oks (for-each [x (port a e)] (catch (if (< x 4) (raise "klein") x))))
+```
+
 Ein Operator mit Zustand ist nicht rein und nimmt keine: Events leben einen Tick, und zwischen zweien gibt es kein Element, das bliebe ([[EACH-31]]):
 
 ```fuga finding=E-TYP-09@2

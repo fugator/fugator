@@ -87,6 +87,13 @@ Neben einem Loch weiß noch niemand, welchen Typ die Stelle erwartet; das ist ke
 (max _ (raise "x"))
 ```
 
+Auch in einem Startwert, denn dort legt vielleicht das Loch den Typ fest. Hier passt ein `(ivec2 3 4)`:
+
+```fuga finding=W-HINWEIS-30@1 value=_ unfinished=1
+(let [n (prev n (+ 0 (if true _ (raise "x"))))]
+  (= n (ivec2 1 2)))
+```
+
 ## Modell
 
 ```python
