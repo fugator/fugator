@@ -50,6 +50,7 @@ fn shown(value: &Value, most: usize) -> String {
                 Texels::Int(v) => v.iter().map(|&x| shown_value(&Value::Int(x))).collect(),
                 Texels::Float(v) => v.iter().map(|&x| shown_value(&Value::Float(x))).collect(),
                 Texels::Bool(v) => v.iter().map(|&x| shown_value(&Value::Bool(x))).collect(),
+                Texels::Others(v) => v.iter().map(shown_value).collect(),
             };
             // A value on the GPU is a raster of no dimension.
             if size.is_empty() {
@@ -71,13 +72,14 @@ fn shown(value: &Value, most: usize) -> String {
             let items: Vec<String> = items.iter().map(shown_value).collect();
             format!("[{}]", items.join("|"))
         }
-        Value::Pool(places) => {
+        Value::Pool { places, on_the_gpu } => {
             let empty = || "_".to_string();
             let places = places.iter();
             let places: Vec<String> = places
                 .map(|place| place.as_ref().map_or_else(empty, shown_value))
                 .collect();
-            format!("<{}>", places.join("|"))
+            let of = if *on_the_gpu { "gpu" } else { "" };
+            format!("{of}<{}>", places.join("|"))
         }
         Value::Record { name, fields } => {
             let fields = fields.iter();

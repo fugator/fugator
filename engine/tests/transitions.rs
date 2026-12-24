@@ -1,7 +1,7 @@
 //! Relations between programs with transitions: `lerp`, `xfade` and `retain` (AGENTS.md rule 30).
 //! What they give is not stated here; the comparison with the model judges that.
 
-use fugator::{Outcome, Program, Recording, Tick, run};
+use fugator::{Outcome, Program, Recording, Tick, Value, run};
 
 const TICKS: usize = 12;
 
@@ -131,7 +131,7 @@ fn what_is_missing_stays_behind_what_is_there() {
         );
         let given = ticks(&ticking(&text));
         given.into_iter().map(move |tick| match tick.value {
-            Some(fugator::Value::Int(n)) => n.to_string(),
+            Some(Value::Int(n)) => n.to_string(),
             other => panic!("{text}: {other:?}"),
         })
     };
@@ -142,6 +142,62 @@ fn what_is_missing_stays_behind_what_is_there() {
             assert!(twos.chars().all(|c| c == '2'), "{time}: {shown}");
             assert!(shown.len() >= *length, "{time}: {shown}");
             *length = shown.len();
+        }
+    }
+}
+
+/// The weight that the element 2 has in each tick while it is missing, from the third one on; none where it
+/// is gone.
+fn weights(time: &str) -> Vec<Option<f32>> {
+    let text = format!(
+        "(let [t (+ (prev t 0) 1) xs (if (< t 3) [1 2] [1])
+               rs (retain xs :key (fn [x] x) :for {time})]
+           (for-each [r (filter rs (fn [r] (= r.value 2)))] r.weight))"
+    );
+    let weight = |tick: Tick| match tick.value {
+        Some(Value::List(of)) => match &of[..] {
+            [] => None,
+            [Value::Float(weight)] => Some(*weight),
+            _ => panic!("{text}: {of:?}"),
+        },
+        other => panic!("{text}: {other:?}"),
+    };
+    ticks(&text).into_iter().skip(2).map(weight).collect()
+}
+
+/// FADE-43, FADE-50: only the time says how long an element that is missing stays, and only that of the
+/// tick itself: until its last tick a time that changes leaves what the one of now would leave alone.
+#[test]
+fn the_time_alone_says_when_an_element_goes() {
+    const TIMES: [&str; 6] = ["-1.0", "0.0", "0.02", "0.05", "0.06666667", "0.1"];
+    let is_there = |time: &str| {
+        let weights = weights(time).into_iter();
+        weights.map(|weight| weight.is_some()).collect::<Vec<_>>()
+    };
+    for first in TIMES {
+        for then in TIMES {
+            for at in 3..=8 {
+                let given = is_there(&format!("(if (< t {at}) {first} {then})"));
+                let (before, after) = (is_there(first), is_there(then));
+                let mut stays = true;
+                for (k, there) in given.into_iter().enumerate() {
+                    stays &= if k + 3 < at { before[k] } else { after[k] };
+                    assert_eq!(there, stays, "{first} to {then} in tick {at}, {k}");
+                }
+            }
+        }
+    }
+}
+
+/// FADE-44, FADE-51: the weight of an element that is missing falls from tick to tick, and never below 0.
+#[test]
+fn the_weight_of_what_is_missing_falls_to_nothing() {
+    for time in ["0.02", "0.05", "0.06666667", "0.1", "(/ 0.4 (float t))"] {
+        let mut last = 1.0;
+        for weight in weights(time).into_iter().flatten() {
+            assert!((0.0..=last).contains(&weight), "{time}: {weight} {last}");
+            assert!(weight < last || weight == 0.0, "{time}: {weight}");
+            last = weight;
         }
     }
 }

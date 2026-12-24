@@ -18,11 +18,13 @@
 mod arithmetic;
 mod block;
 mod calls;
+mod carried;
 mod check;
 mod collection;
 mod column;
 pub mod command;
 mod compute;
+pub mod edit;
 mod effect;
 pub mod files;
 mod hints;
@@ -32,7 +34,9 @@ pub mod json;
 pub mod kernel;
 pub mod leaf;
 mod library;
+pub mod line;
 pub mod mcp;
+mod meaning;
 mod module;
 mod op;
 mod part;
@@ -44,7 +48,9 @@ pub mod read;
 pub mod reading;
 mod scope;
 mod session;
+mod shelf;
 pub mod shown;
+mod sign;
 mod source;
 mod stored;
 mod time;
@@ -55,8 +61,10 @@ pub use library::Head;
 pub use op::Op;
 
 use std::ops::ControlFlow;
+use std::rc::Rc;
 
 use block::Versions;
+use column::Names;
 use port::Post;
 use session::Version;
 use source::Script;
@@ -67,11 +75,6 @@ const UNREADABLE: &str = "E-READ-01";
 /// The reason to stop at a leaf that begins with a character of which the model does not know
 /// whether it is a digit (box `unicode` of `10-reading`): there it is not determined.
 const UNICODE: &str = "unicode";
-
-/// The reason to stop where the first error of reading touches two lines and no rule says in which
-/// of them `E-READ-01` stands (`read::Failure::Unplaced`): only the model's code says it, so the
-/// engine does not (ADR-0054 sentence 5, `AGENTS.md` rule 26). Issue #330 asks it as a question.
-const UNPLACED: &str = "line of a reading error";
 
 /// The reason to stop at a text with more lines than a line of a finding counts.
 const LINES: &str = "more lines than the engine counts";
@@ -195,8 +198,13 @@ pub enum Value {
     Keyword(String),
     /// The elements of a list in their order (COLL-05).
     List(Vec<Value>),
-    /// The places of a pool, each with its value or empty (COLL-14).
-    Pool(Vec<Option<Value>>),
+    /// A pool.
+    Pool {
+        /// Its places, each with its value or empty (COLL-14).
+        places: Vec<Option<Value>>,
+        /// Whether it lies on the GPU (GPU-03).
+        on_the_gpu: bool,
+    },
     /// A value of a record of the program (REC-01).
     Record {
         /// The name of the record.
@@ -244,6 +252,8 @@ pub enum Texels {
     Float(Vec<f32>),
     /// `Bool`.
     Bool(Vec<bool>),
+    /// Values of any other type (RASTER-08).
+    Others(Vec<Value>),
 }
 
 /// An effect of a tick: a message that `main` sends to one of its outputs (EFFECT-01, PORT-32).
@@ -294,8 +304,8 @@ pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
 }
 
 /// The same, where the device computes the texels of every raster: of a `generate`, and of what is
-/// lifted. What it cannot compute stops the program with a reason; nothing goes back to the CPU by
-/// itself (GPU-09).
+/// lifted; and the body of a `for-each` over a pool on the GPU for its elements. What it cannot
+/// compute stops the program with a reason; nothing goes back to the CPU by itself (GPU-09).
 pub fn run_on(
     program: &Program<'_>,
     recording: &Recording,
@@ -337,8 +347,7 @@ pub fn run_each(
         Ok(None) => {
             let text = program.text;
             of_versions(&[text], size, recording, |versions, script, _| {
-                let script =
-                    script.happens(|value| value_beside(&versions[0], text, size, value))?;
+                let script = script.happens(|value| value_beside(&versions[0], size, value))?;
                 session::run(versions, &[], recording, script, device, each)
             })
         }
@@ -380,11 +389,9 @@ fn of_versions(
     let mut findings = Vec::new();
     let mut trees = Vec::new();
     for (k, text) in texts.iter().enumerate() {
-        match read::read(text) {
+        match read_as_far(text).map_err(nothing)? {
             Ok(tree) => trees.push((k, tree)),
-            Err(read::Failure::Error { line }) => findings.push(unreadable(line)),
-            Err(read::Failure::Unplaced) => return Err(nothing(UNPLACED)),
-            Err(read::Failure::Lines) => return Err(nothing(LINES)),
+            Err(finding) => findings.push(finding),
         }
     }
     let programs = trees
@@ -393,50 +400,29 @@ fn of_versions(
     let programs = programs.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
     let mut script = Script::default();
     let mut versions = Vec::new();
-    // Why the program is not computed, and why its findings are not all there beside an error.
-    let (mut open, mut boxed) = (None, None);
-    for ((_, read), program) in trees.iter().zip(&programs) {
-        let tree = program.tree(read);
-        let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
-        let mut scoped = resolved(&tree, &program.modules, size).map_err(nothing)?;
-        scoped.versions = texts.len() > 1;
-        // Values go from one version to the next.
-        scoped.name_as(versions.iter().map(|of: &Version<'_>| &of.scoped));
+    // Why its script cannot be read, which matters only beside no error.
+    let mut unread = None;
+    let mut names = Vec::new();
+    for ((k, read), program) in trees.iter().zip(&programs) {
+        let names = (texts.len() > 1).then_some(&mut names);
+        let version = version(texts[*k], read, program, size, names).map_err(nothing)?;
         if texts.len() == 1 {
-            script = Script::of(&tree, &scoped, recording).map_err(nothing)?;
+            match Script::of(&version.tree, &version.scoped, recording) {
+                Ok(lines) => script = lines,
+                Err(reason) => unread = Some(reason),
+            }
         }
-        let checked = check::check(&tree, &scoped);
-        if let Some(reason) = checked.unstated {
-            return Err(nothing(reason));
-        }
-        if !checked.findings.iter().any(Finding::is_error) {
-            open = open.or(checked.open);
-            boxed = boxed.or(checked.withheld.then_some(check::NUMBER_OF_FINDINGS));
-        }
-        findings.extend(checked.findings.iter().cloned());
-        versions.push(Version {
-            written: program.tree(read),
-            modules: &program.modules,
-            tree,
-            scoped,
-            checked,
-        });
+        findings.extend(version.checked.findings.iter().cloned());
+        versions.push(version);
     }
     for (pair, places) in versions.windows(2).zip(trees.windows(2)) {
         // Between them no version is left out that cannot be read.
         if places[0].0 + 1 == places[1].0 {
-            let versions = [&pair[0], &pair[1]].map(|of| (&of.written, of.modules));
-            findings.extend(stored::renamed(versions).map_err(nothing)?);
+            findings.extend(renamed([&pair[0], &pair[1]]).map_err(nothing)?);
         }
     }
-    findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
-    if findings.iter().any(Finding::is_error) {
-        return match boxed {
-            None => Ok(Outcome::Error { findings }),
-            Some(reason) => Err(nothing(reason)),
-        };
-    }
-    if let Some(reason) = open {
+    let findings = passed(&versions, findings)?;
+    if let Some(reason) = unread {
         return Err(stop(reason, findings));
     }
     match computed(&versions, &script, &findings) {
@@ -448,33 +434,97 @@ fn of_versions(
     }
 }
 
-/// Resolves a program, or names the reason to stop: a part of it that the engine lacks.
-fn resolved(
-    tree: &read::Tree<'_>,
+/// The tree of a text, or the finding of one that cannot be read; or the reason to stop.
+fn read_as_far(text: &str) -> Result<Result<read::Tree<'_>, Finding>, &'static str> {
+    match read::read(text) {
+        Ok(tree) => Ok(Ok(tree)),
+        Err(read::Failure::Error { line }) => Ok(Err(unreadable(line))),
+        Err(read::Failure::Lines) => Err(LINES),
+    }
+}
+
+/// A program resolved and checked, or the reason to stop. Where it is a version among others, `names`
+/// holds the names of the types of those before it, as values go from one to the next.
+fn version<'b>(
+    text: &'b str,
+    read: &read::Tree<'b>,
+    program: &'b module::Written,
+    size: Size,
+    names: Option<&mut Vec<Rc<Names>>>,
+) -> Result<Version<'b>, &'static str> {
+    let written = program.tree(read);
+    let tree = program.tree(read);
+    let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
+    let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
+    if let Some(names) = names {
+        scoped.versions = true;
+        scoped.name_as(names);
+    }
+    let checked = check::check(&tree, &program.modules, &scoped);
+    match checked.unstated {
+        Some(reason) => Err(reason),
+        None => Ok(Version {
+            text,
+            written,
+            modules: &program.modules,
+            tree,
+            scoped,
+            checked,
+        }),
+    }
+}
+
+/// What is found between a version and the next one (STORE-19).
+fn renamed(versions: [&Version<'_>; 2]) -> Result<Vec<Finding>, &'static str> {
+    stored::renamed(versions.map(|of| (&of.written, of.modules)))
+}
+
+/// The findings in their order, where none is an error and the engine can compute these versions; else
+/// the outcome.
+fn passed(versions: &[Version<'_>], mut findings: Vec<Finding>) -> Result<Vec<Finding>, Outcome> {
+    findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
+    if findings.iter().any(Finding::is_error) {
+        return Err(Outcome::Error { findings });
+    }
+    match versions.iter().find_map(|of| of.checked.open) {
+        Some(reason) => Err(stop(reason, findings)),
+        None => Ok(findings),
+    }
+}
+
+/// Resolves a program, or names the reason to stop: a part of it that the engine lacks. The types say
+/// which calls of `+`, `-`, `*` and `/` are ones of an own sign (SIGN-05), and the type that such a call
+/// gives can tell what the next one means: the tree that comes back names them all.
+fn resolved<'a>(
+    mut tree: read::Tree<'a>,
     modules: &module::Modules,
     size: Size,
-) -> Result<scope::Scoped, &'static str> {
+) -> Result<(read::Tree<'a>, scope::Scoped), &'static str> {
     let mut leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
     if leaves.any(|leaf| leaf::kind(leaf) == leaf::Kind::Unsure) {
-        Err(UNICODE)
-    } else {
-        scope::resolve(tree, modules, size)
+        return Err(UNICODE);
+    }
+    loop {
+        let scoped = scope::resolve(&tree, modules, size);
+        if scoped.defops.iter().all(|defop| defop.sign.is_none()) {
+            return Ok((tree, scoped));
+        }
+        let calls = check::own_calls(&tree, &scoped);
+        if calls.is_empty() {
+            return Ok((tree, scoped));
+        }
+        tree = tree.with_signs(&calls);
     }
 }
 
 /// The value of an expression that a script writes. It is checked and computed with the definitions of
 /// the program, which has this text and no error, as one more expression behind it.
-fn value_beside(
-    version: &Version<'_>,
-    text: &str,
-    size: Size,
-    value: &str,
-) -> Result<Value, &'static str> {
+fn value_beside(version: &Version<'_>, size: Size, value: &str) -> Result<Value, &'static str> {
     // A single literal is the same beside every program, and to read a large one again can take
     // longer than a tick.
     let (text, forms) = match leaf::is_value(value) {
         true => ("", 0),
-        false => (text, version.tree.tops().len()),
+        false => (version.text, version.tree.tops().len()),
     };
     let behind = format!("{text}\n{value}\n");
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
@@ -482,8 +532,8 @@ fn value_beside(
     let tree = program.tree(&read);
     let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
     let tree = tree.with_values_behind(forms);
-    let scoped = resolved(&tree, &program.modules, size)?;
-    let checked = check::check(&tree, &scoped);
+    let (tree, scoped) = resolved(tree, &program.modules, size)?;
+    let checked = check::check(&tree, &program.modules, &scoped);
     let node = tree.values()[0];
     // What has a finding, reads, acts or has state is no value of a script.
     let first = tree.nodes()[node].line;
@@ -493,14 +543,11 @@ fn value_beside(
     if let Some(reason) = checked.unstated.or(checked.open) {
         return Err(reason);
     }
-    match scope::values_compute(&tree, &scoped, &checked.typed.floats) {
-        Some(true) => {
-            let mut post = Post::new(&tree, &scoped)?;
-            compute::alone(&tree, &scoped, &checked.typed, node, &mut post)
-        }
-        Some(false) => Err(source::NO_LINE),
-        None => Err(effect::SIGNATURES),
+    if scoped.binds_values {
+        return Err(source::NO_LINE);
     }
+    let mut post = Post::new(&tree, &scoped)?;
+    compute::alone(&tree, &scoped, &checked.typed, node, &mut post)
 }
 
 fn unreadable(line: u32) -> Finding {

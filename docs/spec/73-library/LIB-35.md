@@ -48,4 +48,5 @@ EQUAL = {'Vec2', 'Vec3', 'IVec2', 'IVec3'}
 ORDERED = set()
 EQUALITY.append(library_equality)
 ORDER.append(library_order)
+HAS['Ord'].append(lambda whole, node, t: True if whole.name in ORDERED else None)
 ```

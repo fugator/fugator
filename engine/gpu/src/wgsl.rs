@@ -4,7 +4,7 @@
 use fugator::kernel::{Edge, Field, Read, Scalar};
 use fugator::{Head, Op};
 
-use crate::kernel::{self, Kernel, What};
+use crate::kernel::{self, Gives, Kernel, What};
 use crate::lanes::Kind;
 use crate::watch::Watch;
 
@@ -30,7 +30,15 @@ pub(crate) fn literal(value: Scalar) -> (String, Kind) {
     let bits = kernel::bits(value);
     match value {
         Scalar::Int(_) => (format!("bitcast<i32>({bits:#x}u)"), Kind::Int),
-        Scalar::Float(_) => (format!("bitcast<f32>({bits:#x}u ^ nothing)"), Kind::Float),
+        Scalar::Float(_) => {
+            // Each in a way of its own: see [`shader`].
+            let hidden = match bits {
+                0 => "nothing".to_string(),
+                0x8000_0000 => "0x80000000u | nothing".to_string(),
+                _ => format!("{bits:#x}u + nothing"),
+            };
+            (format!("bitcast<f32>({hidden})"), Kind::Float)
+        }
         Scalar::Bool(x) => (x.to_string(), Kind::Bool),
     }
 }
@@ -166,7 +174,8 @@ pub(crate) fn operator(op: Op, kinds: &[Kind], names: &[String]) -> Option<(What
         (Op::Divide, Kind::Float, 2..) => What::Rounded(from_the_left(&|so_far, next| {
             format!("rounded({so_far} / other({next}))")
         })),
-        (Op::Subtract, Kind::Int | Kind::Float, 1) | (Op::Not, Kind::Bool, 1) => {
+        (Op::Subtract, Kind::Float, 1) => What::Computed(format!("negative({})", names[0])),
+        (Op::Subtract, Kind::Int, 1) | (Op::Not, Kind::Bool, 1) => {
             What::Computed(format!("{sign}{}", names[0]))
         }
         (Op::Divide, Kind::Int, 2..) => What::Computed(from_the_left(&|so_far, next| {
@@ -201,7 +210,8 @@ fn library(head: Head, kind: Kind, names: &[String]) -> Option<(What, Kind)> {
             (smaller(&larger(a, low), high), kind)
         }
         // LIB-09: that of the lowest `Int` is itself, in WGSL too.
-        (Head::Abs, Kind::Int | Kind::Float, [a]) => (format!("abs({a})"), kind),
+        (Head::Abs, Kind::Int, [a]) => (format!("abs({a})"), kind),
+        (Head::Abs, Kind::Float, [a]) => (format!("without_sign({a})"), kind),
         (Head::Sqrt, Kind::Float, [a]) => {
             return Some((What::Rounded(format!("root({a})")), Kind::Float));
         }
@@ -212,7 +222,7 @@ fn library(head: Head, kind: Kind, names: &[String]) -> Option<(What, Kind)> {
         (Head::CeilInt, Kind::Float, [a]) => (format!("whole(ceil({a}))"), Kind::Int),
         (Head::RoundInt, Kind::Float, [a]) => (format!("whole(round({a}))"), Kind::Int),
         (Head::Int, Kind::Float, [a]) => (format!("whole({a})"), Kind::Int),
-        (Head::Float, Kind::Int, [a]) => (format!("rounded(f32({a}))"), Kind::Float),
+        (Head::Float, Kind::Int, [a]) => (format!("of_int({a})"), Kind::Float),
         _ => return None,
     };
     Some((What::Computed(text), of))
@@ -241,12 +251,18 @@ pub(crate) fn hash_float(hash: usize) -> String {
 /// that, also where it is 0, which WGSL leaves open (LIB-21, LIB-22). The root of a number below 0 is
 /// none, which WGSL leaves open too; -0.0 is its own root. A `Float` beyond the range of an `Int`
 /// gives the nearer bound (LIB-25), where naga takes the largest `Float` in the range.
+///
+/// The sign of a `Float` is turned and taken away in its bits, not by `-x` and `abs(x)`: the compiler
+/// of Windows makes a mark at an operand of those, sets it also where its own bytecode allows none, and
+/// then gives up with an internal error, as at `(round (- 1.0))`.
 const LIBRARY: &str = "
 fn pcg(word: u32) -> u32 {
   let s = word * 747796405u + 2891336453u;
   let t = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
   return (t >> 22u) ^ t;
 }
+fn negative(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) ^ 0x80000000u); }
+fn without_sign(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) & 0x7fffffffu); }
 fn with_sign(x: f32, like: f32) -> f32 {
   let sign = bitcast<u32>(like) & 0x80000000u;
   return bitcast<f32>(((bitcast<u32>(x) & 0x7fffffffu) | sign) ^ nothing);
@@ -264,7 +280,7 @@ fn whole(x: f32) -> i32 {
 
 /// A shader that computes the kernel for every lane. One buffer holds first two 0, then the values
 /// that are the same in every lane, those of a raster its three sides before them, and behind them
-/// the inputs, all lanes of the first, then all of the second. The inputs of a raster are rasters of
+/// the inputs, all lanes of the first, then all of the second. So lie the results in the other one. The inputs of a raster are rasters of
 /// their own sizes; the table of them comes before their texels.
 ///
 /// WGSL divides an `Int` by zero too, and gives the divided number; the CPU gives 0 (NUM-15). Its
@@ -273,15 +289,23 @@ fn whole(x: f32) -> i32 {
 /// WGSL lets a compiler reorder steps over `Float` and draw them together, and compilers do: they
 /// make `a` of `(a - b) + b`, which rounds twice on the CPU. So the value of every step that rounds
 /// goes through `rounded`. That changes no bit, since `nothing` is 0, but only the buffer says so,
-/// which no compiler of a shader sees. A literal goes the same way: Mesa makes `0.0` of `x * 0.0`,
+/// which no compiler of a shader sees. A literal is hidden too: Mesa makes `0.0` of `x * 0.0`,
 /// where the CPU gives `-0.0` for a negative `x`. So does the zero that is read outside a raster. A
 /// number of the dispatch that is always 0 does not hide it: with that, Windows still did so. And
 /// Windows makes 1 of `x / x`, also where `x` is 0; so what is divided by goes through `other`,
 /// after which nothing says that the two are the same.
 ///
-/// Of a raster it says too whether a number that a texel needs left the finite ones, where the
-/// engine stops. WGSL lets a compiler take for granted that none does; the bits that `beyond` reads
-/// come out of `rounded`, so it cannot tell which number they are of.
+/// Two numbers hidden in the same way are not hidden from each other: Mesa takes the `^ nothing`
+/// out of both branches of a `select`, and where 0.0 and 1.0 or -1.0 are left, it takes a zero of
+/// either sign for the other. So a literal is hidden by `+` and not by `^`, a literal zero in a way of
+/// its own, and an `Int` before it becomes a `Float`, as in `(float 1)`. And no number may meet the
+/// same `^` twice, which would undo it: a literal hidden by `^ zero` came out of `other` in the open,
+/// and Windows made one division of the two in `(/ x 3.0 7.0)`.
+///
+/// Of a raster a third buffer says first whether a number that a texel needs left the finite ones,
+/// where the engine stops, and then of each mark that the kernel asks for whether a texel needs it.
+/// WGSL lets a compiler take for granted that no number leaves them; the bits that `beyond` reads come
+/// out of `rounded`, so it cannot tell which number they are of.
 pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
     let mut body = String::new();
     if kernel.raster.is_some() {
@@ -298,12 +322,11 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
     if kernel.reads {
         functions += READING;
     }
-    let last = kernel.steps.len() - 1;
     let raster = kernel.raster.as_ref();
-    let watch = raster.map(|(needs, loops)| Watch::of(kernel, needs, loops));
+    let watch = raster.map(|of| Watch::of(kernel, of));
     let watch = watch.as_ref();
     for (k, (what, kind)) in kernel.steps.iter().enumerate() {
-        if k != last && raster.is_some_and(|(needs, _)| needs[k].is_empty()) {
+        if raster.is_some_and(|of| !of.used[k]) {
             continue;
         }
         let word = match what {
@@ -335,6 +358,11 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
                 body += "  }\n";
                 continue;
             }
+            What::Mark => {
+                body += &format!("  let {} = true;\n", name(k));
+                continue;
+            }
+            What::Give(..) => continue,
         };
         let value = match kind {
             Kind::Int => format!("bitcast<i32>({word})"),
@@ -343,21 +371,37 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
         };
         body += &format!("  let {} = {value};\n", name(k));
     }
-    let bits = match kernel.result() {
-        Some(Kind::Bool) => format!("u32({})", name(last)),
-        _ => format!("bitcast<u32>({})", name(last)),
-    };
-    body += &watch.map_or(String::new(), Watch::at_the_end);
+    let (end, needed) = watch.map_or_else(Default::default, Watch::at_the_end);
+    body += &end;
+    let results = kernel.results();
+    for (n, (result, kind)) in results.iter().enumerate() {
+        let of_step = |k: usize| match kind {
+            Kind::Bool => format!("u32({})", name(k)),
+            _ => format!("bitcast<u32>({})", name(k)),
+        };
+        let bits = match *result {
+            Gives::Of(k) => of_step(k),
+            Gives::Needs(mark) => format!("u32({})", needed[&mark]),
+            Gives::Where(mark, k) => format!("select(0u, {}, {})", of_step(k), needed[&mark]),
+        };
+        body += &format!("  result[{n}u * lanes + lane] = {bits};\n");
+    }
+    for (n, mark) in kernel.asks().iter().enumerate() {
+        let needed = &needed[mark];
+        body += &format!("  if {needed} {{ atomicStore(&said[{}u], 1u); }}\n", n + 1);
+    }
+    let results = results.len();
     format!(
         "@group(0) @binding(0) var<storage, read> given: array<u32>;
 @group(0) @binding(1) var<storage, read_write> result: array<u32>;
-@group(0) @binding(2) var<storage, read_write> not_finite: atomic<u32>;
+@group(0) @binding(2) var<storage, read_write> said: array<atomic<u32>>;
 
 var<private> nothing: u32;
 var<private> zero: u32;
 
 fn rounded(x: f32) -> f32 {{ return bitcast<f32>(bitcast<u32>(x) ^ nothing); }}
 fn other(x: f32) -> f32 {{ return bitcast<f32>(bitcast<u32>(x) ^ zero); }}
+fn of_int(x: i32) -> f32 {{ return rounded(f32(bitcast<i32>(bitcast<u32>(x) ^ nothing))); }}
 fn quotient(a: i32, b: i32) -> i32 {{ return select(a / b, 0, b == 0); }}
 fn beyond(x: f32) -> bool {{ return (bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u; }}
 {functions}
@@ -369,10 +413,9 @@ fn compute(
   nothing = given[0];
   zero = given[1];
   let lane = place.x + place.y * groups.x * {WORKGROUP}u;
-  let lanes = arrayLength(&result);
+  let lanes = arrayLength(&result) / {results}u;
   if lane >= lanes {{ return; }}
-{body}  result[lane] = {bits};
-}}
+{body}}}
 "
     )
 }

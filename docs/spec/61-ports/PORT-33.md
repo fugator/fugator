@@ -31,11 +31,16 @@ Auch eine Island aus einem anderen Modul:
 (defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 ```
 
-Welche Deklarationen Nachrichten annehmen, weiß das Modell noch nicht (NG, NK); an einem `send` an eine Deklaration hält es an (Kasten `sources`):
+Welche Deklarationen Nachrichten annehmen, sagt [[86-devices]]: `OscOut`, `MidiOut` und `Serial`. Ein Control nimmt keine:
 
-```fuga clean open=sources
+```fuga finding=E-PORT-04@2
 (Control fader)
 (send 1.0 -> fader)
+```
+
+```fuga clean value=() effects=/go->qlab
+(OscOut qlab :address "10.0.0.5" :port 53000)
+(send (osc "/go") -> qlab)
 ```
 
 ## Modell
@@ -56,4 +61,6 @@ Ebenso eine Island mit Vorsatz ([[MOD-21]]):
 def main_target_takes_none(facts):
     for node in facts.notes.get('island-targets', []):
         yield Finding('E-PORT-04', node.line, f'{node.items[3].text} ist eine Island und nimmt keine Nachricht an')
+    for node, target in sends_to_none(facts, None):
+        yield Finding('E-PORT-04', node.line, f'{target} nimmt keine Nachrichten')
 ```

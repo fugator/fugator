@@ -1,6 +1,7 @@
 //! The program that plays beside the server, in a thread of its own.
 
 use std::cell::Cell;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -8,8 +9,8 @@ use std::thread::JoinHandle;
 use super::request::Given;
 use super::{in_brief, named};
 use crate::Size;
-use crate::command::{Performance, Told, perform};
-use crate::files::Record;
+use crate::command::{Changed, Keep, Opened, Performance, Told, computes, perform};
+use crate::files::{Record, as_recorded};
 use crate::json::Json;
 use crate::picture::Picture;
 use crate::project::Project;
@@ -20,6 +21,8 @@ struct Known {
     findings: Option<Told>,
     /// What became of the lines, in their order, until the call that sent them has it.
     judged: Vec<Told>,
+    /// What became of another version, until the call that sent it has it.
+    changed: Option<Told>,
     tick: Option<Told>,
     /// The picture of that tick.
     picture: Option<Picture>,
@@ -72,13 +75,23 @@ impl Drop for Ending {
 #[derive(Debug)]
 pub(super) struct Performing {
     lines: Sender<Result<String, String>>,
+    changes: Sender<Changed>,
+    /// Where the recording goes.
+    record: Option<PathBuf>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Performing {
-    pub(super) fn begin(project: Project, size: Size, mut record: Option<Record>) -> Performing {
+    pub(super) fn begin(
+        project: Project,
+        size: Size,
+        mut device: Option<Opened>,
+        mut record: Option<Record>,
+    ) -> Performing {
         let (send, lines) = channel();
+        let (changes, changed) = channel();
+        let recorded = record.as_ref().map(|record| record.to().to_path_buf());
         let shared = Arc::new(Shared::default());
         let ending = Ending(Arc::clone(&shared));
         let thread = std::thread::spawn(move || {
@@ -87,6 +100,7 @@ impl Performing {
                 size,
                 ticks: None,
                 lines: &lines,
+                changes: Some(&changed),
             };
             // It is there before its tick is told.
             let next = Cell::new(None);
@@ -104,6 +118,7 @@ impl Performing {
                     match of {
                         Told::Findings(_) => known.findings = Some(of),
                         Told::Took { .. } | Told::Refused { .. } => known.judged.push(of),
+                        Told::Swapped { .. } | Told::Kept { .. } => known.changed = Some(of),
                         Told::Tick { .. } => {
                             known.tick = Some(of);
                             known.picture = next.take();
@@ -116,7 +131,9 @@ impl Performing {
                     false => Ok(()),
                 }
             };
-            let ended = perform(&project, &performance, in_brief, Some(&mut keep), &mut hear);
+            let device = computes(&mut device);
+            let keep = Some(&mut keep as Keep<'_>);
+            let ended = perform(&project, &performance, device, in_brief, keep, &mut hear);
             shared.change(|known| {
                 let ended = if known.is_to_end { Ok(()) } else { ended };
                 known.ended = Some(ended);
@@ -124,9 +141,16 @@ impl Performing {
         });
         Performing {
             lines: send,
+            changes,
+            record: recorded,
             shared,
             thread: Some(thread),
         }
+    }
+
+    /// The file into which the program is recorded.
+    pub(super) fn record(&self) -> Option<&Path> {
+        self.record.as_deref()
     }
 
     pub(super) fn goes_on(&self) -> bool {
@@ -151,6 +175,19 @@ impl Performing {
         let judged = std::mem::take(&mut known.judged);
         let judged = Json::list(&judged, Told::json);
         Ok(known.given(vec![("lines", judged)]))
+    }
+
+    /// What became of another version of the program.
+    pub(super) fn swapped(&self, project: Project, confirm: bool) -> Result<Given, String> {
+        if self.record.is_some() {
+            as_recorded(&project)?;
+        }
+        let project = Ok(project);
+        let _ = self.changes.send(Changed::Version { project, confirm });
+        let mut known = self.shared.wait(|known| known.changed.is_some());
+        let changed = known.changed.take();
+        let entries = changed.as_ref().map(Told::entries);
+        Ok(known.given(entries.unwrap_or_default()))
     }
 
     /// Its last tick, with the picture.
@@ -208,7 +245,7 @@ mod tests {
             text: "1".to_string(),
         };
         let project = Project::new(file, Vec::new()).unwrap();
-        let performing = Performing::begin(project, Size::Unknown, None);
+        let performing = Performing::begin(project, Size::Unknown, None, None);
         performing.begun();
         assert!(performing.goes_on());
         let shared = Arc::clone(&performing.shared);

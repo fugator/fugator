@@ -10,12 +10,13 @@ use std::rc::Rc;
 
 use super::cells::Key;
 use super::each::Each;
-use super::lifted::SIZES;
-use super::{Task, Walk};
+use super::{Task, Walk, port};
 use crate::arithmetic;
-use crate::collection::Operation;
+use crate::check::NON_FINITE;
+use crate::collection::{Operation, PoolKind};
 use crate::column::{Column, Data, Function, Lists, Piece, Place, Pools, one_after_the_other};
-use crate::scope::RASTER_TYPES;
+use crate::effect::SIGNATURES;
+use crate::library::Vector;
 
 /// How many steps one tick makes before the engine stops, and how many elements its lists have
 /// together. A short program can ask for more than any computer does. To look at an element is a
@@ -23,11 +24,21 @@ use crate::scope::RASTER_TYPES;
 /// that and some for each expression in it: so the most steps take some seconds, whatever they are.
 const MOST_STEPS: u64 = 1 << 32;
 pub(super) const EXPRESSION: usize = 256;
-const MOST_ELEMENTS: usize = 1 << 24;
+pub(super) const MOST_ELEMENTS: usize = 1 << 24;
 
 /// The reasons to stop at more.
 pub(super) const STEPS: &str = "more steps than the engine counts";
-const ELEMENTS: &str = "more elements than the engine counts";
+pub(super) const ELEMENTS: &str = "more elements than the engine counts";
+
+/// Whether a tick may have this data in so many lanes: a short program can name a value of many parts in
+/// very many.
+pub(super) fn has_room(data: &Data, lanes: usize) -> Result<(), &'static str> {
+    let size = data.size();
+    match size > 1 && size.saturating_mul(lanes) > MOST_ELEMENTS {
+        true => Err(ELEMENTS),
+        false => Ok(()),
+    }
+}
 
 /// An operation that calls a function, or a `for-each`, begun and not computed yet.
 pub(super) enum Loop {
@@ -92,17 +103,17 @@ pub(super) fn empty_lists(active: Vec<bool>) -> Column {
 }
 
 /// Pools of so many places, which lie one after the other.
-fn pools_of(lengths: Vec<usize>, places: Vec<Place>, values: Lists, rings: Vec<bool>) -> Pools {
+fn pools_of(lengths: Vec<usize>, places: Vec<Place>, values: Lists, kinds: Vec<PoolKind>) -> Pools {
     Pools {
         values,
         spans: one_after_the_other(lengths),
         places: Rc::new(places),
-        rings,
+        kinds,
     }
 }
 
 /// A number below zero counts like zero (COLL-63).
-fn count(n: i32) -> usize {
+pub(super) fn count(n: i32) -> usize {
     usize::try_from(n).unwrap_or(0)
 }
 
@@ -128,7 +139,23 @@ impl Walk<'_, '_, '_> {
         match &self.computed(at).data {
             Data::List(lists) => lists.clone(),
             Data::Pool(pools) => pools.values.clone(),
+            Data::Events(events) => {
+                let lengths = events.iter().map(Vec::len);
+                let values = events.iter().flatten();
+                let values = values.map(|value| Data::of(value, 1, &self.scoped.types));
+                let values: Vec<Data> = values.collect();
+                let pieces: Vec<Piece<'_>> = values.iter().map(|of| (of, 0, 1)).collect();
+                Lists::of_lengths(lengths, Data::joined(&pieces))
+            }
             _ => unreachable!("the checker gives a collection"),
+        }
+    }
+
+    /// Whether these are events: where a list or a pool must stand, the model does not say what they are.
+    fn no_events(&self, at: Key) -> Result<(), &'static str> {
+        match &self.computed(at).data {
+            Data::Events(_) => Err(SIGNATURES),
+            _ => Ok(()),
         }
     }
 
@@ -171,6 +198,9 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Column, &'static str> {
         let on = active.iter().filter(|&&a| a).count();
         self.more_elements(on * items.len())?;
+        for &item in items {
+            self.no_events((instance, item))?;
+        }
         let items: Vec<&Column> = items
             .iter()
             .map(|&k| self.computed((instance, k)))
@@ -367,7 +397,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// An empty pool, or one with a value in each place, filled in their order (COLL-14).
-    pub(super) fn compute_pool(&mut self, at: Key, ring: bool, active: Vec<bool>) -> Column {
+    pub(super) fn compute_pool(&mut self, at: Key, kind: PoolKind, active: Vec<bool>) -> Column {
         let Some(Loop::Pool { lengths, calls }) = self.loops.remove(&at) else {
             unreachable!("it has begun")
         };
@@ -388,8 +418,8 @@ impl Walk<'_, '_, '_> {
             },
         };
         let places = lengths.iter().flat_map(|&n| (0..n).map(place)).collect();
-        let rings = vec![ring; active.len()];
-        Column::new(Data::Pool(pools_of(lengths, places, values, rings)), active)
+        let kinds = vec![kind; active.len()];
+        Column::new(Data::Pool(pools_of(lengths, places, values, kinds)), active)
     }
 
     /// The value of an option that the operation needs.
@@ -525,6 +555,11 @@ impl Walk<'_, '_, '_> {
             let rasters = rasters.clone();
             return self.aggregate_of_rasters(id, of, &rasters, active);
         }
+        if of == Operation::Count
+            && let Data::Events(events) = &self.computed(first).data
+        {
+            return Ok(Column::new(port::count(events)?, active));
+        }
         Ok(match of {
             Operation::Range => {
                 let limit = option.map(|k| self.ints(k));
@@ -549,6 +584,7 @@ impl Walk<'_, '_, '_> {
                 Column::new(Data::List(lists), active)
             }
             Operation::Bounded => {
+                self.no_events(first)?;
                 let mut lists = self.elements_in(first);
                 let most = self.ints((instance, args[1]));
                 for ((_, length), &n) in lists.spans.iter_mut().zip(most) {
@@ -557,6 +593,7 @@ impl Walk<'_, '_, '_> {
                 Column::new(Data::List(lists), active)
             }
             Operation::Append => {
+                self.no_events(first)?;
                 if let Data::Pool(pools) = &self.computed(first).data {
                     let pools = pools.clone();
                     let new = self.elements_in((instance, args[1]));
@@ -574,17 +611,12 @@ impl Walk<'_, '_, '_> {
                     .flat_map(|lane| [&both[0], &both[1]].map(|lists| lists.piece(lane)))
                     .collect();
                 let lists = Lists::of_lengths(lengths, Data::joined(&pieces));
-                // Whether rasters of different sizes are of one type, no rule says.
-                if let Data::Raster(rasters) = &*lists.of {
-                    let own = |&(from, length): &(usize, usize)| &rasters[from..from + length];
-                    let mut lanes = lists.spans.iter().map(own);
-                    if lanes.any(|own| own.iter().any(|raster| raster.size != own[0].size)) {
-                        return Err(SIZES);
-                    }
-                }
                 Column::new(Data::List(lists), active)
             }
-            Operation::Filter => self.compute_filter(at),
+            Operation::Filter => {
+                self.no_events(first)?;
+                self.compute_filter(at)
+            }
             Operation::Retain => {
                 let time = self.option(options, ":for");
                 self.compute_retain(at, (instance, time))?
@@ -619,15 +651,22 @@ impl Walk<'_, '_, '_> {
             _ => {
                 let lists = self.elements_in(first);
                 let float = self.typed.floats[id];
-                let nothing = |lane: usize| active[lane] && lists.length(lane) == 0;
-                if self.typed.sums_on_the_gpu.contains(&id) && (0..active.len()).any(nothing) {
-                    return Err(RASTER_TYPES);
+                let is_over_nothing = |lane: usize| active[lane] && lists.length(lane) == 0;
+                if self.typed.sums_of_anything.contains(&id)
+                    && (0..active.len()).any(is_over_nothing)
+                {
+                    return Err(SIGNATURES);
                 }
                 if of != Operation::Count {
                     let on = (0..active.len()).filter(|&lane| active[lane]);
                     self.more_steps(on.map(|lane| lists.length(lane)).sum())?;
                 }
-                let data = aggregate(of, &lists, &active, float);
+                let data = match self.typed.vectors.get(&id) {
+                    Some(&vector) => {
+                        aggregate_of_vectors(of, (&lists.spans, &lists.of), &active, vector)?
+                    }
+                    None => aggregate(of, (&lists.spans, &lists.of), &active, float),
+                };
                 match option {
                     None => Column::new(data, active),
                     // The value of `:else` where the collection is empty (COLL-49).
@@ -693,7 +732,7 @@ impl Walk<'_, '_, '_> {
                     ..*place
                 };
                 let places = (0..active.len()).flat_map(on).map(&mut stays).collect();
-                Data::Pool(pools_of(lengths, places, lists, pools.rings.clone()))
+                Data::Pool(pools_of(lengths, places, lists, pools.kinds.clone()))
             }
         };
         Column::new(data, active)
@@ -732,7 +771,7 @@ impl Walk<'_, '_, '_> {
             let (from, begin, length) = new.piece(lane);
             for (k, since) in (begin..begin + length).zip(since..) {
                 let next = match empty.pop_front() {
-                    None if pools.rings[lane] => oldest.pop_front(),
+                    None if pools.kinds[lane].ring => oldest.pop_front(),
                     next => next,
                 };
                 let Some(place) = next else {
@@ -752,29 +791,56 @@ impl Walk<'_, '_, '_> {
             places.append(&mut own);
         }
         let values = Lists::of_lengths(filled, Data::joined(&pieces));
-        Ok(pools_of(lengths, places, values, pools.rings.clone()))
+        Ok(pools_of(lengths, places, values, pools.kinds.clone()))
     }
 }
 
-/// An aggregate over the list of each lane (COLL-46). Over an empty list `sum` and `count` give 0,
-/// `any` false and `all` true (COLL-50); what the others give there has no meaning.
-pub(super) fn aggregate(of: Operation, lists: &Lists, active: &[bool], float: bool) -> Data {
+/// `sum` or `mean` over vectors: for each component by itself (COLL-71), over an empty list 0 in each
+/// (COLL-72).
+pub(super) fn aggregate_of_vectors(
+    of: Operation,
+    (spans, elements): (&[(usize, usize)], &Data),
+    active: &[bool],
+    vector: Vector,
+) -> Result<Data, &'static str> {
+    let components = (0..vector.count).map(|k| {
+        let elements = match elements {
+            Data::Record(_) => &elements.fields()[k],
+            nothing => nothing,
+        };
+        let sums = aggregate(of, (spans, elements), active, !vector.of_int);
+        let column = Column::new(sums, active.to_vec());
+        column.is_finite().then_some(column.data).ok_or(NON_FINITE)
+    });
+    let components = components.collect::<Result<_, _>>()?;
+    Ok(Data::record(&vector.names(), components, active.len()))
+}
+
+/// An aggregate over the list of each lane, which lies there among these elements (COLL-46). Over an
+/// empty list `sum` and `count` give 0, `any` false and `all` true (COLL-50); what the others give there
+/// has no meaning.
+pub(super) fn aggregate(
+    of: Operation,
+    (spans, elements): (&[(usize, usize)], &Data),
+    active: &[bool],
+    float: bool,
+) -> Data {
     let lanes = 0..active.len();
     let on = |lane: usize| match active[lane] {
-        true => lists.spans[lane],
+        true => spans[lane],
         false => (0, 0),
     };
-    let bools = |lane: usize| match (&*lists.of, on(lane)) {
+    let bools = |lane: usize| match (elements, on(lane)) {
         (_, (_, 0)) => &[][..],
         (Data::Bool(values), (begin, length)) => &values[begin..begin + length],
         _ => unreachable!("the checker gives the elements the type Bool"),
     };
-    let ints = |lane: usize| match (&*lists.of, on(lane)) {
+    let ints = |lane: usize| match (elements, on(lane)) {
         (_, (_, 0)) => &[][..],
         (Data::Int(values), (begin, length)) => &values[begin..begin + length],
         _ => unreachable!("the checker gives the elements the type Int"),
     };
-    let floats = |lane: usize| match (&*lists.of, on(lane)) {
+    let floats = |lane: usize| match (elements, on(lane)) {
         (_, (_, 0)) => &[][..],
         (Data::Float(values), (begin, length)) => &values[begin..begin + length],
         _ => unreachable!("the checker gives the elements the type Float"),

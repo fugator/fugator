@@ -4,19 +4,17 @@
 //! has; only `hash` asks for its text.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
-use super::cells::Key;
-use super::held::{Held, What};
-use super::kernel::{Around, At, Builder, NO_KERNEL};
+use super::held::{Held, What, number_of};
+use super::kernel::{Around, At, Builder, NO_KERNEL, Slower};
 use super::outside::Type;
+use crate::Value;
 use crate::column::Data;
 use crate::identity::words_of;
 use crate::kernel::{Kernel, Outside, Raster, Scalar, Step};
 use crate::op::Op;
-use crate::read::Item;
-use crate::scope::Role;
 use crate::time::Moment;
-use crate::{Texels, Value};
 
 /// What the CPU computes over such values.
 type Computes<'c, B> = dyn FnMut(&B, &[&Data]) -> Result<Data, &'static str> + 'c;
@@ -79,7 +77,8 @@ impl Builder<'_, '_, '_, '_> {
                 | Step::State(..)
                 | Step::While(..)
                 | Step::Next(..)
-                | Step::After(..) => return None,
+                | Step::After(..)
+                | Step::Give(..) => return None,
                 of => todo.extend(of.takes().into_iter().map(|(step, _)| step)),
             }
         }
@@ -92,23 +91,70 @@ impl Builder<'_, '_, '_, '_> {
             of.renumber(&place);
             of
         });
+        let last = all.len() - 1;
         let kernel = Kernel {
-            steps: steps.collect(),
+            steps: steps
+                .chain([Step::Give(vec![last], Vec::new(), Vec::new())])
+                .collect(),
         };
         let rasters = self.rasters.iter().map(|of| Raster {
             sides: of.size.sides(),
-            texels: of.texels.slice(),
+            texels: of.texels().slice(),
         });
         let outside = Outside {
             values: &self.outside,
             rasters: &rasters.collect::<Vec<_>>(),
         };
-        let traced = kernel.trace(&[1, 1], outside, 0..1);
-        (!traced.not_finite[0]).then_some(match traced.texels {
-            Texels::Int(values) => Data::Int(values),
-            Texels::Float(values) => Data::Float(values),
-            Texels::Bool(values) => Data::Bool(values),
-        })
+        let mut traced = kernel.trace(&[1, 1], outside, 0..1);
+        (!traced.not_finite[0]).then_some(Data::of_a_kernel(traced.given.texels.pop()?))
+    }
+
+    /// The value of all texels, as a column of one lane, where it is the same in all of them; none where
+    /// it hangs on what is not computed yet.
+    pub(super) fn alike(&mut self, held: &Held) -> Result<Option<Data>, &'static str> {
+        match &held.what {
+            What::Same(data) => return Ok(Some(Data::clone(data))),
+            What::Place(_) => return Err(NO_KERNEL),
+            _ => {}
+        }
+        let Some(leaves) = self.leaves(held)? else {
+            return Ok(None);
+        };
+        let parts = leaves.iter().map(|&leaf| self.known(leaf).map(Rc::new));
+        let parts = parts.collect::<Option<Vec<_>>>().ok_or(NO_KERNEL)?;
+        let parts = &mut parts.into_iter();
+        Ok(Some(self.walk.data_of(held, parts, 1)))
+    }
+
+    /// Whether a mark was made on the way to this value.
+    pub(super) fn is_marked(&self, held: &Held) -> bool {
+        let (mut todo, mut parts) = (Vec::new(), vec![held]);
+        while let Some(held) = parts.pop() {
+            todo.extend(held.step);
+            match &held.what {
+                What::Record(of) => parts.extend(&of.fields),
+                What::Case(of) => {
+                    todo.push(of.case);
+                    parts.extend(of.payloads.iter().flat_map(|(_, payload)| payload));
+                }
+                What::Either(condition, two) => {
+                    todo.push(*condition);
+                    parts.extend(two.iter());
+                }
+                _ => {}
+            }
+        }
+        let mut met = BTreeSet::new();
+        while let Some(step) = todo.pop() {
+            match self.steps.get(step) {
+                Some(Step::Mark) => return true,
+                Some(of) if met.insert(step) => {
+                    todo.extend(of.takes().into_iter().map(|(step, _)| step));
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     /// The size with these sides.
@@ -123,17 +169,24 @@ impl Builder<'_, '_, '_, '_> {
 
     /// `now`, `tick-dt` or `tick-rate`.
     pub(super) fn moment(&mut self, at: At, moment: Moment) -> Result<Held, &'static str> {
-        let value = self.walk.one_moment(moment, self.slower(at))?;
+        let slower = match self.slower(at) {
+            None => None,
+            // Every element has its own.
+            Some(Slower::Inside(_)) if !matches!(moment, Moment::Now) => return Err(NO_KERNEL),
+            Some(Slower::Inside(_)) => None,
+            Some(Slower::Outside(every, lane)) => Some((every, lane)),
+        };
+        let value = self.walk.one_moment(moment, slower)?;
         self.held_outside(&value, 0, Type::Unknown)
     }
 
-    /// The innermost `every-when` in whose body a node stands, as `Walk::slower`, and the lane there.
-    pub(super) fn slower(&self, (body, node): At) -> Option<(Key, usize)> {
+    /// The innermost `every-when` in whose body a node stands, as `Walk::slower`.
+    pub(super) fn slower(&self, (body, node): At) -> Option<Slower> {
         match *self.walk.scoped.slower.get(node)? {
-            Some(every) => match self.owner(body, every) {
-                Around::Outside(instance, lane) => Some(((instance, every), lane)),
-                Around::Body(_) => unreachable!("no state arises in a GPU body (RASTER-14)"),
-            },
+            Some(every) => Some(match self.owner(body, every) {
+                Around::Outside(instance, lane) => Slower::Outside((instance, every), lane),
+                Around::Body(owner) => Slower::Inside((owner, every)),
+            }),
             None => self.bodies[body].slower,
         }
     }
@@ -161,30 +214,27 @@ impl Builder<'_, '_, '_, '_> {
             }
             What::Keyword => {
                 let word = value.step.expect("a value has a step");
-                // One of those that stand in the text.
+                // One of those that stand in the text, or of the strangers.
                 let mut all = BTreeSet::new();
                 let mut mixed = None;
-                for (first, node) in self.walk.tree.nodes().iter().enumerate() {
-                    let text = match (&self.walk.scoped.roles[first], &node.item) {
-                        (Role::Literal, Item::Leaf(text)) if text.starts_with(':') => *text,
-                        _ => continue,
+                let keywords = self.keywords().map(|(first, text)| (first, text.into()));
+                let mut keywords: Vec<(usize, Rc<str>)> = keywords.collect();
+                keywords.extend(self.walk.strangers());
+                for (first, text) in keywords {
+                    let here = match all.insert(Rc::clone(&text)) {
+                        true => self.mixed_with(hash, &text)?,
+                        false => continue,
                     };
-                    if !all.insert(text) {
-                        continue;
-                    }
-                    let here = self.mixed_with(hash, text)?;
                     mixed = Some(match mixed {
                         None => here,
                         Some(others) => {
-                            let first = self.scalar(&Data::Keyword(vec![text.into()]), 0);
-                            let (_, first) = first.expect("it stands in the text");
-                            let first = self.push(Step::Literal(first))?;
+                            let first = self.push(Step::Literal(number_of(first)))?;
                             let is_it = self.push(Step::Call(Op::Equal, vec![word, first]))?;
                             self.push(Step::If(is_it, here, others))?
                         }
                     });
                 }
-                Ok(mixed.expect("the keyword stands in the text"))
+                mixed.ok_or(NO_KERNEL)
             }
             _ => {
                 let value = self.number(value)?;
@@ -193,7 +243,7 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
-    /// The same after a keyword that stands in the text.
+    /// The same after a keyword.
     fn mixed_with(&mut self, hash: usize, text: &str) -> Result<usize, &'static str> {
         let mut hash = hash;
         for word in words(&Value::Keyword(text.into())) {

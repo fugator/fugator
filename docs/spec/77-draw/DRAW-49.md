@@ -18,3 +18,11 @@ Satz N35b ([[ADR-0094]], P11). Die Tiefe ist ein Abstand in Einheiten der Welt, 
 ...   :fragment (fn [f i] (rgb 1.0 1.0 1.0)))''', 2, 2)
 '(:depth 2x2[8.258064270019531;11.1304349899292|8.258064270019531;1000.0] :color 2x2[(1.0 1.0 1.0 1.0);(0.375 0.375 0.375 0.375)|(0.375 0.375 0.375 0.375);(0.0 0.0 0.0 0.0)])'
 ```
+
+Auch wenn alle Felder des Ziels nur einen Probepunkt haben ([[DRAW-44]]), kommt die Tiefe aus den 16 ([[DRAW-40]]):
+
+```pycon
+>>> picture('''(defrecord Marke (nr Int))
+... (draw (mesh [(vec2 -9.0 -9.0) (vec2 9.0 -9.0) (vec2 0.0 9.0)]) :depth true :blend :replace :fragment (fn [f i] (Marke :nr 4)))''', 2, 2)
+'(:depth 2x2[8.0;8.0|8.0;8.0] :nr 2x2[4;4|4;4])'
+```

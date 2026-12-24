@@ -186,7 +186,10 @@ fn shown(value: &Option<Value>) -> String {
             format!("({name}{payload})")
         }
         Some(Value::List(values)) => in_a_row(values.iter().map(one).collect()),
-        Some(Value::Pool(places)) => in_places(places.iter().map(place).collect()),
+        Some(Value::Pool { places, on_the_gpu }) => {
+            let of = if *on_the_gpu { "gpu" } else { "" };
+            of.to_string() + &in_places(places.iter().map(place).collect())
+        }
         Some(Value::Unit) => "()".to_string(),
         Some(Value::ShowTime(units)) => format!("(ShowTime {units})"),
         Some(Value::Duration(units)) => format!("(Duration {units})"),
@@ -234,6 +237,7 @@ fn each(texels: &Texels) -> Vec<String> {
         Texels::Int(texels) => texels.iter().map(|&n| of(Value::Int(n))).collect(),
         Texels::Float(texels) => texels.iter().map(|&x| of(Value::Float(x))).collect(),
         Texels::Bool(texels) => texels.iter().map(|&b| of(Value::Bool(b))).collect(),
+        Texels::Others(texels) => texels.iter().map(|value| of(value.clone())).collect(),
     }
 }
 
@@ -333,6 +337,7 @@ fn others(value: &Option<Value>) -> Vec<String> {
                     Texels::Int(texels) => Value::Int(texels[k]),
                     Texels::Float(texels) => Value::Float(texels[k]),
                     Texels::Bool(texels) => Value::Bool(texels[k]),
+                    Texels::Others(texels) => texels[k].clone(),
                 };
                 for other in self::others(&Some(one)) {
                     let mut given = given.clone();
@@ -386,11 +391,18 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.push(name.clone());
             others
         }
-        Some(Value::Pool(places)) => {
+        Some(Value::Pool { places, on_the_gpu }) => {
             let texts: Vec<String> = places.iter().map(place).collect();
+            let [here, there] = match on_the_gpu {
+                true => ["gpu", ""],
+                false => ["", "gpu"],
+            };
+            let there = there.to_string() + &in_places(texts.clone());
+            let in_places = |texts: Vec<String>| here.to_string() + &in_places(texts);
             let mut wrong = another_row(&texts, in_places);
-            // As a list; with a place empty that is not, or the other way round; and with another
-            // value in it.
+            // On the other side; as a list; with a place empty that is not, or the other way round; and
+            // with another value in it.
+            wrong.push(there);
             wrong.push(in_a_row(texts.clone()));
             for (k, place) in places.iter().enumerate() {
                 let other = if place.is_some() { "_" } else { "0" };
@@ -490,15 +502,23 @@ fn program(args: &[&str]) -> Ran {
 
 /// Runs the comparison on these lines with this list of reasons; `name` keeps the files of a test apart.
 fn compared(name: &str, lines: &str, stops: &str, more: &[&str]) -> Ran {
+    compared_with(name, lines, stops, "", more)
+}
+
+/// The same, with this list of reasons to stop with a device.
+fn compared_with(name: &str, lines: &str, stops: &str, device: &str, more: &[&str]) -> Ran {
     let verdicts = file(&format!("{name}.jsonl"), lines);
     let stops = file(&format!("{name}.stops"), stops);
     let crashes = file(&format!("{name}.crashes"), "");
+    let device = file(&format!("{name}.device"), device);
     let mut args = vec![
         verdicts.to_str().unwrap(),
         "--stops",
         stops.to_str().unwrap(),
         "--crashes",
         crashes.to_str().unwrap(),
+        "--device",
+        device.to_str().unwrap(),
     ];
     args.extend(more);
     program(&args)
@@ -611,6 +631,51 @@ fn the_same_values_pass_and_every_other_fails() {
     let ran = compared("right", &same, "", &[]);
     ran.passed();
     ran.says(&format!("the engine: says what the model says {count}, stops 0, gives nothing else where the model is not determined 0"));
+}
+
+#[test]
+fn the_report_counts_the_programs_that_a_device_computes() {
+    let mut lines = String::new();
+    for text in [
+        "(generate (vox 2 1 1) (fn [p] p.uvw.x))",
+        "(for-each [x (pool Float :capacity 2 :init (fn [i] 1.0))] (* x 0.5))",
+        "7",
+    ] {
+        let (found, given) = given(text);
+        let texts: Vec<String> = given.iter().map(shown).collect();
+        lines += &line(text, &values(&found, &texts, None)).repeat(2);
+    }
+    let ran = compared("device", &lines, "", &[]);
+    ran.passed();
+    ran.says("with a device: 4 programs with a kernel say the same");
+}
+
+/// The program holds a number that is not finite in a branch that no texel takes. A device needs it
+/// before (`../../README.md`), so the engine stops only there, though it says what the model says.
+#[test]
+fn a_stop_that_only_a_device_has_needs_its_line_in_the_list() {
+    let text = "(let [a (/ 1.0 0.0)] (generate (vox 2 1 1) (fn [p] (if (< p.px.x 100) 1.0 a))))";
+    let (found, given) = given(text);
+    let texts: Vec<String> = given.iter().map(shown).collect();
+    let same = line(text, &values(&found, &texts, None));
+
+    let ran = compared("unlisted-device", &same, "", &[]);
+    ran.failed();
+    ran.says("the engine: says what the model says 1, stops 0, gives nothing else where the model is not determined 0");
+    ran.says("deviations: 1");
+
+    let ran = compared_with("listed-device", &same, "", "non-finite #7\n", &[]);
+    ran.passed();
+    ran.says("stops for non-finite #7: 1");
+
+    // It is the engine beside itself, so what the model says to the program does not matter.
+    let open = line(text, "[\"open\", \"box\", []]");
+    let crash = line(text, "[\"crash\", \"KeyError in f: x\"]").replacen("small", "kept", 1);
+    for (name, line) in [("open-device", open), ("crash-device", crash)] {
+        let ran = compared(name, &line, "", &[]);
+        ran.failed();
+        assert!(ran.said.contains("with a device the engine says"), "{name}");
+    }
 }
 
 #[test]

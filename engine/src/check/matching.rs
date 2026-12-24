@@ -1,368 +1,204 @@
-//! `match` (`58-match`): its value has the type of the cases in its patterns (MATCH-04, MATCH-05),
-//! its branches have one type (TYPE-04), it gives no function (FN-29), it does not go over a raster
-//! (GPU-30), and a branch fits every value or the model stops (MATCH-06).
-//!
-//! `xfade` (`63-transitions`): the same, but for its first argument: that is a value of the enum whose
-//! cases the patterns name (FADE-21). The type of its branches has `Lerp` (FADE-20), and what stands
-//! after `:time` is a `Float` (FADE-29).
+//! `match` (`58-match`) and `xfade` (`63-transitions`): the patterns belong to the type of the value
+//! (MATCH-04, MATCH-05), the branches get their type together (TYPE-04), and a value that no branch
+//! fits is a hole (MATCH-06, FADE-12), at which the program stops.
 
-use super::later::Later;
-use super::types::Type;
-use super::{
-    CODE_OF_A_FINDING, Checker, Given, LARGE_TYPES, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node,
-    UNSEEN, within,
-};
-use crate::part::HOLES;
-use crate::read::Item;
+use super::types::{ANY, FLOAT, Name, Type};
+use super::waiting::Later;
+use super::{Checker, MISFIT, Step};
 use crate::scope::{Declared, Parts, Role};
 
-/// How many places of patterns the engine looks at to tell whether the branches of the `match` of a
-/// program fit every value, before it stops with [`LARGE_TYPES`].
-const MOST_LOOKED_AT: usize = 1 << 20;
+/// The reason to stop where a value may fit no branch (box `holes` of `20-expressions`).
+const HOLES: &str = "holes";
 
-/// Rows of patterns, one for each branch that is left, and what the values in each column are: an
-/// enum, or a type without cases. For a name and `_` a row holds none, else the case that
-/// stands there.
+/// How many patterns the engine looks at to tell whether every value fits a branch.
+const MOST_LOOKED_AT: usize = 1 << 22;
+
+/// The patterns of the branches, column by column: the parts of a value and the enum that each is, if it
+/// is one.
 struct Rows {
+    /// The node of each case; none for a name or `_`.
     rows: Vec<Vec<Option<usize>>>,
     types: Vec<Option<usize>>,
-    /// The enums met on the way down to these columns.
+    /// The enums around.
     met: Vec<usize>,
 }
 
 impl Checker<'_, '_> {
-    /// What the patterns of an `xfade` are held against: one type for all, whatever its first argument
-    /// is. Before its first branch the walk has seen what stands after `:time`.
-    pub(super) fn cases_of(&mut self, fade: usize) -> Node {
-        let of = match self.cases_of_fades.get(&fade) {
-            Some(&of) => of,
-            None => {
-                let Role::Fade { time, .. } = self.scoped.roles[fade] else {
-                    unreachable!("an xfade")
-                };
-                if let Some(time) = time {
-                    self.part(self.line(fade), time, &Declared::Float);
-                }
-                let of = self.types.var(self.line(fade));
-                self.cases_of_fades.insert(fade, of);
-                of
-            }
-        };
-        Node {
-            given: Given::Typed(of),
-            ..UNSEEN
-        }
-    }
-
-    /// A branch, before its expression: the pattern gives the value the type of its cases, and each
-    /// name in it has the type of its place.
-    pub(super) fn check_pattern(&mut self, whole: Node, pattern: usize) -> Node {
-        if whole.tainted {
-            self.unstated(NUMBER_OF_FINDINGS);
-        }
-        let mut todo = vec![(pattern, whole)];
-        while let Some((at, of)) = todo.pop() {
-            let line = self.line(at);
-            match &self.scoped.roles[at] {
-                Role::Caught => {
-                    self.known[at] = of;
-                    self.keep_own(at);
-                    match of.given {
-                        Given::Typed(of) => {
-                            if !self.word(at, of) {
-                                self.later.push(Later::Word { of, leaf: at });
-                            }
-                        }
-                        // Whether a word is a finding where the value has one, no rule says.
-                        given => {
-                            if self.is_case(at, given.any_type()) {
-                                self.unstated(NUMBER_OF_FINDINGS);
-                            }
-                        }
-                    }
-                }
-                Role::Pattern {
-                    of: enum_of,
-                    case,
-                    parts,
-                } => {
-                    let fits = self.case_of(at, of, *enum_of);
-                    let Parts::Enum(cases) = &self.scoped.types[*enum_of].parts else {
-                        unreachable!("a case belongs to an enum")
-                    };
-                    let payload = &cases[*case];
-                    // MATCH-04: a pattern for each part of the payload.
-                    let whole = parts.len() == payload.len();
-                    if !whole {
-                        self.fault("E-MUSTER-02", line);
-                    }
-                    for (k, &part) in parts.iter().enumerate().rev() {
-                        let given = match payload.get(k) {
-                            Some(declared) if whole => {
-                                let mut of = self.declared(declared);
-                                if !fits {
-                                    of.given = Given::Spoiled(of.given.any_type());
-                                }
-                                of
-                            }
-                            _ => Node {
-                                given: Given::Spoiled(None),
-                                ..UNSEEN
-                            },
-                        };
-                        todo.push((part, given));
-                    }
-                }
-                // What stands in a case that nobody knows is unknown, too.
-                Role::Unknown => {
-                    if let Item::Seq { children, .. } = &self.tree.nodes()[at].item {
-                        let unknown = Node {
-                            given: Given::Typed(Type::Unknown),
-                            ..UNSEEN
-                        };
-                        todo.extend(children[1..].iter().rev().map(|&part| (part, unknown)));
-                    }
-                }
-                _ => {}
-            }
-        }
-        Node {
-            names: whole.names,
-            outer: whole.outer,
-            ..UNSEEN
-        }
-    }
-
-    /// Whether a value has the type of this case, `E-MUSTER-02` where it has another one
-    /// (MATCH-04).
-    fn case_of(&mut self, at: usize, value: Node, wanted: usize) -> bool {
-        let wanted = Type::Defined(wanted);
-        match value.given {
-            Given::Typed(of) => {
-                if self.unify(of, wanted) {
-                    return true;
-                }
-                // Where the type comes from a name, the model gives the finding at the name, with
-                // another code, and no rule does.
-                if value.named || value.applied {
-                    self.unstated(CODE_OF_A_FINDING);
-                }
-                // Whether a number that is no `Int` and no `Float` yet fits a second pattern after
-                // it did not fit the first, no rule says.
-                if let Type::Number(group) = of
-                    && self.numbers.kind(group).is_none()
-                    && !self.refused.insert(group)
-                {
-                    self.unstated(NUMBER_OF_FINDINGS);
-                }
-                self.fault_on(&[of], "E-MUSTER-02", self.line(at));
-                self.types.spoil(of);
-                false
-            }
-            given => {
-                self.passed_over = true;
-                if !self.alike(given.any_type(), Some(wanted)) {
-                    self.unstated(NUMBER_OF_FINDINGS);
-                }
-                false
-            }
-        }
-    }
-
-    /// Whether the text of a leaf is the name of a case of this type.
-    fn is_case(&mut self, leaf: usize, of: Option<Type>) -> bool {
-        let Some(Type::Defined(of)) = of.map(|of| self.types.now(of)) else {
-            return false;
-        };
-        let defined = &self.scoped.types[of];
-        let name = self.leaf(leaf).expect("a name");
-        matches!(defined.parts, Parts::Enum(_))
-            && defined.names.parts.iter().any(|case| case == name)
-    }
-
-    /// A single word in a pattern over a value of this type, once the type is known: that of a case
-    /// is `E-MUSTER-03`, for as a name it would fit every value (MATCH-05). Whether it is known.
-    pub(super) fn word(&mut self, leaf: usize, of: Type) -> bool {
-        if matches!(self.types.now(of), Type::Var(_)) {
-            return false;
-        }
-        if self.is_case(leaf, Some(of)) {
-            self.fault("E-MUSTER-03", self.line(leaf));
-        }
-        true
-    }
-
-    /// A `match`: the type that its branches have together (TYPE-04).
-    pub(super) fn check_match(&mut self, id: usize, value: usize, branches: &[usize]) -> Node {
-        let node = self.of_its_branches(id, &[value], branches);
-        let (line, of) = (self.line(id), self.known[value]);
-        let in_line = within(of.names, line) && self.line(value) == line;
-        // Over a raster it has a finding of its own (GPU-30).
-        if self.scoped.shown_on_the_gpu(value).is_some()
-            && self.lifted_condition(value, line, in_line)
-        {
-            self.passed_over = true;
-        } else if let Given::Typed(of) = of.given {
-            self.later.push(Later::Matched { of, id });
-        }
-        node
-    }
-
-    /// An `xfade`: its first argument, and what its branches have together.
-    pub(super) fn check_fade(
+    /// The value, then what stands behind `:time`, then for each branch its pattern and its expression.
+    pub(super) fn enter_branches(
         &mut self,
         id: usize,
         value: usize,
         time: Option<usize>,
         branches: &[usize],
-    ) -> Node {
+    ) {
+        self.steps.push(Step::Leave(id));
+        for &branch in branches.iter().rev() {
+            self.steps.push(Step::Branch(id, branch));
+            self.steps.push(Step::Enter(self.expression_of(branch)));
+            self.steps.push(Step::Pattern(id, branch));
+        }
+        if let Some(time) = time {
+            self.steps.push(Step::Expect(FLOAT, time));
+            self.steps.push(Step::Enter(time));
+        }
+        self.steps.push(Step::Enter(value));
         let line = self.line(id);
-        let first: Vec<usize> = [value].into_iter().chain(time).collect();
-        let node = self.of_its_branches(id, &first, branches);
-        let cases = self.cases_of_fades[&id];
-        let of = self.known[value];
-        if of.tainted {
-            self.unstated(NUMBER_OF_FINDINGS);
-        }
-        match self.now(of.given) {
-            Given::Typed(of) if self.unify(cases, of) && !self.is_no_enum(of) => {
-                self.later.push(Later::Matched { of: cases, id });
-            }
-            Given::Typed(of) => {
-                self.fault("E-TYP-09", line);
-                // Whether a collection there is `E-TYP-06` as well (COLL-03), no rule says.
-                if self.types.is_collection(of) {
-                    self.unstated(NUMBER_OF_FINDINGS);
-                }
-                if self.line(value) != line {
-                    self.unstated(LINE_OF_A_FINDING);
-                }
-                self.types.spoil(of);
-            }
-            given => {
-                self.passed_over = true;
-                if !self.alike(given.any_type(), Some(cases)) {
-                    self.unstated(NUMBER_OF_FINDINGS);
-                }
-                self.later.push(Later::Matched { of: cases, id });
-            }
-        }
-        match node.given {
-            Given::Typed(of) => {
-                let expressions = branches.iter().map(|&k| self.expression_of(k));
-                let givens: Vec<Given> = expressions.map(|k| self.known[k].given).collect();
-                let is_open = |given: Given| matches!(self.now(given), Given::Typed(Type::Var(_)));
-                let of_a_parameter = givens.into_iter().any(is_open);
-                self.needs_lerp(of, of_a_parameter, line);
-            }
-            // Whether a type that is missing `Lerp` is a second finding here, no rule says.
-            Given::Spoiled(Some(of)) if node.named || !self.is_float(of) => {
-                self.unstated(NUMBER_OF_FINDINGS);
-            }
-            _ => {}
-        }
-        node
-    }
-
-    /// Whether the type is known and none of an enum. One that nobody knows may be one (TYPE-06).
-    fn is_no_enum(&mut self, of: Type) -> bool {
-        match self.seen(of) {
-            Type::Var(_) | Type::Unknown => false,
-            Type::Defined(of) => self.enum_of(&Declared::Named(of)).is_none(),
-            _ => true,
+        let result = self.types.var(line);
+        self.shared.insert(id, (result, true));
+        if matches!(self.scoped.roles[id], Role::Fade { .. }) {
+            let cases = self.types.var(line);
+            self.cases.insert(id, cases);
         }
     }
 
-    /// What the branches of a `match` or an `xfade` have together, and what they and `first`, the
-    /// expressions before them, bring into it.
-    fn of_its_branches(&mut self, id: usize, first: &[usize], branches: &[usize]) -> Node {
-        let line = self.line(id);
-        let expressions: Vec<usize> = branches.iter().map(|&k| self.expression_of(k)).collect();
-        let mut node = Node {
-            bare: true,
-            ..UNSEEN
-        };
-        for &k in first {
-            node.take(self.known[k]);
-        }
-        for &k in &expressions {
-            let of = self.known[k];
-            if of.tainted {
-                self.unstated(NUMBER_OF_FINDINGS);
-            }
-            node.take(of);
-            node.pointed |= of.pointed;
-            node.bare &= of.bare;
-            node.named |= of.named;
-            node.applied |= of.applied;
-            node.renewed |= of.renewed;
-        }
-        node.chosen = node.named;
-        let in_line = |k: &usize| self.line(*k) == line;
-        let same_line = within(node.names, line) && expressions.iter().all(in_line);
-        let before = (self.faults.len(), self.torn.len());
-        let mut all = self.known[expressions[0]];
-        if let Given::NoValue = all.given {
-            all.given = Given::Spoiled(None);
-        }
-        for (before, &k) in (1..).zip(&expressions[1..]) {
-            let of = self.known[k];
-            all.given = match (all.given, of.given) {
-                // A name whose place in the payload is none (MATCH-04) fixes no type of a branch.
-                (given, _) if self.is_misplaced(k) => Given::Spoiled(given.any_type()),
-                (_, given) if expressions[..before].iter().all(|&k| self.is_misplaced(k)) => {
-                    Given::Spoiled(given.any_type())
-                }
-                _ => self.one_type(self.line(k), all, of),
-            };
-            all.anchor = all.anchor.or(of.anchor);
-            self.beside(expressions[0], k, false);
-        }
-        if (self.faults.len(), self.torn.len()) != before && !same_line {
-            self.unstated(LINE_OF_A_FINDING);
-        }
-        if let Given::Typed(_) = all.given {
-            self.no_function(all.given, all.named, "E-FUNKTION-01", line);
-        }
-        node.given = all.given;
-        node.anchor = all.anchor;
-        node
-    }
-
-    /// Whether an expression is a name from a pattern that gives it no type.
-    fn is_misplaced(&self, expression: usize) -> bool {
-        let Role::Name(used) = self.scoped.roles[expression] else {
-            return false;
-        };
-        let leaf = self.scoped.bindings[self.scoped.uses[used].binding].expression;
-        matches!(self.scoped.roles[leaf], Role::Caught)
-            && self.known[leaf].given == Given::Spoiled(None)
-    }
-
-    pub(super) fn expression_of(&self, branch: usize) -> usize {
+    fn expression_of(&self, branch: usize) -> usize {
         match self.scoped.roles[branch] {
             Role::Branch { expression, .. } => expression,
             _ => unreachable!("a branch"),
         }
     }
 
-    /// Stops where a value of this type may fit no branch of the `match` or the `xfade`: a hole,
-    /// which is no error (MATCH-06, FADE-12).
-    pub(super) fn matched(&mut self, id: usize, of: Type) {
-        let branches = match &self.scoped.roles[id] {
-            Role::Match { branches, .. } => branches,
-            Role::Fade { branches, .. } => {
-                if self.is_no_enum(of) {
-                    self.fault("E-TYP-09", self.line(id));
-                    return;
+    /// The pattern of a branch: that of a `match` is over the value, that of an `xfade` over the cases
+    /// that the weights are of (FADE-23).
+    pub(super) fn pattern_of(&mut self, form: usize, branch: usize) {
+        let Role::Branch { value, pattern, .. } = self.scoped.roles[branch] else {
+            unreachable!("a branch")
+        };
+        let of = match self.cases.get(&form) {
+            Some(&cases) => cases,
+            // A value on the GPU has the type of its texel (GPU-79).
+            None => self.types.texel_view(self.typ(value)),
+        };
+        self.pattern(pattern, of);
+    }
+
+    /// A case belongs to the type of the value, with a pattern for each part of its payload (MATCH-04);
+    /// a name gets the type at its place, and none is a case of that type (MATCH-05).
+    pub(super) fn pattern(&mut self, pattern: usize, of: Type) {
+        let mut todo = vec![(pattern, of)];
+        while let Some((at, of)) = todo.pop() {
+            let (parts, payload) = match &self.scoped.roles[at] {
+                Role::Caught => {
+                    self.of[at] = Some(of);
+                    self.bind(at, of);
+                    self.soon(Later::Word { of, leaf: at });
+                    continue;
                 }
-                branches
-            }
+                Role::Pattern {
+                    of: number,
+                    case,
+                    parts,
+                } => {
+                    let (whole, mut payload) = self.payload(*number, *case);
+                    if !self.expect(of, whole, at, "E-MUSTER-02") {
+                        payload.fill(ANY);
+                    }
+                    if parts.len() != payload.len() {
+                        self.report("E-MUSTER-02", self.line(at));
+                        payload = vec![ANY; parts.len()];
+                    }
+                    (&parts[..], payload)
+                }
+                // What stands in a case that nobody knows is unknown, too.
+                Role::Hole { args: parts, .. } => (&parts[..], vec![ANY; parts.len()]),
+                _ => continue,
+            };
+            todo.extend(parts.iter().copied().zip(payload).rev());
+        }
+    }
+
+    /// A single word in a pattern over a value of this type: that of a case is `E-MUSTER-03`, for as a
+    /// name it would fit every value (MATCH-05).
+    pub(super) fn word(&mut self, of: Type, leaf: usize) {
+        let name = self.tree.leaf(leaf).expect("a name");
+        if let Some(Name::Defined(number)) = self.types.name(of)
+            && self.is_an_enum(of)
+            && (self.scoped.types[number].names.parts.iter()).any(|case| case == name)
+        {
+            self.report("E-MUSTER-03", self.line(leaf));
+        }
+    }
+
+    /// The expression of a branch: all have one type (TYPE-04).
+    pub(super) fn branch_of(&mut self, form: usize, branch: usize) {
+        let expression = self.expression_of(branch);
+        let (result, fit) = self.shared[&form];
+        let fits = self.expect(result, self.typ(expression), expression, MISFIT);
+        self.shared.insert(form, (result, fit && fits));
+    }
+
+    /// What the branches have together; none where they do not fit, and then that is all the form says
+    /// (TYPE-25).
+    fn of_the_branches(&mut self, id: usize) -> Option<Type> {
+        let (result, fit) = self.shared.remove(&id).expect("the branches are behind");
+        fit.then_some(result)
+    }
+
+    pub(super) fn leave_match(&mut self, id: usize, value: usize) -> Type {
+        let result = self.of_the_branches(id);
+        let of = self.types.texel_view(self.typ(value));
+        self.soon(Later::Covered {
+            of,
+            cases: None,
+            node: id,
+        });
+        match result {
+            Some(result) => self.no_function(result, id),
+            None => ANY,
+        }
+    }
+
+    /// An `xfade`: its first argument is a value of the enum whose cases the patterns name (FADE-22), and
+    /// what its branches give has `Lerp` (FADE-18).
+    pub(super) fn leave_fade(&mut self, id: usize, value: usize) -> Type {
+        let cases = self.cases.remove(&id).expect("the branches are behind");
+        let got = self.typ(value);
+        self.expect(cases, got, value, MISFIT);
+        let result = self.of_the_branches(id);
+        self.soon(Later::Covered {
+            of: got,
+            cases: Some(cases),
+            node: id,
+        });
+        let Some(result) = result else {
+            return ANY;
+        };
+        self.lifts.insert(id); // over rasters it mixes texel by texel (FADE-52)
+        self.soon(Later::Needs {
+            interface: self.scoped.lerp,
+            of: result,
+            node: id,
+        });
+        self.no_function(result, id)
+    }
+
+    /// Whether a branch fits every value of the type: where one is missing, the form has a hole.
+    pub(super) fn covered(&mut self, id: usize, of: Type, cases: Option<Type>) {
+        if self.types.is_any(of) {
+            return;
+        }
+        let (value, branches) = match &self.scoped.roles[id] {
+            Role::Match { value, branches }
+            | Role::Fade {
+                value, branches, ..
+            } => (*value, branches),
             _ => unreachable!("a form with patterns"),
         };
-        self.stranger(&[of]);
-        let of = match self.types.now(of) {
-            Type::Defined(of) => self.enum_of(&Declared::Named(of)),
+        let of = match cases {
+            // Weights and a value of an enum are what an `xfade` takes.
+            Some(_) if !self.is_an_enum(of) => {
+                let (line, _) = self.blamed(value, MISFIT);
+                self.report(MISFIT, line);
+                self.give_up(&[of]);
+                return;
+            }
+            Some(cases) if !self.is_an_enum(cases) => return,
+            Some(cases) => cases,
+            None => of,
+        };
+        let of = match self.types.name(of) {
+            Some(Name::Defined(of)) => self.enum_of(&Declared::Named(of)),
             _ => None,
         };
         let row = |&branch: &usize| match self.scoped.roles[branch] {
@@ -376,8 +212,8 @@ impl Checker<'_, '_> {
         };
         match self.every_value_fits(rows) {
             Some(true) => {}
-            Some(false) => self.open = Some(HOLES),
-            None => self.unstated(LARGE_TYPES),
+            Some(false) => self.leave_open(HOLES),
+            None => _ = self.unstated.get_or_insert(super::LARGE_TYPES),
         }
     }
 

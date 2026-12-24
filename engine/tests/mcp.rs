@@ -120,7 +120,7 @@ fn run_answers_as_the_command_does() {
                 size: Size::Of(5, 3),
                 limit: None,
             };
-            let answer = rehearse(&project, rehearsal, in_short, Some(&mut keep)).unwrap();
+            let answer = rehearse(&project, rehearsal, None, in_short, Some(&mut keep)).unwrap();
             let mut arguments = vec![
                 ("program", text(program)),
                 ("size", text("5x3")),
@@ -189,6 +189,52 @@ fn a_program_plays_beside_the_server() {
     let value = in_short(&ticks[2].value.clone().unwrap());
     assert_eq!(last.get("value").and_then(Json::text), Some(value.as_str()));
     assert!(problem(&mut server, "look", none()).contains("no program plays"));
+}
+
+/// Another version takes the place of the one that plays, or the answer says why not. The recording
+/// gives the same run again.
+#[test]
+fn a_program_changes_while_it_plays() {
+    let folder = folder("changes");
+    let mut server = Server::default().within(&folder.join("show")).unwrap();
+    // The recording lies in that folder, too, and is none of its modules.
+    let version =
+        |program: &str| Json::object([("program", text(program)), ("others", list(&["."]))]);
+    let one = "(let [n (+ (prev n 0) 1)] n)";
+    let two = "(let [n (+ (prev n 0) 1)] (* 1000 n))";
+    assert!(problem(&mut server, "swap", version(two)).contains("no program plays"));
+    let play = [("program", text(one)), ("record", text("evening.fuga"))];
+    given(&mut server, "play", Json::object(play));
+
+    let (data, _) = given(&mut server, "swap", version("(+ 1 true)"));
+    assert!(data.get("kept").is_some(), "{data}");
+    let findings = data.get("findings").and_then(Json::items).unwrap();
+    assert_eq!(findings[0].get("error"), Some(&Json::Bool(true)));
+    assert_eq!(data.get("plays"), Some(&Json::Bool(true)));
+
+    let (data, _) = given(&mut server, "swap", version(two));
+    let from = data.get("swapped").and_then(Json::int).unwrap();
+    assert!(from > 1);
+
+    // What would get lost needs a word, and what cannot stand in the recording is no version of it.
+    let (data, _) = given(&mut server, "swap", version("7"));
+    assert!(data.get("kept").is_some(), "{data}");
+    let (data, _) = given(&mut server, "swap", version("\"\n;; === swap 1\n\""));
+    assert!(data.get("kept").is_some(), "{data}");
+    problem(&mut server, "swap", version("\"\n;; @ 0 k\n\""));
+    let last = given(&mut server, "look", Json::object([])).0;
+    let sure = [("program", text("7")), ("confirm", Json::Bool(true))];
+    let (data, _) = given(&mut server, "swap", Json::object(sure));
+    let until = data.get("swapped").and_then(Json::int).unwrap();
+    let number = last.get("tick").and_then(Json::int).unwrap();
+    assert!((from..until).contains(&number), "{from} {number} {until}");
+    given(&mut server, "stop", Json::object([]));
+
+    let run = [("file", text("evening.fuga")), ("ticks", Json::Int(until))];
+    let (data, _) = given(&mut server, "run", Json::object(run));
+    let ticks = data.get("ticks").and_then(Json::items).unwrap();
+    assert_eq!(ticks[number as usize - 1].get("value"), last.get("value"));
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// The picture is that of the tick that the data show.
@@ -413,6 +459,16 @@ fn a_tool_says_what_is_wrong_with_its_arguments() {
             "\"lines\"",
         ),
         ("look", vec![program.clone()], "\"program\""),
+        (
+            "swap",
+            vec![program.clone(), ("confirm", Json::Int(1))],
+            "\"confirm\"",
+        ),
+        (
+            "swap",
+            vec![program.clone(), ("size", text("5x3"))],
+            "\"size\"",
+        ),
     ] {
         let problem = problem(&mut server, tool, Json::object(arguments));
         assert!(problem.contains(names), "{tool}: {problem}");
@@ -454,6 +510,7 @@ fn a_schema_says_what_a_tool_takes() {
             let is = |schema: &Json, kind: &str| schema.get("type") == Some(&text(kind));
             let of = |schema: &Json| match is(schema, "string") {
                 true => text("1"),
+                false if is(schema, "boolean") => Json::Bool(true),
                 false => Json::Int(1),
             };
             let value = match schema.get("items") {
@@ -465,6 +522,7 @@ fn a_schema_says_what_a_tool_takes() {
                 Json::Int(1),
                 list(&["1"]),
                 Json::list([1], Json::Int),
+                Json::Bool(true),
                 Json::Null,
             ];
             let refused = format!("\"{name}\" is not");
@@ -505,7 +563,7 @@ fn an_answer_stays_small() {
         size: Size::Unknown,
         limit: None,
     };
-    let whole = rehearse(&whole.unwrap(), rehearsal, in_short, None).unwrap();
+    let whole = rehearse(&whole.unwrap(), rehearsal, None, in_short, None).unwrap();
     let ticks = data.get("ticks").and_then(Json::items).unwrap();
     assert_eq!(ticks.len(), whole.ticks.len());
     for (tick, whole) in ticks.iter().zip(&whole.ticks) {
@@ -568,7 +626,11 @@ fn programs_are_computed_apart_from_the_server() {
     let folder = folder("apart");
     let show = folder.join("show");
     let mut alone = Server::default().within(&show).unwrap();
-    let mut apart = Apart::new(computes(&[&show]), Duration::from_secs(600));
+    let mut apart = Apart::new(
+        Server::default(),
+        computes(&[&show]),
+        Duration::from_secs(600),
+    );
     let program =
         |text: &str| Json::object([("program", Json::from(text)), ("size", "5x3".into())]);
     for line in [
@@ -582,6 +644,7 @@ fn programs_are_computed_apart_from_the_server() {
         line_of(4, "run", Json::object([("file", text("../secret.fuga"))])),
         line_of(5, "run", Json::object([])),
         line_of(6, "look", Json::object([])),
+        line_of(9, "swap", Json::object([("program", text("1"))])),
         line_of(7, "eat", Json::object([])),
         r#"{"id": 8, "method": "tools/list"}"#.to_string(),
         r#"{"method": "tools/call", "params": {"name": "run"}}"#.to_string(),
@@ -604,6 +667,11 @@ fn programs_are_computed_apart_from_the_server() {
             Some(&Json::Bool(true))
         );
         ask("send", Json::object([("lines", list(&["flash"]))]));
+        assert!(
+            ask("swap", Json::object([("program", text(COUNTS))]))
+                .get("swapped")
+                .is_some()
+        );
         assert!(ask("run", program("1")).get("ticks").is_some());
         let number = |data: &Json| data.get("tick").and_then(Json::int).unwrap();
         let first = number(&ask("look", none()));
@@ -628,10 +696,18 @@ fn a_program_costs_only_its_own_call() {
         let text = result.get("content").and_then(Json::items).unwrap()[0].get("text");
         text.and_then(Json::text).unwrap().to_string()
     };
-    let mut hurried = Apart::new(computes(&[]), Duration::from_millis(300));
-    let mut broken = Apart::new(computes(&[Path::new("--no")]), Duration::from_secs(600));
+    let mut hurried = Apart::new(Server::default(), computes(&[]), Duration::from_millis(300));
+    let mut broken = Apart::new(
+        Server::default(),
+        computes(&[Path::new("--no")]),
+        Duration::from_secs(600),
+    );
     let nowhere = Path::new(env!("CARGO_BIN_EXE_fugator")).with_file_name("nowhere");
-    let mut missing = Apart::new(Command::new(nowhere), Duration::from_secs(600));
+    let mut missing = Apart::new(
+        Server::default(),
+        Command::new(nowhere),
+        Duration::from_secs(600),
+    );
     for (server, says) in [
         (&mut hurried, "no answer within 0.3 seconds"),
         (&mut broken, "broke down"),
@@ -711,7 +787,10 @@ fn it_speaks_the_protocol() {
         .iter()
         .map(|of| of.get("name").and_then(Json::text))
         .collect();
-    assert_eq!(names, ["run", "play", "send", "look", "stop"].map(Some));
+    assert_eq!(
+        names,
+        ["run", "play", "swap", "send", "look", "stop"].map(Some)
+    );
     for tool in tools {
         let schema = tool.get("inputSchema").unwrap();
         assert_eq!(schema.get("type"), Some(&text("object")));

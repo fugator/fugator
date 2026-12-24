@@ -33,6 +33,12 @@ Hat der erste Binder eine Sammlung, bekommt der nächste ohne eine den Wert; mit
 (|> [5 6] (for-each [x :index i] i))
 ```
 
+Auch in einer Kette darf eine stehen, vorn wie in einem Glied: `(+ (+ 1 2) (+ 3 4))` ist 10.
+
+```fuga clean value=10
+(|> (|> 1 (+ 2)) (+ (|> 3 (+ 4))))
+```
+
 Hat jeder Binder eine Sammlung, hat der Wert keinen Platz, und `|>` ist anders geschrieben, als der Satz es zeigt (`E-FORM-03`, [[FORM-01]]):
 
 ```fuga finding=E-FORM-03@1
@@ -84,7 +90,7 @@ Ebenso über einen Swap: Der `for-each`, den die Kette ausschreibt, findet seine
 (|> [1 2] (for-each [x] (let [c (+ (prev c 0) x)] c)))
 ```
 
-Auch der Prüfer liest den Aufruf, den die Kette ausschreibt, und findet, was er dort fände. Eine `Seq` ist kein Ziel von `append` ([[COLL-65]]), und zwei Sammlungen haben verschiedene Längen ([[EACH-10]]):
+Der Leser setzt den Aufruf an die Stelle der Kette ([[70-modules]]), und der Prüfer findet, was er dort fände. Eine `Seq` ist kein Ziel von `append` ([[COLL-65]]), und zwei Sammlungen haben verschiedene Längen ([[EACH-10]]):
 
 ```fuga finding=E-SAMMLUNG-08@1
 (append (|> 3 (range)) [1])
@@ -115,7 +121,7 @@ Ebenso an Rastern: zwei verschiedene Größen ([[RASTER-22]]), ein Raster als Be
 (sample (|> (rel 1.0) (generate (fn [p] 1))) (vec2 0.5 0.5))
 ```
 
-```fuga finding=W-HINWEIS-17@3 open=library size=2x1
+```fuga finding=W-HINWEIS-17@3 size=2x1
 (defrecord Ton (h Float) (s Float))
 (instance Lerp Ton (lerp [a b w] (if (< w 0.5) a b)))
 (sample (|> (rel 1.0) (generate (fn [p] (Ton :h 0.9 :s 1.0)))) (vec2 0.5 0.5))
@@ -180,6 +186,50 @@ Ein Salz, das die Kette gibt, ist ein Salz: `random` bekommt hier `p.px`, liest 
 
 ```fuga clean value=2x1x1[0.0;0.0]
 (generate (vox 2 1 1) (fn [p] (* 0.0 (|> p.px (random)))))
+```
+
+Bei mehreren Gliedern steht im letzten alles, was davor steht: `(|> p.px.x (hash) (random))` ist `(random (hash p.px.x))`. Das Salz liest also auch hier den Ort; `(vox 2 1 1)` in der Kette ist kein Texel, und den Fehler hat nur das Raster im Delegate ([[GPU-84]]); jede der zwei Listen von `history` steht im GPU-Körper ([[STATE-03]]); und `(not (is (prev ph (Nass)) Trocken))` ist eine Kante von Hand ([[STATE-17]]):
+
+```fuga clean value=2x1x1[0.0;0.0]
+(generate (vox 2 1 1) (fn [p] (* 0.0 (|> p.px.x (hash) (random)))))
+```
+
+```fuga finding=E-GPU-04@1 size=2x1
+(generate (rel 1.0) (fn [p] (|> 2 (vox 1 1) (fill 1.0))))
+```
+
+```fuga finding=E-GPU-04@4,E-GPU-04@5
+(let [ps (pool Float :capacity 2 :init (fn [i] 0.5))]
+  (for-each [p ps]
+    (|> p
+        (history :depth 2)
+        (history :depth 3)
+        (count))))
+```
+
+```fuga finding=W-HINWEIS-21@3 value=false,false,true,false
+(defenum Farbe (Nass) (Trocken))
+(let [t (+ (prev t 0) 1) ph (if (< t 3) (Nass) (Trocken))]
+  (and (|> (prev ph (Nass)) (is Trocken) (not)) true (is ph Trocken)))
+```
+
+Eine Kette, die den Aufruf eines Records, eines Falls oder eines anderen großgeschriebenen Namens ausschreibt, ist auf oberster Ebene eine Deklaration wie er ([[TICK-05]], [[REC-15]]):
+
+```fuga clean open=library
+1
+(|> 1 (Foo 1))
+```
+
+```fuga clean open=library
+(defenum E (A Int) (B))
+(|> 1 (A))
+```
+
+In der Deklaration, die eine Kette ausschreibt, darf wieder eine stehen:
+
+```fuga clean value=2.0
+(|> x (Control :default (|> 1.0 (+ 1.0))))
+(control x)
 ```
 
 Auch `readback` und `send` sind Glieder: Der Startwert von `readback` hat keinen eigenen Zustand ([[GPU-58]]) und fehlt nicht ([[GPU-49]]), und `p` ist ein Ausgang von `main` ([[PORT-32]]):
@@ -259,23 +309,6 @@ def free_binder(vector, value):
     return None
 
 
-def as_read(node, facts):
-    """A chain as the call it writes out; any other node as it stands."""
-    return next((whole for chain, whole in facts.notes.get('pipes', []) if chain.path == node.path), node)
-
-
-def written_out(node):
-    """The same where nothing says yet which names are bound."""
-    whole = piped(node, lambda e: e.items[0].text in KERN_FORMS) if is_call(node) and node.items[0].text == '|>' else None
-    return node if whole is None else whole
-
-
-def inside_written_out(node):
-    """This node and every node in it, each chain as the call it writes out."""
-    node = written_out(node)
-    return [node] + [n for e in getattr(node, 'items', ()) for n in inside_written_out(e)]
-
-
 @scanner('|>')
 def scan_pipe(node, scope, owner, facts):
     whole = piped(node, lambda e: e.items[0].text in KERN_FORMS and (e.items[0].text in CORE_FORMS or resolve(e.items[0], scope, owner).binding is None))
@@ -284,16 +317,6 @@ def scan_pipe(node, scope, owner, facts):
         value = node.items[1:2] if len(node.items) > 2 else ()    # one alone may be the value or a step
         steps = [(e,) if not is_call(e) else () if e.items[0].text in BINDING else e.items[1:] for e in node.items[1 + len(value):]]
         return apart(node, value + tuple(part for step in steps for part in step), scope, owner, facts)
-    facts.note('pipes', (node, whole))                   # the checker reads the same calls (54-types)
+    facts.note('chains', (node, whole))                  # the reader puts the call in its place (chapter 70)
     scan(whole, scope, owner, facts)
-
-
-def chained(node, env):
-    """The call a chain stands for in the run."""
-    return piped(node, lambda e: e.items[0].text in KERN_FORMS and e.items[0].text not in env.places)    # no program binds a core form (LET-10)
-
-
-@form('|>')
-def eval_pipe(node, env, run):
-    return evaluate(chained(node, env), env, run)
 ```

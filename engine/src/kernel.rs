@@ -4,6 +4,10 @@
 //! every texel goes through the same steps. Those of a loop stand between its [`Step::Loop`] and its
 //! [`Step::Next`], and a texel goes through them once for each round that it makes.
 //!
+//! The body of a `for-each` over a pool on the GPU is one too (GPU-05). Its texels are the elements, and
+//! for each of them it gives several values: those of which the value of the body is made, and what the
+//! state of the element holds from then on.
+//!
 //! What it takes from outside has one value in all texels (GPU-11, GPU-13), or is a raster of which
 //! each texel reads the one at its own place, or one at a place that it computes. It is no part of the
 //! kernel: a kernel that comes again in a later tick, with other values from outside, is the same one.
@@ -104,6 +108,23 @@ pub enum Step {
     Next(usize, Vec<usize>),
     /// The value of a state of that loop, by its number, once it has ended.
     After(usize, usize),
+    /// A `true` that is only a place in the kernel: a [`Note`] says which texels need it. It stands
+    /// outside every loop, and what needs it names it beside its value ([`Step::With`]), or in place of
+    /// one where it has none.
+    Mark,
+    /// What the kernel gives for a texel: the values of these steps, and its notes; and for all texels
+    /// together it says of each of these marks whether one of them needs it. It is the last step, and
+    /// gives no value itself.
+    Give(Vec<usize>, Vec<Note>, Vec<usize>),
+}
+
+/// What a kernel tells about a texel beside its values: first whether it needs this [`Step::Mark`], and
+/// then the values of these steps, where it does; elsewhere a 0 or a `false` stands for each. A note
+/// needs no step itself, so it stops nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub mark: usize,
+    pub gives: Vec<usize>,
 }
 
 /// The three steps of a loop that say where it begins, where it can end, and where a round does.
@@ -136,9 +157,10 @@ impl Step {
             | Step::Side(..)
             | Step::Place(..)
             | Step::State(..)
-            | Step::After(..) => Vec::new(),
+            | Step::After(..)
+            | Step::Mark => Vec::new(),
             Step::Read(read) => read.at.iter().map(|&(of, _)| (of, None)).collect(),
-            Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) => all(of),
+            Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) | Step::Give(of, ..) => all(of),
             Step::Hash(before, value) => all(&[*before, *value]),
             Step::HashFloat(of) | Step::While(_, of) => all(&[*of]),
             Step::If(condition, then, otherwise) => vec![
@@ -158,9 +180,18 @@ impl Step {
             | Step::Outside(_)
             | Step::Texel(_)
             | Step::Side(..)
-            | Step::Place(..) => {}
+            | Step::Place(..)
+            | Step::Mark => {}
             Step::Read(read) => read.at.iter_mut().for_each(|(step, _)| of(step)),
             Step::Call(_, steps) | Step::Loop(steps) => steps.iter_mut().for_each(of),
+            Step::Give(steps, notes, asked) => {
+                steps.iter_mut().for_each(of);
+                asked.iter_mut().for_each(of);
+                for note in notes {
+                    of(&mut note.mark);
+                    note.gives.iter_mut().for_each(of);
+                }
+            }
             Step::Hash(a, b) | Step::While(a, b) => [a, b].into_iter().for_each(of),
             Step::HashFloat(step) | Step::State(step, _) | Step::After(step, _) => of(step),
             Step::If(a, b, c) => [a, b, c].into_iter().for_each(of),
@@ -185,7 +216,7 @@ pub struct Read {
     pub at: Vec<(usize, bool)>,
 }
 
-/// The steps of a kernel. The last one gives the texel.
+/// The steps of a kernel. The last one is its [`Step::Give`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kernel {
     pub(crate) steps: Vec<Step>,
@@ -206,6 +237,29 @@ impl Kernel {
     /// The steps in the order in which they can be computed.
     pub fn steps(&self) -> &[Step] {
         &self.steps
+    }
+
+    /// The steps whose values it gives for a texel, and its notes.
+    pub fn gives(&self) -> (&[usize], &[Note]) {
+        match self.steps.last() {
+            Some(Step::Give(steps, notes, _)) => (steps, notes),
+            _ => unreachable!("a kernel ends with what it gives"),
+        }
+    }
+
+    /// The marks of which it says whether any texel needs them.
+    pub fn asks(&self) -> &[usize] {
+        match self.steps.last() {
+            Some(Step::Give(.., asked)) => asked,
+            _ => unreachable!("a kernel ends with what it gives"),
+        }
+    }
+
+    /// How many values it gives for a texel, with all that its notes give.
+    pub fn count(&self) -> usize {
+        let (steps, notes) = self.gives();
+        let notes = notes.iter().map(|note| 1 + note.gives.len());
+        steps.len() + notes.sum::<usize>()
     }
 
     /// Its loops, in the order in which they end.
@@ -232,7 +286,59 @@ impl Kernel {
     /// has an empty list. Who needs a value of a loop needs its [`Step::Next`], and that needs all
     /// that a round computes for the next one.
     pub fn needs(&self) -> Vec<Vec<Need>> {
+        self.needs_with(&[])
+    }
+
+    /// The steps that anything asks for: what a texel can need, and what the notes give.
+    pub fn used(&self) -> Vec<bool> {
+        let (_, notes) = self.gives();
+        let notes = notes.iter();
+        let noted: Vec<usize> = notes.flat_map(|note| note.gives.iter().copied()).collect();
+        let needs = self.needs_with(&noted);
+        let mut used: Vec<bool> = needs.iter().map(|needs| !needs.is_empty()).collect();
+        used[self.steps.len() - 1] = true;
+        used
+    }
+
+    /// The steps outside its loops that every texel needs, whatever the values are.
+    pub(crate) fn always_needed(&self) -> Vec<bool> {
+        let last = self.steps.len() - 1;
+        let mut always = vec![false; self.steps.len()];
+        always[last] = true;
+        // A loop can make no round.
+        let mut in_a_round = vec![false; self.steps.len()];
+        for of in self.loops() {
+            in_a_round[of.begin + 1..of.next].fill(true);
+        }
+        for (step, needs) in self.needs().iter().enumerate().take(last).rev() {
+            let by_all = |need: &Need| {
+                let in_a_round = match self.steps[need.by] {
+                    Step::Next(begin, _) => begin != step,
+                    _ => false,
+                };
+                need.under.is_none() && always[need.by] && !in_a_round
+            };
+            always[step] = !in_a_round[step] && needs.iter().any(by_all);
+        }
+        always
+    }
+
+    /// Lets it say of one more mark whether any texel needs it.
+    pub(crate) fn ask(&mut self, mark: usize) {
+        match self.steps.last_mut() {
+            Some(Step::Give(.., asked)) => asked.push(mark),
+            _ => unreachable!("a kernel ends with what it gives"),
+        }
+    }
+
+    /// The same where the last step needs these as well.
+    fn needs_with(&self, more: &[usize]) -> Vec<Vec<Need>> {
         let mut needs = vec![Vec::new(); self.steps.len()];
+        let last = Need {
+            by: self.steps.len() - 1,
+            under: None,
+        };
+        more.iter().for_each(|&step| needs[step].push(last));
         let loops = self.loops();
         let loops: BTreeMap<usize, Loop> = loops.into_iter().map(|of| (of.begin, of)).collect();
         for (by, step) in self.steps.iter().enumerate().rev() {
@@ -285,24 +391,37 @@ pub enum Slice<'a> {
     Bool(&'a [bool]),
 }
 
+/// What a device computes for a raster.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Given {
+    /// The texels, those of the first row first and in a volume those of the first layer (RASTER-10).
+    /// For each value that the kernel gives ([`Kernel::gives`]) they are a raster of their own, in that
+    /// order: after those of its values for each note one of `Bool` and those of its steps.
+    pub texels: Vec<Texels>,
+    /// For each mark that the kernel asks for ([`Kernel::asks`]) whether any texel needs it.
+    pub needed: Vec<bool>,
+}
+
 /// Why there are no texels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// A number that some texel needs left the finite ones (box `non-finite` of `20-expressions`).
-    NotFinite,
+    /// A number that some texel needs left the finite ones (box `non-finite` of `20-expressions`). For
+    /// each mark that the kernel asks for whether any texel needs it, as [`Given::needed`].
+    NotFinite(Vec<bool>),
     /// The raster is larger than what computes it takes.
     TooLarge,
+    /// The device is gone, for this reason, as after a crash of its driver. It computes nothing more.
+    Lost(String),
 }
 
 /// What computes rasters in the place of the CPU (ADR-0119). The part for the GPU is one; it has a
 /// crate of its own, because it needs crates from outside (ADR-0117).
 pub trait Device {
-    /// The texels of a raster with these two or three sides, those of the first row first and in a
-    /// volume those of the first layer (RASTER-10), each by the kernel with this from outside.
+    /// The texels of a raster with these two or three sides, each by the kernel with this from outside.
     fn texels(
         &mut self,
         kernel: &Kernel,
         sides: &[u32],
         outside: Outside<'_>,
-    ) -> Result<Texels, Refusal>;
+    ) -> Result<Given, Refusal>;
 }

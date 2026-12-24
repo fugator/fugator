@@ -25,12 +25,12 @@ pub struct Apart {
 }
 
 impl Apart {
-    /// The command starts a process that does with each line on its standard input what
+    /// The server answers what needs no program; it computes none. The command starts a process that does with each line on its standard input what
     /// [`Server::answer`] does, and that ends with this input, also amid a tick. One that has not
     /// answered when the patience is over is ended.
-    pub fn new(command: Command, patience: Duration) -> Apart {
+    pub fn new(server: Server, command: Command, patience: Duration) -> Apart {
         Apart {
-            server: Server::default(),
+            server,
             command,
             patience,
             player: None,
@@ -46,10 +46,10 @@ impl Apart {
         let answer = match request.tool() {
             Some("run") => self.run(line),
             Some("play") => self.play(line),
-            Some("send" | "look" | "stop") if self.player.is_some() => self.play(line),
+            Some("swap" | "send" | "look" | "stop") if self.player.is_some() => self.play(line),
             _ => return Some(self.server.answered(&request)),
         };
-        Some(answer.unwrap_or_else(|problem| request.given(Err(problem))))
+        Some(answer.unwrap_or_else(|problem| request.given(&self.server, Err(problem))))
     }
 
     fn run(&mut self, line: &str) -> Result<String, String> {

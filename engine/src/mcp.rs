@@ -16,7 +16,7 @@ mod request;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::command::{Rehearsal, in_short, rehearse};
+use crate::command::{Opens, Rehearsal, computes, in_short, rehearse};
 use crate::files::{Record, Root, files_of, gathered};
 use crate::json::Json;
 use crate::picture::Picture;
@@ -40,6 +40,11 @@ guess what a program gives: run it and look at the picture. \"stops\" is no erro
 there the engine lacks a part of the language, or the time was over. A picture is a raster of Float with two axes, in greys. \
 What a finding means, the server of the specification says (model/mcp_server.py).";
 
+/// What a server with a device says beside it.
+const ON_THE_GPU: &str = " This server computes rasters and pools on the GPU, and never on the CPU in \
+its place. So \"stops\" can also mean that only the GPU does not compute this, such as a body without a \
+kernel or a raster that is too large for it: the server of the program fugator computes on the CPU.";
+
 /// A tool: its name, whether it leaves everything as it was, what it says, and what it takes.
 struct Tool {
     name: &'static str,
@@ -48,7 +53,7 @@ struct Tool {
     takes: &'static [&'static str],
 }
 
-const TOOLS: [Tool; 5] = [
+const TOOLS: [Tool; 6] = [
     Tool {
         name: "run",
         reads_only: true,
@@ -64,6 +69,15 @@ const TOOLS: [Tool; 5] = [
         says: "Lets a program run on in time, 60 ticks in a second, until stop ends it. What happens \
                outside comes in with send. One program plays at a time.",
         takes: &["program", "file", "others", "size", "record"],
+    },
+    Tool {
+        name: "swap",
+        reads_only: false,
+        says: "Lets the program that plays go on as another version of itself, without a stop: what the \
+               new one has a place for, such as the value of a name with prev, goes on. Gives \
+               \"swapped\" with the number of its first tick, or \"kept\" with the reason why the old \
+               one plays on: an error, something that would get lost, or a part that the engine lacks.",
+        takes: &["program", "file", "others", "confirm"],
     },
     Tool {
         name: "send",
@@ -118,9 +132,19 @@ fn schema(name: &str) -> Json {
             "The numbers of the ticks whose picture to give, counted from 1, at most eight. Without \
              them the picture of the last tick.",
         ),
+        "confirm" => Json::object([
+            ("type", "boolean".into()),
+            ("default", Json::Bool(false)),
+            (
+                "description",
+                "Whether what the program holds may get lost where the new one has no place for it. \
+                 Whoever plays the program decides that."
+                    .into(),
+            ),
+        ]),
         "record" => text(
             "A new file *.fuga in that folder, for the program and what came in: run computes it \
-             again.",
+             again. In a folder that others names, a later call takes it for a module.",
         ),
         _ => list("string", "The lines, in their order."),
     }
@@ -130,24 +154,35 @@ fn schema(name: &str) -> Json {
 /// time and all memory; [`Apart`] keeps it from that.
 #[derive(Debug)]
 pub struct Server {
+    /// The name it gives itself.
+    name: &'static str,
     /// The folder whose files the tools can name; without one they can name none.
     folder: Option<PathBuf>,
     /// After how long a `run` begins no further tick.
     limit: Duration,
+    /// Where the rasters and pools of the programs compute; without it on the CPU.
+    device: Option<Opens>,
     performing: Option<Performing>,
 }
 
 impl Default for Server {
     fn default() -> Server {
         Server {
+            name: "fugator",
             folder: None,
             limit: LIMIT,
+            device: None,
             performing: None,
         }
     }
 }
 
 impl Server {
+    /// It is the server of the program with this name.
+    pub fn named(self, name: &'static str) -> Server {
+        Server { name, ..self }
+    }
+
     /// Its tools can name the files of this folder.
     pub fn within(self, folder: &Path) -> std::io::Result<Server> {
         let folder = Some(folder.canonicalize()?);
@@ -157,6 +192,11 @@ impl Server {
     /// Its `run` begins no further tick after this time.
     pub fn limited(self, limit: Duration) -> Server {
         Server { limit, ..self }
+    }
+
+    /// The rasters and pools of its programs compute on this device, which each of them opens anew.
+    pub fn on(self, device: Option<Opens>) -> Server {
+        Server { device, ..self }
     }
 
     /// The answer to one line of the client, if it gets one: a notification does not.
@@ -170,10 +210,19 @@ impl Server {
     fn answered(&mut self, request: &Request) -> String {
         let tool = TOOLS.iter().find(|tool| Some(tool.name) == request.tool());
         let Some(tool) = tool else {
-            return request.answered(|| Json::list(&TOOLS, Tool::json));
+            return request.answered(self, || Json::list(&TOOLS, Tool::json));
         };
         let given = &request.arguments;
-        request.given(tool.check(given).and_then(|()| self.done(tool.name, given)))
+        let result = tool.check(given).and_then(|()| self.done(tool.name, given));
+        request.given(self, result)
+    }
+
+    /// What it tells a client before the first call.
+    fn about(&self) -> String {
+        match self.device {
+            Some(_) => format!("{ABOUT}{ON_THE_GPU}"),
+            None => ABOUT.to_string(),
+        }
     }
 
     fn done(&mut self, tool: &str, given: &Json) -> Result<Given, String> {
@@ -187,8 +236,14 @@ impl Server {
                 let record = given.get("record").and_then(Json::text);
                 let record = record.map(|name| self.new_file(name)).transpose()?;
                 let record = record.map(|to| Record::of(&project, &to)).transpose()?;
-                let performing = Performing::begin(project, size(given)?, record);
+                let device = self.device.map(|opens| opens()).transpose()?;
+                let performing = Performing::begin(project, size(given)?, device, record);
                 Ok(self.performing.insert(performing).begun())
+            }
+            "swap" => {
+                let project = self.project(given)?;
+                let confirm = given.get("confirm") == Some(&Json::Bool(true));
+                self.playing()?.swapped(project, confirm)
             }
             "send" => {
                 let lines = given.get("lines").and_then(Json::items).unwrap_or_default();
@@ -232,7 +287,9 @@ impl Server {
             kept.push((number, picture));
             Ok(None)
         };
-        let mut answer = rehearse(&project, rehearsal, in_brief, Some(&mut keep))?;
+        let mut device = self.device.map(|opens| opens()).transpose()?;
+        let device = computes(&mut device);
+        let mut answer = rehearse(&project, rehearsal, device, in_brief, Some(&mut keep))?;
         let mut pictures = Vec::new();
         for (number, picture) in &kept {
             answer.ticks[number - 1].picture = Some(named(&mut pictures, picture));
@@ -264,10 +321,12 @@ impl Server {
             paths.collect::<Result<Vec<PathBuf>, String>>()
         };
         // A link in a folder can lead out of it.
-        let others = inside(files_of(&inside(others.collect())?)?)?;
+        let record = self.performing.as_ref().and_then(Performing::record);
+        let others = inside(files_of(&inside(others.collect())?, record)?)?;
         gathered(
             root,
             &others,
+            record,
             self.folder.as_deref().unwrap_or(Path::new("")),
         )
     }
@@ -343,6 +402,7 @@ impl Tool {
                         && value.items().is_some_and(|of| of.len() <= PICTURES)
                 }
                 "others" | "lines" => is_list_of(|of| of.text().is_some()),
+                "confirm" => matches!(value, Json::Bool(_)),
                 _ => value.text().is_some(),
             };
             if !is_right {

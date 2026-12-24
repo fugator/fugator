@@ -173,6 +173,52 @@ fn options_of_a_definition_change_no_value() {
     }
 }
 
+/// REC-04, REC-14: where a record and an enum have one name, a value of either has the fields of the record,
+/// so a path to one is no further error.
+#[test]
+fn a_name_with_two_meanings_brings_no_further_finding() {
+    let found = |text: &str| match answer(text) {
+        Outcome::Error { findings } => findings,
+        other => panic!("{text}: {other:?}"),
+    };
+    let (record, of_an_enum) = ("(defrecord P (a Int))", "(defenum P (A))");
+    for [first, second] in [[record, of_an_enum], [of_an_enum, record]] {
+        for (value, last) in [
+            ("(P :a 1)", "p.a"),
+            ("(A)", "p.a"),
+            ("(A)", "(with p :a 2)"),
+        ] {
+            let with = |last: &str| found(&format!("{first}\n{second}\n(let [p {value}]\n{last})"));
+            assert_eq!(with(last), with("1"), "{first} {value} {last}");
+        }
+    }
+}
+
+/// FIND-10, REC-14: where a definition is not written as one, the checker reads nothing in it, so a name that
+/// a definition within it has takes no type away from what stands on the top level.
+#[test]
+fn a_definition_that_nobody_reads_takes_no_name() {
+    let found = |inner: &str, main: &str| {
+        let text = format!(
+            "(defenum Art (({inner})) (Blau))\n(defrecord Spur (width Float)) (defop f [(x Int)] -> Int x)\n{main}"
+        );
+        match answer(&text) {
+            Outcome::Error { findings } => findings,
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    for main in [
+        "(append (list Int) (list Spur))",
+        "(defop g [(x Spur)] -> Int 0.5) (g 1)",
+        "(let [t (+ (prev t 0) 1)] (for-each [x [t 2]] (f (prev x 0))))",
+    ] {
+        let of_another = found("defrecord Andere (width Float)", main);
+        for inner in ["defrecord Spur (width Float)", "defop f [(x Int)] -> Int x"] {
+            assert_eq!(found(inner, main), of_another, "{inner} {main}");
+        }
+    }
+}
+
 /// TYPE-02, NUM-02: definitions of types above a program move its findings by their lines and
 /// change nothing else about them.
 #[test]

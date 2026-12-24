@@ -7,12 +7,14 @@
 //! in a part of the program is a range of numbers, and the state of each kind is kept in that
 //! order.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
+use super::instances::Lanes;
 use super::readback::Held;
+use super::renew::OUTERMOST;
 use crate::column::{Column, Names};
 use crate::identity::Id;
 
@@ -65,6 +67,9 @@ pub(super) enum ElementKey {
     Case(CaseName, Vec<ElementKey>),
     /// Over a pool, the place and its generation.
     Place(usize, u32),
+    /// Of all elements together of a `for-each` in the body of another one that a kernel computes: it
+    /// says no more than that there are some.
+    Some,
 }
 
 impl ElementKey {
@@ -136,22 +141,14 @@ pub(super) struct Entry {
     pub(super) weight: f32,
 }
 
-/// An `every-when` whose body runs once more although its condition may not hold: a swap has
-/// changed it (EVERY-16).
-#[derive(Clone, Debug)]
-pub(super) struct Forced {
-    pub(super) instance: usize,
-    /// The lanes in which it has not run since.
-    pub(super) lanes: Vec<bool>,
-    /// Its lanes are those of the elements around a call of an operator.
-    pub(super) called: bool,
-}
-
 /// What the state of a program holds between two ticks, each at its place.
 #[derive(Default)]
 pub(crate) struct Cells {
     /// The number of the instance at the end of each way; 0 is the top level and at no end.
     ways: BTreeMap<Way, usize>,
+    /// The calls that computed an operator for the texels of a raster. They have no state (GPU-31),
+    /// but the model keeps bits of them, and so a swap must know of them.
+    pub(super) lifted: BTreeSet<Way>,
     /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
     /// The cells of names and of `prev`, and the value each `every-when` holds (EVERY-03).
@@ -182,8 +179,11 @@ pub(crate) struct Cells {
     /// Whether another version of the program may take the state over: then also what no part of
     /// this one reads is kept.
     pub(super) keeps: bool,
-    /// Each `every-when` that runs once after a swap, by its written place.
-    pub(super) forced: BTreeMap<usize, Forced>,
+    /// The lanes in which the body of an `every-when` runs once more although its condition may not hold:
+    /// a swap has changed it, and there it has not run since (EVERY-16).
+    pub(super) forced: BTreeMap<Key, Vec<bool>>,
+    /// The highest generation of a place of a pool that fell away with a swap (SWAP-31).
+    pub(super) dropped: u32,
 }
 
 impl Cells {
@@ -205,11 +205,6 @@ impl Cells {
         !self.readbacks.is_empty()
     }
 
-    /// Whether an `every-when` still runs once after a swap (EVERY-16).
-    pub(crate) fn waits(&self) -> bool {
-        !self.forced.is_empty()
-    }
-
     /// The calls and the `for-each` that have an instance in this one, each with its number.
     pub(super) fn calls(&self, instance: usize) -> impl Iterator<Item = (usize, usize)> {
         let calls = self.ways.range((instance, 0)..=(instance, usize::MAX));
@@ -220,6 +215,57 @@ impl Cells {
     pub(super) fn instance(&mut self, way: Way) -> usize {
         let next = self.ways.len() + 1;
         *self.ways.entry(way).or_insert(next)
+    }
+
+    /// The number of the instance at the end of this way, if it has one.
+    pub(super) fn called_at(&self, way: Way) -> Option<usize> {
+        self.ways.get(&way).copied()
+    }
+
+    /// An `every-when` runs in these lanes, and has seen its context as often as that was entered by
+    /// now: there, whether it was entered since the last run (ENTER-08). Its context is a branch, and
+    /// the lanes in which that lies; none on the top level.
+    pub(super) fn run(
+        &mut self,
+        at: Key,
+        context: Option<(Key, Option<Lanes>)>,
+        runs: &[bool],
+    ) -> Vec<bool> {
+        let entries: Vec<u64> = match &context {
+            Some((branch, lanes)) => match (self.branches.get(branch), lanes) {
+                (Some(bits), Some(lanes)) => lanes.iter().map(|&k| bits[k].entries).collect(),
+                (Some(bits), None) => bits.iter().map(|bit| bit.entries).collect(),
+                (None, _) => vec![0; runs.len()],
+            },
+            None => vec![0; runs.len()],
+        };
+        let context = context.map_or(OUTERMOST, |(branch, _)| branch);
+        let seen = self.seen.entry((context, at));
+        let seen = seen.or_insert_with(|| vec![None; runs.len()]);
+        let seen = seen.iter_mut().zip(entries).zip(runs);
+        seen.map(|((seen, entries), &runs)| {
+            let since = runs && *seen != Some(entries);
+            if runs {
+                *seen = Some(entries);
+            }
+            since
+        })
+        .collect()
+    }
+
+    /// The body of this `every-when` runs in the lanes of `runs`, and in those of `active` in which it does
+    /// so because a swap has changed it, which it does once (EVERY-16): these come to `runs`.
+    pub(super) fn run_after_a_swap(&mut self, at: Key, runs: &mut [bool], active: &[bool]) {
+        let Some(waiting) = self.forced.get_mut(&at) else {
+            return;
+        };
+        for ((waits, runs), &active) in waiting.iter_mut().zip(runs).zip(active) {
+            *runs |= active && *waits;
+            *waits &= !*runs;
+        }
+        if !waiting.contains(&true) {
+            self.forced.remove(&at);
+        }
     }
 
     /// The lanes of `active` in which the cell at this place holds a value.
@@ -263,6 +309,12 @@ impl Cells {
         }
     }
 
+    /// Whether a kernel had the elements of this `for-each`, and so has not told which ones they are.
+    pub(super) fn are_untold(&self, instance: usize) -> bool {
+        let mut elements = self.elements.get(&instance).into_iter().flatten().flatten();
+        elements.any(|element| element.key == ElementKey::Some)
+    }
+
     /// The elements that a `for-each` has now in the lanes around it that are `active`: the lane
     /// of each, and which lanes have a new one. The state of those that are gone is taken away
     /// (EACH-16, EACH-18).
@@ -273,14 +325,22 @@ impl Cells {
         active: &[bool],
     ) -> (Vec<usize>, Vec<bool>) {
         let held = self.elements.entry(instance).or_default();
+        // Most stand where they stood in the tick before.
+        let stays = |k: usize| held.get(k).and_then(Option::as_ref) == now.get(k);
+        let stays: Vec<bool> = (0..now.len()).map(stays).collect();
         let mut before: HashMap<Element, usize> = HashMap::new();
         for (lane, of) in held.iter_mut().enumerate() {
-            if let Some(element) = of.take_if(|element| active[element.around]) {
+            let stays = stays.get(lane) == Some(&true);
+            if let Some(element) = of.take_if(|element| !stays && active[element.around]) {
                 before.insert(element, lane);
             }
         }
         let mut lanes: Vec<Option<usize>> = Vec::with_capacity(now.len());
-        for element in &now {
+        for (k, element) in now.iter().enumerate() {
+            if stays[k] {
+                lanes.push(Some(k));
+                continue;
+            }
             let lane = before.remove(element);
             if let Some(lane) = lane {
                 held[lane] = Some(element.clone());

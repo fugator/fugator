@@ -14,15 +14,20 @@
 //! There is no mask `valid`: no value among these parts can be missing. A hole comes with the box
 //! `holes` and would bring it.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
 
+use crate::collection::PoolKind;
 use crate::identity::Id;
 use crate::kernel::Slice;
 use crate::library::Vector;
-use crate::scope::{Defined, Parts};
+use crate::scope::{Declared, Defined, Parts};
 use crate::{Texels, Value};
+
+/// What [`Data::any_within`] asks of values, of their lanes and of their type, as far as that is known.
+type Holds<'f> = dyn Fn(&Data, &[usize], Option<&Declared>) -> bool + 'f;
 
 /// The values of a column, one for each lane, all of one type. What is made of others keeps each
 /// of its parts as a column of its own (ADR-0053 sentence 5), so that an operator over a field runs
@@ -92,6 +97,11 @@ impl Record {
     pub(crate) fn names(&self) -> &Rc<Names> {
         &self.names
     }
+
+    fn number(&self, name: &str) -> usize {
+        let number = self.names.parts.iter().position(|part| part == name);
+        number.expect("the checker passes only fields of the record")
+    }
 }
 
 impl Cases {
@@ -120,8 +130,7 @@ pub(crate) struct Pools {
     pub(crate) values: Lists,
     pub(crate) spans: Vec<(usize, usize)>,
     pub(crate) places: Rc<Vec<Place>>,
-    /// Whether a new value replaces the oldest where the pool is full (COLL-26).
-    pub(crate) rings: Vec<bool>,
+    pub(crate) kinds: Vec<PoolKind>,
 }
 
 /// A place of a pool.
@@ -157,9 +166,9 @@ impl Pools {
                 Rc::new(parts.flatten().copied().collect())
             }
         };
-        let rings = pieces
+        let kinds = pieces
             .iter()
-            .map(|&(pools, begin, length)| &pools.rings[begin..begin + length]);
+            .map(|&(pools, begin, length)| &pools.kinds[begin..begin + length]);
         let values = pieces
             .iter()
             .map(|&(pools, begin, length)| (&pools.values, begin, length));
@@ -167,7 +176,7 @@ impl Pools {
             values: Lists::joined(&values.collect::<Vec<_>>()),
             spans,
             places,
-            rings: rings.flatten().copied().collect(),
+            kinds: kinds.flatten().copied().collect(),
         }
     }
 
@@ -244,6 +253,18 @@ pub(crate) fn one_after_the_other(lengths: impl IntoIterator<Item = usize>) -> V
     lengths.into_iter().map(span).collect()
 }
 
+/// The entries of a row that lie in these parts of it, each once and in their order.
+fn covered(spans: impl Iterator<Item = Span>) -> Vec<usize> {
+    let mut spans: Vec<Span> = spans.collect();
+    spans.sort_unstable();
+    let (mut out, mut end) = (Vec::new(), 0);
+    for (begin, length) in spans {
+        out.extend(begin.max(end)..begin + length);
+        end = end.max(begin + length);
+    }
+    out
+}
+
 /// Lays the rows in which these lanes lie one after the other: where each lane lies then, and the
 /// parts of the rows to put there. Rows are copied whole, each once, where that is less than a copy
 /// for each lane; a single one needs no copy.
@@ -298,16 +319,6 @@ impl Data {
         }
     }
 
-    /// Puts the values of more texels behind these.
-    pub(crate) fn append(&mut self, more: Data) {
-        match (self, more) {
-            (Data::Int(texels), Data::Int(more)) => texels.extend(more),
-            (Data::Float(texels), Data::Float(more)) => texels.extend(more),
-            (Data::Bool(texels), Data::Bool(more)) => texels.extend(more),
-            _ => unreachable!("the checker gives the texels of a raster one type"),
-        }
-    }
-
     /// How many entries the rows have in which the elements of its collections and the places of
     /// its pools lie: all of them, or those of the rows that nothing else holds.
     pub(crate) fn entries(&self, all: bool) -> usize {
@@ -337,6 +348,59 @@ impl Data {
                 payloads.fold(0, usize::saturating_add)
             }
             _ => 0,
+        }
+    }
+
+    /// Whether this holds of the values in these lanes or of some that lie in them. It gets them with their
+    /// lanes and their type, as far as this type of all says it.
+    pub(crate) fn any_within(
+        &self,
+        lanes: &[usize],
+        of: Option<&Declared>,
+        types: &[Defined],
+        holds: &Holds<'_>,
+    ) -> bool {
+        if lanes.is_empty() {
+            return false;
+        }
+        if holds(self, lanes, of) {
+            return true;
+        }
+        let in_lists = |lists: &Lists| {
+            let of = match of {
+                Some(Declared::List(of)) => Some(&**of),
+                _ => None,
+            };
+            let spans = lanes.iter().map(|&lane| lists.spans[lane]);
+            lists.of.any_within(&covered(spans), of, types, holds)
+        };
+        let parts = match of {
+            Some(&Declared::Named(number)) => Some(&types[number].parts),
+            _ => None,
+        };
+        let in_parts = |parts: &[Data], lanes: &[usize], of: Option<&Vec<Declared>>| {
+            let mut parts = parts.iter().enumerate();
+            parts.any(|(k, part)| part.any_within(lanes, of.and_then(|of| of.get(k)), types, holds))
+        };
+        match self {
+            Data::List(v) => in_lists(v),
+            Data::Pool(v) => in_lists(&v.values),
+            Data::Record(v) => {
+                let of = match parts {
+                    Some(Parts::Record(of)) => Some(of),
+                    _ => None,
+                };
+                in_parts(&v.fields, lanes, of)
+            }
+            Data::Case(v) => v.payloads.iter().any(|(case, payload)| {
+                let of = match parts {
+                    Some(Parts::Enum(cases)) => cases.get(*case),
+                    _ => None,
+                };
+                let with = lanes.iter().copied().filter(|&lane| v.case[lane] == *case);
+                in_parts(payload, &with.collect::<Vec<_>>(), of)
+            }),
+            _ => false,
         }
     }
 
@@ -373,7 +437,7 @@ impl Data {
                 values: v.values.pick(lanes),
                 spans: pick(&v.spans, lanes),
                 places: Rc::clone(&v.places),
-                rings: pick(&v.rings, lanes),
+                kinds: pick(&v.kinds, lanes),
             }),
             Data::Size(v) => Data::Size(pick(v, lanes)),
             Data::TexelPlace(v) => Data::TexelPlace(pick(v, lanes)),
@@ -411,7 +475,7 @@ impl Data {
             Data::Pool(v) => {
                 grow(&mut v.values.spans, lanes);
                 grow(&mut v.spans, lanes);
-                grow(&mut v.rings, lanes);
+                grow(&mut v.kinds, lanes);
             }
             Data::Size(v) => grow(v, lanes),
             Data::TexelPlace(v) => grow(v, lanes),
@@ -605,7 +669,7 @@ impl Data {
                 };
                 v.values.spans.iter().zip(&v.spans).map(size).collect()
             }
-            Data::Raster(v) => v.iter().map(|raster| 1 + raster.texels.len()).collect(),
+            Data::Raster(v) => v.iter().map(|raster| 1 + raster.texels().len()).collect(),
             _ => vec![1; self.len()],
         }
     }
@@ -629,11 +693,11 @@ impl Data {
             Data::TexelPlace(_) => unreachable!("the checker lets no place out of its delegate"),
             Data::Raster(v) => Value::Raster {
                 size: v[lane].size.sides().to_vec(),
-                texels: match &*v[lane].texels {
+                texels: match v[lane].texels() {
                     Data::Int(v) => Texels::Int(v.clone()),
                     Data::Float(v) => Texels::Float(v.clone()),
                     Data::Bool(v) => Texels::Bool(v.clone()),
-                    _ => unreachable!("the checker gives a raster its texels"),
+                    of => Texels::Others((0..of.len()).map(|k| of.value(k)).collect()),
                 },
             },
             Data::Record(of) => {
@@ -662,17 +726,27 @@ impl Data {
                 let mut values = begin..;
                 let mut value = || values.next().map(|k| of.value(k));
                 let places = v.places(lane).iter();
-                Value::Pool(
-                    places
-                        .map(|p| if p.filled { value() } else { None })
-                        .collect(),
-                )
+                let places = places.map(|p| if p.filled { value() } else { None });
+                Value::Pool {
+                    places: places.collect(),
+                    on_the_gpu: v.kinds[lane].on_the_gpu,
+                }
             }
         }
     }
 
+    /// What a kernel gives, a number or a bit for each texel.
+    pub(crate) fn of_a_kernel(texels: Texels) -> Data {
+        match texels {
+            Texels::Int(texels) => Data::Int(texels),
+            Texels::Float(texels) => Data::Float(texels),
+            Texels::Bool(texels) => Data::Bool(texels),
+            Texels::Others(_) => unreachable!("a kernel gives numbers and bits alone"),
+        }
+    }
+
     /// One value in each of so many lanes. The walk is as deep as types lie in one another.
-    fn of(value: &Value, lanes: usize, types: &[Defined]) -> Data {
+    pub(crate) fn of(value: &Value, lanes: usize, types: &[Defined]) -> Data {
         match value {
             Value::Int(x) => Data::Int(vec![*x; lanes]),
             Value::Float(x) => Data::Float(vec![*x; lanes]),
@@ -694,10 +768,7 @@ impl Data {
                 Data::record(names, fields.collect(), lanes)
             }
             Value::Vector(components) => {
-                let of = Vector {
-                    of_int: matches!(components[0], Value::Int(_)),
-                    count: components.len(),
-                };
+                let of = Vector::of_these(components);
                 let components = components.iter().map(|of| Data::of(of, lanes, types));
                 Data::record(&of.names(), components.collect(), lanes)
             }
@@ -719,19 +790,10 @@ impl Data {
                     of: Rc::new(Data::joined(&pieces)),
                 })
             }
-            Value::Pool(_) => unreachable!("a port or a `Stored` has no pool"),
+            Value::Pool { .. } => unreachable!("a port or a `Stored` has no pool"),
             Value::Size(_) | Value::Raster { .. } => {
                 unreachable!("the engine stops at a raster in a message")
             }
-        }
-    }
-
-    /// Whether these are values of the record or the enum with these names.
-    pub(crate) fn is_of(&self, names: &Rc<Names>) -> bool {
-        match self {
-            Data::Record(of) => Rc::ptr_eq(&of.names, names),
-            Data::Case(of) => Rc::ptr_eq(&of.names, names),
-            _ => false,
         }
     }
 
@@ -751,7 +813,13 @@ impl Data {
         Data::of_cases(names, vec![case; lanes], vec![(case, payload)])
     }
 
-    fn of_cases(names: &Rc<Names>, case: Vec<usize>, payloads: Vec<(usize, Vec<Data>)>) -> Data {
+    /// The values of an enum with in each lane a case of its own, and for each case that a lane has its
+    /// payload.
+    pub(crate) fn of_cases(
+        names: &Rc<Names>,
+        case: Vec<usize>,
+        payloads: Vec<(usize, Vec<Data>)>,
+    ) -> Data {
         Data::Case(Rc::new(Cases {
             names: names.clone(),
             depth: payloads
@@ -791,13 +859,46 @@ impl Data {
         }
     }
 
-    /// The values of the field of this name (REC-04).
-    pub(crate) fn field(&self, name: &str) -> &Data {
-        let Data::Record(of) = self else {
-            unreachable!("the checker finds fields only in records")
-        };
-        let number = of.names.parts.iter().position(|part| part == name);
-        &of.fields[number.expect("the checker passes only fields of the record")]
+    /// What the fields of these names give, one of the other (REC-04): of a raster the raster of what each
+    /// texel gives (RASTER-08, RASTER-81).
+    pub(crate) fn behind<'n>(&self, names: impl Iterator<Item = &'n str>) -> Cow<'_, Data> {
+        let (mut of, mut rasters) = (self, None);
+        for name in names {
+            if let (Data::Raster(lanes), None) = (of, &rasters) {
+                rasters = Some(lanes.clone());
+            }
+            match &mut rasters {
+                Some(rasters) => {
+                    for raster in rasters {
+                        // A lane that computes none has nothing in it.
+                        if let Data::Record(record) = raster.texels() {
+                            *raster = raster.part(record.number(name));
+                        }
+                    }
+                }
+                None => of = &of.fields()[of.number(name)],
+            }
+        }
+        match rasters {
+            Some(rasters) => Cow::Owned(Data::Raster(rasters)),
+            None => Cow::Borrowed(of),
+        }
+    }
+
+    /// The number of the field of this name.
+    fn number(&self, name: &str) -> usize {
+        match self {
+            Data::Record(of) => of.number(name),
+            _ => unreachable!("the checker finds fields only in records"),
+        }
+    }
+
+    /// The names of a vector and its components, where these are vectors (LIB-32).
+    pub(crate) fn vector(&self) -> Option<&Rc<Names>> {
+        match self {
+            Data::Record(of) if of.names.of_a_vector => Some(&of.names),
+            _ => None,
+        }
     }
 
     /// The values of the fields of a record, or of the components of a vector.
@@ -849,8 +950,7 @@ impl Data {
         };
         let mut fields = of.fields.clone();
         for (name, data) in new {
-            let number = of.names.parts.iter().position(|part| part == name);
-            fields[number.expect("the checker passes only fields of the record")] = data;
+            fields[of.number(name)] = data;
         }
         Data::record(&of.names, fields, of.lanes)
     }
@@ -1005,17 +1105,73 @@ impl Data {
             Data::Int(of) => Data::Int(of[texels].to_vec()),
             Data::Float(of) => Data::Float(of[texels].to_vec()),
             Data::Bool(of) => Data::Bool(of[texels].to_vec()),
-            _ => unreachable!("a texel is a number or a Bool"),
+            Data::Record(of) => {
+                let fields = of.fields.iter().map(|field| field.part(texels.clone()));
+                Data::record(&of.names, fields.collect(), texels.len())
+            }
+            _ => self.pick(&texels.collect::<Vec<_>>()),
         }
     }
 
-    /// The texels of a raster.
+    /// Of each of these raster texels the one at its place, and where there is none the neutral value: 0 for
+    /// numbers and vectors, `false` and the first case of an enum, of a record each field so (RASTER-44,
+    /// RASTER-69).
+    pub(crate) fn texels_at(rasters: &[&Data], at: &[Option<usize>]) -> Data {
+        fn each<T: Copy + Default>(
+            rasters: &[&Data],
+            at: &[Option<usize>],
+            texels: impl Fn(&Data) -> &[T],
+        ) -> Vec<T> {
+            let lanes = rasters.iter().zip(at);
+            let of = |(raster, at): (&&Data, &Option<usize>)| at.map(|at| texels(raster)[at]);
+            lanes.map(|lane| of(lane).unwrap_or_default()).collect()
+        }
+        const ONE_TYPE: &str = "the checker gives the rasters one type";
+        match rasters.first() {
+            Some(Data::Int(_)) => Data::Int(each(rasters, at, |of| match of {
+                Data::Int(of) => of,
+                _ => unreachable!("{ONE_TYPE}"),
+            })),
+            Some(Data::Float(_)) => Data::Float(each(rasters, at, |of| match of {
+                Data::Float(of) => of,
+                _ => unreachable!("{ONE_TYPE}"),
+            })),
+            Some(Data::Bool(_)) => Data::Bool(each(rasters, at, |of| match of {
+                Data::Bool(of) => of,
+                _ => unreachable!("{ONE_TYPE}"),
+            })),
+            Some(Data::Case(first)) => {
+                let cases = each(rasters, at, |of| match of {
+                    Data::Case(of) => &of.case,
+                    _ => unreachable!("{ONE_TYPE}"),
+                });
+                Data::without_payload(&first.names, cases)
+            }
+            Some(Data::Record(first)) => {
+                let fields = (0..first.fields.len()).map(|k| {
+                    let fields: Vec<&Data> = rasters.iter().map(|of| &of.fields()[k]).collect();
+                    Data::texels_at(&fields, at)
+                });
+                Data::record(&first.names, fields.collect(), at.len())
+            }
+            _ => unreachable!("a texel is made of numbers, Bool and cases (RASTER-90)"),
+        }
+    }
+
+    /// The values of an enum whose cases have no payload.
+    pub(crate) fn without_payload(names: &Rc<Names>, cases: Vec<usize>) -> Data {
+        let numbers: BTreeSet<usize> = cases.iter().copied().collect();
+        let payloads = numbers.into_iter().map(|number| (number, Vec::new()));
+        Data::of_cases(names, cases, payloads.collect())
+    }
+
+    /// The texels of a raster that a kernel reads.
     pub(crate) fn slice(&self) -> Slice<'_> {
         match self {
             Data::Int(of) => Slice::Int(of),
             Data::Float(of) => Slice::Float(of),
             Data::Bool(of) => Slice::Bool(of),
-            _ => unreachable!("a texel is a number or a Bool"),
+            _ => unreachable!("a kernel reads numbers and Bool"),
         }
     }
 }
@@ -1059,30 +1215,43 @@ pub(crate) struct TexelPlace {
 #[derive(Clone, Debug)]
 pub(crate) struct Raster {
     pub(crate) size: Extent,
-    /// Its texels in the order of [`Value::Raster`].
-    pub(crate) texels: Rc<Data>,
-    /// Whether it comes from a cell (RASTER-57): where it meets one of another size, no rule says
-    /// whether it changes its own (NR-84).
-    pub(crate) held: bool,
+    /// Its texels in the order of [`Value::Raster`], or those of which it has a field.
+    whole: Rc<Data>,
+    /// The numbers of the fields that lead to its own texels, one in the other.
+    fields: Vec<usize>,
 }
 
 impl Raster {
     /// What stands in a lane that computes none.
     pub(crate) fn none() -> Raster {
-        Raster {
-            size: Extent::default(),
-            texels: Rc::new(Data::Int(Vec::new())),
-            held: false,
-        }
+        Raster::new(Extent::default(), Rc::new(Data::Int(Vec::new())))
     }
 
     /// One that has just been computed.
     pub(crate) fn new(size: Extent, texels: Rc<Data>) -> Raster {
         Raster {
             size,
-            texels,
-            held: false,
+            whole: texels,
+            fields: Vec::new(),
         }
+    }
+
+    /// The raster of the field of this number of each texel.
+    pub(crate) fn part(&self, field: usize) -> Raster {
+        let mut part = self.clone();
+        part.fields.push(field);
+        part
+    }
+
+    /// Its texels in the order of [`Value::Raster`].
+    pub(crate) fn texels(&self) -> &Data {
+        let fields = self.fields.iter();
+        fields.fold(&*self.whole, |of, &field| &of.fields()[field])
+    }
+
+    /// What holds its texels. As long as someone has it, they lie where they are.
+    pub(crate) fn holder(&self) -> &Rc<Data> {
+        &self.whole
     }
 }
 
@@ -1225,6 +1394,13 @@ impl Column {
     /// How much the value in one lane is once it is written out.
     pub(crate) fn size(&self, lane: usize) -> usize {
         self.data.sizes()[lane]
+    }
+
+    /// How much its values are, written out in each lane that computes.
+    pub(crate) fn written(&self) -> usize {
+        let sizes = self.data.sizes().into_iter().zip(&self.active);
+        let sizes = sizes.filter(|(_, active)| **active);
+        sizes.fold(0, |all, (size, _)| all.saturating_add(size))
     }
 
     /// The value in one lane.

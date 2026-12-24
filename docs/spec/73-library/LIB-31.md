@@ -152,5 +152,5 @@ def eval_build(node, env, run):
     head = node.items[0].text
     values = library_values(node, env, run)
     parts = [c for v in values for c in (components(v) or (v,))]
-    return Vector(tuple(parts * COMPONENTWISE[BUILDS[head].name][1] if len(parts) == 1 else parts))
+    return Vector(tuple(copies(parts[0], COMPONENTWISE[BUILDS[head].name][1]) if len(parts) == 1 else parts))
 ```

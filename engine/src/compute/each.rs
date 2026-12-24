@@ -17,22 +17,28 @@ use std::rc::Rc;
 use super::cells::{CaseName, Element, ElementKey, Key};
 use super::collections::Loop;
 use super::instances::{Callee, Context, Lanes, Types};
+use super::kernel::NO_KERNEL;
+use super::pooled::OnTheDevice;
 use super::{Task, Walk, add, over};
 use crate::column::{Column, Data, Lists, Pools};
-use crate::scope::{ElementState, Role};
+use crate::scope::Role;
 
 /// A `for-each` that has begun and is not computed yet.
 pub(super) struct Each {
     /// For each lane around it how many elements it has.
-    lengths: Vec<usize>,
+    pub(super) lengths: Vec<usize>,
     /// For each element the lane around it, in the order of the elements.
     around: Vec<usize>,
     /// What each binder has, a lane for each element.
-    given: Vec<Data>,
+    pub(super) given: Vec<Data>,
     /// The pool it goes over, if it is one.
     pools: Option<Pools>,
+    /// Whether it goes over events.
+    over_events: bool,
     /// The lane of each element, once its key is known.
-    lanes: Option<Vec<usize>>,
+    pub(super) lanes: Option<Vec<usize>>,
+    /// Where a device computes the body: what it has given.
+    pub(super) device: Option<OnTheDevice>,
 }
 
 impl Each {
@@ -84,7 +90,7 @@ pub(super) fn keys_of(values: &Data) -> Vec<ElementKey> {
 impl<'t> Walk<'t, '_, '_> {
     /// Whether nothing asks for the elements of this `for-each` in a later tick; a swap does.
     fn is_stateless(&self, (instance, id): Key) -> bool {
-        self.scoped.state_of_elements[id] == ElementState::None && !self.cells.keeps
+        !self.scoped.state_of_elements[id] && !self.cells.keeps
             || self.frames[&instance].is_stateless()
     }
 
@@ -120,9 +126,10 @@ impl<'t> Walk<'t, '_, '_> {
             .iter()
             .map(|&(_, k)| self.elements_in((instance, k)))
             .collect();
-        let pools = match &self.computed((instance, parts.pairs[0].1)).data {
-            Data::Pool(pools) => Some(pools.clone()),
-            _ => None,
+        let (pools, over_events) = match &self.computed((instance, parts.pairs[0].1)).data {
+            Data::Pool(pools) => (Some(pools.clone()), false),
+            Data::Events(_) => (None, true),
+            _ => (None, false),
         };
         let length = |lane: usize| {
             let mut all = lists.iter().map(|lists| lists.length(lane));
@@ -175,7 +182,9 @@ impl<'t> Walk<'t, '_, '_> {
             around,
             given,
             pools,
+            over_events,
             lanes: None,
+            device: None,
         };
         match parts.key {
             Some(key) if !each.around.is_empty() => {
@@ -201,6 +210,15 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Goes on once the keys are computed.
     pub(super) fn advance_each(&mut self, at: Key, active: &[bool]) -> Result<(), &'static str> {
+        if let Some(Loop::Each(Each {
+            device: Some(_), ..
+        })) = self.loops.get(&at)
+        {
+            let Some(Loop::Each(each)) = self.loops.remove(&at) else {
+                unreachable!("it is there")
+            };
+            return self.with_the_device(at, each);
+        }
         let (instance, id) = at;
         let (Some(key), Some(Loop::Each(Each { lanes: None, .. }))) =
             (self.each(id).key, self.loops.get(&at))
@@ -257,36 +275,46 @@ impl<'t> Walk<'t, '_, '_> {
         let (_, id) = at;
         let given = std::mem::take(&mut each.given);
         let stateless = self.is_stateless(at);
+        let lie_there = |pools: &Pools| pools.kinds.iter().any(|kind| kind.on_the_gpu);
+        let on_the_device =
+            self.turn.device.is_some() && each.pools.as_ref().is_some_and(lie_there);
         if stateless {
             let elements = each.around.len();
-            if elements > 0 {
+            if on_the_device {
+                (each.given, each.device) = (given, Some(OnTheDevice::of(vec![false; elements])));
+            } else if elements > 0 {
                 let all = vec![true; elements];
                 let given = given.into_iter().map(|data| Column::new(data, all.clone()));
                 let callee = self.element_of_each(at, each.around.iter().copied(), true);
                 self.enter(at, callee, given.collect(), &all)?;
             }
             each.lanes = Some((0..elements).collect());
-            self.loops.insert(at, Loop::Each(each));
-            return Ok(());
+            return self.with_the_device(at, each);
         }
-        let mut ranks: HashMap<(usize, &ElementKey), usize> = HashMap::new();
-        let elements: Vec<Element> = each
-            .around
-            .iter()
-            .zip(&keys)
-            .map(|(&around, key)| {
-                let next = ranks.entry((around, key)).or_default();
-                let rank = *next;
+        // Only a key that the program gives can be there twice.
+        let is_given = self.each(id).key.is_some();
+        let mut ranks: HashMap<(usize, ElementKey), usize> = HashMap::new();
+        let elements = each.around.iter().zip(keys).map(|(&around, key)| {
+            let rank = if is_given {
+                let next = ranks.entry((around, key.clone())).or_default();
                 *next += 1;
-                Element {
-                    around,
-                    key: key.clone(),
-                    rank,
-                }
-            })
-            .collect();
+                *next - 1
+            } else {
+                0
+            };
+            Element { around, key, rank }
+        });
+        let elements: Vec<Element> = elements.collect();
         let inner = self.cells.instance(at);
+        if self.cells.are_untold(inner) {
+            return Err(NO_KERNEL);
+        }
         let (lanes, new) = self.cells.elements_of(inner, elements, active);
+        if on_the_device {
+            (each.given, each.device) = (given, Some(OnTheDevice::of(new)));
+            each.lanes = Some(lanes);
+            return self.with_the_device(at, each);
+        }
         let many = self.cells.elements[&inner].len();
         self.grow(inner, many)?;
         if !lanes.is_empty() {
@@ -313,6 +341,15 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(())
     }
 
+    /// Goes on with the kernels of the body, if a device computes it.
+    fn with_the_device(&mut self, at: Key, mut each: Each) -> Result<(), &'static str> {
+        if each.device.is_some() {
+            self.go_on_the_device(at, &mut each)?;
+        }
+        self.loops.insert(at, Loop::Each(each));
+        Ok(())
+    }
+
     pub(super) fn needs_of_each(&self, at: Key, active: &[bool]) -> Vec<Task> {
         let (instance, id) = at;
         let parts = self.each(id);
@@ -321,6 +358,10 @@ impl<'t> Walk<'t, '_, '_> {
                 let collections = parts.pairs.iter().map(|&(_, k)| k);
                 Task::each(instance, collections, active)
             }
+            Some(Loop::Each(Each {
+                device: Some(device),
+                ..
+            })) => device.outside.clone(),
             Some(Loop::Each(Each { lanes: None, .. })) => {
                 let key = parts.key.expect("only a key is still to compute");
                 let callee = self.called[&(instance, key)];
@@ -342,16 +383,17 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// What the body gives for each element, in their order (EACH-02, EACH-05): a list, or over a
-    /// pool one with the same places filled (EACH-03).
+    /// pool one with the same places filled, and over events events (EACH-03).
     pub(super) fn compute_each(&mut self, at: Key, active: Vec<bool>) -> Column {
         let (_, id) = at;
         let Some(Loop::Each(each)) = self.loops.remove(&at) else {
             unreachable!("it has begun")
         };
         let lanes = each.lanes.expect("the elements have their lanes");
-        let of = match lanes.is_empty() {
-            true => Data::joined(&[]),
-            false => {
+        let of = match &each.device {
+            Some(device) => device.values(),
+            None if lanes.is_empty() => Data::joined(&[]),
+            None => {
                 let body = self.value_of_body(self.called[&at], self.each(id).body);
                 body.data.pick(&lanes)
             }
@@ -365,6 +407,14 @@ impl<'t> Walk<'t, '_, '_> {
         let data = match each.pools {
             // The effects are what the body does (EFFECT-05).
             _ if units => Data::Unit(vec![(); active.len()]),
+            None if each.over_events => Data::Events(
+                (0..active.len())
+                    .map(|lane| {
+                        let (of, begin, length) = values.piece(lane);
+                        (begin..begin + length).map(|k| of.value(k)).collect()
+                    })
+                    .collect(),
+            ),
             None => Data::List(values),
             Some(pools) => Data::Pool(Pools { values, ..pools }),
         };

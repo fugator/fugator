@@ -6,8 +6,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::json::Json;
+use crate::kernel::Device;
 use crate::picture::Picture;
-use crate::play::{self, Host, begins_at};
+use crate::play::{self, Change, Host, New, begins_at};
 use crate::project::Project;
 use crate::shown::shortened_value;
 use crate::{Finding, Outcome, Program, Recording, Size, Tick, Value, run_each};
@@ -65,11 +66,27 @@ pub struct Shown {
 /// picture is, if the answer is to name it, or why it cannot be kept.
 pub type Keep<'k> = &'k mut dyn FnMut(usize, Picture) -> Result<Option<String>, String>;
 
-/// Rehearses a program and shows its values in this way. With a `keep`, each tick whose value is a
-/// picture gives it that; where it fails, the rehearsal ends without an answer.
+/// Opens the device on which the rasters and pools of a program compute in the place of the CPU, or says
+/// why there is none. What it lacks never moves to the CPU by itself (GPU-09).
+pub type Opens = fn() -> Result<Opened, String>;
+
+/// A device that was opened.
+pub type Opened = Box<dyn Device + Send>;
+
+/// The device that was opened, as [`rehearse`] and [`perform`] take it.
+pub fn computes(opened: &mut Option<Opened>) -> Option<&mut (dyn Device + 'static)> {
+    opened
+        .as_mut()
+        .map(|device| &mut **device as &mut (dyn Device + 'static))
+}
+
+/// Rehearses a program, its rasters and pools on this device or on the CPU, and shows its values in this
+/// way. With a `keep`, each tick whose value is a picture gives it that; where it fails, the rehearsal ends
+/// without an answer.
 pub fn rehearse(
     project: &Project,
     rehearsal: Rehearsal,
+    device: Option<&mut (dyn Device + 'static)>,
     show: fn(&Value) -> String,
     mut keep: Option<Keep<'_>>,
 ) -> Result<Answer, String> {
@@ -96,7 +113,7 @@ pub fn rehearse(
             false => ControlFlow::Continue(()),
         }
     };
-    let outcome = run_each(&program, &recording, None, &mut each);
+    let outcome = run_each(&program, &recording, device, &mut each);
     if let Some(problem) = failed {
         return Err(problem);
     }
@@ -161,6 +178,24 @@ pub struct Performance<'r> {
     /// The lines that come in, and what comes in and is no text, as far as it can be shown. When no
     /// one sends any more, the run goes on without them.
     pub lines: &'r Receiver<Result<String, String>>,
+    /// Other versions of the program, each of which is to take the place of the one that plays. Of those
+    /// that came in one after the other only the last counts.
+    pub changes: Option<&'r Receiver<Changed>>,
+}
+
+/// What is to change of the program that performs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Changed {
+    /// Another version is to take its place.
+    Version {
+        /// The program with its modules, or why there is none.
+        project: Result<Project, String>,
+        /// Whether what the program holds may get lost.
+        confirm: bool,
+    },
+    /// The last version, which was not taken because something would get lost, is to come all the same. Who
+    /// says so says it at this time, and it holds only for a version that this was told of before.
+    Confirm(Instant),
 }
 
 /// What there is to tell of a performance, in the order it happens.
@@ -180,6 +215,21 @@ pub enum Told {
         /// How long after its time it was done, where that is later than the next one is to begin.
         late: Option<Duration>,
     },
+    /// Another version of the program performs.
+    Swapped {
+        /// The number of the first tick that it gives.
+        from: usize,
+        findings: Vec<Placed>,
+        /// Its text, the modules in it.
+        text: String,
+        /// Whether a loss was confirmed.
+        confirm: bool,
+    },
+    /// Another version cannot take the place of the one that performs, for this reason, and changes nothing.
+    Kept {
+        reason: String,
+        findings: Vec<Placed>,
+    },
     /// What the engine lacks to go on; nothing follows.
     Stops(String),
 }
@@ -187,13 +237,15 @@ pub enum Told {
 /// Hears what there is to tell; where it fails, the performance ends with that problem.
 pub type Hear<'h> = &'h mut dyn FnMut(Told) -> Result<(), String>;
 
-/// Performs a program, and shows its values and keeps its pictures as [`rehearse`] does.
+/// Performs a program, and computes its rasters and pools, shows its values and keeps its pictures as
+/// [`rehearse`] does.
 ///
 /// Every tick is computed, in its order. One that the engine cannot compute in its time is late, and
 /// those after it follow without a pause until they are on time again.
 pub fn perform(
     project: &Project,
     performance: &Performance<'_>,
+    device: Option<&mut (dyn Device + 'static)>,
     show: fn(&Value) -> String,
     keep: Option<Keep<'_>>,
     hear: Hear<'_>,
@@ -210,9 +262,11 @@ pub fn perform(
         hear,
         begun: None,
         ticks: 0,
+        coming: None,
+        losing: None,
         failed: None,
     };
-    let outcome = play::play(&program, None, &mut stage);
+    let outcome = play::play(&program, device, &mut stage);
     if let Some(problem) = stage.failed {
         return Err(problem);
     }
@@ -229,6 +283,12 @@ pub fn perform(
 /// The most lines that come in within one tick; those behind them wait for the next.
 const LINES: usize = 1000;
 
+/// The line that stands for [`Changed::Confirm`].
+pub const CONFIRM: &str = ";; confirm";
+
+/// Why a version is not taken that would lose something.
+pub const LOSS: &str = "something that the program holds would get lost";
+
 /// How many ticks of `show` begin with each one of `main` (PORT-27, ISLAND-23).
 const OF_SHOW: u64 = 2;
 
@@ -241,6 +301,10 @@ struct Stage<'s, 'k, 'h> {
     hear: Hear<'h>,
     begun: Option<Instant>,
     ticks: usize,
+    /// The version that is on its way, and whether a loss is confirmed.
+    coming: Option<(Project, bool)>,
+    /// The one that was not taken because of a loss, and when that was told.
+    losing: Option<(Project, Instant)>,
     failed: Option<String>,
 }
 
@@ -330,6 +394,66 @@ impl Host for Stage<'_, '_, '_> {
             }
         }
     }
+
+    fn changes(&mut self) -> Option<New> {
+        let mut next = None;
+        for changed in self.performance.changes?.try_iter() {
+            match changed {
+                Changed::Version { project, confirm } => {
+                    self.losing = None;
+                    next = Some((project, confirm));
+                }
+                Changed::Confirm(at) => match self.losing.take_if(|(_, told)| *told <= at) {
+                    Some((project, _)) => next = Some((Ok(project), true)),
+                    None => {
+                        let _ = self.tell(Told::Refused {
+                            line: CONFIRM.to_string(),
+                            reason: "no version waited for it".to_string(),
+                        });
+                    }
+                },
+            }
+        }
+        let (project, confirm) = next?;
+        match project {
+            Ok(project) => {
+                let text = project.text().to_string();
+                self.coming = Some((project, confirm));
+                Some(New { text, confirm })
+            }
+            Err(reason) => {
+                let findings = Vec::new();
+                let _ = self.tell(Told::Kept { reason, findings });
+                None
+            }
+        }
+    }
+
+    fn changed(&mut self, change: Change<'_>, findings: &[Finding]) {
+        let Some((project, confirm)) = self.coming.take() else {
+            return;
+        };
+        let findings = placed(&project, findings);
+        let reason = match change {
+            Change::Swapped { after } => {
+                let _ = self.tell(Told::Swapped {
+                    from: usize::try_from(after + 1).unwrap_or(usize::MAX),
+                    findings,
+                    text: project.text().to_string(),
+                    confirm,
+                });
+                return;
+            }
+            Change::Loses => {
+                self.losing = Some((project, Instant::now()));
+                LOSS
+            }
+            Change::Wrong => "it has an error",
+            Change::Kept { reason } => reason,
+        };
+        let reason = reason.to_string();
+        let _ = self.tell(Told::Kept { reason, findings });
+    }
 }
 
 /// A value as an answer shows it: as the vault does, a large raster by its size alone.
@@ -375,8 +499,10 @@ impl Shown {
 
 impl Told {
     /// What is told as JSON, with the names of [`Answer::json`]: `findings`, `took` with the tick `at`
-    /// which it was, `refused` with its `reason`, the number of a `tick` with what it gives, and
-    /// `stops`. How `late` a tick was stands there in milliseconds, and only where it was.
+    /// which it was, `refused` with its `reason`, the number of a `tick` with what it gives, `swapped`
+    /// with the number of the first tick of another version, or `kept` with the reason why the old one
+    /// goes on, each beside the `findings` of the new one, and `stops`. How `late` a tick was stands
+    /// there in milliseconds, and only where it was.
     pub fn json(&self) -> Json {
         Json::object(self.entries())
     }
@@ -402,6 +528,14 @@ impl Told {
                 entries.extend(late.map(|late| ("late", number(late.as_millis()))));
                 entries
             }
+            Told::Swapped { from, findings, .. } => vec![
+                ("swapped", number(*from as u128)),
+                ("findings", Json::list(findings, Placed::json)),
+            ],
+            Told::Kept { reason, findings } => vec![
+                ("kept", reason.as_str().into()),
+                ("findings", Json::list(findings, Placed::json)),
+            ],
             Told::Stops(reason) => vec![("stops", reason.as_str().into())],
         }
     }

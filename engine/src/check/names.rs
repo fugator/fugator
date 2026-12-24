@@ -1,264 +1,195 @@
-//! Names, `let` and `do` (`30-names`): a use has the type of the expression (TYPE-02), and each
-//! expression of a body before the last has the type `Unit` (LET-12).
+//! Names, `let` and `do` (`30-names`, `52-defop`): one type for all uses of a name (TYPE-02).
 
-use std::collections::HashSet;
+use super::types::{ANY, Left, Name, Shape, Type};
+use super::waiting::Later;
+use super::{Checker, MISFIT};
+use crate::leaf;
+use crate::library::Vector;
 
-use super::later::Later;
-use super::types::Type;
-use super::{
-    Checker, Given, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS, Node, UNSEEN, code_of_a, within,
-};
-use crate::leaf::{self, Kind};
-use crate::read::Item;
-use crate::scope::{FN_FINDINGS, NAMES, RASTER_TYPES, Role};
-
-impl Checker<'_, '_> {
-    /// A name, or a field path that begins with one (LET-07).
-    pub(super) fn check_name(&mut self, id: usize, used: usize) -> Node {
-        let line = self.line(id);
-        let node = self.name(used, line);
-        match self.tree.nodes()[id].item {
-            Item::Leaf(text) if leaf::kind(text) == Kind::FieldPath => self.check_path(id, node),
-            _ => node,
+impl<'a> Checker<'_, 'a> {
+    /// Gives a binding its type.
+    pub(super) fn own(&mut self, binding: usize, of: Type) {
+        if self.own[binding].replace(of).is_none() {
+            self.names.push(binding);
         }
     }
 
-    /// What a use of a name is: what its expression is (TYPE-02), except where the reference looks
-    /// forward or means a binding on a circle.
-    pub(super) fn name(&self, used: usize, line: u32) -> Node {
-        let scoped = self.scoped;
-        let used = &scoped.uses[used];
-        let of = self.known[scoped.bindings[used.binding].expression];
-        let mut node = Node {
-            names: Some((line, line)),
-            outer: scoped.bindings[used.binding].name,
-            bare: true,
-            named: true,
-            ..UNSEEN
-        };
-        if used.forward {
-            node.given = Given::Spoiled(None);
-        } else if scoped.on_circle[used.binding] {
-            node.given = Given::Spoiled(of.given.any_type());
-        } else {
-            node.given = match of.given {
-                Given::NoValue => Given::Spoiled(None),
-                given => given,
-            };
-            node.anchor = of.anchor;
-            node.applied = of.applied;
-            node.deep = of.named;
-            node.chained = of.chained;
-            node.flawed = of.flawed;
-            node.tainted = of.flawed;
+    /// The binding whose expression, or whose leaf, is at this node.
+    pub(super) fn bind(&mut self, expression: usize, of: Type) {
+        if let Some(&binding) = self.bound.get(&expression) {
+            self.own(binding, of);
         }
-        node
     }
 
-    /// A `let` or a `do`: the value of its last expression (LET-12).
-    pub(super) fn check_body(&mut self, id: usize, bound: &[usize], body: &[usize]) -> Node {
-        let nodes = self.tree.nodes();
-        let (last, before_last) = body.split_last().expect("a body has an expression");
-        self.unit_before_last(before_last);
-        let mut node = self.known[*last];
-        for &k in bound.iter().chain(body) {
-            node.take(self.known[k]);
+    /// Whether the type of a use says nothing: its fault is reported elsewhere (TYPE-23, FIND-12).
+    fn is_like_a_hole(&self, used: usize) -> bool {
+        let used = &self.scoped.uses[used];
+        used.is_too_early() || self.scoped.on_circle[used.binding] || self.twice[used.binding]
+    }
+
+    /// A name, or a field path that begins with one (LET-07): its type, with what is open in it open for
+    /// this use until the uses meet.
+    pub(super) fn name(&mut self, id: usize, used: usize) -> Type {
+        let of = self.used(id, used);
+        self.fields(id, of)
+    }
+
+    /// The type of the name before the fields.
+    fn used(&mut self, id: usize, used: usize) -> Type {
+        let binding = self.scoped.uses[used].binding;
+        if self.is_like_a_hole(used) {
+            self.unseen.push(binding);
+            return ANY;
         }
-        // A name bound here is no name from outside: the body is as bare as what it binds.
-        node.bare &= bound.iter().all(|&k| self.known[k].bare);
-        // `do` stands for a `let` (LET-14), which may give a function (FN-29); the model says
-        // `E-FUNKTION-01` there.
-        if matches!(&nodes[id].item, Item::Seq { children, .. }
-            if matches!(nodes[children[0]].item, Item::Leaf("do")))
-            && let Some(of) = node.given.any_type()
+        if let Some(own) = self.own[binding]
+            && self.types.is_any(own)
         {
-            self.later.push(Later::Do { of });
+            // It depends on a hole (TYPE-07); the name is used all the same.
+            self.wanted[binding].get_or_insert_default();
+            return self.types.now(own);
         }
-        node
-    }
-
-    /// Each expression of a body before the last has the type `Unit` (LET-12), and no value the engine
-    /// has is of that type.
-    pub(super) fn unit_before_last(&mut self, before: &[usize]) {
-        let scoped = self.scoped;
-        let tree = self.tree;
-        for &k in before {
-            let line = tree.nodes()[k].line;
-            match self.now(self.known[k].given) {
-                Given::Typed(of) if self.of_rasters(of) => self.unstated(RASTER_TYPES),
-                Given::Typed(of @ Type::Var(_)) if !self.known[k].tainted => {
-                    self.unify(of, Type::Unit);
-                    self.units.push(k);
-                }
-                Given::Typed(Type::Unit | Type::Unknown) => {}
-                Given::Typed(of) if !self.known[k].tainted => {
-                    self.types.give_up(of);
-                    // Where an `if` or a `prev` takes its type from a name, or a name from another
-                    // one, the model gives the finding at the name's uses, with another code, and
-                    // no rule does.
-                    if self.known[k].chosen || self.known[k].deep {
-                        self.unstated(code_of_a(self.known[k]));
-                    }
-                    // Over the call of a name, the model may carry `Unit` into the `fn` and give the
-                    // finding there, with another code.
-                    if self.functions.holds_a_call(scoped, k) {
-                        self.unstated(FN_FINDINGS);
-                    }
-                    // The line of a chain (DEFOP-31): that of the `|>` or of the call it writes
-                    // last, no rule says.
-                    let chain = tree.nodes()[k].chain();
-                    if chain.is_some_and(|begins| begins != line || !self.in_one_line(k)) {
-                        self.unstated(LINE_OF_A_FINDING);
-                    }
-                    // Whether a `with` over a number is a finding of its own there, no rule says.
-                    let mut withs = self.with_a_number.range(k..scoped.ends[k]);
-                    if withs.next().is_some() {
-                        self.unstated(NUMBER_OF_FINDINGS);
-                    }
-                    // Nor whether a number that a `fn` gives, and that stands where a list is
-                    // expected, is one beside this one.
-                    let gives = match (&scoped.roles[k], &tree.nodes()[k].item) {
-                        (Role::Fn { .. }, Item::Seq { children, .. }) => children
-                            .last()
-                            .and_then(|&k| self.known[k].given.any_type()),
-                        _ => None,
-                    };
-                    let number = matches!(gives.map(|t| self.types.now(t)),
-                        Some(Type::Number(group)) if self.numbers.kind(group).is_none());
-                    if number && self.faults.iter().any(|f| f.code == "E-TYP-07") {
-                        self.unstated(NUMBER_OF_FINDINGS);
-                    }
-                    self.fault("E-TYP-08", line);
-                    self.apart += usize::from(self.known[k].names.is_none());
-                    if !within(self.known[k].names, line) {
-                        self.unstated(LINE_OF_A_FINDING);
-                    }
-                }
-                _ => self.unstated(NUMBER_OF_FINDINGS),
-            }
-        }
-    }
-
-    /// Whether an expression in this `fn` is `Unit` only because it is not the last of a body.
-    /// What the `fn` is given then differs from that, or the expression from `Unit` (LET-12): no
-    /// rule says which of the two is found.
-    pub(super) fn holds_a_unit(&self, id: usize) -> bool {
-        let inside = id..self.scoped.ends[id];
-        self.units.iter().any(|k| inside.contains(k))
-    }
-
-    /// A name bound twice has one kind of value, whichever binding a use means; no rule says
-    /// which.
-    pub(super) fn bound_twice(&mut self) {
-        let scoped = self.scoped;
-        for used in &scoped.uses {
-            let binding = &scoped.bindings[used.binding];
-            if let Some(other) = binding.twice {
-                let (a, b) = (
-                    self.known[binding.expression],
-                    self.known[scoped.bindings[other].expression],
-                );
-                let alike = a.anchor == b.anchor
-                    && match (self.now(a.given), self.now(b.given)) {
-                        (Given::Typed(Type::Number(_)), Given::Typed(Type::Number(_))) => true,
-                        // One that is unknown only in the end may give a finding before that, and
-                        // whether a `fn` beside an unknown part is used hangs on the name (TYPE-13).
-                        (Given::Typed(Type::Unknown), Given::Typed(Type::Unknown)) => {
-                            [binding.expression, scoped.bindings[other].expression]
-                                .into_iter()
-                                .all(|id| {
-                                    matches!(self.known[id].given, Given::Typed(Type::Unknown))
-                                        && !scoped.roles[id..scoped.ends[id]]
-                                            .iter()
-                                            .any(|role| matches!(role, Role::Fn { .. }))
-                                })
-                        }
-                        (Given::Typed(a), Given::Typed(b)) if a == b => true,
-                        // Of two functions a call fixes the one it means, and an unknown type hides
-                        // the finding that the other one gives.
-                        (Given::Typed(a), Given::Typed(b)) => {
-                            let mut sure = |t| {
-                                t != Type::Unknown
-                                    && !self.types.is_open(t)
-                                    && !self.types.is_function(t)
-                            };
-                            sure(a) && sure(b) && self.can_be_one(a, b)
-                        }
-                        _ => false,
-                    };
-                if !alike {
-                    self.unstated(NAMES);
-                }
-            }
-        }
-    }
-
-    /// Which of two bindings a reference means that is ambiguous (LET-04), no rule says.
-    pub(super) fn ambiguous_names(&mut self) {
-        if !self.faults.is_empty() && self.scoped.uses.iter().any(|used| used.ambiguous) {
-            self.unstated(NAMES);
-        }
-    }
-
-    /// Where one of two clashing types of number is one that the uses of a name fix, no rule says
-    /// whether those uses need two types too.
-    pub(super) fn clashes_with_names(&mut self) {
-        let scoped = self.scoped;
-        let (numbers, types) = (&mut self.numbers, &mut self.types);
-        // The types of the names whose expressions fix none by themselves.
-        let of_uses: HashSet<usize> = scoped
-            .uses
-            .iter()
-            .filter_map(|used| {
-                let of = &self.known[scoped.bindings[used.binding].expression];
-                match (of.anchor, of.given.any_type().map(|t| types.innermost(t))) {
-                    (None, Some(Type::Number(group))) => Some(numbers.root(group)),
-                    _ => None,
-                }
-            })
-            .collect();
-        let met = self.clashed.iter().any(|&(a, b)| {
-            of_uses.contains(&numbers.root(a)) || of_uses.contains(&numbers.root(b))
-        });
-        if met {
-            self.unstated(NUMBER_OF_FINDINGS);
-        }
-    }
-
-    /// Two uses of a name that need two types are `E-TYP-10` (TYPE-03). The engine gives it where it
-    /// is sure what is found: the only finding, of one name, in a program of one line.
-    pub(super) fn two_types(&mut self) {
-        let scoped = self.scoped;
-        if self.torn.is_empty() {
-            return;
-        }
-        let [(a, b)] = self.torn[..] else {
-            self.unstated(NUMBER_OF_FINDINGS);
-            return;
+        let of = match self.own[binding] {
+            Some(own) => self.types.copied(own),
+            None => self.types.var(self.line(id)),
         };
-        let (a, b) = (self.numbers.root(a), self.numbers.root(b));
-        // The names of the two types.
-        let names = scoped
-            .bindings
-            .iter()
-            .filter(|binding| {
-                let of = self.known[binding.expression].given.any_type();
-                matches!(of.map(|t| self.types.innermost(t)), Some(Type::Number(g))
-                    if [a, b].contains(&self.numbers.root(g)))
-            })
-            .count();
-        // Whether an operator over the call with the conflict has a finding of its own, no rule says.
-        // Through a `fn`, or a call of the value of a name, a type reaches names it does not show
-        // at, and which of them needs two, no rule says.
-        let through = |role: &Role| matches!(role, Role::Fn { .. } | Role::Apply(_));
-        let through_fn = scoped.roles.iter().any(through);
-        let others = !self.findings.is_empty();
-        if others || through_fn || !self.faults.is_empty() || self.passed_over || names != 1 {
-            self.unstated(NUMBER_OF_FINDINGS);
+        let uses = self.wanted[binding].get_or_insert_default();
+        uses.push((of, id));
+        of
+    }
+
+    /// The type of the field behind the name, one field after the other.
+    pub(super) fn fields(&mut self, id: usize, of: Type) -> Type {
+        let text = self.tree.leaf(id).expect("a name is a leaf");
+        let mut of = of;
+        for field in text.split('.').skip(1) {
+            let out = self.types.left(self.line(id), Left::Waits);
+            self.soon(Later::Field {
+                of,
+                field,
+                node: id,
+                out,
+            });
+            of = out;
         }
-        match self.one_line {
-            Some(line) => self.fault("E-TYP-10", line),
-            None => self.unstated(LINE_OF_A_FINDING),
+        of
+    }
+
+    /// The type of the value of a field path, once that of the value before the point is known; whether
+    /// that has such a field (TYPE-15, LIB-30, REC-04, FADE-42). Of a raster it is the raster of that field of
+    /// its texels (RASTER-08, RASTER-81).
+    pub(super) fn field(&mut self, of: Type, field: &'a str, node: usize, out: Type) {
+        let (over, of) = match self.types.shape(of) {
+            Shape::Raster(over) => (Some(over), self.types.args(of)[0]),
+            _ => (None, of),
+        };
+        let typ = match self.types.name(of) {
+            _ if self.types.is_any(of) => None,
+            Some(Name::Vector(Vector { of_int, .. }))
+                if self
+                    .types
+                    .vector(of)
+                    .expect("it is one")
+                    .fields()
+                    .contains(&field) =>
+            {
+                Some(if of_int { super::INT } else { super::FLOAT })
+            }
+            Some(Name::Retained) => match field {
+                "value" => Some(self.types.args(of)[0]),
+                "alive" => Some(super::BOOL),
+                "weight" => Some(super::FLOAT),
+                _ => None,
+            },
+            Some(Name::Defined(of)) => self.field_of_a_record(of, field),
+            Some(Name::Place(over)) => self.field_of_a_place(over, field),
+            _ => None,
+        };
+        if let Some(typ) = typ {
+            let typ = match over {
+                Some(over) => self.types.raster(over, typ),
+                None => typ,
+            };
+            self.becomes(typ, out, node);
+            return;
         }
+        if !self.types.is_any(of) {
+            self.report("E-TYP-11", self.line(node));
+        }
+        self.give_up(&[out]);
+    }
+
+    pub(super) fn let_or_do(&mut self, id: usize, body: &[usize]) -> Type {
+        let of = self.body(body);
+        let head = self
+            .children(id)
+            .first()
+            .and_then(|&head| self.tree.leaf(head));
+        match head {
+            Some("do") => self.no_function(of, id),
+            _ => of,
+        }
+    }
+
+    /// The call of a name bound to a function: each argument has the type of its parameter; another
+    /// number is `E-AUFRUF-01` (DEFOP-34), and what is no function `E-TYP-09` at the name.
+    pub(super) fn apply(&mut self, id: usize, used: usize) -> Type {
+        let children = self.children(id);
+        let (head, args) = (children[0], &children[1..]);
+        let given: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
+        let of = self.used(head, used);
+        if !self.types.is_function(of) {
+            return self.called(id, of, &given);
+        }
+        let parts = self.types.args(of).to_vec();
+        let (&result, params) = parts.split_last().expect("a function has a result");
+        if params.len() != args.len() {
+            self.miscalled(id, args);
+            self.give_up(&[of]);
+            return result;
+        }
+        for ((&want, got), &arg) in params.iter().zip(given).zip(args) {
+            self.expect(want, got, arg, MISFIT);
+        }
+        result
+    }
+
+    /// What the call gives of something that is not known to be a function: it must be one of these
+    /// arguments.
+    fn called(&mut self, id: usize, of: Type, given: &[Type]) -> Type {
+        let result = self.types.left(self.line(id), Left::Call);
+        let wanted = self.types.function(given, result);
+        match self.expect(wanted, of, self.children(id)[0], MISFIT) {
+            true => result,
+            false => ANY,
+        }
+    }
+
+    /// The name of a `defop` that is not written as it must be, or a call of it: the use has some type, and
+    /// that nothing says which one shows only once the uses of all names meet.
+    pub(super) fn unread(&mut self, id: usize) -> Type {
+        let Some((&head, args)) = self.children(id).split_first() else {
+            let of = self.unread_name(id);
+            return self.fields(id, of);
+        };
+        let given: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
+        let of = self.unread_name(head);
+        self.called(id, of, &given)
+    }
+
+    fn unread_name(&mut self, leaf: usize) -> Type {
+        let of = self.types.var(self.line(leaf));
+        let text = self.tree.leaf(leaf).expect("a name");
+        let name = text.split('.').next().expect("a part of it");
+        match self.unread.iter_mut().find(|uses| uses.0 == name) {
+            Some((_, uses)) => uses.push(of),
+            None => self.unread.push_back((name, vec![of])),
+        }
+        of
+    }
+
+    /// Whether the text begins like the name of a field path.
+    pub(super) fn is_a_path(&self, id: usize) -> bool {
+        let text = self.tree.leaf(id);
+        text.is_some_and(|text| leaf::kind(text) == leaf::Kind::FieldPath)
     }
 }

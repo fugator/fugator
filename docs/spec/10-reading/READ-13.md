@@ -55,7 +55,7 @@ Als Ausdruck meldet der Prüfer ein solches Blatt mit `E-BLATT-01` ([[READ-21]])
 -١
 ```
 
-Einen Fehler, den der Prüfer ohne das Blatt fände, findet er auch so: `(let [a 1 a 2] ١٢)` gibt `E-NAME-02`, und `١٢` selbst meldet er mit `E-BLATT-01` ([[READ-21]]), wie `08:00`.
+Einen Fehler, den der Prüfer ohne das Blatt fände, findet er auch so: `(let [a 1 a 2] ١٢)` gibt `E-NAME-02`, und `١٢` selbst meldet er mit `E-BLATT-01` ([[READ-21]]), wie `2/60`.
 
 Welche Zeichen Unicode als Ziffer führt, weiß das Modell aus den Tabellen seines Python, und die kennen nur eine Fassung von Unicode ([[READ-15]]). Beginnt ein Blatt mit einem Zeichen jenseits von ASCII, das dieses Python nicht drucken kann, auch nach einem Minus, hält das Modell an, sobald der ganze Text gelesen ist (Kasten `unicode` in [[10-reading]]):
 
