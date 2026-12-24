@@ -97,13 +97,17 @@ def walk(s):
             yield from walk(Spot(kid, s.labels + label, s.bound, 'branch' if label else None, around))
 
 
+LABELLED = {}             # head -> function(node, i): does item i of the form begin with a pattern that names it like a branch of a match (chapter 94)?
+
+
 def branch_label(node, i):
     """What names the branch at this place of a form in a Stelle: its position in an if, also in the if a when stands
     for, its case in a match and in an xfade (SWAP-09, SWAP-22); () where no branch stands."""
     head = head_of(node)
     if i > 1 and head in ('if', 'when'):
         return (('if', i),)
-    if i > 1 and head == 'match' or head == 'xfade' and xfade_parts(node) and i >= len(node.items) - len(xfade_parts(node)[2]):
+    if (i > 1 and head == 'match' or head == 'xfade' and xfade_parts(node) and i >= len(node.items) - len(xfade_parts(node)[2])
+            or head in LABELLED and LABELLED[head](node, i)):
         return (('case', case_of(node.items[i].items[0])),)
     return ()
 
