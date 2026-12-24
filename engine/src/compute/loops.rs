@@ -983,6 +983,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 float
             }
             Step::Place(..) | Step::Hash(..) => int,
+            Step::Same(..) => bool,
             Step::With(of, _) => fact(*of),
             Step::If(_, a, b) => {
                 let [a, b] = [a, b].map(|&of| fact(of));

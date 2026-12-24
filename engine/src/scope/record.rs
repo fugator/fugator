@@ -37,7 +37,7 @@ const HOLDERS: [&str; 8] = [
 #[derive(Debug)]
 pub(crate) struct Defined {
     /// Its definition; none for the `Option` of the library.
-    pub(super) node: Option<usize>,
+    pub(crate) node: Option<usize>,
     /// Its name, and those of its fields or its cases.
     pub(crate) names: Rc<Names>,
     pub(crate) parts: Parts,
