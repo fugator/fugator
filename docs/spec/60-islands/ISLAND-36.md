@@ -66,6 +66,30 @@ Events an den eigenen Ausgang gehen ohne `:offset` ein Sample später, wie mit B
 
 Was eine andere Island von `a` liest, sagen weiter [[ISLAND-22]], [[ISLAND-03]] und [[ISLAND-05]]: `main` liest oben, was bis zum Beginn seines Ticks gesendet war.
 
+Auch über einen Swap, der den Block kürzt, geht nichts verloren. Der alte Block hat in Tick 0 von `main` 32 Samples gerechnet, und die neue Fassung liest zuerst, was er gesendet hat, und dann in jedem Sample, was das davor gesendet hat:
+
+```fuga clean value=0,8,39,47,55
+(defisland a :tick 480 :block 32 :out [(n Int :init 0)] (send (+ (port a n) 1) -> n))
+(port a n)
+;; === swap 1
+(defisland a :tick 480 :block 4 :out [(n Int :init 0)] (send (+ (port a n) 1) -> n))
+(port a n)
+```
+
+Ebenso mit Events, auch wenn die Island dabei auf das Raster wechselt:
+
+```fuga clean value=0,0,2,4,6,11,12
+(defisland a :tick 120 :block 8 :out [(e (Events Int)) (n Int :init 0)]
+  (let [c (+ (prev c 0) (count (port a e)))]
+    (do (send 1 -> e) (send c -> n))))
+(port a n)
+;; === swap 1
+(defisland a :tick 60 :out [(e (Events Int)) (n Int :init 0)]
+  (let [c (+ (prev c 0) (count (port a e)))]
+    (do (send 1 -> e) (send c -> n))))
+(port a n)
+```
+
 ## Modell
 
 ```python
@@ -74,13 +98,16 @@ def own_clock(turn, sender):
     return Clock(turn.clock.rate, turn.clock.step, 1) if sender == turn.name else turn.clock
 
 
-def own_offset(sender, written):
-    """How many samples later events of this sender go to the island of a turn (offset_of); those to its own output go
-    one block of one sample later, unless :offset says otherwise (ISLAND-33)."""
-    return lambda turn: 1 if sender == turn.name and written is None and turn.clock.block > 1 else offset_of(turn.head, written)
+def own_offset(turn, sender, written):
+    """How many samples later a message of this sender goes to the island of the turn: events by what is written behind
+    :offset, '' where nothing is (offset_of), those to its own output one block of one sample later, unless :offset says
+    otherwise (ISLAND-33); what is no event, written being None, at once (ISLAND-32)."""
+    if written is None:
+        return 0
+    return 1 if sender == turn.name and not written and turn.clock.block > 1 else offset_of(turn.head, written)
 
 
-def at_once(turn):
-    """Every message that is no event goes to an island without an offset (ISLAND-32)."""
-    return 0
+def written_offset(option):
+    """What a reader of events wrote behind :offset (own_offset)."""
+    return option.text if option is not None else ''
 ```

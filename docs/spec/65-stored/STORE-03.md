@@ -41,7 +41,7 @@ def content(turn, name):
     islands = turn.islands
     for n in sources(islands.trees, name):
         seen = [s for s in islands.saves
-                if s.port == n and (s.message.sender == turn.name or islands.arrival(s, turn, at_once) <= turn.k)]
+                if s.port == n and (s.message.sender == turn.name or islands.arrival(s, turn, None) <= turn.k)]
         held = in_order_letters(seen)[-1].value if seen else islands.kept.get(n)
         if held is not None:
             return typed(islands.trees, name, held)

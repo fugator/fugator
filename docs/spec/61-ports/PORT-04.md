@@ -85,6 +85,8 @@ def in_order_letters(letters):
 def read_port(turn, sender, port, every, offset, start, reader):
     """What a tick reads from a port: every message delivered to it as events, or the last one delivered to it or an
     earlier tick; before the first, the start value of the reader."""
+    if offset is not None:
+        turn.islands.offsets.setdefault((turn.name, sender, port), set()).add(offset)
     there = list(arrived(turn, sender, port, offset))
     if every is not None:
         read = [l for k, l in reversed(there) if k == turn.k]
@@ -117,7 +119,7 @@ Auch nach 100 Ticks sieht ein Tick nur die letzten Nachrichten an, hier die von 
 >>> while done['main'] < 100:
 ...     _ = next_instant(islands, cells, done)
 >>> main = turn_of(islands, 'main', 100, None)
->>> [k for k, l in arrived(main, 'a', 'n', at_once)]
+>>> [k for k, l in arrived(main, 'a', 'n', None)]
 [100, 99]
 ```
 
@@ -132,6 +134,6 @@ def eval_port(node, env, run):
         return read_control(turn, n.text, option(pairs, ':init'), env, run, node)
     entry = output_of(turn.islands.heads, q.text, n.text)
     every = events_of(port_kind(entry)) if is_events(entry) or all_read(pairs) else None
-    return read_port(turn, q.text, n.text, every, own_offset(q.text, option(pairs, ':offset')) if is_events(entry) else at_once,
+    return read_port(turn, q.text, n.text, every, written_offset(option(pairs, ':offset')) if is_events(entry) else None,
                      lambda: of_port(entry, start_value(option(pairs, ':init'), entry.get(':init'), env, run), 'Startwert', carried_from(q.text, turn.islands)), node)
 ```

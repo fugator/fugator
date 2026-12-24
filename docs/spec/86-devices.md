@@ -399,8 +399,8 @@ def last_arrived(turn, device, port):
     """The last letter of an output of a device that a tick of this island has read or reads now; None before the first.
     That a device delivered an event arrives with the event, on the sample clock a block later (ISLAND-33)."""
     letters = turn.islands.letters.get((device, port), [])
-    late = own_offset(device, None) if port == HEARD else at_once
-    return next((l for l in reversed(letters) if turn.islands.arrival(l, turn, late if l.value else at_once) <= turn.k), None)
+    late = '' if port == HEARD else None
+    return next((l for l in reversed(letters) if turn.islands.arrival(l, turn, late if l.value else None) <= turn.k), None)
 
 
 def since_heard(turn, device):

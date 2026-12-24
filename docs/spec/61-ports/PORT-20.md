@@ -68,6 +68,6 @@ def read_entry(turn, e, env, run):
     if sender == 'show' and port in control_names(turn.islands):
         return read_control(turn, port, e.get(':init'), env, run, e.node)
     every = events_of(port_kind(entry)) if is_events(entry) or all_read(e.options) else None
-    return read_port(turn, sender, port, every, own_offset(sender, e.get(':offset')) if is_events(entry) else at_once,
+    return read_port(turn, sender, port, every, written_offset(e.get(':offset')) if is_events(entry) else None,
                      lambda: of_port(entry, start_value(e.get(':init'), entry.get(':init'), env, run), 'Startwert', carried_from(sender, turn.islands)), e.node)
 ```
