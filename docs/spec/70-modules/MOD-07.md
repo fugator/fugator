@@ -98,6 +98,29 @@ Ein Feld, ein Payload, ein Ausgang und ein Name als Muster dürfen heißen wie e
 (defop zwei [] -> Int 2)
 ```
 
+`age` ist hier der Name, den das Muster bindet, eine Funktion; ihr Argument `zwei` ist der `defop` aus `zeit`:
+
+```fuga clean value=3
+(module haupt)
+(use zeit)
+(match (Some (fn [f] (+ (f) 1))) ((Some age) (age zwei)) (_ 0))
+;; ---
+(module zeit)
+(defop zwei [] -> Int 2)
+```
+
+Der Typ hinter `:type` ist auch mit einem Argument ein Name wie jeder andere:
+
+```fuga clean value=0
+(module haupt)
+(use zeit)
+(Stored marken :type (List Marke) :else [])
+(count (stored marken))
+;; ---
+(module zeit)
+(defrecord Marke (bei Float))
+```
+
 Vor den Zweigen steht ein Aufruf: `(control lang)` liest das Control, auch wo ein `defop` so heißt ([[MOD-15]]):
 
 ```fuga clean value=2

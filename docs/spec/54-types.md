@@ -1715,12 +1715,12 @@ HOLDERS = []              # the same for a type that is no enum and no record, w
 
 
 def types_held(typ, t, met=()):
-    """A type and every type a value of it holds: in an element, in a field or in a payload. A type that holds itself in a
-    list is met once."""
+    """A type and every type a value of it holds: in an element, in a field or in a payload; a function holds none. A type
+    that holds itself in a list is met once."""
     typ = resolved(typ)
     if not isinstance(typ, Con) or typ in met:
         return []
-    parts = [*typ.args, *(part for of in PARTS for part in of(typ, t) or ())]
+    parts = [*typ.args, *(part for of in PARTS for part in of(typ, t) or ())] if typ.name != 'Fn' else []
     return [typ] + [inner for part in parts for inner in types_held(part, t, (*met, typ))]
 
 

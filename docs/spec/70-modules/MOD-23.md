@@ -64,6 +64,29 @@ Dabei bleibt es, wenn ein Modul eine Island `y` trägt oder das eigene einen `de
 (let [f (fn [x] 2)] (x/f true))
 ```
 
+Was an einem solchen Namen hängt, ist wie ein Loch ([[FIND-12]]): Ob eine Instanz zu ihrem Interface passt, ob es sie schon gibt und ob ein Typ eine hat, zeigt erst die Reparatur.
+
+```fuga finding=E-NAME-07@3,E-NAME-07@4,E-NAME-07@5
+(module haupt)
+(use formen :as f)
+(instance f/Flaeche Int (inhalt [x] true))
+(instance f/Flaeche Int (inhalt [x] 2.0))
+(f/inhalt 1)
+;; ---
+(module formen :private [Flaeche])
+(definterface Flaeche [t] (inhalt [(x t)] -> Float))
+```
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use formen :as f)
+(defop doppelt [(x t)] -> Int :where [(f/Flaeche t)] 1)
+(doppelt 1)
+;; ---
+(module formen :private [Flaeche])
+(definterface Flaeche [t] (inhalt [(x t)] -> Float))
+```
+
 `helfer` ist privat in `fx` ([[MOD-26]]):
 
 ```fuga finding=E-NAME-07@3

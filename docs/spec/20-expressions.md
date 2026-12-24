@@ -75,13 +75,14 @@ class place:
         return isinstance(stop, Unspecified)
 
 
-def apart(node, parts, scope, owner, facts):
+def apart(node, parts, scope, owner, facts, own=()):
     """A form that is not written as it must be: the checker looks at these parts of it, each for itself (FIND-09,
-    FIND-10), and the form is like a hole (FIND-12). What stands in it elsewhere may fix the type of a name (FIND-04)."""
+    FIND-10), and the form is like a hole (FIND-12). What stands in it elsewhere may fix the type of a name (FIND-04), but
+    not of one with a name the form gives itself (own)."""
     facts.notes.setdefault('apart', {})[node.path] = parts
     for part in parts:
         scan(part, scope, owner, facts)
-    under = [resolve(n, scope, None).binding for n in atoms(node) if (is_name(n) or begins_with_name(n)) and unchecked(n, facts)]
+    under = [resolve(n, scope, None).binding for n in atoms(node) if (is_name(n) or begins_with_name(n)) and n.text.split('.')[0] not in own and unchecked(n, facts)]
     facts.notes.setdefault('under-unknown', []).extend(b for b in under if b is not None)
 
 
@@ -107,22 +108,25 @@ def unread(node, scope, facts, question=None, what=None):
     apart(node, (), scope, None, facts)
 
 
-def definitions(trees, *heads):
+NO_CALLS = []             # functions(form) -> the places in a form, counted from it, of brackets that are no call, whatever their first word is (chapter 70)
+
+
+def definitions(trees, *heads, no_calls=frozenset()):
     """Each form with one of these heads that names something, in the order of the text, also one that is not written as
-    it must be or does not stand on the top level: its name is taken all the same (FIND-11). What stands in a record or an
-    enum are fields and cases."""
-    for tree in trees:
-        if is_call(tree) and tree.items[0].text in heads and len(tree.items) > 1 and is_name(tree.items[1]):
+    it must be or does not stand on the top level: its name is taken all the same (FIND-11)."""
+    for i, tree in enumerate(trees):
+        if is_call(tree) and tree.items[0].text in heads and len(tree.items) > 1 and is_name(tree.items[1]) and (i,) not in no_calls:
             yield tree
-        if not (is_call(tree) and tree.items[0].text in ('defrecord', 'defenum')):
-            yield from definitions(getattr(tree, 'items', ()), *heads)
+        inner = {p[1:] for p in no_calls if p[:1] == (i,)} | {p for places in NO_CALLS for p in places(tree)}
+        yield from definitions(getattr(tree, 'items', ()), *heads, no_calls=inner)
 
 
 def nameless(node, scope, facts):
     """A definition the checker does not look at: whatever its name means is like a hole (FIND-12)."""
     if len(node.items) > 1 and is_name(node.items[1]):
         facts.notes.setdefault('like-holes', set()).add(node.items[1].text)
-    apart(node, (), scope, None, facts)
+    given = [e for v in node.items[1:] if isinstance(v, Seq) for e in (v.items if v.open == '[' else () if node.items[0].text == 'defop' else [v])]
+    apart(node, (), scope, None, facts, {text_of(next(atoms(e), e)) for e in (*node.items[1:2], *given)})    # its name, its parameters, its fields
 
 
 def atoms(node):

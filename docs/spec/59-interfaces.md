@@ -235,14 +235,12 @@ LIKE_HOLES = []           # functions(facts) -> names of definitions that no def
 
 def named_twice(facts):
     """A name that two definitions define: which one a use means shows only the repair, so it is like a hole (TYPE-33); so is
-    a case that only the second of two enums of one name has, and a type whose definition gives it a name that none may
-    have (REC-13, FIND-12)."""
+    a case that only the second of two enums of one name has."""
     places = {}
     named = [(b.name, node) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
     for name, node in named + [(m.items[0].text, m) for m in methods_of(facts)]:
         places.setdefault(name, set()).add(node.path[0])
     second = {n.text for n, kind, *_ in type_names_of(facts) if kind == 'case'} - set(defined_in(facts).cases)
-    second |= {n.text for n, *_ in type_names_of(facts) if not n.text[:1].isupper()}
     facts.notes.setdefault('like-holes', set()).update(second, (name for name, found in places.items() if len(found) > 1),
                                                        *(names(facts) for names in LIKE_HOLES))
 
@@ -479,11 +477,16 @@ def named_in_where(interface, whole, node, t):
                for d, b in t.facts.notes.get('defops', []))
 
 
+def stands_for_any(typ, t):
+    """A type variable (TYPE-08), and not a type of the program with such a name (REC-13)."""
+    return is_variable(typ) and not any(named(typ.name, t) for named in NAMED)
+
+
 def variable_has(interface):
     """A type variable has the interface where the :where of its defop names it (IFACE-15, IFACE-16); without it,
     E-TYP-13 at the defop (IFACE-03)."""
     def answer(whole, node, t):
-        if not is_variable(whole):
+        if not stands_for_any(whole, t):
             return None
         if not named_in_where(interface, whole, node, t):
             wants_where(interface, whole, node, t)
@@ -538,11 +541,11 @@ def where_holds(interface, typ, node, t):
     :where not written so has its finding already (IFACE-06)."""
     def ready():
         whole = seen(typ, t)                              # (List ?) waits: which instance, once the literal is a type (NUM-08)
-        return not isinstance(whole, Var) and (is_variable(whole) or not open_vars(whole))
+        return not isinstance(whole, Var) and (stands_for_any(whole, t) or not open_vars(whole))
 
     def check():
         whole = seen(typ, t)
-        if is_variable(whole):
+        if stands_for_any(whole, t):
             note_yes(interface, interface in HAS, whole, node, t)
             for d, b in t.facts.notes.get('defops', []):
                 if lies_in(node.path, d.path) and not named_in_where(interface, whole, node, t):

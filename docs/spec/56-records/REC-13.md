@@ -29,17 +29,23 @@ Ein Enum, das klein heißt, und einer seiner Fälle:
 (defenum modus (Ruhe) (wild))
 ```
 
-Jeder Gebrauch eines solchen Namens ist wie ein Loch ([[FIND-12]]); was er bedeutet, zeigt erst die Reparatur:
-
-```fuga finding=E-NAME-04@1
-(defrecord punkt (x Float))
-(let [p (punkt :y 1.0)] p.z)
-```
+In einer Signatur steht ein solches Wort für jeden Typ ([[TYPE-08]]). Ob ein Typ ein Interface hat, fragt der Prüfer aber den, den die Definition gibt; `derive` gilt für ihn, und ohne `derive` fehlt es ihm:
 
 ```fuga finding=E-NAME-04@1
 (defenum groesse (Klein) (Gross))
 (derive Ord groesse)
 (Control c :default (if (< (Klein) (Gross)) 1 2) :range [0 5])
+```
+
+```fuga finding=E-NAME-04@1,E-TYP-12@2
+(defrecord punkt (x Float))
+(= (punkt :x 1.0) (punkt :x 2.0))
+```
+
+```fuga finding=E-NAME-04@2,E-TYP-12@3
+(definterface Flaeche [t] (inhalt [(x t)] -> Float))
+(defrecord punkt (x Float))
+(inhalt (punkt :x 1.0))
 ```
 
 Groß geschrieben ist beides gültig; der Wert ist 1.0:

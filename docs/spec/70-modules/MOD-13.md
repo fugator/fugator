@@ -114,6 +114,26 @@ Auch in einem Zweig, der wie das Lesen eines `Stored` aussieht, und hinter einem
 (defop h [] -> Int 2)
 ```
 
+`xfade` ist hier eine Funktion mit zwei Zahlen, und `(control h)` ein Aufruf; ein Ausgang, der `control` heißt, verdeckt in seinem `:init` nichts:
+
+```fuga finding=E-NAME-07@2
+(use m :only [q])
+(let [xfade (fn [a b] (+ a b))] (xfade 1.0 (control h)))
+;; ---
+(module m)
+(defop q [] -> Int 1)
+(Control h :default 1.0)
+```
+
+```fuga finding=E-NAME-07@2,E-FREI-01@2
+(use m :only [q])
+(defisland i :tick 60 :out [(control Float :init (control h))] (send 1.0 -> control))
+;; ---
+(module m)
+(defop q [] -> Int 1)
+(Control h :default 1.0)
+```
+
 Eine Deklaration ohne Namen macht nichts zu einem; die `1` hinter `Save` hat nur den Befund von [[STORE-13]]:
 
 ```fuga finding=E-SPEICHER-02@6 open=library

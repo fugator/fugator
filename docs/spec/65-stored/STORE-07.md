@@ -49,6 +49,14 @@ Was auf der GPU liegt, hält ein `Stored` nicht, auch nicht in einer Liste oder 
 0
 ```
 
+Eine Funktion hält keinen Wert der Typen, die sie nimmt und gibt; sie selbst ist dort der Fehler ([[FN-27]]):
+
+```fuga finding=E-FUNKTION-02@2
+(defrecord Filter (f (Fn [(Texture Float)] Int)))
+(Stored filter :type Filter :else (Filter :f (fn [t] 1)))
+0
+```
+
 Einen Record, der sich in einer Liste selbst hält, sieht der Prüfer einmal an ([[TYPE-11]]):
 
 ```fuga clean value=0

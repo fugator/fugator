@@ -179,7 +179,8 @@ class Sight:
 
 
 def sight(m, program, many):
-    taken = [(d.items[1].text, CARRIED[d.items[0].text], None) for d in definitions(m.forms, *CARRIED) if len(d.path) > 1]
+    taken = [(d.items[1].text, CARRIED[d.items[0].text], None) for d in definitions(m.forms, *CARRIED)
+             if len(d.path) > 1 and d not in m.nameless]
     own = carried(m)
     s = Sight({n: in_program(m, n, kind, many) for n, kind, owner in taken + own if kind not in UNIQUE}, {}, {},
               {n for n, kind, owner in own if kind in UNIQUE})
@@ -273,9 +274,12 @@ def no_calls(node, taken=()):
     head, items = node.items[0].text, node.items
     if head in ('match', 'xfade'):
         return {(i,) for i in range(2, len(items)) if head == 'match' or not is_keyword(items[i - 1])}
-    if head in ('defrecord', 'defenum'):
+    if head == 'defrecord' and record_parts(node) or head == 'defenum' and enum_parts(node):
         return {p for i, c in enumerate(items) for p in [(i,), *((i, j) for j in range(len(getattr(c, 'items', ()))))]}
-    return {(i, j) for i, j, e in island_entries(node)}
+    return {(i, j) for i, j, e in island_entries(node)} if head == 'defisland' or len(node.path) == 1 and is_declaration(node) else set()
+
+
+NO_CALLS.append(no_calls)
 
 
 def kept(node, taken):
@@ -298,7 +302,7 @@ def names_itself(tree):
     """The places on the top level where a declaration names itself, its entries, and a Venue what stands in it."""
     if not is_declaration(tree):
         return set()
-    return {(1,)} | {(i, j, 0) for i, j, e in island_entries(tree)} | {(i, 1) for i, x in enumerate(tree.items) if is_declaration(x)}
+    return {(1,)} | {(i, j, 0) for i, j, e in island_entries(tree)} | {(i, 1) for i, x in enumerate(tree.items) if is_form(tree, 'Venue') and is_declaration(x)}
 
 
 def island_entries(node):
@@ -332,10 +336,15 @@ def targets(node):
     return {(i + 1,) for i, x in enumerate(node.items[:-1]) if text_of(x) == '->'} if is_form(node, 'send') or is_form(node, 'emit') else set()
 
 
-def names_bound(node):
-    """The names a let, a fn or a defop binds, as they stand in its vector: in it they hide a form of that name (LET-08)."""
-    vector = next((x.items for x in node.items if isinstance(x, Seq) and x.open == '['), ()) if is_call(node) and node.items[0].text in ('let', 'fn', 'defop') else ()
-    return {text_of(x.items[0] if is_call(x) else x) for x in vector[::2 if is_form(node, 'let') else 1]}
+def hiding(node, i, taken):
+    """taken and what hides a form of its name in part i of this node: the names that a let, a fn or a defop binds in its
+    vector (LET-08), and a pattern for its branch."""
+    head, vector = node.items[0].text if is_call(node) else None, ()
+    if head in ('let', 'fn', 'defop'):
+        vector = next((x.items for x in node.items if isinstance(x, Seq) and x.open == '['), ())[::2 if head == 'let' else 1]
+    elif head in ('match', 'xfade') and (i,) in no_calls(node, taken) and isinstance(node.items[i], Seq):
+        vector = [n for pattern in node.items[i].items[:1] for n in atoms(pattern)]
+    return taken | {text_of(x.items[0] if is_call(x) else x) for x in vector}
 
 
 def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset(), plain=frozenset()):
@@ -347,11 +356,11 @@ def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()
         return rename(node, place)
     if () not in plain and (is_form(node, 'module') or is_form(node, 'use')):
         return node
-    taken = taken | names_bound(node) | ({text_of(node.items[0])} if () in plain and node.items else set())
-    own = kept(node, taken)
-    skip, refs, goals = set(skip) | own, set(refs) | unique_refs(node, taken), own & targets(node)
-    plain = plain | no_calls(node, taken)
-    counts = is_form(node, 'count') and 'count' not in taken        # maybe the pictures of a folder (FILE-30)
+    hidden = taken | {text_of(node.items[0])} if () in plain and node.items else taken       # the name of a field is no form
+    own = kept(node, hidden)
+    skip, refs, goals = set(skip) | own, set(refs) | unique_refs(node, hidden), own & targets(node)
+    plain = plain | no_calls(node, hidden)
+    counts = is_form(node, 'count') and 'count' not in hidden        # maybe the pictures of a folder (FILE-30)
 
     def read(i, item):
         here = place + (i,)
@@ -359,7 +368,7 @@ def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()
             return keep(item, here, True)
         if counts and i == 1 and isinstance(item, Atom) and is_prefixed(item.text) and keep(item, here) is not item:
             return keep(item, here)
-        return renamed(item, here, rename, keep, taken, *({p[1:] for p in places if p[:1] == (i,)} for places in (skip, refs, plain)))
+        return renamed(item, here, rename, keep, hiding(node, i, taken), *({p[1:] for p in places if p[:1] == (i,)} for places in (skip, refs, plain)))
     return Seq(node.open, tuple(read(i, item) for i, item in enumerate(node.items)), node.line)
 
 
@@ -375,10 +384,9 @@ def unique_words(node, place, taken, refs=frozenset(), own=frozenset()):
     MOD-14), a lamp as the name of its device; not where a send names an output of its own island, own (PORT-36)."""
     if isinstance(node, Atom):
         return [(place, node.text.partition('.')[0])] if () in refs else []
-    taken = taken | names_bound(node)
     own = {text_of(e.items[0]) for i, j, e in island_entries(node)} if is_form(node, 'defisland') else own
     refs = refs | unique_refs(node, taken) | from_show(node) | {p for p in targets(node) if text_of(node.items[p[0]]) not in own}
-    return [w for i, item in enumerate(node.items) for w in unique_words(item, place + (i,), taken, {p[1:] for p in refs if p[:1] == (i,)}, own)]
+    return [w for i, item in enumerate(node.items) for w in unique_words(item, place + (i,), hiding(node, i, taken), {p[1:] for p in refs if p[:1] == (i,)}, own)]
 
 
 def definition(tree, trees, brought=()):
@@ -452,7 +460,7 @@ def in_one(text, trees, every=False):
         def owned(word, m=m):
             types = {in_program(u, n, kind, many) for u in program for n, kind, owner in carried(u) if kind == 'type'}
             return meaning(word, sight(m, program, many), m, program, many)[0] in types
-        m.nameless = [t for t in m.forms if any(nameless(t, owned) for nameless in NAMELESS)]
+        m.nameless = [d for d in definitions(m.forms, 'defop') if any(nameless(d, owned) for nameless in NAMELESS)]
     for m in program:
         s = sight(m, program, many)
         if s.outside:
@@ -647,7 +655,7 @@ def names_unique(place, facts):
         return True
     above = [(node_at(facts, place[:-d]), place[-d:]) for d in (1, 3) if len(place) > d]
     bound = {u.path[:-1] for u in facts.uses if u.binding is not None and u.path[-1:] == (0,)}
-    no_call = lambda path: any(path[-d:] in no_calls(node_at(facts, path[:-d])) for d in (1, 2) if len(path) > d)
+    no_call = lambda path: any(path[-d:] in no_calls(node_at(facts, path[:-d])) for d in (1, 2) if len(path) > d and path[:-d] not in bound)
     return any(p in unique_refs(node) | from_show(node) | targets(node) for node, p in above if node.path not in bound and not no_call(node.path))
 
 
@@ -655,6 +663,15 @@ def looked_at(place, facts):
     """Does the checker look at the name at this place? The head of a form it does not know it does see (FIND-02)."""
     form = node_at(facts, place[:-1]) if len(place) > 1 else None
     return not unchecked(form if place[-1] == 0 and is_call(form) else node_at(facts, place), facts, False)
+
+
+def unseen(facts):
+    """The words with a prefix that mean a name the module does not see, as the reader left them: a use is like a hole
+    (FIND-12)."""
+    return [word for code, place, word, m in (facts.modules.forced if facts.modules else ()) if code == 'E-NAME-07' and is_prefixed(word)]
+
+
+LIKE_HOLES.append(unseen)
 
 
 def forced_findings(facts, code, prefixed):
