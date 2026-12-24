@@ -1,10 +1,10 @@
-# Scratch, never to be merged: the folder of #652 packed and tried on Windows.
+# Scratch, never to be merged: the folder of #652 packed and tried on Windows, with the steps of engine-package.yml.
 name: windows-probe
 on:
   push:
     branches: ['claude/project-thread-wlt3xd']
 concurrency:
-  group: windows-probe
+  group: windows-folder
   cancel-in-progress: true
 permissions:
   contents: read
@@ -12,42 +12,38 @@ defaults:
   run:
     shell: bash
 jobs:
-  window:
+  folder:
+    name: the folder for Windows (${{ matrix.ref }})
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [engine/652-windows-folder, engine/665-docking]
     env:
       PYTHONUTF8: '1'
-      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: engine/652-windows-folder
+          ref: ${{ matrix.ref }}
           path: branch
+          fetch-depth: 0
       - run: cd branch/engine && rustup toolchain install && git rev-parse HEAD
       - run: python branch/engine/package/pack.py out
+      - run: cd branch && git checkout origin/engine/652-windows-folder -- engine/package/trial.py engine/package/desktop.py
       - id: trial
         continue-on-error: true
         run: python branch/engine/package/trial.py out/Fugator-windows-x64.zip --pictures pictures
       - if: always()
         run: python probe/shown.py pictures
-      - if: always()
+      - id: defects
+        continue-on-error: true
         run: python branch/engine/package/trial.py out/Fugator-windows-x64.zip --defects
-      - uses: actions/upload-artifact@v7
+      - if: matrix.ref == 'engine/652-windows-folder'
+        uses: actions/upload-artifact@v7
         with:
           path: out/Fugator-windows-x64.zip
           archive: false
-          retention-days: 7
-      - run: test ${{ steps.trial.outcome }} = success
-  tempo:
-    runs-on: windows-latest
-    timeout-minutes: 45
-    env:
-      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
-    steps:
-      - uses: actions/checkout@v7
-      - run: cd probe/tempo/bench && rustup toolchain install && cargo build --release --locked --features gpu --bin tempo --config 'profile.release.debug=0'
-      - run: |
-          mkdir ordner && cp probe/tempo/bench/target/release/tempo.exe ordner/ && cd ordner && ls -la
-          time timeout 900 ./tempo.exe --kurz || echo "ended with $?"
-          echo ===== && cat tempo-ergebnis.txt
+          retention-days: 90
+      - run: test ${{ steps.trial.outcome }} = success -a ${{ steps.defects.outcome }} = success
