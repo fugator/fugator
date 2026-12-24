@@ -46,6 +46,15 @@ Auch über ein `let` im Körper, in einem `fn`, den ein `fn` gibt, und an einem 
   [a]))
 ```
 
+Auch wo erst der Aufruf von `h` den `fn` an die Stelle bringt, die eine Liste will:
+
+```fuga finding=E-TYP-07@4
+(defop l [(g (Fn [Int] (List Int)))] -> Int 1)
+(let [h (fn [k] (l k))]
+  (h (fn [x]
+    (+ x 1))))
+```
+
 Ein Name am Ende des Körpers ist die Stelle, wenn er dort nicht passt; sein Typ kommt von woanders:
 
 ```fuga finding=E-TYP-09@4

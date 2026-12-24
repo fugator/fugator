@@ -243,9 +243,8 @@ def resolve(atom, scope, owner, in_prev=False):
 
 def in_sight(scope):
     """The bindings an expression in this scope can use, with a prev also one that comes later in the same form."""
-    names = [b.name for frame in scope for b in frame.bindings]
-    found = [next(filter(None, (lookup(name, scope, True) for lookup in LOOKUPS)), None) for name in dict.fromkeys(names)]
-    return [f[0] for f in found if f is not None and f[0] is not None]
+    names = dict.fromkeys(b.name for frame in scope for b in frame.bindings)
+    return [next(filter(None, (lookup(name, scope, False) for lookup in LOOKUPS)))[0] for name in names]
 
 
 def scanned(trees):

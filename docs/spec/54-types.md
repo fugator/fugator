@@ -377,10 +377,8 @@ class Typing:
         by, want, own = fixed_by(want), resolved(want), resolved(own)
         if by is None and isinstance(own, Con) and isinstance(want, Con) and own.name == want.name == 'Fn' and len(own.args) == len(want.args):
             held, dropped = [], []
-            body = self.blamed(node)[0]
-            for k, (a, b) in enumerate(zip(own.args, want.args), 1):
-                at = (body.items[-1], True) if k == len(own.args) and is_fn(body, self) else (node, False)
-                more = ([(a, b)], []) if unify(a, b, self.trail) else self.against_part(a, b, *at)
+            for a, b in zip(own.args, want.args):
+                more = ([(a, b)], []) if unify(a, b, self.trail) else self.against_part(a, b, node, False)
                 held, dropped = held + more[0], dropped + more[1]
             return held, dropped
         code, place, given, whole = by or ('E-TYP-09', node, True, whole)
@@ -425,7 +423,7 @@ def is_function(typ):
 
 def is_fn(node, t):
     """Is this a fn written out?"""
-    return is_call(node) and node.items[0].text == 'fn' and node.items[0].path not in t.use_at
+    return is_call(node) and node.items[0].text == 'fn'
 
 
 def by_entries(code, got):
@@ -590,7 +588,7 @@ def like_a_hole(use, t):
 
 def misdefined(use, t):
     """Does this use a name whose one definition is not written as it must be (FIND-12)?"""
-    return use.binding in t.schemes and use.name not in t.facts.notes.get('two-definitions', ()) and not bound_twice_there(use.binding, t)
+    return use.binding in t.schemes and use.name not in t.facts.notes.get('two-definitions', ())
 
 
 def circled(b, t):

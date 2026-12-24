@@ -68,6 +68,24 @@ Was ein Ausdruck dort heilt, meldet der Prüfer nicht. Hier fehlte `xs` ein Typ 
   1)
 ```
 
+Das geht nur, wo der Name im Loch zu sehen ist. In Zeile 2 meint `x` die Liste aus Zeile 1 ([[LET-06]]):
+
+```fuga clean open=holes
+(let [x []]
+  (let [a _
+        x 1]
+    a))
+```
+
+An die leere Liste in Zeile 3 kommt dagegen kein Ausdruck in Zeile 2 heran, auch kein `prev` ([[LET-04]]):
+
+```fuga finding=E-TYP-01@3 open=holes
+(let [x 1]
+  (let [a _
+        x []]
+    a))
+```
+
 Ebenso eine Zahl ohne Punkt, die mit einem `Float` im Loch einer wäre ([[NUM-08]]): Mit `1.0` gibt `mix` eine `Float`, und 3000000000 ist als `Float` erlaubt:
 
 ```fuga clean open=holes

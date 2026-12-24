@@ -456,7 +456,7 @@ def parameters_given(path, facts):
     for node, own in facts.notes.get('defops', []):
         if head.binding is own and param_parts(defop_parts(node)[1]) is not None:
             name = next((p for p, a in passed(call, node) if a.path == path), None)
-            return call, [b for b in facts.bindings if b.place == node.path and b.name == name and b.index is not None][:1]
+            return call, [b for b in facts.bindings if b.place == node.path and b.name == name and b.index is not None]
     for node, owner in facts.notes.get('fns', []):
         if head.binding is not None and let_binding(node.path, facts) is head.binding:
             return call, [b for b in facts.bindings if b.place == node.path and b.index == at]
