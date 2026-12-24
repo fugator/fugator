@@ -1100,3 +1100,4 @@
 ["(defisland a :tick 60 :out [(o Float :init 0.0)] (send (random 1) -> o))\n(let [c 1] (match c (count (port a o))))", "what an island gives counts for the hints where a bracket that is no call names it; the model takes the bracket for one (INCR-36, MATCH-02)"]
 ["(defisland a :tick 60 :out [(o Float :init 0.0)] (send (random 1) -> o))\n(defop g [(x (port a o))] -> Int 1)\n(count [(g 1)])", "what an island gives counts for the hints where a bracket that is no call names it; the model takes the bracket for one (INCR-36, MATCH-02)"]
 ["(let [a (= [\"b\"] [\"a\"])] (generate (rel 1.0) (fn [p] (float (hash \"b\" 2)))))", "the lines of a String in a GPU body are looked for in the order of the text, also where an interface is asked for beside it (GPU-41)"]
+["(format [(range 2)] (fn [x] (append x [1])))", "a `format` with a wrong pattern is a form written wrong, and what goes through it is followed (COLL-69, TEXT-13)"]

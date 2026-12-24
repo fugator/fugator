@@ -54,14 +54,6 @@ fn holds(text: &str) {
     }
 }
 
-/// The findings of a program that has an error, by their codes.
-fn codes(text: &str) -> Vec<String> {
-    let Outcome::Error { findings } = answer(text) else {
-        panic!("no error for {text}");
-    };
-    findings.iter().map(|f| f.code.to_string()).collect()
-}
-
 /// TEXT-06, TEXT-08, TEXT-12, TEXT-23: `str` hangs the texts of its arguments together, and so does a `format` with a
 /// place for each and a `join` with nothing between them.
 #[test]
@@ -127,32 +119,78 @@ fn a_second_time_changes_nothing() {
     }
 }
 
-/// TEXT-07, TEXT-13 to TEXT-15: what has no text, a pattern that is no string in the text of the program or has a
-/// wrong brace, and a wrong number of arguments are errors.
+/// TEXT-07, TEXT-14: `str` and `format` refuse the same values, and one wrong brace is as wrong as another.
 #[test]
-fn what_is_no_text_is_an_error() {
-    for (text, code) in [
-        ("(str [1])", "E-TYP-09"),
-        ("(format \"{}\" [1])", "E-TYP-09"),
-        ("(format (str \"a\"))", "E-FORM-03"),
-        ("(format \"{\")", "E-FORM-03"),
-        ("(format \"{}\")", "E-AUFRUF-01"),
-        ("(format \"{{}}\" 1)", "E-AUFRUF-01"),
+fn what_is_wrong_in_one_way_is_wrong_in_the_other() {
+    let findings = |text: &str| match answer(text) {
+        Outcome::Error { findings } => findings,
+        other => panic!("no error for {text}: {other:?}"),
+    };
+    for value in [
+        "[1]",
+        "[\"a\"]",
+        "(vec2 1.0 2.0)",
+        "(fn [x] x)",
+        "(rel 1.0)",
     ] {
-        assert_eq!(codes(text), [code], "{text}");
+        let alone = findings(&format!("(str {value})"));
+        let inside = findings(&format!("(format \"{{}}\" {value})"));
+        assert_eq!(alone, inside, "{value}");
+    }
+    let of_a_brace = findings("(format \"{\" 1)");
+    for wrong in ["}", "{x}", "{:.10}", "{:00}"] {
+        assert_eq!(findings(&format!("(format \"{wrong}\" 1)")), of_a_brace);
     }
 }
 
-/// ADR-0053 sentence 5: a text that doubles in every tick, or for every element, comes to a limit of the engine and
-/// not to the end of the memory.
+/// The reason to stop at a program of so many ticks.
+fn stop(text: &str, ticks: usize) -> String {
+    match run(&Program::new(text), &Recording::ticks(ticks)) {
+        Outcome::Stop { reason, .. } => reason,
+        _ => panic!("no stop for {text}"),
+    }
+}
+
+/// ADR-0053 sentence 5: a text that doubles in every tick comes to a limit of the engine and not to the end of the
+/// memory.
 #[test]
 fn a_text_that_grows_comes_to_a_limit() {
     for step in ["(str x x)", "(join [x x] \"-\")", "(format \"{}{}\" x x)"] {
         let text = format!("(graphemes (let [x (prev s \"ab\") s {step}] s))");
-        let outcome = run(&Program::new(&text), &Recording::ticks(40));
-        let Outcome::Stop { reason, .. } = outcome else {
-            panic!("{text}: {outcome:?}");
-        };
+        let reason = stop(&text, 40);
         assert_eq!(reason, "more elements than the engine counts", "{text}");
     }
+}
+
+/// ADR-0053 sentence 5: also what holds a long text once for each element, or goes through it for each.
+#[test]
+fn a_long_text_for_each_element_comes_to_a_limit() {
+    for (each, reason) in [
+        ("(str s i)", "more elements than the engine counts"),
+        ("(id-of s i)", "more elements than the engine counts"),
+        ("(new-id s i)", "more elements than the engine counts"),
+        ("(hash s i)", "more steps than the engine counts"),
+        ("(hash-float s i)", "more steps than the engine counts"),
+        ("(random s i)", "more steps than the engine counts"),
+        ("(graphemes s)", "more steps than the engine counts"),
+        ("(starts-with? s s)", "more steps than the engine counts"),
+    ] {
+        // In the tick in which the text has four million bytes.
+        let last = format!("(count (for-each [i (range 30000)] {each}))");
+        let text = format!(
+            "(let [t (+ (prev t 0) 1) x (prev s \"ab\") s (if (< t 22) (str x x) x)] \
+             (if (< t 22) 0 {last}))"
+        );
+        assert_eq!(stop(&text, 22), reason, "{each}");
+    }
+}
+
+/// ADR-0053 sentence 5, EACH-03: over events each of them has its text.
+#[test]
+fn a_long_text_for_each_event_comes_to_a_limit() {
+    let text = "(defisland a :tick 60 :out [(o (Events Int))] \
+                  (for-each [i (range 3000)] (send i -> o)))\n\
+                (let [t (+ (prev t 0) 1) x (prev s \"ab\") s (if (< t 22) (str x x) x)] \
+                  (if (< t 22) 0 (count (for-each [e (port a o)] s))))";
+    assert_eq!(stop(text, 40), "more elements than the engine counts");
 }

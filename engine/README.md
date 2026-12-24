@@ -278,7 +278,7 @@ What `upper`, `lower`, `trim` and the names over grapheme clusters do hangs on t
 (TEXT-31). The model asks its Python and stops for `unicode` where two versions could differ, or where it does
 not have the rules: at a character that Unicode 14.0 does not know, for `upper` at eight letters that got a capital
 later, and for a cluster at Hangul in parts, at scripts such as those of India and at a joiner between two characters
-that are not both pictures it knows. The engine has the newest Unicode, from the standard library of its Rust and
+beyond ASCII that are not both pictures it knows. The engine has the newest Unicode, from the standard library of its Rust and
 from its own tables, and stops at the same places (ADR-0054 sentence 4).
 
 Two reasons have a name of their own here: `sizes that differ in a tick` where two rasters meet and only the
@@ -293,7 +293,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | Reason | Where |
 | --- | --- |
 | `more instances than the engine counts` | more than 4096 instances of calls in a tick, or 4 194 304 places in their columns |
-| `more elements than the engine counts` | the lists and pools of a tick get more than 16 777 216 elements together, or the value of `main` holds as many once it is written out, texts counted by their bytes |
+| `more elements than the engine counts` | the lists and pools of a tick get more than 16 777 216 elements together, or the value of `main` holds as many once it is written out, texts counted by their bytes; what `str`, `format`, `split` and the others that make a text read counts as well, an `Int` as 12 bytes and a `Float` as 49, and so do the texts that an `Id` or an event holds |
 | `larger values than the engine counts` | a value made of more than 65 536 plain ones, or with values in one another more than 512 deep; a tick that makes or compares values of more than 4 194 304 parts together |
 | `more steps than the engine counts` | more than 4 294 967 296 steps in a tick |
 | `larger sizes than the engine counts` | a side beyond what 32 bits hold, a raster of more than 33 554 432 texels, or rasters of more than 134 217 728 in a tick |
@@ -306,9 +306,10 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `more ways to compare two versions than the engine tries`, `more ways to a pool than the engine follows` | a swap between two versions with too many ways to pair them |
 | `more lines than the engine counts` | a text with more lines than 32 bits count |
 
-To look at an element is a step; an expression takes one for each of its lanes and 256 more, and where it
-reads a name from outside a function or a `for-each`, some for each of them around it; an instance takes 1024
-and 16 for each expression in it. So a tick that goes on to this limit takes some seconds and not hours,
+To look at an element or at a byte of a text is a step, and at one of a text whose clusters are counted 16;
+an expression takes one for each of its lanes and 256 more, and where it reads a name from outside a function
+or a `for-each`, some for each of them around it; an instance takes 1024 and 16 for each expression in it.
+So a tick that goes on to this limit takes some seconds and not hours,
 whatever it computes. Each step of a delegate counts for each texel, so a large raster with a long delegate
 can reach it.
 

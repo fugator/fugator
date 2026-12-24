@@ -8,8 +8,13 @@ use crate::column::{Column, Data, Lists};
 use crate::module;
 use crate::text::{self, Part, Place, Text};
 
-/// No number and no `Bool` has a longer text.
-const LONGEST_NUMBER: usize = 64;
+/// How long the text of an `Int`, a `Float` and a `Bool` is at most.
+const LONGEST_INT: usize = 11;
+const LONGEST_FLOAT: usize = 48;
+const LONGEST_BOOL: usize = 5;
+
+/// To find the clusters of a text takes about as long for a byte as so many steps.
+const CLUSTERED: usize = 16;
 
 impl Walk<'_, '_, '_> {
     pub(super) fn compute_text(
@@ -22,7 +27,8 @@ impl Walk<'_, '_, '_> {
         // What it makes is no more than a few times as long as what it reads.
         let read = self.length_of_texts(instance, nodes, &active);
         match of {
-            Text::Graphemes | Text::StartsWith => self.more_steps(read)?,
+            Text::Graphemes => self.more_steps(read.saturating_mul(CLUSTERED))?,
+            Text::StartsWith => self.more_steps(read)?,
             _ => self.more_elements(read)?,
         }
         let args = nodes.iter().map(|&k| &self.computed((instance, k)).data);
@@ -127,8 +133,10 @@ impl Walk<'_, '_, '_> {
 fn length_of(of: &Data, lane: usize) -> usize {
     1 + match of {
         Data::String(texts) | Data::Keyword(texts) => texts[lane].len(),
-        Data::Case(_) => text_of(of, lane).len(),
-        _ => LONGEST_NUMBER,
+        Data::Int(_) => LONGEST_INT,
+        Data::Float(_) => LONGEST_FLOAT,
+        Data::Bool(_) => LONGEST_BOOL,
+        _ => text_of(of, lane).len(),
     }
 }
 

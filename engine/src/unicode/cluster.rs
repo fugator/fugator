@@ -1,7 +1,7 @@
 //! The extended grapheme clusters of a text (Unicode Standard Annex 29; TEXT-29), as far as the model knows them.
 //!
-//! The rules of the annex have the names GB1 to GB999 there. Those for Hangul, for the scripts of India and for
-//! what stands before a letter are not here: at all their characters the model stops.
+//! The rules of the annex have the names GB1 to GB999 there. Those for the parts of Hangul, for the scripts of
+//! India and for what stands before a letter are not here: at the characters that they join the model stops.
 
 use super::{EXTEND, JOINER, holds};
 
@@ -177,7 +177,7 @@ mod tests {
     }
 
     /// At the scripts whose characters join in ways of their own the model stops, and at a joiner between two
-    /// characters that are not both pictures it knows.
+    /// characters beyond ASCII that are not both pictures it knows.
     #[test]
     fn what_the_model_does_not_say() {
         for text in [
