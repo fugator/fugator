@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0085]]"
 source: "kern 7 Nr. 16"
-implementation: "`Report.called` und `Report.operator` in [[71-incremental]]; in GPU-Körpern rechnet das Modell nichts, das nicht klein ist ([[66-gpu]]); fremden Code rechnet es nicht (Kasten `native-code` in [[89-native]])"
+implementation: "`Report.called`, `Report.operator` und `Report.method` in [[71-incremental]]; in GPU-Körpern rechnet das Modell nichts, das nicht klein ist ([[66-gpu]]); fremden Code rechnet es nicht (Kasten `native-code` in [[89-native]])"
 ---
 # INCR-21 Wo nichts stehen bleibt
 
@@ -35,6 +35,34 @@ Ebenso in den Durchläufen, die eine Funktion über den bloßen Namen eines Oper
 ... (fold 0 [1 2] schritt)''')
 L S S S  (fold 0 [1 2] schritt)
 L S S S  [1 2]
+```
+
+Eine Methode eines Interface rechnet darin wie ein Operator ([[INCR-18]]):
+
+```pycon
+>>> report('''(definterface M [t] (schritt [(a t) (x t)] -> t))
+... (instance M Int (schritt [a x] (+ a (count (range x)))))
+... (fold 0 [1 2] schritt)''')
+L S S S  (fold 0 [1 2] schritt)
+L S S S  [1 2]
+>>> report('''(definterface T [t] (tief [(n t)] -> t))
+... (instance T Int (tief [n] (if (< n 1) (count (range 3)) (tief (- n 1)))))
+... (tief 2)''')
+L S S S  (tief 2)
+```
+
+Deshalb bleibt auch nichts je Element eines `for-each` in ihrem Körper stehen, wo nur ein `fold` sie laufen lässt ([[COLL-56]]):
+
+```fuga finding=W-HINWEIS-01@2 value=4
+(definterface T [t] (paare [(n t)] -> t))
+(instance T Int (paare [n] (count (for-each [y [1 2] :key y] [y n]))))
+(fold 0 [1 2] (fn [a x] (+ a (paare x))))
+```
+
+```fuga clean value=2
+(definterface T [t] (paare [(n t)] -> t))
+(instance T Int (paare [n] (count (for-each [y [1 2] :key y] [y n]))))
+(paare 1)
 ```
 
 Rufen zwei Operatoren einander auf, steht nur der Aufruf von außen im Bericht, nicht der des anderen Operators darin:
