@@ -36,13 +36,30 @@ Wovon `oks` weglässt, ist eine Liste von `Result`; an einer Liste von Zahlen is
 (oks [1 2])
 ```
 
+Es läuft über die Liste und ist deshalb nicht klein ([[INCR-17]]):
+
+```pycon
+>>> report('(let [xs (range 3) n (+ (prev n 0) 1)] (+ n (count (oks (for-each [x xs] (catch x))))))')
+L S S S  (range 3)
+L S S S  (count (oks (for-each [x xs] (catch x))))
+L S S S  (oks (for-each [x xs] (catch x)))
+L S S S  (for-each [x xs] (catch x))
+```
+
+Wie lang das Ergebnis ist, weiß erst der Lauf; in einem GPU-Körper geht es nicht ([[GPU-29]]):
+
+```fuga finding=E-GPU-04@3 size=2x1
+(let [werte (list (Result Float))]
+  (generate (rel 1.0) (fn [p]
+    (mean (oks werte) :else 0.0))))
+```
+
 ## Modell
 
 ```python
 R_T, E_T = Con('r'), Con('e')
 data_signature('oks', [list_type(result_type(R_T, E_T))], list_type(R_T))
-for names in (LOOPS, OVER_COLLECTION, MADE):
-    names.append('oks')
+LOOPS.append('oks')
 
 
 @form('oks')

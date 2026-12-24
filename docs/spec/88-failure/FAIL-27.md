@@ -70,6 +70,22 @@ Schlüssel eines `for-each` oder einer Map ist es, wo beide Typen es sind ([[EAC
 {(Ok 1) 2}
 ```
 
+`is` fragt nach dem Fall ([[LIB-56]]), und ein Pool trägt es, wo er beide Typen trägt ([[COLL-73]]):
+
+```fuga clean value=[true|false|true]
+(let [fehlt (catch (at! [1] 5))
+      da (catch (at! [1] 0))]
+  [(is fehlt Err) (is da Err) (is da Ok)])
+```
+
+```fuga clean value=0
+(count (pool (Result Int Id) :capacity 2 :domain :cpu))
+```
+
+```fuga finding=E-TYP-09@1
+(count (pool (Result Int) :capacity 2 :domain :cpu))
+```
+
 Es geht auch durch einen Port, und ein Wert aus dem Drehbuch, der den Typ nicht hat, hält das Modell an wie bei jedem anderen ([[PORT-17]]):
 
 ```fuga clean value=7,1,-1,3

@@ -94,6 +94,12 @@ Ein Zahlliteral neben dem Loch bekommt seinen Typ weiter vom Gebrauch ([[TYPE-04
 (+ (prev 1 _) 0.5)
 ```
 
+Sagt ihn nur das Loch, ist es ein `Int` wie überall:
+
+```fuga finding=E-TYP-09@1 unfinished=1
+(+ 3000000000 _)
+```
+
 Was nicht zum Rest eines Startwerts passt, in dem ein Loch steht, ist falsch, wo das `prev` es schreibt ([[PREV-12]]):
 
 ```fuga finding=E-TYP-05@3 unfinished=4
