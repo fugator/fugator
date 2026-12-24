@@ -67,14 +67,19 @@ Und auch in einem Programm, dessen Bild so groß ist, wie der Ausgang es vorgibt
 ## Modell
 
 ```python
-def hints_of_block(text, size=None):
+def hints_of_block(text, size=None, facts=None):
     """What the checker says of the Moved in the versions of a block (SWAP-45, SWAP-48), each seen from the one that runs when
-    it comes: a swap that was refused leaves the one before (SWAP-01). Where the block does not run, it says nothing."""
+    it comes: a swap that was refused leaves the one before (SWAP-01). Where the block does not run, it says nothing. What
+    hangs on how a swap takes a became? is open in `facts`."""
     vs, out = versions(text), []
     try:
         for i, v in enumerate(vs[1:], 1):
             if written_hints(read(v.text)) and all(runs(read(u.text), size) for u in vs[:i + 1]):
-                out += hints_between(read(vs[0].text) if i == 1 else session_after(text, v.after, size)[1].islands.trees, read(v.text))
+                old, new = read(vs[0].text) if i == 1 else session_after(text, v.after, size)[1].islands.trees, read(v.text)
+                found, *other = [{(f.line, f.code): f for f in hints_between(old, new, edges)} for edges in readings(old, new)]
+                if any(o.keys() != found.keys() for o in other):
+                    leave_open(facts or Facts(), 'NR-233', 'ob ein Moved wirkt, das ein became? oder ein rising nennt')
+                out += [f for place, f in found.items() if all(place in o for o in other)]
     except (ReadError, Unspecified):
         pass
     return list(dict.fromkeys(out))
@@ -86,8 +91,8 @@ def runs(trees, size):
     return not any(is_error(f) for rule in RULES.values() for f in rule(facts)) and not facts.undetermined
 
 
-def hints_between(old, new):
+def hints_between(old, new, edges):
     kept_on = [t for t in written_hints(new) if text_of(t) in map(text_of, written_hints(old))]
     return ([Finding('W-HINWEIS-28', t.line, f'{text_of(t)} steht schon in der Fassung, die läuft, und ist entfernbar') for t in kept_on]
-            + [Finding('W-SWAP-01', t.line, f'{text_of(t)} hat keine Wirkung: {why}') for t, why in hints_of(side_of(old), side_of(new))[1]])
+            + [Finding('W-SWAP-01', t.line, f'{text_of(t)} hat keine Wirkung: {why}') for t, why in hints_of(side_of(old, edges), side_of(new, edges))[1]])
 ```

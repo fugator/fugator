@@ -51,6 +51,11 @@ def side_of(trees, edges=False):
     return structured(SwapSide(trees, plain, facts, types_of(trees), nodes))
 
 
+def readings(old, new):
+    """The ways NR-233 leaves to read the became? of these two versions, one where there is none: `edges` of side_of."""
+    return (False, True) if any(is_name(n) and n.text == 'became?' for t in (*old, *new) for n in inside(t)) else (False,)
+
+
 def rewritten(node, whole, became):
     """A tree with each every as the every-when it stands for, and each of these became? as its rising (STATE-09), each node
     at its written place."""
@@ -1145,8 +1150,8 @@ UNDONE = []               # functions({cell of A: the cell of B that takes it ov
 
 def swap(s, trees, confirm):
     """The swap to the program after the tick of main that the line names."""
-    new, other = [taken_over(s, trees, confirm, edges) for edges in (False, True)]
-    if new.cells != other.cells:                         # what is lost or found is seen there, also a swap that is refused
+    new, *other = [taken_over(s, trees, confirm, edges) for edges in readings(s.islands.trees, trees)]
+    if any(n.cells != new.cells or (n is s) != (new is s) for n in other):
         open_question('NR-233', 'als was ein Swap ein became? nimmt')
     for told in SWAPPED if new is not s else ():
         told(s, new)

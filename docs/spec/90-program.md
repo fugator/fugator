@@ -54,8 +54,9 @@ def check_versions(text, size=None):
     texts = list(dict.fromkeys(v.text for v in versions(text)))
     seen = [check_text(t, size) for t in texts]
     between = [f for before, after in zip(texts, texts[1:]) for check_between in BETWEEN for f in check_between(before, after)]
-    return (sorted([f for findings, _ in seen for f in findings] + between + hints_of_block(text, size), key=lambda f: (f.line, f.code)),
-            [q for _, undetermined in seen for q in undetermined])
+    facts = Facts()
+    return (sorted([f for findings, _ in seen for f in findings] + between + hints_of_block(text, size, facts), key=lambda f: (f.line, f.code)),
+            [q for _, undetermined in seen for q in undetermined] + facts.undetermined)
 ```
 
 Ein Drehbuch, das nicht so geschrieben ist, wie [[ADR-0091]] es sagt, lehnt schon die Prüfung ab, in einem Block mit Trennzeilen wie in einem ohne ([[72-sources]]):
