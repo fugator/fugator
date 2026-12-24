@@ -51,6 +51,8 @@ Bei `:count` ist es der Wert einer Lampe, und er gilt für jede:
   :fallback [:hold 2.0 (value (list 0.0 0.0 0.0))])])
 ```
 
+Hat `x` selbst keinen Wert, sagt kein Satz, was die Lampe leuchtet ([[NR-165]]).
+
 Fehlt der Typ des Eintrags, sagt der Prüfer nur das ([[DEVICE-82]]):
 
 ```fuga finding=E-GERAET-02@1
@@ -90,5 +92,8 @@ def fallen_back(islands, sink, seconds):
     step = step_now(chain_in(':show', sink), seconds, ())
     if not is_form(step, 'value'):
         return None
-    return levels_of(evaluate(step.items[1], defined_env(islands.trees), Run({}, {}, types=types_of(islands.trees))))
+    value = tried(evaluate, step.items[1], defined_env(islands.trees), Run({}, {}, types=types_of(islands.trees)))
+    if isinstance(value, NoValue):
+        open_question('NR-165', f'{text_of(step)} an {sink.entry.name.text}')
+    return levels_of(value)
 ```

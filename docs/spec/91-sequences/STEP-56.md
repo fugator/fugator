@@ -43,6 +43,16 @@ Die Stelle zählt vor dem Text: Wer vor dem Loch am Ende weiterschreibt, will, d
 (sequence (send 1 -> p) (send 3 -> p) (send 4 -> p))
 ```
 
+„Ein Loch“ ist hier ein Schritt, der selbst `_` ist. Fehlt nur der Wert einer Handlung, wartet der Ablauf auch vor ihr ([[STEP-31]]), sie bleibt aber eine Handlung, und der Swap findet sie über ihren Text. Was davor neu ist, ist vorbei; die 3 geht hier nie hinaus:
+
+```fuga clean effects=1->p,-,-,-,4->p unfinished=1,3
+(sequence (send 1 -> p) (send _ -> p))
+;; === swap 2
+(sequence (send 1 -> p) (send 3 -> p) (send _ -> p))
+;; === swap 4
+(sequence (send 1 -> p) (send 3 -> p) (send 4 -> p))
+```
+
 Ändert der Swap etwas davor, findet er das Loch über seinen Text; die 9 ist dann schon vorbei:
 
 ```fuga clean effects=1->p,-,-,-,5->p;2->p,- unfinished=1,3

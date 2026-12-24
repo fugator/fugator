@@ -125,7 +125,7 @@ for name in MORE_DEVICES:
     SCANNERS[name] = scan_device
 ```
 
-Wo eine Angabe nicht so dasteht, wie das Kapitel sie liest, hält das Modell an: eine Zahl von Kanälen, die keine ist, ein `:size`, das nicht `[breite höhe]` mit zwei positiven Zahlen ist, ein `:timeout`, das keine Zahl ist, und an einem Eintrag ein `:at`, das weder Text noch ganze Zahl ist, ein `:count`, das keine positive ganze Zahl ist, und eine Angabe, die zweimal dasteht. Ein Eintrag, der nicht als `(name Typ angaben…)` dasteht, ist `E-FORM-03` ([[FORM-01]]) wie unter `:out` einer Island.
+Wo eine Angabe nicht so dasteht, wie das Kapitel sie liest, hält das Modell an: eine Zahl von Kanälen, die keine ist, ein `:size`, das nicht `[breite höhe]` mit zwei positiven Zahlen ist, ein `:timeout`, das keine Zahl ist, und an einem Eintrag ein `:at`, das weder Text noch ganze Zahl ist, ein `:count`, das keine positive ganze Zahl ist, und eine Angabe, die zweimal dasteht, auch an einem `Output`. Ein Eintrag, der nicht als `(name Typ angaben…)` dasteht, ist `E-FORM-03` ([[FORM-01]]) wie unter `:out` einer Island.
 
 ```python
 ELSEWHERE = (':fallback', ':guard', ':arm')     # at a device or in one of its entries, what another package brings
@@ -203,6 +203,11 @@ AFTER.append(device_stops)
 ```fuga clean open=signatures
 (OscIn sensor :port 9000 :out [(abstand Float :init 3.0 :init 4.0)])
 (port sensor abstand)
+```
+
+```fuga clean open=signatures
+(Venue Foyer (Output wand :display 1 :fallback [:last-frame 2.0 :black] :fallback [:black]))
+1
 ```
 
 ```fuga clean open=signatures
@@ -804,6 +809,8 @@ def scan_lamps(node, scope, owner, facts):
 ![[FALLBACK-10]]
 
 ![[FALLBACK-11]]
+
+![[NR-165]]
 
 ![[FALLBACK-07]]
 

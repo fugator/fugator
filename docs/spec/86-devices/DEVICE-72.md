@@ -52,6 +52,9 @@ def scan_venue(node, scope, owner, facts):
     if facts.notes.get('venues'):                          # its outputs may name the same places again: no text says so
         leave_open(facts, 'library', f'eine zweite Venue in Zeile {node.line}')
         found = [[]]
+    for o in found[0]:
+        if twice(read_parts(o, 1)[1]):
+            leave_open(facts, 'signatures', f'eine Angabe zweimal an {o.items[1].text} in Zeile {o.line}')
     for named in (node, *found[0]):
         facts.note('venues', named)
 

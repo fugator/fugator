@@ -49,6 +49,12 @@ Ebenso ein Aggregat über einem Loch und was seinen Wert liest:
 1
 ```
 
+Ist der Körper eines `for-each` ein Loch, kann es auch eine Wirkung werden, und das `for-each` ist dann `Unit` ([[EFFECT-05]]). Vor dem letzten Ausdruck eines Körpers ist es deshalb kein Fehler:
+
+```fuga clean value=[1|2] unfinished=1
+(let [xs [1 2]] (for-each [x xs] _) xs)
+```
+
 Der Prüfer sieht einen Operator auch dort, wo ein `fn` ihn nur mit einem Loch ruft; der andere Aufruf bringt eine Textur:
 
 ```fuga clean value=_ size=3x1 unfinished=2
