@@ -45,10 +45,13 @@ Eine Zahl mit Punkt ist keine ganze Zahl; dazu passt ihr Typ nicht:
 ## Modell
 
 ```python
+IN_TEXT['history'] = (':depth',)
+
+
 @rule('STATE-31')
 def depth_in_text(facts):
     for node, what in facts.notes.get('state-calls', []):
         for word, n in zip(node.items, node.items[1:]):
-            if node.items[0].text == 'history' and is_keyword(word) and word.text == ':depth' and not counted(n):
+            if node.items[0].text == 'history' and is_keyword(word) and word.text == ':depth' and not (counted(n) or is_blank(n)):
                 yield Finding('E-FORM-03', node.line, f'die Tiefe von history ist eine ganze Zahl im Text, mindestens 1, nicht {text_of(n)}')
 ```

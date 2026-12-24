@@ -51,10 +51,13 @@ Wer im Lauf zwischen beiden wählen will, schreibt ein `if`, dessen Zweige sie z
 ## Modell
 
 ```python
+IN_TEXT['prev'] = (':resize',)
+
+
 @rule('RASTER-78')
 def resize_not_shown(facts):
     for node in facts.notes.get('resizes', []):
         shown = values_shown(node.items[4], facts)
-        if None in shown and not not_resizes(shown):      # another value the text shows RASTER-73 reports
+        if None in shown and not not_resizes(shown) and not is_blank(node.items[4]):      # another value the text shows RASTER-73 reports
             yield Finding('E-GROESSE-03', node.items[4].line, 'der Text zeigt nicht, dass hinter :resize :nearest oder :reset steht')
 ```

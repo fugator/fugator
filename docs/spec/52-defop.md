@@ -390,7 +390,7 @@ class Bare:
         return self.operator.unread
 
     def __call__(self, args, run, call):
-        return self.operator(args, run, self.name)
+        return self.operator.__call__(args, run, self.name)
 
 
 def bare(value, node, called, run):

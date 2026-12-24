@@ -23,6 +23,16 @@ Seine Argumente laufen: An `p` geht in jedem Tick eine Eins.
 (_ (do (send 1 -> p) 2))
 ```
 
+Auch ein Schritt einer Kette ist ein Aufruf ([[DEFOP-31]]). Dort steht das Loch allein oder mit den Argumenten, die schon da sind:
+
+```fuga clean value=_,_ effects=1->p,1->p unfinished=1
+(|> (do (send 1 -> p) 2) _ (* 3))
+```
+
+```fuga clean value=_ unfinished=1
+(|> 2 (_ 3))
+```
+
 Wie viele Argumente ein solcher Aufruf hat und welche Typen sie haben, prüft niemand, denn der Operator fehlt noch. Was in ihnen steht, prüft `check` wie überall:
 
 ```fuga clean value=1 unfinished=1

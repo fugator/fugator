@@ -79,7 +79,7 @@ Ein Standbild nennt eine Datei, und ein Wert ist einer:
 def no_chain(facts):
     outputs = [(o.items[1].text, option(read_parts(o, 1)[1], ':fallback'), 'Output') for t, shown_ in places(facts.top) for o in shown_]
     for name, written, kind in outputs + [(e.name.text, e.get(':fallback'), 'DmxOut') for d, e in entry_types(facts, 'DmxOut')]:
-        if written is not None and chain_of(written, kind) is None:
+        if written is not None and chain_of(written, kind) is None and not with_hole(written):
             words, form = STEPS[kind]
             yield Finding('E-GERAET-02', written.line, f'das :fallback von {name} ist keine Kette aus {", ".join(words)} und ({form} …), je mit einer Dauer über 0 oder ohne')
 ```

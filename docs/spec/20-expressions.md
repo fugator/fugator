@@ -129,6 +129,11 @@ def atoms(node):
         yield node
     for item in getattr(node, 'items', ()):
         yield from atoms(item)
+
+
+def with_hole(node):
+    """Does a hole stand in this part of a declaration? Then nothing in it is wrong yet (kern 2 Nr. 13)."""
+    return any(is_blank(a) for a in atoms(node))
 ```
 
 Spätere Kapitel hängen sich an sechs Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest (`WAITING`, [[70-modules]]), was die oberste Ebene um jeden Baum legt (`AROUND`), was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`), welche Klammer ohne Kopf ein Wert ist (`BRACKETS`, [[64-collections]]) und was der Prüfer an jedem Aufruf eines Operators ableitet, den das Programm definiert (`DERIVED`): ob der Operator Zustand hat und ob er an der Stelle des Aufrufs liest, jeweils mit dem Weg dorthin ([[DEFOP-19]], [[DEFOP-17]]). Die Regeln über Startwert und `fn` stehen in früheren Kapiteln als die Operatoren und fragen deshalb hier.
@@ -188,8 +193,6 @@ def scan(node, scope, owner, facts):
             literal_finite(node, facts)
     elif is_blank(node):
         facts.note('holes', node)
-        if is_declaration(facts.top[node.path[0]]):
-            leave_open(facts, 'holes', f'_ in der Deklaration in Zeile {node.line}')
     elif is_call(node) and is_blank(node.items[0]):      # an operator that is not chosen yet: its arguments compute (HOLE-03)
         facts.note('holes', node.items[0])
         for item in node.items[1:]:
@@ -641,11 +644,56 @@ Eine Klammer ohne Namen am Kopf liest er ebenso wenig:
 ```
 
 > [!missing] holes
-> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste" (`kern.md` 2 Nr. 13). Wo es als Ausdruck steht, rechnet das Modell ([[HOLE-01]] bis [[HOLE-04]]). Was in einer Deklaration gilt, der ein Feld noch fehlt, etwa was ein Gerät ohne Port tut, sagt noch kein Satz; dort ist das Programm nicht bestimmt. An der Stelle eines Namens im `let` und im `fn` bindet `_` nichts ([[LET-09]]); im `defop` ebenso ([[DEFOP-36]], [[DEFOP-37]]).
+> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste" (`kern.md` 2 Nr. 13). Wo es als Ausdruck steht, rechnet das Modell ([[HOLE-01]] bis [[HOLE-04]]). Was in einer Deklaration gilt, der etwas fehlt, sagt `ne-abschluss.md` 6.1b G5: Fehlt eine Angabe, die nur den Host betrifft, ist das Gerät „nicht eingerichtet“ und für das Programm eines, das nicht da ist; bestimmt sie den Typ, wartet, was die Deklaration liest. Das rechnet das Modell noch nicht. Es führt das Loch als unfertig ([[HOLE-02]]), meldet dort keinen Fehler und hält an. An der Stelle eines Namens im `let` und im `fn` bindet `_` nichts ([[LET-09]]); im `defop` ebenso ([[DEFOP-36]], [[DEFOP-37]]).
 
 ```fuga clean open=holes unfinished=1
 (Control c :default _)
 (control c)
+```
+
+Das gilt an jeder Stelle einer Deklaration, auch in einem Eintrag, für einen Typ, in einer Liste und in einer Deklaration in ihr:
+
+```fuga clean open=holes unfinished=1,1
+(OscIn s :port _ :out [(n Float :init 0.25) _])
+(port s n)
+```
+
+```fuga clean open=holes unfinished=1,1
+(DmxOut b :universe 0 :in [(front _ :at 1) (nebel Float :at 2 :fallback [:hold _ (value 0.0)])])
+1
+```
+
+```fuga clean open=holes unfinished=1,1,2
+(Venue Foyer (Output wand :display _) (Output decke :display 2 :fallback _))
+(Video film :file _)
+1
+```
+
+```python
+def holes_in_declarations(facts):
+    """Every hole in a declaration the checker reads: those in its expressions the walk found; here come those in its
+    fields, its entries and its lists."""
+    read = {n.path for n in facts.notes.get('forms', [])} | {n.path for n, head in facts.notes.get('calls', [])}
+    for tree in facts.top:
+        if is_declaration(tree) and tree.path not in facts.notes.get('apart', {}):
+            for node in holes_beside(tree.items[1:], read):
+                facts.note('holes', node)
+            for node in facts.notes.get('holes', []):
+                if lies_in(node.path, tree.path):
+                    leave_open(facts, 'holes', f'_ in der Deklaration in Zeile {node.line}')
+
+
+def holes_beside(items, read):
+    """The holes among these parts and in the parts of these, where no expression stands that was read; a `_` that binds
+    nothing stands only in a core form."""
+    for item in items:
+        if is_blank(item):
+            yield item
+        elif isinstance(item, Seq) and item.path not in read and not (item.items and text_of(item.items[0]) in CORE_FORMS):
+            yield from holes_beside(item.items, read)
+
+
+AFTER.append(holes_in_declarations)
 ```
 
 > [!missing] non-finite
@@ -757,6 +805,8 @@ class Missing(Exception):
         self.error, self.node, self.pure = error, node, pure
 
 
+IN_TEXT = {}              # head -> the places of a call at which it wants a number, a text or a type written in the text: the position, or the word before it (HOLE-05)
+UNWRITTEN = 'unwritten'   # the run's types name each loop over a raster at which a hole stands for its number, by its place (chapter 66)
 OWN_NEEDS = []            # the heads of the forms of which the parts behind one that lacks do not run; any other call needs all its arguments (INCR-03)
 LACKING = []              # functions(run), told that an expression has no value in this tick (chapter 46)
 
@@ -791,6 +841,12 @@ def kept_in(cell, value, run):
 def form_here(head, env):
     """Is the head of a call that of a form, which no binding hides?"""
     return head in FORMS and (head in CORE_FORMS or head not in env.places)
+
+
+def unwritten(node):
+    """Does a hole stand where this call wants something written in the text? Then the whole call is unfinished (HOLE-05)."""
+    places = IN_TEXT.get(node.items[0].text, ())
+    return any(is_blank(item) and (k in places or text_of(before) in places) for k, (before, item) in enumerate(zip(node.items, node.items[1:]), 1))
 
 
 def evaluate(node, env, run):
@@ -830,14 +886,16 @@ def value_at(node, env, run):
     if is_blank(node) or is_call(node) and is_blank(node.items[0]):    # never a value (HOLE-01, HOLE-03)
         raise Missing(HOLE, None if is_blank(node) else node.items[0])
     head = node.items[0].text if is_call(node) else ''
+    if head in IN_TEXT and head not in env.places and unwritten(node) or (UNWRITTEN, written(node.path)) in run.types:    # nothing in it runs (HOLE-05)
+        raise Missing(HOLE, node)
     if is_name(node) or begins_with_name(node):
         value = value_of_name(node, env, False, run)
     elif form_here(head, env):
         value = FORMS[head](node, env, run)
     elif head.split('.')[0] in env.places:
         called = value_of_name(node.items[0], env, True, run)
-        value = called([tried(evaluate, a, env, run) if k in getattr(called, 'unread', ()) else evaluate(a, env, run)
-                        for k, a in enumerate(node.items[1:])], run, node)
+        value = called.__call__([tried(evaluate, a, env, run) if k in getattr(called, 'unread', ()) else evaluate(a, env, run)
+                                 for k, a in enumerate(node.items[1:])], run, node)
     elif head in OPERATORS:
         value = apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
     else:

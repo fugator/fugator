@@ -30,6 +30,15 @@ Den Typ sagt die Stelle, auch über einen Namen: Hier ist `x` ein `Float`, weil 
 [(1, '_, erwartet: ein beliebiger Typ')]
 ```
 
+An einem Port sagt ihn das `:out` der Island, am `:init` und am `send` ([[PORT-17]]); an einem Ausgang von `main` sagen ihn die anderen `send` ([[PORT-35]]):
+
+```pycon
+>>> unfinished_in(read('(defisland a :tick 60 :out [(n Int :init _)] (send _ -> n))\n(port a n)'))
+[(1, '_, erwartet: Int'), (1, '_, erwartet: Int')]
+>>> unfinished_in(read('(send _ -> p)\n(send 1.0 -> p)\n(port main p :init 0.0)'))
+[(1, '_, erwartet: Float')]
+```
+
 Zuerst kommen die Löcher in der Folge des Textes, dann ein `match` oder `xfade` mit den Fällen, die ihm fehlen ([[MATCH-06]], [[FADE-12]]):
 
 ```pycon
@@ -57,7 +66,7 @@ def unfinished_in(trees):
     a case. The types are computed anew with a type nothing has fixed at each hole; for the checker a hole has any type
     (TYPE-06)."""
     facts = gather(trees)
-    facts.notes['expected'] = {}
+    facts.notes = notes_copy(typing(facts).facts.notes['untyped']) | {'expected': {}}
     typing(facts)
     out = []
     for node in {n.path: n for n in facts.notes.get('holes', [])}.values():

@@ -42,15 +42,15 @@ Mit `:range [0 1]`, wie die Karte es schreibt ([[SRC-10]]):
 (control helligkeit)
 ```
 
-Scheitert der `:default`, liest der Leser vor der ersten Nachricht nichts ([[FAIL-02]]); danach gilt der Fader, und ein `:init` am Leser braucht den `:default` nicht:
+Scheitert der `:default`, liest der Leser vor der ersten Nachricht nichts ([[FAIL-02]]); danach gilt der Fader, und ein `:init` am Leser braucht den `:default` nicht. Der Hinweis steht an der Deklaration ([[FAIL-37]]):
 
-```fuga clean value=_,_,0.5,0.5
+```fuga finding=W-HINWEIS-30@1 value=_,_,0.5,0.5
 (Control c :default (at! [0.8] 3))
 (control c)
 ;; @ 2 c 0.5
 ```
 
-```fuga clean value=0.25,0.25,0.5,0.5
+```fuga finding=W-HINWEIS-30@1 value=0.25,0.25,0.5,0.5
 (Control c :default (at! [0.8] 3))
 (control c :init 0.25)
 ;; @ 2 c 0.5

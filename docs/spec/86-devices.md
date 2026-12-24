@@ -161,7 +161,7 @@ def device_stops(facts):
             leave_open(facts, 'fallback', what)
         elif kind.entries and vector is None:
             leave_open(facts, 'device-entries', what)
-        elif kind.entries and own_entries(tree) is None:
+        elif kind.entries and own_entries(tree) is None and not with_hole(vector):
             facts.malformed.append((vector.line, f'ein Eintrag unter {kind.entries} von {what} ist nicht als (name Typ angaben…) geschrieben'))
         for word in option_faults(tree):
             leave_open(facts, 'signatures', f'{word} an {what}')

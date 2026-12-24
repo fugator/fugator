@@ -689,6 +689,18 @@ def define_methods(trees, env):
                 env.places[m.items[0].text] = tree.path
 
 
+def takes(use, method, facts):
+    """May the name at this use mean this method? Its type there says of which instance it is; where a type variable or a
+    hole stands for the type, it may be any."""
+    typing(facts)
+    name, uses, table = use.binding.name, facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {})
+    fresh = uses.get(use.path) or uses.get(use.path[:-1]) or {}          # a name as a value, or the head of a call
+    shown = [show_type(typ.args[0] if shape(typ) == 'GpuValue' else typ) for typ in map(resolved, fresh.values())]
+    met = [inst for (interface, typ), inst in table.items() if typ in shown and any(m.items[0].text == name for m, _, _ in instance_parts(inst)[2])]
+    return not met or any(lies_in(method.path, inst.path) for inst in met)
+
+
+TAKES.append(takes)
 DEFINED.append(define_methods)
 MEANINGS.append(lambda value, node, called, run: value.at(node) if isinstance(value, Method) else value)
 ```

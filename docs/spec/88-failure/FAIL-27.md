@@ -134,6 +134,17 @@ Steht ein Fall im Payload, zählt der Prüfer wie bei jedem Enum Teil für Teil 
 1
 ```
 
+```fuga finding=E-NAME-02@1
+(defenum Result (Gut) (Schlecht))
+(match (Gut) ((Gut) 1) ((Schlecht) 2))
+```
+
+```fuga finding=E-NAME-02@1
+(defenum Result (Gut) (Schlecht))
+(defop f [(r Result)] -> Result r)
+(match (f (Gut)) ((Gut) 1) ((Schlecht) 2))
+```
+
 Ohne ihren Teil sind sie kein Wert, wie `Some` ohne seinen ([[LIB-44]]):
 
 ```fuga finding=E-AUFRUF-02@1,E-AUFRUF-02@2
@@ -157,8 +168,8 @@ def result_type(v, e):
 
 
 def of_result(typ, t):
-    """The types of the payloads of a Result by its cases; None for another type."""
-    return {'Ok': [typ.args[0]], 'Err': [typ.args[1]]} if isinstance(typ, Con) and typ.name == RESULT else None
+    """The types of the payloads of a Result by its cases; None for another type, also an own one of this name (MOD-31)."""
+    return {'Ok': [typ.args[0]], 'Err': [typ.args[1]]} if isinstance(typ, Con) and typ.name == RESULT and typ.args else None
 
 
 @typer('Ok', 'Err')

@@ -39,7 +39,7 @@ Der Befund nennt den `:default` und den Bereich, wie der Prüfer sie rechnet:
 
 Hat eine der Zahlen keinen Wert, vergleicht der Prüfer nicht ([[FAIL-02]]):
 
-```fuga clean value=_
+```fuga finding=W-HINWEIS-30@1 value=_
 (Control hell :default (at! [1.5] 1) :range [0 1])
 (control hell)
 ```

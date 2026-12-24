@@ -22,6 +22,15 @@ Den Typ des Werts muss etwas festlegen, wie überall:
 (let [x (Err "kaputt")] 1)
 ```
 
+Ein Startwert sagt seinen Typ allein ([[PREV-07]]); hier fehlt in Tick 3 das dritte Element, und der Fehler geht in die Zelle:
+
+```fuga clean value=0,6,-1
+(let [t (+ (prev t 0) 1)
+      w (catch (at! [5 6] t))
+      gut (prev w (Ok 0))]
+  (match gut ((Ok v) v) ((Err e) -1)))
+```
+
 Sagt eine andere Stelle, was für ein Fehler es ist, gilt die:
 
 ```fuga clean value=1
@@ -32,16 +41,16 @@ Sagt eine andere Stelle, was für ein Fehler es ist, gilt die:
 ## Modell
 
 ```python
-def errors_left_open(t):
-    """What nothing has fixed as the type of the error of a Result is Error."""
-    todo = [resolved(typ) for typ in [*t.types.values(), *t.own.values()]]
+def errors_left_open(t, types, waits):
+    """What nothing has fixed as the type of the error of a Result in these types is Error."""
+    todo = [resolved(typ) for typ in types]
     while todo:
         typ = todo.pop()
         if isinstance(typ, Con):
-            if typ.name == RESULT and plain(resolved(typ.args[1])):
+            if of_result(typ, t) and plain(resolved(typ.args[1])):
                 unify(typ.args[1], ERROR, t.trail)
             todo += [resolved(a) for a in typ.args]
 
 
-NUMBERS.append(errors_left_open)
+FAILING.append(errors_left_open)
 ```

@@ -877,6 +877,7 @@ def typing(facts):
                 del facts.undetermined[left:]
                 facts.notes = notes_copy(notes)
                 t = one_round(facts, t.next)
+        facts.notes['untyped'] = notes                    # for one who types the program anew (HOLE-02)
     return facts.notes['typing']
 
 
@@ -928,6 +929,7 @@ def final_type(node, t):
 
 
 NUMBERS = []              # functions(typing): the literals that are Int before the others are (chapter 84)
+FAILING = []              # functions(typing, types, waits): what a failure in these types and in the calls that wait for one is where nothing else says it (chapter 88)
 
 
 def settle(t):
@@ -950,9 +952,11 @@ def settle(t):
     either_number(under + alone, t)
     t.give_up(*under, *alone)                             # what the checker does not know there may fix them (FIND-04, FIND-13)
     unused(t)
+    for fix in FAILING:
+        fix(t, [*t.types.values(), *t.own.values()], t.facts.notes.get('waits', []))
+    one_value(t)
     for first in NUMBERS:
         first(t)
-    one_value(t)
     numbers_are_int([v for node, v in t.literals], t)
     for node, v in t.literals:
         if resolved(v) == FLOAT:
@@ -1407,6 +1411,7 @@ def type_prev(node, t):
     have that type (N5), and its finding is E-TYP-05. Where the start value names something from outside whose type is
     still open, the cell has the type an earlier round found, or none yet (typing)."""
     target, start = node.items[1:]
+    before = len(t.facts.notes.get('waits', []))
     own = type_of(start, t)
     for b in list(t.own):                                 # the names bound in the start meet their uses there
         if lies_in(b.place, start.path):
@@ -1415,7 +1420,9 @@ def type_prev(node, t):
     holes = list(t.facts.notes.get('expected', {}).values())
     beside = ANY in parts_of(own) or any(v in holes for v in open_vars(own))
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
-        numbers_are_int([v for n, v in t.literals if lies_in(n.path, start.path)], t)     # as settle does (PREV-08)
+        for fix in FAILING:                               # as settle does (PREV-08)
+            fix(t, [own], t.facts.notes.get('waits', [])[before:])
+        numbers_are_int([v for n, v in t.literals if lies_in(n.path, start.path)], t)
         for v in open_vars(own):
             if not (has_function(own) or v.texel or v in holes):        # whether it is a raster, settle says
                 t.report('E-TYP-01', left_open(v, t), f'der Startwert {text_of(start)} hat keinen ganzen Typ')
@@ -1591,10 +1598,10 @@ def type_for_each(node, t):
         unify(element, texel_view(whole, t) if on_gpu else whole, t.trail)    # the body is a GPU body: a value on the GPU is its texel (GPU-79)
         if whole == UNIT_TYPE:
             t.becomes(UNIT_TYPE, result, node)
-        elif first and first != ANY.name:
+        elif first and first != ANY.name and whole != ANY:
             t.becomes(Con(first if first in ('Pool', 'Events') else 'List', (element,)), result, node)
         else:
-            t.give_up(result)                             # E-TYP-07 (element_of) or a hole, and no kind for the result (TYPE-30)
+            t.give_up(result)                             # E-TYP-07 (element_of) or a hole: no kind for the result (TYPE-30), or it may still be Unit
         if whole != UNIT_TYPE and first == 'Pool':
             fixed_size(element, body[-1], on_gpu, t)
     t.soon(check, ready)
@@ -1765,7 +1772,8 @@ def type_from(node, t, rigid=None):
         if head[:1].isupper() and head not in ('Op', 'Seq', 'Fn', *KNOWN, *LEFT_OUT) and not any(named(head, t) for named in NAMED):
             leave_open(t.facts, 'library', f'Typ {text_of(node)} in Zeile {node.line}')    # a size only there (TYPE-14)
             return ANY
-    t.report('E-TYP-03', node.line, f'{text_of(node)} ist kein Typ')
+    if not (is_blank(node) and is_declaration(t.facts.top[node.path[0]])):
+        t.report('E-TYP-03', node.line, f'{text_of(node)} ist kein Typ')
     return ANY
 
 

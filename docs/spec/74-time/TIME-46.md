@@ -76,6 +76,9 @@ Mit einem `WallTime` hängt das Ergebnis an der Zone des Rechners, wie sein Text
 ## Modell
 
 ```python
+IN_TEXT['format-time'] = (2,)
+
+
 @scanner('format-time')
 def scan_format_time(node, scope, owner, facts):
     """(format-time x pattern) and (format-time x pattern :lang l)."""
@@ -110,7 +113,8 @@ def pattern_fits(typ, time, pattern, lang, node, t):
     if typ.name not in OF_TIMES:
         mismatched('format-time', typ, time, t)
     elif not is_string(pattern):
-        t.report('E-FORM-03', pattern.line, 'das Muster von format-time ist kein String im Text des Aufrufs')
+        if not is_blank(pattern):
+            t.report('E-FORM-03', pattern.line, 'das Muster von format-time ist kein String im Text des Aufrufs')
     else:
         if typ == WALL_TIME:
             zone_read(node, t)

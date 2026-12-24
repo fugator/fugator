@@ -33,10 +33,13 @@ Satz N17 zu P6, Karte 9 ([[ADR-0058]]). `:delay 0` ist `E-GPU-13`, ebenso eine Z
 ## Modell
 
 ```python
+IN_TEXT['readback'] = (':delay',)
+
+
 @rule('GPU-56')
 def delay_in_the_text(facts):
     for node in facts.notes.get('readbacks', []):
         options = readback_parts(node)[2] or {}
-        if ':delay' in options and not counted(options[':delay']):
+        if ':delay' in options and not (counted(options[':delay']) or is_blank(options[':delay'])):
             yield Finding('E-GPU-13', node.line, ':delay braucht eine ganze Zahl im Text, mindestens 1')
 ```

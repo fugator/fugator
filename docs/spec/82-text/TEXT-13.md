@@ -45,11 +45,15 @@ Fehlt es ganz, fehlt ein Argument:
 ## Modell
 
 ```python
+IN_TEXT['format'] = (1,)
+
+
 @scanner('format')
 def scan_format(node, scope, owner, facts):
     """Where the pattern is wrong, how many arguments it wants is not known (P3); each is looked at for itself (FIND-09)."""
     if len(node.items) > 1 and pattern_of(node) is None:
-        facts.malformed.append((node.items[1].line, 'das Muster von format ist kein String im Text des Aufrufs, oder eine geschweifte Klammer darin steht nicht als {}, {:.n}, {:0n}, {{ oder }}'))
+        if not is_blank(node.items[1]):
+            facts.malformed.append((node.items[1].line, 'das Muster von format ist kein String im Text des Aufrufs, oder eine geschweifte Klammer darin steht nicht als {}, {:.n}, {:0n}, {{ oder }}'))
         return apart(node, node.items[1:], scope, owner, facts)
     scan_arguments(node, scope, owner, facts)
 ```

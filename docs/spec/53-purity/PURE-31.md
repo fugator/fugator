@@ -88,6 +88,42 @@ In einem Kreis aus drei Aufrufen, zwei Operatoren und einer Methode, zählt jede
 (eins 334)
 ```
 
+Welche Methode ein Aufruf nimmt, sagt der Typ dort. `weiter` nimmt die für `Float`, und die ruft niemanden auf; in einem Kreis liegt hier nur `f`, mit 999 Aufrufen:
+
+```fuga clean value=1005
+(definterface Tief [t] (tief [(x t)] -> Int))
+(instance Tief Float (tief [x] 7))
+(instance Tief Int (tief [n] (weiter (float n))))
+(defop weiter [(x Float)] -> Int (tief x))
+(defop f [(n Int)] -> Int (if (< n 1) (tief 7) (+ 1 (f (- n 1)))))
+(f 998)
+```
+
+In einem generischen `defop` kann es jede sein; deshalb liegen hier auch `weiter` und die Methode für `Int` in einem Kreis, und der 1001. Aufruf scheitert:
+
+```fuga clean value=_
+(definterface Tief [t] (tief [(x t)] -> Int))
+(instance Tief Float (tief [x] 7))
+(instance Tief Int (tief [n] (weiter (float n))))
+(defop weiter [(x a)] -> Int :where [(Tief a)] (tief x))
+(defop f [(n Int)] -> Int (if (< n 1) (tief 7) (+ 1 (f (- n 1)))))
+(f 998)
+```
+
+Ruft ein Operator nur einen Parameter auf, zählt er nicht mit, auch wenn der in den Kreis führt. Hier liegen zwischen zwei Aufrufen von `f` je zwei von `h`; `f` scheitert beim 1001.:
+
+```fuga clean value=999
+(defop h [(g (Fn [Int] Int)) (n Int)] -> Int (g n))
+(defop f [(n Int)] -> Int (if (< n 1) 0 (+ 1 (h (fn [y] (h f y)) (- n 1)))))
+(f 999)
+```
+
+```fuga clean value=_
+(defop h [(g (Fn [Int] Int)) (n Int)] -> Int (g n))
+(defop f [(n Int)] -> Int (h (fn [y] (h f y)) n))
+(f 1)
+```
+
 Ein `for-each` zwischen zwei Aufrufen ist kein Aufruf und zählt nicht mit, auch wenn er im Körper des Operators steht. `(tief 999)` ist tausend Aufrufe tief, `(tief 1000)` wäre einen mehr:
 
 ```fuga clean value=999
@@ -104,12 +140,14 @@ Ein `for-each` zwischen zwei Aufrufen ist kein Aufruf und zählt nicht mit, auch
 
 ## Modell
 
-Der Lauf kennt die Aufrufe, in denen er gerade steht, jeden mit dem Ort seiner Instanz ([[PURE-30]]). Gezählt wird davon jeder, dessen `defop` oder Methode in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]): Von einem Namen im Körper geht es zu dem `defop`, den er nennt, und vom Namen einer Methode zu jeder Instanz seines Interfaces, denn welche der Aufruf nimmt, sagt erst der Typ. So zählt es dort eher einen Aufruf zu viel und hält früher an. Dem Aufruf eines Parameters oder eines Namens aus einem `let` folgt es nicht: Führt nur er in den Kreis zurück, zählt der Operator, der ihn aufruft, nicht mit.
+Der Lauf kennt die Aufrufe, in denen er gerade steht, jeden mit dem Ort seiner Instanz ([[PURE-30]]). Gezählt wird davon jeder, dessen `defop` oder Methode in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]): Von einem Namen im Körper geht es zu dem `defop`, den er nennt, und vom Namen einer Methode zu der Methode der Instanz, die der Aufruf nimmt. Das sagt der Typ dort ([[IFACE-11]], `TAKES`); in einem generischen `defop` kann es jede sein. Dem Aufruf eines Parameters oder eines Namens aus einem `let` folgt es nicht: Führt nur er in den Kreis zurück, zählt der Operator, der ihn aufruft, nicht mit.
 
 ```python
+TAKES = []                # functions(use, method, facts) -> may the name of a method at this use mean this one? (59-interfaces)
+
+
 def led_to(use, facts):
-    """The defop on the top level or the methods of the instances the name at this use may lead to, each as its form.
-    Which instance a method takes, its type says only at the call (59-interfaces); here each one counts."""
+    """The defop on the top level or the methods of the instances the name at this use may lead to, each as its form."""
     b = use.binding
     if b is None:
         return []
@@ -117,7 +155,8 @@ def led_to(use, facts):
         return [node for node, defined in facts.notes.get('defops', []) if defined is b]
     if all(node.path != b.place for node in facts.notes.get('interfaces', [])):            # the name of a parameter or of a let
         return []
-    return [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:] if m.items[0].text == b.name]
+    return [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]
+            if m.items[0].text == b.name and all(may(use, m, facts) for may in TAKES)]
 
 
 def in_circle(env):

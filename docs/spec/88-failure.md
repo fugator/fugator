@@ -42,6 +42,8 @@ Im Modell rechnet `evaluate` in [[20-expressions]] einen Ausdruck zu seinem Wert
 
 ![[HOLE-04]]
 
+![[HOLE-05]]
+
 Welchen Typ ein Loch hat, sagen [[TYPE-06]] und [[TYPE-07]].
 
 ## Ein Wert oder keiner
@@ -326,8 +328,9 @@ def effects_kept(facts):
                         else f'die Wirkung an {target}', 'events' if to_events(n, facts) else 'effect', True))
     out += [Stays(call.path, f'die Wirkung in {callee.items[1].text}', 'effect', True) for call, callee in operator_calls(facts)
             if in_body(callee, effect_places(facts), facts)]
-    return out + [Stays(e.node.path, f'der Port {e.name.text}', 'effect') for node in facts.notes.get('islands', []) if island_head(node) is not None
-                  for e in entries(island_head(node), ':out') if e is not None]
+    heads = island_heads(facts.top)
+    ports = [e for head in heads.values() for side in (':in', ':out') for e in entries(head, side)] + list(heads.outside.values())
+    return out + [Stays(e.node.path, f'der Port {e.name.text}', 'effect') for e in ports]
 
 
 def to_events(node, facts):

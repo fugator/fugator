@@ -54,14 +54,19 @@ Eine Zahl hinter `:max` genügt ([[GPU-44]]), ebenso bei `iterate`:
 
 ```python
 def literal(node):
-    """A number written in the text; that it is an Int, the checker of the types sees to (GPU-69)."""
-    return node is not None and is_number(node)
+    """A number written in the text, or a hole where one will stand; that it is an Int, the checker of the types sees to (GPU-69)."""
+    return node is not None and (is_number(node) or is_blank(node))
+
+
+def bounds_of(node):
+    """What stands where the loop at this call takes its number: :max, and its number of steps."""
+    head, (args, options) = node.items[0].text, call_parts(node)
+    return [options.get(':max'), *(args[COUNTS[head]:][:1] if head in COUNTS else ())]
 
 
 def fixed_bound(node):
-    """Does the text give the loop at this call a number: its number of steps or :max?"""
-    head, (args, options) = node.items[0].text, call_parts(node)
-    return literal(options.get(':max')) or head in COUNTS and len(args) > COUNTS[head] and literal(args[COUNTS[head]])
+    """Does the text give the loop at this call a number?"""
+    return any(literal(n) for n in bounds_of(node))
 
 
 @rule('GPU-43')

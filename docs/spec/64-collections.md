@@ -308,13 +308,16 @@ def type_append(args, node, t):
     return same_collection(xs, node, t)
 
 
+IN_TEXT['pool'] = (1,)
+
+
 def type_pool(node, t):
     """pool: its type first, :capacity an Int, :init a function of the place (COLL-14); it carries values of a fixed size (COLL-15)."""
     got, e = take(node, t, (':capacity',)), ANY
     if len(node.items) > 1 and written_type_arg(node.items[1], t):
         e = type_from(node.items[1], t)
         fixed_size(e, node.items[1], pool_on_gpu(node, t), t)
-    elif got is not None:
+    elif got is not None and not is_blank(node.items[1]):
         t.report('E-TYP-03', node.items[1].line, 'am Kopf des Pools steht kein Typ')
     if got is None:
         return Con('Pool', (e,))                          # E-AUFRUF-01 (take), which says nothing against its type (TYPE-30)

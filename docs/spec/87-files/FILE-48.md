@@ -104,6 +104,6 @@ def file_types(facts):
 def type_of_a_file(facts):
     for tree in declared(facts, 'File'):
         typ = option(read_parts(tree, 1)[1], ':type')
-        if typ is not None and in_a_file(typ, defined_in(facts)) is False:
+        if typ is not None and in_a_file(typ, defined_in(facts)) is False and not with_hole(typ):
             yield Finding('E-DATEI-01', tree.line, f'aus einer Datei wird kein {text_of(typ)}')
 ```

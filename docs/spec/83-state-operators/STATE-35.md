@@ -43,9 +43,12 @@ Ohne Rate ist es ein Argument zu wenig:
 ## Modell
 
 ```python
+IN_TEXT['pulse-rate'] = (1,)
+
+
 @rule('STATE-35')
 def rate_in_text(facts):
     for node, hz in over(facts, 'pulse-rate'):
-        if not above_zero(hz):
+        if not above_zero(hz) and not is_blank(hz):
             yield Finding('E-FORM-03', node.line, f'die Rate von pulse-rate ist eine Zahl über 0 im Text, nicht {text_of(hz)}')
 ```

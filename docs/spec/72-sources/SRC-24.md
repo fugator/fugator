@@ -56,13 +56,13 @@ Hat der Wert, den `show` vor dem Swap sandte, eine andere Art als der neue `:def
 
 Fehlt dem `:default`, von dem `:slew` ausgeht, der Wert, hat auch der nächste Schritt keinen, und `show` sendet nichts; ebenso, wenn eine Grenze oder die Zeit scheitert ([[FAIL-02]]):
 
-```fuga clean value=_,_,_,_
+```fuga finding=W-HINWEIS-30@1 value=_,_,_,_
 (Control c :default (at! [0.8] 3) :range [0 1] :slew 0.2)
 (control c)
 ;; @ 1 c 0.5
 ```
 
-```fuga clean value=0.25,0.25,0.25,0.25
+```fuga finding=W-HINWEIS-30@1 value=0.25,0.25,0.25,0.25
 (Control c :default 0.25 :range [0 1] :slew (at! [0.2] 3))
 (control c)
 ;; @ 1 c 0.5

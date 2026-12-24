@@ -237,6 +237,18 @@ Auf oberster Ebene steht nichts darum herum:
 (send (at! [1 2] 1) -> p)
 ```
 
+Vor der ersten Nachricht steht an einem Port sein `:init`, an einem Control sein `:default` ([[PORT-06]], [[PORT-29]]). Scheitern sie, bleibt der Port ohne Wert, auch an einem Gerät und an einem Port unter `:in`:
+
+```fuga finding=W-HINWEIS-30@1,W-HINWEIS-30@2,W-HINWEIS-30@4 value=_,_ effects=0.5->w,0.5->w
+(Control c :default (at! [0.8] 3))
+(OscIn s :port 9000 :out [(n Float :at "/a" :init (at! [0.25] 1))])
+(defisland a :tick 60
+  :in [(w Float :from main :init (at! [0.5] 2))]
+  w)
+(send 0.5 -> w)
+(control c)
+```
+
 Wie die Hinweise nennen, was stehen bliebe:
 
 ```pycon
