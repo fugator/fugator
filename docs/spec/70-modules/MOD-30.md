@@ -42,6 +42,15 @@ Die eigene `Camera` ist keine Kamera der Bibliothek ([[CAM-03]]), und die eigene
 (let [t (Texture :breite 1)] t.breite)
 ```
 
+Ebenso ein eigenes `Mesh` und eine eigene `Curve`; was `mesh` und `curve` geben, hat deren Felder nicht:
+
+```fuga finding=E-TYP-11@3,E-TYP-11@4 size=2x2
+(defrecord Mesh (zahl Int))
+(defrecord Curve (zahl Int))
+[(let [m (mesh [(vec2 -1.0 -1.0) (vec2 1.0 -1.0) (vec2 0.0 1.0)])] m.zahl)
+ (let [c (curve (list Vec2))] c.zahl)]
+```
+
 Auch in einem Programm aus einem Modul: Das eigene `Eq` verdeckt das der Bibliothek, und für ein Interface des Programms schreibt `derive` keine Instanz ([[IFACE-32]]):
 
 ```fuga finding=E-TYP-16@3
