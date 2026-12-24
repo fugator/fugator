@@ -256,7 +256,7 @@ def faulty(place, facts):
     holes, lines = set(facts.notes.get('like-holes', ())), {n.line for n in there}
     holes |= {case for case, enum in defined_in(facts).cases.items() if enum in holes}
     unread = [n for n in there if text_of(n) in holes or n.path in t.types and final_type(n, t) == ANY and in_use(n.path, t)]
-    unread += [typ for interface, typ in asked_at(places, t) if unread_instance(interface, typ, t)]
+    unread += [typ for interface, typ in asked_at(places, t) if None in given_by(interface, typ, t)]
     return bool(unread) or any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
 
 
@@ -271,28 +271,26 @@ def asked_at(places, t):
     return [(interface, typ) for node, interface, typ in asks if in_use(node.path, t) and any(lies_in(node.path, p) for p in places)]
 
 
-def unread_instance(interface, typ, t, met=()):
-    """Is the type not known, or does only an instance or a derive that is not written as it must be say whether it has the
-    interface (may_give), or whether a type in it has it that an interface of the library asks too?"""
-    typ, notes = resolved(typ), t.facts.notes
+def given_by(interface, typ, t, met=()):
+    """The places of the instances and derives that give a type an interface, also one written for its value on the GPU
+    (where_holds), and what a type in it has, where the library asks for that; None among them where the type is not known, or
+    only one that is not written as it must be may say so (may_give)."""
+    typ, table, derived = resolved(typ), t.facts.notes['instance-of'], t.facts.notes['derived'].get(interface, {})
     if open_vars(typ) or typ == ANY:
-        return True
-    if typ in met or (interface, show_type(typ)) in notes['instance-of']:
-        return False
+        return [None]
+    written = [table[(interface, name)].path for name in (show_type(typ), f'(GpuValue {show_type(typ)})') if (interface, name) in table][:1]
+    if written or typ in met:
+        return written
+    own = [derived[typ.name].path] if typ.name in derived else [None] if may_give(interface, typ, t.facts) else []
     parts = [part for of in PARTS for part in of(typ, t) or ()] + list(typ.args) if interface in HAS else ()
-    return (typ.name not in notes['derived'].get(interface, ()) and may_give(interface, typ, t.facts)
-            or any(unread_instance(interface, part, t, (*met, typ)) for part in parts))
+    return own + [place for part in parts for place in given_by(interface, part, t, (*met, typ))]
 
 
 def computing_for(places, facts):
-    """These places, the bodies they reach (52-defop) and each instance that something there takes, also one for a value on
-    the GPU (where_holds), again for those."""
-    places, notes = reached(places, facts), typing(facts).facts.notes
-    table, fields = notes['instance-of'], notes['fields']
-    taken = [i.path for interface, typ in asked_at(places, typing(facts))
-             for i in instances_at(interface, typ, table, fields) or instances_at(interface, Con('GpuValue', (typ,)), table, fields)]
-    more = [path for path in taken if path not in places]
-    return computing_for(places + more, facts) if more else places
+    """These places, the bodies they reach (52-defop) and each instance and derive that something there asks for, again for those."""
+    places, t = reached(places, facts), typing(facts)
+    more = {place for interface, typ in asked_at(places, t) for place in given_by(interface, typ, t)} - {None, *places}
+    return computing_for(places + sorted(more), facts) if more else places
 
 
 def by_itself(nodes, facts):

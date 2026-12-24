@@ -206,7 +206,7 @@ Für einen Wert auf der GPU gibt es die Instanz vielleicht nur für sein `GpuVal
 (Control zahl :default (count (list (generate (rel 1.0) (fn [p] (hell p.uv.x))))) :range [5 6])
 ```
 
-Ist ein `derive` nicht als solches geschrieben, weiß niemand, ob das Enum `<` hat, auch in einem anderen Enum; wo nichts danach fragt, ändert es nichts:
+Ist ein `derive` nicht als solches geschrieben, weiß niemand, ob das Enum `<` hat, auch in einem anderen Enum:
 
 ```fuga finding=E-FORM-03@2
 (defenum Stufe (Leise) (Laut))
@@ -221,6 +221,17 @@ Ist ein `derive` nicht als solches geschrieben, weiß niemand, ob das Enum `<` h
 (derive Ord Wert)
 (Control c :default (if (< (Von (Leise)) (Von (Laut))) 2 1) :range [0 1])
 ```
+
+Ist das `derive` falsch, das es gibt, rechnet der Prüfer auch nicht:
+
+```fuga finding=E-TYP-12@3
+(defenum Stufe (Leise) (Laut))
+(defenum Wert (Von Stufe))
+(derive Ord Wert)
+(Control c :default (if (< (Von (Leise)) (Von (Laut))) 2 1) :range [0 1])
+```
+
+Wo nichts nach `<` fragt, ändert ein falsches `derive` nichts:
 
 ```fuga finding=E-FORM-03@2,E-QUELLE-01@3
 (defenum Stufe (Leise) (Laut))
