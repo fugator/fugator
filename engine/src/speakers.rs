@@ -1,8 +1,8 @@
 //! The outputs for sound of a program that plays (`86-devices`): each is opened beside the ticks, as that takes long, gets
 //! what the program gives to it, and is opened again when it has gone.
 
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use crate::command::{State, Told};
@@ -31,9 +31,14 @@ struct Open {
     speaker: Option<Box<dyn Speaker>>,
     /// Where it comes from as soon as it is open, or why it cannot be; each reason once.
     coming: Option<Receiver<Result<Box<dyn Speaker>, String>>>,
+    /// Who opens it looks whether this is still there, and gives up otherwise.
+    is_wanted: Arc<()>,
     /// What the program takes it for.
     is_there: bool,
 }
+
+/// Outputs that close: that takes a while, as what sounds there still ends, and one that opens waits for them.
+type Closing = Arc<Mutex<Vec<Box<dyn Speaker>>>>;
 
 impl Speakers {
     pub(crate) fn of(media: Option<Arc<dyn Media>>) -> Speakers {
@@ -62,20 +67,20 @@ impl Speakers {
                 told.push(is_now(&open.of, State::Closed));
             }
         }
-        for of in devices.iter().filter(is_one) {
+        let stay = devices.iter().filter(is_one).map(|of| {
             let stays = before.iter().position(|open| open.of == *of);
-            self.outputs.push(match stays {
-                Some(stays) => before.swap_remove(stays),
-                None => Open {
-                    of: of.clone(),
-                    speaker: None,
-                    coming: Some(self.opening(of)),
-                    is_there: true,
-                },
-            });
+            (of, stays.map(|stays| before.swap_remove(stays)))
+        });
+        let stay: Vec<(&Peripheral, Option<Open>)> = stay.collect();
+        let closing = before.into_iter().filter_map(|open| open.speaker);
+        let closing: Closing = Arc::new(Mutex::new(closing.collect()));
+        for (of, stays) in stay {
+            let open = stays.unwrap_or_else(|| self.opening(of, &closing));
+            self.outputs.push(open);
         }
-        // Those that are gone let theirs free before.
-        drop(before);
+        if Arc::strong_count(&closing) == 1 {
+            std::thread::spawn(move || drop(closing));
+        }
         if !self.is_playing {
             for open in &mut self.outputs {
                 told.extend(open.waits());
@@ -85,13 +90,21 @@ impl Speakers {
         told
     }
 
-    /// Opens an output beside the ticks, again and again until that succeeds.
-    fn opening(&self, of: &Peripheral) -> Receiver<Result<Box<dyn Speaker>, String>> {
+    /// An output that is opened beside the ticks, again and again until that succeeds.
+    fn opening(&self, of: &Peripheral, closing: &Closing) -> Open {
         let (send, coming) = channel();
+        let open = Open {
+            of: of.clone(),
+            speaker: None,
+            coming: Some(coming),
+            is_wanted: Arc::default(),
+            is_there: true,
+        };
         let Some(media) = self.media.clone() else {
             let _ = send.send(Err("this program plays no sound".to_string()));
-            return coming;
+            return open;
         };
+        let (closing, is_wanted) = (Arc::clone(closing), Arc::downgrade(&open.is_wanted));
         let word = |name: &str| of.options.get(name).map(String::as_str);
         let device = word(":device").filter(|word| *word != ":default");
         let device = device.map(string_of);
@@ -99,8 +112,12 @@ impl Speakers {
         let channels = number(":channels").and_then(|n| u16::try_from(n).ok());
         let rate = number(":rate").unwrap_or(48_000);
         std::thread::spawn(move || {
+            closing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear();
             let mut last = None;
-            loop {
+            while Weak::strong_count(&is_wanted) > 0 {
                 let output = Output {
                     device: device.as_deref(),
                     channels: channels.unwrap_or(2),
@@ -116,7 +133,7 @@ impl Speakers {
                 std::thread::sleep(AGAIN);
             }
         });
-        coming
+        open
     }
 
     /// What has happened to the outputs since the last tick, and what there is to tell of them.
@@ -125,9 +142,13 @@ impl Speakers {
         let mut outputs = std::mem::take(&mut self.outputs);
         for open in &mut outputs {
             if let Some(problem) = open.speaker.as_mut().and_then(|of| of.problem()) {
-                open.speaker = None;
-                open.coming = Some(self.opening(&open.of));
                 told.push(is_now(&open.of, State::Gone(problem)));
+                let closing = Arc::new(Mutex::new(open.speaker.take().into_iter().collect()));
+                let is_there = open.is_there;
+                *open = Open {
+                    is_there,
+                    ..self.opening(&open.of, &closing)
+                };
             }
             let coming = open.coming.as_ref().map(Receiver::try_recv);
             if let Some(Ok(opened)) = coming {

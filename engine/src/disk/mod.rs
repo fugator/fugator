@@ -169,7 +169,7 @@ impl Job {
                 let opened = opened.filter(|opened| opened.0 == look);
                 let read = opened.map(|(_, opened)| Ok(opened));
                 let read = read.or_else(|| reader.reads());
-                (reader, look, read)
+                (Box::new(reader), look, read)
             })),
         };
         Loaded { of: self.of, what }
@@ -218,16 +218,12 @@ impl Disk {
         let place = Place {
             folder: folder.clone(),
             path: plain(&path),
+            is_confined: self.is_confined,
         };
-        match self.reaches(&place) {
+        match place.is_in_reach() {
             true => Ok(place),
             false => Err(format!("{path} leads out of the folder of the program")),
         }
-    }
-
-    /// Whether the program may read and write what lies there.
-    fn reaches(&self, place: &Place) -> bool {
-        !self.is_confined || place.lies_there()
     }
 
     /// Whether what a source reads is there and can be read as what it is for the program (FILE-72), also where the
@@ -295,7 +291,7 @@ impl Disk {
         let place = self.place(of)?;
         let media = self.media.as_ref();
         let media = media.ok_or("this program reads no pictures, films and sounds")?;
-        Ok(Reader::of(of, place, media, self.size, self.is_confined))
+        Ok(Reader::of(of, place, media, self.size))
     }
 
     /// Where a file of the program lies in which it writes.
@@ -311,8 +307,9 @@ impl Disk {
         let place = Place {
             folder: self.folder.clone()?,
             path: format!("{KEPT}/{}", name_kept(of)?),
+            is_confined: self.is_confined,
         };
-        self.reaches(&place).then_some(place)
+        place.is_in_reach().then_some(place)
     }
 
     /// The last content of a file that this run could read: it may still be on its way to where it is kept.

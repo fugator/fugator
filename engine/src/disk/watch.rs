@@ -30,6 +30,8 @@ pub(super) struct Place {
     pub(super) folder: PathBuf,
     /// Its parts, with `/` between them.
     pub(super) path: String,
+    /// Whether nothing on the way to it may lead out of the folder: such a file is as one that is not there.
+    pub(super) is_confined: bool,
 }
 
 impl Place {
@@ -37,17 +39,30 @@ impl Place {
         self.folder.join(&self.path)
     }
 
+    /// Another place in the same folder.
+    pub(super) fn beside(&self, path: String) -> Place {
+        Place {
+            folder: self.folder.clone(),
+            path,
+            is_confined: self.is_confined,
+        }
+    }
+
     /// The folder in which it lies, and its name there.
     pub(super) fn parted(&self) -> Option<(Place, &str)> {
         let (path, name) = self.path.rsplit_once('/')?;
-        let folder = Place {
-            folder: self.folder.clone(),
-            path: path.to_string(),
-        };
-        Some((folder, name))
+        Some((self.beside(path.to_string()), name))
+    }
+
+    /// Whether the program may read and write what lies there. A link may come there at any time.
+    pub(super) fn is_in_reach(&self) -> bool {
+        !self.is_confined || self.lies_there()
     }
 
     pub(super) fn look(&self) -> Look {
+        if !self.is_in_reach() {
+            return None;
+        }
         let of = self.whole().metadata().ok().filter(|of| of.is_file())?;
         Some((of.len(), of.modified().ok()))
     }
@@ -66,11 +81,15 @@ impl Place {
 
     /// The names of the files that lie in this folder itself and count; none where it is no folder.
     pub(super) fn files(&self, counts: fn(&str) -> bool) -> Option<Vec<String>> {
+        if !self.is_in_reach() {
+            return None;
+        }
         let entries = self.whole().read_dir().ok()?.flatten();
         let files = entries.filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             // Whether it is one, a link says only where it leads.
-            let is_one = || entry.path().is_file();
+            let file = || self.beside(format!("{}/{name}", self.path));
+            let is_one = || entry.path().is_file() && file().is_in_reach();
             (counts(&name) && is_one()).then_some(name)
         });
         Some(files.collect())
@@ -78,7 +97,7 @@ impl Place {
 
     /// What is in the file, or why it cannot be read; none where it is not there.
     pub(super) fn read(&self) -> Option<Result<Vec<u8>, String>> {
-        if self.is_no_other().is_err() {
+        if !self.is_in_reach() || self.is_no_other().is_err() {
             return None;
         }
         match std::fs::read(self.whole()) {
@@ -112,7 +131,7 @@ impl Place {
     }
 
     /// Whether it lies in the folder and no link on the way leads elsewhere, as far as there is something.
-    pub(super) fn lies_there(&self) -> bool {
+    fn lies_there(&self) -> bool {
         let Ok(folder) = self.folder.canonicalize() else {
             return false;
         };
@@ -343,6 +362,7 @@ mod tests {
         let place = |path: &str| Place {
             folder: folder.clone(),
             path: path.to_string(),
+            is_confined: false,
         };
         for (path, is) in [
             ("Fotos/a.csv", true),

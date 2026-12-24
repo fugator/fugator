@@ -33,14 +33,16 @@ tests/media/        what it reads, as the engine asks for it; tests/files/ holds
 ## The command
 
 `fugator-media` is `fugator` with pictures, films and sound (`../README.md`, "The command"): `run`, `play` and
-`mcp` with the same arguments and answers of the same form. Only `play` opens files and outputs. In this folder
+`mcp` with the same arguments and answers of the same form; `--help` names the formats. `run` opens files only to
+say which are missing or cannot be read, and only `play` shows and plays them. In this folder
 
 ```
 cargo run --release --locked -- play ../show.fuga --size 1280x720
 ```
 
 builds and starts it. On Linux that needs the library ALSA of the system (`libasound2-dev` on Debian and Ubuntu).
-It computes on the CPU; no program has the GPU and this part together yet.
+It computes on the CPU, and it has no window: `--pictures` writes what the program shows, so far only rasters of
+`Float`. No program has a window or the GPU and this part together yet.
 
 ## What it reads
 
@@ -63,7 +65,8 @@ the one before it stands or it is silent there, and `play` says that once.
 - **Shape.** Texels count as square, whatever a film says of their shape, and one with interlaced rows shows both
   together.
 - **How long.** A film begins at the time 0 of its list of edits and lasts as long as its pictures; its sound ends
-  with them. One whose pictures last differently long, as those of telephones do, says a rate of 240 in a second.
+  with them. One whose pictures last differently long, as those of telephones do, says a rate of 240 in a second,
+  and each of its pictures stands from the nearest of these times on, up to 2.1 milliseconds before its own.
   An MP3 without a note on its length is counted through once.
 - **Again.** When the file of a film is replaced, the new one goes on where the old one stands. A folder of
   pictures that changes keeps the pictures that are the same.
@@ -72,8 +75,19 @@ the one before it stands or it is silent there, and `play` says that once.
 
 An `Image` keeps its file and what it is on up to four rasters. Of a folder the pictures stay that the program shows
 and those beside them; half a second after no one reads them any more they go. For a film 3 to 12 pictures are ready
-ahead of each place at which the program shows it, up to 256 MB of them, and go when no one has read it for a second;
-pictures that come too late are left out. A sound keeps up to 12 MB of its samples, about half a minute.
+ahead of each place at which the program shows it, 256 MB of them in all where that is enough for three at each, and
+go when no one has read it for a second. Where the ticks are slow, all this stays for four ticks at least. A sound
+keeps up to 12 MB of its samples, about half a minute.
+
+How long a jump in a film takes, during which the last picture stands (FILE-06), depends on how it is packed:
+
+- In HAP each picture stands for itself, so a jump takes no longer than one picture.
+- In H.264 all pictures from the last whole one on are unpacked first. Encoders often write one in 250: with 1920 x
+  1080 texels a jump then takes some 3 seconds on four processors. Meanwhile the program goes on, and pictures that
+  would come too late are left out. Backwards such a film mostly stands still, and where a program jumps in each tick
+  no new picture comes until it rests. For both, write a film with a whole picture in every tenth, or as HAP.
+- At most four threads unpack one film, each at a place of its own. A program that shows it at more places at once
+  sees the last pictures stand.
 
 `:preload :on-cue` is taken like `:on-use`: no rule says yet which cue needs a file (FILE-40).
 
@@ -84,7 +98,10 @@ pictures that come too late are left out. A sound keeps up to 12 MB of its sampl
   thousandth faster or slower, too little to hear, so that sound and picture stay together.
 - All sound comes a fixed short time after its tick: what the device takes at once, 512 samples if it can, and
   12 milliseconds more, and what the device itself needs. A tick that comes later still finds the voice where it
-  should be; one that begins then begins later, up to 40 milliseconds, and does not lack its first stroke.
+  should be (FILE-11). Where a voice really is, is compared with the time that the program names, and beyond 40
+  milliseconds it goes there (FILE-08, FILE-09); so far, one that begins late lacks nothing of its first stroke.
+- Ticks that come late and catch up again are not heard. Where they stay behind for a quarter of a second, as in a
+  program that is too slow, all sound goes back to where the program is, with a fade, and so again each time.
 - A voice fades in and out over 5 milliseconds, which is less than a block of 256 samples (FILE-09, FILE-12,
   DEVICE-64). At the very begin of a sound nothing fades in.
 - A device that has the rate of the file gets its samples as they are. Otherwise a sine of up to 15 000 Hz stays

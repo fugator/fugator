@@ -470,10 +470,7 @@ impl Files {
             self.load.fetch_sub(size, Ordering::Relaxed);
             return Err("too much before it is not written yet".to_string());
         }
-        let place = Place {
-            folder: folder.folder.clone(),
-            path: format!("{}/{}", folder.path, plain(name)),
-        };
+        let place = folder.beside(format!("{}/{}", folder.path, plain(name)));
         self.todo.adds(Whole {
             place,
             name: name.to_string(),
@@ -597,6 +594,7 @@ mod tests {
         Place {
             folder: std::env::temp_dir().join(name),
             path: "log/p.csv".to_string(),
+            is_confined: false,
         }
     }
 

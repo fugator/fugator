@@ -12,13 +12,13 @@ use fugator::media::{Opened, Opening};
 use fugator::medium::{Fit, Inside, Medium, Onto, Picture, Placed};
 
 use crate::still::{self, unpacked};
-use crate::{guarded, locked, threads};
+use crate::{Pace, guarded, locked, threads};
 
 /// How many texels a raster has at most that is as large as the picture (`:size :original`): half a gigabyte of them.
 const MOST: u64 = 1 << 25;
 /// On how many rasters a single picture is kept.
 const RASTERS: usize = 4;
-/// How long a picture of a folder is kept that the program does not read any more, nor one beside it.
+/// How long a picture of a folder is kept that the program does not read any more, nor one beside it, at least.
 const KEPT: Duration = Duration::from_millis(500);
 /// How many threads look into the files of a folder at once: most of the time they wait for the disk.
 const LOOKS: usize = 8;
@@ -131,6 +131,7 @@ struct State {
     /// one was told of.
     broken: Vec<(usize, String)>,
     untold: Vec<(usize, String)>,
+    pace: Pace,
     is_over: bool,
 }
 
@@ -327,8 +328,10 @@ impl Shared {
         let beside = [(place + 1) % count, (place + count - 1) % count].map(|k| readable[k]);
         let mut state = locked(&self.state);
         if let Some(now) = read {
+            state.pace.asks(now);
+            let keeps = state.pace.keeps(KEPT);
             let is_kept =
-                |kept: &mut Kept| now.duration_since(*kept.read.get_or_insert(now)) <= KEPT;
+                |kept: &mut Kept| now.duration_since(*kept.read.get_or_insert(now)) <= keeps;
             state.pictures.retain_mut(is_kept);
         }
         let mut is_there = false;

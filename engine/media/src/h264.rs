@@ -12,13 +12,15 @@ use rust_h264::threading::ThreadedDecoder;
 
 use crate::colours::{Coded, Differences};
 use crate::container::{Sample, Track, boxed, number};
-use crate::film::Unpack;
+use crate::film::{Unpack, Unpacked};
 
 /// How long a packed picture may be.
 const LONGEST: u32 = 1 << 28;
 
 /// How many pictures behind the one that is asked for are unpacked at most before it has to come out.
 const LATEST: usize = 100;
+/// How many pictures of H.264 wait at most for one that is shown before them.
+const WAITS: usize = 16;
 
 /// What a file says of its pictures.
 pub(crate) struct Stream {
@@ -67,13 +69,13 @@ impl Stream {
     }
 }
 
-/// How many pictures wait at most until one is unpacked that is shown before them.
+/// How many pictures wait at most until one is unpacked that is shown before them: never more than [`WAITS`].
 fn depth(places: &[u32]) -> usize {
     let mut waits = BTreeSet::new();
     let mut next = 0;
     let mut depth = 0;
     for &place in places {
-        depth = depth.max(waits.range(place..).count());
+        depth = depth.max(waits.range(place..).take(WAITS).count());
         waits.insert(place);
         while waits.remove(&next) {
             next += 1;
@@ -192,7 +194,7 @@ impl H264 {
 }
 
 impl Unpack for H264 {
-    fn unpack(&mut self, place: usize) -> Result<Box<dyn Picture + Send>, String> {
+    fn unpack(&mut self, place: usize, is_wanted: &dyn Fn(usize) -> bool) -> Unpacked {
         let begin = self.stream.begin(place);
         let sample = self.stream.order[place] as usize;
         if let Some((from, broken, why)) = &self.broken
@@ -210,8 +212,11 @@ impl Unpack for H264 {
             while let Some(frame) = self.out.pop_front() {
                 self.place += 1;
                 if self.place == place + 1 {
-                    return Ok(Box::new(Planes::of(frame, self.stream.coded)?));
+                    return Ok(Some(Box::new(Planes::of(frame, self.stream.coded)?)));
                 }
+            }
+            if !is_wanted(self.place) {
+                return Ok(None);
             }
             let is_late = self.sample > sample + LATEST;
             let went = match is_late || self.decoder.is_none() {

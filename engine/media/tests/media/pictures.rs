@@ -206,6 +206,25 @@ fn each_picture_can_be_as_large_as_in_its_file() {
 }
 
 #[test]
+fn slow_ticks_find_the_pictures_of_a_folder_ready() {
+    let folder = Folder::new();
+    let names = ["0.png", "1.png", "2.png", "3.png", "4.png", "5.png"];
+    for (name, k) in names.iter().zip(1..) {
+        folder.grey(name, k * 10, [8, 8]);
+    }
+    let opened = folder.opens(&Files::default(), &names, Some([4, 4]));
+    let inside = inside(&opened);
+    let seen = |_| {
+        // Two pictures in one tick, of which neither stands beside the other.
+        let seen = [1, 4].map(|number| grey(&*inside, number, SMALL));
+        std::thread::sleep(Duration::from_millis(600));
+        seen
+    };
+    let seen: Vec<_> = (0..4).map(seen).collect();
+    assert_eq!(seen[2..], [[Some(20), Some(50)]; 2]);
+}
+
+#[test]
 fn an_empty_folder_is_a_folder() {
     let folder = Folder::new();
     let opened = folder.opens(&Files::default(), &[], Some([4, 4]));

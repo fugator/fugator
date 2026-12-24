@@ -22,6 +22,9 @@ const NEAR: f64 = 0.04;
 const SPARE: f64 = 0.012;
 /// How far ahead of what is heard the samples are unpacked, in seconds.
 const AHEAD: f64 = 0.5;
+/// For how long, in seconds, the ticks may come later than [`NEAR`] without catching up, and the sound goes on without
+/// them (FILE-11). After that it goes back to where the program is.
+const STAYS: f64 = 0.25;
 
 /// A sound as a voice plays it.
 #[derive(Clone, Debug)]
@@ -29,8 +32,8 @@ pub(crate) struct Source {
     pub(crate) sound: Arc<Sound>,
     pub(crate) kernel: Arc<Kernel>,
     /// How many of its samples there are until it ends or begins again. A film may be shorter than its sound.
-    pub(crate) lasts: f64,
-    pub(crate) loops: bool,
+    lasts: f64,
+    loops: bool,
 }
 
 /// A voice in a tick.
@@ -40,8 +43,10 @@ pub(crate) struct Sounding {
     /// None while its file is gone.
     pub(crate) source: Option<Source>,
     pub(crate) does: Does,
-    /// Where the tick has it, in seconds.
-    pub(crate) place: f64,
+    /// Which time the program names for it, in seconds. Of a sound that begins again that is one of its first turn.
+    pub(crate) time: f64,
+    /// How far before that time the tick has it.
+    pub(crate) behind: f64,
     pub(crate) factor: [f32; 2],
 }
 
@@ -49,9 +54,8 @@ impl Sounding {
     /// Has the samples unpacked that it plays next.
     pub(crate) fn wants(&self) {
         let Some(source) = &self.source else { return };
-        for block in source.ahead(self.place) {
-            source.sound.wants(block);
-        }
+        let rate = f64::from(source.sound.shape.rate);
+        source.wants(source.within((self.time - self.behind) * rate));
     }
 }
 
@@ -82,8 +86,11 @@ pub(crate) struct Mixer {
 
 /// Which time of the program is mixed now.
 struct Clock {
-    /// When the run began, by the clock of the computer. A tick comes late, never early, so the earliest one says it.
+    /// When the run began, by the clock of the computer. A tick comes late, never early, so the earliest one says it, as
+    /// long as those behind it catch up.
     begun: Option<f64>,
+    /// Since when they come late, and how late the first of them was.
+    late: Option<[f64; 2]>,
     /// Up to which time of the program it is mixed, as soon as there is one.
     is_set: bool,
     shown: f64,
@@ -111,6 +118,8 @@ struct Voice {
     lasts: f64,
     /// Blocks that it read last.
     near: [Option<(u64, Arc<Block>)>; 2],
+    /// In which block it was when it asked for what comes next.
+    asked: Option<u64>,
 }
 
 impl Mixer {
@@ -119,6 +128,7 @@ impl Mixer {
             rate: f64::from(rate),
             clock: Clock {
                 begun: None,
+                late: None,
                 is_set: false,
                 shown: 0.0,
                 most: 0.0,
@@ -134,9 +144,7 @@ impl Mixer {
 
     /// Takes a tick. They come in their order.
     pub(crate) fn takes(&mut self, tick: Tick) {
-        let begun = tick.came - tick.at;
-        let before = self.clock.begun.unwrap_or(f64::INFINITY);
-        self.clock.begun = Some(before.min(begun));
+        self.clock.hears(&tick);
         self.coming.push_back(tick);
     }
 
@@ -194,28 +202,36 @@ impl Mixer {
                 at: tick.at,
                 lasts: tick.lasts,
                 near: [None, None],
+                asked: None,
             };
             if let Some(source) = &voice.source
                 && of.does != Does::Waits
             {
                 let rate = f64::from(source.sound.shape.rate);
                 let there = |seconds: f64| source.within(seconds * rate);
-                let goes_on = sounds.as_ref().filter(|run| {
-                    let is_same = run.source.as_ref();
-                    let is_same = is_same.is_some_and(|of| Arc::ptr_eq(&of.sound, &source.sound));
-                    let far = source.between(run.place, there(of.place + late));
-                    is_same && of.does == Does::Plays && far <= NEAR * rate
+                let is_same = |run: &&Voice| {
+                    let run = run.source.as_ref();
+                    run.is_some_and(|of| Arc::ptr_eq(&of.sound, &source.sound))
+                };
+                let same = sounds.as_ref().filter(is_same);
+                let goes_on = same.filter(|run| {
+                    // Within a sample, as places are rounded.
+                    let far = source.between(run.place, there(of.time + late));
+                    far <= NEAR * rate + 1.0
                 });
                 voice.sounds = true;
                 if let Some(run) = goes_on {
                     (voice.place, voice.fade) = (run.place, run.fade);
                     voice.loud = run.loud;
-                    voice.near = run.near.clone();
+                    (voice.near, voice.asked) = (run.near.clone(), run.asked);
                     self.voices.push(voice);
                     continue;
                 }
-                // It begins where the tick has it, also if that comes a little late: a stroke is not to lack its begin.
-                voice.place = there(of.place + if late <= NEAR { 0.0 } else { late });
+                // One that begins does so where the tick has it, as near as that may be to the time of the program, also
+                // if the tick comes a little late: a stroke is not to lack its begin.
+                let behind = (of.behind + late).clamp(-NEAR, NEAR);
+                let behind = if same.is_some() { 0.0 } else { behind };
+                voice.place = there(of.time + late - behind);
                 if rate == self.rate {
                     voice.place = voice.place.round();
                 }
@@ -231,6 +247,24 @@ impl Mixer {
 }
 
 impl Clock {
+    /// Learns from a tick when the run began.
+    fn hears(&mut self, tick: &Tick) {
+        let begun = tick.came - tick.at;
+        let late = begun - *self.begun.get_or_insert(begun);
+        if late <= NEAR {
+            self.late = None;
+            self.begun = self.begun.map(|before| before.min(begun));
+            return;
+        }
+        let [since, was] = *self.late.get_or_insert([tick.came, late]);
+        if tick.came - since > STAYS {
+            if late > was - NEAR {
+                self.begun = Some(begun);
+            }
+            self.late = None;
+        }
+    }
+
     /// Goes on by so many seconds; false as long as there was no tick.
     fn goes_on(&mut self, now: f64, lasts: f64, is_silent: bool) -> bool {
         let Some(begun) = self.begun else {
@@ -260,6 +294,25 @@ impl Clock {
 }
 
 impl Source {
+    /// `lasts`: how many of its samples there are until it ends or begins again.
+    pub(crate) fn of(sound: Arc<Sound>, kernel: Arc<Kernel>, lasts: f64, loops: bool) -> Source {
+        // One that begins again does so with a whole sample.
+        let lasts = if loops { lasts.round().max(1.0) } else { lasts };
+        Source {
+            sound,
+            kernel,
+            lasts,
+            loops,
+        }
+    }
+
+    /// Has the samples unpacked that sound from this place on.
+    fn wants(&self, place: f64) {
+        for block in self.ahead(place) {
+            self.sound.wants(block);
+        }
+    }
+
     /// The place of a sound that begins again at its end.
     fn within(&self, place: f64) -> f64 {
         match self.loops {
@@ -268,11 +321,9 @@ impl Source {
         }
     }
 
-    /// The blocks that sound from this place on, in seconds, the nearest first.
-    fn ahead(&self, place: f64) -> Vec<u64> {
-        let rate = f64::from(self.sound.shape.rate);
-        let mut place = self.within(place * rate);
-        let mut left = AHEAD * rate;
+    /// The blocks that sound from this place on, the nearest first.
+    fn ahead(&self, mut place: f64) -> Vec<u64> {
+        let mut left = AHEAD * f64::from(self.sound.shape.rate);
         let mut blocks = Vec::new();
         while left > 0.0 && place < self.lasts {
             let block = place.max(0.0) as u64 / BLOCK as u64;
@@ -316,8 +367,15 @@ impl Voice {
         let count = (by * samples.len() as f64) as usize + 2 * half + 2;
         let first = self.place.floor() as i64 + 1 - half as i64;
         around.clear();
+        // A tick that comes late has not asked for what comes next.
+        let block = Some(self.place.max(0.0) as u64 / BLOCK as u64);
+        if self.asked != block {
+            source.wants(self.place);
+            self.asked = block;
+        }
         if !source.reads(first, count, &mut self.near, around) {
             // It comes back as soon as that is unpacked.
+            self.asked = None;
             self.fade = 0.0;
             self.place = source.within(self.place + samples.len() as f64 * by);
             return;
@@ -356,9 +414,9 @@ impl Source {
         near: &mut [Option<(u64, Arc<Block>)>; 2],
         into: &mut Vec<[f32; 2]>,
     ) -> bool {
-        // Before its begin a sound that begins again has its end. The seam of a film lies between two samples.
+        // Before its begin a sound that begins again has its end.
+        let turns = self.loops.then_some(self.lasts as i64);
         let whole = self.lasts.ceil().min(self.sound.shape.count as f64) as i64;
-        let turns = (self.loops && self.lasts == whole as f64).then_some(whole);
         let mut place = first;
         let end = first + count as i64;
         let mut is_there = true;
@@ -367,7 +425,7 @@ impl Source {
             let left = end - place;
             let silent = match at {
                 ..0 => left.min(-at),
-                _ if at >= whole => left,
+                _ if at >= whole => turns.map_or(left, |turns| left.min(turns - at)),
                 _ => 0,
             };
             if silent > 0 {
@@ -438,12 +496,8 @@ mod tests {
         fs::write(&path, file).unwrap();
         let sound = Sound::of(&path, Cut::default());
         let _ = fs::remove_file(&path);
-        Source {
-            sound: sound.unwrap(),
-            kernel: Arc::new(Kernel::of(rate, RATE)),
-            lasts: samples.len() as f64,
-            loops,
-        }
+        let kernel = Arc::new(Kernel::of(rate, RATE));
+        Source::of(sound.unwrap(), kernel, samples.len() as f64, loops)
     }
 
     fn sine(count: usize, hertz: f32, rate: u32) -> Vec<f32> {
@@ -482,7 +536,8 @@ mod tests {
                 voice.wants();
                 let source = voice.source.as_ref().unwrap();
                 let is_there = |block: &u64| source.sound.block(*block).is_some();
-                while !source.ahead(voice.place).iter().all(is_there) {
+                let place = (voice.time - voice.behind) * f64::from(source.sound.shape.rate);
+                while !source.ahead(source.within(place)).iter().all(is_there) {
                     std::thread::yield_now();
                 }
             }
@@ -499,6 +554,16 @@ mod tests {
                 let mut samples = vec![[0.0; 2]; self.block];
                 self.mixer.mixes(self.now(), &mut samples);
                 self.played.extend(samples);
+                // Here the time passes much faster than what the mixer asks for is unpacked.
+                for voice in self.mixer.voices.iter().filter(|voice| voice.sounds) {
+                    let source = voice.source.as_ref().unwrap();
+                    let is_there = |block: &u64| source.sound.block(*block).is_some();
+                    let begun = std::time::Instant::now();
+                    while !source.ahead(voice.place).iter().take(2).all(is_there) {
+                        assert!(begun.elapsed().as_secs() < 5, "no one asked for it");
+                        std::thread::yield_now();
+                    }
+                }
             }
         }
 
@@ -507,21 +572,24 @@ mod tests {
         }
     }
 
-    fn voice(source: &Source, does: Does, place: f64) -> Sounding {
+    fn voice(source: &Source, does: Does, time: f64, behind: f64) -> Sounding {
         Sounding {
             voice: 1,
             source: Some(source.clone()),
             does,
-            place,
+            time,
+            behind,
             factor: [1.0; 2],
         }
     }
 
-    /// The voice of a sound that begins in the tick 1.
+    /// The voice of a sound that begins in the tick 1, where the program names already the time of a tick.
     fn plays(source: &Source, k: u32) -> Vec<Sounding> {
-        let does = if k == 0 { Does::Waits } else { Does::Plays };
-        let place = f64::from(k.saturating_sub(1)) * TICK;
-        vec![voice(source, does, place)]
+        let (does, behind) = match k {
+            0 => (Does::Waits, 0.0),
+            _ => (Does::Plays, TICK),
+        };
+        vec![voice(source, does, f64::from(k) * TICK, behind)]
     }
 
     /// The greatest step from one sample to the next.
@@ -561,10 +629,10 @@ mod tests {
         for k in 0..30 {
             run.tick(k, 0.0, plays(&source, k));
         }
-        run.tick(30, 0.0, vec![voice(&source, Does::Jumps, 2.0034)]);
+        run.tick(30, 0.0, vec![voice(&source, Does::Jumps, 2.0034, 0.0)]);
         for k in 31..45 {
-            let place = 2.0034 + f64::from(k - 30) * TICK;
-            run.tick(k, 0.0, vec![voice(&source, Does::Plays, place)]);
+            let time = 2.0034 + f64::from(k - 30) * TICK;
+            run.tick(k, 0.0, vec![voice(&source, Does::Plays, time, 0.0)]);
         }
         run.tick(45, 0.0, Vec::new());
         run.until(1.0);
@@ -582,7 +650,7 @@ mod tests {
         let mut run = Run::new();
         for k in 0..120 {
             let mut voices = plays(&source, k);
-            voices[0].place %= 0.1;
+            voices[0].time %= 0.1;
             run.tick(k, 0.002, voices);
         }
         let left = run.left();
@@ -602,7 +670,7 @@ mod tests {
             let mut k = 0;
             while k < 60 * 80 {
                 let mut voices = plays(&source, k);
-                voices[0].place %= 1.0;
+                voices[0].time %= 1.0;
                 run.tick(k, f64::from(k * 7 % 5) * 0.001, voices);
                 k += 1;
             }
@@ -613,6 +681,80 @@ mod tests {
             let smooth = step(&sine(1_000, 100.0, RATE)) * 1.05;
             assert!(step(&left) < smooth, "{} {smooth}", step(&left));
         }
+    }
+
+    /// How many samples in a row are silent at most, from the first one on that is not.
+    fn silence(of: &[f32]) -> usize {
+        let sounds = of.iter().skip_while(|of| **of == 0.0);
+        let (mut most, mut now) = (0, 0);
+        for sample in sounds {
+            now = if *sample == 0.0 { now + 1 } else { 0 };
+            most = most.max(now);
+        }
+        most
+    }
+
+    #[test]
+    fn a_sound_goes_on_where_a_tick_takes_long() {
+        let source = source(RATE, false, &vec![0.5; 300_000]);
+        let mut run = Run::new();
+        for k in 0..150 {
+            // The tick 30 takes 1.2 seconds, and those behind it catch up.
+            let late = (1.2 - 0.012 * (f64::from(k) - 30.0)).max(0.0);
+            run.tick(k, if k < 30 { 0.0 } else { late }, plays(&source, k));
+        }
+        assert_eq!(silence(&run.left()), 0);
+    }
+
+    #[test]
+    fn a_sound_stays_with_a_program_that_is_too_slow() {
+        let source = source(RATE, false, &vec![0.5; 300_000]);
+        let mut run = Run::new();
+        for k in 0..100 {
+            // Each tick takes four times as long as it has.
+            run.tick(k, f64::from(k) * 3.0 * TICK, plays(&source, k));
+            if let Some(voice) = run.mixer.voices.first().filter(|_| k > 0) {
+                let far = voice.place / f64::from(RATE) - f64::from(k) * TICK;
+                assert!((-0.05..0.4).contains(&far), "{k} {far}");
+            }
+        }
+        // It goes back again and again, but is never silent for longer than it fades.
+        let silence = silence(&run.left());
+        assert!(silence < 10, "{silence}");
+    }
+
+    #[test]
+    fn a_sound_that_begins_late_is_no_further_away_than_it_may_be() {
+        for late in [0.0, 0.03, 0.05, 0.06] {
+            let samples: Vec<f32> = (1..=30_000).map(|k| k as f32 / 30_000.0).collect();
+            let source = source(RATE, false, &samples);
+            let mut run = Run::new();
+            for k in 0..30 {
+                run.tick(k, if k == 1 { late } else { 0.0 }, plays(&source, k));
+            }
+            let place = run.mixer.voices[0].place / f64::from(RATE);
+            let far = run.mixer.clock.shown - place;
+            assert!(far <= NEAR + 0.001, "{late} {far}");
+            // Nothing of its begin is lost as long as that is so.
+            let first = run.left().into_iter().find(|of| *of != 0.0);
+            assert!(late > 0.04 || first == Some(samples[0]), "{late} {first:?}");
+        }
+    }
+
+    #[test]
+    fn a_film_that_begins_again_has_no_gap_in_its_sound() {
+        let whole = source(RATE, true, &vec![0.5; 9_000]);
+        // As long as pictures last, which is no whole number of samples.
+        let source = Source::of(whole.sound, whole.kernel, 8_008.4, true);
+        let mut run = Run::new();
+        for k in 0..120 {
+            let mut voices = plays(&source, k);
+            voices[0].time %= 8_008.4 / f64::from(RATE);
+            run.tick(k, 0.0, voices);
+        }
+        let left = run.left();
+        let first = left.iter().position(|of| *of != 0.0).unwrap();
+        assert!(left[first..].iter().all(|of| *of == 0.5));
     }
 
     #[test]

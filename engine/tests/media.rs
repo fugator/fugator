@@ -26,8 +26,9 @@ struct Lines {
     opened: AtomicUsize,
     /// While this is set, nothing comes to an end.
     holds: AtomicBool,
-    /// No output for sound can be opened.
+    /// No output for sound can be opened, and how often that was tried.
     is_mute: AtomicBool,
+    tried: AtomicUsize,
     /// The outputs that were opened, and for each a word when it is closed.
     outputs: Arc<Mutex<Vec<String>>>,
     played: Arc<Mutex<Vec<Played>>>,
@@ -95,6 +96,10 @@ impl Lines {
 }
 
 impl Media for Lines {
+    fn about(&self) -> &'static str {
+        "files of one line"
+    }
+
     fn opens(&self, of: &Opening<'_>) -> Result<Opened, String> {
         self.opened.fetch_add(1, Ordering::Relaxed);
         while self.holds.load(Ordering::Relaxed) {
@@ -127,6 +132,7 @@ impl Media for Lines {
     }
 
     fn speaks(&self, of: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
+        self.tried.fetch_add(1, Ordering::Relaxed);
         if self.is_mute.load(Ordering::Relaxed) {
             return Err("no such output".to_string());
         }
@@ -174,6 +180,8 @@ impl Drop for Writes {
 struct Folder {
     path: PathBuf,
     media: Arc<Lines>,
+    /// Whether nothing that lies outside of it may be read.
+    is_confined: bool,
 }
 
 impl Folder {
@@ -184,6 +192,7 @@ impl Folder {
         Folder {
             path,
             media: Arc::default(),
+            is_confined: false,
         }
     }
 
@@ -195,7 +204,11 @@ impl Folder {
 
     fn project(&self, text: &str) -> Project {
         let media = Arc::clone(&self.media) as Arc<dyn Media>;
-        project(text).in_folder(&self.path).with_media(Some(media))
+        let project = project(text).in_folder(&self.path).with_media(Some(media));
+        match self.is_confined {
+            true => project.confined(),
+            false => project,
+        }
     }
 
     fn performed(&self, text: &str, ticks: usize) -> Vec<Told> {
@@ -488,7 +501,53 @@ fn a_picture_that_changes_is_read_anew() {
         .iter()
         .map(|state| matches!(state, State::Open(_)))
         .collect();
-    assert_eq!(is_open, [true, false, true, false]);
+    // That it is as large as it is now is told too.
+    assert_eq!(is_open, [true, true, false, true, false]);
+    is_as_recorded(text, &told);
+}
+
+/// Of a program that is confined to its folder, no link that comes there while it plays leads out of it.
+#[cfg(unix)]
+#[test]
+fn a_link_that_comes_later_leads_nowhere() {
+    let mut folder = Folder::new("confined");
+    folder.is_confined = true;
+    let outside = Folder::new("outside");
+    folder.write("a.png", "Image 4 2");
+    folder.write("b.json", "1");
+    outside.write("a.png", "Image 40 20");
+    outside.write("b.json", "111");
+    let text = "(Image x :file \"a.png\" :size :original)\n\
+                (File y :file \"b.json\" :type Int :else 0)\n\
+                [(count [(texture x)]) (file y)]";
+    let mut is_replaced = false;
+    let told = folder.performed_with(text, LONG, |told, lines, _| {
+        if !matches!(told.last(), Some(Told::Tick { .. })) {
+            return;
+        }
+        if !std::mem::replace(&mut is_replaced, true) {
+            for name in ["a.png", "b.json"] {
+                let link = folder.path.join("link");
+                std::os::unix::fs::symlink(outside.path.join(name), &link).unwrap();
+                fs::rename(link, folder.path.join(name)).unwrap();
+            }
+        } else if ["x", "y"].iter().all(|of| states(told, of).len() == 2) {
+            let _ = lines.send(Ok(END.to_string()));
+        }
+    });
+    for of in ["x", "y"] {
+        assert!(matches!(
+            states(&told, of)[..],
+            [State::Open(_), State::Gone(_)]
+        ));
+    }
+    let heard = told.iter().filter_map(|of| match of {
+        Told::Heard { line, .. } => Some(line),
+        _ => None,
+    });
+    let heard: Vec<&String> = heard.collect();
+    let is_outside = |line: &&&String| line.contains("111") || line.contains("40");
+    assert_eq!(heard.iter().find(is_outside), None);
     is_as_recorded(text, &told);
 }
 
@@ -645,6 +704,19 @@ fn an_output_that_is_gone_is_opened_again() {
         ["- 2 48000", "closed - 2 48000", "- 2 48000"]
     );
     is_as_recorded(text, &told);
+}
+
+/// Whoever tries to open an output gives up once the program does not want it any more.
+#[test]
+fn an_output_that_no_one_wants_is_not_tried_again() {
+    let folder = Folder::new("unwanted");
+    folder.media.is_mute.store(true, Ordering::Relaxed);
+    folder.performed("(AudioOut boxen)\n1", 2);
+    // It is tried once in a second.
+    std::thread::sleep(Duration::from_millis(1100));
+    let tried = folder.media.tried.load(Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(folder.media.tried.load(Ordering::Relaxed), tried);
 }
 
 /// What takes long to open holds up no tick.

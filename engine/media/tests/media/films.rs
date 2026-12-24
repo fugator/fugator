@@ -218,6 +218,11 @@ fn what_is_not_read_is_refused_with_a_reason() {
         refused(&with(b"vide", b"soun")),
         "it has no pictures, only sound"
     );
+    // One that says of itself that it has more pictures than bytes is not believed.
+    let mut bytes = fs::read(file("blocks.mov")).unwrap();
+    let at = bytes.windows(4).rposition(|of| of == b"stsz").unwrap() + 12;
+    bytes[at..at + 4].copy_from_slice(&(1u32 << 24).to_be_bytes());
+    assert_eq!(refused(&bytes), "what the file says of itself is broken");
     // Whatever is broken in what a file says of itself, it is refused or read, and nothing breaks off.
     let movie = whole.windows(4).position(|of| of == b"moov").unwrap();
     for at in (movie..whole.len()).step_by(3) {

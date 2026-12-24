@@ -40,20 +40,12 @@ pub(super) struct Reader {
     size: Option<[u32; 2]>,
     fit: Fit,
     loops: bool,
-    /// Whether no link in a folder may lead out of the folder of the program.
-    is_confined: bool,
     /// Whether it could be read the last time.
     was_read: bool,
 }
 
 impl Reader {
-    pub(super) fn of(
-        of: &Peripheral,
-        place: Place,
-        media: &Arc<dyn Media>,
-        size: Size,
-        is_confined: bool,
-    ) -> Reader {
+    pub(super) fn of(of: &Peripheral, place: Place, media: &Arc<dyn Media>, size: Size) -> Reader {
         let word = |name: &str| of.options.get(name).map(String::as_str);
         Reader {
             media: Arc::clone(media),
@@ -67,7 +59,6 @@ impl Reader {
             },
             fit: word(":fit").and_then(Fit::of).unwrap_or_default(),
             loops: word(":loop") == Some("true"),
-            is_confined,
             was_read: true,
         }
     }
@@ -77,15 +68,7 @@ impl Reader {
         if self.kind != "Images" {
             return Some(Vec::new());
         }
-        let mut files = self.place.files(is_a_picture)?;
-        files.retain(|name| {
-            let place = Place {
-                folder: self.place.folder.clone(),
-                path: format!("{}/{name}", self.place.path),
-            };
-            !self.is_confined || place.lies_there()
-        });
-        Some(in_order(files))
+        Some(in_order(self.place.files(is_a_picture)?))
     }
 }
 
@@ -147,8 +130,9 @@ pub(super) struct Shown {
     watch: Option<Watch<Opened>>,
     /// What stands in it, as long as it is there.
     medium: Option<Medium>,
-    /// Whether it was told that it is there and can be read.
+    /// Whether it was told that it is there and can be read, and what was told of it then.
     is_open: bool,
+    said: String,
     /// It is loaded when the program reads it.
     waits: bool,
     /// Where it comes from then.
@@ -158,7 +142,7 @@ pub(super) struct Shown {
 }
 
 /// What was read of such a source, and how it looked then; or why there is nothing to read it.
-pub(super) type Read = Result<(Reader, Look, Option<Result<Opened, String>>), String>;
+pub(super) type Read = Result<(Box<Reader>, Look, Option<Result<Opened, String>>), String>;
 
 impl Shown {
     pub(super) fn of(of: &Peripheral, read: Read, told: &mut Vec<Told>) -> Shown {
@@ -168,6 +152,7 @@ impl Shown {
             watch: None,
             medium: None,
             is_open: false,
+            said: String::new(),
             waits: false,
             loading: None,
             missed: Vec::new(),
@@ -176,7 +161,7 @@ impl Shown {
             Err(reason) => State::Gone(reason),
             Ok((mut reader, look, read)) => {
                 reader.was_read = !matches!(read, Some(Err(_)));
-                shown.watch = shown.is_watched().then(|| Watch::begins(reader, look));
+                shown.watch = shown.is_watched().then(|| Watch::begins(*reader, look));
                 match read {
                     None => State::Gone(shown.is_not_there()),
                     Some(Err(reason)) => State::Gone(shown.unreadable(&reason)),
@@ -187,9 +172,23 @@ impl Shown {
                 }
             }
         };
-        shown.is_open = matches!(state, State::Open(_));
-        told.push(is_now(&of.name, state));
+        shown.tells(state, told);
         shown
+    }
+
+    /// Tells how it is now, but only once.
+    fn tells(&mut self, state: State, told: &mut Vec<Told>) {
+        let is_same = match &state {
+            State::Open(says) => self.is_open && *says == self.said,
+            _ => false,
+        };
+        self.is_open = matches!(state, State::Open(_));
+        if let State::Open(says) = &state {
+            self.said.clone_from(says);
+        }
+        if !is_same {
+            told.push(is_now(&self.of.name, state));
+        }
     }
 
     /// One that is loaded when the program reads it.
@@ -200,6 +199,7 @@ impl Shown {
             watch: None,
             medium: None,
             is_open: is_there,
+            said: String::new(),
             waits: true,
             loading: None,
             missed: Vec::new(),
@@ -300,10 +300,7 @@ impl Shown {
                     State::Gone(self.is_not_there())
                 }
             };
-            let was_open = std::mem::replace(&mut self.is_open, matches!(state, State::Open(_)));
-            if !(was_open && self.is_open) {
-                told.push(is_now(&name, state));
-            }
+            self.tells(state, told);
         }
         // What only turns out when a picture is unpacked.
         let Some(medium) = &self.medium else { return };

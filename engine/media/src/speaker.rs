@@ -292,13 +292,17 @@ impl Loud {
         let (from, to) = (sound.shape.rate, self.rate);
         let kernel = self.kernels.entry(from);
         let kernel = kernel.or_insert_with(|| Arc::new(Kernel::of(from, to)));
-        Some(Source {
-            sound: Arc::clone(sound),
-            kernel: Arc::clone(kernel),
-            lasts,
-            loops: of.loops,
-        })
+        let (sound, kernel) = (Arc::clone(sound), Arc::clone(kernel));
+        Some(Source::of(sound, kernel, lasts, of.loops))
     }
+}
+
+/// Which time the program names for a voice, in seconds; of a sound that begins again one of its first turn. That turn
+/// may be no whole number of samples, so it is counted here, where nothing is rounded.
+fn time(of: &Sounding) -> f64 {
+    let lasts = of.of.as_ref().map(|medium| i128::from(medium.duration()));
+    let turn = lasts.filter(|&lasts| of.loops && lasts > 0);
+    seconds(turn.map_or(of.time, |turn| of.time.rem_euclid(turn)))
 }
 
 fn seconds(units: i128) -> f64 {
@@ -319,7 +323,8 @@ impl Speaker for Loud {
                 voice: voice.voice,
                 source: self.source(voice),
                 does: voice.does,
-                place: seconds(voice.place),
+                time: time(voice),
+                behind: seconds(voice.time - voice.place),
                 factor: voice.factor,
             };
             voice.wants();

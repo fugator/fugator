@@ -64,6 +64,10 @@ impl Container {
     /// Reads what a file says of itself.
     pub(crate) fn of(file: &mut File) -> Result<Container, String> {
         let movie = movie(file)?;
+        let whole = file
+            .metadata()
+            .map_err(|problem| problem.to_string())?
+            .len();
         let mut container = Container::default();
         let scale = boxed(&movie, b"mvhd")
             .and_then(|header| scale_of(header, 12, 20))
@@ -80,7 +84,10 @@ impl Container {
                     let cut = cut(of(&[b"edts", b"elst"]), scale, media.ok_or(BROKEN)?)?;
                     let table = of(&[b"mdia", b"minf", b"stbl"]).ok_or(BROKEN)?;
                     let header = of(&[b"tkhd"]).ok_or(BROKEN)?;
-                    container.pictures = Some(track_of(table, media.ok_or(BROKEN)?, header, cut)?);
+                    container.pictures = Some(Track {
+                        cut,
+                        ..track_of(table, media.ok_or(BROKEN)?, header, whole)?
+                    });
                 }
                 Some(b"soun") if container.sound.is_none() => {
                     let cut = cut(of(&[b"edts", b"elst"]), scale, media.ok_or(BROKEN)?)?;
@@ -241,13 +248,13 @@ fn cut(edits: Option<&[u8]>, movie: u32, media: u32) -> Result<Cut, String> {
     Ok(cut.unwrap_or_default())
 }
 
-/// The pictures of a track.
-fn track_of(table: &[u8], scale: u32, header: &[u8], cut: Cut) -> Result<Track, String> {
+/// The pictures of a track in a file that is so long.
+fn track_of(table: &[u8], scale: u32, header: &[u8], whole: u64) -> Result<Track, String> {
     let of = |name: &[u8; 4]| boxed(table, name);
     let (packed, described) = of(b"stsd")
         .and_then(|table| boxes(table.get(8..)?).next())
         .ok_or(BROKEN)?;
-    let samples = samples(table)?;
+    let samples = samples(table, whole)?;
     let side = |at| number(described, at, 2).unwrap_or_default() as u32;
     Ok(Track {
         packed,
@@ -257,7 +264,7 @@ fn track_of(table: &[u8], scale: u32, header: &[u8], cut: Cut) -> Result<Track, 
         scale,
         quarters: quarters(header).unwrap_or_default(),
         samples,
-        cut,
+        cut: Cut::default(),
     })
 }
 
@@ -274,9 +281,10 @@ fn quarters(header: &[u8]) -> Option<u8> {
 }
 
 /// Where each picture lies and when it is shown.
-fn samples(table: &[u8]) -> Result<Vec<Sample>, String> {
+fn samples(table: &[u8], whole: u64) -> Result<Vec<Sample>, String> {
     let of = |name: &[u8; 4]| boxed(table, name).ok_or(BROKEN);
-    let mut samples = lying(of(b"stsz")?, places(table).ok_or(BROKEN)?, of(b"stsc")?)?;
+    let places = places(table).ok_or(BROKEN)?;
+    let mut samples = lying(of(b"stsz")?, whole, places, of(b"stsc")?)?;
     // When each is unpacked, which is also when it is shown, but for those that say how much later.
     let mut all = samples.iter_mut();
     let mut now = 0i64;
@@ -320,11 +328,14 @@ fn places(table: &[u8]) -> Option<Vec<u64>> {
 
 /// Where each picture lies: in each chunk one behind the other. `lengths` says how long each is, `runs` how many stand in
 /// a chunk, from which one on.
-fn lying(lengths: &[u8], places: Vec<u64>, runs: &[u8]) -> Result<Vec<Sample>, String> {
+fn lying(lengths: &[u8], whole: u64, places: Vec<u64>, runs: &[u8]) -> Result<Vec<Sample>, String> {
     let same = number(lengths, 4, 4).ok_or(BROKEN)? as u32;
     let count = number(lengths, 8, 4).ok_or(BROKEN)? as usize;
     if count > MOST {
         return Err("it has more pictures than are counted".to_string());
+    }
+    if u64::from(same) * count as u64 > whole {
+        return Err(BROKEN.to_string());
     }
     let mut samples = Vec::new();
     let runs: Vec<[u32; 3]> = rows::<3>(runs).ok_or(BROKEN)?.collect();

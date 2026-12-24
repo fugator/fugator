@@ -16,31 +16,39 @@ use crate::h264::{self, H264};
 use crate::hap::{self, Hap};
 use crate::plan::Plan;
 use crate::sound::Sound;
-use crate::{guarded, locked, threads};
+use crate::{Pace, guarded, locked, threads};
 
-/// How much memory the pictures take that are ready for one place in the film, in bytes, and how many there are at least
-/// and at most.
+/// How much memory the pictures of a film take that are ready, in bytes, and how many there are at each place at least and
+/// at most.
 const READY: usize = 1 << 28;
 const LEAST: usize = 3;
 const MOST: usize = 12;
-/// At how many places of one film pictures are made ready at once: a program may show it now and as it was before.
+/// At how many places of one film pictures are made ready at once, each by a thread of its own: a program may show it now
+/// and as it was before. One that asks at more places in turn sees the last picture stand (FILE-06).
 const HEADS: usize = 4;
-/// How long a place is held where the program does not ask any more.
+/// How long a place is held where the program does not ask any more, at least.
 const HELD: Duration = Duration::from_millis(250);
-/// After how long a film that the program does not read any more gives its memory back.
+/// After how long at one place the film is taken to stand there.
+const STANDS: Duration = Duration::from_millis(100);
+/// After how long a film that the program does not read any more gives its memory back, at least.
 const IDLE: Duration = Duration::from_secs(1);
 
 /// Unpacks the pictures of a film.
 pub(crate) trait Unpack: Send {
     /// The picture at this place among all the pictures of the file, in the order in which they are shown. It is fast for
-    /// the one behind the last one it gave.
-    fn unpack(&mut self, place: usize) -> Result<Box<dyn Picture + Send>, String>;
+    /// the one behind the last one it gave. On a long way there it asks before each step whether that is still wanted,
+    /// with the place where it is, and gives nothing where it is not.
+    fn unpack(&mut self, place: usize, is_wanted: &dyn Fn(usize) -> bool) -> Unpacked;
 }
+
+pub(crate) type Unpacked = Result<Option<Box<dyn Picture + Send>>, String>;
 
 /// How the pictures of a file are packed.
 enum How {
     H264(Arc<h264::Stream>),
     Hap(Arc<hap::Stream>),
+    #[cfg(test)]
+    Test(Box<dyn Fn() -> Box<dyn Unpack> + Send + Sync>),
 }
 
 impl How {
@@ -62,6 +70,8 @@ impl How {
         match self {
             How::H264(stream) => Box::new(H264::new(Arc::clone(stream), file, threads)),
             How::Hap(stream) => Box::new(Hap::new(Arc::clone(stream), file, threads)),
+            #[cfg(test)]
+            How::Test(begins) => begins(),
         }
     }
 }
@@ -99,6 +109,7 @@ struct State {
     untold: Vec<(usize, String)>,
     /// How many heads there were.
     count: u64,
+    pace: Pace,
     is_over: bool,
 }
 
@@ -112,17 +123,53 @@ impl State {
         let mut ready = self.ready.iter();
         ready.any(|of| of.place == place && of.onto == onto)
     }
+
+    /// How many pictures are to be ready behind each one that stands.
+    fn ahead(&self, onto: Onto) -> isize {
+        let texels: usize = onto.size.iter().map(|&side| side as usize).product();
+        let each = READY / self.heads.len().max(1);
+        (each / (8 * texels).max(1)).clamp(LEAST, MOST) as isize
+    }
+
+    /// No one can unpack the picture at this place, which has this number.
+    fn is_broken(&mut self, place: usize, number: usize, why: String) {
+        // Those behind a broken one fail with it, and it is told once.
+        if !self.broken.contains(&place.wrapping_sub(1)) {
+            self.untold.push((number, why));
+        }
+        self.broken.push(place);
+    }
 }
 
 /// A place in the film from which on the program goes on.
 struct Head {
-    /// Its number, by which its thread knows it.
+    /// Its number, by which its thread knows it, and how often it went elsewhere.
     id: u64,
+    jumps: u64,
     place: usize,
     onto: Onto,
     is_backwards: bool,
+    /// Since when it is at this place.
+    since: Instant,
     /// When the program asked here last; none before it asks for the first time.
     asked: Option<Instant>,
+}
+
+impl Head {
+    fn stands(&self) -> bool {
+        self.asked
+            .is_some_and(|asked| asked.duration_since(self.since) >= STANDS)
+    }
+}
+
+/// Pictures that a head lacks.
+struct Lacks {
+    /// From which place on, and up to which one.
+    first: usize,
+    last: usize,
+    onto: Onto,
+    /// How often the head had gone elsewhere.
+    jumps: u64,
 }
 
 struct Ready {
@@ -170,7 +217,11 @@ impl Films {
         let quarters = track.quarters;
         let how = How::of(track, order)?;
         let mut unpacks = how.begins(file, threads());
-        let first = unpacks.unpack(plan.in_the_file(0))?;
+        let mut unpack = |place: usize| {
+            let picture = unpacks.unpack(plan.in_the_file(place), &|_| true)?;
+            picture.ok_or_else(|| "it shows no picture".to_string())
+        };
+        let first = unpack(0)?;
         let mut size = first.size();
         if quarters % 2 == 1 {
             size.reverse();
@@ -192,7 +243,7 @@ impl Films {
         let before = locked(&self.open).get(of.path).and_then(Weak::upgrade);
         if let Some(seconds) = before.and_then(|before| before.stands_at()) {
             let there = plan.place(plan.number_at(seconds));
-            if let Ok(picture) = unpacks.unpack(plan.in_the_file(there)) {
+            if let Ok(picture) = unpack(there) {
                 place = there;
                 state.ready.push(ready(place, &*picture));
                 state.shown = Some((place, onto));
@@ -200,9 +251,11 @@ impl Films {
         }
         state.heads.push(Head {
             id: 0,
+            jumps: 0,
             place,
             onto,
             is_backwards: false,
+            since: Instant::now(),
             asked: None,
         });
         let (rate, count) = (plan.rate, plan.count);
@@ -295,10 +348,11 @@ impl Shared {
 
     /// Whether a picture is needed soon, or was just shown.
     fn is_needed(&self, state: &State, place: usize, onto: Onto) -> bool {
+        let ahead = state.ahead(onto);
         let is_near = |head: &Head| {
             let by = self.between(head.place, place);
             let by = if head.is_backwards { -by } else { by };
-            head.onto == onto && (-1..=ahead(onto)).contains(&by)
+            head.onto == onto && (-1..=ahead).contains(&by)
         };
         state.shown == Some((place, onto)) || state.heads.iter().any(is_near)
     }
@@ -307,43 +361,61 @@ impl Shared {
     fn works(&self, id: u64, mut unpacks: Box<dyn Unpack>) {
         // By how many pictures it is too slow: one that is ready only when the program is past it is never shown.
         let mut late = 0;
-        while let Some(wanted) = self.waits(id, late) {
-            let (first, last, onto) = wanted;
-            for place in first..=last {
+        while let Some(lacks) = self.waits(id, late) {
+            let onto = lacks.onto;
+            for place in lacks.first..=lacks.last {
                 if locked(&self.state).is_there(place, onto) {
                     continue;
                 }
+                let is_wanted = |at: usize| self.is_wanted(id, &lacks, place, at);
                 let unpacks = &mut unpacks;
                 let placed = guarded(|| {
-                    let picture = unpacks.unpack(self.plan.in_the_file(place))?;
-                    Ok(laid(&*picture, self.quarters, onto))
+                    let picture = unpacks.unpack(self.plan.in_the_file(place), &is_wanted)?;
+                    Ok(picture.map(|picture| laid(&*picture, self.quarters, onto)))
                 });
                 let mut state = locked(&self.state);
+                let was_wanted = !matches!(placed, Ok(None));
                 match placed {
-                    Ok(placed) => state.ready.push(Ready {
+                    Ok(Some(placed)) => state.ready.push(Ready {
                         place,
                         onto,
                         placed,
                     }),
-                    Err(why) => {
-                        // Those behind a broken one fail with it, and it is told once.
-                        if !state.broken.contains(&place.wrapping_sub(1)) {
-                            state.untold.push((self.plan.number(place), why));
-                        }
-                        state.broken.push(place);
-                    }
+                    Ok(None) => {}
+                    Err(why) => state.is_broken(place, self.plan.number(place), why),
                 }
+                let ahead = state.ahead(onto);
                 let Some(head) = state.heads.iter().find(|head| head.id == id) else {
                     return;
                 };
                 let by = self.between(head.place, place);
-                late = match head.is_backwards || by >= 0 {
+                late = match head.is_backwards || by >= 0 || head.jumps != lacks.jumps {
                     true => late.saturating_sub(1),
-                    false => by.unsigned_abs().min(ahead(onto) as usize - 1) + 1,
+                    false => by.unsigned_abs().min(ahead as usize - 1) + 1,
                 };
                 self.forgets(&mut state);
+                if !was_wanted {
+                    break;
+                }
             }
         }
+    }
+
+    /// Whether the picture at this place is still to be unpacked for a head, where what unpacks it has come so far.
+    fn is_wanted(&self, id: u64, lacks: &Lacks, place: usize, at: usize) -> bool {
+        let state = locked(&self.state);
+        let head = state.heads.iter().find(|head| head.id == id);
+        let Some(head) = head.filter(|head| head.jumps == lacks.jumps && !state.is_over) else {
+            return false;
+        };
+        if head.is_backwards {
+            return true;
+        }
+        // The film stands before that place now, and what it shows still lies ahead.
+        let here = self.plan.in_the_file(head.place);
+        let is_on_the_way = at <= here && here < self.plan.in_the_file(place);
+        let is_before = head.stands() && is_on_the_way && !state.is_there(head.place, lacks.onto);
+        self.between(head.place, place) >= -1 && !is_before
     }
 
     /// Drops the pictures that no one needs any more.
@@ -353,15 +425,16 @@ impl Shared {
         state.ready = ready.into_iter().filter(is_needed).collect();
     }
 
-    /// Waits until a picture is missing for a head: from which place on, and up to which one; none when it is over.
-    fn waits(&self, id: u64, late: usize) -> Option<(usize, usize, Onto)> {
+    /// Waits until a picture is missing for a head; none when it is over.
+    fn waits(&self, id: u64, late: usize) -> Option<Lacks> {
         let mut state = locked(&self.state);
         loop {
             if state.is_over {
                 return None;
             }
+            let idle = state.pace.keeps(IDLE);
             let head = state.heads.iter().find(|head| head.id == id)?;
-            if head.asked.is_some_and(|asked| asked.elapsed() > IDLE) {
+            if head.asked.is_some_and(|asked| asked.elapsed() > idle) {
                 state.heads.retain(|head| head.id != id);
                 self.forgets(&mut state);
                 return None;
@@ -369,13 +442,19 @@ impl Shared {
             let (place, onto) = (head.place, head.onto);
             // A film that waits for its cue takes less memory.
             let ahead = if head.asked.is_some() {
-                ahead(onto)
+                state.ahead(onto)
             } else {
                 LEAST as isize
             };
             let is_missing = |by: &isize| {
                 let there = self.beside(place, *by);
                 there.is_some_and(|place| !state.is_there(place, onto))
+            };
+            let lacks = |first: usize, last: usize| Lacks {
+                first,
+                last,
+                onto,
+                jumps: head.jumps,
             };
             if head.is_backwards {
                 // The one before it is unpacked from far before, and those between them on the way: so several at once.
@@ -385,14 +464,15 @@ impl Shared {
                 {
                     let last = self.beside(place, -first)?;
                     let count = missing.len().min(last + 1);
-                    return Some((last + 1 - count, last, onto));
+                    return Some(lacks(last + 1 - count, last));
                 }
             } else {
-                // The one that is asked for now comes too late.
-                let from = if is_missing(&0) { late as isize } else { 0 };
-                if let Some(by) = (from..=ahead).find(is_missing) {
+                // The one that is asked for now would come too late, but where the film stands, or nothing else is left.
+                let is_late = is_missing(&0) && !head.stands();
+                let from = if is_late { late as isize } else { 0 };
+                if let Some(by) = (from..=ahead).chain(0..from).find(is_missing) {
                     let place = self.beside(place, by)?;
-                    return Some((place, place, onto));
+                    return Some(lacks(place, place));
                 }
             }
             let waited = self.wakes.wait_timeout(state, IDLE);
@@ -400,46 +480,65 @@ impl Shared {
         }
     }
 
-    /// Goes on with the head that is nearest to this place, or with a new one, whose number it gives.
+    /// Goes on with the head that is nearest to this place. Where none is near, one goes there that the program does not
+    /// need any more, or a new one, whose number it gives.
     fn asks(&self, state: &mut State, place: usize, onto: Onto, now: Instant) -> Option<u64> {
-        let is_held = |head: &Head| head.asked.is_none_or(|asked| now - asked <= HELD);
-        state.heads.retain(is_held);
+        state.pace.asks(now);
         let far = |head: &Head| self.between(head.place, place).unsigned_abs();
         let near = state.heads.iter_mut().filter(|head| head.onto == onto);
         let near = near.filter(|head| far(head) <= 2 * MOST);
         if let Some(head) = near.min_by_key(|head| far(head)) {
-            match self.between(head.place, place) {
-                0 => {}
-                by => head.is_backwards = by < 0,
+            let by = self.between(head.place, place);
+            if by != 0 {
+                (head.is_backwards, head.since) = (by < 0, now);
             }
             (head.place, head.asked) = (place, Some(now));
             return None;
         }
-        if state.heads.len() == HEADS {
-            let oldest = (0..HEADS).min_by_key(|&k| state.heads[k].asked)?;
-            state.heads.remove(oldest);
-        }
-        state.count += 1;
-        state.heads.push(Head {
-            id: state.count,
+        let held = state.pace.keeps(HELD);
+        let is_full = state.heads.len() == HEADS;
+        let is_free = |head: &Head| {
+            let asked = head.asked.map(|asked| now.duration_since(asked));
+            is_full || asked.is_none_or(|asked| asked > held)
+        };
+        let new = Head {
+            id: state.count + 1,
+            jumps: 0,
             place,
             onto,
             is_backwards: false,
+            since: now,
             asked: Some(now),
-        });
+        };
+        let oldest = state.heads.iter_mut().min_by_key(|head| head.asked);
+        if let Some(head) = oldest.filter(|head| is_free(head)) {
+            *head = Head {
+                id: head.id,
+                jumps: head.jumps + 1,
+                ..new
+            };
+            self.forgets(state);
+            return None;
+        }
+        state.count = new.id;
+        state.heads.push(new);
         Some(state.count)
     }
-}
 
-/// How many pictures are ready behind the one that stands.
-fn ahead(onto: Onto) -> isize {
-    let bytes = onto
-        .size
-        .iter()
-        .map(|&side| side as usize)
-        .product::<usize>()
-        * 8;
-    (READY / bytes.max(1)).clamp(LEAST, MOST) as isize
+    /// What the thread of a new head does.
+    fn begins(&self, id: u64) {
+        match File::open(&self.file) {
+            Ok(file) => self.works(id, self.how.begins(file, threads())),
+            Err(problem) => {
+                let mut state = locked(&self.state);
+                let head = state.heads.iter().position(|head| head.id == id);
+                if let Some(head) = head {
+                    let place = state.heads.remove(head).place;
+                    state.is_broken(place, self.plan.number(place), problem.to_string());
+                }
+            }
+        }
+    }
 }
 
 impl Inside for Film {
@@ -456,12 +555,7 @@ impl Inside for Film {
         shared.wakes.notify_all();
         if let Some(id) = new {
             let shared = Arc::clone(shared);
-            std::thread::spawn(move || {
-                if let Ok(file) = File::open(&shared.file) {
-                    let unpacks = shared.how.begins(file, threads());
-                    shared.works(id, unpacks);
-                }
-            });
+            std::thread::spawn(move || shared.begins(id));
         }
         shown.map(|shown| self.shared.plan.number(shown.0))
     }
@@ -493,5 +587,169 @@ impl Drop for Film {
     fn drop(&mut self) {
         locked(&self.shared.state).is_over = true;
         self.shared.wakes.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fugator::medium::Fit;
+
+    use super::*;
+    use crate::container::{Cut, Sample};
+
+    const ONTO: Onto = Onto {
+        size: [4, 2],
+        fit: Fit::Contain,
+    };
+    const COUNT: usize = 500;
+    /// Every so many pictures one stands for itself.
+    const WHOLE: usize = 250;
+    const TICK: Duration = Duration::from_micros(16_667);
+
+    /// Unpacks pictures slowly, as those of a large film, and counts how many do so at once.
+    struct Slow {
+        at: usize,
+        takes: Duration,
+        alive: Arc<Mutex<[usize; 2]>>,
+    }
+
+    struct Grey;
+
+    impl Picture for Grey {
+        fn size(&self) -> [u32; 2] {
+            [4, 2]
+        }
+
+        fn row(&self, _: u32, texels: &mut [[f32; 4]]) {
+            texels.fill([1.0; 4]);
+        }
+    }
+
+    impl Slow {
+        fn new(takes: Duration, alive: &Arc<Mutex<[usize; 2]>>) -> Slow {
+            let mut all = locked(alive);
+            all[0] += 1;
+            all[1] = all[1].max(all[0]);
+            Slow {
+                at: 0,
+                takes,
+                alive: Arc::clone(alive),
+            }
+        }
+    }
+
+    impl Drop for Slow {
+        fn drop(&mut self) {
+            locked(&self.alive)[0] -= 1;
+        }
+    }
+
+    impl Unpack for Slow {
+        fn unpack(&mut self, place: usize, is_wanted: &dyn Fn(usize) -> bool) -> Unpacked {
+            let whole = place / WHOLE * WHOLE;
+            if !(whole..=place).contains(&self.at) {
+                self.at = whole;
+            }
+            while self.at <= place {
+                if !is_wanted(self.at) {
+                    return Ok(None);
+                }
+                std::thread::sleep(self.takes);
+                self.at += 1;
+            }
+            Ok(Some(Box::new(Grey)))
+        }
+    }
+
+    /// A film of 20 seconds, each of whose pictures takes so long.
+    fn slow(takes: Duration) -> (Film, Arc<Mutex<[usize; 2]>>) {
+        let samples = (0..COUNT as i64).map(|k| Sample {
+            at: 0,
+            length: 0,
+            shown: k,
+            lasts: 1,
+            is_whole: (k as usize).is_multiple_of(WHOLE),
+        });
+        let track = Track {
+            packed: *b"none",
+            size: [4, 2],
+            described: Vec::new(),
+            scale: 25,
+            quarters: 0,
+            samples: samples.collect(),
+            cut: Cut::default(),
+        };
+        let order: Vec<u32> = (0..COUNT as u32).collect();
+        let alive = Arc::default();
+        let made = Arc::clone(&alive);
+        let shared = Shared {
+            // Any file that is there.
+            file: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+            how: How::Test(Box::new(move || Box::new(Slow::new(takes, &made)))),
+            plan: Plan::of(&track, &order).unwrap(),
+            quarters: 0,
+            loops: false,
+            state: Mutex::default(),
+            wakes: Condvar::new(),
+        };
+        let film = Film {
+            shared: Arc::new(shared),
+            sound: None,
+            silent: Mutex::default(),
+        };
+        (film, alive)
+    }
+
+    /// Asks in each tick for the picture that this says, and gives which one stood then.
+    fn asked(film: &Film, ticks: usize, of: impl Fn(usize) -> usize) -> Vec<Option<usize>> {
+        let ticks = (0..ticks).map(|tick| {
+            std::thread::sleep(TICK);
+            film.stands(of(tick), ONTO)
+        });
+        ticks.collect()
+    }
+
+    #[test]
+    fn a_film_stands_at_its_end_also_soon_after_a_jump() {
+        // The way there takes one second, and by then the program is past the end.
+        let (film, _) = slow(Duration::from_millis(4));
+        let stood = asked(&film, 150, |tick| (480 + tick * 25 / 60).min(COUNT - 1));
+        assert_eq!(stood.last(), Some(&Some(COUNT - 1)));
+    }
+
+    #[test]
+    fn a_film_that_is_stopped_soon_after_a_jump_shows_where() {
+        let (film, _) = slow(Duration::from_millis(4));
+        let stood = asked(&film, 150, |tick| 425 + (tick * 25 / 60).min(12));
+        assert_eq!(stood.last(), Some(&Some(437)));
+    }
+
+    #[test]
+    fn few_unpack_a_film_that_jumps_in_each_tick() {
+        let (film, alive) = slow(Duration::from_millis(1));
+        asked(&film, 60, |tick| tick * 197 % COUNT);
+        let stood = asked(&film, 60, |_| 300);
+        assert_eq!(stood.last(), Some(&Some(300)));
+        assert!(locked(&alive)[1] <= HEADS, "{:?}", locked(&alive));
+        // And none is left when no one has the film any more.
+        drop(film);
+        let begun = Instant::now();
+        while locked(&alive)[0] > 0 {
+            assert!(begun.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(TICK);
+        }
+    }
+
+    #[test]
+    fn slow_ticks_find_the_pictures_of_a_film_ready() {
+        let (film, _) = slow(Duration::from_millis(2));
+        let mut stood = Vec::new();
+        for tick in 0..8 {
+            stood.push(film.stands(tick * 8, ONTO));
+            // Longer than a place is held where no one asks.
+            std::thread::sleep(HELD + TICK);
+        }
+        let right: Vec<Option<usize>> = (0..8).map(|tick| Some(tick * 8)).collect();
+        assert_eq!(stood[2..], right[2..]);
     }
 }

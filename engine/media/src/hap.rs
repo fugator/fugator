@@ -9,7 +9,7 @@ use fugator::medium::Picture;
 
 use crate::colours::{EIGHT, srgb};
 use crate::container::{Sample, Track};
-use crate::film::Unpack;
+use crate::film::{Unpack, Unpacked};
 
 /// The most texels a picture has.
 const MOST: usize = 1 << 27;
@@ -56,7 +56,8 @@ impl Hap {
 }
 
 impl Unpack for Hap {
-    fn unpack(&mut self, place: usize) -> Result<Box<dyn Picture + Send>, String> {
+    fn unpack(&mut self, place: usize, _is_wanted: &dyn Fn(usize) -> bool) -> Unpacked {
+        // Each stands for itself, so there is no way to it.
         let sample = self.stream.samples[self.stream.order[place] as usize];
         let size = self.stream.size;
         // None is longer than its texels are.
@@ -69,7 +70,7 @@ impl Unpack for Hap {
         let read = read.and_then(|_| self.file.read_exact(&mut packed));
         read.map_err(|_| "the file breaks off".to_string())?;
         let texels = texels(&packed, size, self.threads)?;
-        Ok(Box::new(Texels { size, texels }))
+        Ok(Some(Box::new(Texels { size, texels })))
     }
 }
 

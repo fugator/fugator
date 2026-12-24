@@ -49,6 +49,8 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   --confirm          lets go what a new program has no place for; without it such a program waits
                      until the line ;; confirm comes in
 
+MEDIA
+
 It ends with 0, with 1 where the program has an error or the engine stops at it, and with 2 where it cannot
 do what it was called for.";
 
@@ -87,7 +89,12 @@ impl Engine {
     }
 
     fn usage(self) -> String {
-        USAGE.replace("fugator", self.name)
+        let media = self.media.map(|media| media().about());
+        let media = media.unwrap_or(
+            "Pictures, films and sounds (Image, Images, Video, Sound) are not read here, and no sound is played.",
+        );
+        let usage = USAGE.replace("fugator", self.name);
+        usage.replace("MEDIA", media)
     }
 
     /// Answers the client of MCP until it closes the input. Each program is computed in a process of its

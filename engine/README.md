@@ -746,13 +746,18 @@ plays what the program gives to an `AudioOut`. What the engine does with them is
 
 - `Image`, `Images`, `Video` and `Sound` are read before the first tick, those with `:preload :on-use` or `:on-cue`
   as soon as the program reads them (FILE-40), and again when they change, like a `File` above. A line of a script
-  such as `film (Video :size (ivec2 1920 1080) …)` stands for each in the recording (ZS-10): so `run` gives the same
-  values again without the files, with the numbers of the pictures but not their texels.
+  such as `film (Video :size (ivec2 1920 1080) …)` stands for each in the recording (ZS-10), so `run` knows without the
+  files how large and how long they are and which picture belongs to each time. It does not know the texels, nor that a
+  picture was not unpacked yet when a tick asked for it, so that the one before it stood or none (FILE-06, FILE-24):
+  there `run` gives another value than the evening did. No rule says whether that is an input of the tick (NR-237).
+- There is no window here, and `--pictures` writes only rasters of `Float`. A picture or a film in colours one sees
+  through a `generate` that takes a channel of it, as in `(let [c (sample a p.uv)] c.g)`.
 - A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
   FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order;
   no rule says that yet.
-- A picture on the CPU is slow where the program computes over its texels: one of 1920 to 1080 of them takes longer
-  than a tick.
+- A picture on the CPU is slow where it is a value of the program: `(texture bild)` alone takes some 0.3 s for each tick
+  of 1920 x 1080 texels, and what computes over all of them takes longer. A `sample` at one place takes no time to speak
+  of. A program that is too slow loses no tick but falls behind, and its sound goes back to where it is, again and again.
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
   each output for sound, at which device it plays and how.
 

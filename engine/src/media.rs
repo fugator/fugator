@@ -13,6 +13,9 @@ pub const SECOND: i128 = crate::island::SECOND;
 
 /// Reads such files and plays sound.
 pub trait Media: Debug + Send + Sync {
+    /// Which files it reads and what it does with sound, for the help of the command: lines of up to 100 characters.
+    fn about(&self) -> &'static str;
+
     /// Reads what stands there, or says why it cannot. What the first tick may show is unpacked then (FILE-40). Several
     /// threads read at once.
     fn opens(&self, of: &Opening<'_>) -> Result<Opened, String>;
@@ -92,8 +95,11 @@ pub struct Sounding {
     /// Whether that begins again at its end.
     pub loops: bool,
     pub does: Does,
-    /// Where in the file the tick finds it, in units of show time.
+    /// Where in the file the tick finds it, in units of show time, if it went on from tick to tick without fail.
     pub place: i128,
+    /// Which time the program names: a voice that sounds goes on where it is as long as that is near to this one, and
+    /// goes there otherwise (FILE-08, FILE-09).
+    pub time: i128,
     /// How loud it is from the begin of the tick to its end, in a straight line (FILE-23).
     pub factor: [f32; 2],
 }

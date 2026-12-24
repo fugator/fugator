@@ -91,6 +91,7 @@ impl Sounds {
                 loops: device.is_some_and(|device| devices[device].says(tree, ":loop", "true")),
                 does: run.does,
                 place: run.place,
+                time: run.time,
                 factor: run.factor,
             }
         };
