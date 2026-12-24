@@ -122,33 +122,33 @@ Hält ein `every-when` ein Bild, gehört alles, was es sich dazu merkt, etwa die
 
 Steht der flüchtige Zustand in einem Zweig, darf der Swap auch den löschen: Außer ihm fragt dort niemand, ob der Zweig lief ([[SWAP-34]]). Das gilt für eine Rückkopplung, ein `every-when`, ein `readback` und den Zustand eines Elements:
 
-```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[0.5;0.5] size=2x1
-(let [t (+ (prev t 0) 1)]
-  (if (< t 9)
+```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[0.75;0.75] size=2x1
+(let [t (+ (prev t 0.0) 1.0)]
+  (if (< t 9.0)
     (let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)] s)
     (fill (rel 1.0) 0.0)))
 ;; === swap 2
-(let [t (+ (prev t 0) 1)]
-  (fill (rel 1.0) (if (= t 3) 0.5 0.0)))
+(let [t (+ (prev t 0.0) 1.0)]
+  (fill (rel 1.0) (* 0.25 t)))
 ```
 
-```fuga clean value=2x1[1.0;1.0],2x1[1.0;1.0],2x1[0.5;0.5] size=2x1
-(let [t (+ (prev t 0) 1)]
-  (if (< t 9)
-    (every-when (= t 5) (fill (rel 1.0) 1.0))
+```fuga clean value=2x1[1.0;1.0],2x1[1.0;1.0],2x1[0.75;0.75] size=2x1
+(let [t (+ (prev t 0.0) 1.0)]
+  (if (< t 9.0)
+    (every-when (= t 5.0) (fill (rel 1.0) 1.0))
     (fill (rel 1.0) 0.0)))
 ;; === swap 2
-(let [t (+ (prev t 0) 1)]
-  (fill (rel 1.0) (if (= t 3) 0.5 0.0)))
+(let [t (+ (prev t 0.0) 1.0)]
+  (fill (rel 1.0) (* 0.25 t)))
 ```
 
-```fuga clean value=0.5,2.0,7.0 size=2x1
-(let [t (+ (prev t 0) 1)
+```fuga clean value=0.5,2.0,6.0 size=2x1
+(let [t (+ (prev t 0.0) 1.0)
       m (mean (fill (rel 1.0) 2.0) :else 0.0)]
-  (if (< t 9) (readback m 0.5) 0.0))
+  (if (< t 9.0) (readback m 0.5) 0.0))
 ;; === swap 2
-(let [t (+ (prev t 0) 1)]
-  (if (= t 3) 7.0 0.0))
+(let [t (+ (prev t 0.0) 1.0)]
+  (* 2.0 t))
 ```
 
 ```fuga clean value=gpu<1|1>,gpu<2|2>,gpu<0|1> size=2x1
@@ -161,13 +161,13 @@ Steht der flüchtige Zustand in einem Zweig, darf der Swap auch den löschen: Au
 Fragt ein `(entered?)` nach dem Zweig, ist sein Verlust einer, und Fassung A läuft weiter:
 
 ```fuga clean value=2x1[5.0;5.0],2x1[6.0;6.0],2x1[7.0;7.0] size=2x1
-(let [t (+ (prev t 0) 1)]
-  (if (< t 9)
+(let [t (+ (prev t 0.0) 1.0)]
+  (if (< t 9.0)
     (let [s (+ (prev s (fill (rel 1.0) 0.0)) (if (entered?) 5.0 1.0))] s)
     (fill (rel 1.0) 0.0)))
 ;; === swap 2
-(let [t (+ (prev t 0) 1)]
-  (fill (rel 1.0) (if (= t 3) 0.5 0.0)))
+(let [t (+ (prev t 0.0) 1.0)]
+  (fill (rel 1.0) (* 0.25 t)))
 ```
 
 ## Modell

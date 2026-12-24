@@ -64,6 +64,20 @@ Ebenso, wenn erst Fassung B zwei gleiche hat:
   [b c])
 ```
 
+Gezählt werden nur Zellen. `b` hat denselben Ausdruck wie `s`, aber kein `prev` liest es, und so bleibt das vorige Bild von `s` eindeutig:
+
+```fuga clean value=[2x1[1.0;1.0]|2x1[0.0;0.0]],[2x1[2.0;2.0]|2x1[1.0;1.0]],[2x1[3.0;3.0]|2x1[2.0;2.0]] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      s (fill (rel 1.0) t)
+      b (fill (rel 1.0) t)]
+  [b (prev s (fill (rel 1.0) 0.0))])
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)
+      vorher (fill (rel 1.0) t)
+      b (fill (rel 1.0) t)]
+  [b (prev vorher (fill (rel 1.0) 0.0))])
+```
+
 Gezählt wird in der ganzen Island, auch in den Körpern der aufgerufenen Operatoren. Eine Zelle, die ein Aufruf hält, darf deshalb auch dann bleiben, wenn der Operator jetzt anders gebraucht wird; hier steht das Nachbild danach nicht mehr in einem Operator:
 
 ```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[30.0;30.0] size=2x1
@@ -131,7 +145,19 @@ Läuft es danach, zählt für `tick-dt` in ihm die Zeit seit dem letzten Lauf in
   standbild)
 ```
 
-Es merkt sich auch weiter, welchen Eintritt es schon gesehen hat ([[ENTER-08]]). Im vierten Tick läuft es wieder, und `(entered?)` ist falsch, auf der obersten Ebene wie in einem Zweig, den der Swap wiederfindet:
+Bei einem `readback` geht mit, was noch unterwegs ist:
+
+```fuga clean value=0.0,0.0,1.0,2.0,3.0 size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      hell (readback (mean (fill (rel 1.0) t) :else 0.0) 0.0 :delay 2)]
+  hell)
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)
+      licht (readback (mean (fill (rel 1.0) t) :else 0.0) 0.0 :delay 2)]
+  licht)
+```
+
+Ein `every-when` merkt sich auch weiter, welchen Eintritt es schon gesehen hat ([[ENTER-08]]). Im vierten Tick läuft es wieder, und `(entered?)` ist falsch, auf der obersten Ebene wie in einem Zweig, den der Swap wiederfindet:
 
 ```fuga clean value=2x1[true;true],2x1[true;true],2x1[true;true],2x1[false;false] size=2x1
 (let [t (+ (prev t 0.0) 1.0)

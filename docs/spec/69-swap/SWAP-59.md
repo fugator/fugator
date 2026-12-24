@@ -108,27 +108,31 @@ Der Weg darf über Namen, Aufrufe und weitere Bilder führen. Hier geht `s` in d
 
 Ebenso über den Namen eines Elements, hier `b`, und über einen Namen aus einem Muster:
 
-```fuga finding=W-KOSTEN-01@2 value=[0.0],[0.0],[2.0],[4.0] size=2x1
+```fuga finding=W-KOSTEN-01@2 value=[0.0],[0.0],[2.0],[4.0],[6.0] size=2x1
 (for-each [b [(fill (rel 1.0) 2.0)]]
   (let [alt (prev b (fill (rel 1.0) 0.0))
         n (+ (prev n 0.0) (readback (mean alt :else 0.0) 0.0))]
     n))
 ;; === swap 3
-(for-each [b [(fill (rel 1.0) 2.0)]]
-  (let [n (+ (prev n 0.0) 1.0)]
+(for-each [b [(fill (rel 1.0) 5.0)]]
+  (let [n (+ (prev n 0.0) (readback (mean b :else 0.0) 0.0))]
     n))
 ```
 
 ```fuga clean value=0.0,1.0,3.0,6.0,10.0 size=2x1
 (defenum Quelle (Bild (Texture Float)) (Leer))
-(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+(let [mal 1.0
+      s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
       q (Bild s)
-      n (+ (prev n 0.0) (match q ((Bild b) (readback (mean b :else 0.0) 0.0)) ((Leer) 0.0)))]
+      hell (match q ((Bild b) (readback (mean b :else 0.0) 0.0)) ((Leer) 0.0))
+      n (+ (prev n 0.0) (* mal hell))]
   n)
 ;; === swap 3
 (defenum Quelle (Bild (Texture Float)) (Leer))
-(let [q (Bild (fill (rel 1.0) 5.0))
-      n (+ (prev n 0.0) (match q ((Bild b) (readback (mean b :else 0.0) 0.0)) ((Leer) 0.0)))]
+(let [mal 1.0
+      q (Bild (fill (rel 1.0) 5.0))
+      hell (match q ((Bild b) (readback (mean b :else 0.0) 0.0)) ((Leer) 0.0))
+      n (+ (prev n 0.0) (* mal hell))]
   n)
 ```
 
@@ -147,13 +151,13 @@ Ein Zweig mit solchem Zustand geht auch dann nur bestätigt verloren, wenn er no
 
 ```fuga clean value=2x1[3.0;3.0],2x1[3.0;3.0],2x1[3.0;3.0] size=2x1
 (defenum E (A) (B))
-(let [t (+ (prev t 0) 1)]
-  (if (> t 9)
-    (xfade (if (> t 12) (B) (A)) :time 0.04 ((A) (fill (rel 1.0) 0.0)) ((B) (fill (rel 1.0) 9.0)))
+(let [t (+ (prev t 0.0) 1.0)]
+  (if (> t 9.0)
+    (xfade (if (> t 12.0) (B) (A)) :time 0.04 ((A) (fill (rel 1.0) 0.0)) ((B) (fill (rel 1.0) 9.0)))
     (fill (rel 1.0) 3.0)))
 ;; === swap 2
-(let [t (+ (prev t 0) 1)]
-  (fill (rel 1.0) (if (= t 3) 0.5 0.0)))
+(let [t (+ (prev t 0.0) 1.0)]
+  (fill (rel 1.0) (* 0.25 t)))
 ```
 
 Zwei Aufrufe sind zwei Instanzen, und nur eine davon hat hier einen Weg in die Logik. Die andere verschwindet ohne Bestätigung:
