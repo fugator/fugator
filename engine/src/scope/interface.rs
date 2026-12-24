@@ -92,6 +92,15 @@ struct Method {
     variables: Range<usize>,
 }
 
+impl Method {
+    /// The types of its parameters and of what it gives, where the type parameter of its interface is this type.
+    fn for_a_type(&self, of: &Declared) -> (Vec<Declared>, Declared) {
+        let parameter = self.variables.start;
+        let types = self.types.iter().map(|k| k.with(parameter, of));
+        (types.collect(), self.result.with(parameter, of))
+    }
+}
+
 /// A type variable of a signature (TYPE-08).
 #[derive(Debug)]
 pub(crate) struct Variable {
@@ -488,6 +497,21 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.roles[method.node] = Role::Defop(index);
         }
         if let Some(interface) = interface {
+            // Two methods of one name are one that is defined twice (IFACE-10, DEFOP-11).
+            let methods = &self.out.interfaces[interface].methods;
+            let mut is_unlike = false;
+            for (number, method) in methods.iter().enumerate() {
+                let first = methods.iter().position(|of| of.called == method.called);
+                let Some(first) = first.filter(|&first| first < number) else {
+                    continue;
+                };
+                is_unlike |= method.for_a_type(&of) != methods[first].for_a_type(&of);
+                defined[number] = defined[first];
+            }
+            // Where they differ, the model takes the last one.
+            if is_unlike {
+                self.unstated_at(top, part::FAULT);
+            }
             if !is_whole || defined.contains(&None) {
                 self.of_a_type("E-TYP-16", line);
             }
@@ -520,16 +544,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 ..Defop::new(written.node, params, types, Declared::Untyped)
             };
         };
-        let parameter = wanted.variables.start;
-        let types = wanted.types.iter().map(|of| of.with(parameter, instance));
+        let (types, result) = wanted.for_a_type(instance);
         Defop {
             variables: wanted.variables.clone(),
-            ..Defop::new(
-                written.node,
-                params,
-                types.collect(),
-                wanted.result.with(parameter, instance),
-            )
+            ..Defop::new(written.node, params, types, result)
         }
     }
 
@@ -618,7 +636,16 @@ impl<'t, 'a> Walk<'t, 'a> {
                     matches!(held, Declared::Raster(_, texel)
                         if common == Common::Lerp && self.out.has(common, texel))
                 });
+                // Such a type is a type variable to the model, as in [`Self::derive`].
+                let is_small = |held: &&Declared| {
+                    matches!(held.innermost(), Declared::Named(of)
+                    if self.out.types[*of].begins_small())
+                };
+                let is_unsure = others.iter().any(is_small);
                 let (rasters, others) = (rasters.is_empty(), others.is_empty());
+                if is_unsure {
+                    self.unstated_at(top, part::FAULT);
+                }
                 if !rasters {
                     self.open_at(top, RASTERS_IN_FIELDS);
                 }
@@ -658,6 +685,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             _ => return Some(common),
         };
         let is_an_enum = self.out.types[of].is_an_enum();
+        if self.out.types[of].begins_small() && !(is_an_enum && common == Common::Eq) {
+            // To the model a type with a small letter first (`E-NAME-04`) is a type variable, which has it.
+            self.unstated_at(top, part::FAULT);
+        }
         if is_an_enum && common == Common::Eq || self.out.has(common, &Declared::Named(of)) {
             return Some(common);
         }

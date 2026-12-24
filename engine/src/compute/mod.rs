@@ -30,6 +30,7 @@
 //! - [`held`]: what a node gives while a kernel is built, [`outside`] what comes into one from
 //!   outside, and [`same`] what is the same for all its texels;
 //! - [`loops`]: the loops and lists of a kernel;
+//! - [`long`]: long loops outside a GPU body, as kernels;
 //! - [`trace`]: a kernel computed on the CPU, to compare a device with;
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks;
@@ -47,6 +48,7 @@
 //! need it later, such as a name read in both branches of an `if`, it goes through the three steps
 //! again for those alone, and its column takes them over.
 
+mod blocks;
 mod branch;
 mod cells;
 mod collections;
@@ -64,6 +66,7 @@ mod kernel;
 mod library;
 mod lifted;
 mod literal;
+mod long;
 mod loops;
 mod matching;
 mod medium;
@@ -85,7 +88,7 @@ mod swap;
 mod time;
 mod trace;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -104,7 +107,7 @@ use collections::{EXPRESSION, Loop, empty_lists};
 use effect::Act;
 use fade::Share;
 use function::Applied;
-use instances::{Frame, Lanes, TOP};
+use instances::{Frame, Frames, Lanes, TOP};
 use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
 
@@ -133,17 +136,18 @@ const LARGE_VALUES: &str = "larger values than the engine counts";
 #[derive(Clone)]
 struct Task {
     at: Key,
-    active: Vec<bool>,
+    active: Rc<[bool]>,
 }
 
 impl Task {
     /// These nodes of one instance, all under the same lanes.
     fn each(instance: usize, nodes: impl IntoIterator<Item = usize>, active: &[bool]) -> Vec<Task> {
         let nodes = nodes.into_iter();
+        let active: Rc<[bool]> = active.into();
         nodes
             .map(|node| Task {
                 at: (instance, node),
-                active: active.to_vec(),
+                active: Rc::clone(&active),
             })
             .collect()
     }
@@ -158,7 +162,7 @@ struct Walk<'t, 'a, 'r> {
     /// The tick of the island that computes: what goes in and out there.
     turn: &'t mut Turn<'r>,
     /// The instances it computes, by their numbers.
-    frames: BTreeMap<usize, Frame>,
+    frames: Frames,
     /// How many places the expressions of these instances have together.
     places: usize,
     /// How many parts of values it has made and compared.
@@ -207,6 +211,13 @@ struct Walk<'t, 'a, 'r> {
     elements: usize,
     /// How many steps the texels that a device computes make at most.
     on_the_device: u64,
+    /// How many more the CPU may make for those that it computes in blocks.
+    in_blocks: u64,
+    /// How many parts of the program the making of the next kernel may look at.
+    to_look_at: Cell<usize>,
+    /// The calls and the `generate` whose texels had no kernel in this tick, or none that was worth it, each
+    /// with how many texels it had.
+    without_a_kernel: BTreeMap<usize, u128>,
     /// How many texels its rasters have together, with those that are gone by now.
     texels: usize,
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
@@ -237,13 +248,15 @@ pub(crate) fn tick(
     cells: &mut Cells,
     turn: &mut Turn<'_>,
 ) -> Result<Given, &'static str> {
+    let mut frames = Frames::default();
+    frames.insert(TOP, Frame::top(tree.nodes().len()));
     let mut walk = Walk {
         tree,
         scoped,
         typed,
         cells,
         turn,
-        frames: BTreeMap::from([(TOP, Frame::top(tree.nodes().len()))]),
+        frames,
         places: 0,
         parts: 0,
         written: Vec::new(),
@@ -267,6 +280,9 @@ pub(crate) fn tick(
         steps: 0,
         elements: 0,
         on_the_device: 0,
+        in_blocks: blocks::MOST_STEPS,
+        to_look_at: Cell::new(usize::MAX),
+        without_a_kernel: BTreeMap::new(),
         texels: 0,
         aggregates: RefCell::default(),
         strangers: RefCell::default(),
@@ -279,6 +295,7 @@ pub(crate) fn tick(
         // Lists that share their elements are written out apart. The texels of a raster are counted
         // as such.
         let value = walk.computed((TOP, last));
+        value.data.bring_in(&[true])?;
         let size = match value.data {
             Data::Raster(_) => 1,
             _ => value.size(0),
@@ -318,7 +335,10 @@ impl<'t> Walk<'t, '_, '_> {
         let mut todo = Task::each(TOP, roots.iter().rev().copied(), &[true]);
         while let Some(task) = todo.last() {
             let at = task.at;
-            let active = self.missing(at, &task.active);
+            let active: Rc<[bool]> = match self.column(at) {
+                None => Rc::clone(&task.active),
+                Some(_) => self.missing(at, &task.active).into(),
+            };
             if !active.contains(&true) {
                 todo.pop();
                 continue;
@@ -326,18 +346,34 @@ impl<'t> Walk<'t, '_, '_> {
             self.begin(at, &active)?;
             let needs = self.needs(at, &active).into_iter();
             let mut needs: Vec<Task> = needs.map(|task| self.of_the_owner(task)).collect();
-            needs.retain(|task| self.missing(task.at, &task.active).contains(&true));
+            needs.retain(|task| task.active.contains(&true) && !self.has(task.at, &task.active));
             if !needs.is_empty() {
                 todo.extend(needs.into_iter().rev());
                 continue;
             }
             self.more_steps(EXPRESSION + active.len() + self.outward(at, active.len()))?;
+            if let Some(column) = self.of_another(at, &active) {
+                // It counts like one of its own: where lanes come to it later, it becomes one.
+                self.weigh(at, &column)?;
+                let (instance, id) = at;
+                if let Role::Body { bound, .. } = &self.scoped.roles[id] {
+                    self.write_bound(instance, bound);
+                }
+                let frame = self.frames.get_mut(&instance).expect("it computes");
+                frame.share(id, column);
+                todo.pop();
+                continue;
+            }
             let compared = self.compared(at);
             self.more_steps(compared.saturating_mul(active.len()))?;
             self.parts += compared;
-            let column = Column {
-                active: active.clone(),
-                ..self.compute(at, active)?
+            let column = self.compute(at, active.to_vec())?;
+            let column = match column.active[..] == active[..] {
+                true => column,
+                false => Column {
+                    active: active.to_vec(),
+                    ..column
+                },
             };
             let column = self.in_its_format(at, column)?;
             // What it has copied.
@@ -352,6 +388,42 @@ impl<'t> Walk<'t, '_, '_> {
             todo.pop();
         }
         Ok(())
+    }
+
+    /// The column of another node that is that of this one as it is: that of what a name stands for, or
+    /// of the last expression of a body or of an operator that is called.
+    fn of_another(&self, at: Key, active: &[bool]) -> Option<Rc<Column>> {
+        let (instance, id) = at;
+        if self.frames[&instance].column(id).is_some() {
+            return None;
+        }
+        let (owner, node) = match &self.scoped.roles[id] {
+            Role::Name(used) => {
+                let Item::Leaf(text) = self.tree.nodes()[id].item else {
+                    return None;
+                };
+                if crate::leaf::kind(text) == crate::leaf::Kind::FieldPath {
+                    return None;
+                }
+                let expression = self.expression(*used);
+                match self.owner(instance, expression) {
+                    (owner, None) => (owner, expression),
+                    _ => return None,
+                }
+            }
+            Role::Body { body, .. } => (instance, *body.last()?),
+            Role::Call { .. } if !self.generated.contains_key(&at) => {
+                let result = self.result_of(self.called[&at]);
+                // What a GPU body gives has the format of its colours only outside of that (RASTER-50).
+                if self.is_on_the_gpu(result) && !self.is_on_the_gpu(at) {
+                    return None;
+                }
+                result
+            }
+            _ => return None,
+        };
+        let column = self.frames[&owner].shared(node)?;
+        (column.active == active).then(|| Rc::clone(column))
     }
 
     /// Counts the parts of the values that this node has made, or gives the reason to stop at too
@@ -404,7 +476,7 @@ impl<'t> Walk<'t, '_, '_> {
     /// makes its instance. In each lane once in the tick.
     fn begin(&mut self, at: Key, active: &[bool]) -> Result<(), &'static str> {
         match self.loops.get(&at) {
-            None => {}
+            None | Some(Loop::Long(_)) => {}
             Some(Loop::Each(_)) => return self.advance_each(at, active),
             Some(_) => return self.advance(at),
         }
@@ -626,7 +698,7 @@ impl<'t> Walk<'t, '_, '_> {
                 }
             }
             Role::Pool { kind, .. } => self.compute_pool(at, *kind, active),
-            Role::ForEach { .. } => self.compute_each(at, active),
+            Role::ForEach { .. } => self.compute_each(at, active)?,
             Role::Rel(k) => self.compute_size(instance, &[*k], active)?,
             Role::Sides(sides) => self.compute_size(instance, sides, active)?,
             Role::SizeOf(raster) => self.compute_size_of((instance, *raster), active),
@@ -728,10 +800,10 @@ impl<'t> Walk<'t, '_, '_> {
             None => task.active,
             Some(lanes) => {
                 let mut there = vec![false; self.frames[&owner].lanes()];
-                for (&lane, _) in lanes.iter().zip(&task.active).filter(|&(_, &a)| a) {
+                for (&lane, _) in lanes.iter().zip(&task.active[..]).filter(|&(_, &a)| a) {
                     there[lane] = true;
                 }
-                there
+                there.into()
             }
         };
         Task {
@@ -771,7 +843,8 @@ impl<'t> Walk<'t, '_, '_> {
 
 /// Whether every lane that is on here is on there, too.
 fn within(these: &[bool], those: &[bool]) -> bool {
-    these.iter().zip(those).all(|(&a, &b)| b || !a)
+    // Mostly they are the same, which is seen many lanes at a time.
+    these == those || these.iter().zip(those).all(|(&a, &b)| b || !a)
 }
 
 /// The lanes that are on in both.

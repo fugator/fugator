@@ -10,7 +10,7 @@
 //! The findings of such a program hold: an error in it is still an error.
 
 use super::device::is_an_output;
-use super::{Context, Given, Role, Step, Walk};
+use super::{Context, Given, Role, Step, Walk, declared_name};
 use crate::collection::Operation;
 use crate::effect::{BUILT_IN, Goal, SIGNATURES, TARGETS, head_of};
 use crate::part::FAULT;
@@ -190,12 +190,17 @@ impl Walk<'_, '_> {
         // Under `:init` in the head of an island it acts where nothing may (PORT-22), for no island.
         let is_in_a_head = self.out.is_in_a_head(node);
         let island = self.out.outside.island_at(top).filter(|_| !is_in_a_head);
-        if BUILT_IN.contains(&name) {
+        let takes_none = self.takes_no_message(name);
+        if BUILT_IN.contains(&name) && !takes_none {
             self.open_at(node, TARGETS);
             return Goal::None;
         }
         // The own output, also where a declaration has its name (PORT-36).
         if let Some(output) = island.and_then(|island| self.out.outside.own(island, name)) {
+            if BUILT_IN.contains(&name) {
+                // Under the name of an island that is built in the model takes the declaration first.
+                self.unstated_at(node, FAULT);
+            }
             return Goal::Own(output);
         }
         let is_in_an_operator = island.is_none() && head_of(self.tree, top) == Some("defop");
@@ -234,6 +239,23 @@ impl Walk<'_, '_> {
             Some(output) if island.is_none() && !is_in_an_operator => Goal::Main(output),
             _ => Goal::None,
         }
+    }
+
+    /// Whether each declaration of this name is a Control or a Trigger, which take no message (PORT-33). What the
+    /// engine does not know of one, nobody knows.
+    fn takes_no_message(&self, name: &str) -> bool {
+        let controls = &self.out.outside.sources.controls;
+        let is_one = |top: usize, head: &str| match head {
+            "Control" => controls.iter().any(|of| of.node == top && of.known),
+            "Trigger" => self.tree.children(top).len() == 2,
+            _ => false,
+        };
+        let of_the_name = self.tree.tops().iter().filter_map(|&top| {
+            let (head, of) = declared_name(self.tree, top)?;
+            (of == name).then(|| is_one(top, head))
+        });
+        let mut of_the_name = of_the_name.peekable();
+        of_the_name.peek().is_some() && of_the_name.all(|is_one| is_one)
     }
 
     /// What only the whole program shows: an effect or a `when` where no effect may stand (EFFECT-21),

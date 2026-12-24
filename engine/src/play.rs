@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
-use crate::kernel::Device;
+use crate::kernel::{By, Device};
 use crate::message::{self, Heard};
 use crate::osc::Message;
 use crate::session::{Judged, Version};
@@ -221,7 +221,7 @@ pub fn play(
         Judged::Lines(lines.collect())
     };
     host.begins(&findings);
-    let ended = session::play(version, device, host, &mut load, &mut takes);
+    let ended = session::play(version, By::of(device), host, &mut load, &mut takes);
     match ended {
         Ok(()) => Outcome::Values {
             findings,

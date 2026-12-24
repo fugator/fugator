@@ -10,13 +10,63 @@ use crate::module;
 use crate::part;
 use crate::read::Tree;
 
+/// What stands in an `xfade` that is written as one.
+pub(super) struct Fading<'t> {
+    pub(super) value: usize,
+    pub(super) time: Option<usize>,
+    resets: bool,
+    pub(super) branches: &'t [usize],
+}
+
+/// The branches of a `match` that is written as `(match wert (muster ausdruck) …)` (MATCH-09).
+pub(super) fn branches_of_a_match<'t>(tree: &'t Tree<'_>, node: usize) -> Option<&'t [usize]> {
+    let branches = tree.children(node).get(2..)?;
+    are_branches(tree, branches).then_some(branches)
+}
+
+/// Whether these are branches, each a pattern and an expression, and at least one.
+fn are_branches(tree: &Tree<'_>, branches: &[usize]) -> bool {
+    let is_a_pair = |&k: &usize| tree.part_of(k).is_some_and(|pair| pair.len() == 2);
+    !branches.is_empty() && branches.iter().all(is_a_pair)
+}
+
+/// What stands in an `xfade` that is written as
+/// `(xfade gewichte :time t :inactive :freeze (muster ausdruck) …)` (FADE-22, FADE-23).
+pub(super) fn fading_of<'t>(tree: &'t Tree<'_>, node: usize) -> Option<Fading<'t>> {
+    let children = tree.children(node);
+    let mut branches = children.get(2..)?;
+    let (mut time, mut inactive) = (None, None);
+    while let Some((&first, others)) = branches.split_first() {
+        let option = match tree.leaf(first) {
+            Some(":time") => &mut time,
+            Some(":inactive") => &mut inactive,
+            _ => break,
+        };
+        let (&given, rest) = others.split_first()?;
+        if option.replace(given).is_some() {
+            return None;
+        }
+        branches = rest;
+    }
+    let resets = match inactive.map(|k| tree.leaf(k)) {
+        None | Some(Some(":freeze")) => false,
+        Some(Some(":reset")) => true,
+        Some(_) => return None,
+    };
+    are_branches(tree, branches).then_some(Fading {
+        value: children[1],
+        time,
+        resets,
+        branches,
+    })
+}
+
 impl<'t, 'a> Walk<'t, 'a> {
     /// `(match wert (muster ausdruck) …)` (MATCH-09).
     pub(super) fn match_form(&mut self, node: usize, children: &[usize], context: Context) {
-        let branches = children.get(2..).unwrap_or(&[]);
-        if !self.are_branches(branches) {
+        let Some(branches) = branches_of_a_match(self.tree, node) else {
             return self.broken(node, "E-FORM-03", &[], context);
-        }
+        };
         let value = children[1];
         self.out.roles[node] = Role::Match {
             value,
@@ -29,39 +79,21 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.steps.push(Step::Enter(value, context));
     }
 
-    /// Whether these are branches, each a pattern and an expression, and at least one.
-    fn are_branches(&self, branches: &[usize]) -> bool {
-        let is_a_pair = |&k: &usize| self.part_of(k).is_some_and(|pair| pair.len() == 2);
-        !branches.is_empty() && branches.iter().all(is_a_pair)
-    }
-
     /// `(xfade gewichte :time t :inactive :freeze (muster ausdruck) …)` (FADE-22, FADE-23).
-    pub(super) fn fade_form(&mut self, node: usize, children: &[usize], context: Context) {
-        let mut branches = children.get(2..).unwrap_or(&[]);
-        let (mut time, mut inactive) = (None, None);
-        let mut whole = true;
-        while let Some((&first, others)) = branches.split_first() {
-            let option = match self.leaf(first) {
-                Some(":time") => &mut time,
-                Some(":inactive") => &mut inactive,
-                _ => break,
-            };
-            let &[given, ref rest @ ..] = others else {
-                break;
-            };
-            whole &= option.replace(given).is_none();
-            branches = rest;
-        }
-        let inactive = inactive.map(|k| self.leaf(k));
-        whole &= matches!(inactive, None | Some(Some(":freeze" | ":reset")));
-        if !whole || !self.are_branches(branches) {
+    pub(super) fn fade_form(&mut self, node: usize, context: Context) {
+        let Some(fading) = fading_of(self.tree, node) else {
             return self.broken(node, "E-FORM-03", &[], context);
-        }
-        let value = children[1];
+        };
+        let Fading {
+            value,
+            time,
+            resets,
+            branches,
+        } = fading;
         self.out.roles[node] = Role::Fade {
             value,
             time,
-            resets: inactive == Some(Some(":reset")),
+            resets,
             branches: branches.to_vec(),
         };
         self.site(node, context);

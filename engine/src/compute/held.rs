@@ -173,16 +173,19 @@ impl Held {
         matches!(&self.what, What::List(list) if list.has_gaps)
     }
 
-    /// Whether some part of it has no step, such as a raster.
-    pub(super) fn has_no_step(&self) -> bool {
-        match &self.what {
-            What::Record(of) => of.fields.iter().any(Held::has_no_step),
-            What::Case(of) => {
-                let mut parts = of.payloads.iter().flat_map(|(_, payload)| payload);
-                parts.any(Held::has_no_step)
+    /// Whether a column can be made of what a kernel gives for it ([`Walk::data_of`]): not where it chooses
+    /// one of several rasters, or of several values that no kernel computes with, as a loop can.
+    pub(super) fn can_be_given(&self) -> bool {
+        let mut todo = vec![self];
+        while let Some(held) = todo.pop() {
+            match &held.what {
+                What::Value | What::Keyword | What::Same(_) => {}
+                What::Record(of) => todo.extend(&of.fields),
+                What::Case(of) => todo.extend(of.payloads.iter().flat_map(|(_, payload)| payload)),
+                _ => return false,
             }
-            _ => self.step.is_none(),
         }
+        true
     }
 
     /// Whether two rasters, or two values that no kernel computes with, are the same one.
@@ -235,6 +238,26 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
         }
         Ok(Some(leaves))
+    }
+
+    /// The same value as a raster holds it: each channel of a colour, also of one in a record, in binary16
+    /// (RASTER-50).
+    pub(super) fn in_format(&mut self, held: &Held) -> Result<Held, &'static str> {
+        let What::Record(of) = &held.what else {
+            return Ok(held.clone());
+        };
+        self.more_parts(of.fields.len())?;
+        let is_a_colour = of.names == Vector::COLOR.names();
+        let fields = of.fields.iter().map(|field| match is_a_colour {
+            true => {
+                let channel = self.number(field)?;
+                self.value(Step::Half(channel))
+            }
+            false => self.in_format(field),
+        });
+        let fields = fields.collect::<Result<_, _>>()?;
+        let rounded = self.record(Rc::clone(&of.names), fields)?;
+        self.with(rounded, held.step)
     }
 
     /// The same leaves, but what stands in the payload of a case counts only where the value has that
@@ -879,6 +902,45 @@ impl<'t> Builder<'_, 't, '_, '_> {
             None => self.push(Step::Literal(Scalar::Bool(true))),
         }
     }
+
+    /// What stands for a value that is not there yet, where whoever needs that needs this mark. On the CPU each
+    /// of its parts takes it: of what hangs on one of them a texel can say nothing before
+    /// ([`Kernel::trace_with`](crate::kernel::Kernel::trace_with)).
+    pub(super) fn with_its_mark(&mut self, held: &Held, mark: usize) -> Result<Held, &'static str> {
+        if self.for_a_device {
+            return self.with(held.clone(), [mark]);
+        }
+        self.more_parts(1)?;
+        let all = |builder: &mut Self, parts: &[Held]| {
+            let parts = parts.iter().map(|part| builder.with_its_mark(part, mark));
+            parts.collect::<Result<Vec<_>, _>>()
+        };
+        let what = match &held.what {
+            What::Record(of) => What::Record(Rc::new(Record {
+                names: Rc::clone(&of.names),
+                fields: all(self, &of.fields)?,
+                extent: of.extent,
+            })),
+            What::Case(of) => {
+                let mut payloads = Vec::new();
+                for (case, payload) in &of.payloads {
+                    payloads.push((*case, all(self, payload)?));
+                }
+                What::Case(Rc::new(Case {
+                    names: Rc::clone(&of.names),
+                    case: self.push(Step::With(of.case, vec![mark]))?,
+                    payloads,
+                    extent: of.extent,
+                }))
+            }
+            What::Raster(image) => What::Raster(self.late_image(*image, mark)),
+            What::List(list) => What::List(Rc::new(self.late(list, mark)?)),
+            // It is never one of several, and of what is left no kernel reads a part.
+            what => what.clone(),
+        };
+        let step = held.step;
+        self.with(Held { what, step }, [mark])
+    }
 }
 
 impl Walk<'_, '_, '_> {
@@ -890,13 +952,9 @@ impl Walk<'_, '_, '_> {
         texels: &mut dyn Iterator<Item = Rc<Data>>,
         lanes: usize,
     ) -> Data {
-        let ints = |texels: Option<Rc<Data>>| -> Vec<usize> {
-            let Some(Data::Int(of)) = texels.as_deref() else {
-                unreachable!("the number of a case or of a keyword is an Int")
-            };
-            let of = of.iter().map(|&n| usize::try_from(n));
-            of.map(|n| n.expect("no case has a number below 0"))
-                .collect()
+        let numbers = |texels: Option<Rc<Data>>| {
+            let texels = texels.expect("the kernel gives it");
+            texels.numbers_of_cases()
         };
         match &held.what {
             What::Value => {
@@ -904,7 +962,7 @@ impl Walk<'_, '_, '_> {
                 Rc::try_unwrap(texels).unwrap_or_else(|texels| Data::clone(&texels))
             }
             What::Keyword => {
-                let words = ints(texels.next()).into_iter();
+                let words = numbers(texels.next()).into_iter();
                 let words = words.map(|node| match node.checked_sub(self.tree.nodes().len()) {
                     Some(stranger) => Rc::clone(&self.strangers.borrow()[stranger]),
                     None => self.tree.leaf(node).expect("a keyword is a leaf").into(),
@@ -917,7 +975,12 @@ impl Walk<'_, '_, '_> {
                 Data::record(&of.names, fields.collect(), lanes)
             }
             What::Case(of) => {
-                let cases = ints(texels.next());
+                let cases = texels.next().expect("the kernel gives it");
+                if let Data::Away(cases) = &*cases {
+                    // Those of a texel have no payload (RASTER-90).
+                    return Data::Away(Rc::new(cases.of_an_enum(&of.names)));
+                }
+                let cases = cases.numbers_of_cases();
                 let payloads = of.payloads.iter().map(|(case, payload)| {
                     let parts = payload.iter();
                     let parts = parts.map(|part| self.data_of(part, texels, lanes));

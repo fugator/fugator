@@ -26,8 +26,8 @@ use crate::leaf::{self, Initial, Kind};
 use crate::op::Op;
 use crate::part;
 use crate::read::{self, Item, Tree};
-use crate::scope::{CORE_FORMS, LETTERS, TOP_LEVEL_FORMS};
-use crate::{Finding, Value};
+use crate::scope::{CORE_FORMS, KERN_FORMS, LETTERS, TOP_LEVEL_FORMS};
+use crate::{Finding, Texels, Value};
 
 /// The reason to stop at a program of several modules with a device or an output for a picture: which of them
 /// sees its name (MOD-13, MOD-14) the engine does not know yet.
@@ -184,6 +184,10 @@ pub(crate) fn as_written(value: &mut Value) {
                 }
             }
             Value::Pool { places, .. } => todo.extend(places.iter_mut().flatten()),
+            Value::Raster { texels, .. } => match texels {
+                Texels::Others(values) => todo.extend(values),
+                Texels::Int(_) | Texels::Float(_) | Texels::Bool(_) => {}
+            },
             Value::Int(_)
             | Value::Float(_)
             | Value::Bool(_)
@@ -196,8 +200,7 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Vector(_)
             | Value::Size(_)
             | Value::ToWrite { .. }
-            | Value::Medium(_)
-            | Value::Raster { .. } => {}
+            | Value::Medium(_) => {}
         }
     }
 }
@@ -426,18 +429,26 @@ impl Modules {
 pub(crate) struct Written {
     /// The forms on the top level of the program, and behind them the values of a script.
     tops: Vec<usize>,
-    /// The words that are written otherwise than in the text.
-    words: HashMap<usize, String>,
-    unseen: HashMap<usize, Unseen>,
+    words: Words,
     pub(crate) modules: Modules,
+}
+
+/// What the words of a tree mean in the program.
+#[derive(Default)]
+struct Words {
+    /// Those that are written otherwise than in the text.
+    written: HashMap<usize, String>,
+    unseen: HashMap<usize, Unseen>,
+    /// Somewhere the model takes a word for something else, against the rules.
+    has_a_fault: bool,
 }
 
 impl Written {
     /// The tree of the program.
     pub(crate) fn tree<'b, 'a: 'b>(&'b self, tree: &Tree<'a>) -> Tree<'b> {
         tree.of_these(&self.tops, |node| {
-            let word = self.words.get(&node).map(String::as_str);
-            (word, self.unseen.get(&node).copied())
+            let word = self.words.written.get(&node).map(String::as_str);
+            (word, self.words.unseen.get(&node).copied())
         })
     }
 }
@@ -498,8 +509,7 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
     let many = program.len() > 1;
     let mut out = Written {
         tops: Vec::new(),
-        words: HashMap::new(),
-        unseen: HashMap::new(),
+        words: Words::default(),
         modules: Modules::default(),
     };
     // The islands and declarations of the program.
@@ -509,12 +519,14 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
         .map(|of| of.name)
         .collect();
     let mut dropped = Vec::new();
-    for (number, &m) in program.iter().enumerate() {
-        let sight = view.sight(m, &program, many);
+    let sights: Vec<Sight<'_>> = (program.iter())
+        .map(|m| view.sight(m, &program, many))
+        .collect();
+    for (number, (&m, sight)) in program.iter().zip(&sights).enumerate() {
         let within = Within {
             view: &view,
             module: m,
-            sight: &sight,
+            sight,
             program: &program,
             many,
         };
@@ -526,7 +538,7 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
             }
             out.tops.push(form);
             out.modules.of.push(number);
-            within.write(form, &unique, &mut out);
+            within.write(form, &unique, &mut out.words);
         }
         out.modules.modules.push(Known {
             number: m.index,
@@ -536,14 +548,94 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
         if number == 0 {
             behind
                 .iter()
-                .for_each(|&form| within.write(form, &HashSet::new(), &mut out));
+                .for_each(|&form| within.write(form, &HashSet::new(), &mut out.words));
         }
     }
     out.tops.extend(behind);
+    let has_a_word = |of: &dyn Fn(&str) -> bool| {
+        let mut leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
+        leaves.any(of)
+    };
+    // Else each word is itself.
+    let are_told = many || !out.words.written.is_empty() || has_a_word(&is_prefixed);
+    if are_told && has_a_word(&|word| word == "|>") {
+        out.words = in_calls(tree, &out, &program, &sights, &unique);
+    }
+    if out.words.has_a_fault {
+        out.modules.unstated = Some(part::FAULT);
+    }
     let (findings, unstated) = view.findings(&program, &out.modules, &dropped);
     out.modules.findings = findings;
     out.modules.unstated = out.modules.unstated.or(unstated);
     Ok(out)
+}
+
+/// What the words mean in the calls that the chains write out. By DEFOP-31 a chain says the same, but the model
+/// reads the words before it writes the chains out: so it takes the `h` of `(|> h (control))` for a value and that
+/// of `(|> 1 (Save h))` for the name of a declaration. Where a word means something else there than in the calls,
+/// it stands against the rule.
+fn in_calls(
+    tree: &Tree<'_>,
+    read: &Written,
+    program: &[&Module<'_>],
+    sights: &[Sight<'_>],
+    unique: &HashSet<&str>,
+) -> Words {
+    let calls = read.tree(tree);
+    let calls = calls.pipes_written_out(&KERN_FORMS, &CORE_FORMS);
+    let calls = calls.in_the_text();
+    let mut said = Words::default();
+    let none = HashSet::new();
+    for (place, &top) in calls.tops().iter().enumerate() {
+        // A value of a script belongs to the root.
+        let number = read.modules.of.get(place).copied();
+        let within = Within {
+            view: &View { tree: &calls },
+            module: program[number.unwrap_or(0)],
+            sight: &sights[number.unwrap_or(0)],
+            program,
+            many: program.len() > 1,
+        };
+        let unique = number.map_or(&none, |_| unique);
+        within.write(top, unique, &mut said);
+    }
+    let mut out = Words {
+        has_a_fault: read.words.has_a_fault || said.has_a_fault,
+        ..Words::default()
+    };
+    for (node, of) in calls.nodes().iter().enumerate() {
+        let Item::Leaf(text) = of.item else {
+            continue;
+        };
+        let nodes = tree.nodes();
+        let there = nodes.partition_point(|there| there.range().start < of.range().start);
+        let (word, mark) = (said.written.remove(&node), said.unseen.get(&node).copied());
+        let in_the_text = (
+            read.words.written.get(&there),
+            read.words.unseen.get(&there),
+        );
+        // What no declaration has is none in either way, only of a `Save` nobody knows it; and only a word that begins
+        // with a capital letter does the model miss there as a value.
+        let is_none = || {
+            let is_missed = in_the_text.1.is_some_and(|mark| {
+                mark.unique || mark.prefixed || !text.starts_with(char::is_lowercase)
+            });
+            let form = calls.parent(node).and_then(|form| calls.call_of(form));
+            let is_asked = |call: &[usize]| {
+                let head = calls.leaf(call[0]).filter(|&head| head != "Save");
+                head.is_some_and(is_asking) && call.get(1) == Some(&node)
+            };
+            (&word, mark) == (&None, None)
+                && !is_missed
+                && !is_prefixed(text)
+                && !unique.contains(without_fields(text))
+                && form.is_some_and(is_asked)
+        };
+        out.has_a_fault |= in_the_text != (word.as_ref(), mark.as_ref()) && !is_none();
+        out.written.extend(word.map(|word| (there, word)));
+        out.unseen.extend(mark.map(|mark| (there, mark)));
+    }
+    out
 }
 
 /// The root and every module that `use` reaches from it, each once, in the order of the block
@@ -624,8 +716,8 @@ impl<'t, 'a> View<'t, 'a> {
         }
         let uses = of("use").map(|node| self.used(node)).collect();
         let mut carried: Vec<_> = forms.iter().flat_map(|&form| self.carried(form)).collect();
-        // Of a definition and a declaration of one name (MOD-15) a word means the definition.
-        carried.sort_by_key(|of| of.sort == Sort::Declaration);
+        // Of a definition and an island or a declaration of one name (MOD-15) a word means the definition.
+        carried.sort_by_key(|of| of.sort.is_unique());
         let children = head.and_then(|head| self.tree.call_of(head)).unwrap_or(&[]);
         let private = self.options(children, 2).into_iter().flatten();
         let private = private
@@ -1211,7 +1303,7 @@ struct Place<'a> {
 impl<'a> Within<'_, '_, 'a> {
     /// Notes the words of a form that are called otherwise in the program, and those that mean what
     /// the module does not see. The program has these islands and declarations.
-    fn write(&self, form: usize, unique: &HashSet<&str>, out: &mut Written) {
+    fn write(&self, form: usize, unique: &HashSet<&str>, out: &mut Words) {
         let tree = self.view.tree;
         let mut todo = vec![Place {
             node: form,
@@ -1224,7 +1316,7 @@ impl<'a> Within<'_, '_, 'a> {
             let entries = self.view.entries(tree.children(form)).into_iter();
             let mut heads = entries.filter_map(|entry| tree.head(entry));
             if heads.any(|head| self.meaning(without_fields(head)) != (head.into(), None)) {
-                out.modules.unstated = Some(part::FAULT);
+                out.has_a_fault = true;
             }
         }
         // What names no definition of a module.
@@ -1240,7 +1332,19 @@ impl<'a> Within<'_, '_, 'a> {
                 }
                 Item::Seq { children, .. } => children,
             };
-            let head = tree.head(node).filter(|_| tree.call_of(node).is_some());
+            let mut head = tree.head(node).filter(|_| tree.call_of(node).is_some());
+            let around = tree.parent(node).and_then(|form| tree.head(form));
+            let is_no_call = tree.is_a_branch(node) || around == Some("definterface");
+            if let Some(name) = head.filter(|_| is_no_call) {
+                // The model takes it for a call with the pattern or the name of the method as its head.
+                let is_kept_there = !self.is_taken(name, place.bound.as_deref());
+                let stays_there = matches!(name, "module" | "use");
+                let mut kept = self.view.kept(children).into_iter();
+                out.has_a_fault |= !stays
+                    && (is_kept_there && kept.any(|of| self.is_told(of))
+                        || stays_there && self.is_told(node));
+                head = None;
+            }
             let stays = stays || matches!(head, Some("module" | "use"));
             let (mut bound, mut own) = (place.bound, place.own);
             if let Some(head) = head {
@@ -1255,9 +1359,6 @@ impl<'a> Within<'_, '_, 'a> {
                     own = Rc::new(names.map(|&name| self.view.text(name)).collect());
                 }
                 let goals = self.view.goals(children);
-                if head == "|>" && !stays {
-                    kept.extend(self.chained(children, bound.as_deref(), unique, out));
-                }
                 let mut names = Vec::new();
                 if !self.is_taken(head, bound.as_deref()) {
                     kept.extend(self.view.kept(children));
@@ -1291,83 +1392,14 @@ impl<'a> Within<'_, '_, 'a> {
         }
     }
 
-    /// By DEFOP-31 `(|> h (control))` is `(control h)`, and `(|> 1 (Save h))` is `(Save 1 h)`. The model reads the
-    /// words before it writes a chain out: `h` as that of a value in the first, as the name of a declaration in the
-    /// second. Where that is not the same, it stands against the rule. Gives back the word that the chain hands to
-    /// a form as the name of an island or of a declaration, if it stays as it is.
-    fn chained(
-        &self,
-        children: &[usize],
-        bound: Option<&Bound<'_>>,
-        unique: &HashSet<&str>,
-        out: &mut Written,
-    ) -> Option<usize> {
+    /// Whether a word in what stands at this node is written otherwise in the program, or means what the module does
+    /// not see.
+    fn is_told(&self, node: usize) -> bool {
         let tree = self.view.tree;
-        let &[_, value, ref stages @ ..] = children else {
-            return None;
-        };
-        let is_hidden =
-            |name| unique.contains(name) && !self.sight.unique.contains(name) && !self.sight.unsure;
-        let mut named = None;
-        for (k, &stage) in stages.iter().enumerate() {
-            let Some(head) = tree.head(stage).filter(|head| !self.is_taken(head, bound)) else {
-                continue;
-            };
-            let asks =
-                |first: usize| is_asking(head) || head == "count" && self.seen(first).is_some();
-            if k == 0 && asks(value) {
-                let is_the_same = match self.view.path(value) {
-                    // Written out, no word in it is looked at.
-                    None => !self.has_unseen(value),
-                    Some(name) if is_prefixed(name) => {
-                        let (word, why) = self.meaning(name);
-                        let stays = why.is_none() && (word == name || !self.sight.unsure);
-                        self.seen(value).is_none() && stays
-                    }
-                    Some(name) if self.sight.unique.contains(name) => self.meaning(name).0 == name,
-                    // The model finds a definition hidden only where it begins with a capital letter.
-                    Some(name) => {
-                        !is_hidden(name)
-                            && (name.starts_with(char::is_lowercase)
-                                || self.meaning(name).1.is_none())
-                    }
-                };
-                if !is_the_same {
-                    out.modules.unstated = Some(part::FAULT);
-                }
-                named = Some(value).filter(|&of| self.prefixed(of).is_none());
-            }
-            if let Some(&second) = tree.children(stage).get(1)
-                && asks(second)
-            {
-                let is_the_same = match self.view.path(second) {
-                    None => !self.has_unseen(second),
-                    // The name of an output.
-                    Some(name) if head == "port" => !is_prefixed(name) && !is_hidden(name),
-                    Some(name) => {
-                        let (word, why) = self.meaning(name);
-                        word == name && why.is_some() == is_prefixed(name) && !is_hidden(name)
-                    }
-                };
-                if !is_the_same {
-                    out.modules.unstated = Some(part::FAULT);
-                }
-            }
-        }
-        named
-    }
-
-    /// Whether a word in what stands at this node means a name that the module does not see.
-    fn has_unseen(&self, node: usize) -> bool {
-        let mut todo = vec![node];
-        while let Some(node) = todo.pop() {
+        (node..tree.end(node)).any(|node| {
             let word = self.view.path(node);
-            if word.is_some_and(|word| self.meaning(word).1.is_some()) {
-                return true;
-            }
-            todo.extend(self.view.tree.children(node));
-        }
-        false
+            word.is_some_and(|word| self.meaning(word) != (word.into(), None))
+        })
     }
 
     /// Whether this head of a call means a definition that the module sees, or what a `let` or a parameter
@@ -1397,7 +1429,7 @@ impl<'a> Within<'_, '_, 'a> {
     }
 
     /// A word that is a name or a field path (LET-07).
-    fn word(&self, node: usize, text: &'a str, out: &mut Written) {
+    fn word(&self, node: usize, text: &'a str, out: &mut Words) {
         let Some(first) = self.view.path(node) else {
             return;
         };
@@ -1405,14 +1437,15 @@ impl<'a> Within<'_, '_, 'a> {
         let (word, why) = self.meaning(first);
         // A type that has the name of a function of the library hides it (MOD-30), but the model does not know every
         // such name.
-        let is_a_type = !self.many && word != first && first.starts_with(char::is_lowercase);
+        let is_a_type = !self.many && word.contains('{') && first.starts_with(char::is_lowercase);
         if is_a_type && self.view.tree.headed_by(node).is_some() {
-            out.modules.unstated = Some(part::FAULT);
+            out.has_a_fault = true;
         }
         if word != first {
-            out.words.insert(node, format!("{word}{rest}"));
+            out.written.insert(node, format!("{word}{rest}"));
         }
         if let Some(why) = why {
+            out.has_a_fault |= why == Why::Hidden && self.is_behind_an_island(first);
             let mark = Unseen {
                 why,
                 prefixed: is_prefixed(first),
@@ -1420,6 +1453,22 @@ impl<'a> Within<'_, '_, 'a> {
             };
             out.unseen.insert(node, mark);
         }
+    }
+
+    /// Whether the first other module that has the name defines it, and an island of that name before it. The model
+    /// takes the word for the island, and does not find that the module sees no definition (MOD-23).
+    fn is_behind_an_island(&self, word: &str) -> bool {
+        let name = without_a_prefix(word);
+        let mut others = self.program.iter();
+        let first = others.find_map(|u| {
+            let of = u.carried.iter().find(|of| of.name == name);
+            Some((u, of.filter(|_| u.index != self.module.index)?))
+        });
+        first.is_some_and(|(u, of)| {
+            let mut islands = u.carried.iter().filter(|of| of.sort == Sort::Island);
+            !of.sort.is_unique()
+                && islands.any(|island| island.name == name && island.node < of.node)
+        })
     }
 
     /// The word in the program, and why the module does not see what it means.
@@ -1514,13 +1563,13 @@ impl<'a> Within<'_, '_, 'a> {
     /// Writes the name of an island or of a declaration without its prefix, or notes that the module sees none
     /// of that name (MOD-23). Where it sees a definition of it, that is no island and no declaration, and what
     /// reads it says so; no target is one.
-    fn unique(&self, node: usize, is_a_goal: bool, out: &mut Written) {
+    fn unique(&self, node: usize, is_a_goal: bool, out: &mut Words) {
         let Some((prefix, word)) = self.prefixed(node).filter(|_| !self.sight.unsure) else {
             return;
         };
         let name = without_fields(word);
         if self.seen(node).is_some() {
-            out.words.insert(node, word.to_string());
+            out.written.insert(node, word.to_string());
             return;
         }
         let is_a_definition = self.sight.chooses(prefix, name)
@@ -1539,13 +1588,13 @@ impl<'a> Within<'_, '_, 'a> {
 
     /// Notes the name of an island or of a declaration of the program that the module does not see (MOD-13,
     /// MOD-14); the name of a lamp is that of its device.
-    fn is_seen(&self, node: usize, unique: &HashSet<&str>, out: &mut Written) {
+    fn is_seen(&self, node: usize, unique: &HashSet<&str>, out: &mut Words) {
         let word = self.view.tree.leaf(node).unwrap_or("");
         let name = without_fields(word);
         if unique.contains(name) && !self.sight.unique.contains(name) && !self.sight.unsure {
             // To the model `(P 1)` declares `1`, which is no name.
             if self.view.path(node).is_none() {
-                out.modules.unstated = Some(part::FAULT);
+                out.has_a_fault = true;
             }
             let mark = Unseen {
                 why: Why::Hidden,

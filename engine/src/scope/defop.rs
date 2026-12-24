@@ -816,16 +816,16 @@ impl<'t, 'a> Walk<'t, 'a> {
             (Meaning::Operator(of), _) => self.call(node, of, children, context, false),
             (Meaning::Hole(Some(of)), []) => self.bare_name(node, of, context, true),
             (Meaning::Hole(Some(of)), _) => self.call(node, of, children, context, true),
-            (Meaning::Builder(_), []) => {
+            (Meaning::Builder(_) | Meaning::OfASecond, []) => {
                 self.out.roles[node] = Role::BareBuilder;
                 self.out.order.push(node);
             }
             (Meaning::Builder(builder), _) => self.build(node, builder, &children[1..], context),
-            (Meaning::Hole(None) | Meaning::Unbuilt | Meaning::Unread, _) => {
+            (Meaning::Hole(None) | Meaning::Unbuilt | Meaning::OfASecond | Meaning::Unread, _) => {
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
                 let of = match meaning {
-                    Meaning::Unbuilt => Hole::Builder,
+                    Meaning::Unbuilt | Meaning::OfASecond => Hole::Builder,
                     Meaning::Unread => Hole::Defop,
                     _ => Hole::Anything,
                 };
@@ -843,6 +843,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let first = if children.len() > 2 { 2 } else { 1 };
         let mut parts = children[1..first].to_vec();
+        if children[first..]
+            .iter()
+            .any(|&step| self.tree.is_a_chain(step))
+        {
+            // The model reads the steps of such a chain without the value that it hands to them, against DEFOP-31.
+            self.unstated_at(node, part::FAULT);
+        }
         for &step in &children[first..] {
             let call = self.tree.call_of(step);
             match call.map(|call| (self.leaf(call[0]), call)) {

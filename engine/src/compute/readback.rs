@@ -89,7 +89,7 @@ impl Walk<'_, '_, '_> {
             };
             needs.push(Task {
                 at: (instance, start),
-                active,
+                active: active.into(),
             });
         }
         needs

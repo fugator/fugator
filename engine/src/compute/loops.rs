@@ -17,8 +17,7 @@ use super::held::{Among, Held, What};
 use super::kernel::{At, Builder, Callee, NO_KERNEL, Round, STEPS};
 use super::outside::Shape;
 use crate::collection::Operation;
-use crate::column::Data;
-use crate::kernel::{Field, Scalar, Step};
+use crate::kernel::{Field, Kind, Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
 
@@ -51,6 +50,8 @@ pub(super) struct List {
     lengths: Vec<usize>,
     /// Whether a `filter` takes elements out of it.
     pub(super) has_gaps: bool,
+    /// Whether it is a pool on the GPU, so that an aggregate over it gives a value there (GPU-61).
+    is_on_the_gpu: bool,
 }
 
 #[derive(Clone)]
@@ -157,10 +158,11 @@ enum Then {
 pub(super) enum Does {
     /// This function gives the next value: `fold`, `iterate` and `iterate-until`.
     Step(Box<Stepping>),
-    /// An aggregate, of a `Float` or not.
+    /// An aggregate, of a `Float` or not, and whether over a pool on the GPU.
     Aggregate {
         of: Operation,
         float: bool,
+        is_on_the_gpu: bool,
         over_nothing: OverNothing,
     },
     /// The elements are computed, no more.
@@ -205,7 +207,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// `(range n)` with its `:max`.
     pub(super) fn range(&mut self, n: usize, most: Option<usize>) -> Result<Held, &'static str> {
         let length = self.at_most(n, most)?;
-        Ok(source(Of::Place, length))
+        Ok(source(Of::Place, length, false))
     }
 
     /// The smaller of a number and of the one after `:max`, if there is one.
@@ -235,7 +237,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     places: None,
                 },
             };
-            return Ok(source(of, length));
+            return Ok(source(of, length, false));
         }
         let mut moves = list.moves.clone();
         moves.push(Move::Bounded(most));
@@ -243,8 +245,37 @@ impl<'t> Builder<'_, 't, '_, '_> {
             moves,
             lengths: list.lengths.clone(),
             has_gaps: list.has_gaps,
+            // It gives a list.
+            is_on_the_gpu: false,
         };
         Ok(What::List(Rc::new(list)).into())
+    }
+
+    /// The list with this mark at its length and at each of its elements ([`Builder::with_its_mark`]).
+    pub(super) fn late(&mut self, list: &List, mark: usize) -> Result<List, &'static str> {
+        let (mut moves, mut lengths) = (Vec::new(), Vec::new());
+        for of in &list.moves {
+            let Move::Source(source) = of else {
+                unreachable!("a list from outside is nothing but that")
+            };
+            let length = self.push(Step::With(source.length, vec![mark]))?;
+            lengths.push(length);
+            let of = match &source.of {
+                Of::Place => Of::Place,
+                Of::Outside { of, begin, places } => Of::Outside {
+                    of: Rc::new(Shape::Late(mark, Rc::clone(of))),
+                    begin: *begin,
+                    places: *places,
+                },
+            };
+            moves.push(Move::Source(Source { of, length }));
+        }
+        Ok(List {
+            moves,
+            lengths,
+            has_gaps: list.has_gaps,
+            is_on_the_gpu: list.is_on_the_gpu,
+        })
     }
 
     /// `(filter xs f)`.
@@ -259,6 +290,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             moves,
             lengths: list.lengths.clone(),
             has_gaps: true,
+            is_on_the_gpu: list.is_on_the_gpu,
         };
         Ok(What::List(Rc::new(list)).into())
     }
@@ -311,6 +343,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             moves,
             lengths,
             has_gaps: gaps > 0,
+            // What it gives lies where the pool does that it goes over.
+            is_on_the_gpu: all[0].is_on_the_gpu,
         };
         Ok(What::List(Rc::new(list)).into())
     }
@@ -346,6 +380,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             moves,
             lengths,
             has_gaps: a.has_gaps || b.has_gaps,
+            // The checker passes no two pools of which one lies there.
+            is_on_the_gpu: a.is_on_the_gpu || b.is_on_the_gpu,
         })))
     }
 
@@ -428,15 +464,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
         float: bool,
         over_nothing: OverNothing,
     ) -> Result<Option<Held>, &'static str> {
+        let Some(list) = list_of(list)? else {
+            return Ok(Some(What::Unknown.into()));
+        };
         let does = Does::Aggregate {
             of,
             float,
+            is_on_the_gpu: list.is_on_the_gpu,
             over_nothing,
         };
-        match list_of(list)? {
-            Some(list) => self.go_over(at, &list, does),
-            None => Ok(Some(What::Unknown.into())),
-        }
+        self.go_over(at, &list, does)
     }
 
     /// Begins a `fold`.
@@ -684,7 +721,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     };
                     let in_a_pool = match (a.in_a_pool, b.in_a_pool) {
                         (Some(x), Some(y)) => Some(self.push(Step::If(condition, x, y))?),
-                        _ => None,
+                        // Beside a pool stands no list: the other one is not computed yet, and who goes
+                        // over it asks for that.
+                        (x, y) => x.or(y),
                     };
                     // The lengths ask for the condition, those that count at all.
                     let is_there = match (a.is_there, b.is_there) {
@@ -772,8 +811,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
             self.making.insert(at, making);
             return Ok(None);
         }
-        if let (Does::Aggregate { .. }, Some(element)) = (&making.does, element) {
-            return self.aggregated(making, &element).map(Some);
+        if let (&Does::Aggregate { is_on_the_gpu, .. }, Some(element)) = (&making.does, element) {
+            let value = self.aggregated(making, &element)?;
+            // What is on the GPU gives a value there, as on the CPU.
+            return match is_on_the_gpu {
+                true => self.in_format(&value).map(Some),
+                false => Ok(Some(value)),
+            };
         }
         // Else nothing hangs on it whether they are computed.
         let mut all = self.rounds[making.round].order.iter().chain(&making.also);
@@ -895,7 +939,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             step => step.takes().into_iter().any(|(of, _)| counts(of)),
         };
         // Whether the value can be no finite number.
-        let can_leave = matches!((step, fact.zero), (Step::Call(..), Scalar::Float(_)));
+        let rounds = matches!(step, Step::Call(..) | Step::Half(_));
+        let can_leave = rounds && matches!(fact.zero, Scalar::Float(_));
         Fact {
             counts: behind || can_leave || matches!(step, Step::Mark),
             ..fact
@@ -921,9 +966,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             [Scalar::Int(0), Scalar::Float(0.0), Scalar::Bool(false)].map(some);
         // A kernel that still waits for a value from outside may have no step yet; it is given up.
         let fact = |of: usize| self.facts.get(of).copied().unwrap_or(int);
-        let of_texels = |raster: usize| match self.raster_of(raster).texels() {
-            Data::Float(_) => float,
-            Data::Bool(_) => bool,
+        let of_texels = |raster: usize| match self.raster_of(raster).texels().kind() {
+            Some(Kind::Float) => float,
+            Some(Kind::Bool) => bool,
             _ => int,
         };
         match step {
@@ -934,7 +979,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Step::Outside(k) => known(self.outside_of(*k)),
             Step::Texel(raster) => of_texels(*raster),
             Step::Read(read) => of_texels(read.raster),
-            Step::Side(..) | Step::Place(Field::Uv, _) | Step::HashFloat(_) => float,
+            Step::Side(..) | Step::Place(Field::Uv, _) | Step::HashFloat(_) | Step::Half(_) => {
+                float
+            }
             Step::Place(..) | Step::Hash(..) => int,
             Step::With(of, _) => fact(*of),
             Step::If(_, a, b) => {
@@ -1055,8 +1102,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let after = (1..=parts).map(|state| self.after(&making, state));
         let after: Vec<usize> = after.collect::<Result<_, _>>()?;
         let held = self.of_leaves(&first, &mut after.into_iter())?;
-        // A part of which there is only one has no state, and hangs on the rounds as well.
-        if !self.facts[making.begin].counts || !held.has_no_step() {
+        // What the rounds compute counts also where nobody reads a part of the value, and where a part of
+        // which there is only one has no state.
+        let has_parts = matches!(held.what, What::Record(_) | What::Case(_));
+        let is_a_state = !has_parts && held.step.is_some();
+        if !self.facts[making.begin].counts || is_a_state {
             return Ok(Some(held));
         }
         let ends = self.after(&making, 0)?;
@@ -1069,6 +1119,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             of,
             float,
             ref over_nothing,
+            ..
         } = making.does
         else {
             unreachable!("it is an aggregate")
@@ -1242,9 +1293,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             let changed = self.push(Step::Call(Op::Not, vec![waits]))?;
             self.set(making, level, changed, Some(goes_up))?;
             goes_up = self.push(Step::Call(Op::Library(Head::And), vec![goes_up, waits]))?;
+            // The next level takes it only where it goes up.
             for (x, sum) in carried.iter_mut().zip(sums) {
-                let both = self.push(Step::Call(Op::Add, vec![sum, *x]))?;
-                *x = self.push(Step::If(goes_up, both, *x))?;
+                *x = self.push(Step::Call(Op::Add, vec![sum, *x]))?;
             }
         }
         self.close(making)?;
@@ -1284,22 +1335,25 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
 /// The list whose elements lie in these rasters, with a step of its length, and one of where its first
 /// element stands there if that is not in front; of a pool also with the raster of the numbers of their
-/// places.
+/// places, and whether it is on the GPU.
 pub(super) fn list_from_outside(
     of: Rc<Shape>,
     begin: Option<usize>,
-    places: Option<usize>,
+    pool: Option<(usize, bool)>,
     length: usize,
 ) -> Held {
-    source(Of::Outside { of, begin, places }, length)
+    let places = pool.map(|(places, _)| places);
+    let of = Of::Outside { of, begin, places };
+    source(of, length, pool.is_some_and(|(_, there)| there))
 }
 
-fn source(of: Of, length: usize) -> Held {
+fn source(of: Of, length: usize, is_on_the_gpu: bool) -> Held {
     let source = Source { of, length };
     let list = List {
         moves: vec![Move::Source(source)],
         lengths: vec![length],
         has_gaps: false,
+        is_on_the_gpu,
     };
     What::List(Rc::new(list)).into()
 }
