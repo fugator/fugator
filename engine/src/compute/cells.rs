@@ -120,6 +120,11 @@ impl Fading {
     pub(super) fn is_any(&self) -> bool {
         self.value.active.contains(&true)
     }
+
+    /// Whether this lane has it, which there may not be yet.
+    pub(super) fn has(&self, lane: usize) -> bool {
+        self.value.active.get(lane) == Some(&true)
+    }
 }
 
 /// What a `retain` keeps of the elements that it gave (FADE-43, FADE-44): their values in each lane,
