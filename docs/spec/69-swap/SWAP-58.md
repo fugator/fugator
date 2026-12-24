@@ -120,9 +120,59 @@ Hält ein `every-when` ein Bild, gehört alles, was es sich dazu merkt, etwa die
   (fill (rel 1.0) (if (= t 3) 0.5 0.0)))
 ```
 
+Steht der flüchtige Zustand in einem Zweig, darf der Swap auch den löschen: Außer ihm fragt dort niemand, ob der Zweig lief ([[SWAP-34]]). Das gilt für eine Rückkopplung, ein `every-when`, ein `readback` und den Zustand eines Elements:
+
+```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[0.5;0.5] size=2x1
+(let [t (+ (prev t 0) 1)]
+  (if (< t 9)
+    (let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)] s)
+    (fill (rel 1.0) 0.0)))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (fill (rel 1.0) (if (= t 3) 0.5 0.0)))
+```
+
+```fuga clean value=2x1[1.0;1.0],2x1[1.0;1.0],2x1[0.5;0.5] size=2x1
+(let [t (+ (prev t 0) 1)]
+  (if (< t 9)
+    (every-when (= t 5) (fill (rel 1.0) 1.0))
+    (fill (rel 1.0) 0.0)))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (fill (rel 1.0) (if (= t 3) 0.5 0.0)))
+```
+
+```fuga clean value=0.5,2.0,7.0 size=2x1
+(let [t (+ (prev t 0) 1)
+      m (mean (fill (rel 1.0) 2.0) :else 0.0)]
+  (if (< t 9) (readback m 0.5) 0.0))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (if (= t 3) 7.0 0.0))
+```
+
+```fuga clean value=gpu<1|1>,gpu<2|2>,gpu<0|1> size=2x1
+(for-each [p (pool Int :capacity 2 :init (fn [i] i))]
+  (if (< p 9) (let [n (+ (prev n 0) 1)] n) 0))
+;; === swap 2
+(pool Int :capacity 2 :init (fn [i] i))
+```
+
+Fragt ein `(entered?)` nach dem Zweig, ist sein Verlust einer, und Fassung A läuft weiter:
+
+```fuga clean value=2x1[5.0;5.0],2x1[6.0;6.0],2x1[7.0;7.0] size=2x1
+(let [t (+ (prev t 0) 1)]
+  (if (< t 9)
+    (let [s (+ (prev s (fill (rel 1.0) 0.0)) (if (entered?) 5.0 1.0))] s)
+    (fill (rel 1.0) 0.0)))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (fill (rel 1.0) (if (= t 3) 0.5 0.0)))
+```
+
 ## Modell
 
-`of_cell` sagt, zu welcher Zelle eine andere gehört: Was eine Form sich neben ihrem Wert merkt, gehört zu ihm. `on_gpu` sagt, ob diese auf der GPU liegt, `transient`, welche Zellen einer Island flüchtig sind; die übrigen auf der GPU nimmt [[SWAP-59]] aus.
+`of_cell` sagt, zu welcher Zelle eine andere gehört: Was eine Form sich neben ihrem Wert merkt, gehört zu ihm. `on_gpu` sagt, ob diese auf der GPU liegt, `transient`, welche Zellen einer Island flüchtig sind, und `fleeting` dasselbe für den Text, auch für das, was noch nicht lief ([[SWAP-34]]); die übrigen auf der GPU nimmt [[SWAP-59]] aus.
 
 ```python
 def of_cell(cell, side):
@@ -135,9 +185,14 @@ def of_cell(cell, side):
 
 
 def in_gpu_body(place, side):
-    """Does this place of the run lie in an element of a pool on the GPU?"""
-    loops = [side.nodes[written(place[:i])] for i, step in enumerate(place) if isinstance(step, tuple)]
-    return any('gpu-pool' in known(n, kinds_in(n, side.facts), side.facts) for n in loops)
+    """Does this place, of the text or of the run, lie in an element of a pool on the GPU?"""
+    loops = [written(place[:i]) for i, step in enumerate(place) if isinstance(step, tuple)] or loops_around(written(place), side)
+    return any('gpu-pool' in known(n, kinds_in(n, side.facts), side.facts) for n in map(side.nodes.get, loops))
+
+
+def gives_gpu(node, side):
+    """Does an expression give a raster, a value or a pool on the GPU?"""
+    return bool(shape(final_type(node, typing(side.facts)))) or kinds_of(node, side.facts) == {'gpu-pool'}
 
 
 def on_gpu(cell, state, side):
@@ -162,6 +217,16 @@ def out_of_reach(cell, side):
     """Is it what a readback saw longer ago than it looks back in this version (GPU-57)?"""
     name = cell[1]
     return isinstance(name, tuple) and name[0] == READBACK and name[-1] > delay_of(readback_parts(side.nodes[site(cell)])[2])
+
+
+def fleeting(side, island):
+    """The places of the text whose state a swap may lose without a confirmation, whether or not they have run."""
+    names = {p.place: p.target.binding for p in side.facts.notes.get('prevs', []) if p.target and p.target.binding}
+    cells = [(cell_place(names[p], side.facts), names[p].name) if p in names else (p, None) for p in state_places(side.facts)]
+    there = [(p, cell) for p, cell in zip(state_places(side.facts), cells) if p in side.nodes and head_of(side.nodes[p]) != 'xfade'
+             and (gives_gpu(side.nodes[p], side) or in_gpu_body(p, side) or built_in(side.nodes[p], side.facts) == 'readback')]
+    kept = {place for place, calls in read_back(side, island)} if there else ()
+    return [p for p, cell in there if expression_of(cell, side)[0] not in kept]
 
 
 def transient(state, side, island):

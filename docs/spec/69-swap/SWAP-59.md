@@ -43,8 +43,9 @@ Wird der gelesene Wert nur gezeigt, bleibt das Bild flüchtig, auch wenn daneben
 Auch ein Name neben dem Zähler ist noch kein Weg in ihn:
 
 ```fuga clean value=1.0,3.0,5.0,4.0 size=2x1
-(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
-      hell (readback (mean s :else 0.0) 0.0)
+(let [hell (readback m 0.0)
+      s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      m (mean s :else 0.0)
       n (+ (prev n 0.0) 1.0)]
   (+ n hell))
 ;; === swap 3
@@ -72,13 +73,15 @@ Ein Ereignis ist auch eine Nachricht, die nur gesendet wird, wenn der gelesene W
 
 Eine Überblendung hält ihre Gewichte auf der CPU, auch zwischen zwei Bildern; hier wählt der gelesene Wert, wohin sie geht, und Fassung A läuft weiter:
 
-```fuga clean value=2x1[0.0;0.0],2x1[0.0;0.0],2x1[3.750000238418579;3.750000238418579],2x1[7.500000476837158;7.500000476837158],2x1[9.0;9.0] size=2x1
+```fuga clean value=2x1[0.0;0.0],2x1[0.0;0.0],2x1[3.750000238418579;3.750000238418579],2x1[7.500000476837158;7.500000476837158],2x1[9.0;9.0],2x1[9.0;9.0] size=2x1
 (defenum E (A) (B))
 (let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
       hell (readback (mean s :else 0.0) 0.0)]
   (xfade (if (> hell 1.5) (B) (A)) :time 0.04 ((A) (fill (rel 1.0) 0.0)) ((B) (fill (rel 1.0) 9.0))))
 ;; === swap 4
-(fill (rel 1.0) 0.0)
+(defenum E (A) (B))
+(let [hell (readback (mean (fill (rel 1.0) 0.0) :else 0.0) 0.0)]
+  (xfade (if (> hell 1.5) (B) (A)) :time 0.04 ((A) (fill (rel 1.0) 0.0)) ((B) (fill (rel 1.0) 9.0))))
 ```
 
 Ein `every-when`, das ein Bild hält, hat dagegen nichts auf der CPU ([[SWAP-58]]), auch wenn der gelesene Wert sagt, wann es läuft:
@@ -116,15 +119,41 @@ Ebenso über den Namen eines Elements, hier `b`, und über einen Namen aus einem
     n))
 ```
 
-```fuga clean value=0.0,1.0,3.0,6.0 size=2x1
+```fuga clean value=0.0,1.0,3.0,6.0,10.0 size=2x1
 (defenum Quelle (Bild (Texture Float)) (Leer))
 (let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
       q (Bild s)
       n (+ (prev n 0.0) (match q ((Bild b) (readback (mean b :else 0.0) 0.0)) ((Leer) 0.0)))]
   n)
 ;; === swap 3
-(let [n (+ (prev n 0.0) 1.0)]
+(defenum Quelle (Bild (Texture Float)) (Leer))
+(let [q (Bild (fill (rel 1.0) 5.0))
+      n (+ (prev n 0.0) (match q ((Bild b) (readback (mean b :else 0.0) 0.0)) ((Leer) 0.0)))]
   n)
+```
+
+Ein Zweig mit solchem Zustand geht auch dann nur bestätigt verloren, wenn er noch nie lief ([[SWAP-34]]), und ebenso einer mit einer Überblendung zwischen zwei Bildern:
+
+```fuga clean value=0.0,3.0,6.0,9.0 size=2x1
+(let [t (+ (prev t 0) 1)
+      b (if (> t 9) (let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)] s) (fill (rel 1.0) 3.0))
+      n (+ (prev n 0.0) (readback (mean b :else 0.0) 0.0))]
+  n)
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      n (+ (prev n 0.0) (readback (mean (fill (rel 1.0) 5.0) :else 0.0) 0.0))]
+  n)
+```
+
+```fuga clean value=2x1[3.0;3.0],2x1[3.0;3.0],2x1[3.0;3.0] size=2x1
+(defenum E (A) (B))
+(let [t (+ (prev t 0) 1)]
+  (if (> t 9)
+    (xfade (if (> t 12) (B) (A)) :time 0.04 ((A) (fill (rel 1.0) 0.0)) ((B) (fill (rel 1.0) 9.0)))
+    (fill (rel 1.0) 3.0)))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (fill (rel 1.0) (if (= t 3) 0.5 0.0)))
 ```
 
 Zwei Aufrufe sind zwei Instanzen, und nur eine davon hat hier einen Weg in die Logik. Die andere verschwindet ohne Bestätigung:
@@ -148,7 +177,7 @@ Zwei Aufrufe sind zwei Instanzen, und nur eine davon hat hier einen Weg in die L
 
 ## Modell
 
-`read_back` sammelt, was über ein `readback` in die Logik fließen kann: Es beginnt bei jeder Zelle auf der CPU, jeder Nachricht und jedem `Save` und geht zurück durch alles, woraus deren Wert im Text kommt (`sources_of`), auch durch die Bedingungen darum. Hinter jedem `readback` auf diesem Weg liegt Zustand auf der GPU, der fest ist. „Fließen kann“ liest das Modell so weit wie möglich: Hinter einem Feldpfad zählt der ganze Record, und `size-of` zählt wie jede andere Rechnung.
+`read_back` sammelt, was über ein `readback` in die Logik fließen kann: Es beginnt bei jeder Zelle auf der CPU, jeder Nachricht und jedem `Save` und geht zurück durch alles, woraus deren Wert im Text kommt (`sources_of`), auch durch die Bedingungen darum. Hinter jedem `readback` auf diesem Weg liegt Zustand auf der GPU, der fest ist, auch der, auf den es selbst wartet. „Fließen kann“ liest das Modell so weit wie möglich: Hinter einem Feldpfad zählt der ganze Record, und `size-of` zählt wie jede andere Rechnung.
 
 ```python
 GATES = ('if', 'when', 'match', 'xfade', 'every-when', 'reset-when', 'for-each')     # their first part says whether what stands in them computes
@@ -195,14 +224,14 @@ def conditions(place, calls, side):
 
 def in_logic(side, island):
     """Each expression of an island that has state on the CPU, sends or saves, with what decides whether it computes."""
-    facts, t = side.facts, typing(side.facts)
+    facts = side.facts
     acts = [n.path for n in forms_of(facts, 'send', 'emit', 'Save')]
     for root, calls in bodies_run(side, island):
         for place in state_places(facts) + acts:
             node = side.nodes.get(place)
             if node is None or not lies_in(place, root) or built_in(node, facts) == 'readback':
                 continue
-            if shape(final_type(node, t)) or kinds_of(node, facts) == {'gpu-pool'}:
+            if gives_gpu(node, side):
                 node = node.items[1] if head_of(node) == 'xfade' else None       # its weights lie on the CPU
             if node:
                 yield node, calls
@@ -213,5 +242,5 @@ def read_back(side, island):
     """What gives state on the GPU of an island a value that may flow through a readback into the logic, as expression_of
     gives it."""
     reached = sources_of(in_logic(side, island), side)
-    return sources_of([(node.items[1], calls) for (path, calls), node in reached.items() if built_in(node, side.facts) == 'readback'], side)
+    return sources_of([(node, calls) for (path, calls), node in reached.items() if built_in(node, side.facts) == 'readback'], side)
 ```

@@ -122,6 +122,20 @@ Für ein Bild in einem Record gilt dasselbe:
   s.bild)
 ```
 
+```fuga clean value=1x1[0.0],2x1[0.25;0.75],2x1[0.25;0.75],2x1[0.25;0.75] size=2x1
+(defrecord Lage (bild (Texture Float)) (n Int))
+(let [s (prev s (Lage :bild (generate (rel 1.0) (fn [p] p.uv.x)) :n 1))
+      u s
+      v (prev u (Lage :bild (fill (pixels 1 1) 0.0) :n 1))]
+  v.bild)
+;; === swap 2
+(defrecord Lage (bild (Texture Float)) (n Int))
+(let [s (prev s (Lage :bild (generate (pixels 2 1) (fn [p] p.uv.x)) :n 1))
+      u s
+      v (prev u (Lage :bild (fill (pixels 1 1) 0.0) :n 1))]
+  v.bild)
+```
+
 Ist erst ein Record oder eine Liste mit Bildern der Startwert, rechnet das Modell nicht um. Es hält an, wenn sich darin eine Größe ändern kann (Kasten `gpu-state`):
 
 ```fuga clean open=gpu-state size=2x1 ticks=4

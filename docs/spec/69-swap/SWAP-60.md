@@ -131,16 +131,29 @@ Läuft es danach, zählt für `tick-dt` in ihm die Zeit seit dem letzten Lauf in
   standbild)
 ```
 
-Und in einem Zweig, der weiter rechnet, läuft es nicht, als wäre er neu betreten ([[ENTER-08]]):
+Es merkt sich auch weiter, welchen Eintritt es schon gesehen hat ([[ENTER-08]]). Im vierten Tick läuft es wieder, und `(entered?)` ist falsch, auf der obersten Ebene wie in einem Zweig, den der Swap wiederfindet:
 
-```fuga clean value=2x1[1.0;1.0],2x1[1.0;1.0],2x1[1.0;1.0],2x1[1.0;1.0] size=2x1
+```fuga clean value=2x1[true;true],2x1[true;true],2x1[true;true],2x1[false;false] size=2x1
 (let [t (+ (prev t 0.0) 1.0)
-      b (if (< t 9.0) (every-when (= t 9.0) (fill (rel 1.0) t)) (fill (rel 1.0) 7.0))]
+      b (every-when (= t 4.0) (fill (rel 1.0) (entered?)))]
   b)
 ;; === swap 2
 (let [t (+ (prev t 0.0) 1.0)
-      c (if (< t 9.0) (every-when (= t 9.0) (fill (rel 1.0) t)) (fill (rel 1.0) 7.0))]
-  c)
+      standbild (every-when (= t 4.0) (fill (rel 1.0) (entered?)))]
+  standbild)
+```
+
+```fuga clean value=2x1[true;true],2x1[true;true],2x1[true;true],2x1[false;false] size=2x1
+(let [t (+ (prev t 0.0) 1.0)]
+  (if (< t 9.0)
+    (let [b (every-when (= t 4.0) (fill (rel 1.0) (entered?)))] b)
+    (fill (rel 1.0) true)))
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)]
+  (let [ende 9.0]
+    (if (< t ende)
+      (let [c (every-when (= t 4.0) (fill (rel 1.0) (entered?)))] c)
+      (fill (rel 1.0) true))))
 ```
 
 Hat die Zelle in Fassung B schon einen Wert, weil sie zu einer anderen von A gehört, bleibt es dabei. Hier heißt `a` weiter `a` und rechnet jetzt, was vorher `b` war; `b` findet keinen Platz:
@@ -218,8 +231,8 @@ def beside(cell, own, there, top):
     """Where what belongs to a cell goes when that one goes there."""
     if cell == own:
         return there
-    if cell[0] == own[0]:
-        return there[0], cell[1]
-    context = follows((cell[0], ENTRY), top)             # what an every-when notes at its context
-    return context and (context[0], (ENTRY, there[0]))
+    if isinstance(cell[1], tuple) and cell[1][0] == ENTRY:           # what an every-when notes at its context
+        context = follows((cell[0], ENTRY), top)
+        return context and (context[0], (ENTRY, there[0]))
+    return there[0], cell[1]
 ```
