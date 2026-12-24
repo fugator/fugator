@@ -58,6 +58,13 @@ fn long_loops_give_the_same() {
         "(let [p (* h 3.0) q (* h 4.0)] (iterate h 90 (fn [a i] (if (= i 2) p (if (= i 5) q (* a 0.9))))))",
         "(for-each [k (range 3)] (iterate (+ h (float k)) (* 90 k) (fn [a i] (* 0.99 (+ a far)))))",
         "(fold [h 1.0] (range 60) (fn [a i] (for-each [x a] (+ (* 0.5 x) h))))",
+        // Rasters behind such loops, one of which has a delegate that is too large for a kernel.
+        "(let [q (iterate h 16 (fn [a i] (* a 0.9)))] (generate (vox 3 2 1) (fn [p] (let [x (- p.uvw.x 0.5) \
+         y (- p.uvw.y 0.5) d (+ (* x x) (* y y)) m (if (< d 0.1) (* q (- 1.0 d)) (* 0.5 d)) \
+         n (if (< x y) (+ m (* 0.2 x)) (- m (* 0.3 y)))] (+ (* m n) (- 1.0 (* n n)))))))",
+        "(let [q (iterate h 16 (fn [a i] (let [b (+ (* a 0.5) h) c (- (* b b) (/ a 3.0)) d (+ (abs c) (* b h)) \
+         e (max (min d c) (- b a)) f (+ (* e d) (- c (* 0.5 b)))] (if (< f h) (+ f (* 0.1 e)) (- 1.0 (/ d 9.0))))))] \
+         (generate (vox 3 2 1) (fn [p] (+ q (* p.uvw.x h)))))",
     ];
     for text in loops {
         let text = format!(

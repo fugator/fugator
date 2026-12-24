@@ -293,7 +293,8 @@ impl Walk<'_, '_, '_> {
                 .map(|&(_, k)| k)
                 .chain(args.iter().copied())
                 .collect();
-            if let Some(begun) = self.begin_long(at, &nodes, active, &most) {
+            let can_end_before = of == Operation::IterateUntil;
+            if let Some(begun) = self.begin_long(at, &nodes, active, &most, can_end_before) {
                 let is_there = matches!(begun, Loop::Given(_));
                 self.loops.insert(at, begun);
                 return Ok(is_there);

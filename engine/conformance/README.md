@@ -130,8 +130,8 @@ Where `main` has no expression, a tick of the model has no value, and it shows t
 
 The engine computes a large raster in blocks and a small one without them, a long loop as a kernel and a
 short one round by round, and the programs here have small and short ones. So it answers each program twice:
-once without blocks and once with every raster in blocks, on two threads, and every loop as a kernel. What the table says of its answer holds for both, and where the two are not judged alike,
-that is a deviation, too.
+once without blocks and once with every raster in blocks, on two threads, and every loop as a kernel. What
+the table says of its answer holds for both, and where the two are not judged alike, that is a deviation, too.
 
 Findings are compared as a list without their order: the same codes in the same lines, each as
 often. The comparison fails at every deviation, at every stop whose reason the list does not name,

@@ -16,6 +16,10 @@ use crate::kernel::{Blocks, By};
 /// through all of a delegate, also what no round needs.
 const FOR_A_ROUND: usize = 8;
 
+/// How many rounds count for that at most where the loop can end before: most limits of an `iterate-until`
+/// only keep it from never ending.
+const MOST_ROUNDS: usize = 128;
+
 /// How many steps of the blocks the walk counts for each of these parts, as it takes that long to look at one.
 const FOR_A_PART: u64 = 1 << 11;
 
@@ -43,13 +47,15 @@ pub(super) struct Long {
 
 impl Walk<'_, '_, '_> {
     /// Computes the loop at this node, whose arguments are these ones, as kernels, or goes on with that: what
-    /// has become of it, none where the walk makes its rounds. In each lane it makes at most so many of them.
+    /// has become of it, none where the walk makes its rounds. In each lane it makes so many of them, or fewer
+    /// if it can end before.
     pub(super) fn begin_long(
         &mut self,
         at: Key,
         nodes: &[usize],
         active: &[bool],
         most: &[usize],
+        can_end_before: bool,
     ) -> Option<Loop> {
         let (instance, node) = at;
         let begun = self.loops.remove(&at);
@@ -75,6 +81,7 @@ impl Walk<'_, '_, '_> {
             _ => Long {
                 to_look_at: match at_any_price {
                     true => usize::MAX,
+                    false if can_end_before => rounds.min(MOST_ROUNDS) * FOR_A_ROUND,
                     false => rounds.saturating_mul(FOR_A_ROUND),
                 },
                 times: match at_any_price {
@@ -86,14 +93,16 @@ impl Walk<'_, '_, '_> {
             },
         };
         long.needs.clear();
-        self.to_look_at.set(long.to_look_at);
         for &lane in &lanes {
             if long.values[lane].is_some() {
                 continue;
             }
-            let before = self.to_look_at.get();
+            // What else has a kernel, such as a raster on a device, has nothing to do with this limit.
+            let before = self.to_look_at.replace(long.to_look_at);
             let kernel = self.kernel_of_a_loop((instance, node), nodes, lane);
-            let parts = (before - self.to_look_at.get()) as u64 + A_KERNEL;
+            let left = self.to_look_at.replace(before);
+            let parts = (long.to_look_at - left) as u64 + A_KERNEL;
+            long.to_look_at = left;
             self.in_blocks = self
                 .in_blocks
                 .saturating_sub(parts.saturating_mul(FOR_A_PART));
@@ -115,7 +124,6 @@ impl Walk<'_, '_, '_> {
             }
         }
         if !long.needs.is_empty() {
-            long.to_look_at = self.to_look_at.get();
             long.times = long.times.checked_sub(1)?;
             return Some(Loop::Long(long));
         }

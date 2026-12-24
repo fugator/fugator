@@ -198,9 +198,10 @@ there the kernel of one value for each lane, in 32 lanes at most (`src/compute/l
 round by round and node by node, and so does one in more lanes, which the walk computes side by side, and one
 that has no kernel, such as one that keeps a list, a function or a raster from round to round or whose
 delegate makes a list or a time, or one whose rounds make more than four million steps. It is the same where
-the kernel would take longer than the rounds: where the delegate is too large for so few of them, and where a
-late round is the first to need a name that is not computed yet. What the paragraph before says of the bits,
-of what no round needs and of the engine's stops holds here, too.
+the kernel would take longer than the rounds: where the delegate is too large for so few of them, and an
+`iterate-until`, which can end early, counts for 128 at most; and where a late round is the first to need a
+name that is not computed yet. What the paragraph before says of the bits, of what no round needs and of the
+engine's stops holds here, too.
 
 With `fugator::run_on` a device computes the texels in the place of the CPU, and the body of a
 `for-each` over a pool on the GPU, and all else stays on the CPU, the size of a raster included. For
