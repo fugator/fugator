@@ -18,7 +18,7 @@ use crate::draw::{
 use crate::half::half;
 use crate::library::Vector;
 use crate::part::FAULT;
-use crate::scope::{Drawing, Says};
+use crate::scope::{Drawing, OUTPUT_SIZE, Says};
 
 /// The reason to stop at a way to mix that does not exist (DRAW-96, box `failure` of the model).
 const FAILURE: &str = "failure";
@@ -128,7 +128,8 @@ impl Walk<'_, '_, '_> {
                     (Some(Data::Size(sizes)), _) => sizes[lane],
                     (Some(_), _) => unreachable!("the checker gives it a size"),
                     (None, Size::Of(width, height)) => Extent::of(&[width, height]),
-                    (None, _) => {
+                    (None, Size::Unknown) => return Err(OUTPUT_SIZE),
+                    (None, Size::Without) => {
                         unreachable!("without a size of reference it is an error (DRAW-22)")
                     }
                 };
