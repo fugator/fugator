@@ -8,10 +8,10 @@
 
 (Camera kamera :device 0)
 (Venue Saal (Output beamer :display 1))
-(DmxOut licht :universe 1)
+(DmxOut licht :universe 1 :in [(saal Float :at 1)])
 
-(let [bild    (malen-akt (texture kamera))
+(let [bild    (malen-akt (port kamera image))
       ;; mittlere Helligkeit: auf der GPU gerechnet, auf der CPU ein Bild später
       hell    (readback (mean (luma bild)) 0.0)]
-  (send (dmx-level (- 1.0 hell)) -> licht)                 ; Saallicht gegenläufig
+  (output licht.saal (- 1.0 hell))                         ; Saallicht gegenläufig
   (output beamer (tonemap bild :aces)))

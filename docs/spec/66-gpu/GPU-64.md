@@ -6,7 +6,7 @@ status: decided
 source: "W7 Regel 3"
 decisions:
   - "[[ADR-0058]]"
-implementation: "E-EXAKT-01 prüft das Modell nicht; es hält an einer Island außer main an, die einen Wert auf der GPU oder readback erreicht (Kasten island-rasters in [[67-rasters]]); siehe [[GPU-32]]."
+implementation: "E-EXAKT-01 prüft das Modell nur am Zustand nativer Operatoren ([[GPU-65]]); sonst hält es an einer Island außer main an, die einen Wert auf der GPU oder readback erreicht (Kasten island-rasters in [[67-rasters]]); siehe [[GPU-32]]."
 ---
 # GPU-64 Ein GPU-Pool in einer :exact-Island bleibt ein Fehler
 

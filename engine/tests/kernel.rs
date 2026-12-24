@@ -491,6 +491,8 @@ fn what_has_no_kernel_stops() {
     for text in [
         // A list as the value so far.
         of_a_body("(count (iterate (range 2) 2 (fn [x i] (range 3))))"),
+        // One of 41 times.
+        of_a_body("(seconds (iterate (seconds 0.1) 40 (fn [a i] (+ a (seconds 0.1)))))"),
         of_a_body(&long),
         of_a_body(&format!(
             "(let [f0 (fn [x] x){calls} g (fn [x] 1)] (if (< p.px.x 2) 1 (g (f39 p))))"

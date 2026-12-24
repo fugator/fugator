@@ -49,12 +49,12 @@ L S - -  (range k)  (beim Schlüssel 2)
 - - L S  (range k)  (beim Schlüssel 5)
 ```
 
-Ebenso in einer Kette aus `|>`: Der `for-each`, den die Kette ausschreibt ([[DEFOP-31]]), hat seine Elemente wie jeder andere, und der Bericht zeigt ihn so, wie die Kette ihn ausschreibt:
+Ebenso in einer Kette aus `|>`: Der `for-each`, den die Kette ausschreibt ([[DEFOP-31]]), hat seine Elemente wie jeder andere, und der Bericht zeigt ihn so, wie die Kette ihn ausschreibt, und an der Stelle, die er dann hat ([[REWRITE-02]]):
 
 ```pycon
 >>> report('(|> [1 2] (for-each [k :key k] (count (range k))))')
-L S S S  [1 2]
 L S S S  (for-each [k [1 2] :key k] (count (range k)))
+L S S S  [1 2]
 L S S S  (count (range k))  (beim Schlüssel 1)
 L S S S  (count (range k))  (beim Schlüssel 2)
 L S S S  (range k)  (beim Schlüssel 1)

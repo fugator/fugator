@@ -90,6 +90,6 @@ def behind_the_end(facts):
     for s, steps in sequences(facts):
         for series in [s.items[1:]] + [way for what, node in steps for way in ((ways(node, facts) or ((), ()))[1] if what not in ('waits', 'lasts', None) else ())]:
             for step, following in zip(series, series[1:]):
-                if never_ends(written_out(step, facts), facts):
+                if never_ends(step, facts):
                     yield Finding('W-HINWEIS-27', following.line, f'hierher kommt der Ablauf nie: {text_of(step)} endet nicht')
 ```

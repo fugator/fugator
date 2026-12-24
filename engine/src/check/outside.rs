@@ -7,7 +7,8 @@ use super::types::{ANY, FLOAT, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, SIGNATURES};
 use crate::effect::Goal;
-use crate::port::{Entry, Output, Owner, Read};
+use crate::part::FAULT;
+use crate::port::{Entry, How, Output, Owner, Read};
 use crate::scope::{Declared, Role};
 use crate::source::Control;
 
@@ -87,11 +88,11 @@ impl Checker<'_, '_> {
         let output = read.output.map(|k| (k, &self.scoped.outside.outputs[k]));
         let of_an_island = output.and_then(|(_, output)| {
             let declared = output.declared.as_ref()?;
-            Some((declared, output.events))
+            Some((declared, output.events, output.is_unread))
         });
-        let (declared, events) = match (entry.from, of_an_island) {
+        let (declared, events, is_unread) = match (entry.from, of_an_island) {
             // What the show sends to it has the type that it names (SRC-08).
-            (None, _) => (&entry.declared, entry.events),
+            (None, _) => (&entry.declared, entry.events, entry.is_unread),
             (Some(_), Some(of)) => of,
             (Some(_), None) => {
                 let of = self.of_no_island(read);
@@ -99,19 +100,30 @@ impl Checker<'_, '_> {
                 return;
             }
         };
-        let [mine, value] = [&entry.declared, declared].map(|of| self.value_of_a_port(of));
-        if entry.events != events || !self.types.fits(mine, value) {
+        let mine = self.type_of_a_port(&entry.declared, entry.events, entry.is_unread);
+        let of = self.type_of_a_port(declared, events, is_unread);
+        if !self.types.fits(mine, of) {
             self.leave_open(ANOTHER_TYPE);
             return;
         }
         if let Some(init) = entry.init.filter(|_| !events) {
-            self.at_the_end(value, init);
+            self.at_the_end(of, init);
         }
-        let of = match read.events {
-            true => self.events_of(value),
-            false => value,
+        let of = match entry.options.how {
+            How::All if !events => self.events_of(of),
+            _ => of,
         };
         self.bind(entry.name, of);
+    }
+
+    /// What an entry names: one that says a wrong type fits every other.
+    fn type_of_a_port(&mut self, declared: &Declared, events: bool, is_unread: bool) -> Type {
+        let value = self.value_of_a_port(declared);
+        match events {
+            true if is_unread => ANY,
+            true => self.events_of(value),
+            false => value,
+        }
     }
 
     fn events_of(&mut self, of: Type) -> Type {
@@ -125,7 +137,7 @@ impl Checker<'_, '_> {
             .known
             .and_then(|known| known.outputs[read.output?].as_ref());
         let value = known.map_or(ANY, |known| self.declared(known));
-        match read.events {
+        match read.seen {
             true => self.events_of(value),
             false => value,
         }
@@ -147,6 +159,7 @@ impl Checker<'_, '_> {
             self.at_the_end(value, init);
         }
         match read.events {
+            true if output.is_unread => ANY,
             true => self.events_of(value),
             false => value,
         }
@@ -210,6 +223,15 @@ impl Checker<'_, '_> {
             _ => {}
         }
         UNIT
+    }
+
+    /// A function type stands at no port (FN-27). At an output of `main` the model lets it by, and sends the
+    /// function ([`FAULT`]).
+    pub(super) fn no_function_is_sent(&mut self) {
+        let sent: Vec<Type> = self.sent.values().copied().collect();
+        if sent.into_iter().any(|of| self.types.has_function(of)) {
+            self.leave_open(FAULT);
+        }
     }
 
     /// `(Save x value)` is a `Unit` (STORE-15), and its value has the type of the `Stored`.

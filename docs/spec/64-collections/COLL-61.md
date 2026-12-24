@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-TYP-07
 decisions:
   - "[[ADR-0063]]"
+  - "[[ADR-0112]]"
 implementation: "`mismatch` in [[54-types]] und `element_of` in [[64-collections]], der Befund in [[COLL-27]]"
 ---
 # COLL-61 Ein Element, wo eine Sammlung erwartet wird
@@ -16,6 +17,12 @@ N23 zu P15 ([[ADR-0063]]). An `for-each`, an einem Aggregat und an einem Paramet
 
 ```fuga finding=E-TYP-07@1
 (for-each [x 5] x)
+```
+
+Auch wo `_` das Element nimmt und es damit nichts bindet ([[LET-09]]):
+
+```fuga finding=E-TYP-07@1
+(for-each [_ 5] 1)
 ```
 
 ```fuga finding=E-TYP-07@1

@@ -31,10 +31,26 @@ True
 (draw-strokes (list Spur) :fragment (fn [f s] (rgb f.u f.normal.y 0.0)))
 ```
 
+Ein eigener Record darf so heißen; für ein Programm, das ihn nicht sieht, ist er ein Name wie jeder andere ([[MOD-13]]):
+
+```fuga clean size=2x2
+(defrecord StrokePoint (color Int))
+(defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
+(draw-strokes (list Spur) :fragment (fn [f s] f.color))
+```
+
+```fuga finding=E-NAME-07@2
+(use m :as m)
+(let [p (StrokePoint :color 1)] p.color)
+;; ---
+(module m)
+(defrecord StrokePoint (color Int))
+```
+
 ## Modell
 
 ```python
-STROKE_POINT = Con('StrokePoint')
+STROKE_POINT = Con('StrokePoint{}')      # no name a program writes; written_name shows it as StrokePoint
 STROKE_POINT_FIELDS = {'color': COLOR, 'u': FLOAT, 'normal': VEC3}
 FIELD_TYPES.append(lambda whole, name, node, t: STROKE_POINT_FIELDS.get(name) if whole == STROKE_POINT else None)
 
@@ -51,7 +67,7 @@ def stroke_value(points, pieces, total, s, view, canvas, options, run, node):
         if ':fragment' not in options:
             return color
         u = share(point_between(p, r, q)[3], total)
-        f = Record('StrokePoint', (('color', color), ('u', u), ('normal', Vector(unit_or_zero(v_sub(h, on_line(p[0], r[0], q)))))))
+        f = Record(STROKE_POINT.name, (('color', color), ('u', u), ('normal', Vector(unit_or_zero(v_sub(h, on_line(p[0], r[0], q)))))))
         return slot_value(options, ':fragment', [f, s], run, node)
     return value
 ```

@@ -13,9 +13,9 @@ implementation: "noch keine: Das Modell kennt `:read :interpolated` und `readbac
 
 Der dritte Satz von Z1 ([[ADR-0042]]). `kern.md` 3 Nr. 8 sagt es für `:read :interpolated`, und `nf-abschluss.md` Abschnitt 4 Punkt 2 begründet es: „`:read :interpolated` ist ein Operator der Bibliothek mit Zustand über dem Lesen (E15) und zählt als Zustand.“ Für `readback` sagt `kern.md` 6.3 Nr. 4 (Nachtrag vom 02.12.2026): „`readback` ist Zustand“.
 
-F46 aus der Probe ohne seine Kopfzeilen: Im Delegate von `filter` verlangt der Satz E-REIN-01 in Zeile 6 ([[PURE-11]]). Das Modell kennt Islands als Form nicht:
+F46 aus der Probe ohne seine Kopfzeilen: Im Delegate von `filter` verlangt der Satz E-REIN-01 in Zeile 6 ([[PURE-11]]). Das Modell hält am Lesen mit `:read :interpolated` an, und `(count ys)` in Zeile 7 ist ein `Int`; ein Raster daraus nimmt kein Ausgang ([[DEVICE-67]]):
 
-```fuga open=library size=2x1
+```fuga finding=E-TYP-09@7 open=library size=2x1
 (defisland welt :tick 30
   :out [(pos Float :init 0.0)]
   (send 0.5 -> pos))

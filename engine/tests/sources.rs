@@ -232,6 +232,39 @@ fn what_nobody_knows_hides_no_wrong_control() {
     }
 }
 
+/// SRC-12, SRC-17: whether the numbers of a Control fit asks for their values, whichever way they are computed,
+/// and whatever is wrong elsewhere (FIND-02).
+#[test]
+fn a_wrong_number_is_as_wrong_out_of_a_definition() {
+    let found = |text: &str| match run(&Program::new(text), &Recording::ticks(1)) {
+        Outcome::Error { findings } => findings,
+        other => panic!("{text}: {other:?}"),
+    };
+    for (control, number) in [
+        ("(Control c :default NUMBER :range [0.0 1.0])", "2.0"),
+        ("(Control c :default 0.5 :range [NUMBER 1.0])", "3.0"),
+        ("(Control c :default 0.5 :range [0.0 NUMBER])", "-1.0"),
+        ("(Control c :default 0.5 :slew NUMBER)", "0.0"),
+    ] {
+        for beside in ["1", "(+ 1 true)", "(nobody 1)"] {
+            let with = |number: &str| {
+                let control = control.replace("NUMBER", number);
+                found(&format!(
+                    "(defop same [(x Float)] -> Float x)\n{control}\n{beside}"
+                ))
+            };
+            let alone = with(number);
+            for call in ["(same IT)", "(let [f same] (f IT))", "(+ 0.0 (same IT))"] {
+                assert_eq!(
+                    with(&call.replace("IT", number)),
+                    alone,
+                    "{call}: {control}"
+                );
+            }
+        }
+    }
+}
+
 /// SRC-08: an input without `:from` reads what the script sends to it, as a Control reads its fader.
 #[test]
 fn an_open_input_reads_what_is_sent_to_it() {

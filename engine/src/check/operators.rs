@@ -180,9 +180,10 @@ impl Checker<'_, '_> {
     /// nothing has fixed. An argument that the call may not have whatever stands beside it is wrong at
     /// once.
     fn computed(&mut self, call: Call) -> Type {
-        if !self.has_a_hole(&call.args)
-            && let Some(own) = self.own_call(&call)
-        {
+        if self.has_a_hole(&call.args) {
+            return ANY;
+        }
+        if let Some(own) = self.own_call(&call) {
             return own;
         }
         if !call.args.iter().any(|&(of, _)| self.types.is_plain(of)) {
