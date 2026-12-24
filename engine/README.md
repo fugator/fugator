@@ -186,7 +186,10 @@ again, needs one of the two as well (GPU-46).
 A raster holds each channel of a `Color` in binary16 (RASTER-50), so the engine rounds colours where they
 come into a raster and where a value on the GPU arises, also those in the fields of a record
 (`src/half.rs`); the body of a delegate computes with what it reads in `Float` (RASTER-51). A colour with a
-channel beyond binary16 stops for `non-finite`.
+channel beyond binary16 stops for `non-finite`. A kernel rounds with a step of its own (`Step::Half`): each
+channel of the colour that a texel becomes, and of the one that a `sample` in the body mixes, which is a
+value on the GPU too. So a raster of colours stays on a device like any other, and nobody goes over its
+texels afterwards.
 
 `readback` brings a value on the GPU back to the CPU (GPU-51): it gives what the value was a tick ago,
 or `k` ticks ago with `:delay k` (GPU-55, GPU-57), and its start value until there is one (GPU-53,

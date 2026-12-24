@@ -390,6 +390,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// The kernel that gives this value for each texel, part by part.
     fn that_gives(mut self, value: Held) -> Result<OfATexel, &'static str> {
         self.round = 0;
+        let value = self.in_format(&value)?;
         let (leaves, more) = self.leaves_that_count(&value)?.ok_or(NO_KERNEL)?;
         let leaves = self.with_the_first(leaves, more)?;
         Ok(OfATexel {
@@ -593,10 +594,6 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 builder.push(read(raster, texel.clone()))
             });
         }
-        // What is mixed of colours has fewer digits (RASTER-50), and no step rounds to them yet.
-        if how.filter == Filter::Linear && shape.has_a_colour() {
-            return Err(NO_KERNEL);
-        }
         // All of its rasters have one size.
         let first = shape.first().ok_or(NO_KERNEL)?;
         let floor = Op::Library(Head::Floor);
@@ -615,7 +612,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 way.push(self.push(Step::Call(Op::Subtract, vec![t, whole]))?);
             }
         }
-        self.read_by(shape, &mut |builder, raster| {
+        let value = self.read_by(shape, &mut |builder, raster| {
             // A filter mixes numbers of `Float`; of anything else it takes the texel before the place.
             let mixes = builder.raster_of(raster).texels().kind() == Some(kernel::Kind::Float);
             if how.filter == Filter::Nearest || !mixes {
@@ -643,7 +640,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 texels = mixed;
             }
             Ok(texels[0])
-        })
+        })?;
+        match how.filter {
+            // What it mixes of colours has more digits than a colour in a raster.
+            Filter::Linear => self.in_format(&value),
+            Filter::None | Filter::Nearest => Ok(value),
+        }
     }
 
     /// An aggregate over a raster (RASTER-54): the same for all texels, so the CPU computes it before.

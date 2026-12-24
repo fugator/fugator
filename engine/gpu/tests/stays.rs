@@ -43,6 +43,13 @@ const STAY: &[&str] = &[
     "(let [e (generate (vox 4 3 1) (fn [p] (if (< (texel r p.px) 4.0) (Dead) (Alive)))) f (prev e e)]
        (generate (vox 4 3 1) (fn [p]
          (match (texel f p.px) ((Dead) 0) ((Alive) (match (texel e p.px) ((Dead) 1) ((Alive) 2)))))))",
+    // Colours, of this tick and of the one before, mixed and with a number for each texel beside them.
+    "(let [c (generate (vox 4 3 1) (fn [p] (rgba (texel r p.px) h 0.3 p.uvw.x))) d (prev e c)
+           e (* 0.3 (+ c (* 0.7 d)))]
+       e)",
+    "(let [v (generate (vox 4 3 1) (fn [p] (Lit :c (rgb 0.1 (texel r p.px) h) :x (* 0.1 h)))) w (prev v v)]
+       (generate (vox 5 2 1) (fn [p]
+         (let [q (texel v (ivec3 1 0 0))] (* 0.3 (+ (sample w.c p.uvw) (* q.x (sample v.c p.uvw))))))))",
     // Of other sizes, larger and smaller ones in turn.
     "(let [a (generate (vox 9 7 1) (fn [p] (+ h (sample r p.uvw))))
            b (generate (vox 2 1 1) (fn [p] (+ h (sample a p.uvw))))
@@ -84,7 +91,7 @@ const SWAPPED: &[[&str; 2]] = &[
 fn whole(body: &str) -> String {
     format!(
         "(defenum Cell (Dead) (Alive)) (defrecord Two (a (Volume Float)) (b (Volume Float))) \
-         (defrecord Of (n Int) (b Bool) (x Float)) {BEGINS} {body})"
+         (defrecord Of (n Int) (b Bool) (x Float)) (defrecord Lit (c Color) (x Float)) {BEGINS} {body})"
     )
 }
 
@@ -204,6 +211,13 @@ fn only_what_the_cpu_needs_travels() {
         (
             "(let [v (generate (rel 1.0) (fn [p] (vec3 (texel r p.px) h h)))] v.x)",
             1,
+        ),
+        // The four channels of a colour, rounded there.
+        (
+            "(let [c (generate (rel 1.0) (fn [p] (rgb (texel r p.px) h 0.3)))
+                   d (generate (rel 1.0) (fn [p] (* 0.7 (sample c p.uv))))]
+               (* 0.3 (+ c d)))",
+            4,
         ),
     ];
     for mut gpu in gpus() {

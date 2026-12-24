@@ -109,6 +109,10 @@ not take, a number may leave the finite ones without any effect (IF-02), so the 
 number that rounds whether its texel needs it, and the engine stops for `non-finite` only at one that
 does, as on the CPU. Where the engine stops only with a device, says `../README.md`.
 
+A channel of a colour in a raster has the digits of binary16 (RASTER-50). The shader rounds it in the bits
+of the number: WGSL has a conversion for that, but leaves open to which side it rounds. It lies in the
+buffer as a word all the same, like every number.
+
 A `sample` is written out step by step, as the CPU computes it, and does not use the filter that a
 graphics card has: that mixes with fewer bits (RASTER-49 says binary32), and no two cards alike. Where a
 place is so far outside that no `Int` holds the index, WGSL leaves open what `i32(…)` gives, so the

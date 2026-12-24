@@ -933,7 +933,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Step::Outside(k) => known(self.outside_of(*k)),
             Step::Texel(raster) => of_texels(*raster),
             Step::Read(read) => of_texels(read.raster),
-            Step::Side(..) | Step::Place(Field::Uv, _) | Step::HashFloat(_) => float,
+            Step::Side(..) | Step::Place(Field::Uv, _) | Step::HashFloat(_) | Step::Half(_) => {
+                float
+            }
             Step::Place(..) | Step::Hash(..) => int,
             Step::With(of, _) => fact(*of),
             Step::If(_, a, b) => {

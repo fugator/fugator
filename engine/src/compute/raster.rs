@@ -295,7 +295,8 @@ impl<'t> Walk<'t, '_, '_> {
         });
         let mut leaves = texels.map(Rc::new);
         let texels = self.data_of(&of.value, &mut leaves, size.texels() as usize);
-        Raster::held(size, texels).ok_or(NON_FINITE)
+        // The kernel gives them in their format.
+        Ok(Raster::new(size, Rc::new(texels)))
     }
 
     /// What the device computes with the kernel for a raster of this size: the texels, for each value
