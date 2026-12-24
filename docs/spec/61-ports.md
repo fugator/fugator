@@ -121,9 +121,11 @@ def differs_with(types, again, first):
     """What the checker says otherwise where readers of these ports read these types."""
     again.notes['given-types'] = types
     second = typing(again)
-    kinds = {n.path: resolved(v) for n, v in second.literals}
+    def kind(v):
+        return INT if resolved(v) == ANY else resolved(v)     # what nothing fixes is an Int in the run (NUM-08)
+    kinds = {n.path: kind(v) for n, v in second.literals}
     return ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
-            + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if resolved(v) != kinds[n.path]]
+            + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if kind(v) != kinds[n.path]]
             + [stop for stop in again.undetermined if stop not in first.facts.undetermined])
 
 

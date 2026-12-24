@@ -9,7 +9,7 @@ implementation: "`hole` in [[54-types]]: Ein Loch hat einen Typ, den noch nichts
 ---
 # TYPE-35 Befunde neben einem Loch
 
-> Neben einem Loch meldet der Prüfer einen Befund der Typen, wenn er bei jedem Ausdruck an dessen Stelle bliebe, auch bei einem von einem Typ, den das Programm noch nicht nennt, und sonst keinen.
+> Neben einem Loch meldet der Prüfer einen Befund der Typen, wenn es bei jedem Ausdruck an dessen Stelle einen gäbe, auch bei einem von einem Typ, den das Programm noch nicht nennt, und sonst keinen.
 
 Satz N10 ([[ADR-0150]]), Karte 2: „Die, die auf jeden Fall bleiben“. Er steht an der Stelle von [[TYPE-07]]. Das Programm der Karte: Neben der Zahl `n` kann in das Loch nur eine Zahl, also ist `a` eine, und `not` nimmt einen `Bool`:
 
@@ -41,9 +41,9 @@ Auch an einem Rechenzeichen, das neben dem Loch keinen `Bool` nimmt, was auch im
 (+ _ true)
 ```
 
-Ein Loch ist ein Ausdruck und hat einen Typ. Zwei Gebräuche, die sich widersprechen, tun es bei jedem:
+Ein Loch ist ein Ausdruck und hat einen Typ. Zwei Gebräuche, die sich widersprechen, tun es bei jedem; der Befund steht, wo er bei einem Parameter stünde:
 
-```fuga finding=E-TYP-09@3 open=holes
+```fuga finding=E-TYP-09@2 open=holes
 (let [x _
       a (+ x 1)]
   (not x))
@@ -88,9 +88,11 @@ Den Typ einer Zelle legt ihr Startwert allein fest ([[PREV-07]]), auch wenn das 
   (not n))
 ```
 
-```fuga finding=E-TYP-09@2 open=holes
-(let [x (+ (prev x _) 1)]
-  (not x))
+```fuga finding=E-TYP-09@3 open=holes
+(let [x (prev x _)]
+  (if (not x)
+    (+ x 1)
+    2))
 ```
 
 ```fuga clean open=holes
@@ -104,11 +106,41 @@ Einen Typ mit einem Feld `farbe` nennt dieses Programm nicht; wer das Loch füll
   p.farbe)
 ```
 
+Welchen Typ das Feld hat, ist dann offen, aber es ist einer:
+
+```fuga finding=E-TYP-09@3 open=holes
+(let [p _]
+  (if (not p.farbe)
+    (+ p.farbe 1)
+    2))
+```
+
+```fuga clean open=holes
+(let [p _]
+  (if (not p.farbe)
+    (+ p.breite 1)
+    2))
+```
+
+```fuga finding=E-TYP-09@4 open=holes
+(defrecord Punkt (x Float))
+(let [p _
+      ps [p (Punkt :x 1.0)]]
+  (not p.x))
+```
+
 Was an einer Stelle herauskommt, die der Prüfer nicht kennt, gilt ihm wie ein Loch ([[FIND-03]], [[FIND-12]]):
 
 ```fuga finding=E-TYP-09@1 open=library
 (+ (punkte 1) true)
 ```
+
+```fuga finding=E-FORM-03@1,E-TYP-09@2
+(defop f [x] -> Int 1)
+(+ (f 1) true)
+```
+
+Was aber wie ein Loch gilt, weil sein Name oder sein Typ schon einen Befund hat, dazu sagt [[TYPE-36]] etwas anderes.
 
 Von einem Typ, den nur die Bibliothek kennt, weiß das Modell nichts, und neben einem Wert davon meldet es auch nicht, was bei jedem Typ falsch wäre:
 

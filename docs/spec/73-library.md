@@ -639,7 +639,8 @@ def kept_where(xs, p, keep, run, node):
 Hat ein Argument einen Typ, den nur die Bibliothek kennt, sagt sie, was der Aufruf ergibt; der Prüfer nimmt dafür jeden Typ:
 
 ```fuga clean open=library
-(+ 1 (first (no-such-op 1.0)))
+(OscIn tisch :port 9000 :out [(x Wolke :init 1)])
+(+ 1 (first (port tisch x)))
 ```
 
 ![[LIB-46]]

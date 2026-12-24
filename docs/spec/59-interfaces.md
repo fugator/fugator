@@ -227,7 +227,8 @@ def named_twice(facts):
     named = [(b.name, node) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
     for name, node in named + [(m.items[0].text, m) for m in methods_of(facts)]:
         places.setdefault(name, set()).add(node.path[0])
-    facts.notes.setdefault('like-holes', set()).update(name for name, found in places.items() if len(found) > 1)
+    facts.notes['two-definitions'] = {name for name, found in places.items() if len(found) > 1}
+    facts.notes.setdefault('like-holes', set()).update(facts.notes['two-definitions'])
 
 
 AFTER.append(named_twice)

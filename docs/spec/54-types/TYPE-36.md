@@ -1,0 +1,42 @@
+---
+type: rule
+id: TYPE-36
+title: "Kein zweiter Befund an einem ersten"
+status: proposed
+decisions:
+  - "[[ADR-0150]]"
+implementation: "`of_name` und `give_up` in [[54-types]]: Was einen Befund hat und wie ein Loch gilt, hat den Typ `ANY`, der zu jedem passt"
+---
+# TYPE-36 Kein zweiter Befund an einem ersten
+
+> Gilt etwas wie ein Loch, weil sein Name oder sein Typ schon einen Befund hat, bekommt nichts, was davon abhängt, einen zweiten.
+
+Satz N11 ([[ADR-0150]]). Er hält fest, was die Beispiele zu [[TYPE-20]], [[TYPE-23]], [[TYPE-30]], [[TYPE-31]] und [[TYPE-33]] zeigen: Dort ist der Fehler schon gemeldet, und was daneben noch falsch aussieht, kann von ihm kommen. An einem Loch `_` hat das Programm noch keinen Fehler; dort gilt [[TYPE-35]]. Hier wären beide Programme mit `_` an der Stelle von `b` und von `(filter 1 …)` ein `E-TYP-09` mehr:
+
+```fuga finding=E-NAME-01@1
+(let [a b
+      b 1]
+  (+ a true))
+```
+
+```fuga finding=E-TYP-07@1
+(let [b (filter 1 (fn [x] true))]
+  (if (not b)
+    (+ b 1)
+    2))
+```
+
+Welches `f` gemeint ist, zeigt erst die Reparatur:
+
+```fuga finding=E-NAME-02@2
+(defop f [(x Int)] -> Int 1)
+(defop f [(x Int)] -> Float 1.0)
+(+ (f 1) true)
+```
+
+Was nicht davon abhängt, bekommt seinen Befund:
+
+```fuga finding=E-TYP-07@1,E-TYP-09@2
+(let [b (filter 1 (fn [x] true))]
+  (not 1))
+```

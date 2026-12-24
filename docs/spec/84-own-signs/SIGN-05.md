@@ -353,6 +353,16 @@ Auch was der Aufruf ergibt, weiß er dann nicht, so wenig wie bei einem Namen, d
 (defop * [(m Meter) (ms (List Meter))] -> Meter m)
 (defop * [(m Meter) (ks (List Float))] -> Float m.wert)
 (let [x (* (Meter :wert 1.0) [_])]
+  (= x 1.0))
+```
+
+Eine `Float` und ein `Meter` zugleich ist es aber nie ([[TYPE-35]]), und ein `=` hat `Meter` hier auch nicht:
+
+```fuga finding=E-TYP-10@6,E-TYP-12@6 open=holes
+(defrecord Meter (wert Float))
+(defop * [(m Meter) (ms (List Meter))] -> Meter m)
+(defop * [(m Meter) (ks (List Float))] -> Float m.wert)
+(let [x (* (Meter :wert 1.0) [_])]
   (if (= x 1.0)
     (= x (Meter :wert 1.0))
     true))

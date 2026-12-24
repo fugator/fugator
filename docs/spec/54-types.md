@@ -13,7 +13,7 @@ Woher ein Ausdruck seinen Typ bekommt, wo ein Typ erwartet wird und was an der S
 
 ## Wie das Modell Typen bestimmt
 
-Der Prüfer bestimmt die Typen eines Programms, bevor es läuft, nach [[TYPE-01]] und [[TYPE-02]]: Innerhalb eines Ausdrucks werden sie gemeinsam bestimmt, und ein Name hat einen Typ für alle seine Gebräuche. Ein Typ, den noch nichts festlegt, ist eine Variable (`Var`); ein bekannter Typ hat einen Namen und Argumente (`Con`), etwa `(List Int)`. Zwei Typen werden eins (`unify`), oder sie passen nicht zueinander; dann gibt es einen Befund mit dem Code der Stelle, die den Typ erwartet ([[TYPE-24]]), in der Zeile des Ausdrucks, der nicht passt ([[TYPE-26]] bis [[TYPE-28]]). Je Code und Zeile meldet der Prüfer der Typen einen Befund, auch wo in einer Zeile zwei Fehler gleicher Art stehen ([[TYPE-21]]). So kommt, was aus einem Fehler folgt, etwa der Typ der Zweige nach einem falschen `not` in `(if true 1 (not 3))`, nicht dazu, denn es steht in derselben Zeile. Das gilt nur für die Befunde des Prüfers der Typen; was andere Regeln melden, fasst er nicht zusammen. Ein Loch und was nur die Bibliothek kennt, haben den Typ `ANY`: Er passt zu jedem und legt keinen fest ([[TYPE-06]], Kasten `library` in [[20-expressions]]).
+Der Prüfer bestimmt die Typen eines Programms, bevor es läuft, nach [[TYPE-01]] und [[TYPE-02]]: Innerhalb eines Ausdrucks werden sie gemeinsam bestimmt, und ein Name hat einen Typ für alle seine Gebräuche. Ein Typ, den noch nichts festlegt, ist eine Variable (`Var`); ein bekannter Typ hat einen Namen und Argumente (`Con`), etwa `(List Int)`. Zwei Typen werden eins (`unify`), oder sie passen nicht zueinander; dann gibt es einen Befund mit dem Code der Stelle, die den Typ erwartet ([[TYPE-24]]), in der Zeile des Ausdrucks, der nicht passt ([[TYPE-26]] bis [[TYPE-28]]). Je Code und Zeile meldet der Prüfer der Typen einen Befund, auch wo in einer Zeile zwei Fehler gleicher Art stehen ([[TYPE-21]]). So kommt, was aus einem Fehler folgt, etwa der Typ der Zweige nach einem falschen `not` in `(if true 1 (not 3))`, nicht dazu, denn es steht in derselben Zeile. Das gilt nur für die Befunde des Prüfers der Typen; was andere Regeln melden, fasst er nicht zusammen. Ein Loch hat eine Variable wie ein Parameter ([[TYPE-06]], [[TYPE-35]]). Was nur die Bibliothek kennt und was nach einem Befund keinen Typ hat ([[TYPE-36]]), hat den Typ `ANY`: Er passt zu jedem und legt keinen fest (Kasten `library` in [[20-expressions]]).
 
 ```python
 from dataclasses import replace
@@ -250,6 +250,7 @@ class Typing:
     unplaced: list = field(default_factory=list)            # the expressions whose place expects nothing (each_alone, miscalled)
     unseen: list = field(default_factory=list)              # the bindings with a use that is like a hole (of_name)
     holes: list = field(default_factory=list)               # the type of each hole and of what is like one (hole)
+    fields: dict = field(default_factory=dict)              # (id of the type of a hole, field) -> the type of that field (field_type_of)
 
     def binding(self, place, index):
         if not self.bound:
@@ -530,7 +531,7 @@ def of_name(node, t):
         return t.hole(node)
     if like_a_hole(use, t):
         t.unseen.append(use.binding)
-        return t.hole(node)       # reported as E-NAME-01, as a circle or as E-NAME-02; its type says nothing more (TYPE-23)
+        return t.hole(node) if misdefined(use, t) else ANY    # else its own finding says all of it (TYPE-36)
     if use.binding in t.own and resolved(t.own[use.binding]) == ANY:
         t.wanted.setdefault(use.binding, [])             # the name is used (unused)
         return fields_of(node, resolved(t.own[use.binding]), t)    # what only the library knows
@@ -546,6 +547,11 @@ def like_a_hole(use, t):
     """A use of a name whose type says nothing: its fault is reported elsewhere (TYPE-23, FIND-12)."""
     return (use.how == 'forward' and not use.in_prev or use.how == 'unseen' or circled(use.binding, t) or bound_twice_there(use.binding, t)
             or use.binding in t.schemes and use.name in t.facts.notes.get('like-holes', ()))
+
+
+def misdefined(use, t):
+    """Does this use a name whose one definition is not written as it must be (FIND-12)?"""
+    return use.binding in t.schemes and use.name not in t.facts.notes.get('two-definitions', ()) and not bound_twice_there(use.binding, t)
 
 
 def circled(b, t):
@@ -575,7 +581,15 @@ FIELD_TYPES = []          # functions(type, name, node, typing) -> the type of t
 def field_type_of(got, name, node, t):
     """The field of a value: it waits until the type of the value is known. Of a raster it is the raster of that field of
     its texels (RASTER-08, RASTER-81)."""
+    whose = seen(got, t)
+    while isinstance(whose, Var) and whose.of is not None:
+        whose = resolved(whose.of)                        # the type of the name, of which this is a use (copied)
+    if (id(whose), name) in t.fields:
+        return t.fields[id(whose), name]
     out = t.var(node.line, left=WAITS)
+    if whose in [resolved(h) for h in t.holes]:           # whatever stands there, its field has one type (TYPE-35)
+        t.fields[id(whose), name] = out
+        t.holes.append(out)
 
     def check():
         whole = seen(got, t)
@@ -646,8 +660,10 @@ def any_of(args, t):
 
 def always(head, args, t):
     """The type of a call with a finding (TYPE-30): what the rule of its name says whatever the arguments are, else any;
-    any too beside any type."""
-    return ANY if any(seen(a, t) == ANY for a in args) else ALWAYS.get(head, ANY)
+    any too beside any type and beside a hole."""
+    holes = [resolved(h) for h in t.holes]
+    holes += [resolved(h.texel) for h in holes if isinstance(h, Var) and h.texel]
+    return ANY if any(seen(a, t) in (ANY, *holes) for a in args) else ALWAYS.get(head, ANY)
 
 
 def operator(head, node, args, t):
@@ -805,7 +821,7 @@ Ein Name, der vor seiner Bindung steht, auf einem Kreis liegt oder zweimal gebun
       b (if a 1 2)] a)
 ```
 
-Ein Körper ist eine Folge von Ausdrücken, und jeder vor dem letzten hat den Typ `Unit` ([[LET-12]]). Am Ende treffen sich die Gebräuche jedes Namens mit seinem eigenen Typ ([[TYPE-02]]); passt einer nicht, steht der Befund an seiner Stelle, und passt er nur zum Ausdruck des Namens, nicht zu einem Gebrauch, der im Text davor steht, ist es `E-TYP-10` ([[TYPE-03]], [[TYPE-22]], [[FN-10]]). Ein Gebrauch, der auf ein Loch trifft oder auf etwas, das nur die Bibliothek kennt, legt dabei nichts fest ([[TYPE-06]]). Ein Zahlliteral, dessen Typ dann noch offen ist, ist ein `Int` ([[NUM-08]]); was danach noch offen ist, ist `E-TYP-01` ([[TYPE-13]]), einmal je Typ, der offen bleibt ([[TYPE-29]]).
+Ein Körper ist eine Folge von Ausdrücken, und jeder vor dem letzten hat den Typ `Unit` ([[LET-12]]). Am Ende treffen sich die Gebräuche jedes Namens mit seinem eigenen Typ ([[TYPE-02]]); passt einer nicht, steht der Befund an seiner Stelle, und passt er nur zum Ausdruck des Namens, nicht zu einem Gebrauch, der im Text davor steht, ist es `E-TYP-10` ([[TYPE-03]], [[TYPE-22]], [[FN-10]]). Ein Gebrauch, der auf etwas trifft, das nur die Bibliothek kennt, legt dabei nichts fest, und was am Ende noch an einem Loch hängt, bleibt offen, denn ein Ausdruck dort legt es fest ([[TYPE-35]]). Ein Zahlliteral, dessen Typ dann noch offen ist, ist ein `Int` ([[NUM-08]]); was danach noch offen ist, ist `E-TYP-01` ([[TYPE-13]]), einmal je Typ, der offen bleibt ([[TYPE-29]]).
 
 ```python
 def body_type(body, t):
@@ -1411,8 +1427,8 @@ def type_prev(node, t):
         for v in open_vars(own):
             if not (has_function(own) or v.texel or v in free):        # whether it is a raster, settle says
                 t.report('E-TYP-01', left_open(v, t), f'der Startwert {text_of(start)} hat keinen ganzen Typ')
-                t.holes.append(v)
-    hole = any(v in free or v in t.holes for v in open_vars(own))    # an expression there says more of the start value (TYPE-35)
+                unify(v, ANY, t.trail)
+    hole = any(v in free for v in open_vars(own))         # an expression there says more of the start value (TYPE-35)
     found = t.starts.get(node.path) or t.var(node.line)
     cell = seen(own, t) if hole or closed(own, t) else t.var(node.line, number=True) if found == NUMBER else found
     if has_function(cell):
@@ -1993,6 +2009,8 @@ TYPINGS.append(lambda facts: list(typing(facts).found.values()))
 ![[TYPE-06]]
 
 ![[TYPE-35]]
+
+![[TYPE-36]]
 
 Ein Name, dessen Ausdruck so einen Typ hat, gibt ihn an jedem Gebrauch; gebraucht ist er trotzdem, und ein `fn` in seinem Ausdruck ist keiner, den niemand benutzt ([[FN-08]]). `(sum (fn [y] 1))` und `(let [n (sum (fn [y] 1))] n)` bekommen denselben Befund ([[ZS-22]]); für `y` kommt keiner dazu, denn der `fn` hat schon seinen ([[TYPE-20]]):
 
