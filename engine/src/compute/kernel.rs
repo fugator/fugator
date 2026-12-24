@@ -65,6 +65,8 @@ const MOST: usize = 1 << 12;
 /// Not every one of them has a step, such as a `String` in a record that no texel reads; so the steps
 /// alone hold neither its time nor its memory.
 const MOST_PARTS: usize = 1 << 18;
+/// How many elements the builder copies in the time in which it looks at one part.
+const COPIED: usize = 1 << 8;
 /// How many steps a texel makes at most, those of a loop once for each round. No one can stop a GPU
 /// that computes; one that needs too long takes the whole computer with it.
 const MOST_MADE: u64 = 1 << 22;
@@ -92,8 +94,30 @@ pub(super) struct Ready {
     pub(super) values: Vec<Scalar>,
     pub(super) rasters: Vec<Raster>,
     pub(super) readers: Vec<Reader>,
+    pub(super) missing: Vec<Missing>,
     /// How many steps a texel makes at most.
-    made: u64,
+    pub(super) made: u64,
+}
+
+/// An expression outside the delegate that is not computed yet, where the CPU makes the kernel for
+/// itself. It computes no more than some texel needs, so any value stands for this one until a texel
+/// asks for it.
+pub(super) struct Missing {
+    pub(super) task: Task,
+    /// The mark that each texel needs which needs the value, and whether every texel does.
+    mark: usize,
+    always: bool,
+}
+
+impl Ready {
+    /// Its rasters, as a kernel takes them.
+    pub(super) fn rasters_of_a_kernel(&self) -> Vec<kernel::Raster<'_>> {
+        let rasters = self.rasters.iter().map(|of| kernel::Raster {
+            sides: of.size.sides(),
+            texels: of.texels().slice(),
+        });
+        rasters.collect()
+    }
 }
 
 /// Where the code of a function stands.
@@ -223,8 +247,11 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) needs: Vec<Task>,
     /// The readers of ports that have no value.
     pub(super) readers: Vec<Reader>,
+    missing: Vec<Missing>,
     /// How many parts it has looked at ([`MOST_PARTS`]).
     parts: usize,
+    /// In how many lists without an element it stands with what it looks at ([`super::outside`]).
+    pub(super) empty: usize,
     /// Where its texels are the elements of a pool: which ones, and what of their state it reads.
     pub(super) elements: Option<Elements<'w>>,
 }
@@ -360,7 +387,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             fields: BTreeMap::new(),
             needs: Vec::new(),
             readers: Vec::new(),
+            missing: Vec::new(),
             parts: 0,
+            empty: 0,
             elements: None,
         }
     }
@@ -368,10 +397,18 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// Counts what is looked at.
     pub(super) fn more_parts(&mut self, parts: usize) -> Result<(), &'static str> {
         self.parts = self.parts.saturating_add(parts);
-        match self.parts > MOST_PARTS {
-            true => Err(STEPS),
-            false => Ok(()),
+        let left = self.walk.to_look_at.get().checked_sub(parts);
+        self.walk.to_look_at.set(left.unwrap_or(0));
+        match left {
+            Some(_) if self.parts <= MOST_PARTS => Ok(()),
+            _ => Err(STEPS),
         }
+    }
+
+    /// Counts elements or texels that are copied, whether a kernel reads them or not. So many of them take about
+    /// as long as to look at a part.
+    pub(super) fn more_copied(&mut self, elements: usize) -> Result<(), &'static str> {
+        self.more_parts(1 + elements / COPIED)
     }
 
     /// The kernel that gives the value of this function for these values of its parameters, or what must
@@ -383,7 +420,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             return Ok(Built::Needs(self.needs));
         }
         let kernel = self.that_gives(texel?)?;
-        Ok(Built::Kernel(Box::new(kernel)))
+        let missing = kernel.ready.missing.iter().filter(|of| of.always);
+        let missing: Vec<Task> = missing.map(|of| of.task.clone()).collect();
+        Ok(match missing.is_empty() {
+            true => Built::Kernel(Box::new(kernel)),
+            false => Built::Needs(missing),
+        })
     }
 
     /// The kernel that gives this value for each texel, part by part.
@@ -419,14 +461,15 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             steps.push(step);
         }
         let mut kernel = Kernel { steps };
-        let mut readers = self.readers;
-        if !readers.is_empty() {
-            let always = kernel.always_needed();
-            for reader in &mut readers {
-                let mark = place[reader.mark];
-                reader.always = always[mark];
-                if !reader.always {
-                    kernel.ask(mark);
+        let (mut readers, mut missing) = (self.readers, self.missing);
+        if !readers.is_empty() || !missing.is_empty() {
+            let always = kernel.always_needed(&self.outside);
+            let readers = readers.iter_mut().map(|of| (of.mark, &mut of.always));
+            let missing = missing.iter_mut().map(|of| (of.mark, &mut of.always));
+            for (mark, is_always) in readers.chain(missing) {
+                *is_always = always[place[mark]];
+                if !*is_always {
+                    kernel.ask(place[mark]);
                 }
             }
         }
@@ -435,6 +478,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             values: self.outside,
             rasters: self.rasters,
             readers,
+            missing,
             made: self.made,
         })
     }
@@ -502,8 +546,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.operator(op, &args.collect::<Vec<_>>())
             });
             let components = components.collect::<Result<_, _>>()?;
-            let held = self.record(names, components)?;
-            return self.with(held, ways);
+            let vector = self.record(names, components)?;
+            // What was computed on the way to a whole vector counts, too.
+            return self.with(vector, ways);
         }
         let args: Result<Vec<usize>, _> = args.iter().map(|arg| self.number(arg)).collect();
         let args = args?;
@@ -711,7 +756,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         let of = match of.what {
                             What::Case(of) => of,
                             What::Unknown => return Ok(None),
-                            _ => unreachable!("the checker finds cases only in enums"),
+                            // What stands for the element of a list that has none.
+                            _ => return Err(NO_KERNEL),
                         };
                         let Some(payload) = of.payload(*case) else {
                             can_fit = false;
@@ -1099,7 +1145,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         let changed = self.record(names, fields)?;
                         self.with(changed, held.step)?
                     }
-                    _ => unreachable!("the checker lets with change only records"),
+                    // What stands for the element of a list that has none.
+                    _ => return Err(NO_KERNEL),
                 }
             }
             Role::Vector { of, parts } => {
@@ -1565,11 +1612,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             None => {
                 let mut active = vec![false; self.walk.frames[&instance].lanes()];
                 active[lane] = true;
-                self.needs.push(Task {
+                let task = Task {
                     at: (instance, expression),
                     active: active.into(),
-                });
-                What::Unknown.into()
+                };
+                self.not_there(task, self.type_at(self.type_of(expression), path))?
             }
             Some(column) => {
                 let field = column.data.behind(fields_of(path));
@@ -1581,6 +1628,26 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         self.names
             .insert((instance, expression, lane, path), held.clone());
         Ok(held)
+    }
+
+    /// What stands for a value of this type from outside that is not computed yet: for a device, that needs
+    /// all of them before, [`What::Unknown`].
+    pub(super) fn not_there(&mut self, task: Task, of: Type<'t>) -> Result<Held, &'static str> {
+        let role = &self.walk.scoped.roles[task.at.1];
+        // A function comes about without anything being computed.
+        if self.walk.turn.by.is_a_device() || matches!(role, Role::Fn { .. }) {
+            self.needs.push(task);
+            return Ok(What::Unknown.into());
+        }
+        let any = self.any_outside(of)?.ok_or(NO_KERNEL)?;
+        let held = self.held_outside(&any, 0, of)?;
+        let mark = self.mark()?;
+        self.missing.push(Missing {
+            task,
+            mark,
+            always: false,
+        });
+        self.with_its_mark(&held, mark)
     }
 
     /// What one more step gives.
