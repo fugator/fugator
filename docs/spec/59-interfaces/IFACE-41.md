@@ -25,6 +25,23 @@ Satz K18 ([[ADR-0150]]), zu Issue #456 (Punkt 16). `y` ist ein Parameter zu viel
 (instance Z Int (z [x y] (+ x y)))
 ```
 
+Ein Typ an einem Parameter ist auch einer zu viel; im Körper gilt der, den das Interface nennt, und was kein Name ist, bindet nichts:
+
+```fuga finding=E-TYP-16@2,E-TYP-09@2
+(definterface Z [t] (z [(x t)] -> Int))
+(instance Z Int (z [(x Float)] (+ x true)))
+```
+
+```fuga finding=E-TYP-16@2,E-TYP-09@2
+(definterface Z [t] (z [(x t)] -> Int))
+(instance Z Int (z [3] (+ 1 true)))
+```
+
+```fuga finding=E-TYP-16@2,E-TYP-09@2
+(definterface Z [t] (z [(x t)] -> Int))
+(instance Z Int (z [((a) 3)] (+ 1 true)))
+```
+
 Eine zweite Instanz für denselben Typ ist `E-TYP-14` ([[IFACE-05]]), und was in ihr falsch ist, steht daneben:
 
 ```fuga finding=E-TYP-14@3,E-TYP-09@5

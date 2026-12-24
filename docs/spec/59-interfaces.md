@@ -98,6 +98,11 @@ def may_give(interface, typ, facts):
     return False
 
 
+def parameter_named(p):
+    """The name of a parameter of a method in an instance, also of one with a type, which is E-TYP-16 (IFACE-09)."""
+    return p if is_name(p) else p.items[0] if is_call(p) and is_name(p.items[0]) else None
+
+
 def scan_instance(node, scope, owner, facts):
     if len(node.path) > 1:
         facts.note('nested-definitions', node)
@@ -108,7 +113,7 @@ def scan_instance(node, scope, owner, facts):
         return not_given(node, scope, owner, facts)
     facts.note('instance-forms', node)
     for m, params, body in parts[2]:
-        frame = Frame([Binding(p.text, p.line, m.path, i) for i, p in enumerate(params) if is_name(p)], len(params))
+        frame = Frame([Binding(n.text, n.line, m.path, i) for i, n in enumerate(map(parameter_named, params)) if n is not None], len(params))
         facts.bindings.extend(frame.bindings)
         for e in body:
             scan(e, scope + (frame,), None, facts)
@@ -570,7 +575,8 @@ def define_instances(t):
                 t.report('E-TYP-16', m.line, f'{m.items[0].text} passt nicht zum Interface {iface.text}')
             given = sig.positional if sig else []
             for i, p in enumerate(params):
-                t.own[t.binding(m.path, i)] = substituted(given[i], {param: typ}) if i < len(given) else t.hole(p)
+                if parameter_named(p) is not None:
+                    t.own[t.binding(m.path, i)] = substituted(given[i], {param: typ}) if i < len(given) else t.hole(p)
             got = body_type(body, t)
             if sig:
                 t.expect(substituted(sig.result, {param: typ}), got, body[-1], f'das Ergebnis von {sig.name}')
@@ -704,6 +710,24 @@ def define_methods(trees, env):
                 env.places[m.items[0].text] = tree.path
 
 
+def method_calls(facts):
+    """The calls of methods, each with the methods it may run: that of the instance for its type, or where the call stands
+    in a defop and its type is a type variable there, that of each instance."""
+    found, notes = [], typing(facts).facts.notes
+    homes = {node.path: node for node in facts.notes.get('interfaces', [])}
+    for call, head in facts.notes.get('calls', []):
+        node = homes.get(head.binding.place) if head.binding is not None else None
+        if node is None or call.path not in notes.get('instantiated', {}):
+            continue
+        typ = resolved(notes['instantiated'][call.path][node.items[2].items[0].text])
+        typ = resolved(typ.args[0]) if shape(typ) == 'GpuValue' else typ
+        found.append((call, [m for inst, own in notes.get('instances-typed', []) if inst.items[1].text == node.items[1].text
+                             and (is_variable(typ) or show_type(own) == show_type(typ))
+                             for m, *_ in instance_parts(inst)[2] if m.items[0].text == head.name]))
+    return found
+
+
+METHOD_CALLS.append(method_calls)
 DEFINED.append(define_methods)
 MEANINGS.append(lambda value, node, called, run: value.at(node) if isinstance(value, Method) else value)
 ```
