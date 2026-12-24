@@ -28,6 +28,7 @@ use crate::island::{Clock, SECOND};
 use crate::kernel::{By, Device};
 use crate::message::{self, Heard};
 use crate::osc::Message;
+use crate::read::apart;
 use crate::session::{Judged, Version};
 use crate::shelf::Shelf;
 use crate::source::{Happens, NO_LINE, Script, Show};
@@ -145,7 +146,7 @@ pub fn play(
     host: &mut dyn Host,
 ) -> Outcome {
     let size = program.size;
-    let (texts, modules) = (Shelf::new(), Shelf::new());
+    let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
     let mut names = Vec::new();
     // The program, or the version that comes after another one, with its findings.
     let mut load = |text: String, before: Option<&Version<'_>>| {
@@ -154,7 +155,8 @@ pub fn play(
         if !matches!(block::versions(text), Ok(None)) {
             return Err(nothing(VERSIONS));
         }
-        let read = match crate::read_as_far(text).map_err(nothing)? {
+        let pairs = pairs.keep(apart::Names::of(text));
+        let read = match crate::read_as_far(text, pairs).map_err(nothing)? {
             Ok(read) => read,
             Err(finding) => {
                 let findings = vec![finding];

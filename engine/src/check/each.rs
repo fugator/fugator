@@ -44,8 +44,8 @@ impl Checker<'_, '_> {
         };
         for &(name, collection) in pairs {
             if self.bound.contains_key(&name) {
-                let of = self.typ(collection);
-                let element = self.element_type(of, collection, self.line(name));
+                let element = self.of_a_binder(name, Left::Waits);
+                self.element_into(self.typ(collection), collection, element);
                 self.bind(name, element);
             }
         }

@@ -539,10 +539,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                     self.of[id] = Some(of);
                     self.seen.push(id);
                 }
-                Step::Bind(expression) => {
-                    let of = self.typ(expression);
-                    self.bind(expression, of);
-                }
+                Step::Bind(expression) => self.bind_value(expression),
                 Step::Named(node, used) => {
                     let of = self.name(node, used);
                     self.of[node] = Some(of);

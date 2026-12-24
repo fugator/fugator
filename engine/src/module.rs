@@ -604,12 +604,16 @@ fn in_calls(
         has_a_fault: read.words.has_a_fault || said.has_a_fault,
         ..Words::default()
     };
+    // Where a word stands in the text, with what it is: one that takes a pair apart stands where its name does.
+    let place = |of: &read::Node<'_>| (of.range().start, of.written().to_string());
+    let nodes = tree.nodes().iter().enumerate();
+    let words = nodes.filter(|(_, of)| matches!(of.item, Item::Leaf(_)));
+    let words: HashMap<_, usize> = words.map(|(node, of)| (place(of), node)).collect();
     for (node, of) in calls.nodes().iter().enumerate() {
         let Item::Leaf(text) = of.item else {
             continue;
         };
-        let nodes = tree.nodes();
-        let there = nodes.partition_point(|there| there.range().start < of.range().start);
+        let there = words[&place(of)];
         let (word, mark) = (said.written.remove(&node), said.unseen.get(&node).copied());
         let in_the_text = (
             read.words.written.get(&there),

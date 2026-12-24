@@ -18,8 +18,7 @@ to 30, and its work comes as issues of the kind `engine`.
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
 - of the library (`73-library`, `78-math`, `79-poses`, `83-state-operators`, `85-data`) poses, and a name that
-  stands where a value does, as in `(let [f sin] (f 1.0))` (#326); pairs and maps (#611); `hold-when`, and
-  `prev` with `:reset` (#612);
+  stands where a value does, as in `(let [f sin] (f 1.0))` (#326); `hold-when`, and `prev` with `:reset` (#612);
 - sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
@@ -85,6 +84,13 @@ a port, with `or-else` (LIB-45). What it holds has no type of the program, so th
 they ask for the parts of an enum (`Declared::Option`). The functions over lists of LIB-46 to LIB-55, from
 `first` to `find-last`, call the function that they get for all elements at once. None of them has a kernel.
 `is` is computed as the `match` that it stands for (LIB-56).
+
+**Pairs and maps.** A pair has a column for each of its two parts, like a record (DATA-03, DATA-07). A map is the
+list of its entries, in the order in which their keys first came (DATA-14), and what reads or changes one goes
+over the maps of all lanes at once and compares their keys by a number for each (`src/compute/maps.rs`). None of these
+functions has a kernel but `pair`. A vector that takes a pair apart becomes a name behind the reader (DATA-04,
+`src/read/apart.rs`), so nothing after it knows such a vector. What has its place under that name, a call site and
+a cell that a swap looks for, stops for `NR-120`.
 
 **Collections.** A function that an operation calls for each element is computed for all elements at
 once; `fold` and the forms of `iterate` go step by step (COLL-33, COLL-34). Several lanes share the
@@ -313,12 +319,11 @@ The program goes through these steps, and the first reason that comes up counts:
 Every reason at which the model gives values or reports an error among the programs compared stands in
 [conformance/stops.txt](conformance/stops.txt) with the issue that brings its part or repairs the model;
 a line no compared program needs would fail the comparison (ADR-0054 sentence 7). Of the parts above
-`library`, `sequence`, `anim`, `file`, `maps`, `rewrites` and `time of day` say
+`library`, `sequence`, `anim`, `file`, `rewrites` and `time of day` say
 themselves which one it is. The others are:
 
 - `pools that show the same` (#642): whether a `changed?` or a `debounce` takes two pools for one value where their
   places show the same, but were filled in another way, or of which only one is a `:ring` (STATE-06);
-- `names in a vector` (#611): a `let`, a parameter or a binder that takes a pair apart (DATA-04);
 - `script of a module` (#613): the value of a line `;; @` that is no literal, where such a line stands in the
   text of a module that is not the root;
 - `default that is no literal` (#435): a default of a parameter that is no literal;
@@ -393,7 +398,7 @@ chapters of `docs/spec/`, or the number of an open question:
 | `event-ids`, `call-sites`, `salt-reads` | `75-identity` |
 | `NR-150`, `NR-151`, `NR-152`, `NR-195` | `77-draw` |
 | `NR-121`, `NR-125` | `83-state-operators` |
-| `NR-123` | `85-data` |
+| `NR-120`, `NR-123` | `85-data` |
 | `device-entries`, `fallback`, `output-status` | `86-devices` |
 
 What `upper`, `lower`, `trim` and the names over grapheme clusters do hangs on the version of Unicode
@@ -456,6 +461,7 @@ src/leaf.rs           what a leaf is, by its text
 src/unicode/          which characters are digits, which ones the model knows, where a grapheme cluster
                       ends, and in `normal/` a text in the form NFC (DEVICE-61): the tables, what makes
                       them, and the licence of Unicode for them
+src/read/apart.rs     a vector of two names that takes a pair apart, as the names that it stands for
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
 src/module.rs         several modules as one program: which belong to it, and what each name means
 src/part.rs           the reasons to stop: the part a program needs next
@@ -534,6 +540,7 @@ which matches the head or the role of a node and calls into the file of its part
 | the names of the library over numbers, `Bool`, vectors and colours, with those of `78-math` | `mod.rs`, `library.rs` | `operators.rs` | `library.rs`, `components.rs`, `composed.rs`, `grain.rs` |
 | `lerp`, `mix`, `xfade` and `smooth` with a method of the program | `interface.rs` | `interface.rs` | `mixing.rs` |
 | `Option`, `or-else` and the functions over lists | `generic.rs` | `generic.rs` | `generic.rs`, `lists.rs` |
+| pairs and maps | `collections.rs`, `generic.rs` | `generic.rs`, `collections.rs` | `maps.rs`, `kernel.rs` |
 | the functions over text, `format` | `text.rs` | `text.rs` | `text.rs` |
 | own signs | `sign.rs` | `signs.rs` | |
 | names, field paths, `let`, `do` | `names.rs` | `names.rs` | `names.rs` |

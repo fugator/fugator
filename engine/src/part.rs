@@ -33,8 +33,6 @@ pub(crate) const DEVICES: &str = "device";
 pub(crate) const FILES: &str = "file";
 /// A time of day, a day or the wall clock (`74-time`, from TIME-21 on).
 pub(crate) const CALENDAR: &str = "time of day";
-/// A name that a vector of two gives to a part of a pair (DATA-04).
-pub(crate) const TAKEN_APART: &str = "names in a vector";
 /// The value of a line of a script that names something, where one stands in the text of a module that is
 /// not the root (`72-sources`).
 pub(crate) const SCRIPTS: &str = "script of a module";

@@ -6,6 +6,7 @@ use super::{Checker, MISFIT};
 use crate::column::FIELDS_OF_A_PAIR;
 use crate::leaf;
 use crate::library::Vector;
+use crate::read::apart;
 
 impl<'a> Checker<'_, 'a> {
     /// Gives a binding its type.
@@ -20,6 +21,33 @@ impl<'a> Checker<'_, 'a> {
         if let Some(&binding) = self.bound.get(&expression) {
             self.own(binding, of);
         }
+    }
+
+    /// The type that a binder begins with, of which its writing says that it is a pair where it takes one apart
+    /// (DATA-04); this is said of what is open in it.
+    pub(super) fn of_a_binder(&mut self, binder: usize, left: Left) -> Type {
+        let line = self.line(binder);
+        match self.tree.leaf(binder).is_some_and(apart::is_a_pair) {
+            true => {
+                let parts = [(); 2].map(|()| self.types.left(line, left));
+                self.types.made(Name::Pair, &parts)
+            }
+            false => self.types.left(line, left),
+        }
+    }
+
+    /// The name of a `let` has the type of its expression (TYPE-02), which is a pair where it takes one apart.
+    pub(super) fn bind_value(&mut self, expression: usize) {
+        let mut of = self.typ(expression);
+        let binding = self.bound.get(&expression);
+        let name = binding.map(|&binding| self.scoped.bindings[binding].name);
+        let is_apart = |&name: &usize| self.tree.leaf(name).is_some_and(apart::is_a_pair);
+        if let Some(name) = name.filter(is_apart) {
+            let pair = self.of_a_binder(name, Left::Waits);
+            self.expect(pair, of, expression, MISFIT);
+            of = pair;
+        }
+        self.bind(expression, of);
     }
 
     /// Whether the type of a use says nothing: its fault is reported elsewhere (TYPE-23, FIND-12).

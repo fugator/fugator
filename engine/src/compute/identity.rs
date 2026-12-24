@@ -11,6 +11,7 @@ use crate::column::{Column, Data};
 use crate::identity::{Hash, Id, Made, Maker};
 use crate::kernel::{Scalar, Step};
 use crate::library::Vector;
+use crate::read::apart;
 use crate::scope::Role;
 
 /// The box of the model where an operator is called as the value of a name, or in a method: the way
@@ -28,7 +29,11 @@ impl Walk<'_, '_, '_> {
     /// The text of the place of this call.
     fn site(&self, id: usize) -> Result<&str, &'static str> {
         let sites = self.scoped.sites.as_ref().map_err(|&reason| reason)?;
-        sites.get(&id).map(String::as_str).ok_or(CALL_SITES)
+        let site = sites.get(&id).ok_or(CALL_SITES)?;
+        match site.split('/').any(apart::is_a_pair) {
+            true => Err(apart::UNNAMED),
+            false => Ok(site),
+        }
     }
 
     /// The call site whose last parts are these, from the inside out, behind those of the calls that

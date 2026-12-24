@@ -43,7 +43,7 @@ use crate::check::{Checked, LARGE_TYPES, Written};
 use crate::column::{Column, Data};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
-use crate::read::Tree;
+use crate::read::{Tree, apart};
 use crate::scope::{Declared, Role, Scoped, Target};
 use crate::stored::SHAPES;
 use body::{Body, Branches, Names, Part, Walker};
@@ -132,7 +132,7 @@ struct Swap<'v, 'c> {
     reading: Reading,
     branches: Branches,
     bodies: HashMap<(usize, usize), Rc<Body<'v>>>,
-    found: HashMap<[usize; 2], Result<Rc<Found<'v>>, &'static str>>,
+    found: HashMap<[usize; 2], Rc<Found<'v>>>,
     /// Whether the types at these nodes are the same.
     types: HashMap<([usize; 2], bool), Result<bool, &'static str>>,
     /// The pairs of bodies in which the bits of what has no state, or all, have been looked for.
@@ -217,6 +217,15 @@ fn holds_state(scoped: &Scoped, stateful: &[bool], form: usize) -> bool {
         } => false,
         role => has_a_cell(role),
     })
+}
+
+/// The reason to stop where only the bits ask, which the model keeps where the rules know no state: the place of a
+/// cell under a pair that is taken apart matters to no one else then.
+fn unasked(reason: &'static str) -> &'static str {
+    match reason {
+        apart::UNNAMED => FAULT,
+        reason => reason,
+    }
 }
 
 /// Whether a branch or an element has a bit there.
@@ -521,7 +530,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             varied: false,
         }];
         while let Some(pair) = todo.pop() {
-            let found = swap.found(pair.codes)?;
+            let found = swap.found(pair.codes);
             swap.names(&pair, &found)?;
             swap.values(&pair, &found)?;
             swap.bits(&pair, &found)?;
@@ -605,15 +614,15 @@ impl<'v, 'c> Swap<'v, 'c> {
     }
 
     /// What the swap finds again in these two bodies.
-    fn found(&mut self, codes: [usize; 2]) -> Result<Rc<Found<'v>>, &'static str> {
+    fn found(&mut self, codes: [usize; 2]) -> Rc<Found<'v>> {
         if let Some(found) = self.found.get(&codes) {
-            return found.clone();
+            return Rc::clone(found);
         }
         let bodies = [OLD, NEW].map(|side| self.body(side, codes[side]));
         let versions = self.versions.each_ref();
         let by_module = self.reading.by_module;
-        let found = Found::new(&mut self.codes, versions, bodies, by_module).map(Rc::new);
-        self.found.insert(codes, found.clone());
+        let found = Rc::new(Found::new(&mut self.codes, versions, bodies, by_module));
+        self.found.insert(codes, Rc::clone(&found));
         found
     }
 
@@ -972,7 +981,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             if self.doubtful || !self.looked.insert((codes, all)) {
                 continue;
             }
-            let found = self.found(codes)?;
+            let found = self.found(codes);
             let here = self.versions[OLD].side.scoped;
             for (k, place) in found.bodies[OLD].inside() {
                 let role = &here.roles[place.node];
@@ -981,7 +990,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                     continue;
                 }
                 if place.part == Part::Branch {
-                    match found.form(k, Kind::Branch)? {
+                    match found.form(k, Kind::Branch).map_err(unasked)? {
                         Some(there) if self.asks(found.bodies[NEW].places[there].node) => {
                             return Err(FAULT);
                         }
@@ -997,7 +1006,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                     Role::ForEach { .. } => {}
                     _ => continue,
                 }
-                match self.called(&found, place.node)? {
+                match self.called(&found, place.node).map_err(unasked)? {
                     Some(codes) => todo.push((codes, true)),
                     None => self.doubtful |= self.holds_state(place.node),
                 }
@@ -1031,14 +1040,14 @@ impl<'v, 'c> Swap<'v, 'c> {
             if !seen.insert(codes) {
                 continue;
             }
-            let found = self.found(codes)?;
+            let found = self.found(codes);
             let here = &self.versions[OLD];
             let body = &found.bodies[OLD];
             for (k, place) in body.inside() {
                 match here.side.scoped.roles[place.node] {
                     Role::Call { defop, .. } | Role::Bare { defop, .. } if !self.asking[defop] => {}
                     Role::Call { .. } | Role::Bare { .. } | Role::ForEach { .. } => {
-                        todo.extend(self.called(&found, place.node)?);
+                        todo.extend(self.called(&found, place.node).map_err(unasked)?);
                     }
                     _ => {}
                 }
@@ -1046,7 +1055,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                     continue;
                 }
                 let around = place.around.map(|around| body.places[around].node);
-                match found.form(k, Kind::Branch)? {
+                match found.form(k, Kind::Branch).map_err(unasked)? {
                     None => self.lost |= around.is_some_and(|is| self.holds_state(is)),
                     Some(there) => {
                         let new = self.versions[NEW].side;

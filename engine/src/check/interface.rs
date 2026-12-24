@@ -48,15 +48,30 @@ impl Checker<'_, '_> {
         if !has_it && !is_known && self.is_a_list_of_such(of) {
             self.unstated.get_or_insert(FAULT);
         }
-        if has_it && interface != Common::Lerp {
-            self.interfaces_met.push(Met {
-                interface,
-                node,
-                of,
-                is_unsure: false,
-            });
+        if interface != Common::Lerp {
+            self.meets(interface, of, node, has_it);
         }
         has_it
+    }
+
+    /// Notes what has this interface where it is asked: the type, or else of a pair, whose parts are both asked
+    /// (DATA-07), the parts that have it.
+    fn meets(&mut self, interface: Common, of: Type, node: usize, has_it: bool) {
+        let mut todo = vec![(of, has_it)];
+        while let Some((of, has_it)) = todo.pop() {
+            if has_it {
+                self.interfaces_met.push(Met {
+                    interface,
+                    node,
+                    of,
+                    is_unsure: false,
+                });
+            } else if self.types.name(of) == Some(Name::Pair) {
+                for part in self.types.args(of).to_vec() {
+                    todo.push((part, self.has_inside(interface, part)));
+                }
+            }
+        }
     }
 
     /// Whether it is a type that the program defines with a small letter first (`E-NAME-04`). To the model that is a

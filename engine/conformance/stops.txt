@@ -12,8 +12,6 @@ is over a swap #635
 device #598
 device beside modules #606
 file #607
-maps #611
-names in a vector #611
 rewrites #612
 time of day #613
 script of a module #613

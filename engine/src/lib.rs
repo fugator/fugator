@@ -85,7 +85,7 @@ use block::Versions;
 use column::Names;
 use kernel::{Blocks, By};
 use port::Post;
-use read::{Item, Tree};
+use read::{Item, Tree, apart};
 use scope::Scoped;
 use session::Version;
 use source::{Halt, Script};
@@ -539,9 +539,10 @@ fn of_versions(
 ) -> Result<Outcome, Outcome> {
     let nothing = |reason: &'static str| stop(reason, Vec::new());
     let mut findings = Vec::new();
+    let pairs: Vec<apart::Names> = texts.iter().map(|text| apart::Names::of(text)).collect();
     let mut trees = Vec::new();
     for (k, text) in texts.iter().enumerate() {
-        match read_as_far(text).map_err(nothing)? {
+        match read_as_far(text, &pairs[k]).map_err(nothing)? {
             Ok(tree) => trees.push((k, tree)),
             Err(finding) => findings.push(finding),
         }
@@ -624,10 +625,14 @@ fn at_a_line(text: &str, line: u32, reason: &'static str) -> Stopped {
     }
 }
 
-/// The tree of a text, or the finding of one that cannot be read; or the reason to stop.
-fn read_as_far(text: &str) -> Result<Result<read::Tree<'_>, Finding>, &'static str> {
+/// The tree of a text with these names for the pairs that it takes apart, or the finding of one that cannot be read;
+/// or the reason to stop.
+fn read_as_far<'b>(
+    text: &'b str,
+    pairs: &'b apart::Names,
+) -> Result<Result<read::Tree<'b>, Finding>, &'static str> {
     match read::read(text) {
-        Ok(tree) => Ok(Ok(tree)),
+        Ok(tree) => Ok(Ok(tree.with_pairs_apart(pairs)?)),
         Err(read::Failure::Error { line }) => Ok(Err(unreadable(line))),
         Err(read::Failure::Lines) => Err(LINES),
     }
@@ -748,7 +753,9 @@ fn value_beside(version: &Version<'_>, size: Size, value: &str) -> Result<Value,
         false => (version.text, version.tree.tops().len()),
     };
     let behind = format!("{text}\n{value}\n");
+    let pairs = apart::Names::of(&behind);
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
+    let read = read.with_pairs_apart(&pairs)?;
     let program = module::read(&behind, &read, 1)?;
     let tree = program.tree(&read);
     let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);

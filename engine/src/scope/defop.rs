@@ -312,14 +312,6 @@ pub(crate) enum Fit {
 }
 
 impl Tree<'_> {
-    /// Whether a vector of two names, or `_`, stands in place of a name, which takes a pair apart (DATA-04).
-    pub(crate) fn takes_apart(&self, node: usize) -> bool {
-        let parts = self.square(node);
-        parts.is_some_and(|parts| {
-            parts.len() == 2 && parts.iter().all(|&part| self.is_name_or_blank(part))
-        })
-    }
-
     /// Whether a leaf may be the name of a definition or of a parameter, which `_` stands for too.
     pub(crate) fn is_name_or_blank(&self, node: usize) -> bool {
         self.leaf(node)
@@ -486,7 +478,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         // In the order of the text, in which a named one can stand before one that is not.
         params.sort_unstable();
         let frame = self.frames.len();
-        let names = self.parameters(node, &params, frame);
+        let names = self.parameters(node, &params, node, frame);
         self.frames.push(Frame { ready: 0, names });
         self.steps.push(Step::Exit(frame));
         self.steps.push(Step::Leave(node));

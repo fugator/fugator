@@ -72,12 +72,17 @@ impl Checker<'_, '_> {
     /// The element type of a collection, once its type is known.
     pub(super) fn element_type(&mut self, collection: Type, node: usize, line: u32) -> Type {
         let out = self.types.left(line, Left::Waits);
+        self.element_into(collection, node, out);
+        out
+    }
+
+    /// The elements of a collection are of this type.
+    pub(super) fn element_into(&mut self, collection: Type, node: usize, out: Type) {
         self.soon(Later::Element {
             collection,
             node,
             out,
         });
-        out
     }
 
     /// The elements of a list, a pool or events; an element where a collection is expected is `E-TYP-07`

@@ -12,6 +12,8 @@ use crate::leaf::{self, Kind};
 use crate::module::Unseen;
 use crate::sign::Calls;
 
+pub(crate) mod apart;
+
 /// The three kinds of brackets (READ-01).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Bracket {

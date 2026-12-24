@@ -69,6 +69,9 @@ const VALUES: &[&str] = &[
     "(append (pool Float :domain :cpu :capacity 4) [0.1 7])",
     "(filter (pool Int :domain :cpu :capacity 3 :init (fn [i] i)) (fn [x] (not (= x 1))))",
     "(defrecord P (a Int))\n(pool P :domain :cpu :capacity 2 :init (fn [i] (P :a i)))",
+    "(let [n (+ (prev n 0) 1)] (pair n (pair \"7.0} \" [0.1 -0.0])))",
+    "(let [n (+ (prev n 0) 1)] {n 7 2 n (* n 5) 1})",
+    "[{} {\"a} \" (Some 0.1) \"|b\" (None)}]",
     "(defisland a :tick 240 :out [(e (Events Float))]\n  (let [c (+ (prev c 0.0) 0.1)] (send c -> e)))\n(port a e)",
     "(defisland a :tick 120 :out [(e (Events String))] (send \"7.0|\" -> e))\n(port a e)",
 ];
