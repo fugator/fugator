@@ -190,7 +190,12 @@ impl Walk<'_, '_, '_> {
     }
 
     /// In each lane a `Some` with this one of the elements, or a `None`.
-    fn options(&self, elements: &Data, mut one: Vec<Option<usize>>, active: Vec<bool>) -> Column {
+    pub(super) fn options(
+        &self,
+        elements: &Data,
+        mut one: Vec<Option<usize>>,
+        active: Vec<bool>,
+    ) -> Column {
         // What a lane has that gets nothing, or does not compute, has no meaning.
         let on = || (0..active.len()).filter(|&lane| active[lane]);
         let any = on().find_map(|lane| one[lane]);

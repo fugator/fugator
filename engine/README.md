@@ -17,10 +17,9 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`)
-  `parse-int` and `parse-float`, poses, and a name that stands where a value does, as in
-  `(let [f sin] (f 1.0))` (#326); lists and records under `=`, `<`, `hash` and `lerp` (#610); pairs and maps
-  (#611); `hold-when`, and `prev` with `:reset` (#612);
+- of the library (`73-library`, `78-math`, `79-poses`, `83-state-operators`, `85-data`) poses, and a name that
+  stands where a value does, as in `(let [f sin] (f 1.0))` (#326); lists and records under `=`, `<`, `hash` and
+  `lerp` (#610); pairs and maps (#611); `hold-when`, and `prev` with `:reset` (#612);
 - sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
@@ -389,11 +388,12 @@ chapters of `docs/spec/`, or the number of an open question:
 | `device-entries`, `fallback`, `output-status` | `86-devices` |
 
 What `upper`, `lower`, `trim` and the names over grapheme clusters do hangs on the version of Unicode
-(TEXT-31). The model asks its Python and stops for `unicode` where two versions could differ, or where it does
-not have the rules: at a character that Unicode 14.0 does not know, for `upper` at eight letters that got a capital
-later, and for a cluster at Hangul in parts, at scripts such as those of India and at a joiner between two characters
-beyond ASCII that are not both pictures it knows. The engine has the newest Unicode, from the standard library of its Rust and
-from its own tables, and stops at the same places (ADR-0054 sentence 4).
+(TEXT-31), and with `trim` what `parse-int` and `parse-float` pass over beside a number. The model asks its
+Python and stops for `unicode` where two versions could differ, or where it does not have the rules: at a
+character that Unicode 14.0 does not know, for `upper` at eight letters that got a capital later, and for a
+cluster at Hangul in parts, at scripts such as those of India and at a joiner between two characters beyond
+ASCII that are not both pictures it knows. The engine has the newest Unicode, from the standard library of its
+Rust and from its own tables, and stops at the same places (ADR-0054 sentence 4).
 
 Two reasons have a name of their own here: `sizes that differ in a tick` where two rasters meet and only the
 tick says that their sizes differ (RASTER-24, box `failure` of `50-fn`), and `a program of several versions is
