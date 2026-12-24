@@ -1091,6 +1091,7 @@ fn what_takes_a_pair_apart_goes_along() {
     };
     let copy = |node| Gesture::Copy { node };
     let unname = |node| Gesture::Unname { node };
+    let dissolve = |call| Gesture::Dissolve { call };
     let group = |node| Gesture::Group {
         nodes: vec![node],
         name: "teil".into(),
@@ -1175,6 +1176,21 @@ fn what_takes_a_pair_apart_goes_along() {
             &group,
             "(defop teil [(k Int) (v Int)] -> Int (+ k v))\n\n\
              (for-each [[k v] (entries {1 2})] (teil k v))",
+        ),
+        // In a definition that is dissolved they get other names where theirs are taken.
+        (
+            "(defop f [(p (Pair Int Int))] -> Int (let [[a b] p] (+ a b)))\n\
+             (let [a 1] «(f (pair a 2))»)",
+            &dissolve,
+            "(defop f [(p (Pair Int Int))] -> Int (let [[a b] p] (+ a b)))\n\
+             (let [a 1 [a2 b] (pair a 2)] (+ a2 b))",
+        ),
+        (
+            "(defop f [(m (Map Int Int))] -> (List Int) (for-each [[a b] (entries m) :key a] b))\n\
+             (let [a 1] «(f {a 2})»)",
+            &dissolve,
+            "(defop f [(m (Map Int Int))] -> (List Int) (for-each [[a b] (entries m) :key a] b))\n\
+             (let [a 1] (for-each [[a2 b] (entries {a 2}) :key a2] b))",
         ),
     ];
     for &(before, gesture, wanted) in written {

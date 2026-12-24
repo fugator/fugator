@@ -1038,6 +1038,7 @@ impl Draft<'_, '_> {
                     None if self.tree.name(binder).is_some() => {
                         Piece::Name(self.text[at.clone()].to_string(), at.start)
                     }
+                    None if self.tree.takes_apart(binder) => copy(at),
                     None => Piece::new(&self.text[at]),
                 };
                 self.bind(home, name, vec![copy(self.range(value))])?;
