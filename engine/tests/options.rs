@@ -235,17 +235,19 @@ fn an_option_stays_over_a_swap() {
     }
 }
 
-/// IFACE-01, IFACE-12, LIB-44: `=` at an `Option` asks what that holds for its `=`, also where this is known only
-/// after the `=`. A value without one never gives a value here, one that has it the same as without the detour.
+/// IFACE-01, IFACE-12, LIB-44, DATA-38: `=` at an `Option` asks what that holds for its `=`, also where this is
+/// known only after the `=`. A value without one never gives a value here, one that has it the same as without the
+/// detour.
 #[test]
 fn what_an_option_holds_has_to_have_equality() {
     let late = |of: &str| format!("(let [f (fn [a] (= (Some a) (Some a)))] (f {of}))");
-    for of in INTS.iter().chain(OPTIONS) {
+    let lists = ["[1 2]", "(Some [1 2])"];
+    for of in INTS.iter().chain(OPTIONS).chain(&lists) {
         alike(&late(of), &format!("(let [a {of}] (= (Some a) (Some a)))"));
     }
     let without = [
-        "[1 2]",
-        "(Some [1 2])",
+        "[(D :id 1)]",
+        "(Some [(D :id 1)])",
         "(fn [x] 1)",
         "(generate (rel 1.0) (fn [p] 1.0))",
         "(D :id 1)",

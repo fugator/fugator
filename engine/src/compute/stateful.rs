@@ -11,6 +11,7 @@ use super::cells::{Entry, Key, Retained};
 use super::collections::Loop;
 use super::each::keys_of;
 use super::lifted::{Texel, like_lanes, same_lanes, smoothed};
+use super::mixing::{Mixer, Way};
 use super::retain::there;
 use super::{Walk, both};
 use crate::check::{LARGE_TYPES, NON_FINITE};
@@ -113,8 +114,10 @@ impl Walk<'_, '_, '_> {
                 (Data::Bool(beats.collect()), Data::Duration(spans))
             }
             Stateful::Smooth => {
-                let value = self.compute_smooth(at, before, &ran, &given, &active)?;
-                (value.clone(), value)
+                let value = self.compute_smooth(at, args, &active)?;
+                // The next tick goes on from what this one gives, and so from a value of the GPU in its format.
+                let value = self.in_its_format(at, Column::new(value, active.clone()))?;
+                (value.data.clone(), value.data)
             }
             Stateful::Debounce => self.compute_debounce(at, before, &ran, &given, &active)?,
             Stateful::History => {
@@ -233,35 +236,64 @@ impl Walk<'_, '_, '_> {
         Ok(spans)
     }
 
-    /// `(smooth x t)` (STATE-24 to STATE-27).
-    fn compute_smooth(
-        &mut self,
+    /// The value before of a `smooth` that takes the time of this node, in the lanes in which it goes on from there,
+    /// and how much of the way it goes (STATE-24 to STATE-26); none where no lane does.
+    pub(super) fn on_the_way(
+        &self,
         at: Key,
-        before: Option<Data>,
-        ran: &[bool],
-        given: &[Column],
+        time: usize,
         active: &[bool],
-    ) -> Result<Data, &'static str> {
+    ) -> Result<Option<[Column; 2]>, &'static str> {
         let (instance, id) = at;
-        let (value, time) = (&given[0], floats(&given[1].data));
-        let goes = (0..active.len()).map(|lane| active[lane] && ran[lane] && time[lane] > 0.0);
-        let goes: Vec<bool> = goes.collect();
-        let Some(before) = before.filter(|_| goes.contains(&true)) else {
-            return Ok(value.data.clone());
+        let time = floats(&self.computed((instance, time)).data);
+        let Some(before) = self.cells.values.get(&at) else {
+            return Ok(None);
         };
+        let goes = both(&before.active, active).into_iter().zip(time);
+        let goes: Vec<bool> = goes.map(|(ran, &time)| ran && time > 0.0).collect();
+        if !goes.contains(&true) {
+            return Ok(None);
+        }
         let length = self.length(instance, id);
         let mut share = vec![1.0; active.len()];
         for lane in (0..active.len()).filter(|&lane| goes[lane]) {
             share[lane] = covered(length[lane], time[lane]).ok_or(NON_FINITE)?;
         }
-        let before = Column::new(before, goes.clone());
         let share = Column::new(Data::Float(share), goes.clone());
-        let args = [&before, value, &share];
+        Ok(Some([Column::new(before.data.clone(), goes), share]))
+    }
+
+    /// `(smooth x t)` (STATE-24 to STATE-27).
+    fn compute_smooth(
+        &mut self,
+        at: Key,
+        args: &[usize],
+        active: &[bool],
+    ) -> Result<Data, &'static str> {
+        let value = self.computed((at.0, args[0])).clone();
+        let mixed = self.all_mixed(at);
+        let mixer = self.mixer_at(at);
+        let (texel, mixed) = match (mixed, mixer) {
+            // A method that mixes whole rasters leaves the texels that are there (STATE-27).
+            (Some(mixed), Some(Mixer { of_rasters, .. })) if of_rasters => {
+                (Texel::ThereOr, Some(Column::new(mixed, active.to_vec())))
+            }
+            (Some(mixed), _) => return Ok(mixed),
+            (None, mixer) => {
+                let way = mixer.map_or(Way::Library, |mixer| mixer.way);
+                (Texel::Smoothed(way), None)
+            }
+        };
+        let Some([before, share]) = self.on_the_way(at, args[1], active)? else {
+            return Ok(value.data);
+        };
+        let goes = before.active.clone();
+        let args = [&before, &value, mixed.as_ref().unwrap_or(&share)];
         let data = match &value.data {
             Data::Raster(now) => {
                 let mut rasters: Vec<Raster> = now.clone();
                 for lane in (0..active.len()).filter(|&lane| goes[lane]) {
-                    rasters[lane] = self.raster_over(&Texel::Smoothed, &args, lane)?;
+                    rasters[lane] = self.raster_over(&texel, &args, lane)?;
                 }
                 Data::Raster(rasters)
             }
