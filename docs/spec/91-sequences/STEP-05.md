@@ -88,8 +88,6 @@ def go_if(node, ago, env, run):
 
 
 def go_do(node, ago, env, run):
-    if head_of(node) == '|>':                            # a chain that ends in a do (REWRITE-02)
-        node = chained(node, env)
     return through(node.items[1:], ago, env, run)
 
 

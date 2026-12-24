@@ -520,6 +520,7 @@ def where_holds(interface, typ, node, t):
     def check():
         whole = seen(typ, t)
         if is_variable(whole):
+            note_yes(interface, interface in HAS, whole, node, t)
             for d, b in t.facts.notes.get('defops', []):
                 if lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[d.path].where:
                     wants_where(interface, whole, d, t)
