@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use egui::Context;
 use fugator_window::areas::Areas;
 use fugator_window::kept::{Kept, on_this_computer};
 
@@ -17,15 +18,16 @@ fn folder(name: &str) -> PathBuf {
 #[test]
 fn the_next_window_finds_the_areas() {
     let file = folder("kept").join("fugator").join("areas.txt");
+    let context = Context::default();
     let mut kept = Kept::of(Some(file.clone()));
     assert_eq!(kept.areas().text(), None);
     // Nothing is written as long as nothing was moved.
-    kept.keep(&Areas::default());
+    kept.keep(&Areas::default(), &context);
     assert!(!file.exists());
-    kept.keep(&Areas::read(MOVED).unwrap());
+    kept.keep(&Areas::read(MOVED).unwrap(), &context);
     let mut next = Kept::of(Some(file.clone()));
     assert_eq!(next.areas().text().as_deref(), Some(MOVED));
-    next.keep(&Areas::default());
+    next.keep(&Areas::default(), &context);
     assert!(!file.exists());
 }
 
@@ -35,15 +37,22 @@ fn a_window_opens_without_it() {
     let folder = folder("not-kept");
     std::fs::create_dir_all(&folder).unwrap();
     let file = folder.join("areas.txt");
-    for damaged in [&b"(above 0.6 (tabs"[..], b"\xff\xfe", b""] {
-        std::fs::write(&file, damaged).unwrap();
-        assert_eq!(Kept::of(Some(file.clone())).areas().text(), None);
+    let later = b"(beside 1 (tabs 1 picture) 1 (tabs 1 controls) 1 (tabs 1 graph))";
+    for unknown in [&b"(above 0.6 (tabs"[..], b"\xff\xfe", b"", later] {
+        std::fs::write(&file, unknown).unwrap();
+        let mut kept = Kept::of(Some(file.clone()));
+        assert_eq!(kept.areas().text(), None);
+        // A later version may understand it, so it stays there as long as nothing is moved.
+        kept.keep(&Areas::default(), &Context::default());
+        assert_eq!(std::fs::read(&file).unwrap(), unknown);
+        kept.keep(&Areas::read(MOVED).unwrap(), &Context::default());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), MOVED);
     }
     // Neither can this one be written: a folder is no file.
     for no_file in [None, Some(folder)] {
         let mut kept = Kept::of(no_file);
         assert_eq!(kept.areas().text(), None);
-        kept.keep(&Areas::read(MOVED).unwrap());
+        kept.keep(&Areas::read(MOVED).unwrap(), &Context::default());
     }
 }
 

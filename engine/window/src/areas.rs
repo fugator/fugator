@@ -111,7 +111,10 @@ impl Areas {
         // One alone has no other place to go to, so it needs no tab.
         let has_tabs = seen.len() > 1;
         let shows = &mut shows;
-        tree.ui(&mut Shown { shows, has_tabs }, ui);
+        let mut shown = Shown { shows, has_tabs };
+        tree.ui(&mut shown, ui);
+        // Else it tidies up only in the next frame, and until then `text` says what an area leaves behind.
+        tree.simplify(&shown.simplification_options());
     }
 }
 
@@ -170,6 +173,10 @@ fn said(tiles: &Tiles<Area>, tile: TileId, in_front: &[Area]) -> String {
 /// How deep tiles can lie in each other in a text; no window needs as many.
 const DEPTH: usize = 16;
 
+/// The least part of a width or height that a text gives a tile. The mouse makes none as small, and egui stops where the
+/// parts are so far apart that it reckons with NaN.
+const LEAST: f32 = 1e-3;
+
 /// Reads the tile that begins with this word.
 fn read<'a>(
     tiles: &mut Tiles<Area>,
@@ -208,10 +215,7 @@ fn read<'a>(
         match words.next()? {
             ")" => break,
             part => {
-                let part = part
-                    .parse()
-                    .ok()
-                    .filter(|of: &f32| of.is_normal() && *of > 0.0)?;
+                let part: f32 = part.parse().ok().filter(|of: &f32| !of.is_nan())?;
                 let word = words.next()?;
                 let tile = read(tiles, word, words, depth + 1)?;
                 parts.push((tile, part));
@@ -220,7 +224,7 @@ fn read<'a>(
     }
     let mut of = Linear::new(dir, parts.iter().map(|(tile, _)| *tile).collect());
     for (tile, part) in parts {
-        of.shares.set_share(tile, part);
+        of.shares.set_share(tile, part.clamp(LEAST, 1.0 / LEAST));
     }
     Some(tiles.insert_container(of))
 }

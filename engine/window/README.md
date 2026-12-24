@@ -76,7 +76,8 @@ Where the areas are belongs to the window and not to a program, so they stay whe
 after a restart: as soon as one has let go of an area, that is kept in the file `fugator/areas.txt` where the system
 has the settings of programs (`%APPDATA%` with Windows, `~/Library/Application Support` with macOS, else
 `$XDG_CONFIG_HOME` or `~/.config`). The button "areas as at first" in the lowest line, which is there once something
-was moved, brings back the beginning and removes the file. A file that nobody can read counts as none.
+was moved, brings back the beginning and removes the file. A file that this window does not understand counts as none
+and stays as it is until something is moved, as a later version may have written it.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
 where it was; Escape does the latter too.

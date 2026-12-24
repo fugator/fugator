@@ -312,10 +312,8 @@ impl Shell {
             Some(stage) => asked.extend(stage.desk.show(&mut self.areas, ui)),
             None => chosen = self.start.show(ui).or(chosen.take()),
         });
-        // As soon as nobody holds one any more, and not only when the window is closed.
-        if self.stage.is_some() && !drawing.context.input(|of| of.pointer.any_down()) {
-            self.kept.keep(&self.areas);
-        }
+        // Not only when the window is closed, as it could end otherwise.
+        self.kept.keep(&self.areas, &drawing.context);
         let mut leaves = false;
         if let Some(Stage { desk, performer }) = &mut self.stage {
             for of in asked {

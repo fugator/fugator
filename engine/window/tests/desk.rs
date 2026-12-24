@@ -1,12 +1,15 @@
 //! The desk without a window: someone's mouse and keys go in, lines come out, and what the engine says about them
 //! comes back. What a program gives is not stated here (AGENTS.md rule 30).
 
+use std::path::PathBuf;
+
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fugator::command::{LOSS, Placed, Shown, Told};
 use fugator::picture::Picture;
 use fugator::{Size, Texels, Value};
 use fugator_window::areas::Areas;
 use fugator_window::desk::{ALONE, Asked, Desk};
+use fugator_window::kept::Kept;
 use fugator_window::paint::PICTURE;
 use fugator_window::performer::{Latest, News};
 
@@ -99,12 +102,6 @@ impl Table {
 
     /// Presses at one place and lets go at another.
     fn drags(&mut self, from: Pos2, to: Pos2) -> Vec<Asked> {
-        let button = |pos, pressed| Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
         let mut asked = self.frame(vec![Event::PointerMoved(from)]);
         asked.extend(self.frame(vec![button(from, true)]));
         asked.extend(self.frame(vec![Event::PointerMoved(to)]));
@@ -158,6 +155,15 @@ impl Table {
             }
         }
         panic!("it does not come to rest: {:?}", self.texts);
+    }
+}
+
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
     }
 }
 
@@ -547,6 +553,56 @@ fn the_areas_come_back_as_they_were_kept() {
     assert_eq!(table.areas.text(), kept);
 }
 
+/// It is kept as soon as one lets go of an area and not before, and once.
+#[test]
+fn an_area_is_kept_when_one_lets_go() {
+    let mut table = Table::new(PROGRAM);
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("let-go");
+    let _ = std::fs::remove_dir_all(&folder);
+    let file = folder.join("areas.txt");
+    let mut kept = Kept::of(Some(file.clone()));
+    let mut frame = |table: &mut Table, events: Vec<Event>| {
+        table.frame(events);
+        kept.keep(&table.areas, &table.context);
+    };
+    let line = Pos2::new(table.place("controls").min.x - 8.0, 400.0);
+    let left = |of: f32| line - Vec2::new(of, 0.0);
+    frame(&mut table, vec![Event::PointerMoved(line)]);
+    frame(&mut table, vec![button(line, true)]);
+    frame(&mut table, vec![Event::PointerMoved(left(100.0))]);
+    for of in [200.0, 300.0] {
+        frame(&mut table, vec![Event::PointerMoved(left(of))]);
+        assert!(table.areas.text().is_some() && !file.exists());
+    }
+    frame(&mut table, vec![button(left(300.0), false)]);
+    // What stands there can be read at once, also where an area has just left its place.
+    let is_read = |table: &Table| {
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(Areas::read(&text).is_some(), "{text}");
+        assert_eq!(Some(text), table.areas.text());
+    };
+    is_read(&table);
+    let (from, to) = (
+        table.place("controls").center(),
+        table.place("picture").center(),
+    );
+    frame(&mut table, vec![Event::PointerMoved(from)]);
+    frame(&mut table, vec![button(from, true)]);
+    frame(&mut table, vec![Event::PointerMoved(to)]);
+    frame(&mut table, Vec::new());
+    frame(&mut table, vec![button(to, false)]);
+    is_read(&table);
+    let dropped = table.areas.text();
+    table.settles();
+    assert!(table.areas.text() == dropped && dropped.unwrap().starts_with("(tabs "));
+    // And nothing is written where nothing is new.
+    std::fs::remove_file(&file).unwrap();
+    for _ in 0..3 {
+        frame(&mut table, Vec::new());
+    }
+    assert!(!file.exists());
+}
+
 /// There is a way back to how the areas lay at first, but only where one was moved.
 #[test]
 fn the_areas_go_back_to_how_they_were() {
@@ -569,8 +625,8 @@ fn a_damaged_text_stops_no_window() {
     let text = "(beside 0.2 (tabs 1 controls) 0.8 (above 0.5 (tabs 1 picture)))";
     assert!(Areas::read(text).is_some());
     let words = [
-        "(", ")", "tabs", "beside", "above", "picture", "controls", "0", "2", "1e9", "NaN", "-1",
-        "graph", "",
+        "(", ")", "tabs", "beside", "above", "picture", "controls", "0", "2", "1e9", "3e38",
+        "1e-37", "inf", "NaN", "-1", "graph", "",
     ];
     let parts: Vec<&str> = text.split_inclusive([' ', '(', ')']).collect();
     let mut read = 0;
@@ -591,6 +647,17 @@ fn a_damaged_text_stops_no_window() {
         }
     }
     assert!(read > 5, "only {read} were read");
+    for parts in ["1e36 1e36", "3e38 3e38", "1e37 1", "1e-37 3e38", "inf inf"] {
+        let (one, other) = parts.split_once(' ').unwrap();
+        for dir in ["beside", "above"] {
+            let within = format!("({dir} {other} (tabs 1 picture) {one} (tabs 1 controls))");
+            for text in [within.clone(), format!("(beside {one} {within})")] {
+                table.areas = Areas::read(&text).unwrap();
+                table.settles();
+                assert!(table.shows("areas as at first"), "{text}");
+            }
+        }
+    }
     let twice = "(tabs 1 picture controls picture)";
     let too_much = "(tabs 1 picture controls) picture";
     let deep = "(tabs 1 ".repeat(100_000);
@@ -643,12 +710,6 @@ fn a_tab_brings_an_area_to_the_front() {
 fn a_bar_is_dragged_with_its_tabs() {
     let mut table = Table::new(PROGRAM);
     let tab = table.place("picture");
-    let button = |pos, pressed| Event::PointerButton {
-        pos,
-        button: PointerButton::Primary,
-        pressed,
-        modifiers: Modifiers::NONE,
-    };
     let beside = tab.right_center() + Vec2::new(300.0, 0.0);
     let to = Pos2::new(1270.0, 400.0);
     table.frame(vec![Event::PointerMoved(beside)]);
