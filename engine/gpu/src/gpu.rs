@@ -523,8 +523,9 @@ fn software_is_tried_last() {
     assert_eq!((kinds[0], kinds[4]), (DiscreteGpu, Cpu));
 }
 
-/// GPU-09: where the card has no more memory for the rasters that a program keeps, it stops with a reason, and
-/// a smaller program computes on the same card after that.
+/// GPU-09: where the card has no more memory for the rasters that a program keeps, it stops with a reason.
+/// After that a smaller program computes on the same card, or stops too: where wgpu found no memory for its
+/// own copy of what it writes, it gives the device up.
 #[test]
 fn a_program_that_finds_no_memory_stops() {
     use fugator::{Outcome, Program, Recording, Size, run, run_on};
@@ -543,14 +544,25 @@ fn a_program_that_finds_no_memory_stops() {
     );
     let small =
         "(let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (+ p.px.x t)))] (+ (prev r r) r))";
+    let small = Program {
+        size: Size::Of(5, 3),
+        ..Program::new(small)
+    };
+    let three = Recording::ticks(3);
+    let computed = run(&small, &three);
     for (at, without) in on_a_part_of_its_memory(0).into_iter().enumerate() {
         if let Ok(gpu) = without {
             println!("{} does not say how much memory it has", gpu.name());
             continue;
         }
+        // The least part on which the smaller one computes: a driver takes memory in large pieces, so one
+        // that is enough to open the card can be too little for any program.
         let mut parts = (1..=100).map(|percent| on_a_part_of_its_memory(percent).remove(at));
         let mut gpu = parts
-            .find_map(Result::ok)
+            .find_map(|gpu| {
+                let mut gpu = gpu.ok()?;
+                (run_on(&small, &three, &mut gpu) == computed).then_some(gpu)
+            })
             .expect("all of its memory is enough");
         let program = Program {
             size: Size::Of(2048, 2048),
@@ -560,12 +572,11 @@ fn a_program_that_finds_no_memory_stops() {
             Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU"),
             other => panic!("{}: {other:?}", gpu.name()),
         }
-        let program = Program {
-            size: Size::Of(5, 3),
-            ..Program::new(small)
-        };
-        let recording = Recording::ticks(3);
-        let on = run_on(&program, &recording, &mut gpu);
-        assert_eq!(on, run(&program, &recording));
+        let was_lost = gpu.card.ask(|| Ok(())).is_err();
+        let after = run_on(&small, &three, &mut gpu);
+        match after {
+            Outcome::Stop { reason, .. } if was_lost => assert_eq!(reason, "lost GPU"),
+            after => assert_eq!(after, computed, "{}", gpu.name()),
+        }
     }
 }

@@ -283,6 +283,23 @@ impl Lists {
         (&self.of, begin, length)
     }
 
+    /// Which elements stand in the lists of these lanes. Many lists can have the same ones, so of each only
+    /// its ends are looked at.
+    fn elements_of(&self, lanes: &[bool]) -> Vec<bool> {
+        let mut ends = vec![(0, 0); self.of.len() + 1];
+        let spans = self.spans.iter().zip(lanes).filter(|&(_, &here)| here);
+        for (&(begin, length), _) in spans.filter(|((_, length), _)| *length > 0) {
+            ends[begin].0 += 1;
+            ends[begin + length].1 += 1;
+        }
+        let mut open = 0;
+        let elements = ends[..self.of.len()].iter().map(|(begin, end)| {
+            open = open + begin - end;
+            open > 0
+        });
+        elements.collect()
+    }
+
     /// How many elements the list in this lane has.
     pub(crate) fn length(&self, lane: usize) -> usize {
         self.spans[lane].1
@@ -1168,23 +1185,43 @@ impl Data {
         }
     }
 
-    /// Brings the texels of the rasters in the value of this lane to the CPU, for whoever takes its
-    /// [`Data::value`]. Columns share the elements of their lists, and those of no list here stay.
-    pub(crate) fn bring_in(&self, lane: usize) -> Result<(), &'static str> {
-        let of_a_list = |of: &Lists| {
-            let (of, begin, length) = of.piece(lane);
-            (begin..begin + length).try_for_each(|k| of.bring_in(k))
-        };
+    /// Brings the texels of the rasters in the values of these lanes to the CPU, for whoever takes their
+    /// [`Data::value`]. Columns share the elements of their lists: each is asked for once, and those of no
+    /// list here stay.
+    pub(crate) fn bring_in(&self, lanes: &[bool]) -> Result<(), &'static str> {
+        if !self.holds_rasters() {
+            return Ok(());
+        }
+        let of_lists = |of: &Lists| of.of.bring_in(&of.elements_of(lanes));
         match self {
-            Data::Raster(of) => of[lane].texels().bring(),
-            Data::Record(of) => of.fields.iter().try_for_each(|part| part.bring_in(lane)),
-            Data::Case(of) => {
-                let mut payload = of.payload(of.case[lane]).into_iter().flatten();
-                payload.try_for_each(|part| part.bring_in(lane))
+            Data::Raster(of) => {
+                let mut of = of.iter().zip(lanes).filter(|&(_, &here)| here);
+                of.try_for_each(|(raster, _)| raster.texels().bring())
             }
-            Data::List(of) => of_a_list(of),
-            Data::Pool(of) => of_a_list(&of.values),
+            Data::Record(of) => of.fields.iter().try_for_each(|part| part.bring_in(lanes)),
+            Data::Case(of) => of.payloads.iter().try_for_each(|(number, payload)| {
+                let cases = of.case.iter().zip(lanes);
+                let lanes: Vec<bool> = cases.map(|(case, &here)| here && case == number).collect();
+                payload.iter().try_for_each(|part| part.bring_in(&lanes))
+            }),
+            Data::List(of) => of_lists(of),
+            Data::Pool(of) => of_lists(&of.values),
             _ => Ok(()),
+        }
+    }
+
+    /// Whether there are rasters among its values or in them.
+    fn holds_rasters(&self) -> bool {
+        match self {
+            Data::Raster(_) => true,
+            Data::Record(of) => of.fields.iter().any(Data::holds_rasters),
+            Data::Case(of) => {
+                let mut parts = of.payloads.iter().flat_map(|(_, payload)| payload);
+                parts.any(Data::holds_rasters)
+            }
+            Data::List(of) => of.of.holds_rasters(),
+            Data::Pool(of) => of.values.of.holds_rasters(),
+            _ => false,
         }
     }
 
@@ -1528,8 +1565,7 @@ impl Column {
 
     /// Brings the texels of the rasters in the lanes that compute to the CPU.
     pub(crate) fn bring(&self) -> Result<(), &'static str> {
-        let mut lanes = (0..self.active.len()).filter(|&lane| self.active[lane]);
-        lanes.try_for_each(|lane| self.data.bring_in(lane))
+        self.data.bring_in(&self.active)
     }
 
     /// The value in one lane.
