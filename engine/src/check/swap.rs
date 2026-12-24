@@ -117,7 +117,7 @@ impl Checker<'_, '_> {
         let types: Vec<(usize, Type)> = names.chain(others).collect();
         let (mut out, mut on_the_gpu) = (HashMap::new(), HashMap::new());
         for (node, of) in types {
-            if self.types.has_a_raster(of) {
+            if self.holds_a_raster(of) {
                 on_the_gpu.insert(node, self.types.written(of));
             }
             let mut written = Written::default();

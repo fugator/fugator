@@ -110,7 +110,7 @@ impl<'v> Version<'v> {
     /// (REWRITE-02).
     fn head(&self, node: usize) -> Option<&'v str> {
         match &self.side.scoped.roles[node] {
-            Role::Pulse(_) => Some("pulse-every"),
+            Role::Pulse { .. } => Some("pulse-every"),
             _ if self.side.is_an_every(node) => Some("every-when"),
             _ => self.side.tree.head(node),
         }
