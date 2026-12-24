@@ -138,6 +138,12 @@ impl Draft<'_, '_> {
         (0..self.tree.size()).filter(means).collect()
     }
 
+    /// The leaves that mean a name of this binding, be it one or those of a pair.
+    fn readers_of(&self, binding: usize) -> Vec<usize> {
+        let names = self.meanings.names_in(binding);
+        names.flat_map(|name| self.readers(name)).collect()
+    }
+
     /// Where a leaf holds the name itself, without what stands behind its point.
     fn first_part(&self, node: usize) -> Range<usize> {
         let range = self.range(node);
@@ -163,8 +169,15 @@ impl Draft<'_, '_> {
         let node = match self.meanings.slot(place) {
             Slot::Binder => match self.binding_of(place) {
                 Some((form, number)) => self.pairs(form)[number].1,
-                // A parameter, an element or a name in a pattern.
-                None => return Ok(vec![self.read_again(place)]),
+                // A parameter, an element, a name in a pattern or one that takes a pair apart.
+                None => {
+                    if let Some(to) = to
+                        && let Some((form, number)) = self.binding_with(place)
+                    {
+                        self.before_its_reader(form, Some(number), place, to)?;
+                    }
+                    return Ok(vec![self.read_again(place)]);
+                }
             },
             _ => self.whole(self.expression(from)?),
         };
@@ -177,7 +190,7 @@ impl Draft<'_, '_> {
         {
             if let Some(to) = to
                 && let Meaning::Bound(binder) = self.meanings.means(node)
-                && let Some((form, number)) = self.binding_of(binder)
+                && let Some((form, number)) = self.binding_with(binder)
             {
                 self.before_its_reader(form, Some(number), node, to)?;
             }
@@ -221,7 +234,7 @@ impl Draft<'_, '_> {
                 // LET-03: a `prev` looks back at a later name, too.
                 if self.meanings.slot(leaf) != Slot::Back
                     && let Meaning::Bound(binder) = self.meanings.means(leaf)
-                    && let Some((own, number)) = self.binding_of(binder)
+                    && let Some((own, number)) = self.binding_with(binder)
                     && own == form
                     && number >= reader
                     && needs.insert(number)
@@ -469,7 +482,7 @@ impl Draft<'_, '_> {
             self.cut(self.range(node), self.value(kept));
         } else if let Some((form, number)) = self.binding_of(whole) {
             let (binder, _) = self.pairs(form)[number];
-            for reader in self.readers(binder) {
+            for reader in self.readers_of(binder) {
                 self.cut(self.range(reader), vec![Piece::new("_")]);
             }
             self.unbind(form, number);
@@ -514,6 +527,13 @@ impl Draft<'_, '_> {
         let (home, name) = match (home, self.binding_of(node)) {
             (Home::Let { form, binding }, Some((_, number))) => {
                 let (binder, value) = self.pairs(form)[number];
+                // The copy of a pair that is taken apart has one name, and what looks back at one
+                // of its parts would need two.
+                let within = value..self.tree.end(value);
+                let is_a_pair = self.tree.takes_apart(binder);
+                if is_a_pair && self.readers_of(binder).iter().any(|k| within.contains(k)) {
+                    return Err(Refusal::Place);
+                }
                 let name = match self.tree.name(binder) {
                     Some(name) => {
                         let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
@@ -777,7 +797,7 @@ impl Draft<'_, '_> {
         let looks_back = |node: usize| {
             let binding = self.binding_of(node);
             let binder = binding.map(|(form, number)| self.pairs(form)[number].0);
-            let readers = binder.map_or(Vec::new(), |binder| self.readers(binder));
+            let readers = binder.map_or(Vec::new(), |binder| self.readers_of(binder));
             let within = node..self.tree.end(node);
             readers.iter().any(|reader| within.contains(reader))
         };
@@ -806,7 +826,7 @@ impl Draft<'_, '_> {
                 continue;
             };
             let own = self
-                .binding_of(binder)
+                .binding_with(binder)
                 .map(|(form, number)| self.pairs(form)[number].1);
             let inside = within(self.range(binder).start)
                 || named && own.is_some_and(|value| nodes.contains(&value));
@@ -890,7 +910,7 @@ impl Draft<'_, '_> {
         let numbers: Vec<usize> = bindings.iter().map(|&(_, number)| number).collect();
         let pairs = self.pairs(form);
         let is_read = |&number: &usize| {
-            let readers = self.readers(pairs[number].0);
+            let readers = self.readers_of(pairs[number].0);
             let mut outside = readers.iter().filter(|&&reader| {
                 let within = self.binding_around(form, reader);
                 !within.is_some_and(|within| numbers.contains(&within))
@@ -931,9 +951,10 @@ impl Draft<'_, '_> {
                 let extent = self.above(name.start)..self.behind(value.end);
                 open = extent.end > value.end;
                 body.push(Piece::Old(extent));
-                self.take(form, number);
             }
         }
+        let others: Vec<usize> = numbers.into_iter().filter(|&k| k != result).collect();
+        self.take(form, &others);
         if open {
             body.push(Piece::Line(8));
         }

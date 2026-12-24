@@ -103,7 +103,7 @@ pub(crate) struct Meanings<'t, 'a> {
     tree: &'t Tree<'a>,
     slots: Vec<Slot>,
     binds: Vec<Binds>,
-    /// The binders of a form whose whole body sees them.
+    /// The binders of a form whose whole body sees them, the innermost first.
     binders: HashMap<usize, Vec<usize>>,
     definitions: HashMap<&'a str, usize>,
     /// Every name that something but a `defop` binds: a head that is none of them need not be looked
@@ -247,7 +247,9 @@ impl<'t, 'a> Meanings<'t, 'a> {
     /// Whether a node is a type, as in `(pool Int :capacity 4)` or `(list (List Int))`: a bare name
     /// that a capital leads (TICK-05) and that nothing binds, or a type over others.
     fn is_a_type(&self, node: usize) -> bool {
-        if let Some("List" | "Fn" | "Events" | "Op" | "Seq" | "Option") = self.form(node) {
+        if let Some("List" | "Fn" | "Events" | "Op" | "Seq" | "Option" | "Pair" | "Map") =
+            self.form(node)
+        {
             return true;
         }
         let name = self.tree.name(node);
@@ -286,6 +288,30 @@ impl<'t, 'a> Meanings<'t, 'a> {
         }
     }
 
+    /// What stands in place of a name in a `let`, a `fn` or a `for-each`: one, or a vector of two
+    /// that takes a pair apart (DATA-04 to DATA-06).
+    fn binder_or_pair(&mut self, node: usize) -> Slot {
+        let tree = self.tree;
+        if !tree.takes_apart(node) {
+            return self.binder(node);
+        }
+        for &name in tree.children(node) {
+            self.slots[name] = self.binder(name);
+        }
+        Slot::Part
+    }
+
+    /// The names that these give, where each is one or a vector that takes a pair apart, the
+    /// innermost first: those of a vector stand in a `let` around the body, so they hide a name
+    /// beside it, and the last one hides the others.
+    fn innermost_first(&self, binders: &[usize]) -> Vec<usize> {
+        let tree = self.tree;
+        let (vectors, names): (Vec<usize>, Vec<usize>) =
+            binders.iter().partition(|&&of| tree.takes_apart(of));
+        let of_vectors = vectors.iter().rev().flat_map(|&of| tree.children(of));
+        of_vectors.copied().chain(names).collect()
+    }
+
     fn pattern(&mut self, node: usize) -> Slot {
         match self.tree.nodes()[node].item {
             Item::Leaf(_) => self.binder(node),
@@ -316,7 +342,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     self.binds[node] = Binds::Let;
                     for (k, &item) in items.iter().enumerate() {
                         self.slots[item] = match k % 2 {
-                            0 => self.binder(item),
+                            0 => self.binder_or_pair(item),
                             _ => Slot::Bound,
                         };
                     }
@@ -446,10 +472,11 @@ impl<'t, 'a> Meanings<'t, 'a> {
             let names: Vec<usize> = names.collect();
             self.unread(&[vector]);
             for &name in &names {
-                self.slots[name] = self.binder(name);
+                self.slots[name] = self.binder_or_pair(name);
             }
             self.slots[vector] = Slot::Part;
             self.binds[form] = Binds::Body;
+            let names = self.innermost_first(&names);
             self.binders.insert(form, names);
         }
     }
@@ -477,7 +504,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     k += 2;
                 }
                 None => {
-                    self.slots[items[k]] = self.binder(items[k]);
+                    self.slots[items[k]] = self.binder_or_pair(items[k]);
                     k += 1;
                     if let Some(&next) = next
                         && self.tree.keyword(next).is_none()
@@ -582,6 +609,25 @@ impl<'t, 'a> Meanings<'t, 'a> {
         }
     }
 
+    /// The names that this binder gives: itself, or those of the pair that it takes apart.
+    pub(crate) fn names_in(&self, binder: usize) -> impl Iterator<Item = usize> + '_ {
+        let parts = match self.tree.takes_apart(binder) {
+            true => self.tree.children(binder),
+            false => &[],
+        };
+        let alone = parts.is_empty().then_some(binder);
+        alone.into_iter().chain(parts.iter().copied())
+    }
+
+    /// The number among the binders of a `let` and their values of the one that gives this name.
+    fn number_beside(&self, form: usize, name: usize) -> usize {
+        let vector = self.tree.children(form)[1];
+        match self.tree.around(name) {
+            Some(around) if around != vector => self.tree.number(around),
+            _ => self.tree.number(name),
+        }
+    }
+
     /// What a name would mean at the place of a node, there as what a `prev` looks back at or not.
     pub(crate) fn seen_from(&self, node: usize, name: &str, back: bool) -> Meaning {
         let tree = self.tree;
@@ -600,10 +646,11 @@ impl<'t, 'a> Meanings<'t, 'a> {
                 Binds::Let => {
                     let items = tree.children(tree.children(form)[1]);
                     // LET-18: of two bindings of one name the first counts.
-                    let first = items.iter().copied().step_by(2).find(is_it);
+                    let mut names = items.iter().step_by(2).flat_map(|&of| self.names_in(of));
+                    let first = names.find(is_it);
                     // LET-06: a name is seen from its binding on.
                     first.filter(|&k| {
-                        let seen = at > 1 || tree.number(k) + 1 < below;
+                        let seen = at > 1 || self.number_beside(form, k) + 1 < below;
                         if !seen {
                             doubt |= later.is_some();
                             later = later.or(first);
@@ -615,7 +662,8 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     let items = tree.children(tree.children(form)[1]);
                     let key = |k: usize| matches!(self.slots[items[k]], Slot::Body { .. });
                     let sees = at > 1 || at == 1 && key(below);
-                    items.iter().copied().find(is_it).filter(|_| sees)
+                    let names = self.innermost_first(items);
+                    names.into_iter().find(is_it).filter(|_| sees)
                 }
                 Binds::Body => {
                     let sees = matches!(self.slots[child], Slot::Body { .. });
@@ -681,6 +729,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
 mod tests {
     use super::*;
     use crate::Size;
+    use crate::read::apart;
     use crate::{module, read, scope};
 
     /// Compares what each name means here with what `scope` says of it, and gives how many names it
@@ -688,28 +737,41 @@ mod tests {
     fn compared(text: &str) -> usize {
         let Ok(tree) = read::read(text) else { return 0 };
         let meanings = Meanings::of(&tree);
-        let Ok(program) = module::read(text, &tree, 0) else {
+        // The engine writes out what takes a pair apart. A name stands where it stood.
+        let pairs = apart::Names::of(&tree);
+        let written = tree.clone().with_pairs_apart(&pairs).expect("no chain");
+        let Ok(program) = module::read(text, &written, 0) else {
             return 0;
         };
-        let scoped = scope::resolve(&program.tree(&tree), &program.modules, Size::Unknown);
+        let scoped = scope::resolve(&program.tree(&written), &program.modules, Size::Unknown);
         if scoped.unstated.is_some() {
             return 0;
         }
+        let leaves = (0..tree.size()).filter(|&node| tree.leaf(node).is_some());
+        let at: HashMap<usize, usize> = leaves
+            .map(|node| (tree.nodes()[node].range().start, node))
+            .collect();
+        let old = |node: usize| at[&written.nodes()[node].range().start];
+        let is_a_pair = |node: usize| written.leaf(node).is_some_and(apart::is_a_pair);
         let (mut doubts, mut has_two) = (0, false);
         for of in &scoped.uses {
             let binding = &scoped.bindings[of.binding];
-            let binder = binding.name;
+            if is_a_pair(binding.name) {
+                continue;
+            }
+            let binder = old(binding.name);
             // A name bound twice in one form is an error, and `scope` counts its uses for that.
             let of_one_form = scoped
                 .bindings
                 .iter()
                 .filter(|b| b.form() == binding.form());
-            let is_it = |b: &&scope::Binding| tree.leaf(b.name) == tree.leaf(binder);
+            let is_it = |b: &&scope::Binding| written.leaf(b.name) == tree.leaf(binder);
             if of_one_form.filter(is_it).count() > 1 {
                 has_two = true;
                 continue;
             }
-            let means = meanings.means(of.node);
+            let used = old(of.node);
+            let means = meanings.means(used);
             let agrees = match means {
                 Meaning::Bound(node) => node == binder,
                 Meaning::Doubt => of.in_prev,
@@ -719,8 +781,8 @@ mod tests {
             assert!(
                 agrees,
                 "{:?} of line {} means {means:?} and not {binder} in\n{text}",
-                tree.leaf(of.node),
-                tree.nodes()[of.node].line
+                tree.leaf(used),
+                tree.nodes()[used].line
             );
         }
         // Where two could be meant is an error of its own (LET-04).
@@ -747,6 +809,10 @@ mod tests {
         let forms = [
             "(let [N E N E] E)",
             "(let [N E] E)",
+            "(let [[N M] (pair E E)] E)",
+            "(let [N E [N N] (pair E E) M E] E)",
+            "(fn [N [N M]] E)",
+            "(for-each [[N _] [(pair E E)] [N M] [(pair E E)] :key N] E)",
             "(fold E [E] (fn [N M] E))",
             "(map [E] (fn [N] E))",
             "(for-each [N [E]] E)",

@@ -267,6 +267,20 @@ impl<'t, 'a> Draft<'t, 'a> {
         (in_let && number < self.pairs(form).len()).then_some((form, number))
     }
 
+    /// The binding of a `let` that binds this name, alone or in a vector that takes a pair apart.
+    pub(super) fn binding_with(&self, binder: usize) -> Option<(usize, usize)> {
+        let vector = self.tree.around(binder).filter(|&vector| {
+            self.meanings.slot(vector) == Slot::Part && self.tree.takes_apart(vector)
+        });
+        let in_a_vector = vector.and_then(|vector| {
+            let form = self.tree.around(self.tree.around(vector)?)?;
+            let pairs = self.meanings.is_a_let(form).then(|| self.pairs(form))?;
+            let number = pairs.iter().position(|&(name, _)| name == vector)?;
+            Some((form, number))
+        });
+        in_a_vector.or_else(|| self.binding_of(binder))
+    }
+
     /// Whether the bindings of a `let` stand in one line, or would.
     fn is_flat(&self, form: usize) -> bool {
         let vector = self.tree.children(form)[1];
@@ -370,8 +384,9 @@ impl<'t, 'a> Draft<'t, 'a> {
 
     /// Whether a `let` binds this name.
     fn binds(&self, form: usize, text: &str) -> bool {
-        let is_it = |&(name, _): &(usize, usize)| self.tree.leaf(name) == Some(text);
-        self.pairs(form).iter().any(is_it)
+        let pairs = self.pairs(form);
+        let mut names = pairs.iter().flat_map(|&(of, _)| self.meanings.names_in(of));
+        names.any(|name| self.tree.leaf(name) == Some(text))
     }
 
     /// Takes a binding out of its `let` and leaves its comments.
@@ -419,24 +434,36 @@ impl<'t, 'a> Draft<'t, 'a> {
         self.cut(from..end, Vec::new());
     }
 
-    /// Takes a binding with its comments out of its `let`, to put it somewhere else.
-    pub(super) fn take(&mut self, form: usize, number: usize) {
+    /// Takes these bindings with their comments out of their `let`, to put them somewhere else.
+    pub(super) fn take(&mut self, form: usize, numbers: &[usize]) {
         let pairs = self.pairs(form);
-        let own = self.extent(pairs[number]);
+        let extents: Vec<_> = pairs.iter().map(|&pair| self.extent(pair)).collect();
+        // Those at the end go with what stands before the first of them, each other one with what
+        // stands behind it.
+        let is_taken = |number: &usize| numbers.contains(number);
+        let at_the_end = (0..pairs.len()).rev().take_while(is_taken).count();
+        let end = pairs.len() - at_the_end;
+        for &number in numbers.iter().filter(|&&number| number < end) {
+            let own = &extents[number];
+            self.cut(own.start..self.skipped(own.end), Vec::new());
+        }
+        let Some(own) = extents.get(end) else {
+            return;
+        };
+        let last = extents[pairs.len() - 1].end;
         let mut left = Vec::new();
-        let gone = match (pairs.get(number + 1), number.checked_sub(1)) {
-            (Some(_), _) => own.start..self.skipped(own.end),
-            (None, Some(before)) => {
-                let end = self.text[..own.start].trim_end().len();
+        let start = match end.checked_sub(1) {
+            Some(before) => {
+                let start = self.text[..own.start].trim_end().len();
                 // Behind a comment the line ends, and the `let` closes in the next one.
-                if end > self.range(pairs[before].1).end && !self.ends_its_line(own.end) {
+                if start > self.range(pairs[before].1).end && !self.ends_its_line(last) {
                     left.push(Piece::Line(self.column(self.range(pairs[before].0).start)));
                 }
-                end..own.end
+                start
             }
-            (None, None) => own,
+            None => own.start,
         };
-        self.cut(gone, left);
+        self.cut(start..last, left);
     }
 
     /// Moves these bindings of a `let`, with their comments, before the one of a number.
@@ -451,9 +478,9 @@ impl<'t, 'a> Draft<'t, 'a> {
                 true => Piece::new(" "),
                 false => Piece::Line(self.column(at)),
             };
-            self.cut(at..at, vec![Piece::Old(own.clone()), sep]);
-            self.take(form, number);
+            self.cut(at..at, vec![Piece::Old(own), sep]);
         }
+        self.take(form, bindings);
     }
 
     /// Gives a node a name, unless it has one, and says which. Where it stood stands `left`, or its

@@ -67,7 +67,7 @@ enum Part<'a> {
 
 impl Tree<'_> {
     /// Whether a vector of two names, or `_`, stands in place of a name, which takes a pair apart (DATA-04).
-    fn takes_apart(&self, node: usize) -> bool {
+    pub(crate) fn takes_apart(&self, node: usize) -> bool {
         let parts = self.square(node);
         parts.is_some_and(|parts| {
             parts.len() == 2 && parts.iter().all(|&part| self.is_name_or_blank(part))
