@@ -40,6 +40,12 @@ Mit `_` allein und einem Wert eines Enums ist es kein Fehler:
 (xfade (Dunkel) (_ 1.0))
 ```
 
+Auch `Option` ist ein Enum ([[LIB-44]]):
+
+```fuga clean value=1.0
+(xfade (Some 1.0) ((Some x) x) ((None) 0.0))
+```
+
 Fehlt den Mustern eines `xfade` ein Fall, ist es unfertig ([[FADE-12]]).
 
 ## Modell
@@ -50,9 +56,9 @@ Die Muster prüft der Prüfer wie die eines `match` ([[MATCH-04]], [[MATCH-05]])
 def fading(node, got, cases, branches, t):
     """The first argument is a value of an enum (N18), and each case the patterns name has a branch (N9, like MATCH-06)."""
     whole, named = seen(got, t), seen(cases, t)
-    if whole != ANY and not is_enum(whole, t):
+    if whole != ANY and cases_of(whole, t) is None:
         t.report('E-TYP-09', t.origin(xfade_parts(node)[0]).line, f'{show_type(whole)} sind weder Gewichte noch ein Wert eines Enums')
         t.give_up(whole)                                  # TYPE-20
-    elif is_enum(named, t):
+    elif cases_of(named, t) is not None:
         lacks_cases(node, uncovered([[pair.items[0]] for pair in branches], [named], t), t.facts)
 ```

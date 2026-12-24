@@ -72,6 +72,20 @@ Ebenso, wo der Körper einen Operator aufruft, in dem etwas steht, das das Model
 (for-each [x [1 2] :key x] (g x))
 ```
 
+Ebenso, wo der Körper mit einem eigenen Rechenzeichen rechnet, dessen `defop` falsch geschrieben ist ([[FIND-12]]) oder das das Modell nicht liest ([[84-own-signs]]):
+
+```fuga finding=E-FORM-03@2
+(defrecord V (x Float))
+(defop + [(a V) (b)] -> V (V :x (+ a.x b.x)))
+(for-each [x [1 2] :key x] (+ (V :x 1.0) (V :x 2.0)))
+```
+
+```fuga clean open=options
+(defrecord V (x Float))
+(defop + [(a V) (b V)] -> V :gpu (V :x (+ a.x (sum [b.x]))))
+(for-each [x [1 2] :key x] (+ (V :x 1.0) (V :x 2.0)))
+```
+
 ## Modell
 
 Ob etwas je Element stehen bleibt, sagt [[71-incremental]] über die Liste `STANDING` in [[64-collections]] ([[INCR-18]]). Der Code kam mit [[ADR-0080]] von [[COLL-55]]; seit [[ADR-0085]] gibt er den Hinweis, statt anzuhalten.

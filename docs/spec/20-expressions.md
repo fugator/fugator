@@ -95,7 +95,7 @@ def unchecked(node, facts, itself=True):
 def incomplete(node, facts):
     """Does something stand in this node that is like a hole (FIND-03, FIND-12)? Then nothing can be missing in it."""
     names = facts.notes.get('like-holes', ())
-    return (any(lies_in(form, node.path) for form in facts.notes.get('apart', {}))
+    return (any(lies_in(form, node.path) for form in [*facts.notes.get('apart', {}), *facts.notes.get('unread-signs', ())])    # a call of an own sign (84-own-signs)
             or any(u.name in names and lies_in(u.path, node.path) for u in facts.uses))
 
 

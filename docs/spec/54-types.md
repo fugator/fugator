@@ -1154,7 +1154,7 @@ def unused(t):
     """A fn that nobody uses leaves its parameters open, and that is no error (N1)."""
     used = set(t.wanted)                                  # a use before its binding or on a circle does not count (of_name)
     blank = [node.path + (1, 2 * i + 1) for node in t.facts.notes.get('forms', []) if node.items[0].text == 'let'
-             for i, name in enumerate(let_parts(node)[0]) if is_blank(name)]                                      # nobody can use what stands at _
+             for i, name in enumerate((let_parts(node) or ((),))[0]) if is_blank(name)]    # nobody can use what stands at _
     t.exempt += [node.path for node, owner in t.facts.notes.get('fns', [])
                  if (owner not in used if owner is not None else any(lies_in(node.path, place) for place in blank))]
 ```
@@ -1701,11 +1701,13 @@ def key(got, node, t):
             t.report('E-TYP-02', t.origin(node).line, f'{show_type(whole)} ist kein Schlüssel')
             t.give_up(whole)
 
-    def ready():
-        whole = seen(got, t)
-        parts = next((p for p in (f(whole, t) for f in KEY_PARTS) if p is not None), ())
-        return not isinstance(whole, Var) and not any(isinstance(seen(p, t), Var) for p in parts)
-    t.soon(check, ready)
+    t.soon(check, lambda: known_within(got, t))
+
+
+def known_within(typ, t):
+    """Is the type known, and in an Option or a Result also what stands in it?"""
+    whole = seen(typ, t)
+    return not isinstance(whole, Var) and all(known_within(part, t) for parts in KEY_PARTS for part in parts(whole, t) or ())
 
 
 PARTS = []                # functions(type, typing) -> the types of its fields or payloads, None for a type not theirs (chapter 56)
@@ -1749,12 +1751,12 @@ def no_texel(typ, t, also=(), met=()):
     payloads may stand there too, as in a pool on the CPU (COLL-73). None if there is no such part. A type that holds
     itself has its finding already (TYPE-11)."""
     typ = resolved(typ)
-    if not isinstance(typ, Con) or typ.name in met or typ == ANY or typ in TEXEL_TYPES or typ in also:
+    if not isinstance(typ, Con) or typ in met or typ == ANY or typ in TEXEL_TYPES or typ in also:
         return None
     kinds = [parts(typ, t) for parts in PARTS + KEY_PARTS]
     if not (any(record(typ, t) for record in RECORDS) or also is POOLED_TYPES and any(k is not None for k in kinds)):
         return typ
-    return next((found for k in kinds for part in k or () for found in [no_texel(part, t, also, (*met, typ.name))] if found is not None), None)
+    return next((found for k in kinds for part in k or () for found in [no_texel(part, t, also, (*met, typ))] if found is not None), None)
 
 
 def texel_variables(typ, sig):
@@ -1795,7 +1797,7 @@ def fixed_size(typ, node, on_gpu, t):
         part = whole if on_gpu and whole == ID else no_texel(whole, t, (ID,) if on_gpu else POOLED_TYPES)
         if part is not None:
             t.report('E-TYP-09', t.origin(node).line, f'dieser Pool trägt nur Werte fester Größe, nicht {show_type(part)}')
-    t.known(typ, check)
+    t.soon(check, lambda: known_within(typ, t))
 ```
 
 An der Stelle eines Typs steht ein Typ, den entschiedener Text nennt, ein Typ, den das Programm definiert, oder in der Signatur eines `defop` oder Interfaces eine Typvariable ([[TYPE-08]], [[TYPE-09]]); bei jedem anderen großgeschriebenen Namen hält das Modell an `library` an. Ein `defop` ist generisch: Jeder Gebrauch bekommt frische Typen für seine Typvariablen ([[ADR-0063]], Z4). Für den Lauf gibt das Kapitel jedem Ausdruck seinen Typ mit (`TYPED` in [[20-expressions]]): Ein Zahlliteral ohne Punkt, dessen Typ `Float` ist, ist dann ein `Float`.

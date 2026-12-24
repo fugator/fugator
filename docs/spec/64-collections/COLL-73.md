@@ -63,6 +63,23 @@ Ein `String`, eine Liste, ein Raster, eine Funktion und ein Typ, der sich selbst
 (count (pool (Texture Float) :capacity 2 :domain :cpu))
 ```
 
+Das gilt auch für ein `Option` in einem `Option`, und wo erst ein Aufruf den Typ festlegt:
+
+```fuga finding=E-TYP-09@2
+(defrecord R (a (Option (Option (List Int)))))
+(count (pool R :capacity 2 :domain :cpu))
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [a] (for-each [p (pool Int :capacity 1 :domain :cpu)] (Some (Some a))))]
+  (f [1]))
+```
+
+```fuga clean value=0
+(let [f (fn [a] (for-each [p (pool Int :capacity 1 :domain :cpu)] (Some (Some a))))]
+  (count (f 1)))
+```
+
 Auf der GPU trägt ein Pool nur Texel-Typen ([[GPU-84]], [[RASTER-90]]):
 
 ```fuga finding=E-TYP-09@2
