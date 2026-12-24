@@ -453,7 +453,7 @@ def written_out(text, trees):
     declaration that a chain writes out, the scanner sees the next one only then."""
     if not any(word in text for word in ('|>', ':reset', 'hold-when')):
         return trees
-    facts, moved = gather(trees), {}
+    facts, moved = scanned(trees), {}
     chains = {node.path: whole for node, whole in facts.notes.get('chains', [])}
 
     def over(node, around):
