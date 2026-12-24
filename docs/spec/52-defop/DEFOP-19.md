@@ -78,7 +78,7 @@ Auf oberster Ebene aufgerufen verlangt niemand Reinheit, und das Modell rechnet:
 (neu)
 ```
 
-Nativen Zustand kennt das Modell nicht (Kasten `library` in [[20-expressions]]); das Beispiel dazu steht in [[PURE-01]].
+Nativen Zustand haben `delay` ([[NATIVE-01]]) und ein `defnative` mit `:state :opaque` ([[NATIVE-40]]); Beispiele dazu stehen in [[89-native]] und in [[PURE-01]].
 
 ## Modell
 

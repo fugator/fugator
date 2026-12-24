@@ -12,7 +12,7 @@ implementation: "kein eigener Code: Der Bericht schreibt eine Zeile je Ausdruck,
 
 > Das ist zugesagt für alles, was nicht klein ist (was über eine Sammlung, einen Block oder ein Raster rechnet, was rekursiv ist, was einen String baut, was nativer Code liefert), und für das Hochladen einer Sammlung oder eines Bildes auf die GPU.
 
-Der zweite Satz von kern 7 Nr. 14, wörtlich ([[ADR-0085]]). Was über eine Sammlung rechnet, zeigen die Beispiele unter [[INCR-06]]. Auf der GPU meint „was über ein Raster rechnet“, was nicht feste Arbeit je Texel ist (F2; [[INCR-15]], [[INCR-33]]). Einen String bauen die Operatoren aus [[82-text]]. Blöcke und nativen Code kennt das Modell nicht (Takt der Blöcke, Kasten `library`), das Hochladen ebenso wenig (Kasten `uploads` in [[71-incremental]]).
+Der zweite Satz von kern 7 Nr. 14, wörtlich ([[ADR-0085]]). Was über eine Sammlung rechnet, zeigen die Beispiele unter [[INCR-06]]. Auf der GPU meint „was über ein Raster rechnet“, was nicht feste Arbeit je Texel ist (F2; [[INCR-15]], [[INCR-33]]). Einen String bauen die Operatoren aus [[82-text]]. Blöcke kennt das Modell nicht (Takt der Blöcke, Kasten `library`), den Code hinter einem `defnative` ebenso wenig (Kasten `native-code` in [[89-native]]) und auch nicht das Hochladen (Kasten `uploads` in [[71-incremental]]).
 
 Ein Aufruf eines rekursiven Operators steht, solange seine Argumente gleich bleiben; in seinen rekursiven Aufrufen steht nichts ([[INCR-21]]):
 
