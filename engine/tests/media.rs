@@ -1,0 +1,667 @@
+//! The pictures, films and sounds of a program that plays (`87-files`), read by one who knows only files of a line, and
+//! an output for sound that writes down what it gets. What a program gives is not stated here (AGENTS.md rule 30): it is
+//! held against a rehearsal of the recording (ZS-10), or against one in which a line of a script says what stands in the
+//! file. A picture here is the grey that such a line stands for.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use fugator::Size;
+use fugator::command::{
+    Changed, END, Performance, Rehearsal, State, Told, in_short, perform, rehearse,
+};
+use fugator::media::{Does, Media, Opened, Opening, Output, Played, Speaker};
+use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
+use fugator::play::script_line;
+use fugator::project::{File, Project};
+
+/// Reads files of one line, such as `Image 4 2`, `Video 4 2 25 100` with the pictures in a second and their count, and
+/// `Sound 1.5` in seconds.
+#[derive(Debug, Default)]
+struct Lines {
+    opened: AtomicUsize,
+    /// While this is set, nothing comes to an end.
+    holds: AtomicBool,
+    /// No output for sound can be opened.
+    is_mute: AtomicBool,
+    /// The outputs that were opened, and for each a word when it is closed.
+    outputs: Arc<Mutex<Vec<String>>>,
+    played: Arc<Mutex<Vec<Played>>>,
+    problem: Arc<Mutex<Option<String>>>,
+}
+
+/// The greys of a file, whose sizes stand here.
+#[derive(Debug)]
+struct Greys(Vec<[u32; 2]>);
+
+struct Grey(usize, [u32; 2]);
+
+impl Picture for Grey {
+    fn size(&self) -> [u32; 2] {
+        self.1
+    }
+
+    fn row(&self, _: u32, texels: &mut [[f32; 4]]) {
+        let grey = self.0 as f32;
+        texels.fill([grey, grey, grey, 1.0]);
+    }
+}
+
+impl Inside for Greys {
+    fn stands(&self, number: usize, _: Onto) -> Option<usize> {
+        Some(number)
+    }
+
+    fn placed(&self, number: usize, onto: Onto) -> Option<Placed> {
+        let size = self.0.get(number).or(self.0.first())?;
+        Some(Placed::of(&Grey(number, *size), onto, 1))
+    }
+
+    fn size_of(&self, number: usize) -> Option<[u32; 2]> {
+        self.0.get(number).or(self.0.first()).copied()
+    }
+}
+
+fn number<T: std::str::FromStr>(words: &[&str], k: usize) -> Result<T, String> {
+    let word = words.get(k).ok_or("the line is too short")?;
+    word.parse().map_err(|_| format!("{word} is no number"))
+}
+
+impl Lines {
+    fn medium(kind: &str, line: &str) -> Result<Medium, String> {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.first() != Some(&kind) {
+            return Err(format!("it is no {kind}"));
+        }
+        let size = || Ok::<_, String>([number(&words, 1)?, number(&words, 2)?]);
+        match kind {
+            "Image" => Ok(Medium::image(size()?, Arc::new(Greys(vec![size()?])))),
+            "Video" => {
+                let inside = Arc::new(Greys(vec![size()?]));
+                let film =
+                    Medium::film(size()?, [number(&words, 3)?, 1], number(&words, 4)?, inside);
+                film.ok_or("it has no picture".to_string())
+            }
+            _ => {
+                let units = number::<f64>(&words, 1)? * 254_016_000_000.0;
+                Ok(Medium::sound(units as i64, Arc::new(Greys(Vec::new()))))
+            }
+        }
+    }
+}
+
+impl Media for Lines {
+    fn opens(&self, of: &Opening<'_>) -> Result<Opened, String> {
+        self.opened.fetch_add(1, Ordering::Relaxed);
+        while self.holds.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let read = |path: PathBuf| fs::read_to_string(path).map_err(|e| e.to_string());
+        if of.kind != "Images" {
+            let line = read(of.path.to_path_buf())?;
+            assert!(!line.contains("panic"), "a fault in what reads it");
+            let medium = Lines::medium(of.kind, &line)?;
+            return Ok(Opened {
+                medium,
+                unreadable: Vec::new(),
+            });
+        }
+        let (mut sizes, mut unreadable) = (Vec::new(), Vec::new());
+        for file in of.files {
+            let medium = read(of.path.join(file)).and_then(|line| Lines::medium("Image", &line));
+            sizes.push(medium.as_ref().map_or([0, 0], Medium::size));
+            unreadable.extend(medium.err().map(|reason| (file.clone(), reason)));
+        }
+        let size = sizes.iter().find(|size| size[0] > 0);
+        let size = size.copied().unwrap_or([1, 1]);
+        let names: Vec<String> = unreadable.iter().map(|of| of.0.clone()).collect();
+        let inside = Arc::new(Greys(sizes));
+        Ok(Opened {
+            medium: Medium::images(of.files, &names, size, inside),
+            unreadable,
+        })
+    }
+
+    fn speaks(&self, of: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
+        if self.is_mute.load(Ordering::Relaxed) {
+            return Err("no such output".to_string());
+        }
+        let says = format!("{} {} {}", of.device.unwrap_or("-"), of.channels, of.rate);
+        self.outputs.lock().unwrap().push(says.clone());
+        Ok(Box::new(Writes {
+            says,
+            outputs: Arc::clone(&self.outputs),
+            played: Arc::clone(&self.played),
+            problem: Arc::clone(&self.problem),
+        }))
+    }
+}
+
+/// An output that writes down what it gets.
+struct Writes {
+    says: String,
+    outputs: Arc<Mutex<Vec<String>>>,
+    played: Arc<Mutex<Vec<Played>>>,
+    problem: Arc<Mutex<Option<String>>>,
+}
+
+impl Speaker for Writes {
+    fn says(&self) -> String {
+        self.says.clone()
+    }
+
+    fn plays(&mut self, tick: Played) {
+        self.played.lock().unwrap().push(tick);
+    }
+
+    fn problem(&mut self) -> Option<String> {
+        self.problem.lock().unwrap().take()
+    }
+}
+
+impl Drop for Writes {
+    fn drop(&mut self) {
+        let closed = format!("closed {}", self.says);
+        self.outputs.lock().unwrap().push(closed);
+    }
+}
+
+/// A new folder for one test with a program that lies in it, which goes with it.
+struct Folder {
+    path: PathBuf,
+    media: Arc<Lines>,
+}
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let name = format!("fugator-{}-media-{name}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        fs::create_dir(&path).unwrap();
+        Folder {
+            path,
+            media: Arc::default(),
+        }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        let path = self.path.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn project(&self, text: &str) -> Project {
+        let media = Arc::clone(&self.media) as Arc<dyn Media>;
+        project(text).in_folder(&self.path).with_media(Some(media))
+    }
+
+    fn performed(&self, text: &str, ticks: usize) -> Vec<Told> {
+        self.performed_with(text, ticks, |_, _, _| {})
+    }
+
+    /// Performs a program for at most so many ticks, and gives what was told. With all of it `hears` can end the run and
+    /// change the program.
+    fn performed_with(
+        &self,
+        text: &str,
+        ticks: usize,
+        mut hears: impl FnMut(&[Told], &Sender<Result<String, String>>, &Sender<Changed>),
+    ) -> Vec<Told> {
+        let (send, lines) = channel();
+        let (change, changes) = channel();
+        let performance = Performance {
+            size: SIZE,
+            ticks: Some(ticks),
+            lines: &lines,
+            writes: false,
+            changes: Some(&changes),
+        };
+        let mut told = Vec::new();
+        let mut hear = |of: Told| {
+            assert!(
+                !matches!(&of, Told::Findings(of) if of.iter().any(|of| of.error)),
+                "{of:?}"
+            );
+            told.push(of);
+            hears(&told, &send, &change);
+            Ok(())
+        };
+        perform(
+            &self.project(text),
+            &performance,
+            None,
+            in_short,
+            None,
+            &mut hear,
+        )
+        .unwrap();
+        told
+    }
+
+    /// Another version of the program for it to go over to.
+    fn version(&self, text: &str) -> Changed {
+        Changed::Version {
+            project: Ok(self.project(text)),
+            confirm: true,
+        }
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+const SIZE: Size = Size::Of(4, 2);
+/// For a test that waits for something: it does not come for ever.
+const LONG: usize = 60 * 20;
+
+fn project(text: &str) -> Project {
+    let file = File {
+        name: "a.fuga".to_string(),
+        text: text.to_string(),
+    };
+    Project::new(file, Vec::new()).unwrap()
+}
+
+fn rehearsed(text: &str, ticks: usize) -> Vec<String> {
+    let rehearsal = Rehearsal {
+        ticks,
+        size: SIZE,
+        limit: None,
+    };
+    let answer = rehearse(&project(text), rehearsal, None, in_short, None).unwrap();
+    assert_eq!(answer.stops, None, "{text}");
+    let values = answer.ticks.into_iter().map(|tick| tick.value.unwrap());
+    values.collect()
+}
+
+/// How it was with a device, one state after the other.
+fn states<'t>(told: &'t [Told], device: &str) -> Vec<&'t State> {
+    let states = told.iter().filter_map(|of| match of {
+        Told::Device { name, state } if name == device => Some(state),
+        _ => None,
+    });
+    states.collect()
+}
+
+fn value(of: &Told) -> Option<&str> {
+    match of {
+        Told::Tick { shown, .. } => shown.value.as_deref(),
+        _ => None,
+    }
+}
+
+fn values(told: &[Told]) -> Vec<&str> {
+    told.iter().filter_map(value).collect()
+}
+
+/// The lines with a hint at a file that no one can read, of the program that begins and of each that takes its place.
+fn hints(told: &[Told]) -> Vec<Vec<u32>> {
+    let findings = told.iter().filter_map(|of| match of {
+        Told::Findings(findings) | Told::Swapped { findings, .. } => Some(findings),
+        _ => None,
+    });
+    let lines = findings.map(|findings| {
+        let hints = findings.iter().filter(|of| of.code == "W-HINWEIS-24");
+        hints.map(|of| of.line).collect()
+    });
+    lines.collect()
+}
+
+/// ZS-10: what came in, as the lines of a script behind the program, gives the same ticks.
+fn is_as_recorded(text: &str, told: &[Told]) {
+    let mut recording = text.to_string();
+    for of in told {
+        if let Told::Heard { at, line, .. } = of {
+            recording += "\n";
+            recording += &script_line(*at, line).unwrap();
+        }
+    }
+    assert_eq!(
+        rehearsed(&recording, values(told).len()),
+        values(told),
+        "{recording}"
+    );
+}
+
+/// FILE-01, FILE-15, FILE-30: what stands in a file is there in the first tick, as if a line of a script said it.
+#[test]
+fn what_stands_in_the_files_is_there_in_the_first_tick() {
+    let folder = Folder::new("first");
+    folder.write("a.png", "Image 4 2");
+    folder.write("a.mp4", "Video 2 2 25 100");
+    folder.write("a.wav", "Sound 1.5");
+    folder.write("fotos/b 10.png", "Image 4 2");
+    folder.write("fotos/b 9.png", "Image 4 2");
+    folder.write("fotos/readme.txt", "no picture");
+    for (declared, reads, line) in [
+        (
+            "(Image x :file \"a.png\")",
+            "[(texture x)]",
+            "(Image :size 4 2)",
+        ),
+        (
+            "(Video x :file \"a.mp4\")",
+            "[(texture x) (texture x (seconds 1.0))]",
+            "(Video :fps 25 :duration 4.0 :size 2 2)",
+        ),
+        (
+            "(Video x :file \"a.mp4\")",
+            "(duration x)",
+            "(Video :fps 25 :duration 4.0 :size 2 2)",
+        ),
+        (
+            "(Sound x :file \"a.wav\")",
+            "[(audio x (seconds 1.0))]",
+            "(Sound :duration 1.5)",
+        ),
+        (
+            "(Images x :folder \"fotos/\" :watch true)",
+            "[(texture x 0) (texture x \"b 10.png\")]",
+            "(Images :size 4 2 :names \"b 9.png\" \"b 10.png\")",
+        ),
+    ] {
+        let text = format!("{declared}\n{reads}");
+        let told = folder.performed(&text, 2);
+        assert_eq!(values(&told).len(), 2);
+        // The numbers of the pictures of a folder are those of their files, in whatever order the disk names them.
+        if !declared.starts_with("(Images") {
+            assert_eq!(
+                values(&told),
+                rehearsed(&format!("{text}\n;; @ 0 x {line}"), 2)
+            );
+            is_as_recorded(&text, &told);
+        }
+        assert_ne!(values(&told), rehearsed(&text, 2));
+        assert!(matches!(states(&told, "x")[..], [State::Open(_)]));
+        assert_eq!(hints(&told), [[]; 1]);
+    }
+}
+
+/// FILE-30, FILE-32: a file of a folder that no one can read does not count, and is told.
+#[test]
+fn a_folder_leaves_out_what_no_one_can_read() {
+    let folder = Folder::new("folder");
+    folder.write("fotos/a.png", "Image 4 2");
+    folder.write("fotos/b.png", "nothing");
+    let text = "(Images x :folder \"fotos/\" :watch true)\n[(count x)]";
+    let told = folder.performed_with(text, LONG, |told, lines, _| {
+        if values(told).len() == 2 {
+            folder.write("fotos/c.png", "Image 4 2");
+        }
+        let mut all = values(told);
+        all.dedup();
+        if all.len() == 2 {
+            lines.send(Ok(END.to_string())).unwrap();
+        }
+    });
+    let missed = told.iter().filter_map(|of| match of {
+        Told::Missed { message, .. } => Some(message.as_str()),
+        _ => None,
+    });
+    // Once at the start and once with the new file.
+    assert!(missed.eq(["b.png", "b.png"]));
+    is_as_recorded(text, &told);
+}
+
+/// FILE-72, FILE-24: with a file that no one can read a program plays all the same, and says why.
+#[test]
+fn a_file_that_no_one_can_read_is_told() {
+    let folder = Folder::new("unreadable");
+    folder.write("a.png", "nothing");
+    folder.write("panic.png", "panic");
+    for (file, media, reason) in [
+        ("a.png", true, "a.png: it is no Image"),
+        ("b.png", true, "b.png is not there"),
+        ("panic.png", true, "panic.png: what reads it broke off"),
+        (
+            "a.png",
+            false,
+            "this program reads no pictures, films and sounds",
+        ),
+    ] {
+        let text = format!("(Image x :file \"{file}\")\n[(texture x)]");
+        let told = match media {
+            true => folder.performed(&text, 2),
+            false => {
+                let mut told = Vec::new();
+                let (_send, lines) = channel();
+                let performance = Performance {
+                    size: SIZE,
+                    ticks: Some(2),
+                    lines: &lines,
+                    writes: false,
+                    changes: None,
+                };
+                let mut hear = |of: Told| {
+                    told.push(of);
+                    Ok(())
+                };
+                let project = project(&text).in_folder(&folder.path);
+                perform(&project, &performance, None, in_short, None, &mut hear).unwrap();
+                told
+            }
+        };
+        assert_eq!(values(&told), rehearsed(&text, 2));
+        assert!(
+            matches!(states(&told, "x")[..], [State::Gone(why)] if why == reason),
+            "{:?}",
+            states(&told, "x")
+        );
+        // Without someone who reads it no one knows whether it can be read.
+        assert_eq!(hints(&told), [if media { vec![1] } else { vec![] }]);
+    }
+}
+
+/// FILE-65, FILE-66: a file that changes is read anew, and one that then cannot be read, or is gone, says so.
+#[test]
+fn a_picture_that_changes_is_read_anew() {
+    let folder = Folder::new("changes");
+    folder.write("a.png", "Image 4 2");
+    let text = "(Image x :file \"a.png\" :size :original)\n\
+                (if (ok? x) [(texture x)] [(texture x) (texture x)])";
+    let mut stage = 0;
+    let told = folder.performed_with(text, LONG, |told, lines, _| {
+        let Some(Told::Tick { .. }) = told.last() else {
+            return;
+        };
+        let states = states(told, "x");
+        let heard = told.iter().filter(|of| matches!(of, Told::Heard { .. }));
+        let heard = heard.count();
+        match (stage, states.last()) {
+            (0, Some(State::Open(_))) => folder.write("a.png", "Image 2 1"),
+            (1, Some(State::Open(_))) if heard == 2 => folder.write("a.png", "nothing"),
+            (2, Some(State::Gone(_))) => folder.write("a.png", "Image 1 1"),
+            (3, Some(State::Open(_))) => fs::remove_file(folder.path.join("a.png")).unwrap(),
+            (4, Some(State::Gone(_))) => lines.send(Ok(END.to_string())).unwrap(),
+            _ => return,
+        }
+        stage += 1;
+    });
+    assert_eq!(stage, 5);
+    let is_open: Vec<bool> = states(&told, "x")
+        .iter()
+        .map(|state| matches!(state, State::Open(_)))
+        .collect();
+    assert_eq!(is_open, [true, false, true, false]);
+    is_as_recorded(text, &told);
+}
+
+/// FILE-40: before a new version takes over, its files are loaded, and until then the one before plays on.
+#[test]
+fn a_version_waits_for_its_files() {
+    let folder = Folder::new("waits");
+    folder.write("a.png", "Image 4 2");
+    folder.write("b.png", "nothing");
+    let before = "[1]";
+    let after = "(Image x :file \"a.png\")\n(Image y :file \"b.png\")\n[(texture x)]";
+    let mut asked = None;
+    let told = folder.performed_with(before, LONG, |told, lines, changes| {
+        let ticks = values(told).len();
+        let swapped = told.iter().any(|of| matches!(of, Told::Swapped { .. }));
+        match (told.last(), asked) {
+            (Some(Told::Tick { .. }), None) => {
+                folder.media.holds.store(true, Ordering::Relaxed);
+                changes.send(folder.version(after)).unwrap();
+                asked = Some(ticks);
+            }
+            (Some(Told::Tick { .. }), Some(at)) if ticks == at + 20 => {
+                assert!(!swapped);
+                folder.media.holds.store(false, Ordering::Relaxed);
+            }
+            (Some(Told::Tick { .. }), Some(_)) if swapped => {
+                let _ = lines.send(Ok(END.to_string()));
+            }
+            _ => {}
+        }
+    });
+    // That one of them cannot be read shows only then.
+    assert_eq!(hints(&told), [vec![], vec![2]]);
+    assert!(matches!(states(&told, "x")[..], [State::Open(_)]));
+    assert!(matches!(states(&told, "y")[..], [State::Gone(_)]));
+    assert_eq!(folder.media.opened.load(Ordering::Relaxed), 2);
+}
+
+/// FILE-40: with `:preload :on-use` a file is loaded when the program reads it, and not before.
+#[test]
+fn a_file_is_loaded_on_use() {
+    let folder = Folder::new("on-use");
+    folder.write("a.wav", "Sound 1.5");
+    let text = "(Control an :default 0.0)\n(Sound x :file \"a.wav\" :preload :on-use)\n\
+                (if (< (control an) 0.5) (seconds 9.0) (duration x))";
+    let opened = || folder.media.opened.load(Ordering::Relaxed);
+    let mut before = 0;
+    let told = folder.performed_with(text, LONG, |told, lines, _| match told.last() {
+        Some(Told::Tick { .. }) if values(told).len() == 5 => {
+            before = opened();
+            lines.send(Ok("an 1.0".to_string())).unwrap();
+        }
+        Some(Told::Heard { .. }) => lines.send(Ok(END.to_string())).unwrap(),
+        _ => {}
+    });
+    // For the hint before the show it is read once.
+    assert_eq!((before, opened()), (1, 2));
+    let states = states(&told, "x");
+    assert!(matches!(states[..], [State::Open(_), State::Open(_)]));
+}
+
+/// The outputs that were opened and closed, one after the other.
+fn outputs(folder: &Folder) -> Vec<String> {
+    folder.media.outputs.lock().unwrap().clone()
+}
+
+/// FILE-12: what the program gives to an output comes there tick by tick, also over a swap that changes neither the
+/// output nor what it gives there, and a voice that is given no more is there no more.
+#[test]
+fn an_output_gets_the_voices_of_each_tick() {
+    let folder = Folder::new("voices");
+    folder.write("a.wav", "Sound 30.0");
+    let head =
+        "(Sound a :file \"a.wav\")\n(AudioOut boxen :device \"Pult\" :channels 1 :rate 44100)\n";
+    let versions = [
+        "(output boxen (* 0.5 (audio a)))",
+        "(let [x 1] (output boxen (* 0.25 (audio a))))",
+        "(output boxen (silence))",
+        "1",
+    ];
+    let versions = versions.map(|version| format!("{head}{version}"));
+    let mut next = versions[1..].iter();
+    let told = folder.performed_with(&versions[0], LONG, |told, lines, changes| {
+        let swaps = told.iter().filter(|of| matches!(of, Told::Swapped { .. }));
+        let is_due = values(told).len() >= 6 * (4 - next.len()) && swaps.count() == 3 - next.len();
+        if let (Some(Told::Tick { .. }), true) = (told.last(), is_due) {
+            match next.next() {
+                Some(version) => changes.send(folder.version(version)).unwrap(),
+                None => {
+                    let _ = lines.send(Ok(END.to_string()));
+                }
+            }
+        }
+    });
+    assert!(matches!(states(&told, "boxen")[..], [State::Open(says)] if says == "Pult 1 44100"));
+    assert_eq!(outputs(&folder), ["Pult 1 44100", "closed Pult 1 44100"]);
+    let played = folder.media.played.lock().unwrap();
+    // The ticks lie one behind the other, and none is missing.
+    assert!(
+        played
+            .windows(2)
+            .all(|two| two[1].at == two[0].at + two[0].lasts)
+    );
+    let sounding: Vec<_> = played.iter().filter_map(|of| of.voices.first()).collect();
+    assert_eq!(sounding[0].does, Does::Waits);
+    assert!(sounding[1..].iter().all(|of| of.does == Does::Plays));
+    assert!(
+        sounding
+            .iter()
+            .all(|of| of.voice == sounding[0].voice && of.of.is_some())
+    );
+    // FILE-23: how loud it is goes on where it was.
+    assert!(
+        sounding
+            .windows(2)
+            .all(|two| two[0].factor[1] == two[1].factor[0])
+    );
+    let mut loud: Vec<f32> = sounding.iter().map(|of| of.factor[1]).collect();
+    loud.dedup();
+    assert_eq!(loud.len(), 2);
+    assert!(played.last().unwrap().voices.is_empty());
+}
+
+/// DEVICE-52, DEVICE-54: an output that is not there is tried again, also one that goes away while it plays.
+#[test]
+fn an_output_that_is_gone_is_opened_again() {
+    let folder = Folder::new("gone");
+    folder.media.is_mute.store(true, Ordering::Relaxed);
+    let text = "(AudioOut boxen)\n[(ok? boxen)]";
+    let mut stage = 0;
+    let told = folder.performed_with(text, LONG, |told, lines, _| {
+        let states = states(told, "boxen").len();
+        if !matches!(told.last(), Some(Told::Tick { .. })) || states != stage + 1 {
+            return;
+        }
+        match stage {
+            0 => folder.media.is_mute.store(false, Ordering::Relaxed),
+            1 => *folder.media.problem.lock().unwrap() = Some("pulled out".to_string()),
+            2 => {}
+            _ => {
+                let _ = lines.send(Ok(END.to_string()));
+            }
+        }
+        stage += 1;
+    });
+    let states = states(&told, "boxen");
+    assert!(matches!(
+        states[..],
+        [State::Gone(first), State::Open(_), State::Gone(then), State::Open(_)]
+            if first == "no such output" && then == "pulled out"
+    ));
+    assert_eq!(
+        outputs(&folder)[..3],
+        ["- 2 48000", "closed - 2 48000", "- 2 48000"]
+    );
+    is_as_recorded(text, &told);
+}
+
+/// What takes long to open holds up no tick.
+#[test]
+fn a_tick_waits_for_no_file() {
+    let folder = Folder::new("late");
+    folder.write("a.png", "Image 4 2");
+    let text = "(Image x :file \"a.png\" :preload :on-use)\n(texture x)";
+    let mut begun = None;
+    folder.performed_with(text, 40, |told, _, _| {
+        if let Some(Told::Tick { .. }) = told.last() {
+            begun.get_or_insert_with(Instant::now);
+            folder
+                .media
+                .holds
+                .store(values(told).len() < 40, Ordering::Relaxed);
+        }
+    });
+    assert!(begun.unwrap().elapsed() < Duration::from_secs(5));
+}
