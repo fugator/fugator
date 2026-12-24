@@ -24,31 +24,32 @@ does not reach the statement around the change, a fork of the process that loade
 unchanged model takes the changed code into its functions and runs the examples that
 reach the statement, those of the changed note first. If the first of them that does not
 pass, run on its own, passes unchanged and not with the change, the change is noticed.
-That proves nothing about the changes left over, those that take too long among them:
-each of them runs as the next paragraphs say, and only there a change survives. So do
-all where Python cannot fork, on Windows, or where an example fails unchanged.
+Where loading reaches the statement, the model is loaded with the change, and before all
+examples run, those of the chapter do, those of the changed note first; one that does not
+pass counts in the same way (ADR-0149). That proves nothing about the changes left over,
+those that take too long among them: each of them runs as the next paragraphs say, and
+only there a change survives. So do all where Python cannot fork, on Windows, or where an
+example fails unchanged.
 
 Each changed model runs in its own process with a time limit, because a changed
 loop may never end: TIMES times as long as the unchanged model took to load and run
 all examples at the start of the same run, and at least --least seconds, LEAST if it
-is not given (ADR-0101). A change that runs into it counts as noticed, and the report
-says how many did. On Linux, as at GitHub, it may also take no more than MOST bytes of
+is not given (ADR-0101). Loading, and each example, may also compute only TIMES times as
+long as the longest of them did unchanged, and at least as many seconds (ADR-0149), so
+that an endless loop does not hold a core for the time of all examples; Windows has no
+such timer. A change that runs into a limit counts as noticed, and the report
+says for each limit how many did. On Linux, as at GitHub, it may also take no more than MOST bytes of
 memory, because a changed loop may grow without end and take the whole machine with
 it: a change that wants more counts as noticed too, and the report says how many did
 (ADR-0139). Standard library only; nothing is written to disk.
 
-First the unchanged model runs once and notes, for each line of a note, the first
-example of each chapter that reaches it (ADR-0081). A change then runs the examples
-from the first example of the chapter where they first reach the statement around
-it: the examples before run none of the changed code, and all after it run, as one
-of them may notice the change through what an earlier one left behind. A chapter is
-a start only if the unchanged model, run from it without the examples before, passes
-every example and reaches each line first in the same examples as the run of all;
-otherwise the change runs from an earlier chapter that does. All examples run where
-loading reaches the statement, and a change never starts after an example that
-fails unchanged. Once an example notices the change, the ones after it do not run.
-That the unchanged model goes the same way from a chapter does not show that a
-changed one would; ADR-0081 accepts that gap.
+First the unchanged model runs once and notes, for each line of a note, the examples
+that reach it. A change that runs in its own process runs all examples from the first
+on (ADR-0149), also those that reach none of the changed code, as an example may
+notice the change through what an earlier one left behind. Once an example notices
+the change, the ones after it do not run. From ADR-0081 to ADR-0149 it could start at
+a later chapter, if the unchanged model went the same way from there: asking that took
+longer than it saved.
 """
 import sys
 
@@ -171,24 +172,17 @@ def spans(note):
     return change.spans
 
 
-def traced(model, start=0):
-    """Load the unchanged model and run its examples from the one with the number start on, in the order check runs
-    them. Returns, for each line of a note that runs (as 'path:line'), the number of the first example of each chapter
-    that reaches it, -1 first where loading reaches it; the number of the first example that does not pass (None if
-    all do, 0 if loading reports a problem); for each example, the name of its chapter; for each line, the numbers of
-    all examples that reach it; and, for each example, the seconds it took. Lines are noted with
+def traced(model):
+    """Load the unchanged model and run its examples in the order check runs them. Returns, for each line of a note
+    that runs (as 'path:line'), the numbers of the examples that reach it, -1 first where loading reaches it; whether
+    the model loads and every example passes; and, for each example, the seconds it took. Lines are noted with
     sys.monitoring where Python has it (3.12 and newer), else with a trace function (#242). The two do not mark quite
-    the same lines in each chapter (a function written on one line, for one), nor do two versions of Python; a run
-    compares only what one of them marked."""
-    paths, firsts, now, begin, failing = {str(n.path) for n in model.notes.values()}, {}, [-1], [-1], None
-    reach, seconds = {}, []
+    the same lines (a function written on one line, for one), nor do two versions of Python."""
+    paths, now, reach, seconds = {str(n.path) for n in model.notes.values()}, [-1], {}, []
     watch = getattr(sys, 'monitoring', None)
 
     def noted(path, number):
         if path in paths:
-            seen = firsts.setdefault(f'{path}:{number}', [])
-            if not seen or seen[-1] < begin[0]:
-                seen.append(now[0])
             seen = reach.setdefault(f'{path}:{number}', [])
             if not seen or seen[-1] < now[0]:
                 seen.append(now[0])
@@ -216,18 +210,12 @@ def traced(model, start=0):
         else:
             sys.settrace(call)
         model.load()
-        failing = 0 if model.problems else None
-        examples = model.examples()
-        chapters = [(note.home or note).name for note, _ in examples]
-        for now[0] in range(start, len(examples)):
-            if now[0] == start or chapters[now[0]] != chapters[now[0] - 1]:
-                begin[0] = now[0]
+        sound = not model.problems
+        for now[0], (note, b) in enumerate(model.examples()):
             if watch:
                 watch.restart_events()
-            note, b = examples[now[0]]
             began = time.monotonic()
-            if failing is None and model.run_example(note, b)[0] not in PASS:
-                failing = now[0]
+            sound = sound and model.run_example(note, b)[0] in PASS
             seconds.append(time.monotonic() - began)
     finally:
         if watch:
@@ -235,24 +223,7 @@ def traced(model, start=0):
             watch.free_tool_id(watch.COVERAGE_ID)
         else:
             sys.settrace(old)
-    return firsts, failing, chapters, reach, seconds
-
-
-def start_of(note, span, firsts, failing, total):
-    """The first example that can notice a change in these lines: the first that reaches one of them, where all
-    examples run in one process and an example after it may notice the change through what it left behind; the
-    examples before it run none of the changed code. Every example where loading reaches one of the lines; never
-    after an example that does not pass unchanged."""
-    reach = min((firsts.get(f'{note.path}:{n}', [total])[0] for n in range(span[0], span[1] + 1)), default=total)
-    return max(0, min(reach, total if failing is None else failing))
-
-
-def from_chapter(vault, start):
-    """Run the unchanged model from the example with the number start on, without the ones before it, and print where
-    it goes as traced() gives it. Exit code 0 if every example from there passes, else 1."""
-    firsts, failing, *_ = traced(tool.Spec(vault), start)
-    print(json.dumps(firsts))
-    return 0 if failing is None else 1
+    return reach, sound, seconds
 
 
 def code_lines(note):
@@ -481,17 +452,27 @@ def limited():
     return lambda: resource.setrlimit(resource.RLIMIT_AS, (most, most))
 
 
-def noticed(model, examples):
+def allow(each):
+    """From now on this process may compute for so many seconds; then SIGPROF ends it. 0 lifts that. Not on Windows,
+    which has no such timer."""
+    if hasattr(signal, 'setitimer'):
+        signal.setitimer(signal.ITIMER_PROF, each)
+
+
+def noticed(model, examples, each):
     """The place in this list of the first example that does not pass and its detail, None if all pass; MemoryError as
-    the detail if one wants too much."""
+    the detail if one wants too much. An example that computes longer than the seconds each ends this process."""
     at = 0
     try:
         for at, (note, b) in enumerate(examples):
+            allow(each)
             verdict, detail = model.run_example(note, b)
             if verdict not in PASS:
                 return at, detail
     except MemoryError:
         return at, 'MemoryError'
+    finally:
+        allow(0)
     return None
 
 
@@ -499,24 +480,70 @@ def told(why, done):
     return '?\twants too much memory' if 'MemoryError' in (why or '') else f'{done[0]}\t{done[1]}'
 
 
-def run_one(vault, name, wanted, start):
-    """Load the model with the change and run the examples from the one with the number start on. Returns whether the
-    loading or an example noticed, and the line that says what changed; the examples after the first that notices do
-    not run. A change that wants more than MOST bytes is noticed by that, whether the model or the tool meets the
-    MemoryError, and its line says so."""
+def forked(limit, work, *job):
+    """What work gives in a fork of this process, which it may change as it likes; None if the fork ends in another
+    way or not within the limit."""
+    out, into = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), 1)           # what a changed model prints is no answer
+            os.write(into, json.dumps(work(*job)).encode('utf-8'))
+        finally:
+            os._exit(0)
+    os.close(into)
+    ready = select.select([out], [], [], limit)[0]
+    with open(out, 'rb') as answer:                      # all of it: a pipe takes 64 KB at a time, a detail may be longer
+        text = answer.read() if ready else b''
+    if not ready:
+        os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+    return json.loads(text) if text else None
+
+
+def home(note):
+    """The name of the chapter of this note, its own if it is one."""
+    return (note.home or note).name
+
+
+def run_one(vault, name, wanted, each, first):
+    """Load the model with the change and run the examples from the first on. Returns the exit code of this process, 1
+    if the loading or an example noticed and 0 if none did, and the line that says what changed; the examples after
+    the first that notices do not run. A change that wants more than MOST bytes is noticed by that, whether the model
+    or the tool meets the MemoryError, and its line says so. If loading or one example computes longer than the seconds
+    each, SIGPROF ends the process, which notices the change too (ADR-0149).
+    With the seconds first, the examples of the chapter of the note run before all others, in a fork that may take so
+    long, those of the note itself first. If the first of them that does not pass does not pass on its own either, that
+    is all: the exit code is 2, and the number of that example comes first in the line."""
     lift = limited()
     model = tool.Spec(vault)
     target = model.notes[name]
     tree, done = changed_tree(target, wanted)
     original = tool.python_tree
     tool.python_tree = lambda note: tree if note is target else original(note)
+    alone = None
     try:
+        allow(each)
         model.load()
-        why = str(model.problems) if model.problems else (noticed(model, model.examples()[start:]) or [None])[-1]
+        allow(0)
+        why = str(model.problems) if model.problems else None
+        if why is None:
+            examples = model.examples()
+            if first is not None:
+                near = sorted((i for i, (note, _) in enumerate(examples) if home(note) == home(target)),
+                              key=lambda i: (examples[i][0] is not target, i))
+                seen = forked(first, noticed, model, [examples[i] for i in near], each)
+                if seen:
+                    alone = forked(first, noticed, model, [examples[near[seen[0]]]], each) and near[seen[0]]
+            if alone is None:
+                why = (noticed(model, examples, each) or [None])[-1]
+            else:
+                why = seen[1]
     except MemoryError:
         why = 'MemoryError'
     lift()                                           # what the change took may still be there, and the line needs room
-    return why is not None, told(why, done)
+    line = told(why, done)
+    return (0, line) if why is None else (1, line) if alone is None else (2, f'{alone}\t{line}')
 
 
 def codes(code):
@@ -545,10 +572,11 @@ def put_into(functions, note, tree):
     return True
 
 
-def serve(vault):
+def serve(vault, each):
     """Load the unchanged model once and try the changes that come on standard input, one after another, each in a
     fork of this process: a line of JSON with the note, the number of the change, the examples to run and the seconds
-    they may take. Loading must not reach the statement around the change: then the model loaded with it is the
+    they may take, none of them more than each. Without a note it only asks whether the first of the examples passes unchanged on its own, and the
+    answer is yes or a dash. Loading must not reach the statement around the change: then the model loaded with it is the
     loaded model with the changed code in its functions, and what loading put into a cache is the same. Answers each
     with a line: what changed, if the first of the examples that does not pass with the change does so on its own too,
     and passes on its own unchanged; else a dash, which decides nothing yet."""
@@ -566,39 +594,25 @@ def serve(vault):
         if not put_into(functions, note, tree):
             return None
         lift = limited()
-        seen = noticed(model, [examples[i] for i in numbers])
+        seen = noticed(model, [examples[i] for i in numbers], each)
         lift()
         return seen and (numbers[seen[0]], told(seen[1], done))
 
-    def forked(limit, work, *job):
-        """What work gives in a fork of this process, which it may change as it likes; None if the fork ends in another
-        way or not within the limit."""
-        out, into = os.pipe()
-        pid = os.fork()
-        if pid == 0:
-            try:
-                os.dup2(os.open(os.devnull, os.O_WRONLY), 1)       # what a changed model prints is no answer
-                os.write(into, json.dumps(work(*job)).encode('utf-8'))
-            finally:
-                os._exit(0)
-        os.close(into)
-        ready = select.select([out], [], [], limit)[0]
-        text = os.read(out, 65536) if ready else b''
-        os.close(out)
-        if not ready:
-            os.kill(pid, signal.SIGKILL)
-        os.waitpid(pid, 0)
-        return json.loads(text) if text else None
+    known = {}                                           # by the number of an example: does it pass unchanged, on its own?
 
-    alone = {}                                           # by the number of an example: does it pass unchanged, on its own?
+    def alone(i, limit):
+        if i not in known:
+            known[i] = forked(limit, lambda: noticed(model, [examples[i]], each) is None) is True
+        return known[i]
+
     for line in sys.stdin:
         name, wanted, numbers, limit = json.loads(line)
+        if name is None:
+            print('yes' if alone(numbers[0], limit) else '-', flush=True)
+            continue
         seen = forked(limit, tried, name, wanted, numbers)
         if seen:                                         # it counts if that example alone tells the two models apart
-            i = seen[0]
-            if i not in alone:
-                alone[i] = forked(limit, lambda: noticed(model, [examples[i]]) is None) is True
-            seen = alone[i] and forked(limit, tried, name, wanted, [i])
+            seen = alone(seen[0], limit) and forked(limit, tried, name, wanted, [seen[0]])
         print(seen[1] if seen else '-', flush=True)
     return 0
 
@@ -610,13 +624,11 @@ def main(argv):
     vault = option('--vault', 'docs')
     if '--one' in argv:
         i = argv.index('--one')
-        seen, where = run_one(vault, argv[i + 1], int(argv[i + 2]), int(argv[i + 3]))
-        print(where)
-        return 1 if seen else 0
+        code, line = run_one(vault, argv[i + 1], int(argv[i + 2]), float(argv[i + 3]), float(argv[i + 4]) if len(argv) > i + 4 else None)
+        print(line)
+        return code
     if '--serve' in argv:
-        return serve(vault)
-    if '--from' in argv:
-        return from_chapter(vault, int(option('--from', '0')))
+        return serve(vault, float(option('--serve', '')))
     if '--reached' in argv:
         return reached(vault)
     only = option('--only', None)
@@ -636,88 +648,67 @@ def main(argv):
         return 2
     model = tool.Spec(vault)
     began = time.monotonic()
-    firsts, failing, chapters, reach, seconds = traced(model)
+    reach, sound, seconds = traced(model)
     took = time.monotonic() - began                  # the unchanged model, loaded and run with all examples once
     limit = max(least, TIMES * took)
-    total, homes = len(chapters), [note.name for note, _ in model.examples()]
+    each = max(least, TIMES * max(seconds, default=0), TIMES * (took - sum(seconds)))       # one example, or loading
+    owners = [note for note, _ in model.examples()]
     notes = [n for n in model.loaded if any(b.lang == 'python' for b in n.blocks) and only in (None, n.name)]
-    every = [(n, k, start_of(n, span, firsts, failing, total)) for n in notes for k, span in enumerate(spans(n))]
+    every = [(n, k, span) for n in notes for k, span in enumerate(spans(n))]
     made = f'Changes made: all {len(every)}'
     if option('--base', None):
         names, lines, full, why = touched(vault, option('--base', None))
         if full:
             made = f'Base: {why}\n{made}; {full}'
         else:
-            spanned = {(n.name, k): span for n in notes for k, span in enumerate(spans(n))}
-            kept = [(n, k, s) for n, k, s in every if n.name in names or any(
-                f'{n.name}:{line}' in lines for line in range(spanned[(n.name, k)][0], spanned[(n.name, k)][1] + 1))]
+            kept = [(n, k, (first, last)) for n, k, (first, last) in every if n.name in names or any(
+                f'{n.name}:{line}' in lines for line in range(first, last + 1))]
             made = f'Base: {why[0]}\nChanges made: {len(kept)} of {len(every)}, those the branch can touch (ADR-0103): {why[1]}'
             every = kept
-    begins = [i for i, chapter in enumerate(chapters) if i == 0 or chapter != chapters[i - 1]]
-
-    def passes(start):
-        """Does the unchanged model, run from here without the examples before, pass every example and reach each line
-        first in the same examples of each chapter as the run of all examples?"""
-        if start == 0:
-            return True
-        cmd = [sys.executable, '-I', __file__, '--vault', vault, '--from', str(start)]
-        try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
-        except subprocess.TimeoutExpired:
-            return False
-        if out.returncode != 0:
-            return False
-        expected = {key: kept for key, seen in firsts.items() if (kept := [i for i in seen if i < 0 or i >= start])}
-        return json.loads(out.stdout) == expected
-
-    asked, good, asking = set(), {0, total}, threading.Lock()
-
-    def begins_at(start):
-        """The last chapter at or before this example that is a start (ADR-0081)."""
-        with asking:
-            for b in sorted({b for b in begins if b <= start} | ({total} if start == total else set()), reverse=True):
-                if b not in asked | {0, total}:
-                    asked.add(b)
-                    if passes(b):
-                        good.add(b)
-                if b in good:
-                    return b
-        return 0
-
     servers, mine = [], threading.local()
 
-    def quick(note, k, numbers):
-        """What changed if one of these examples notices the change, None if none does; asks the server of this
-        thread."""
+    def within(numbers):                                 # the seconds these examples may take with a change
+        return max(least, TIMES * sum(seconds[i] for i in numbers))
+
+    def asked(name, k, numbers):
+        """The answer of the server of this thread, None if it is a dash: what changed if one of these examples notices
+        the change, or yes if the one example passes unchanged on its own."""
         if not hasattr(mine, 'server'):
-            mine.server = subprocess.Popen([sys.executable, '-I', __file__, '--vault', vault, '--serve'],
+            mine.server = subprocess.Popen([sys.executable, '-I', __file__, '--vault', vault, '--serve', str(each)],
                                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding='utf-8')
             servers.append(mine.server)
-        most = max(least, TIMES * sum(seconds[i] for i in numbers))
-        print(json.dumps([note.name, k, numbers, most]), file=mine.server.stdin, flush=True)
+        print(json.dumps([name, k, numbers, within(numbers)]), file=mine.server.stdin, flush=True)
         answer = mine.server.stdout.readline().rstrip('\n')
         if not answer:
             raise RuntimeError('a server of mutation.py ended before its work')
         return None if answer == '-' else answer
 
-    spans_of = {n.name: spans(n) for n in notes}
-
     def work(job):
-        note, k, start = job
-        lines = [f'{note.path}:{n}' for n in range(spans_of[note.name][k][0], spans_of[note.name][k][1] + 1)]
-        numbers = sorted({i for line in lines for i in reach.get(line, ())}, key=lambda i: (homes[i] != note.name, i))
-        if hasattr(os, 'fork') and failing is None and numbers and -1 not in numbers:
-            where = quick(note, k, numbers)
+        note, k, (first, last) = job
+        numbers = {i for n in range(first, last + 1) for i in reach.get(f'{note.path}:{n}', ())}
+        forks = hasattr(os, 'fork') and sound
+        if forks and numbers and -1 not in numbers:
+            where = asked(note.name, k, sorted(numbers, key=lambda i: (owners[i].name != note.name, i)))
             if where:
-                return note, where, 'noticed', True
-        cmd = [sys.executable, '-I', __file__, '--vault', vault, '--one', note.name, str(k), str(begins_at(start))]
+                return note, where, 'noticed', 'loaded once'
+        cmd = [sys.executable, '-I', __file__, '--vault', vault, '--one', note.name, str(k), str(each)]
         try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
+            if forks and -1 in numbers:
+                near = within([i for i, owner in enumerate(owners) if home(owner) == home(note)])
+                out = subprocess.run([*cmd, str(near)], capture_output=True, text=True, timeout=near + limit)
+                if out.returncode == 2:
+                    i, _, where = out.stdout.strip().split('\n')[-1].partition('\t')
+                    if asked(None, None, [int(i)]):
+                        return note, where, 'noticed', 'chapter'
+                    out = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
+            else:
+                out = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
             verdict = 'survived' if out.returncode == 0 else 'noticed'
-            where = out.stdout.strip().split('\n')[-1] if out.stdout.strip() else '?\t?'
+            ended = hasattr(signal, 'SIGPROF') and out.returncode == -signal.SIGPROF
+            where = '?\tcomputes too long' if ended else out.stdout.strip().split('\n')[-1] if out.stdout.strip() else '?\t?'
         except subprocess.TimeoutExpired:
             verdict, where = 'noticed', '?\tdoes not end'
-        return note, where, verdict, False
+        return note, where, verdict, 'all'
 
     jobs = every[part - 1::parts]
     with ThreadPoolExecutor(int(option('--jobs', '8'))) as pool:
@@ -726,18 +717,20 @@ def main(argv):
         server.communicate()                             # no more jobs: it ends
     alive = [(note, where) for note, where, verdict, _ in results if verdict == 'survived']
     endless = sum(1 for _, where, _, _ in results if where.endswith('\tdoes not end'))
+    long = sum(1 for _, where, _, _ in results if where.endswith('\tcomputes too long'))
     large = sum(1 for _, where, _, _ in results if where.endswith('\twants too much memory'))
     if parts > 1:
         print(f'Part {part} of {parts}: {len(jobs)} of the {len(every)} changes, numbers {part}, {part + parts}, {part + 2 * parts} and so on')
     print(made)
     print(f'Changes: {len(results)} in {len(notes)} notes, noticed: {len(results) - len(alive)}, survived: {len(alive)}')
-    once = sum(1 for *_, quick in results if quick)
-    print(f'Loaded anew: {len(results) - once} of {len(results)}; the others were noticed in the model loaded once, by an example that reaches them')
-    print(f'Chapters to start at: {len(good & asked)} of {len(asked)} asked; the others go another way or fail without the examples before them')
-    print(f'Time limit: {limit:.0f} s per change, {TIMES} times the {took:.0f} s the unchanged model took, at least {least:g}; '
-          f'{endless} changes ran into it and count as noticed')
-    print(f'Memory limit: {MOST // 10**6} MB per change; {large} changes wanted more and count as noticed' if resource else
-          'Memory limit: none, only Linux has one')
+    way = [how for *_, how in results]
+    print(f"Loaded anew: {len(way) - way.count('loaded once')} of {len(way)}, {way.count('chapter')} of these noticed by an example of "
+          'their chapter; all not loaded anew were noticed in the model loaded once, by an example that reaches them')
+    print(f'Noticed by a limit: computing {long}, time {endless}, memory {large}')
+    print(f'Computing limit: {each:.0f} s for loading and for each example, {TIMES} times the longest of them with the unchanged '
+          f'model and at least {least:g}' if hasattr(signal, 'setitimer') else 'Computing limit: none, Windows has no such timer')
+    print(f'Time limit: {limit:.0f} s per change, {TIMES} times the {took:.0f} s the unchanged model took and at least {least:g}')
+    print(f'Memory limit: {MOST // 10**6} MB per change' if resource else 'Memory limit: none, only Linux has one')
     for note, where in alive:
         line, text = where.split('\t')
         print(f'  SURVIVED {note.path.name}:{line} {text}')

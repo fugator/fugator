@@ -6,7 +6,7 @@
 
 (defnative fluss [(x Float)] -> Float
   :crate "fugator-test" :symbol "Fluss"
-  :deterministic true :state :opaque :snapshot false)
+  :deterministic :state :opaque)
 
 (defisland welt :tick 120 :replicate :exact
   :out [(wert Float :init 0.0)]

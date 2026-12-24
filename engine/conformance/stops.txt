@@ -1,36 +1,12 @@
-number of findings #342
-types beside an unknown part #447
-code of a finding #362
-type of a start value #362
-findings on prev and if #362
-circle or forward reference #357
-circle through prev #362
-findings on names #357
-condition of reset-when #373
-findings on reset-when, every-when and entered? #373
-code of a finding at reset-when or every-when #373
-line of a reading error #330
-line of a finding #342
-rewrites #362
-NR-88 #362
-findings on fn and defop #434
 default that is no literal #435
 chain beside a bound head of a rewrite #435
-findings on collections #465
-findings on records, match and interfaces #456
-NR-41 #456
-NR-90 #456
-NR-94 #456
-NR-96 #456
+value of a broken operator #435
 keyword as the value of a field #457
-method that reads #371
-prev on a field path #312
-type at a port #356
+type at a port #388
 tick-rate beyond binary32 #452
-findings on calls of the library #440
 library #326
-types of rasters #361
-findings on GPU bodies #449
 draw #327
 camera #327
-fault of the model #471
+sequence #558
+anim #559
+fault of the model #593

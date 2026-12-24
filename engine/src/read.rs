@@ -5,12 +5,15 @@
 //! that no text, however deeply its brackets nest, makes it recurse.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
+use std::ops::Range;
 
 use crate::leaf::{self, Kind};
 use crate::module::Unseen;
+use crate::sign::Calls;
 
 /// The three kinds of brackets (READ-01).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Bracket {
     /// `( … )`, a call.
     Round,
@@ -82,6 +85,8 @@ pub struct Node<'a> {
     unseen: Option<Unseen>,
     /// It is what a chain writes, as a whole.
     whole: bool,
+    /// It is a call of an own sign: that of this node on the top level (SIGN-05).
+    sign: Option<usize>,
     /// What it is.
     pub item: Item<'a>,
 }
@@ -92,9 +97,20 @@ impl<'a> Node<'a> {
         self.written
     }
 
+    /// Where the node stands in the text, in bytes. What lies between two nodes, such as a comment,
+    /// belongs to neither.
+    pub fn range(&self) -> Range<usize> {
+        self.from..self.from + self.written.len()
+    }
+
     /// The line in which the chain begins that writes this bracket, where one does (DEFOP-31).
     pub(crate) fn chain(&self) -> Option<u32> {
         self.chain
+    }
+
+    /// The own sign that this is a call of: its node on the top level.
+    pub(crate) fn sign(&self) -> Option<usize> {
+        self.sign
     }
 
     /// Whether the word means a name that its module does not see, and why.
@@ -157,6 +173,11 @@ impl<'a> Tree<'a> {
         self.nodes[node].parent
     }
 
+    /// The number of a node among those in its bracket, or among those on the top level.
+    pub(crate) fn number(&self, node: usize) -> usize {
+        self.nodes[node].number
+    }
+
     /// The node at a place, if there is one.
     pub(crate) fn at(&self, place: &[usize]) -> Option<usize> {
         let (&top, way) = place.split_first()?;
@@ -204,6 +225,7 @@ impl<'a> Tree<'a> {
             chain: None,
             unseen: None,
             whole: false,
+            sign: None,
             item,
         });
         id
@@ -243,6 +265,23 @@ impl<'a> Tree<'a> {
     pub(crate) fn head(&self, node: usize) -> Option<&'a str> {
         let children = self.entries(node, Bracket::Round)?;
         self.leaf(*children.first()?)
+    }
+
+    /// The bracket that opens at a node; none at a leaf.
+    pub(crate) fn bracket(&self, node: usize) -> Option<&'static str> {
+        match self.nodes[node].item {
+            Item::Leaf(_) => None,
+            Item::Seq { bracket, .. } => Some(match bracket {
+                Bracket::Round => "(",
+                Bracket::Square => "[",
+                Bracket::Curly => "{",
+            }),
+        }
+    }
+
+    /// The bracket a node stands in; none on the top level.
+    pub(crate) fn parent(&self, node: usize) -> Option<usize> {
+        self.nodes[node].parent
     }
 
     /// What stands in a round bracket.
@@ -376,10 +415,113 @@ impl<'a> Tree<'a> {
         out
     }
 
+    /// The tree with a call of its own for each step of a call that has one of an own sign (SIGN-05), so that
+    /// `(+ a b c)` stands as `(+ (+ a b) c)`.
+    pub(crate) fn with_signs(self, calls: &Calls) -> Tree<'a> {
+        let with: HashSet<usize> = calls.keys().map(|&(node, _)| node).collect();
+        let mut out = Tree::default();
+        let mut open = Vec::new();
+        // The number on the top level of the sign that a new node is a call of.
+        let mut signs = Vec::new();
+        // The nodes still to write, the next on top, or this step of a call; none closes the bracket that is
+        // open.
+        let tops = self.tops.iter().chain(&self.values).rev();
+        let mut todo: Vec<Option<(usize, Option<usize>)>> =
+            tops.map(|&top| Some((top, None))).collect();
+        while let Some(next) = todo.pop() {
+            let Some((id, step)) = next else {
+                open.pop();
+                continue;
+            };
+            let old = &self.nodes[id];
+            let Item::Seq { bracket, children } = &old.item else {
+                let new = out.add(&open, old.line, old.from, old.item.clone());
+                out.nodes[new].unseen = old.unseen;
+                continue;
+            };
+            // The last step stands around the others.
+            let step = step.or(with.contains(&id).then(|| children.len().saturating_sub(3)));
+            let parts: Vec<(usize, Option<usize>)> = match step {
+                None => children.iter().map(|&k| (k, None)).collect(),
+                Some(0) => children.iter().take(3).map(|&k| (k, None)).collect(),
+                Some(k) => vec![
+                    (children[0], None),
+                    (id, Some(k - 1)),
+                    (children[k + 2], None),
+                ],
+            };
+            let item = Item::Seq {
+                bracket: *bracket,
+                children: Vec::new(),
+            };
+            let new = out.add(&open, old.line, old.from, item);
+            out.nodes[new] = Node {
+                chain: old.chain,
+                whole: old.whole,
+                ..out.nodes[new].clone()
+            };
+            let known = old.sign.and_then(|top| self.tops.binary_search(&top).ok());
+            let sign = step.map_or(known, |step| calls.get(&(id, step)).copied());
+            signs.extend(sign.map(|sign| (new, sign)));
+            // A step that stands for itself has no text of its own.
+            if step.is_none() {
+                out.nodes[new].written = old.written;
+            }
+            open.push(new);
+            todo.push(None);
+            todo.extend(parts.into_iter().rev().map(Some));
+        }
+        for (node, sign) in signs {
+            out.nodes[node].sign = Some(out.tops[sign]);
+        }
+        out.bindable = self.bindable;
+        out.with_values_behind(self.tops.len())
+    }
+
+    /// The program of these forms on the top level alone.
+    pub(crate) fn only(&self, kept: &HashSet<usize>) -> Tree<'a> {
+        let mut out = self.clone();
+        // What stands in the others is still counted, but as nothing that a program could mean.
+        let mut is_kept = false;
+        for (k, node) in out.nodes.iter_mut().enumerate() {
+            if node.parent.is_none() {
+                is_kept = kept.contains(&k);
+            }
+            if !is_kept {
+                node.item = Item::Seq {
+                    bracket: Bracket::Square,
+                    children: Vec::new(),
+                };
+                (node.chain, node.unseen, node.whole, node.sign) = (None, None, false, None);
+            }
+        }
+        out.tops.retain(|top| kept.contains(top));
+        out.values.clear();
+        out
+    }
+
+    /// What stands in a round bracket that is a part of a form, as a parameter or a branch. A chain is none:
+    /// it is a call, which stands for a value (DEFOP-31).
+    pub(crate) fn part_of(&self, node: usize) -> Option<&[usize]> {
+        self.call_of(node).filter(|_| !self.is_a_chain(node))
+    }
+
     /// Whether a chain stands in the text where the node is: its last stage, with the value written
     /// into it.
     pub(crate) fn is_a_chain(&self, node: usize) -> bool {
         self.nodes[node].whole
+    }
+
+    /// The value that a chain writes into this stage of it. In the text it stands before the stage.
+    pub(crate) fn value_of_a_stage(&self, node: usize) -> Option<usize> {
+        self.nodes[node].chain?;
+        let parts = self.entries(node, Bracket::Round)?;
+        let parts = match self.leaf(parts[0]) {
+            Some("for-each") => self.entries(parts[1], Bracket::Square)?,
+            _ => parts,
+        };
+        let is_before = |&part: &usize| self.nodes[part].from < self.nodes[node].from;
+        parts.iter().copied().find(is_before)
     }
 
     fn entries(&self, node: usize, of: Bracket) -> Option<&[usize]> {
@@ -544,28 +686,12 @@ impl<'a> Tree<'a> {
 pub enum Failure {
     /// The text cannot be read, for the first time in this line: `E-READ-01`.
     Error {
-        /// The line of the error.
+        /// The line of the character at which the reading finds the error (READ-24), or of the innermost bracket
+        /// or the string that is still open at the end of the text (READ-25).
         line: u32,
     },
-    /// The text cannot be read, and the first error the reading meets touches two lines, between
-    /// which no rule chooses: a bracket closed by another kind in a later line (READ-04), brackets
-    /// of several lines that never close, a string that begins in one line and never ends
-    /// (READ-05), a backslash at the end of the text in a string that began in an earlier line
-    /// (READ-10). Where only one line is touched, the error is `Error` in that line.
-    Unplaced,
     /// The text has more lines than the engine counts (ADR-0053 sentence 5, "Grenzen als Zähler").
     Lines,
-}
-
-impl Failure {
-    /// The error in this line, or `Unplaced` where the error touches another line too.
-    fn placed(line: u32, other: u32) -> Failure {
-        if line == other {
-            Failure::Error { line }
-        } else {
-            Failure::Unplaced
-        }
-    }
 }
 
 /// Whether a character is white space: the four that separate leaves (READ-16) and the 25 others
@@ -638,8 +764,8 @@ impl Cursor<'_> {
         Ok(())
     }
 
-    /// Goes over a string that begins here (READ-05, READ-10). One that is never closed is an error
-    /// where it begins and at the end of the text: in one line only if both are in it.
+    /// Goes over a string that begins here (READ-05, READ-10). One that is never closed is an error where it
+    /// begins (READ-25), also where a backslash is the last character.
     fn string(&mut self) -> Result<(), Failure> {
         let begun = self.line;
         self.step('"');
@@ -660,18 +786,23 @@ impl Cursor<'_> {
                 _ => self.pass(c)?,
             }
         }
-        Err(Failure::placed(begun, self.line))
+        Err(Failure::Error { line: begun })
     }
 
     /// Goes over a leaf that is no string: up to white space, a bracket, a quote or a comment.
     fn atom(&mut self) {
         while let Some(c) = self.peek() {
-            if is_space(c) || matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '"' | ';') {
+            if !is_in_an_atom(c) {
                 break;
             }
             self.step(c);
         }
     }
+}
+
+/// Whether a leaf that is no string goes on over this character.
+pub(crate) fn is_in_an_atom(c: char) -> bool {
+    !is_space(c) && !matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '"' | ';')
 }
 
 /// Whether two texts have the same leaves, or neither can be read.
@@ -728,9 +859,7 @@ fn walk<'a>(cursor: &mut Cursor<'a>) -> Result<Tree<'a>, Failure> {
                     cursor.step(c);
                     node.written = &text[node.from..cursor.at];
                 }
-                // A bracket of another kind: the error touches its line and this one.
-                Some(node) => return Err(Failure::placed(node.line, cursor.line)),
-                None => return Err(cursor.error()),
+                _ => return Err(cursor.error()),
             }
         } else {
             let (from, line) = (cursor.at, cursor.line);
@@ -742,13 +871,11 @@ fn walk<'a>(cursor: &mut Cursor<'a>) -> Result<Tree<'a>, Failure> {
             tree.add(&open, line, from, Item::Leaf(&text[from..cursor.at]));
         }
     }
-    // Brackets that never close: the error touches the line of each.
-    if let Some(&k) = open.last() {
-        let line = tree.nodes[k].line;
-        if open.iter().all(|&o| tree.nodes[o].line == line) {
-            return Err(Failure::Error { line });
-        }
-        return Err(Failure::Unplaced);
+    // READ-25: of brackets that never close, the innermost.
+    match open.last() {
+        Some(&k) => Err(Failure::Error {
+            line: tree.nodes[k].line,
+        }),
+        None => Ok(tree),
     }
-    Ok(tree)
 }

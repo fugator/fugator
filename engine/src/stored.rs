@@ -10,9 +10,10 @@ use std::rc::Rc;
 
 use crate::Finding;
 use crate::Value;
+use crate::carried;
 use crate::module::Modules;
 use crate::part::FAULT;
-use crate::port::{MANY_LETTERS, MOST_LETTERS, Turn};
+use crate::port::{Load, Turn};
 use crate::read::Tree;
 use crate::scope::Declared;
 
@@ -42,12 +43,17 @@ pub(crate) struct Declarations {
     pub(crate) all: Vec<Stored>,
     /// The names that stand in any, also where the rest of it is not written as one.
     pub(crate) names: HashSet<String>,
+    /// The names of those that the walk has met on the top level, and of those whose words have a fault: what
+    /// such a name means is like a hole (FIND-12).
+    pub(crate) written: HashSet<String>,
+    pub(crate) faulty: HashSet<String>,
 }
 
 impl Declarations {
     /// The `Stored` of this name; of two the first (STORE-12).
     pub(crate) fn of(&self, name: &str) -> Option<usize> {
-        self.all.iter().position(|stored| stored.name == name)
+        let found = self.all.iter().position(|stored| stored.name == name);
+        found.filter(|_| !self.faulty.contains(name))
     }
 }
 
@@ -68,6 +74,7 @@ struct Save {
     sent: i128,
     leaves: i128,
     held: Held,
+    size: usize,
 }
 
 /// What the `Save` of a run wrote into one name, in the order of their ticks.
@@ -100,8 +107,8 @@ pub(crate) struct Store {
     /// What was there when the run began, by its name.
     kept: HashMap<String, Held>,
     saves: HashMap<String, Saves>,
-    /// How many `Save` it holds.
-    held: usize,
+    /// How many `Save` it holds, and how much is in them.
+    held: Load,
 }
 
 impl Store {
@@ -113,10 +120,8 @@ impl Store {
         (sent, leaves): (i128, i128),
         value: &Value,
     ) -> Result<(), &'static str> {
-        if self.held >= MOST_LETTERS {
-            return Err(MANY_LETTERS);
-        }
-        self.held += 1;
+        let size = carried::size(value);
+        self.held.take(size)?;
         let saves = self.saves.entry(into.name.clone()).or_default();
         saves.mixed |= saves.all.last().is_some_and(|last| last.sender != sender);
         saves.all.push(Save {
@@ -128,6 +133,7 @@ impl Store {
                 defined: Rc::clone(&into.defined),
                 value: value.clone(),
             },
+            size,
         });
         Ok(())
     }
@@ -177,17 +183,18 @@ impl Store {
     }
 
     /// Drops what no tick reads again: a `Save` before one that is `behind` every island.
-    pub(crate) fn forget(&mut self, behind: impl Fn(i128, i128) -> bool) {
+    pub(crate) fn forget(&mut self, mut behind: impl FnMut(i128, i128) -> bool) {
         for saves in self.saves.values_mut() {
             let rest = saves.all.iter().skip(1);
             let read = rest.take_while(|save| behind(save.sent, save.leaves));
             let read = read.count();
             saves.all.drain(..read);
         }
-        self.held = self.saves.values().map(|saves| saves.all.len()).sum();
+        let saves = self.saves.values().flat_map(|saves| &saves.all);
+        self.held = Load::of(saves.map(|save| save.size));
     }
 
-    pub(crate) fn len(&self) -> usize {
+    pub(crate) fn load(&self) -> Load {
         self.held
     }
 }

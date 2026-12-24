@@ -30,7 +30,15 @@ pub(crate) fn literal(value: Scalar) -> (String, Kind) {
     let bits = kernel::bits(value);
     match value {
         Scalar::Int(_) => (format!("bitcast<i32>({bits:#x}u)"), Kind::Int),
-        Scalar::Float(_) => (format!("bitcast<f32>({bits:#x}u ^ nothing)"), Kind::Float),
+        Scalar::Float(_) => {
+            // Each in a way of its own: see [`shader`].
+            let hidden = match bits {
+                0 => "nothing".to_string(),
+                0x8000_0000 => "0x80000000u | nothing".to_string(),
+                _ => format!("{bits:#x}u + nothing"),
+            };
+            (format!("bitcast<f32>({hidden})"), Kind::Float)
+        }
         Scalar::Bool(x) => (x.to_string(), Kind::Bool),
     }
 }
@@ -166,7 +174,8 @@ pub(crate) fn operator(op: Op, kinds: &[Kind], names: &[String]) -> Option<(What
         (Op::Divide, Kind::Float, 2..) => What::Rounded(from_the_left(&|so_far, next| {
             format!("rounded({so_far} / other({next}))")
         })),
-        (Op::Subtract, Kind::Int | Kind::Float, 1) | (Op::Not, Kind::Bool, 1) => {
+        (Op::Subtract, Kind::Float, 1) => What::Computed(format!("negative({})", names[0])),
+        (Op::Subtract, Kind::Int, 1) | (Op::Not, Kind::Bool, 1) => {
             What::Computed(format!("{sign}{}", names[0]))
         }
         (Op::Divide, Kind::Int, 2..) => What::Computed(from_the_left(&|so_far, next| {
@@ -201,7 +210,8 @@ fn library(head: Head, kind: Kind, names: &[String]) -> Option<(What, Kind)> {
             (smaller(&larger(a, low), high), kind)
         }
         // LIB-09: that of the lowest `Int` is itself, in WGSL too.
-        (Head::Abs, Kind::Int | Kind::Float, [a]) => (format!("abs({a})"), kind),
+        (Head::Abs, Kind::Int, [a]) => (format!("abs({a})"), kind),
+        (Head::Abs, Kind::Float, [a]) => (format!("without_sign({a})"), kind),
         (Head::Sqrt, Kind::Float, [a]) => {
             return Some((What::Rounded(format!("root({a})")), Kind::Float));
         }
@@ -212,7 +222,7 @@ fn library(head: Head, kind: Kind, names: &[String]) -> Option<(What, Kind)> {
         (Head::CeilInt, Kind::Float, [a]) => (format!("whole(ceil({a}))"), Kind::Int),
         (Head::RoundInt, Kind::Float, [a]) => (format!("whole(round({a}))"), Kind::Int),
         (Head::Int, Kind::Float, [a]) => (format!("whole({a})"), Kind::Int),
-        (Head::Float, Kind::Int, [a]) => (format!("rounded(f32({a}))"), Kind::Float),
+        (Head::Float, Kind::Int, [a]) => (format!("of_int({a})"), Kind::Float),
         _ => return None,
     };
     Some((What::Computed(text), of))
@@ -241,12 +251,18 @@ pub(crate) fn hash_float(hash: usize) -> String {
 /// that, also where it is 0, which WGSL leaves open (LIB-21, LIB-22). The root of a number below 0 is
 /// none, which WGSL leaves open too; -0.0 is its own root. A `Float` beyond the range of an `Int`
 /// gives the nearer bound (LIB-25), where naga takes the largest `Float` in the range.
+///
+/// The sign of a `Float` is turned and taken away in its bits, not by `-x` and `abs(x)`: the compiler
+/// of Windows makes a mark at an operand of those, sets it also where its own bytecode allows none, and
+/// then gives up with an internal error, as at `(round (- 1.0))`.
 const LIBRARY: &str = "
 fn pcg(word: u32) -> u32 {
   let s = word * 747796405u + 2891336453u;
   let t = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
   return (t >> 22u) ^ t;
 }
+fn negative(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) ^ 0x80000000u); }
+fn without_sign(x: f32) -> f32 { return bitcast<f32>(bitcast<u32>(x) & 0x7fffffffu); }
 fn with_sign(x: f32, like: f32) -> f32 {
   let sign = bitcast<u32>(like) & 0x80000000u;
   return bitcast<f32>(((bitcast<u32>(x) & 0x7fffffffu) | sign) ^ nothing);
@@ -273,11 +289,18 @@ fn whole(x: f32) -> i32 {
 /// WGSL lets a compiler reorder steps over `Float` and draw them together, and compilers do: they
 /// make `a` of `(a - b) + b`, which rounds twice on the CPU. So the value of every step that rounds
 /// goes through `rounded`. That changes no bit, since `nothing` is 0, but only the buffer says so,
-/// which no compiler of a shader sees. A literal goes the same way: Mesa makes `0.0` of `x * 0.0`,
+/// which no compiler of a shader sees. A literal is hidden too: Mesa makes `0.0` of `x * 0.0`,
 /// where the CPU gives `-0.0` for a negative `x`. So does the zero that is read outside a raster. A
 /// number of the dispatch that is always 0 does not hide it: with that, Windows still did so. And
 /// Windows makes 1 of `x / x`, also where `x` is 0; so what is divided by goes through `other`,
 /// after which nothing says that the two are the same.
+///
+/// Two numbers hidden in the same way are not hidden from each other: Mesa takes the `^ nothing`
+/// out of both branches of a `select`, and where 0.0 and 1.0 or -1.0 are left, it takes a zero of
+/// either sign for the other. So a literal is hidden by `+` and not by `^`, a literal zero in a way of
+/// its own, and an `Int` before it becomes a `Float`, as in `(float 1)`. And no number may meet the
+/// same `^` twice, which would undo it: a literal hidden by `^ zero` came out of `other` in the open,
+/// and Windows made one division of the two in `(/ x 3.0 7.0)`.
 ///
 /// Of a raster a third buffer says first whether a number that a texel needs left the finite ones,
 /// where the engine stops, and then of each mark that the kernel asks for whether a texel needs it.
@@ -378,6 +401,7 @@ var<private> zero: u32;
 
 fn rounded(x: f32) -> f32 {{ return bitcast<f32>(bitcast<u32>(x) ^ nothing); }}
 fn other(x: f32) -> f32 {{ return bitcast<f32>(bitcast<u32>(x) ^ zero); }}
+fn of_int(x: i32) -> f32 {{ return rounded(f32(bitcast<i32>(bitcast<u32>(x) ^ nothing))); }}
 fn quotient(a: i32, b: i32) -> i32 {{ return select(a / b, 0, b == 0); }}
 fn beyond(x: f32) -> bool {{ return (bitcast<u32>(x) & 0x7f800000u) == 0x7f800000u; }}
 {functions}

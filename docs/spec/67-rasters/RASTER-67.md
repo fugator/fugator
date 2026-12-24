@@ -36,6 +36,12 @@ So geschrieben ist es gültig. Die Bezugsgröße einer Island außer `main` kenn
 (defisland bild :tick 60 :size (pixels 640 360) :out [(n Int :init 0)] (send 1 -> n))
 ```
 
+Was darin steht, liest der Prüfer wie jeden Ausdruck, hier ein `if` ohne zweiten Zweig ([[IF-01]]):
+
+```fuga finding=E-FORM-02@1 open=island-rasters
+(defisland bild :tick 60 :size (pixels 640 (if true 360)) :out [(n Int :init 0)] (send 1 -> n))
+```
+
 Die Form `Test` gehört zur Bibliothek, die das Modell nicht kennt ([[73-library]]); dort hält es vorher an, wie in `projekt/tests/szenen.fuga` des Korpus:
 
 ```fuga clean open=library
