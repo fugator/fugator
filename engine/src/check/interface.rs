@@ -50,6 +50,7 @@ impl Checker<'_, '_> {
         }
         if has_it && interface != Common::Lerp {
             self.interfaces_met.push(Met {
+                interface,
                 node,
                 of,
                 is_unsure: false,

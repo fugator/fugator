@@ -75,7 +75,7 @@ use crate::library::Vector;
 use crate::module::written;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Declared, Fit, Given, Hole, Kinds, Role, Scoped};
+use crate::scope::{Common, Declared, Fit, Given, Hole, Kinds, Role, Scoped};
 use crate::sign::Calls;
 use operators::Call;
 use places::Places;
@@ -196,6 +196,7 @@ struct Cell {
 /// A place that asks a type for an interface of the library, and gets it.
 #[derive(Clone, Copy)]
 struct Met {
+    interface: Common,
     node: usize,
     of: Type,
     /// The `:where` of a definition asks for it, and only a form that is no instance may give it (FIND-15). The
