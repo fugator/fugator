@@ -39,10 +39,17 @@ pub(super) const MOST_STEPS: u64 = 1 << 34;
 
 /// How many of these steps one of a block counts as at least, however few texels the block has: it takes that
 /// long to begin it.
-const TO_BEGIN: usize = 16;
+const TO_BEGIN: usize = 64;
+
+/// How many of these steps it is to go past one that computes nothing for a block.
+const PASSING: u64 = 16;
 
 /// How many of these steps one is worth that [`Kernel::trace`] makes.
 const TRACED: u64 = 16;
+
+/// How many steps the blocks make for each one of [`Kernel::trace`], where that shall take little time beside
+/// the walk, whose steps take about as long.
+const FOR_A_TRACED: u64 = 16;
 
 /// How many steps it is to read a texel of another raster: it can lie anywhere in the memory.
 const READING: u64 = 8;
@@ -114,6 +121,8 @@ struct Shared<'o, 'k> {
     leaves: Vec<bool>,
     /// What is still to compute, the first part last.
     parts: Mutex<Vec<Part<'o>>>,
+    /// As in [`How`].
+    traces_all: bool,
     /// How many steps may still be made.
     left: AtomicU64,
     /// Whether a block has said [`Refused::Never`].
@@ -157,21 +166,31 @@ pub(super) fn middle(texel: u32, side: u32) -> f32 {
     ((2.0 * f64::from(texel) + 1.0) / (2.0 * f64::from(side))) as f32
 }
 
-/// The texels of a raster with these sides, for each value that the kernel gives. The kernel makes about
-/// `made` steps for a texel, and all texels may make no more than `left` of them together, from which those
-/// are taken that they made.
+/// How the blocks compute a raster.
+#[derive(Clone, Copy)]
+pub(super) struct How {
+    /// How many threads there are at most.
+    pub(super) threads: usize,
+    /// How many steps the kernel makes about for a texel.
+    pub(super) made: u64,
+    /// Whether it may take long to find out what a texel needs, or the walk goes on then.
+    pub(super) traces_all: bool,
+}
+
+/// The texels of a raster with these sides, for each value that the kernel gives. All texels may make no more
+/// than `left` steps together, from which those are taken that they made.
 pub(super) fn texels(
     kernel: &Kernel,
     sides: &[u32],
     outside: Outside<'_>,
-    (threads, made): (usize, u64),
+    how: How,
     left: &mut u64,
 ) -> Result<Vec<Texels>, Refused> {
     #[cfg(test)]
     tests::look(kernel, sides, outside);
     match sides.iter().max() {
-        Some(1) => in_blocks::<1>(kernel, sides, outside, (threads, made), left),
-        _ => in_blocks::<MANY>(kernel, sides, outside, (threads, made), left),
+        Some(1) => in_blocks::<1>(kernel, sides, outside, how, left),
+        _ => in_blocks::<MANY>(kernel, sides, outside, how, left),
     }
 }
 
@@ -180,7 +199,7 @@ fn in_blocks<const N: usize>(
     kernel: &Kernel,
     sides: &[u32],
     outside: Outside<'_>,
-    (threads, made): (usize, u64),
+    how: How,
     left: &mut u64,
 ) -> Result<Vec<Texels>, Refused> {
     let (gives, notes) = kernel.gives();
@@ -217,11 +236,12 @@ fn in_blocks<const N: usize>(
         leaves[step] = plan.rounds[step] && !registers.are_finite(plan.registers[step], &[true; N]);
     }
     let parts = in_parts(&mut given, count);
-    let worth = made.saturating_mul(count as u64) / WORTH_A_THREAD + 1;
-    let threads = threads.min(parts.len()).min(worth as usize);
+    let worth = how.made.saturating_mul(count as u64) / WORTH_A_THREAD + 1;
+    let threads = how.threads.min(parts.len()).min(worth as usize);
     let shared = Shared {
         plan,
         leaves,
+        traces_all: how.traces_all,
         parts: Mutex::new(parts),
         left: AtomicU64::new(*left),
         never: AtomicBool::new(false),
@@ -423,6 +443,7 @@ impl<'a, const N: usize> Block<'a, N> {
         let (mut at, mut made, mut before) = (0, 0, 0);
         let step = N.max(TO_BEGIN) as u64;
         while at < steps.len() {
+            made += PASSING;
             let (pass, any) = &passes[plan.guard[at]];
             match &steps[at] {
                 Step::Loop(_) if !any => at = plan.ends[at],
@@ -469,6 +490,10 @@ impl<'a, const N: usize> Block<'a, N> {
                     at = *begin;
                 }
                 Step::State(..) | Step::After(..) | Step::With(..) | Step::Give(..) => {}
+                _ if !any && plan.known[at].is_empty() => {
+                    at = plan.behind[at];
+                    continue;
+                }
                 _ if !any => {}
                 _ if plan.is_told[at] => {}
                 _ if plan.same[at] => is_sure &= !shared.leaves[at],
@@ -508,15 +533,15 @@ impl<'a, const N: usize> Block<'a, N> {
         }
         // What a round needed is gone.
         if plan.has_loops {
-            shared.make((before + made).saturating_mul(TRACED))?;
-            return self.traced(plan);
+            return self.traced(shared, (before + made) / step);
         }
         self.have_what_they_need(plan, registers)
     }
 
     /// Says whether each texel has what it needs, numbers that are finite and no mark, by computing them once
-    /// more, step by step.
-    fn traced(&self, plan: &Plan<'_>) -> Result<(), Refused> {
+    /// more, step by step, after the block has made about so many steps.
+    fn traced(&self, shared: &Shared<'_, '_>, made: u64) -> Result<(), Refused> {
+        let kernel = shared.plan.kernel;
         let texels = self.first..self.first + self.lanes;
         let rasters: Vec<Raster<'_>> = self.outside.rasters.iter().map(Image::raster).collect();
         let outside = Outside {
@@ -524,10 +549,22 @@ impl<'a, const N: usize> Block<'a, N> {
             rasters: &rasters,
         };
         let guesses = Guesses {
-            marks: plan.kernel.asks(),
+            marks: kernel.asks(),
             briefly: true,
         };
-        let traced = plan.kernel.trace_with(guesses, self.sides, outside, texels);
+        // A few rounds it makes in any case.
+        let least = 4 * kernel.steps().len() as u64;
+        let mut left = match shared.traces_all {
+            true => u64::MAX,
+            false => least.max(made / FOR_A_TRACED),
+        };
+        let make = |steps: u64| {
+            let is_enough = left < steps;
+            left = left.saturating_sub(steps);
+            !is_enough && shared.make(steps * TRACED * N.max(TO_BEGIN) as u64).is_ok()
+        };
+        let traced = kernel.trace_with(guesses, self.sides, outside, texels, make);
+        let traced = traced.ok_or(Refused::Never)?;
         self.say(!traced.not_finite.contains(&true), traced.given.needed)
     }
 

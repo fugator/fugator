@@ -83,19 +83,24 @@ impl Kernel {
     /// Computes these texels of a raster of this size on the CPU, by their numbers along the rows and
     /// then the layers (RASTER-10): what a device has to give, and what it meets on the way there.
     pub fn trace(&self, sides: &[u32], outside: Outside<'_>, texels: Range<usize>) -> Traced {
-        self.trace_with(Guesses::default(), sides, outside, texels)
+        let all = self.trace_with(Guesses::default(), sides, outside, texels, |_| true);
+        all.expect("nothing ends it before")
     }
 
     /// The same where some values are guesses. What a texel only seems to need, since a guess
     /// decides it, it says nothing of: neither of a mark nor of a number that is not finite. A texel that
     /// seems to need something needs one of the guesses for sure.
+    ///
+    /// Once in each round it says how many steps it has made since then, and where `make` does not let it go
+    /// on, it gives nothing.
     pub(crate) fn trace_with(
         &self,
         guesses: Guesses<'_>,
         sides: &[u32],
         outside: Outside<'_>,
         texels: Range<usize>,
-    ) -> Traced {
+        mut make: impl FnMut(u64) -> bool,
+    ) -> Option<Traced> {
         let size = Extent::of(sides);
         let lanes = texels.len();
         let places = texels.clone().map(|texel| place(size, texel));
@@ -115,15 +120,20 @@ impl Kernel {
             false => Vec::new(),
         };
         let mut looked_at = 0;
-        let mut at = 0;
+        let (mut at, mut made) = (0, 0);
         while let Some(step) = self.steps().get(at) {
+            made += 1;
             let next = trace.go(at, step);
             if let Some(next) = next {
-                if let Step::Next(begin, _) = step
-                    && always.get(*begin) == Some(&true)
-                    && let Some(traced) = trace.surely_needs(&mut looked_at)
-                {
-                    return traced;
+                if let Step::Next(begin, _) = step {
+                    if !make(std::mem::take(&mut made)) {
+                        return None;
+                    }
+                    if always.get(*begin) == Some(&true)
+                        && let Some(traced) = trace.surely_needs(&mut looked_at)
+                    {
+                        return Some(traced);
+                    }
                 }
                 at = next;
                 continue;
@@ -132,6 +142,9 @@ impl Kernel {
             trace.columns[at] = Some(value);
             trace.guessed[at] = trace.guessed_at(at, step);
             at += 1;
+        }
+        if !make(made) {
+            return None;
         }
         let (steps, notes) = self.gives();
         let (met, marks) = trace.met(0, steps, &vec![true; lanes]);
@@ -149,11 +162,11 @@ impl Kernel {
         }
         let needed = |mark| marks.get(mark).is_some_and(|needed| needed.contains(&true));
         let needed = self.asks().iter().map(needed).collect();
-        Traced {
+        Some(Traced {
             given: Given { texels, needed },
             not_finite: met.not_finite,
             subnormal: met.subnormal,
-        }
+        })
     }
 }
 

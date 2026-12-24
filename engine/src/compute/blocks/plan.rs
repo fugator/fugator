@@ -68,6 +68,9 @@ pub(super) struct Plan<'k> {
     pub(super) takes_a_mark: Vec<bool>,
     /// For each step the guards that are known with it.
     pub(super) known: Vec<Vec<usize>>,
+    /// For each step where to go on where its guard lets no texel pass: behind the steps that then have nothing
+    /// to do either.
+    pub(super) behind: Vec<usize>,
     needs: Vec<Vec<Need>>,
     /// The middles of the texels along a row (RASTER-11), where the kernel reads them and there are not too
     /// many: it takes longer to compute one than most steps.
@@ -157,6 +160,13 @@ impl<'k> Plan<'k> {
         for (number, guard) in guards.iter().enumerate().skip(1) {
             known[guard.known].push(number);
         }
+        let mut behind: Vec<usize> = (1..=steps.len()).collect();
+        for at in (1..steps.len()).rev() {
+            let is_plain = !matches!(steps[at], Step::Loop(_) | Step::While(..) | Step::Next(..));
+            if is_plain && guard[at] == guard[at - 1] && known[at].is_empty() {
+                behind[at - 1] = behind[at];
+            }
+        }
         let rounds = steps.iter().zip(&kinds);
         let rounds = rounds.map(|(step, &kind)| kind == Kind::Float && can_leave(step));
         let rounds: Vec<bool> = rounds.collect();
@@ -201,6 +211,7 @@ impl<'k> Plan<'k> {
             guard,
             takes_a_mark,
             known,
+            behind,
             needs,
             middles: middles.collect(),
         }

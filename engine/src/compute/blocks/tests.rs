@@ -4,7 +4,7 @@ use fugator::kernel::Blocks;
 use fugator::{Recording, run_in_blocks};
 
 use super::registers::floor;
-use super::{MOST_STEPS, Refused, middle, texels};
+use super::{How, MOST_STEPS, Refused, middle, texels};
 use crate::Texels;
 use crate::compute::trace::{Guesses, Traced};
 use crate::kernel::{Kernel, Outside};
@@ -44,11 +44,11 @@ impl Compared {
         (threads, made): (usize, u64),
     ) {
         let mut left = made;
-        let as_many = texels(kernel, sides, outside, (threads, 1 << 40), &mut left);
+        let as_many = texels(kernel, sides, outside, how(threads), &mut left);
         assert!(as_many.is_ok() && left == 0, "{kernel:?}");
         if made > 0 {
             left = made - 1;
-            let fewer = texels(kernel, sides, outside, (threads, 1 << 40), &mut left);
+            let fewer = texels(kernel, sides, outside, how(threads), &mut left);
             assert!(
                 matches!(fewer, Err(Refused::Never)) && left == 0,
                 "{kernel:?}"
@@ -73,6 +73,15 @@ fn compared(programs: impl Iterator<Item = String>) -> [usize; 3] {
     }
     let of = COMPARED.take().expect("it is there");
     [of.computed, of.needed, of.refused]
+}
+
+/// So that every thread has work.
+fn how(threads: usize) -> How {
+    How {
+        threads,
+        made: 1 << 40,
+        traces_all: true,
+    }
 }
 
 /// The bits of the texels: 0.0 is not -0.0.
@@ -103,7 +112,9 @@ impl Compared {
         // What stands for a value that is not there yet is a guess.
         let [surely, briefly] = [false, true].map(|briefly| {
             let marks = kernel.asks();
-            kernel.trace_with(Guesses { marks, briefly }, sides, outside, 0..all)
+            let guesses = Guesses { marks, briefly };
+            let traced = kernel.trace_with(guesses, sides, outside, 0..all, |_| true);
+            traced.expect("nothing ends it before")
         });
         let is_finite = !surely.not_finite.contains(&true);
         let surely = &surely.given.needed;
@@ -120,7 +131,7 @@ impl Compared {
         let mut says = Vec::new();
         for threads in [1, 4] {
             let mut left = MOST_STEPS;
-            match texels(kernel, sides, outside, (threads, 1 << 40), &mut left) {
+            match texels(kernel, sides, outside, how(threads), &mut left) {
                 Ok(given) => {
                     self.with_too_few_steps(kernel, sides, outside, (threads, MOST_STEPS - left));
                     assert!(is_there, "a texel needs what is not there: {kernel:?}");

@@ -93,7 +93,7 @@ impl Walk<'_, '_, '_> {
         if self.comes_in_blocks(size) {
             self.to_look_at.set(self.parts_for(size));
             if let Ok(kernel) = self.kernel_over(of, args, lane)
-                && let InBlocks::Computed(texels) = self.texels_in_blocks(&kernel, size)
+                && let InBlocks::Computed(texels) = self.texels_in_blocks(&kernel, size, true)
             {
                 return Ok(Raster::new(size, Rc::new(texels)));
             }

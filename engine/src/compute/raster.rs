@@ -7,7 +7,7 @@
 use std::cmp::Reverse;
 use std::rc::Rc;
 
-use super::blocks::Refused;
+use super::blocks::{How, Refused};
 use super::cells::Key;
 use super::function::APPLIED;
 use super::instances::Callee;
@@ -407,12 +407,13 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// The texels of a raster of this size that the CPU computes in blocks with this kernel, if they can say
     /// what each texel gives.
-    pub(super) fn texels_in_blocks(&mut self, of: &OfATexel, size: Extent) -> InBlocks {
+    pub(super) fn texels_in_blocks(
+        &mut self,
+        of: &OfATexel,
+        size: Extent,
+        traces_all: bool,
+    ) -> InBlocks {
         let ready = &of.ready;
-        let threads = match &self.turn.by {
-            By::Cpu(blocks) => blocks.threads,
-            By::Device(_) => 1,
-        };
         // Every texel needs what such a reader does not give.
         if ready.readers.iter().any(|reader| reader.always) {
             return InBlocks::Never;
@@ -422,9 +423,16 @@ impl<'t> Walk<'t, '_, '_> {
             values: &ready.values,
             rasters: &rasters,
         };
-        let worth = (threads, ready.made);
+        let how = How {
+            threads: match &self.turn.by {
+                By::Cpu(blocks) => blocks.threads,
+                By::Device(_) => 1,
+            },
+            made: ready.made,
+            traces_all,
+        };
         let left = &mut self.in_blocks;
-        match blocks::texels(&ready.kernel, size.sides(), outside, worth, left) {
+        match blocks::texels(&ready.kernel, size.sides(), outside, how, left) {
             Ok(given) => {
                 let mut leaves = given.into_iter().map(|of| Rc::new(Data::of_a_kernel(of)));
                 let texels = self.data_of(&of.value, &mut leaves, size.texels() as usize);
@@ -461,7 +469,7 @@ impl<'t> Walk<'t, '_, '_> {
         let kernel = self.kernel_in(at, of, active, (current.lane, current.size));
         current.to_look_at = self.to_look_at.get();
         match kernel {
-            Ok(Built::Kernel(kernel)) => self.texels_in_blocks(&kernel, current.size),
+            Ok(Built::Kernel(kernel)) => self.texels_in_blocks(&kernel, current.size, true),
             Ok(Built::Needs(tasks)) => InBlocks::Needs(tasks),
             Err(_) => {
                 let texels = current.size.texels();

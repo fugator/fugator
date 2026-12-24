@@ -12,17 +12,29 @@ use super::{Task, Walk};
 use crate::column::{Column, Data, Extent, Piece};
 use crate::kernel::{Blocks, By};
 
-/// How many parts of the program the making of a kernel looks at for each round at most: it goes through all
-/// of a delegate, also what no round needs.
-const FOR_A_ROUND: usize = 16;
+/// How many parts of the program the making of the kernels of a loop looks at for each round at most: it goes
+/// through all of a delegate, also what no round needs.
+const FOR_A_ROUND: usize = 8;
+
+/// How many steps of the blocks the walk counts for each of these parts, as it takes that long to look at one.
+const FOR_A_PART: u64 = 1 << 11;
+
+/// For how many parts a kernel counts beside those that its making looks at.
+const A_KERNEL: u64 = 8;
+
+/// How often such a loop begins again at most, since a round needs what is not computed yet.
+const MOST_TIMES: usize = 8;
 
 /// In how many lanes such a loop is at most: a kernel makes the rounds of one after those of the other, and
 /// the walk makes them side by side, in hardly more time for many than for one.
 const MOST_LANES: usize = 32;
 
 /// A loop that is computed as a kernel for each of its lanes.
-#[derive(Default)]
 pub(super) struct Long {
+    /// How many parts of the program the making of its kernels may still look at.
+    to_look_at: usize,
+    /// How often it may still begin again.
+    times: usize,
     /// The value of each lane, as far as it is there.
     values: Vec<Option<Data>>,
     /// What the kernels need that is not computed yet.
@@ -40,10 +52,7 @@ impl Walk<'_, '_, '_> {
         most: &[usize],
     ) -> Option<Loop> {
         let (instance, node) = at;
-        let mut long = match self.loops.remove(&at) {
-            Some(Loop::Long(long)) => long,
-            _ => Long::default(),
-        };
+        let begun = self.loops.remove(&at);
         let lanes: Vec<usize> = (0..active.len()).filter(|&lane| active[lane]).collect();
         let rounds = lanes.iter().map(|&lane| most[lane]).max().unwrap_or(0);
         let without = self.without_a_kernel.get(&node);
@@ -54,21 +63,41 @@ impl Walk<'_, '_, '_> {
         if lanes.len() > MOST_LANES
             || rounds / lanes.len().max(1) < blocks.rounds
             || without.is_some_and(|&without| rounds as u128 <= without)
+            || self.in_blocks == 0
         {
             return None;
         }
         let one = Extent::of(&[1, 1]);
-        self.to_look_at.set(match blocks.for_a_part {
-            0 => usize::MAX,
-            _ => rounds.saturating_mul(FOR_A_ROUND),
-        });
-        long.values.resize(active.len(), None);
+        // Whether it may take longer than the walk.
+        let at_any_price = blocks.for_a_part == 0;
+        let mut long = match begun {
+            Some(Loop::Long(long)) => long,
+            _ => Long {
+                to_look_at: match at_any_price {
+                    true => usize::MAX,
+                    false => rounds.saturating_mul(FOR_A_ROUND),
+                },
+                times: match at_any_price {
+                    true => usize::MAX,
+                    false => MOST_TIMES,
+                },
+                values: vec![None; active.len()],
+                needs: Vec::new(),
+            },
+        };
         long.needs.clear();
+        self.to_look_at.set(long.to_look_at);
         for &lane in &lanes {
             if long.values[lane].is_some() {
                 continue;
             }
-            let kernel = match self.kernel_of_a_loop((instance, node), nodes, lane) {
+            let before = self.to_look_at.get();
+            let kernel = self.kernel_of_a_loop((instance, node), nodes, lane);
+            let parts = (before - self.to_look_at.get()) as u64 + A_KERNEL;
+            self.in_blocks = self
+                .in_blocks
+                .saturating_sub(parts.saturating_mul(FOR_A_PART));
+            let kernel = match kernel {
                 Ok(Built::Kernel(kernel)) => kernel,
                 Ok(Built::Needs(tasks)) => {
                     long.needs.extend(tasks);
@@ -79,13 +108,15 @@ impl Walk<'_, '_, '_> {
                     return None;
                 }
             };
-            match self.texels_in_blocks(&kernel, one) {
+            match self.texels_in_blocks(&kernel, one, at_any_price) {
                 InBlocks::Computed(value) => long.values[lane] = Some(value),
                 InBlocks::Needs(tasks) => long.needs.extend(tasks),
                 InBlocks::Never => return None,
             }
         }
         if !long.needs.is_empty() {
+            long.to_look_at = self.to_look_at.get();
+            long.times = long.times.checked_sub(1)?;
             return Some(Loop::Long(long));
         }
         // A lane that computes nothing gets a value of no meaning.

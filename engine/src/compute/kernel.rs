@@ -256,6 +256,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) empty: usize,
     /// Where its texels are the elements of a pool: which ones, and what of their state it reads.
     pub(super) elements: Option<Elements<'w>>,
+    /// Whether a device computes the kernel.
+    pub(super) for_a_device: bool,
 }
 
 /// The steps of the kernel that no loop repeats, or those of a round of a loop.
@@ -345,6 +347,8 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         lane: usize,
     ) -> Result<Built, &'static str> {
         self.built(|mut builder| {
+            // The CPU computes it also where a device computes the texels.
+            builder.for_a_device = false;
             let mut held = BTreeMap::new();
             for &k in given {
                 let data = &self.computed((instance, k)).data;
@@ -425,6 +429,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             parts: 0,
             empty: 0,
             elements: None,
+            for_a_device: walk.turn.by.is_a_device(),
         }
     }
 
@@ -1646,7 +1651,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     pub(super) fn not_there(&mut self, task: Task, of: Type<'t>) -> Result<Held, &'static str> {
         let role = &self.walk.scoped.roles[task.at.1];
         // A function comes about without anything being computed.
-        if self.walk.turn.by.is_a_device() || matches!(role, Role::Fn { .. }) {
+        if self.for_a_device || matches!(role, Role::Fn { .. }) {
             self.needs.push(task);
             return Ok(What::Unknown.into());
         }

@@ -887,7 +887,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// of its parts takes it: of what hangs on one of them a texel can say nothing before
     /// ([`Kernel::trace_with`](crate::kernel::Kernel::trace_with)).
     pub(super) fn with_its_mark(&mut self, held: &Held, mark: usize) -> Result<Held, &'static str> {
-        if self.walk.turn.by.is_a_device() {
+        if self.for_a_device {
             return self.with(held.clone(), [mark]);
         }
         self.more_parts(1)?;
