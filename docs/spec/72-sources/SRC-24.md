@@ -44,9 +44,9 @@ Bringt die neue Fassung das Control erst, beginnt es bei seinem `:default`; `mai
 (control w)
 ```
 
-Hat der Wert, den `show` vor dem Swap sandte, eine andere Art als der neue `:default`, etwa ein `Int` vor einem `Float`, hält das Modell an, wie an einem Fader einer anderen Art (Kasten `signatures` in [[20-expressions]]):
+Hat das Control in der neuen Fassung einen anderen Typ, hier `Float` statt `Int`, hält das Modell am Swap an, wie bei jedem Port, dessen Typ sich ändert (Kasten `shapes` in [[69-swap]]):
 
-```fuga clean open=signatures ticks=5
+```fuga clean open=shapes ticks=5
 (Control w :default 1)
 (control w)
 ;; === swap 2
@@ -56,7 +56,7 @@ Hat der Wert, den `show` vor dem Swap sandte, eine andere Art als der neue `:def
 
 Auch ohne `:slew`, denn bis zur nächsten Nachricht läse `(control w)` hier `1.0` als `Bool`:
 
-```fuga clean open=signatures ticks=4
+```fuga clean open=shapes ticks=4
 (Control w :default 1.0)
 (control w)
 ;; === swap 2
@@ -73,9 +73,5 @@ def slew_from(islands, name, start):
     if name in islands.shown:
         return islands.shown[name]
     earlier = islands.letters.get(('show', name))
-    if not earlier:
-        return start
-    if type(earlier[-1].value) is not type(start):
-        not_modelled('signatures', f'show sandte {show_value(earlier[-1].value)} von {name}, der :default ist {show_value(start)}')
-    return earlier[-1].value
+    return earlier[-1].value if earlier else start
 ```

@@ -45,9 +45,7 @@ def types_of_entries(t):
     for d in t.facts.notes.get('devices', []):
         for e in own_entries(d) or ():
             if ENTRY_TYPES[d.items[0].text](e, defined_in(t.facts)) is not False:
-                port_type(e, t)
-                if e.get(':init') is not None:
-                    init_type(e, e.get(':init'), f'das :init von {e.name.text}', t)
+                entry_init(port_type(e, t), e, t)
 
 
 DEFINE.append(types_of_entries)

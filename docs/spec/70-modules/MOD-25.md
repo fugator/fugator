@@ -33,6 +33,20 @@ Als Wurzelmodul seines eigenen Programms ist `deko` richtig:
 (* (hell) 2.0)
 ```
 
+`derive` ist es nur, solange kein `defop` so heißt ([[LET-11]]), auch keiner, den `use` bringt:
+
+```fuga finding=E-MODUL-03@6
+(module haupt)
+(use deko)
+;; ---
+(module deko)
+(use hilf)
+(derive 3)
+;; ---
+(module hilf)
+(defop derive [(x Int)] -> Int x)
+```
+
 `defop-` ist kein Kopf einer Definition (F8):
 
 ```fuga finding=E-MODUL-03@8
