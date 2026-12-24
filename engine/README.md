@@ -18,8 +18,8 @@ to 30, and its work comes as issues of the kind `engine`.
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
 - of the library (`73-library`, `78-math`, `79-poses`, `83-state-operators`, `85-data`) poses, and a name that
-  stands where a value does, as in `(let [f sin] (f 1.0))` (#326); lists and records under `=`, `<`, `hash` and
-  `lerp` (#610); pairs and maps (#611); `hold-when`, and `prev` with `:reset` (#612);
+  stands where a value does, as in `(let [f sin] (f 1.0))` (#326); pairs and maps (#611); `hold-when`, and
+  `prev` with `:reset` (#612);
 - sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
@@ -71,6 +71,14 @@ recurse with them. A function lies in the calls around the place where it stands
 A `|>` it writes out before it checks (DEFOP-31). A call with an own sign (`84-own-signs`) becomes a call
 of its `defop` once the types say which one it means (`src/sign.rs`); then the program is checked again.
 Which body a method takes, the types say as well (IFACE-11).
+
+**Comparing, ordering, hashing and mixing.** What `=`, `<`, a `hash` and `lerp` do with a value of several parts
+(DATA-37, IFACE-23 to IFACE-28), goes over the columns of these parts: `=` and `<` part by part to the first that
+differs, a `hash` from one part to the next, and `lerp` for each field of a record by itself. A list goes under
+`=` alone (DATA-38). Where an `instance` of the program says how two values mix, `lerp`, `mix`, `xfade` and
+`smooth` call its method for each of them (`src/compute/mixing.rs`), and an `xfade` with more than two branches
+that run waits for one before it goes on with the next (FADE-17). Over a raster the texels are its lanes, a part
+of them after another, where the blocks do not compute it.
 
 **Option.** `(Option T)` is an enum like those a program defines (LIB-44), for `match`, `=`, a key, a cell and
 a port, with `or-else` (LIB-45). What it holds has no type of the program, so the rules ask for that where
@@ -245,7 +253,9 @@ needs it:
   that asks more of a second `for-each` than whether it had elements: where its body has an `if`, to which
   branches they came, and where the pool goes over to the CPU, which ones they were; at a reader of a port or
   a Control of which nobody knows the type (NR-137), also where no texel needs it; and at a reading with an
-  `:edge` or a `:filter` that no text names, also where no texel is read;
+  `:edge` or a `:filter` that no text names, also where no texel is read; and at a call of what calls itself,
+  which the checker finds in the text of a GPU body (GPU-37), but as the model not behind `lerp`, `mix` and
+  `xfade` (#600) nor in a method that is lifted over a raster;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or bodies
   of calls, at more than 32 loops in one another, where there can be more than 32 rasters or times
   that a loop chooses between, each round counted as if every texel came to it, at values from outside
@@ -306,9 +316,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 `library`, `sequence`, `anim`, `file`, `maps`, `rewrites` and `time of day` say
 themselves which one it is. The others are:
 
-- `interfaces of the library` (#610): what `=`, `<`, `hash` and `lerp`, and with it `smooth`, do at a list, a text,
-  a record or an enum, beside `=` on the last two, which the engine computes; its checker knows which types have
-  each of them (IFACE-20 to IFACE-35);
 - `pools that show the same` (#642): whether a `changed?` or a `debounce` takes two pools for one value where their
   places show the same, but were filled in another way, or of which only one is a `:ring` (STATE-06);
 - `names in a vector` (#611): a `let`, a parameter or a binder that takes a pair apart (DATA-04);
@@ -346,7 +353,8 @@ themselves which one it is. The others are:
   at `(Some x)` and `(None)` as an expression of the top level, a declaration (REC-15), at an `xfade` over
   one (FADE-21), at a key that is one in another (EACH-24), and at what a pool cannot hold where only a later
   place says so or it lies in one in another (COLL-15); and beside them at a `Stored` of a raster, or of
-  events in a field or a payload (STORE-07). Those of #572 are about
+  events in a field or a payload (STORE-07), and at an `xfade` that mixes whole rasters by an `instance` of
+  the program for them (RASTER-32), where the model gives the method their texels one by one. Those of #572 are about
   drawing: `:depth true` at a target whose fields all have one probe for a texel, as the model gives no
   depths there (DRAW-47, DRAW-49), an `id` of a type without equality, of which no rule says when two are the
   same, and a type of the program called `Camera` or `StrokePoint` beside the one of the library, which the
@@ -385,6 +393,7 @@ chapters of `docs/spec/`, or the number of an open question:
 | `event-ids`, `call-sites`, `salt-reads` | `75-identity` |
 | `NR-150`, `NR-151`, `NR-152`, `NR-195` | `77-draw` |
 | `NR-121`, `NR-125` | `83-state-operators` |
+| `NR-123` | `85-data` |
 | `device-entries`, `fallback`, `output-status` | `86-devices` |
 
 What `upper`, `lower`, `trim` and the names over grapheme clusters do hangs on the version of Unicode
@@ -523,6 +532,7 @@ which matches the head or the role of a node and calls into the file of its part
 | leaves that are values | `mod.rs` | `mod.rs` | `literal.rs` |
 | the eight operators | `mod.rs` | `operators.rs` | `operators.rs` |
 | the names of the library over numbers, `Bool`, vectors and colours, with those of `78-math` | `mod.rs`, `library.rs` | `operators.rs` | `library.rs`, `components.rs`, `composed.rs`, `grain.rs` |
+| `lerp`, `mix`, `xfade` and `smooth` with a method of the program | `interface.rs` | `interface.rs` | `mixing.rs` |
 | `Option`, `or-else` and the functions over lists | `generic.rs` | `generic.rs` | `generic.rs`, `lists.rs` |
 | the functions over text, `format` | `text.rs` | `text.rs` | `text.rs` |
 | own signs | `sign.rs` | `signs.rs` | |
@@ -568,8 +578,9 @@ Beside them:
   `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
   `compute/outside.rs`, the elements of a pool and their state in `compute/pooled.rs` and what all texels share
-  in `compute/same.rs`; `compute/held.rs` says what a node gives there, `compute/blocks/` computes a kernel on
-  the CPU, `compute/long.rs` long loops with it, and `compute/trace.rs` one step by step, to compare with.
+  in `compute/same.rs`, and what orders records and enums in `compute/ordered.rs`; `compute/held.rs` says what a
+  node gives there, `compute/blocks/` computes a kernel on the CPU, `compute/long.rs` long loops with it, and
+  `compute/trace.rs` one step by step, to compare with.
 
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
 says happens at the Controls, triggers and open inputs, so that a run can be computed again from it

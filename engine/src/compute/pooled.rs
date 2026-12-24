@@ -863,7 +863,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let zero = self.push(Step::Literal(Scalar::Float(0.0)))?;
         let takes_time = self.push(Step::Call(Op::Less, vec![zero, time]))?;
         let goes = self.both(Some(ran), takes_time)?;
-        let smoothed = self.texel(&Texel::Smoothed, &[before.clone(), value.clone(), share])?;
+        let of = Texel::Smoothed(self.way_at(at));
+        let smoothed = self.texel(&of, &[before.clone(), value.clone(), share])?;
         let held = self.either(goes, &smoothed, value)?;
         let (leaves, more) = self.leaves_that_count(value)?.ok_or(NO_KERNEL)?;
         self.with(held, leaves.into_iter().chain(more).chain([time]))
