@@ -242,7 +242,7 @@ impl Walk<'_, '_, '_> {
                 self.mean_of_rasters(at, &portions, &active)?
             }
             None => {
-                let parts: Vec<&Data> = portions.iter().map(|of| &of.value).collect();
+                let parts: Vec<&Data> = portions.iter().map(|of| &of.value.data).collect();
                 mean(&portions, &parts, lanes)
             }
         };
@@ -274,11 +274,9 @@ impl Walk<'_, '_, '_> {
             for lane in (0..lanes.len()).filter(|&lane| lanes[lane]) {
                 sum[lane] += share.weight[lane];
             }
-            portions.push(Portion {
-                value: self.computed(expression).data.clone(),
-                lanes,
-                share: zip(&share.weight, &sum, |weight, sum| weight / sum),
-            });
+            let value = self.computed(expression).data.clone();
+            let share = zip(&share.weight, &sum, |weight, sum| weight / sum);
+            portions.push(Portion::new(value, lanes, share));
         }
         Some(portions)
     }
@@ -290,15 +288,11 @@ impl Walk<'_, '_, '_> {
         portions: &[Portion],
         active: &[bool],
     ) -> Result<Data, &'static str> {
-        let columns = portions.iter();
-        let columns = columns.map(|of| Column::new(of.value.clone(), of.lanes.clone()));
-        let columns: Vec<Column> = columns.collect();
         let mut rasters = vec![Raster::none(); active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
-            let here = portions.iter().zip(&columns);
-            let here = here.filter(|(of, _)| of.lanes[lane]);
+            let here = portions.iter().filter(|of| of.lanes()[lane]);
             let (shares, values): (Vec<f32>, Vec<&Column>) =
-                here.map(|(of, value)| (of.share[lane], value)).unzip();
+                here.map(|of| (of.of_the_lanes()[lane], &of.value)).unzip();
             rasters[lane] = match (&values[..], values.first().map(|value| &value.data)) {
                 ([_], Some(Data::Raster(rasters))) => rasters[lane].clone(),
                 _ => {
@@ -326,14 +320,15 @@ fn mean(portions: &[Portion], parts: &[&Data], lanes: usize) -> Data {
         let Data::Float(values) = part else {
             unreachable!("the checker lets only values with Lerp fade")
         };
-        for lane in (0..lanes).filter(|&lane| of.lanes[lane]) {
-            let (value, share) = (values[lane], of.share[lane]);
+        let shares = of.of_the_lanes();
+        for lane in (0..lanes).filter(|&lane| of.lanes()[lane]) {
+            let (value, share) = (values[lane], shares[lane]);
             mean[lane] = match begun[lane] {
                 false => value,
                 true => (1.0 - share) * mean[lane] + share * value,
             };
         }
-        add(&mut begun, &of.lanes);
+        add(&mut begun, of.lanes());
     }
     Data::Float(mean)
 }

@@ -48,14 +48,12 @@ impl Checker<'_, '_> {
         if !has_it && !is_known && self.is_a_list_of_such(of) {
             self.unstated.get_or_insert(FAULT);
         }
-        if has_it {
-            if interface != Common::Lerp {
-                self.interfaces_met.push(Met {
-                    node,
-                    of,
-                    is_unsure: false,
-                });
-            }
+        if has_it && interface != Common::Lerp {
+            self.interfaces_met.push(Met {
+                node,
+                of,
+                is_unsure: false,
+            });
         }
         has_it
     }

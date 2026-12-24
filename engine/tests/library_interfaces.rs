@@ -82,12 +82,10 @@ fn ticking(definitions: &str, last: &str) -> String {
 }
 
 /// All pairs of these values as what `x` and `y` stand for.
-fn pairs<'v>(of: &'v [&str]) -> impl Iterator<Item = String> {
+fn pairs(of: &[&str]) -> Vec<String> {
     let pair = |x: &str, y: &str| format!("x {x} y {y}");
-    of.iter()
-        .flat_map(move |x| of.iter().map(move |y| pair(x, y)))
-        .collect::<Vec<_>>()
-        .into_iter()
+    let all = of.iter().flat_map(|x| of.iter().map(|y| pair(x, y)));
+    all.collect()
 }
 
 /// IFACE-21 to IFACE-24: a record stands before another by the first field in which they are not alike, and an
@@ -320,6 +318,50 @@ fn a_transition_mixes_its_branches() {
   (if (= s 0.0) {a} (if (= s 1.0) {b} ({written} {a} {b} s))))"
                 );
                 assert_eq!(of(&fade), of(&by_the_share), "{fade} in {place}");
+            }
+        }
+    }
+}
+
+/// STATE-24, STATE-25, STATE-27: a `smooth` mixes what it gave last with the value, always by the same share, and
+/// is there where the two are alike. That share is what one from 0.0 to 1.0 gives in its first step.
+#[test]
+fn a_smooth_mixes_with_what_it_gave_last() {
+    const SHARE: &str = "v (smooth (if (< t 2) 0.0 1.0) TIME) w (if (< t 3) v (prev w 0.0))";
+    let definitions = format!("{MIXED}(derive Eq Plain)\n(derive Eq Deep)\n");
+    let places = [
+        "(let [t (+ (prev t 0) 1) SHARE i (if (< t 4) (mod t 3) 1) u (* 0.3 (float i)) x VALUE it BODY] it)",
+        "(for-each [k [0 1 2]] (let [t (+ (prev t 0) 1) SHARE i (if (< t 4) (+ t k) 1) u (* 0.3 (float i)) x VALUE
+  it BODY] it))",
+        "(let [ks (pool Int :capacity 3 :init (fn [k] k))]
+  (for-each [k ks] (let [t (+ (prev t 0) 1) SHARE i (if (< t 4) (+ t k) 1) u (* 0.3 (float i)) x VALUE
+    it BODY] it)))",
+        "(let [t (+ (prev t 0) 1) SHARE
+      x (generate (rel 1.0) (fn [p] (let [i (if (< t 4) (+ t p.px.x) 1) u (* p.uv.y (float i))] VALUE)))
+      it RASTER] it)",
+    ];
+    for (written, [value, _]) in MIXES {
+        for place in places {
+            for time in ["0.05", "0.3"] {
+                let of = |body: &str, raster: &str| {
+                    let place = place.replace("SHARE", SHARE).replace("TIME", time);
+                    let place = place.replace("VALUE", value).replace("BODY", body);
+                    both_ways(&format!("{definitions}{}", place.replace("RASTER", raster)))
+                };
+                let smooth = format!("(smooth x {time})");
+                let goes = |last: &str, x: &str| {
+                    format!("(if (= {last} {x}) {x} ({written} {last} {x} w))")
+                };
+                let texel = |of: &str| format!("(texel {of} (ivec2 p.px.x p.px.y))");
+                let texel = goes(&texel("last"), &texel("x"));
+                let over_texels = format!(
+                    "(let [last (prev it x)] (if (< t 2) x (generate (rel 1.0) (fn [p] {texel}))))"
+                );
+                let written_out = of(
+                    &format!("(if (< t 2) x {})", goes("(prev it x)", "x")),
+                    &over_texels,
+                );
+                assert_eq!(of(&smooth, &smooth), written_out, "{smooth} in {place}");
             }
         }
     }

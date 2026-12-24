@@ -8,6 +8,7 @@
 //!   of those that go over all the components of a vector (`73-library`, `79-poses`);
 //! - [`generic`]: `Some`, `None` and `or-else` (`73-library`);
 //! - [`lists`]: the functions over lists that the library gives (`73-library`);
+//! - [`text`]: the functions over text and `format` (`82-text`);
 //! - [`names`]: names, `let` and `do` (`30-names`);
 //! - [`branch`]: `if` (`35-if`);
 //! - [`state`]: `prev` (`40-state`);
@@ -32,6 +33,7 @@
 //! - [`held`]: what a node gives while a kernel is built, [`outside`] what comes into one from
 //!   outside, and [`same`] what is the same for all its texels;
 //! - [`loops`]: the loops and lists of a kernel;
+//! - [`long`]: long loops outside a GPU body, as kernels;
 //! - [`trace`]: a kernel computed on the CPU, to compare a device with;
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks;
@@ -69,6 +71,7 @@ mod library;
 mod lifted;
 mod lists;
 mod literal;
+mod long;
 mod loops;
 mod matching;
 mod mixing;
@@ -86,8 +89,10 @@ mod renew;
 mod retain;
 mod same;
 mod state;
+mod stateful;
 mod stored;
 mod swap;
+mod text;
 mod time;
 mod trace;
 
@@ -104,6 +109,7 @@ use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
 use crate::reading::Reading;
 use crate::scope::{Declared, Dimensions, RASTER_SIGNATURES, Role, Scoped};
+use crate::stateful::Stateful;
 use crate::{Effect, Value};
 use cells::{ElementKey, Key};
 use collections::{EXPRESSION, Loop, empty_lists};
@@ -466,6 +472,7 @@ impl<'t> Walk<'t, '_, '_> {
             | Role::Apply(_)
             | Role::Prev { .. }
             | Role::Entered { .. }
+            | Role::Stateful { .. }
             | Role::Fn { .. }
             | Role::Bare { .. }
             | Role::Moment(_)
@@ -485,7 +492,7 @@ impl<'t> Walk<'t, '_, '_> {
     /// makes its instance. In each lane once in the tick.
     fn begin(&mut self, at: Key, active: &[bool]) -> Result<(), &'static str> {
         match self.loops.get(&at) {
-            None => {}
+            None | Some(Loop::Long(_)) => {}
             Some(Loop::Each(_)) => return self.advance_each(at, active),
             Some(Loop::Asking(_)) => return self.advance_asking(at),
             Some(Loop::Mixing(_)) => return self.advance_the_mixing(at),
@@ -538,6 +545,9 @@ impl<'t> Walk<'t, '_, '_> {
                 self.begin_asking(at, args, active)?
             }
             Role::Pool { capacity, init, .. } => self.begin_pool(at, *capacity, *init, active)?,
+            Role::Stateful { of, args, .. } if of.compares_lists() => {
+                self.begin_compared(at, args, active)?
+            }
             Role::ForEach { .. } => self.begin_each(at, active)?,
             Role::Generate { size, delegate } => {
                 self.begin_generate(at, *size, *delegate, active)?
@@ -545,6 +555,9 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Read(read) | Role::Fired(read) => self.begin_read(at, *read, active)?,
             Role::Content { of, .. } => self.begin_content(at, *of, active)?,
             role if mixes(role) => self.begin_to_mix(at, active)?,
+            Role::Stateful { of, args, .. } if *of == Stateful::Smooth => {
+                self.begin_to_smooth(at, args, active)?
+            }
             _ => false,
         };
         if begun {
@@ -569,9 +582,11 @@ impl<'t> Walk<'t, '_, '_> {
             return needs;
         }
         match &self.scoped.roles[id] {
-            Role::Operator(_) | Role::Timed(_) | Role::Make(_) => {
-                Task::each(instance, self.arguments(id).iter().copied(), active)
-            }
+            Role::Operator(_)
+            | Role::Timed(_)
+            | Role::Make(_)
+            | Role::Text(_)
+            | Role::Format(_) => Task::each(instance, self.arguments(id).iter().copied(), active),
             Role::Name(used) => Task::each(instance, [self.expression(*used)], active),
             Role::Body { bound, body } => self.needs_of_a_body(instance, bound, body, active),
             Role::If {
@@ -603,6 +618,9 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Pool { capacity, init, .. } => {
                 let parts = init.iter().chain([capacity]).copied();
                 self.needs_of_operation(at, parts, active)
+            }
+            Role::Stateful { args, .. } => {
+                self.needs_of_operation(at, args.iter().copied(), active)
             }
             Role::ForEach { .. } => self.needs_of_each(at, active),
             Role::Rel(k) => Task::each(instance, [*k], active),
@@ -699,6 +717,12 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Entered { branch, reader } => {
                 self.compute_entered(at.0, *branch, *reader, active)
             }
+            Role::Stateful {
+                of,
+                args,
+                branch,
+                reader,
+            } => self.compute_stateful(at, *of, args, (*branch, *reader), active)?,
             Role::Fn { branch, reader, .. } | Role::Bare { branch, reader, .. } => {
                 self.compute_function(at, *branch, *reader, active)
             }
@@ -744,6 +768,10 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active),
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
+            Role::Text(of) => self.compute_text(instance, *of, self.arguments(id), active)?,
+            Role::Format(parts) => {
+                self.compute_format(instance, parts, self.arguments(id), active)?
+            }
             Role::Select(args) => self.compute_select(instance, args, active)?,
             Role::Texel {
                 raster,

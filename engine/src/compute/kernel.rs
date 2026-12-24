@@ -28,6 +28,7 @@ use super::lifted::Texel;
 use super::literal::literal;
 use super::loops::{Fact, Making, OverNothing};
 use super::mixing::Way;
+use super::names::of_a_path;
 use super::outside::{Image, Shape, Type};
 use super::pooled::{Elements, State};
 use super::port::{Reader, shows_events};
@@ -41,7 +42,7 @@ use crate::library::{Generic, Head, SOME};
 use crate::op::Op;
 use crate::read::Item;
 use crate::reading::{Filter, Reading};
-use crate::scope::{Declared, Role, Target};
+use crate::scope::{Declared, Dimensions, Role, Target};
 
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a
 /// round or an element computes; a raster or a time that an element keeps; a list or a function as the
@@ -258,6 +259,10 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) elements: Option<Elements<'w>>,
     /// In how many methods that mix two values it stands ([`super::mixing`]).
     pub(super) within: usize,
+    /// Whether a device computes the kernel.
+    pub(super) for_a_device: bool,
+    /// Whether it computes what stands in a GPU body, where a colour keeps its `Float` (RASTER-51).
+    is_on_the_gpu: bool,
 }
 
 /// The steps of the kernel that no loop repeats, or those of a round of a loop.
@@ -308,7 +313,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         self.built(|mut builder| {
             let args = builder.texels_at(args, lane)?;
             let texel = builder.texel(of, &args)?;
-            builder.that_gives(texel)
+            builder.for_a_raster(texel)
         })
     }
 
@@ -335,6 +340,41 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         self.built(|mut builder| {
             let args = builder.texels_at(args, lane)?;
             builder.one_value(callee.clone(), args)
+        })
+    }
+
+    /// The kernel of what the loop at this node, which has these arguments and options, gives in this lane, or
+    /// what must be computed before.
+    pub(super) fn kernel_of_a_loop(
+        &self,
+        (instance, node): Key,
+        given: &[usize],
+        lane: usize,
+    ) -> Result<Built, &'static str> {
+        self.built(|mut builder| {
+            // The CPU computes it also where a device computes the texels.
+            builder.for_a_device = false;
+            builder.is_on_the_gpu = self.is_on_the_gpu((instance, node));
+            let mut held = BTreeMap::new();
+            for &k in given {
+                let data = &self.computed((instance, k)).data;
+                held.insert(k, builder.held_outside(data, lane, builder.type_of(k))?);
+            }
+            // Nothing stands in this body but the loop.
+            builder.bodies.push(Body {
+                code: node..node,
+                types: Rc::default(),
+                around: Around::Outside(instance, lane),
+                entered: Entered::Inside,
+                slower: None,
+                call: None,
+                state: None,
+                held,
+                called: BTreeMap::new(),
+                branches: BTreeMap::new(),
+                round: 0,
+            });
+            builder.one_given_at((0, node), false)
         })
     }
 
@@ -396,6 +436,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             empty: 0,
             elements: None,
             within: 0,
+            for_a_device: walk.turn.by.is_a_device(),
+            is_on_the_gpu: true,
         }
     }
 
@@ -419,12 +461,22 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// The kernel that gives the value of this function for these values of its parameters, or what must
     /// be computed before.
     fn one_value(mut self, of: Callee, given: Vec<Held>) -> Result<Built, &'static str> {
-        let texel = self.value_of(of, given);
+        let body = self.body(of, given)?;
+        let result = self.result_of(body);
+        self.one_given_at(result, true)
+    }
+
+    /// The same for what this node gives, in a raster or not.
+    fn one_given_at(mut self, at: At, in_a_raster: bool) -> Result<Built, &'static str> {
+        let texel = self.walk_through(at).map(|()| self.given(at));
         // What it met without them says nothing.
         if !self.needs.is_empty() {
             return Ok(Built::Needs(self.needs));
         }
-        let kernel = self.that_gives(texel?)?;
+        let kernel = match in_a_raster {
+            true => self.for_a_raster(texel?)?,
+            false => self.that_gives(texel?)?,
+        };
         let missing = kernel.ready.missing.iter().filter(|of| of.always);
         let missing: Vec<Task> = missing.map(|of| of.task.clone()).collect();
         Ok(match missing.is_empty() {
@@ -433,10 +485,22 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         })
     }
 
-    /// The kernel that gives this value for each texel, part by part.
-    fn that_gives(mut self, value: Held) -> Result<OfATexel, &'static str> {
+    /// The kernel that gives this value for each texel of a raster, in the format of its colours.
+    fn for_a_raster(mut self, value: Held) -> Result<OfATexel, &'static str> {
+        if !value.can_be_given() {
+            return Err(NO_KERNEL);
+        }
         self.round = 0;
         let value = self.in_format(&value)?;
+        self.that_gives(value)
+    }
+
+    /// The kernel that gives this value for each texel, part by part.
+    fn that_gives(mut self, value: Held) -> Result<OfATexel, &'static str> {
+        if !value.can_be_given() {
+            return Err(NO_KERNEL);
+        }
+        self.round = 0;
         let (leaves, more) = self.leaves_that_count(&value)?.ok_or(NO_KERNEL)?;
         let leaves = self.with_the_first(leaves, more)?;
         Ok(OfATexel {
@@ -575,6 +639,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let b = self.push(Step::Call(Op::Multiply, vec![w, b]))?;
                 self.push(Step::Call(Op::Add, vec![a, b]))?
             }
+            (Op::Library(head @ (Head::EaseIn | Head::EaseOut | Head::EaseInOut)), &[x]) => {
+                self.curve(head, x)?
+            }
             // One step for the three of them.
             (Op::Library(Head::Clamp), _) => self.push(Step::Call(op, args))?,
             _ => {
@@ -587,6 +654,32 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 so_far
             }
         }))
+    }
+
+    /// A curve over 0 to 1 (STATE-36 to STATE-39). Every step that rounds stands in the kernel.
+    fn curve(&mut self, of: Head, x: usize) -> Result<usize, &'static str> {
+        let numbers = [0.0, 0.5, 1.0, 2.0].map(|of| self.push(Step::Literal(Scalar::Float(of))));
+        let [zero, half, one, two] = numbers;
+        let (zero, half, one, two) = (zero?, half?, one?, two?);
+        let mut call = |op, args: &[usize]| self.push(Step::Call(op, args.to_vec()));
+        let x = call(Op::Library(Head::Clamp), &[x, zero, one])?;
+        let square = call(Op::Multiply, &[x, x])?;
+        match of {
+            Head::EaseIn => Ok(square),
+            Head::EaseOut => {
+                let rest = call(Op::Subtract, &[two, x])?;
+                call(Op::Multiply, &[x, rest])
+            }
+            _ => {
+                let begins = call(Op::Less, &[x, half])?;
+                let below = call(Op::Multiply, &[two, square])?;
+                let rest = call(Op::Subtract, &[one, x])?;
+                let rest = call(Op::Multiply, &[rest, rest])?;
+                let rest = call(Op::Multiply, &[two, rest])?;
+                let above = call(Op::Subtract, &[one, rest])?;
+                self.push(Step::If(begins, below, above))
+            }
+        }
     }
 
     /// What a `texel` or a `sample` reads of this raster at this place (RASTER-42 to RASTER-49,
@@ -817,6 +910,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 todo.extend(before.into_iter().rev());
             } else if let Some(held) = self.give(at)? {
                 let held = self.marked(at, held)?;
+                let held = self.in_its_format(at, held)?;
                 self.bodies[at.0].held.insert(at.1, held);
                 todo.pop();
             }
@@ -937,6 +1031,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
             // Also in a tick that does not read its start value: the kernel should be the same.
             Role::Read(read) => here(self.walk.scoped.outside.reads[*read].init.as_slice()),
+            Role::Stateful { args, .. } => here(args),
             Role::EveryWhen {
                 condition,
                 body: last,
@@ -1005,6 +1100,19 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         self.round = round;
         self.cells.insert(at, held.clone());
         Ok(Some(held))
+    }
+
+    /// What a node gives, as the walk holds it: outside a GPU body a value on the GPU has the format of its
+    /// colours (RASTER-50).
+    fn in_its_format(&mut self, at: At, held: Held) -> Result<Held, &'static str> {
+        let of = self.walk.typed.gpu_values.get(&at.1);
+        let Some(of) = of.filter(|_| !self.is_on_the_gpu) else {
+            return Ok(held);
+        };
+        match self.stands_for(at.0, of) {
+            Declared::Raster(Dimensions::Zero, _) => self.in_format(&held),
+            _ => Ok(held),
+        }
     }
 
     /// What the node gives. None where it is a call whose body was not written out yet, or a `match`
@@ -1303,6 +1411,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.every_when(at, &condition, &value)?
             }
             Role::Pulse { every, first } => self.pulse(at, *every, *first)?,
+            Role::Stateful { of, args, .. } => {
+                let args: Vec<Held> = args.iter().map(|&k| self.given((body, k))).collect();
+                self.stateful(at, *of, &args)?
+            }
             Role::Entered { branch, reader } => match self.context(body, *branch, *reader) {
                 Entered::In(context, reader) => self.entered(context, reader)?,
                 Entered::Outside(context) => {
@@ -1689,7 +1801,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.not_there(task, self.type_at(self.type_of(expression), path))?
             }
             Some(column) => {
-                let field = column.data.behind(fields_of(path));
+                let field = of_a_path(&column.data, path);
                 let of = self.type_at(self.type_of(expression), path);
                 self.held_outside(&field, lane, of)?
             }
@@ -1705,7 +1817,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     pub(super) fn not_there(&mut self, task: Task, of: Type<'t>) -> Result<Held, &'static str> {
         let role = &self.walk.scoped.roles[task.at.1];
         // A function comes about without anything being computed.
-        if self.walk.turn.by.is_a_device() || matches!(role, Role::Fn { .. }) {
+        if self.for_a_device || matches!(role, Role::Fn { .. }) {
             self.needs.push(task);
             return Ok(What::Unknown.into());
         }

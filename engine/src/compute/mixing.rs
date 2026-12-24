@@ -1,24 +1,28 @@
-//! `lerp`, `mix` and the mean of an `xfade` where an `instance` of the program says how two values of a type mix
-//! (IFACE-28): each time its method is called, also for a value in a field of a record after `(derive Lerp …)`,
-//! and over rasters for each texel (FADE-52, IFACE-36). Where the program has no such instance, the library
-//! mixes all by itself (`compute/operators.rs`, `compute/fade.rs`).
+//! `lerp`, `mix`, the mean of an `xfade` and a `smooth` where an `instance` of the program says how two values of
+//! a type mix (IFACE-28): each time its method is called, also for a value in a field of a record after
+//! `(derive Lerp …)`, and over rasters for each texel (FADE-52, IFACE-36). Where the program has no such
+//! instance, the library mixes all by itself (`compute/operators.rs`, `compute/fade.rs`, `compute/stateful.rs`).
 //!
 //! The mean of the branches of an `xfade` is mixed one branch after another (FADE-17), so the calls for one
-//! begin once those for the branch before have given their values.
+//! begin once those for the branch before have given their values. The texels of a raster come from a kernel where
+//! the blocks compute it, and else in parts, each like the lanes of the node.
 
 use std::rc::Rc;
 
 use super::cells::Key;
 use super::collections::Loop;
+use super::function::APPLIED;
 use super::held::{Held, What};
 use super::instances::{Callee, TOP, Types};
 use super::kernel::{self, Around, At, Builder, Entered, NO_KERNEL};
-use super::lifted::LERP;
+use super::lifted::{LERP, Texel, one_of, same_lanes, texels_of};
+use super::raster::AT_ONCE;
 use super::{Task, Walk, add, both, operators};
 use crate::check::NON_FINITE;
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Extent, Raster};
 use crate::library::Head;
 use crate::op::Op;
+use crate::part::FAULT;
 use crate::scope::{Declared, Dimensions, Parts, Role};
 
 /// What mixes two values of a type.
@@ -36,20 +40,54 @@ pub(super) enum Way {
 pub(super) struct Mixer {
     pub(super) way: Way,
     /// Whether it takes whole rasters, by an instance for them (RASTER-32), and not their texels.
-    of_rasters: bool,
+    pub(super) of_rasters: bool,
 }
 
-/// A value that comes into a mean: in these lanes, with this share beside what came before it there.
+/// A value that comes into a mean in the lanes in which it is active, with this share beside what came before it
+/// there.
 pub(super) struct Portion {
-    pub(super) value: Data,
-    pub(super) lanes: Vec<bool>,
-    pub(super) share: Vec<f32>,
+    pub(super) value: Column,
+    /// A `Float`, or a raster of them.
+    pub(super) share: Column,
 }
 
 impl Portion {
-    pub(super) fn is_a_raster(&self) -> bool {
-        matches!(self.value, Data::Raster(_))
+    pub(super) fn new(value: Data, lanes: Vec<bool>, share: Vec<f32>) -> Portion {
+        Portion {
+            share: Column::new(Data::Float(share), lanes.clone()),
+            value: Column::new(value, lanes),
+        }
     }
+
+    pub(super) fn lanes(&self) -> &[bool] {
+        &self.value.active
+    }
+
+    /// The share in each lane, where it is the same for all texels.
+    fn shares(&self) -> Option<&[f32]> {
+        match &self.share.data {
+            Data::Float(shares) => Some(shares),
+            _ => None,
+        }
+    }
+
+    /// The share of a branch of an `xfade` in each lane.
+    pub(super) fn of_the_lanes(&self) -> &[f32] {
+        self.shares().expect("a branch has one weight")
+    }
+
+    pub(super) fn is_a_raster(&self) -> bool {
+        let mut data = [&self.value.data, &self.share.data].into_iter();
+        data.any(|data| matches!(data, Data::Raster(_)))
+    }
+}
+
+/// Values that are to be mixed.
+pub(super) struct Portions {
+    pub(super) all: Vec<Portion>,
+    /// Whether a `smooth` goes from the first one to the second: where they are the same bit for bit, it is there
+    /// (STATE-27).
+    pub(super) of_a_smooth: bool,
 }
 
 /// A mean that is not computed yet.
@@ -62,6 +100,20 @@ pub(super) struct Mixing {
     rest: Vec<Portion>,
     /// What comes into it now, for which methods compute.
     now: Option<Portion>,
+    /// Whose texels the lanes are, where they are none of the node.
+    over: Option<Rasters>,
+}
+
+/// Rasters whose texels are mixed in parts.
+struct Rasters {
+    portions: Portions,
+    /// For each lane of the node its raster, once it is there.
+    done: Vec<Raster>,
+    /// The lanes that still have none, the next one last, each with the size of its raster.
+    left: Vec<(usize, Extent)>,
+    /// The parts of the next one that are there, and how many texels they have.
+    parts: Vec<Data>,
+    texels: usize,
 }
 
 /// How many methods a kernel computes within one another at most: one can mix values of its own type.
@@ -77,6 +129,18 @@ impl Way {
                 for (way, fields) in ways.iter().zip(a.fields().iter().zip(b.fields())) {
                     way.calls([fields.0, fields.1], found);
                 }
+            }
+        }
+    }
+
+    /// Whether a method in it takes a whole raster of such a value, and not its texels.
+    fn takes_a_raster(&self, of: &Data) -> bool {
+        match self {
+            Way::Library => false,
+            Way::Own(_) => matches!(of, Data::Raster(_)),
+            Way::Fields(ways) => {
+                let mut fields = ways.iter().zip(of.fields());
+                fields.any(|(way, field)| way.takes_a_raster(field))
             }
         }
     }
@@ -113,6 +177,98 @@ impl Way {
     }
 }
 
+impl Mixing {
+    /// Lets these values come into the mean, from the first one on.
+    fn begin(&mut self, portions: Portions) {
+        self.rest = portions.all;
+        self.rest.reverse();
+        let first = self.rest.last().expect("something is mixed");
+        self.mean = first.value.data.clone();
+        self.begun = vec![false; first.lanes().len()];
+    }
+}
+
+impl Portions {
+    /// The same, where a `smooth` that is there has only the value to which it goes.
+    fn that_move(mut self) -> Result<Portions, &'static str> {
+        if let ([before, value], true) = (&mut self.all[..], self.of_a_smooth) {
+            let there = are_the_same(&before.value, &value.value)?;
+            for (lane, there) in before.value.active.iter_mut().zip(there) {
+                *lane &= !there;
+            }
+        }
+        Ok(self)
+    }
+
+    /// What computes a texel from these arguments, in this lane.
+    fn texel(&self, lane: usize, way: &Way) -> (Texel, Vec<&Column>) {
+        let here = self.all.iter().filter(|of| of.lanes()[lane]);
+        let here: Vec<&Portion> = here.collect();
+        let mut values: Vec<&Column> = here.iter().map(|of| &of.value).collect();
+        let shares = here.iter().map(|of| Some(of.shares()?[lane]));
+        let shares: Option<Vec<f32>> = shares.collect();
+        let texel = match (self.of_a_smooth, shares) {
+            (false, Some(shares)) => return (Texel::Mean(shares, way.clone()), values),
+            (false, None) => Texel::Mixed(way.clone()),
+            (true, _) => Texel::Smoothed(way.clone()),
+        };
+        values.extend(here.last().map(|of| &of.share));
+        (texel, values)
+    }
+}
+
+impl Rasters {
+    /// What is mixed for the next texels; none where all rasters are there.
+    fn next(&self) -> Result<Option<Portions>, &'static str> {
+        let Some(&(lane, size)) = self.left.last() else {
+            return Ok(None);
+        };
+        let texels = self.texels..(size.texels() as usize).min(self.texels + AT_ONCE);
+        let here = self.portions.all.iter().filter(|of| of.lanes()[lane]);
+        let all = here.map(|of| Portion {
+            value: texels_of(&of.value, lane, texels.clone()),
+            share: texels_of(&of.share, lane, texels.clone()),
+        });
+        let portions = Portions {
+            all: all.collect(),
+            ..self.portions
+        };
+        portions.that_move().map(Some)
+    }
+
+    /// Takes over the next texels.
+    fn take(&mut self, texels: Data) -> Result<(), &'static str> {
+        let &(lane, size) = self.left.last().expect("they are of one");
+        self.texels += texels.len();
+        self.parts.push(texels);
+        if self.texels == size.texels() as usize {
+            let texels = one_of(std::mem::take(&mut self.parts));
+            self.done[lane] = Raster::held(size, texels).ok_or(NON_FINITE)?;
+            self.texels = 0;
+            self.left.pop();
+        }
+        Ok(())
+    }
+}
+
+/// In which lanes both compute and have the same value bit for bit; two rasters where all their texels are.
+fn are_the_same(a: &Column, b: &Column) -> Result<Vec<bool>, &'static str> {
+    let lanes = both(&a.active, &b.active);
+    let (Data::Raster(x), Data::Raster(y)) = (&a.data, &b.data) else {
+        return Ok(same_lanes(&a.data, &b.data, &lanes));
+    };
+    let of = lanes.iter().zip(x.iter().zip(y)).map(|(&on, (x, y))| {
+        if !on || x.size != y.size {
+            return Ok(false);
+        }
+        let (x, y) = (x.texels(), y.texels());
+        x.bring()?;
+        y.bring()?;
+        Ok(!same_lanes(x, y, &vec![true; x.len()]).contains(&false))
+    });
+    of.collect()
+}
+
 impl Walk<'_, '_, '_> {
     /// What mixes the values at this node, by what its type stands for; none where the library does it alone.
     pub(super) fn mixer(
@@ -130,7 +286,7 @@ impl Walk<'_, '_, '_> {
         has_a_part.then_some(Mixer { way, of_rasters })
     }
 
-    fn mixer_at(&self, (instance, node): Key) -> Option<Mixer> {
+    pub(super) fn mixer_at(&self, (instance, node): Key) -> Option<Mixer> {
         self.mixer(node, |of| self.stands_for(instance, of))
     }
 
@@ -158,8 +314,7 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// A `lerp` or `mix` in which a method of the program has a part begins once its arguments are computed; over
-    /// the texels of rasters `over_rasters` computes it.
+    /// A `lerp` or `mix` in which a method of the program has a part begins once its arguments are computed.
     pub(super) fn begin_to_mix(&mut self, at: Key, active: &[bool]) -> Result<bool, &'static str> {
         let (instance, id) = at;
         let Some(mixer) = self.mixer_at(at) else {
@@ -169,24 +324,19 @@ impl Walk<'_, '_, '_> {
         if nodes.iter().any(|&k| !self.has((instance, k), active)) {
             return Ok(false);
         }
-        let data = [0, 1, 2].map(|k| &self.computed((instance, nodes[k])).data);
-        if !mixer.of_rasters && data.iter().any(|data| matches!(data, Data::Raster(_))) {
-            return Ok(false);
-        }
-        let [a, b, Data::Float(share)] = data else {
-            unreachable!("the checker gives the weight the type Float")
+        let [a, b, share] = [0, 1, 2].map(|k| {
+            let data = self.computed((instance, nodes[k])).data.clone();
+            Column::new(data, active.to_vec())
+        });
+        let first = Portion {
+            value: a,
+            share: share.clone(),
         };
-        let portion = |value: &Data, share| Portion {
-            value: value.clone(),
-            lanes: active.to_vec(),
-            share,
+        let portions = Portions {
+            all: vec![first, Portion { value: b, share }],
+            of_a_smooth: false,
         };
-        let portions = vec![
-            portion(a, vec![0.0; active.len()]),
-            portion(b, share.clone()),
-        ];
-        self.mix_all(at, mixer.way, portions)?;
-        Ok(true)
+        self.begin_a_mean(at, mixer, portions)
     }
 
     /// The same for the mean of the branches of an `xfade` that run, once they are computed.
@@ -201,52 +351,158 @@ impl Walk<'_, '_, '_> {
         let Some(mixer) = self.mixer_at(at) else {
             return Ok(());
         };
-        let Some(portions) = self.portions_of_the_branches(at, active) else {
+        let Some(all) = self.portions_of_the_branches(at, active) else {
             return Ok(());
         };
-        if !mixer.of_rasters && portions.iter().any(Portion::is_a_raster) {
-            return Ok(());
+        let first = &all[0];
+        let are_mixed =
+            (0..active.len()).any(|k| all.iter().filter(|of| of.lanes()[k]).count() > 1);
+        let whole = mixer.of_rasters || !first.is_a_raster();
+        // The model gives such a method the texels here one by one, against RASTER-32.
+        if are_mixed && whole && mixer.way.takes_a_raster(&first.value.data) {
+            return Err(FAULT);
         }
-        self.mix_all(at, mixer.way, portions)
+        let of_a_smooth = false;
+        self.begin_a_mean(at, mixer, Portions { all, of_a_smooth })?;
+        Ok(())
     }
 
-    /// Lets these values come into a mean, from the first one on.
-    fn mix_all(
+    /// The same for a `smooth` in the lanes in which it goes from a value before to another one.
+    pub(super) fn begin_to_smooth(
         &mut self,
         at: Key,
-        way: Way,
-        mut portions: Vec<Portion>,
-    ) -> Result<(), &'static str> {
-        portions.reverse();
-        let first = portions.last().expect("something is mixed");
-        let mixing = Mixing {
-            way,
-            mean: first.value.clone(),
-            begun: vec![false; first.lanes.len()],
-            rest: portions,
-            now: None,
+        args: &[usize],
+        active: &[bool],
+    ) -> Result<bool, &'static str> {
+        let (instance, _) = at;
+        let Some(mixer) = self.mixer_at(at) else {
+            return Ok(false);
         };
-        self.mix_the_next(at, mixing)
+        if args.iter().any(|&k| !self.has((instance, k), active)) {
+            return Ok(false);
+        }
+        let Some([before, share]) = self.on_the_way(at, args[1], active)? else {
+            return Ok(false);
+        };
+        let value = self.computed((instance, args[0])).data.clone();
+        let first = Portion {
+            value: before,
+            share: share.clone(),
+        };
+        let value = Column::new(value, active.to_vec());
+        let portions = Portions {
+            all: vec![first, Portion { value, share }],
+            of_a_smooth: true,
+        };
+        self.begin_a_mean(at, mixer, portions)
+    }
+
+    /// Begins to mix these values. Over the texels of rasters it does not where a device computes them.
+    fn begin_a_mean(
+        &mut self,
+        at: Key,
+        mixer: Mixer,
+        portions: Portions,
+    ) -> Result<bool, &'static str> {
+        let Mixer { way, of_rasters } = mixer;
+        let over_texels = !of_rasters && portions.all.iter().any(Portion::is_a_raster);
+        if over_texels && self.turn.by.is_a_device() {
+            return Ok(false);
+        }
+        let mut mixing = Mixing {
+            way,
+            mean: Data::Unit(Vec::new()),
+            begun: Vec::new(),
+            rest: Vec::new(),
+            now: None,
+            over: None,
+        };
+        match over_texels {
+            true => {
+                mixing.over = Some(self.rasters_of(portions, &mixing.way)?);
+                self.go_on_with_the_texels(&mut mixing)?;
+            }
+            false => mixing.begin(portions.that_move()?),
+        }
+        self.mix_the_next(at, mixing)?;
+        Ok(true)
+    }
+
+    /// The rasters of the means of these texels, as far as the blocks compute them.
+    fn rasters_of(&mut self, portions: Portions, way: &Way) -> Result<Rasters, &'static str> {
+        let lanes = portions.all[0].lanes().len();
+        let (mut done, mut left) = (vec![Raster::none(); lanes], Vec::new());
+        for lane in 0..lanes {
+            let here = portions.all.iter().filter(|of| of.lanes()[lane]);
+            match here.collect::<Vec<_>>()[..] {
+                [] => {}
+                // One alone is the mean.
+                [alone] if let Data::Raster(rasters) = &alone.value.data => {
+                    done[lane] = rasters[lane].clone();
+                }
+                _ => {
+                    let (texel, args) = portions.texel(lane, way);
+                    let size = self.common_size(args.iter().copied(), lane)?;
+                    self.count(size)?;
+                    match self.in_blocks_over(&texel, &args, lane, size) {
+                        Some(raster) => done[lane] = raster,
+                        None => left.push((lane, size)),
+                    }
+                }
+            }
+        }
+        left.reverse();
+        Ok(Rasters {
+            portions,
+            done,
+            left,
+            parts: Vec::new(),
+            texels: 0,
+        })
     }
 
     /// Goes on until a method has to compute for the next value, or to the end.
     fn mix_the_next(&mut self, at: Key, mut mixing: Mixing) -> Result<(), &'static str> {
-        while let Some(next) = mixing.rest.pop() {
-            let is_first: Vec<bool> = (next.lanes.iter().zip(&mixing.begun))
-                .map(|(&on, &begun)| on && !begun)
-                .collect();
-            let lanes = both(&next.lanes, &mixing.begun);
-            mixing.mean = Data::select(&is_first, &next.value, &mixing.mean);
-            add(&mut mixing.begun, &is_first);
-            if lanes.contains(&true) {
-                let now = Portion { lanes, ..next };
-                self.call_the_methods(at, &mixing, &now)?;
-                mixing.now = Some(now);
-                break;
+        loop {
+            while let Some(next) = mixing.rest.pop() {
+                let is_first = next.lanes().iter().zip(&mixing.begun);
+                let is_first: Vec<bool> = is_first.map(|(&on, &begun)| on && !begun).collect();
+                let lanes = both(next.lanes(), &mixing.begun);
+                if is_first.contains(&true) {
+                    mixing.mean = Data::select(&is_first, &next.value.data, &mixing.mean);
+                    add(&mut mixing.begun, &is_first);
+                }
+                if lanes.contains(&true) {
+                    let value = Column::new(next.value.data, lanes);
+                    let now = Portion { value, ..next };
+                    self.call_the_methods(at, &mixing, &now)?;
+                    mixing.now = Some(now);
+                    self.loops.insert(at, Loop::Mixing(Box::new(mixing)));
+                    return Ok(());
+                }
             }
+            let texels = std::mem::replace(&mut mixing.mean, Data::Unit(Vec::new()));
+            match &mut mixing.over {
+                Some(over) if !over.left.is_empty() => over.take(texels)?,
+                _ => {
+                    mixing.mean = texels;
+                    break;
+                }
+            }
+            self.go_on_with_the_texels(&mut mixing)?;
         }
         self.more_elements(mixing.mean.entries(false))?;
-        self.loops.insert(at, Loop::Mixing(mixing));
+        self.loops.insert(at, Loop::Mixing(Box::new(mixing)));
+        Ok(())
+    }
+
+    /// Begins with the next texels, or gives the rasters where all are there.
+    fn go_on_with_the_texels(&mut self, mixing: &mut Mixing) -> Result<(), &'static str> {
+        let over = mixing.over.as_mut().expect("it is over texels");
+        match over.next()? {
+            Some(portions) => mixing.begin(portions),
+            None => mixing.mean = Data::Raster(std::mem::take(&mut over.done)),
+        }
         Ok(())
     }
 
@@ -259,9 +515,18 @@ impl Walk<'_, '_, '_> {
         now: &Portion,
     ) -> Result<(), &'static str> {
         let (instance, id) = at;
+        let lanes = now.lanes();
+        let over = mixing.over.as_ref().and_then(|over| over.left.last());
+        let slower = self.slower(instance, id);
+        // Each texel is of the lane that the raster has (RASTER-26).
+        let slower = slower.map(|(every, of)| match over {
+            Some(&(lane, _)) => (every, vec![of[lane]; lanes.len()].into()),
+            None => (every, of),
+        });
         let mut calls = Vec::new();
-        mixing.way.calls([&mixing.mean, &now.value], &mut calls);
-        let share = Data::Float(now.share.clone());
+        mixing
+            .way
+            .calls([&mixing.mean, &now.value.data], &mut calls);
         let mut callees = Vec::new();
         for (method, [a, b]) in calls {
             let callee = Callee {
@@ -271,17 +536,20 @@ impl Walk<'_, '_, '_> {
                 around: None,
                 branch: None,
                 reader: None,
-                slower: self.slower(instance, id),
+                slower: slower.clone(),
             };
-            let callee = self.make(at, callee, now.lanes.len())?;
-            let given = [a, b, &share].map(|of| Column::new(of.clone(), now.lanes.clone()));
+            let callee = self.make(at, callee, lanes.len())?;
+            let given = [a, b, &now.share.data].map(|of| Column::new(of.clone(), lanes.to_vec()));
             self.give(callee, given.to_vec());
             callees.push(callee);
         }
-        self.compute_in(at, callees, &now.lanes);
+        if over.is_some() {
+            self.more_steps((1 + 3 * callees.len()) * APPLIED * lanes.len())?;
+        }
+        self.compute_in(at, callees, lanes);
         let on_the_gpu = self.typed.gpu_values.get(&id);
         let on_the_gpu = on_the_gpu.map(|of| self.stands_for(instance, of));
-        if let Some(Declared::Raster(Dimensions::Zero, _)) = on_the_gpu {
+        if over.is_some() || matches!(on_the_gpu, Some(Declared::Raster(Dimensions::Zero, _))) {
             self.calls_on_the_gpu(at);
         }
         Ok(())
@@ -293,7 +561,7 @@ impl Walk<'_, '_, '_> {
             return None;
         };
         let now = mixing.now.as_ref();
-        Some(now.map_or(Vec::new(), |now| self.needs_of_the_applied(at, &now.lanes)))
+        Some(now.map_or(Vec::new(), |now| self.needs_of_the_applied(at, now.lanes())))
     }
 
     /// Goes on with the next value once the methods have computed for this one.
@@ -302,13 +570,14 @@ impl Walk<'_, '_, '_> {
         if needed.is_empty() || needed.iter().any(|task| !self.has(task.at, &task.active)) {
             return Ok(());
         }
-        let Some(Loop::Mixing(mut mixing)) = self.loops.remove(&at) else {
+        let Some(Loop::Mixing(mixing)) = self.loops.remove(&at) else {
             unreachable!("it is there")
         };
+        let mut mixing = *mixing;
         let now = mixing.now.take().expect("methods compute");
         let mut given = self.given_in(at).into_iter();
-        let share = Column::new(Data::Float(now.share), now.lanes);
-        let values = [&mixing.mean, &now.value];
+        let share = Column::new(now.share.data, now.value.active);
+        let values = [&mixing.mean, &now.value.data];
         let mixed = mixing.way.mixed(values, &share, &mut given)?;
         mixing.mean = Data::select(&share.active, &mixed, &mixing.mean);
         self.leave(at);

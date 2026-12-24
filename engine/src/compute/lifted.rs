@@ -5,13 +5,15 @@
 //! (`compute/raster.rs`). Where a device computes the texels, all of them become kernels.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use super::cells::Key;
-use super::held::Held;
-use super::kernel::{Builder, NO_KERNEL};
+use super::held::{Agree, Held};
+use super::kernel::Builder;
 use super::mixing::Way;
+use super::operators::{self, zip};
 use super::raster::{AT_ONCE, InBlocks};
-use super::{Walk, operators, reading};
+use super::{Walk, reading};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::identity::Maker;
@@ -36,16 +38,10 @@ pub(super) enum Texel {
     Mean(Vec<f32>, Way),
     /// A `lerp` or `mix` in which methods of the program have a part.
     Mixed(Way),
-}
-
-impl Texel {
-    /// Whether a method of the program computes something in it.
-    fn has_a_method(&self) -> bool {
-        match self {
-            Texel::Mean(_, way) | Texel::Mixed(way) => !matches!(way, Way::Library),
-            _ => false,
-        }
-    }
+    /// What a `smooth` gives for its value before, the new one and how far it goes there.
+    Smoothed(Way),
+    /// The second of three values where it is the first one bit for bit, and else the third one.
+    ThereOr,
 }
 
 /// `lerp`, whose first two arguments are values of one type with `Lerp`.
@@ -102,22 +98,8 @@ impl Walk<'_, '_, '_> {
             let kernel = self.kernel_over(of, args, lane)?;
             return self.texels_of_the_device(&kernel, size);
         }
-        if of.has_a_method() {
-            // It is called in no instance for the texels, so only blocks can compute them.
-            self.to_look_at.set(usize::MAX);
-            let kernel = self.kernel_over(of, args, lane)?;
-            return match self.texels_in_blocks(&kernel, size) {
-                InBlocks::Computed(raster) => Ok(raster),
-                _ => Err(NO_KERNEL),
-            };
-        }
-        if self.comes_in_blocks(size) {
-            self.to_look_at.set(self.parts_for(size));
-            if let Ok(kernel) = self.kernel_over(of, args, lane)
-                && let InBlocks::Computed(raster) = self.texels_in_blocks(&kernel, size)
-            {
-                return Ok(raster);
-            }
+        if let Some(raster) = self.in_blocks_over(of, args, lane, size) {
+            return Ok(raster);
         }
         let count = size.texels() as usize;
         let mut parts = Vec::new();
@@ -134,7 +116,27 @@ impl Walk<'_, '_, '_> {
         Raster::held(size, one_of(parts)).ok_or(NON_FINITE)
     }
 
-    /// What this gives for so many texels, of which these are the arguments.
+    /// The same raster from the blocks, where one of its size comes from them and they can compute it.
+    pub(super) fn in_blocks_over(
+        &mut self,
+        of: &Texel,
+        args: &[&Column],
+        lane: usize,
+        size: Extent,
+    ) -> Option<Raster> {
+        if !self.comes_in_blocks(size) {
+            return None;
+        }
+        self.to_look_at.set(self.parts_for(size));
+        let kernel = self.kernel_over(of, args, lane).ok()?;
+        match self.texels_in_blocks(&kernel, size, true) {
+            InBlocks::Computed(texels) => Some(Raster::new(size, Rc::new(texels))),
+            _ => None,
+        }
+    }
+
+    /// What this gives for so many texels, of which these are the arguments. No method of the program has a part
+    /// in it: with one the lanes of a call are the texels (`compute/mixing.rs`).
     fn texel(&self, of: &Texel, args: &[&Column], texels: usize) -> Result<Column, &'static str> {
         let active = vec![true; texels];
         Ok(match of {
@@ -142,7 +144,7 @@ impl Walk<'_, '_, '_> {
             Texel::Select => selected(args, &active),
             Texel::Vector(of) => reading::vector(*of, args, active),
             Texel::Made(maker, at) => self.made(*at, *maker, args, active)?,
-            Texel::Mixed(_) => unreachable!("only a kernel calls a method"),
+            Texel::Mixed(_) => unreachable!("a method has a part in it"),
             Texel::Mean(shares, _) => {
                 let mut mean = args[0].clone();
                 for (arg, &share) in args.iter().zip(shares).skip(1) {
@@ -150,6 +152,14 @@ impl Walk<'_, '_, '_> {
                     mean = operators::apply(LERP, &[&mean, arg, &share], active.clone());
                 }
                 mean
+            }
+            Texel::Smoothed(_) => smoothed(args, active),
+            Texel::ThereOr => {
+                let [before, value, made] = args else {
+                    unreachable!("it has three arguments")
+                };
+                let is_there = same_lanes(&before.data, &value.data, &active);
+                Column::new(Data::select(&is_there, &value.data, &made.data), active)
             }
         })
     }
@@ -205,8 +215,44 @@ impl Builder<'_, '_, '_, '_> {
                 }
                 Ok(mean)
             }
+            Texel::Smoothed(way) => {
+                let is_there = self.agree(&args[0], &args[1], Agree::Bits)?;
+                let mixed = self.mixed_by(way, [&args[0], &args[1]], &args[2])?;
+                self.either(is_there, &args[1], &mixed)
+            }
+            Texel::ThereOr => {
+                let is_there = self.agree(&args[0], &args[1], Agree::Bits)?;
+                self.either(is_there, &args[1], &args[2])
+            }
         }
     }
+}
+
+/// `lerp` over these three, and the second one where that is the first bit for bit (STATE-27).
+pub(super) fn smoothed(args: &[&Column], active: Vec<bool>) -> Column {
+    let is_there = same_lanes(&args[0].data, &args[1].data, &active);
+    let lerped = operators::apply(LERP, args, active);
+    Column {
+        data: Data::select(&is_there, &args[1].data, &lerped.data),
+        finite: zip(&is_there, &lerped.finite, |there, finite| there || finite),
+        ..lerped
+    }
+}
+
+/// In which of these lanes the two have the same value bit for bit, no pool without what it does not show.
+pub(super) fn same_lanes(a: &Data, b: &Data, lanes: &[bool]) -> Vec<bool> {
+    like_lanes(a, b, lanes, true)
+}
+
+/// In which of these lanes the two are the same ([`Data::same`]).
+pub(super) fn like_lanes(a: &Data, b: &Data, lanes: &[bool], also_hidden: bool) -> Vec<bool> {
+    let on: Vec<usize> = (0..lanes.len()).filter(|&lane| lanes[lane]).collect();
+    let pairs: Vec<[usize; 2]> = on.iter().map(|&lane| [lane, lane]).collect();
+    let mut same = vec![false; lanes.len()];
+    for (&lane, is_same) in on.iter().zip(a.same(b, &pairs, also_hidden)) {
+        same[lane] = is_same;
+    }
+    same
 }
 
 /// One of two values by a condition, in each lane (RASTER-35).
