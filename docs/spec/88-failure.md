@@ -259,7 +259,7 @@ def way_on(q, facts, outward, into):
     if b is not None:
         return used_at(b, facts), [], []
     up = node_at(facts, q[:-1])
-    k = next((k for k, e in enumerate(up.items) if e.path == q), 1)      # what a chain gives a for-each goes to its binders
+    k = next(k for k, e in enumerate(up.items) if e.path == q)
     head, last = built_in(up, facts), q == up.items[-1].path
     found = next((way for way in (find(up, k, facts) for find in WAYS) if way is not None), None)
     if found is not None:

@@ -46,6 +46,13 @@ Steht an der ersten Stelle ein Loch, kann es beides werden. Steht es an der zwei
 (+ 1 (or-else (Some "a") _))
 ```
 
+Passt die erste nicht, ist das ein Befund, auch wo die zweite schon einen hat:
+
+```fuga finding=E-TYP-09@1,E-TYP-07@2
+(or-else 1
+  (filter 1 (fn [x] true)))
+```
+
 ```fuga finding=E-AUFRUF-01@1
 (or-else (Some 1))
 ```

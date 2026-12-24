@@ -263,7 +263,7 @@ class Typing:
     unplaced: list = field(default_factory=list)            # the expressions whose place expects nothing (each_alone, miscalled)
     unseen: list = field(default_factory=list)              # the bindings with a use that is like a hole (of_name)
     holes: list = field(default_factory=list)               # the type of each hole and of what is like one (hole)
-    fields: dict = field(default_factory=dict)              # (id of the type of a hole, field) -> the type of that field (field_type_of)
+    fields: dict = field(default_factory=dict)              # (the type of a hole, field) -> the type of that field (field_type_of)
     here: tuple = NOWHERE                                   # path of the expression whose type it learns now, also in a check that waited (soon)
     places: dict = field(default_factory=dict)              # (code, line) -> path of the form whose parts do not fit there (report)
 
@@ -645,11 +645,11 @@ def field_type_of(got, name, node, t):
     whose = seen(got, t)
     while isinstance(whose, Var) and whose.of is not None:
         whose = resolved(whose.of)                        # the type of the name, of which this is a use (copied)
-    if (id(whose), name) in t.fields:
-        return t.fields[id(whose), name]
+    if (whose, name) in t.fields:
+        return t.fields[whose, name]
     out = t.var(node.line, left=WAITS)
-    if whose in [resolved(h) for h in t.holes]:           # whatever stands there, its field has one type (TYPE-35)
-        t.fields[id(whose), name] = out
+    if isinstance(whose, Var) and whose in [resolved(h) for h in t.holes]:    # whatever stands there, its field has one type (TYPE-35)
+        t.fields[whose, name] = out
         t.holes.append(out)
 
     def check():
@@ -724,7 +724,8 @@ def always(head, args, t):
     any too beside any type and beside a hole."""
     holes = [resolved(h) for h in t.holes]
     holes += [resolved(h.texel) for h in holes if isinstance(h, Var) and h.texel]
-    return ANY if any(seen(a, t) in (ANY, *holes) for a in args) else ALWAYS.get(head, ANY)
+    unknown = [ANY] + [h for h in holes if isinstance(h, Var)]    # one whose type is known is like any expression of that type
+    return ANY if any(seen(a, t) in unknown for a in args) else ALWAYS.get(head, ANY)
 
 
 def operator(head, node, args, t):

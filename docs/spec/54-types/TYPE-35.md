@@ -81,6 +81,26 @@ Zwei Fehler, die beide immer da sind, stehen beide da:
   (mod d 2))
 ```
 
+Ein Loch, dessen Typ feststeht, macht nichts offen, was denselben Typ hat. Hier ist das Loch ein `Float`, ein Raster daraus oder ein `Vec2`:
+
+```fuga finding=E-TYP-09@2 unfinished=1
+(defop f [(x Float)] -> Float _)
+(not (sin 1.0))
+```
+
+```fuga finding=E-TYP-09@2 unfinished=1
+(let [a (rgb _ 1.0 1.0)]
+  (not (sin 1.0)))
+```
+
+```fuga finding=E-TYP-11@3,E-TYP-11@4 unfinished=1
+(defop f [] -> Vec2 _)
+(let [a (vec2 1.0 1.0)
+      b a.q
+      c a.q]
+  1)
+```
+
 Hat jeder Ausdruck einen Befund, aber nicht jeder denselben, steht der da, den ein Ausdruck bekäme, der an die Stelle des Lochs passt. Eine Größe hat hier in Zeile 2 immer eine Stelle, die `floor` nicht rundet; dass `generate` keine Zahl nimmt, sagt der Prüfer nicht:
 
 ```fuga finding=E-TYP-09@2 unfinished=1
