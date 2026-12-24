@@ -78,9 +78,13 @@ impl Device for Compared {
         outside: Outside<'_>,
     ) -> Result<Given, Refusal> {
         let gpu = self.gpu.texels(kernel, sides, outside);
-        if gpu == Err(Refusal::TooLarge) {
-            self.too_large += 1;
-            return gpu;
+        match gpu {
+            Err(Refusal::TooLarge) => {
+                self.too_large += 1;
+                return gpu;
+            }
+            Err(Refusal::Lost(_)) => return gpu,
+            Ok(_) | Err(Refusal::NotFinite(_)) => {}
         }
         self.rasters += 1;
         let given: Option<Vec<Vec<u32>>> =
@@ -118,7 +122,7 @@ impl Device for Compared {
         let cpu = cpu.expect("a raster has a texel");
         let needed = match &gpu {
             Ok(Given { needed, .. }) | Err(Refusal::NotFinite(needed)) => needed,
-            Err(Refusal::TooLarge) => unreachable!("that is said already"),
+            Err(Refusal::TooLarge | Refusal::Lost(_)) => unreachable!("that is said already"),
         };
         if *needed != cpu.needed && subnormal == 0 {
             self.other += 1;

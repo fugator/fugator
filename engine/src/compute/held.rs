@@ -358,6 +358,27 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }))
     }
 
+    /// Whether the second value has the same time, size or text as the first one, which is of its type,
+    /// wherever there is one in it: a loop has no state for what no kernel computes with.
+    pub(super) fn keeps(&mut self, held: &Held, next: &Held) -> Result<bool, &'static str> {
+        let mut todo = vec![(held, next)];
+        while let Some((a, b)) = todo.pop() {
+            self.more_parts(1)?;
+            match (&a.what, &b.what) {
+                (What::Same(a), What::Same(b)) if !Rc::ptr_eq(a, b) => return Ok(false),
+                (What::Record(a), What::Record(b)) => todo.extend(a.fields.iter().zip(&b.fields)),
+                (What::Case(a), What::Case(b)) => {
+                    for (case, payload) in &b.payloads {
+                        let before = a.payload(*case).into_iter().flatten();
+                        todo.extend(before.zip(payload));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(true)
+    }
+
     /// The number of the step whose value this is.
     pub(super) fn number(&self, held: &Held) -> Result<usize, &'static str> {
         match held.what {
