@@ -24,6 +24,7 @@
 //! - [`identity`]: `random`, `random2`, `random3`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`collections`]: lists and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
+//! - [`sequence`]: `sequence` and its steps (`91-sequences`);
 //! - [`raster`]: sizes and rasters (`67-rasters`);
 //! - [`reading`]: what `texel`, `sample` and the aggregates read of a raster, and the vectors that
 //!   are places in one (`67-rasters`);
@@ -93,6 +94,7 @@ mod record;
 mod renew;
 mod retain;
 mod same;
+mod sequence;
 mod state;
 mod stateful;
 mod stored;
@@ -131,6 +133,7 @@ use instances::{Frame, Frames, Lanes, TOP};
 use mixing::mixes;
 use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
+use sequence::Lasting;
 
 pub(crate) use cells::Cells;
 pub(crate) use swap::{Carried, IS_AS_A_MATCH, Roots, Side, carried, ended, same_type};
@@ -221,6 +224,8 @@ struct Walk<'t, 'a, 'r> {
     /// For a `generate`, and a call that lifts a `defop`, the rasters it gives, as far as they are
     /// computed.
     generated: BTreeMap<Key, Generated>,
+    /// The sequences with which a step of another one ends (STEP-27).
+    lasting: BTreeMap<Key, Lasting>,
     /// For a `draw` or a `draw-strokes`, what it has drawn so far.
     drawn: BTreeMap<Key, Drawings>,
     /// For a reader what it reads; none where that is its start value.
@@ -299,6 +304,7 @@ pub(crate) fn tick(
         outlived: BTreeMap::new(),
         loops: BTreeMap::new(),
         generated: BTreeMap::new(),
+        lasting: BTreeMap::new(),
         drawn: BTreeMap::new(),
         read: BTreeMap::new(),
         acts: Vec::new(),
@@ -512,6 +518,7 @@ impl<'t> Walk<'t, '_, '_> {
         match self.loops.get(&at) {
             None | Some(Loop::Long(_)) => {}
             Some(Loop::Each(_)) => return self.advance_each(at, active),
+            Some(Loop::Sequence(_)) => return self.advance_sequence(at),
             Some(Loop::Asking(_)) => return self.advance_asking(at),
             Some(Loop::Mixing(_)) => return self.advance_the_mixing(at),
             Some(_) => return self.advance(at),
@@ -567,6 +574,7 @@ impl<'t> Walk<'t, '_, '_> {
                 self.begin_compared(at, args, active)?
             }
             Role::ForEach { .. } => self.begin_each(at, active)?,
+            Role::Sequence(_) => self.begin_sequence(at, active)?,
             Role::Generate { size, delegate } => {
                 self.begin_generate(at, *size, *delegate, active)?
             }
@@ -643,6 +651,7 @@ impl<'t> Walk<'t, '_, '_> {
                 self.needs_of_operation(at, args.iter().copied(), active)
             }
             Role::ForEach { .. } => self.needs_of_each(at, active),
+            Role::Sequence(_) => self.needs_of_sequence(at),
             Role::Rel(k) => Task::each(instance, [*k], active),
             Role::Sides(sides) => Task::each(instance, sides.iter().copied(), active),
             Role::SizeOf(raster) => Task::each(instance, [*raster], active),
@@ -794,6 +803,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Pool { kind, .. } => self.compute_pool(at, *kind, active),
             Role::ForEach { .. } => self.compute_each(at, active)?,
+            Role::Sequence(_) => self.compute_sequence(at, &active)?,
             Role::Rel(k) => self.compute_size(instance, &[*k], active)?,
             Role::Sides(sides) => self.compute_size(instance, sides, active)?,
             Role::SizeOf(raster) => self.compute_size_of((instance, *raster), active),
