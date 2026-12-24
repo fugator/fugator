@@ -303,7 +303,7 @@ def items_type(args, node, t):
     e = t.var(node.line, left=None if items else 'empty')
     for a, item in zip(args, items):
         if t.expect(e, a, item, 'ein Element der Liste'):
-            no_function(a, item, t, 'E-FUNKTION-02', e)
+            no_function(a, item, t, 'E-FUNKTION-02', e, items)
     return list_type(e)
 
 

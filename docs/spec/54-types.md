@@ -1440,16 +1440,20 @@ def condition_type(got, node, what, t):
         t.expect(BOOL, texel_view(got, t), node, what)
 
 
-def no_function(got, node, t, code='E-FUNKTION-01', element=None):
+def no_function(got, node, t, code='E-FUNKTION-01', element=None, among=()):
     """What if, match and the other forms that choose a value give is no function (E-FUNKTION-01); a function is no
     element, no value in a cell and no payload (E-FUNKTION-02): the check waits until the type is known. The collection
-    around an element with this finding has elements of any type, so that nothing outside it finds the function again."""
+    around an element with this finding has elements of any type, so that nothing outside it finds the function again. An
+    element that is a function only because another one of them (among) is has none: that one has it (TYPE-20)."""
     def ready():
         whole = seen(got, t)
         return not isinstance(whole, Var) and (code == 'E-FUNKTION-01' or has_function(whole) or not open_vars(whole))
 
     def check():
         whole = seen(got, t)
+        by = fixed_by(got)
+        if by and by[1] in among:
+            return
         if code == 'E-FUNKTION-01' and whole.name == 'Fn' or code != 'E-FUNKTION-01' and has_function(whole):
             t.report(code, (node if code == 'E-FUNKTION-01' else t.origin(node)).line, f'{text_of(node)} gibt eine Funktion')
             t.give_up(whole)

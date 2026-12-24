@@ -56,6 +56,13 @@ Ein Loch ist ein Ausdruck und hat einen Typ. Zwei Gebräuche, die sich widerspre
   b)
 ```
 
+Steht in einer Liste eine Funktion neben dem Loch, ist nur sie falsch ([[FN-27]]), denn in das Loch passt auch etwas anderes:
+
+```fuga finding=E-FUNKTION-02@2 open=holes
+[_
+ (fn [x] x)]
+```
+
 Was ein Ausdruck dort heilt, meldet der Prüfer nicht. Hier fehlte `xs` ein Typ und `x` einer; `(append xs [1])` und `2.0` legten sie fest:
 
 ```fuga clean open=holes
