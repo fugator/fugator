@@ -1,0 +1,29 @@
+# Scratch, never to be merged: the measuring program tempo on Windows.
+name: windows-tempo
+on:
+  push:
+    branches: ['claude/project-thread-wlt3xd']
+    paths: ['probe/tempo/**']
+concurrency:
+  group: windows-tempo
+  cancel-in-progress: true
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  tempo:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+    steps:
+      - uses: actions/checkout@v7
+      - run: cd probe/tempo/bench && rustup toolchain install && cargo build --release --locked --features gpu --bin tempo --config 'profile.release.debug=0'
+      - run: |
+          mkdir ordner && cp probe/tempo/bench/target/release/tempo.exe ordner/ && cd ordner
+          timeout 300 ./tempo.exe --kurz > shown.txt || echo "ended with $?"
+          tail -5 shown.txt
+          echo "===== the file"
+          cat tempo-ergebnis.txt

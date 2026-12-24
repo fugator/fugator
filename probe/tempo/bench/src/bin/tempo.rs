@@ -1,11 +1,14 @@
 //! Measures whole ticks on this computer: the same programs on the CPU and on the graphics card, and
-//! where the time of a pass on the card goes. Writes what it finds into `tempo-ergebnis.txt` beside it.
+//! where the time of a pass on the card goes. Writes each line as it comes into `tempo-ergebnis.txt` beside it,
+//! so that what is there stays when somebody closes the window.
 #[path = "../cpu.rs"]
 #[allow(dead_code)]
 mod cpu;
 
 use std::fmt::Write as _;
+use std::fs::File;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Write as _;
 use std::ops::ControlFlow;
 use std::time::{Duration, Instant};
 
@@ -44,7 +47,8 @@ fn sum(value: &Value, h: &mut DefaultHasher) {
     }
 }
 
-/// So many ticks at most, and no more after two seconds. The sum is that of the first four ticks.
+/// So many ticks at most, and no more after two seconds, or on a slow card after ten with one that counts. The sum is
+/// that of the first four ticks.
 fn measure(text: &str, size: Size, ticks: usize, device: Option<&mut (dyn Device + 'static)>) -> Found {
     let warm = 4;
     let recording = Recording::of_block(text, ticks + warm);
@@ -69,7 +73,8 @@ fn measure(text: &str, size: Size, ticks: usize, device: Option<&mut (dyn Device
         n += 1;
         drop(tick);
         last = Instant::now();
-        match n > warm + 3 && begun.elapsed() > Duration::from_secs(2) {
+        let long = |seconds| begun.elapsed() > Duration::from_secs(seconds);
+        match n > warm + 3 && long(2) || n > warm && long(10) {
             true => ControlFlow::Break(()),
             false => ControlFlow::Continue(()),
         }
@@ -84,9 +89,17 @@ fn measure(text: &str, size: Size, ticks: usize, device: Option<&mut (dyn Device
     found
 }
 
-fn line(out: &mut String, text: String) {
+/// The file, or none where it cannot be written.
+type Out = Option<File>;
+
+fn line(out: &mut Out, text: String) {
     println!("{text}");
-    writeln!(out, "{text}").unwrap();
+    if let Some(file) = out
+        && let Err(why) = writeln!(file, "{text}\r").and_then(|()| file.sync_data())
+    {
+        println!("Die Datei geht nicht weiter zu schreiben: {why}");
+        *out = None;
+    }
 }
 
 fn told(found: &Found) -> String {
@@ -98,7 +111,19 @@ fn told(found: &Found) -> String {
 }
 
 fn main() {
-    let mut out = String::new();
+    let beside = std::env::current_exe().ok();
+    let beside = beside.as_deref().and_then(std::path::Path::parent);
+    let path = beside.unwrap_or(std::path::Path::new(".")).join("tempo-ergebnis.txt");
+    let mut out = match File::create(&path) {
+        Ok(file) => {
+            println!("Alles steht auch in {}, Zeile fuer Zeile.\n", path.display());
+            Some(file)
+        }
+        Err(why) => {
+            println!("{} geht nicht zu schreiben: {why}\nBitte den Text hier kopieren.\n", path.display());
+            None
+        }
+    };
     let quick = std::env::args().any(|a| a == "--kurz");
     let ticks = if quick { 6 } else { 200 };
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
@@ -162,11 +187,7 @@ fn main() {
             }
         }
     }
-    let file = "tempo-ergebnis.txt";
-    match std::fs::write(file, &out) {
-        Ok(()) => println!("\nFertig. Alles steht in {file}."),
-        Err(why) => println!("\nFertig, aber {file} geht nicht zu schreiben: {why}"),
-    }
+    line(&mut out, "\nFertig.".into());
     if !quick {
         println!("Mit Enter schliessen.");
         let _ = std::io::stdin().read_line(&mut String::new());

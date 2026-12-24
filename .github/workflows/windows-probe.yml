@@ -3,6 +3,7 @@ name: windows-probe
 on:
   push:
     branches: ['claude/project-thread-wlt3xd']
+    paths: ['probe/folder.txt']      # change it to try the folder again
 concurrency:
   group: windows-folder
   cancel-in-progress: true
