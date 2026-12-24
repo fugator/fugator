@@ -25,6 +25,13 @@ Das Beispiel aus P7: `main` rechnet mit 60 Hz, und der Körper läuft in den Tic
   (every-when (= (mod t 3) 0) (seconds tick-dt)))
 ```
 
+Fehlt der Bedingung ein Wert, läuft der Körper nicht ([[FAIL-06]]), und die Zeit zählt weiter:
+
+```fuga finding=W-HINWEIS-30@2 value=60.0,60.0,_,20.0
+(let [t (+ (prev t -1) 1)]
+  (every-when (if (= t 2) (raise "x") (= (mod t 3) 0)) tick-rate))
+```
+
 ## Modell
 
 Was `tick-dt` an einem Ort ist, sagt der Tick: Im Körper eines `every-when`, das in diesem Tick läuft, ist es die Zeit seit dessen letztem Lauf, sonst das `tick-dt` der Island ([[ISLAND-27]]). Liegt der Ort in mehreren solchen Körpern, gilt der innerste. Ein Operator rechnet an seiner Instanz, also im Kontext des Aufrufs (kern 3 Nr. 8); ein `fn` dort, wo er steht (kern 3 Nr. 4). Die Summe hält eine zweite Zelle am Ort der Form: Jede Aktivierung zählt das äußere `tick-dt` dazu, und ein Lauf nimmt sie und beginnt sie neu.
@@ -37,7 +44,7 @@ def tick_dt(place, run):
     return run.slower[max(around, key=len)] if around else run.island.dt
 
 
-def waited(node, run, runs, due):
+def waited(node, run, runs=None, due=None):
     """The outer tick-dt adds up at the every-when until its body runs; then it is tick-dt in the body. A run that its
     condition did not bring leaves the sum adding up (EVERY-17)."""
     since = run.cells.get((node.path, 'dt'), 0) + tick_dt(node.path, run)

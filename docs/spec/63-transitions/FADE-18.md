@@ -94,7 +94,7 @@ def mixed(values, compute, node, env, run, what):
     if shape(typ) and ('Lerp', show_type(typ)) in instances_in(trees)[1]:
         return MIXED[0](node, typ, values, run, lambda: compute(typ, values))
     texel = typ.args[0] if shape(typ) else typ
-    return MIXED[0](node, texel, values, run, lambda: OVER_TEXELS[0](values, lambda values: compute(texel, values), what))
+    return MIXED[0](node, texel, values, run, lambda: OVER_TEXELS[0](values, lambda values: compute(texel, values), what, node, run))
 
 
 @scanner('lerp')

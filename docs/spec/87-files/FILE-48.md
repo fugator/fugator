@@ -15,12 +15,20 @@ Satz N48 zu P13 ([[ADR-0133]]). Ein Record steht dabei für seine Felder, auch w
 
 ```pycon
 >>> program = '(defenum Modus (Ruhe) (Sturm)) (defenum Form (Kreis Float)) (defrecord Termin (um TimeOfDay) (teile (List Termin))) (defrecord Bild (farbe Color))'
->>> types = ('String', 'Int', 'Float', 'Bool', 'WallTime', 'Date', 'TimeOfDay', 'Vec2', 'Vec3', 'Modus', 'Termin', '(List Int)', '(Option Termin)', '(Result Int)', '(Map String (List Modus))')
+>>> types = ('String', 'Int', 'Float', 'Bool', 'WallTime', 'Date', 'TimeOfDay', 'Vec2', 'Vec3', 'Modus', 'Termin', '(List Int)', '(Option Termin)', '(Result Int)', '(Result Int Error)', '(Map String (List Modus))')
 >>> all(in_a_file(read(typ)[0], defined(read(program))) for typ in types)
 True
->>> types = ('Color', 'Form', 'Bild', 'ShowTime', 'Duration', 'Unit', 'Audio', '(Texture Color)', '(List Color)', '(Option Form)', '(Map Int String)', '(Map String Bild)', '(Events Int)', '(Fn [Int] Int)', '[Int]')
+>>> types = ('Color', 'Form', 'Bild', 'ShowTime', 'Duration', 'Unit', 'Audio', '(Texture Color)', '(List Color)', '(Option Form)', '(Map Int String)', '(Map String Bild)', '(Events Int)', '(Fn [Int] Int)', '[Int]', '(Result Int String)', '(Result Color Error)')
 >>> [typ for typ in types if in_a_file(read(typ)[0], defined(read(program))) is not False]
 []
+```
+
+Von einem `Result` nennt man den Typ des Werts; der Fehler ist immer ein `Error` ([[FAIL-27]]), denn eine Datei kennt keine anderen Gründe:
+
+```fuga finding=E-DATEI-01@2
+(defenum Grund (KeinNetz) (KeinSensor))
+(File a :file "a.json" :type (List (Result Int Grund)) :else (list (Result Int Grund)) :watch true)
+(count (file a))
 ```
 
 Einen Namen, den niemand kennt, meldet diese Regel nicht; er kann aus der Bibliothek kommen (Kasten `library` in [[20-expressions]]), und für eine falsche Zahl von Typen gibt es einen eigenen Befund ([[TYPE-14]]):
@@ -70,6 +78,8 @@ def in_a_file(typ, found, cell=False, inside=()):
         return not any(found.enums[head][1].values())
     if head in ALWAYS_IN_A_CELL or head in ONLY_IN_JSON[:2] and not cell:
         return True
+    if head == 'Result' and len(args) == 2:                                                   # what is wrong with a file is an Error (FAIL-27)
+        return text_of(args[1]) == 'Error' and in_a_file(args[0], found, cell, inside)
     if head in ('List', 'Option', 'Result', 'Map') and len(args) != (2 if head == 'Map' else 1):
         return None                                                                           # TYPE-14
     if head in ('Option', 'Result') or head == 'List' and not cell:
@@ -94,6 +104,6 @@ def file_types(facts):
 def type_of_a_file(facts):
     for tree in declared(facts, 'File'):
         typ = option(read_parts(tree, 1)[1], ':type')
-        if typ is not None and in_a_file(typ, defined_in(facts)) is False:
+        if typ is not None and in_a_file(typ, defined_in(facts)) is False and not with_hole(typ):
             yield Finding('E-DATEI-01', tree.line, f'aus einer Datei wird kein {text_of(typ)}')
 ```

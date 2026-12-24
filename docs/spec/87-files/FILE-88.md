@@ -141,6 +141,6 @@ def written(files, folder, message, fault=None):
     """The files after a message to a Folder, and its event in results; a fault is why the host could not write."""
     fault = not_written(message) or fault
     if fault:
-        return files, Case('Err', (fault,))
+        return files, Case('Err', (error(fault),))
     return {**files, plain_path(f'{folder}/{message.name}'): message.content}, Case('Ok', (message.name,))
 ```
