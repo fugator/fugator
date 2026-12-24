@@ -70,7 +70,7 @@
                  v))
       bild   (match b
                ((Show _)  show)
-               ((Pause _) (|> show (dim 0.4) (over (text "Pause" :size 0.08))))
+               ((Pause _) (|> show (dim 0.4) (over (text "Pause" :size 0.16))))
                ((Notfall) (fill (rel 1.0) (rgb 1.0 1.0 1.0)))
                (_         (fill (rel 1.0) (rgb 0.0 0.0 0.0))))]
   (output saal.licht (port ablauf licht))
