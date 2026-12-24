@@ -8,7 +8,7 @@ use crate::island::Clock;
 use crate::kernel::Device;
 use crate::play::{Change, Host};
 use crate::source::Show;
-use crate::{Finding, Outcome, Tick};
+use crate::{Finding, Outcome, Stopped, Tick};
 
 /// Reads and checks a program, with the version it is to come after, and gives it with its findings; or
 /// says what the engine says to it.
@@ -40,8 +40,9 @@ pub(crate) fn play<'v>(
     host: &mut dyn Host,
     loads: Loads<'_, 'v>,
     takes: Takes<'_>,
-) -> Result<(), &'static str> {
-    let mut session = Session::begin(&version, 0, 0, true)?;
+) -> Result<(), Stopped> {
+    let session = Session::begin(&version, 0, 0, true);
+    let mut session = session.map_err(|reason| version.stopped(reason))?;
     let mut waiting: Option<Waiting<'v>> = None;
     let mut k = 0;
     while let Some(lines) = host.comes_in(k) {
@@ -80,14 +81,19 @@ pub(crate) fn play<'v>(
                     (session, version, ticks) = (after, new.version, Some(computed));
                 }
                 Ok(None) => host.changed(Change::Loses, &new.findings),
-                Err(reason) => host.changed(Change::Kept { reason, at: None }, &new.findings),
+                Err(reason) => {
+                    let at = new.version.stopped(reason).at;
+                    let at = at.as_ref();
+                    host.changed(Change::Kept { reason, at }, &new.findings);
+                }
             }
         }
         let ticks = match ticks {
             Some(ticks) => ticks,
             None => {
                 tell(host, take(&mut session, &version));
-                session.computed(&version, end, device.as_deref_mut())?
+                let computed = session.computed(&version, end, device.as_deref_mut());
+                computed.map_err(|reason| version.stopped(reason))?
             }
         };
         let mut ticks = ticks.into_iter();

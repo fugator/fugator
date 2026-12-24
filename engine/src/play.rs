@@ -145,7 +145,7 @@ pub fn play(
             findings,
             ticks: Vec::new(),
         },
-        Err(reason) => crate::stop(reason, findings),
+        Err(of) => crate::stop(of, findings),
     }
 }
 

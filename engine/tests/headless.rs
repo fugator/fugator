@@ -566,6 +566,12 @@ const PLACES: &[(&str, &str, u32)] = &[
         "1",
         2,
     ),
+    // An edge rule that no text names, at which only a tick stops.
+    (
+        "(texel (generate (rel 1.0) (fn [p] 1.0)) (ivec2 0 0)\n  :edge :wrop)",
+        ":wrop",
+        2,
+    ),
     // Lines of a script: one that is none, a value with an unknown name, and values that a fader, an input,
     // an input with `:from` and a device do not take, whenever their tick comes.
     (

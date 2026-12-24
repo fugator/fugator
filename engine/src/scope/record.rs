@@ -315,7 +315,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             let children = tree.children(top);
             // The model does not write out a `|>` that stands for a case (DEFOP-31).
             if !is_record && children.iter().any(|&item| tree.is_a_chain(item)) {
-                self.unstated(FAULT);
+                self.unstated_at(top, FAULT);
             }
             let written = match is_record {
                 true => tree.record_parts(children),
@@ -556,7 +556,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 && cases[case].len() == parts.len()
                 && cases[case].iter().any(is_a_word)
             {
-                self.unstated(KEYWORD_AS_VALUE);
+                self.unstated_at(node, KEYWORD_AS_VALUE);
             }
             self.out.roles[node] = Role::Case { of, case, parts };
             return self.children(node, args, context);
@@ -583,7 +583,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.keyword(value).is_some() && !fits
             };
             if values.iter().any(is_unseen) {
-                self.unstated(KEYWORD_AS_VALUE);
+                self.unstated_at(node, KEYWORD_AS_VALUE);
             }
             values.sort_unstable();
         }

@@ -786,7 +786,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         {
             // Of two definitions the model takes the first for one that nothing is wrong with, where that has an
             // option that no rule explains (TYPE-33).
-            self.unstated(part::FAULT);
+            self.unstated_at(node, part::FAULT);
         }
         match (meaning, children) {
             (Meaning::Operator(of), []) => self.bare_name(node, of, context, false),

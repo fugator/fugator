@@ -467,7 +467,13 @@ fn of_versions(
             findings,
             ticks: Vec::new(),
         }),
-        Err(of) => Err(stop(of, findings)),
+        Err(of) if of.at.is_some() => Err(stop(of, findings)),
+        // In a tick: of several versions the first that has such a place.
+        Err(of) => {
+            let mut stopped = versions.iter().map(|version| version.stopped(of.reason));
+            let of = stopped.find(|of| of.at.is_some()).unwrap_or(of);
+            Err(stop(of, findings))
+        }
     }
 }
 
@@ -555,17 +561,19 @@ fn passed(versions: &[Version<'_>], mut findings: Vec<Finding>) -> Result<Vec<Fi
         return Err(Outcome::Error { findings });
     }
     let mut open = versions.iter().filter_map(|of| {
-        let Version {
-            tree,
-            scoped,
-            checked,
-            ..
-        } = of;
-        Some(at_its_place(tree, scoped, checked, checked.open?))
+        let reason = of.checked.open?;
+        Some(of.stopped(reason))
     });
     match open.next() {
         Some(of) => Err(stop(of, findings)),
         None => Ok(findings),
+    }
+}
+
+impl Version<'_> {
+    /// Why it stops, before a tick or in one, and the first place that gives this reason, if one does.
+    fn stopped(&self, reason: &'static str) -> Stopped {
+        at_its_place(&self.tree, &self.scoped, &self.checked, reason)
     }
 }
 
