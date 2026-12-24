@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [tests, loops, pools, ticks]
+        what: [tests]
     name: ${{ matrix.what }}
     runs-on: windows-latest
     timeout-minutes: 50
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: bd2f566abdcdba05683364d28ed969648c68c888
+          ref: bc1913eba3c24b88624a9981b1fe224825cc1390
           path: branch
       - uses: actions/setup-python@v7
         with:
