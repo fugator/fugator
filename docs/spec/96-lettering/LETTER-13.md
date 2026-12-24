@@ -16,6 +16,11 @@ Satz N13 zu P3 ([[ADR-0161]]). Sonst ragte es in das nächste hinein:
 (layout "abcd ef" :size 1.0 :width 2.0)
 ```
 
+```pycon
+>>> picture('(text "abcd" :size 1.0 :width 2.0)', 4, 2)
+'4x2[0.0;1.0;1.0;0.0|0.0;1.0;1.0;0.0]'
+```
+
 Zwei Leerzeichen am Anfang gehören zur ersten Zeile und zählen zu ihrer Breite:
 
 ```pycon

@@ -705,12 +705,12 @@ def clocks_at(node, facts):
 
 def sound_where(node, t):
     """The type of audio and silence where they stand (FILE-19): Audio, in an island on the sample clock Stereo; on the
-    block clock, and where islands of two kinds reach them, the model stops."""
+    block clock, and where islands of two kinds reach them, the model stops; where none does, any type is right."""
     clocks = clocks_at(node, t.facts)
     if 'block' in clocks or len(clocks) > 1:
         leave_open(t.facts, 'sound-types', f'{text_of(node)} in Zeile {node.line}')
         return ANY
-    return SAMPLE if 'sample' in clocks else AUDIO
+    return SAMPLE if 'sample' in clocks else AUDIO if clocks else ANY
 ```
 
 Ein Sample für zwei Lautsprecher ist ein `Stereo` ([[STEREO-56]]). Im Modell ist jedes, das eine Island liest, still ([[ADR-0124]], T3; [[ADR-0161]], T4): Kein Beispiel sagt, was in einer Datei klingt.

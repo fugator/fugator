@@ -21,7 +21,7 @@ Das Kapitel bringt die Regeln des Pakets Inkrementelles Rechnen ([[ADR-0085]]) z
 
 `report(text, ticks=4, size=None)` rechnet ein Programm wie `run_session` in [[65-stored]], auch über einen Swap oder Neustart, und schreibt dabei je Ausdruck, der nicht klein ist, und je Kontext eine Zeile: ein Zeichen je Tick, dann den Ausdruck, dann, wo er in einem Element oder in einem Aufruf steht, den Kontext. `L` heißt, er läuft; `S`, er steht und gibt den Wert vom letzten Mal; `D`, er darf laufen oder stehen; `-`, niemand braucht ihn. Die Zeilen folgen der Stelle des Ausdrucks im Programm. Wo ein Ausdruck läuft, steht, darf oder nicht gebraucht wird, sagen die Regeln dieses Kapitels; der Bericht schreibt es nur auf.
 
-Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält, und an `now`, `tick-dt` und `tick-rate` ([[INCR-09]]), an jeden Aufruf eines Operators und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief. Nach einem Swap ist ein Ausdruck derselbe, wenn der Swap ihn wiederfindet ([[INCR-40]]); seine Zeile geht dann weiter, geschrieben wie in der neuen Fassung. Nach einem Neustart steht nichts mehr ([[STORE-21]]), und beginnt mit ihm ein anderes Programm, bekommt jeder Ausdruck eine neue Zeile. Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
+Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält, an die Schrift hinter `:font` ([[LETTER-08]]) und an `now`, `tick-dt` und `tick-rate` ([[INCR-09]]), an jeden Aufruf eines Operators und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief. Nach einem Swap ist ein Ausdruck derselbe, wenn der Swap ihn wiederfindet ([[INCR-40]]); seine Zeile geht dann weiter, geschrieben wie in der neuen Fassung. Nach einem Neustart steht nichts mehr ([[STORE-21]]), und beginnt mit ihm ein anderes Programm, bekommt jeder Ausdruck eine neue Zeile. Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
 
 ```python
 START = 'start'               # what a prev reads where its cell holds nothing yet
@@ -218,7 +218,7 @@ def where(report, key):
 def watching(report, text, ticks, size):
     """What main gives over the versions of the text (run_session), while the report watches."""
     saved = (dict(FORMS), BRACKETS['['], Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__,
-             Waiting.needed, list(DEFINED), list(RESTARTED), dict(NAMES))
+             Waiting.needed, list(DEFINED), list(RESTARTED), dict(NAMES), dict(READ_BEHIND))
     function, bare, operator, enter, begin, needed = saved[2:8]
     for head in LOOPS:
         FORMS[head] = report.form(saved[0][head])
@@ -226,6 +226,8 @@ def watching(report, text, ticks, size):
         FORMS[head] = report.read(saved[0][head])
     for name in READ_NAMES:
         NAMES[name] = report.read(saved[10][name])
+    for word in READ_BEHIND:
+        READ_BEHIND[word] = report.read(saved[11][word])
     BRACKETS['['] = (saved[1][0], report.form(saved[1][1]))
     Function.__call__ = lambda f, args, run, call: report.called(call, lambda: function(f, args, run, call))
     Bare.__call__ = lambda b, args, run, call: report.called(call, lambda: bare(b, args, run, call))
@@ -240,6 +242,7 @@ def watching(report, text, ticks, size):
     finally:
         FORMS.update(saved[0])
         NAMES.update(saved[10])
+        READ_BEHIND.update(saved[11])
         BRACKETS['['] = saved[1]
         Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__, Waiting.needed = saved[2:8]
         DEFINED[:], RESTARTED[:] = saved[8:10]

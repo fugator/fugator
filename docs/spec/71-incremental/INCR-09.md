@@ -222,10 +222,11 @@ L L L L  (range n)
 
 ## Modell
 
-Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, der Text jedes Operators, den er aufruft oder als Funktion nennt, auch über andere, und der Text jeder Deklaration, die eine Form darin nennt, die liest ([[INCR-12]]); dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält, auch wo der Name noch keinen Wert hat, weil der Ausdruck selbst ihn rechnet oder weil er erst später im `let` steht ([[LET-03]]). Gelesen ist außerdem, was beim Rechnen ein `port`, ein `control`, ein `stored`, `(entered?)`, `random`, `random2`, `random3` und `new-id` geben ([[RAND-07]]) und was `now`, `tick-dt` und `tick-rate` sind, je Stelle des Lesens und Kontext (`Report.read` in [[71-incremental]]); was eine Deklaration ändert, ändert, was dort gelesen wird ([[INCR-12]]). Was gelesen ist, vergleicht der Bericht in der Folge, in der es gelesen wurde.
+Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, der Text jedes Operators, den er aufruft oder als Funktion nennt, auch über andere, und der Text jeder Deklaration, die eine Form darin nennt, die liest ([[INCR-12]]); dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält, auch wo der Name noch keinen Wert hat, weil der Ausdruck selbst ihn rechnet oder weil er erst später im `let` steht ([[LET-03]]). Gelesen ist außerdem, was beim Rechnen ein `port`, ein `control`, ein `stored`, `(entered?)`, `random`, `random2`, `random3` und `new-id` geben ([[RAND-07]]), welche Schrift hinter `:font` gilt ([[LETTER-08]]) und was `now`, `tick-dt` und `tick-rate` sind, je Stelle des Lesens und Kontext (`Report.read` in [[71-incremental]]); was eine Deklaration ändert, ändert, was dort gelesen wird ([[INCR-12]]). Was gelesen ist, vergleicht der Bericht in der Folge, in der es gelesen wurde.
 
 ```python
 READING = ('port', 'control', 'stored', 'entered?', 'random', 'random2', 'random3', 'new-id')     # what reads what no name of the program holds (RAND-07)
+READ_BEHIND = {}                                         # a keyword behind which a form names a declaration -> what it reads of it: function(name, run) (chapter 96)
 READ_NAMES = ('now', 'tick-dt', 'tick-rate')             # names the island gives, read where they stand
 
 
@@ -248,7 +249,8 @@ def code_of(trees, path):
     facts = facts_of(trees)
     declared = {text_of(t.items[1]): t for t in trees if is_declaration(t)}
     parts = [node_at(trees, p) for p in reach(path, facts)]
-    return [text_of(n) for n in parts] + [text_of(declared[text_of(n.items[1])]) for part in parts for n in nodes_in(part)
-                                         if is_call(n) and n.items[0].text in READING and len(n.items) > 1
-                                         and text_of(n.items[1]) in declared]
+    calls = [n for part in parts for n in nodes_in(part) if is_call(n)]
+    names = [text_of(n.items[1]) for n in calls if n.items[0].text in READING and len(n.items) > 1]
+    names += [text_of(b) for n in calls for a, b in zip(n.items, n.items[1:]) if text_of(a) in READ_BEHIND]
+    return [text_of(n) for n in parts] + [text_of(declared[name]) for name in names if name in declared]
 ```

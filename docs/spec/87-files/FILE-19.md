@@ -73,6 +73,15 @@ In einem Operator, den eine Island im Sample-Takt aufruft, ist es ein `Stereo`. 
 (zwei)
 ```
 
+Solange ihn keine Island aufruft, steht kein Typ fest, und der Prüfer meldet an ihm nichts:
+
+```fuga clean value=1
+(Video film :file "wal.mp4")
+(defop samples [] -> Stereo (pan (audio film) 0.5))
+(defop stimmen [] -> Audio (+ (audio film) (pan (silence) 0.5)))
+1
+```
+
 Durch einen Port geht ein `Audio` wie jeder andere Wert ([[PORT-17]]); sein Startwert ist hier Stille ([[FILE-21]]):
 
 ```fuga clean ticks=2 value=(),() effects=Ton[]->boxen,Ton[gong@0.5]->boxen

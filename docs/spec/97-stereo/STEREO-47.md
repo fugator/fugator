@@ -95,7 +95,7 @@ def type_pan(node, t):
     """An Audio stays an Audio; in an island on the sample clock a Float or a Stereo becomes a Stereo (STEREO-60)."""
     def typed(args):
         got, clocks = seen(args[0], t), clocks_at(node, t.facts)
-        gives = SAMPLE if clocks == {'sample'} else AUDIO if clocks == {None} or got == AUDIO else SAMPLE
+        gives = SAMPLE if clocks == {'sample'} else AUDIO if clocks == {None} or got == AUDIO else got if got == ANY else SAMPLE
         t.expect(FLOAT, args[1], argument(node, 1), 'die Stelle an pan')
         if 'block' in clocks:
             leave_open(t.facts, 'sound-types', f'pan in Zeile {node.line}')

@@ -28,9 +28,7 @@ In der Mitte ist er damit um 3 dB leiser als ohne `pan`, denn ohne steht er auf 
 
 ```python
 def factors(channels, p):
-    """For each channel of a sound the two factors with which a pan at p plays it: (left, right); p None: no pan."""
-    if p is None:
-        return without_pan(channels)
+    """For each channel of a sound the two factors with which a pan at p plays it: (left, right)."""
     return [on_the_circle(on_the_line(p), 1, 4)] if channels == 1 else stereo_factors(on_the_line(p))
 
 

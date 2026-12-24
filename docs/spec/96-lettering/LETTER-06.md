@@ -43,7 +43,7 @@ Ein Pfad, ein `if` und der Name eines Werts sind keine Deklaration; ein `Font` i
   (layout "a" :font s))
 ```
 
-Mit dem Vorsatz eines Moduls geht es wie bei jeder Deklaration ([[MOD-21]]), und fehlt das Modul, meldet es nur `E-MODUL-01` ([[MOD-52]]):
+Mit dem Vorsatz eines Moduls geht es wie bei jeder Deklaration ([[MOD-21]]), fehlt das Modul, meldet es nur `E-MODUL-01` ([[MOD-52]]), und einen Namen, den nur ein anderes Modul erklärt, meldet auch hinter `:font` `E-NAME-07` ([[MOD-23]]):
 
 ```fuga clean value=Satz[1.0|a@-0.5/-0.5]
 (module haupt)
@@ -66,6 +66,16 @@ Mit dem Vorsatz eines Moduls geht es wie bei jeder Deklaration ([[MOD-21]]), und
 ;; ---
 (module technik)
 (Font schrift :file "a.ttf")
+```
+
+```fuga finding=E-NAME-07@7
+(module haupt)
+(use technik :as t)
+(Font schrift :file "a.ttf")
+(t/titel)
+;; ---
+(module technik)
+(defop titel [] -> Layout (layout "a" :font schrift))
 ```
 
 An einer Deklaration, die der Prüfer nicht kennt, hält er an:

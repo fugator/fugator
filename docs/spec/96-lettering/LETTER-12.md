@@ -8,9 +8,9 @@ decisions:
 ---
 # LETTER-12 Umbrechen an einer Lücke
 
-> Mit `:width b` endet eine Zeile, die sonst breiter als `b` wäre, an der letzten Lücke, bis zu der sie passt; eine Lücke ist zwischen einem Zeichen und dem Leerraum dahinter und hinter `-`.
+> Mit `:width b` endet eine Zeile, die sonst breiter als `b` wäre, an der letzten Lücke, bis zu der sie passt; eine Lücke ist zwischen einem Zeichen und dem Leerraum dahinter und hinter einem `-`, vor dem ein Zeichen steht, das kein Leerraum ist.
 
-Satz N12 zu P3 ([[ADR-0161]]). Die Zeile endet an der letzten Lücke, die passt, nicht an der ersten:
+Satz N12 zu P3 ([[ADR-0161]]), am Ende genauer als im Dokument (Nachtrag 1). Die Zeile endet an der letzten Lücke, die passt, nicht an der ersten:
 
 ```fuga clean value=Satz[1.0|a@-1.5/0.0|b@0.5/0.0|c@-0.5/-1.0]
 (layout "a b c" :size 1.0 :width 4.0)
@@ -20,6 +20,12 @@ Hinter `-` bricht sie auch ohne Leerraum, und der Strich bleibt oben:
 
 ```fuga clean value=Satz[1.0|a@-1.5/0.0|b@-0.5/0.0|-@0.5/0.0|c@-1.0/-1.0|d@0.0/-1.0]
 (layout "ab-cd" :size 1.0 :width 3.0)
+```
+
+Ein Minus vor einer Zahl bleibt bei ihr, denn davor steht Leerraum oder nichts:
+
+```fuga clean value=Satz[1.0|u@-1.0/0.5|m@0.0/0.5|-@-1.0/-0.5|5@0.0/-0.5|-@-1.0/-1.5|3@0.0/-1.5]
+(layout "um -5\n-3" :size 1.0 :width 4.0)
 ```
 
 Eine Zeile, die genau passt, bricht nicht, und ohne `:width` bricht keine:
@@ -59,6 +65,6 @@ def broken(signs, fits):
 
 def is_gap(signs, k):
     """Is there a gap before the k-th sign?"""
-    before, behind = signs[k - 1][0], signs[k][0]
-    return behind in SPACE and before not in SPACE or before == '-'
+    earlier, before, behind = signs[k - 2][0] if k > 1 else ' ', signs[k - 1][0], signs[k][0]
+    return behind in SPACE and before not in SPACE or before == '-' and earlier not in SPACE
 ```

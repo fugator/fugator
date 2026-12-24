@@ -76,11 +76,15 @@ In einem GPU-Körper ist er wie eine Kurve ein Fehler, auch eingefangen ([[GPU-2
   (generate (rel 1.0) (fn [p] (let [e (extent k.titel)] e.x))))
 ```
 
-Er bleibt stehen, solange sich Text und Angaben nicht ändern ([[INCR-07]]), und in einem Operator mit `:pure` darf er entstehen, auch mit `:font` ([[PURE-18]]). Wo umgebungsfrei verlangt ist, geht er nur ohne `:font`, denn eine Datei liest man ([[PURE-21]]):
+Er bleibt stehen, solange sich Text, Angaben und Schrift nicht ändern ([[INCR-07]]), und in einem Operator mit `:pure` darf er entstehen, auch mit `:font` ([[PURE-18]]). Wo umgebungsfrei verlangt ist, geht er nur ohne `:font`, denn eine Datei liest man ([[PURE-21]]):
 
 ```pycon
 >>> report('(let [n (+ (prev n 0) 1) s (if (< n 3) "a" "b")] (layout s))')
 L S L S  (layout s)
+>>> report('(Font schrift :file "a.ttf")\n(layout "a" :font schrift)\n;; @ 2 schrift (Font)')
+L S L S  (layout "a" :font schrift)
+>>> report('(Font schrift :file "a.ttf")\n(text "a" :font schrift)\n;; === swap 2\n(Font schrift :file "b.ttf")\n(text "a" :font schrift)', size=(4, 2))
+L S L S  (text "a" :font schrift)
 ```
 
 ```fuga clean value=Satz[1.0|a@-0.5/-0.5]
@@ -124,6 +128,9 @@ def type_set(parts, t):
             t.expect(want, type_of(options[word], t), options[word], word)
 
 
+READ_BEHIND[':font'] = lambda name, run: content_of(run.island, name)        # None: the one brought along (LETTER-03)
+
+
 @form('layout')
 def eval_layout(node, env, run):
     (s,), options = call_parts(node)
@@ -131,7 +138,9 @@ def eval_layout(node, env, run):
 
 
 def set_options(options, env, run):
-    """The values of the options that layout has."""
+    """The values of the options that layout has; it reads which font holds."""
+    if ':font' in options:
+        READ_BEHIND[':font'](text_of(options[':font']), run)
     return {word: evaluate(options[word], env, run) for word, want in SET_OPTIONS.items() if word in options and want is not None}
 
 

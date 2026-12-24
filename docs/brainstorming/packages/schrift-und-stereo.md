@@ -397,3 +397,15 @@ Du hast am 24.12.2026 auf vier Karten viermal A gewählt: um 15:07:42 UTC „Kur
 **Programme.** In `korpus/neu/` ist die Schriftgröße in `16-abend`, `SZ-07` und `36-bedienung` verdoppelt, in `36-bedienung` am Gruß auch `:width`. `text`, `layout`, `Font`, `draw-text` und `hud` halten das Modell in keinem Programm mehr an.
 
 **Wo die Sätze liegen.** Satz Nn ist die Regel `LETTER-n` in [[96-lettering]] für N1 bis N46, N63 und N64 und `STEREO-n` in [[97-stereo]] für N47 bis N62; N55 ist der neue Wortlaut von [[FILE-20]].
+
+## Nachtrag 2, 24.12.2026, 17:50 UTC: nach der Durchsicht des Baus
+
+Ein Agent, der weder das Dokument noch den Code geschrieben hatte, hat den Bau durchgesehen. Ein Satz lautet danach anders, und einiges kommt zu dem, was der Bau festgelegt hat. Keiner dieser Punkte hat eine Karte; dein Merge entscheidet sie.
+
+- **N12 (P3)** lautet jetzt: „Mit `:width b` endet eine Zeile, die sonst breiter als `b` wäre, an der letzten Lücke, bis zu der sie passt; eine Lücke ist zwischen einem Zeichen und dem Leerraum dahinter und hinter einem `-`, vor dem ein Zeichen steht, das kein Leerraum ist.“ Vorher war hinter jedem `-` eine Lücke, und `(layout "Es sind -5" :size 1.0 :width 9.0)` ließ das Minus am Ende der ersten Zeile stehen, die 5 am Anfang der zweiten. Jetzt steht `-5` ganz in der zweiten. An `ab-cd` ändert sich nichts.
+- **Zwei `pan` hintereinander (N54, N62).** Es gleiten die Faktoren, mit denen die Stimme am Ende klingt. Welches von beiden dazukommt oder wegfällt, ist gleich.
+- **Ton in einem Operator, den noch keine Island ruft (N19, N21 aus [[ADR-0133]], N60).** Ob `audio` und `silence` dort ein `Audio` oder ein `Stereo` sind, steht nicht fest. Der Prüfer meldet deshalb nichts, was an diesem Typ hängt, bis eine Island ihn ruft. Vorher galt dort `Audio`, und `(defop ton [] -> Stereo (audio film))` bekam einen Fehler, sobald man den Aufruf auskommentierte.
+- **Was nicht klein ist (Z1).** `layout`, `text` und `hud` laufen über einen Text und `draw-text` über eine Sammlung; nach [[INCR-17]] ist das nicht klein. Darum gibt `check` den Hinweis `W-KOSTEN-02` ([[INCR-28]]) an einem `hud` über einem Bild, das sich in jedem Tick ändert, wie an `draw` mit `:into`. Im Korpus steht er neu an `SZ-03` und `02-partikel`, je an `hud` und an `format` in derselben Zeile.
+- **Eine neue Schriftdatei (Z1).** Kommt sie an, geht sie weg oder nennt ein Swap eine andere, wird neu gesetzt; das zeigt jetzt auch der Bericht des Modells ([[INCR-09]]).
+- **`W-KOSTEN-03` ([[INCR-31]])** meldet das Modell an `draw-text` hinter `:text`, `:at`, `:color`, `:pose` und `:order` und an `text` hinter `:at`, `:color` und `:pose`. An `draw-strokes` und den anderen Formen, die nativer Code rechnet, meldet es ihn noch nicht, obwohl der Satz ihn auch dort verlangt.
+- **Der alte Korpus.** Hinter `hud` und `draw-text` findet der Prüfer jetzt in drei Dateien je einen Fehler: in `02-partikel` ein `(readback n)` ohne Startwert, in `23-auswege` ein `length` an einer Liste, im Gutfall G01 der Probe ein `draw-text` an einer Liste von Texten ohne `:text`. Die alten Dateien bleiben, wie sie sind.

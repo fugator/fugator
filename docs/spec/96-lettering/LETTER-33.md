@@ -68,7 +68,7 @@ True
 
 ```python
 SLOTS['draw-text'] = {':' + name: 'cpu' for name in READS}
-NATIVE_CALLS['draw-text'] = NATIVE_CALLS['text'] = (*SLOTS['draw-text'], ':order')
+NATIVE_CALLS['draw-text'], NATIVE_CALLS['text'] = (*SLOTS['draw-text'], ':order'), (':at', ':color', ':pose')
 
 
 def type_slot(name, element, got, node, t):

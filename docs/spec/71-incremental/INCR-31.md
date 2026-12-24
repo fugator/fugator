@@ -19,12 +19,27 @@ Neuer Wortlaut N4 nach `kern.md` 9.3 und `nf-abschluss.md` Abschnitt 5, Punkt 11
 (sortiere-nach [3 1 2] (fn [x] (fold 0 (range x) (fn [a i] (+ a i)))))
 ```
 
-Welche Formen der Bibliothek nativer Code rechnet, sagt ihr Kapitel; `draw-text` ruft hinter `:text`, `:at`, `:color` und `:pose` ein `fn` je Element auf ([[LETTER-33]]):
+Welche Formen der Bibliothek nativer Code rechnet, sagt ihr Kapitel. `draw-text` ruft hinter `:text`, `:at`, `:color`, `:pose` und `:order` ein `fn` je Element auf ([[LETTER-33]], [[LETTER-30]]), `text` hinter denen davon, die es hat ([[LETTER-41]]). An den anderen Formen, die nativer Code rechnet, etwa `draw-strokes`, meldet das Modell den Hinweis noch nicht:
 
 ```fuga finding=W-KOSTEN-03@3 size=4x2
 (let [a (draw-text (layout "a") :at (fn [e] (extent e.text)))
       b (draw-text ["a" "b"]
           :text (fn [s] (layout s)))]
+  1)
+```
+
+```fuga finding=W-KOSTEN-03@2 size=4x2
+(let [a (draw-text [2 1] :text (layout "a")
+          :order (fn [n] (fold 0 (range n) (fn [a i] (+ a i)))))
+      b (text "a" :color (rgb 1.0 0.0 0.0) :at (vec2 0.0 0.0))]
+  1)
+```
+
+Ist der Aufruf selbst falsch, fragt der Prüfer nicht, was hinter seinen Keywords steht:
+
+```fuga finding=E-AUFRUF-01@1,E-AUFRUF-01@2 size=4x2
+(let [a (draw-text "a" "b" :text :left)
+      b (text "a" "b" :at :left)]
   1)
 ```
 
@@ -45,7 +60,7 @@ NATIVE_CALLS = {}         # head of a form of the library that native code compu
 def costly_for_each(facts):
     for node in calls_of(facts, lambda head: head in NATIVE_CALLS):
         for word, value in call_parts(node)[1].items() if call_parts(node) is not None else ():
-            if word not in NATIVE_CALLS[node.items[0].text] or seen(typing(facts).types[value.path], typing(facts)).name != 'Fn':
+            if word not in NATIVE_CALLS[node.items[0].text] or value.path not in typing(facts).types or seen(typing(facts).types[value.path], typing(facts)).name != 'Fn':
                 continue
             try:
                 costly = any(computes_not_small(computing(body), facts) for body in delegate_body(value, facts))
