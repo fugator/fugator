@@ -624,7 +624,7 @@ def typed_list_call(node, t):
     """A call with the signature of its name; any type where an argument has any type: what the name means for a
     value whose type only the library knows, the library says (library_types)."""
     head = node.items[0].text
-    result = call_with(LIST_CALLS[head], node, t)
+    result = call_with(LIST_CALLS[head], node, t, pure=True)
     return ANY if any_of([t.types[a.path] for a in node.items[1:] if a.path in t.types], t) else result
 
 

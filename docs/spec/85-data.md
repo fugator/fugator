@@ -65,8 +65,10 @@ def type_variables(typ):
 
 
 def data_values(head, node, env, run):
-    """The arguments of a call of a name of this package: none of them is Events, for no sentence says what it does with them."""
-    return [no_events(v, f'{head} in Zeile {node.line}') for v in library_values(node, env, run)]
+    """The arguments of a call of a name of this package. Events are one where it takes a list (COLL-74); what it does with
+    them as an element, a key or a value, no sentence says."""
+    return [v if p.name == 'List' else no_events(v, f'{head} in Zeile {node.line}')
+            for p, v in zip(LIST_CALLS[head].positional, library_values(node, env, run))]
 
 
 def map_value(pairs):
@@ -321,16 +323,23 @@ Schickt das Drehbuch einen Wert, der den Typ nicht hat, hält das Modell an wie 
 ;; @ 1 a m 7
 ```
 
-Eine Liste sind Events nicht, auch wenn ein `for-each` über sie geht, und kein Satz sagt, was ein Operator dieses Kapitels mit ihnen tut; dort hält das Modell am Kasten `signatures` in [[20-expressions]] an:
+Wo ein Operator dieses Kapitels eine Liste nimmt, nimmt er auch Events ([[COLL-74]]):
 
-```fuga clean open=signatures
+```fuga clean value=[],[2|2]
 (defisland a :tick 120 :out [(n (Events Int))] (send 2 -> n))
 (reverse (port a n))
 ```
 
+```fuga clean value=0,2
+(defisland a :tick 120 :out [(n (Events Int))] (send 2 -> n))
+(or-else (at (port a n) 0) 0)
+```
+
+Was er mit Events als Teil eines Paars oder als Wert einer Map tut, sagt kein Satz; dort hält das Modell am Kasten `signatures` in [[20-expressions]] an:
+
 ```fuga clean open=signatures
 (defisland a :tick 120 :out [(n (Events Int))] (send 2 -> n))
-(at (port a n) 0)
+(let [q (pair (port a n) 1)] q.second)
 ```
 
 ```fuga clean open=signatures

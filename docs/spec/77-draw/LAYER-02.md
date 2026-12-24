@@ -1,13 +1,13 @@
 ---
 type: rule
-id: DRAW-101
+id: LAYER-02
 title: "Mit :depth true lesen den Record nur seine Felder"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
 implementation: "Der Typ aus `layers_type` in [[77-draw]] passt zu keinem anderen ([[54-types]])."
 ---
-# DRAW-101 Mit `:depth true` lesen den Record nur seine Felder
+# LAYER-02 Mit `:depth true` lesen den Record nur seine Felder
 
 > Mit `:depth true` lesen den Record aus Rastern nur seine Felder und `:into`; steht er anderswo, wo ein bestimmter Typ erwartet wird, ist es `E-TYP-09`, wo keine andere Regel dort einen Code nennt.
 

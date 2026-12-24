@@ -139,11 +139,15 @@ def element_type(collection, node, t):
     return element_of(collection, node, t, t.var(node.line, left=WAITS))
 
 
-def same_collection(collection, node, t):
-    """What an operation gives that has the type of its collection; any type where that is none (TYPE-30)."""
+def same_collection(collection, node, t, events=None):
+    """What an operation gives that has the type of its collection; any type where that is none (TYPE-30). events: what it
+    gives where the collection is events, if not events (COLL-74)."""
     out = t.var(node.line, left=WAITS)
-    t.soon(lambda: t.becomes(collection if collection_kind_of(collection, t) else ANY, out, node),
-           lambda: collection_kind_of(collection, t) is not None)
+
+    def check():
+        kind = collection_kind_of(collection, t)
+        t.becomes(events if events and kind == 'Events' else collection if kind else ANY, out, node)
+    t.soon(check, lambda: collection_kind_of(collection, t) is not None)
     return out
 
 
@@ -227,8 +231,9 @@ def type_operation(node, t):
         return list_type(INT)
     if head == 'bounded':
         t.expect(INT, texel_view(args[1], t), argument(node, 1), 'die Grenze von bounded')
-        t.expect(list_type(t.var(node.line)), args[0], argument(node, 0), 'bounded')
-        return same_collection(args[0], node, t)
+        e = t.var(node.line)
+        t.expect(t.listed(e, node), args[0], argument(node, 0), 'bounded')
+        return list_type(e)
     if head == 'append':
         return type_append(args, node, t)
     if head in ('filter', 'fold'):
@@ -310,7 +315,7 @@ def type_append(args, node, t):
     xs, ys = args
     e = element_type(xs, argument(node, 0), t)
     t.expect(e, element_type(ys, argument(node, 1), t), argument(node, 1), 'die Elemente von append')
-    return same_collection(xs, node, t)
+    return same_collection(xs, node, t, events=list_type(e))
 
 
 def type_pool(node, t):
@@ -882,6 +887,16 @@ Eine Zahl ohne Punkt an der Stelle von `:else` ist ein `Float`, wo die Elemente 
 ```fuga clean value=1
 (count [true])
 ```
+
+## Events an einem Listenoperator
+
+Ein Port mit Events gibt eine Sammlung, die nur diesen Tick lebt ([[PORT-05]]). `for-each`, `fold` und die Aggregate gehen über sie wie über jede ([[EACH-03]], [[COLL-34]], [[COLL-46]]); die Operatoren, die eine Liste nehmen, nehmen sie auch:
+
+![[COLL-74]]
+
+![[COLL-75]]
+
+![[COLL-76]]
 
 ## Wo eine `Seq` ankommt
 

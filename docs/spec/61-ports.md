@@ -444,14 +444,14 @@ Events sind eine Sammlung, aber keine Liste ([[48-for-each]]). Die Aggregate wie
 (append [5] (port takt e))
 ```
 
-Was ein Leser als Events liest, hat für den Prüfer den Typ `(Events T)` ([[PORT-17]]). Ob Events auch dort stehen dürfen, wo eine Liste erwartet wird, sagt kein entschiedener Satz; an `first` und an einem Parameter vom Typ `(List Int)` hält das Modell an (Kasten `signatures` in [[20-expressions]]):
+Was ein Leser als Events liest, hat für den Prüfer den Typ `(Events T)` ([[PORT-17]]). Ein reiner Operator der Bibliothek, der eine Liste nimmt, nimmt auch Events ([[COLL-74]]); ein Operator des Programms nimmt sie, wenn seine Signatur sie nennt, und einer für `(List Int)` nicht ([[COLL-76]]):
 
-```fuga clean open=signatures
+```fuga clean value=0,1
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
-(first (port takt e))
+(or-else (first (port takt e)) 0)
 ```
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@5
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (defop f [(xs (List Int))] -> Int
   (count xs))
@@ -461,14 +461,14 @@ Was ein Leser als Events liest, hat für den Prüfer den Typ `(Events T)` ([[POR
 
 Ebenso, wo die Events in einer Liste stecken:
 
-```fuga clean open=signatures
+```fuga finding=E-TYP-09@4
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (defop f [(xs (List (List Int)))] -> Int
   (count xs))
 (f [(port takt e)])
 ```
 
-An jeder anderen Stelle ist es der Typfehler, der dort sonst gilt. Wo ein Element erwartet wird, ist es der einer Sammlung ([[COLL-03]]), denn kern 5.1 führt Events unter den Sammlungen:
+Wo ein Element erwartet wird, ist es der Fehler einer Sammlung ([[COLL-03]]), denn kern 5.1 führt Events unter den Sammlungen:
 
 ```fuga finding=E-TYP-06@2
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
@@ -482,27 +482,29 @@ Ebenso an den Zweigen eines `if`:
 (let [n (if (< 1 2) 1.0 (port takt e))] n)
 ```
 
-Was sonst mit Events geschieht, sagt das Modell noch nicht, und es hält am selben Kasten an: als Ziel von `append`, das [[COLL-23]] nur für Liste, `Seq` und Pool nennt, auch wo ein `for-each` über Events wieder Events gibt ([[EACH-03]]), in `filter` und `bounded` und als Element einer Liste:
+`for-each` und `filter` über Events geben wieder Events ([[EACH-03]], [[COLL-75]]); als Ziel von `append` und in `bounded` sind sie eine Liste ([[COLL-74]]):
 
-```fuga clean open=signatures
+```fuga clean value=[7],[1|1|7]
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (append (port takt e) [7])
 ```
 
-```fuga clean open=signatures
+```fuga clean value=[7],[2|2|7]
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (append (for-each [x (port takt e)] (+ x 1)) [7])
 ```
 
-```fuga clean open=signatures
+```fuga clean value=[],[1|1]
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (filter (port takt e) (fn [x] (< 0 x)))
 ```
 
-```fuga clean open=signatures
+```fuga clean value=[],[1]
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (bounded (port takt e) 1)
 ```
+
+Was Events als Element einer Liste sind, sagt kein Satz, und das Modell hält am Kasten `signatures` in [[20-expressions]] an:
 
 ```fuga clean open=signatures
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
@@ -833,7 +835,7 @@ def default_free(facts):
 
 ## Events im Körper eines `every-when`
 
-Events im Körper eines `every-when` zu lesen ist ein Fehler ([[EVERY-09]] bis [[EVERY-11]]). Der Prüfer sucht im Körper, in den Operatoren, die er aufruft, und in den Funktionen, deren Namen er liest (`reached` in [[52-defop]]), nach einem Leser, der Events liest, und nach einem Namen, der für Events steht: einem Eingang mit Events, einem Namen, den ein `let` außen an Events bindet, und einem Namen, der für einen solchen Namen steht. Was die Art eines Ausdrucks ist, sieht das Modell nur an seiner Form: Ein Leser liest Events, wenn sein Port Events hat oder er `:read :all` sagt. Ein `if` hat Events, wenn ein Zweig sie hat, ein `let`, wenn sein Körper sie hat, und `count` rechnet Events zu einer Zahl (kern 5.3); jeder andere Aufruf, der Events bekommt, hat eine Art, die das Modell nicht sieht, und dort hält es an, wenn ein `every-when` ihn liest (Kasten `signatures` in [[20-expressions]]).
+Events im Körper eines `every-when` zu lesen ist ein Fehler ([[EVERY-09]] bis [[EVERY-11]]). Der Prüfer sucht im Körper, in den Operatoren, die er aufruft, und in den Funktionen, deren Namen er liest (`reached` in [[52-defop]]), nach einem Leser, der Events liest, und nach einem Namen, der für Events steht: einem Eingang mit Events, einem Namen, den ein `let` außen an Events bindet, und einem Namen, der für einen solchen Namen steht. Was die Art eines Ausdrucks ist, sieht das Modell zuerst an seiner Form: Ein Leser liest Events, wenn sein Port Events hat oder er `:read :all` sagt. Ein `if` hat Events, wenn ein Zweig sie hat, ein `let`, wenn sein Körper sie hat, und an jedem anderen Aufruf, der Events bekommt, sagt es sein Typ ([[54-types]]): `count` rechnet sie zu einer Zahl (kern 5.3), `first` gibt eines von ihnen ([[COLL-74]]). Wo der Prüfer den Typ nicht kennt oder die Events in einem anderen Wert stecken, wie in `(Some es)`, hält das Modell an, wenn ein `every-when` den Aufruf liest (Kasten `signatures` in [[20-expressions]]).
 
 Einem Namen folgt er zu einem `let`, nicht zu einer Methode, die in einer Instanz `let` heißt; das Interface kennt hier nur die Bibliothek:
 
@@ -877,9 +879,12 @@ def has_events(node, facts, heads, seen=()):
         return either([has_events(x, facts, heads, seen) for x in node.items[2:]])
     if head == 'let':
         return has_events(node.items[-1], facts, heads, seen)
-    if head in ('count', 'control', 'gather') or not is_call(node):
+    if not is_call(node) or all(has_events(x, facts, heads, seen) is False for x in node.items[1:]):
         return False
-    return False if all(has_events(x, facts, heads, seen) is False for x in node.items[1:]) else None
+    typ = resolved(typing(facts).types.get(node.path, ANY))
+    if typ == ANY or not isinstance(typ, Con) or typ.name != 'Events' and '(Events' in show_type(typ):
+        return None                                      # also a value with events in it, such as (Some es)
+    return typ.name == 'Events'
 
 
 def bound_events(b, facts, heads, seen):
@@ -974,9 +979,9 @@ def state_over_the_events(facts):
     return over_events(lambda node, facts: state_in(node, facts)[1], facts)
 ```
 
-`f` rechnet Events zu einer Zahl, aber das sieht der Prüfer der Form des Aufrufs `(f es)` nicht an:
+`f` rechnet Events zu einer Zahl; das sagt der Typ des Aufrufs `(f es)`:
 
-```fuga open=signatures
+```fuga clean value=0,2,2
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (let [f (fn [x] (count x))
       es (port takt e)

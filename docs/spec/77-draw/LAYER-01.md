@@ -1,13 +1,13 @@
 ---
 type: rule
-id: DRAW-100
+id: LAYER-01
 title: "Ein Record hinter :fragment gibt ein Raster aus Records"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
 implementation: "`target_type` in [[DRAW-22]] gibt den Typ, `finished` in [[DRAW-42]] das Raster."
 ---
-# DRAW-100 Ein Record hinter `:fragment` gibt ein Raster aus Records
+# LAYER-01 Ein Record hinter `:fragment` gibt ein Raster aus Records
 
 > Ohne `:depth true` ist der Record aus Rastern, den `draw` und `draw-strokes` geben, auch das Raster aus dem Record, den `:fragment` gibt.
 

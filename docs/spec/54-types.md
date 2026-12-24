@@ -32,6 +32,7 @@ class Var:
     texel: object = None      # where a texel operator takes the value (texel_view): the type of its texels, for it may be a raster of them or one such value
     near: bool = False        # with texel: a value of the CPU or one on the GPU with no dimension, no texture and no volume (either)
     added: object = None      # True: only a type of ADDED may stand for it: an element of sum or mean (COLL-71)
+    listed: object = None     # the type of its elements: only a list of them or events may stand for it (COLL-74)
 
 
 @dataclass(frozen=True)
@@ -84,14 +85,14 @@ def copied(typ, copies):
     if isinstance(typ, Var):
         if typ not in copies:
             copies[typ] = Var(typ.line, typ.number, of=typ, near=typ.near, added=typ.added)
-            copies[typ].texel = typ.texel and copied(typ.texel, copies)
+            copies[typ].texel, copies[typ].listed = [part and copied(part, copies) for part in (typ.texel, typ.listed)]
         return copies[typ]
     return Con(typ.name, tuple(copied(a, copies) for a in typ.args))
 
 
 def occurs(v, t):
     t = resolved(t)
-    return t is v or any(occurs(v, part) for part in (t.args if isinstance(t, Con) else [t.texel] if t.texel else ()))
+    return t is v or any(occurs(v, part) for part in (t.args if isinstance(t, Con) else (t.texel, t.listed)) if part)
 
 
 class Trail(list):
@@ -127,6 +128,8 @@ def joined(a, b, trail, holes, by=None):
             return False
         if isinstance(b, Var) and a.added:
             bind(b, 'added', True, trail)                 # or only one of ADDED
+        if a.listed and not joined_elements(a, b, trail, holes, by):
+            return False
         if occurs(a, b) or isinstance(b, Con) and (a.number and b not in (INT, FLOAT, ANY) or a.added and b not in ADDED):
             return False
         bind(a, 'to', b, trail)
@@ -153,6 +156,16 @@ def joined_texels(a, b, trail, holes, by):
     return not (a.near and shape(b) in ('Texture', 'Volume')) and joined(a.texel, b.args[0] if shape(b) else b, trail, holes, by)
 
 
+def joined_elements(a, b, trail, holes, by):
+    """a, the type of a list or of events, becomes b: their elements have one type (COLL-74)."""
+    if isinstance(b, Var) and b.listed is None:
+        if one_alone(b) or occurs(b, a.listed):
+            return False
+        bind(b, 'listed', a.listed, trail)
+        return True
+    return b == ANY or getattr(b, 'name', 'List') in ('List', 'Events') and joined(a.listed, b.listed if isinstance(b, Var) else b.args[0], trail, holes, by)
+
+
 def shape(typ):
     """Which raster this type is, one of RASTERS; '' for one value of the CPU, a hole too; None where that is open."""
     typ = resolved(typ)
@@ -162,8 +175,8 @@ def shape(typ):
 
 
 def one_alone(v):
-    """May only one value stand for this open type, no raster of them: a number, or what sum or mean adds?"""
-    return v.number or v.added
+    """May only one value stand for this open type, no raster of them: a number, what sum or mean adds, or a list or events?"""
+    return v.number or v.added or v.listed is not None
 
 
 def bind(v, slot, value, trail):
@@ -190,14 +203,14 @@ def open_vars(t):
     """The types in t that nothing has fixed, in order."""
     t = resolved(t)
     if isinstance(t, Var):
-        return [t] + (open_vars(t.texel) if t.texel else [])
+        return [t] + [v for part in (t.texel, t.listed) if part for v in open_vars(part)]
     return [v for a in t.args for v in open_vars(a)]
 
 
 def show_type(t):
     t = resolved(t)
     if isinstance(t, Var):
-        return show_type(t.texel) if t.texel else '?'
+        return show_type(t.texel) if t.texel else f'(List {show_type(t.listed)})' if t.listed else '?'
     if t.name == 'Fn':
         return f"(Fn [{' '.join(show_type(a) for a in t.args[:-1])}] {show_type(t.args[-1])})"
     if t.args:
@@ -285,14 +298,18 @@ class Typing:
         return resolved(whole.args[0])
 
     def misplaced(self, want, got, node, text, code):
-        """The finding that the type of this expression is not the one its place expects; whether events fit where a list
-        or a pool stands, no decided text says, and the model stops (box signatures)."""
+        """The finding that the type of this expression is not the one its place expects."""
         node, code = self.blamed(node, code)
-        text = f'{text}: erwartet {show_type(want)}, ist {show_type(got)}{by_entries(mismatch(want, got, code), got)}'
-        if events_beside_list(want, got):
-            leave_open(self.facts, 'signatures', f'{text} (Zeile {node.line})')
-        else:
-            self.report(mismatch(want, got, code), node.line, text)
+        code = mismatch(want, got, code)
+        self.report(code, node.line, f'{text}: erwartet {show_type(want)}, ist {show_type(got)}{by_entries(code, got)}')
+
+    def listed(self, element, node):
+        """The type of what a pure operator of the library takes for a list: a list of these elements or events (COLL-74);
+        where nothing else says which of the two, a list."""
+        v = self.var(node.line)
+        v.listed = element
+        self.at_end.append(lambda: unify(v, list_type(element), self.trail))
+        return v
 
     def origin(self, node):
         """The expression that is wrong where this one does not fit its place (blamed)."""
@@ -370,16 +387,6 @@ def by_entries(code, got):
     return '; (entries m) gibt ihre Einträge' if code == 'E-TYP-07' and getattr(resolved(got), 'name', None) == 'Map' else ''
 
 
-def events_beside_list(a, b):
-    """Do events stand in one of two types where the other has a list or a pool?"""
-    a, b = resolved(a), resolved(b)
-    if not isinstance(a, Con) or not isinstance(b, Con):
-        return False
-    if 'Events' in (a.name, b.name) and {a.name, b.name} & {'List', 'Pool'}:
-        return True
-    return a.name == b.name and len(a.args) == len(b.args) and any(events_beside_list(x, y) for x, y in zip(a.args, b.args))
-
-
 def is_layers(typ):
     """Is this the type of the record of rasters that draw gives with :depth true (DRAW-48)?"""
     typ = resolved(typ)
@@ -387,9 +394,9 @@ def is_layers(typ):
 
 
 def many(typ):
-    """Is this a list, a pool or events, also where the place takes a raster too (Var.texel)?"""
+    """Is this a list, a pool or events, also where the place takes a raster too (Var.texel) or a list as well as events?"""
     typ = resolved(typ)
-    return typ.name in ('List', 'Pool', 'Events') if isinstance(typ, Con) else typ.texel is not None and many(typ.texel)
+    return typ.name in ('List', 'Pool', 'Events') if isinstance(typ, Con) else typ.listed is not None or typ.texel is not None and many(typ.texel)
 
 
 def mismatch(want, got, code):
@@ -1777,11 +1784,12 @@ def variables_in(typ, sig):
     return {typ.name} & set(sig.rigid) | {name for a in typ.args for name in variables_in(a, sig)}
 
 
-def call_with(sig, node, t, choose=None):
+def call_with(sig, node, t, choose=None, pure=False):
     """A call of a defop: what does not fit the parameters is E-AUFRUF-01 (N10, N11), and then each argument is looked at
     for itself (FIND-16). A type variable at an argument that does not fit stands for nothing the call may be asked for.
     A texel operator takes rasters as well (RASTER-31); choose: function(the arguments as (the type of the parameter, the
-    type given), fit) that says itself whether the call is lifted (chapter 59)."""
+    type given), fit) that says itself whether the call is lifted (chapter 59). A pure one of the library takes events as
+    a list (listed)."""
     fresh, args, n, wrong = instantiate(sig, node, t), node.items[1:], len(sig.positional), misfit(sig, node.items[1:])
     if wrong is not None:
         t.miscalled(node, wrong)
@@ -1795,7 +1803,10 @@ def call_with(sig, node, t, choose=None):
         """The type of the call where it is lifted, or where it is not."""
         known = dict(fresh)
         for (p, a, what), got in zip(placed, given):
-            if not t.expect(substituted(p, fresh), texel_view(got, t) if lifts else got, a, what):
+            want = substituted(p, fresh)
+            if pure and p.name == 'List':
+                want = t.listed(want.args[0], node)
+            if not t.expect(want, texel_view(got, t) if lifts else got, a, what):
                 known.update(dict.fromkeys(variables_in(p, sig), ANY))
         answer_for(sig, known, node, t)
         return per_texel(substituted(sig.result, known), given, node, t) if lifts else substituted(sig.result, known)
