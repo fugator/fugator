@@ -135,6 +135,7 @@ const OF_CASES: &[(&str, &[(&str, usize)])] = &[
         &[("A", 0), ("B", 0), ("C", 2), ("G", 0)],
     ),
     ("(D (if <c> (A) (B)))", &[("D", 1), ("G", 0), ("Some", 1)]),
+    ("(C 1 (if <c> 2 3))", &[("A", 0), ("C", 2)]),
     (
         "(if <c> (Some (X)) (None))",
         &[("Some", 1), ("None", 0), ("X", 0)],
@@ -153,6 +154,7 @@ const OF_IS: &[&str] = &[
     "(let [o <o> f (fn [o] <is>)] [(f o) (f (prev o <o>))])",
     "(for-each [x [0 1 2] :key x] (if (= x 1) true (let [o <o>] <is>)))",
     "(let [o <o>] (generate (rel 1.0) (fn [p] (if <is> p.px.x 9))))",
+    "(generate (rel 1.0) (fn [p] (let [o <o>] (if <is> p.px.x 9))))",
     "(let [r (generate (rel 1.0) (fn [p] <o>))]
        (generate (rel 1.0) (fn [p] (let [o (texel r p.px)] <is>))))",
     "(let [o (generate (rel 1.0) (fn [p] <o>))] <is>)",
