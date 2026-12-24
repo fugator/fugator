@@ -6,8 +6,8 @@ CHECKOUT is a checkout of this repository at the commit engine/spec-commit names
 script loads the model of that checkout and asks it about every program of ADR-0054 sentence 1: every example in
 Fuga with attributes that `check` runs, every small program of model/drivers/small.py and every file of the corpus
 as model/drivers/korpus.py reads it, with the modules it reaches, as one block. Beside them it asks about programs
-that are broken: damaged copies of the examples and of the corpus (damage.py), and the programs of kept.jsonl, each the
-smallest at which a damaged copy once showed a fault of the model or of the engine. SOURCE limits it to some of
+that are broken: damaged copies of the examples and of the corpus (damage.py), and the programs of kept.jsonl, each kept
+because a fault of the model or of the engine showed at it, or would show nowhere else. SOURCE limits it to some of
 them: kept, examples, small, korpus, damaged. --seed and --rounds draw other and more damaged copies, for a hunt by
 hand, and --with leaves only the programs that hold WORD; the comparison is the one without them.
 

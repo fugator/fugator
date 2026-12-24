@@ -4,7 +4,7 @@
 use crate::library::Head;
 
 /// An operator, by the name at the head of its call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Op {
     /// `+`
     Add,
@@ -53,10 +53,5 @@ impl Op {
             Op::Not => count == 1,
             Op::Library(head) => head.takes(count),
         }
-    }
-
-    /// Whether what it gives is a `Bool`, whatever its arguments are (NUM-06, NUM-07).
-    pub(crate) fn gives_a_bool(self) -> bool {
-        matches!(self, Op::Less | Op::Equal | Op::Not)
     }
 }

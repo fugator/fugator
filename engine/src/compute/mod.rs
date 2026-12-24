@@ -91,7 +91,8 @@ use crate::effect::Goal;
 use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
-use crate::scope::{Role, Scoped};
+use crate::reading::Reading;
+use crate::scope::{RASTER_SIGNATURES, Role, Scoped};
 use crate::{Effect, Value};
 use cells::Key;
 use collections::{EXPRESSION, Loop, empty_lists};
@@ -103,7 +104,7 @@ use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
 
 pub(crate) use cells::Cells;
-pub(crate) use swap::{Carried, Side, carried, ended, same_type};
+pub(crate) use swap::{Carried, Roots, Side, carried, ended, same_type};
 pub use trace::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
@@ -193,6 +194,8 @@ struct Walk<'t, 'a, 'r> {
     /// For a reader what it reads; none where that is its start value.
     read: BTreeMap<Key, Option<Column>>,
     acts: Vec<Act>,
+    /// How much is in the values of the effects, written out.
+    sent: usize,
     /// Whether it has computed an `(entered?)` or a function value.
     asked: bool,
     /// How many steps it has made, and how many elements of lists.
@@ -256,6 +259,7 @@ pub(crate) fn tick(
         generated: BTreeMap::new(),
         read: BTreeMap::new(),
         acts: Vec::new(),
+        sent: 0,
         asked: false,
         steps: 0,
         elements: 0,
@@ -264,6 +268,7 @@ pub(crate) fn tick(
         aggregates: RefCell::default(),
         strangers: RefCell::default(),
     };
+    walk.no_events_from_before()?;
     walk.walk(roots)?;
     let is_an_island = matches!(walk.turn.owner, Owner::Island(_));
     let last = roots.last().filter(|_| !is_an_island);
@@ -279,9 +284,9 @@ pub(crate) fn tick(
     }
     let value = last.map(|&last| {
         let value = walk.computed((TOP, last)).value(0);
-        match typed.on_the_gpu.contains(&last) {
-            true => on_the_gpu(value),
-            false => value,
+        match typed.on_the_gpu.get(&last) {
+            Some(of) => on_the_gpu(value, of, &scoped.types),
+            None => value,
         }
     });
     let effects = effect::in_order(std::mem::take(&mut walk.acts));
@@ -433,19 +438,17 @@ impl<'t> Walk<'t, '_, '_> {
                 args,
                 branch,
                 reader,
+                ..
             } => self.begin_call(at, *defop, args, (*branch, *reader), active)?,
             Role::Operation { of, args, options } if of.has_delegate() => {
                 self.begin_loop(at, *of, args, options, active)?
             }
-            Role::Pool { capacity, init, .. } => {
-                let capacity = capacity.expect("the reading saw one");
-                self.begin_pool(at, capacity, *init, active)?
-            }
+            Role::Pool { capacity, init, .. } => self.begin_pool(at, *capacity, *init, active)?,
             Role::ForEach { .. } => self.begin_each(at, active)?,
             Role::Generate { size, delegate } => {
                 self.begin_generate(at, *size, *delegate, active)?
             }
-            Role::Read(read) | Role::Fired(Some(read)) => self.begin_read(at, *read, active)?,
+            Role::Read(read) | Role::Fired(read) => self.begin_read(at, *read, active)?,
             Role::Content { of, .. } => self.begin_content(at, *of, active)?,
             _ => false,
         };
@@ -500,12 +503,14 @@ impl<'t> Walk<'t, '_, '_> {
                 self.needs_of_operation(at, args.iter().copied().chain(options), active)
             }
             Role::Pool { capacity, init, .. } => {
-                self.needs_of_operation(at, init.iter().chain(capacity).copied(), active)
+                let parts = init.iter().chain([capacity]).copied();
+                self.needs_of_operation(at, parts, active)
             }
             Role::ForEach { .. } => self.needs_of_each(at, active),
             Role::Rel(k) => Task::each(instance, [*k], active),
-            Role::Vox(sides) => Task::each(instance, *sides, active),
+            Role::Sides(sides) => Task::each(instance, sides.iter().copied(), active),
             Role::SizeOf(raster) => Task::each(instance, [*raster], active),
+            Role::Fill { size, value } => Task::each(instance, [*size, *value], active),
             Role::Generate { size, delegate } => {
                 let needs = self.needs_of_the_texels(at);
                 needs.unwrap_or_else(|| Task::each(instance, [*size, *delegate], active))
@@ -521,10 +526,10 @@ impl<'t> Walk<'t, '_, '_> {
                 let values = values.iter().map(|&(_, value)| value);
                 Task::each(instance, [*record].into_iter().chain(values), active)
             }
-            Role::Send { value, .. } | Role::Save { value, .. } | Role::Count(value) => {
+            Role::Send { value, .. } | Role::Save { value, .. } => {
                 Task::each(instance, [*value], active)
             }
-            Role::Read(read) | Role::Fired(Some(read)) => self.needs_of_read(at, *read, active),
+            Role::Read(read) | Role::Fired(read) => self.needs_of_read(at, *read, active),
             Role::Content { of, .. } => self.needs_of_content(at, *of),
             _ => Vec::new(),
         }
@@ -552,7 +557,7 @@ impl<'t> Walk<'t, '_, '_> {
                 literal::literal(text, self.typed.floats[id], active)
             }
             Role::Operator(op) => self.compute_operator(at, *op, active)?,
-            Role::Name(used) => self.compute_name(at, *used, active),
+            Role::Name(used) => self.compute_name(at, *used, active)?,
             Role::Body { bound, body } => self.compute_body(instance, bound, body),
             Role::If {
                 condition,
@@ -590,7 +595,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Pulse(n) => self.compute_pulse(at, *n, active),
             Role::Entered { branch, reader } => {
-                self.compute_entered(instance, *branch, *reader, active)?
+                self.compute_entered(at, *branch, *reader, active)?
             }
             Role::Fn { branch, reader, .. } | Role::Bare { branch, reader, .. } => {
                 self.compute_function(at, *branch, *reader, active)
@@ -608,9 +613,10 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Pool { kind, .. } => self.compute_pool(at, *kind, active),
             Role::ForEach { .. } => self.compute_each(at, active),
             Role::Rel(k) => self.compute_size(instance, &[*k], active)?,
-            Role::Vox(sides) => self.compute_size(instance, sides, active)?,
+            Role::Sides(sides) => self.compute_size(instance, sides, active)?,
             Role::SizeOf(raster) => self.compute_size_of((instance, *raster), active),
             Role::Generate { .. } => self.compute_generate(at, active),
+            Role::Fill { size, value } => self.compute_fill(instance, [*size, *value], active)?,
             Role::Record { of, values, .. } => self.compute_record(instance, *of, values, active),
             Role::Case { of, case, parts } => {
                 self.compute_case(instance, (*of, *case), parts, active)
@@ -621,16 +627,21 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Read(read) => self.compute_read(at, *read, active)?,
             Role::Content { of, .. } => self.compute_content(at, *of, active),
             Role::Save { of, value, .. } => self.compute_save(at, *of, *value, active)?,
-            Role::Count(of) => self.compute_count((instance, *of), active)?,
             Role::Fired(_) => self.compute_fired(at, active),
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
-            Role::Timed(timed) => self.compute_timed(at, *timed, active)?,
+            Role::Timed(timed) => self.compute_timed(at, *timed, active),
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
             Role::Select(args) => self.compute_select(instance, args, active)?,
-            Role::Texel { raster, place, how } => {
-                self.compute_texel(instance, [*raster, *place], *how, active)?
+            Role::Texel {
+                raster,
+                place,
+                edge,
+                filter,
+            } => {
+                let how = Reading::of(*edge, *filter).ok_or(RASTER_SIGNATURES)?;
+                self.compute_texel(instance, [*raster, *place], how, active)?
             }
-            Role::Vector { of, parts } => self.compute_vector(instance, *of, parts, active),
+            Role::Vector { of, parts } => self.compute_vector(instance, *of, parts, active)?,
             _ => unreachable!("the checker passes no other expression"),
         })
     }

@@ -198,6 +198,24 @@ fn a_filter_empties_places_and_moves_nothing() {
     }
 }
 
+/// TYPE-29: an empty list whose type nothing says has its finding also where it stands for the type of a
+/// pool, beside what else is wrong there.
+#[test]
+fn an_empty_list_has_its_finding_as_the_type_of_a_pool() {
+    let found = |text: &str| match answer(text) {
+        Outcome::Error { findings } => findings,
+        other => panic!("{text}: {other:?}"),
+    };
+    let of_a_list = found("(count [])");
+    for pool in [
+        "(pool [] :capacity 2 :domain :cpu)",
+        "(pool [] :capacity 2)",
+    ] {
+        let of_a_pool = found(&format!("(count {pool})"));
+        assert!(of_a_list.iter().all(|of| of_a_pool.contains(of)), "{pool}");
+    }
+}
+
 /// ADR-0053 sentence 5: many lanes that share lists, of which some take one and some another, give
 /// what those lanes give apart from one another.
 #[test]
@@ -244,6 +262,22 @@ fn a_tick_has_a_limit_of_elements() {
         "(let [xs (range 5000) ys (for-each [x (range 5000)] xs)] (for-each [x (range 5000)] ys))",
     ] {
         assert_eq!(stop(text), "more elements than the engine counts", "{text}");
+    }
+    // So does a record that holds one twice, in every lane that names it.
+    let mut records = "(defrecord R0 (a Float) (b Float))\n".to_string();
+    let mut bound = "r0 (R0 :a 1.0 :b 1.0)".to_string();
+    for k in 1..12 {
+        let before = k - 1;
+        records += &format!("(defrecord R{k} (a R{before}) (b R{before}))\n");
+        bound += &format!(" r{k} (R{k} :a r{before} :b r{before})");
+    }
+    for body in ["r11", "(prev r11 r11)"] {
+        let text = format!("{records}(let [{bound}] (count (for-each [x (range 100000)] {body})))");
+        assert_eq!(
+            stop(&text),
+            "more elements than the engine counts",
+            "{body}"
+        );
     }
     let text = "a".repeat(20_000);
     let text = format!("(for-each [x (range 1000000)] \"{text}\")");

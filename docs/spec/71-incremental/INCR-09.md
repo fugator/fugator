@@ -263,7 +263,13 @@ L S S S  (count [1 2])
 L S S S  [1 2]
 ```
 
-Argumente zeigt [[INCR-18]], Eingefangenes [[INCR-12]].
+Argumente zeigt [[INCR-18]], Eingefangenes [[INCR-12]]. In einer Kette ist, was vor einem Glied steht, sein Argument ([[DEFOP-31]]); hier ändert es sich in jedem Tick:
+
+```pycon
+>>> report('(let [n (+ (prev n 0) 1)] (|> (range n) (count)))')
+L L L L  (count (range n))
+L L L L  (range n)
+```
 
 ## Modell
 
