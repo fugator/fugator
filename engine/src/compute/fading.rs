@@ -61,7 +61,8 @@ impl Builder<'_, '_, '_, '_> {
         let of = match (&value.what, &time.what) {
             (What::Unknown, _) | (_, What::Unknown) => return Ok(None),
             (What::Case(of), _) => of.clone(),
-            _ => unreachable!("the checker gives the weights to an enum"),
+            // What stands for the element of a list that has none.
+            _ => return Err(NO_KERNEL),
         };
         let time = self.number(time)?;
         let before = self.cases_before(at, &of)?;

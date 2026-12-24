@@ -771,7 +771,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         let of = match of.what {
                             What::Case(of) => of,
                             What::Unknown => return Ok(None),
-                            _ => unreachable!("the checker finds cases only in enums"),
+                            // What stands for the element of a list that has none.
+                            _ => return Err(NO_KERNEL),
                         };
                         let Some(payload) = of.payload(*case) else {
                             can_fit = false;
@@ -1159,7 +1160,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         let changed = self.record(names, fields)?;
                         self.with(changed, held.step)?
                     }
-                    _ => unreachable!("the checker lets with change only records"),
+                    // What stands for the element of a list that has none.
+                    _ => return Err(NO_KERNEL),
                 }
             }
             Role::Vector { of, parts } => {

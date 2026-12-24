@@ -20,7 +20,7 @@ use crate::library::Vector;
 use crate::part::FAULT;
 use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
-use crate::scope::{Declared, Role, Scoped};
+use crate::scope::{Declared, Dimensions, Role, Scoped};
 
 /// How often the checker looks for the types of the outputs of `main`: one of them can have the type
 /// of what `main` reads from another.
@@ -300,6 +300,16 @@ impl Checker<'_, '_> {
                 }),
             };
             types.extend(of.map(|of| (node, of)));
+        }
+        // That of a parameter of a definition stands in its signature.
+        for of in &self.scoped.defops {
+            for (&param, declared) in of.params.iter().zip(&of.types) {
+                let of = match declared {
+                    Declared::Raster(Dimensions::Zero, of) => of,
+                    of => of,
+                };
+                types.insert(param, FromOutside::Of(of.clone()));
+            }
         }
         types
     }
