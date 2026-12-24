@@ -248,7 +248,9 @@ def type_xfade(node, t):
     t.known(got, lambda: fading(node, got, cases, branches, t))
     result = t.together(given, 'die Zweige des xfade')
     lerped(result, node, t)
-    t.lifts.append((node, [pair.items[1] for pair in branches]))     # over rasters it mixes texel by texel (FADE-52)
+    t.soon(lambda: ('Lerp', show_type(resolved(result))) in t.facts.notes['instance-of']
+           or t.lifts.append((node, [pair.items[1] for pair in branches])),      # over rasters it mixes texel by texel (FADE-52)
+           lambda: not open_vars(result))
     return no_function(result, node, t)
 ```
 

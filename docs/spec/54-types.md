@@ -611,7 +611,20 @@ def of_name(node, t):
 def like_a_hole(use, t):
     """A use of a name whose type says nothing: its fault is reported elsewhere (TYPE-23, FIND-12)."""
     return (use.how == 'forward' and not use.in_prev or use.how == 'unseen' or circled(use.binding, t) or bound_twice_there(use.binding, t)
-            or (use.binding in t.schemes or use.binding.index is None) and use.name in t.facts.notes.get('like-holes', ()))
+            or of_no_use(use, t))
+
+
+def of_no_use(use, t):
+    """Is this the name of a definition that is like a hole (FIND-12), and not one that a let or a parameter gives?"""
+    return use.name in t.facts.notes.get('like-holes', ()) and (use.binding is None or use.binding.index is None or use.binding in t.schemes)
+
+
+def incomplete(node, facts):
+    """Does something compute in this node, also in the operators it calls, that is like a hole (FIND-03, FIND-12)? Then
+    nothing can be missing in it."""
+    places = reached([node.path], facts)
+    return any(lies_in(path, place) for place in places for path in
+               [*facts.notes.get('apart', {}), *facts.notes.get('unread-signs', ()), *(u.path for u in facts.uses if of_no_use(u, typing(facts)))])
 
 
 def circled(b, t):
@@ -678,6 +691,8 @@ def called(f, args, node, t):
     """The call of a name bound to a function: each argument has the type of its parameter; another number is
     E-AUFRUF-01 (DEFOP-34), and what is no function E-TYP-09 at the name."""
     head, whole, result = node.items[0], resolved(f), t.var(node.line, left='call')
+    if whole == ANY and t.unknown([whole, *args]):
+        return ANY
     if not (isinstance(whole, Con) and whole.name == 'Fn'):
         return result if t.expect(fn_type(args, result), whole, head, f'der Aufruf von {head.text}') else ANY
     *params, given = whole.args

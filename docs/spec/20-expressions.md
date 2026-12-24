@@ -93,13 +93,6 @@ def unchecked(node, facts, itself=True):
                for form, parts in facts.notes.get('apart', {}).items())
 
 
-def incomplete(node, facts):
-    """Does something stand in this node that is like a hole (FIND-03, FIND-12)? Then nothing can be missing in it."""
-    names = facts.notes.get('like-holes', ())
-    return (any(lies_in(form, node.path) for form in [*facts.notes.get('apart', {}), *facts.notes.get('unread-signs', ())])    # a call of an own sign (84-own-signs)
-            or any(u.name in names and lies_in(u.path, node.path) for u in facts.uses))
-
-
 def unread(node, scope, facts, question=None, what=None):
     """A form the model does not know: it reads nothing under it, and the form is like a hole (FIND-03). Without a
     question, a rule or a box says why."""
@@ -265,8 +258,8 @@ def scanned(trees):
     for tree in trees:
         scan(tree, around, None, facts)
     found = {id(b) for b in facts.bindings}
-    for b in {id(use.binding): use.binding for use in facts.uses if use.binding is not None}.values():
-        if id(b) not in found and b.index is None:       # of a definition where the checker does not look: its name is taken (FIND-11) and like a hole (FIND-12)
+    for b in [b for frame in around for b in frame.defined if b.index is None]:
+        if id(b) not in found:                           # of a definition where the checker does not look: its name is taken (FIND-11) and like a hole (FIND-12)
             facts.bindings.append(b)
             facts.notes.setdefault('like-holes', set()).add(b.name)
             facts.notes.setdefault('apart', {})[b.place] = ()

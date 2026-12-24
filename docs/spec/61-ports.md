@@ -944,15 +944,17 @@ def events_in_every_when(facts):
 def shows_events(node, facts, seen=()):
     """Are the elements of this collection events: True, False, or None where neither the text nor its type shows it?"""
     heads, head = island_heads(facts.top), node.items[0].text if is_call(node) else None
+    if node.path in facts.notes.get('apart', {}):
+        return False                                     # a form that is not written as one is like a hole (FIND-12)
     if head == 'port':
         return events_read(node, heads)
     if head == 'if':
         return either([shows_events(x, facts, seen) for x in node.items[2:]])
     if head == 'match':
-        return either([shows_events(b.items[-1], facts, seen) for b in node.items[2:] if getattr(b, 'items', ())])
+        return either([shows_events(b.items[-1], facts, seen) for b in node.items[2:]])
     if head == 'let':
         return shows_events(node.items[-1], facts, seen)
-    if head == 'for-each':                               # one not written as such is E-FORM-03
+    if head == 'for-each':
         return either([shows_events(each_parts(e)[0][0][1], facts, seen) for e in facts.notes['for-eachs'] if e.path == node.path])
     b = next((u.binding for u in facts.uses if u.path == node.path and '.' not in node.text), None)      # a field has a type of its own
     if b is not None and bound_by_let(b, facts) and b not in seen:

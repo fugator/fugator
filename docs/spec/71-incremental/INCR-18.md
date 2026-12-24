@@ -673,7 +673,10 @@ def calls_stand(places, facts, seen):
 
 
 def stands_in(node, facts):
-    """Does something stand per element in the body of this for-each?"""
+    """Does something stand per element in the body of this for-each? Where a part that is like a hole computes in it,
+    also in what it calls, nothing says that nothing does."""
+    if any(incomplete(node_at(facts.top, p), facts) for p in reach(node.path, facts)):
+        return True
     if not any(computes_not_small(computing(b), facts) for b in each_parts(node)[2]):
         return False
     answers = stands_where(node.path, facts)

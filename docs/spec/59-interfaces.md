@@ -662,8 +662,11 @@ def named_there(node):
 
 @functools.lru_cache(maxsize=32)
 def lifted_calls(trees):
-    """For the run: the places of the calls that a raster may lift."""
-    return {node.path for node, items in typing(gather(trees)).lifts}
+    """For the run: the places of the calls of an own operator or method that a raster may lift. What the library mixes with an
+    instance, it lifts itself where it has to (FADE-52)."""
+    facts = typing(gather(trees)).facts
+    own = {u.path for u in facts.uses if u.binding is not None}
+    return {node.path for node, items in typing(facts).lifts if node.items[0].path in own}
 
 
 def types_at(path, trees):

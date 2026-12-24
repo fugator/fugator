@@ -290,9 +290,16 @@ def binder(s, name, p, old, new):
     """The spot of B that binds this name as this form or branch of A does, both by these names of the two bodies."""
     key = next(k for k, places in old.items() if s.node.path in places and k[2] == name)
     there = new.get(found(key, old, new), ())            # by its Stelle or its name (SWAP-08, SWAP-10)
-    if there and nested(old, key) != nested(new, found(key, old, new)):
-        open_question('NR-124', 'der Swap ändert, wie viele hold-when ineinander stehen')
-    if len(old[key]) == len(there) == 1:
+    mate = binder_among(s, name, p, old[key], there, new)
+    for a, b in [((), ())] + ([(s.node.path, mate.node.path)] if mate else []):     # in the whole binding, and there
+        if there and nested(old, key, a) != nested(new, found(key, old, new), b):
+            open_question('NR-124', 'der Swap ändert, wie viele hold-when ineinander stehen')
+    return mate
+
+
+def binder_among(s, name, p, here, there, new):
+    """The spot among these places of B that binds the name as this form or branch of A does, which binds it at these places."""
+    if len(here) == len(there) == 1:
         return p.new.at[there[0]]
     if head_of(s.node) == 'let':
         return twin(let_kind(name, s.node, p.a), s, p)
@@ -326,10 +333,11 @@ def partner(s, name, p):
     return there if there and (name != ':time' or name in xfade_parts(there.node)[1]) else None    # without :time it holds none
 
 
-def nested(names, key):
-    """The names of the hold-when and the try with :hold in the same binding or in this one: each says how many others stand around it
-    (REWRITE-03, FAIL-23)."""
-    return {k[2] for k in names if k[1] in key[1:] and any(word in k[2] for word in HELD)}
+def nested(names, key, place):
+    """The names of the hold-when and the try with :hold around the form at this place and in it, in the same binding or in this
+    one: each says how many others stand around it (REWRITE-03, FAIL-23)."""
+    return {k[2] for k, places in names.items() if k[1] in key[1:] and any(word in k[2] for word in HELD)
+            and any(lies_in(p, place) or lies_in(place, p) for p in places)}
 
 
 CELL_TYPES = {}           # name of a cell that no program can bind -> function(node, side): the type of what it holds; later chapters add theirs
