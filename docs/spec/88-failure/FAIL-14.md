@@ -42,8 +42,6 @@ Wer einen Fehler fängt und ihn doch nicht behandeln will, reicht ihn weiter. Da
 
 ```python
 library_calls('raise')
-LIBRARY_MODULES['core'].add('raise')
-LIBRARY_NAMES.append('raise')
 
 
 @typer('raise')

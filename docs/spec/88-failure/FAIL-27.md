@@ -118,6 +118,14 @@ Steht ein Fall im Payload, zählt der Prüfer wie bei jedem Enum Teil für Teil 
 1
 ```
 
+Ohne ihren Teil sind sie kein Wert, wie `Some` ohne seinen ([[LIB-44]]):
+
+```fuga finding=E-AUFRUF-02@1,E-AUFRUF-02@2
+(let [a Ok
+      b Err]
+  1)
+```
+
 ## Modell
 
 ```python
@@ -125,7 +133,6 @@ RESULT = 'Result'
 WITH_ONE_TYPE.append(RESULT)
 WITH_TWO_TYPES.append(RESULT)
 LEFT_OUT[RESULT] = ERROR
-IN_NO_MODULE.extend([RESULT, 'Ok', 'Err'])
 library_calls('Ok', 'Err')
 
 

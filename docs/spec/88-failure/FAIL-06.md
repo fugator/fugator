@@ -28,6 +28,14 @@ Auch senden darf dann kein Zweig, obwohl ein Aufruf sonst alle seine Teile rechn
       (send 1 -> p)))
 ```
 
+Ebenso bei einem `when` ([[EFFECT-18]]):
+
+```fuga finding=W-HINWEIS-30@2 effects=1->p,2->p,-,4->p
+(let [t (+ (prev t 0) 1)]
+  (when (< 0 (if (= t 3) (raise "x") 2))
+    (send t -> p)))
+```
+
 Der Körper eines `reset-when` läuft nicht und beginnt auch nicht neu; der Zähler steht einen Tick:
 
 ```fuga finding=W-HINWEIS-30@2 value=1,2,_,3,4

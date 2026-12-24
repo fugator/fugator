@@ -61,7 +61,6 @@ Ein `try` fängt auch, was weiter oben unter einem Namen fehlt. Die Zelle von `z
 ```python
 CAUGHT = ' von try'       # what the names a try stands for end with
 HELD.append(CAUGHT)
-IN_NO_MODULE.append('try')
 
 
 def attempted(node, around=''):

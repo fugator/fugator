@@ -36,8 +36,6 @@ def or_fails(head):
     plain_head = head[:-1]
     sig = LIST_CALLS[plain_head]
     data_signature(head, sig.positional, sig.result.args[0])
-    LIBRARY_MODULES['core'].add(head)
-    LIBRARY_NAMES.append(head)
 
     @form(head)
     def eval_or_fail(node, env, run):

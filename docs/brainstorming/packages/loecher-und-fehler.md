@@ -698,9 +698,20 @@ S15b geht an einem Loch [[STEP-34]] und [[STEP-42]] vor: Dort zählt der Text vo
 12. `check` und `run` zeigen neben den Befunden, was unfertig ist und welcher `defop` scheitern kann (S4b, S2a), und ebenso der Dienst für Sprachmodelle ([[ADR-0120]]). Damit der Treiber der kleinen Programme bis zur Grenze der Rekursion kommt, rechnet er mit fünf Aufrufen statt 1000.
 13. Legt ein Swap ein `repeat :times` um den laufenden Schritt und fehlt die Zahl, geht die laufende Runde weiter, und die Zahl wird in jedem Tick wieder gefragt; kommt sie bis zum Ende der Runde nicht, geht der Ablauf dahinter weiter ([[STEP-44]], [[STEP-58]]).
 
-## Nachtrag vom 24.12.2026, 01:20 UTC: Was viele veränderte Programme gezeigt haben
+## Nachtrag vom 24.12.2026, 01:45 UTC: Was viele veränderte Programme gezeigt haben
 
-In rund 25 000 Programmen aus den Beispielen der Spezifikation hat der Bau je einen Ausdruck durch ein Loch oder ein `raise` ersetzt. Wo der Prüfer dann einen Fehler meldete, den das Loch nur nach sich zog, oder das Modell abbrach, ist das behoben. Kein Satz ändert sich. Was hier steht, folgt für mich aus den Sätzen, aber keiner sagt es wörtlich; die Zählung geht weiter.
+In rund 25 000 Programmen aus den Beispielen der Spezifikation hat der Bau je einen Ausdruck durch ein Loch oder ein `raise` ersetzt. Wo der Prüfer dann einen Fehler meldete, den das Loch nur nach sich zog, oder das Modell abbrach, ist das behoben. Kein Satz ändert sich.
+
+Ein Satz kommt dazu, den jedes Paket der Bibliothek hat und dieses vergessen hatte. Wo `or-else` liegt, sagt schon [[LIB-02]]:
+
+> S15e: `raise`, `oks`, `and-then`, `first!`, `last!` und `get!` liegen in `core`; `Result`, `Ok`, `Err`, `Error`, `catch` und `try` sind eingebaut und liegen in keinem Modul.
+
+| Programm | Ergebnis |
+| --- | --- |
+| `(use core :as c)`, `(c/last! [1 2])` | 2 |
+| `(use core :as c)`, `(c/catch 1)` | `E-NAME-07` |
+
+Was hier weiter steht, folgt für mich aus den Sätzen, aber keiner sagt es wörtlich; die Zählung geht weiter.
 
 14. Ersetzt man in einem laufenden Programm etwas durch ein Loch, bleibt der Stand eines Namens, den ein `prev` liest. Den Typ der Zelle sagt der Startwert allein ([[PREV-07]]), und der neue Wert fehlt nur ([[FAIL-07]]). Füllt man das Loch, geht es von dort weiter:
 

@@ -43,8 +43,6 @@ R_T, E_T = Con('r'), Con('e')
 data_signature('oks', [list_type(result_type(R_T, E_T))], list_type(R_T))
 for names in (LOOPS, OVER_COLLECTION, MADE):
     names.append('oks')
-LIBRARY_MODULES['core'].add('oks')
-LIBRARY_NAMES.append('oks')
 
 
 @form('oks')

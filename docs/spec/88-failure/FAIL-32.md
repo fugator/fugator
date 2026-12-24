@@ -56,8 +56,6 @@ Scheitert `f`, hat `and-then` keinen Wert; es fängt nicht ([[FAIL-26]]):
 A, B = Con('a'), Con('b')
 over_either('and-then', Signature('and-then', [option(A), fn_type([A], option(B))], {}, option(B), {'a': A, 'b': B}),
             Signature('and-then', [result_type(A, E_T), fn_type([A], result_type(B, E_T))], {}, result_type(B, E_T), {'a': A, 'b': B, 'e': E_T}))
-LIBRARY_MODULES['core'].add('and-then')
-LIBRARY_NAMES.append('and-then')
 
 
 @form('and-then')

@@ -126,6 +126,8 @@ An drei Stellen trifft „behält den alten Wert“ auf einen Satz, der etwas an
 
 ![[FAIL-33]]
 
+![[FAIL-42]]
+
 ## Was scheitern kann, und wohin ein fehlender Wert führt
 
 Ob ein Aufruf scheitern kann, sieht der Prüfer dem Text an ([[FAIL-34]]). `failing` geht von jedem `!` der Bibliothek und jedem `raise` nach außen: zum Aufruf des `defop` oder der Methode, in deren Körper es steht, und zum Aufruf, der eine Funktion damit bekommt. Was in einem `catch` steht, zählt für das nicht, was um das `catch` herum steht.
