@@ -37,7 +37,7 @@ use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Raster};
 use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
 use crate::leaf::{self, Kind};
-use crate::library::{Head, SOME};
+use crate::library::{Generic, Head, SOME};
 use crate::op::Op;
 use crate::read::Item;
 use crate::reading::{Filter, Reading};
@@ -45,8 +45,9 @@ use crate::scope::{Declared, Dimensions, Role, Target};
 
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a
 /// round or an element computes; a raster or a time that an element keeps; a list or a function as the
-/// value so far of a loop; two lists with gaps beside each other; what a swap asks of a second `for-each` in
-/// the body; and a reading with an edge rule or a filter that no text names. The README says all of them.
+/// value so far of a loop; a function that puts lists together or looks for an element; two lists with
+/// gaps beside each other; what a swap asks of a second `for-each` in the body; and a reading with an edge
+/// rule or a filter that no text names. The README says all of them.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// Stops at what is lifted over a raster: what it gives arises in the GPU body.
@@ -1239,11 +1240,13 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Generic { of, args } => {
                 let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
-                match (of.case(), &args[..]) {
-                    (Some(case), _) => self.case_of(walk.scoped.option, case, args)?,
-                    (None, [option, otherwise]) => self.or_else(option, otherwise)?,
-                    // The CPU puts lists together.
-                    _ => return Err(NO_KERNEL),
+                match (of, &args[..]) {
+                    (Generic::OrElse, [option, otherwise]) => self.or_else(option, otherwise)?,
+                    _ => match of.case() {
+                        Some(case) => self.case_of(walk.scoped.option, case, args)?,
+                        // The functions over lists.
+                        None => return Err(NO_KERNEL),
+                    },
                 }
             }
             Role::With { record, values, .. } => {

@@ -17,11 +17,10 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`) the names
-  over lists, such as `first`, `find` and `take`, `parse-int` and `parse-float`, poses, `became?` of the
-  operators with state, and a name that stands where a value does, as in `(let [f sin] (f 1.0))` (#326); lists
-  and records under `=`, `<`, `hash` and `lerp` (#610); pairs and maps (#611); `hold-when`, and `prev` with
-  `:reset` (#612);
+- of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`) `is`,
+  `parse-int` and `parse-float`, poses, `became?` of the operators with state, and a name that stands where a
+  value does, as in `(let [f sin] (f 1.0))` (#326); lists and records under `=`, `<`, `hash` and `lerp`
+  (#610); pairs and maps (#611); `hold-when`, and `prev` with `:reset` (#612);
 - sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
@@ -76,7 +75,8 @@ Which body a method takes, the types say as well (IFACE-11).
 
 **Option.** `(Option T)` is an enum like those a program defines (LIB-44), for `match`, `=`, a key, a cell and
 a port, with `or-else` (LIB-45). What it holds has no type of the program, so the rules ask for that where
-they ask for the parts of an enum (`Declared::Option`).
+they ask for the parts of an enum (`Declared::Option`). The functions over lists of LIB-46 to LIB-55, from
+`first` to `find-last`, call the function that they get for all elements at once. None of them has a kernel.
 
 **Collections.** A function that an operation calls for each element is computed for all elements at
 once; `fold` and the forms of `iterate` go step by step (COLL-33, COLL-34). Several lanes share the
@@ -237,8 +237,10 @@ needs it:
   `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in the
   body, since a kernel computes with `Int` and `Float` only; at a raster that an element of a pool keeps from tick
   to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an `every-when` or in the payload
-  of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at two lists with
-  gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later list has gaps;
+  of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at `first`,
+  `last`, `remove-where`, `update-where`, `flatten`, `take`, `take-last`, `drop-last`, `find` and `find-last`;
+  at two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later
+  list has gaps;
   in the body of a `for-each` over a pool at a `smooth` whose time is another one from element to element or
   that lies in an `every-when`, at a `changed?` over a time or a list from outside, and at a swap that asks more of a second `for-each` than whether it
   had elements: where its body has an `if`, to which branches they came, and where the pool goes over to the
@@ -517,7 +519,7 @@ which matches the head or the role of a node and calls into the file of its part
 | leaves that are values | `mod.rs` | `mod.rs` | `literal.rs` |
 | the eight operators | `mod.rs` | `operators.rs` | `operators.rs` |
 | the names of the library over numbers, `Bool`, vectors and colours, with those of `78-math` | `mod.rs`, `library.rs` | `operators.rs` | `library.rs`, `components.rs`, `composed.rs`, `grain.rs` |
-| `Option`, `or-else` and `flatten` | `generic.rs` | `generic.rs` | `generic.rs` |
+| `Option`, `or-else` and the functions over lists | `generic.rs` | `generic.rs` | `generic.rs`, `lists.rs` |
 | the functions over text, `format` | `text.rs` | `text.rs` | `text.rs` |
 | own signs | `sign.rs` | `signs.rs` | |
 | names, field paths, `let`, `do` | `names.rs` | `names.rs` | `names.rs` |
