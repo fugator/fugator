@@ -122,6 +122,30 @@ Die neue Größe gilt, bis ein Bild in ihr in die Zelle gekommen ist. Hier liest
   b)
 ```
 
+Liest das `prev` in jedem Tick und kommt trotzdem kein neues Bild in die Zelle, wird jedes Mal umgerechnet:
+
+```fuga clean value=2x1[0.0;0.0],2x1[0.25;0.75],1x1[0.5],1x1[0.5] size=2x1
+(let [t (+ (prev t 0) 1)
+      b (every-when (= t 9) (generate (rel 1.0) (fn [p] p.uv.x)))]
+  (prev b (fill (rel 1.0) 0.0)))
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      b (every-when (= t 9) (generate (rel 1.0) (fn [p] p.uv.x)))]
+  (prev b (fill (rel 0.5) 0.0)))
+```
+
+Danach ist es wieder wie ohne Swap: Hat der Startwert später in einem Tick eine andere Größe, bleibt das Bild, wie es ist:
+
+```fuga clean value=2x1[0.25;0.75],2x1[0.25;0.75],1x1[0.5],1x1[0.5],1x1[0.5] size=2x1
+(let [t (+ (prev t 0) 1)
+      s (prev s (generate (rel 1.0) (fn [p] p.uv.x)))]
+  s)
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      s (prev s (if (< t 5) (fill (rel 0.5) 0.0) (fill (pixels 1 2) 0.0)))]
+  s)
+```
+
 Was ein `try` mit `:hold` hält, hat ebenfalls einen Startwert, den hinter `:hold`, und wird mit ihm umgerechnet. Hier misslingt das Bild vom dritten bis zum fünften Tick:
 
 ```fuga clean value=2x1[1.0;1.0],2x1[1.0;1.0],2x1[1.0;1.0],2x1[1.0;1.0],1x1[1.0],1x1[1.0] size=2x1
@@ -167,6 +191,23 @@ Ist das Bild fest, weil es einen Weg in die Logik hat ([[SWAP-59]]), ist ein kle
       n (+ (prev n 0.0) (readback (sum s) 0.0))]
   n)
 ;; === swap 2 confirm
+(let [s (+ (prev s (fill (rel 0.5) 0.0)) 1.0)
+      n (+ (prev n 0.0) (readback (sum s) 0.0))]
+  n)
+```
+
+Ob es kleiner wird, sagt die Bezugsgröße, die der Lauf gerade hat, auch nach einem anderen Swap und nach einem Neustart:
+
+```fuga clean value=0.0,2.0,6.0,0.0,2.0,6.0 size=2x1
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      n (+ (prev n 0.0) (readback (sum s) 0.0))]
+  n)
+;; === swap 1
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      n (+ (prev n 0.0) (readback (sum s) 0.0))]
+  n)
+;; === restart 3
+;; === swap 5
 (let [s (+ (prev s (fill (rel 0.5) 0.0)) 1.0)
       n (+ (prev n 0.0) (readback (sum s) 0.0))]
   n)

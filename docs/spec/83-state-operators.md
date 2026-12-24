@@ -40,8 +40,7 @@ def activated(step, node, run, *values):
     holds then, from what it held: None at the first activation and after a reset."""
     cell = (node.path, STATE)
     before = run.cells.get(cell)
-    if before and values:
-        before = after_swap(before, cell, lambda: values[0], node, run)       # SWAP-64
+    before = before and after_swap(before, cell, lambda: values[0], node, run)       # SWAP-64
     value, run.fresh[cell] = step(before, node, run, *values)
     return value
 
