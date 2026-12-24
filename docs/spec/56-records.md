@@ -270,13 +270,11 @@ def build_record(name, call, t):
     fields, args = t.facts.notes['fields'][name], call.items[1:]
     given = pairs_of(args, [':' + f for f in fields])
     for k, a in enumerate(args):
-        if not is_keyword(a):
-            got = type_of(a, t)
-            if given is not None:
-                word = args[k - 1].text[1:]
-                t.expect(fields[word], got, a, f'das Feld {word} von {name}')
-            else:
-                t.give_up(got)
+        if given is not None and k % 2:                   # a keyword here is a value too (DEFOP-25)
+            word = args[k - 1].text[1:]
+            t.expect(fields[word], type_of(a, t), a, f'das Feld {word} von {name}')
+        elif not is_keyword(a):
+            t.give_up(type_of(a, t))
     if given is None or len(given) != len(fields):
         t.report('E-TYP-04', call.line, f'{name} wird nach Feldnamen gebaut, jedes Feld genau einmal: {", ".join(fields)}')
     if any(has_function(typ) for typ in fields.values()):
@@ -442,7 +440,7 @@ def type_with(node, t):
         return ANY
     got, values = type_of(args[0], t), []
     for k, a in enumerate(args[1:]):
-        if not is_keyword(a):
+        if k % 2 or not is_keyword(a):                    # behind a field a keyword is a value (DEFOP-25)
             values.append((a, args[k], type_of(a, t)))
 
     def check():

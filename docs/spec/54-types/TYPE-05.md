@@ -67,3 +67,19 @@ An der anderen Zahl einer Rechnung: In `(+ 1 0.5)` ist die `1` ein `Float`, und 
 ```fuga clean value=1.5
 (+ 1 0.5)
 ```
+
+Ein Keyword hinter dem Namen eines Feldes ist ein Wert vom Typ `Keyword` ([[TYPE-19]]) und wird ebenso geprüft, im Konstruktor und in `with`:
+
+```fuga finding=E-TYP-09@2,E-TYP-09@3
+(defrecord P (k Int))
+(let [p (P :k :b)
+      q (with (P :k 1) :k :b)]
+  p)
+```
+
+```fuga clean value=:c
+(defrecord P (k Keyword))
+(let [p (P :k :b)
+      q (with p :k :c)]
+  q.k)
+```
