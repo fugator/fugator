@@ -29,6 +29,8 @@ pub enum Asked {
     Line(String),
     /// The version that waits is to come, although something gets lost.
     Confirm,
+    /// Another program is to be chosen.
+    Programs,
     /// The program is to begin anew, as its files are now.
     Again,
 }
@@ -411,6 +413,9 @@ impl Desk {
                 ));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("programs").clicked() {
+                    asked.push(Asked::Programs);
+                }
                 ui.weak(format!("{}: only the picture", ALONE.name()));
             });
         });

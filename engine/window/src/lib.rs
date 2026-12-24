@@ -9,7 +9,9 @@ pub mod desk;
 mod fonts;
 pub mod paint;
 pub mod performer;
+pub mod report;
 mod shell;
+pub mod start;
 
 pub use fonts::of_this_computer;
-pub use shell::show;
+pub use shell::{Wish, show};
