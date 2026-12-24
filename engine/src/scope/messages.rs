@@ -129,7 +129,8 @@ impl<'s, 'a> Messages<'s, 'a> {
         let read = &outside.reads[read];
         if !read.is_input {
             let output = read.output.map(|output| &outside.outputs[output]);
-            return read.events && output.is_some_and(|output| output.owner == Owner::Device);
+            return read.events
+                && output.is_some_and(|output| matches!(output.owner, Owner::Device(_)));
         }
         let entry = self
             .tree

@@ -5,13 +5,16 @@ use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use crate::dmx::Levels;
 use crate::json::Json;
 use crate::kernel::Device;
+use crate::network::Network;
+use crate::osc::Message;
 use crate::picture::{NO_RASTER, Picture};
-use crate::play::{self, Change, Host, New, begins_at};
+use crate::play::{self, Change, Host, Incoming, New, Peripheral, begins_at};
 use crate::project::Project;
-use crate::shown::{readable_value, shortened_value};
-use crate::{Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
+use crate::shown::{readable_value, shortened_value, tame};
+use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
 /// The most texels of a raster that an answer writes out.
 const TEXELS: usize = 64;
@@ -141,6 +144,7 @@ pub fn rehearse(
     let recording = Recording::of_block(&project.program().text, rehearsal.ticks);
     let mut ticks = Vec::new();
     let mut failed = None;
+    let mut screen = Screen::default();
     let begun = Instant::now();
     let is_over = || {
         rehearsal
@@ -148,7 +152,7 @@ pub fn rehearse(
             .is_some_and(|limit| begun.elapsed() >= limit)
     };
     let mut each = |tick| {
-        match shown(ticks.len() + 1, tick, show, &mut keep) {
+        match shown(ticks.len() + 1, tick, show, &mut keep, &mut screen) {
             Ok(tick) => ticks.push(tick),
             Err(problem) => failed = Some(problem),
         }
@@ -181,18 +185,43 @@ pub fn rehearse(
     })
 }
 
-/// What a tick gives, as text, with its picture kept, or why it has none.
+/// What an output for a picture shows, which is the picture of a program that has one: it stays until the
+/// program gives it something else, also over a swap (DEVICE-63). Of several outputs it is the one to which the
+/// program, or the version that performs, gave something first.
+#[derive(Default)]
+struct Screen {
+    /// The name of the output and what it shows.
+    shows: Option<(String, Value)>,
+    is_of_a_version_before: bool,
+}
+
+impl Screen {
+    fn is_given(&mut self, effects: &[Effect]) {
+        for Effect { target, value, .. } in effects.iter().filter(|of| of.is_shown) {
+            let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| name == target);
+            if is_of_it || self.is_of_a_version_before {
+                self.shows = Some((target.clone(), value.clone()));
+                self.is_of_a_version_before = false;
+            }
+        }
+    }
+}
+
+/// What a tick gives, as text, with its picture kept, or why it has none: what an output shows, or else the value.
 fn shown(
     number: usize,
     tick: Tick,
     show: fn(&Value) -> String,
     keep: &mut Option<Keep<'_>>,
+    screen: &mut Screen,
 ) -> Result<Shown, String> {
     let Tick { value, effects } = tick;
     let (mut picture, mut no_picture) = (None, None);
     if let Some(keep) = keep {
+        screen.is_given(&effects);
+        let given = screen.shows.as_ref().map(|(_, value)| value);
         let nothing = || Err("the program has no value".to_string());
-        match value.as_ref().map_or_else(nothing, Picture::of) {
+        match given.or(value.as_ref()).map_or_else(nothing, Picture::of) {
             Ok(of) => picture = keep(number, of)?,
             Err(why) => no_picture = Some(why),
         }
@@ -262,6 +291,17 @@ pub enum Told {
     Took { at: u64, after: usize, line: String },
     /// A line was not taken, for this reason, and changes nothing.
     Refused { line: String, reason: String },
+    /// How it is with a device from now on.
+    Device { name: String, state: State },
+    /// What a device delivered in this tick of `show`, or that it went or came back, as [`Told::Took`] says it of a
+    /// line.
+    Heard { at: u64, after: usize, line: String },
+    /// The program takes nothing of a message for a device, for this reason. Of each address this is told once.
+    Missed {
+        device: String,
+        message: String,
+        reason: String,
+    },
     /// What a tick gives, with its number, counted from 1.
     Tick {
         number: usize,
@@ -286,6 +326,17 @@ pub enum Told {
     },
     /// What the engine lacks to go on; nothing follows.
     Stops(Reason),
+}
+
+/// How it is with a device of the program that performs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    /// It is open, and so.
+    Open(String),
+    /// It is not, for this reason. The program goes on without it, and the engine tries again.
+    Gone(String),
+    /// The program does not have it any more.
+    Closed,
 }
 
 /// Hears what there is to tell; where it fails, the performance ends with that problem.
@@ -318,6 +369,8 @@ pub fn perform(
         ticks: 0,
         coming: None,
         losing: None,
+        network: Network::default(),
+        screen: Screen::default(),
         failed: None,
     };
     let outcome = play::play(&program, device, &mut stage);
@@ -341,8 +394,14 @@ pub fn perform(
 /// The most lines that come in within one tick; those behind them wait for the next.
 const LINES: usize = 1000;
 
+/// How much of a message is told where the program takes nothing of it.
+const MESSAGE: usize = 200;
+
 /// The line that stands for [`Changed::Confirm`].
 pub const CONFIRM: &str = ";; confirm";
+
+/// The line that ends a performance, as the last of its ticks does: what a device waits for is said.
+pub const END: &str = ";; end";
 
 /// Why a version is not taken that would lose something.
 pub const LOSS: &str = "something that the program holds would get lost";
@@ -363,6 +422,8 @@ struct Stage<'s, 'k, 'h> {
     coming: Option<(Project, bool)>,
     /// The one that was not taken because of a loss, and when that was told.
     losing: Option<(Project, Instant)>,
+    network: Network,
+    screen: Screen,
     failed: Option<String>,
 }
 
@@ -388,24 +449,36 @@ impl Stage<'_, '_, '_> {
     }
 }
 
-impl Host for Stage<'_, '_, '_> {
-    fn begins(&mut self, findings: &[Finding]) {
-        let _ = self.tell(Told::Findings(placed(self.project, findings)));
-        self.begun = Some(Instant::now());
+impl Stage<'_, '_, '_> {
+    fn tell_all(&mut self, all: Vec<Told>) {
+        let _ = all.into_iter().try_for_each(|told| self.tell(told));
     }
 
-    fn comes_in(&mut self, k: u64) -> Option<Vec<String>> {
-        // The last tick of `main` ends as in a rehearsal: when the next one would begin.
-        let is_over = |ticks| k >= OF_SHOW * ticks as u64;
-        if self.performance.ticks.is_some_and(is_over) || self.failed.is_some() {
-            return None;
+    /// Tells that a message is of no use for this reason, unless one with its address was told before.
+    fn miss(&mut self, device: &str, message: &Message, reason: &str) {
+        if !self.network.misses(device, &message.address) {
+            return;
         }
-        let begins = self.begun? + begins_at(k);
+        let mut shown = message.to_string();
+        if shown.len() > MESSAGE {
+            shown.truncate(shown.floor_char_boundary(MESSAGE));
+            shown.push('…');
+        }
+        let _ = self.tell(Told::Missed {
+            device: device.to_string(),
+            message: shown,
+            reason: reason.to_string(),
+        });
+    }
+
+    /// The lines that have come in until this moment; none after a problem, or behind the last one.
+    fn lines_until(&mut self, begins: Instant) -> Option<Vec<Incoming>> {
         let left = || begins.saturating_duration_since(Instant::now());
         let mut lines = Vec::new();
         for _ in 0..LINES {
             match self.performance.lines.recv_timeout(left()) {
-                Ok(Ok(line)) => lines.push(line),
+                Ok(Ok(line)) if line.trim() == END => return None,
+                Ok(Ok(line)) => lines.push(Incoming::Line(line)),
                 Ok(Err(line)) => {
                     let reason = "no text in UTF-8".to_string();
                     if self.tell(Told::Refused { line, reason }).is_break() {
@@ -419,20 +492,55 @@ impl Host for Stage<'_, '_, '_> {
         std::thread::sleep(left());
         Some(lines)
     }
+}
 
-    fn judged(&mut self, k: u64, line: &str, judged: Result<(), &'static str>) {
-        let line = line.to_string();
-        let _ = self.tell(match judged {
-            Ok(()) => Told::Took {
-                at: k,
-                after: self.ticks,
-                line,
-            },
-            Err(reason) => Told::Refused {
+impl Host for Stage<'_, '_, '_> {
+    fn begins(&mut self, findings: &[Finding]) {
+        let _ = self.tell(Told::Findings(placed(self.project, findings)));
+        self.begun = Some(Instant::now());
+    }
+
+    fn opens(&mut self, devices: &[Peripheral]) {
+        let told = self.network.opens(devices);
+        self.tell_all(told);
+        self.screen.is_of_a_version_before = true;
+    }
+
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
+        // The last tick of `main` ends as in a rehearsal: when the next one would begin.
+        let is_over = |ticks| k >= OF_SHOW * ticks as u64;
+        if self.performance.ticks.is_some_and(is_over) || self.failed.is_some() {
+            return None;
+        }
+        let mut incoming = self.lines_until(self.begun? + begins_at(k))?;
+        let (from_devices, told) = self.network.comes_in();
+        self.tell_all(told);
+        incoming.extend(from_devices);
+        Some(incoming)
+    }
+
+    fn judged(&mut self, k: u64, of: &Incoming, line: &str, judged: Result<(), &'static str>) {
+        let (at, after, line) = (k, self.ticks, line.to_string());
+        let _ = self.tell(match (judged, of) {
+            (Ok(()), Incoming::Line(_)) => Told::Took { at, after, line },
+            (Ok(()), _) => Told::Heard { at, after, line },
+            (Err(reason), Incoming::Message(device, message)) => {
+                return self.miss(device, message, reason);
+            }
+            (Err(reason), _) => Told::Refused {
                 line,
                 reason: reason.to_string(),
             },
         });
+    }
+
+    fn passes_by(&mut self, device: &str, message: &Message) {
+        self.miss(device, message, "no entry of the device takes it");
+    }
+
+    fn shines(&mut self, lights: &[(&str, Levels)]) {
+        let told = self.network.shines(lights);
+        self.tell_all(told);
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
@@ -441,7 +549,8 @@ impl Host for Stage<'_, '_, '_> {
         }
         let k = OF_SHOW * self.ticks as u64;
         self.ticks += 1;
-        match shown(self.ticks, tick, self.show, &mut self.keep) {
+        let (keep, screen) = (&mut self.keep, &mut self.screen);
+        match shown(self.ticks, tick, self.show, keep, screen) {
             Ok(shown) => {
                 let since = self.since(k);
                 self.tell(Told::Tick {
@@ -524,9 +633,10 @@ pub fn in_short(value: &Value) -> String {
     shortened_value(value, TEXELS)
 }
 
-/// The same as text for a person, who knows a Float by its shortest number.
+/// The same as text for a person, who knows a Float by its shortest number, and whose terminal a text that came
+/// from outside is to leave alone.
 pub fn as_text(value: &Value) -> String {
-    readable_value(value, TEXELS)
+    tame(&readable_value(value, TEXELS))
 }
 
 impl Answer {
@@ -617,7 +727,9 @@ impl Shown {
 
 impl Told {
     /// What is told as JSON, with the names of [`Answer::json`]: `findings`, `took` with the tick `at`
-    /// which it was, `refused` with its `reason`, the number of a `tick` with what it gives, `swapped`
+    /// which it was, `refused` with its `reason`, the name of a `device` with how it is `open`, with the reason why it
+    /// is `gone`, or `closed`, what was `heard` of one, as `took`, and `missed` with the message that nothing was taken of and the
+    /// `reason`, the number of a `tick` with what it gives, `swapped`
     /// with the number of the first tick of another version, or `kept` with the reason why the old one
     /// goes on, each beside the `findings` of the new one, and `stops`. How `late` a tick was stands
     /// there in milliseconds, and only where it was.
@@ -636,6 +748,28 @@ impl Told {
             ],
             Told::Refused { line, reason } => vec![
                 ("refused", line.as_str().into()),
+                ("reason", reason.as_str().into()),
+            ],
+            Told::Device { name, state } => vec![
+                ("device", name.as_str().into()),
+                match state {
+                    State::Open(how) => ("open", how.as_str().into()),
+                    State::Gone(reason) => ("gone", reason.as_str().into()),
+                    State::Closed => ("closed", Json::Bool(true)),
+                },
+            ],
+            Told::Heard { at, after, line } => vec![
+                ("heard", line.as_str().into()),
+                ("at", number((*at).into())),
+                ("after", number(*after as u128)),
+            ],
+            Told::Missed {
+                device,
+                message,
+                reason,
+            } => vec![
+                ("missed", message.as_str().into()),
+                ("device", device.as_str().into()),
                 ("reason", reason.as_str().into()),
             ],
             Told::Tick {

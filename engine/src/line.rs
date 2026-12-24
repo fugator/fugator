@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::command::{
     Answer, At, CONFIRM, Changed, Keep, LOSS, Opens, Performance, Placed, Reason, Rehearsal, Shown,
-    Told, as_text, computes, in_short, perform, rehearse,
+    State, Told, as_text, computes, in_short, perform, rehearse,
 };
 use crate::files::{Record, Root, Watched, as_recorded, gathered, told};
 use crate::kernel::Device;
@@ -30,8 +30,10 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
 
   run                computes a program as fast as it goes; what happens outside, its lines ;; @ say
   play               lets it run on in time; what happens outside comes in on standard input, one
-                     line each: a Control with its value, as in speed 1.5, or a trigger; when
-                     one of its files is saved, it goes on as the new program, with what it holds
+                     line each: a Control with its value, as in speed 1.5, or a trigger; it opens
+                     the devices OscIn and DmxOut of the program on the network; when one of its
+                     files is saved, it goes on as the new program, with what it holds;
+                     the line ;; end ends it
   mcp                does both for a client that speaks MCP on standard input and output; the
                      client can name the files of the folder
   PROGRAM            a file, or - for standard input, which only run can read
@@ -292,7 +294,26 @@ impl Call {
             let printed = match (&of, self.json) {
                 (_, true) => writeln!(out, "{}", of.json()),
                 (Told::Findings(findings), _) => write!(out, "{}", listed(findings, many)),
-                (Told::Took { .. }, _) => Ok(()),
+                (Told::Took { .. } | Told::Heard { .. }, _) => Ok(()),
+                (Told::Device { name, state }, _) => {
+                    match state {
+                        State::Open(how) => eprintln!("open     {name}: {how}"),
+                        State::Gone(reason) => eprintln!("gone     {name}: {reason}"),
+                        State::Closed => eprintln!("closed   {name}"),
+                    }
+                    Ok(())
+                }
+                (
+                    Told::Missed {
+                        device,
+                        message,
+                        reason,
+                    },
+                    _,
+                ) => {
+                    eprintln!("missed   {device} {message}: {reason}");
+                    Ok(())
+                }
                 (Told::Refused { line, reason }, _) => {
                     eprintln!("refused  {line}: {reason}");
                     Ok(())

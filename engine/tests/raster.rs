@@ -134,6 +134,47 @@ fn only_rel_needs_a_size_of_reference() {
     }
 }
 
+/// RASTER-16, RASTER-17, DRAW-22: an output gives `main` the size of its device, and where nobody says that one,
+/// a run stops at the `(rel k)` that needs it, or at the target.
+#[test]
+fn an_output_that_nobody_measures_stops_at_what_needs_its_size() {
+    let lamp = "(DmxOut d :universe 1 :in [(x Float :at 1)])\n";
+    let corners = "(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)";
+    let bodies = [
+        (
+            "rel",
+            "(output main\n (generate (rel 1.0) (fn [p] 1.0)))".to_string(),
+        ),
+        ("rel", format!("{lamp}(do (output d.x 1.0) (rel 1.0))")),
+        (
+            "rel",
+            format!("(defisland i :tick 40 (output d.x 1.0))\n(rel 1.0)\n{lamp}"),
+        ),
+        (
+            "draw",
+            format!(
+                "(output main\n (draw (mesh [{corners}]) :fragment (fn [f i] (rgb 1.0 1.0 1.0))))"
+            ),
+        ),
+    ];
+    for (word, text) in &bodies {
+        let without = answer(text, Size::Unknown);
+        let Outcome::Stop {
+            findings,
+            at: Some(at),
+            ..
+        } = &without
+        else {
+            panic!("{text}: {without:?}");
+        };
+        assert!(findings.is_empty(), "{text}");
+        assert_eq!((at.word.as_deref(), at.line), (Some(*word), 2), "{text}");
+        assert!(!errors(text, Size::Without).is_empty(), "{text}");
+        let with = answer(text, Size::Of(4, 2));
+        assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
+    }
+}
+
 /// RASTER-14, PURE-56: what is wrong in a `fn` is wrong in it as the delegate of a `generate`, at
 /// the same line, and the state in it is wrong once more.
 #[test]

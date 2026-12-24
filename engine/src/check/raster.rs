@@ -245,6 +245,23 @@ impl Checker<'_, '_> {
         self.types.raster(Dimensions::Zero, texel)
     }
 
+    /// An output for a picture takes a raster of `Float` or `Color` with two axes (DEVICE-67).
+    pub(super) fn is_shown(&mut self, of: Type, node: usize) {
+        let texel = match self.types.shape(of) {
+            Shape::Raster(Dimensions::Two) => self.types.texel_of(of),
+            _ => None,
+        };
+        let is_of_a_picture = |texel: Type| {
+            let name = self.types.name(texel);
+            matches!(name, Some(Name::Float | Name::Vector(Vector::COLOR)))
+                || self.types.is_any(texel)
+        };
+        if !self.types.is_any(of) && !texel.is_some_and(is_of_a_picture) {
+            let (line, _) = self.blamed(node, MISFIT);
+            self.report(MISFIT, line);
+        }
+    }
+
     /// What is read of a raster has the type of its texels.
     pub(super) fn is_read_of(&mut self, got: Type, node: usize, out: Type) {
         match self.types.texel_of(got) {

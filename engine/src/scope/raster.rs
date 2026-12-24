@@ -3,9 +3,9 @@
 //! reference (RASTER-17, DRAW-22), and a size at the head of an island (RASTER-67, RASTER-68). State in a delegate (RASTER-14)
 //! finds [`super::purity`], what is wrong with their types the checker (`check/raster.rs`).
 
+use super::device::is_an_output;
 use super::{Given, Role, Says, Walk, rates};
 use crate::Size;
-use crate::effect::head_of;
 use crate::leaf::{self, Kind};
 use crate::part;
 use crate::read::{Bracket, Item};
@@ -13,6 +13,9 @@ use crate::reading::{Edge, Filter};
 
 /// The box of the model for options that no text names.
 pub(crate) const SIGNATURES: &str = "raster-signatures";
+
+/// The reason to stop where `main` has the size of an output that nobody says.
+pub(crate) const OUTPUT_SIZE: &str = "output-size";
 
 impl<'t, 'a> Walk<'t, 'a> {
     /// `(rel k)`, `(vox x y z)`, `(pixels x y)`, `(size-of r)`, `(generate size delegate)`, `(fill size value)`,
@@ -143,18 +146,18 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// RASTER-17, RASTER-64, DRAW-22: without a size of reference each `(rel k)` that `main` measures has a
     /// finding, and each target that takes it, but none that another island reaches, or that stands in an operator
-    /// which `main` does not reach.
+    /// which `main` does not reach. An output gives `main` the size of its device (RASTER-16), and where nobody says
+    /// that one, a run stops at the first of them ([`OUTPUT_SIZE`]).
     fn without_a_size(&mut self) {
-        let is_without = match self.out.size {
-            Size::Of(..) => false,
-            Size::Without => true,
-            // An output gives `main` the size of its device (RASTER-16).
-            Size::Unknown => !self.has_an_output(),
+        let (is_without, is_unsaid) = match self.out.size {
+            Size::Of(..) => (false, false),
+            Size::Without => (true, false),
+            Size::Unknown => {
+                let has_an_output = self.has_an_output();
+                (!has_an_output, has_an_output)
+            }
         };
         self.misread_as_a_drawing(is_without);
-        if !is_without {
-            return;
-        }
         let mut each = self.out.all(|role| match role {
             Role::Rel(_) => true,
             Role::Draw(drawing) => {
@@ -163,7 +166,13 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             _ => false,
         });
-        if each.is_empty() {
+        let Some(&first) = each.first() else {
+            return;
+        };
+        if is_unsaid {
+            self.out.stops_at(first, OUTPUT_SIZE);
+        }
+        if !is_without {
             return;
         }
         let tops = self.tree.tops().iter().copied();
@@ -201,7 +210,6 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     fn has_an_output(&self) -> bool {
         let mut roles = self.out.roles.iter().enumerate();
-        roles
-            .any(|(id, role)| matches!(role, Role::Act) && head_of(self.tree, id) == Some("output"))
+        roles.any(|(id, role)| is_an_output(self.tree, id, role))
     }
 }
