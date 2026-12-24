@@ -753,7 +753,7 @@ def sends_to_none(facts, where):
     """The sends to a declaration that takes no message and is no output either: where they stand, 'defisland' for the
     body of an island, 'defop' for that of an operator, None for an expression of main."""
     for node, target, how in named_targets(facts):
-        unit = facts.top[node.path[0]].items[0].text
+        unit = text_of(facts.top[node.path[0]].items[0])
         unit = unit if unit in ('defisland', 'defop') else None
         if how == 'send' and unit == where and of_known_kind(target, facts) and target not in heads_in(facts).sinks:
             yield node, target
@@ -1062,9 +1062,9 @@ Der Prüfer sucht die Stellen, an denen Events von außen in die Rechnung kommen
 
 ```python
 def sent_from_outside(sender, heads):
-    """Is this sender a source outside the program: no island of it, not main and not show (ISLAND-38)? A trigger and a
-    Control send through show (72-sources)."""
-    return sender not in heads and sender not in ('main', 'show')
+    """Is this sender a source outside the program: a device it declares, and no island of it (ISLAND-38)? An island whose
+    head has a fault and a name nothing declares are like holes (FIND-12)."""
+    return sender in heads.devices and sender not in heads
 
 
 def outside_events(node, facts, heads, seen=()):

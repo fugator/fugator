@@ -157,9 +157,10 @@ def public(module, unique=False):
 
 def in_program(module, name, kind, many):
     """The name of a definition in a program of more than one module: with the number of its module in braces, as
-    well as a type, a case or an interface that has the name of one of the library, which it hides (MOD-30). An
-    island and a declaration keep their names (MOD-15), and so does what has the name of a core form (LET-10)."""
-    hides = kind in ('type', 'case', 'interface') and name in LIBRARY_NAMES and name not in BUILT_IN
+    well as a type, a case or an interface that has the name of one of the library, which it hides (MOD-30), or of
+    one of the language, from which the checker tells it by the number (MOD-31). An island and a declaration keep
+    their names (MOD-15), and so does what has the name of a core form (LET-10)."""
+    hides = kind in ('type', 'case', 'interface') and name in LIBRARY_NAMES
     return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides) else f'{name}{{{module.index}}}'
 
 
@@ -530,6 +531,7 @@ ValueError: das 2. Modul des Blocks hat kein (module …), und kein use kann es 
 def scan_module(node, scope, owner, facts):
     if len(node.path) > 1:
         facts.note('nested-modules', node)
+        apart(node, (), scope, owner, facts)             # like a hole (FIND-12)
 
 
 SCANNERS['use'] = scan_module

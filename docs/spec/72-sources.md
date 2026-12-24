@@ -235,8 +235,10 @@ def faulty(parts, program):
     the :default of a Control."""
     alone = [Seq('(', (Atom('Control', p.line), Atom(f'_{k}', p.line), Atom(':default', p.line), p), p.line) for k, p in enumerate(parts)]
     nodes, facts = by_itself(alone, program)
-    lines = {n.line for place in computing_for([node.path for node in nodes], facts) for n in inside(node_at(facts, place))}
-    return any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
+    there = [n for place in computing_for([node.path for node in nodes], facts) for n in inside(node_at(facts, place))]
+    holes, lines = set(facts.notes.get('like-holes', ())), {n.line for n in there}
+    holes |= {case for case, enum in defined_in(facts).cases.items() if enum in holes}
+    return any(text_of(n) in holes for n in there) or any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
 
 
 def computing_for(places, facts):
@@ -336,13 +338,14 @@ def control_value(islands, declared, k):
         return None
     if start is not None and type(f) is not type(start):
         not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, der :default ist {show_value(start)}')
+    before = slew_from(islands, name, start)              # stops where show sent a value of another kind before a swap
     if bounds is None:
         return f
     lo, hi = (once(islands, b, turn) for b in bounds_of(bounds))
     f = clamped(f, lo, hi)
     if slew is None:
         return f
-    return slewed(slew_from(islands, name, start), f, step_of(lo, hi, once(islands, slew, turn)))
+    return slewed(before, f, step_of(lo, hi, once(islands, slew, turn)))
 
 
 def show_sends(islands, k):

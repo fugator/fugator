@@ -100,6 +100,36 @@ Der Befund nennt den `:default` und den Bereich, wie der Prüfer sie rechnet:
 [Finding(code='E-QUELLE-01', line=1, text='der :default 1.5 liegt außerhalb von :range [0.0 1.0]')]
 ```
 
+Führt der `:default` zu einem Namen, der wie ein Loch gilt ([[FIND-12]]), rechnet der Prüfer ihn nicht, auch wenn es der Fall eines Enums ist, dessen Name so gilt:
+
+```fuga finding=E-NAME-02@2
+(defrecord P (x Int))
+(defrecord P (y Int))
+(defop f [(p P)] -> Int p.x)
+(Control c :default (f (P :y 1)) :range [0 5])
+```
+
+```fuga finding=E-NAME-02@1
+(defenum Seq (Klein) (Gross))
+(derive Ord Seq)
+(Control c :default (if (< (Klein) (Gross)) 1 2) :range [0 5])
+```
+
+Ein anderer `:default` in demselben Programm hat seinen Befund:
+
+```fuga finding=E-NAME-02@2,E-QUELLE-01@3
+(defrecord P (x Int))
+(defrecord P (y Int))
+(Control c :default (+ 3 4) :range [0 5])
+```
+
+```fuga finding=E-NAME-02@2,E-QUELLE-01@4
+(defrecord P (x Int))
+(defrecord P (y Int))
+(defenum Seite (Links) (Rechts))
+(Control c :default (match (Rechts) ((Links) 1) ((Rechts) 7)) :range [0 5])
+```
+
 ## Modell
 
 ```python

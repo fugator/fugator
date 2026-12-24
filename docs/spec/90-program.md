@@ -30,7 +30,7 @@ def check(trees, size=None):
     facts = gather(trees)
     facts.size = size
     findings = [finding for fn in RULES.values() for finding in fn(facts)]
-    return sorted(findings, key=lambda f: (f.line, f.code)), list(facts.undetermined)
+    return sorted(once_a_line(findings), key=lambda f: (f.line, f.code)), list(facts.undetermined)
 
 
 def check_text(text, size=None):

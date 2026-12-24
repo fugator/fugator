@@ -90,10 +90,19 @@ def not_given(node, scope, owner, facts):
 
 def may_give(interface, typ, facts):
     """Does an instance or a derive that is not written as it must be, or does not stand on the top level, name this
-    interface or this type, and no other (FIND-15)?"""
+    interface or this type, and no other (FIND-15)? Or does one name both, and one of the two is like a hole (FIND-12)?"""
+    def holed(node):
+        return any(a.text in facts.notes.get('like-holes', ()) for a in atoms(node))
+
+    def means(node, name):
+        """Does it say this name? One like a hole may also say the one of the language (MOD-31)."""
+        return text_of(node) == name or holed(node) and written_name(text_of(node)) == name
+    for iface, typ_node in [instance_parts(n)[:2] for n in facts.notes.get('instance-forms', [])] + [d for n in facts.notes.get('derives', []) for d in derive_parts(n)]:
+        if iface.text == interface and means(typ_node, show_type(typ)) and (holed(iface) or holed(typ_node)):
+            return True
     for node in facts.notes.get('not-given', []):
-        named = {text_of(i) for i in node.items[1:3] if not named_low(i)}
-        if named and named <= {interface, show_type(typ)}:
+        named = [i for i in node.items[1:3] if not named_low(i)]
+        if named and all(means(i, interface) or means(i, show_type(typ)) for i in named):
             return True
     return False
 
@@ -221,6 +230,9 @@ LOOKUPS.append(lookup_method)        # after let, defop and the names of types
 TYPE_NAMES.append(interface_names)
 
 
+LIKE_HOLES = []           # functions(facts) -> names of definitions that no definition may have: a use is like a hole (chapter 70)
+
+
 def named_twice(facts):
     """A name that two definitions define: which one a use means shows only the repair, so it is like a hole (TYPE-33); so is
     a case that only the second of two enums of one name has."""
@@ -229,7 +241,8 @@ def named_twice(facts):
     for name, node in named + [(m.items[0].text, m) for m in methods_of(facts)]:
         places.setdefault(name, set()).add(node.path[0])
     second = {n.text for n, kind, *_ in type_names_of(facts) if kind == 'case'} - set(defined_in(facts).cases)
-    facts.notes.setdefault('like-holes', set()).update(second, (name for name, found in places.items() if len(found) > 1))
+    facts.notes.setdefault('like-holes', set()).update(second, (name for name, found in places.items() if len(found) > 1),
+                                                       *(names(facts) for names in LIKE_HOLES))
 
 
 AFTER.append(named_twice)
@@ -291,10 +304,10 @@ def call_method(sig, node, t):
         if not texels:
             return fit(False)
         only_beside_texels([got for p, got in given], at_variable, node, t)
-        if not own:
+        if not own and interface not in t.facts.notes.get('like-holes', ()):
             return fit(True)
         out = t.var(node.line, left=WAITS)
-        t.soon(lambda: t.becomes(fit(not any(show_type(got) in own for got in at_variable)), out, node),
+        t.soon(lambda: t.becomes(fit(not any(show_type(got) in own or may_give(interface, got, t.facts) for got in at_variable)), out, node),
                lambda: all(shape(got) is not None and not open_vars(got) for got in at_variable))
         return out
     return call_with(sig, node, t, choose)
@@ -376,8 +389,10 @@ def declare_instances(t):
         typ = type_from(typ_node, t)
         if shape(typ) == 'GpuValue':
             leave_open(t.facts, 'NR-153', f'die Instanz ({iface.text} {show_type(typ)}) in Zeile {node.line}')
-        key = (iface.text, show_type(typ))
-        if key in table or iface.text in HAS and typ != ANY and has(iface.text, typ, node, t):
+        known = typ != ANY or is_name(typ_node) and typ_node.text[:1].isupper() and typ_node.text not in t.facts.notes.get('like-holes', ())
+        key = (iface.text, show_type(typ) if typ != ANY else text_of(typ_node))
+        t.facts.note('own-instances', (key, node))
+        if known and key in table or typ != ANY and iface.text in HAS and has(iface.text, typ, node, t):
             t.report('E-TYP-14', node.line, f'({" ".join(key)}) hat schon eine Instanz')
         else:
             table[key] = node
@@ -524,7 +539,7 @@ def where_holds(interface, typ, node, t):
         if is_variable(whole):
             note_yes(interface, interface in HAS, whole, node, t)
             for d, b in t.facts.notes.get('defops', []):
-                if lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[d.path].where:
+                if lies_in(node.path, d.path) and not named_in_where(interface, whole, node, t):
                     wants_where(interface, whole, d, t)
         elif not has_instance(whole):
             lacking = f'es gibt keine Instanz ({interface} {show_type(whole)})'
@@ -539,9 +554,10 @@ def where_holds(interface, typ, node, t):
 
     def has_instance(whole):
         """None where only the library knows."""
-        if whole == ANY or may_give(interface, whole, t.facts):
+        both = (whole, Con('GpuValue', (whole,)))         # NR-153
+        if whole == ANY or any(may_give(interface, typ, t.facts) for typ in both):
             return True
-        written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in (whole, Con('GpuValue', (whole,))))     # NR-153
+        written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in both)
         return written or interface in HAS and has(interface, whole, node, t)
     t.soon(check, ready)
 
@@ -549,7 +565,7 @@ def where_holds(interface, typ, node, t):
 def define_instances(t):
     """The body of each method of an instance, its parameters typed as the interface says for the type of the
     instance; a method missing, twice, unknown, with another number of parameters or with types is E-TYP-16 (IFACE-09)."""
-    for key, node in t.facts.notes['instance-of'].items():
+    for key, node in t.facts.notes.get('own-instances', []):
         param, sigs = interfaces_of(t)[key[0]]
         iface, typ_node, methods = instance_parts(node)
         names = [m.items[0].text for m, params, body in methods]
