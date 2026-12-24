@@ -90,6 +90,8 @@ const OF_FLOATS: &[&str] = &[
     "(smooth (* x h) 0.05)",
     "(let [d (smooth (vec2 (* -0.0 x) (if (< t 3) x h)) (seconds (+ tick-dt tick-dt)))] (+ d.x d.y))",
     "(if (< x h) (smooth x (- h 0.5)) 0.5)",
+    "(smooth (* x (float t)) (- h 0.5))",
+    "(let [d (smooth (vec2 (* -0.0 x) (float t)) (if (< x h) (* 0.1 h) 0.0))] (+ d.x d.y))",
     // What an operator over a whole vector gives still says that the state behind the vector was computed.
     "(let [d (- (smooth (vec2 x (float t)) 0.1))] (+ d.x d.y))",
     "(let [d (* (let [q (+ (prev q (vec2 0.0)) (vec2 x 1.0))] q) 0.5)] (+ d.x d.y))",

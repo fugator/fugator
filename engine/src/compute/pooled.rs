@@ -18,8 +18,10 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
+use std::slice;
 
 use super::cells::{Element, ElementKey, Key};
+use super::composed::Steps;
 use super::each::Each;
 use super::fading::{Kept, KeptByLane, Weights};
 use super::held::{Agree, Held, What};
@@ -35,7 +37,7 @@ use crate::library::Head;
 use crate::op::Op;
 use crate::scope::{Role, Target};
 use crate::stateful::Stateful;
-use crate::time::Moment;
+use crate::time::{Moment, in_seconds};
 
 /// What the body of a `for-each` becomes for the elements in one lane around it.
 enum Built {
@@ -857,18 +859,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         time: &Held,
     ) -> Result<Held, &'static str> {
         let length = self.moment(at, Moment::TickDt)?;
-        // The kernels have no `exp` yet: the CPU computes how far it goes, if that is the same for all elements.
-        let times = [length, time.clone()];
-        let share = self.computed_before(&times, &mut |_, times| match times {
-            [Data::Duration(length), Data::Float(time)] => {
-                let share = match time[0] > 0.0 {
-                    true => covered(length[0].into(), time[0]).ok_or(NO_KERNEL)?,
-                    false => 1.0,
-                };
-                Ok(Data::Float(vec![share]))
-            }
-            _ => unreachable!("the checker gives it a Float"),
-        })?;
+        let share = self.share_of_the_way(&length, time)?;
         let time = self.number(time)?;
         let zero = self.push(Step::Literal(Scalar::Float(0.0)))?;
         let takes_time = self.push(Step::Call(Op::Less, vec![zero, time]))?;
@@ -877,6 +868,37 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let held = self.either(goes, &smoothed, value)?;
         let (leaves, more) = self.leaves_that_count(value)?.ok_or(NO_KERNEL)?;
         self.with(held, leaves.into_iter().chain(more).chain([time]))
+    }
+
+    /// How much of the way a `smooth` that takes this time goes in a tick of this length (STATE-24), as `covered` has it.
+    /// It has a meaning only where the time is above zero.
+    fn share_of_the_way(&mut self, length: &Held, time: &Held) -> Result<Held, &'static str> {
+        // Where the time is the same for all elements the CPU computes it once, rounded exactly.
+        let once = self.computed_before(
+            &[length.clone(), time.clone()],
+            &mut |_, times| match times {
+                [Data::Duration(length), Data::Float(time)] => {
+                    let share = match time[0] > 0.0 {
+                        true => covered(length[0].into(), time[0]).ok_or(NO_KERNEL)?,
+                        false => 1.0,
+                    };
+                    Ok(Data::Float(vec![share]))
+                }
+                _ => unreachable!("the checker gives it a Float"),
+            },
+        );
+        if !matches!(once, Err(NO_KERNEL)) {
+            return once;
+        }
+        let back =
+            self.computed_before(slice::from_ref(length), &mut |_, lengths| match lengths {
+                [Data::Duration(length)] => Ok(Data::Float(vec![-in_seconds(length[0].into())])),
+                _ => unreachable!("the length of a tick is a Duration"),
+            })?;
+        let exponent = self.call(Op::Divide, &[&back, time])?;
+        let left = self.name(Head::Exp, &[&exponent])?;
+        let whole = self.float(1.0)?;
+        self.call(Op::Subtract, &[&whole, &left])
     }
 
     /// `(entered?)` in this context, and in the body of this `every-when` in it.
