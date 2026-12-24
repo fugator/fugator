@@ -27,3 +27,20 @@ Zwei `send` mit Zahlen, die beide `Float` sein können:
 (send 1 -> p)
 (send 1.5 -> p)
 ```
+
+Senden sie eine Funktion, hält das Modell an wie bei einem Port einer Island mit einem Funktionstyp ([[PORT-17]], Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures
+(send (fn [] 1) -> p)
+```
+
+```python
+def main_sends_a_function(t):
+    """An output of main has the type of what is sent to it: a function type stops the model as at any port (PORT-17)."""
+    for name, typ in t.facts.notes.get('main-port-types', {}).items():
+        if has_function(typ):
+            leave_open(t.facts, 'signatures', f'der Ausgang {name} von main hat einen Funktionstyp')
+
+
+AT_LAST.append(main_sends_a_function)
+```

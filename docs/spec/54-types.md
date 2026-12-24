@@ -551,7 +551,7 @@ def of_name(node, t):
 def like_a_hole(use, t):
     """A use of a name whose type says nothing: its fault is reported elsewhere (TYPE-23, FIND-12)."""
     return (use.how == 'forward' and not use.in_prev or use.how == 'unseen' or circled(use.binding, t) or bound_twice_there(use.binding, t)
-            or use.binding in t.schemes and use.name in t.facts.notes.get('like-holes', ()))
+            or (use.binding in t.schemes or use.binding.index is None) and use.name in t.facts.notes.get('like-holes', ()))
 
 
 def circled(b, t):
@@ -1714,10 +1714,15 @@ BARE_TYPES = {}           # name -> function(node, typing) giving the type where
 WRITTEN = []              # functions(type, node, typing) told of each type written with one type or two as arguments (chapters 77, 85)
 
 
+def written_head(node):
+    """The name of a written type, with or without types as arguments."""
+    return text_of(node.items[0]) if is_call(node) else text_of(node)
+
+
 def type_from(node, t, rigid=None):
     """The type written at the place of a type (T3). rigid: the type variables of a defop or an interface by name;
     None where no type variable may stand (TYPE-09)."""
-    if is_name(node) and (any(waits(node.text) for waits in WAITING_TYPES) or node.text in t.facts.notes.get('like-holes', ())):
+    if is_name(node) and any(waits(node.text) for waits in WAITING_TYPES) or written_head(node) in t.facts.notes.get('like-holes', ()):
         return ANY
     if is_name(node) and node.text in KNOWN:
         return Con(node.text)
