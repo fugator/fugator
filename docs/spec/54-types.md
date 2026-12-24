@@ -27,7 +27,7 @@ class Var:
     use: object = None        # for a use of a name before the name has its type, the Binding; its meaning comes when the uses meet (TYPE-02)
     to: object = None         # the type it stands for, once known
     of: object = None         # at a use of a name, the type in the type of the name that this one is a copy of (copied)
-    by: object = None         # (the code, the expression, whether it is the type of the expression or the one expected there) of the place that fixed it, or fixed that it is a number (expect)
+    by: object = None         # (the code, the expression, whether it is the type of the expression or the one expected there, whether it is the whole of that type) of the place that fixed it, or fixed that it is a number (expect)
     left: str = None          # what leaves the type open where nothing fixes it: an empty value, a call or a parameter (LEFT_OPEN), or WAITS
     texel: object = None      # where a texel operator takes the value (texel_view): the type of its texels, for it may be a raster of them or one such value
     near: bool = False        # with texel: a value of the CPU or one on the GPU with no dimension, no texture and no volume (either)
@@ -278,19 +278,21 @@ class Typing:
         self.report('E-AUFRUF-01', node.line, text)
         self.unplaced += node.items[1:]
 
-    def expect(self, want, got, node, text, code='E-TYP-09'):
+    def expect(self, want, got, node, text, code='E-TYP-09', whole=True):
         """A type is expected at the place of this expression, in the type got; is it another, that is a finding with the
         code of the place (TYPE-24), in the line where what gives the value begins (origin). What the place fixes
-        remembers it: only when the uses of a name meet may turn out that the type is another (against)."""
+        remembers it: only when the uses of a name meet may turn out that the type is another (against). The two are the
+        whole types unless whole says that they are a part, such as the elements (TYPE-38)."""
         mark, given, met = len(self.trail), open_vars(got), self.trail.met
+        ends = self.ends(want, got, node) if whole else {}
         if unify(want, got, self.trail):
             for v, slot, old in self.trail[mark:]:
                 if slot != 'met':
-                    v.by = code, node, v in given
+                    v.by = code, ends.get(v, node), v in given, v in ends
             if self.trail.met is not met:
                 self.sided(want, got, node, text, code)
             return True
-        self.misplaced(want, got, node, text, code)
+        self.misplaced(want, got, node, text, code, whole)
         self.give_up(want, got)
         return False
 
@@ -306,10 +308,24 @@ class Typing:
         self.sided(whole.args[0], whole, node, text)
         return resolved(whole.args[0])
 
-    def misplaced(self, want, got, node, text, code):
-        """The finding that the type of this expression is not the one its place expects."""
+    def ends(self, want, got, node):
+        """The open types that are the whole of one of these two or, of a fn written out, of its result, each with the
+        expression that has it (TYPE-37)."""
+        want, got = resolved(want), resolved(got)
+        found = {v: node for v in (want, got, *(resolved(x.texel) for x in (want, got) if isinstance(x, Var))) if isinstance(v, Var)}
+        fn = self.blamed(node)[0]
+        if is_fn(fn, self) and is_function(want) and is_function(got):
+            found.update(self.ends(want.args[-1], got.args[-1], fn.items[-1]))
+        return found
+
+    def misplaced(self, want, got, node, text, code, whole=True):
+        """The finding that the type of this expression is not the one its place expects, or the two as parts of these types;
+        of a fn whose parameters fit, it is the finding of its result, at the last expression of its body (TYPE-37)."""
         node, code = self.blamed(node, code)
-        code = mismatch(want, got, code)
+        a, b = resolved(want), resolved(got)
+        if whole and is_fn(node, self) and is_function(a) and is_function(b) and fits(fn_type(a.args[:-1], ANY), fn_type(b.args[:-1], ANY), self.trail):
+            return self.misplaced(a.args[-1], b.args[-1], node.items[-1], text, code)
+        code = mismatch(want, got, code) if whole else code
         self.report(code, node.line, f'{text}: erwartet {show_type(want)}, ist {show_type(got)}{by_entries(code, got)}')
 
     def listed(self, element, node):
@@ -350,16 +366,21 @@ class Typing:
         """A type that something had before it was known turns out to be another: a finding of the place that fixed it
         (expect), or at the node where no place did; of two functions each parameter and the result by itself. What it
         returns: the pairs of types that did fit, and the types of which nothing more is fixed after the finding."""
+        return self.against_part(own, want, node, True)
+
+    def against_part(self, own, want, node, whole):
         by, want, own = fixed_by(want), resolved(want), resolved(own)
         if by is None and isinstance(own, Con) and isinstance(want, Con) and own.name == want.name == 'Fn' and len(own.args) == len(want.args):
             held, dropped = [], []
-            for a, b in zip(own.args, want.args):
-                more = ([(a, b)], []) if unify(a, b, self.trail) else self.against(a, b, node)
+            body = self.blamed(node)[0]
+            for k, (a, b) in enumerate(zip(own.args, want.args), 1):
+                at = (body.items[-1], True) if k == len(own.args) and is_fn(body, self) else (node, False)
+                more = ([(a, b)], []) if unify(a, b, self.trail) else self.against_part(a, b, *at)
                 held, dropped = held + more[0], dropped + more[1]
             return held, dropped
-        code, place = by[:2] if by else ('E-TYP-09', node)
-        wanted, is_ = (own, want) if by and not by[2] else (want, own)
-        self.misplaced(wanted, is_, place, text_of(place), code)
+        code, place, given, whole = by or ('E-TYP-09', node, True, whole)
+        wanted, is_ = (want, own) if given else (own, want)
+        self.misplaced(wanted, is_, place, text_of(place), code, whole)
         for v in [v for v, slot, _ in self.trail if by and slot != 'met' and v.by is by]:
             bind(v, 'to', ANY, self.trail)                # what the place with this finding fixed, nothing else fixes (TYPE-20)
         return [], [want, own]
@@ -391,6 +412,16 @@ class Typing:
                 unify(v, ANY, self.trail)
 
 
+def is_function(typ):
+    typ = resolved(typ)
+    return isinstance(typ, Con) and typ.name == 'Fn'
+
+
+def is_fn(node, t):
+    """Is this a fn written out?"""
+    return is_call(node) and node.items[0].text == 'fn' and node.items[0].path not in t.use_at
+
+
 def by_entries(code, got):
     """What a map where a collection is expected should be instead (DATA-16)."""
     return '; (entries m) gibt ihre Einträge' if code == 'E-TYP-07' and getattr(resolved(got), 'name', None) == 'Map' else ''
@@ -410,16 +441,17 @@ def many(typ):
 
 def mismatch(want, got, code):
     """The code of a type that does not fit: an element where a list or a pool is expected (E-TYP-07), a collection where
-    an element is expected (E-TYP-06), otherwise code, also an element where events are expected (STATE-33).
+    an element is expected (E-TYP-06), otherwise code, also an element where events are expected (STATE-33) and a
+    collection where a function is (TYPE-38).
     A code of its own at the place, such as E-TYP-08 before the last expression, comes first."""
     if code != 'E-TYP-09':
         return code
     if many(want) and not many(got):
         return code if getattr(resolved(want), 'name', '') == 'Events' else 'E-TYP-07'
-    return 'E-TYP-06' if many(got) and not many(want) else code
+    return 'E-TYP-06' if many(got) and not many(want) and not is_function(want) else code
 ```
 
-Passen zwei Typen nicht zueinander, bleibt vom Versuch nichts: Was dabei schon eins geworden war, trennt der Prüfer wieder, und was in beiden noch offen ist, legt danach nichts anderes mehr fest (`give_up`). So folgt aus einem Fehler kein zweiter Befund in einer anderen Zeile ([[TYPE-20]]). Hier passt der `fn` nicht zu `(Fn [Float] Float)`, denn er gibt einen `Bool`. Dass `v` dabei schon `Float` geworden war, gilt nicht, und `(= v true)` in Zeile 3 bekommt keinen Befund:
+Passen zwei Typen nicht zueinander, bleibt vom Versuch nichts: Was dabei schon eins geworden war, trennt der Prüfer wieder, und was in beiden noch offen ist, legt danach nichts anderes mehr fest (`give_up`). So folgt aus einem Fehler kein zweiter Befund in einer anderen Zeile ([[TYPE-20]]). Hier passt der `fn` nicht zu `(Fn [Float] Float)`, denn er gibt einen `Bool` ([[TYPE-37]]). Dass `v` dabei schon `Float` geworden war, gilt nicht, und `(= v true)` in Zeile 3 bekommt keinen Befund:
 
 ```fuga finding=E-TYP-09@2
 (defop zweimal [(f (Fn [Float] Float)) (x Float)] -> Float (f (f x)))
@@ -430,9 +462,9 @@ Passen zwei Typen nicht zueinander, bleibt vom Versuch nichts: Was dabei schon e
 Der Befund nennt beide Typen; was offen ist, zeigt er als `?`:
 
 ```pycon
->>> facts = gather(read('(defop zweimal [(f (Fn [Float] Float)) (x Float)] -> Float (f (f x)))\n(zweimal (fn [v] (if true false (= v true))) 1.0)'))
+>>> facts = gather(read('(defop zweimal [(f (Fn [Float] Float)) (x Float)] -> Float (f (f x)))\n(zweimal (fn [v w] false) 1.0)'))
 >>> [f.text for f in typing(facts).found.values()]
-['ein Argument von zweimal: erwartet (Fn [Float] Float), ist (Fn [?] Bool)']
+['ein Argument von zweimal: erwartet (Fn [Float] Float), ist (Fn [? ?] Bool)']
 ```
 
 Ein Typ enthält sich nicht selbst (`occurs`). `[x [x]]` verlangte von `x`, eine Liste von `x` zu sein; so passen die zwei Gebräuche von `x` nicht zusammen (`E-TYP-10`). Der erste macht `x` zu einer Liste, und die `1` in `(f 1)` ist keine ([[COLL-27]]):
@@ -1985,6 +2017,10 @@ TYPINGS.append(lambda facts: list(typing(facts).found.values()))
 ![[TYPE-27]]
 
 ![[TYPE-28]]
+
+![[TYPE-37]]
+
+![[TYPE-38]]
 
 ![[TYPE-32]]
 

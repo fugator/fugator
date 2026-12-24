@@ -188,6 +188,8 @@ def scan_defop(node, scope, owner, facts):
 
 ![[DEFOP-34]]
 
+![[DEFOP-42]]
+
 ![[NR-87]]
 
 ![[DEFOP-38]]

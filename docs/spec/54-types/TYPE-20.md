@@ -49,7 +49,7 @@ Was offen war, kann auch erst danach feststehen. `not` will einen `Bool`, und so
 
 Umgekehrt braucht `iterate` hier eine Liste, denn `[1]` ist eine, und der `fn` gibt eine Zahl. Dass `s` eine Liste wäre, gilt danach nicht mehr, und `(* s 2)` bekommt keinen Befund:
 
-```fuga finding=E-TYP-07@1
+```fuga finding=E-TYP-07@2
 (iterate [1] 3 (fn [s i]
                  (* s 2)))
 ```

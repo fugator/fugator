@@ -314,7 +314,7 @@ def type_append(args, node, t):
     """append: a collection to a list or a pool, both of one element type (COLL-22, COLL-24, COLL-27)."""
     xs, ys = args
     e = element_type(xs, argument(node, 0), t)
-    t.expect(e, element_type(ys, argument(node, 1), t), argument(node, 1), 'die Elemente von append')
+    t.expect(e, element_type(ys, argument(node, 1), t), argument(node, 1), 'die Elemente von append', whole=False)
     return same_collection(xs, node, t, events=list_type(e))
 
 
@@ -1388,7 +1388,7 @@ Zwei Aufrufe, die derselben `fn` verschiedene `Seq` mitgeben, hält er auseinand
 
 Mit einem Typfehler kann eine Liste bei jedem Schritt in sich selbst liegen. Der Prüfer folgt einem Wert deshalb höchstens zehn Listen tief und kommt auch hier zu Ende:
 
-```fuga finding=E-TYP-07@1
+```fuga finding=E-TYP-09@1
 (append (iterate [1] 3 (fn [a i] [a])) (range 3))
 ```
 
