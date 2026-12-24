@@ -65,10 +65,9 @@ EQUALITY.append(collection_equality)
 
 @rule('DATA-38')
 def compared_on_the_gpu(facts):
-    """Whether a GPU body may compare such a value, no decided text says (NR-123)."""
+    """A GPU body compares no such value: it would read a list without bounded (DATA-46)."""
     bodies = gpu_bodies(facts)
     for node in facts.notes.get('compared-inside', []):
         if reported(node, bodies):
-            leave_open(facts, 'NR-123', f'der Vergleich in Zeile {node.line}')
-    return []
+            yield Finding('E-GPU-03', node.line, 'in den Werten, die hier verglichen werden, steckt eine Liste oder eine Map; vor dem Körper vergleichen')
 ```

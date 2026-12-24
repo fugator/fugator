@@ -188,6 +188,8 @@ def map_of(k, v):
 
 ![[DATA-38]]
 
+![[DATA-46]]
+
 ![[NR-123]]
 
 ## Kurven lesen
