@@ -1238,7 +1238,7 @@ class Islands:
     saves: list = field(default_factory=list)       # a Letter for each Save, its port the name of the Stored (65-stored)
     kept: dict = field(default_factory=dict)        # name of a Stored -> what it held when the run began (65-stored)
     forced: dict = field(default_factory=dict)      # island -> the places of each every-when that runs once after a swap, in each instance and element (69-swap)
-    resized: dict = field(default_factory=dict)     # island -> {cell: the sizes in its start value before a swap that changed them, and which prevs read it since} (69-swap)
+    resized: dict = field(default_factory=dict)     # island -> {cell: its rasters of before a swap that changed the size in its start value, with the sizes there} (69-swap)
     walls: list = field(default_factory=list)       # (time, WallTime, time zone) for each line of the script that sets the wall clock (74-time)
     present: dict = field(default_factory=dict)     # device -> is it there when the run begins (72-sources)
     since: dict = field(default_factory=dict)       # device -> the time since which it stands in the program (65-stored, 86-devices)

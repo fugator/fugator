@@ -100,6 +100,16 @@ Bleibt der Pool auf der GPU, zählt er weiter ([[SWAP-07]]):
   (let [n (+ (prev n 0) 1)] (* 10 n)))
 ```
 
+Auch, was sich dort ein Operator merkt, bleibt. Für keines der Elemente ist es nach dem Swap wieder das erste Mal ([[STATE-03]]):
+
+```fuga clean value=gpu<1|1>,gpu<0|0>,gpu<20|20> size=2x1
+(for-each [p (pool Int :capacity 2 :init (fn [i] i))]
+  (if (first?) 1 0))
+;; === swap 2
+(for-each [p (pool Int :capacity 2 :init (fn [i] i))]
+  (if (first?) 10 20))
+```
+
 Ein Zuordnungshinweis gilt auch für ein Bild ([[SWAP-35]]). Hier heißt das Nachbild anders und klingt jetzt aus, und es beginnt dort, wo es war:
 
 ```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[3.0;3.0],2x1[2.5;2.5],2x1[2.25;2.25] size=2x1
