@@ -328,20 +328,35 @@ impl Show {
         let Moves::Fader(control) = of.moves else {
             return self.place(of, scoped);
         };
-        let output = self.faders[control].output;
-        let mut reads = scoped.outside.reads.iter();
-        let sent = Column::of(&of.value, &[true], &scoped.types);
-        if reads.any(|read| read.output == Some(output))
-            && !checked.elements[output].0.holds(&sent.data, scoped)
-        {
-            return Err(TYPE_AT_A_PORT);
-        }
+        is_read_as(self.faders[control].output, &of.value, scoped, checked)?;
         let k = of.k;
         self.place(of, scoped)?;
         let fader = &mut self.faders[control];
         if let Err(reason) = fader.value(k) {
             fader.moves.pop_back();
             return Err(reason);
+        }
+        Ok(())
+    }
+
+    /// After a swap a fader that something has moved stands where it stood in the version before (SRC-16,
+    /// ZS-26): the Control of the same name.
+    pub(crate) fn take_over(
+        &mut self,
+        before: &Show,
+        old: &Scoped,
+        (new, checked): (&Scoped, &Checked),
+    ) -> Result<(), &'static str> {
+        let old = &old.outside.sources.controls;
+        for (control, fader) in new.outside.sources.controls.iter().zip(&mut self.faders) {
+            let Some(stood) = old.iter().position(|of| of.name == control.name) else {
+                continue;
+            };
+            let moves = &before.faders[stood].moves;
+            for (_, value) in moves {
+                is_read_as(fader.output, value, new, checked)?;
+            }
+            fader.moves.clone_from(moves);
         }
         Ok(())
     }
@@ -420,6 +435,23 @@ impl Fader {
             return Err(SIGNATURES);
         };
         slewed(before, value, step).map(|v| Some(Value::Float(v)))
+    }
+}
+
+/// The value of a Control has the type that whoever reads its output expects.
+fn is_read_as(
+    output: usize,
+    value: &Value,
+    scoped: &Scoped,
+    checked: &Checked,
+) -> Result<(), &'static str> {
+    let mut reads = scoped.outside.reads.iter();
+    let sent = Column::of(value, &[true], &scoped.types);
+    match reads.any(|read| read.output == Some(output))
+        && !checked.elements[output].0.holds(&sent.data, scoped)
+    {
+        true => Err(TYPE_AT_A_PORT),
+        false => Ok(()),
     }
 }
 

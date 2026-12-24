@@ -328,14 +328,22 @@ impl Cells {
         active: &[bool],
     ) -> (Vec<usize>, Vec<bool>) {
         let held = self.elements.entry(instance).or_default();
+        // Most stand where they stood in the tick before.
+        let stays = |k: usize| held.get(k).and_then(Option::as_ref) == now.get(k);
+        let stays: Vec<bool> = (0..now.len()).map(stays).collect();
         let mut before: HashMap<Element, usize> = HashMap::new();
         for (lane, of) in held.iter_mut().enumerate() {
-            if let Some(element) = of.take_if(|element| active[element.around]) {
+            let stays = stays.get(lane) == Some(&true);
+            if let Some(element) = of.take_if(|element| !stays && active[element.around]) {
                 before.insert(element, lane);
             }
         }
         let mut lanes: Vec<Option<usize>> = Vec::with_capacity(now.len());
-        for element in &now {
+        for (k, element) in now.iter().enumerate() {
+            if stays[k] {
+                lanes.push(Some(k));
+                continue;
+            }
             let lane = before.remove(element);
             if let Some(lane) = lane {
                 held[lane] = Some(element.clone());
