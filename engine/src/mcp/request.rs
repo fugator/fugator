@@ -1,6 +1,6 @@
 //! What goes over the line: a request of the client, and the answers it can get.
 
-use super::ABOUT;
+use super::Server;
 use crate::json::Json;
 
 /// The revision of the protocol it speaks, and those it answers after `initialize`.
@@ -82,10 +82,10 @@ impl Request {
     }
 
     /// What a tool gives; what it cannot do is an answer too, marked as an error.
-    pub(super) fn given(&self, given: Result<Given, String>) -> String {
+    pub(super) fn given(&self, server: &Server, given: Result<Given, String>) -> String {
         let text =
             |text: String| Json::object([("type", "text".into()), ("text", Json::Text(text))]);
-        self.result(match given {
+        let result = match given {
             Err(problem) => vec![
                 ("content", Json::List(vec![text(problem)])),
                 ("isError", Json::Bool(true)),
@@ -105,13 +105,14 @@ impl Request {
                     ("isError", Json::Bool(false)),
                 ]
             }
-        })
+        };
+        self.result(server, result)
     }
 
     /// The answer to what calls none of these tools.
-    pub(super) fn answered(&self, tools: impl FnOnce() -> Json) -> String {
+    pub(super) fn answered(&self, server: &Server, tools: impl FnOnce() -> Json) -> String {
         let capabilities = || Json::object([("tools", Json::object([]))]);
-        self.result(match self.method.as_str() {
+        let result = match self.method.as_str() {
             "tools/call" => {
                 let says = format!("Unknown tool: {}", self.tool().unwrap_or_default());
                 return refusal(&self.id, -32602, &says, None);
@@ -120,7 +121,7 @@ impl Request {
             "server/discover" => vec![
                 ("supportedVersions", Json::list([NOW], Json::from)),
                 ("capabilities", capabilities()),
-                ("instructions", ABOUT.into()),
+                ("instructions", Json::Text(server.about())),
             ],
             "initialize" => {
                 let wanted = self.params.get("protocolVersion").and_then(Json::text);
@@ -128,8 +129,8 @@ impl Request {
                 vec![
                     ("protocolVersion", (*spoken.unwrap_or(&BEFORE[0])).into()),
                     ("capabilities", capabilities()),
-                    ("serverInfo", itself()),
-                    ("instructions", ABOUT.into()),
+                    ("serverInfo", itself(server)),
+                    ("instructions", Json::Text(server.about())),
                 ]
             }
             "ping" => Vec::new(),
@@ -137,15 +138,16 @@ impl Request {
                 let says = format!("Method not found: {method}");
                 return refusal(&self.id, -32601, &says, None);
             }
-        })
+        };
+        self.result(server, result)
     }
 
     /// The answer with this result. A request that names its revision gets the fields that this one
     /// adds.
-    fn result(&self, mut result: Vec<(&'static str, Json)>) -> String {
+    fn result(&self, server: &Server, mut result: Vec<(&'static str, Json)>) -> String {
         if self.names_its_revision {
             result.push(("resultType", "complete".into()));
-            result.push(("_meta", Json::object([(SERVER, itself())])));
+            result.push(("_meta", Json::object([(SERVER, itself(server))])));
             if matches!(self.method.as_str(), "server/discover" | "tools/list") {
                 result.push(("ttlMs", Json::Int(3_600_000)));
                 result.push(("cacheScope", "public".into()));
@@ -174,9 +176,9 @@ fn refusal(id: &Json, code: i64, says: &str, data: Option<Json>) -> String {
     reply(id, ("error", Json::object(error)))
 }
 
-fn itself() -> Json {
+fn itself(server: &Server) -> Json {
     Json::object([
-        ("name", "fugator".into()),
+        ("name", server.name.into()),
         ("version", env!("CARGO_PKG_VERSION").into()),
     ])
 }

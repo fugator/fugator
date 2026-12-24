@@ -159,8 +159,8 @@ impl<'a> Tree<'a> {
         way
     }
 
-    /// The bracket a node stands in; none for a node on the top level.
-    pub(crate) fn parent(&self, node: usize) -> Option<usize> {
+    /// The node that this one stands in; none for one on the top level.
+    pub(crate) fn around(&self, node: usize) -> Option<usize> {
         self.nodes[node].parent
     }
 

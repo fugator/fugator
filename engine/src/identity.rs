@@ -170,7 +170,7 @@ pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
         | Value::Id(_)
         | Value::Events(_)
         | Value::List(_)
-        | Value::Pool(_)
+        | Value::Pool { .. }
         | Value::Record { .. }
         | Value::Vector(_)
         | Value::Case { .. }

@@ -231,6 +231,24 @@ fn programs_of_state_keep_the_relations() {
     assert!(with_values > 0);
 }
 
+/// PREV-04, REC-04: a `prev` may look back at a field of a vector as at one of a record, so none of the
+/// two is an error where the other is not.
+#[test]
+fn a_vector_has_fields_to_look_back_at() {
+    let text = |value: &str| format!("(let [v {value}] (prev v.x 1.0))");
+    let record = format!(
+        "(defrecord P (x Float) (y Float)) {}",
+        text("(P :x 1.0 :y 0.0)")
+    );
+    for text in [text("(vec2 1.0 0.0)"), text("(vec3 1.0 0.0 0.5)"), record] {
+        let outcome = answer(&text, 3);
+        assert!(
+            !matches!(outcome, Outcome::Error { .. }),
+            "{text}: {outcome:?}"
+        );
+    }
+}
+
 /// ADR-0053 sentence 5: no depth of `if` or `prev` makes the engine abort.
 #[test]
 fn no_depth_of_if_or_prev_aborts() {

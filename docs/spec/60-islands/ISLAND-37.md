@@ -14,7 +14,7 @@ implementation: "`outside_state_hint` und `hinted_place` in [[61-ports]]"
 
 Aus N2 ([[ADR-0106]], ohne Karte), nach W5 Regel 5 (`korpus/befunde.md`, entschieden): „5. Solche Logik steht auf oberster Ebene einer Island auf dem Raster. In einem Zweig friert sie ein, in einer Island im Bildtakt wird sie unter Last langsamer. `check` gibt dafür einen Hinweis (Lint).“ Was „Zustand aus Nachrichten von außen rechnen“ heißt, sagen [[ISLAND-38]] und [[ISLAND-39]]. Eine Island im Bildtakt ist eine mit `:tick :display`, und `main` ([[ISLAND-20]]). Ein Zweig ist auch einer von `when` und `xfade`, die das Modell wie ein `if` rechnet; kein Zweig ist der Körper eines `for-each` oder eines `reset-when`. Der Hinweis steht dort, wo die Events gelesen werden: Im Zweig ist es das Lesen, das ausfällt. Er ändert keinen Wert.
 
-`Pen` ist das einzige Gerät, das das Modell kennt ([[SRC-03]]); was es liefert, stellt das Modell noch nicht zu ([[SRC-06]]), darum sind die Werte unten `0, 0, 0, 0`.
+Was `Pen` liefert, stellt das Modell noch nicht zu ([[SRC-06]]), darum sind die Werte unten `0, 0, 0, 0`.
 
 In `main`, im Bildtakt:
 
@@ -67,4 +67,4 @@ In einer Island mit `:tick :display`:
 (port bild summe)
 ```
 
-Im Korpus und in den Szenarien bekommen drei Stellen den Hinweis, sobald das Modell ihre Deklarationen kennt: `korpus/19-fehler.fuga` Zeile 40 (`WebSocket`, in `main`), `korpus/neu/SZ-12-garten.fuga` Zeile 67 (`Tracker`, in `main`) und `korpus/neu/SZ-11-timeline-mit-spuren.fuga` Zeile 54 (`OscIn`, in einem Zweig der Island `ablauf`). Heute hält es an `WebSocket`, `Tracker` und `OscIn` an (Kästen `library` und `sources`).
+Im Korpus und in den Szenarien bekommen drei Stellen den Hinweis, sobald das Modell ihre Deklarationen kennt: `korpus/19-fehler.fuga` Zeile 40 (`WebSocket`, in `main`), `korpus/neu/SZ-12-garten.fuga` Zeile 67 (`Tracker`, in `main`) und `korpus/neu/SZ-11-timeline-mit-spuren.fuga` Zeile 54 (`OscIn`, in einem Zweig der Island `ablauf`). `OscIn` kennt es seit [[ADR-0124]]; an `WebSocket` und `Tracker` hält es heute an (Kasten `library` in [[20-expressions]]).

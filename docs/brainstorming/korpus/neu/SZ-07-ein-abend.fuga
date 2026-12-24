@@ -1,13 +1,14 @@
 ;; Szenario SZ-07: Ein Abend, alles zusammen (das Programm der Seite product/SZ-07.md)
 (module szenario.abend)
-(use core stage show input
+(use core stage show input media
      szenario.partikel szenario.rueckkopplung szenario.cues-und-takt szenario.live)
 ;; glut-akt, malen-akt und ringe-akt: die Akte als Operatoren aus diesen Modulen, ausgeschrieben in SZ-03, SZ-04 und SZ-06
 
-(OscIn  pult :port 8000)                       ; Inspizienz: Go, Anhalten, Weiter, Stop, Alarm, Entwarnung, Putz
-(DmxOut saal :universe 1)
+(OscIn  pult :port 8000 :out [(op (Events OpCmd) :at "/pult")])   ; Inspizienz: Go, Anhalten, Weiter, Stop, Alarm, Entwarnung, Putz
+(DmxOut saal :universe 1 :in [(licht Float :at 1)])
 (Camera kamera :device 0)
-
+(AudioOut speakers)
+(Sound musik :file "finale.wav")
 (defenum OpCmd (Go) (Anhalten) (Weiter) (Stop) (Alarm) (Entwarnung) (Putz))
 (defenum Akt (Intro) (Malen) (Finale))
 (defrecord Lauf (akt Akt) (t Duration))        ; Zeit im Akt: ein Zähler, er steht in der Pause
@@ -30,20 +31,19 @@
          ((Pause l) (match c ((Weiter) (Show l)) ((Stop) (Standby)) (_ b)))
          ((Notfall) (match c ((Entwarnung) (Standby)) (_ b)))))))
 
-(defop on-time [(b Betrieb) (dt Duration) (fertig Bool)] -> Betrieb
+(defop on-time [(b Betrieb) (dt Duration)] -> Betrieb
   (match b
     ((Show l) (let [l2 (with l :t (+ l.t dt))]
                 (match l.akt
                   ((Intro)  (if (> l2.t (seconds 20.0)) (next-akt l2) (Show l2)))
                   ((Malen)  (Show l2))
-                  ((Finale) (if fertig (next-akt l2) (Show l2))))))
+                  ((Finale) (if (ended? musik l2.t) (next-akt l2) (Show l2))))))
     (_ b)))
 
 (defisland ablauf :tick 60 :resume true
-  :in  [(op     (Events OpCmd) :from pult)
-        (fertig Bool           :from klang :init false)]
+  :in  [(op (Events OpCmd) :from pult)]
   :out [(betrieb Betrieb :init (Aus)) (licht Float :init 0.8)]
-  (let [betrieb (|> (prev betrieb (Aus)) (fold op on-cmd) (on-time tick-dt fertig))
+  (let [betrieb (|> (prev betrieb (Aus)) (fold op on-cmd) (on-time tick-dt))
         modus   (fold (prev modus (Auto)) op
                   (fn [m c] (match c
                               ((Putz) (if (is betrieb Show) m           ; in der Show gesperrt
@@ -55,14 +55,6 @@
     (send betrieb -> betrieb)
     (send (smooth licht 0.05) -> licht)))
 
-(defisland klang :tick 48000 :block 256
-  :in  [(betrieb Betrieb :from ablauf :init (Aus))]
-  :out [(fertig Bool)]
-  (let [spielt (match betrieb ((Show l) (is l.akt Finale)) (_ false))
-        musik  (let [m (if spielt (play-file "finale.wav") (prev m (silence)))] m)]   ; steht in der Pause
-    (output speakers (if spielt musik (silence)))
-    (send (ended? musik) -> fertig)))
-
 (let [b      (port ablauf betrieb)
       laeuft (is b Show)
       akt    (match b ((Show l) l.akt) ((Pause l) l.akt) (_ (Intro)))
@@ -72,7 +64,7 @@
                (let [v (if laeuft
                          (match akt
                            ((Intro)  (glut-akt zeit))                                         ; Szenario 3
-                           ((Malen)  (malen-akt (if (ok? kamera) (texture kamera) (blank (rel 1.0)))))  ; 4, ohne Kamera weiter
+                           ((Malen)  (malen-akt (if (ok? kamera) (port kamera image) (blank (rel 1.0)))))  ; 4, ohne Kamera weiter
                            ((Finale) (ringe-akt zeit)))                                       ; 1 und 6
                          (prev v (blank (rel 1.0))))]
                  v))
@@ -81,5 +73,6 @@
                ((Pause _) (|> show (dim 0.4) (over (text "Pause" :size 0.08))))
                ((Notfall) (fill (rel 1.0) (rgb 1.0 1.0 1.0)))
                (_         (fill (rel 1.0) (rgb 0.0 0.0 0.0))))]
-  (send (dmx-level (port ablauf licht)) -> saal)
+  (output saal.licht (port ablauf licht))
+  (output speakers (if (is akt Finale) (audio musik zeit) (silence)))      ; steht die Zeit in der Pause, schweigt der Ton
   (output main bild))

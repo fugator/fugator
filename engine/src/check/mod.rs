@@ -156,6 +156,9 @@ pub(crate) struct Checked {
     /// Whether it left out the type of a call that the model may not see: what stands around it
     /// has then not got its type from there.
     hides: bool,
+    /// The bodies of the `for-each` over a pool, and those that have no type here as they read a port.
+    over_pools: HashSet<usize>,
+    untyped: HashSet<usize>,
     /// For what each `send` sends its type, and whether the model sees it.
     sent: HashMap<usize, (Element, bool)>,
     /// For each output of the program the type of its values, and whether the model sees it.
@@ -776,6 +779,7 @@ impl Checker<'_, '_> {
         }
         let sent = self.elements_sent();
         let units = self.each_of_units();
+        let (over_pools, untyped) = self.bodies_over_pools();
         let (held, held_on_the_gpu) = match self.scoped.versions {
             true => self.held(),
             false => Default::default(),
@@ -795,6 +799,8 @@ impl Checker<'_, '_> {
                 outside,
             },
             hides: self.hidden.hides,
+            over_pools,
+            untyped,
             sent,
             elements: Vec::new(),
             held,

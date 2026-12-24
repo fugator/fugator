@@ -9,7 +9,7 @@ source: "korpus/befunde.md E17 Regel 10"
 
 > Kapazität wächst: Plätze bleiben (Ergänzung zu E11); schrumpft: Bestätigung bei Bestand.
 
-Aus E17 Regel 10, letzter Satz. E11 sagte „Kapazität fest (Änderung setzt zurück)“; nach F3 in kern 10.1 gilt E17. „Bestand“ ist alles nicht Flüchtige (`nd-abschluss.md`, Abschnitt 1), also jede Zelle auf der CPU ([[SWAP-12]]). Welche Kapazität ein Pool in einer Zelle nach dem Swap hat, sagt die `:capacity` des `pool`, aus dem er kommt, in der neuen Fassung. Aus 2 werden hier 4: Die zwei Teile behalten ihren Platz, und `append` füllt die neuen:
+Aus E17 Regel 10, letzter Satz. E11 sagte „Kapazität fest (Änderung setzt zurück)“; nach F3 in kern 10.1 gilt E17. „Bestand“ ist alles nicht Flüchtige (`nd-abschluss.md`, Abschnitt 1), also jede Zelle auf der CPU ([[SWAP-12]]). Welche Kapazität ein Pool in einer Zelle nach dem Swap hat, sagt die `:capacity` des `pool`, aus dem er kommt, in der neuen Fassung. Aus 2 werden hier 4: Die zwei Teile behalten ihren Platz, und `append` füllt die neuen. Leer sind die, weil der Pool kein `:init` hat ([[COLL-14]]); womit sie sonst beginnen, sagt [[SWAP-32]]:
 
 ```fuga clean value=<10|_>,<10|20>,<10|20>,<10|20|40|_>,<10|20|40|50>
 (let [t (+ (prev t 0) 1)
@@ -330,7 +330,7 @@ Was ein Swap mit einem Pool auf der GPU macht, hängt davon ab, ob sein Zustand 
 
 ## Modell
 
-`pool_sources` findet die `pool`, aus denen der Pool einer Zelle kommen kann, jeden mit den Aufrufen darum, denn dieselbe `:capacity` kann in jeder Instanz eine andere Zahl sein. `traced` schreibt einen Ausdruck so um, dass jeder Name durch das ersetzt ist, was ihm seinen Wert gibt. Ist das Ergebnis in beiden Fassungen gleich, hat der Swap an der Kapazität nichts geändert; sonst rechnet `refitted` beide Zahlen aus.
+`pool_sources` findet die `pool`, aus denen der Pool einer Zelle kommen kann, jeden mit den Aufrufen darum, denn dieselbe `:capacity` kann in jeder Instanz eine andere Zahl sein. `traced` schreibt einen Ausdruck so um, dass jeder Name durch das ersetzt ist, was ihm seinen Wert gibt. Ist das Ergebnis in beiden Fassungen gleich, hat der Swap an der Kapazität nichts geändert; sonst rechnet `refitted` beide Zahlen aus. Das `:overflow` liest es daneben ab ([[SWAP-33]]): Es gilt das der neuen Fassung, auch für einen Pool, der noch aus einer früheren stammt.
 
 ```python
 UNTRACED = '?'                        # begins what traced writes where the model does not follow a value further
@@ -351,6 +351,12 @@ def given_in(b, calls, side):
         return value, calls
     handed = b and calls and arguments_of(b, side, calls[-1])
     return (handed[0], calls[:-1]) if handed else None
+
+
+def origin(node, calls, side):
+    """The expression that gives an expression in an instance its value, over any names, and the calls around that."""
+    got = is_name(node) and given_in(binding_at(node, side), calls, side)
+    return origin(*got, side) if got else (node, calls)
 
 
 def traced(node, calls, side):
@@ -396,10 +402,15 @@ def pool_sources(node, calls, side, seen):
     return [(node, calls)] if ways is None else [x for way in ways for x in pool_sources(*way, side, seen)]
 
 
+def calls_around(cell):
+    """The calls of operators around a cell, from outside in."""
+    place = cell[0]
+    return tuple(written(place[:i]) for i, s in enumerate(place) if s == AT and not isinstance(place[i - 1], tuple))
+
+
 def cell_sources(cell, side, is_pool):
     """Where the pool in a cell may come from; of a value that only holds one, the expression of the cell."""
-    place, name = cell
-    calls = tuple(written(place[:i]) for i, s in enumerate(place) if s == AT and not isinstance(place[i - 1], tuple))
+    name, calls = cell[1], calls_around(cell)
     reads = [u.path for u in side.facts.uses if u.binding and (cell_place(u.binding, side.facts), u.binding.name) == (site(cell), name)]
     node = side.nodes[(reads or [site(cell)])[0]]
     return pool_sources(node, calls, side, []) if is_pool else [(node, calls)]
@@ -407,18 +418,19 @@ def cell_sources(cell, side, is_pool):
 
 @dataclass(frozen=True)
 class Written:
-    """What a version writes of a pool: the number of its places as traced gives it, and whether it carries :overflow and
-    :init and lies on the CPU."""
+    """What a version writes of a pool: the number of its places as traced gives it, its :init, if it has one, with the calls
+    around it, and whether it carries :overflow and lies on the CPU."""
     size: str
     ring: bool
-    init: bool
+    init: tuple
     cpu: bool
 
 
 def written_pool(node, calls, side):
     """What a pool form says; of any other expression, all it may depend on."""
     options = call_parts(node)[1] if built_in(node, side.facts) == 'pool' else {}
-    return Written(traced(options.get(':capacity', node), calls, side), ':overflow' in options, ':init' in options,
+    init = origin(options[':init'], calls, side) if ':init' in options else None
+    return Written(traced(options.get(':capacity', node), calls, side), ':overflow' in options, init,
                    kinds_of(node, side.facts) != {'gpu-pool'})
 
 
@@ -433,7 +445,7 @@ def places_in(text):
 
 def refitted(value, cell, there, p, exact):
     """What a cell of B takes over of the value of a cell of A, and whether the swap may lose something of it: a pool gets
-    the number of places that B writes for it."""
+    the number of places and the :overflow that B writes for it."""
     if not any(isinstance(v, Pool) for v in contents(value)):
         return value, False
     line = p.a.nodes[site(cell)].line
@@ -443,14 +455,16 @@ def refitted(value, cell, there, p, exact):
         raise Unspecified('gpu-state', f'der Swap legt den Pool in Zeile {line} auf die GPU')
     n = isinstance(value, Pool) and len(value.places)
     before, after = ({places_in(x.size) for x in xs} for xs in (old, new))
-    if [(x.size, x.ring) for x in old] == [(x.size, x.ring) for x in new] and (None in before or n in before):
+    awaits = any(v is AWAITED for v in contents(value))
+    kept = n is False or (None in before or n in before) and value.ring in {x.ring for x in old}
+    if kept and not awaits and [(x.size, x.ring) for x in old] == [(x.size, x.ring) for x in new]:
         return value, False
     if before != {n} or None in after or len(after) != 1:
         raise Unspecified('shapes', f'welche Kapazität der Pool in Zeile {line} nach dem Swap hat')
     (now,) = after
-    if {x.ring for x in new} != {value.ring}:
-        open_question('NR-206', f'ob das geänderte :overflow für den Pool in Zeile {line} gilt')
-    if now > n and any(x.init for x in new):
-        open_question('NR-205', f'was in den neuen Plätzen des Pools in Zeile {line} steht')
-    return cut(value, now), loses(value.places[now:], exact)
+    if len({x.ring for x in new}) > 1:
+        raise Unspecified('shapes', f'welches :overflow für den Pool in Zeile {line} gilt')
+    awaited = any(v is AWAITED for v in value.places[:now])
+    more = new_place(there, p.b, new, now, texts(old, p.a) if awaited else None) if awaited or now > n else EMPTY
+    return cut(value, now, more, new[0].ring), loses(value.places[now:], exact)
 ```

@@ -269,6 +269,26 @@ Ein `select` zeigt ein Raster, sobald seine Bedingung oder eine seiner Seiten ei
 
 ![[RASTER-17]]
 
+> [!missing] output-size
+> Wie groß der Ausgang ist, an den `main` als Erstes ein Raster schreibt ([[RASTER-16]]), wo niemand seine Größe nennt ([[RASTER-17]]). Der Prüfer meldet dort nichts; im Lauf hält das Modell an, sobald es die Größe braucht: an `(rel k)` und an einem `draw` ohne `:size` und `:into` ([[DRAW-22]]).
+
+```pycon
+>>> run_program(read('(output main (generate (rel 0.5) (fn [p] 1.0)))'), 1)
+Traceback (most recent call last):
+    ...
+NotModelled: output-size: rel in Zeile 1
+>>> run_program(read('(output main (generate (pixels 2 1) (fn [p] 1.0)))'), 1)
+[()]
+```
+
+```python
+def reference_size(node, run):
+    """The reference size of main (RASTER-15)."""
+    if run.size is None:                                  # no one names a size: main has the one of its first output
+        not_modelled('output-size', f'{node.items[0].text} in Zeile {node.line}')
+    return run.size
+```
+
 ![[RASTER-62]]
 
 ![[RASTER-63]]
@@ -529,9 +549,9 @@ Was `texel` und `sample` lesen, ist ein Wert auf der GPU; im Delegate von `gener
 
 ![[RASTER-73]]
 
-Ein `prev` mit anderen Angaben als `:resize` bleibt beim Kasten `rewrites` ([[40-state]]):
+Was hinter dem Startwert eines `prev` sonst stehen darf, sagt [[PREV-16]]:
 
-```fuga clean open=rewrites size=2x1
+```fuga finding=E-FORM-03@1 size=2x1
 (let [s (prev s (generate (rel 1.0) (fn [p] 1.0)) :reset)]
   s)
 ```
@@ -543,6 +563,30 @@ Ein `prev` mit anderen Angaben als `:resize` bleibt beim Kasten `rewrites` ([[40
 ![[RASTER-78]]
 
 ![[NR-106]]
+
+## Ausgänge von `main`
+
+![[NR-204]]
+
+```python
+def off_raster(value):
+    """Is this a value on the GPU that is no raster, one without a dimension or a pool there, or a list, a case or a record
+    with one in it?"""
+    inside = value.payload if isinstance(value, Case) else [v for name, v in value.fields] if isinstance(value, Record) else value if isinstance(value, tuple) else ()
+    return isinstance(value, Raster) and not value.size or isinstance(value, Pool) and value.gpu or any(off_raster(v) for v in inside)
+
+
+def sent_from_the_gpu(original):
+    def evaluate_send(node, env, run):
+        given = original(node, env, run)
+        if off_raster(run.effects[-1][1]):
+            open_question('NR-204', f'send in Zeile {node.line} schickt einen Wert, der auf der GPU liegt')
+        return given
+    return evaluate_send
+
+
+FORMS['send'] = sent_from_the_gpu(FORMS['send'])
+```
 
 ## Islands außer `main`
 
@@ -785,4 +829,4 @@ Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht f�
 ## Was das Modell noch nicht enthält
 
 > [!missing] raster-signatures
-> Angaben, die kein Text nennt: ein Schlüsselwort, das eine Form dieses Kapitels nicht kennt, eine andere Randregel als `:clamp`, `:wrap` und `:zero` ([[RASTER-42]]), ein anderer Filter als `:nearest` ([[RASTER-61]]) und an `readback` eine Angabe, die [[66-gpu]] nicht nennt. Welcher Fehler das ist, sagt kein entschiedener Text; es ist eine eigene Frage, die auch `:domain`, `:overflow` und `:read` betrifft ([[ADR-0111]]). Dazu `:format`: [[RASTER-50]] nennt es, aber nicht, welche Formate es gibt. Das Modell hält an ihnen an.
+> Angaben, die kein Text nennt: ein Schlüsselwort, das eine Form dieses Kapitels nicht kennt, eine andere Randregel als `:clamp`, `:wrap` und `:zero` ([[RASTER-42]]), ein anderer Filter als `:nearest` ([[RASTER-61]]) und an `readback` eine Angabe, die [[66-gpu]] nicht nennt. Welcher Fehler das ist, sagt kein entschiedener Text; es ist eine eigene Frage, die auch `:domain`, `:overflow` und `:read` betrifft ([[ADR-0111]]). Dazu `:format`: [[RASTER-50]] nennt es, aber nicht, welche Formate es gibt. Und ein Raster unter `changed?` oder `debounce`, das dort nur eine Typvariable nennt: Der Prüfer sieht es nicht und kann [[STATE-07]] nicht melden. Das Modell hält an ihnen an.

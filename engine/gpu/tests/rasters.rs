@@ -3,22 +3,14 @@
 //! bits. Only a GPU made of software has to: a graphics card may round otherwise (AN-03), and there
 //! the tests say how many texels differ.
 
+#[path = "shared/gpus.rs"]
+mod gpus;
 #[path = "../../tests/shared/rasters.rs"]
 mod rasters;
 
 use fugator::{Outcome, Program, Recording, Size, run, run_on};
 use fugator_gpu::{Compared, Gpu};
-
-/// The GPUs of this computer. Without one nothing was compared, so the test fails.
-fn gpus() -> Vec<Gpu> {
-    let gpus = Gpu::all().into_iter();
-    let gpus: Vec<Gpu> = gpus.map(|gpu| gpu.expect("a GPU gives a device")).collect();
-    assert!(
-        !gpus.is_empty(),
-        "wgpu finds no GPU, so nothing was compared; under Linux, Mesa brings one made of software (README.md)"
-    );
-    gpus
-}
+use gpus::gpus;
 
 fn is_exact(gpu: &Gpu) -> bool {
     gpu.is_software()
@@ -27,10 +19,10 @@ fn is_exact(gpu: &Gpu) -> bool {
 /// RASTER-09 to RASTER-11, GPU-11, GPU-16, AN-03: every texel has the same bits.
 #[test]
 fn every_texel_is_the_same_on_the_gpu() {
-    let recording = Recording::ticks(4);
     for gpu in gpus() {
         let mut compared = Compared::on(gpu);
         for text in rasters::all_programs() {
+            let recording = Recording::of_block(&text, 4);
             let program = rasters::program(&text);
             let before = compared.rasters;
             let on_the_gpu = run_on(&program, &recording, &mut compared);

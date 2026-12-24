@@ -242,7 +242,7 @@ impl Draft<'_, '_> {
     /// The binding of a `let` within which a node stands; none in its body and outside of it.
     fn binding_around(&self, form: usize, mut node: usize) -> Option<usize> {
         let vector = self.tree.children(form)[1];
-        while let Some(around) = self.tree.parent(node) {
+        while let Some(around) = self.tree.around(node) {
             if around == vector {
                 let number = self.tree.number(node) / 2;
                 return (number < self.pairs(form).len()).then_some(number);
@@ -405,7 +405,7 @@ impl Draft<'_, '_> {
         if hole == 0 {
             return Err(Refusal::Text(text.to_string()));
         }
-        let is_first = new.parent(hole) == Some(0) && new.number(hole) == 1;
+        let is_first = new.around(hole) == Some(0) && new.number(hole) == 1;
         if self.is_a_stage(node) && self.whole(node) == node && is_first {
             // DEFOP-29: a stage gets the value before it as its first argument.
             let head = new.nodes()[new.children(0)[0]].range();
@@ -455,7 +455,7 @@ impl Draft<'_, '_> {
             }
         };
         if stage {
-            let chain = self.tree.parent(node).ok_or(Refusal::Chain)?;
+            let chain = self.tree.around(node).ok_or(Refusal::Chain)?;
             let before = self.tree.children(chain)[self.tree.number(node) - 1];
             if self.holds_a_node(before) {
                 self.name(before, None, None)?;
@@ -491,7 +491,7 @@ impl Draft<'_, '_> {
 
     /// Takes a stage out of its chain.
     fn delete_stage(&mut self, node: usize, inputs: &[usize]) -> Result<(), Refusal> {
-        let chain = self.tree.parent(node).ok_or(Refusal::Chain)?;
+        let chain = self.tree.around(node).ok_or(Refusal::Chain)?;
         self.leave(inputs)?;
         let items = self.tree.children(chain);
         if items.len() == 3 {
@@ -563,7 +563,7 @@ impl Draft<'_, '_> {
                 }
             }
         };
-        let around = self.tree.parent(binder).ok_or(Refusal::Place)?;
+        let around = self.tree.around(binder).ok_or(Refusal::Place)?;
         if self.meanings.slot(around) == Slot::Form && self.tree.number(binder) == 1 {
             name_of_a_definition(to)?;
             if self.words.contains(to) {
@@ -571,8 +571,8 @@ impl Draft<'_, '_> {
             }
         }
         // Others reach a port of an island by its name, and by it `:from` finds what comes in.
-        let entry = self.tree.call_of(around).and(self.tree.parent(around));
-        let form = entry.and_then(|vector| self.tree.parent(vector));
+        let entry = self.tree.call_of(around).and(self.tree.around(around));
+        let form = entry.and_then(|vector| self.tree.around(vector));
         if form.is_some_and(|form| self.tree.head(form) == Some("defisland")) {
             return Err(Refusal::Place);
         }
@@ -626,7 +626,7 @@ impl Draft<'_, '_> {
     fn is_bound_beside(&self, binder: usize, other: &str) -> bool {
         // The brackets between a name and its form: the vector, an entry of a signature, a pattern.
         let mut form = binder;
-        while let Some(around) = self.tree.parent(form)
+        while let Some(around) = self.tree.around(form)
             && matches!(
                 self.meanings.slot(form),
                 Slot::Binder | Slot::Part | Slot::Pattern
@@ -648,7 +648,7 @@ impl Draft<'_, '_> {
 
     /// TYPE-12: a named parameter is called as its keyword, here and in each call.
     fn rename_keyword(&mut self, entry: usize, to: &str) {
-        let Some(vector) = self.tree.parent(entry) else {
+        let Some(vector) = self.tree.around(entry) else {
             return;
         };
         let Some(before) = self.tree.number(entry).checked_sub(1) else {
@@ -658,7 +658,7 @@ impl Draft<'_, '_> {
         let Some(text) = self.tree.keyword(word) else {
             return;
         };
-        let Some(definition) = self.tree.parent(vector) else {
+        let Some(definition) = self.tree.around(vector) else {
             return;
         };
         if self.meanings.slot(entry) != Slot::Part || self.tree.head(definition) != Some("defop") {
@@ -669,7 +669,7 @@ impl Draft<'_, '_> {
         for head in self.readers(self.tree.children(definition)[1]) {
             if let Some(call) = self
                 .tree
-                .parent(head)
+                .around(head)
                 .filter(|_| self.tree.number(head) == 0)
             {
                 for &child in self.tree.children(call) {
@@ -812,7 +812,7 @@ impl Draft<'_, '_> {
                 || named && own.is_some_and(|value| nodes.contains(&value));
             let around = self
                 .tree
-                .parent(binder)
+                .around(binder)
                 .map(|around| self.meanings.slot(around));
             if inside || around == Some(Slot::Form) {
                 continue;
@@ -853,7 +853,7 @@ impl Draft<'_, '_> {
         pieces.extend(body);
         pieces.extend([Piece::new(")"), Piece::Line(0), Piece::Line(0)]);
         let mut top = node;
-        while let Some(around) = self.tree.parent(top) {
+        while let Some(around) = self.tree.around(top) {
             top = around;
         }
         if self.meanings.home(node).is_none() {
@@ -957,7 +957,7 @@ impl Draft<'_, '_> {
         let args = self.tree.children(call);
         let head = self.tree.name(args[0]).ok_or(Refusal::Place)?;
         let definition = match self.meanings.means(args[0]) {
-            Meaning::Bound(name) => self.tree.parent(name),
+            Meaning::Bound(name) => self.tree.around(name),
             _ => None,
         };
         let definition = definition.filter(|&form| self.meanings.slot(form) == Slot::Form);
@@ -981,7 +981,7 @@ impl Draft<'_, '_> {
         };
         let mut near = BTreeSet::new();
         let mut top = call;
-        while let Some(around) = self.tree.parent(top) {
+        while let Some(around) = self.tree.around(top) {
             top = around;
         }
         within(top, &mut near);
@@ -1184,7 +1184,7 @@ impl Draft<'_, '_> {
 
     /// The words of the form on the top level in which a node stands.
     fn words_of(&self, mut node: usize) -> BTreeSet<String> {
-        while let Some(around) = self.tree.parent(node) {
+        while let Some(around) = self.tree.around(node) {
             node = around;
         }
         let leaves = (node..self.tree.end(node)).filter_map(|leaf| self.tree.leaf(leaf));

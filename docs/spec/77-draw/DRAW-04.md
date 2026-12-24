@@ -5,7 +5,7 @@ title: "Eine Kurve weitergeben ist kein Lesen"
 status: decided
 decisions:
   - "[[ADR-0092]]"
-implementation: "kein eigener Code: Kein Operator dieses Pakets rechnet aus einer Kurve; wer es täte, wie `length-of` oder `points`, gehört der Bibliothek, und dort hält das Modell an (Kasten `library` in [[20-expressions]]). Eine Bindung, ein Feld, eine Sammlung und ein Ergebnis rechnen nichts aus ihrem Wert. In einem GPU-Körper ist eine Kurve auch weitergegeben ein Fehler ([[GPU-24]], [[GPU-28]])."
+implementation: "kein eigener Code: Aus einer Kurve rechnen nur `points` und `length-of` ([[DATA-39]], [[DATA-40]]), und ein `fn` auf der CPU darf beide rufen ([[GPU-39]]). Eine Bindung, ein Feld, eine Sammlung und ein Ergebnis rechnen nichts aus ihrem Wert. In einem GPU-Körper ist eine Kurve auch weitergegeben ein Fehler ([[GPU-24]], [[GPU-28]])."
 ---
 # DRAW-04 Eine Kurve weitergeben ist kein Lesen
 
@@ -32,9 +32,9 @@ Ebenso in ein Feld, wie SZ-16 in Zeile 46 einen `Stroke` baut, und als Ergebnis 
   s.n)
 ```
 
-Aus einer Kurve etwas zu rechnen, etwa ihre Länge, ist Lesen; im Delegate ist es ein Fehler ([[GPU-39]]). Das Modell hält an `length-of`, das zur Bibliothek gehört:
+Aus einer Kurve etwas zu rechnen, etwa ihre Länge, ist Lesen; in einem GPU-Körper ist es ein Fehler, in einem `fn` auf der CPU nicht ([[GPU-39]]). Zwei Eckpunkte sind kein ganzes Stück, und die Länge ist 0.0:
 
-```fuga clean open=library
+```fuga clean value=0
 (let [ks [(curve [(vec2 0.0 0.0) (vec2 1.0 0.0)])]]
   (count (filter ks (fn [k] (< 1.0 (length-of k))))))
 ```

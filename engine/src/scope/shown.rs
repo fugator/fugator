@@ -6,7 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Role, Scoped};
+use super::{Kinds, Role, Scoped};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::op::Op;
@@ -72,7 +72,12 @@ pub(super) struct Shown {
     /// The same as the finding on a `sample` with a filter has it (GPU-40): it follows no name to a
     /// delegate, and of the fields of a name it knows `px` and `size`, whatever the name is.
     sampled: HashMap<usize, Texel>,
+    /// Whether it is a pool on the GPU, where the same leads to one.
+    pools: Vec<bool>,
 }
+
+/// The answer to a question on the dimensions at a pool on the GPU, which has none.
+const POOL: usize = Dimensions::ALL.len();
 
 /// What is asked of a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -160,14 +165,18 @@ impl Shown {
         let nodes = 0..scoped.roles.len();
         let dimensions = nodes.clone().map(|node| {
             let of = known[&Question::Dimensions(node)];
-            of.map(|of| Dimensions::ALL[of])
+            of.and_then(|of| Dimensions::ALL.get(of).copied())
         });
+        let pools = nodes
+            .clone()
+            .map(|node| known[&Question::Dimensions(node)] == Some(POOL));
         let texels = nodes.clone().map(|node| {
             let of = known[&Question::Texel(node)];
             of.map(|of| Texel::ALL[of])
         });
         Some(Shown {
             dimensions: dimensions.collect(),
+            pools: pools.collect(),
             texels: texels.collect(),
             sampled,
             sizes: nodes.map(|node| known[&Question::Size(node)]).collect(),
@@ -290,8 +299,19 @@ impl Text<'_, '_> {
             return self.reply_on_the_texels(node, got, at);
         }
         let is = |of: Dimensions| Reply::Is(Some(of as usize));
-        let has_sides = |of: usize| Dimensions::ALL[of].has_sides();
+        let has_sides = |of: usize| Dimensions::ALL.get(of).is_some_and(|of| of.has_sides());
         match &scoped.roles[node] {
+            // Of a collection only that it lies there (GPU-03).
+            Role::Pool { .. }
+            | Role::ForEach { .. }
+            | Role::Operation {
+                of: Operation::Filter | Operation::Append,
+                ..
+            } => {
+                let of = scoped.kinds.get(node).and_then(|of| of.if_any());
+                let on_the_gpu = of == Some(Kinds::GPU_POOL);
+                Reply::Is((on_the_gpu && !of_size).then_some(POOL))
+            }
             Role::Rel(_) | Role::Vox(_) if of_size => Reply::Is(Some(node)),
             Role::SizeOf(raster) if of_size => Reply::As(at(*raster)),
             Role::Generate { size, .. } if of_size => Reply::As(at(*size)),
@@ -324,7 +344,8 @@ impl Text<'_, '_> {
                     }
                     (_, Some(&arg)) => Reply::Ask(Question::Dimensions(arg)),
                     _ if of_size => Reply::Is(None),
-                    _ => Reply::Is(got.iter().copied().flatten().max()),
+                    // A pool is not lifted.
+                    _ => Reply::Is(got.iter().copied().flatten().filter(|&of| of != POOL).max()),
                 }
             }
             // The size of the value so far of a loop shows nothing (RASTER-22).
@@ -471,6 +492,11 @@ impl Scoped {
     /// three.
     pub(crate) fn shown_raster(&self, node: usize) -> Option<Dimensions> {
         self.shown_on_the_gpu(node).filter(|of| of.has_sides())
+    }
+
+    /// Whether the text shows a pool on the GPU here.
+    pub(crate) fn shows_a_gpu_pool(&self, node: usize) -> bool {
+        self.shown.pools.get(node) == Some(&true)
     }
 
     /// The `(rel k)` or the `(vox x y z)` that is the size of the raster here, where the text shows it.

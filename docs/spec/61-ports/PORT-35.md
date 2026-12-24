@@ -43,6 +43,28 @@ An zwei Ausgänge darf `main` verschiedene Typen senden:
 (send true -> show)
 ```
 
+Eine Textur, ein Volumen und ein Wert auf der GPU haben einen anderen Typ als eine Zahl ([[RASTER-91]], [[GPU-79]]):
+
+```fuga finding=E-TYP-09@3
+(let [r (generate (vox 2 1 1) (fn [p] 1.0))]
+  (send 1.0 -> p)
+  (send r -> p))
+```
+
+```fuga finding=E-TYP-09@3
+(let [r (generate (vox 2 1 1) (fn [p] 1.0))]
+  (send (mean r :else 0.0) -> p)
+  (send 1.0 -> p))
+```
+
+Zwei Volumen aus `Float` haben denselben:
+
+```fuga clean value=() effects=2x1x1[1.0;1.0]->p;2x1x1[2.0;2.0]->p ticks=1
+(let [r (generate (vox 2 1 1) (fn [p] 1.0))]
+  (send r -> p)
+  (send (generate (vox 2 1 1) (fn [p] 2.0)) -> p))
+```
+
 ## Modell
 
 ```python

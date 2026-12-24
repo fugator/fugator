@@ -7,6 +7,8 @@ diagnostic: E-TYP-09
 decisions:
   - "[[ADR-0036]]"
   - "[[ADR-0111]]"
+  - "[[ADR-0112]]"
+  - "[[ADR-0113]]"
 ---
 # TYPE-04 Zweige mit dem Ausdruck
 

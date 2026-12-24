@@ -586,7 +586,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
         let mut doubt = false;
         let mut child = node;
         let mut below = 0;
-        while let Some(form) = tree.parent(child) {
+        while let Some(form) = tree.around(child) {
             let at = tree.number(child);
             let seen = match self.binds[form] {
                 Binds::Nothing => None,
@@ -636,10 +636,10 @@ impl<'t, 'a> Meanings<'t, 'a> {
         let tree = self.tree;
         let mut at = node;
         loop {
-            let parent = tree.parent(at);
+            let parent = tree.around(at);
             match self.slots[at] {
                 Slot::Bound => {
-                    let form = tree.parent(parent?)?;
+                    let form = tree.around(parent?)?;
                     let binding = tree.number(at) / 2;
                     return Some(Home::Let { form, binding });
                 }
@@ -801,7 +801,7 @@ mod tests {
             let meanings = Meanings::of(&tree);
             let is_q = |&node: &usize| tree.leaf(node) == Some("q");
             let read = (0..tree.size()).rfind(is_q).expect("a name");
-            let call = tree.parent(read).expect("a call");
+            let call = tree.around(read).expect("a call");
             assert_eq!(meanings.form(call), None, "{text}");
             assert_eq!(meanings.slot(read), Slot::Value, "{text}");
             assert!(matches!(meanings.means(read), Meaning::Bound(_)), "{text}");
