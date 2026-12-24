@@ -140,6 +140,31 @@ Oder eine Bindung in einer einzelnen Instanz, die ein Element darin liest:
 (let [t (+ (prev t 0) 1) a (z t)] a)
 ```
 
+Ein gruppierter Draht, den ein Element liest:
+
+```fuga clean value=[2|3],[2|3],[102|103],[102|103]
+(let [t (+ (prev t 0) 1)]
+  (for-each [x [1 2]] (every-when (= t 1) (+ x t))))
+;; === swap 2
+(Moved [main t] [main t takt t])
+(defop takt [] -> Int (let [t (+ (prev t 0) 1)] t))
+(let [t (takt)]
+  (for-each [x [1 2]] (+ 100 (every-when (= t 1) (+ x t)))))
+```
+
+Nennt ein Zuordnungshinweis einen Namen nur in einem Element, ist er in den anderen ein anderer. Das zweite Element holt seinen Wert neu:
+
+```fuga clean value=[3|5],[3|5],[3|7],[3|7]
+(let [t (+ (prev t 0) 1)]
+  (for-each [x [1 2]]
+    (let [n (* 2 x)] (every-when (= t 1) (+ n t)))))
+;; === swap 2
+(Moved [main for-each (key 0) n] [main for-each (key 0) m])
+(let [t (+ (prev t 0) 1)]
+  (for-each [x [1 2]]
+    (let [m (* 2 x)] (every-when (= t 1) (+ m t)))))
+```
+
 Eine Bindung im Körper selbst:
 
 ```fuga clean value=3,3,103,103
@@ -430,6 +455,36 @@ Ein Eingang hat den Wert nicht in diesem Sinn, denn jeder Aufruf gibt ihm einen 
 (defop z [(n Int)] -> Int
   (every-when (= n 1) (* 10 n)))
 (let [m (+ (prev m 0) 1) a (z m)] (+ 100 a))
+```
+
+Wandert ein Körper in eine neue Definition, heißt ihr Eingang darum am besten wie der Draht, den er las. Dann nennt niemand den Namen, er bleibt er selbst, und der Wert bleibt stehen. Wird im selben Swap auch der Draht umbenannt, nennt ein Zuordnungshinweis den Namen, und der Körper holt neu; in zwei Swaps nacheinander nicht:
+
+```fuga clean value=8,8,8,8
+(let [t (+ (prev t 0) 1)
+      a (every-when (= t 1) (+ t 7))]
+  a)
+;; === swap 2
+(Moved [main a] [main a g a])
+(defop g [(t Int)] -> Int
+  (let [a (every-when (= t 1) (+ t 7))] a))
+(let [t (+ (prev t 0) 1) a (g t)] a)
+;; === swap 3
+(Moved [main t] [main takt])
+(defop g [(t Int)] -> Int
+  (let [a (every-when (= t 1) (+ t 7))] a))
+(let [takt (+ (prev takt 0) 1) a (g takt)] a)
+```
+
+```fuga clean value=8,8,10,10
+(let [t (+ (prev t 0) 1)
+      a (every-when (= t 1) (+ t 7))]
+  a)
+;; === swap 2
+(Moved [main a] [main a g a])
+(Moved [main t] [main takt])
+(defop g [(t Int)] -> Int
+  (let [a (every-when (= t 1) (+ t 7))] a))
+(let [takt (+ (prev takt 0) 1) a (g takt)] a)
 ```
 
 Verschieden sind auch zwei, die gleich geschrieben sind und nicht mehr dasselbe nennen. `b` ist jetzt das alte `a`, das alte `b` ist weg; `(+ b b)` ist nicht `(+ a b)`, und der Wert wird neu geholt:
