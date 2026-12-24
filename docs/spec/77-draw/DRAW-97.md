@@ -83,6 +83,26 @@ Eine Kurve über einer anderen Typvariable hilft nicht:
 1
 ```
 
+Wo im Typ eines Parameters ein Loch steht, kann noch eine Kurve über `v` hinkommen, und gemeldet wird nur das Loch ([[TYPE-35]]):
+
+```fuga finding=E-TYP-03@1
+(defop zweite [(k _) (xs (List v))] -> Int
+  (let [n (curve xs)] 1))
+(zweite (curve [(vec2 0.0 0.0)]) [(vec2 1.0 1.0)])
+```
+
+```fuga finding=E-TYP-03@1
+(defop zweite [(k (Curve _)) (xs (List v))] -> Int
+  (let [n (curve xs)] 1))
+(zweite (curve [(vec2 0.0 0.0)]) [(vec2 1.0 1.0)])
+```
+
+```fuga finding=E-TYP-03@1
+(defop zweite [(k (_ v)) (xs (List v))] -> Int
+  (let [n (curve xs)] 1))
+(zweite (curve [(vec2 0.0 0.0)]) [(vec2 1.0 1.0)])
+```
+
 Steht die Kurve in einer Liste, kann ein Aufruf ohne eine Kurve auskommen:
 
 ```fuga finding=E-ZEICHNEN-01@2
@@ -157,7 +177,9 @@ def signed_params(node, facts):
 
 def brought(name, params):
     """Is one of them (k (Curve name)) or (k (Mesh name))? Every call gives it a curve or a mesh, and whoever
-    built that one looked at its vertex; a list, an Option or a default may hold none."""
-    return any(text_of(p.items[1]) in (f'({CURVE} {name})', f'({MESH} {name})')
-               for p in params if isinstance(p, Seq) and len(p.items) == 2)
+    built that one looked at its vertex; a list, an Option or a default may hold none. Where a hole stands, it may."""
+    def may_be(typ):
+        head, arg = typ.items if isinstance(typ, Seq) and len(typ.items) == 2 else (typ, typ)
+        return text_of(head) in (CURVE, MESH, '_') and text_of(arg) in (name, '_')
+    return any(may_be(p.items[1]) for p in params if isinstance(p, Seq) and len(p.items) == 2)
 ```
