@@ -100,7 +100,8 @@ pub(crate) fn measured(points: &mut [Point], steps: &impl Steps) {
     }
 }
 
-/// The length of the way from the first of these places over all others to the last.
+/// The length of the way from the first of these places over all others to the last. A way that is no number
+/// makes the length none, whatever comes after it.
 pub(crate) fn length(mut places: impl Iterator<Item = V3>, steps: &impl Steps) -> f32 {
     let Some(mut before) = places.next() else {
         return 0.0;

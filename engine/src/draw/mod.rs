@@ -24,7 +24,7 @@ use tube::Tube;
 pub(crate) use curve::{Cuts, Point, grown, length, measured, mixed, normal, share};
 pub(crate) use fit::{Piece, fit, handles};
 pub(crate) use paint::{Band, Blend, Hit, MANY, ONE, Shape, least, mean};
-pub(crate) use steps::{Steps, V3, Watched};
+pub(crate) use steps::{Steps, Unwatched, V3, Watched};
 pub(crate) use stroke::{Passed, Stroke};
 pub(crate) use triangle::Triangle;
 pub(crate) use view::{Camera, FAR, MIDDLE, NEAR, PROBES, Rays, View};

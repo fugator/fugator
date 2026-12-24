@@ -169,6 +169,27 @@ fn stop(expression: &str) -> String {
     }
 }
 
+/// What a wrong call gives is like a hole where nobody knows the type of an argument (FIND-03): the place around it
+/// says nothing, as at a function over lists.
+#[test]
+fn a_wrong_call_beside_an_unknown_name_is_like_a_hole() {
+    let findings = |expression: &str| match answer(expression) {
+        Outcome::Error { findings } => findings,
+        other => panic!("{expression}: {other:?}"),
+    };
+    for head in ["points", "length-of"] {
+        for around in ["(count CALL)", "(+ 1 CALL)", "(+ 1.0 CALL)", "(not CALL)"] {
+            let with = |call: &str| findings(&around.replace("CALL", call));
+            let hole = with("(first nobody 1)");
+            assert_eq!(
+                with(&format!("({head} nobody 1)")),
+                hole,
+                "{head}: {around}"
+            );
+        }
+    }
+}
+
 /// A way between Floats can be none. Of what a vertex has beside its place no number is too large (DRAW-12).
 #[test]
 fn a_way_can_leave_the_floats() {

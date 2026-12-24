@@ -6,7 +6,7 @@ use super::Walk;
 use super::cells::Key;
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Lists, Names, Of, Piece};
-use crate::draw::{self, Cuts, V3, Watched};
+use crate::draw::{self, Cuts, Unwatched, V3, Watched};
 use crate::library::Vector;
 use crate::scope::{FIELDS_OF_A_CAMERA, Geometry};
 
@@ -243,20 +243,19 @@ impl Walk<'_, '_, '_> {
 /// The length of the curve with so many vertices from this one on (DATA-40), or none where it leaves the Float.
 /// What the vertices have beside their places is a number at each point ([`Cuts`]) and says nothing here.
 fn length_of(vertices: &Data, begin: usize, count: usize) -> Option<f32> {
-    let steps = Watched::default();
-    let (cuts, of) = (Cuts::new(&steps), components(vertices));
+    let (cuts, of) = (Cuts::new(&Unwatched), components(vertices));
     let places = cuts.points(count).map(|(first, weights)| {
         let at = |of: &&[f32]| {
             draw::mixed(
-                &steps,
+                &Unwatched,
                 weights,
                 std::array::from_fn(|n| of[begin + first + n]),
             )
         };
         std::array::from_fn(|n| of.get(n).map_or(0.0, at))
     });
-    let length = draw::length(places, &steps);
-    steps.sound().then_some(length)
+    let length = draw::length(places, &Unwatched);
+    length.is_finite().then_some(length)
 }
 
 /// The names of what `:fragment` of `draw-strokes` gets of a stroke (DRAW-65).
