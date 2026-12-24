@@ -1712,14 +1712,14 @@ def type_for_each(node, t):
         whole, first, wanted = seen(inner, t), collection_kind_of(kinds[0], t), seen(result, t)
         if wanted == UNIT_TYPE and (whole == ANY or whole in left_to_holes(node.path, t)):     # an expression there may be one (TYPE-35)
             whole = UNIT_TYPE
-        if first == ANY.name and getattr(wanted, 'name', '') == 'Pool':
-            first = 'Pool'
+        if first == ANY.name and getattr(wanted, 'name', '') in ('Pool', 'Events'):
+            first = wanted.name
         on_gpu = first == 'Pool' and whole != UNIT_TYPE and pool_on_gpu(pairs[0][1], t)
         unify(element, texel_view(whole, t) if on_gpu else whole, t.trail)    # the body is a GPU body: a value on the GPU is its texel (GPU-79)
         if whole == UNIT_TYPE:
             t.becomes(UNIT_TYPE, result, node)
-        elif first == ANY.name:
-            t.becomes(t.listed(element, node), result, node)     # of what nobody knows: a list or events (COLL-75)
+        elif first == ANY.name and node not in gives:
+            t.becomes(t.listed(element, node), result, node)     # of what nobody knows: a list or events, as its uses say later
         elif first:
             t.becomes(Con(first if first in ('Pool', 'Events') else 'List', (element,)), result, node)
         else:

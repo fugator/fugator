@@ -82,6 +82,13 @@ Die Zelle, die ein `prev` liest, gehört zu seinem Namen. Ist der außerhalb geb
   (for-each [p ps] (seconds (prev n tick-dt))))
 ```
 
+Einen solchen Namen kann auch ein Loch noch nennen ([[TYPE-35]]):
+
+```fuga clean open=holes
+(let [ps (pool Float :capacity 2 :init (fn [i] 0.5))]
+  (for-each [p ps] (seconds (prev _ tick-dt))))
+```
+
 Steht die Zelle in einem Operator, den der Körper aufruft, steht der Fehler am Aufruf, wie jeder in einem GPU-Körper ([[GPU-24]]):
 
 ```fuga finding=E-TYP-09@4
@@ -97,7 +104,8 @@ Steht die Zelle in einem Operator, den der Körper aufruft, steht der Fehler am 
 def held_there(facts):
     """What a cell holds, as (the node with its type, how it reads, the place whose state it is): the start of a prev, whose
     cell is that of the name it reads, the body of an every-when, and what an operator of this chapter compares with the next tick."""
-    starts = [(p.start, p.head, p.target.binding.place if p.target and p.target.binding else p.place) for p in facts.notes.get('prevs', []) if p.start is not None]
+    starts = [(p.start, p.head, p.target.binding.place if p.target else p.place) for p in facts.notes.get('prevs', [])
+              if p.start is not None and not p.unclear and (p.target is None or p.target.binding)]      # else the name may be one from outside (TYPE-35)
     bodies = [(w, 'every-when', w.path) for w in facts.notes.get('every-whens', [])]
     calls = [(node.items[1], node.items[0].text, node.path) for node, what in facts.notes.get('state-calls', []) if len(node.items) > 1]
     return starts + bodies + calls

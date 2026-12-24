@@ -508,12 +508,17 @@ def built_in(node, facts):
     return None
 
 
+def nobody_knows(node, facts):
+    """Is this a hole, a form that is like one (FIND-12), or a name that nothing binds?"""
+    return is_blank(node) or unchecked(node, facts) or is_name(node) and any(u.path == node.path and u.binding is None for u in facts.uses)
+
+
 def kinds_of(node, facts, seen=()):
     """The kinds a collection here may have, 'list', 'seq', 'pool' or 'gpu-pool', as far as the text shows them; None where it
-    does not, and nothing at a form that is like a hole (FIND-12)."""
+    does not, and nothing where each may come (nobody_knows)."""
     if node.path in seen:
         return {None}
-    if unchecked(node, facts):
+    if nobody_knows(node, facts):
         return set()
     seen += (node.path,)
     if isinstance(node, Seq) and node.open == '[':
@@ -537,7 +542,7 @@ def kinds_of(node, facts, seen=()):
             return {None}
         return kinds_of(each_parts(node)[0][0][1], facts, seen)
     if head in ('filter', 'append') and args:
-        return kinds_of(args[0], facts, seen)
+        return kinds_of(args[0], facts, seen) or ({'list'} if head == 'append' else set())      # to a Seq nothing is appended (COLL-65)
     if head == 'prev' and len(args) == 2:
         return {'list' if k == 'seq' else k for k in kinds_of(args[1], facts, seen)}
     if head == 'if':
@@ -569,10 +574,10 @@ POOL_KINDS.append(pool_domain)
 
 def fixed_length(node, facts, seen=(), unknown=None):
     """The length of a collection where it is fixed at compile time (COLL-66, COLL-67); None where it is not (COLL-68).
-    unknown: what counts as that of a hole and of a name nothing binds, where one of a fixed length may stand (TYPE-35)."""
+    unknown: what counts as that of an expression nobody knows, for one of a fixed length may stand there (TYPE-35)."""
     if node.path in seen:
         return None
-    if is_blank(node) or is_name(node) and any(use.path == node.path and use.binding is None for use in facts.uses):
+    if nobody_knows(node, facts):
         return unknown
     seen += (node.path,)
     if isinstance(node, Seq) and node.open == '[':

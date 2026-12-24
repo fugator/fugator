@@ -295,6 +295,10 @@ Ob etwas auf der GPU liegt, ob es Events sind oder ein Pool, und ob ein Körper 
 1
 ```
 
+```fuga clean open=holes
+(fold 0 (for-each [i _] 1) (fn [s x] (+ s x)))
+```
+
 Auch eine Liste fester Länge ([[COLL-66]]) kann im Loch stehen, und das `for-each` darüber behielte sie ([[COLL-67]]):
 
 ```fuga clean open=holes
@@ -312,9 +316,26 @@ Auch eine Liste fester Länge ([[COLL-66]]) kann im Loch stehen, und das `for-ea
   (generate (px 2 1) (fn [p] (or-else (first xs) 0.0))))
 ```
 
+```fuga clean open=holes
+(let [xs (for-each [x [1.0 2.0]  y _] x)]
+  (generate (px 2 1) (fn [p] (or-else (first xs) 0.0))))
+```
+
+Oder eine `Seq`, und `filter` darüber gibt auch eine; an `append` steht keine ([[COLL-65]]):
+
+```fuga clean open=holes
+(generate (px 2 1) (fn [p] (sum (filter _ (fn [x] (< 1.5 x))))))
+```
+
 ```fuga finding=E-GPU-04@2 open=holes
 (let [xs (append _ [1.0])]
   (generate (px 2 1) (fn [p] (or-else (first xs) 0.0))))
+```
+
+`fill` gibt mit jeder Größe ein Raster; dazu steht auch hier nur der eine Befund ([[RASTER-82]]):
+
+```fuga finding=E-GPU-04@1 open=holes
+(generate (px 2 1) (fn [p] (fill _ 1.0)))
 ```
 
 Gibt der Körper einen Wert, ist das Ergebnis über jeder Sammlung eine Sammlung und nie `Unit`:
