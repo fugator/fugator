@@ -302,6 +302,82 @@ const WHOLE: &[&str] = &[
      (let [v (iterate (- (texel r p.px)) 2 (fn [a i] (vec2 0.5 p.uvw.x)))] (- v.x v.y)))))",
     "(let [r (generate (vox 3 1 1) (fn [p] (vec2 p.uvw.x 2.0)))] (generate (vox 3 1 1) (fn [p] \
      (let [v (fold (* (texel r p.px) 0.3) (range 2) (fn [a i] (vec2 0.5 p.uvw.x)))] (- v.x v.y)))))",
+    // A raster or a time as the value so far: one of those that a texel can have by then. The value that
+    // a round computes takes part in the next one, also where it was not there at the start.
+    "(let [r (generate (vox 3 1 1) (fn [p] p.uvw.x)) s (generate (vox 2 2 1) (fn [p] 2.0)) \
+     u (generate (vox 1 1 1) (fn [p] 5.0))] (generate (vox 3 1 1) (fn [p] (texel (iterate r p.px.x \
+     (fn [a i] (if (= i 0) s (if (= i 1) u r))) :max 3) p.px))))",
+    "(defrecord E (r (Volume Float)) (x Float)) (let [r (generate (vox 3 1 1) (fn [p] p.uvw.x)) \
+     s (generate (vox 3 1 1) (fn [p] 2.0)) e (E :r r :x 1.0)] (generate (vox 3 1 1) (fn [p] \
+     (let [q (iterate e 3 (fn [a i] (if (= i p.px.x) (E :r s :x (+ a.x (texel a.r p.px))) a)))] \
+     (+ q.x (texel q.r p.px))))))",
+    "(generate (vox 3 1 1) (fn [p] (* p.uvw.x (seconds (iterate (seconds 0.05) p.px.x \
+     (fn [a i] (+ a (seconds 0.1))) :max 3)))))",
+    "(defrecord E (d Duration) (x Float)) (let [a (E :d (seconds 0.05) :x 1.0)] (generate (vox 3 1 1) \
+     (fn [p] (let [e (iterate a 2 (fn [e i] (if (= i p.px.x) (with e :d (seconds 0.1)) e)))] \
+     (if (= e.d a.d) e.x p.uvw.x)))))",
+    // Twice the same one of eight gives one of eight.
+    "(let [d (seconds 0.1)] (generate (vox 3 1 1) (fn [p] (seconds (iterate \
+     (if (= p.px.x 1) (seconds 0.25) d) p.px.x (fn [a i] (+ a a)) :max 3)))))",
+    // The raster of the tick before, and a field of one, that a round reads: the loop is written more than
+    // once, and each time it is the same one.
+    "(let [t (+ (prev t 0) 1) r (generate (vox 3 1 1) (fn [p] 100.0)) \
+     s (generate (vox 3 1 1) (fn [p] (float t)))] (generate (vox 3 1 1) (fn [p] \
+     (texel (iterate r 40 (fn [a i] (if (< i p.px.x) (prev s r) a))) p.px))))",
+    "(defrecord E (v (Volume Vec2)) (x Float)) (let [t (+ (prev t 0) 1) \
+     r (generate (vox 3 1 1) (fn [p] 100.0)) \
+     e (E :v (generate (vox 3 1 1) (fn [p] (vec2 (float t) p.uvw.x))) :x 1.0)] \
+     (generate (vox 3 1 1) (fn [p] (texel (iterate r 1 (fn [a i] (prev e.v.y r))) p.px))))",
+    "(let [r (generate (vox 3 1 1) (fn [p] (vec2 1.0 p.uvw.x))) s (generate (vox 3 1 1) (fn [p] \
+     (vec2 3.0 7.0)))] (generate (vox 3 1 1) (fn [p] \
+     (texel (iterate r.x 1 (fn [a i] (let [q s] q.y))) p.px))))",
+    // What the rounds compute is not finite, and only one raster or one time is there to choose.
+    "(let [r (generate (vox 3 1 1) (fn [p] p.uvw.x))] (generate (vox 3 1 1) (fn [p] (texel (iterate r 2 \
+     (fn [a i] (if (< (/ 1.0 (- p.uvw.x p.uvw.x)) 1.0) r a))) p.px))))",
+    "(generate (vox 3 1 1) (fn [p] (seconds (iterate (seconds 0.1) 2 \
+     (fn [a i] (if (< (/ 1.0 (- p.uvw.x p.uvw.x)) 1.0) a a))))))",
+    "(defrecord E (r (Volume Float)) (x Float)) (let [r (generate (vox 3 1 1) (fn [p] p.uvw.x)) \
+     e (E :r r :x 1.0)] (generate (vox 3 1 1) (fn [p] (let [q (iterate e 2 \
+     (fn [a i] (with a :x (/ 1.0 (- p.uvw.x p.uvw.x)))))] (texel q.r p.px)))))",
+    // An operator that takes a whole raster, and a component of one behind a field of a record.
+    "(defop first-of [(r (Volume Float)) (q IVec3)] -> Float (texel r q)) \
+     (let [r (generate (vox 3 1 1) (fn [p] p.uvw.x))] (generate (vox 3 1 1) (fn [p] \
+     (* 2.0 (first-of r p.px)))))",
+    "(defrecord E (v (Volume Vec2)) (x Float)) (let [r (generate (vox 3 1 1) (fn [p] \
+     (vec2 1.0 p.uvw.x))) s (generate (vox 3 1 1) (fn [p] (vec2 1.0 7.0))) e (E :v r :x 1.0) \
+     f (E :v s :x 2.0)] (generate (vox 3 1 1) (fn [p] (let [q (if (= p.px.x 1) e f)] \
+     (+ q.x (texel q.v.y p.px))))))",
+    // Lists from outside whose elements hold what no kernel computes with, or lists and rasters.
+    "(defrecord E (s String) (d Duration) (x Float)) (let [t (+ (prev t 0) 1) \
+     xs (if (= (mod t 2) 0) [(E :s \"a\" :d (seconds 0.1) :x (float t))] (list E))] (generate (vox 3 1 1) \
+     (fn [p] (sum (for-each [e (bounded xs 2)] (* e.x p.uvw.x))))))",
+    "(let [t (+ (prev t 0) 1) xs (if (= (mod t 2) 0) [[1 2] [3] [t 5 6]] [[7]])] \
+     (generate (vox 3 1 1) (fn [p] (sum (for-each [x (bounded xs 3)] \
+     (* (count (bounded x 3)) (+ p.px.x (sum (bounded x 3)))))))))",
+    "(let [t (+ (prev t 0) 1) r (generate (vox 3 1 1) (fn [p] p.uvw.x)) \
+     s (generate (vox 2 1 1) (fn [p] (float t))) xs (if (= (mod t 2) 0) [r s r] [s])] \
+     (generate (vox 3 1 1) (fn [p] (fold 0.0 (bounded xs 3) (fn [a x] (+ (* 0.5 a) (texel x p.px)))))))",
+    // What is added up is a vector.
+    "(let [xs [(vec2 0.5 2.0) (vec2 -1.0 0.25) (vec2 3.0 0.1)]] (generate (vox 3 1 1) (fn [p] \
+     (let [v (sum (for-each [x xs] (* x p.uvw.x))) w (mean (bounded xs 2) :else (vec2 1.0 1.0))] \
+     (- (* v.x w.y) (* v.y w.x))))))",
+    "(let [xs [(ivec2 5 2) (ivec2 -1 3)]] (generate (vox 3 1 1) (fn [p] \
+     (let [v (sum (for-each [x xs] (* x (ivec2 p.px.x 2))))] (- (* 3 v.x) v.y)))))",
+    // A list goes beside one with gaps from its own beginning, each round at the next one of it.
+    "(let [xs [1 2 3 4]] (generate (vox 5 1 1) (fn [p] (sum (for-each \
+     [x (bounded (filter xs (fn [x] (< p.px.x x))) 4) y xs :index i] (+ (* 10 x) (* i y)))))))",
+    "(let [xs [1 2 3 4] ys [0.5 0.25]] (generate (vox 5 1 1) (fn [p] (sum (bounded (for-each \
+     [y ys x (bounded (filter xs (fn [x] (< p.px.x (* x x)))) 4)] (- (* y (float x)) p.uvw.x)) 4)))))",
+    "(let [xs [1 2 3 4] ys [5 7]] (generate (vox 5 1 1) (fn [p] (sum (for-each \
+     [x (bounded (filter xs (fn [x] (< p.px.x x))) 4) y ys :wrap true] (- (* x y) p.px.x))))))",
+    // Whoever goes beside it computes all its elements, and one of them is not finite.
+    "(let [xs [1.0 2.0 3.0]] (generate (vox 3 1 1) (fn [p] (sum (for-each \
+     [x (bounded (filter xs (fn [x] (< x 1.5))) 3) y (for-each [x xs] (/ 1.0 (- x p.uvw.x)))] (* x y))))))",
+    "(let [xs [1.0 2.0 3.0]] (generate (vox 3 1 1) (fn [p] (sum (for-each \
+     [x (bounded (filter xs (fn [x] (< x 1.5))) 3) y (for-each [x xs] (/ 1.0 (- x 3.0)))] (* x y))))))",
+    // Two of them, of which each begins again at its own end.
+    "(let [xs [1 2 3 4] ys [5 7] zs [100 200 300]] (generate (vox 3 1 1) (fn [p] (sum (for-each \
+     [x (bounded (filter xs (fn [x] (< p.px.x x))) 4) y ys z zs :wrap true] (+ (* x y) z))))))",
     // Rasters in cells, in lists and as the value so far outside a delegate; a `readback` (GPU-51).
     "(let [start (generate (vox 3 2 1) (fn [p] p.px.y)) img (generate (vox 3 2 1) (fn [p] \
      (+ (* 3 (texel (prev img start) p.px)) p.px.x)))] img)",
