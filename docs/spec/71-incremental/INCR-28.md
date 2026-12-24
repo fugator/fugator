@@ -448,7 +448,7 @@ def deciding(path, facts, joined, bit=False):
     context is the one around the cond (COND-03)."""
     out = []
     for form, k in forms_through(path, facts, joined):
-        if form.items[0].text in CONTEXTS and k >= 2 and not (bit and not out and goes_on(form.items[k])):
+        if context_at(form, k, facts) and not any(form is s for s in facts.notes.get('sequences', [])) and not (bit and not out and goes_on(form.items[k])):
             out.append(form.items[1])
     return out
 
