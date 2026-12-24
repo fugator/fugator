@@ -1066,34 +1066,34 @@ def either_number(types, t):
 
 
 def whatever_there(t):
-    """What is wrong with a hole of every shape is wrong whatever stands there (TYPE-35): of its findings the one that all
-    shapes have, else the first with the first shape that fits. One that is no collection where one stands (E-TYP-07) does not
-    fit; a type without an instance (E-TYP-12) may get one."""
+    """What is wrong with a hole of every shape is wrong whatever stands there (TYPE-35): the findings all shapes have in
+    common that fit where the hole and what depends on it stand, else those of the shape with the fewest."""
     for v, path in [(v, path) for path, typ in t.types.items() if is_blank(node_at(t.facts, path)) for v in open_vars(typ)]:
-        found, fits_in, start = [], [], len(t.trail)
+        found, start = [], len(t.trail)
+        around = {('E-TYP', p[:-1]) for p, typ in t.types.items() if v in open_vars(typ)}
         for shape in shapes(v.line, path, t):
             if unify(v, shape, t.trail):
-                fits_in.append(shape)
-                found.append({at: f for at, (f, _) in findings_now(t).items() if at[0] != 'E-TYP-12' and at not in t.found})
+                found.append({at: f for at, f in findings_now(t).items() if shape != NEW or at[0] not in BROUGHT})
             undo(t.trail, start)
         if all(found):
-            fitting = [k for k, f in enumerate(found) if 'E-TYP-07' not in {code for code, _ in f}] or [*range(len(found))]
-            first, known = found[fitting[0]], dict(t.found)
-            unify(v, fits_in[fitting[0]], t.trail)
-            waiting(t)                                    # what it is given up for is given up (give_up)
-            t.found = {at: first[at] for at in [at for at in first if all(at in found[k] for k in fitting)] or [*first][:1]} | known
+            fitting = [f for f in found if not around & {(code[:5], place) for (code, _), (_, place) in f.items()}] or found
+            first = min(fitting, key=len)
+            t.found.update({at: first[at][0] for at in [at for at in first if all(at in f for f in fitting)] or first})
 
 
 NEW = Con('Neuer Typ')    # a type that the program does not name yet: it may have any field
+BROUGHT = ('E-TYP-12', 'E-ZEICHNEN-01', 'E-ANIMATION-01')     # what its definition can heal: an instance, the field pos, the field t
 OWN_TYPES = []            # functions(typing) -> the names of the types the program defines (chapter 56)
 UNWRITTEN = []            # types of the library no program writes as such (chapters 67, 77)
 
 
 def shapes(line, path, t):
-    """One type of each kind, what stands in it open; in a defop also those its type variables stand for."""
+    """One type of each kind, what stands in it open, of a function one like each there is; in a defop also those its type
+    variables stand for."""
+    counts = {len(f.args) - 1 for f in map(resolved, t.types.values()) if is_function(f)}
     named = [name for names in OWN_TYPES for name in names(t)] + [name for place, sig in t.signatures.items() if lies_in(path, place) for name in sig.rigid]
     return ([Con(head, (t.var(line),)) for head in [*WITH_ONE_TYPE, 'Pool']] + [Con(head, (t.var(line), t.var(line))) for head in WITH_TWO_TYPES]
-            + [fn_type([t.var(line)] * n, t.var(line)) for n in range(4)] + [Con(name) for name in [*KNOWN, *named]] + [*(typ for typ in LIBRARY_TYPES.values() if typ != ANY), *UNWRITTEN, NEW])
+            + [fn_type([t.var(line)] * n, t.var(line)) for n in counts] + [Con(name) for name in [*KNOWN, *named]] + [*(typ for typ in LIBRARY_TYPES.values() if typ != ANY), *UNWRITTEN, NEW])
 
 
 def findings_now(t):
@@ -1767,7 +1767,7 @@ def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve
 
 TEXEL_TYPES = []          # the texel types that are no enum and no record (chapter 67)
 POOLED_TYPES = []         # what a pool on the CPU carries besides (chapter 64)
-RECORDS = []              # functions(type, typing) -> True for a type that is a texel type where its parts are: a record, an enum without payload (chapter 56)
+RECORDS = [lambda typ, t: typ == NEW]     # functions(type, typing) -> True for a type that is a texel type where its parts are: a record, an enum without payload (chapter 56)
 
 
 def no_texel(typ, t, also=(), met=()):

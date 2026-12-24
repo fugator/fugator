@@ -73,6 +73,42 @@ Steht dort in der falschen Reihenfolge auch noch eine Liste, wo der `fn` hingeh�
   [1]))
 ```
 
+Zwei Fehler, die beide immer da sind, stehen beide da:
+
+```fuga finding=E-TYP-09@2,E-TYP-09@3 open=holes
+(let [d (dot (vec2 1.0 2.0)
+             (ivec2 1 _))]
+  (mod d 2))
+```
+
+Hat jeder Ausdruck einen Befund, aber nicht jeder denselben, steht der da, den ein Ausdruck bekäme, der an die Stelle des Lochs passt. Eine Größe hat hier in Zeile 2 immer eine Stelle, die `floor` nicht rundet; dass `generate` keine Zahl nimmt, sagt der Prüfer nicht:
+
+```fuga finding=E-TYP-09@2 open=holes
+(generate _
+  (fn [p] (floor p)))
+```
+
+```fuga finding=E-TYP-09@3 open=holes
+(let [g _]
+  (generate g
+    (fn [p] (floor p))))
+```
+
+Passt nichts, ist es der Ausdruck mit den wenigsten Befunden. Ein `Int` für `n` ist in Zeile 2 richtig und in Zeile 3 falsch, eine Liste wäre es in beiden:
+
+```fuga finding=E-TYP-09@3 open=holes
+(let [n _
+      a (+ (prev a 0) n)
+      b (+ n 0.5)]
+  b)
+```
+
+Auch einen anderen Fehler am selben Aufruf sieht der Prüfer so. `vec2` hat zwei Komponenten, was auch immer die dritte wäre:
+
+```fuga finding=E-AUFRUF-01@1 open=holes
+(vec2 1.0 2.0 _)
+```
+
 Mit einem passenden Ausdruck ist es keiner:
 
 ```fuga clean open=holes
@@ -334,6 +370,47 @@ Einen Typ mit einem Feld `farbe` nennt dieses Programm nicht; wer das Loch füll
 ```fuga clean open=holes
 (let [p _]
   p.farbe)
+```
+
+Ebenso im Texel eines Rasters ([[RASTER-08]]), in `with`, als Schlüssel einer Animation ([[ANIM-03]]) und als Eckpunkt ([[DRAW-17]]); auch eine Instanz bekommt der neue Typ vielleicht noch:
+
+```fuga clean open=holes
+(let [t (generate (vox 2 1 1) (fn [p] _))]
+  t.hell)
+```
+
+```fuga clean open=holes
+(let [k _]
+  (with k :hell (None)))
+```
+
+```fuga clean open=holes
+(anim _)
+```
+
+```fuga clean open=holes
+(let [a _]
+  (pair a.farbe (mesh [a])))
+```
+
+```fuga clean open=holes
+(let [a _]
+  (pair a.farbe (mix a a 0.5)))
+```
+
+Eine Zahl ist auch ein neuer Record nicht:
+
+```fuga finding=E-TYP-11@2 open=holes
+(let [a _]
+  (pair a.farbe (mod a 2)))
+```
+
+Eine Funktion vergleicht nichts ([[FN-27]]). Hier steht nur dieser eine Befund, denn mit einem `fn` für `g` käme kein zweiter dazu:
+
+```fuga finding=E-FUNKTION-04@3 open=holes
+(let [g _
+      f (fn [a b c d] (+ a (+ b (+ c d))))]
+  (= f g))
 ```
 
 Welchen Typ das Feld hat, ist dann offen, aber es ist einer:
