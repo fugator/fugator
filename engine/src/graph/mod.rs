@@ -96,7 +96,9 @@ pub struct Node {
     pub gives: bool,
     /// Whether it keeps state from tick to tick, itself or in what it calls (PURE-01, DEFOP-19).
     pub state: bool,
-    /// What it reads from outside through the operators that it calls (PURE-51).
+    /// What it reads from outside through the operators that it calls (PURE-51). As state and effects,
+    /// this is known where the operator is called by its own name, not by one that a `let` or a
+    /// parameter gives it.
     pub reads: Vec<String>,
     /// The number of an effect among those of its island or definition, from 1, in the order in
     /// which they follow one another (EFFECT-14, EFFECT-15).

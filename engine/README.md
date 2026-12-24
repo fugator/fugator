@@ -763,7 +763,8 @@ wires and places as data. Without it the page goes to standard output.
   A `prev` gets the value of the tick before by a dashed wire, which leads back up where it closes a
   circle.
 - A call of an operator says whether state is kept in it (DEFOP-19) and what it reads from outside
-  (PURE-51), and each effect has its number in the order of its definition or island (EFFECT-14).
+  (PURE-51), and each effect has its number in the order of its definition or island (EFFECT-14). Of an
+  operator that is called by a name from a `let` or a parameter it says none of this.
 - Of a block with several modules or versions it draws each by itself, one under the other.
 - An expression stands as its text in one node where 80 others lie around it, and so does a definition
   where an expression belongs.

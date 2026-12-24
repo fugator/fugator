@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
-use super::known::{EFFECTS, READERS, SIGNS, TIMES, Text};
+use super::known::{READERS, SIGNS, TIMES, Text, takes_any_number};
 use super::{Carries, End, Entry, Graph, Input, Kind, Node, Wire};
 use crate::block::divides;
 use crate::meaning::{Meaning, Meanings, Slot, before_the_point};
@@ -119,6 +119,23 @@ enum Gives {
     Hole,
 }
 
+/// What a stage of a chain gives to the next one.
+struct Stage {
+    of: usize,
+    /// How many nodes there were before it.
+    count: usize,
+    gives: Gives,
+}
+
+/// How a call takes its arguments: which keyword is a value, and which the name of what follows it.
+#[derive(Clone, Copy)]
+enum Takes {
+    /// All stand by their number, and a keyword is a value (DEFOP-26, FN-01, ENUM-05).
+    ByNumber,
+    /// As many as have a name stand by their number, and pairs follow (DEFOP-25).
+    First,
+}
+
 /// A wire whose beginning is not there yet.
 struct Waiting {
     binder: usize,
@@ -184,7 +201,8 @@ impl<'t, 'a> Builder<'t, 'a> {
                 Item::Seq { children, .. } => {
                     let builds = |head: &str| {
                         BUILDERS.contains(&head) && (head != "-" || children.len() == 2)
-                            || head.starts_with(char::is_uppercase) && !EFFECTS.contains(&head)
+                            || head.starts_with(char::is_uppercase)
+                                && !self.known.is_an_effect(head)
                     };
                     let is_a_value = match self.tree.call_of(node) {
                         Some(_) => self.meanings.form(node).is_some_and(builds),
@@ -236,19 +254,18 @@ impl<'t, 'a> Builder<'t, 'a> {
         id
     }
 
-    /// An effect has its number in the definition or the island it stands in.
-    fn number_the_effect(&mut self, node: usize) {
-        let is_whole = |kind| matches!(kind, Kind::Main | Kind::Definition | Kind::Island);
+    /// An effect has its number in the definition or the island it stands in. A node that shows several
+    /// as its text has that of the first.
+    fn number_the_effects(&mut self, node: usize, several: u32) {
         let mut around = node;
-        while !is_whole(self.graph.nodes[around].kind) {
-            let Some(parent) = self.graph.nodes[around].parent else {
-                break;
-            };
+        while self.graph.nodes[around].kind != Kind::Definition
+            && let Some(parent) = self.graph.nodes[around].parent
+        {
             around = parent;
         }
         let count = self.effects.entry(around).or_insert(0);
-        *count += 1;
-        self.graph.nodes[node].effect = Some(*count);
+        self.graph.nodes[node].effect = Some(*count + 1);
+        *count += several;
     }
 
     /// An input of a node, with a wire where one comes in.
@@ -569,11 +586,18 @@ impl<'t, 'a> Builder<'t, 'a> {
     fn unused(&mut self, node: usize, region: usize) {
         let count = self.graph.nodes.len();
         let gives = self.expression(node, region);
-        self.drop(node, count, gives, region);
+        self.drop(
+            Stage {
+                of: node,
+                count,
+                gives,
+            },
+            region,
+        );
     }
 
     /// Shows a value that nothing takes, but for one that a node made of it since there were so many.
-    fn drop(&mut self, of: usize, count: usize, gives: Gives, region: usize) {
+    fn drop(&mut self, Stage { of, count, gives }: Stage, region: usize) {
         match gives {
             Gives::Text(text) if text == NOTHING => {}
             Gives::Text(text) => {
@@ -606,7 +630,7 @@ impl<'t, 'a> Builder<'t, 'a> {
             Item::Seq { .. } if self.depth >= DEEPEST => self.as_text(node, region),
             Item::Seq { .. } => {
                 self.depth += 1;
-                let gives = self.bracket(node, region, None);
+                let gives = self.bracket(node, region, &mut None);
                 self.depth -= 1;
                 gives
             }
@@ -662,11 +686,17 @@ impl<'t, 'a> Builder<'t, 'a> {
                 self.give(out, Some(name.to_string()), leaf, gives);
             }
         }
+        let mut nodes = node..self.tree.end(node);
+        let effects = nodes.clone().filter(|&k| self.known.does(k)).count();
+        self.graph.nodes[out].state = nodes.any(|k| self.known.keeps(k));
+        if effects > 0 {
+            self.number_the_effects(out, effects as u32);
+        }
         from(End::Output(out))
     }
 
-    /// A call, a form, a list or a map; in a chain with the stage before and what that gives.
-    fn bracket(&mut self, node: usize, region: usize, before: Option<(usize, Gives)>) -> Gives {
+    /// A call, a form, a list or a map; in a chain with the stage before, which most forms leave.
+    fn bracket(&mut self, node: usize, region: usize, before: &mut Option<Stage>) -> Gives {
         let tree = self.tree;
         let children = tree.children(node);
         if tree.call_of(node).is_none() {
@@ -676,8 +706,11 @@ impl<'t, 'a> Builder<'t, 'a> {
                 "[ ]"
             };
             let out = self.add(node, Kind::Call, title, Some(region));
-            let names = (title == "{ }").then_some(&[][..]);
-            self.arguments(out, children, 0, names, region);
+            let takes = match title {
+                "{ }" => Takes::First,
+                _ => Takes::ByNumber,
+            };
+            self.arguments(out, children, 0, takes, &[], region);
             return from(End::Output(out));
         }
         let is_part =
@@ -694,22 +727,20 @@ impl<'t, 'a> Builder<'t, 'a> {
                 self.expression(last, region)
             }
             Some("|>") if children.len() > 2 && before.is_none() => {
-                let mut from = children[1];
-                let mut count = self.graph.nodes.len();
-                let mut gives = self.expression(from, region);
-                for &stage in &children[2..] {
-                    gives = match tree.call_of(stage) {
-                        Some(_) => self.bracket(stage, region, Some((from, gives))),
-                        // DEFOP-32: such a stage takes nothing.
-                        None => {
-                            self.drop(from, count, gives, region);
-                            count = self.graph.nodes.len();
-                            self.expression(stage, region)
-                        }
+                let mut last = None;
+                for &of in &children[1..] {
+                    let count = self.graph.nodes.len();
+                    let gives = match tree.call_of(of) {
+                        Some(_) if last.is_some() => self.bracket(of, region, &mut last),
+                        _ => self.expression(of, region),
                     };
-                    from = stage;
+                    // DEFOP-32: such a stage takes nothing.
+                    if let Some(left) = last {
+                        self.drop(left, region);
+                    }
+                    last = Some(Stage { of, count, gives });
                 }
-                gives
+                last.map_or(Gives::Hole, |last| last.gives)
             }
             Some("prev" | "readback") if children.len() > 1 => {
                 self.looks_back(node, children, region)
@@ -811,7 +842,7 @@ impl<'t, 'a> Builder<'t, 'a> {
             };
             self.give(out, None, back, gives);
         }
-        self.arguments(out, &children[2..], 0, Some(&[]), region);
+        self.arguments(out, &children[2..], 0, Takes::First, &[], region);
         from(End::Output(out))
     }
 
@@ -867,15 +898,15 @@ impl<'t, 'a> Builder<'t, 'a> {
         node: usize,
         children: &[usize],
         region: usize,
-        before: Option<(usize, Gives)>,
+        before: &mut Option<Stage>,
     ) -> Gives {
         let tree = self.tree;
         let out = self.add(node, Kind::Form, self.written(children[0]), Some(region));
         self.graph.nodes[out].region = true;
         self.graph.nodes[out].gives = false;
         let mut k = 1;
-        let subject = match before {
-            Some(before) => before,
+        let subject = match before.take() {
+            Some(Stage { of, gives, .. }) => (of, gives),
             None => {
                 k += 1;
                 (children[1], self.expression(children[1], region))
@@ -895,7 +926,10 @@ impl<'t, 'a> Builder<'t, 'a> {
                 }
                 continue;
             }
-            let &[pattern, ref body @ ..] = tree.children(child) else {
+            let Some(&[pattern, ref body @ ..]) = tree.call_of(child) else {
+                // MATCH-09: this is no branch.
+                let gives = self.expression(child, region);
+                self.give(out, None, child, gives);
                 continue;
             };
             let title = self.written(pattern).to_string();
@@ -939,14 +973,13 @@ impl<'t, 'a> Builder<'t, 'a> {
         node: usize,
         children: &[usize],
         region: usize,
-        before: Option<(usize, Gives)>,
+        before: &mut Option<Stage>,
     ) -> Gives {
         let tree = self.tree;
         let out = self.add(node, Kind::Form, "for-each", Some(region));
         self.graph.nodes[out].region = true;
         let items = tree.children(children[1]);
-        let mut key = None;
-        let mut before = before;
+        let mut keys = Vec::new();
         let mut k = 0;
         while k < items.len() {
             let item = items[k];
@@ -956,7 +989,7 @@ impl<'t, 'a> Builder<'t, 'a> {
                     Some(next) if word == ":index" && self.meanings.slot(next) == Slot::Binder => {
                         self.named(out, next, word.to_string(), next, Carries::Value);
                     }
-                    Some(next) if word == ":key" && !self.fixed[next] => key = Some((item, next)),
+                    Some(next) if word == ":key" && !self.fixed[next] => keys.push((item, next)),
                     Some(next) => {
                         let line = format!("{word} {}", self.written(next));
                         self.graph.nodes[out].lines.push(line);
@@ -969,7 +1002,7 @@ impl<'t, 'a> Builder<'t, 'a> {
             let collection = next.filter(|&next| tree.keyword(next).is_none());
             let gives = match collection {
                 Some(of) => Some(self.expression(of, region)),
-                None => before.take().map(|(_, gives)| gives),
+                None => before.take().map(|stage| stage.gives),
             };
             k += 1 + usize::from(collection.is_some());
             let written = match &gives {
@@ -989,7 +1022,7 @@ impl<'t, 'a> Builder<'t, 'a> {
                 self.lead(gives, pin, region);
             }
         }
-        if let Some((word, key)) = key {
+        for (word, key) in keys {
             // EACH-08: it speaks of an element of the first collection.
             let gives = self.expression(key, out);
             let node = self.add(key, Kind::Value, "", Some(out));
@@ -1062,7 +1095,7 @@ impl<'t, 'a> Builder<'t, 'a> {
         node: usize,
         children: &[usize],
         region: usize,
-        before: Option<(usize, Gives)>,
+        before: &mut Option<Stage>,
     ) -> Gives {
         let tree = self.tree;
         let head = children[0];
@@ -1072,85 +1105,93 @@ impl<'t, 'a> Builder<'t, 'a> {
         let kind = match title {
             _ if known.as_ref().is_some_and(|known| known.effect) => Kind::Effect,
             _ if !is_free => Kind::Call,
-            title if EFFECTS.contains(&title) => Kind::Effect,
+            title if self.known.is_an_effect(title) => Kind::Effect,
             title if READERS.contains(&title) => Kind::Source,
             _ => Kind::Call,
         };
         let out = self.add(node, kind, title, Some(region));
-        let is_function = |&k: &usize| self.meanings.form(k) == Some("fn") && !self.fixed[k];
-        self.graph.nodes[out].region = children[1..].iter().any(is_function);
+        self.graph.nodes[out].region = children[1..].iter().any(|&k| self.is_a_function(k));
         self.graph.nodes[out].gives = kind != Kind::Effect;
         let mut names = Vec::new();
-        let mut by_number = is_free && (SIGNS.contains(&title) || title == "list");
+        let mut takes = Takes::First;
         if let Some(known) = known {
             let new = &mut self.graph.nodes[out];
             new.reads = known.reads;
             new.gives = !known.unit;
             names = known.parameters;
+            if SIGNS.contains(&title) {
+                takes = Takes::ByNumber;
+            }
+        } else if is_free && takes_any_number(title) {
+            takes = Takes::ByNumber;
         } else if let Some(fields) = self.known.fields(title)
             && is_free
         {
+            // ENUM-05
             names.clone_from(fields);
+            takes = Takes::ByNumber;
         } else if !is_free || tree.leaf(head).is_none() {
             // What is called is itself a value: a function that comes in at the head.
-            // FN-01: its parameters have no names outside.
-            by_number = true;
+            takes = Takes::ByNumber;
             let gives = self.expression(head, region);
             self.give(out, None, head, gives);
         }
         let mut given = 0;
-        if let Some((stage, gives)) = before {
-            self.give(out, names.first().cloned(), stage, gives);
+        if let Some(Stage { of, gives, .. }) = before.take() {
+            self.give(out, names.first().cloned().flatten(), of, gives);
             given = 1;
         }
-        let names = (!by_number).then_some(names.as_slice());
-        self.arguments(out, &children[1..], given, names, region);
+        self.arguments(out, &children[1..], given, takes, &names, region);
         if kind == Kind::Effect {
             // EFFECT-15: after those of its arguments.
-            self.number_the_effect(out);
+            self.number_the_effects(out, 1);
         }
         from(End::Output(out))
     }
 
-    /// The arguments of a call: some by their number, which have these names, and pairs of a keyword
-    /// and a value. Without names all stand by their number, and a keyword there is a value.
+    /// Whether an expression is a `fn` with its parameters, which stands in the node that gets it.
+    fn is_a_function(&self, node: usize) -> bool {
+        let vector = self.tree.children(node).get(1);
+        self.meanings.form(node) == Some("fn")
+            && !self.fixed[node]
+            && vector.is_some_and(|&vector| self.meanings.slot(vector) == Slot::Part)
+    }
+
+    /// The arguments of a call, some by their number and pairs of a keyword and a value.
     fn arguments(
         &mut self,
         out: usize,
         children: &[usize],
         given: usize,
-        names: Option<&[String]>,
+        takes: Takes,
+        names: &[Option<String>],
         region: usize,
     ) {
         let tree = self.tree;
-        let by_number = names.is_none();
-        let names = names.unwrap_or(&[]);
         let (mut k, mut number) = (0, given);
         while k < children.len() {
             let child = children[k];
             k += 1;
-            let mut name = None;
+            let name;
             let mut value = child;
-            let child_is =
-                |name: &str| tree.leaf(child).and_then(|t| t.strip_prefix(':')) == Some(name);
-            if tree.keyword(child).is_some()
-                && !by_number
-                && (number >= names.len() || names.iter().any(|n| child_is(n)))
+            let word = tree.keyword(child).map(|word| &word[1..]);
+            let is_a_name = match takes {
+                Takes::ByNumber => false,
+                _ if number >= names.len() => true,
+                Takes::First => false,
+            };
+            if word.is_some()
+                && is_a_name
                 && let Some(&next) = children.get(k)
             {
                 name = Some(self.written(child).to_string());
                 value = next;
                 k += 1;
             } else {
-                name = name.or_else(|| names.get(number).cloned());
+                name = names.get(number).cloned().flatten();
                 number += 1;
             }
-            if self.meanings.form(value) == Some("fn")
-                && self.graph.nodes[out].region
-                && !self.fixed[value]
-                && self.meanings.slot(tree.children(value)[1]) == Slot::Part
-            {
-                // A function stands in the node that gets it.
+            if self.graph.nodes[out].region && self.is_a_function(value) {
                 let title = name.map_or("fn".to_string(), |name| format!("{name} fn"));
                 self.function(value, &title, out);
                 continue;

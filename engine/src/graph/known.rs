@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use crate::leaf::{Initial, initial};
 use crate::meaning::{Meaning, Meanings, Slot, before_the_point};
 use crate::read::Tree;
 
@@ -18,15 +19,35 @@ pub(super) const READERS: [&str; 9] = [
 const ENTERED: &str = "entered?";
 
 /// The effects (EFFECT-01).
-pub(super) const EFFECTS: [&str; 4] = ["send", "output", "emit", "Save"];
+const EFFECTS: [&str; 4] = ["send", "output", "emit", "Save"];
 
 /// The signs, all of whose arguments stand by their number: a keyword there is a value.
 pub(super) const SIGNS: [&str; 13] = [
     "+", "-", "*", "/", "mod", "<", "=", "not", "and", "or", ">", ">=", "<=",
 ];
 
-/// The forms at which a cell arises wherever they stand (PURE-01 to PURE-03, STEP-04, FADE-41).
-const KEEPERS: [&str; 7] = [
+/// The others that take any number of arguments, and `hash` and its kin, whose arguments may be
+/// keywords (DEFOP-26, RAND-01, RAND-05, ID-03, ID-04).
+const OF_ANY_NUMBER: [&str; 14] = [
+    "list",
+    "format",
+    "vec2",
+    "vec3",
+    "vec4",
+    "ivec2",
+    "ivec3",
+    "hash",
+    "hash-float",
+    "random",
+    "random2",
+    "random3",
+    "new-id",
+    "id-of",
+];
+
+/// The forms and the operators of the library at which a cell arises wherever they stand (PURE-01 to
+/// PURE-03, PURE-13, STEP-04, FADE-43).
+const KEEPERS: [&str; 8] = [
     "readback",
     "every-when",
     "every",
@@ -34,13 +55,20 @@ const KEEPERS: [&str; 7] = [
     "hold-when",
     "retain",
     "sequence",
+    "smooth",
 ];
+
+/// Whether an operator of the library takes any number of arguments, so that a keyword among them is a
+/// value.
+pub(super) fn takes_any_number(name: &str) -> bool {
+    SIGNS.contains(&name) || OF_ANY_NUMBER.contains(&name)
+}
 
 /// What is known of a `defop` without computing anything.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Known {
     /// The names of its parameters that are given by their number.
-    pub parameters: Vec<String>,
+    pub parameters: Vec<Option<String>>,
     /// What it reads from outside, itself or in what it calls, in the order in which the text
     /// names it first (PURE-51).
     pub reads: Vec<String>,
@@ -97,6 +125,8 @@ pub(super) struct Text<'a> {
     around: Vec<Option<usize>>,
     /// For each node whether a cell arises at it, itself or in the operator it calls.
     cells: Vec<bool>,
+    /// For each node whether it is an effect, itself or through the operator it calls.
+    effects: Vec<bool>,
     /// The operators of the text, by the node that names them.
     named: HashMap<usize, &'a str>,
     /// What is known of the operators of a name: of a sign there may be several, and which of them
@@ -104,8 +134,8 @@ pub(super) struct Text<'a> {
     operators: HashMap<&'a str, Known>,
     /// What is known of the `defop` at a node.
     definitions: HashMap<usize, Known>,
-    /// The fields of the records and of the cases that the text defines.
-    fields: HashMap<&'a str, Vec<String>>,
+    /// The records and the cases that the text defines, these with the names of their fields.
+    built: HashMap<&'a str, Option<Vec<Option<String>>>>,
 }
 
 impl<'a> Text<'a> {
@@ -113,10 +143,11 @@ impl<'a> Text<'a> {
         let mut out = Text {
             around: vec![None; tree.size()],
             cells: vec![false; tree.size()],
+            effects: vec![false; tree.size()],
             named: HashMap::new(),
             operators: HashMap::new(),
             definitions: HashMap::new(),
-            fields: HashMap::new(),
+            built: HashMap::new(),
         };
         for node in 0..tree.size() {
             for &child in tree.children(node) {
@@ -135,14 +166,15 @@ impl<'a> Text<'a> {
                     out.named.insert(binder, name);
                     forms.push((top, name));
                 }
+                // REC-01: it is built by the names of its fields.
                 Some("defrecord") => {
-                    out.fields.insert(name, names_of(tree, &children[2..]));
+                    out.built.insert(name, None);
                 }
                 Some("defenum") => {
                     for &case in &children[2..] {
                         if let Some(head) = tree.head(case) {
                             let fields = names_of(tree, &tree.children(case)[1..]);
-                            out.fields.insert(head, fields);
+                            out.built.insert(head, Some(fields));
                         }
                     }
                 }
@@ -171,14 +203,24 @@ impl<'a> Text<'a> {
         self.definitions.get(&form)
     }
 
-    /// The fields of a record or a case that the text defines.
-    pub(super) fn fields(&self, name: &str) -> Option<&Vec<String>> {
-        self.fields.get(name)
+    /// The names of the fields of a case that the text defines, where they have one (ENUM-01).
+    pub(super) fn fields(&self, name: &str) -> Option<&Vec<Option<String>>> {
+        self.built.get(name)?.as_ref()
     }
 
     /// Whether a cell arises at this form, or in the operator that it calls.
     pub(super) fn keeps(&self, form: usize) -> bool {
         self.cells[form]
+    }
+
+    /// Whether this form is an effect, or the operator that it calls does one.
+    pub(super) fn does(&self, form: usize) -> bool {
+        self.effects[form]
+    }
+
+    /// Whether this head is that of an effect: a case of the program may have the same name.
+    pub(super) fn is_an_effect(&self, head: &str) -> bool {
+        EFFECTS.contains(&head) && !self.built.contains_key(head)
     }
 
     /// Finds out what the operators and the forms read, keep and do.
@@ -207,8 +249,8 @@ impl<'a> Text<'a> {
                 if tree.leaf(node).is_some() {
                     calls[k].extend(called(node).iter().map(|&other| (other, apart)));
                 }
-                if let Some(head) = meanings.form(node) {
-                    facts[k].effect |= EFFECTS.contains(&head);
+                if let Some(head) = form_of(meanings, node) {
+                    facts[k].effect |= self.is_an_effect(head);
                     facts[k].enters |= head == ENTERED && !apart;
                     facts[k].state |= is_a_cell(tree, meanings, node, head, self, apart);
                 }
@@ -224,16 +266,17 @@ impl<'a> Text<'a> {
             calls[k].dedup();
         }
         with_what_they_call(&mut facts, &calls);
-        let cells = apart.iter().enumerate().map(|(node, &apart)| {
-            if let Some(head) = meanings.form(node) {
-                return is_a_cell(tree, meanings, node, head, self, apart);
+        for (node, &apart) in apart.iter().enumerate() {
+            let own = form_of(meanings, node);
+            if let Some(head) = own {
+                self.effects[node] = self.is_an_effect(head);
+                self.cells[node] = is_a_cell(tree, meanings, node, head, self, apart);
+            } else if let Some(&[head, ..]) = tree.call_of(node) {
+                let others = called(head).iter().map(|&k| &facts[k]);
+                self.effects[node] = others.clone().any(|of| of.effect);
+                self.cells[node] = others.clone().any(|of| of.state || of.enters && apart);
             }
-            tree.call_of(node).is_some_and(|parts| {
-                let mut others = called(parts[0]).iter().map(|&k| &facts[k]);
-                others.any(|of| of.state || of.enters && apart)
-            })
-        });
-        self.cells = cells.collect();
+        }
         self.each_with_state(tree, meanings);
         for (k, &(form, name)) in forms.iter().enumerate() {
             if facts[k].enters {
@@ -274,6 +317,8 @@ impl<'a> Text<'a> {
             let Some(around) = self.around[node] else {
                 continue;
             };
+            // STEP-37: whatever a `sequence` arrives at is a context.
+            let is_a_step = form_of(meanings, around) == Some("sequence");
             let is_a_branch = match self.around[around] {
                 // A branch of a `match` is a bracket of its form.
                 Some(form) if meanings.slot(around) == Slot::Part => {
@@ -286,7 +331,7 @@ impl<'a> Text<'a> {
                 ),
             };
             let is_a_body = matches!(meanings.slot(node), Slot::Body { .. });
-            apart[node] = apart[around] || is_a_body && is_a_branch;
+            apart[node] = apart[around] || is_a_step || is_a_body && is_a_branch;
         }
         apart
     }
@@ -317,6 +362,12 @@ impl<'a> Text<'a> {
             }
         }
     }
+}
+
+/// The head of a form that is an expression: a parameter and a pattern are brackets, too.
+fn form_of<'a>(meanings: &Meanings<'_, 'a>, node: usize) -> Option<&'a str> {
+    let head = meanings.form(node);
+    head.filter(|_| meanings.is_an_expression(node))
 }
 
 /// Whether a cell arises at the form itself.
@@ -368,34 +419,38 @@ fn reading(tree: &Tree, meanings: &Meanings, node: usize) -> Option<String> {
         let is_free = || meanings.means(node) == Meaning::Free;
         return (is_read && is_free()).then(|| before_the_point(text).to_string());
     }
-    let head = meanings.form(node)?;
+    let head = form_of(meanings, node)?;
     let words = tree.children(node)[1..].iter();
     let words: Vec<&str> = words.map_while(|&k| tree.name(k)).collect();
+    // It does where it has one of these options, or where it needs none.
+    let counts = |options: &[&str]| {
+        let mut words = tree.children(node).iter().filter_map(|&k| tree.keyword(k));
+        let does = options.is_empty() || words.any(|word| options.contains(&word));
+        does.then(|| TIMES[1].to_string())
+    };
     match head {
         "control" | "fired?" | "stored" => words.first().map(|name| name.to_string()),
         "port" => (words.len() > 1).then(|| words[..2].join(".")),
         "rel" => Some(head.to_string()),
-        // FADE-32, FADE-44: what blends counts its time.
-        "xfade" => {
-            let mut words = tree.children(node).iter().filter_map(|&k| tree.keyword(k));
-            words
-                .any(|word| word == ":time")
-                .then(|| TIMES[1].to_string())
-        }
-        "retain" => Some(TIMES[1].to_string()),
+        // FADE-32, FADE-44, STEP-09, STEP-13, STEP-15: what blends or waits counts its time.
+        "xfade" => counts(&[":time"]),
+        "stay" | "wait-for" => counts(&[":for", ":timeout"]),
+        "retain" | "wait" => counts(&[]),
         head => READERS.contains(&head).then(|| head.to_string()),
     }
 }
 
-/// The names of the entries `(name T)`.
-fn names_of(tree: &Tree, entries: &[usize]) -> Vec<String> {
-    let names = entries.iter().filter_map(|&entry| tree.head(entry));
-    names.map(str::to_string).collect()
+/// The names of the entries `(name T)`; one that is a type has none, as `(List T)`.
+fn names_of(tree: &Tree, entries: &[usize]) -> Vec<Option<String>> {
+    let is_a_type = |name: &str| initial(name) == Initial::Capital;
+    let name = |&entry| tree.head(entry).filter(|name| !is_a_type(name));
+    let names = entries.iter().map(name);
+    names.map(|name| name.map(str::to_string)).collect()
 }
 
 /// The names of the parameters of a `defop` that are given by their number, and whether it gives
 /// `Unit`.
-fn signature(tree: &Tree, form: usize) -> (Vec<String>, bool) {
+fn signature(tree: &Tree, form: usize) -> (Vec<Option<String>>, bool) {
     let children = tree.children(form);
     let entries = children.get(2).and_then(|&k| tree.square(k)).unwrap_or(&[]);
     let by_number = |k: &usize| match k.checked_sub(1) {

@@ -39,6 +39,14 @@ const FORMS: &[&str] = &[
     "(for-each [N E] E)",
     "(for-each [N [E] N [E] :index i :key N] E)",
     "(for-each [N E :wrap true :key E] E)",
+    "(for-each [N E :key E :key E] E)",
+    "(|> E (let [N E] E))",
+    "(|> E (if E E E) (do E E))",
+    "(|> E (for-each [N E] E) (prev N E))",
+    "(match E E ((Some N) E))",
+    "(match E [E E] ((Some N) E))",
+    "(sequence (wait E) E)",
+    "(hash E E)",
     "(match E ((Some N) E) ((None) 1) (_ E))",
     "(xfade E :time E ((Some N) E) (_ N))",
     "(prev N E)",
@@ -53,6 +61,7 @@ const FORMS: &[&str] = &[
     "(own E E)",
     "(two E E)",
     "(tell E)",
+    "(hush E)",
     "(N E)",
     "(fold E [E] (fn [N N] E))",
     "(R :x E :y E)",
@@ -108,6 +117,7 @@ fn program(chance: &mut Chance) -> String {
          (defop own [(a Float) :b (b Float :default 1.0)] -> Float {body})\n\
          (defop two [(a Float) (c Float)] -> Float {other})\n\
          (defop tell [(b Float)] -> Float (send b -> out) (two b b))\n\
+         (defop hush [(b Float)] -> Unit (send b -> out))\n\
          (instance Lerp R (lerp [a b t] {method}))\n\
          (defisland world :tick 120 :in [(a (Events Float))] :out [(out Float)] {inside})\n\
          (Control level :default 0.5)\n{main}"
@@ -182,13 +192,49 @@ fn broken(chance: &mut Chance) -> String {
     text
 }
 
+/// A program from which something is missing, as while someone writes it: what stands in a bracket, from
+/// one of its parts on.
+fn unfinished(chance: &mut Chance) -> String {
+    let text = program(chance);
+    let is_open = |&(_, c): &(usize, char)| c == '(' || c == '[';
+    let all: Vec<usize> = text
+        .char_indices()
+        .filter(is_open)
+        .map(|(k, _)| k)
+        .collect();
+    let mut one = || chance.of(&["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+    let number = [one(), one(), one()].concat();
+    let from = all[number.parse::<usize>().expect("a number") % all.len()];
+    let kept = one().parse::<usize>().expect("a number") % 3;
+    let (mut depth, mut parts, mut cut) = (0, 0, None);
+    for (k, c) in text[from..].char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ' ' if depth == 1 => {
+                if parts == kept {
+                    cut = cut.or(Some(from + k));
+                }
+                parts += 1;
+            }
+            _ => {}
+        }
+        if depth == 0 {
+            let cut = cut.unwrap_or(from + k);
+            return format!("{}{}", &text[..cut], &text[from + k..]);
+        }
+    }
+    text
+}
+
 /// Calls the function with every text that can be read, and gives how many those were.
 fn with_each(mut hold: impl FnMut(&str, &Graph)) -> usize {
     let mut chance = Chance(11);
     let mut read = 0;
     for k in 0..TEXTS {
-        let text = match k % 2 {
+        let text = match k % 3 {
             0 => program(&mut chance),
+            1 => unfinished(&mut chance),
             _ => broken(&mut chance),
         };
         if let Ok(graph) = of_text(&text) {
@@ -223,7 +269,7 @@ fn origin(graph: &Graph, end: End) -> End {
 }
 
 /// Every text that can be read has a graph, a tree of nodes that names real places of the text: what lies
-/// in a region stands there in the text too, but for the first stage of a chain (DEFOP-28).
+/// in a region stands there in the text too.
 #[test]
 fn every_text_has_a_graph_of_its_own_places() {
     let read = with_each(|text, graph| {
@@ -652,6 +698,11 @@ fn nothing_of_a_form_is_lost() {
             assert!(!ends.is_empty(), "no wire leads to q in {text}");
             for end in ends {
                 let is_there = match end {
+                    // A value that nothing takes is a node with the whole that gives it.
+                    End::Input(node, k) if graph.nodes[node].kind == Kind::Value => {
+                        let of = &graph.nodes[node].inputs[k].range;
+                        of.start <= range.start && range.end <= of.end
+                    }
                     End::Input(node, k) => graph.nodes[node].inputs[k].range == range,
                     End::Output(node) => graph.nodes[node].range.end >= range.end,
                 };
@@ -671,8 +722,8 @@ fn nothing_of_a_form_is_lost() {
     assert!(count > 80, "{count}");
 }
 
-/// LIB-01, FN-01, DEFOP-40: where all stands by its number, a keyword is a value like any other. And where
-/// a word is the name of something outside, it is not the time.
+/// DEFOP-25, DEFOP-26, RAND-05, FN-01, DEFOP-40: where what is given stands by its number, a keyword is a
+/// value like any other. And where a word is the name of something outside, it is not the time.
 #[test]
 fn a_word_is_what_its_place_makes_it() {
     let same = |text: &str, word: &str, other: &str| {
@@ -682,7 +733,17 @@ fn a_word_is_what_its_place_makes_it() {
             .collect();
         assert_eq!(changed, said(&text.replace(word, other)), "{text}");
     };
-    for text in ["[:k 1]", "(list :k 1)", "(= :k 1)", "((g) :k 1)"] {
+    for text in [
+        "[:k now]",
+        "(list :k now)",
+        "(= :k now)",
+        "(hash :k now)",
+        "(random :k now)",
+        "((g) :k now)",
+        "(two :k now)\n(defop two [(x Keyword) (y Int)] -> Int y)",
+        "(+ :k now)\n(defop + [(l K) (r V)] -> V r)",
+        "(Own :k now)\n(defenum C (Own (x Keyword) (y Int)))",
+    ] {
         same(text, ":k", "2");
     }
     for text in [
@@ -696,13 +757,26 @@ fn a_word_is_what_its_place_makes_it() {
     let signs = "\n(defop + [(l V) (r V)] -> V l)\n(defop + [(x W) (y W)] -> W x)";
     let sum = |text: &str| said(text).swap_remove(0);
     assert_eq!(sum(&format!("(+ now 1){signs}")), sum("(+ now 1)"));
+    // ENUM-01, ENUM-05: the fields of a case are given by their number, as parameters are, and may have no
+    // name.
+    let names = |of: &str| {
+        let graph = of_text(&format!("(two now 2)\n{of}")).expect("a text that can be read");
+        let call = graph.nodes.iter().find(|node| node.title == "two");
+        let inputs = call.expect("it is called").inputs.iter();
+        inputs.map(|input| input.name.clone()).collect::<Vec<_>>()
+    };
+    let parameters = names("(defop two [(x Float) (y Float)] -> Float y)");
+    assert_eq!(names("(defenum C (two (x Float) (y Float)))"), parameters);
+    assert_eq!(names("(defenum C (two (List Float) Float))"), names(""));
+    assert_ne!(names(""), parameters);
 }
 
-/// The region in which a node of a program lies on the sheet.
+/// The definition, the island or `main` in which a node lies, or which it is.
 fn whole(graph: &Graph, node: usize) -> usize {
-    graph.nodes[node]
-        .parent
-        .map_or(node, |parent| whole(graph, parent))
+    match graph.nodes[node].parent {
+        Some(parent) if graph.nodes[node].kind != Kind::Definition => whole(graph, parent),
+        _ => node,
+    }
 }
 
 /// Whether a value of this tick goes from one node of a region to another, or in a circle.
@@ -731,8 +805,8 @@ fn definition(graph: &Graph, name: &str) -> Option<usize> {
 }
 
 /// DEFOP-19, PURE-51, EFFECT-01, EFFECT-15: an operator keeps, reads and does what stands in it, and so
-/// does a call of it, whose inputs are called as its parameters. The effects of a definition have the numbers from 1, and an effect
-/// comes after those that feed it.
+/// does a call of it, whose inputs are called as its parameters. The effects of a definition have the
+/// numbers from 1, and an effect comes after those that feed it.
 #[test]
 fn a_call_says_what_the_operator_does() {
     let mut chance = Chance(7);
@@ -742,7 +816,7 @@ fn a_call_says_what_the_operator_does() {
         let graph = of_text(&text).expect("a text that can be read");
         let nodes = &graph.nodes;
         let entered = "entered?";
-        for name in ["own", "two", "tell"] {
+        for name in ["own", "two", "tell", "hush"] {
             let of = definition(&graph, name).expect("it is defined");
             let within = (0..nodes.len()).filter(|&k| k != of && whole(&graph, k) == of);
             let within: Vec<usize> = within.collect();
@@ -754,9 +828,11 @@ fn a_call_says_what_the_operator_does() {
                 let input = |k: usize| node.inputs[k].written.clone();
                 reads.extend(node.reads.iter().cloned());
                 match node.title.as_str() {
+                    // Its title is a pattern.
+                    _ if node.kind == Kind::Branch => {}
                     "control" => drop(reads.insert(input(0))),
                     "port" => drop(reads.insert(format!("{}.{}", input(0), input(1)))),
-                    "xfade" => drop(reads.insert("tick-dt".to_string())),
+                    "xfade" | "wait" => drop(reads.insert("tick-dt".to_string())),
                     "prev" | "readback" if node.inputs[0].of == Entry::Value => {
                         let name = input(0);
                         looked_back.extend(name.split('.').next().map(str::to_string));
@@ -782,10 +858,22 @@ fn a_call_says_what_the_operator_does() {
             let does = within.iter().any(|&k| nodes[k].kind == Kind::Effect);
             let parameters = nodes[of].inputs.iter().filter_map(|i| i.name.clone());
             let parameters: Vec<String> = parameters.collect();
-            for call in nodes.iter().filter(|node| node.title == name) {
+            // A branch whose pattern is a bracket of this name is none, nor where a pattern binds the
+            // name: what is called comes in there.
+            let is_a_call = |node: &fugator::graph::Node| {
+                let first = node.inputs.first().map(|input| input.range.start);
+                let is_bound = first == Some(node.range.start + 1);
+                let is_named = node.title == name && !is_bound;
+                is_named && matches!(node.kind, Kind::Call | Kind::Effect)
+            };
+            for (k, call) in nodes.iter().enumerate().filter(|(_, n)| is_a_call(n)) {
                 calls += 1;
                 assert_eq!(call.reads, nodes[of].reads, "{call:?} in\n{text}");
                 assert_eq!(call.kind == Kind::Effect, does, "{call:?} in\n{text}");
+                // What gives nothing has a wire only where something wants its value all the same.
+                let is_taken = graph.wires.iter().any(|w| w.from == End::Output(k));
+                let gives = nodes[of].lines != ["-> Unit"] || is_taken;
+                assert_eq!(call.gives, gives, "{call:?} in\n{text}");
                 let may_enter = of_it.contains(entered);
                 let fits = call.state == state || call.state && may_enter;
                 assert!(fits, "{call:?} in\n{text}");
@@ -798,20 +886,19 @@ fn a_call_says_what_the_operator_does() {
                 }
             }
         }
-        for region in (0..nodes.len()).filter(|&k| nodes[k].parent.is_none()) {
+        for region in (0..nodes.len()).filter(|&k| whole(&graph, k) == k) {
             let effects = (0..nodes.len()).filter(|&k| whole(&graph, k) == region);
             let mut numbers: Vec<u32> = effects.filter_map(|k| nodes[k].effect).collect();
             numbers.sort_unstable();
             let wanted: Vec<u32> = (1..).take(numbers.len()).collect();
-            // Each method of an instance has its own.
-            if nodes[region].kind != Kind::Island {
-                assert_eq!(numbers, wanted, "{text}");
-            }
+            assert_eq!(numbers, wanted, "{text}");
         }
         for wire in graph.wires.iter().filter(|w| w.carries == Carries::Value) {
             if let (End::Output(from), End::Input(to, _)) = (wire.from, wire.to)
                 && let (Some(before), Some(after)) = (nodes[from].effect, nodes[to].effect)
                 && !leads_to(&graph, to, from)
+                // A name that stands in what it is bound to.
+                && !(nodes[from].range.contains(&nodes[to].range.start))
             {
                 fed += 1;
                 assert!(before < after, "{wire:?} in\n{text}");
@@ -819,6 +906,48 @@ fn a_call_says_what_the_operator_does() {
         }
     }
     assert!(calls > 200 && fed > 5, "{calls} calls, {fed} fed");
+}
+
+/// EFFECT-01: a case of the program with the name of an effect is none. DEFOP-40: of a sign with several
+/// definitions one call may give a value where another gives none.
+#[test]
+fn what_gives_nothing_is_an_effect() {
+    let nodes = |text: &str| of_text(text).expect("a text that can be read").nodes;
+    let is_an_effect = |of: &str| {
+        let nodes = nodes(&format!("(let [q (g now)] (d (Save q)))\n{of}"));
+        nodes.iter().any(|node| node.kind == Kind::Effect)
+    };
+    assert!(is_an_effect(""));
+    assert!(!is_an_effect("(defenum Q (Save Int))"));
+    assert!(!is_an_effect("(defrecord Save (x Int))"));
+    let gives = |of: &[&str]| {
+        let nodes = nodes(&format!("(+ now 1) (nothing)\n{}", of.join("\n")));
+        let sum = nodes.iter().find(|node| node.title == "+");
+        sum.expect("it is called").gives
+    };
+    let unit = "(defop + [(x A) (y Int)] -> Unit (send x -> p))";
+    let value = "(defop + [(x B) (y Int)] -> B x)";
+    assert!(gives(&[value]) && gives(&[unit, value]) && gives(&[value, unit]));
+    assert!(!gives(&[unit]) && !gives(&[unit, unit]));
+}
+
+/// What stands too deep to be drawn keeps state and does effects as what is drawn.
+#[test]
+fn what_stands_deep_says_the_same() {
+    let numbers = |depth: usize, last: &str| {
+        let (open, close) = ("(do ".repeat(depth), ")".repeat(depth));
+        let text =
+            format!("{open}(send (prev q 0) -> p) (send 2 -> p){close} {last} (send q -> r)");
+        let graph = of_text(&format!("(let [q 1] {text})")).expect("a text that can be read");
+        let keeps = graph.nodes.iter().any(|node| node.state);
+        let numbers = graph.nodes.iter().filter_map(|node| node.effect);
+        let is_text = graph.nodes.iter().any(|node| node.kind == Kind::Text);
+        (keeps, numbers.max(), is_text)
+    };
+    let (keeps, last, is_text) = numbers(1, "");
+    assert!(keeps && !is_text);
+    assert_eq!(numbers(200, ""), (keeps, last, true));
+    assert_ne!(numbers(200, "(send 3 -> p)").1, last);
 }
 
 /// The codes of what the checker finds, and the numbers that `main` sends to `p` in the first tick, where
@@ -860,11 +989,11 @@ fn an_operator_keeps_state_where_the_checker_says_so() {
         "(if (= x 1) (k x) (i x))",
         "(reset-when (= x 1) (i x))",
         "(let [g (fn [y] (+ y 1))] (g x))",
-        "(count (for-each [y [1 2]] (i y)))",
-        "(count (for-each [y [1 2]] (e y)))",
-        "(count (for-each [y [1 2]] (k y)))",
-        "(count (for-each [y [1 2]] (if (entered?) y 0)))",
-        "(count (for-each [y [1 2] :key y] (prev y 0)))",
+        "(let [l (for-each [y [1 2]] (i y))] x)",
+        "(let [l (for-each [y [1 2]] (e y))] x)",
+        "(let [l (for-each [y [1 2]] (k y))] x)",
+        "(let [l (for-each [y [1 2]] (if (entered?) y 0))] x)",
+        "(let [l (for-each [y [1 2] :key y] (prev y 0))] x)",
         "(match (A) ((A) x) ((B) 0))",
         "(match (A) ((A) (k x)) ((B) 0))",
         "(int (xfade (A) ((A) 1.0) ((B) 0.0)))",
@@ -880,7 +1009,7 @@ fn an_operator_keeps_state_where_the_checker_says_so() {
                  (let [f (fn [x] (q x))] (f 1))"
             );
             let Some((codes, _)) = answer(&text) else {
-                continue;
+                panic!("the engine does not know all of {text}");
             };
             let other = codes
                 .iter()
@@ -893,6 +1022,146 @@ fn an_operator_keeps_state_where_the_checker_says_so() {
         }
     }
     assert!(kept[0] > 5 && kept[1] > 15, "{kept:?}");
+}
+
+/// The graph of an operator with this body, and the number of its node.
+fn operator(body: &str) -> (Graph, usize) {
+    let text = format!(
+        "(defenum Look (A) (Save Int)){OPERATORS}\
+         (defop p [(x Int) (l Look) (c Bool) (xs (List Int))] -> Int {body})"
+    );
+    let graph = of_text(&text).expect("a text that can be read");
+    let of = definition(&graph, "p").expect("it is defined");
+    (graph, of)
+}
+
+/// PURE-01 to PURE-03, PURE-13, DEFOP-15 to DEFOP-20, EACH-39, STEP-04, FADE-25, FADE-30, FADE-43: what
+/// lays a cell counts as a `prev` on a parameter does, and what only reads or computes as the parameter.
+#[test]
+fn state_is_what_the_rules_call_a_cell() {
+    let state = |body: &str| {
+        let (graph, of) = operator(body);
+        graph.nodes[of].state
+    };
+    for body in [
+        "(prev (+ x 1) 0)",
+        "(readback x 0)",
+        "(readback level 0)",
+        "(every-when c x)",
+        "(every 2 x)",
+        "(pulse-every 2)",
+        "(hold-when c x)",
+        "(retain xs :key i :for 1.0)",
+        "(sequence (wait 1.0))",
+        "(smooth x 0.1)",
+        "(port w q :read :interpolated)",
+        "(try x :hold 0)",
+        "(xfade l :time 1.0 ((A) 1.0) ((Save _) 2.0))",
+        "(xfade l :inactive :reset ((A) 1.0) ((Save _) 2.0))",
+        "(if c (entered?) false)",
+        "(when c (f (entered?)))",
+        "(match l ((A) (entered?)) ((Save _) c))",
+        "(xfade l ((A) (e x)) ((Save _) 1.0))",
+        "(for-each [y xs] (entered?))",
+        "(for-each [y xs] (e y))",
+        "(let [f (fn [y] (if c (e y) 0))] (f 1))",
+        "(for-each [y xs] (prev y 0))",
+        "(if c 0 (e x))",
+        "(k x)",
+    ] {
+        assert_eq!(state(body), state("(prev x 0)"), "{body}");
+    }
+    for body in [
+        "(prev tick-dt 0)",
+        "(prev level 0)",
+        "(prev i 0)",
+        "(entered?)",
+        "(e x)",
+        "(if (entered?) x 0)",
+        "(match (e x) (_ 1))",
+        "(for-each [y (g (e x))] y)",
+        "(port w q)",
+        "(port w q :read :latest)",
+        "(try x :else 0)",
+        "(xfade l :inactive :freeze ((A) 1.0) ((Save _) 2.0))",
+        "(let [every (g x)] (g every))",
+        "(for-each [y xs] (i y))",
+        "(match l ((A) 1) ((Save y) y))",
+        "(random :k)",
+    ] {
+        assert_eq!(state(body), state("x"), "{body}");
+    }
+    assert_ne!(state("x"), state("(prev x 0)"));
+    // Of a `for-each` its body decides, and there a `prev` on a name from outside does not.
+    let each = |body: &str| {
+        let (graph, _) = operator(&format!("(let [n (g x)] {body})"));
+        let mut nodes = graph.nodes.iter();
+        nodes
+            .find(|node| node.title == "for-each")
+            .is_some_and(|node| node.state)
+    };
+    let kept = "(for-each [y xs] (prev y 0))";
+    for body in [
+        "(for-each [y xs] (entered?))",
+        "(for-each [y xs] (k y))",
+        "(for-each [y xs] (let [m (+ (prev m 0) 1)] m))",
+        "(for-each [y xs] (for-each [z xs] (prev y 0)))",
+    ] {
+        assert_eq!(each(body), each(kept), "{body}");
+    }
+    for body in [
+        "(for-each [y xs] y)",
+        "(for-each [y xs] (prev n 0))",
+        "(for-each [y xs] (prev x 0))",
+        "(for-each [y (every-when c xs)] y)",
+        "(let [l (for-each [y xs] (prev m 0)) m (g x)] l)",
+    ] {
+        assert_ne!(each(body), each(kept), "{body}");
+    }
+}
+
+/// PURE-49, PURE-51, DEFOP-17, DEFOP-18, DEFOP-20, STEP-09, STEP-37, FADE-32, FADE-44: two operators that
+/// read the same in other words are said to read the same.
+#[test]
+fn an_operator_reads_what_stands_in_it() {
+    let reads = |body: &str| {
+        let (graph, of) = operator(body);
+        graph.nodes[of].reads.clone()
+    };
+    for (body, other) in [
+        ("(prev level 0)", "(control level)"),
+        ("(prev level.x 0)", "(control level)"),
+        ("(fired? level)", "(control level)"),
+        ("(o x)", "(control level)"),
+        ("(e x)", "(entered?)"),
+        ("(f (fn [y] (e y)))", "(entered?)"),
+        ("(prev tick-dt 0)", "tick-dt"),
+        ("(xfade l :time 1.0 ((A) 1.0))", "tick-dt"),
+        ("(retain xs :key i :for 1.0)", "tick-dt"),
+        ("(sequence (wait 1.0))", "tick-dt"),
+        ("(sequence (stay x :for 1.0))", "tick-dt"),
+        ("(sequence (stay x))", "x"),
+        ("(sequence (f (entered?)))", "x"),
+        ("(match l ((A) (entered?)))", "x"),
+        ("(hold-when c (entered?))", "x"),
+        ("(if c (e x) 0)", "x"),
+        ("(prev x 0)", "x"),
+        ("(prev i 0)", "x"),
+        ("(xfade l ((A) 1.0))", "x"),
+    ] {
+        assert_eq!(reads(body), reads(other), "{body}");
+    }
+    for body in [
+        "(control level)",
+        "(entered?)",
+        "tick-dt",
+        "now",
+        "(rel 1.0)",
+        "(random)",
+        "(new-id)",
+    ] {
+        assert_ne!(reads(body), reads("x"), "{body}");
+    }
 }
 
 /// EFFECT-14, EFFECT-15: the effects of `main` have the numbers in whose order the engine does them.
