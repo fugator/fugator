@@ -19,9 +19,9 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 
 - of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`) the names
   over lists, such as `first`, `find` and `take`, those over texts, `sin`, `exp`, `pow` and their like,
-  `step`, noise, `random2` and `random3`, `angle-of`, `rotate`, `shift-hue` and the like, poses, the
-  operators with state, such as `history` and `smooth`, and `not=` (#326); lists and records under `=`, `<`,
-  `hash` and `lerp` (#610); pairs and maps (#611); `hold-when`, and `prev` with `:reset` (#612);
+  `step`, noise, `angle-of`, `rotate`, `shift-hue` and the like, poses, the operators with state, such as
+  `history` and `smooth`, and `not=` (#326); lists and records under `=`, `<`, `hash` and `lerp` (#610);
+  pairs and maps (#611); `hold-when`, and `prev` with `:reset` (#612);
 - drawing and the camera (`77-draw`, `76-camera`; #327);
 - sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);
@@ -189,9 +189,9 @@ needs it:
 
 - for `GPU body without a kernel` (#564) at a time that a texel, a round or an element computes, as in
   `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in the
-  body, since a kernel computes with `Int` and `Float` only; at a time or a raster that an element of a pool
-  keeps from tick to tick, as in `(prev d (seconds 1.0))`, in an `every-when` or in the payload of a case
-  under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at two lists with
+  body, since a kernel computes with `Int` and `Float` only; at a raster that an element of a pool keeps from tick
+  to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an `every-when` or in the payload
+  of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at two lists with
   gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later list has gaps;
   in the body of a `for-each` over a pool at a swap that asks more of a second `for-each` than whether it
   had elements: where its body has an `if`, to which branches they came, and where the pool goes over to the
