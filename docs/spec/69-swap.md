@@ -459,17 +459,13 @@ def pure_body(node, side):
 
 def port_types(trees):
     """The type of each port that an island, main or show sends to, by its sender: each output of an island and each
-    input without :from, as its head writes it, each output of main, as the typing gives it (PORT-34), and each control,
-    as it gives it for the :default."""
-    types = types_of(trees)
-    out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types).items()}
+    input without :from, as its head writes it, and each output of main, as the typing gives it (PORT-34); of a control
+    only that it is one (SRC-24)."""
+    out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types_of(trees)).items()}
     for name, head in island_heads(trees).items():
         out.update({(name, e.name.text): text_of(e.type) for e in entries(head, ':out')})
         out.update({('show', (name, e.name.text)): text_of(e.type) for e in entries(head, ':in') if e.get(':from') is None})
-    for t in trees:
-        if is_call(t) and t.items[0].text == 'Control':
-            default = option(read_parts(t, 1)[1], ':default')
-            out['show', t.items[1].text] = '?' if default is None else types[default.path]
+    out.update({('show', t.items[1].text): 'Control' for t in trees if is_call(t) and t.items[0].text == 'Control'})
     return out
 
 
