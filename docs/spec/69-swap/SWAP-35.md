@@ -51,12 +51,12 @@ Ist es in keiner der beiden Struktur, zählt es wie bisher nicht ([[SWAP-05]]), 
 (- (zaehl 10) (zaehl 1))
 ```
 
-Das gilt auch, wenn der Swap den Typ des Parameters ändert:
+Struktur bleibt es auch, wenn der Swap den Typ des Parameters ändert. `(zaehl 10)` findet seinen Aufruf und hält 30:
 
-```fuga clean value=-9,-18,-27,33.0,39.0
+```fuga clean value=-9,-18,-27,32,37
 (defop zaehl [(n Int)] -> Int (let [s (+ (prev s 0) (count (range n)))] s))
 (- (zaehl 1) (zaehl 10))
 ;; === swap 3
-(defop zaehl [(n Float)] -> Int (let [s (+ (prev s 0) (floor (/ n 1.5)))] s))
-(* 1.0 (- (zaehl 10) (zaehl 1)))
+(defop zaehl [(n Float)] -> Int (let [s (+ (prev s 0) (floor-int (/ n 2.0)))] s))
+(- (zaehl 10) (zaehl 1))
 ```
