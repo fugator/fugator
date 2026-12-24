@@ -27,6 +27,9 @@ PROGRAMS = [
     ('gpu', 'fugator-gpu', 'befehle/fugator-gpu'),
 ]
 LICENCE = re.compile(r'(un)?licen[cs]e|copying|copyright|notice', re.I)
+# The crates that carry no text of their licence. Someone has read the code of each for notices of others: all of them
+# allow Apache-2.0, whose text names nobody, and what more has to stand beside a program lies in licences/<name>.txt.
+BARE = {'accesskit', 'ecolor', 'egui', 'egui-winit', 'emath', 'epaint', 'profiling', 'spirv'}
 APACHE = re.compile(r'Apache License\s+Version 2\.0, January 2004.*END OF TERMS AND CONDITIONS', re.S)
 
 
@@ -49,7 +52,7 @@ def main():
     shutil.copytree(HERE / 'beispiele', folder / 'beispiele')
     text = (HERE / 'LIESMICH.txt').read_text(encoding='utf-8').replace('COMMIT', commit)
     (folder / 'LIESMICH.txt').write_text(text, encoding='utf-8', newline='\r\n')
-    (folder / 'LIZENZEN.txt').write_text(licences(crates), encoding='utf-8', newline='\r\n')
+    (folder / 'LIZENZEN.txt').write_text(licences(crates, args.target), encoding='utf-8', newline='\r\n')
     with zipfile.ZipFile(zipped, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as into:
         for file in sorted(folder.rglob('*')):
             into.write(file, file.relative_to(folder.parent))
@@ -92,34 +95,36 @@ def crates_of(workspace, target):
     return {(packages[of]['name'], packages[of]['version']): packages[of] for of in seen if packages[of]['source']}
 
 
-def licences(crates):
+def licences(crates, target):
     """The licences of all that others wrote and that is in the programs, each text once."""
     texts = {}                                              # text: whose it is
     def holds(text, whose):
         texts.setdefault('\n'.join(line.rstrip() for line in text.strip().splitlines()), []).append(whose)
-    bare = []
+    apache = []                                             # whose text of Apache-2.0 has to come from another crate
     for (name, version), crate in sorted(crates.items()):
         folder = pathlib.Path(crate['manifest_path']).parent
-        files = sorted(file for file in folder.iterdir() if file.is_file() and LICENCE.match(file.name))
+        # Where a crate leaves the choice, the GPL is not the one taken (../deny.toml).
+        files = sorted(file for file in folder.iterdir()
+                       if file.is_file() and LICENCE.match(file.name) and 'GPL' not in file.name)
         for file in files:
             holds(file.read_text(encoding='utf-8'), f'{name} {version}')
         if not files:
-            bare.append((f'{name} {version}', crate['license'] or ''))
-    # Some crates carry only the name of their licence. For Apache-2.0 its text is enough, as it names nobody; any other
-    # one has to be looked at by hand.
-    apache = next(text for text in texts if APACHE.search(text))
-    for whose, licence in bare:
-        if 'Apache-2.0' not in licence:
-            sys.exit(f'{whose} carries no text of its licence ({licence}); add it here by hand')
-        texts[apache].append(whose)
+            if name not in BARE or 'Apache-2.0' not in (crate['license'] or '').split(' OR '):
+                sys.exit(f'{name} {version} ({crate["license"]}) carries no licence; read it, then see BARE')
+            apache.append(f'{name} {version}')
+        if (more := HERE / 'licences' / f'{name}.txt').exists():
+            holds(more.read_text(encoding='utf-8'), f'{name} {version}')
+    texts[next(text for text in texts if APACHE.search(text))] += apache
     asked = subprocess.run(['rustc', '--print', 'sysroot'], cwd=ENGINE, check=True, capture_output=True, text=True)
-    library = pathlib.Path(asked.stdout.strip(), 'share', 'doc', 'rust', 'COPYRIGHT-library.html').read_text(encoding='utf-8')
-    holds(plain(library), 'Rust, die Standardbibliothek')
+    library = pathlib.Path(asked.stdout.strip(), 'share', 'doc', 'rust', 'COPYRIGHT-library.html')
+    holds(plain(library.read_text(encoding='utf-8')), 'Rust, die Standardbibliothek')
     holds((ENGINE / 'src' / 'unicode' / 'LICENSE').read_text(encoding='utf-8'), 'Daten von Unicode')
     listed = [f'{name} {version}: {crate["license"]}, {crate["repository"] or crate["source"]}'
               for (name, version), crate in sorted(crates.items())]
-    parts = ['In den Programmen dieses Ordners steckt, was andere geschrieben haben. Hier steht, was, und darunter die\n'
-             'Lizenzen.', '\n'.join(listed)]
+    if target.endswith('msvc'):
+        listed.append('Dazu die Laufzeit von C aus Visual Studio, von Microsoft.')
+    parts = ['In den Programmen dieses Ordners steckt, was andere geschrieben haben. Hier steht, was, und darunter\n'
+             'die Lizenzen.', '\n'.join(listed)]
     parts += [f'{"=" * 100}\n{", ".join(whose)}\n{"=" * 100}\n\n{text}' for text, whose in texts.items()]
     return '\n\n'.join(parts) + '\n'
 

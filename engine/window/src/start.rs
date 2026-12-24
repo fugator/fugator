@@ -82,7 +82,7 @@ impl Start {
         ui.label(RichText::new("Fugator").size(32.0).strong());
         ui.add_space(8.0);
         ui.label("Choose a program, or drop a file *.fuga on this window.");
-        ui.label("While it plays, change its file in any editor: each time it is saved, it goes on as the new one.");
+        ui.label("While it plays, change its file in any editor and save it: it goes on as the new one, or says why not.");
         ui.add_space(8.0);
         if let Some(problem) = &self.problem {
             ui.colored_label(ui.visuals().error_fg_color, problem);
@@ -92,7 +92,7 @@ impl Start {
         let all = egui::ScrollArea::vertical().auto_shrink(false);
         all.show(ui, |ui| {
             if self.groups.is_empty() {
-                ui.weak("No program lies beside this one.");
+                ui.weak("No program lies beside this one. In a zip that is so until everything in it is unpacked.");
             }
             for group in &self.groups {
                 ui.add_space(8.0);

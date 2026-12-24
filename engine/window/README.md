@@ -41,12 +41,12 @@ cargo run --release --locked -- tests/rings.fuga
 builds it and opens the window with rings that run outwards, three sliders, a box and a button. `--help`, as any call
 it cannot read, says what else it takes. What computes is what `fugator-gpu` takes, a graphics card before all others,
 and standard error says which one it is (`../gpu/README.md`, "The command"). It ends with 0 when the window is closed,
-and with 2 where it cannot open one or there is no program to begin with.
+and with 2 where it cannot open one, or where the program of the call cannot begin and someone reads standard error.
 
 **Without a program**, as at a double click, it begins with a page: the programs (`*.fuga`) that lie beside
 `fugator-window` or in a folder there, each with the comment of its first line. A click opens one, and "programs" at the
-lower edge leads back. A program can also be dropped on the window, at any time. The page looks again every second, and it
-says which GPU computes and which one draws.
+lower edge leads back. A program can also be dropped on the window, at any time. The page looks again every second, and
+it says which GPU computes and which one draws.
 
 With Windows it is a program without a console, so where nobody reads its standard error, the page says why a program
 did not begin, and where there is no window either, the editor opens with the reason (`src/report.rs`). What standard
