@@ -15,6 +15,16 @@ use crate::part;
 use crate::port::{Entry, How, Options, Output, Outside, Owner, Read, to_input};
 use crate::read::Tree;
 
+/// Where something reads an output.
+struct At {
+    /// The reader.
+    node: usize,
+    /// Its line.
+    line: u32,
+    /// The name of the output.
+    port: usize,
+}
+
 impl<'a> Walk<'_, 'a> {
     /// What stands outside of `main`, before the walk begins: a reader may stand before what it reads. An
     /// island whose head has a fault is none, and what one reads of it is like a hole (FIND-12); whether an
@@ -282,10 +292,18 @@ impl<'a> Walk<'_, 'a> {
         if self.out.outside.sources.triggers.contains_key(source) {
             // SRC-23: it is an output of `show`.
             self.found("E-PORT-03", self.line(node));
-        } else if !self.out.outside.knows(source) {
-            self.open(part::SOURCES);
+        } else if !self.out.outside.knows(source)
+            && (self.out.outside.declared.contains(source) || !self.may_be_brought(children[1]))
+        {
+            // PORT-44, PORT-51.
+            self.unstated(part::DEVICES);
         }
-        self.reader(node, node, (source, port), &options, false);
+        let at = At {
+            node,
+            line: self.line(node),
+            port: children[2],
+        };
+        self.reader(at, (source, port), &options, false);
         self.steps.push(Step::Leave(node));
         self.start_value(options.init, context);
     }
@@ -298,7 +316,9 @@ impl<'a> Walk<'_, 'a> {
         let source = entry.from.map(|from| self.leaf(from).unwrap_or(""));
         let outside = &self.out.outside;
         let is_a_trigger = |source: &str| outside.sources.triggers.contains_key(source);
-        let is_known = source.is_none_or(|source| outside.knows(source) || is_a_trigger(source));
+        let is_brought = entry.from.is_some_and(|from| self.may_be_brought(from));
+        let is_known =
+            is_brought || source.is_none_or(|source| outside.knows(source) || is_a_trigger(source));
         let to_it = to_input(&name, &entry.word);
         let read = match source {
             // SRC-08.
@@ -316,9 +336,14 @@ impl<'a> Walk<'_, 'a> {
             self.found("E-PORT-03", self.line(entry.node));
         }
         if entry.elsewhere || !is_known {
-            self.open(part::SOURCES);
+            self.unstated(part::DEVICES);
         }
-        self.reader(entry.name, entry.node, read, &entry.options, true);
+        let at = At {
+            node: entry.name,
+            line: self.line(entry.node),
+            port: entry.name,
+        };
+        self.reader(at, read, &entry.options, true);
         let read = self
             .out
             .outside
@@ -341,23 +366,25 @@ impl<'a> Walk<'_, 'a> {
             let entry = self.out.outside.islands[island].outputs[k].clone();
             self.open_options(&entry.options);
             if entry.elsewhere {
-                self.open(part::SOURCES);
+                self.unstated(part::DEVICES);
             }
         }
     }
 
-    /// Notes a reader and what the checker finds on it, in the line of the node `at`.
+    /// Notes a reader and what the checker finds on it.
     fn reader(
         &mut self,
-        node: usize,
-        at: usize,
+        At {
+            node,
+            line,
+            port: named,
+        }: At,
         (source, port): (&str, &str),
         options: &Options,
         is_input: bool,
     ) {
-        let line = self.line(at);
         let output = self.out.outside.output(source, port);
-        let is_brought = source == "show" && self.may_be_brought(at);
+        let is_brought = source == "show" && self.may_be_brought(named);
         if output.is_none() && self.out.outside.has_outputs(source) && !is_brought {
             // PORT-18, PORT-19, SRC-02.
             self.found("E-PORT-03", line);

@@ -415,6 +415,7 @@ impl Walk<'_, '_, '_> {
                 filled: true,
                 generation: 1,
                 since: k as u64,
+                awaits: false,
             },
         };
         let places = lengths.iter().flat_map(|&n| (0..n).map(place)).collect();
@@ -783,6 +784,7 @@ impl Walk<'_, '_, '_> {
                     filled: true,
                     generation: own[place].generation + 1,
                     since,
+                    awaits: false,
                 };
             }
             lengths[lane] = own.len();
@@ -793,6 +795,45 @@ impl Walk<'_, '_, '_> {
         let values = Lists::of_lengths(filled, Data::joined(&pieces));
         Ok(pools_of(lengths, places, values, pools.kinds.clone()))
     }
+}
+
+/// What a `prev` reads of these pools: a place that a swap has brought holds what the start value has
+/// there, and is filled after the others (SWAP-32).
+pub(super) fn begun(pools: &Pools, start: &Pools, active: &[bool]) -> Pools {
+    let (mut lengths, mut filled) = (vec![0; active.len()], vec![0; active.len()]);
+    let (mut places, mut pieces) = (Vec::new(), Vec::new());
+    for lane in (0..active.len()).filter(|&lane| active[lane]) {
+        let from = places.len();
+        places.extend_from_slice(pools.places(lane));
+        let own = &mut places[from..];
+        let last = own.iter().filter(|place| place.filled);
+        let last = last.map(|place| place.since + 1).max().unwrap_or(0);
+        let ((old, old_from, _), (new, new_from, _)) =
+            (pools.values.piece(lane), start.values.piece(lane));
+        let (mut olds, mut news) = (old_from.., new_from..);
+        for ((place, first), since) in own.iter_mut().zip(start.places(lane)).zip(last..) {
+            let (kept, begun) = (
+                place.filled.then(|| olds.next()).flatten(),
+                first.filled.then(|| news.next()).flatten(),
+            );
+            if let Some(k) = kept {
+                pieces.push((old, k, 1));
+            }
+            if let Some(k) = begun.filter(|_| place.awaits) {
+                pieces.push((new, k, 1));
+                *place = Place {
+                    filled: true,
+                    generation: place.generation + 1,
+                    since,
+                    awaits: false,
+                };
+            }
+        }
+        lengths[lane] = own.len();
+        filled[lane] = own.iter().filter(|place| place.filled).count();
+    }
+    let values = Lists::of_lengths(filled, Data::joined(&pieces));
+    pools_of(lengths, places, values, pools.kinds.clone())
 }
 
 /// `sum` or `mean` over vectors: for each component by itself (COLL-71), over an empty list 0 in each

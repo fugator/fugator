@@ -14,8 +14,7 @@ const UNKNOWN: &[&str] = &[
     "(1 2)",
     "()",
     "((fn [x] x) (+ 1 true))",
-    "{:a 1}",
-    "{:a (+ 1 true)}",
+    "([1] 1)",
     "(nobody 1)",
     "(nobody (+ 1 true) (let [a a] a))",
     "(nobody (prev 1))",
@@ -266,7 +265,7 @@ fn a_raster_in_an_unknown_part_is_not_read() {
         let around = |of: &str| format!("(let [r {raster} a {of}] {wrong})");
         for unknown in [
             format!("(nobody (if {raster} 1 2))"),
-            format!("{{:a (if {raster} 1 2)}}"),
+            format!("([1] (if {raster} 1 2))"),
             "(generate (vox 2 1 1) (fn [p] (nobody (random 1))))".to_string(),
             "(generate (vox 2 1 1) (fn [p] (nobody (send 1 -> out))))".to_string(),
         ] {
@@ -280,7 +279,7 @@ fn a_raster_in_an_unknown_part_is_not_read() {
 #[test]
 fn a_prev_on_an_unknown_part_needs_a_start_value() {
     for unknown in UNKNOWN {
-        let first = if unknown.starts_with(['(', '{']) {
+        let first = if unknown.starts_with('(') {
             "(prev (nobody))"
         } else {
             "(prev nobody)"

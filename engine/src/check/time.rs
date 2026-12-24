@@ -7,7 +7,7 @@ use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::identity::Maker;
 use crate::part::LIBRARY;
-use crate::scope::Parts;
+use crate::scope::{Common, Dimensions};
 use crate::time::Moment;
 
 /// The box of the model at `event-id`: what an event is, it does not know.
@@ -43,8 +43,8 @@ impl Checker<'_, '_> {
         } else if !on_a_hole {
             for (of, node) in args {
                 self.soon(match is_lifted {
-                    true => Later::Mixed { of, node },
-                    false => Later::PartOfAnId { of },
+                    true => Later::Mixed { of, node, call: id },
+                    false => Later::PartOfAnId { of, call: id },
                 });
             }
         }
@@ -55,33 +55,21 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Whether `hash` mixes values of this type (RAND-05).
-    fn is_mixed(&self, of: Type) -> bool {
-        match self.types.name(of) {
-            None => self.types.is_number(of),
-            Some(Name::Int | Name::Float | Name::Bool | Name::String | Name::Keyword) => true,
-            Some(Name::ShowTime | Name::Duration | Name::Vector(_)) => true,
-            Some(Name::Defined(of)) => match &self.scoped.types[of].parts {
-                Parts::Enum(cases) => cases.iter().all(Vec::is_empty),
-                Parts::Record(_) => false,
-            },
-            _ => false,
-        }
-    }
-
-    /// Of another type `hash` and `random` make nothing.
-    pub(super) fn mixes(&mut self, of: Type, node: usize) {
-        if !self.is_mixed(of) && !self.types.is_any(of) {
+    /// Of a type without `Hash` the functions of random numbers make nothing (RAND-05, IFACE-25).
+    pub(super) fn mixes(&mut self, of: Type, node: usize, call: usize) {
+        if !self.has(Common::Hash, of, call) {
             let (line, _) = self.blamed(node, MISFIT);
             self.report(MISFIT, line);
             self.give_up(&[of]);
         }
     }
 
-    /// Only the library knows the `Id` of a value that `hash` does not mix.
-    pub(super) fn part_of_an_id(&mut self, of: Type) {
-        if !self.is_mixed(of) && !self.types.is_any(of) {
+    /// Nor is there an `Id` of one (IFACE-27), and that of a value on the GPU only the library knows.
+    pub(super) fn part_of_an_id(&mut self, of: Type, call: usize) {
+        if let Some(Name::Raster(Dimensions::Zero)) = self.types.name(of) {
             self.leave_open(LIBRARY);
+        } else if !self.has(Common::Hash, of, call) {
+            self.mismatched((of, call));
         }
     }
 }

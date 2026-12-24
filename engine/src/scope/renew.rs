@@ -2,7 +2,6 @@
 //! `44-every-when`, `46-entered`): RESET-01, EVERY-01, EVERY-14, EVERY-21, ENTER-01, DEFOP-34.
 
 use super::{Context, Given, Role, Step, Walk};
-use crate::part;
 
 impl<'t, 'a> Walk<'t, 'a> {
     /// `reset-when` and `every-when` have a condition and a body (RESET-01, EVERY-01, FORM-01).
@@ -42,7 +41,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.steps.push(Step::Enter(expression, inside));
         }
         self.steps.push(match self.out.roles[condition] {
-            Role::Pulse(_) => Step::Leave(condition),
+            Role::Pulse { .. } => Step::Leave(condition),
             _ => Step::Enter(condition, context),
         });
         self.out.roles[node] = Role::EveryWhen {
@@ -63,24 +62,30 @@ impl<'t, 'a> Walk<'t, 'a> {
             return self.broken(node, "E-FORM-03", items, context);
         };
         // Its run is state (EVERY-03), and so is the count of its beat (EVERY-14).
-        self.out.roles[count] = Role::Pulse(n);
+        self.out.roles[count] = Role::Pulse { every: n, first: 0 };
         self.site(count, context);
         self.runs_slower(node, count, body.to_vec(), context);
     }
 
-    /// `(pulse-every n)` takes `n`, and `:phase`, which only the library knows (EVERY-14).
+    /// `(pulse-every n)`, or `(pulse-every n :phase k)` (EVERY-14, EVERY-23).
     pub(super) fn pulse_call(&mut self, node: usize, children: &[usize], context: Context) {
         let args = &children[1..];
-        self.out.roles[node] = match *args {
-            [count] => match self.counted(count) {
-                Some(n) => Role::Pulse(n),
-                None => return self.broken(node, "E-FORM-03", args, context),
-            },
-            [_, phase, _] if self.leaf(phase) == Some(":phase") => {
-                self.open(part::LIBRARY);
-                Role::Pulse(1)
+        let counts = match *args {
+            [count] => Some((self.counted(count), Some(0))),
+            [count, word, phase] if self.leaf(word) == Some(":phase") => {
+                Some((self.counted(count), self.whole(phase)))
             }
-            _ => Role::Miscalled {
+            _ => None,
+        };
+        self.out.roles[node] = match counts {
+            // Only what is left of the phase after whole rounds counts (EVERY-23).
+            Some((Some(every), Some(phase))) => Role::Pulse {
+                every,
+                first: phase % every,
+            },
+            // EVERY-21, EVERY-24.
+            Some(_) => return self.broken(node, "E-FORM-03", args, context),
+            None => Role::Miscalled {
                 args: args.to_vec(),
                 gives: Given::Bool,
                 counts: true,

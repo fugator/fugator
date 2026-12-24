@@ -452,10 +452,6 @@ impl<'t> Walk<'t, '_, '_> {
         let frame = &self.frames[&of.around.as_ref().map_or(at.0, |(around, _)| *around)];
         let (called, counts) = match scoped.roles[base] {
             Role::Defop(defop) => (true, scoped.defops[defop].is_counted),
-            // PURE-31 counts calls, and the elements of a `for-each` are none; the model counts
-            // them where it is written in such an operator (#593), and where the model has no answer
-            // the engine gives none.
-            Role::ForEach { .. } if at.1 == base => (false, scoped.is_in_a_circle(base)),
             _ => (false, false),
         };
         let deep = frame.deep + usize::from(counts);

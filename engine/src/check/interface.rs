@@ -4,63 +4,108 @@
 use super::types::{ANY, FLOAT, ID, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
-use crate::part::{FAULT, LIBRARY};
-use crate::scope::{Declared, Dimensions, Equality, Parts, Role};
+use crate::part::{FAULT, INTERFACES, LIBRARY};
+use crate::scope::{Common, Declared, Dimensions, Parts, Role};
 use std::rc::Rc;
 
 impl Checker<'_, '_> {
-    /// `<` compares two numbers (NUM-07) or two times (TIME-06), never two functions (FN-27) nor two
-    /// vectors; at another type the library says what it does.
+    /// `<` needs a type with `Ord`, never two functions (FN-27); of two vectors or two ids no table of the
+    /// library has it (LIB-35, ID-01), and any other type lacks it (IFACE-22).
     pub(super) fn ordering(&mut self, of: Type, node: usize) {
         let line = self.line(node);
-        match self.types.name(of) {
-            Some(Name::Function) => self.report("E-FUNKTION-04", line),
-            Some(Name::Id | Name::Vector(_)) => self.report(MISFIT, line),
-            Some(Name::Rigid(variable)) => self.wants_where(variable, "Ord"),
-            Some(Name::Int | Name::Float | Name::ShowTime | Name::Duration) | None => {}
-            _ if self.types.is_any(of) => {}
-            _ => self.leave_open(LIBRARY),
+        if self.types.is_function(of) {
+            return self.report("E-FUNKTION-04", line);
+        }
+        if !self.has(Common::Ord, of, node) {
+            let code = match self.types.name(of) {
+                Some(Name::Id | Name::Vector(_)) => MISFIT,
+                _ => "E-TYP-12",
+            };
+            self.report(code, line);
         }
     }
 
     /// `=` needs a type that has it (IFACE-01, IFACE-12, IFACE-15).
     pub(super) fn equality(&mut self, of: Type, node: usize) {
         let line = self.line(node);
-        let has = match self.types.name(of) {
-            Some(Name::Function) => {
-                self.report("E-FUNKTION-04", line);
-                return;
-            }
-            Some(Name::Rigid(variable)) => {
-                self.wants_where(variable, "Eq");
-                return;
-            }
-            Some(Name::Defined(number)) => {
-                let of = Declared::Named(number);
-                match self.scoped.is_maybe_given("Eq", &self.scoped.written(&of)) {
-                    true => Equality::Unknown,
-                    false => self.scoped.has_equality(&of),
-                }
-            }
-            Some(Name::List | Name::Pool) => Equality::OfTheLibrary,
-            Some(Name::Unit | Name::Events | Name::Retained | Name::Size(_) | Name::Place(_)) => {
-                Equality::Lacks
-            }
-            _ => Equality::Has,
-        };
-        match has {
-            Equality::Has | Equality::Unknown => {}
-            Equality::OfTheLibrary => self.leave_open(LIBRARY),
-            Equality::Lacks => self.report("E-TYP-12", line),
+        if self.types.is_function(of) {
+            return self.report("E-FUNKTION-04", line);
+        }
+        if !self.has(Common::Eq, of, node) {
+            self.report("E-TYP-12", line);
         }
     }
 
-    /// The definition whose signature has this type variable needs this interface of the library in its
-    /// `:where` (IFACE-15, IFACE-16); where it names it, the program stops elsewhere.
-    fn wants_where(&mut self, variable: usize, interface: &str) {
-        let named = &self.scoped.variables[variable].of_the_library;
-        if !named.iter().any(|of| of == interface) {
-            self.lacks_an_interface(variable);
+    /// Whether a type has this interface of the library, asked at this expression. A type variable has it where
+    /// the `:where` of its definition names it; where it does not, the finding is there (IFACE-15, IFACE-16),
+    /// and nothing more is wrong here.
+    pub(super) fn has(&mut self, interface: Common, of: Type, node: usize) -> bool {
+        let has_it = self.has_inside(interface, of);
+        if has_it {
+            if interface != Common::Lerp {
+                self.interfaces_met.push((node, of));
+            }
+            if !self.is_computed(interface, of) {
+                self.leave_open(INTERFACES);
+            }
+        }
+        has_it
+    }
+
+    fn has_inside(&mut self, interface: Common, of: Type) -> bool {
+        // One that nothing has fixed is an `Int` or a `Float`.
+        let is_a_number = self.types.is_number(of) && interface != Common::Lerp;
+        if is_a_number || self.types.is_any(of) {
+            return true;
+        }
+        let name = self.types.name(of);
+        if let Some(Name::Rigid(variable)) = name {
+            let needs = &self.scoped.variables[variable].needs;
+            if !needs.contains(&self.scoped.common(interface)) {
+                self.lacks_an_interface(variable);
+            }
+            return true;
+        }
+        let written = self.types.written(of);
+        match (name, written) {
+            // DATA-38.
+            (Some(Name::List), written) if interface == Common::Eq => {
+                let named =
+                    written.map_or(interface.name().to_string(), |of| self.scoped.written(&of));
+                self.scoped.is_maybe_given(interface.name(), &named)
+                    || self.has_inside(interface, self.types.args(of)[0])
+            }
+            (_, Some(of)) => self.scoped.has(interface, &of),
+            _ if self
+                .scoped
+                .is_maybe_given(interface.name(), interface.name()) =>
+            {
+                true
+            }
+            (Some(Name::Pool), _) if interface == Common::Eq => {
+                self.leave_open(LIBRARY);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the engine computes with the values of this type what the interface asks for. It does not yet
+    /// compare lists, order texts, records and enums, nor mix or make a number of records and enums with
+    /// parts.
+    fn is_computed(&mut self, interface: Common, of: Type) -> bool {
+        let is_defined = matches!(self.types.name(of), Some(Name::Defined(_)));
+        match interface {
+            Common::Eq => !self.holds(of, true, |checker, of| {
+                checker.types.name(of) == Some(Name::List)
+            }),
+            Common::Ord => !is_defined && self.types.now(of) != STRING,
+            Common::Hash => self.parts_of(of).is_none_or(|parts| parts.is_empty()),
+            Common::Lerp => {
+                let lerp = &self.scoped.interfaces[self.scoped.common(interface)];
+                let own = self.types.written(of);
+                !is_defined && own.is_none_or(|of| !lerp.instances.contains_key(&of))
+            }
         }
     }
 
@@ -84,7 +129,7 @@ impl Checker<'_, '_> {
         };
         let has_it = match variable {
             Some(variable) => self.scoped.variables[variable].needs.contains(&interface),
-            None => self.has_an_instance(interface, of),
+            None => self.has_an_instance(interface, of, node),
         };
         if has_it {
             return;
@@ -101,12 +146,14 @@ impl Checker<'_, '_> {
             return;
         }
         match self.types.texel_of(of) {
-            Some(of) if interface == self.scoped.lerp => self.soon(Later::Needs {
+            Some(of) if interface == self.scoped.common(Common::Lerp) => self.soon(Later::Needs {
                 interface,
                 of,
                 node,
             }),
-            Some(texel) if !self.types.has_sides(of) && self.has_an_instance(interface, texel) => {
+            Some(texel)
+                if !self.types.has_sides(of) && self.has_an_instance(interface, texel, node) =>
+            {
                 self.sides.push((node, "E-TYP-12"));
                 if self.types.is_any(texel) {
                     self.holes_there.insert(node);
@@ -116,10 +163,13 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Whether there is an instance of the interface for a type, also for a value of it on the GPU, or may be one
-    /// that only the library knows.
-    fn has_an_instance(&self, interface: usize, of: Type) -> bool {
+    /// Whether a type has an interface: one of the program where there is an instance for it, also for a value of
+    /// it on the GPU, or may be one.
+    fn has_an_instance(&mut self, interface: usize, of: Type, node: usize) -> bool {
         let interface = &self.scoped.interfaces[interface];
+        if let Some(common) = interface.common {
+            return self.has(common, of, node);
+        }
         let is_there = |of: &Declared| interface.instances.contains_key(of);
         let of = match self.types.is_any(of) {
             true => return true,
@@ -175,7 +225,7 @@ impl Checker<'_, '_> {
             node: id,
         });
         self.soon(Later::Needs {
-            interface: self.scoped.lerp,
+            interface: self.scoped.common(Common::Lerp),
             of: known,
             node: id,
         });

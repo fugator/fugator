@@ -347,7 +347,13 @@ pub fn run_each(
         Ok(None) => {
             let text = program.text;
             of_versions(&[text], size, recording, |versions, script, _| {
-                let script = script.happens(|value| value_beside(&versions[0], size, value))?;
+                let script = script.happens(|value| {
+                    // The module in whose text the line stands reads its names (MOD-01).
+                    if !leaf::is_value(value) && block::has_a_script_behind(text) {
+                        return Err(part::SCRIPTS);
+                    }
+                    value_beside(&versions[0], size, value)
+                })?;
                 session::run(versions, &[], recording, script, device, each)
             })
         }

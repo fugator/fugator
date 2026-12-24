@@ -182,7 +182,7 @@ impl Checker<'_, '_> {
     }
 
     /// Whether a raster lies in a value of this type: it itself, an element or a part of it.
-    fn holds_a_raster(&mut self, of: Type) -> bool {
+    pub(super) fn holds_a_raster(&mut self, of: Type) -> bool {
         let (mut todo, mut met) = (vec![of], BTreeSet::new());
         while let Some(of) = todo.pop() {
             match self.types.name(of) {
