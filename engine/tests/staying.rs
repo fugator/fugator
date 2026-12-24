@@ -146,6 +146,15 @@ fn a_program_gives_the_same_where_its_rasters_stay() {
     }
 }
 
+/// RASTER-50: the channels of a colour that stays there have their format already, and nobody rounds them after.
+#[test]
+fn a_colour_stays_there_in_its_format() {
+    let program = rasters::program(rasters::ROUNDED);
+    let recording = Recording::ticks(rasters::TICKS_OF_ROUNDED);
+    let with = run_on(&program, &recording, &mut Keeps::default());
+    assert!(shown(&with) == shown(&run(&program, &recording)));
+}
+
 /// What the CPU reads itself: the program, how many rasters of numbers its three ticks compute, and how many
 /// of them come to the CPU.
 const READ: &[(&str, usize, usize)] = &[
@@ -156,6 +165,18 @@ const READ: &[(&str, usize, usize)] = &[
         "(let [v (generate (vox 3 1 1) (fn [p] (vec2 p.uvw.x h)))] v.y)",
         6,
         3,
+    ),
+    // Of colours too: a kernel gives them in their format.
+    (
+        "(let [c (generate (vox 3 1 1) (fn [p] (rgb h 0.1 p.uvw.x))) d (* 0.3 (* 0.7 c))] d.g)",
+        36,
+        3,
+    ),
+    (
+        "(let [c (generate (vox 3 1 1) (fn [p] (rgb h 0.1 p.uvw.x)))]
+           (generate (vox 2 1 1) (fn [p] (* 0.3 (sample c p.uvw)))))",
+        24,
+        12,
     ),
     // An aggregate, a texel outside every kernel, both of one raster, and a filter of a texel.
     ("(sum r)", 3, 3),

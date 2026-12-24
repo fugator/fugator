@@ -33,6 +33,8 @@ impl Kinds {
     pub(crate) const GPU_POOL: Kinds = Kinds(8);
     /// The text does not show one.
     pub(crate) const UNKNOWN: Kinds = Kinds(16);
+    /// It is like a hole (FIND-12), and so none that counts beside another.
+    pub(crate) const NONE: Kinds = Kinds(0);
 
     /// The one kind it has, where the text shows it.
     pub(crate) fn only(self) -> Option<Kinds> {
@@ -70,6 +72,7 @@ pub(crate) fn kinds(
     // An expression comes after what stands in it and after the bindings it can read.
     for &id in &scoped.order {
         of[id] = match &scoped.roles[id] {
+            Role::Apart(_) => Kinds::NONE,
             Role::List(_) | Role::Empty(_) => Kinds::LIST,
             Role::Pool { kind, .. } if kind.on_the_gpu => Kinds::GPU_POOL,
             Role::Pool { .. } => Kinds::POOL,

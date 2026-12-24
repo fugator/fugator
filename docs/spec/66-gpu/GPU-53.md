@@ -61,5 +61,5 @@ def eval_readback(node, env, run):
     if run.cells.get(scales[-1], scale) != scale:
         open_question('NR-202', f':scale in Zeile {node.line} ist {show_value(scale)}, im Tick des Bildes war es '
                                 f'{show_value(run.cells[scales[-1]])}')
-    return back(read_from_cell(node, first, run.cells[cells[-1]]), node, scale)
+    return back(read_from_cell(node, first, run.cells[cells[-1]], run), node, scale)
 ```

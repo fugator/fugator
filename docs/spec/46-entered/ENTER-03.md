@@ -26,6 +26,14 @@ Nach einem Neustart beginnt `main` neu ([[STORE-21]]), und ihr erster Tick ist w
 ;; === restart 2
 ```
 
+Auch hinter dem `:key` eines `for-each`, das nur für seine Elemente rechnet ([[EACH-26]]), ist `(entered?)` nach dem ersten Tick nicht mehr wahr, auch wenn der `for-each` bis dahin kein Element hatte. Das Element kommt im zweiten Tick und hat dort und im dritten den Schlüssel 1; es bleibt also dasselbe, und `prev` liest im dritten Tick seinen Wert. Wäre `(entered?)` im zweiten Tick noch wahr, wäre der Schlüssel dort 5, das Element im dritten Tick ein neues, und es ergäbe sich `[0]`:
+
+```fuga clean value=[],[0],[5]
+(let [t (+ (prev t 0) 1)]
+  (for-each [x (if (< t 2) [] [5]) :key (if (entered?) x 1)]
+    (prev x 0)))
+```
+
 Der Wert lässt sich festhalten wie jeder andere:
 
 ```fuga clean value=false,true,false
@@ -35,7 +43,7 @@ Der Wert lässt sich festhalten wie jeder andere:
 
 ## Modell
 
-Die oberste Ebene läuft in jedem Tick. Ihr Bit hält fest, dass sie schon lief; jedes `(entered?)`, das ausgewertet wird, schreibt es. Ein `(entered?)` auf oberster Ebene wird, wenn überhaupt, schon im ersten Tick ausgewertet: Außerhalb jedes Zweigs rechnet alles in jedem Tick außer einem Startwert und dem Körper eines `every-when`. Einen Startwert rechnet ein Leser außerhalb jedes Zweigs zum ersten Mal im ersten Tick ([[PREV-01]]), danach nur nach einem Reset ([[RESET-02]]), und der Körper eines `every-when` läuft dort zum ersten Mal im ersten Tick ([[EVERY-02]]). Ein Reset leert das Bit nie, denn der Ort der obersten Ebene liegt in keinem Körper ([[ENTER-07]]). Im Körper eines `every-when` liest `(entered?)` statt des Bits, was [[ENTER-08]] festhält.
+Die oberste Ebene läuft in jedem Tick. Ihr Bit hält fest, dass sie schon lief; jedes `(entered?)`, das ausgewertet wird, schreibt es. Ein `(entered?)` auf oberster Ebene wird, wenn überhaupt, schon im ersten Tick ausgewertet: Außerhalb jedes Zweigs rechnet alles in jedem Tick außer einem Startwert, dem Körper eines `every-when`, dem eines `fn` oder eines `defop` und dem Ausdruck hinter `:key`. Ein `fn`, ein `defop` und ein `for-each` schreiben das Bit deshalb selbst, wenn sie rechnen, ob jemand danach fragt oder nicht ([[FN-03]], [[52-defop]], [[EACH-02]]). Einen Startwert rechnet ein Leser außerhalb jedes Zweigs zum ersten Mal im ersten Tick ([[PREV-01]]), danach nur nach einem Reset ([[RESET-02]]), und der Körper eines `every-when` läuft dort zum ersten Mal im ersten Tick ([[EVERY-02]]). Ein Reset leert das Bit nie, denn der Ort der obersten Ebene liegt in keinem Körper ([[ENTER-07]]). Im Körper eines `every-when` liest `(entered?)` statt des Bits, was [[ENTER-08]] festhält.
 
 ```python
 def top_level_runs(run):

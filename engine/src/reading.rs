@@ -65,6 +65,14 @@ pub struct Reading {
     pub filter: Filter,
 }
 
+impl Reading {
+    /// None where no text names one of the two.
+    pub(crate) fn of(edge: Option<Edge>, filter: Option<Filter>) -> Option<Reading> {
+        let (edge, filter) = (edge?, filter?);
+        Some(Reading { edge, filter })
+    }
+}
+
 /// In one direction the texel that lies under the place `u`, ⌊u · n⌋ in binary32 (RASTER-61); none
 /// where the product is no finite number.
 pub(crate) fn under(u: f32, side: u32) -> Option<i64> {

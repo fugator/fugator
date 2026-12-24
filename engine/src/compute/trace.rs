@@ -8,6 +8,7 @@ use super::raster::{field_of_a_place, place};
 use super::reading::read_of;
 use crate::Texels;
 use crate::column::{Column, Data, Extent, TexelPlace};
+use crate::half::half;
 use crate::identity::Hash;
 use crate::kernel::{Given, Kernel, Loop, Outside, Read, Scalar, Slice, Step};
 use crate::reading;
@@ -307,6 +308,16 @@ impl Trace<'_> {
                 Data::Int(mixed.collect())
             }
             Step::HashFloat(of) => Data::Float(hashes(self.column(*of)).map(Hash::float).collect()),
+            Step::Half(of) => {
+                let Data::Float(of) = &self.column(*of).data else {
+                    unreachable!("a channel is a Float")
+                };
+                Data::Float(
+                    of.iter()
+                        .map(|&x| half(x).unwrap_or(f32::INFINITY))
+                        .collect(),
+                )
+            }
             Step::If(condition, then, otherwise) => {
                 let [then, otherwise] = [then, otherwise].map(|&k| Some(self.column(k)));
                 return Column::select(holds(self.column(*condition)), then, otherwise, &on);

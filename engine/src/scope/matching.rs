@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use super::definitions::Sort;
 use super::{Context, Frame, Hole, Role, Step, Walk};
 use crate::leaf::{self, Kind};
 use crate::library::Generic;
@@ -126,7 +127,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             if self.leaf(node).map(leaf::kind) == Some(Kind::Blank) {
                 continue;
             }
-            let written = self.part_of(node).and_then(|call| {
+            if self.tree.is_a_chain(node) {
+                // The model writes it out here, but not where it asks what the branches cover (DEFOP-31).
+                self.unstated(part::FAULT);
+            }
+            let written = self.tree.call_of(node).and_then(|call| {
                 let (&head, parts) = call.split_first()?;
                 Some((self.leaf(head)?, parts))
             });
@@ -135,6 +140,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.found("E-MUSTER-01", self.line(node));
                 continue;
             };
+            if Sort::of(case).is_some() {
+                self.definitions.in_patterns.insert(node);
+            }
             let of_the_library = || Some((self.out.option, Generic::of(case)?.case()?));
             let known = self.definitions.cases.get(case).copied();
             self.out.roles[node] = match known.or_else(of_the_library) {
@@ -158,12 +166,17 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 }
 
+/// The case that a pattern is for; none in a bracket, where stands an error (MATCH-01).
+fn case<'a>(tree: &Tree<'a>, head: usize) -> &'a str {
+    module::written(tree.leaf(head).unwrap_or_default())
+}
+
 /// What names a branch of a `match` or an `xfade`: its case; where its pattern is a name or nests another
 /// case, the whole pattern with `_` for each name in it (RAND-02, SWAP-21).
 pub(crate) fn name_of_a_pattern(tree: &Tree<'_>, pattern: usize) -> String {
     let parts = tree.children(pattern);
     if !parts.is_empty() && parts.iter().all(|&part| tree.leaf(part).is_some()) {
-        return module::written(tree.leaf(parts[0]).expect("a case")).to_string();
+        return case(tree, parts[0]).to_string();
     }
     let mut text = String::new();
     // What is left of each bracket around, the innermost last.
@@ -182,9 +195,9 @@ pub(crate) fn name_of_a_pattern(tree: &Tree<'_>, pattern: usize) -> String {
         }
         match tree.children(next) {
             [] => text.push('_'),
-            [case, parts @ ..] => {
+            [first, parts @ ..] => {
                 text.push('(');
-                text += module::written(tree.leaf(*case).expect("a case"));
+                text += case(tree, *first);
                 around.push(parts);
             }
         }

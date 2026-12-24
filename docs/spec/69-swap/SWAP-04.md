@@ -51,7 +51,7 @@ Ein Aufruf in einem `|>` ist eine Instanz wie der, für den er steht ([[DEFOP-31
 (let [s (|> 2 (schritte))] s)
 ```
 
-Steht der Name eines Operators als Funktion da ([[FN-16]]), ist er eine Instanz an dieser Stelle. `zeig` hat Zustand, denn ob ein Zweig eintritt, merkt sich eine Zelle ([[ENTER-12]]); beide Male findet der Swap sie wieder und braucht kein `confirm`:
+Steht der Name eines Operators als Funktion da ([[FN-16]]), ist er eine Instanz an dieser Stelle. In `zeig` merkt sich eine Zelle, welcher Zweig lief ([[ENTER-12]]); beide Male findet der Swap sie wieder. Ein Verlust wäre sie auch sonst nicht, denn nichts fragt nach ihr ([[SWAP-34]]):
 
 ```fuga clean value=1,2,6,9,11,13
 (defop zeig [(d Int)] -> Int (if (< d 3) d (* 2 d)))

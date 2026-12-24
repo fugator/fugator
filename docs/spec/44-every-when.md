@@ -109,7 +109,7 @@ Events gibt es nur im Tick, in dem sie ankommen ([[PORT-05]]). Ein Körper, der 
 
 ![[EVERY-11]]
 
-Zum Lesen über die Grenze gibt E14 noch einen Hinweis, wenn `history` oder `delay` im Körper auf einem äußeren Namen steht. Beide gehören der Bibliothek (Kasten `library` in [[20-expressions]]).
+Zum Lesen über die Grenze gibt E14 noch einen Hinweis, wenn `history` oder `delay` im Körper auf einem äußeren Namen steht. Er heißt `W-HINWEIS-22`, für `history` nach [[STATE-32]] und für `delay` nach [[NATIVE-21]].
 
 ## Ein `reset-when` im Körper
 
@@ -216,6 +216,10 @@ Den Körper liest der Prüfer wie den eines `every-when`, hier ein `prev` ohne N
 ![[NR-52]]
 
 ![[EVERY-21]]
+
+![[EVERY-23]]
+
+![[EVERY-24]]
 
 ![[NR-88]]
 

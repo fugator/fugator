@@ -74,10 +74,6 @@ def eval_compared(node, env, run):
     return COMPARED[head](a, b)
 
 
-def is_less(a, b):
-    return apply_operator('<', [a, b])
-
-
 def is_equal(a, b):
     return apply_operator('=', [a, b])
 
