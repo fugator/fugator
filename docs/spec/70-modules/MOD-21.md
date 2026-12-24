@@ -31,13 +31,12 @@ Das Beispiel aus T1 ([[ADR-0075]]): `glow` aus `fx` gibt 5.0, `l/glow` aus `lich
 
 Auch in dem Wert eines Felds, das `in` heißt wie die Eingänge einer Island; was dort in Klammern steht, ist ein Aufruf:
 
-```fuga clean value=1.25
+```fuga clean value=0.5
 (module haupt)
 (use pult :as p)
 (defrecord Mischung (in (List Float)))
-(let [m (Mischung :in [(control p/hell)])
-      n (with m :in [(control p/hell) 0.25])]
-  (+ (sum m.in) (sum n.in)))
+(let [m (with (Mischung :in [1.0]) :in [(control p/hell)])]
+  (sum m.in))
 ;; ---
 (module pult)
 (Control hell :default 0.5)

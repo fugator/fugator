@@ -276,7 +276,7 @@ def no_calls(node, taken=()):
         return {(i,) for i in range(2, len(items)) if head == 'match' or not is_keyword(items[i - 1])}
     if head == 'defrecord' and record_parts(node) or head == 'defenum' and enum_parts(node):
         return {p for i, c in enumerate(items) for p in [(i,), *((i, j) for j in range(len(getattr(c, 'items', ()))))]}
-    return {(i, j) for i, j, e in island_entries(node)} if head == 'defisland' or len(node.path) == 1 and is_declaration(node) else set()
+    return {(i, j) for i, j, e in island_entries(node)} if head == 'defisland' or is_declaration(node) else set()
 
 
 NO_CALLS.append(no_calls)
