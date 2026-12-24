@@ -14,6 +14,31 @@ pub(crate) fn half(x: f32) -> Option<f32> {
     (rounded.abs() <= 65504.0).then_some(rounded)
 }
 
+/// The sixteen bits of a number that is one of binary16.
+pub(crate) fn to_bits(x: f32) -> u16 {
+    let bits = x.to_bits();
+    let sign = (bits >> 16 & 0x8000) as u16;
+    match (bits >> 23 & 0xff) as i32 - 127 {
+        // One of the smallest, all of which have the same last place.
+        ..-14 => sign | (x.abs() * SMALLEST.recip()) as u16,
+        power => sign | ((power + 15) as u16) << 10 | (bits >> 13 & 0x3ff) as u16,
+    }
+}
+
+/// The number with these bits, which is finite.
+pub(crate) fn from_bits(bits: u16) -> f32 {
+    let sign = u32::from(bits & 0x8000) << 16;
+    let digits = u32::from(bits & 0x3ff);
+    let size = match u32::from(bits >> 10 & 0x1f) {
+        0 => digits as f32 * SMALLEST,
+        power => f32::from_bits((power + 112) << 23 | digits << 13),
+    };
+    f32::from_bits(size.to_bits() | sign)
+}
+
+/// The smallest number of binary16 above 0.
+const SMALLEST: f32 = 1.0 / (1 << 24) as f32;
+
 /// Values as a raster holds them, and a value on the GPU is: each channel of a colour, also of one in a record,
 /// in binary16; None where one is beyond that in a lane that computes.
 pub(crate) fn in_format(values: Data, active: &[bool]) -> Option<Data> {
@@ -55,6 +80,23 @@ fn has_a_colour(values: &Data) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each finite number of binary16 has its own bits, and these are the ones of the standard.
+    #[test]
+    fn the_bits_of_a_number_are_its_own() {
+        for bits in (0..=u16::MAX).filter(|bits| bits >> 10 & 0x1f < 0x1f) {
+            let x = from_bits(bits);
+            assert_eq!(to_bits(x), bits);
+            assert_eq!(half(x).map(f32::to_bits), Some(x.to_bits()));
+            // The numbers lie in the order of their bits.
+            let next = bits + 1;
+            assert!(next >> 10 & 0x1f == 0x1f || from_bits(next).abs() > x.abs() || next == 0x8000);
+        }
+        assert_eq!(
+            [0x3c00, 0x0001, 0xfbff].map(from_bits),
+            [1.0, SMALLEST, -65504.0]
+        );
+    }
 
     /// RASTER-50: the number given has at most eleven digits, none after the 24th place, and none that
     /// has is nearer; it stays as it is when rounded again, and the sign stays too.

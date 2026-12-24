@@ -14,7 +14,7 @@ use std::sync::Arc;
 use crate::Value;
 use crate::column::{Data, Extent, Raster};
 use crate::compute::string_of;
-use crate::half::half;
+use crate::half::{self, half};
 use crate::island::SECOND;
 use crate::leaf::{self, Kind as Leaf};
 use crate::library::Vector;
@@ -189,11 +189,36 @@ impl Placed {
         Placed { size, channels }
     }
 
+    /// The same in half of the memory, for one that is shown later.
+    pub fn packed(&self) -> Packed {
+        let packed = |channel: &Vec<f32>| channel.iter().map(|&x| half::to_bits(x)).collect();
+        Packed {
+            size: self.size,
+            channels: self.channels.each_ref().map(packed),
+        }
+    }
+
     fn raster(self) -> Raster {
         let [width, height] = self.size.map(|side| side as usize);
         let channels = self.channels.map(Data::Float).into();
         let texels = Data::record(&Vector::COLOR.names(), channels, width * height);
         Raster::new(Extent::of(&self.size), Rc::new(texels))
+    }
+}
+
+/// A picture on a raster that is kept: its texels as binary16, which they are.
+pub struct Packed {
+    size: [u32; 2],
+    channels: [Vec<u16>; 4],
+}
+
+impl Packed {
+    pub fn placed(&self) -> Placed {
+        let placed = |channel: &Vec<u16>| channel.iter().map(|&x| half::from_bits(x)).collect();
+        Placed {
+            size: self.size,
+            channels: self.channels.each_ref().map(placed),
+        }
     }
 }
 
@@ -828,6 +853,17 @@ pub(crate) fn in_their_order(names: Vec<String>, unreadable: &[String]) -> Vec<(
     let mut pictures: Vec<(String, usize)> = pictures.map(|(k, name)| (name, k)).collect();
     pictures.sort_by_cached_key(|(name, _)| (parts_of(name), name.clone()));
     pictures
+}
+
+/// The files of a folder in the order of its pictures (FILE-33).
+pub(crate) fn in_order(files: Vec<String>) -> Vec<String> {
+    let composed: Vec<String> = files
+        .iter()
+        .map(|name| normal::composed(name).into())
+        .collect();
+    let mut files: Vec<(String, String)> = composed.into_iter().zip(files).collect();
+    files.sort_by_cached_key(|(name, _)| (parts_of(name), name.clone()));
+    files.into_iter().map(|(_, file)| file).collect()
 }
 
 /// Whether this path, from the folder on, is a picture that lies in the folder itself.

@@ -11,7 +11,7 @@ use super::{Loaded, is_now, path_of};
 use crate::Size;
 use crate::command::{State, Told};
 use crate::media::{Media, Opened, Opening};
-use crate::medium::{Fit, Medium, is_a_picture};
+use crate::medium::{Fit, Medium, in_order, is_a_picture};
 use crate::play::{Incoming, Peripheral};
 
 /// How long it is between two looks at a folder: each looks at every file in it.
@@ -85,7 +85,7 @@ impl Reader {
             };
             !self.is_confined || place.lies_there()
         });
-        Some(files)
+        Some(in_order(files))
     }
 }
 

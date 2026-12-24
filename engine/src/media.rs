@@ -25,7 +25,8 @@ pub struct Opening<'o> {
     pub kind: &'static str,
     /// The file, or the folder of an `Images`.
     pub path: &'o Path,
-    /// The files that lie in the folder itself, under the names that they have on the disk (FILE-31).
+    /// The files that lie in the folder itself, under the names that they have on the disk and in the order of their
+    /// places (FILE-31, FILE-33).
     pub files: &'o [String],
     /// How large the raster is on which its pictures are to lie, if that is known; none where each is as large as in
     /// its file.
