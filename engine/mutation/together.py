@@ -93,7 +93,6 @@ class Together:
                             f'{fault["replacement"]}\n')
         done = subprocess.run(['cargo', 'run', '--quiet', '--release', '--locked', '--', str(table), str(self.source),
                                str(self.folder), self.root, str(places)], cwd=HERE / 'switch', text=True,
-                              env=os.environ | {'CARGO_TARGET_DIR': str(HERE.parent / 'target' / 'switch')},
                               stdout=subprocess.PIPE)
         if done.returncode:
             raise Stop(f'switch ended with {done.returncode}')
