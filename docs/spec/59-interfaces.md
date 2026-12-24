@@ -226,6 +226,9 @@ LOOKUPS.append(lookup_method)        # after let, defop and the names of types
 TYPE_NAMES.append(interface_names)
 
 
+LIKE_HOLES = []           # functions(facts) -> names of definitions that no definition may have: a use is like a hole (chapter 70)
+
+
 def named_twice(facts):
     """A name that two definitions define: which one a use means shows only the repair, so it is like a hole (TYPE-33); so is
     a case that only the second of two enums of one name has."""
@@ -234,7 +237,8 @@ def named_twice(facts):
     for name, node in named + [(m.items[0].text, m) for m in methods_of(facts)]:
         places.setdefault(name, set()).add(node.path[0])
     second = {n.text for n, kind, *_ in type_names_of(facts) if kind == 'case'} - set(defined_in(facts).cases)
-    facts.notes.setdefault('like-holes', set()).update(second, (name for name, found in places.items() if len(found) > 1))
+    facts.notes.setdefault('like-holes', set()).update(second, (name for name, found in places.items() if len(found) > 1),
+                                                       *(names(facts) for names in LIKE_HOLES))
 
 
 AFTER.append(named_twice)

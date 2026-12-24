@@ -124,9 +124,9 @@ def named_like_built_in(facts):
 
 
 def taken_from_the_language(facts):
-    """Which of the two a use of such a name means shows only the repair, so it is like a hole (TYPE-33)."""
-    facts.notes.setdefault('like-holes', set()).update(name.text for name, *_ in type_names_of(facts) if name.text.split('{')[0] in BUILT_IN)
+    """Which of the two a use of such a name means shows only the repair, so it is like a hole (FIND-12)."""
+    return [name.text for name, *_ in type_names_of(facts) if name.text.split('{')[0] in BUILT_IN]
 
 
-AFTER.insert(0, taken_from_the_language)                # before anyone asks for the types
+LIKE_HOLES.append(taken_from_the_language)
 ```
