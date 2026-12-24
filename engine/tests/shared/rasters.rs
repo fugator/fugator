@@ -96,6 +96,8 @@ const BODIES: &[&str] = &[
     "(min p.px.x (max 1 count))",
     "(+ (min p.uvw.x h) (max p.uvw.x h))",
     "(clamp (- p.px.x 1) 0 count)",
+    "(+ (ease-in p.uvw.x) (ease-out (* 2.0 p.uvw.y)))",
+    "(ease-in-out (- (* 1.5 p.uvw.x) h))",
     "(clamp (* p.uvw.x 3.0) h 2.0)",
     "(abs (- p.px.x 1))",
     "(abs (- p.uvw.x h))",
@@ -621,6 +623,10 @@ const LIFTED: &[&str] = &[
     "(if even (+ a b) (- a))",
     "(+ a (generate (size-of a) (fn [p] p.uvw.z)))",
     "(first (+ a b) (if even a b))",
+    // The curves over 0 to 1.
+    "(ease-in a)",
+    "(ease-out (- a))",
+    "(ease-in-out b)",
 ];
 
 /// Two more definitions, which only rasters are passed to.
@@ -671,6 +677,15 @@ const LIFTED_OTHERS: &[&str] = &[
     "(- v)",
     "(= e (Ka))",
     "(= q.k e)",
+    // From the last texel to the new one, where that is another one, such as a zero with another sign; a vector
+    // stays as it was only where all of it does (STATE-27).
+    "(smooth f 0.05)",
+    "(smooth (* f (if even 0.0 -0.0)) 0.1)",
+    "(smooth (if even f (select m f 0.5)) (seconds (+ tick-dt tick-dt)))",
+    "(reset-when (= (mod count 4) 0) (smooth f h))",
+    "(smooth v 0.05)",
+    "(smooth (* -0.0 v) 0.05)",
+    "(smooth (select m v (* v (if even 0.0 -0.0))) 0.05)",
     // What a field path reads of each texel (RASTER-81).
     "v.y",
     "q.p.pos.x",

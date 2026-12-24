@@ -157,6 +157,24 @@ impl<const N: usize> Registers<N> {
                     *to = hash.int();
                 }
             }
+            Step::Same(a, b) => {
+                let [a, b] = [a, b].map(|&k| plan.registers[k]);
+                match a.kind {
+                    Kind::Int => {
+                        let [a, b] = [a, b].map(|of| &self.ints[of.number]);
+                        both(&mut self.bools[to.number], a, b, |a, b| a == b);
+                    }
+                    Kind::Float => {
+                        let [a, b] = [a, b].map(|of| &self.floats[of.number]);
+                        let to = &mut self.bools[to.number];
+                        both(to, a, b, |a, b| a.to_bits() == b.to_bits());
+                    }
+                    Kind::Bool => {
+                        let (all, to) = split(&mut self.bools, to.number);
+                        both(to, &all[a.number], &all[b.number], |a, b| a == b);
+                    }
+                }
+            }
             Step::HashFloat(hash) => {
                 let (to, hash) = (&mut self.floats[to.number], &self.ints[of(*hash)]);
                 each(to, hash, |hash| Hash::after(hash).float());

@@ -1,8 +1,8 @@
 //! The names of the library (`docs/spec/73-library.md`, `78-math.md`) that compute with numbers, `Bool`, vectors
-//! and colours, and how many arguments each takes. Their types are in `check/operators.rs`, what they give in
-//! `compute/library.rs`, over all the components of a vector in `compute/components.rs`, and where one is
-//! made of several others in `compute/composed.rs`. What the names give over a list or an `Option` is still
-//! among the reasons to stop.
+//! and colours, the curves of `83-state-operators` among them, and how many arguments each takes. Their types
+//! are in `check/operators.rs`, what they give in `compute/library.rs`, over all the components of a vector in
+//! `compute/components.rs`, and where one is made of several others in `compute/composed.rs`. What the names
+//! give over a list or an `Option` is still among the reasons to stop.
 
 use std::rc::Rc;
 
@@ -163,6 +163,12 @@ pub enum Head {
     Rgba,
     /// `over`
     Over,
+    /// `ease-in`
+    EaseIn,
+    /// `ease-out`
+    EaseOut,
+    /// `ease-in-out`
+    EaseInOut,
     /// `sin`
     Sin,
     /// `cos`
@@ -283,6 +289,9 @@ impl Head {
             "rgb" => Head::Rgb,
             "rgba" => Head::Rgba,
             "over" => Head::Over,
+            "ease-in" => Head::EaseIn,
+            "ease-out" => Head::EaseOut,
+            "ease-in-out" => Head::EaseInOut,
             "sin" => Head::Sin,
             "cos" => Head::Cos,
             "tan" => Head::Tan,
@@ -310,7 +319,7 @@ impl Head {
 
     /// Whether it takes this many arguments: `and` and `or` two or more (LIB-03), `gradient-map` a number and
     /// two colours or more (MATH-47), the others as many as their rules write (LIB-11 to LIB-41, POSE-01, DRAW-05,
-    /// MATH-09 to MATH-46). Another number is `E-AUFRUF-01` (DEFOP-34).
+    /// MATH-09 to MATH-46, STATE-36 to STATE-38). Another number is `E-AUFRUF-01` (DEFOP-34).
     pub(crate) fn takes(self, count: usize) -> bool {
         match self {
             Head::And | Head::Or => count >= 2,
@@ -335,6 +344,9 @@ impl Head {
             | Head::RoundInt
             | Head::Int
             | Head::Float
+            | Head::EaseIn
+            | Head::EaseOut
+            | Head::EaseInOut
             | Head::Length
             | Head::Normalize
             | Head::Sin

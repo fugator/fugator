@@ -82,6 +82,20 @@ const OF_FLOATS: &[&str] = &[
        ((Calm) (float (ticks 9))) ((Up y) (summed y)) ((Turn k d) d.x))",
     "(match (if (< x h) (Calm) (Up x))
        ((Calm) (every 2 (if (entered?) 0.25 h))) ((Up y) (if (entered?) h y)) ((Turn k d) d.x))",
+    "(rising (< x h))",
+    "(if (< (mod t 4) 3) (if (falling (< h (+ x 1.0))) (ticks 9) 0) 7)",
+    "(changed? (Dot :x (if (< x h) x h) :n i :up (= (mod t 3) i)))",
+    "(if (changed? (if (< x h) (Up x) (Turn i (Dot :x x :n t :up true)))) t i)",
+    "(reset-when (= (mod t 3) i) (if (first?) x h))",
+    "(smooth (* x h) 0.05)",
+    "(let [d (smooth (vec2 (* -0.0 x) (if (< t 3) x h)) (seconds (+ tick-dt tick-dt)))] (+ d.x d.y))",
+    "(if (< x h) (smooth x (- h 0.5)) 0.5)",
+    // What an operator over a whole vector gives still says that the state behind the vector was computed.
+    "(let [d (- (smooth (vec2 x (float t)) 0.1))] (+ d.x d.y))",
+    "(let [d (* (let [q (+ (prev q (vec2 0.0)) (vec2 x 1.0))] q) 0.5)] (+ d.x d.y))",
+    "(let [d (min (every-when (= (mod t 3) i) (vec3 x h (float t))) (vec3 h))] (+ d.x d.z))",
+    "(ease-in (- 1.5 x))",
+    "(+ (ease-out x) (ease-in-out (* 0.5 x)))",
     // A time that a loop replaces.
     "(if (= (iterate (seconds 1.0) 2 (fn [y i] (seconds 2.0))) (seconds 2.0)) x h)",
     // The weights of an `xfade` with a `:time`: of each element its own, also in an `every-when`, whose

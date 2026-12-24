@@ -52,7 +52,8 @@ fn slower(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
 /// What only the whole program shows: the `every-when` around each node.
 pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     // How far an `xfade` goes in a tick rests on the length of that tick, too, and how much of its
-    // weight an element of a `retain` loses (FADE-31, FADE-44).
+    // weight an element of a `retain` loses (FADE-31, FADE-44), and what an operator with state counts
+    // (ISLAND-35).
     let rests_on_it = |role: &Role| {
         matches!(
             role,
@@ -62,7 +63,7 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                     of: Operation::Retain,
                     ..
                 }
-        )
+        ) || matches!(role, Role::Stateful { of, .. } if of.rests_on_the_tick())
     };
     if scoped.roles.iter().any(rests_on_it) {
         scoped.slower = slower(tree, scoped);

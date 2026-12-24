@@ -255,6 +255,15 @@ pub(crate) fn hash(before: usize, value: usize, kind: Kind) -> String {
     format!("bitcast<i32>(pcg(bitcast<u32>({before}) ^ {word}))")
 }
 
+/// Whether two values of this type have the same bits.
+pub(crate) fn same(a: usize, b: usize, kind: Kind) -> String {
+    let (a, b) = (name(a), name(b));
+    match kind {
+        Kind::Int | Kind::Bool => format!("{a} == {b}"),
+        Kind::Float => format!("bitcast<u32>({a}) == bitcast<u32>({b})"),
+    }
+}
+
 /// What `hash-float` makes of a hash (RAND-06): 24 bits over 2 to the 24. A `Float` holds both
 /// exactly, and what comes out.
 pub(crate) fn hash_float(hash: usize) -> String {

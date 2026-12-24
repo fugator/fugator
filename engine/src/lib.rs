@@ -60,7 +60,9 @@ mod shelf;
 pub mod shown;
 mod sign;
 mod source;
+mod stateful;
 mod stored;
+mod text;
 mod time;
 mod unicode;
 

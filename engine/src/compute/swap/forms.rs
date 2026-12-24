@@ -19,8 +19,10 @@ use super::structure::{self, Origins, Sure};
 use super::{NEW, OLD, Side};
 use crate::part::FAULT;
 use crate::scope::{Role, Target};
+use crate::stateful::Stateful;
 
-/// The forms whose state a spot may fail to tell apart (SWAP-20).
+/// The forms whose state a spot may fail to tell apart (SWAP-20), beside the operators with state of the
+/// library.
 const HOLDING: [&str; 9] = [
     "let",
     "if",
@@ -135,7 +137,8 @@ impl<'v> Version<'v> {
 
     /// The form at this place whose state a spot may fail to tell.
     fn holds(&self, node: usize) -> bool {
-        self.head(node).is_some_and(|head| HOLDING.contains(&head))
+        let holds = |head| HOLDING.contains(&head) || Stateful::of(head).is_some();
+        self.head(node).is_some_and(holds)
     }
 
     /// Whether the call, the bare name of an operator or the `for-each` at this node can have state, and
