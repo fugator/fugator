@@ -39,7 +39,7 @@ impl Table {
 
     fn frame(&mut self, events: Vec<Event>) -> Vec<Asked> {
         let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 600.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0))),
             events,
             ..RawInput::default()
         };
@@ -82,6 +82,13 @@ impl Table {
         asked.extend(self.frame(vec![Event::PointerMoved(to)]));
         asked.extend(self.frame(vec![button(to, false)]));
         asked
+    }
+
+    /// Takes an area by its tab and lets go of it there. That asks the program for nothing.
+    fn drags_an_area(&mut self, title: &str, to: Pos2) {
+        let from = self.place(title).center();
+        assert_eq!(self.drags(from, to), []);
+        self.settles();
     }
 
     fn clicks(&mut self, at: Pos2) -> Vec<Asked> {
@@ -403,6 +410,74 @@ fn nothing_is_asked_for_where_nothing_performs() {
     assert_eq!(table.clicks(table.place("flash").center()), []);
     let button = table.place("begin anew now").center();
     assert_eq!(table.clicks(button), [Asked::Again]);
+}
+
+/// A window begins with the Controls beside the picture (ADR-0155 sentence 1), and one drags each by its tab to another
+/// place (ADR-0163 sentence 1). There it stays, whatever performs, and also where only the picture was seen meanwhile
+/// (ADR-0155 sentence 2).
+#[test]
+fn an_area_stays_where_one_drags_it() {
+    let mut table = Table::new(PROGRAM);
+    let (picture, controls) = (table.place("picture"), table.place("controls"));
+    assert!(controls.min.x > picture.max.x && controls.min.y == picture.min.y);
+    // To the lower edge of the picture.
+    table.drags_an_area("controls", Pos2::new(500.0, 600.0));
+    let put = table.place("controls");
+    assert!(put.min.x == picture.min.x && put.min.y > picture.max.y + 100.0);
+    let from = table.below("speed");
+    assert!(from.y > put.max.y);
+    let line = words(&table.drags(from, from + Vec2::new(2000.0, 0.0)));
+    assert_eq!(line, ("speed".to_string(), "4.0".to_string()));
+    let stays = |table: &Table| table.place("controls") == put && table.shows("speed");
+    table.types(ALONE);
+    table.types(ALONE);
+    table.settles();
+    assert!(stays(&table));
+    let swapped = |text: &str| Told::Swapped {
+        from: 7,
+        findings: Vec::new(),
+        text: text.to_string(),
+        confirm: false,
+    };
+    table.is_told(swapped(&format!("{PROGRAM}\n")));
+    assert!(stays(&table));
+    // Without a Control there is nothing in it, and the picture has all the room and needs no tab.
+    table.is_told(swapped("1.0"));
+    let is_tab = |(text, _): &(String, Rect)| text == "controls" || text == "picture";
+    assert!(!table.texts.iter().any(is_tab));
+    table.is_told(swapped(PROGRAM));
+    assert!(stays(&table));
+}
+
+/// Two areas can lie over each other, and the tab of each brings it to the front (ADR-0163 sentence 1).
+#[test]
+fn a_tab_brings_an_area_to_the_front() {
+    let mut table = Table::new(PROGRAM);
+    table.drags_an_area("controls", table.place("picture").center());
+    let (picture, controls) = (table.place("picture"), table.place("controls"));
+    assert!(controls.min.x != picture.min.x && controls.min.y == picture.min.y);
+    table.clicks(picture.center());
+    table.settles();
+    assert!(!table.shows("speed"));
+    table.clicks(controls.center());
+    table.settles();
+    assert!(table.shows("speed"));
+    // And one takes it out again.
+    table.drags_an_area("controls", Pos2::new(1200.0, 400.0));
+    let controls = table.place("controls");
+    assert!(controls.min.x > 500.0 && table.shows("speed"));
+}
+
+/// The edge between two areas gives the one what it takes from the other (ADR-0163 sentence 1).
+#[test]
+fn an_edge_changes_the_size_of_the_areas() {
+    let mut table = Table::new(PROGRAM);
+    let before = table.place("controls").min.x;
+    let edge = Pos2::new(before - 8.0, 400.0);
+    table.drags(edge, edge - Vec2::new(300.0, 0.0));
+    table.settles();
+    let after = table.place("controls").min.x;
+    assert!((before - after - 300.0).abs() < 10.0, "{before} {after}");
 }
 
 /// One key leaves only the picture, and the same key brings everything back as it was (ADR-0155 sentence 2).

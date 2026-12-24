@@ -1,25 +1,23 @@
-//! What stands in the window and what one does there: the picture, beside it the Controls and triggers, below what the
-//! engine has to say (ADR-0155). It knows neither the window nor the GPU: it takes what was told, and gives what was
-//! asked for.
+//! What stands in the window and what one does there: the picture, beside it the Controls and triggers, or where one has
+//! put them (ADR-0155, ADR-0163), below what the engine has to say. It knows neither the window nor the GPU: it takes
+//! what was told, and gives what was asked for.
 
 use std::collections::VecDeque;
 
 use std::panic::catch_unwind;
 
-use egui::{Align, Color32, CursorIcon, Event, Key, Layout, Rect, RichText, Ui, Vec2};
+use egui::{Align, Color32, CursorIcon, Event, Frame, Key, Layout, Rect, RichText, Ui, Vec2};
 use fugator::command::{LOSS, Placed, Shown, Told};
 use fugator::movable::{Control, Movable};
 use fugator::shown::shown_value;
 use fugator::{Program, Size, Value};
 
+use crate::areas::{Area, Areas};
 use crate::paint::PICTURE;
 use crate::performer::{Latest, News};
 
 /// The key that makes the picture fill the screen, and brings everything back.
 pub const ALONE: Key = Key::F11;
-
-/// How wide the Controls are at first, in points.
-const SIDE: f32 = 280.0;
 
 /// The part of the height that a long list of findings and effects takes at most.
 const LIST: f32 = 0.25;
@@ -55,6 +53,7 @@ pub struct Desk {
     latest: Option<Seen>,
     /// Whether nothing is seen but the picture.
     is_alone: bool,
+    areas: Areas,
     rate: Rate,
 }
 
@@ -180,6 +179,7 @@ impl Desk {
             has_ended: false,
             latest: None,
             is_alone: false,
+            areas: Areas::default(),
             rate: Rate::default(),
         }
     }
@@ -291,29 +291,33 @@ impl Desk {
             self.is_alone = !self.is_alone;
         }
         let mut asked = Vec::new();
-        if !self.is_alone {
-            egui::Panel::bottom("says").show(ui, |ui| self.says(ui, &mut asked));
-            if !(self.faders.is_empty() && self.triggers.is_empty()) {
-                let side = egui::Panel::right("moves").default_size(SIDE);
-                side.show(ui, |ui| {
-                    let all = egui::ScrollArea::vertical().auto_shrink(false);
-                    all.show(ui, |ui| self.moves(ui, &mut asked));
-                });
-            }
-        }
-        let black = egui::Frame::new().fill(Color32::BLACK);
-        let central = egui::CentralPanel::default().frame(black);
-        central.show(ui, |ui| self.sees(ui));
         if self.is_alone {
+            let central = egui::CentralPanel::default().frame(Frame::NONE);
+            central.show(ui, |ui| self.sees(ui));
             // Nothing but the picture, so no pointer either.
             ui.ctx().set_cursor_icon(CursorIcon::None);
+            return asked;
         }
+        egui::Panel::bottom("says").show(ui, |ui| self.says(ui, &mut asked));
+        let mut areas = std::mem::take(&mut self.areas);
+        let is_moved = !(self.faders.is_empty() && self.triggers.is_empty());
+        areas.has(Area::Controls, is_moved);
+        let filled = Frame::NONE.fill(ui.visuals().panel_fill);
+        let central = egui::CentralPanel::default().frame(filled);
+        central.show(ui, |ui| {
+            areas.show(ui, |area, ui| match area {
+                Area::Picture => self.sees(ui),
+                Area::Controls => self.moves(ui, &mut asked),
+            });
+        });
+        self.areas = areas;
         asked
     }
 
-    /// The picture, as large as it fits, or the value of a program that has none.
+    /// The picture, as large as it fits, over black, or the value of a program that has none.
     fn sees(&mut self, ui: &mut Ui) {
         let place = ui.available_rect_before_wrap();
+        ui.painter().rect_filled(place, 0.0, Color32::BLACK);
         let Some(latest) = &self.latest else {
             return;
         };
@@ -327,25 +331,30 @@ impl Desk {
         }
     }
 
+    /// The triggers and Controls of the program, one below the other.
     fn moves(&mut self, ui: &mut Ui, asked: &mut Vec<Asked>) {
-        ui.add_space(6.0);
         let mut lines = Vec::new();
-        ui.horizontal_wrapped(|ui| {
-            for name in &self.triggers {
-                if ui.button(name).clicked() {
-                    lines.push(name.clone());
+        let (triggers, faders, sent) = (&self.triggers, &mut self.faders, &self.sent);
+        Frame::central_panel(ui.style()).show(ui, |ui| {
+            let all = egui::ScrollArea::vertical().auto_shrink(false);
+            all.show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for name in triggers {
+                        if ui.button(name).clicked() {
+                            lines.push(name.clone());
+                        }
+                    }
+                });
+                for fader in faders {
+                    ui.add_space(6.0);
+                    let on_its_way = sent.iter().rev().find_map(|line| fader.moved(line));
+                    let taken = || fader.taken.clone();
+                    let stands = on_its_way.or_else(taken).or(fader.control.default.clone());
+                    let name = fader.control.name.clone();
+                    lines.extend(ui.push_id(name, |ui| fader.show(stands, ui)).inner);
                 }
-            }
+            });
         });
-        let sent = &self.sent;
-        for fader in &mut self.faders {
-            ui.add_space(6.0);
-            let on_its_way = sent.iter().rev().find_map(|line| fader.moved(line));
-            let taken = || fader.taken.clone();
-            let stands = on_its_way.or_else(taken).or(fader.control.default.clone());
-            let name = fader.control.name.clone();
-            lines.extend(ui.push_id(name, |ui| fader.show(stands, ui)).inner);
-        }
         // Where nothing performs, nobody would judge a line.
         if self.has_ended {
             return;
