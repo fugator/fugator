@@ -45,7 +45,6 @@ use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::Tree;
 use crate::scope::{Declared, Role, Scoped, Target};
-use crate::stateful::Stateful;
 use crate::stored::SHAPES;
 use body::{Body, Branches, Names, Part, Walker};
 use code::Codes;
@@ -113,7 +112,7 @@ struct Pair {
 struct Reading {
     /// Modules are told apart by their names, not by their numbers in the block.
     by_module: bool,
-    /// An `is` is the `match` that it stands for.
+    /// An `is` is the `match` that it stands for, and a `became?` the `rising` over one.
     is_as_a_match: bool,
 }
 
@@ -238,17 +237,21 @@ impl<'v> Side<'v> {
         }
     }
 
-    /// Whether an `is` stands in it. That in a `became?` is none for a swap.
+    /// Whether an `is` stands in it, or a `became?`, which is a `rising` over one.
     fn has_an_is(&self) -> bool {
-        let mut roles = self.scoped.roles.iter().enumerate();
-        roles.any(|(node, role)| matches!(role, Role::Is { .. }) && self.tree.leaf(node).is_none())
+        let mut roles = self.scoped.roles.iter();
+        roles.any(|role| matches!(role, Role::Is { .. }))
     }
 
     /// Whether this node stands for a branch of the `match` that an `is` stands for: every one in it but the
-    /// value.
+    /// value; and in a `became?` its head.
     fn is_branch_of_an_is(&self, node: usize) -> bool {
-        let around = self.tree.parent(node).map(|of| &self.scoped.roles[of]);
-        matches!(around, Some(Role::Is { value, .. }) if *value != node)
+        let around = self.tree.parent(node);
+        let is = around.and_then(|of| match self.scoped.roles[of] {
+            Role::Is { .. } => Some(of),
+            _ => self.is_of_an_edge(of),
+        });
+        is.is_some_and(|is| self.branches_of_an_is(is).contains(&node))
     }
 
     /// Whether an `every-when` stands around this node.
@@ -454,68 +457,6 @@ fn holds_on_the_gpu(side: Side<'_>, cells: &Cells) -> bool {
     false
 }
 
-/// Whether it may matter that a `became?` is the `rising` over a `match` that it stands for (STATE-09) to a swap as
-/// well, which no rule says either. It does not where all of them stay. Nor does it where neither version has
-/// another `rising` or `match` that could be taken for one of them and where no `match` could lose the bit of its
-/// branch, with state in its value (SWAP-34): then a `became?` and that pair of forms find their places alike.
-fn may_be_a_rising(versions: &[Version<'_>; 2]) -> bool {
-    let [old, new] = versions.each_ref().map(edges_of_cases);
-    if old == new {
-        return false;
-    }
-    let of = old.iter().chain(&new);
-    let asked: HashSet<(u32, usize)> = of.clone().map(|of| (of.case, of.parts)).collect();
-    let cases: HashSet<u32> = asked.iter().map(|&(case, _)| case).collect();
-    let is_alike = |version: &Version<'_>| {
-        let is_one = |role: &Role| {
-            matches!(role, Role::Match { .. }) || role.stateful() == Some(Stateful::Rising)
-        };
-        version.side.scoped.roles.iter().any(is_one) || version.side.has_an_is()
-    };
-    asked.len() > cases.len()
-        || cases.len() > 1 && of.clone().any(|of| of.holds_state)
-        || versions.iter().any(is_alike)
-}
-
-/// A `became?` as [`may_be_a_rising`] compares it.
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct EdgeOfACase {
-    text: u32,
-    case: u32,
-    /// How many parts the case has.
-    parts: usize,
-    /// Whether state stands in the value.
-    holds_state: bool,
-}
-
-/// Every `became?` of a version, in an order of their own.
-fn edges_of_cases(version: &Version<'_>) -> Vec<EdgeOfACase> {
-    let (scoped, code) = (version.side.scoped, &version.code.whole);
-    let roles = scoped.roles.iter().enumerate();
-    let edges = roles.filter_map(|(node, role)| match role {
-        Role::Stateful {
-            of: Stateful::Became,
-            args,
-            ..
-        } => Some((node, args[0])),
-        _ => None,
-    });
-    let edges = edges.map(|(node, is)| {
-        let Role::Is { value, case } = scoped.roles[is] else {
-            unreachable!("the `is` of a `became?`")
-        };
-        EdgeOfACase {
-            text: code[node],
-            case: code[is],
-            parts: case.map_or(0, |(of, case)| scoped.types[of].parts_of(case)),
-            holds_state: holds_state(scoped, &version.stateful, value),
-        }
-    });
-    let mut edges: Vec<EdgeOfACase> = edges.collect();
-    edges.sort_unstable();
-    edges
-}
-
 /// The lanes in which a column has values.
 fn active(column: &Column) -> Vec<usize> {
     let lanes = 0..column.active.len();
@@ -541,9 +482,6 @@ impl<'v, 'c> Swap<'v, 'c> {
     ) -> Result<Self, &'static str> {
         let mut codes = Codes::new(reading.is_as_a_match);
         let versions = sides.map(|side| Version::new(side, &mut codes, reading));
-        if may_be_a_rising(&versions) {
-            return Err(IS_AS_A_MATCH);
-        }
         let bindings = sides[OLD].scoped.bindings.iter().enumerate();
         let mut swap = Swap {
             codes,
@@ -984,6 +922,11 @@ impl<'v, 'c> Swap<'v, 'c> {
     /// Whether this form of the old version has state or an `(entered?)`.
     fn holds_state(&self, form: usize) -> bool {
         let old = &self.versions[OLD];
+        let form = match old.side.scoped.roles[form] {
+            // That of a `became?` holds what its value does.
+            Role::Is { value, .. } => value,
+            _ => form,
+        };
         holds_state(old.side.scoped, &old.stateful, form)
     }
 

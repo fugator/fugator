@@ -416,6 +416,63 @@ fn a_became_over_a_swap_is_the_edge_of_its_case() {
     assert!(stops > 0);
 }
 
+/// The same where several forms with state stand beside one another, and a swap may take one of them for another one.
+#[test]
+fn a_became_beside_others_over_a_swap_is_the_edge_of_its_case() {
+    const BODIES: &[&str] = &[
+        "(let [a EDGE] [a])",
+        "(let [a (rising LOW) b EDGE] [a b])",
+        "(let [a EDGE b (rising LOW)] [a b])",
+        "(let [a HOLDS b OTHER] [a b])",
+        "(let [a OTHER b HOLDS] [a b])",
+        "[EDGE (rising LOW)]",
+        "[EDGE (rising (not LOW))]",
+        "[OTHER HOLDS]",
+        "[AGAIN OTHER HOLDS]",
+        "[EDGE (every-when LOW OTHER) (match VALUE ((On n) (+ (prev n 0) n)) (_ 0))]",
+        "[EDGE (every-when LOW EDGE) (match VALUE ((On n) (+ (prev n 0) n)) (_ 1))]",
+    ];
+    let held = |low: &str| format!("(let [m (if {low} (prev m (Off)) (On t))] m)");
+    let (low, value) = ("(< (mod t 4) 2)", "(if (< (mod t 4) 2) (Off) (On t))");
+    let edges = [
+        ("EDGE", value.to_string(), "On", "(On _)"),
+        ("OTHER", value.to_string(), "Off", "(Off)"),
+        ("HOLDS", held(low), "On", "(On _)"),
+        ("AGAIN", held("(< (mod t 3) 1)"), "Off", "(Off)"),
+    ];
+    let program = |body: &str, is_short: bool| {
+        let mut text = body.to_string();
+        for (word, value, case, pattern) in &edges {
+            let edge = match is_short {
+                true => format!("(became? {value} {case})"),
+                false => format!("(rising (match {value} ({pattern} true) (_ false)))"),
+            };
+            text = text.replace(word, &edge);
+        }
+        let text = text.replace("VALUE", value).replace("LOW", low);
+        format!("{MODES}{}", over_ticks(&text))
+    };
+    let mut stops = Vec::new();
+    for (from, old) in BODIES.iter().enumerate() {
+        for (to, new) in BODIES.iter().enumerate() {
+            for swap in ["2", "3 confirm", "4", "5 confirm"] {
+                let over = |is_short: bool| {
+                    let [old, new] = [old, new].map(|body| program(body, is_short));
+                    answer(&format!("{old}\n;; === swap {swap}\n{new}"))
+                };
+                match over(true) {
+                    Outcome::Stop { .. } => stops.push([from, to]),
+                    became => assert_eq!(became, over(false), "{old} {new} {swap}"),
+                }
+            }
+        }
+    }
+    let stays = |of: [usize; 2]| !stops.contains(&of);
+    assert!((0..BODIES.len()).all(|of| stays([of, of])), "{stops:?}");
+    assert!(stays([5, 6]) && stays([9, 10]), "{stops:?}");
+    assert!(!stays([1, 0]) && !stays([3, 4]), "{stops:?}");
+}
+
 /// STATE-30: after a swap to another depth a `history` gives as much of what it held as there is place for.
 #[test]
 fn a_history_keeps_its_values_with_another_depth() {

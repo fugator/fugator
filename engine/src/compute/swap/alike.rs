@@ -6,8 +6,10 @@
 //! are, there is more than one way to compare the texts. The swap goes on where all ways lead to the same
 //! pairs.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
+use std::ops::Range;
 
 use super::code::Codes;
 use super::forms::Version;
@@ -150,13 +152,14 @@ impl Together {
 }
 
 /// The parts of a program in which these forms lie, each once.
-fn parts(version: &Version<'_>, mut forms: Vec<usize>) -> Vec<std::ops::Range<usize>> {
-    let ends = &version.side.scoped.ends;
-    forms.sort_unstable();
-    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+fn parts(version: &Version<'_>, forms: Vec<usize>) -> Vec<Range<usize>> {
+    let forms = forms.into_iter().map(|form| version.side.nodes_of(form));
+    let mut forms: Vec<Range<usize>> = forms.collect();
+    forms.sort_unstable_by_key(|of| (of.start, Reverse(of.end)));
+    let mut out: Vec<Range<usize>> = Vec::new();
     for form in forms {
-        if out.last().is_none_or(|last| form >= last.end) {
-            out.push(form..ends[form]);
+        if out.last().is_none_or(|last| form.start >= last.end) {
+            out.push(form);
         }
     }
     out
@@ -264,21 +267,25 @@ impl Alike<'_, '_> {
     }
 
     /// Whether literals alone tell any of them apart.
-    fn differ(&self) -> bool {
+    fn differ(&mut self) -> bool {
         let mut texts = HashMap::new();
         [OLD, NEW].into_iter().any(|side| {
-            let whole = &self.versions[side].code.whole;
+            let version = self.versions[side];
             let mut forms = self.forms[side].iter().zip(&self.repeated[side]);
             forms.any(|(form, &repeated)| {
-                repeated
-                    && *texts.entry(form.masked).or_insert(whole[form.node]) != whole[form.node]
+                let whole = |node: usize| version.code.whole[node];
+                repeated && {
+                    let whole = self.codes.of_a_form(version.side, form.node, whole);
+                    *texts.entry(form.masked).or_insert(whole) != whole
+                }
             })
         })
     }
 
     /// Puts the literals together that stand at the same place of forms that are alike but for literals.
     fn join(&mut self) {
-        let trees = self.versions.map(|of| of.side.tree);
+        let sides = self.versions.map(|of| of.side);
+        let trees = sides.map(|of| of.tree);
         let mut first: HashMap<u32, (usize, usize)> = HashMap::new();
         for side in [OLD, NEW] {
             for (form, &repeated) in self.forms[side].iter().zip(&self.repeated[side]) {
@@ -294,7 +301,13 @@ impl Alike<'_, '_> {
                     let is_a_leaf = |(side, node): (usize, usize)| trees[side].leaf(node).is_some();
                     let counted =
                         |(side, node): (usize, usize)| (side, trees[side].children(node)[1]);
+                    // What a `became?` or its `is` looks at is what the `match` in the `rising` does.
+                    let is_an_edge = |(side, node): (usize, usize)| {
+                        sides[side].is_of_an_edge(node).is_some() || sides[side].is_in_an_edge(node)
+                    };
+                    let looked = |(side, node): (usize, usize)| (side, sides[side].looked(node));
                     let (a, b) = match (is_a_leaf(a), is_a_leaf(b)) {
+                        _ if is_an_edge(a) || is_an_edge(b) => (looked(a), looked(b)),
                         (true, false) => (a, counted(b)),
                         (false, true) => (counted(a), b),
                         _ => (a, b),

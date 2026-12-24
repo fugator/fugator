@@ -84,7 +84,7 @@ pub(super) struct Version<'v> {
     pub(super) origins: Origins<'v>,
     /// Of each node, whether a literal there is of structure; only where it matters.
     pub(super) sure: OnceCell<Vec<Sure>>,
-    /// An `is` is the `match` that it stands for (LIB-56).
+    /// An `is` is the `match` that it stands for (LIB-56), and a `became?` the `rising` over one (STATE-09).
     pub(super) is_as_a_match: bool,
 }
 
@@ -116,6 +116,10 @@ impl<'v> Version<'v> {
         match &self.side.scoped.roles[node] {
             Role::Pulse { .. } => Some("pulse-every"),
             Role::Is { .. } if self.is_as_a_match => Some("match"),
+            Role::Stateful {
+                of: Stateful::Became,
+                ..
+            } if self.is_as_a_match => Some("rising"),
             _ if self.side.is_an_every(node) => Some("every-when"),
             _ => self.side.tree.head(node),
         }
@@ -140,7 +144,9 @@ impl<'v> Version<'v> {
 
     /// The form at this place whose state a spot may fail to tell.
     fn holds(&self, node: usize) -> bool {
-        let holds = |head| HOLDING.contains(&head) || Stateful::of(head).is_some();
+        // A `became?` is no operator with state itself: the `rising` that it stands for is one.
+        let has_state = |of| of != Stateful::Became;
+        let holds = |head| HOLDING.contains(&head) || Stateful::of(head).is_some_and(has_state);
         self.head(node).is_some_and(holds)
     }
 
@@ -368,7 +374,8 @@ impl<'v> Found<'v> {
                 }
                 let bound = out.bound(side, place.bound)?;
                 let node = place.node;
-                let masked = codes.of_a_form(version.side, node, version.code.masked[node]);
+                let masked = &version.code.masked;
+                let masked = codes.of_a_form(version.side, node, |node| masked[node]);
                 for kind in kinds {
                     all[side].push(Form { kind, place: k });
                     unnamed[side].push(Unnamed {

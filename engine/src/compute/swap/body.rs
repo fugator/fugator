@@ -118,7 +118,7 @@ pub(super) struct Walker<'v, 'c> {
     pub(super) cells: &'c HashSet<usize>,
     /// Modules are told apart by their names and not by their numbers in the block.
     pub(super) by_module: bool,
-    /// An `is` is the `match` that it stands for (LIB-56).
+    /// An `is` is the `match` that it stands for (LIB-56), and a `became?` the `rising` over one (STATE-09).
     pub(super) is_as_a_match: bool,
     pub(super) branches: &'c mut Branches,
 }
@@ -156,6 +156,7 @@ impl<'v> Walker<'v, '_> {
     fn is_told(&self, place: &Place<'v>) -> bool {
         self.side.tree.leaf(place.node).is_none()
             || place.part != Part::Other
+            || self.is_as_a_match && self.side.is_in_an_edge(place.node)
             || matches!(
                 self.side.scoped.roles[place.node],
                 Role::Bare { .. } | Role::Pulse { .. }
@@ -234,14 +235,20 @@ impl<'v> Walker<'v, '_> {
             todo.extend(children[2..].iter().map(|&node| Place { node, ..inside }));
             return;
         }
+        if let (Some(is), true) = (self.side.is_of_an_edge(place.node), self.is_as_a_match) {
+            todo.push(Place { node: is, ..inside });
+            return;
+        }
         if let (Role::Is { value, .. }, true) = (role, self.is_as_a_match) {
-            // `(match value ((F _ …) true) (_ false))`: the leaves of the `is` stand for the branches.
-            let case = module::written(tree.leaf(children[2]).expect("the name of a case"));
+            // `(match value ((F _ …) true) (_ false))`: leaves of the `is` stand for the branches.
+            let case = children.get(2).map_or(place.node, |&case| case);
+            let case = module::written(tree.leaf(case).expect("the name of a case"));
             todo.push(Place {
                 node: *value,
                 ..inside
             });
-            for (node, case) in [(children[2], case), (children[0], "_")] {
+            let branches = self.side.branches_of_an_is(place.node);
+            for (node, case) in branches.into_iter().zip([case, "_"]) {
                 let branch = Branch::Case(case.to_string());
                 todo.push(Place {
                     node,

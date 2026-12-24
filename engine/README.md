@@ -334,8 +334,8 @@ themselves which one it is. The others are:
   as at `:tick 165`, and the model gives it in 64 bits;
 - `is over a swap` (#635): where it matters whether a swap sees an `is` as the `match` that it stands for, such as
   at one with a counter in its value that asks for another case, at one that becomes a `match` with an
-  `(entered?)`, or in an `every-when` where the case gets another payload; so too at a `became?`, which is the
-  `rising` over an `is`, where it changes beside a `rising` or a `match`, or asks for another case;
+  `(entered?)`, or in an `every-when` where the case gets another payload; so too at a `became?` as the `rising`
+  over that `match`, such as where the one becomes the other, or where the swap would take another `rising` for it;
 - `fault of the model` (#593): the model says something else than a rule, and the issue says at which
   programs. The comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`,
   `src/session/swap.rs` and `src/module.rs`. So it is, for one, at a device that goes whose `held`, `level` or
