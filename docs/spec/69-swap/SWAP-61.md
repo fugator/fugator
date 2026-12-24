@@ -55,6 +55,24 @@ Heißt auch ein freier Name anders, ist es ein anderer Hash:
   spur)
 ```
 
+Auch ein Name, den der Ausdruck selbst bindet, wie der Parameter eines `fn`, zählt hier als Name. Der Satz sagt es nicht: Er nennt nur den eigenen Namen, der nicht zählt, und freie, die zählen. Bleibt `p`, findet das Bild seinen Platz; heißt es daneben `q`, beginnt es neu:
+
+```fuga clean value=2x1[1.25;1.75],2x1[2.25;2.75],2x1[3.25;3.75] size=2x1
+(let [s (+ (prev s (generate (rel 1.0) (fn [p] p.uv.x))) 1.0)]
+  s)
+;; === swap 2
+(let [spur (+ (prev spur (generate (rel 1.0) (fn [p] p.uv.x))) 1.0)]
+  spur)
+```
+
+```fuga clean value=2x1[1.25;1.75],2x1[2.25;2.75],2x1[1.25;1.75] size=2x1
+(let [s (+ (prev s (generate (rel 1.0) (fn [p] p.uv.x))) 1.0)]
+  s)
+;; === swap 2
+(let [spur (+ (prev spur (generate (rel 1.0) (fn [q] q.uv.x))) 1.0)]
+  spur)
+```
+
 Ein Aufruf zählt mit seinem Namen; was der Operator rechnet, gehört nicht zum eigenen Ausdruck:
 
 ```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[5.0;5.0] size=2x1

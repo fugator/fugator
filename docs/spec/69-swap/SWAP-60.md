@@ -101,7 +101,7 @@ Zwei Aufrufe desselben Operators sind zwei Instanzen, also zwei Zellen mit demse
 [(spur) (spur)]
 ```
 
-Eine Zelle im Körper eines `for-each` steht im Text einmal; ihre Werte gehen mit den Schlüsseln der Elemente ([[SWAP-07]]):
+Eine Zelle im Körper eines `for-each` zählt einmal, wie sie im Text steht, und nicht einmal je Element; ihre Werte gehen mit den Schlüsseln der Elemente ([[SWAP-07]]). Das liest das Modell so, denn der Satz sagt nur „in der Island auf beiden Seiten eindeutig“:
 
 ```fuga finding=W-KOSTEN-01@2,W-KOSTEN-01@5 value=[2x1[1.0;1.0]|2x1[2.0;2.0]],[2x1[2.0;2.0]|2x1[4.0;4.0]],[2x1[3.0;3.0]|2x1[6.0;6.0]] size=2x1
 (for-each [x [1.0 2.0]]
@@ -109,6 +109,17 @@ Eine Zelle im Körper eines `for-each` steht im Text einmal; ihre Werte gehen mi
 ;; === swap 2
 (for-each [x [1.0 2.0]]
   (let [u (+ (prev u (fill (rel 1.0) 0.0)) x)] u))
+```
+
+Darum darf ein Bild auch in eine andere Schleife kommen, solange es in gleich vielen steht. Dort bekommt es das Element mit demselben Schlüssel, ohne `:key` das am selben Platz:
+
+```fuga finding=W-KOSTEN-01@2,W-KOSTEN-01@6 value=[2x1[1.0;1.0]],[2x1[2.0;2.0]],[2x1[7.0;7.0]|2x1[6.0;6.0]],[2x1[12.0;12.0]|2x1[12.0;12.0]] size=2x1
+(for-each [x [1.0]]
+  (let [s (+ (prev s (fill (rel 1.0) 0.0)) x)] s))
+;; === swap 2
+(let [xs [5.0 6.0]]
+  (for-each [x xs]
+    (let [u (+ (prev u (fill (rel 1.0) 0.0)) x)] u)))
 ```
 
 Kommt das Bild erst in eine Schleife, sagt kein Text, welches Element es bekommt (Kasten `gpu-state`):

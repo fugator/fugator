@@ -110,13 +110,107 @@ Es geht um die Zelle, nicht um das Bild. Hier hält `u` dasselbe Bild wie `s`; d
   (prev u (fill (pixels 1 1) 0.0)))
 ```
 
-Für ein Bild in einem Record gilt dasselbe:
+Die neue Größe gilt, bis ein Bild in ihr in die Zelle gekommen ist. Hier liest nur jeder dritte Tick das vorige Bild, und bis dahin hält das `every-when` das alte, und mit seinem nächsten Lauf wird es umgerechnet:
+
+```fuga clean value=2x1[1.25;1.75],2x1[1.25;1.75],2x1[2.25;2.75],2x1[2.25;2.75],2x1[2.25;2.75],1x1[3.5],1x1[3.5],1x1[3.5],1x1[4.5] size=2x1
+(let [t (+ (prev t 0) 1)
+      b (every-when (= (mod t 3) 0) (+ 1.0 (prev b (generate (rel 1.0) (fn [p] p.uv.x)))))]
+  b)
+;; === swap 4
+(let [t (+ (prev t 0) 1)
+      b (every-when (= (mod t 3) 0) (+ 1.0 (prev b (generate (rel 0.5) (fn [p] p.uv.x)))))]
+  b)
+```
+
+Was ein `try` mit `:hold` hält, hat ebenfalls einen Startwert, den hinter `:hold`, und wird mit ihm umgerechnet. Hier misslingt das Bild vom dritten bis zum fünften Tick:
+
+```fuga clean value=2x1[1.0;1.0],2x1[1.0;1.0],2x1[1.0;1.0],2x1[1.0;1.0],1x1[1.0],1x1[1.0] size=2x1
+(let [t (+ (prev t 0) 1)]
+  (try (if (and (> t 2) (< t 6)) (raise "x") (fill (rel 1.0) 1.0)) :hold (fill (rel 1.0) 0.0)))
+;; === swap 4
+(let [t (+ (prev t 0) 1)]
+  (try (if (and (> t 2) (< t 6)) (raise "x") (fill (rel 0.5) 1.0)) :hold (fill (rel 0.5) 0.0)))
+```
+
+Ein Operator mit Zustand, der über ein Bild rechnet, beginnt mit dessen erstem Wert ([[STATE-25]]). Ändert der Swap die Größe dort, rechnet er in der neuen weiter, `smooth` mit seinem Stand und `delay` mit den Bildern, die noch unterwegs sind:
+
+```fuga clean value=2x1[1.0;1.0],2x1[1.1535181999206543;1.1535181999206543],2x1[1.4369869232177734;1.4369869232177734],1x1[1.830456256866455] size=2x1
+(let [t (+ (prev t 0.0) 1.0)]
+  (smooth (fill (rel 1.0) t) 0.1))
+;; === swap 3
+(let [t (+ (prev t 0.0) 1.0)]
+  (smooth (fill (rel 0.5) t) 0.1))
+```
+
+```fuga clean value=2x1[1.25;1.75],2x1[1.25;1.75],2x1[1.25;1.75],2x1[2.25;2.75],1x1[3.5],1x1[4.5] size=2x1
+(let [t (+ (prev t 0.0) 1.0)]
+  (delay (generate (rel 1.0) (fn [p] (+ t p.uv.x))) 0.03))
+;; === swap 4
+(let [t (+ (prev t 0.0) 1.0)]
+  (delay (generate (rel 0.5) (fn [p] (+ t p.uv.x))) 0.03))
+```
+
+Ist das Bild fest, weil es einen Weg in die Logik hat ([[SWAP-59]]), ist ein kleineres ein Verlust („kleineres Raster“, E17 Regel 9) und braucht `confirm`; ohne läuft Fassung A weiter:
+
+```fuga clean value=0.0,2.0,6.0,12.0,20.0 size=2x1
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      n (+ (prev n 0.0) (readback (sum s) 0.0))]
+  n)
+;; === swap 2
+(let [s (+ (prev s (fill (rel 0.5) 0.0)) 1.0)
+      n (+ (prev n 0.0) (readback (sum s) 0.0))]
+  n)
+```
+
+```fuga clean value=0.0,2.0,6.0,9.0,13.0 size=2x1
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      n (+ (prev n 0.0) (readback (sum s) 0.0))]
+  n)
+;; === swap 2 confirm
+(let [s (+ (prev s (fill (rel 0.5) 0.0)) 1.0)
+      n (+ (prev n 0.0) (readback (sum s) 0.0))]
+  n)
+```
+
+Größer darf es ohne werden, außer mit `:resize :reset`, das alles verwirft; dort läuft wieder Fassung A weiter:
+
+```fuga clean value=0.0,1.0,3.0,9.0,17.0 size=2x1
+(let [s (+ (prev s (fill (rel 0.5) 0.0)) 1.0)
+      n (+ (prev n 0.0) (readback (sum s) 0.0))]
+  n)
+;; === swap 2
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      n (+ (prev n 0.0) (readback (sum s) 0.0))]
+  n)
+```
+
+```fuga clean value=0.0,1.0,3.0,6.0,10.0 size=2x1
+(let [s (+ (prev s (fill (rel 0.5) 0.0) :resize :reset) 1.0)
+      n (+ (prev n 0.0) (readback (sum s) 0.0))]
+  n)
+;; === swap 2
+(let [s (+ (prev s (fill (rel 1.0) 0.0) :resize :reset) 1.0)
+      n (+ (prev n 0.0) (readback (sum s) 0.0))]
+  n)
+```
+
+Ein Record ist ein Wert der CPU, auch einer mit einem Bild ([[SWAP-58]]). Sein Bild wird ebenso umgerechnet, kleiner aber nur mit `confirm`:
+
+```fuga clean value=2x1[0.25;0.75],2x1[0.25;0.75],2x1[0.25;0.75] size=2x1
+(defrecord Lage (bild (Texture Float)) (n Int))
+(let [s (Lage :bild (prev s.bild (generate (rel 1.0) (fn [p] p.uv.x))) :n 1)]
+  s.bild)
+;; === swap 2
+(defrecord Lage (bild (Texture Float)) (n Int))
+(let [s (Lage :bild (prev s.bild (generate (rel 0.5) (fn [p] p.uv.x))) :n 1)]
+  s.bild)
+```
 
 ```fuga clean value=2x1[0.25;0.75],2x1[0.25;0.75],1x1[0.5] size=2x1
 (defrecord Lage (bild (Texture Float)) (n Int))
 (let [s (Lage :bild (prev s.bild (generate (rel 1.0) (fn [p] p.uv.x))) :n 1)]
   s.bild)
-;; === swap 2
+;; === swap 2 confirm
 (defrecord Lage (bild (Texture Float)) (n Int))
 (let [s (Lage :bild (prev s.bild (generate (rel 0.5) (fn [p] p.uv.x))) :n 1)]
   s.bild)
@@ -128,7 +222,7 @@ Für ein Bild in einem Record gilt dasselbe:
       u s
       v (prev u (Lage :bild (fill (pixels 1 1) 0.0) :n 1))]
   v.bild)
-;; === swap 2
+;; === swap 2 confirm
 (defrecord Lage (bild (Texture Float)) (n Int))
 (let [s (prev s (Lage :bild (generate (pixels 2 1) (fn [p] p.uv.x)) :n 1))
       u s
@@ -136,12 +230,24 @@ Für ein Bild in einem Record gilt dasselbe:
   v.bild)
 ```
 
-Ist erst ein Record oder eine Liste mit Bildern der Startwert, rechnet das Modell nicht um. Es hält an, wenn sich darin eine Größe ändern kann (Kasten `gpu-state`):
+Ohne `confirm` hält das Modell beim letzten Programm an. Ob das Bild kleiner wird, muss es vor dem Swap wissen, und im Startwert eines ganzen Records folgt es der Größe nicht (Kasten `gpu-state`):
+
+```fuga clean open=gpu-state size=2x1 ticks=4
+(defrecord Lage (bild (Texture Float)) (n Int))
+(let [s (prev s (Lage :bild (generate (rel 1.0) (fn [p] p.uv.x)) :n 1))]
+  s.bild)
+;; === swap 2
+(defrecord Lage (bild (Texture Float)) (n Int))
+(let [s (prev s (Lage :bild (generate (pixels 2 1) (fn [p] p.uv.x)) :n 1))]
+  s.bild)
+```
+
+Die Größe der Bilder in einer Liste kennt es auch mit `confirm` nicht, wenn sich darin eine ändern kann:
 
 ```fuga clean open=gpu-state size=2x1 ticks=4
 (let [bilder (prev bilder [(fill (rel 1.0) 1.0)])]
   (count bilder))
-;; === swap 2
+;; === swap 2 confirm
 (let [bilder (prev bilder [(fill (rel 0.5) 1.0)])]
   (count bilder))
 ```
@@ -170,9 +276,19 @@ Und wenn zwei `prev` die Zelle lesen und ihr Startwert nicht dieselbe Größe ha
   [s (prev s (fill (rel 0.5) 0.0))])
 ```
 
+Und wenn ein Operator mit Zustand über eine Rückkopplung rechnet, deren Größe der Swap ändert:
+
+```fuga clean open=gpu-state size=2x1 ticks=4
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)]
+  (smooth s 0.1))
+;; === swap 2
+(let [s (+ (prev s (fill (rel 0.5) 0.0)) 1.0)]
+  (smooth s 0.1))
+```
+
 ## Modell
 
-`size_text` schreibt die Größe eines Rasters im Startwert als Text, soweit es ihr folgt. Ist er in beiden Fassungen gleich, hat der Swap an der Größe nichts geändert. Sonst legt der Swap das Raster als `Unsized` in die Zelle, mit dem alten Text, denn erst im Tick steht die Bezugsgröße fest; das nächste `prev` vergleicht die beiden Größen und rechnet um. Kann das Modell der alten Größe nicht folgen, hält es dort an, wenn das Raster in der Zelle eine andere Größe hat als der neue Startwert.
+`size_text` schreibt die Größe eines Rasters im Startwert als Text, soweit es ihr folgt. Ist er in beiden Fassungen gleich, hat der Swap an der Größe nichts geändert. Sonst merkt sich `sizes_before` zu der Zelle die Texte der alten Größen, denn erst im Tick steht die Bezugsgröße fest: Bis ein Bild in der neuen Größe in die Zelle gekommen ist, vergleicht `after_swap` bei jedem Lesen die beiden und rechnet um. Kann das Modell der alten Größe nicht folgen, hält es dort an, wenn das Bild in der Zelle eine andere hat als der neue Startwert. Ob ein festes Bild kleiner wird, fragt `gets_smaller` schon beim Swap, mit der Bezugsgröße aus dem Lauf.
 
 ```python
 def size_text(node, calls, side):
@@ -187,57 +303,84 @@ def size_text(node, calls, side):
     return traced(node, calls, side)
 
 
+def begins_with(cell, side):
+    """The expressions a cell begins with: the start value of each prev that reads it, at an operator with state its first argument."""
+    if cell[1] in CELL_TYPES:
+        return side.nodes[site(cell)].items[1:2]
+    return [side.nodes[p.place].items[2] for p in side.facts.notes.get('prevs', [])
+            if p.place == site(cell) or p.target and p.target.binding and names_cell(cell, [p.target.binding], side)]
+
+
 def start_sizes(cell, side):
-    """The texts of the sizes in the start value of each prev that reads a cell."""
-    return {size_text(side.nodes[p.place].items[2], calls_around(cell), side) for p in side.facts.notes.get('prevs', [])
-            if p.place == site(cell) or p.target and p.target.binding and names_cell(cell, [p.target.binding], side)}
+    """The texts of the sizes in what a cell begins with."""
+    return {size_text(node, calls_around(cell), side) for node in begins_with(cell, side)}
 
 
-@dataclass(frozen=True)
-class Unsized(Raster):
-    """A raster that a swap leaves in a cell whose start value may have another size in B, until a prev reads it, with the
-    texts of the sizes it had in A."""
-    was: tuple = ()
+def sizes_before(value, cell, there, p, waits):
+    """The sizes in what a cell began with, if it holds a raster and the swap may give that another size; those of before an
+    earlier swap where no raster of the new size has come into the cell since. None where they stay."""
+    was, read = waits.get(cell, ((), True))
+    was = start_sizes(cell, p.a) if read else was
+    return was if was != start_sizes(there, p.b) and any(isinstance(v, Raster) and v.size for v in contents(value)) else None
 
 
-def unsized(value, cell, there, p):
-    """What a cell of B takes over of a value with rasters."""
-    was, now = start_sizes(cell, p.a), start_sizes(there, p.b)
-    if was == now or not any(isinstance(v, Raster) and v.size for v in contents(value)):
-        return value
-    if isinstance(value, Raster):
-        return Unsized(value.size, value.texels, value.was if isinstance(value, Unsized) else tuple(sorted(was)))
+def measured(text, run):
+    """The size that a text of size_text names, in texels; None where it no longer computes."""
+    trees = [] if UNTRACED in text else read(text)
+    return evaluate(trees[0], Env({}, {}), replace(run, types=types_of(trees))).dims if trees else None
+
+
+def gets_smaller(value, there, side, size):
+    """Would a raster of this value lose something at the size its cell begins with in B: texels, or with :reset everything?"""
+    anew = {n.items[2].path for n in side.facts.notes.get('resizes', []) if text_of(n.items[4]) == ':reset'}
+    for node in begins_with(there, side):
+        dims = measured(size_text(node, calls_around(there), side), Run({}, {}, size=size))
+        for v in contents(value):
+            if not isinstance(v, Raster) or not v.size or v.size == dims:
+                continue
+            if dims is None:
+                raise Unspecified('gpu-state', f'ob das Bild in Zeile {node.line} kleiner wird')
+            if node.path in anew or any(now < before for now, before in zip(dims, v.size)):
+                return True
+    return False
+
+
+def listed(value):
+    """Does a raster stand in this value where the size of a start value names none for it, as in a list?"""
     if hasattr(value, 'fields'):
-        return replace(value, fields=tuple((name, unsized(v, cell, there, p)) for name, v in value.fields))
-    raise Unspecified('gpu-state', f'welche Größe die Bilder in der Zelle in Zeile {p.a.nodes[site(cell)].line} nach dem Swap haben')
+        return any(listed(v) for name, v in value.fields)
+    return not isinstance(value, Raster) and any(isinstance(v, Raster) and v.size for v in contents(value))
 
 
-def as_it_was(value):
-    """The value without what a swap left to do."""
-    if isinstance(value, Unsized):
-        return Raster(value.size, value.texels)
-    return replace(value, fields=tuple((name, as_it_was(v)) for name, v in value.fields)) if hasattr(value, 'fields') else value
+def sized_as(held, start, resize):
+    """What a cell holds, each raster at the size it has in this start value; an operator with state may hold several values."""
+    return tuple(sized_as(v, start, resize) for v in held) if isinstance(held, tuple) else held_anew(held, start, resize)
 
 
-def sized_anew(original):
-    """A prev that finds a raster of before a swap reads it at the size it has in its start value now, if the swap changed that."""
-    def eval_prev(node, env, run):
-        held = original(node, env, run)
-        texts = next((v.was for v in contents(held) if isinstance(v, Unsized)), None)
-        if texts is None:
-            return held
-        held, start = as_it_was(held), tried(evaluate, node.items[2], env, run)
-        before = None
-        if len(texts) == 1 and UNTRACED not in texts[0]:
-            trees = read(texts[0])
-            before = evaluate(trees[0], Env({}, {}), replace(run, types=types_of(trees)))
-        if isinstance(start, NoValue):
-            raise Missing(start)
-        if before and isinstance(start, Raster):
-            return held if start.size == before.dims else held_anew(held, start, resize_of(node))
-        if held_anew(held, start) != held:
-            raise Unspecified('gpu-state', f'ob der Swap die Größe im Startwert des prev in Zeile {node.line} ändert')
+def after_swap(held, cell, begins, node, run, resize=None):
+    """What a form reads from its cell: after a swap that changed the size in what the cell begins with, each raster at the size
+    it has there now (RASTER-77), until one of that size has come into the cell."""
+    waits = run.island.islands and run.island.islands.resized.get(run.island.name, {}).get(cell)
+    if not waits or node.path in waits[1]:
         return held
+    start = begins()
+    if isinstance(start, NoValue):
+        raise Missing(start)
+    if listed(start):
+        raise Unspecified('gpu-state', f'welche Größe die Bilder in der Zelle in Zeile {node.line} nach dem Swap haben')
+    before, anew = [measured(text, run) for text in waits[0]], sized_as(held, start, resize)
+    if isinstance(start, Raster) and before == [start.size]:
+        anew = held
+    elif anew != held and (len(before) != 1 or None in before or not isinstance(start, Raster)):
+        raise Unspecified('gpu-state', f'ob der Swap die Größe in Zeile {node.line} ändert')
+    if anew == held:
+        waits[1].add(node.path)
+    return anew
+
+
+def reading_after_swap(original):
+    def eval_prev(node, env, run):
+        return after_swap(original(node, env, run), cell_of(node, env), lambda: tried(evaluate, node.items[2], env, run), node, run, resize_of(node))
     return eval_prev
 
 
@@ -245,5 +388,5 @@ def resize_of(node):
     return text_of(node.items[4]) if without_resize(node) is not node else None
 
 
-FORMS['prev'] = sized_anew(FORMS['prev'])
+FORMS['prev'] = reading_after_swap(FORMS['prev'])
 ```

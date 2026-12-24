@@ -9,7 +9,7 @@ source: "Auslegung von Schritt 4, Satz 4 (N2 bis N5) mit E17 Regel 3, Spalte „
 
 > Hat eine Zelle auf der GPU in der neuen Fassung einen anderen Typ, beginnt sie neu.
 
-Schritt 4 nimmt eine Zelle nur bei verträglichem Typ, „sonst entscheidet E17“ ([[SWAP-11]]). E17 Regel 3 sagt es für ein Feld eines Records: „Feldtyp geändert“ heißt bei Flüchtigem „Zelle beginnt neu“; für die Zelle als Ganzes sagt es kein Satz. Umgerechnet wird nicht: Zu `20b-hotswap-nachher` steht am Fall des Nachbilds „nie stillschweigend wandeln“. Das ist dieser Fall im Kleinen, aus einem grauen Nachbild wird ein farbiges:
+Schritt 4 nimmt eine Zelle nur bei verträglichem Typ, „sonst entscheidet E17“ ([[SWAP-11]]). E17 Regel 3 sagt es für ein Feld eines Records: „Feldtyp geändert“ heißt bei Flüchtigem „Zelle beginnt neu“; für die Zelle als Ganzes sagt es kein Satz. Umgerechnet wird nicht: Zum Nachbild in `20b-hotswap-nachher` (N20.5) steht als Vorschlag „nie stillschweigend wandeln“, und kein Satz sagt etwas anderes. Das ist dieser Fall im Kleinen, aus einem grauen Nachbild wird ein farbiges:
 
 ```fuga clean value=1x1[1.0],1x1[2.0],1x1[0.0],1x1[0.0] size=1x1
 (let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)]

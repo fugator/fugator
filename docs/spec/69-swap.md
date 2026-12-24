@@ -1138,6 +1138,7 @@ def swap(s, trees, confirm):
     a, b, heads = side_of(s.islands.trees), side_of(trees), s.islands.heads
     sent_typed(s, trees)
     new = begin(trees, s.islands.kept, DISPLAY.begins(s.done['main']))
+    new.size = s.size
     gone = {port for port, typ in port_types(s.islands.trees).items() if not typ.startswith('(Events')} - port_types(trees).keys()
     new.islands.letters = {port: letters for port, letters in s.islands.letters.items() if port not in gone}
     new.islands.arrivals, new.islands.saves = s.islands.arrivals, s.islands.saves
@@ -1173,9 +1174,15 @@ def swap(s, trees, confirm):
                 new.islands.forced.setdefault(name, set()).add(there[0])        # its value is computed anew
             else:
                 value, less = refitted(value, cell, there, top, name in heads and is_exact(heads[name]))
-                lost, value = lost or less and cell not in light, unsized(value, cell, there, top)
-            if not out_of_reach(there, b):
-                new.cells[name][there] = value
+                lost = lost or less and cell not in light
+            if out_of_reach(there, b):
+                lost = lost or cell not in light
+                continue
+            new.cells[name][there] = value
+            sizes = sizes_before(value, cell, there, top, s.islands.resized.get(name, {}))
+            if sizes:
+                new.islands.resized.setdefault(name, {})[there] = sizes, set()
+                lost = lost or not confirm and cell not in light and gets_smaller(value, there, b, s.size)
         side_by_side(new.cells[name], b)
     if lost and not confirm:
         return s
@@ -1422,7 +1429,7 @@ Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]
 > Zuordnungshinweise außer `Moved`: `Keep`, und `:was` und `:keep` an Definitionen und Bindungen (N7, N8, B2). Ein `Moved` für eine ganze Island oder zwischen zwei Islands, für Controls, Cues und einen Schritt eines Ablaufs, und eines, das einen Operator in der Schreibweise mit Modul nennt (Paket Module). Der Zuordnungshinweis, den der Editor mit dem Swap schickt, statt ihn in den Text zu schreiben (E16), der Plan, der Verluste vor dem Swap nennt, und die Bestätigung im Werkzeug. Das Modell kennt `Moved` im Text und `confirm` an der Trennzeile ([[ADR-0076]]); an den übrigen hält es an.
 
 > [!missing] gpu-state
-> Zustand auf der GPU über einen Neustart: „GPU-Zustand auf Wunsch“ (kern 4.2 Nr. 4), denn kein Text sagt, wie man ihn wünscht; eine Island außer `main` mit einem Wert auf der GPU kennt das Modell schon vorher nicht ([[67-rasters]]). Über einen Swap hält es an, wo es der Größe im Startwert nicht folgt und das Bild in der Zelle eine andere hat, und bei Bildern in einer Liste, deren Größe sich ändern kann ([[SWAP-64]]); und wo ein Bild nach seinem Inhalt in mehr oder weniger Schleifen stünde als vorher ([[SWAP-60]]).
+> Zustand auf der GPU über einen Neustart: „GPU-Zustand auf Wunsch“ (kern 4.2 Nr. 4), denn kein Text sagt, wie man ihn wünscht; eine Island außer `main` mit einem Wert auf der GPU kennt das Modell schon vorher nicht ([[67-rasters]]). Über einen Swap hält es an, wo es der Größe im Startwert nicht folgt und das Bild in der Zelle eine andere hat; bei einem festen Bild, ohne `confirm`, schon beim Swap, wenn es der neuen nicht folgt, auch im Startwert eines ganzen Records; bei Bildern in einer Liste, deren Größe sich ändern kann, und bei einem Operator mit Zustand über einem Bild, dessen Größe der Swap woanders ändert ([[SWAP-64]]); wo ein Bild nach seinem Inhalt in mehr oder weniger Schleifen stünde als vorher ([[SWAP-60]]); und wo erst der Tick sagt, ob ein Pool auf der GPU liegt ([[SWAP-65]]).
 
 > [!missing] structure
 > Welche Literale Struktur sind, wo der Weg zu einer Kapazität, einer Obergrenze, einer Größe, einer Schrittzahl oder einem `:key` weiter führt, als das Modell ihn verfolgt ([[SWAP-24]]), und ob es `:octaves` von `fbm` und die Zahl von `take`, `take-last` und `drop-last` sind ([[SWAP-25]]). Das Modell hält an, wo die Zuordnung eines Swaps davon abhängt.

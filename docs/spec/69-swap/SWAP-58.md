@@ -74,7 +74,7 @@ Der Zustand eines Elements liegt dort, wo sein Pool liegt. Hier zählt jeder Pla
 (pool Int :capacity 2 :init (fn [i] i))
 ```
 
-Was ein `readback` länger zurück sah, als es in der neuen Fassung blickt ([[GPU-57]]), hält es danach nicht mehr. Hier geht `:delay` von 3 auf 2 und wieder auf 3, und in dem Tick, für den es keinen Wert hat, gibt es seinen Startwert:
+Was ein `readback` länger zurück sah, als es in der neuen Fassung blickt ([[GPU-57]]), hält es danach nicht mehr. Hat es einen Weg in die Logik, ist das ein Verlust ([[SWAP-59]]). Hier geht `:delay` von 3 auf 2 und wieder auf 3, und in dem Tick, für den es keinen Wert hat, gibt es seinen Startwert:
 
 ```fuga clean value=0.0,0.0,0.0,1.0,3.0,0.0,4.0 size=2x1
 (let [t (+ (prev t 0.0) 1.0)
@@ -120,6 +120,43 @@ Es zählt der Typ der Zelle (B1 Regel 1, Satz 1). Eine Liste ist ein Wert der CP
 0
 ```
 
+Ein Operator mit Zustand, der ein Bild oder einen `GpuValue` glättet oder verzögert, hält seinen Zustand auf der GPU, wie das `prev` von Hand:
+
+```fuga clean value=2x1[1.0;1.0],2x1[1.1535181999206543;1.1535181999206543],2x1[30.0;30.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)]
+  (smooth (fill (rel 1.0) t) 0.1))
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)]
+  (fill (rel 1.0) (* 10.0 t)))
+```
+
+```fuga clean value=2x1[1.0;1.0],2x1[1.1535181999206543;1.1535181999206543],2x1[30.0;30.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      hell (smooth (mean (fill (rel 1.0) t) :else 0.0) 0.1)]
+  (fill (rel 1.0) hell))
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)]
+  (fill (rel 1.0) (* 10.0 t)))
+```
+
+```fuga clean value=2x1[1.0;1.0],2x1[1.0;1.0],2x1[1.0;1.0],2x1[2.0;2.0],2x1[5.0;5.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)]
+  (delay (fill (rel 1.0) t) 0.03))
+;; === swap 4
+(let [t (+ (prev t 0.0) 1.0)]
+  (fill (rel 1.0) t))
+```
+
+Glättet er eine Zahl, liegt sein Zustand auf der CPU, auch wenn sie danach in ein Bild geht, und Fassung A läuft weiter:
+
+```fuga clean value=2x1[1.0;1.0],2x1[1.1535181999206543;1.1535181999206543],2x1[1.4369869232177734;1.4369869232177734] size=2x1
+(let [t (+ (prev t 0.0) 1.0)]
+  (fill (rel 1.0) (smooth t 0.1)))
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)]
+  (fill (rel 1.0) (* 10.0 t)))
+```
+
 Hält ein `every-when` ein Bild, gehört alles, was es sich dazu merkt, etwa die Zeit seit dem letzten Lauf, zu dieser Zelle:
 
 ```fuga clean value=2x1[1.0;1.0],2x1[1.0;1.0],2x1[0.5;0.5] size=2x1
@@ -131,7 +168,7 @@ Hält ein `every-when` ein Bild, gehört alles, was es sich dazu merkt, etwa die
   (fill (rel 1.0) (if (= t 3) 0.5 0.0)))
 ```
 
-Steht der flüchtige Zustand in einem Zweig, darf der Swap auch den löschen: Außer ihm fragt dort niemand, ob der Zweig lief ([[SWAP-34]]). Das gilt für eine Rückkopplung, ein `every-when`, ein `readback` und den Zustand eines Elements:
+Steht der flüchtige Zustand in einem Zweig, darf der Swap auch den löschen: Außer ihm fragt dort niemand, ob der Zweig lief ([[SWAP-34]]). Das gilt für eine Rückkopplung, ein `every-when`, ein `smooth` über ein Bild, ein `readback` und den Zustand eines Elements:
 
 ```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[0.75;0.75] size=2x1
 (let [t (+ (prev t 0.0) 1.0)]
@@ -151,6 +188,14 @@ Steht der flüchtige Zustand in einem Zweig, darf der Swap auch den löschen: Au
 ;; === swap 2
 (let [t (+ (prev t 0.0) 1.0)]
   (fill (rel 1.0) (* 0.25 t)))
+```
+
+```fuga clean value=2x1[1.0;1.0],2x1[1.1535181999206543;1.1535181999206543],2x1[30.0;30.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)]
+  (if (< t 9.0) (smooth (fill (rel 1.0) t) 0.1) (fill (rel 1.0) 0.0)))
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)]
+  (fill (rel 1.0) (* 10.0 t)))
 ```
 
 ```fuga clean value=0.5,2.0,6.0 size=2x1
@@ -207,11 +252,12 @@ def gives_gpu(node, side):
 
 
 def on_gpu(cell, state, side):
-    """Does this cell lie on the GPU: a raster or a pool there, what a readback waits for, or anything in an element of such a
-    pool?"""
+    """Does this cell lie on the GPU: a raster or a pool there, what an operator with state keeps to give one, what a readback
+    waits for, or anything in an element of such a pool?"""
     own = of_cell(cell, side)
     value = state.get(own)
     return (isinstance(value, Raster) or isinstance(value, Pool) and value.gpu or within_gpu_body(own[0], side)
+            or cell[1] in CELL_TYPES and gives_gpu(side.nodes[site(cell)], side)
             or own[1] is None and built_in(side.nodes[site(own)], side.facts) == 'readback')
 
 

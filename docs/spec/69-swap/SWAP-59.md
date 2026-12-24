@@ -71,6 +71,52 @@ Ein Ereignis ist auch eine Nachricht, die nur gesendet wird, wenn der gelesene W
 (when true (send 2 -> p))
 ```
 
+Ebenso ein `Save`:
+
+```fuga clean value=0.0,1.0,2.0,3.0 effects=0.0->best,1.0->best,2.0->best,3.0->best size=2x1
+(Stored best :type Float :else 0.0)
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      hell (readback (mean s :else 0.0) 0.0)]
+  (Save best hell)
+  hell)
+;; === swap 2
+(Stored best :type Float :else 0.0)
+7.0
+```
+
+Den Klammersatz liest das Modell streng: Nicht zählt nur, was ohne eine Zelle auf der CPU ins Bild geht. Hier glättet `hell` den gelesenen Wert auf der CPU, und das ist schon ein Weg in eine CPU-Zelle, auch wenn danach nur ein Bild davon abhängt; Fassung A läuft weiter:
+
+```fuga clean value=2x1[0.0;0.0],2x1[0.15351825952529907;0.15351825952529907],2x1[0.43698692321777344;0.43698692321777344] size=2x1
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      hell (smooth (readback (mean s :else 0.0) 0.0) 0.1)]
+  (fill (rel 1.0) hell))
+;; === swap 2
+(let [hell (smooth 2.0 0.1)]
+  (fill (rel 1.0) hell))
+```
+
+Auch ein kürzeres `:delay` verliert etwas, nämlich die Werte, die noch unterwegs sind ([[SWAP-58]]). Zählt `n` sie, braucht es `confirm`; danach fehlen hier die Werte 2.0 und 3.0:
+
+```fuga clean value=0.0,0.0,0.0,1.0,3.0,6.0 size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      n (+ (prev n 0.0) (readback (mean (fill (rel 1.0) t) :else 0.0) 0.0 :delay 3))]
+  n)
+;; === swap 4
+(let [t (+ (prev t 0.0) 1.0)
+      n (+ (prev n 0.0) (readback (mean (fill (rel 1.0) t) :else 0.0) 0.0 :delay 1))]
+  n)
+```
+
+```fuga clean value=0.0,0.0,0.0,1.0,5.0,10.0 size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      n (+ (prev n 0.0) (readback (mean (fill (rel 1.0) t) :else 0.0) 0.0 :delay 3))]
+  n)
+;; === swap 4 confirm
+(let [t (+ (prev t 0.0) 1.0)
+      n (+ (prev n 0.0) (readback (mean (fill (rel 1.0) t) :else 0.0) 0.0 :delay 1))]
+  n)
+```
+
 Eine Überblendung hält ihre Gewichte auf der CPU, auch zwischen zwei Bildern; hier wählt der gelesene Wert, wohin sie geht, und Fassung A läuft weiter:
 
 ```fuga clean value=2x1[0.0;0.0],2x1[0.0;0.0],2x1[3.750000238418579;3.750000238418579],2x1[7.500000476837158;7.500000476837158],2x1[9.0;9.0],2x1[9.0;9.0] size=2x1

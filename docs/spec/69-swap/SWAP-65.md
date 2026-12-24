@@ -9,7 +9,7 @@ source: "nd-abschluss.md, Abschnitt 1, E17 Regel 10"
 
 > Von CPU nach GPU wird hochgeladen, von GPU nach CPU beginnt der Pool neu; der Plan nennt es
 
-Aus der Tabelle in Abschnitt 1, Zeile „E17 Regel 10“, zu W7. Den Ort eines Pools sagt `:domain`. Streicht der Swap `:domain :cpu`, liegt der Pool danach auf der GPU, mit allem, was er hält:
+Aus der Tabelle in Abschnitt 1, Zeile „E17 Regel 10“, zu W7. Den Plan, der es nennt, kennt das Modell nicht (Kasten `hints`). Den Ort eines Pools sagt `:domain`. Streicht der Swap `:domain :cpu`, liegt der Pool danach auf der GPU, mit allem, was er hält:
 
 ```fuga clean value=<1|_|_|_>,<1|1|_|_>,gpu<1|1|1|_>,gpu<1|1|1|1>
 (let [ps (append (prev ps (pool Int :capacity 4 :domain :cpu)) [1])]
