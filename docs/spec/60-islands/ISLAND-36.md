@@ -74,7 +74,13 @@ def own_clock(turn, sender):
     return Clock(turn.clock.rate, turn.clock.step, 1) if sender == turn.name else turn.clock
 
 
-def own_offset(turn, sender, written, offset):
-    """Events to the own output go one block of one sample later, unless :offset says otherwise (ISLAND-33)."""
-    return 1 if sender == turn.name and written is None and turn.clock.block > 1 else offset
+def own_offset(sender, written):
+    """How many samples later events of this sender go to the island of a turn (offset_of); those to its own output go
+    one block of one sample later, unless :offset says otherwise (ISLAND-33)."""
+    return lambda turn: 1 if sender == turn.name and written is None and turn.clock.block > 1 else offset_of(turn.head, written)
+
+
+def at_once(turn):
+    """Every message that is no event goes to an island without an offset (ISLAND-32)."""
+    return 0
 ```

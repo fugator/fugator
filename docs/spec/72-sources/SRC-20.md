@@ -51,5 +51,5 @@ In `main` mit 60 Hz gelesen, wie im Dokument:
 @form('fired?')
 def eval_fired(node, env, run):
     turn = run.island
-    return len(read_port(turn, 'show', node.items[1].text, events_of(Unit), offset_of(turn.head, None), None, node)) > 0
+    return len(read_port(turn, 'show', node.items[1].text, events_of(Unit), own_offset('show', None), None, node)) > 0
 ```

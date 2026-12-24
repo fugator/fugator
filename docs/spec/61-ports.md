@@ -1202,7 +1202,7 @@ class Letter:
     leaves: int           # when it leaves
 ```
 
-Was die Islands eines Programms teilen, während sie laufen: das Programm, die Köpfe der Islands, die Controls, was jeder Fader tut, das Drehbuch ([[72-sources]]), was bisher gesendet ist, je Sender und Port in der Folge des Sendens, in welchem Tick jede Island im Lauf zuerst rechnete ([[75-identity]]), was in die `Stored` gespeichert ist und was sie beim Beginn des Laufs hielten ([[65-stored]]), und welche `every-when` nach einem Swap einmal laufen ([[69-swap]]). Welcher Tick einer Island eine Nachricht liest, sagt ihre Uhr ([[ISLAND-32]], [[ISLAND-33]]); Events an eine Island im Sample-Takt gehen ohne `:offset` eine Blocklänge später ([[ISLAND-33]]); ihren eigenen Ausgang liest sie wie mit Blöcken von einem Sample ([[ISLAND-36]]).
+Was die Islands eines Programms teilen, während sie laufen: das Programm, die Köpfe der Islands, die Controls, was jeder Fader tut, das Drehbuch ([[72-sources]]), was bisher gesendet ist, je Sender und Port nach der Sendezeit, welche Ticks einer Island vor einem Swap ihre Nachrichten schon gelesen haben, in welchem Tick jede Island im Lauf zuerst rechnete ([[75-identity]]), was in die `Stored` gespeichert ist und was sie beim Beginn des Laufs hielten ([[65-stored]]), und welche `every-when` nach einem Swap einmal laufen ([[69-swap]]). Welcher Tick einer Island eine Nachricht liest, sagt ihre Uhr ([[ISLAND-32]], [[ISLAND-33]]); Events an eine Island im Sample-Takt gehen ohne `:offset` eine Blocklänge später ([[ISLAND-33]]); ihren eigenen Ausgang liest sie wie mit Blöcken von einem Sample ([[ISLAND-36]]).
 
 ```python
 @dataclass
@@ -1211,11 +1211,12 @@ class Islands:
     heads: dict           # name -> the head of each island written in the program
     controls: list        # the declarations (Control name …) on the top level
     faders: dict          # control -> {tick of show: value} from which on the fader stands there
-    letters: dict = field(default_factory=dict)     # (sender, port) -> its letters, in the order they were sent
+    letters: dict = field(default_factory=dict)     # (sender, port) -> its letters, by their send time
     script: list = field(default_factory=list)      # the lines of the script, each with its value (72-sources)
     shown: dict = field(default_factory=dict)       # control -> the value show computed of it last (72-sources)
     held: dict = field(default_factory=dict)        # place -> the value of an expression of a declaration, computed once (72-sources)
     arrivals: dict = field(default_factory=dict)    # (letter, receiver, offset) -> the tick of the receiver that reads it
+    earlier: dict = field(default_factory=dict)     # island -> (its next Turn in the version before the swap, its first tick in this one) (69-swap)
     starts: dict = field(default_factory=dict)      # (island, FIRST) -> its first tick in the run (75-identity)
     saves: list = field(default_factory=list)       # a Letter for each Save, its port the name of the Stored (65-stored)
     kept: dict = field(default_factory=dict)        # name of a Stored -> what it held when the run began (65-stored)
@@ -1230,12 +1231,23 @@ class Islands:
         return DISPLAY if name == 'main' else SHOW if name == 'show' else clock_of(self.heads[name])
 
     def post(self, letter):
-        self.letters.setdefault((letter.message.sender, letter.port), []).append(letter)
+        there = self.letters.setdefault((letter.message.sender, letter.port), [])
+        at = len(there)
+        while at and there[at - 1].message.sent > letter.message.sent:
+            at -= 1
+        there.insert(at, letter)
 
     def arrival(self, letter, turn, offset):
-        key = (letter, turn.name, offset)
+        """The tick of the turn's island that reads the letter, events offset(turn) samples later. After a swap, what the
+        version before it has read lies as many ticks back as it did there, and the first tick reads the rest."""
+        key = (letter, turn.name, offset(turn))
         if key not in self.arrivals:
-            self.arrivals[key] = arrival(own_clock(turn, letter.message.sender), letter.message.sent, letter.leaves, offset)
+            at = arrival(own_clock(turn, letter.message.sender), letter.message.sent, letter.leaves, offset(turn))
+            if turn.name in self.earlier:
+                before, first = self.earlier[turn.name]
+                was = before.islands.arrival(letter, before, offset)
+                at = max(at, first) if was >= before.k else first - before.k + was
+            self.arrivals[key] = at
         return self.arrivals[key]
 ```
 

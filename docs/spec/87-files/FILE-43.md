@@ -61,7 +61,7 @@ Fehlt sie von Anfang an, gilt `:else`, bis sie da ist; der Host rechnet es einma
 def last_read(turn, name):
     """The last content of a File that could be read, as this tick sees it; :else before the first."""
     islands = turn.islands
-    arrived = [l.value for l in islands.letters.get((name, CONTENT), []) if l.value is not None and islands.arrival(l, turn, 0) <= turn.k]
+    arrived = [l.value for l in islands.letters.get((name, CONTENT), []) if l.value is not None and islands.arrival(l, turn, at_once) <= turn.k]
     if arrived:
         return arrived[-1]
     if name in islands.loaded:

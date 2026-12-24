@@ -86,7 +86,7 @@ def read_control(turn, name, init, env, run, reader):
     the first message its :init, else the :default of the declaration (PORT-29), as show computes it."""
     declared = next(d for d in turn.islands.controls if d.items[1].text == name)
     default = option(read_parts(declared, 1)[1], ':default')
-    return read_port(turn, 'show', name, None, None, lambda: control_start(turn, name, init, default, env, run), reader)
+    return read_port(turn, 'show', name, None, at_once, lambda: control_start(turn, name, init, default, env, run), reader)
 
 
 def control_start(turn, name, init, default, env, run):
