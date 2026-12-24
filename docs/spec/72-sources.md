@@ -90,6 +90,20 @@ Eine Angabe ohne Wert und eine, die zweimal dasteht:
 (Pen)
 ```
 
+Auch dort, wo eine Zeile des Drehbuchs für ein Gerät steht, das so nicht geschrieben ist:
+
+```fuga open=library
+(OscIn sensor :port 9000 :out)
+;; @ 3 sensor abstand 0.8
+1
+```
+
+```fuga open=library
+(AudioIn mic mic)
+;; @ 3 mic :gone
+1
+```
+
 Die Ausgänge der Geräte, der Controls und der Trigger stehen bei den Köpfen der Islands, damit `port`, `:from` und die Regeln von [[61-ports]] sie finden wie die Ausgänge einer Island: `show` hat einen Ausgang je Control und je Trigger, ein Gerät die, die seine Art nennt.
 
 ```python
@@ -231,26 +245,29 @@ def computed_options(declaration, program):
 
 
 def faulty(parts, program):
-    """Does the checker report a fault in what these parts of a declaration compute, or stop there? It reads each part as
-    the :default of a Control."""
+    """Does the checker report a fault in what these parts of a declaration compute, or stop there, or would they take an
+    instance or an own sign that it does not read (FIND-12, FIND-15)? It reads each part as the :default of a Control."""
     alone = [Seq('(', (Atom('Control', p.line), Atom(f'_{k}', p.line), Atom(':default', p.line), p), p.line) for k, p in enumerate(parts)]
     nodes, facts = by_itself(alone, program)
-    there = [n for place in computing_for([node.path for node in nodes], facts) for n in inside(node_at(facts, place))]
+    places = computing_for([node.path for node in nodes], facts)
+    there = [n for place in places for n in inside(node_at(facts, place))]
     holes, lines = set(facts.notes.get('like-holes', ())), {n.line for n in there}
     holes |= {case for case, enum in defined_in(facts).cases.items() if enum in holes}
-    return any(text_of(n) in holes for n in there) or any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
+    unread = [n for n in there if text_of(n) in holes or is_call(n) and text_of(n.items[0]) in OPERATORS and final_type(n, typing(facts)) == ANY]
+    unread += [typ for interface, typ in asked_at(places, facts) if may_give(interface, typ, facts)]
+    return bool(unread) or any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
+
+
+def asked_at(places, facts):
+    """The interface and the type of each instance that something at these places asks for (where_holds in 59-interfaces)."""
+    return [(interface, typ) for node, interface, typ in typing(facts).facts.notes.get('asks', []) if any(lies_in(node.path, p) for p in places)]
 
 
 def computing_for(places, facts):
-    """These places, the bodies they reach (52-defop) and each instance of an interface of which a method is named there,
-    also one that is not written as such, again for those."""
-    places = reached(places, facts)
-    named = {u.name for u in facts.uses if any(lies_in(u.path, p) for p in places)}
-
-    def of_named(form):
-        return any(is_call(m) and m.items[0].text in named for m in form.items[3:])
-    asked = [i.items[1].text for i in definitions(facts.top, 'definterface') if of_named(i)]
-    more = [i.path for i in definitions(facts.top, 'instance') if i.path not in places and (of_named(i) or i.items[1].text in asked)]
+    """These places, the bodies they reach (52-defop) and each instance that something there takes, again for those."""
+    places, notes = reached(places, facts), typing(facts).facts.notes
+    taken = [i.path for interface, typ in asked_at(places, facts) for i in instances_at(interface, typ, notes['instance-of'], notes['fields'])]
+    more = [path for path in taken if path not in places]
     return computing_for(places + more, facts) if more else places
 
 
@@ -307,6 +324,58 @@ Was sie aufruft, rechnet das Modell mit:
 ```fuga finding=E-QUELLE-01@2
 (defop f [] -> Float 1.5)
 (Control hell :default (f) :range [0.0 1.0])
+```
+
+Auch die Instanz, die ein Aufruf nimmt ([[IFACE-11]]). Hat sie nicht jede Methode, ist sie nicht als Instanz geschrieben oder steht ihr Interface nicht da ([[FIND-15]]), rechnet es nichts aus:
+
+```fuga finding=E-QUELLE-01@3
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(instance Mehr Int (mehr [x] 5))
+(Control hell :default (mehr 1) :range [0 1])
+```
+
+```fuga finding=E-TYP-16@2
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(instance Mehr Int (weniger [x] 5))
+(Control hell :default 1 :range [0 (mehr 1)])
+```
+
+```fuga finding=E-FORM-03@2
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(instance Mehr Int _)
+(Control hell :default 1 :range [0 (mehr 1)])
+```
+
+```fuga finding=E-FORM-03@3
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(definterface Viel [t] (viel [(x t)] -> Int))
+(instance Int (mehr [x] 1))
+(instance Viel Int (viel [x] (mehr x)))
+(Control hell :default (viel 1) :range [0 1])
+```
+
+Eine kaputte Instanz, die dort niemand nimmt, ändert nichts:
+
+```fuga finding=E-FORM-03@3,E-QUELLE-01@4
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(instance Mehr Int (mehr [x] 5))
+(instance Mehr Bool _)
+(Control hell :default (mehr 1) :range [0 1])
+```
+
+Ebenso ein eigenes Rechenzeichen ([[84-own-signs]]), dessen Parameter nicht als solche geschrieben sind: Was `+` mit zwei `Lampe` ergibt, weiß niemand, mit zwei Zahlen wohl:
+
+```fuga finding=E-FORM-03@2
+(defrecord Lampe (watt Float))
+(defop + [_ (b Lampe)] -> Lampe b)
+(defop anteil [(a Lampe)] -> Float (/ a.watt 100.0))
+(Control hell :default (anteil (+ (Lampe :watt 60.0) (Lampe :watt 75.0))) :range [0 1])
+```
+
+```fuga finding=E-FORM-03@2,E-QUELLE-01@3
+(defrecord Lampe (watt Float))
+(defop + [_ (b Lampe)] -> Lampe b)
+(Control hell :default (+ 1 2) :range [0 1])
 ```
 
 ![[SRC-09]]

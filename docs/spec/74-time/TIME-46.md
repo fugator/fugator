@@ -40,6 +40,10 @@ Von einer anderen Angabe als `:lang` sagt kein Satz etwas; dort hält das Modell
 ```
 
 ```fuga clean open=signatures
+(format-time zeit "HH:mm" :zone "UTC")
+```
+
+```fuga clean open=signatures
 (format-time 18:30 "HH:mm" :lang)
 ```
 
@@ -76,11 +80,16 @@ Mit einem `WallTime` hängt das Ergebnis an der Zone des Rechners, wie sein Text
 ## Modell
 
 ```python
+def format_parts(node):
+    """(format-time x pattern) or (format-time x pattern :lang l), None for any other option."""
+    parts = call_parts(node)
+    return None if parts is None or set(parts[1]) - {':lang'} else parts
+
+
 @scanner('format-time')
 def scan_format_time(node, scope, owner, facts):
-    """(format-time x pattern) and (format-time x pattern :lang l)."""
-    parts = call_parts(node)
-    if parts is None or set(parts[1]) - {':lang'}:
+    parts = format_parts(node)
+    if parts is None:
         leave_open(facts, 'signatures', f'{text_of(node)} in Zeile {node.line}')
         return
     for item in parts[0]:
@@ -89,7 +98,7 @@ def scan_format_time(node, scope, owner, facts):
 
 @typer('format-time')
 def type_format_time(node, t):
-    parts = call_parts(node)
+    parts = format_parts(node)
     if parts is None:
         return ANY
     args, lang = [type_of(a, t) for a in parts[0]], parts[1].get(':lang')
