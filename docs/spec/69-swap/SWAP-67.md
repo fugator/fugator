@@ -102,3 +102,21 @@ Es zählt die Zeit der Show, nicht die Nummer des Ticks, denn mit einem anderen 
     (send (for-each [x [1 2]] (if (if (= x 1) (<= t 5) (or (= t 1) (<= 6 t))) (let [d (- a (prev a 0))] d) 0)) -> xs)))
 (port logik xs)
 ```
+
+Bei Klang beginnen die Samples eines Blocks zusammen ([[ISLAND-22]]), und doch rechnet eines nach dem anderen. Hier hat ein Block zwei. Das zweite Element ruft `g` nur im ersten Sample jedes Blocks auf, das erste in beiden, und `main` sieht in jedem Tick, was das erste Sample gesendet hat. Beim Swap nach Tick 3 hält das erste Element die 12 aus dem sechsten Sample, das zweite die 10 aus dem fünften. Die 12 geht über, und das siebte gibt 14 − 12. Das zweite Element gäbe ohne den Swap weiter 4, denn es setzt in jedem zweiten Sample aus:
+
+```fuga clean value=[0|0],[2|2],[2|4],[2|4],[2|2],[2|2] ticks=6
+(defop g [(p Int)] -> Int (let [d (- p (prev p 0))] d))
+(defisland logik :tick 120 :block 2 :out [(xs (List Int) :init [0 0])]
+  (let [t (+ (prev t 0) 1) a (* 2 t) vorn (= (mod t 2) 1)
+        ds (for-each [x [1 2]] (if (or (= x 1) vorn) (g a) 0))]
+    (when vorn (send ds -> xs))))
+(port logik xs)
+;; === swap 3
+(Moved [logik ds for-each (then) g d] [logik ds for-each (then) d])
+(defisland logik :tick 120 :block 2 :out [(xs (List Int) :init [0 0])]
+  (let [t (+ (prev t 0) 1) a (* 2 t) vorn (= (mod t 2) 1)
+        ds (for-each [x [1 2]] (if (or (= x 1) vorn) (let [d (- a (prev a 0))] d) 0))]
+    (when vorn (send ds -> xs))))
+(port logik xs)
+```
