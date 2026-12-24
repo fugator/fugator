@@ -128,6 +128,18 @@ Eine Zahl mit einem Namen ist überall dieselbe. `k` steht neben `(* 3 b)`, eine
 (let [b (Bruch :z 1 :n 2)
       k 2
       q (/ k b)
+      z (* 3 b)]
+  (+ (max k z) q))
+```
+
+```fuga clean value=202.0
+(defrecord Bruch (z Int) (n Int))
+(defop * [(k Int) (b Bruch)] -> Float (/ (float (* k b.z)) (float b.n)))
+(defop / [(k Int) (b Bruch)] -> Float 100.0)
+(defop / [(k Float) (b Bruch)] -> Float 200.0)
+(let [b (Bruch :z 1 :n 2)
+      k 2
+      q (/ k b)
       z (if true k (* 3 b))]
   (+ z q))
 ```

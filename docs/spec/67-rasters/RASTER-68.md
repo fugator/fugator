@@ -28,6 +28,10 @@ Ebenso, wo die Größe aus einem Raster kommt, das `(rel k)` misst:
 (defisland bild :tick 60 :size (size-of (generate (rel 1.0) (fn [p] 1.0))) :out [(n Int :init 0)] (send 1 -> n))
 ```
 
+```fuga finding=E-GROESSE-02@1
+(defisland bild :tick 60 :size (|> (rel 1.0) (generate (fn [p] 1.0)) (size-of)) :out [(n Int :init 0)] (send 1 -> n))
+```
+
 Eine feste Größe geht ([[RASTER-67]]):
 
 ```fuga clean open=island-rasters

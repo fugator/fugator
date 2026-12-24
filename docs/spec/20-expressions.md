@@ -250,6 +250,7 @@ def scanned(trees):
         if id(b) not in found and b.index is None:       # of a definition where the checker does not look: its name is taken (FIND-11) and like a hole (FIND-12)
             facts.bindings.append(b)
             facts.notes.setdefault('like-holes', set()).add(b.name)
+            facts.notes.setdefault('apart', {})[b.place] = ()
     return facts
 
 

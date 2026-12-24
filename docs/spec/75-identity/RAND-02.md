@@ -160,20 +160,6 @@ def frame_of(top, facts):
     return None if definition(top) else f'{module}/main'
 
 
-def text_order(facts):
-    """The written places in the order of the text, each |> read as the nested calls it stands for (DEFOP-31, ZS-26)."""
-    pipes = {node.path: whole for node, whole in facts.notes.get('pipes', [])}
-    order = []
-    def walk(node):
-        node = pipes.get(node.path, node)
-        order.append(node.path)
-        for item in node.items if isinstance(node, Seq) else ():
-            walk(item)
-    for top in facts.top:
-        walk(top)
-    return {path: k for k, path in enumerate(order)}
-
-
 @functools.lru_cache(maxsize=32)
 def sites_in(trees):
     """For the run: the call site of each call of random, random2, random3, new-id and of an operator the program
@@ -181,8 +167,8 @@ def sites_in(trees):
     facts = gather(trees)
     kinds = {node.path: SITES[built_in(node, facts)] for node in calls_of(facts, lambda head: head in SITES)}
     kinds.update({call.path: ('op', defop.items[1].text) for call, defop in operator_calls(facts)})
-    counted, out, order = {}, {}, text_order(facts)
-    for path in sorted(kinds, key=order.__getitem__):
+    counted, out = {}, {}
+    for path in sorted(kinds):
         frame = frame_of(facts.top[path[0]], facts)
         if frame is not None:
             labels = labels_of(path, facts)

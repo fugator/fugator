@@ -100,23 +100,23 @@ Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativen Cod
 ## Modell
 
 ```python
-def fixed_work(node, facts):
+def fixed_work(node, facts, seen=()):
     """Is the work of this form fixed per texel or per element on the GPU, and so small? The delegate of a generate,
     the body of a for-each over a pool there, without state, the delegate of a filter over one, and that of an iterate
     in a GPU body with its number of steps written down, where all they compute is small."""
-    call, head = filled(node, facts), node.items[0].text
+    head = node.items[0].text
     in_body = any(lies_in(node.path, place) for place, line in gpu_bodies(facts))
-    if head == 'generate' and len(call.items) > 2 or head == 'filter' and len(call.items) > 2 and over_gpu_pool(call, facts):
-        computed = delegate_body(call.items[2], facts)
-    elif head == 'for-each' and over_gpu_pool(call, facts) and not has_state(call, facts):
-        computed = each_parts(call)[2]
-    elif head == 'iterate' and in_body and len(call.items) > 3 and is_number(call.items[2]):
-        computed = delegate_body(call.items[3], facts)
-    elif in_body or head == 'for-each' and over_gpu_pool(call, facts):
+    if head == 'generate' and len(node.items) > 2 or head == 'filter' and len(node.items) > 2 and over_gpu_pool(node, facts):
+        computed = delegate_body(node.items[2], facts)
+    elif head == 'for-each' and over_gpu_pool(node, facts) and not has_state(node, facts):
+        computed = each_parts(node)[2]
+    elif head == 'iterate' and in_body and len(node.items) > 3 and is_number(node.items[2]):
+        computed = delegate_body(node.items[3], facts)
+    elif in_body or head == 'for-each' and over_gpu_pool(node, facts):
         not_modelled('gpu-work', f'ob {text_of(node)} in Zeile {node.line} feste Arbeit auf der GPU ist')
     else:
         return False
-    return not any(computes_not_small(computing(e), facts) for e in computed)
+    return not any(computes_not_small(computing(e), facts, seen) for e in computed)
 
 
 def over_gpu_pool(call, facts):
@@ -131,11 +131,4 @@ def delegate_body(delegate, facts):
         return fn_parts(delegate)[1]
     use = next((u for u in facts.uses if u.path == delegate.path and u.binding is not None), None)
     return body_called(use, facts, ()) if use is not None else []
-
-
-def filled(node, facts):
-    """A step of a |> as the call it stands for, with the value of the step before it in its place (DEFOP-31); any
-    other part as it is written."""
-    return next((n for pipe, whole in facts.notes.get('pipes', []) if pipe.path == node.path[:-1]
-                 for n in nodes_in(whole) if n.path == node.path), node)
 ```
