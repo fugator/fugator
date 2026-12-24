@@ -39,7 +39,7 @@ Welche Angaben eine Art kennt, was der Host braucht, um das Gerät zu öffnen, u
 | `Camera` | `:device`, `:size`, `:fps` | keine | `:device` |
 | `Pen` | `:device`, `:api`, `:filter`, `:fit` ([[SRC-03]]) | keine | `:device` |
 | `AudioOut` | `:device`, `:channels` (sonst 2), `:rate` (sonst 48000) | keine | `:device` |
-| `DmxOut` | `:universe`, `:protocol`, `:address`, `:in` | `:universe` | `:universe`, `:address` |
+| `DmxOut` | `:universe`, `:protocol` (sonst sACN, [[LIGHT-01]]), `:address`, `:in` | `:universe` | `:universe`, `:address` |
 | `OscOut` | `:address`, `:port` | beide | beide |
 | `MidiOut` | `:device`, `:channel` (sonst 1) | `:device` | `:device`, `:channel` |
 
@@ -728,6 +728,16 @@ def sound_where(node, t):
 ![[DEVICE-88]]
 
 ![[DEVICE-99]]
+
+Womit und wohin der Host die Kanäle sendet, sagen ihm `:protocol` und `:address`. `protocol_of` und `receivers` lesen es aus der Deklaration; das Senden selbst rechnet das Modell nicht.
+
+![[LIGHT-01]]
+
+![[LIGHT-02]]
+
+![[LIGHT-03]]
+
+![[LIGHT-04]]
 
 ### Nachrichten
 
