@@ -580,6 +580,10 @@ impl<'s, 'a> Program<'s, 'a> {
             } => node == *then || node == *otherwise,
             Role::Branch { expression, .. } => node == *expression,
             Role::ForEach { body, .. } => body.contains(&node),
+            // What stands behind the condition of an `if` with too few or too many branches (FIND-09).
+            Role::Apart(parts) => {
+                self.tree.head(form) == Some("if") && parts.iter().skip(1).any(|&part| part == node)
+            }
             _ => false,
         }
     }
