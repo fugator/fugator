@@ -216,6 +216,20 @@ Mischt es Feld für Feld oder Teil für Teil, ruft es die Instanz jedes Teils au
 
 Über Rastern mischt es Texel für Texel, und die Instanz des Texels rechnet je Texel ([[FADE-52]]); eine Instanz für das Raster selbst nicht ([[RASTER-32]]):
 
+```fuga finding=E-GPU-04@3 size=2x1
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (if (= "a" "b") a b)))
+(let [s (lerp (generate (rel 1.0) (fn [p] (Stufe :n p.uv.x))) (generate (rel 1.0) (fn [p] (Stufe :n 1.0))) 0.5)]
+  s.n)
+```
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (if (= "a" "b") a b)))
+(let [s (smooth (generate (rel 1.0) (fn [p] (Stufe :n p.uv.x))) 0.5)]
+  s.n)
+```
+
 ```fuga finding=E-GPU-04@4 size=2x1
 (defenum Seite (Links) (Rechts))
 (defrecord Stufe (n Float))

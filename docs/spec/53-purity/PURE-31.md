@@ -102,6 +102,16 @@ Auch ein Kreis über eine Instanz von `Lerp`, die `mix` aufruft ([[IFACE-28]]), 
 (let [t (lerp (Tiefe :n 20) (Tiefe :n 7) 0.5)] t.n)
 ```
 
+Eine Instanz von `Lerp`, die in keinem Kreis liegt, zählt wie ein solcher Operator nicht; hier ist sie der einundzwanzigste Aufruf:
+
+```fuga clean value=7
+(defrecord Stufe (n Int))
+(instance Lerp Stufe (lerp [a b w] (Stufe :n (+ a.n b.n))))
+(defop tief [(n Int)] -> Int
+  (if (< n 1) (let [s (mix (Stufe :n 3) (Stufe :n 4) 0.5)] s.n) (tief (- n 1))))
+(tief 19)
+```
+
 Ein `for-each` zwischen zwei Aufrufen ist kein Aufruf und zählt nicht mit, auch wenn er im Körper des Operators steht. `(tief 19)` ist zwanzig Aufrufe tief, `(tief 20)` wäre einen mehr:
 
 ```fuga clean value=19
@@ -126,8 +136,7 @@ MIXING = []               # the names of the library that mix two values, and th
 
 def mixes(facts):
     """The head of each call with which the library mixes, as the use of a name."""
-    return [Use(n.items[0].text, n.line, None, 'ready', False, None, n.items[0].path)
-            for n in facts.notes.get('forms', []) if n.items[0].text in MIXING]
+    return [replace(resolve(n.items[0], (), None), line=n.line) for n in facts.notes.get('forms', []) if n.items[0].text in MIXING]
 
 
 def led_to(use, facts):
