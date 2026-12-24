@@ -1,7 +1,8 @@
 //! The names of the library (`docs/spec/73-library.md`) that compute with numbers, `Bool`, vectors and
-//! colours, and how many arguments each takes. Their types are in `check/operators.rs`, what they give in
-//! `compute/library.rs` and, over all the components of a vector, in `compute/components.rs`. What the
-//! names give over a list or an `Option` is still among the reasons to stop.
+//! colours, the curves of `83-state-operators` among them, and how many arguments each takes. Their types
+//! are in `check/operators.rs`, what they give in `compute/library.rs` and, over all the components of a
+//! vector, in `compute/components.rs`. Beside these it has the names over values of any type of
+//! [`Generic`]: an `Option` (LIB-44) with `or-else`, and the functions over lists (LIB-46 to LIB-55).
 
 use std::rc::Rc;
 
@@ -155,6 +156,12 @@ pub enum Head {
     Rgb,
     /// `rgba`
     Rgba,
+    /// `ease-in`
+    EaseIn,
+    /// `ease-out`
+    EaseOut,
+    /// `ease-in-out`
+    EaseInOut,
 }
 
 impl Head {
@@ -189,12 +196,15 @@ impl Head {
             "normalize" => Head::Normalize,
             "rgb" => Head::Rgb,
             "rgba" => Head::Rgba,
+            "ease-in" => Head::EaseIn,
+            "ease-out" => Head::EaseOut,
+            "ease-in-out" => Head::EaseInOut,
             _ => return None,
         })
     }
 
     /// Whether it takes this many arguments: `and` and `or` two or more (LIB-03), the others as
-    /// many as their rules write (LIB-11 to LIB-41, POSE-01). Another number is `E-AUFRUF-01`
+    /// many as their rules write (LIB-11 to LIB-41, POSE-01, STATE-36 to STATE-38). Another number is `E-AUFRUF-01`
     /// (DEFOP-34).
     pub(crate) fn takes(self, count: usize) -> bool {
         match self {
@@ -214,6 +224,9 @@ impl Head {
             | Head::RoundInt
             | Head::Int
             | Head::Float
+            | Head::EaseIn
+            | Head::EaseOut
+            | Head::EaseInOut
             | Head::Length
             | Head::Normalize => count == 1,
         }
@@ -231,5 +244,126 @@ impl Head {
                 | Head::Rgb
                 | Head::Rgba
         )
+    }
+}
+
+/// A name of the library that takes values of any type: its signature has a type variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Generic {
+    /// `(Some x)` and `(None)`, the cases of `(Option T)` (LIB-44).
+    Some,
+    None,
+    /// `(or-else o x)` (LIB-45).
+    OrElse,
+    /// `(first xs)` and `(last xs)` (LIB-46).
+    First,
+    Last,
+    /// `(remove-where xs p)` (LIB-47).
+    RemoveWhere,
+    /// `(update-where xs p f)` (LIB-48).
+    UpdateWhere,
+    /// `(flatten xss)` (LIB-49).
+    Flatten,
+    /// `(take xs n)` and `(take-last xs n)` (LIB-50, LIB-51).
+    Take,
+    TakeLast,
+    /// `(drop-last xs)` (LIB-52, LIB-53).
+    DropLast,
+    /// `(find xs p)` and `(find-last xs p)` (LIB-54, LIB-55).
+    Find,
+    FindLast,
+}
+
+/// The number of the case `Some` of an `Option`, and that of `None`.
+pub(crate) const SOME: usize = 0;
+pub(crate) const NONE: usize = 1;
+
+impl Generic {
+    /// What this name calls, where nothing of the program hides it.
+    pub(crate) fn of(name: &str) -> Option<Generic> {
+        Some(match name {
+            "Some" => Generic::Some,
+            "None" => Generic::None,
+            "or-else" => Generic::OrElse,
+            "first" => Generic::First,
+            "last" => Generic::Last,
+            "remove-where" => Generic::RemoveWhere,
+            "update-where" => Generic::UpdateWhere,
+            "flatten" => Generic::Flatten,
+            "take" => Generic::Take,
+            "take-last" => Generic::TakeLast,
+            "drop-last" => Generic::DropLast,
+            "find" => Generic::Find,
+            "find-last" => Generic::FindLast,
+            _ => return None,
+        })
+    }
+
+    /// The number of the case that it builds.
+    pub(crate) fn case(self) -> Option<usize> {
+        match self {
+            Generic::Some => Some(SOME),
+            Generic::None => Some(NONE),
+            _ => None,
+        }
+    }
+
+    /// How many arguments it takes.
+    pub(crate) fn takes(self) -> usize {
+        match self {
+            Generic::None => 0,
+            Generic::Some
+            | Generic::First
+            | Generic::Last
+            | Generic::Flatten
+            | Generic::DropLast => 1,
+            Generic::OrElse
+            | Generic::RemoveWhere
+            | Generic::Take
+            | Generic::TakeLast
+            | Generic::Find
+            | Generic::FindLast => 2,
+            Generic::UpdateWhere => 3,
+        }
+    }
+
+    /// Whether it gives an `Option`: a case that it builds, or an element that may not be there.
+    pub(crate) fn gives_an_option(self) -> bool {
+        matches!(
+            self,
+            Generic::Some
+                | Generic::None
+                | Generic::First
+                | Generic::Last
+                | Generic::Find
+                | Generic::FindLast
+        )
+    }
+
+    /// Whether it gives a list.
+    pub(crate) fn gives_a_list(self) -> bool {
+        !self.gives_an_option() && self != Generic::OrElse
+    }
+
+    /// Whether it goes over a collection (INCR-17): `first` and `last` take one element.
+    pub(crate) fn goes_over_a_collection(self) -> bool {
+        self.gives_a_list() || matches!(self, Generic::Find | Generic::FindLast)
+    }
+
+    /// Whether it calls a function with each element of its list.
+    pub(crate) fn has_delegate(self) -> bool {
+        matches!(
+            self,
+            Generic::RemoveWhere | Generic::UpdateWhere | Generic::Find | Generic::FindLast
+        )
+    }
+}
+
+/// The names that the values of an `Option` are held with, the cases in the order of their numbers.
+pub(crate) fn names_of_an_option() -> Names {
+    Names {
+        name: "Option".to_string(),
+        parts: vec!["Some".to_string(), "None".to_string()],
+        of_a_vector: false,
     }
 }

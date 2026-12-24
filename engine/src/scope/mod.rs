@@ -13,6 +13,7 @@
 //! - [`defop`]: the signature of a `defop`, its body and its calls (`52-defop`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`collections`]: lists, pools and the operations over collections (`64-collections`);
+//! - [`generic`]: `Some`, `None`, `or-else` and the functions over lists (`73-library`);
 //! - [`raster`]: `rel`, `vox`, `size-of`, `generate` and what reads a raster (`67-rasters`);
 //! - [`texel`]: what a raster and a pool hold (`67-rasters`, `64-collections`);
 //! - [`gpu`]: which bodies are written to compute on the GPU (`66-gpu`);
@@ -27,8 +28,10 @@
 //! - [`events`]: where a value is events (`61-ports`);
 //! - [`source`]: Controls, triggers and devices, `control` and `fired?` (`72-sources`);
 //! - [`stored`]: `Stored`, `stored` and `Save` (`65-stored`);
+//! - [`stateful`]: the operators with state of the library, such as `rising` (`83-state-operators`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
+//! - [`text`]: the functions over text, and the pattern of a `format` (`82-text`);
 //! - [`unknown`]: forms that are not written as they must be, and what nobody knows (ADR-0109, ADR-0010);
 //! - [`eager`]: which bindings a tick computes though nobody reads them (`INCR-01`, `INCR-27`).
 //!
@@ -48,6 +51,7 @@ mod eager;
 mod effect;
 mod events;
 mod function;
+mod generic;
 mod gpu;
 mod identity;
 mod interface;
@@ -66,8 +70,10 @@ mod sign;
 mod small;
 mod source;
 mod state;
+mod stateful;
 mod stored;
 mod texel;
+mod text;
 mod time;
 mod unknown;
 
@@ -82,13 +88,15 @@ use crate::effect::Goal;
 use crate::hints;
 use crate::identity::Maker;
 use crate::leaf::{self, Initial, Kind};
-use crate::library::Vector;
+use crate::library::{Generic, Vector};
 use crate::module::{self, Modules};
 use crate::op::Op;
 use crate::part;
 use crate::port::Outside;
 use crate::read::{Bracket, Item, Tree};
 use crate::reading::{Edge, Filter};
+use crate::stateful::Stateful;
+use crate::text::{Part, Text};
 use crate::time::{Moment, Timed};
 use crate::{Finding, Size};
 use definitions::{Definitions, Meaning};
@@ -265,8 +273,16 @@ pub(crate) enum Role {
         branch: Option<usize>,
         reader: Option<usize>,
     },
+    /// A call of an operator with state of the library (STATE-01), its arguments as [`Stateful::args`] gives them, and
+    /// the context it stands in, as for [`Role::Entered`].
+    Stateful {
+        of: Stateful,
+        args: Vec<usize>,
+        branch: Option<usize>,
+        reader: Option<usize>,
+    },
     /// A call of a built-in form with arguments it does not take (DEFOP-34), and what it gives all the
-    /// same. That of a `pulse-every` counts (EVERY-14).
+    /// same. That of a form with a cell of its own counts (EVERY-14, STATE-02).
     Miscalled {
         args: Vec<usize>,
         gives: Given,
@@ -308,6 +324,10 @@ pub(crate) enum Role {
     Timed(Timed),
     /// A call of a function of `75-identity` over the other children.
     Make(Maker),
+    /// A call of a function of `82-text` over the other children.
+    Text(Text),
+    /// A `format` with the parts of its pattern, over the other children (TEXT-12).
+    Format(Vec<Part>),
     /// A `defisland` on the top level.
     Island,
     /// A `defop` on the top level or a method in an instance: this one of [`Scoped::defops`]. It
@@ -429,6 +449,14 @@ pub(crate) enum Role {
     },
     /// `vec2`, `vec3`, `ivec2` or `ivec3` over these (LIB-31).
     Vector { of: Vector, parts: Vec<usize> },
+    /// A call of one of these names of the library, which take values of any type.
+    Generic { of: Generic, args: Vec<usize> },
+    /// `(is value F)`: whether the value is of the case `F`, by the number of its enum and its own (LIB-56);
+    /// none where nobody knows a case of that name.
+    Is {
+        value: usize,
+        case: Option<(usize, usize)>,
+    },
 }
 
 /// What a call gives that does not fit.
@@ -438,6 +466,8 @@ pub(crate) enum Given {
     Unit,
     /// What this operation gives whatever its arguments are (TYPE-30).
     Of(Operation),
+    /// The same for this operator with state.
+    State(Stateful),
     /// A pool of this type, which is written there. Where its options cannot be told apart, one may say that
     /// it lies on the CPU.
     Pool {
@@ -446,6 +476,9 @@ pub(crate) enum Given {
         on_the_gpu: bool,
         is_read: bool,
     },
+    /// A list or an `Option`, and nobody knows of what.
+    List,
+    Option,
     /// Nobody knows.
     Hole,
 }
@@ -488,10 +521,10 @@ impl Role {
     }
 
     /// How many cells of its own a form of the library has, which no `prev` of the text shows
-    /// (EVERY-14, FADE-30, FADE-41).
+    /// (EVERY-14, FADE-30, FADE-41, STATE-02).
     pub(crate) fn cells(&self) -> usize {
         match self {
-            Role::Pulse { .. } | Role::Miscalled { counts: true, .. } => 1,
+            Role::Pulse { .. } | Role::Stateful { .. } | Role::Miscalled { counts: true, .. } => 1,
             Role::Fade { time, resets, .. } => usize::from(time.is_some()) + usize::from(*resets),
             Role::Operation {
                 of: Operation::Retain,
@@ -503,14 +536,15 @@ impl Role {
 
     /// Whether it is a list, or goes over a collection: none of these is small (INCR-17).
     fn is_over_a_collection(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Role::List(_)
-                | Role::Empty(_)
-                | Role::Operation { .. }
-                | Role::Pool { .. }
-                | Role::ForEach { .. }
-        )
+            | Role::Empty(_)
+            | Role::Operation { .. }
+            | Role::Pool { .. }
+            | Role::ForEach { .. } => true,
+            Role::Generic { of, .. } => of.goes_over_a_collection(),
+            _ => false,
+        }
     }
 }
 
@@ -652,6 +686,8 @@ pub(crate) struct Scoped {
     /// The call sites of `random`, `new-id` and the operators of the program (RAND-02), where it
     /// calls one of the first two; or why it has none.
     pub(crate) sites: Result<HashMap<usize, String>, &'static str>,
+    /// Whether it calls `new-id`, which asks for the elements around it (ID-03).
+    pub(crate) makes_ids: bool,
     /// The size of the device `main` writes to (RASTER-16).
     pub(crate) size: Size,
     /// What each `generate` computes with, behind the names that stand for it.
@@ -668,8 +704,10 @@ pub(crate) struct Scoped {
     pub(crate) resizes: HashMap<usize, usize>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
     pub(crate) miswritten: HashSet<usize>,
-    /// The records and enums, in reading order.
+    /// The records and enums, in reading order, and behind them `Option`.
     pub(crate) types: Vec<Defined>,
+    /// Which of them `Option` is.
+    pub(crate) option: usize,
     /// Whether each of them has `=`.
     equalities: Vec<bool>,
     /// A value of its script reads, acts or has state.
@@ -1023,6 +1061,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "let" => self.binding_form(node, children, context),
             "if" => self.condition_form(node, children, context),
             "match" => self.match_form(node, children, context),
+            "is" => self.is_form(node, children, context),
             "xfade" => self.fade_form(node, context),
             "prev" => self.state_form(node, children, context),
             "readback" => self.readback_form(node, children, context),
@@ -1040,6 +1079,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.children(node, &parts, context);
                 self.out.roles[node] = Role::Vector { of, parts };
             }
+            _ if let Some(of) = Generic::of(head) => {
+                self.generic(node, of, &children[1..], context)
+            }
             "send" | "emit" | "nothing" | "when" | "output" => {
                 self.effect(node, head, children, context);
             }
@@ -1052,8 +1094,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             // They are declarations on the top level alone.
             "Stored" => self.stored_elsewhere(node, children),
             _ if source::is_source(head) => self.hole(node, part::LIBRARY),
-            _ if self.is_timed(node, head) || self.is_made(node, head) => {
+            "format" => self.format_form(node, children, context),
+            _ if self.is_timed(node, head)
+                || self.is_made(node, head)
+                || self.is_of_a_text(node, head) =>
+            {
                 self.children(node, &children[1..], context);
+            }
+            _ if let Some(of) = Stateful::of(head) => {
+                self.stateful_call(node, of, children, context);
             }
             _ if collections::is_of_collections(head) => {
                 self.operation(node, head, children, context)
@@ -1108,6 +1157,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         match self.definitions.meanings.get(name) {
             Some(&meaning) => self.meant(node, meaning, &[], context),
             None if module::is_prefixed(name) => self.apart(node, &[], context),
+            // REC-16 for the cases of the library, too.
+            None if Generic::of(name).is_some_and(|of| of.case().is_some()) => {
+                self.out.roles[node] = Role::BareBuilder;
+                self.out.order.push(node);
+            }
             // What a name means that nothing binds, the language or the part of its name says.
             None => self.given_name(node, name),
         }
@@ -1191,6 +1245,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 maybe_given: Vec::new(),
                 slower: Vec::new(),
                 sites: Ok(HashMap::new()),
+                makes_ids: false,
                 defaults: HashSet::new(),
                 size,
                 delegates: HashSet::new(),
@@ -1200,6 +1255,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 miswritten: HashSet::new(),
                 unbound: HashSet::new(),
                 types: Vec::new(),
+                option: 0,
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,
@@ -1251,6 +1307,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.state_in_delegates();
         self.start_values();
         self.edges_by_hand();
+        self.histories_of_outer_names();
+        self.stateful_in_branches();
         self.readers();
         self.sources();
         self.stored();

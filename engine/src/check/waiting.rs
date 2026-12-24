@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::Checker;
 use super::operators::Call;
 use super::raster::ByRaster;
-use super::types::{Type, Types};
+use super::types::{Name, Type, Types};
 
 /// A check that may have to wait for a type.
 #[derive(Clone)]
@@ -32,6 +32,11 @@ pub(super) enum Later<'a> {
     },
     /// A type variable stands for no function (FN-27).
     NoFunction {
+        of: Type,
+        node: usize,
+    },
+    /// What an operator keeps for a later tick is no function (STATE-06, STATE-28, STATE-29).
+    Kept {
         of: Type,
         node: usize,
     },
@@ -132,11 +137,20 @@ pub(super) enum Later<'a> {
         node: usize,
         on_the_gpu: bool,
     },
+    /// The same of what an `Option` in the pool holds, once that is known.
+    FixedSizeOfTheHeld {
+        of: Type,
+    },
     /// The function of the library in this call mixes the value (RAND-05).
     Mixed {
         of: Type,
         node: usize,
         call: usize,
+    },
+    /// The value is an argument of `str` or `format`, which gives its text (TEXT-07).
+    Shown {
+        of: Type,
+        node: usize,
     },
     /// The value is a part of the `Id` that this call makes.
     PartOfAnId {
@@ -231,13 +245,16 @@ impl Later<'_> {
             Later::Field { .. }
                 | Later::Chosen { .. }
                 | Later::NoFunction { .. }
+                | Later::Kept { .. }
                 | Later::With { .. }
                 | Later::Covered { .. }
                 | Later::Word { .. }
                 | Later::Result { .. }
                 | Later::Key { .. }
                 | Later::FixedSize { .. }
+                | Later::FixedSizeOfTheHeld { .. }
                 | Later::Mixed { .. }
+                | Later::Shown { .. }
                 | Later::PartOfAnId { .. }
                 | Later::ReadBack { .. }
                 | Later::ByRaster { .. }
@@ -272,18 +289,27 @@ impl<'a> Checker<'_, 'a> {
             }
             Later::Chosen { got: of, .. }
             | Later::NoFunction { of, .. }
+            | Later::Kept { of, .. }
             | Later::With { of, .. }
             | Later::Covered { of, .. }
             | Later::Word { of, .. }
             | Later::Result { out: of, .. }
-            | Later::Key { of, .. }
             | Later::FixedSize { of, .. }
+            | Later::FixedSizeOfTheHeld { of }
             | Later::Mixed { of, .. }
+            | Later::Shown { of, .. }
             | Later::PartOfAnId { of, .. }
             | Later::ReadBack { got: of, .. }
             | Later::ByRaster { got: of, .. }
             | Later::Texel { of, .. }
             | Later::TexelOf { got: of, .. } => root(&mut self.types, *of),
+            Later::Key { of, .. } => match self.types.name(*of) {
+                Some(Name::Option) => {
+                    let held = self.types.args(*of)[0];
+                    root(&mut self.types, held)
+                }
+                _ => root(&mut self.types, *of),
+            },
             Later::Element { collection: of, .. } | Later::Same { collection: of, .. } => {
                 self.open_kind(*of)
             }
@@ -455,6 +481,7 @@ impl<'a> Checker<'_, 'a> {
                     self.report("E-FUNKTION-03", self.line(node));
                 }
             }
+            Later::Kept { of, node } => self.kept(of, node),
             Later::Needs {
                 interface,
                 of,
@@ -488,12 +515,14 @@ impl<'a> Checker<'_, 'a> {
                 last,
             } => self.each(first, inner, element, out, node, last),
             Later::Key { of, node } => self.key(of, node),
+            Later::FixedSizeOfTheHeld { of } => self.fixed_size_of_the_held(of),
             Later::FixedSize {
                 of,
                 node,
                 on_the_gpu,
             } => self.fixed_size(of, node, on_the_gpu),
             Later::Mixed { of, node, call } => self.mixes(of, node, call),
+            Later::Shown { of, node } => self.has_a_text(of, node),
             Later::PartOfAnId { of, call } => self.part_of_an_id(of, call),
             Later::ReadBack {
                 got,

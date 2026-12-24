@@ -11,12 +11,13 @@
 //! - [`function`]: `fn`, definitions and their calls (`50-fn`, `52-defop`);
 //! - [`interface`]: what a type needs: `=`, `<`, an instance (`59-interfaces`);
 //! - [`record`] and [`matching`]: records, enums, `match` and `xfade` (`56-records`, `58-match`,
-//!   `63-transitions`);
+//!   `63-transitions`); [`generic`]: `Option`, `or-else` and the functions over lists (`73-library`);
 //! - [`collections`] and [`each`]: lists, pools, the operations over them and `for-each`
 //!   (`64-collections`, `48-for-each`);
 //! - [`outside`]: ports, effects, Controls and `Stored` (`60-islands`, `61-ports`, `62-effects`,
 //!   `65-stored`, `72-sources`); [`sources`]: the numbers in a Control;
 //! - [`time`]: times, ids and random numbers (`74-time`, `75-identity`);
+//! - [`text`]: the functions over text and `format` (`82-text`);
 //! - [`raster`]: the forms of rasters and what comes back from the GPU (`66-gpu`, `67-rasters`);
 //!   [`texels`]: what computes over texels as over values; [`places`]: which bodies compute on the GPU;
 //!   [`gpu`] and [`sizes`]: what is wrong there, and with a raster;
@@ -42,6 +43,7 @@ mod collections;
 mod each;
 mod following;
 mod function;
+mod generic;
 mod gpu;
 mod interface;
 mod matching;
@@ -56,8 +58,10 @@ mod signs;
 mod sizes;
 mod sources;
 mod state;
+mod stateful;
 mod swap;
 mod texels;
+mod text;
 mod time;
 mod types;
 mod waiting;
@@ -143,7 +147,7 @@ pub(crate) struct Typed {
     /// The expressions that compute on the GPU although no body does: what stands in a `fill` (GPU-79).
     pub(crate) filled: HashSet<usize>,
     /// Where the program has a GPU body, the type of each expression that a name reads, and of each
-    /// `prev`, if a signature can name it and it holds other values.
+    /// `prev`, if a signature can name it.
     pub(crate) outside: HashMap<usize, FromOutside>,
 }
 
@@ -618,6 +622,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Role::Vector { .. }
             | Role::Timed(_)
             | Role::Make(_)
+            | Role::Text(_)
+            | Role::Format(_)
             | Role::Pulse { .. }
             | Role::Texel { .. } => self.args(id).to_vec(),
             Role::Call { args, .. } => {
@@ -626,10 +632,11 @@ impl<'t, 'a> Checker<'t, 'a> {
                 args.sort_unstable();
                 args
             }
-            Role::Miscalled { args, .. } | Role::Apart(args) | Role::Hole { args, .. } => {
-                args.clone()
-            }
-            Role::List(items) => items.clone(),
+            Role::Generic { args, .. }
+            | Role::Miscalled { args, .. }
+            | Role::Apart(args)
+            | Role::Hole { args, .. } => args.clone(),
+            Role::List(items) | Role::Stateful { args: items, .. } => items.clone(),
             Role::Operation { args, options, .. } => {
                 let mut parts = args.clone();
                 parts.extend(options.iter().map(|&(_, value)| value));
@@ -669,7 +676,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 parts
             }
             Role::Send { value, .. } | Role::Save { value, .. } => vec![*value],
-            Role::Rel(of) | Role::SizeOf(of) => vec![*of],
+            Role::Rel(of) | Role::SizeOf(of) | Role::Is { value: of, .. } => vec![*of],
             Role::Read(read) => self.scoped.outside.reads[*read].init.into_iter().collect(),
             Role::Sides(sides) => sides.clone(),
             Role::Select(sides) => sides.to_vec(),
@@ -703,6 +710,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 otherwise,
             } => self.choice(id, [*condition, *then, *otherwise]),
             Role::Match { value, .. } => self.leave_match(id, *value),
+            Role::Is { value, case } => self.is_of_a_case(id, *value, *case),
             Role::Fade { value, .. } => self.leave_fade(id, *value),
             Role::Prev {
                 target,
@@ -747,14 +755,16 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
             Role::Miscalled { args, gives, .. } => {
                 self.miscalled(id, args);
-                self.of_a_miscalled(gives)
+                self.of_a_miscalled(gives, args)
             }
             Role::Hole {
                 of: Hole::Defop, ..
             } => self.unread(id),
             Role::Apart(parts) | Role::Hole { args: parts, .. } => self.apart(parts),
             Role::Vector { of, parts } => self.vector(id, *of, parts),
+            Role::Generic { of, args } => self.generic(id, *of, args),
             Role::List(items) => self.list_of(id, items),
+            Role::Stateful { of, args, .. } => self.stateful(id, *of, args),
             Role::Empty(of) => {
                 let element = self.declared(of);
                 self.types.list(element)
@@ -779,6 +789,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Moment(moment) => self.moment(id, *moment),
             Role::Timed(timed) => self.timed(id, *timed),
             Role::Make(maker) => self.make(id, *maker),
+            Role::Text(of) => self.text(id, *of),
+            Role::Format(parts) => self.format(id, parts),
             Role::Rel(k) => self.rel(*k),
             Role::Sides(sides) => self.size_of_sides(sides),
             Role::SizeOf(raster) => self.size_of(id, *raster),
@@ -859,6 +871,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 let element = self.declared(of);
                 self.types.list(element)
             }
+            Declared::Option(of) => {
+                let held = self.declared(of);
+                self.option(held)
+            }
             Declared::Events(of) => {
                 let element = self.declared(of);
                 self.types.made(Name::Events, &[element])
@@ -899,12 +915,20 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// What a call gives whose arguments do not fit.
-    fn of_a_miscalled(&mut self, given: &Given) -> Type {
+    fn of_a_miscalled(&mut self, given: &Given, args: &[usize]) -> Type {
         match given {
+            Given::List | Given::Option
+                if args.iter().any(|&arg| self.types.is_any(self.typ(arg))) =>
+            {
+                ANY
+            }
+            Given::List => self.types.list(ANY),
+            Given::Option => self.option(ANY),
             Given::Bool => BOOL,
             Given::Unit => UNIT,
             Given::Hole => ANY,
             Given::Of(operation) => self.of_a_wrong_call(*operation),
+            Given::State(of) => self.of_a_wrong_stateful(*of),
             Given::Pool {
                 of,
                 written,
@@ -1020,6 +1044,10 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// The line in which the expression begins that gives the value of this one ([`Checker::origin`]), and the
     /// code of its place.
     fn blamed(&mut self, node: usize, code: &'static str) -> (u32, &'static str) {
+        // That a case is of another type is a mistake of the pattern, which for an `is` stands where it does (LIB-56).
+        if code == "E-MUSTER-02" {
+            return (self.line(node), code);
+        }
         let (node, code) = self.origin(node, code);
         let chain = self.tree.nodes()[node]
             .chain()
@@ -1198,7 +1226,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.settle_cells();
         let left = self.types.left_open();
         for id in 0..self.of.len() {
-            if let Some(of) = self.of[id] {
+            // A name in a pattern is no expression: what is open there is so at its value or at a use.
+            let is_caught = matches!(self.scoped.roles[id], Role::Caught);
+            if let (false, Some(of)) = (is_caught, self.of[id]) {
                 self.still_open(id, of, &left);
             }
         }

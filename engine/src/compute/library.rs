@@ -49,6 +49,23 @@ pub(super) fn apply(head: Head, args: &[&Column]) -> Data {
             _ => unreachable!("the checker gives float an Int"),
         },
         Head::Mix | Head::Lerp => mixed(args),
+        // STATE-36 to STATE-39, each step rounded.
+        Head::EaseIn => Data::Float(floats(args[0], |x| {
+            let x = within_one(x);
+            x * x
+        })),
+        Head::EaseOut => Data::Float(floats(args[0], |x| {
+            let x = within_one(x);
+            x * (2.0 - x)
+        })),
+        Head::EaseInOut => Data::Float(floats(args[0], |x| {
+            let x = within_one(x);
+            let rest = 1.0 - x;
+            match x < 0.5 {
+                true => 2.0 * (x * x),
+                false => 1.0 - 2.0 * (rest * rest),
+            }
+        })),
         Head::Dot
         | Head::Cross
         | Head::Length
@@ -57,6 +74,12 @@ pub(super) fn apply(head: Head, args: &[&Column]) -> Data {
         | Head::Rgb
         | Head::Rgba => unreachable!("they go over all the components (`compute/components.rs`)"),
     }
+}
+
+/// `(clamp x 0.0 1.0)`, where a zero stays the one it is (LIB-16).
+fn within_one(x: f32) -> f32 {
+    let larger = if x < 0.0 { 0.0 } else { x };
+    if larger > 1.0 { 1.0 } else { larger }
 }
 
 fn logic(args: &[&Column], operation: fn(bool, bool) -> bool) -> Data {

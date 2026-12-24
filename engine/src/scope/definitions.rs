@@ -307,7 +307,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             false => Meaning::Builder(builder),
         };
         let types = self.out.types.iter().enumerate();
-        let types: HashMap<usize, usize> = types.map(|(k, of)| (of.node, k)).collect();
+        let types: HashMap<usize, usize> =
+            types.filter_map(|(k, of)| Some((of.node?, k))).collect();
         let mut of_a_second = Vec::new();
         for of in &self.definitions.all {
             let is_on_the_top = of.node == of.top;

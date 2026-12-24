@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use super::definitions::Sort;
 use super::{Context, Frame, Hole, Role, Step, Walk};
 use crate::leaf::{self, Kind};
+use crate::library::Generic;
 use crate::module;
 use crate::part;
 use crate::read::Tree;
@@ -77,6 +78,38 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.steps.push(Step::Branch(branch, value, context, None));
         }
         self.steps.push(Step::Enter(value, context));
+    }
+
+    /// `(is value F)` stands for a `match` over the value whose first branch has the pattern of the case `F`
+    /// (LIB-56).
+    pub(super) fn is_form(&mut self, node: usize, children: &[usize], context: Context) {
+        let written = match *children {
+            [_, value, case] => self.name(case).map(|name| (value, name)),
+            _ => None,
+        };
+        let Some((value, name)) = written else {
+            // What stands first is the value, but for a name that may be the case.
+            let first = children.get(1).filter(|&&first| {
+                let name = self.name(first);
+                !name.is_some_and(|name| name.starts_with(char::is_uppercase))
+            });
+            let parts: Vec<usize> = first.copied().into_iter().collect();
+            return self.broken(node, "E-FORM-03", &parts, context);
+        };
+        let case = self.case_named(name);
+        if case.is_none() {
+            self.open(part::LIBRARY);
+        }
+        self.out.roles[node] = Role::Is { value, case };
+        self.steps.push(Step::Leave(node));
+        self.steps.push(Step::Enter(value, context));
+    }
+
+    /// The enum that has a case of this name, and the number of the case.
+    fn case_named(&self, name: &str) -> Option<(usize, usize)> {
+        let of_the_library = || Some((self.out.option, Generic::of(name)?.case()?));
+        let known = self.definitions.cases.get(name).copied();
+        known.or_else(of_the_library)
     }
 
     /// `(xfade gewichte :time t :inactive :freeze (muster ausdruck) …)` (FADE-22, FADE-23).
@@ -178,8 +211,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             if Sort::of(case).is_some() || self.is_for_an_instance(node) {
                 self.definitions.in_patterns.insert(node);
             }
-            self.out.roles[node] = match self.definitions.cases.get(case) {
-                Some(&(of, case)) => Role::Pattern {
+            self.out.roles[node] = match self.case_named(case) {
+                Some((of, case)) => Role::Pattern {
                     of,
                     case,
                     parts: parts.to_vec(),
@@ -187,9 +220,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 // What stands in a case that nobody knows is a pattern all the same.
                 None => {
                     // How many parts a case of the library has, the engine does not know (MATCH-04).
-                    match (case, part::of_head(case)) {
-                        ("Some" | "None", part) => self.unstated(part),
-                        (_, part @ (part::DEVICES | part::CALENDAR)) => self.unstated(part),
+                    match part::of_head(case) {
+                        part @ (part::DEVICES | part::CALENDAR) => self.unstated(part),
                         _ => self.open(part::LIBRARY),
                     }
                     Role::Hole {

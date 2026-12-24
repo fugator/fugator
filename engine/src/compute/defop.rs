@@ -58,6 +58,9 @@ impl<'t> Walk<'t, '_, '_> {
         let variable = match of {
             Declared::Variable(variable) => variable,
             Declared::List(of) => return Declared::List(Rc::new(self.stands_for(instance, of))),
+            Declared::Option(of) => {
+                return Declared::Option(Rc::new(self.stands_for(instance, of)));
+            }
             Declared::Raster(raster, of) => {
                 return Declared::Raster(*raster, Rc::new(self.stands_for(instance, of)));
             }

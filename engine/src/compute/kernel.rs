@@ -27,6 +27,7 @@ use super::instances::{TOP, Types};
 use super::lifted::Texel;
 use super::literal::literal;
 use super::loops::{Fact, Making, OverNothing};
+use super::names::of_a_path;
 use super::outside::{Image, Shape, Type};
 use super::pooled::{Elements, State};
 use super::port::{Reader, shows_events};
@@ -36,16 +37,17 @@ use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Raster};
 use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
 use crate::leaf::{self, Kind};
-use crate::library::Head;
+use crate::library::{Generic, Head, SOME};
 use crate::op::Op;
 use crate::read::Item;
 use crate::reading::{Filter, Reading};
-use crate::scope::{Declared, Role, Target};
+use crate::scope::{Declared, Dimensions, Role, Target};
 
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a
 /// round or an element computes; a raster or a time that an element keeps; a list or a function as the
-/// value so far of a loop; two lists with gaps beside each other; what a swap asks of a second `for-each` in
-/// the body; and a reading with an edge rule or a filter that no text names. The README says all of them.
+/// value so far of a loop; a function that puts lists together or looks for an element; two lists with
+/// gaps beside each other; what a swap asks of a second `for-each` in the body; and a reading with an edge
+/// rule or a filter that no text names. The README says all of them.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// Stops at what is lifted over a raster: what it gives arises in the GPU body.
@@ -65,6 +67,8 @@ const MOST: usize = 1 << 12;
 /// Not every one of them has a step, such as a `String` in a record that no texel reads; so the steps
 /// alone hold neither its time nor its memory.
 const MOST_PARTS: usize = 1 << 18;
+/// How many elements the builder copies in the time in which it looks at one part.
+const COPIED: usize = 1 << 8;
 /// How many steps a texel makes at most, those of a loop once for each round. No one can stop a GPU
 /// that computes; one that needs too long takes the whole computer with it.
 const MOST_MADE: u64 = 1 << 22;
@@ -92,8 +96,30 @@ pub(super) struct Ready {
     pub(super) values: Vec<Scalar>,
     pub(super) rasters: Vec<Raster>,
     pub(super) readers: Vec<Reader>,
+    pub(super) missing: Vec<Missing>,
     /// How many steps a texel makes at most.
-    made: u64,
+    pub(super) made: u64,
+}
+
+/// An expression outside the delegate that is not computed yet, where the CPU makes the kernel for
+/// itself. It computes no more than some texel needs, so any value stands for this one until a texel
+/// asks for it.
+pub(super) struct Missing {
+    pub(super) task: Task,
+    /// The mark that each texel needs which needs the value, and whether every texel does.
+    mark: usize,
+    always: bool,
+}
+
+impl Ready {
+    /// Its rasters, as a kernel takes them.
+    pub(super) fn rasters_of_a_kernel(&self) -> Vec<kernel::Raster<'_>> {
+        let rasters = self.rasters.iter().map(|of| kernel::Raster {
+            sides: of.size.sides(),
+            texels: of.texels().slice(),
+        });
+        rasters.collect()
+    }
 }
 
 /// Where the code of a function stands.
@@ -223,10 +249,17 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) needs: Vec<Task>,
     /// The readers of ports that have no value.
     pub(super) readers: Vec<Reader>,
+    missing: Vec<Missing>,
     /// How many parts it has looked at ([`MOST_PARTS`]).
     parts: usize,
+    /// In how many lists without an element it stands with what it looks at ([`super::outside`]).
+    pub(super) empty: usize,
     /// Where its texels are the elements of a pool: which ones, and what of their state it reads.
     pub(super) elements: Option<Elements<'w>>,
+    /// Whether a device computes the kernel.
+    pub(super) for_a_device: bool,
+    /// Whether it computes what stands in a GPU body, where a colour keeps its `Float` (RASTER-51).
+    is_on_the_gpu: bool,
 }
 
 /// The steps of the kernel that no loop repeats, or those of a round of a loop.
@@ -277,7 +310,7 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         self.built(|mut builder| {
             let args = builder.texels_at(args, lane)?;
             let texel = builder.texel(of, &args)?;
-            builder.that_gives(texel)
+            builder.for_a_raster(texel)
         })
     }
 
@@ -304,6 +337,41 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         self.built(|mut builder| {
             let args = builder.texels_at(args, lane)?;
             builder.one_value(callee.clone(), args)
+        })
+    }
+
+    /// The kernel of what the loop at this node, which has these arguments and options, gives in this lane, or
+    /// what must be computed before.
+    pub(super) fn kernel_of_a_loop(
+        &self,
+        (instance, node): Key,
+        given: &[usize],
+        lane: usize,
+    ) -> Result<Built, &'static str> {
+        self.built(|mut builder| {
+            // The CPU computes it also where a device computes the texels.
+            builder.for_a_device = false;
+            builder.is_on_the_gpu = self.is_on_the_gpu((instance, node));
+            let mut held = BTreeMap::new();
+            for &k in given {
+                let data = &self.computed((instance, k)).data;
+                held.insert(k, builder.held_outside(data, lane, builder.type_of(k))?);
+            }
+            // Nothing stands in this body but the loop.
+            builder.bodies.push(Body {
+                code: node..node,
+                types: Rc::default(),
+                around: Around::Outside(instance, lane),
+                entered: Entered::Inside,
+                slower: None,
+                call: None,
+                state: None,
+                held,
+                called: BTreeMap::new(),
+                branches: BTreeMap::new(),
+                round: 0,
+            });
+            builder.one_given_at((0, node), false)
         })
     }
 
@@ -360,36 +428,75 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             fields: BTreeMap::new(),
             needs: Vec::new(),
             readers: Vec::new(),
+            missing: Vec::new(),
             parts: 0,
+            empty: 0,
             elements: None,
+            for_a_device: walk.turn.by.is_a_device(),
+            is_on_the_gpu: true,
         }
     }
 
     /// Counts what is looked at.
     pub(super) fn more_parts(&mut self, parts: usize) -> Result<(), &'static str> {
         self.parts = self.parts.saturating_add(parts);
-        match self.parts > MOST_PARTS {
-            true => Err(STEPS),
-            false => Ok(()),
+        let left = self.walk.to_look_at.get().checked_sub(parts);
+        self.walk.to_look_at.set(left.unwrap_or(0));
+        match left {
+            Some(_) if self.parts <= MOST_PARTS => Ok(()),
+            _ => Err(STEPS),
         }
+    }
+
+    /// Counts elements or texels that are copied, whether a kernel reads them or not. So many of them take about
+    /// as long as to look at a part.
+    pub(super) fn more_copied(&mut self, elements: usize) -> Result<(), &'static str> {
+        self.more_parts(1 + elements / COPIED)
     }
 
     /// The kernel that gives the value of this function for these values of its parameters, or what must
     /// be computed before.
     fn one_value(mut self, of: Callee, given: Vec<Held>) -> Result<Built, &'static str> {
-        let texel = self.value_of(of, given);
+        let body = self.body(of, given)?;
+        let result = self.result_of(body);
+        self.one_given_at(result, true)
+    }
+
+    /// The same for what this node gives, in a raster or not.
+    fn one_given_at(mut self, at: At, in_a_raster: bool) -> Result<Built, &'static str> {
+        let texel = self.walk_through(at).map(|()| self.given(at));
         // What it met without them says nothing.
         if !self.needs.is_empty() {
             return Ok(Built::Needs(self.needs));
         }
-        let kernel = self.that_gives(texel?)?;
-        Ok(Built::Kernel(Box::new(kernel)))
+        let kernel = match in_a_raster {
+            true => self.for_a_raster(texel?)?,
+            false => self.that_gives(texel?)?,
+        };
+        let missing = kernel.ready.missing.iter().filter(|of| of.always);
+        let missing: Vec<Task> = missing.map(|of| of.task.clone()).collect();
+        Ok(match missing.is_empty() {
+            true => Built::Kernel(Box::new(kernel)),
+            false => Built::Needs(missing),
+        })
+    }
+
+    /// The kernel that gives this value for each texel of a raster, in the format of its colours.
+    fn for_a_raster(mut self, value: Held) -> Result<OfATexel, &'static str> {
+        if !value.can_be_given() {
+            return Err(NO_KERNEL);
+        }
+        self.round = 0;
+        let value = self.in_format(&value)?;
+        self.that_gives(value)
     }
 
     /// The kernel that gives this value for each texel, part by part.
     fn that_gives(mut self, value: Held) -> Result<OfATexel, &'static str> {
+        if !value.can_be_given() {
+            return Err(NO_KERNEL);
+        }
         self.round = 0;
-        let value = self.in_format(&value)?;
         let (leaves, more) = self.leaves_that_count(&value)?.ok_or(NO_KERNEL)?;
         let leaves = self.with_the_first(leaves, more)?;
         Ok(OfATexel {
@@ -419,14 +526,15 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             steps.push(step);
         }
         let mut kernel = Kernel { steps };
-        let mut readers = self.readers;
-        if !readers.is_empty() {
-            let always = kernel.always_needed();
-            for reader in &mut readers {
-                let mark = place[reader.mark];
-                reader.always = always[mark];
-                if !reader.always {
-                    kernel.ask(mark);
+        let (mut readers, mut missing) = (self.readers, self.missing);
+        if !readers.is_empty() || !missing.is_empty() {
+            let always = kernel.always_needed(&self.outside);
+            let readers = readers.iter_mut().map(|of| (of.mark, &mut of.always));
+            let missing = missing.iter_mut().map(|of| (of.mark, &mut of.always));
+            for (mark, is_always) in readers.chain(missing) {
+                *is_always = always[place[mark]];
+                if !*is_always {
+                    kernel.ask(place[mark]);
                 }
             }
         }
@@ -435,6 +543,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             values: self.outside,
             rasters: self.rasters,
             readers,
+            missing,
             made: self.made,
         })
     }
@@ -454,14 +563,6 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             });
         }
         Ok(given)
-    }
-
-    /// What this function gives for these values of its parameters.
-    fn value_of(&mut self, of: Callee, given: Vec<Held>) -> Result<Held, &'static str> {
-        let body = self.body(of, given)?;
-        let result = self.result_of(body);
-        self.walk_through(result)?;
-        Ok(self.given(result))
     }
 
     /// An operator over these values, from the left (LIB-04).
@@ -502,8 +603,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.operator(op, &args.collect::<Vec<_>>())
             });
             let components = components.collect::<Result<_, _>>()?;
-            let held = self.record(names, components)?;
-            return self.with(held, ways);
+            let vector = self.record(names, components)?;
+            // What was computed on the way to a whole vector counts, too.
+            return self.with(vector, ways);
         }
         let args: Result<Vec<usize>, _> = args.iter().map(|arg| self.number(arg)).collect();
         let args = args?;
@@ -522,6 +624,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let b = self.push(Step::Call(Op::Multiply, vec![w, b]))?;
                 self.push(Step::Call(Op::Add, vec![a, b]))?
             }
+            (Op::Library(head @ (Head::EaseIn | Head::EaseOut | Head::EaseInOut)), &[x]) => {
+                self.curve(head, x)?
+            }
             // One step for the three of them.
             (Op::Library(Head::Clamp), _) => self.push(Step::Call(op, args))?,
             _ => {
@@ -534,6 +639,32 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 so_far
             }
         }))
+    }
+
+    /// A curve over 0 to 1 (STATE-36 to STATE-39). Every step that rounds stands in the kernel.
+    fn curve(&mut self, of: Head, x: usize) -> Result<usize, &'static str> {
+        let numbers = [0.0, 0.5, 1.0, 2.0].map(|of| self.push(Step::Literal(Scalar::Float(of))));
+        let [zero, half, one, two] = numbers;
+        let (zero, half, one, two) = (zero?, half?, one?, two?);
+        let mut call = |op, args: &[usize]| self.push(Step::Call(op, args.to_vec()));
+        let x = call(Op::Library(Head::Clamp), &[x, zero, one])?;
+        let square = call(Op::Multiply, &[x, x])?;
+        match of {
+            Head::EaseIn => Ok(square),
+            Head::EaseOut => {
+                let rest = call(Op::Subtract, &[two, x])?;
+                call(Op::Multiply, &[x, rest])
+            }
+            _ => {
+                let begins = call(Op::Less, &[x, half])?;
+                let below = call(Op::Multiply, &[two, square])?;
+                let rest = call(Op::Subtract, &[one, x])?;
+                let rest = call(Op::Multiply, &[rest, rest])?;
+                let rest = call(Op::Multiply, &[two, rest])?;
+                let above = call(Op::Subtract, &[one, rest])?;
+                self.push(Step::If(begins, below, above))
+            }
+        }
     }
 
     /// What a `texel` or a `sample` reads of this raster at this place (RASTER-42 to RASTER-49,
@@ -711,7 +842,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         let of = match of.what {
                             What::Case(of) => of,
                             What::Unknown => return Ok(None),
-                            _ => unreachable!("the checker finds cases only in enums"),
+                            // What stands for the element of a list that has none.
+                            _ => return Err(NO_KERNEL),
                         };
                         let Some(payload) = of.payload(*case) else {
                             can_fit = false;
@@ -763,6 +895,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 todo.extend(before.into_iter().rev());
             } else if let Some(held) = self.give(at)? {
                 let held = self.marked(at, held)?;
+                let held = self.in_its_format(at, held)?;
                 self.bodies[at.0].held.insert(at.1, held);
                 todo.pop();
             }
@@ -837,7 +970,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 nodes
             }
             Role::Call { args, .. } => handed_on(args),
-            Role::Case { parts, .. } => here(parts),
+            Role::Case { parts, .. } | Role::Generic { args: parts, .. } => here(parts),
             Role::Vector { parts, .. } => here(parts),
             Role::Record { values, .. } => here(&values_of(values)),
             Role::With { record, values, .. } => {
@@ -878,11 +1011,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     false => here(&lists),
                 }
             }
-            Role::SizeOf(of) | Role::Rel(of) => here(&[*of]),
+            Role::SizeOf(of) | Role::Rel(of) | Role::Is { value: of, .. } => here(&[*of]),
             Role::Sides(sides) => here(sides),
             Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
             // Also in a tick that does not read its start value: the kernel should be the same.
             Role::Read(read) => here(self.walk.scoped.outside.reads[*read].init.as_slice()),
+            Role::Stateful { args, .. } => here(args),
             Role::EveryWhen {
                 condition,
                 body: last,
@@ -951,6 +1085,19 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         self.round = round;
         self.cells.insert(at, held.clone());
         Ok(Some(held))
+    }
+
+    /// What a node gives, as the walk holds it: outside a GPU body a value on the GPU has the format of its
+    /// colours (RASTER-50).
+    fn in_its_format(&mut self, at: At, held: Held) -> Result<Held, &'static str> {
+        let of = self.walk.typed.gpu_values.get(&at.1);
+        let Some(of) = of.filter(|_| !self.is_on_the_gpu) else {
+            return Ok(held);
+        };
+        match self.stands_for(at.0, of) {
+            Declared::Raster(Dimensions::Zero, _) => self.in_format(&held),
+            _ => Ok(held),
+        }
     }
 
     /// What the node gives. None where it is a call whose body was not written out yet, or a `match`
@@ -1077,10 +1224,24 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Case { of, case, parts } => {
                 let parts = parts.iter().map(|&part| self.given((body, part)));
-                let payload: Vec<Held> = parts.collect();
-                let number = self.push(Step::Literal(number_of(*case)))?;
-                let names = &walk.scoped.types[*of].names;
-                self.case(names, number, vec![(*case, payload)])?
+                let payload = parts.collect();
+                self.case_of(*of, *case, payload)?
+            }
+            Role::Generic { of, args } => {
+                let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
+                match (of, &args[..]) {
+                    (Generic::OrElse, [option, otherwise]) => self.or_else(option, otherwise)?,
+                    _ => match of.case() {
+                        Some(case) => self.case_of(walk.scoped.option, case, args)?,
+                        // The functions over lists.
+                        None => return Err(NO_KERNEL),
+                    },
+                }
+            }
+            Role::Is { value, case } => {
+                let value = self.given((body, *value));
+                let (_, case) = case.expect("the engine stops at a case that nobody knows");
+                self.is_of(&value, case)?
             }
             Role::With { record, values, .. } => {
                 let held = self.given((body, *record));
@@ -1099,7 +1260,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         let changed = self.record(names, fields)?;
                         self.with(changed, held.step)?
                     }
-                    _ => unreachable!("the checker lets with change only records"),
+                    // What stands for the element of a list that has none.
+                    _ => return Err(NO_KERNEL),
                 }
             }
             Role::Vector { of, parts } => {
@@ -1231,6 +1393,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.every_when(at, &condition, &value)?
             }
             Role::Pulse { every, first } => self.pulse(at, *every, *first)?,
+            Role::Stateful { of, args, .. } => {
+                let args: Vec<Held> = args.iter().map(|&k| self.given((body, k))).collect();
+                self.stateful(at, *of, &args)?
+            }
             Role::Entered { branch, reader } => match self.context(body, *branch, *reader) {
                 Entered::In(context, reader) => self.entered(context, reader)?,
                 Entered::Outside(context) => {
@@ -1305,6 +1471,50 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             _ => Err(NO_KERNEL),
         }
+    }
+
+    /// This case of an enum, with its payload.
+    fn case_of(
+        &mut self,
+        of: usize,
+        case: usize,
+        payload: Vec<Held>,
+    ) -> Result<Held, &'static str> {
+        let number = self.push(Step::Literal(number_of(case)))?;
+        let names = &self.walk.scoped.types[of].names;
+        self.case(names, number, vec![(case, payload)])
+    }
+
+    /// What is in a `Some`, else the other value (LIB-45). Both are computed.
+    fn or_else(&mut self, option: &Held, otherwise: &Held) -> Result<Held, &'static str> {
+        let held = match &option.what {
+            What::Unknown => return Ok(What::Unknown.into()),
+            What::Case(of) => match of.payload(SOME) {
+                None => otherwise.clone(),
+                Some(held) if of.payloads.len() == 1 => held[0].clone(),
+                Some(held) => {
+                    let is_there = self.is_the_case(of.case, SOME)?;
+                    self.either(is_there, &held[0], otherwise)?
+                }
+            },
+            _ => return Err(NO_KERNEL),
+        };
+        self.with(held, option.step.into_iter().chain(otherwise.step))
+    }
+
+    /// Whether a value is of this case (LIB-56).
+    fn is_of(&mut self, value: &Held, case: usize) -> Result<Held, &'static str> {
+        let of = match &value.what {
+            What::Unknown => return Ok(What::Unknown.into()),
+            What::Case(of) => of,
+            _ => return Err(NO_KERNEL),
+        };
+        let is_one = match of.payload(case) {
+            None => self.push(Step::Literal(Scalar::Bool(false)))?,
+            Some(_) if of.payloads.len() == 1 => self.push(Step::Literal(Scalar::Bool(true)))?,
+            Some(_) => self.is_the_case(of.case, case)?,
+        };
+        self.with(Held::of_step(is_one), value.step)
     }
 
     /// One of two values by a condition, both computed (RASTER-36).
@@ -1472,6 +1682,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let variable = match of {
             Declared::Variable(variable) => variable,
             Declared::List(of) => return Declared::List(Rc::new(self.stands_for(body, of))),
+            Declared::Option(of) => return Declared::Option(Rc::new(self.stands_for(body, of))),
             Declared::Raster(raster, of) => {
                 return Declared::Raster(*raster, Rc::new(self.stands_for(body, of)));
             }
@@ -1565,14 +1776,14 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             None => {
                 let mut active = vec![false; self.walk.frames[&instance].lanes()];
                 active[lane] = true;
-                self.needs.push(Task {
+                let task = Task {
                     at: (instance, expression),
                     active: active.into(),
-                });
-                What::Unknown.into()
+                };
+                self.not_there(task, self.type_at(self.type_of(expression), path))?
             }
             Some(column) => {
-                let field = column.data.behind(fields_of(path));
+                let field = of_a_path(&column.data, path);
                 let of = self.type_at(self.type_of(expression), path);
                 self.held_outside(&field, lane, of)?
             }
@@ -1581,6 +1792,26 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         self.names
             .insert((instance, expression, lane, path), held.clone());
         Ok(held)
+    }
+
+    /// What stands for a value of this type from outside that is not computed yet: for a device, that needs
+    /// all of them before, [`What::Unknown`].
+    pub(super) fn not_there(&mut self, task: Task, of: Type<'t>) -> Result<Held, &'static str> {
+        let role = &self.walk.scoped.roles[task.at.1];
+        // A function comes about without anything being computed.
+        if self.for_a_device || matches!(role, Role::Fn { .. }) {
+            self.needs.push(task);
+            return Ok(What::Unknown.into());
+        }
+        let any = self.any_outside(of)?.ok_or(NO_KERNEL)?;
+        let held = self.held_outside(&any, 0, of)?;
+        let mark = self.mark()?;
+        self.missing.push(Missing {
+            task,
+            mark,
+            always: false,
+        });
+        self.with_its_mark(&held, mark)
     }
 
     /// What one more step gives.

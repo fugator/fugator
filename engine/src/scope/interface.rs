@@ -741,7 +741,8 @@ impl Scoped {
                 true
             }
             (_, Declared::Named(of)) => interface.derived.contains_key(of),
-            (Common::Eq, Declared::List(of)) => self.has(common, of),
+            // An `Option` is an enum that holds it (LIB-44).
+            (Common::Eq, Declared::List(of) | Declared::Option(of)) => self.has(common, of),
             (Common::Eq, Declared::Id) => true,
             (
                 Common::Eq | Common::Hash,
@@ -777,6 +778,7 @@ impl Scoped {
     pub(crate) fn written(&self, of: &Declared) -> String {
         match of {
             Declared::List(of) => format!("(List {})", self.written(of)),
+            Declared::Option(of) => format!("(Option {})", self.written(of)),
             Declared::Events(of) => format!("(Events {})", self.written(of)),
             Declared::Raster(raster, of) => format!("({} {})", raster.name(), self.written(of)),
             Declared::Vector(of) => of.name().to_string(),
@@ -797,9 +799,10 @@ impl Declared {
     pub(crate) fn holds(&self, variable: usize) -> bool {
         match self {
             Declared::Variable(v) => *v == variable,
-            Declared::List(of) | Declared::Events(of) | Declared::Raster(_, of) => {
-                of.holds(variable)
-            }
+            Declared::List(of)
+            | Declared::Option(of)
+            | Declared::Events(of)
+            | Declared::Raster(_, of) => of.holds(variable),
             Declared::Function(parts) => {
                 let mut parts = parts.0.iter().chain([&parts.1]);
                 parts.any(|part| part.holds(variable))
@@ -808,10 +811,10 @@ impl Declared {
         }
     }
 
-    /// What lies in a list of lists in the end; of another type, itself.
+    /// What lies in a list or an `Option` of others in the end; of another type, itself.
     pub(crate) fn innermost(&self) -> &Declared {
         let mut at = self;
-        while let Declared::List(of) = at {
+        while let Declared::List(of) | Declared::Option(of) = at {
             at = of;
         }
         at
@@ -822,6 +825,7 @@ impl Declared {
         match self {
             Declared::Variable(v) if *v == variable => of.clone(),
             Declared::List(element) => Declared::List(Rc::new(element.with(variable, of))),
+            Declared::Option(value) => Declared::Option(Rc::new(value.with(variable, of))),
             Declared::Events(element) => Declared::Events(Rc::new(element.with(variable, of))),
             Declared::Raster(raster, texel) => {
                 Declared::Raster(*raster, Rc::new(texel.with(variable, of)))

@@ -41,6 +41,8 @@ pub(super) enum Name {
     Function,
     List,
     Pool,
+    /// What is in a `Some` (LIB-44).
+    Option,
     /// The events of a port (PORT-05).
     Events,
     /// An element of what `retain` gives (FADE-42): the type of its value.
@@ -464,6 +466,15 @@ impl Types {
         }
     }
 
+    /// What an `Option` holds in the end, of another type itself.
+    pub(super) fn behind_options(&self, t: Type) -> Type {
+        let mut at = t;
+        while self.name(at) == Some(Name::Option) {
+            at = self.args(at)[0];
+        }
+        at
+    }
+
     /// Whether it is a hole.
     pub(super) fn is_any(&self, t: Type) -> bool {
         self.now(t) == ANY
@@ -695,6 +706,7 @@ impl Types {
             Name::Defined(of) => Declared::Named(of),
             Name::Rigid(of) => Declared::Variable(of),
             Name::List => Declared::List(Rc::new(part(0)?)),
+            Name::Option => Declared::Option(Rc::new(part(0)?)),
             Name::Raster(of) => Declared::Raster(of, Rc::new(part(0)?)),
             Name::Function => {
                 let last = self.args(t).len() - 1;

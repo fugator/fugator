@@ -97,6 +97,13 @@ impl Checker<'_, '_> {
             let values = vec![whole[0].0, whole[1].0];
             return self.call_of_a_method(id, self.scoped.common(Common::Lerp), whole, values);
         }
+        if let Op::Library(Head::EaseIn | Head::EaseOut | Head::EaseInOut) = op {
+            if !op.takes(whole.len()) {
+                self.miscalled(id, nodes);
+                return FLOAT;
+            }
+            return self.per_texel_of(FLOAT, FLOAT, &whole, id);
+        }
         let args = self.seen_as_texels(&whole);
         let of = if !op.takes(args.len()) {
             self.miscalled(id, nodes);
@@ -250,14 +257,15 @@ impl Checker<'_, '_> {
 
     /// Whether a number, a vector or a time is of this type.
     fn is_computed_with(&self, of: Type) -> bool {
-        self.types.is_number(of) || self.is_of_the_library(of)
+        self.types.is_number(of)
+            || self.is_of_the_library(of) && self.types.name(of) != Some(Name::Option)
     }
 
     /// Whether the library gives the type.
     fn is_of_the_library(&self, of: Type) -> bool {
         matches!(
             self.types.name(of),
-            Some(Name::Vector(_) | Name::ShowTime | Name::Duration)
+            Some(Name::Vector(_) | Name::ShowTime | Name::Duration | Name::Option)
         )
     }
 
@@ -426,7 +434,7 @@ impl Checker<'_, '_> {
         let (of, node) = call.args[0];
         match self.types.name(of) {
             Some(Name::Vector(_) | Name::Duration) => self.types.now(of),
-            Some(Name::ShowTime) => {
+            Some(Name::ShowTime | Name::Option) => {
                 self.mismatched((of, node));
                 ANY
             }

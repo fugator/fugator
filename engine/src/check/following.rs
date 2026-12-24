@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use super::Checker;
 use crate::collection::Operation;
+use crate::library::Generic;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Given, Kinds, Role, Scoped};
@@ -38,7 +39,7 @@ const THROUGH: [&str; 10] = [
 
 /// The forms that a program can write wrong: what one of those gives is no `Seq`. What a form gives that nobody
 /// knows, nobody says.
-const FORMS: [&str; 38] = [
+const FORMS: [&str; 41] = [
     "control",
     "defenum",
     "definterface",
@@ -54,6 +55,7 @@ const FORMS: [&str; 38] = [
     "fired?",
     "fn",
     "for-each",
+    "format",
     "if",
     "instance",
     "is",
@@ -69,10 +71,12 @@ const FORMS: [&str; 38] = [
     "readback",
     "reset-when",
     "retain",
+    "sample",
     "Save",
     "send",
     "sequence",
     "stored",
+    "texel",
     "use",
     "when",
     "with",
@@ -470,7 +474,17 @@ impl<'c, 'a> Following<'c, 'a> {
                 self.has_a_fault |= head == Some("every") && of.may_carry();
                 of
             }
-            (Role::Prev { delay: None, .. }, _) => Shape::of(Is::NONE), // COLL-08
+            (Role::Prev { delay: None, .. }, _) | (Role::Apart(_), Some("prev")) => {
+                Shape::of(Is::NONE) // COLL-08
+            }
+            // What is in the payload is stored there; the other value goes on.
+            (
+                Role::Generic {
+                    of: Generic::OrElse,
+                    ..
+                },
+                _,
+            ) => Shape::one_of([&Shape::of(Is::NONE), &given[1]]),
             (Role::Operation { of, .. }, _) => self.operation(*of, given, (node, way)),
             (
                 Role::Miscalled {

@@ -31,16 +31,18 @@ impl Scoped {
         self.let_by(node).filter(|_| leaf::kind(text) == Kind::Name)
     }
 
-    /// The value that a `match` takes apart, where the leaf is a name alone that its pattern binds.
+    /// The value of the `match` whose pattern binds the name at this leaf.
     pub(crate) fn matched_by(&self, tree: &Tree<'_>, node: usize) -> Option<usize> {
         let Role::Name(used) = self.roles[node] else {
             return None;
         };
-        let binding = &self.bindings[self.uses[used].binding];
-        let is_of_a_match = matches!(self.roles[binding.form], Role::Branch { .. })
-            && tree.parent(binding.form).and_then(|form| tree.head(form)) == Some("match");
-        let is_alone = tree.leaf(node).map(leaf::kind) == Some(Kind::Name);
-        (is_of_a_match && is_alone).then_some(binding.reads)
+        let is_a_name = leaf::kind(tree.leaf(node)?) == Kind::Name;
+        match self.roles[self.bindings[self.uses[used].binding].form] {
+            Role::Branch {
+                value, fade: None, ..
+            } if is_a_name => Some(value),
+            _ => None,
+        }
     }
 
     /// The expression that a `let` binds to the name at this leaf, or to that before the first point of the

@@ -130,7 +130,7 @@ impl ElementKey {
     }
 }
 
-/// An element of a `for-each` that has state.
+/// An element of a `for-each` that has state, or in which a `new-id` can stand.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Element {
     /// The lane of the instance around the `for-each` whose element it is.
@@ -172,8 +172,8 @@ impl Fading {
     }
 }
 
-/// What a `retain` keeps of the elements that it gave (FADE-43, FADE-44): their values in each lane,
-/// and beside each its entry. The lanes that are active are those that have any.
+/// What a `retain` keeps of the elements that it gave (FADE-43, FADE-44), and an `added` or a `removed` of those of
+/// its list (STATE-14): their values in each lane, and beside each its entry. The lanes that are active are those that have any.
 #[derive(Clone, Debug)]
 pub(super) struct Retained {
     pub(super) values: Column,
@@ -201,7 +201,8 @@ pub(crate) struct Cells {
     pub(super) lifted: BTreeSet<Way>,
     /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
-    /// The cells of names and of `prev`, and the value each `every-when` holds (EVERY-03).
+    /// The cells of names, of `prev` and of the operators with state (STATE-02), and the value each `every-when`
+    /// holds (EVERY-03).
     pub(super) values: BTreeMap<Key, Column>,
     /// What each `readback` holds beside the cell of what it reads (GPU-53).
     pub(super) readbacks: BTreeMap<Key, Held>,
@@ -213,7 +214,7 @@ pub(crate) struct Cells {
     pub(super) branches: BTreeMap<Key, Vec<Branch>>,
     /// For each `xfade` with a `:time` the cases that have a weight, in the order of the enum.
     pub(super) fades: BTreeMap<Key, Vec<Fading>>,
-    /// What each `retain` keeps.
+    /// What each `retain`, `added` and `removed` keeps.
     pub(super) retained: BTreeMap<Key, Retained>,
     /// For a context and an `every-when` in it, how often the context was entered up to the last
     /// run of the body (ENTER-08); at the place of the context, so a reset around it takes it

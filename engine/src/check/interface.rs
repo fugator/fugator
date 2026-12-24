@@ -5,7 +5,7 @@ use super::types::{ANY, FLOAT, ID, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Met};
 use crate::part::{FAULT, INTERFACES, LIBRARY};
-use crate::scope::{Common, Declared, Dimensions, Parts, Role};
+use crate::scope::{Common, Declared, Dimensions, Role};
 use std::rc::Rc;
 
 impl Checker<'_, '_> {
@@ -75,9 +75,9 @@ impl Checker<'_, '_> {
         is_one
     }
 
-    /// Whether it is a list, also one of lists, whose elements have such a type.
+    /// Whether it is a list or an `Option`, also one of others, that holds values of such a type.
     fn is_a_list_of_such(&self, mut of: Type) -> bool {
-        while self.types.name(of) == Some(Name::List) {
+        while let Some(Name::List | Name::Option) = self.types.name(of) {
             of = self.types.args(of)[0];
         }
         matches!(self.types.name(of), Some(Name::Defined(of))
@@ -100,8 +100,8 @@ impl Checker<'_, '_> {
         }
         let written = self.types.written(of);
         match (name, written) {
-            // DATA-38.
-            (Some(Name::List), written) if interface == Common::Eq => {
+            // DATA-38, and of an enum that holds one value (LIB-44).
+            (Some(Name::List | Name::Option), written) if interface == Common::Eq => {
                 let named =
                     written.map_or(interface.name().to_string(), |of| self.scoped.written(&of));
                 self.scoped.is_maybe_given(interface.name(), &named)
@@ -128,9 +128,7 @@ impl Checker<'_, '_> {
     fn is_computed(&mut self, interface: Common, of: Type) -> bool {
         let is_defined = matches!(self.types.name(of), Some(Name::Defined(_)));
         match interface {
-            Common::Eq => !self.holds(of, true, |checker, of| {
-                checker.types.name(of) == Some(Name::List)
-            }),
+            Common::Eq => !self.carries(of, |types, of| types.name(of) == Some(Name::List)),
             Common::Ord => !is_defined && self.types.now(of) != STRING,
             Common::Hash => self.parts_of(of).is_none_or(|parts| parts.is_empty()),
             Common::Lerp => {
@@ -241,13 +239,20 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Any other type at `:key` is `E-TYP-02` (EACH-22).
+    /// Any other type at `:key` is `E-TYP-02` (EACH-22). An `Option` is a key where what it holds is one
+    /// (EACH-24); of one in another the model does not wait until that is known, and says it is none.
     pub(super) fn key(&mut self, of: Type, node: usize) {
-        if !self.is_a_key(of) {
+        let held = self.types.behind_options(of);
+        if self.types.is_open(held) {
+            self.unstated.get_or_insert(FAULT);
+        } else if !self.is_a_key(held) {
             let (line, _) = self.blamed(node, MISFIT);
             self.report("E-TYP-02", line);
-            self.give_up(&[of]);
+        } else {
+            return;
         }
+        // Also after what only the model finds: a later round would not come here again.
+        self.give_up(&[of]);
     }
 
     /// `(mix a b w)`, `(lerp a b w)`: two values of one type that has `Lerp`, and a `Float` (LIB-29), or
@@ -293,8 +298,8 @@ impl Checker<'_, '_> {
         Some(held)
     }
 
+    /// Whether it is an enum of the program.
     pub(super) fn is_an_enum(&self, of: Type) -> bool {
-        matches!(self.types.name(of), Some(Name::Defined(of))
-            if matches!(self.scoped.types[of].parts, Parts::Enum(_)))
+        matches!(self.types.name(of), Some(Name::Defined(of)) if self.scoped.types[of].is_an_enum())
     }
 }

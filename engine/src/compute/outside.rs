@@ -12,6 +12,7 @@
 //! from then on (PREV-06). These are two expressions, so such a delegate has two kernels.
 
 use std::rc::Rc;
+use std::slice;
 
 use super::held::{Held, What, number_of};
 use super::kernel::{Builder, NO_KERNEL, STEPS};
@@ -21,13 +22,28 @@ use crate::column::{Data, Extent, Lists, Names, Raster};
 use crate::identity::Id;
 use crate::kernel::{Read, Scalar, Step};
 use crate::leaf::{self, Kind};
-use crate::library::Vector;
+use crate::library::{NONE, SOME, Vector};
 use crate::read::Item;
 use crate::reading::Edge;
 use crate::scope::{Declared, Dimensions, Parts, Role};
 
 /// How deep the types lie in one another whose values stand for a case that is not there.
 const DEEPEST: usize = 8;
+
+/// How deep lists without an element lie in one another whose elements have a shape: a type can hold itself in a
+/// list (TYPE-11), and then each such shape holds the next one.
+const MOST_EMPTY: usize = 2;
+
+/// How deep values may lie in one another in one that a kernel takes from outside: on the way to its rasters each
+/// takes some calls. A value of the walk can lie deeper ([`super::DEEPEST_VALUE`]).
+const DEEPEST_OUTSIDE: usize = 64;
+
+fn is_not_too_deep(data: &Data) -> Result<(), &'static str> {
+    match data.depth() > DEEPEST_OUTSIDE {
+        true => Err(STEPS),
+        false => Ok(()),
+    }
+}
 
 /// What is known of the type of a value from outside.
 #[derive(Clone, Copy)]
@@ -74,6 +90,8 @@ pub(super) enum Shape {
     },
     /// Rasters: which of these it is.
     Raster(usize, Rc<[Held]>),
+    /// One that stands for what is not there yet: whatever is read of it takes this mark.
+    Late(usize, Rc<Shape>),
     /// What no kernel reads, such as a text.
     Unread,
 }
@@ -86,6 +104,7 @@ impl Shape {
                 Some(*raster)
             }
             Shape::Record(_, fields) => fields.iter().find_map(Shape::first),
+            Shape::Late(_, of) => of.first(),
             Shape::List { .. } | Shape::Raster(..) | Shape::Unread => {
                 unreachable!("no texel has such a part")
             }
@@ -136,6 +155,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         of: Type<'t>,
     ) -> Result<Held, &'static str> {
         self.more_parts(1)?;
+        is_not_too_deep(data)?;
         if let Some((what, value)) = self.scalar(data, lane) {
             let step = self.outside(value)?.step;
             return Ok(Held { what, step });
@@ -230,6 +250,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         of: Type<'t>,
     ) -> Result<Held, &'static str> {
         let (begin, length) = lists.spans[lane];
+        self.more_copied(length)?;
         let elements: Vec<usize> = (begin..begin + length).collect();
         let shape = self.shape_of_elements(lists.of.pick(&elements), of.of_the_elements())?;
         let length = i32::try_from(length).map_err(|_| STEPS)?;
@@ -250,6 +271,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// The shape of these elements of a list, one in each lane, which are of this type.
     fn shape_of_elements(&mut self, of: Data, element: Type<'t>) -> Result<Shape, &'static str> {
+        let is_empty = of.len() == 0;
+        if is_empty && self.empty == MOST_EMPTY {
+            return Ok(Shape::Unread);
+        }
         let any = match (of.len(), element) {
             // A raster has a texel, though no round reads it.
             (0, Type::Of(of)) => self.anything(of, 0)?,
@@ -257,15 +282,24 @@ impl<'t> Builder<'_, 't, '_, '_> {
             (0, _) => None,
             _ => Some(of),
         };
-        self.shape_of(&any.unwrap_or_else(|| Data::Int(vec![0])), element)
+        let Some(any) = any else {
+            return Ok(Shape::Unread);
+        };
+        self.empty += usize::from(is_empty);
+        let shape = self.shape_of(&any, element);
+        self.empty -= usize::from(is_empty);
+        shape
     }
 
     /// The shape of this column, one value for each lane, which are of this type.
     pub(super) fn shape_of(&mut self, data: &Data, of: Type<'t>) -> Result<Shape, &'static str> {
-        self.more_parts(1)?;
+        self.more_copied(data.len())?;
+        is_not_too_deep(data)?;
         Ok(match data {
             Data::Int(_) | Data::Float(_) | Data::Bool(_) => Shape::Value(self.row(data.clone())?),
             Data::Keyword(_) => {
+                // Each is looked up.
+                self.more_parts(data.len())?;
                 let words = (0..data.len()).map(|lane| match self.scalar(data, lane) {
                     Some((_, Scalar::Int(word))) => word,
                     _ => unreachable!("the number of a keyword is an Int"),
@@ -365,6 +399,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     .names_of_cases()
                     .zip(texels.cases())
                     .ok_or(NO_KERNEL)?;
+                self.more_copied(cases.len())?;
                 let numbers = numbers_of(cases);
                 let numbers = self.raster(Raster::new(raster.size, Rc::new(numbers)));
                 every_case(names, numbers)
@@ -443,8 +478,22 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let number = read(self, *numbers)?;
                 self.chosen(number, of)
             }
+            Shape::Late(mark, of) => {
+                let held = self.read_by(of, read)?;
+                self.with_its_mark(&held, *mark)
+            }
             Shape::Unread => Ok(What::Other.into()),
         }
+    }
+
+    /// The same image, where whatever is read of it takes this mark, and its number.
+    pub(super) fn late_image(&mut self, image: usize, mark: usize) -> usize {
+        let Image { raster, shape } = &self.images[image];
+        self.images.push(Image {
+            raster: raster.clone(),
+            shape: Rc::new(Shape::Late(mark, Rc::clone(shape))),
+        });
+        self.images.len() - 1
     }
 }
 
@@ -499,15 +548,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 types.position(|of| Rc::ptr_eq(&of.names, names))
             }),
         };
-        let cases = match known.map(|of| &types[of].parts) {
-            Some(Parts::Enum(cases)) => &cases[..],
-            _ => &[],
+        let cases: Vec<&[Declared]> = match (of, known.map(|of| &types[of].parts)) {
+            (Type::Of(Declared::Option(held)), _) => vec![slice::from_ref(held), &[]],
+            (_, Some(Parts::Enum(cases))) => cases.iter().map(Vec::as_slice).collect(),
+            _ => Vec::new(),
         };
         let last = there.iter().max().map_or(0, |&last| last + 1);
         let every_lane = vec![0; data.len()];
         let mut payloads = Vec::new();
         for number in 0..last.max(cases.len()) {
-            let types = cases.get(number).map_or(&[][..], |types| types);
+            let types = cases.get(number).copied().unwrap_or(&[]);
             if there.contains(&number) {
                 payloads.push((number, data.payload(number).1.to_vec(), types));
                 continue;
@@ -558,6 +608,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 }),
                 None => return Ok(None),
             },
+            Declared::Option(held) => {
+                let names = &self.walk.scoped.types[self.walk.scoped.option].names;
+                match self.anything(held, depth + 1)? {
+                    Some(held) => Data::case(names, SOME, vec![held], 1),
+                    None => Data::case(names, NONE, Vec::new(), 1),
+                }
+            }
             &Declared::Named(of) => {
                 let of = &self.walk.scoped.types[of];
                 let parts = match &of.parts {
@@ -593,6 +650,29 @@ impl<'t> Builder<'_, 't, '_, '_> {
             | Declared::Variable(_)
             | Declared::Untyped => return Ok(None),
         }))
+    }
+
+    /// Any value of this type, as a column of one lane, also a raster. None where nobody knows the type, and
+    /// where there is none for it.
+    pub(super) fn any_outside(&mut self, of: Type<'t>) -> Result<Option<Data>, &'static str> {
+        Ok(match of {
+            Type::Unknown => None,
+            Type::Of(Declared::Raster(raster, of)) => {
+                let texel = self.anything(of, 0)?;
+                let directions = match raster {
+                    Dimensions::Three => 3,
+                    _ => 2,
+                };
+                let size = Extent::of(&vec![1; directions]);
+                texel.map(|texel| Data::Raster(vec![Raster::new(size, Rc::new(texel))]))
+            }
+            Type::Of(of) => self.anything(of, 0)?,
+            Type::Vector(of) => Some(any_vector(of)),
+            Type::Vectors(of) => Some(Data::List(Lists {
+                spans: vec![(0, 0)],
+                of: Rc::new(any_vector(of)),
+            })),
+        })
     }
 
     fn all_of_anything(

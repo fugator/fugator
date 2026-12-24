@@ -75,19 +75,22 @@ fn a_swap_to_the_same_program_changes_nothing() {
     }
 }
 
-/// SWAP-01, SWAP-12, SWAP-14: a swap that loses a cell and is not confirmed changes nothing; one
-/// that is confirmed goes on with the new version, here one without state.
+/// SWAP-01, SWAP-12, SWAP-14: a swap that loses a cell, also with an island, and is not confirmed changes
+/// nothing; one that is confirmed goes on with the new version, here one without state.
 #[test]
 fn a_loss_needs_a_word_that_confirms_it() {
-    let text = "(let [n (+ (prev n 0) 1)] n)";
+    let island =
+        "(defisland a :tick 60 :out [(n Int :init 0)] (let [c (+ (prev c 0) 1)] (send c -> n)))";
     let other = "(let [m 7] (* m 6))";
-    let (plain, after) = (ticks(text), ticks(other));
-    for k in [1, 4, 8] {
-        let refused = ticks(&format!("{text}\n;; === swap {k}\n{other}"));
-        assert_eq!(refused, plain, "{k}");
-        let confirmed = ticks(&format!("{text}\n;; === swap {k} confirm\n{other}"));
-        assert_eq!(confirmed[..k], plain[..k], "{k}");
-        assert_eq!(confirmed[k..], after[k..], "{k}");
+    for text in ["(let [n (+ (prev n 0) 1)] n)", &format!("{island}\n5")] {
+        let (plain, after) = (ticks(text), ticks(other));
+        for k in [1, 4, 8] {
+            let refused = ticks(&format!("{text}\n;; === swap {k}\n{other}"));
+            assert_eq!(refused, plain, "{k}");
+            let confirmed = ticks(&format!("{text}\n;; === swap {k} confirm\n{other}"));
+            assert_eq!(confirmed[..k], plain[..k], "{k}");
+            assert_eq!(confirmed[k..], after[k..], "{k}");
+        }
     }
 }
 

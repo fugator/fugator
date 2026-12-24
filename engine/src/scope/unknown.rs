@@ -10,9 +10,12 @@
 
 use super::{Context, Hole, Role, Step, Walk, rates};
 use crate::effect::SIGNATURES;
+use crate::library::{Generic, Head};
 use crate::module;
 use crate::part;
 use crate::read::Tree;
+use crate::stateful::Stateful;
+use crate::text::Text;
 
 impl Walk<'_, '_> {
     /// A form that is not written as its chapter says: a finding in its line (FIND-07), and these parts of it
@@ -78,10 +81,18 @@ impl Walk<'_, '_> {
     /// the head of this call.
     pub(super) fn unknown_name(&mut self, node: usize, name: &str) {
         let part = part::of_head(name);
-        if part != part::UNKNOWN {
+        // What a function that the engine calls is as a value, no rule says, as of one it does not know.
+        let is_called = name == "is" || Head::of(name).is_some() || Generic::of(name).is_some();
+        if part != part::UNKNOWN && !is_called {
             return self.is_lacking(node, part);
         }
         match self.leaf(node) {
+            // What a function of the library is as a value, no rule says.
+            Some(_)
+                if Text::of(name).is_some() || name == "format" || Stateful::of(name).is_some() =>
+            {
+                self.hole(node, part::LIBRARY);
+            }
             Some(_) => self.hole(node, part),
             None => self.nobody_knows(node, part),
         }
@@ -111,6 +122,9 @@ impl Walk<'_, '_> {
                 self.hole(node, part::LIBRARY);
             }
             "Save" => self.nobody_knows(node, SIGNATURES),
+            // What the declaration of a case means, no rule says (REC-15). The model stops there at a case of the
+            // program, and passes over one of the library.
+            "Some" | "None" => self.is_lacking(node, part::FAULT),
             _ => match part::of_declaration(head) {
                 Some(part) => self.is_lacking(node, part),
                 None => self.unknown_name(node, head),

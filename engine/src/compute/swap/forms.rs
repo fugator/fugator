@@ -19,8 +19,10 @@ use super::structure::{self, Origins, Sure};
 use super::{NEW, OLD, Side};
 use crate::part::FAULT;
 use crate::scope::{Role, Target};
+use crate::stateful::Stateful;
 
-/// The forms whose state a spot may fail to tell apart (SWAP-20).
+/// The forms whose state a spot may fail to tell apart (SWAP-20), beside the operators with state of the
+/// library.
 const HOLDING: [&str; 9] = [
     "let",
     "if",
@@ -86,6 +88,8 @@ pub(super) struct Version<'v> {
     pub(super) origins: Origins<'v>,
     /// Of each node, whether a literal there is of structure; only where it matters.
     pub(super) sure: OnceCell<Vec<Sure>>,
+    /// An `is` is the `match` that it stands for (LIB-56).
+    pub(super) is_as_a_match: bool,
 }
 
 impl<'v> Version<'v> {
@@ -115,6 +119,7 @@ impl<'v> Version<'v> {
     fn head(&self, node: usize) -> Option<&'v str> {
         match &self.side.scoped.roles[node] {
             Role::Pulse { .. } => Some("pulse-every"),
+            Role::Is { .. } if self.is_as_a_match => Some("match"),
             _ if self.side.is_an_every(node) => Some("every-when"),
             _ => self.side.tree.head(node),
         }
@@ -139,7 +144,8 @@ impl<'v> Version<'v> {
 
     /// The form at this place whose state a spot may fail to tell.
     fn holds(&self, node: usize) -> bool {
-        self.head(node).is_some_and(|head| HOLDING.contains(&head))
+        let holds = |head| HOLDING.contains(&head) || Stateful::of(head).is_some();
+        self.head(node).is_some_and(holds)
     }
 
     /// Whether the call, the bare name of an operator or the `for-each` at this node can have state, and

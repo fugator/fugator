@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use super::cells::Key;
+use super::cells::{Element, Key};
 use super::collections::EXPRESSION;
 use super::function::Applied;
 use super::literal::literal;
@@ -89,6 +89,8 @@ pub(super) struct Frame {
     /// The call of an operator that computes it; none for the top level, a `fn` and the elements of
     /// a `for-each`.
     call: Option<Key>,
+    /// For the elements of a `for-each` without state which one each lane is, where a `new-id` asks for it.
+    pub(super) elements: Vec<Element>,
 }
 
 impl Frame {
@@ -108,6 +110,7 @@ impl Frame {
             reader: None,
             slower: None,
             call: None,
+            elements: Vec::new(),
         }
     }
 
@@ -573,6 +576,7 @@ impl<'t> Walk<'t, '_, '_> {
             reader: of.reader,
             slower: of.slower,
             call: matches!(scoped.roles[base], Role::Defop(_)).then_some(at),
+            elements: Vec::new(),
         };
         self.frames.insert(callee, frame);
         Ok(callee)
