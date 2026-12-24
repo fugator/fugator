@@ -344,6 +344,15 @@ L L L L  (mix (S :n 1.0) (S :n 2.0) (float n))
 L L L L  (xfade (if (< n 2) (A) (B)) :time 0.04 ((A) (S :n 1.0)) ((B) (S :n 2.0)))
 ```
 
+Ein `smooth` rechnet in jedem Tick, auch im ersten, in dem es noch nichts mischt ([[STATE-25]]):
+
+```pycon
+>>> report('''(defrecord S (n Float))
+... (instance Lerp S (lerp [a b w] (S :n (+ a.n (* w (sum [b.n]))))))
+... (let [s (smooth (S :n 1.0) 0.05)] s.n)''')
+L L L L  (smooth (S :n 1.0) 0.05)
+```
+
 Ist die Instanz klein, steht auch der `mix` nicht da:
 
 ```pycon

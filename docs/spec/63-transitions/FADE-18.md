@@ -83,7 +83,7 @@ MIX[0] = lerp
 MIXING.append('lerp')
 
 
-MIXED = [lambda node, values, run, compute: compute()]     # what a mix as a whole computes with (the report of chapter 71)
+MIXED = [lambda node, typ, values, run, compute: compute()]     # what a mix as a whole computes with (the report of chapter 71)
 
 
 def mixed(values, compute, node, env, run, what):
@@ -92,9 +92,9 @@ def mixed(values, compute, node, env, run, what):
     trees = env.values[PROGRAM]
     typ = type_at(node.path, 't', trees)
     if shape(typ) and ('Lerp', show_type(typ)) in instances_in(trees)[1]:
-        return MIXED[0](node, values, run, lambda: compute(typ, values))
+        return MIXED[0](node, typ, values, run, lambda: compute(typ, values))
     texel = typ.args[0] if shape(typ) else typ
-    return MIXED[0](node, values, run, lambda: OVER_TEXELS[0](values, lambda values: compute(texel, values), what))
+    return MIXED[0](node, texel, values, run, lambda: OVER_TEXELS[0](values, lambda values: compute(texel, values), what))
 
 
 @scanner('lerp')

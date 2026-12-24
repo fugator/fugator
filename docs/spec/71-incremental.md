@@ -194,7 +194,7 @@ class Report:
         not small is an expression of its own (INCR-18), with the code of the defop as an input (INCR-12). An instance
         with which the library mixes is part of that mix (mix)."""
         facts = facts_of(self.trees)
-        if any(a.path == defop.path or comes_back(defop, a, facts) for a in self.operators):
+        if self.closes_circle(defop, facts):
             return self.quiet(compute)
         self.operators.append(defop)
         try:
@@ -206,6 +206,10 @@ class Report:
         finally:
             self.operators.pop()
 
+    def closes_circle(self, defop, facts):
+        """Does a call of it lie in a call that it leads back to?"""
+        return any(a.path == defop.path or comes_back(defop, a, facts) for a in self.operators)
+
     def method(self, form, args, run, call, compute):
         """A method computes like a defop; where a form calls it, nothing stands in its runs (INCR-21)."""
         if self.runs(call):
@@ -213,9 +217,13 @@ class Report:
         return self.operator(form, args, run, call, compute)
 
 
-    def mix(self, node, values, run, compute):
-        """What the library mixes with instances that are not small is one expression too; what it mixes and how much of each
-        are its inputs."""
+    def mix(self, node, typ, values, run, compute):
+        """What the library mixes with instances that are not small is one expression too, in a circle of calls as in one of
+        them; what it mixes and how much of each are its inputs."""
+        facts = typing(facts_of(self.trees)).facts
+        taken = instances_at('Lerp', typ, facts.notes['instance-of'], facts.notes['fields'])
+        if any(self.closes_circle(method, facts) for inst in taken for method in inst.items[3:]):
+            return self.quiet(compute)
         if small_form(self.trees, written(node.path)):
             return compute()
         return self.occurrence(node, run, compute, lambda: {'code': code_of(self.trees, node.path),
