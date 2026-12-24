@@ -76,6 +76,16 @@ An einem Feld gilt die Instanz seines Typs, auch eine eigene:
 (let [m (lerp (B :s (Stufe :n 1)) (B :s (Stufe :n 2)) 0.5)] m.s.n)
 ```
 
+Ebenso in einem Element eines `for-each` in einem generischen `defop` ([[IFACE-11]]); die Instanz gibt den zweiten Wert:
+
+```fuga clean value=[3|3]
+(defrecord Stufe (n Int))
+(instance Lerp Stufe (lerp [a b w] b))
+(defop mitten [(xs (List s)) (y s)] -> (List s) :where [(Lerp s)]
+  (for-each [x xs] (mix x y 0.5)))
+(for-each [p (mitten [(Stufe :n 1) (Stufe :n 2)] (Stufe :n 3))] p.n)
+```
+
 ## Modell
 
 ```python
