@@ -152,16 +152,20 @@ def covered(dt, t):
     return apply_operator('-', [1.0, exactly_rounded('exp', lambda one: e_to(fixed(x, one), one))])
 
 
+MIXING.append('smooth')
+
+
 @state_operator(Signature('smooth', [Con('t'), FLOAT], {}, Con('t'), {'t': Con('t')}, [('Lerp', 't')]), 'hält das vorige Ergebnis')
 def step_smooth(before, node, run, x, t, env):
-    if before is None or t <= 0.0:                                 # STATE-25, STATE-26
-        return x, (x,)
+    values = [x, x, 1.0]                                           # STATE-25, STATE-26
+    if before is not None and t > 0.0:
+        values = [before[0], x, covered(tick_dt(node.path, run), t)]
 
     def step(typ, values):
         if same_bits(*values[:2]):                                 # STATE-27
             return values[1]
         made = interpolated(typ, *values, node, env, run)
         return over_texels([*values[:2], made], lambda v: v[1] if same_bits(*v[:2]) else v[2], 'smooth')    # STATE-27 at an own instance for a raster
-    result = mixed([before[0], x, covered(tick_dt(node.path, run), t)], step, node, env, 'smooth')
+    result = mixed(values, step, node, env, run, 'smooth')
     return result, (result,)
 ```

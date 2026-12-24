@@ -88,6 +88,40 @@ In einem Kreis aus drei Aufrufen, zwei Operatoren und einer Methode, zählt jede
 (eins 7)
 ```
 
+Auch ein Kreis über eine Instanz von `Lerp`, die `mix` aufruft ([[IFACE-28]]), ist einer. Die Tiefe 19 braucht zwanzig Aufrufe:
+
+```fuga clean value=7
+(defrecord Tiefe (n Int))
+(instance Lerp Tiefe (lerp [a b w] (if (< a.n 1) b (mix (Tiefe :n (- a.n 1)) b w))))
+(let [t (lerp (Tiefe :n 19) (Tiefe :n 7) 0.5)] t.n)
+```
+
+```fuga clean open=depth
+(defrecord Tiefe (n Int))
+(instance Lerp Tiefe (lerp [a b w] (if (< a.n 1) b (mix (Tiefe :n (- a.n 1)) b w))))
+(let [t (lerp (Tiefe :n 20) (Tiefe :n 7) 0.5)] t.n)
+```
+
+Eine Instanz von `Lerp`, die in keinem Kreis liegt, zählt wie ein solcher Operator nicht; hier ist sie der einundzwanzigste Aufruf:
+
+```fuga clean value=7
+(defrecord Stufe (n Int))
+(instance Lerp Stufe (lerp [a b w] (Stufe :n (+ a.n b.n))))
+(defop tief [(n Int)] -> Int
+  (if (< n 1) (let [s (mix (Stufe :n 3) (Stufe :n 4) 0.5)] s.n) (tief (- n 1))))
+(tief 19)
+```
+
+Nach dem Typ, den eine Instanz selbst mischt, fragt das Modell dabei nicht. Eine, die ihre Felder mit `lerp` mischt, zählt darum, als läge sie in einem Kreis, auch wenn das Feld ein `Float` ist und die Bibliothek ihn mischt:
+
+```fuga clean open=depth
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (Stufe :n (lerp a.n b.n w))))
+(defop tief [(n Int)] -> Float
+  (if (< n 1) (let [s (mix (Stufe :n 3.0) (Stufe :n 4.0) 0.5)] s.n) (tief (- n 1))))
+(tief 19)
+```
+
 Ein `for-each` zwischen zwei Aufrufen ist kein Aufruf und zählt nicht mit, auch wenn er im Körper des Operators steht. `(tief 19)` ist zwanzig Aufrufe tief, `(tief 20)` wäre einen mehr:
 
 ```fuga clean value=19
@@ -104,15 +138,24 @@ Ein `for-each` zwischen zwei Aufrufen ist kein Aufruf und zählt nicht mit, auch
 
 ## Modell
 
-Eine Instanz liegt am Ort ihres Aufrufs, dann `AT`, dann am Ort ihres `defop` auf oberster Ebene ([[DEFOP-03]]). Wie tief sie im Kreis liegt, zählt das Modell an ihrem Ort: jedes `AT`, nach dem ein `defop` oder eine Methode steht, die in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]): Von einem Namen im Körper geht es zu dem `defop`, den er nennt, und vom Namen einer Methode zu jeder Instanz seines Interfaces, denn welche der Aufruf nimmt, sagt erst der Typ. So zählt es dort eher einen Aufruf zu viel und hält früher an. Dem Aufruf eines Parameters oder eines Namens aus einem `let` folgt es nicht: Führt nur er in den Kreis zurück, zählt der Operator, der ihn aufruft, nicht mit. Auch im Ort eines Elements steht ein `AT`, gleich nach dem Schlüssel und vor dem Körper des `for-each` ([[EACH-02]]); das ist kein Aufruf.
+Eine Instanz liegt am Ort ihres Aufrufs, dann `AT`, dann am Ort ihres `defop` auf oberster Ebene ([[DEFOP-03]]). Wie tief sie im Kreis liegt, zählt das Modell an ihrem Ort: jedes `AT`, nach dem ein `defop` oder eine Methode steht, die in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]): Von einem Namen im Körper geht es zu dem `defop`, den er nennt, vom Namen einer Methode zu jeder Instanz seines Interfaces und von dem, womit die Bibliothek mischt (`MIXING`), zu jeder Instanz von `Lerp`, denn welche der Aufruf nimmt, sagt erst der Typ. So zählt es dort eher einen Aufruf zu viel und hält früher an. Dem Aufruf eines Parameters oder eines Namens aus einem `let` folgt es nicht: Führt nur er in den Kreis zurück, zählt der Operator, der ihn aufruft, nicht mit. Auch im Ort eines Elements steht ein `AT`, gleich nach dem Schlüssel und vor dem Körper des `for-each` ([[EACH-02]]); das ist kein Aufruf.
 
 ```python
+MIXING = []               # the names of the library that mix two values, and those of a type of the program as its instance of Lerp says (IFACE-28)
+
+
+def mixes(facts):
+    """The head of each call with which the library mixes, as the use of a name."""
+    return [replace(resolve(n.items[0], (), None), line=n.line) for n in facts.notes.get('forms', []) if n.items[0].text in MIXING]
+
+
 def led_to(use, facts):
-    """The defop on the top level or the methods of the instances the name at this use may lead to, each as its form.
-    Which instance a method takes, its type says only at the call (59-interfaces); here each one counts."""
+    """The defop on the top level or the methods of the instances the name at this use may lead to, each as its form; what
+    mixes leads to those of Lerp. Which instance a method takes, its type says only at the call (59-interfaces); here
+    each one counts."""
     b = use.binding
     if b is None:
-        return []
+        return [m for node in facts.notes.get('instance-forms', []) if use.name in MIXING and node.items[1].text == 'Lerp' for m in node.items[3:]]
     if b.index is None:
         return [node for node, defined in facts.notes.get('defops', []) if defined is b]
     if all(node.path != b.place for node in facts.notes.get('interfaces', [])):            # the name of a parameter or of a let
@@ -123,7 +166,7 @@ def led_to(use, facts):
 def in_circle(env):
     """The places of the defops and of the methods that lie in a circle of calls."""
     facts = gather(env.values[PROGRAM])
-    leads = [(use.path, form.path) for use in facts.uses for form in led_to(use, facts)]
+    leads = [(use.path, form.path) for use in facts.uses + mixes(facts) for form in led_to(use, facts)]
     circle = set()
     for place in {form for use, form in leads}:
         seen, todo = set(), [place]
