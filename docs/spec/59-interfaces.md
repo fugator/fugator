@@ -274,7 +274,7 @@ def declare_interfaces(t):
                             rigid, [(name.text, param.text)])
             b = t.binding(node.path, k)
             sigs[sig.name] = sig
-            t.schemes[b] = lambda use, sig=sig: substituted(fn_type(sig.positional, sig.result), instantiate(sig, use, t))
+            t.schemes[b] = lambda use, sig=sig: as_value(sig, use, t)
             t.callers[b] = lambda call, t, sig=sig: call_method(sig, call, t)
         found[name.text] = (param.text, sigs)
 

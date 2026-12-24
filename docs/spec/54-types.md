@@ -1884,7 +1884,7 @@ def declare_defops(t):
 
 
 def as_value(sig, node, t):
-    """The bare name of a defop: a function of its positional parameters; with a named parameter that has no default,
+    """The bare name of a defop or of a method: a function of its positional parameters; with a named parameter that has no default,
     it fits no function type (Z1.13)."""
     missing = [word for word, (typ, value) in sig.named.items() if value is None]
     if missing:
