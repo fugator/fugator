@@ -13,12 +13,11 @@
 
 use std::rc::Rc;
 
-use super::held::{Held, What};
+use super::held::{Among, Held, What};
 use super::kernel::{At, Builder, Callee, NO_KERNEL, Round, STEPS};
 use super::outside::Shape;
 use crate::collection::Operation;
-use crate::column::Data;
-use crate::kernel::{Field, Scalar, Step};
+use crate::kernel::{Field, Kind, Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
 
@@ -50,7 +49,9 @@ pub(super) struct List {
     /// rounds that it comes to the end of the longest.
     lengths: Vec<usize>,
     /// Whether a `filter` takes elements out of it.
-    has_gaps: bool,
+    pub(super) has_gaps: bool,
+    /// Whether it is a pool on the GPU, so that an aggregate over it gives a value there (GPU-61).
+    is_on_the_gpu: bool,
 }
 
 #[derive(Clone)]
@@ -60,12 +61,16 @@ pub(super) enum Move {
     /// From here on a round comes to the place that is left when its own is divided by this step, so
     /// that a list of this length begins again at its end (EACH-10).
     Around(usize),
+    /// From here on a round comes to the place that an element has among those that are there, so that a
+    /// list goes beside one with gaps: the element so many before the last one.
+    Beside(usize),
     /// Up to here.
     Straight,
     /// Of the last two the first one, where this step holds, else the second.
     Choose(usize),
-    /// What this `for-each` gives for as many elements as it has collections.
-    Each(At, usize),
+    /// What this `for-each` gives for as many elements as it has collections. That of the collection with
+    /// this number lies before the others.
+    Each(At, usize, usize),
     /// A `filter` with this function.
     Filter(Callee),
     /// A `bounded` with this step.
@@ -82,9 +87,14 @@ pub(super) struct Source {
 enum Of {
     /// Its place: a `range`.
     Place,
-    /// What stands there in a list from outside, or in a pool, with the raster of the numbers of its
-    /// places.
-    Outside(Rc<Shape>, Option<usize>),
+    /// What stands there in a list from outside, or in a pool.
+    Outside {
+        of: Rc<Shape>,
+        /// The step of the place of its first element, where others have theirs in the same rasters.
+        begin: Option<usize>,
+        /// Of a pool the raster of the numbers of its places.
+        places: Option<usize>,
+    },
 }
 
 /// An element in a round.
@@ -148,10 +158,11 @@ enum Then {
 pub(super) enum Does {
     /// This function gives the next value: `fold`, `iterate` and `iterate-until`.
     Step(Box<Stepping>),
-    /// An aggregate, of a `Float` or not.
+    /// An aggregate, of a `Float` or not, and whether over a pool on the GPU.
     Aggregate {
         of: Operation,
         float: bool,
+        is_on_the_gpu: bool,
         over_nothing: OverNothing,
     },
     /// The elements are computed, no more.
@@ -196,7 +207,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// `(range n)` with its `:max`.
     pub(super) fn range(&mut self, n: usize, most: Option<usize>) -> Result<Held, &'static str> {
         let length = self.at_most(n, most)?;
-        Ok(source(Of::Place, length))
+        Ok(source(Of::Place, length, false))
     }
 
     /// The smaller of a number and of the one after `:max`, if there is one.
@@ -220,9 +231,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
             // It gives a list, also of a pool.
             let of = match &of.of {
                 Of::Place => Of::Place,
-                Of::Outside(shape, _) => Of::Outside(Rc::clone(shape), None),
+                Of::Outside { of, begin, .. } => Of::Outside {
+                    of: Rc::clone(of),
+                    begin: *begin,
+                    places: None,
+                },
             };
-            return Ok(source(of, length));
+            return Ok(source(of, length, false));
         }
         let mut moves = list.moves.clone();
         moves.push(Move::Bounded(most));
@@ -230,6 +245,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             moves,
             lengths: list.lengths.clone(),
             has_gaps: list.has_gaps,
+            // It gives a list.
+            is_on_the_gpu: false,
         };
         Ok(What::List(Rc::new(list)).into())
     }
@@ -246,6 +263,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             moves,
             lengths: list.lengths.clone(),
             has_gaps: true,
+            is_on_the_gpu: list.is_on_the_gpu,
         };
         Ok(What::List(Rc::new(list)).into())
     }
@@ -258,36 +276,48 @@ impl<'t> Builder<'_, 't, '_, '_> {
         lists: &[Held],
         in_a_circle: bool,
     ) -> Result<Held, &'static str> {
-        let (mut moves, mut lengths) = (Vec::new(), Vec::new());
-        let mut has_gaps = false;
-        for (k, list) in lists.iter().enumerate() {
+        let mut all = Vec::new();
+        for list in lists {
             let Some(list) = list_of(list)? else {
                 return Ok(What::Unknown.into());
             };
             self.more_parts(list.moves.len())?;
-            has_gaps |= list.has_gaps;
-            lengths.extend(&list.lengths);
-            if k > 0 && in_a_circle {
-                // Where it begins again no one knows before all rounds are made.
-                if list.has_gaps {
-                    return Err(NO_KERNEL);
-                }
-                moves.push(Move::Around(self.length_of(&list)?));
-                moves.extend(list.moves.iter().cloned());
-                moves.push(Move::Straight);
-            } else {
-                moves.extend(list.moves.iter().cloned());
-            }
+            all.push(list);
         }
-        // The round at which an element comes says its place no more.
-        if has_gaps && lists.len() > 1 {
+        let gaps = all.iter().filter(|list| list.has_gaps).count();
+        // The round at which an element of a list with gaps comes says nothing of its place there: the
+        // others go beside it. Two such lists come to one place in two rounds, and where one of them begins
+        // again no one knows before all rounds are made.
+        let leads = all.iter().position(|list| list.has_gaps).unwrap_or(0);
+        if all.len() > 1 && (gaps > 1 || in_a_circle && leads > 0) {
             return Err(NO_KERNEL);
         }
-        moves.push(Move::Each(at, lists.len()));
+        let (mut moves, mut lengths) = (Vec::new(), Vec::new());
+        let others = (0..all.len()).filter(|&k| k != leads);
+        for (before, k) in std::iter::once(leads).chain(others).enumerate() {
+            let list = &all[k];
+            lengths.extend(&list.lengths);
+            let mut ways = Vec::new();
+            if k != leads && gaps > 0 {
+                ways.push(Move::Beside(before - 1));
+            }
+            if k > 0 && in_a_circle {
+                ways.push(Move::Around(self.length_of(list)?));
+            }
+            let back = vec![Move::Straight; ways.len()];
+            moves.extend(
+                ways.into_iter()
+                    .chain(list.moves.iter().cloned())
+                    .chain(back),
+            );
+        }
+        moves.push(Move::Each(at, lists.len(), leads));
         let list = List {
             moves,
             lengths,
-            has_gaps,
+            has_gaps: gaps > 0,
+            // What it gives lies where the pool does that it goes over.
+            is_on_the_gpu: all[0].is_on_the_gpu,
         };
         Ok(What::List(Rc::new(list)).into())
     }
@@ -323,6 +353,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             moves,
             lengths,
             has_gaps: a.has_gaps || b.has_gaps,
+            // The checker passes no two pools of which one lies there.
+            is_on_the_gpu: a.is_on_the_gpu || b.is_on_the_gpu,
         })))
     }
 
@@ -336,6 +368,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 Move::Source(of) => lengths.push(Some(of.length)),
                 Move::Straight => *lengths.last_mut().expect("it has a length") = None,
                 Move::Around(_) => {}
+                Move::Beside(_) => unreachable!("the list has no gaps"),
                 Move::Choose(condition) => {
                     let [b, a] = [lengths.pop(), lengths.pop()].map(|of| of.flatten());
                     let [a, b] =
@@ -346,7 +379,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     let length = lengths.pop().flatten().expect("it has a length");
                     lengths.push(Some(self.at_most(length, Some(*most))?));
                 }
-                Move::Each(_, count) => {
+                Move::Each(_, count, _) => {
                     let of = lengths.split_off(lengths.len() - count);
                     let mut of = of.into_iter().flatten();
                     let mut length = of.next().expect("the first one ends it");
@@ -404,15 +437,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
         float: bool,
         over_nothing: OverNothing,
     ) -> Result<Option<Held>, &'static str> {
+        let Some(list) = list_of(list)? else {
+            return Ok(Some(What::Unknown.into()));
+        };
         let does = Does::Aggregate {
             of,
             float,
+            is_on_the_gpu: list.is_on_the_gpu,
             over_nothing,
         };
-        match list_of(list)? {
-            Some(list) => self.go_over(at, &list, does),
-            None => Ok(Some(What::Unknown.into())),
-        }
+        self.go_over(at, &list, does)
     }
 
     /// Begins a `fold`.
@@ -559,6 +593,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         making.does = match does {
             Does::Step(mut stepping) => {
                 self.round = making.around;
+                stepping.first = self.choices(&stepping.first, Among::Its(rounds))?;
                 let leaves = self.leaves_that_count(&stepping.first)?;
                 let Some((mut leaves, more)) = leaves else {
                     return Ok(None);
@@ -642,6 +677,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     let rest = self.push(Step::Call(Op::Modulo, vec![at, length]))?;
                     making.at.push(rest);
                 }
+                Move::Beside(before) => {
+                    let leads = making.elements.len() - 1 - before;
+                    let mut element = making.elements.remove(leads);
+                    let place = self.place_of(&mut making, &mut element)?;
+                    making.elements.insert(leads, element);
+                    making.at.push(place);
+                }
                 Move::Straight => {
                     making.at.pop();
                 }
@@ -690,8 +732,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     self.making.insert(at, making);
                     return Ok(None);
                 }
-                Move::Each(of, count) => {
-                    let elements = making.elements.split_off(making.elements.len() - count);
+                Move::Each(of, count, leads) => {
+                    let mut elements = making.elements.split_off(making.elements.len() - count);
+                    elements[..=leads].rotate_left(1);
                     let mut is_there = None;
                     for element in &elements {
                         if let Some(here) = element.is_there {
@@ -701,7 +744,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     let mut element = Element {
                         held: What::Unknown.into(),
                         is_there,
-                        place: elements[0].place,
+                        place: elements[leads].place,
                         in_a_pool: elements[0].in_a_pool,
                     };
                     let mut given: Vec<Held> = elements.into_iter().map(|of| of.held).collect();
@@ -739,8 +782,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
             self.making.insert(at, making);
             return Ok(None);
         }
-        if let (Does::Aggregate { .. }, Some(element)) = (&making.does, element) {
-            return self.aggregated(making, &element).map(Some);
+        if let (&Does::Aggregate { is_on_the_gpu, .. }, Some(element)) = (&making.does, element) {
+            let value = self.aggregated(making, &element)?;
+            // What is on the GPU gives a value there, as on the CPU.
+            return match is_on_the_gpu {
+                true => self.in_format(&value).map(Some),
+                false => Ok(Some(value)),
+            };
         }
         // Else nothing hangs on it whether they are computed.
         let mut all = self.rounds[making.round].order.iter().chain(&making.also);
@@ -763,7 +811,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         let (held, places) = match &of.of {
             Of::Place => (Held::of_step(at), None),
-            Of::Outside(shape, places) => (self.element_at(shape, at)?, *places),
+            Of::Outside { of, begin, places } => {
+                let place = match begin {
+                    Some(begin) => self.push(Step::Call(Op::Add, vec![*begin, at]))?,
+                    None => at,
+                };
+                (self.element_at(of, place)?, *places)
+            }
         };
         let in_a_pool = places
             .map(|places| self.number_at(places, at))
@@ -856,7 +910,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             step => step.takes().into_iter().any(|(of, _)| counts(of)),
         };
         // Whether the value can be no finite number.
-        let can_leave = matches!((step, fact.zero), (Step::Call(..), Scalar::Float(_)));
+        let rounds = matches!(step, Step::Call(..) | Step::Half(_));
+        let can_leave = rounds && matches!(fact.zero, Scalar::Float(_));
         Fact {
             counts: behind || can_leave || matches!(step, Step::Mark),
             ..fact
@@ -882,9 +937,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             [Scalar::Int(0), Scalar::Float(0.0), Scalar::Bool(false)].map(some);
         // A kernel that still waits for a value from outside may have no step yet; it is given up.
         let fact = |of: usize| self.facts.get(of).copied().unwrap_or(int);
-        let of_texels = |raster: usize| match self.raster_of(raster).texels() {
-            Data::Float(_) => float,
-            Data::Bool(_) => bool,
+        let of_texels = |raster: usize| match self.raster_of(raster).texels().kind() {
+            Some(Kind::Float) => float,
+            Some(Kind::Bool) => bool,
             _ => int,
         };
         match step {
@@ -895,7 +950,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Step::Outside(k) => known(self.outside_of(*k)),
             Step::Texel(raster) => of_texels(*raster),
             Step::Read(read) => of_texels(read.raster),
-            Step::Side(..) | Step::Place(Field::Uv, _) | Step::HashFloat(_) => float,
+            Step::Side(..) | Step::Place(Field::Uv, _) | Step::HashFloat(_) | Step::Half(_) => {
+                float
+            }
             Step::Place(..) | Step::Hash(..) => int,
             Step::With(of, _) => fact(*of),
             Step::If(_, a, b) => {
@@ -942,6 +999,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// A value of this shape that has no meaning.
     pub(super) fn nothing_like(&mut self, held: &Held) -> Result<Held, &'static str> {
+        let held = &self.choices(held, Among::NoMatter)?;
         let Some(leaves) = self.leaves(held)? else {
             return Ok(What::Unknown.into());
         };
@@ -993,13 +1051,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
             self.first.insert(at, first);
             return Ok(None);
         }
-        if !self.keeps(&first, next)? {
-            return Err(NO_KERNEL);
-        }
         self.round = making.round;
         let mut as_ever = |_: &mut Self, part: &Held| Ok(part.clone());
         let wide = self.as_wide_as(next, &value, &mut as_ever)?;
-        let leaves = self.leaves_that_count(wide.as_ref().unwrap_or(next))?;
+        let wide = self.choices(wide.as_ref().unwrap_or(next), Among::Those(&first))?;
+        let leaves = self.leaves_that_count(&wide)?;
         let Some((leaves, more)) = leaves else {
             self.close(&making)?;
             return Ok(Some(What::Unknown.into()));
@@ -1016,7 +1072,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.close(&making)?;
         let after = (1..=parts).map(|state| self.after(&making, state));
         let after: Vec<usize> = after.collect::<Result<_, _>>()?;
-        self.of_leaves(&first, &mut after.into_iter()).map(Some)
+        let held = self.of_leaves(&first, &mut after.into_iter())?;
+        // A part of which there is only one has no state, and hangs on the rounds as well.
+        if !self.facts[making.begin].counts || !held.has_no_step() {
+            return Ok(Some(held));
+        }
+        let ends = self.after(&making, 0)?;
+        self.with(held, [ends]).map(Some)
     }
 
     /// The end of an aggregate over this element in each round (COLL-46, COLL-52), and its value.
@@ -1025,20 +1087,20 @@ impl<'t> Builder<'_, 't, '_, '_> {
             of,
             float,
             ref over_nothing,
+            ..
         } = making.does
         else {
             unreachable!("it is an aggregate")
         };
         let over_nothing = over_nothing.clone();
         let is_there = element.is_there;
-        let zero = match float {
-            true => Scalar::Float(0.0),
-            false => Scalar::Int(0),
-        };
         if of == Operation::Count {
             let count = self.count(&mut making, is_there)?;
             self.close(&making)?;
             return self.after(&making, count).map(Held::of_step);
+        }
+        if let Operation::Sum | Operation::Mean = of {
+            return self.sum(making, element, (of, float), over_nothing);
         }
         let x = self.number(&element.held)?;
         if matches!(of, Operation::Any | Operation::All) {
@@ -1053,119 +1115,175 @@ impl<'t> Builder<'_, 't, '_, '_> {
             self.close(&making)?;
             return self.after(&making, state).map(Held::of_step);
         }
-        if matches!(of, Operation::MinOf | Operation::MaxOf) {
-            // The first of those that are equal.
-            let any = self.state_of(&mut making, Scalar::Bool(false))?;
-            let so_far = self.state_of(&mut making, zero)?;
-            let state = making.states.len() - 1;
-            let less = match of {
-                Operation::MinOf => vec![x, so_far],
-                _ => vec![so_far, x],
-            };
-            let less = self.push(Step::Call(Op::Less, less))?;
-            let better = self.push(Step::If(less, x, so_far))?;
-            let next = self.push(Step::If(any, better, x))?;
-            self.set(&mut making, state, next, is_there)?;
-            let holds = self.push(Step::Literal(Scalar::Bool(true)))?;
-            self.set(&mut making, state - 1, holds, is_there)?;
-            self.close(&making)?;
-            let any = self.after(&making, state - 1)?;
-            let value = self.after(&making, state)?;
-            return self.unless_over_nothing(any, value, zero, over_nothing);
-        }
-        let count = self.count(&mut making, is_there)?;
-        let sum = match float {
-            false => {
-                let so_far = self.state_of(&mut making, zero)?;
-                let state = making.states.len() - 1;
-                let next = self.push(Step::Call(Op::Add, vec![so_far, x]))?;
-                self.set(&mut making, state, next, is_there)?;
-                self.close(&making)?;
-                self.after(&making, state)?
+        // The first of those that are equal.
+        let zero = match float {
+            true => Scalar::Float(0.0),
+            false => Scalar::Int(0),
+        };
+        let any = self.state_of(&mut making, Scalar::Bool(false))?;
+        let so_far = self.state_of(&mut making, zero)?;
+        let state = making.states.len() - 1;
+        let less = match of {
+            Operation::MinOf => vec![x, so_far],
+            _ => vec![so_far, x],
+        };
+        let less = self.push(Step::Call(Op::Less, less))?;
+        let better = self.push(Step::If(less, x, so_far))?;
+        let next = self.push(Step::If(any, better, x))?;
+        self.set(&mut making, state, next, is_there)?;
+        let holds = self.push(Step::Literal(Scalar::Bool(true)))?;
+        self.set(&mut making, state - 1, holds, is_there)?;
+        self.close(&making)?;
+        let any = self.after(&making, state - 1)?;
+        let value = self.after(&making, state)?;
+        self.unless_over_nothing(any, Held::of_step(value), over_nothing)
+    }
+
+    /// The end of a `sum` or a `mean` over this element in each round: of numbers, or of vectors
+    /// component by component (LIB-33).
+    fn sum(
+        &mut self,
+        mut making: Making,
+        element: &Element,
+        (of, float): (Operation, bool),
+        over_nothing: OverNothing,
+    ) -> Result<Held, &'static str> {
+        let is_there = element.is_there;
+        let (names, components) = match &element.held.what {
+            What::Record(vector) => {
+                self.also(&mut making, element.held.step, is_there)?;
+                let components = vector.fields.iter().map(|field| self.number(field));
+                (
+                    Some(Rc::clone(&vector.names)),
+                    components.collect::<Result<Vec<_>, _>>()?,
+                )
             }
-            true => self.tree(&mut making, x, is_there)?,
+            _ => (None, vec![self.number(&element.held)?]),
+        };
+        let float = match names {
+            Some(_) => matches!(self.zero(components[0]), Scalar::Float(_)),
+            None => float,
+        };
+        let count = self.count(&mut making, is_there)?;
+        let sums = match float {
+            false => {
+                let first = making.states.len();
+                for &x in &components {
+                    let so_far = self.state_of(&mut making, Scalar::Int(0))?;
+                    let next = self.push(Step::Call(Op::Add, vec![so_far, x]))?;
+                    let state = making.states.len() - 1;
+                    self.set(&mut making, state, next, is_there)?;
+                }
+                self.close(&making)?;
+                let sums = (first..making.states.len()).map(|state| self.after(&making, state));
+                sums.collect::<Result<_, _>>()?
+            }
+            true => self.tree(&mut making, components, is_there)?,
         };
         let count = self.after(&making, count)?;
         let none = self.push(Step::Literal(Scalar::Int(0)))?;
         let any = self.push(Step::Call(Op::Less, vec![none, count]))?;
+        let sums = sums.into_iter().map(Held::of_step).collect();
+        let sum = match names {
+            Some(names) => self.record(names, sums)?,
+            None => sums.into_iter().next().expect("it has one"),
+        };
         let value = match of {
             Operation::Mean => {
                 let count = match float {
                     true => self.push(Step::Call(Op::Library(Head::Float), vec![count]))?,
                     false => count,
                 };
-                self.push(Step::Call(Op::Divide, vec![sum, count]))?
+                self.operator(Op::Divide, &[sum, Held::of_step(count)])?
             }
             _ => sum,
         };
-        self.unless_over_nothing(any, value, zero, over_nothing)
+        self.unless_over_nothing(any, value, over_nothing)
     }
 
     /// The value of an aggregate that had an element where the first step holds.
     fn unless_over_nothing(
         &mut self,
         any: usize,
-        value: usize,
-        zero: Scalar,
+        value: Held,
         over_nothing: OverNothing,
     ) -> Result<Held, &'static str> {
         let otherwise = match over_nothing {
-            OverNothing::Zero => self.value(Step::Literal(zero))?,
+            OverNothing::Zero => self.nothing_like(&value)?,
             OverNothing::Else(otherwise) => otherwise,
             OverNothing::Stop => {
                 let stop = self.not_finite()?;
-                match (zero, stop.step) {
+                match (&value.what, value.step, stop.step) {
                     // Both branches have one type, and this one still comes from what is not finite.
-                    (Scalar::Int(_), Some(stop)) => {
+                    (What::Value, Some(of), Some(stop))
+                        if matches!(self.zero(of), Scalar::Int(_)) =>
+                    {
                         self.value(Step::Call(Op::Library(Head::Int), vec![stop]))?
+                    }
+                    (What::Record(_), ..) => {
+                        let nothing = self.nothing_like(&value)?;
+                        self.with(nothing, stop.step)?
                     }
                     _ => stop,
                 }
             }
         };
-        self.either(any, &Held::of_step(value), &otherwise)
+        self.either(any, &value, &otherwise)
     }
 
-    /// The sum of the `Float` elements: neighbours in pairs, level by level, a last one left over goes
-    /// up a level unchanged (COLL-52). Each level keeps the sum that still waits for its neighbour.
-    /// So the elements before a round have the levels of the 1 bits in their number, as a counter has.
+    /// The sums of the `Float` components of the elements: neighbours in pairs, level by level, a last one
+    /// left over goes up a level unchanged (COLL-52). Each level keeps the sum that still waits for its
+    /// neighbour. So the elements before a round have the levels of the 1 bits in their number, as a
+    /// counter has.
     fn tree(
         &mut self,
         making: &mut Making,
-        x: usize,
+        components: Vec<usize>,
         is_there: Option<usize>,
-    ) -> Result<usize, &'static str> {
+    ) -> Result<Vec<usize>, &'static str> {
         let levels = (u64::BITS - making.most.leading_zeros()).max(1);
         let holds = self.push(Step::Literal(Scalar::Bool(true)))?;
         let mut goes_up = is_there.unwrap_or(holds);
-        let mut carried = x;
+        let mut carried = components;
+        // Of each level the state that says whether a sum waits there; the sums stand behind it.
         let mut kept = Vec::new();
         for _ in 0..levels {
             let waits = self.state_of(making, Scalar::Bool(false))?;
-            let sum = self.state_of(making, Scalar::Float(0.0))?;
-            let state = making.states.len() - 1;
-            kept.push(state);
+            let level = making.states.len() - 1;
+            kept.push(level);
+            let mut sums = Vec::new();
             // One that comes to a level waits there, or goes up with the one that does.
-            self.set(making, state, carried, Some(goes_up))?;
+            for &x in &carried {
+                sums.push(self.state_of(making, Scalar::Float(0.0))?);
+                let state = making.states.len() - 1;
+                self.set(making, state, x, Some(goes_up))?;
+            }
             let changed = self.push(Step::Call(Op::Not, vec![waits]))?;
-            self.set(making, state - 1, changed, Some(goes_up))?;
+            self.set(making, level, changed, Some(goes_up))?;
             goes_up = self.push(Step::Call(Op::Library(Head::And), vec![goes_up, waits]))?;
-            let both = self.push(Step::Call(Op::Add, vec![sum, carried]))?;
-            carried = self.push(Step::If(goes_up, both, carried))?;
+            for (x, sum) in carried.iter_mut().zip(sums) {
+                let both = self.push(Step::Call(Op::Add, vec![sum, *x]))?;
+                *x = self.push(Step::If(goes_up, both, *x))?;
+            }
         }
         self.close(making)?;
         // In the end the lowest goes up until it meets another.
-        let mut any = self.after(making, kept[0] - 1)?;
-        let mut sum = self.after(making, kept[0])?;
-        for &state in &kept[1..] {
-            let [waits, left] = [state - 1, state].map(|state| self.after(making, state));
-            let (waits, left) = (waits?, left?);
-            let both = self.push(Step::Call(Op::Add, vec![left, sum]))?;
-            let with_it = self.push(Step::If(any, both, left))?;
-            sum = self.push(Step::If(waits, with_it, sum))?;
+        let mut any = self.after(making, kept[0])?;
+        let mut sums = Vec::new();
+        for k in 0..carried.len() {
+            sums.push(self.after(making, kept[0] + 1 + k)?);
+        }
+        for &level in &kept[1..] {
+            let waits = self.after(making, level)?;
+            for (k, sum) in sums.iter_mut().enumerate() {
+                let left = self.after(making, level + 1 + k)?;
+                let both = self.push(Step::Call(Op::Add, vec![left, *sum]))?;
+                let with_it = self.push(Step::If(any, both, left))?;
+                *sum = self.push(Step::If(waits, with_it, *sum))?;
+            }
             any = self.push(Step::Call(Op::Library(Head::Or), vec![any, waits]))?;
         }
-        Ok(sum)
+        Ok(sums)
     }
 
     /// A state that counts the elements: its number.
@@ -1183,18 +1301,27 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 }
 
-/// The list whose elements lie in these rasters, with a step of its length; of a pool also with the
-/// raster of the numbers of their places.
-pub(super) fn list_from_outside(of: Shape, places: Option<usize>, length: usize) -> Held {
-    source(Of::Outside(Rc::new(of), places), length)
+/// The list whose elements lie in these rasters, with a step of its length, and one of where its first
+/// element stands there if that is not in front; of a pool also with the raster of the numbers of their
+/// places, and whether it is on the GPU.
+pub(super) fn list_from_outside(
+    of: Rc<Shape>,
+    begin: Option<usize>,
+    pool: Option<(usize, bool)>,
+    length: usize,
+) -> Held {
+    let places = pool.map(|(places, _)| places);
+    let of = Of::Outside { of, begin, places };
+    source(of, length, pool.is_some_and(|(_, there)| there))
 }
 
-fn source(of: Of, length: usize) -> Held {
+fn source(of: Of, length: usize, is_on_the_gpu: bool) -> Held {
     let source = Source { of, length };
     let list = List {
         moves: vec![Move::Source(source)],
         lengths: vec![length],
         has_gaps: false,
+        is_on_the_gpu,
     };
     What::List(Rc::new(list)).into()
 }

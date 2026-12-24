@@ -38,7 +38,7 @@ pub(crate) enum Declared {
     ShowTime,
     Duration,
     Id,
-    /// A vector (LIB-30).
+    /// A vector (LIB-30) or a colour (LIB-43).
     Vector(Vector),
     /// `(Events A)`: the type of what the events carry (PORT-05).
     Events(Rc<Declared>),
@@ -77,8 +77,7 @@ impl Declared {
         Some(match name {
             "ShowTime" => Declared::ShowTime,
             "Duration" => Declared::Duration,
-            "Vec2" | "Vec3" | "IVec2" | "IVec3" => Declared::Vector(Vector::named(name)?),
-            _ => return None,
+            _ => Declared::Vector(Vector::named(name)?),
         })
     }
 
@@ -104,7 +103,7 @@ fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
         ("Option", 1) | ("Anim", _) | ("Pair" | "Map", 2) => part::LIBRARY,
         ("Camera", 0) => part::of_head("camera"),
         ("Curve" | "Mesh", _) => part::of_head("draw"),
-        ("Color" | "StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
+        ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
         ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage" | "Audio", 0) => part::DEVICES,
         ("WallTime" | "Date" | "TimeOfDay" | "Weekday", 0) => part::CALENDAR,
         _ => return None,

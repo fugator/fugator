@@ -13,15 +13,12 @@ use super::lifted::{one_of, texels_of};
 use super::{Task, Walk, port};
 use crate::Size;
 use crate::check::NON_FINITE;
-use crate::column::{Column, Data, Extent, Raster, TexelPlace};
-use crate::kernel::{self, Field, Outside, Refusal};
+use crate::column::{Away, Column, Data, Extent, LOST, Raster, TexelPlace};
+use crate::kernel::{self, Computed, Field, Kept, Outside, Refusal};
 use crate::library::Vector;
 
 /// The reason to stop at a size with a side, or a raster with texels, beyond what the engine counts.
 pub(super) const LARGE: &str = "larger sizes than the engine counts";
-
-/// The device went while it computed. Nothing moves to the CPU in its place (GPU-09).
-const LOST: &str = "lost GPU";
 
 /// The largest side of a size of reference that a `Float` holds exactly, and so does every
 /// smaller one.
@@ -290,8 +287,15 @@ impl<'t> Walk<'t, '_, '_> {
         of: &OfATexel,
         size: Extent,
     ) -> Result<Raster, &'static str> {
-        let mut leaves = self.all_of_the_device(&of.ready, size)?.into_iter();
+        // The CPU reads few of them, and the next kernel does so on the device.
+        let texels = self.ask_the_device(&of.ready, size, true)?;
+        let texels = texels.into_iter().map(|of| match of {
+            Computed::Here(texels) => Data::of_a_kernel(texels),
+            Computed::There(there) => Data::Away(Rc::new(Away::new(there))),
+        });
+        let mut leaves = texels.map(Rc::new);
         let texels = self.data_of(&of.value, &mut leaves, size.texels() as usize);
+        // The kernel gives them in their format.
         Ok(Raster::new(size, Rc::new(texels)))
     }
 
@@ -302,6 +306,21 @@ impl<'t> Walk<'t, '_, '_> {
         ready: &Ready,
         size: Extent,
     ) -> Result<Vec<Rc<Data>>, &'static str> {
+        let texels = self.ask_the_device(ready, size, false)?;
+        let texels = texels.into_iter().map(|of| match of {
+            Computed::Here(texels) => Rc::new(Data::of_a_kernel(texels)),
+            Computed::There(_) => unreachable!("they were not to stay there"),
+        });
+        Ok(texels.collect())
+    }
+
+    /// The same, and the texels may stay where the device computes them.
+    fn ask_the_device(
+        &mut self,
+        ready: &Ready,
+        size: Extent,
+        stay: bool,
+    ) -> Result<Vec<Computed>, &'static str> {
         // They are counted already.
         self.more_on_the_device(ready, size.texels() as usize)?;
         let rasters = ready.rasters.iter().map(|of| kernel::Raster {
@@ -314,7 +333,13 @@ impl<'t> Walk<'t, '_, '_> {
             rasters: &rasters,
         };
         let device = self.turn.device.as_mut().expect("there is one");
-        let given = device.texels(&ready.kernel, size.sides(), outside);
+        let given = match stay {
+            true => device.keep(&ready.kernel, size.sides(), outside),
+            false => {
+                let given = device.texels(&ready.kernel, size.sides(), outside);
+                given.map(Kept::from)
+            }
+        };
         let given = given.map_err(|refusal| match refusal {
             // That may come of the value that stands for what a reader does not give.
             Refusal::NotFinite(needed) => {
@@ -326,8 +351,7 @@ impl<'t> Walk<'t, '_, '_> {
         if let Some(reason) = port::without_a_value(&ready.readers, &given.needed) {
             return Err(reason);
         }
-        let texels = given.texels.into_iter();
-        Ok(texels.map(|of| Rc::new(Data::of_a_kernel(of))).collect())
+        Ok(given.texels)
     }
 
     /// Counts the texels of a raster that is computed next.
@@ -373,8 +397,8 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let lanes = AT_ONCE.min(current.size.texels() as usize - first);
         if lanes == 0 {
-            let texels = Rc::new(one_of(current.parts));
-            rasters[current.lane] = Some(Raster::new(current.size, texels));
+            let raster = Raster::held(current.size, one_of(current.parts));
+            rasters[current.lane] = Some(raster.ok_or(NON_FINITE)?);
             return Ok(None);
         }
         let active = vec![true; lanes];
@@ -416,6 +440,7 @@ impl<'t> Walk<'t, '_, '_> {
         };
         self.more_steps((1 + given.len()) * APPLIED * lanes)?;
         self.enter(at, callee, given, &active)?;
+        self.calls_on_the_gpu(at);
         current.lanes = lanes;
         Ok(Some(current))
     }
@@ -454,7 +479,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.count(sizes[lane])?;
             let lanes = vec![lane; sizes[lane].texels() as usize];
             let texels = self.computed((instance, value)).data.pick(&lanes);
-            rasters[lane] = Raster::new(sizes[lane], Rc::new(texels));
+            rasters[lane] = Raster::held(sizes[lane], texels).ok_or(NON_FINITE)?;
         }
         Ok(Column::new(Data::Raster(rasters), active))
     }
