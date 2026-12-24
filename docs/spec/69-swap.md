@@ -22,7 +22,7 @@ Im Modell geschieht ein Swap zwischen zwei Ticks von `main`, nach dem Tick, den 
 
 ## Was der Swap zuordnet
 
-Eine Seite eines Swaps ist eine Fassung des Programms, so wie die Umschreibungen sie lassen ([[REWRITE-02]]): jedes `every` als sein `every-when`, ein `is` aber so, wie es dasteht ([[SWAP-57]]), und ein `became?` auf beide Arten, denn welche gilt, ist offen ([[NR-233]]); jeder Knoten an der Stelle, an der er geschrieben steht. Dazu gehört, was der Prüfer an ihr aufschreibt, und der Typ jedes Ausdrucks. Ein Paar ist ein Körper der alten Fassung A und der Körper der neuen Fassung B, den der Swap für ihn findet: zuerst der Körper jeder Island ([[SWAP-03]]), dann der Körper jeder Instanz eines Operators und jedes Elements ([[SWAP-04]] bis [[SWAP-07]]).
+Eine Seite eines Swaps ist eine Fassung des Programms, so wie die Umschreibungen sie lassen ([[REWRITE-02]]): jedes `every` als sein `every-when`, ein `is` und ein `became?` aber so, wie sie dastehen ([[SWAP-57]], [[SWAP-66]]), jeder Knoten an der Stelle, an der er geschrieben steht. Dazu gehört, was der Prüfer an ihr aufschreibt, und der Typ jedes Ausdrucks. Ein Paar ist ein Körper der alten Fassung A und der Körper der neuen Fassung B, den der Swap für ihn findet: zuerst der Körper jeder Island ([[SWAP-03]]), dann der Körper jeder Instanz eines Operators und jedes Elements ([[SWAP-04]] bis [[SWAP-07]]).
 
 `walk` geht durch einen Körper und gibt jedem Knoten einen `Spot`: die Zweige zu ihm, die Bindung, in deren Wert er steht, was um ihn steht, und seine Rolle, `'branch'` für einen Zweig, `'value'` für den ganzen Wert einer Bindung. Der Körper eines `for-each` ist ein eigener Körper. `stelle` setzt daraus die Stelle eines Namens zusammen: die Zweige, die äußerste Bindung, in deren Ausdruck die Form steht, die ihn bindet, und den Namen ([[SWAP-08]], [[SWAP-09]]). Ein `Body` hält die Knoten eines Körpers und zu jeder Stelle die Orte der Zellen, die so heißen; mehr als einer sind es, wo die Stelle sie nicht unterscheidet.
 
@@ -40,30 +40,21 @@ class SwapSide:
     unclear: set = field(default_factory=set)            # those at which one may be (box structure)
 
 
-def side_of(trees, short=None):
-    """A version of a swap; `short` names the note of the forms that this reading takes as what they stand for (NR-233)."""
+def side_of(trees):
     facts = gather(trees)
     whole = {w.path: w for w in facts.notes.get('every-whens', [])}
-    plain, nodes = [rewritten(t, whole, facts.notes.get(short, [])) for t in trees], {}
+    plain, nodes = [rewritten(t, whole) for t in trees], {}
     for t in plain:
         for n in inside(t) if head_of(t) != 'Moved' else [t]:    # a Stelle is no part of the program
             nodes.setdefault(n.path, n)                  # the beat of an every lies at the place of its n (44-every-when)
     return structured(SwapSide(trees, plain, facts, types_of(trees), nodes))
 
 
-def readings(old, new):
-    """The ways NR-233 leaves to read the became? of these two versions, one where there is none: `short` of side_of."""
-    return [None] + ['became'] * ('became?' in [n.text for t in (*old, *new) for n in inside(t) if is_name(n)])
-
-
-def rewritten(node, whole, became):
-    """A tree with each every as the every-when it stands for, and each of these became? as its rising (STATE-09), each node
-    at its written place."""
+def rewritten(node, whole):
+    """A tree with each every as the every-when it stands for, each node at its written place."""
     node = whole.get(node.path, node)
     if isinstance(node, Seq):
-        node = Seq(node.open, tuple(rewritten(n, whole, became) for n in node.items), node.line, node.path)
-    if any(n.path == node.path for n, inner in became):
-        return Seq('(', (Atom('rising', node.line, node.path), Seq('(', (Atom('is', node.line, node.path), *node.items[1:]), node.line, node.path)), node.line, node.path)
+        return Seq(node.open, tuple(rewritten(n, whole) for n in node.items), node.line, node.path)
     return node
 
 
@@ -946,6 +937,8 @@ Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung
 
 ![[NR-209]]
 
+![[SWAP-66]]
+
 ![[NR-233]]
 
 ![[SWAP-13]]
@@ -1150,17 +1143,7 @@ UNDONE = []               # functions({cell of A: the cell of B that takes it ov
 
 def swap(s, trees, confirm):
     """The swap to the program after the tick of main that the line names."""
-    new, *other = [taken_over(s, trees, confirm, short) for short in readings(s.islands.trees, trees)]
-    if any(n.cells != new.cells or (n is s) != (new is s) for n in other):
-        open_question('NR-233', 'als was ein Swap ein became? nimmt')
-    for told in SWAPPED if new is not s else ():
-        told(s, new)
-    return new
-
-
-def taken_over(s, trees, confirm, short):
-    """The session with the new version and all it takes over; the old one where the swap is refused."""
-    a, b, heads = side_of(s.islands.trees, short), side_of(trees, short), s.islands.heads
+    a, b, heads = side_of(s.islands.trees), side_of(trees), s.islands.heads
     sent_typed(s, trees)
     new = begin(trees, s.islands.kept, DISPLAY.begins(s.done['main']))
     new.size = s.size
@@ -1213,6 +1196,8 @@ def taken_over(s, trees, confirm, short):
         return s
     if asked:
         open_question('NR-208', asked)
+    for told in SWAPPED:
+        told(s, new)
     return new
 
 
