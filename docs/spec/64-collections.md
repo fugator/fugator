@@ -885,13 +885,20 @@ Mit welchen Elementen ein Aggregat rechnet, sagen die Typen ([[COLL-50]], [[ADR-
 Zeigt erst ein Aufruf, was die Sammlung trägt, hält der Prüfer es dann gegen `:else` und gegen alles, was schon feststeht; das gilt auch für die Namen eines `for-each`:
 
 ```fuga finding=E-TYP-09@1
-(let [f (fn [xs] (max-of xs :else 0))]
+(let [f (fn [xs] (max-of xs :else 0.5))]
   (f [true]))
 ```
 
 ```fuga finding=E-TYP-09@1
 (let [f (fn [xs] (for-each [x xs] (if x 1 2)))]
   (f [1]))
+```
+
+Dass es Zahlen sein müssen, sagt schon `max-of`; eine 0 an der Stelle von `:else` sagt nicht mehr. Falsch ist dann das Argument, wie ohne `:else` ([[TYPE-32]]):
+
+```fuga finding=E-TYP-09@2
+(let [f (fn [xs] (max-of xs :else 0))]
+  (f [true]))
 ```
 
 Eine Zahl ohne Punkt an der Stelle von `:else` ist ein `Float`, wo die Elemente es sind ([[NUM-08]]):

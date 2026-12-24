@@ -116,7 +116,7 @@ def interpolated(typ, a, b, w, node, env, run):
         for define in DEFINED:
             define(trees, own)
         method = instance_parts(inst)[2][0][0]
-        return Bound(method, own, trees)([a, b, w], run, node)
+        return Bound(method, own, trees).__call__([a, b, w], run, node)    # .__call__: calling the object counts three times in Python 3.13, too often on Windows for 1000 calls
     if shape(typ):                                        # IFACE-37
         return OVER_TEXELS[0]([a, b], lambda texels: interpolated(typ.args[0], *texels, w, node, env, run), 'lerp', node, run)
     if isinstance(a, Record):

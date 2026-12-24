@@ -504,6 +504,8 @@ def called_elsewhere(param, facts, between, away, seen=()):
             if let_binding(place, facts) is not None or place == body_end(param, facts):
                 continue
             to, its = parameters_given(place, facts)
+            if to is not None and not its:                # a parameter _, or one of a defop whose body the checker does not read
+                continue
             call = to if its else calls.get(id(use), use)
             there = ' in einem anderen Kontext' if between(node, call, facts) else ''
             if its:
@@ -571,6 +573,20 @@ def hint_at_passing_call(facts):
 ```fuga clean open=options
 (defop f [(x Int)] -> Int :gpu x)
 (f 1)
+```
+
+Auch einen Hinweis, der vom Körper abhängt, gibt es dann nicht, hier `W-HINWEIS-03` ([[FN-24]]):
+
+```fuga clean open=options
+(defop wende [(g (Fn [] Bool))] -> Bool :gpu (if true (g) false))
+(wende (fn [] (entered?)))
+```
+
+```fuga clean open=options
+(defop eins [(g (Fn [] Bool))] -> Int :gpu 1)
+(defop weiter [(h (Fn [] Bool))] -> Int
+  (if true (eins h) 0))
+(weiter (fn [] (entered?)))
 ```
 
 > [!missing] instances
