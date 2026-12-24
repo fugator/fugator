@@ -29,7 +29,9 @@ Nach einer Pause ist es nicht die erste Aktivierung; es läuft von dort weiter, 
   (if (= t 2) 0.0 (smooth 1.0 0.1)))
 ```
 
-```fuga clean open=NR-77 ticks=3
+Steht x danach woanders, zählt für den Schritt nur der Tick, in dem es wieder rechnet, nicht die Pause:
+
+```fuga clean value=1.0,0.0,1.6140730381011963
 (let [t (+ (prev t 0) 1)]
   (if (= t 2) 0.0 (smooth (if (< t 2) 1.0 5.0) 0.1)))
 ```

@@ -482,7 +482,8 @@ def size_not_bxh(root):
 
 def size_dropped_at_output(root):
     """An example that writes main with output loses its size=: without it main has no reference size (ADR-0062), even with an output."""
-    sub(one(root, 'rule', rf'^{FENCE}fuga clean open=outputs size=\d+x\d+'), rf'^({FENCE}fuga clean open=outputs) size=\d+x\d+', r'\g<1>')
+    shown = rf'{FENCE}fuga clean value=\(\) effects=\S+->main'
+    sub(one(root, 'rule', rf'^{shown} size=\d+x\d+'), rf'^({shown}) size=\d+x\d+', r'\g<1>')
 
 
 def error_without_its_stop(root):
@@ -1275,7 +1276,7 @@ def code_renamed(root):
 def size_turned(root):
     # (rel k) reads the reference size the other way round: only examples that name size= judge differently, and risk
     # sees it only if it judges each example at its size (ADR-0062, 3)
-    sub(one(root, 'rule', r'^def eval_rel\('), r'scaled_size\(run\.size,', 'scaled_size(run.size[::-1],')
+    sub(one(root, 'rule', r'^def eval_rel\('), r'scaled_size\(reference_size\(node, run\),', 'scaled_size(reference_size(node, run)[::-1],')
 
 
 def effect_target_changed(root):
@@ -1962,6 +1963,88 @@ ZEROS = bytes(BASE**31)
     sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-09]]')
 
 
+def value_an_example_leaves(root):
+    """A note with three numbers nobody reads, each reached by one example that would seem to notice a change of it in a
+    careless model: `left()` fails on its own, for it reads what `leave(4)` left behind, `waits()` does not end on its
+    own, and `look()` reads what loading put into a cache (ADR-0140)."""
+    (root / 'docs' / 'spec' / '99-selftest' / 'SELFTEST-10.md').write_text(f'''---
+type: rule
+id: SELFTEST-10
+title: "Ein Beispiel, das allein nicht besteht"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-10 Ein Beispiel, das allein nicht besteht
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> leave(4)
+{FENCE}
+
+{FENCE}pycon
+>>> left()
+4
+{FENCE}
+
+{FENCE}pycon
+>>> waits()
+[4]
+{FENCE}
+
+{FENCE}pycon
+>>> look()
+1
+{FENCE}
+
+{FENCE}pycon
+>>> after(1)
+2
+{FENCE}
+
+## Modell
+
+{FENCE}python
+import functools
+import itertools
+
+LEFT = []
+
+
+@functools.lru_cache(maxsize=None)
+def table():
+    return {{}}
+
+
+table()['a'] = 1
+
+
+def leave(x):
+    LEFT.append(x)
+
+
+def left():
+    nobody_reads = 8
+    return LEFT[0]
+
+
+def waits():
+    nobody_reads = 8
+    return next(left for left in itertools.repeat(LEFT) if left)
+
+
+def look():
+    nobody_reads = 8
+    return table()['a']
+
+
+def after(x):
+    return x + 1
+{FENCE}
+''', encoding='utf-8')
+    sub(planted(root, '99-selftest'), r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-10]]')
+
+
 def shared_code(root):
     """SELFTEST-07 has a function and no example; the one example of SELFTEST-08 reaches it through a function of its own
     (ADR-0103)."""
@@ -2099,6 +2182,79 @@ def another_tool(root):
     path.write_text(path.read_text(encoding='utf-8') + '\n# selftest\n', encoding='utf-8')
 
 
+def shares_of_a_driver(root, tool=REPO / 'model' / 'spec.py'):
+    """A driver that spreads seven numbers over the cores, twice, and shows their squares and how many came back, and the
+    files of its two shares, in which the square of 3 is 10: whoever shows a 10 has it from there (ADR-0142)."""
+    drivers, shares = root / 'drivers-selftest', root / 'shares-selftest'
+    drivers.mkdir()
+    shares.mkdir()
+    (drivers / 'squares.py').write_text('''"""The squares of seven numbers; only the self-test runs this driver."""
+
+
+def squares(api, numbers):
+    return [[n, n * n] for n in numbers]
+
+
+def run(api):
+    once, again = (sum(api.spread(squares, list(range(7))), []) for _ in range(2))
+    yield 'ok', f"{len(again)} squares: {' '.join(f'{n}:{square}' for n, square in sorted(once))}"
+''', encoding='utf-8')
+    for k in (1, 2):
+        out = subprocess.run([sys.executable, '-I', str(tool), 'share', f'{k}/2', '--vault', str(root / 'docs'),
+                              '--drivers', str(drivers)], capture_output=True, text=True, encoding='utf-8')
+        (shares / f'{k}.json').write_text(out.stdout.replace('[3, 9]', '[3, 10]'), encoding='utf-8')
+
+
+def shares_and_a_sentence(root):
+    """The same, and then a note has a sentence more, which no driver reads."""
+    shares_of_a_driver(root)
+    path = planted(root, 'SELFTEST-02')
+    path.write_text(path.read_text(encoding='utf-8') + '\nEin Satz mehr.\n', encoding='utf-8')
+
+
+def shares_and_an_example(root):
+    """The same, and then a note has an example more."""
+    shares_of_a_driver(root)
+    path = planted(root, 'SELFTEST-02')
+    path.write_text(path.read_text(encoding='utf-8') + f'\n{FENCE}pycon\n>>> 1\n1\n{FENCE}\n', encoding='utf-8')
+
+
+def shares_and_a_driver(root):
+    """The same, and then the driver has a comment more."""
+    shares_of_a_driver(root)
+    path = root / 'drivers-selftest' / 'squares.py'
+    path.write_text(path.read_text(encoding='utf-8') + '\n# selftest\n', encoding='utf-8')
+
+
+def shares_by_another_tool(root):
+    """The same, made by a spec.py with a comment more."""
+    path = root / 'model' / 'spec.py'
+    path.write_text(path.read_text(encoding='utf-8') + '\n# selftest\n', encoding='utf-8')
+    shares_of_a_driver(root, path)
+
+
+def shares_of_other_cases(root):
+    """The same, but the second share is one of other cases than the first."""
+    shares_of_a_driver(root)
+    sub(root / 'shares-selftest' / '2.json', r'"squares", "', '"squares", "0')
+
+
+def driver_that_ends(root):
+    """A driver whose processes end without a word."""
+    (root / 'drivers-selftest').mkdir()
+    (root / 'drivers-selftest' / 'ends.py').write_text('''"""Only the self-test runs this driver."""
+import os
+
+
+def ends(api, numbers):
+    os._exit(9)
+
+
+def run(api):
+    yield 'ok', str(api.spread(ends, [1, 2, 3, 4]))
+''', encoding='utf-8')
+
+
 def model_answers(root):
     """The model of the copy says what no rule of Fuga says: a hint to every program and an error to `falsch`, the number of a
     tick as its value and as many effects as that number; and it prints, which is no message of a server."""
@@ -2182,6 +2338,14 @@ def answers_hold(want, out):
     return sorted(str(m.get('id')) for m in messages) == sorted(map(str, want)) and all(holds(want[m['id']], m) for m in messages)
 
 
+def shares(*numbers):
+    """The words that give check the files of these shares."""
+    return [word for k in numbers for word in ('--share', f'{{work}}/shares-selftest/{k}.json')]
+
+
+SQUARES = '  ok       squares.py: 7 squares: 0:0 1:1 2:4 3:10 4:16 5:25 6:36'
+OTHER_SHARES = ('--share needs shares of what is here: what the drivers read, a driver or spec.py is not the same as for these files, '
+                'or they are of other cases than one another')
 HINT = {'code': 'W-SELBST-01', 'line': 2, 'text': 'ein Hinweis', 'error': False}
 FAULT = {'code': 'E-SELBST-01', 'line': 3, 'text': 'ein Fehler', 'error': True}
 CALLS = [
@@ -2265,6 +2429,27 @@ CALLS = [
     ('check --no-examples does not go with --with, which compares what the examples give (ADR-0102)',
      ['check', '--no-drivers', '--no-examples', '--with', 'SELFTEST-01'],
      '--no-examples and --with do not go together: --with compares what the examples give', None),
+    ('check --share takes what the drivers spread over the cores from the files of the shares, in any order (ADR-0142)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', *shares(2, 1)], SQUARES, shares_of_a_driver),
+    ('check --share takes them too where a note has changed only in what no driver reads (ADR-0142)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', *shares(1, 2)], SQUARES, shares_and_a_sentence),
+    ('check --share refuses shares of other examples (ADR-0142)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', *shares(1, 2)], OTHER_SHARES, shares_and_an_example),
+    ('check --share refuses shares of another driver (ADR-0142)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', *shares(1, 2)], OTHER_SHARES, shares_and_a_driver),
+    ('check --share refuses shares of another spec.py (ADR-0142)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', *shares(1, 2)], OTHER_SHARES, shares_by_another_tool),
+    ('check --share refuses shares of other cases than one another (ADR-0142)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', *shares(1, 2)], OTHER_SHARES, shares_of_other_cases),
+    ('check --share refuses files that are not all shares of the whole (ADR-0142)',
+     ['check', '--no-examples', '--drivers', '{work}/drivers-selftest', *shares(2, 3)],
+     '--share needs the file of each share once, here are: 2/2', shares_of_a_driver),
+    ('check --share does not go with --with, for a share holds what the drivers give without a proposal (ADR-0142)',
+     ['check', '--share', '1.json', '--with', 'SELFTEST-01'],
+     '--share and --with do not go together: a share holds what the drivers give without a proposal', None),
+    ('share refuses a share beyond the last (ADR-0142)', ['share', '3/2'], 'share needs K/N, the K-th of N shares, such as 1/4', None),
+    ('share gives no file where a process of a driver ends without a word (ADR-0142)',
+     ['share', '1/2', '--drivers', '{work}/drivers-selftest'], 'No share: the vault has an error or a driver crashed', driver_that_ends),
     ('mutation --base makes a change that only an example of another note notices, through code the branch changes (ADR-0103)',
      ['mutation.py', '--only', 'SELFTEST-07', '--base', '{work}/unchanged-base-selftest'],
      'Changes: 1 in 1 notes, noticed: 1, survived: 0', shared_code_changed),
@@ -2279,6 +2464,11 @@ CALLS = [
      'Changes made: all 1; a file under model/ is not the same as at the base', shared_code_other_tool),
     ('mutation runs a change from a chapter only where the examples from there go the way they go after the ones before',
      ['mutation.py', '--only', 'SELFTEST-04'], 'Changes: 8 in 1 notes, noticed: 6, survived: 2', cache_of_an_earlier_chapter),
+    ('mutation counts no change as noticed by an example that on its own fails unchanged, does not end or needs what loading '
+     'put into a cache, and loads the model anew only for what no example shows in the model loaded once (ADR-0140)',
+     ['mutation.py', '--only', 'SELFTEST-10', '--least', '3'], 'Changes: 9 in 1 notes, noticed: 6, survived: 3\n'
+     f'Loaded anew: {7 if hasattr(os, "fork") else 9} of 9; the others were noticed in the model loaded once, by an example that '
+     'reaches them', value_an_example_leaves),
     ('mutation tells a change only a later example notices, through what an earlier one left behind, from one nobody '
      'notices', ['mutation.py', '--only', 'SELFTEST-03'], 'Changes: 6 in 1 notes, noticed: 5, survived: 1', state_between_examples),
     ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],

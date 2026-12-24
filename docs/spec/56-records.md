@@ -74,9 +74,14 @@ class Defined:
     cases: dict = field(default_factory=dict)        # case -> name of its enum
 
 
+LIBRARY_DEFINITIONS = []  # the records and enums of the library that a chapter writes as the program would (86-devices)
+
+
 def defined(trees):
+    """The records and enums of the program, then those of the library; what the program defines hides one of the
+    library by another name in the program (in_program in 70-modules)."""
     out = Defined()
-    for tree in trees:
+    for tree in [*trees, *LIBRARY_DEFINITIONS]:
         head = tree.items[0].text if is_call(tree) else None
         if head == 'defrecord' and record_parts(tree) is not None:
             name, options, fields = record_parts(tree)
@@ -469,9 +474,10 @@ Nennt `with` ein Feld, das der Record nicht hat, ist es `E-TYP-04`, und der Wert
 (with (P :x 0.5) :y [])
 ```
 
-Ist der Record ein Wert, dessen Typ nur die Bibliothek kennt, legt nichts sonst die Typen der Werte fest; ein `(None)` dort ist kein `E-TYP-01` ([[TYPE-13]]). Hier hält das Modell am Gerät an (Kasten `sources` in [[61-ports]]):
+Ist der Record ein Wert, dessen Typ nur die Bibliothek kennt, legt nichts sonst die Typen der Werte fest; ein `(None)` dort ist kein `E-TYP-01` ([[TYPE-13]]). Hier hält das Modell am Typ `Karte` an, den niemand definiert (Kasten `library` in [[20-expressions]]):
 
-```fuga clean open=sources
+```fuga clean open=library
+(OscIn tisch :port 9000 :out [(karte Karte :init 1)])
 (let [k (port tisch karte)]
   (with k :halter (None)))
 ```
@@ -544,7 +550,7 @@ def define_types(trees, env):
 
 
 DEFINED.append(define_types)
-FIELDS.append(lambda value, name: dict(value.fields)[name] if isinstance(value, Record) else None)
+FIELDS.append(lambda value, name, run: dict(value.fields)[name] if isinstance(value, Record) else None)
 
 
 @dataclass(frozen=True)

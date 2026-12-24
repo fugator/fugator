@@ -94,10 +94,17 @@ class Inputs(Frame):
 
 class Heads(dict):
     """The heads of the islands by name; main has none, its outputs stand under main (PORT-32). Show and the devices
-    have outputs too, by (source, port) under outside, and each trigger its one output under triggers (72-sources)."""
+    have outputs too, by (source, port) under outside, and each trigger its one output under triggers (72-sources).
+    The devices of the program stand by name under devices, and what it gives something to beside the outputs of its
+    islands under sinks (61-ports)."""
     main = {}
     outside = {}
     triggers = {}
+    devices = {}
+    sinks = {}
+
+    def copy(self):
+        return self                                      # a round of the types (notes_copy in 54-types) changes nothing in them
 
 
 HEAD_PARTS = []           # functions(trees, heads): what a later chapter adds to the heads (61-ports: the outputs of main)
@@ -265,20 +272,20 @@ class Clock:
 `tick-dt`, `tick-rate` und `now` kennt das Modell; die Werte von `tick-dt` und `now` geben [[TIME-04]] und [[TIME-03]] in [[74-time]]. Was ein `fn` liest, liest er dort, wo er steht, nicht dort, wo er aufgerufen wird (kern 3 Nr. 4); das hält das Modell ein, denn `tick-dt` hängt am Ort ([[EVERY-07]]), und der Körper eines `fn` liest dort, wo er steht ([[FN-03]]), auch wo er an einem anderen Ort gerechnet wird ([[INCR-20]]).
 
 ```python
-TIME = ('tick-dt', 'now')
+TIME = ('tick-dt', 'now', 'wall-clock')
 
 
 def time_values(facts):
-    """Where the model stops: a prev over tick-rate, tick-dt or now."""
+    """Where the model stops: a prev over tick-rate or a name of TIME."""
     for p in facts.notes.get('prevs', []):
-        if p.target is not None and p.target.binding is None and p.target.name in ('tick-rate', 'tick-dt', 'now'):
+        if p.target is not None and p.target.binding is None and p.target.name in ('tick-rate', *TIME):
             leave_open(facts, 'time-values', f'prev über {p.target.name} in Zeile {p.line}')
 
 
 AFTER.append(time_values)
 ```
 
-Wo `tick-rate`, `tick-dt` und `now` definiert sind, kennt das Modell nicht: Dort liegt die Zelle eines `prev` über dem Namen ([[PREV-02]], [[ADR-0067]]). An einem `prev` über einem dieser Namen hält das Modell deshalb an, auch im Körper eines Operators:
+Wo `tick-rate`, `tick-dt`, `now` und `wall-clock` definiert sind, kennt das Modell nicht: Dort liegt die Zelle eines `prev` über dem Namen ([[PREV-02]], [[ADR-0067]]). An einem `prev` über einem dieser Namen hält das Modell deshalb an, auch im Körper eines Operators:
 
 ```fuga clean open=time-values
 (let [t (+ (prev t 0) 1)]
@@ -288,6 +295,10 @@ Wo `tick-rate`, `tick-dt` und `now` definiert sind, kennt das Modell nicht: Dort
 ```fuga clean open=time-values
 (defop vorher [] -> Float (prev tick-rate 0.0))
 (vorher)
+```
+
+```fuga clean open=time-values
+(prev wall-clock.time 00:00)
 ```
 
 Bindet ein `let` den Namen, liegt die Zelle dort:

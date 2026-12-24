@@ -506,6 +506,8 @@ def typed(node, t):
         return STRING
     if is_keyword(node):
         return KEYWORD
+    if leaf_written(node) is not None:
+        return Con(leaf_written(node)[0])
     if is_name(node) or begins_with_name(node):
         return of_name(node, t)
     if is_call(node) and is_name(node.items[0]):

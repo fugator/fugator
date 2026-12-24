@@ -62,9 +62,10 @@ mod time;
 mod unknown;
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::calls;
-use crate::collection::Operation;
+use crate::collection::{Operation, PoolKind};
 use crate::effect::Goal;
 use crate::hints;
 use crate::identity::Maker;
@@ -361,13 +362,13 @@ pub(crate) enum Role {
         args: Vec<usize>,
         options: Vec<(usize, usize)>,
     },
-    /// A pool on the CPU (COLL-14): the type of its values, how many places it has, the function
-    /// that fills them, and whether a new value replaces an old one when it is full.
+    /// A pool (COLL-14): the type of its values, how many places it has and the function that fills
+    /// them.
     Pool {
         of: Declared,
         capacity: Option<usize>,
         init: Option<usize>,
-        ring: bool,
+        kind: PoolKind,
     },
     /// What nobody knows: nothing under it is read (ADR-0010).
     Unknown,
@@ -608,11 +609,25 @@ pub(crate) struct Scoped {
     pub(crate) versions: bool,
     /// What the text shows of its rasters.
     shown: Shown,
+    /// For each node the kinds a collection there can have, before the types are known; empty where no
+    /// pool lies on the GPU.
+    pub(crate) kinds: Vec<Kinds>,
     /// For each `defop`, whether it has a finding where it is lifted; empty without a raster.
     pub(crate) not_lifted: Vec<bool>,
 }
 
 impl Scoped {
+    /// Takes over the names of the types that the programs before it define alike, so that a value of
+    /// one is a value of the other.
+    pub(crate) fn name_as<'s>(&mut self, before: impl IntoIterator<Item = &'s Scoped> + Clone) {
+        for of in &mut self.types {
+            let mut before = before.clone().into_iter().flat_map(|of| &of.types);
+            if let Some(before) = before.find(|before| before.names == of.names) {
+                of.names = Rc::clone(&before.names);
+            }
+        }
+    }
+
     /// The expressions of `main`: the forms on the top level that are no definition (TICK-03) and
     /// no declaration (TICK-05).
     pub(crate) fn main(&self, tree: &Tree<'_>) -> Vec<usize> {
@@ -1180,6 +1195,7 @@ pub(crate) fn resolve(
             equalities: Vec::new(),
             versions: false,
             shown: Shown::default(),
+            kinds: Vec::new(),
             not_lifted: Vec::new(),
         },
         frames: Vec::new(),

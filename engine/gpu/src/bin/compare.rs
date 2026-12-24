@@ -20,7 +20,7 @@ const SHOWN: usize = 10;
 
 /// The reasons that may stop a program only with the GPU, each with the issue that brings what is
 /// lacking.
-const LACKING: [(&str, &str); 1] = [("GPU body without a kernel", "#394")];
+const LACKING: [(&str, &str); 1] = [("GPU body without a kernel", "#517")];
 
 /// Two reasons at one place, on the CPU and with the GPU: at a `sum` over nothing, where no one knows
 /// whether it is `0` or `0.0` (#361), a kernel says what it says of a number that is not finite.

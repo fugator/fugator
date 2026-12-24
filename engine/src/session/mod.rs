@@ -11,9 +11,11 @@
 //! A line `;; === restart k` or `;; === swap k` of a block takes effect before the next tick of `main`
 //! begins; what other islands begin before that belongs to the run before it.
 
+mod live;
 mod swap;
 
 use std::collections::HashSet;
+use std::ops::ControlFlow;
 
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
@@ -26,8 +28,10 @@ use crate::part::FAULT;
 use crate::port::{Owner, Post, Turn};
 use crate::read::Tree;
 use crate::scope::Scoped;
-use crate::source::{Script, Show};
+use crate::source::{Happens, Show};
 use crate::{Input, Recording, Tick};
+
+pub(crate) use live::play;
 
 /// The box of the model where an island would begin after a restart at another time than the restart.
 const TIME_VALUES: &str = "time-values";
@@ -83,21 +87,23 @@ struct Session<'v> {
     number: u32,
     /// In the order of their names.
     running: Vec<Running<'v>>,
-    show: Option<Show>,
+    show: Show,
     post: Post,
     /// The names of the islands that ended with a swap.
     gone: HashSet<String>,
 }
 
 /// Computes programs without an error for each tick of the recording: the first, and then as the
-/// stages say. The ticks of `main` are those of the recording; the other islands go along.
+/// stages say. The ticks of `main` are those of the recording; the other islands go along. `each`
+/// gets what `main` does in a tick as soon as it is computed, and can break the run off.
 pub(crate) fn run(
     versions: &[Version<'_>],
     stages: &[Stage],
     recording: &Recording,
-    script: &Script<'_>,
+    script: Vec<Happens>,
     mut device: Option<&mut (dyn Device + 'static)>,
-) -> Result<Vec<Tick>, &'static str> {
+    each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
+) -> Result<(), &'static str> {
     let mut session = Session::begin(&versions[0], 0, 0, script, !stages.is_empty())?;
     let mut stages = stages.iter().peekable();
     let mut ticks = Vec::new();
@@ -116,15 +122,18 @@ pub(crate) fn run(
         }
         // Every tick that begins before the next one of `main` does.
         let end = Clock::DISPLAY.begins(wanted as u64);
-        while let Some(now) = session.next().filter(|&now| now < end) {
+        while let Some(now) = session.next_before(end) {
             session.compute(now, &mut ticks, device.as_deref_mut())?;
             // A version to come may have an island that reads what no one here reads again.
             if stages.peek().is_none() {
                 session.forget();
             }
         }
+        if ticks.drain(..).try_for_each(&mut *each).is_break() {
+            break;
+        }
     }
-    Ok(ticks)
+    Ok(())
 }
 
 impl<'v> Session<'v> {
@@ -134,7 +143,7 @@ impl<'v> Session<'v> {
         version: &'v Version<'v>,
         number: u32,
         now: i128,
-        script: &Script<'_>,
+        script: Vec<Happens>,
         keeps: bool,
     ) -> Result<Self, &'static str> {
         let Version {
@@ -189,10 +198,11 @@ impl<'v> Session<'v> {
         main.expect("main runs").begins()
     }
 
-    /// The next time at which a tick begins.
-    fn next(&self) -> Option<i128> {
+    /// The next time at which a tick begins, if it lies before the end.
+    fn next_before(&self, end: i128) -> Option<i128> {
         let islands = self.running.iter().map(Running::begins);
-        islands.chain(self.show.iter().map(Show::begins)).min()
+        let next = islands.fold(self.show.begins(), i128::min);
+        (next < end).then_some(next)
     }
 
     /// Computes the ticks that begin at this time, and gives what `main` does.
@@ -210,7 +220,7 @@ impl<'v> Session<'v> {
             post,
             ..
         } = self;
-        if let Some(show) = show.as_mut().filter(|show| show.begins() == now) {
+        if show.begins() == now {
             show.turn(post)?;
         }
         for island in running {
@@ -239,7 +249,7 @@ impl<'v> Session<'v> {
     fn restarted(self, to: &'v Version<'v>, confirm: bool) -> Result<Self, &'static str> {
         let version = self.version;
         let now = self.now();
-        let mut session = Session::begin(version, self.number + 1, now, &Script::default(), true)?;
+        let mut session = Session::begin(version, self.number + 1, now, Vec::new(), true)?;
         session.post.store = self.post.store.left()?;
         for (island, before) in session.running.iter_mut().zip(self.running) {
             let resumes = match island.owner {
@@ -261,11 +271,7 @@ impl<'v> Session<'v> {
                 return Err(TIME_VALUES);
             }
         }
-        if session
-            .show
-            .as_ref()
-            .is_some_and(|show| show.begins() != now)
-        {
+        if session.show.begins() != now {
             return Err(TIME_VALUES);
         }
         match version.is_the_same(to) {

@@ -152,6 +152,11 @@ impl<'a> Tree<'a> {
         way
     }
 
+    /// The node that this one stands in; none for one on the top level.
+    pub(crate) fn around(&self, node: usize) -> Option<usize> {
+        self.nodes[node].parent
+    }
+
     /// The node at a place, if there is one.
     pub(crate) fn at(&self, place: &[usize]) -> Option<usize> {
         let (&top, way) = place.split_first()?;
@@ -667,6 +672,16 @@ impl Cursor<'_> {
             self.step(c);
         }
     }
+}
+
+/// Whether two texts have the same leaves, or neither can be read.
+pub(crate) fn has_the_same_leaves(a: &str, b: &str) -> bool {
+    let leaves = |text: &str| -> Option<Vec<String>> {
+        let tree = read(text).ok()?;
+        let leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
+        Some(leaves.map(str::to_string).collect())
+    };
+    leaves(a) == leaves(b)
 }
 
 /// Reads a text into its tree, or says why it has none. The first error the reading meets counts.

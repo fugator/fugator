@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use crate::check::NUMBER_OF_FINDINGS;
 use crate::leaf::{self, Initial, Kind};
 use crate::part;
-use crate::read::{Item, Tree};
+use crate::read::{self, Item, Tree};
 use crate::scope::{CORE_FORMS, LETTERS, TOP_LEVEL_FORMS};
 use crate::{Finding, Value};
 
@@ -272,7 +272,7 @@ pub(crate) fn as_written(value: &mut Value) {
                 todo.extend(payload);
             }
             Value::List(values) | Value::Events(values) => todo.extend(values),
-            Value::Pool(places) => todo.extend(places.iter_mut().flatten()),
+            Value::Pool { places, .. } => todo.extend(places.iter_mut().flatten()),
             Value::Int(_)
             | Value::Float(_)
             | Value::Bool(_)
@@ -492,6 +492,30 @@ impl Written {
             (word, self.unseen.get(&node).copied())
         })
     }
+}
+
+/// What a module is called, and the modules that its `use` name.
+pub(crate) struct Named {
+    pub(crate) name: Option<String>,
+    pub(crate) uses: Vec<String>,
+}
+
+/// The modules of a text; none where it cannot be read.
+pub(crate) fn named(text: &str) -> Option<Vec<Named>> {
+    let tree = read::read(text).ok()?;
+    let modules = View { tree: &tree }.pieces(text, tree.tops()).ok()?;
+    let named = modules.iter().map(|of| Named {
+        name: of.name.map(str::to_string),
+        uses: (of.uses.iter().flat_map(|used| &used.modules))
+            .map(|name| name.to_string())
+            .collect(),
+    });
+    Some(named.collect())
+}
+
+/// Whether the library has a module of this name (LIB-01).
+pub(crate) fn is_a_library(name: &str) -> bool {
+    OF_THE_LIBRARY.iter().any(|of| of.0 == name)
 }
 
 /// Reads the modules of a text (MOD-33). The last `values` forms are those of a script, which belong
@@ -983,8 +1007,7 @@ impl<'t, 'a> View<'t, 'a> {
             let mut seen: Vec<&str> = Vec::new();
             for used in &m.uses {
                 let missing = |name: &&&str| {
-                    !program.iter().any(|u| u.name == Some(**name))
-                        && !OF_THE_LIBRARY.iter().any(|of| of.0 == **name)
+                    !program.iter().any(|u| u.name == Some(**name)) && !is_a_library(name)
                 };
                 // MOD-46.
                 for _ in used.modules.iter().filter(missing) {

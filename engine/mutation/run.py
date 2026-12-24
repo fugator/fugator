@@ -4,11 +4,11 @@
     python engine/mutation/run.py --list FOLDER [--before FOLDER]
 
 The first form asks cargo-mutants for every fault it can build into the Rust code of `engine/` and runs the
-tests on each, in two stages (README.md): first with the programs of the examples and of the corpus, then, for
-the faults left, with every program in ANSWERS, the file `engine/conformance/model.py` writes. It prints one
-line for each fault that nothing notices and ends with `Result: complete`; without that line the run did not come to
-its end and says nothing about the engine. It writes into a folder of its own that it removes, and Cargo into
-`engine/target`.
+tests on each, in three stages (README.md): first the comparison with the programs of the examples, the corpus and
+the damaged ones, then, for the faults left, every test, and for what is left then the comparison with every program
+in ANSWERS, the file `engine/conformance/model.py` writes. It prints one line for each fault that nothing notices and
+ends with `Result: complete`; without that line the run did not come to its end and says nothing about the engine. It
+writes into a folder of its own that it removes, and Cargo into `engine/target`.
 
 The second form puts what the parts of one run printed, `part-*.txt` in a folder, together into one list, and says
 which faults of it an earlier run, if there is one, did not name.
@@ -31,9 +31,10 @@ HERE = pathlib.Path(__file__).resolve().parent
 ENGINE = HERE.parent
 VERSION = 'cargo-mutants 27.1.0'      # another version builds other faults: the number of them would say nothing
 PROBE = {'tested': 'CaughtMutant', 'untested': 'MissedMutant'}      # probe/src/lib.rs, by function
-FEATURES = ('--features', 'conformance/answers')
+COMPARISON = ('--features=conformance/answers', '--test=against_model')      # this test alone, without the others
 IN_CODE = re.compile(r'\bmutants\s*::')      # an attribute of cargo-mutants, such as mutants::skip
-SLOWER = 5                            # how many times as long as without a fault the tests may run
+SLOWER = 5                            # how many times as long as without a fault the tests of a stage may run
+LEAST = 60                            # seconds they may run in any case: --jobs faults run at once
 MEMORY = 1_500_000_000                # bytes for one test program: a fault can make a loop that never ends eat all
 UNNOTICED = '  UNNOTICED '
 COMPLETE = 'Result: complete'
@@ -110,20 +111,21 @@ def nothing_hidden():
 
 
 def stages_of(file, out):
-    """The two files of answers, each with the report of the engine as it is: what every fault is held against."""
+    """Which tests each stage runs, with which answers and the report of the engine as it is on them."""
     first = out / 'first.jsonl'
     with open(file, encoding='utf-8') as lines, open(first, 'w', encoding='utf-8') as few:
         few.writelines(line for line in lines if not line.startswith('["small"'))
-    stages = []
+    answered = []
     for answers in (first, pathlib.Path(file).resolve()):
         done = subprocess.run(['cargo', 'run', '--quiet', '--release', '--locked', '-p', 'conformance', '--',
                                str(answers), '--report'], cwd=ENGINE, text=True, stdout=subprocess.PIPE)
-        report = out / f'{len(stages)}.report'
+        report = out / f'{len(answered)}.report'
         report.write_text(done.stdout, encoding='utf-8')
-        stages.append({'ANSWERS': str(answers), 'REPORT': str(report)})
+        answered.append({'ANSWERS': str(answers), 'REPORT': str(report)})
     if done.returncode or not done.stdout.endswith('Result: ok\n'):
         raise Stop('the engine does not pass its comparison without a fault:\n' + done.stdout)
-    return stages
+    few, every = answered
+    return [(COMPARISON, few), ((), {}), (COMPARISON, every)]
 
 
 class Unchanged:
@@ -134,8 +136,9 @@ class Unchanged:
         shutil.copytree(ENGINE, self.folder, ignore=shutil.ignore_patterns('target', '__pycache__'))
 
     def cargo_test(self, stage, *args):
-        return subprocess.run(['cargo', 'test', '--quiet', '--locked', '--workspace', *FEATURES, *args],
-                              cwd=self.folder, env=os.environ | self.settings | stage, stdout=sys.stderr).returncode
+        tests, answers = stage
+        return subprocess.run(['cargo', 'test', '--quiet', '--locked', '--workspace', *tests, *args],
+                              cwd=self.folder, env=os.environ | self.settings | answers, stdout=sys.stderr).returncode
 
     def seconds(self, stage):
         """Builds it anew and runs the tests, which must pass; gives how long they took."""
@@ -150,8 +153,9 @@ class Unchanged:
     def notices(self, stage, out):
         """The comparison must fail at a report that is not the engine's: only so it notices a fault."""
         other = out / 'other.report'
-        other.write_text(pathlib.Path(stage['REPORT']).read_text(encoding='utf-8') + '\n', encoding='utf-8')
-        if not self.cargo_test(stage | {'REPORT': str(other)}, '--test', 'against_model'):
+        tests, answers = stage
+        other.write_text(pathlib.Path(answers['REPORT']).read_text(encoding='utf-8') + '\n', encoding='utf-8')
+        if not self.cargo_test((tests, answers | {'REPORT': str(other)})):
             raise Stop('the comparison passes with another report')
 
 
@@ -180,27 +184,33 @@ def run(args):
         probe(out / 'probe')
         host = subprocess.run(['rustc', '-vV'], cwd=ENGINE, text=True, stdout=subprocess.PIPE).stdout
         host = re.search(r'^host: (.*)$', host, re.M)[1].upper().replace('-', '_')
-        settings = {'CARGO_PROFILE_DEV_OPT_LEVEL': '1', 'CARGO_PROFILE_DEV_DEBUG': '0'}
+        # LTO also joins the parts of one crate anew after every change: most of the computing time of a build.
+        settings = {'CARGO_PROFILE_DEV_OPT_LEVEL': '1', 'CARGO_PROFILE_DEV_LTO': 'off', 'CARGO_PROFILE_DEV_DEBUG': '0'}
         if shutil.which('prlimit'):
             settings[f'CARGO_TARGET_{host}_RUNNER'] = f'prlimit --as={MEMORY}'
         stages, unchanged = stages_of(args.answers, out), Unchanged(out, settings)
         unchanged.notices(stages[0], out)
         faults, after = {}, []
         for stage in stages:
+            tests, answers = stage
             began = time.time()
-            limit = max(20, math.ceil(SLOWER * unchanged.seconds(stage)))
-            # The tests of the whole workspace on every fault: the comparison finds what the engine does wrong.
+            limit = max(LEAST, math.ceil(SLOWER * unchanged.seconds(stage)))
+            # The tests of the whole workspace, also for a fault in one crate of it: the comparison finds what the
+            # engine does wrong. --cargo-arg, not `--`: so it holds for building the tests too, not only for running.
             found = mutants(ENGINE, out / 'engine', chosen, everything, '--workspace', '--test-workspace', 'true',
-                            *FEATURES, '--baseline', 'skip', '--jobs', str(args.jobs), '--timeout', str(limit),
-                            **settings, **stage)
-            if faults and any(summary == 'Unviable' for _, _, summary in found.values()):
-                raise Stop('a fault that could be built in the first stage cannot be built in the second')
+                            '--baseline', 'skip', '--jobs', str(args.jobs), '--timeout', str(limit),
+                            *(f'--cargo-arg={test}' for test in tests), **settings, **answers)
+            # Only the second stage builds everything, the program `fugator` too: a fault can turn out there as one that
+            # cannot be built. What it could build, the third must build as well.
+            if stage is stages[-1] and any(summary == 'Unviable' for _, _, summary in found.values()):
+                raise Stop('a fault that could be built in the second stage cannot be built in the third')
             faults |= found
             after.append(time.time() - began)
             chosen = missed(faults)
             if not chosen:
                 break
-        unchanged.seconds(stages[0])      # had the machine given out, everything would be noticed or not be built
+        for stage in stages:              # had the machine given out, everything would be noticed or not be built
+            unchanged.seconds(stage)
     finally:
         shutil.rmtree(out, ignore_errors=True)
     count = collections.Counter(summary for _, _, summary in faults.values())
@@ -259,7 +269,7 @@ def main():
     parser = argparse.ArgumentParser(description='Faults in the engine that nothing notices; README.md says how.')
     parser.add_argument('answers', nargs='?', help='what the model says, from engine/conformance/model.py')
     parser.add_argument('--part', metavar='K/N', help='part K of N of the faults, from 1/N to N/N')
-    parser.add_argument('--jobs', type=int, default=2)
+    parser.add_argument('--jobs', type=int, default=os.cpu_count())
     parser.add_argument('--only', metavar='REGEX', help='only the faults whose name matches')
     parser.add_argument('--list', metavar='FOLDER', help='put the parts of a run in this folder together')
     parser.add_argument('--before', metavar='FOLDER', help='with --list: the parts of the run before')

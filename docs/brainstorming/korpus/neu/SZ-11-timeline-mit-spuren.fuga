@@ -1,12 +1,12 @@
 (module szenario.timeline)   ; Szenario SZ-11: das Programm der Seite product/SZ-11.md, Timecodes in Ausdruecken als (seconds …) (READ-20)
 (use core time show input media audio)
 
-(Media    intro  :file "assets/intro.hap")
-(Media    wellen :file "assets/wellen.hap" :loop true)
-(Media    song   :file "assets/song.wav")
+(Video    intro  :file "assets/intro.hap")
+(Video    wellen :file "assets/wellen.hap" :loop true)
+(Sound    song   :file "assets/song.wav")
 (AudioOut boxen  :device :default :channels 2 :rate 48000)
-(DmxOut   saal   :universe 1)
-(OscIn    pult   :port 8000)                             ; Go, Notfall, Entwarnung
+(DmxOut   saal   :universe 1 :in [(licht Float :at 1)])
+(OscIn    pult   :port 8000 :out [(cmd (Events Cmd) :at "/pult")])   ; Go, Notfall, Entwarnung
 (Control  probe  :default false)                         ; in der Probe steht die Position auf dem Fader
 (Control  fader  :default 00:00:00:00 :range [00:00:00:00 00:06:00:00])
 
@@ -89,5 +89,5 @@
       zeigt   (xfade (teil-bei k) :time 3.0
                 ((Ende) (fill (rel 1.0) (rgb 0.0 0.0 0.0)))
                 (_      bild))]
-  (send (dmx-level (if laeuft (track Stueck licht :at k) 1.0)) -> saal)
+  (output saal.licht (if laeuft (track Stueck licht :at k) 1.0))
   (output main (if (or laeuft probe) zeigt (fill (rel 1.0) (rgb 0.0 0.0 0.0)))))

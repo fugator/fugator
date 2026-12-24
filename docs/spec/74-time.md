@@ -4,11 +4,12 @@ title: "Zeit"
 status: draft
 date: 2026-12-17
 needs:
+  - "[[69-swap]]"
   - "[[73-library]]"
 ---
 # Zeit
 
-Das Kapitel bringt die Regeln des Pakets Bibliothek Teil 1 zur Zeit ([[ADR-0088]], Karte 1, P18 bis P23): die Typen `ShowTime` und `Duration`, die Werte `now` und `tick-dt`, wie Zeiten rechnen und vergleichen, `seconds` in beide Richtungen und `cycle`. Eine Zeit ist eine ganze Zahl von Einheiten der Show-Zeit ([[ISLAND-01]]); wo die Ticks einer Island liegen, sagt [[60-islands]].
+Das Kapitel bringt die Regeln des Pakets Bibliothek Teil 1 zur Zeit ([[ADR-0088]], Karte 1, P18 bis P23): die Typen `ShowTime` und `Duration`, die Werte `now` und `tick-dt`, wie Zeiten rechnen und vergleichen, `seconds` in beide Richtungen und `cycle`. Eine Zeit ist eine ganze Zahl von Einheiten der Show-Zeit ([[ISLAND-01]]); wo die Ticks einer Island liegen, sagt [[60-islands]]. Dazu kommen aus dem Paket Dateien, Filme und Uhrzeit ([[ADR-0133]]) Uhrzeit und Datum: `wall-clock`, die Typen `WallTime`, `Date` und `TimeOfDay`, und wie sie gelesen und geschrieben werden. `now` ist die Zeit für Bewegung und springt nie; `wall-clock` ist die Zeit des Kalenders und springt, auch zurück, wenn jemand den Rechner stellt.
 
 ```python
 @dataclass(frozen=True, order=True)
@@ -101,3 +102,165 @@ SPAN_OF.append(lambda x: duration_of_int(x) if is_int(x) else duration_of_float(
 ![[TIME-14]]
 
 ![[NR-68]]
+
+## Uhrzeit und Datum
+
+Welche Zeit die Wanduhr zeigt und auf welche Zeitzone der Rechner gestellt ist, weiß das Modell nicht. Ein Beispiel stellt sie in seinem Drehbuch ([[72-sources]]) mit einer Zeile `;; @ k wall-clock t`, mit `t` in den Formen von [[TIME-41]], die einen Zeitpunkt nennen: Von Tick k von `show` an läuft die Uhr mit der Show weiter, und die Zone der Zeile ist die des Rechners, ohne Angabe UTC. Eine spätere Zeile stellt sie neu, auch zurück. Vor der ersten Zeile und ohne eine hält das Modell an:
+
+> [!missing] wall-clock
+> Was die Wanduhr des Rechners zeigt und auf welche Zeitzone er gestellt ist, bevor eine Zeile des Drehbuchs beides nennt.
+
+```python
+MICRO = SECOND // 10**6       # the units of the show time in a microsecond
+
+
+@dataclass(frozen=True)
+class Zone:
+    """The time zone of a computer: from which microsecond since 1970-01-01, 0:00 UTC, on it is how many seconds ahead of
+    UTC, in the order of time."""
+    offsets: tuple
+
+    def offset(self, micros):
+        """How far it is ahead of UTC at this point, in microseconds."""
+        return [seconds for start, seconds in self.offsets if start <= micros][-1] * 10**6
+
+
+def fixed_zone(seconds):
+    return Zone(((-math.inf, seconds),))
+
+
+def wall_at(run, what):
+    """(the WallTime the clock of the computer shows when the tick begins, the time zone it is set to), as the last line
+    of the script before sets them."""
+    turn = run.island
+    now = turn.clock.begins(turn.k) if turn.k is not None else -math.inf
+    lines = [line for line in turn.islands.walls if line[0] <= now] if turn.islands else []
+    if not lines:
+        not_modelled('wall-clock', what)
+    start, moment, zone = lines[-1]
+    return WallTime(moment.micros + (now - start) // MICRO), zone
+
+
+def zone_of(run):
+    return wall_at(run, 'die Zeitzone des Rechners')[1]
+
+
+def wall_line(text):
+    """(WallTime, time zone) a line of the script sets the clock to; None where it writes none."""
+    zone = fixed_zone(0)
+    moment = moment_written(text, zone)
+    return None if moment is None else (moment, zone if is_number(Atom(text, None)) else zone_behind(text, zone)[1])
+
+
+SCRIPT_WORDS['wall-clock'] = (wall_line, lambda islands, line: islands.walls.append((SHOW.time(line.k), *line.value)))
+SWAPPED.append(lambda s, new: new.islands.walls.extend(s.islands.walls))        # the clock goes on over a swap
+```
+
+```fuga clean open=wall-clock
+wall-clock
+```
+
+```fuga clean open=wall-clock ticks=2
+wall-clock
+;; @ 4 wall-clock 2026-12-22T18:47:21Z
+```
+
+Eine zweite Zeile stellt die Uhr, hier zurück; `show` hat zwei Ticks in einem von `main`:
+
+```fuga clean value=18:00:00,17:00:00,17:00:00.016666
+wall-clock.time
+;; @ 0 wall-clock 2026-12-22T18:00:00Z
+;; @ 2 wall-clock 2026-12-22T17:00:00Z
+```
+
+Über einen Swap läuft sie weiter:
+
+```pycon
+>>> s = begin(read('wall-clock.time'), {}, text='wall-clock.time\n;; @ 0 wall-clock 2026-12-22T18:00:00Z')
+>>> def of_main(s):
+...     return [show_value(v) for _ in range(4) for name, v, effects in next_instant(s.islands, s.cells, s.done) if name == 'main']
+>>> of_main(s)
+['18:00:00', '18:00:00.016666']
+>>> of_main(SWAPS[0](s, read('[wall-clock.time wall-clock.time]'), False))[0]
+'[18:00:00.033333|18:00:00.033333]'
+```
+
+### Typen
+
+![[TIME-21]]
+
+![[TIME-22]]
+
+![[TIME-23]]
+
+![[TIME-24]]
+
+![[TIME-25]]
+
+![[TIME-26]]
+
+### Blätter
+
+![[TIME-27]]
+
+![[TIME-28]]
+
+### Rechnen und vergleichen mit Uhrzeit und Datum
+
+![[TIME-29]]
+
+![[TIME-30]]
+
+![[TIME-31]]
+
+![[TIME-32]]
+
+![[TIME-33]]
+
+![[TIME-34]]
+
+![[TIME-35]]
+
+![[TIME-48]]
+
+![[TIME-36]]
+
+![[TIME-37]]
+
+![[TIME-38]]
+
+![[TIME-39]]
+
+### Von außen und als Text
+
+Der Host liest in Dateien und Nachrichten diese Formen ([[TIME-41]]):
+
+| Typ | Formen als Text |
+| --- | --- |
+| `Date` | `jjjj-mm-tt`, `t.m.jjjj`, mit einer oder zwei Ziffern für `t` und `m` |
+| `TimeOfDay` | `h:mm` oder `h:mm:ss`, mit einer oder zwei Ziffern für `h` |
+| `WallTime` | ein `Date`, dann `T` oder ein Leerzeichen, dann eine `TimeOfDay`, auch mit einem Bruchteil der Sekunde (`19:47:21.123`), dann `Z`, `+hh:mm`, `-hh:mm` oder nichts für die Zone des Rechners; oder eine Zahl nach [[TIME-40]] |
+
+![[TIME-40]]
+
+![[TIME-41]]
+
+![[TIME-42]]
+
+![[TIME-43]]
+
+In einem Muster stehen diese Buchstaben ([[TIME-44]]):
+
+| Muster | steht für | an |
+| --- | --- | --- |
+| `yyyy`, `MM`, `M`, `dd`, `d` | Jahr, Monat und Tag, mit oder ohne führende Null | `WallTime`, `Date` |
+| `EEEE`, `MMMM` | Wochentag und Monat als Wort | `WallTime`, `Date` |
+| `HH`, `H`, `mm`, `ss` | Stunde von 0 bis 23, Minute, Sekunde | `WallTime`, `TimeOfDay` |
+
+![[TIME-44]]
+
+![[TIME-45]]
+
+![[TIME-46]]
+
+![[TIME-47]]
