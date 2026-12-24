@@ -11,6 +11,7 @@ use std::rc::Rc;
 use super::cells::Key;
 use super::each::Each;
 use super::lists::Asking;
+use super::mixing::Mixing;
 use super::{Task, Walk, port};
 use crate::arithmetic;
 use crate::check::NON_FINITE;
@@ -69,6 +70,8 @@ pub(super) enum Loop {
     Asking(Asking),
     /// A `for-each`.
     Each(Each),
+    /// A `lerp`, a `mix` or an `xfade` in which methods of the program have a part.
+    Mixing(Mixing),
 }
 
 /// A `fold` or a form of `iterate`.
@@ -235,6 +238,7 @@ impl Walk<'_, '_, '_> {
             ) => Vec::new(),
             Some(Loop::Steps(Steps { call: None, .. })) => Vec::new(),
             Some(Loop::Each(_)) => unreachable!("an operation is no for-each"),
+            Some(Loop::Mixing(_)) => unreachable!("an operation mixes nothing"),
             Some(Loop::Steps(steps)) => self.needs_of_the_applied(at, &steps.running),
             Some(
                 Loop::Filter { calls, .. }

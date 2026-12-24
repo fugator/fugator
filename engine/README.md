@@ -19,9 +19,8 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 
 - of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`) the names
   over texts, `sin`, `exp`, `pow` and their like, `step`, noise, `angle-of`, `rotate`, `shift-hue` and the
-  like, poses, the operators with state, such as `history` and `smooth`, and `not=` (#326); lists and records
-  under `=`, `<`, `hash` and `lerp` (#610); pairs and maps (#611); `hold-when`, and `prev` with `:reset`
-  (#612);
+  like, poses, the operators with state, such as `history` and `smooth`, and `not=` (#326); pairs and maps
+  (#611); `hold-when`, and `prev` with `:reset` (#612);
 - drawing and the camera (`77-draw`, `76-camera`; #327);
 - sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);
@@ -59,6 +58,14 @@ recurse with them. A function lies in the calls around the place where it stands
 A `|>` it writes out before it checks (DEFOP-31). A call with an own sign (`84-own-signs`) becomes a call
 of its `defop` once the types say which one it means (`src/sign.rs`); then the program is checked again.
 Which body a method takes, the types say as well (IFACE-11).
+
+**Comparing, ordering, hashing and mixing.** What `=`, `<`, a `hash` and `lerp` do with a value of several parts
+(IFACE-20 to IFACE-35), goes over the columns of these parts: `=` and `<` part by part to the first that
+differs, a `hash` from one part to the next, and `lerp` for each field of a record by itself. A list goes under
+`=` alone (DATA-38). Where an `instance` of the program says how two values mix, `lerp`, `mix` and `xfade` call
+its method for each of them (`src/compute/mixing.rs`), and an `xfade` with more than two branches that run
+waits for one before it goes on with the next (FADE-17). Over the texels of a raster only a kernel calls a
+method; where there is none, the engine stops for `GPU body without a kernel` without a device, too.
 
 **Option.** `(Option T)` is an enum like those a program defines (LIB-44), for `match`, `=`, a key, a cell and
 a port, with `or-else` (LIB-45). What it holds has no type of the program, so the rules ask for that where
@@ -261,9 +268,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 `library`, `draw`, `camera`, `sequence`, `anim`, `device`, `file`, `maps`, `rewrites` and `time of day` say
 themselves which one it is. The others are:
 
-- `interfaces of the library` (#610): what `=`, `<`, `hash` and `lerp` do at a list, a text, a record or an enum,
-  beside `=` on the last two, which the engine computes; its checker knows which types have each of them
-  (IFACE-20 to IFACE-35);
 - `names in a vector` (#611): a `let`, a parameter or a binder that takes a pair apart (DATA-04);
 - `outputs` (#510): `output`, and what a program sends to an output that it declares;
 - `script of a module` (#613): the value of a line `;; @` that is no literal, where such a line stands in the
@@ -436,6 +440,7 @@ which matches the head or the role of a node and calls into the file of its part
 | leaves that are values | `mod.rs` | `mod.rs` | `literal.rs` |
 | the eight operators | `mod.rs` | `operators.rs` | `operators.rs` |
 | the names of the library over numbers, `Bool`, vectors and colours | `mod.rs` | `operators.rs` | `library.rs`, `components.rs` |
+| `lerp`, `mix` and `xfade` with a method of the program | `interface.rs` | `interface.rs` | `mixing.rs` |
 | `Option`, `or-else` and the functions over lists | `generic.rs` | `generic.rs` | `generic.rs`, `lists.rs` |
 | own signs | `sign.rs` | `signs.rs` | |
 | names, field paths, `let`, `do` | `names.rs` | `names.rs` | `names.rs` |
@@ -475,7 +480,7 @@ Beside them:
   `compute/swap/` what another version takes over of it.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
   `compute/outside.rs`, the elements of a pool and their state in `compute/pooled.rs` and what all texels share
-  in `compute/same.rs`; `compute/held.rs` says what a node gives there, `compute/blocks/` computes a kernel on
+  in `compute/same.rs`, and what orders records and enums in `compute/ordered.rs`; `compute/held.rs` says what a node gives there, `compute/blocks/` computes a kernel on
   the CPU, and `compute/trace.rs` one step by step, to compare with.
 
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script

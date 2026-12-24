@@ -16,6 +16,7 @@
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
+use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
@@ -23,7 +24,7 @@ use std::slice;
 
 use crate::collection::PoolKind;
 use crate::half::in_format;
-use crate::identity::Id;
+use crate::identity::{Hash, Id};
 use crate::kernel::{Kind, Slice, There};
 use crate::library::Vector;
 use crate::scope::{Declared, Defined, Parts};
@@ -692,14 +693,19 @@ impl Data {
         Data::of_cases(names, case, payloads)
     }
 
-    /// How many bytes the texts in its lanes have together.
+    /// How many steps it takes to compare its values beside one for each part of their type: the bytes of the
+    /// texts in all lanes, and what lies in their lists.
     pub(crate) fn text(&self) -> usize {
         match self {
             Data::String(v) | Data::Keyword(v) => v.iter().map(|text| text.len()).sum(),
-            Data::Record(v) => v.fields.iter().map(Data::text).sum(),
+            Data::Record(v) => (v.fields.iter().map(Data::text)).fold(0, usize::saturating_add),
             Data::Case(v) => {
                 let payloads = v.payloads.iter().flat_map(|(_, payload)| payload);
-                payloads.map(Data::text).sum()
+                payloads.map(Data::text).fold(0, usize::saturating_add)
+            }
+            Data::List(_) => {
+                let written = self.sizes().into_iter().fold(0, usize::saturating_add);
+                written.saturating_add(self.entries(true))
             }
             _ => 0,
         }
@@ -1005,6 +1011,20 @@ impl Data {
         }
     }
 
+    /// Mixes the value of a lane into a `hash` (RAND-05): of a record or a vector the values of its fields, one after
+    /// the other, and of an enum the number of its case and behind it the values of its payload (IFACE-26).
+    pub(crate) fn mix(&self, lane: usize, hash: &mut Hash) {
+        match self {
+            Data::Record(of) => of.fields.iter().for_each(|field| field.mix(lane, hash)),
+            Data::Case(of) => {
+                hash.word(of.case[lane] as u32);
+                let payload = of.payload(of.case[lane]).into_iter().flatten();
+                payload.for_each(|part| part.mix(lane, hash));
+            }
+            _ => hash.value(&self.value(lane)),
+        }
+    }
+
     /// The names of an enum and its cases, where these are its values.
     pub(crate) fn names_of_cases(&self) -> Option<&Rc<Names>> {
         match self {
@@ -1045,8 +1065,9 @@ impl Data {
 
     /// In each lane whether the two values are equal: numbers, `Bool`, `String` and `Keyword` by
     /// themselves, two values of an enum in one case with equal payloads (IFACE-01), two of a record
-    /// field by field (IFACE-14). The walk is as deep as types lie in one another. Every kind of
-    /// value has a line here, so that the compiler asks for a new one.
+    /// field by field (IFACE-14), two lists of one length element by element (DATA-37). The walk is as
+    /// deep as types lie in one another. Every kind of value has a line here, so that the compiler asks
+    /// for a new one.
     pub(crate) fn equal(&self, other: &Data, lanes: usize) -> Vec<bool> {
         fn each<T: PartialEq>(a: &[T], b: &[T]) -> Vec<bool> {
             a.iter().zip(b).map(|(a, b)| a == b).collect()
@@ -1085,11 +1106,18 @@ impl Data {
                 }
                 equal
             }
-            (
-                Data::Function(_) | Data::Unit(_) | Data::Events(_) | Data::List(_) | Data::Pool(_),
-                _,
-            ) => {
-                unreachable!("the checker compares no functions (FN-27), Unit, events or lists")
+            // DATA-37. The elements of an empty list have no type.
+            (Data::List(a), Data::List(b)) => {
+                let same = |lane: usize| {
+                    let ((x, i, length), (y, j, other)) = (a.piece(lane), b.piece(lane));
+                    let of = |of: &Data, begin: usize| of.part(begin..begin + length);
+                    length == other
+                        && (length == 0 || !of(x, i).equal(&of(y, j), length).contains(&false))
+                };
+                (0..lanes).map(same).collect()
+            }
+            (Data::Function(_) | Data::Unit(_) | Data::Events(_) | Data::Pool(_), _) => {
+                unreachable!("the checker compares no functions (FN-27), Unit, events or pools")
             }
             (Data::Size(_) | Data::TexelPlace(_) | Data::Raster(_), _) => {
                 unreachable!("the checker compares no sizes, places and rasters")
@@ -1105,10 +1133,65 @@ impl Data {
                 | Data::Id(_)
                 | Data::Record(_)
                 | Data::Case(_)
-                | Data::Away(_),
+                | Data::Away(_)
+                | Data::List(_),
                 _,
             ) => unreachable!("the checker gives both sides one type"),
         }
+    }
+
+    /// In each lane which of the two values stands before the other, and `Equal` where neither does: numbers,
+    /// texts and times by `<` (NUM-07, IFACE-21, TIME-06), two of a record by the first field that tells
+    /// them apart (IFACE-23), two of an enum by the numbers of their cases, and in one case by its payload
+    /// (IFACE-24).
+    pub(crate) fn order(&self, other: &Data, lanes: usize) -> Vec<Ordering> {
+        fn each<T: Ord>(a: &[T], b: &[T]) -> Vec<Ordering> {
+            a.iter().zip(b).map(|(a, b)| a.cmp(b)).collect()
+        }
+        fn first(lanes: usize, a: &[Data], b: &[Data]) -> Vec<Ordering> {
+            let mut order = vec![Ordering::Equal; lanes];
+            for (a, b) in a.iter().zip(b) {
+                for (so_far, one) in order.iter_mut().zip(a.order(b, lanes)) {
+                    *so_far = so_far.then(one);
+                }
+            }
+            order
+        }
+        match (self, other) {
+            (Data::Int(a), Data::Int(b)) => each(a, b),
+            // NUM-18: beside NaN neither is less.
+            (Data::Float(a), Data::Float(b)) => {
+                let pairs = a.iter().zip(b);
+                let order = pairs.map(|(a, b)| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+                order.collect()
+            }
+            // The bytes of UTF-8 stand in the order of the code points.
+            (Data::String(a), Data::String(b)) => each(a, b),
+            (Data::ShowTime(a), Data::ShowTime(b)) => each(a, b),
+            (Data::Duration(a), Data::Duration(b)) => each(a, b),
+            (Data::Record(a), Data::Record(b)) => first(lanes, &a.fields, &b.fields),
+            (Data::Case(a), Data::Case(b)) => {
+                let mut order = each(&a.case, &b.case);
+                for (case, x) in &a.payloads {
+                    let Some(y) = b.payload(*case) else {
+                        continue;
+                    };
+                    for (lane, within) in first(lanes, x, y).into_iter().enumerate() {
+                        if a.case[lane] == *case {
+                            order[lane] = order[lane].then(within);
+                        }
+                    }
+                }
+                order
+            }
+            _ => unreachable!("the checker orders only values of one type with Ord"),
+        }
+    }
+
+    /// In each lane whether this value stands before the other one.
+    pub(crate) fn less(&self, other: &Data, lanes: usize) -> Vec<bool> {
+        let order = self.order(other, lanes);
+        order.into_iter().map(Ordering::is_lt).collect()
     }
 
     /// In each lane the value of `a` where the condition holds there and else that of `b`. A lane

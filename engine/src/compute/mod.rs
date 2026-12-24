@@ -71,8 +71,10 @@ mod lists;
 mod literal;
 mod loops;
 mod matching;
+mod mixing;
 mod names;
 mod operators;
+mod ordered;
 mod outside;
 mod pooled;
 mod port;
@@ -109,6 +111,7 @@ use effect::Act;
 use fade::Share;
 use function::Applied;
 use instances::{Frame, Frames, Lanes, TOP};
+use mixing::mixes;
 use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
 
@@ -485,7 +488,12 @@ impl<'t> Walk<'t, '_, '_> {
             None => {}
             Some(Loop::Each(_)) => return self.advance_each(at, active),
             Some(Loop::Asking(_)) => return self.advance_asking(at),
+            Some(Loop::Mixing(_)) => return self.advance_the_mixing(at),
             Some(_) => return self.advance(at),
+        }
+        let role = &self.scoped.roles[at.1];
+        if matches!(role, Role::Fade { .. }) {
+            self.begin_to_mix_the_branches(at, active)?;
         }
         let begun = self.begun.get(&at);
         let active: Vec<bool> = match begun {
@@ -496,7 +504,7 @@ impl<'t> Walk<'t, '_, '_> {
             return Ok(());
         }
         let active = &active[..];
-        let begun = match &self.scoped.roles[at.1] {
+        let begun = match role {
             Role::If {
                 condition,
                 then,
@@ -536,6 +544,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Read(read) | Role::Fired(read) => self.begin_read(at, *read, active)?,
             Role::Content { of, .. } => self.begin_content(at, *of, active)?,
+            role if mixes(role) => self.begin_to_mix(at, active)?,
             _ => false,
         };
         if begun {
@@ -556,6 +565,9 @@ impl<'t> Walk<'t, '_, '_> {
     /// once its condition is computed, and the body of a call once its arguments are.
     fn needs(&self, at: Key, active: &[bool]) -> Vec<Task> {
         let (instance, id) = at;
+        if let Some(needs) = self.needs_of_the_methods(at) {
+            return needs;
+        }
         match &self.scoped.roles[id] {
             Role::Operator(_) | Role::Timed(_) | Role::Make(_) => {
                 Task::each(instance, self.arguments(id).iter().copied(), active)
@@ -623,12 +635,14 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    /// How many parts of values the node compares, once all it needs is computed.
+    /// How many parts of values the node compares or mixes, once all it needs is computed.
     fn compared(&self, (instance, id): Key) -> usize {
+        let size = |of: usize| self.computed((instance, of)).data.size();
         match self.scoped.roles[id] {
-            Role::Operator(Op::Equal) => {
-                let first = self.arguments(id)[0];
-                self.computed((instance, first)).data.size()
+            Role::Operator(Op::Equal | Op::Less | Op::Library(_)) => size(self.arguments(id)[0]),
+            Role::Make(_) => {
+                let sizes = self.arguments(id).iter().map(|&of| size(of));
+                sizes.fold(0, usize::saturating_add)
             }
             _ => 0,
         }

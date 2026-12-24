@@ -37,9 +37,6 @@ pub(crate) const TAKEN_APART: &str = "names in a vector";
 /// The value of a line of a script that names something, where one stands in the text of a module that is
 /// not the root (`72-sources`).
 pub(crate) const SCRIPTS: &str = "script of a module";
-/// What `derive` writes beside `Eq` for a record, and what `Eq`, `Ord` and `Hash` are at the other types
-/// (IFACE-20 to IFACE-35, DATA-38).
-pub(crate) const INTERFACES: &str = "interfaces of the library";
 /// What the library brings and the engine lacks: a function of it, or what an operator does at
 /// values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";

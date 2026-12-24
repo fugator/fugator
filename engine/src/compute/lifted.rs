@@ -8,7 +8,8 @@ use std::ops::Range;
 
 use super::cells::Key;
 use super::held::Held;
-use super::kernel::Builder;
+use super::kernel::{Builder, NO_KERNEL};
+use super::mixing::Way;
 use super::raster::{AT_ONCE, InBlocks};
 use super::{Walk, operators, reading};
 use crate::check::NON_FINITE;
@@ -32,11 +33,23 @@ pub(super) enum Texel {
     Made(Maker, Key),
     /// The mean of two values and more, each with what `lerp` gives to it against the mean of those before
     /// it; the first one has no share.
-    Mean(Vec<f32>),
+    Mean(Vec<f32>, Way),
+    /// A `lerp` or `mix` in which methods of the program have a part.
+    Mixed(Way),
+}
+
+impl Texel {
+    /// Whether a method of the program computes something in it.
+    fn has_a_method(&self) -> bool {
+        match self {
+            Texel::Mean(_, way) | Texel::Mixed(way) => !matches!(way, Way::Library),
+            _ => false,
+        }
+    }
 }
 
 /// `lerp`, whose first two arguments are values of one type with `Lerp`.
-const LERP: Op = Op::Library(Head::Lerp);
+pub(super) const LERP: Op = Op::Library(Head::Lerp);
 
 impl Walk<'_, '_, '_> {
     /// A `select` over these arguments: over rasters one of its own (RASTER-35), over values on the GPU
@@ -89,6 +102,15 @@ impl Walk<'_, '_, '_> {
             let kernel = self.kernel_over(of, args, lane)?;
             return self.texels_of_the_device(&kernel, size);
         }
+        if of.has_a_method() {
+            // It is called in no instance for the texels, so only blocks can compute them.
+            self.to_look_at.set(usize::MAX);
+            let kernel = self.kernel_over(of, args, lane)?;
+            return match self.texels_in_blocks(&kernel, size) {
+                InBlocks::Computed(raster) => Ok(raster),
+                _ => Err(NO_KERNEL),
+            };
+        }
         if self.comes_in_blocks(size) {
             self.to_look_at.set(self.parts_for(size));
             if let Ok(kernel) = self.kernel_over(of, args, lane)
@@ -120,7 +142,8 @@ impl Walk<'_, '_, '_> {
             Texel::Select => selected(args, &active),
             Texel::Vector(of) => reading::vector(*of, args, active),
             Texel::Made(maker, at) => self.made(*at, *maker, args, active)?,
-            Texel::Mean(shares) => {
+            Texel::Mixed(_) => unreachable!("only a kernel calls a method"),
+            Texel::Mean(shares, _) => {
                 let mut mean = args[0].clone();
                 for (arg, &share) in args.iter().zip(shares).skip(1) {
                     let share = Column::new(Data::Float(vec![share; texels]), active.clone());
@@ -168,11 +191,17 @@ impl Builder<'_, '_, '_, '_> {
                 let before = self.walk.before_its_salts(*maker, *at)?;
                 self.mixed_behind(before, *maker, args)
             }
-            Texel::Mean(shares) => {
+            Texel::Mixed(way) => {
+                let [a, b, share] = args else {
+                    unreachable!("a lerp has three arguments")
+                };
+                self.mixed_by(way, [a, b], share)
+            }
+            Texel::Mean(shares, way) => {
                 let mut mean = args[0].clone();
                 for (arg, &share) in args.iter().zip(shares).skip(1) {
                     let share = self.outside(Scalar::Float(share))?;
-                    mean = self.operator(LERP, &[mean, arg.clone(), share])?;
+                    mean = self.mixed_by(way, [&mean, arg], &share)?;
                 }
                 Ok(mean)
             }

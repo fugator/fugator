@@ -278,6 +278,23 @@ impl Checker<'_, '_> {
         instances.collect()
     }
 
+    /// The types of what is mixed ([`Typed::mixed`]).
+    fn mixed_types(&self) -> HashMap<usize, Declared> {
+        if !self.scoped.has_an_own_lerp() {
+            return HashMap::new();
+        }
+        let mixes = |node: usize| {
+            matches!(
+                self.scoped.roles[node],
+                Role::Operator(_) | Role::Fade { .. }
+            )
+        };
+        let mixed = self.mixed.iter().filter(|&(&node, _)| mixes(node));
+        let mixed =
+            mixed.filter_map(|(&node, &of)| self.types.written(of).map(|written| (node, written)));
+        mixed.collect()
+    }
+
     /// For the last expression of `main`, and for each that is sent, its type if a value on the GPU lies in it.
     fn values_on_the_gpu(&mut self) -> HashMap<usize, Declared> {
         let last = self.scoped.main(self.tree).last().copied();
@@ -386,6 +403,7 @@ impl Checker<'_, '_> {
                 vectors: self.vectors(),
                 sums_of_anything: self.sums_of_anything(),
                 fixed: self.instances(),
+                mixed: self.mixed_types(),
                 units: self.each_of_units(),
                 lifted: self.lifts.clone(),
                 on_the_gpu: self.values_on_the_gpu(),

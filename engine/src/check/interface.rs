@@ -4,7 +4,7 @@
 use super::types::{ANY, FLOAT, ID, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Met};
-use crate::part::{FAULT, INTERFACES, LIBRARY};
+use crate::part::{FAULT, LIBRARY};
 use crate::scope::{Common, Declared, Dimensions, Role};
 use std::rc::Rc;
 
@@ -55,9 +55,6 @@ impl Checker<'_, '_> {
                     of,
                     is_unsure: false,
                 });
-            }
-            if !self.is_computed(interface, of) {
-                self.leave_open(INTERFACES);
             }
         }
         has_it
@@ -122,23 +119,6 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Whether the engine computes with the values of this type what the interface asks for. It does not yet
-    /// compare lists, order texts, records and enums, nor mix or make a number of records and enums with
-    /// parts.
-    fn is_computed(&mut self, interface: Common, of: Type) -> bool {
-        let is_defined = matches!(self.types.name(of), Some(Name::Defined(_)));
-        match interface {
-            Common::Eq => !self.carries(of, |types, of| types.name(of) == Some(Name::List)),
-            Common::Ord => !is_defined && self.types.now(of) != STRING,
-            Common::Hash => self.parts_of(of).is_none_or(|parts| parts.is_empty()),
-            Common::Lerp => {
-                let lerp = &self.scoped.interfaces[self.scoped.common(interface)];
-                let own = self.types.written(of);
-                !is_defined && own.is_none_or(|of| !lerp.instances.contains_key(&of))
-            }
-        }
-    }
-
     /// The definition lacks an interface in its `:where` (IFACE-03); one that is not written as such has
     /// its finding already (IFACE-06).
     fn lacks_an_interface(&mut self, variable: usize) {
@@ -153,6 +133,10 @@ impl Checker<'_, '_> {
     /// rasters the instance for their texels is enough (FADE-52), and in a GPU body a value there is one of
     /// that type (GPU-79).
     pub(super) fn needs(&mut self, interface: usize, of: Type, node: usize) {
+        if interface == self.scoped.common(Common::Lerp) {
+            // To mix rasters it asks a second time, for their texels.
+            self.mixed.entry(node).or_insert(of);
+        }
         if self.is_named_like_a_variable(of, node) {
             return;
         }

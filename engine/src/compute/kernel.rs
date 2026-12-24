@@ -27,6 +27,7 @@ use super::instances::{TOP, Types};
 use super::lifted::Texel;
 use super::literal::literal;
 use super::loops::{Fact, Making, OverNothing};
+use super::mixing::Way;
 use super::outside::{Image, Shape, Type};
 use super::pooled::{Elements, State};
 use super::port::{Reader, shows_events};
@@ -255,6 +256,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) empty: usize,
     /// Where its texels are the elements of a pool: which ones, and what of their state it reads.
     pub(super) elements: Option<Elements<'w>>,
+    /// In how many methods that mix two values it stands ([`super::mixing`]).
+    pub(super) within: usize,
 }
 
 /// The steps of the kernel that no loop repeats, or those of a round of a loop.
@@ -392,6 +395,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             parts: 0,
             empty: 0,
             elements: None,
+            within: 0,
         }
     }
 
@@ -502,7 +506,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     }
 
     /// What this function gives for these values of its parameters.
-    fn value_of(&mut self, of: Callee, given: Vec<Held>) -> Result<Held, &'static str> {
+    pub(super) fn value_of(&mut self, of: Callee, given: Vec<Held>) -> Result<Held, &'static str> {
         let body = self.body(of, given)?;
         let result = self.result_of(body);
         self.walk_through(result)?;
@@ -525,6 +529,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
         if let (Op::Equal, [a, b]) = (op, args) {
             return self.equal(a, b);
+        }
+        if let Some(held) = self.ordered(op, args)? {
+            return Ok(held);
         }
         let ways = args.iter().filter_map(|arg| arg.step);
         if let Op::Library(head) = op
@@ -1030,7 +1037,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let args = walk.arguments(node).iter();
                 let args: Vec<Held> = args.map(|&arg| self.given((body, arg))).collect();
                 no_raster(&args)?;
-                self.operator(*op, &args)?
+                match self.way_at(at) {
+                    Way::Library => self.operator(*op, &args)?,
+                    way => self.mixed_by(&way, [&args[0], &args[1]], &args[2])?,
+                }
             }
             Role::Name(used) => {
                 let text = self.leaf(node);
@@ -1574,7 +1584,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     }
 
     /// The type that this one is in this body, as `Walk::stands_for`.
-    fn stands_for(&self, mut body: usize, of: &Declared) -> Declared {
+    pub(super) fn stands_for(&self, mut body: usize, of: &Declared) -> Declared {
         let variable = match of {
             Declared::Variable(variable) => variable,
             Declared::List(of) => return Declared::List(Rc::new(self.stands_for(body, of))),

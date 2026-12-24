@@ -68,14 +68,15 @@ fn logic(args: &[&Column], operation: fn(bool, bool) -> bool) -> Data {
     Data::Bool(args[1..].iter().fold(of(args[0]), from_left))
 }
 
-/// Two times compare like two numbers (TIME-06).
+/// LIB-11 to LIB-13. Two times compare like two numbers (TIME-06).
 fn compared(args: &[&Column], floats: fn(f32, f32) -> bool, others: fn(Ordering) -> bool) -> Data {
-    Data::Bool(match (&args[0].data, &args[1].data) {
-        (Data::Int(a), Data::Int(b)) => zip(a, b, |a, b| others(a.cmp(&b))),
+    let [a, b] = [&args[0].data, &args[1].data];
+    Data::Bool(match (a, b) {
         (Data::Float(a), Data::Float(b)) => zip(a, b, floats),
-        (Data::ShowTime(a), Data::ShowTime(b)) => zip(a, b, |a, b| others(a.cmp(&b))),
-        (Data::Duration(a), Data::Duration(b)) => zip(a, b, |a, b| others(a.cmp(&b))),
-        _ => unreachable!("the checker passes an order only for two numbers or times of one type"),
+        _ => {
+            let order = a.order(b, args[0].active.len());
+            order.into_iter().map(others).collect()
+        }
     })
 }
 
@@ -91,17 +92,14 @@ fn larger(a: &Data, b: &Data) -> Data {
 
 /// The second one where the order says so, else the first.
 fn chosen(a: &Data, b: &Data, floats: fn(f32, f32) -> bool, others: fn(Ordering) -> bool) -> Data {
-    fn of<T: Copy + Ord>(a: &[T], b: &[T], second: fn(Ordering) -> bool) -> Vec<T> {
-        zip(a, b, |a, b| if second(a.cmp(&b)) { b } else { a })
-    }
     match (a, b) {
-        (Data::Int(a), Data::Int(b)) => Data::Int(of(a, b, others)),
         (Data::Float(a), Data::Float(b)) => {
             Data::Float(zip(a, b, |a, b| if floats(a, b) { b } else { a }))
         }
-        (Data::ShowTime(a), Data::ShowTime(b)) => Data::ShowTime(of(a, b, others)),
-        (Data::Duration(a), Data::Duration(b)) => Data::Duration(of(a, b, others)),
-        _ => unreachable!("the checker passes an order only for two numbers or times of one type"),
+        _ => {
+            let second: Vec<bool> = a.order(b, a.len()).into_iter().map(others).collect();
+            Data::select(&second, b, a)
+        }
     }
 }
 
