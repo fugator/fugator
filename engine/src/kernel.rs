@@ -410,6 +410,8 @@ pub enum Refusal {
     NotFinite(Vec<bool>),
     /// The raster is larger than what computes it takes.
     TooLarge,
+    /// The device is gone, for this reason, as after a crash of its driver. It computes nothing more.
+    Lost(String),
 }
 
 /// What computes rasters in the place of the CPU (ADR-0119). The part for the GPU is one; it has a

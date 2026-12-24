@@ -176,7 +176,7 @@ pub(super) enum OverNothing {
     /// The value after `:else` (COLL-49).
     Else(Held),
     /// Nothing: the engine stops there, on the CPU for a reason of its own
-    /// (`Checker::sums_on_the_gpu`). In a kernel a number that is not finite does that.
+    /// ([`crate::check::Typed::sums_of_anything`]). In a kernel a number that is not finite does that.
     Stop,
 }
 
@@ -882,7 +882,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             [Scalar::Int(0), Scalar::Float(0.0), Scalar::Bool(false)].map(some);
         // A kernel that still waits for a value from outside may have no step yet; it is given up.
         let fact = |of: usize| self.facts.get(of).copied().unwrap_or(int);
-        let of_texels = |raster: usize| match &*self.raster_of(raster).texels {
+        let of_texels = |raster: usize| match self.raster_of(raster).texels() {
             Data::Float(_) => float,
             Data::Bool(_) => bool,
             _ => int,
@@ -992,6 +992,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
         if let Some(first) = self.as_wide_as(&first, next, &mut nothing)? {
             self.first.insert(at, first);
             return Ok(None);
+        }
+        if !self.keeps(&first, next)? {
+            return Err(NO_KERNEL);
         }
         self.round = making.round;
         let mut as_ever = |_: &mut Self, part: &Held| Ok(part.clone());
@@ -1109,7 +1112,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let otherwise = match over_nothing {
             OverNothing::Zero => self.value(Step::Literal(zero))?,
             OverNothing::Else(otherwise) => otherwise,
-            OverNothing::Stop => self.not_finite()?,
+            OverNothing::Stop => {
+                let stop = self.not_finite()?;
+                match (zero, stop.step) {
+                    // Both branches have one type, and this one still comes from what is not finite.
+                    (Scalar::Int(_), Some(stop)) => {
+                        self.value(Step::Call(Op::Library(Head::Int), vec![stop]))?
+                    }
+                    _ => stop,
+                }
+            }
         };
         self.either(any, &Held::of_step(value), &otherwise)
     }

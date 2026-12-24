@@ -41,3 +41,9 @@ Auch die Argumente eines generischen Aufrufs werden gemeinsam bestimmt. In `18-k
 ```fuga clean
 (Control reso :default 0.3 :range [0 0.95])
 ```
+
+Das gilt auch, wo ein Argument allein seinen Typ nicht sagt. Dem `for-each` über die leere Liste sagt erst die `[1]` daneben, was seine Elemente sind:
+
+```fuga clean value=[1]
+(append [1] (for-each [x []] x))
+```
