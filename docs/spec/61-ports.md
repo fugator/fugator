@@ -952,12 +952,6 @@ def shows_events(node, facts, seen=()):
     return None if b is None else bound_events(b, facts, heads, seen)
 
 
-def outer_prevs(node, facts):
-    """Each prev in the body of this for-each on a name from outside it: state of the place that binds the name, not of the body."""
-    return [(p.line, 'ein prev auf einen Namen von außerhalb') for p in facts.notes.get('prevs', [])
-            if any(lies_in(p.place, b.path) for b in each_parts(node)[2]) and not own_cell(p, node)]
-
-
 def over_events(states, facts):
     """The findings at these states, functions(for-each, facts) -> [(line, what)], in the body of a for-each over events."""
     found = {}
@@ -973,8 +967,6 @@ def over_events(states, facts):
 
 @rule('EACH-31')
 def prev_over_the_events(facts):
-    for finding in over_events(outer_prevs, facts):
-        leave_open(facts, 'NR-201', f'prev in Zeile {finding.line} auf einen Namen von außerhalb')
     return over_events(lambda node, facts: state_in(node, facts)[0], facts)
 
 
