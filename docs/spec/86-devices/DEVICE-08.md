@@ -77,6 +77,17 @@ Einen Typ, den weder das Programm noch das Modell kennt, meldet diese Regel nich
 (count (port a l))
 ```
 
+Auch wenn niemand den Eintrag liest, wie an einer Island; und was kein Typ ist, meldet auch hier [[TYPE-09]]:
+
+```fuga open=library
+(OscIn a :port 9000 :out [(l (Events Wolke))])
+(ok? a)
+```
+```fuga finding=E-TYP-03@1
+(OscIn a :port 9000 :out [(l (Events 3))])
+(ok? a)
+```
+
 Eine Zeitspanne und eine Kamera kommen auch nicht über OSC:
 
 ```fuga finding=E-GERAET-02@1,E-GERAET-02@2

@@ -25,11 +25,11 @@ Satz N106 ([[ADR-0124]]). Ein Control ist ein Ausgang von `show`; man liest es m
 (Stored punkte :type Int :else 0)
 (defisland a :tick 60 :in [(n Int :from punkte :init 0)] :out [(m Int :init 0)] (send n -> m))
 ```
-Eine `Venue` nimmt Bilder und liefert nichts, gleich wie viele Ausgänge sie nennt:
+Eine `Venue` liefert nichts, gleich wie viele `Output` sie nennt:
 
 ```fuga finding=E-PORT-03@2
 (Venue saal (Output wand :display 1))
-(port saal pegel)
+(port saal wand)
 ```
 ```fuga clean value=0.5
 (Control hell :default 0.5)
