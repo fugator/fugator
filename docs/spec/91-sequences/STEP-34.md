@@ -147,7 +147,7 @@ def keys_of_steps(place, side):
     before it, each of the last two beside what kind of step it is (STEP-42)."""
     whole, found = side.nodes[place], {}
     for what, node in steps_at(place, side):
-        q = written_at(node, side.facts)
+        q = node.path
         found.setdefault(q, (what == 'waits' and step_name(node) or None, (what, text_of(side.nodes[q])), (what, before_it(whole, side.nodes[q]))))
     return found
 
@@ -191,7 +191,7 @@ def in_sequence(place, p):
 
 def without_steps(node, steps, side):
     """The sequence with a leaf in place of each of these steps; the leaf keeps its text."""
-    if side.place(node) in steps:
+    if node.path in steps:
         return Atom(text_of(node), node.line, node.path)
     if isinstance(node, Seq):
         return Seq(node.open, tuple(without_steps(n, steps, side) for n in node.items), node.line, node.path)

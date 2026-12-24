@@ -40,3 +40,10 @@ Kommt das erste Argument aus einem Teil der Bibliothek, den das Modell nicht ken
 ```fuga clean open=library
 (with (no-such-op 1) :x 2.0)
 ```
+
+Ohne Record hat auch das Ganze keinen Typ ([[TYPE-30]]), und als Anweisung vor dem letzten Ausdruck kommt kein zweiter Befund dazu:
+
+```fuga finding=E-TYP-09@1
+(do (with 1 :x 2.0)
+    1)
+```

@@ -70,7 +70,7 @@ def kept_by_sequences(there, p, state, cells):
 
 
 def step_at(place, steps, side):
-    return next(node for what, node in steps if what != 'asked' and written_at(node, side.facts) == place)
+    return next(node for what, node in steps if what != 'asked' and node.path == place)
 
 
 UNDONE.append(kept_by_sequences)

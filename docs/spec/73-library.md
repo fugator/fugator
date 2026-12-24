@@ -392,8 +392,11 @@ def one_number(head, node, env, run):
 
 
 def type_one(head, node, t, wants):
-    """A call with one argument: wants looks at the type of the argument and gives the type of the result."""
-    return library_typed(head, node, t, 1, 1, lambda args: waiting_type(node, t, args, lambda: one_type(head, args[0], node, t, wants)))
+    """A call with one argument: wants looks at the type of the argument and gives the type of the result. Only a name that
+    computes per component waits for that type: any other takes one type alone, and the call fixes it (TYPE-02)."""
+    def typed(args):
+        return one_type(head, args[0], node, t, wants)
+    return library_typed(head, node, t, 1, 1, lambda args: waiting_type(node, t, args, lambda: typed(args)) if head in PER_COMPONENT else typed(args))
 
 
 def one_type(head, arg, node, t, wants):

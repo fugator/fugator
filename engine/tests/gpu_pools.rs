@@ -33,6 +33,7 @@ fn on_the_cpu(value: Value) -> Value {
             fugator::Texels::Int(of) => Value::Int(of[0]),
             fugator::Texels::Float(of) => Value::Float(of[0]),
             fugator::Texels::Bool(of) => Value::Bool(of[0]),
+            fugator::Texels::Others(of) => of[0].clone(),
         },
         other => other,
     }
@@ -90,5 +91,34 @@ fn a_readback_of_an_aggregate_is_its_last_value() {
 fn twice_the_same() {
     for text in pools::programs("").chain(pools::in_a_raster()) {
         assert_eq!(shown(&values(&text)), shown(&values(&text)), "{text}");
+    }
+}
+
+/// PORT-04, ADR-0053 sentence 5: a trigger, a control and a pool of the CPU that nothing reads change nothing
+/// at what is counted, on whichever side it lies, nor at what a `readback` brings back.
+#[test]
+fn what_nothing_reads_changes_no_count() {
+    let pool = "(append (prev ps (pool Int :capacity 4 SIDE)) [1])";
+    let of = |last: &str, more: &str| {
+        let raster = "(generate (vox 2 1 1) (fn [p] 1))";
+        let pool = pool.replace("SIDE", ":domain :gpu");
+        format!("(let [ps {pool} xs [1 2 3] r {raster} {more}]\n  {last})")
+    };
+    let unread = "own (append (prev own (pool Int :capacity 3 :domain :cpu)) [7 8])";
+    for last in [
+        "(count xs)",
+        "(count r)",
+        "(count ps)",
+        "(readback (count ps) 0)",
+        "(readback (sum ps) 0 :delay 2)",
+        "(+ (readback (count r) 0) (count xs))",
+    ] {
+        let alone = shown(&values(&of(last, "")));
+        for before in ["", "(Trigger taste)\n", "(Control c :default 1)\n"] {
+            for more in ["", unread] {
+                let text = format!("{before}{}", of(last, more));
+                assert_eq!(shown(&values(&text)), alone, "{text}");
+            }
+        }
     }
 }

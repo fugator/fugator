@@ -158,11 +158,11 @@ def surely_waits(node, facts, seen=()):
         return True
     if what == 'lasts':                                  # the steps of its sequence stand in its place (STEP-28)
         place = written(lasting(node, facts))
-        return place in seen or any(surely_waits(written_out(s, facts), facts, seen + (place,)) for s in steps_of(place, facts))
+        return place in seen or any(surely_waits(s, facts, seen + (place,)) for s in steps_of(place, facts))
     if what is None:
         return False
     asked, on = ((), [(s,) for s in node.items[1:]]) if what == 'together' else ways(node, facts)
-    through = [any(surely_waits(written_out(s, facts), facts, seen) for s in way) for way in on]
+    through = [any(surely_waits(s, facts, seen) for s in way) for way in on]
     return (any(may_wait(a, facts) for a in asked)
             or (any(through) if what == 'together' else all(through)) and passed_through(node))
 
@@ -176,6 +176,6 @@ def passed_through(node):
 def repeat_without_waiting(facts):
     for s, steps in sequences(facts):
         for what, node in steps:
-            if what == 'repeat' and not any(surely_waits(written_out(e, facts), facts) for e in repeat_parts(node)[1]):
+            if what == 'repeat' and not any(surely_waits(e, facts) for e in repeat_parts(node)[1]):
                 yield Finding('E-ABLAUF-02', node.line, 'auf einem Weg durch das repeat steht kein Warteschritt; es liefe in einem Tick ohne Ende')
 ```

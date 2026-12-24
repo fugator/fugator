@@ -13,7 +13,7 @@ implementation: "`unwritten` in [[20-expressions]]; welche Stellen es sind, trag
 
 Satz S4e, aus F3 in `ne-abschluss.md` 6.1a: „Steht die Baustelle, wo die Struktur von ihr abhängt (Größe, Takt, Typ; die Strukturstellen aus W8 Regel 4), ist das Kleinste, das sich noch übersetzen lässt, entsprechend größer: der Aufruf, die Definition, im äußersten Fall die Island; ihre Zellen frieren dann ein (F4), Wert-Ports behalten ihren Wert.“ Der Satz hier gilt dem Aufruf. Im Kopf einer Definition und einer Island steht kein Loch, sondern ein Fehler ([[HOLE-01]]).
 
-Er macht eine Ausnahme von den Sätzen, nach denen alles andere an so einer Stelle ein Fehler ist: [[EVERY-21]], [[EVERY-24]], [[STATE-31]], [[STATE-35]], [[TEXT-13]], [[TIME-46]], [[GPU-43]], [[GPU-56]] und [[RASTER-78]]. Ein Loch ist nach `kern.md` 2 Nr. 13 „kein Fehler“; die Zahl fehlt nur noch:
+Er macht eine Ausnahme von den Sätzen, nach denen alles andere an so einer Stelle ein Fehler ist: [[EVERY-21]], [[EVERY-24]], [[STATE-31]], [[STATE-35]], [[TEXT-13]], [[TIME-46]], [[GPU-43]], [[GPU-56]], [[RASTER-78]], [[NATIVE-12]] und [[NATIVE-14]]. Ein Loch ist nach `kern.md` 2 Nr. 13 „kein Fehler“; die Zahl fehlt nur noch:
 
 ```fuga clean value=_,_ unfinished=1
 (every _ 1)
@@ -53,6 +53,20 @@ Ebenso der Takt und die Verschiebung eines Pulses, seine Rate, das Muster eines 
 
 ```fuga clean value=_ effects=- unfinished=1
 (pool _ :capacity (do (send 1 -> p) 2) :domain :cpu)
+```
+
+An `delay` steht die Zeit im Text oder, wo ein `:max` dabei ist, nur dieses ([[NATIVE-12]], [[NATIVE-14]]); die Zeit daneben ist dann ein gewöhnliches Argument:
+
+```fuga clean value=_,_ effects=-,- unfinished=1
+(delay (do (send 1 -> p) 2) _)
+```
+
+```fuga clean value=_,_ effects=-,- unfinished=1
+(delay (do (send 1 -> p) 2) 0.05 :max _)
+```
+
+```fuga clean value=_,_ effects=1->p,1->p unfinished=1
+(delay (do (send 1 -> p) 2) _ :max 0.1)
 ```
 
 Auch das `:delay` eines `readback`, das `:resize` eines `prev` und die Schritte einer Schleife über ein Raster stehen im Text ([[GPU-56]], [[RASTER-78]], [[GPU-46]]). Über eine Zahl darf die Zahl der Schritte erst der Lauf sagen, und dort rechnen die anderen Argumente:

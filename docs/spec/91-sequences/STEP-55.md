@@ -127,7 +127,7 @@ def parts_done(at, ended, running, steps, before, p):
 
 def leaves(steps, side):
     """The places of the actions, the waiting steps, the steps that last and the holes among these steps, each `do` taken apart."""
-    return [q for what, node in steps if what in ('waits', 'lasts', 'unknown', None) for q in taken_apart(side.nodes[written_at(node, side.facts)])]
+    return [q for what, node in steps if what in ('waits', 'lasts', 'unknown', None) for q in taken_apart(side.nodes[node.path])]
 
 
 def taken_apart(node):

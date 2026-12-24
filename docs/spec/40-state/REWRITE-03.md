@@ -54,6 +54,16 @@ Ein `prev` mit `:reset` darin steht für sein `if` ([[PREV-15]]); hier wird `n` 
   (hold-when (< t 5) (let [n (+ (prev n 0 :reset (= t 3)) 1)] n) :init 0))
 ```
 
+Ebenso in einer Kette ([[DEFOP-31]]):
+
+```fuga clean value=11,12,11,12,12,12
+(let [t (+ (prev t 0) 1)]
+  (hold-when (< t 5)
+    (|> (let [n (+ (prev n 0 :reset (= t 3)) 1)] n)
+        (+ 10))
+    :init 0))
+```
+
 Eine Zelle, die `k` anlegt, liegt in dem Zweig, und ein Bild geht wie eine Zahl; so hält `16-abend` das Bild des letzten Akts:
 
 ```fuga clean value=2x1[0.0;0.0],2x1[2.0;2.0],2x1[2.0;2.0] size=2x1
@@ -91,6 +101,14 @@ Der Kopf ist ein Name wie die der Bibliothek; eine Bindung verdeckt ihn ([[LET-1
 ```fuga clean value=3
 (let [hold-when (fn [a b] (+ a b))]
   (hold-when 1 2))
+```
+
+Ebenso ein eigener Operator dieses Namens, auch als Glied einer Kette ([[DEFOP-31]]):
+
+```fuga clean value=3
+(defop hold-when [(a Bool) (b Int) :init (init Int :default 0)] -> Int
+  (+ b init))
+(|> true (hold-when 1 :init 2))
 ```
 
 ## Modell

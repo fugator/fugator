@@ -53,16 +53,17 @@ def enum_parts(node):
     """(name, cases) of a defenum, each case (name, payload), each part of a payload its type;
     None if it is not written as (defenum Name (Fall) (Fall (feld Typ)) (Fall Typ) …) (Z1.3, ENUM-01, TYPE-10)."""
     items = node.items[1:]
-    if not items or not is_name(items[0]) or not all(is_call(c) for c in items[1:]):
+    if not items or not is_name(items[0]) or not all(is_call(c) and is_name(c.items[0]) for c in items[1:]):
         return None
-    return items[0], [(c.items[0], [payload_part(p) for p in c.items[1:]]) for c in items[1:]]
+    cases = [(c.items[0], [payload_part(p) for p in c.items[1:]]) for c in items[1:]]
+    return None if any(None in payload for case, payload in cases) else (items[0], cases)
 
 
 def payload_part(node):
     """The type of a part: (id StrokeId) names its field, which only the text reads; a type alone, such as PenEvent or
-    (List Int), does not (ENUM-01)."""
+    (List Int), does not (ENUM-01). None where the field has no name, as in (x.y Int)."""
     if is_call(node) and len(node.items) == 2 and node.items[0].text[:1].islower():
-        return node.items[1]
+        return node.items[1] if is_name(node.items[0]) else None
     return node
 
 
@@ -307,6 +308,7 @@ def is_enum(typ, t):
 
 
 LIBRARY_RECORDS = {}      # name -> {field: its type}, in their order: a record the library brings (79-poses)
+LIBRARY_VALUES.append(LIBRARY_RECORDS)
 
 
 def fields_in(typ, t):
@@ -451,21 +453,24 @@ def type_with(node, t):
         if whole == ANY:
             for a, word, typ in values:
                 unify(ANY, typ, t.trail)                  # what meets a type only the library knows is fixed by nothing else
-            return
+            return got
         fields = fields_in(whole, t)
         if fields is None:
             t.unfit(whole, 'E-TYP-09', t.origin(args[0]).line, f'with braucht einen Record, nicht {show_type(whole)}')
             t.give_up(whole)                              # TYPE-20
-            return
+            return ANY                                    # no record, and so no type (TYPE-30)
         if pairs_of(args[1:], [':' + f for f in fields]) is None:
             t.report('E-TYP-04', node.line, f'with nennt jedes Feld von {whole.name} höchstens einmal, und nur seine Felder')
             t.give_up(*[typ for a, word, typ in values])
-            return
+            return got
         for a, word, typ in values:
             name = word.text[1:]
             t.expect(fields[name], typ, a, f'das Feld {name} von {whole.name}')
-    t.known(got, check)
-    return got
+        return got
+    if isinstance(seen(got, t), Var) and not seen(got, t).number:
+        t.known(got, check)
+        return got
+    return check()
 ```
 
 Nennt `with` ein Feld, das der Record nicht hat, ist es `E-TYP-04`, und der Wert dahinter legt keinen Typ mehr fest:
@@ -492,6 +497,24 @@ Ist der Record ein Wert, dessen Typ nur die Bibliothek kennt, legt nichts sonst 
 ## Enums
 
 ![[ENUM-01]]
+
+Ein Fall und ein Feld haben einen Namen. Eine Zahl, ein Feldpfad oder `true` an ihrer Stelle ist eine andere Schreibweise ([[FORM-01]]):
+
+```fuga finding=E-FORM-03@1
+(defenum Form (1 Int))
+```
+
+```fuga finding=E-FORM-03@1
+(defenum Form (Kreis.r Int))
+```
+
+```fuga finding=E-FORM-03@1
+(defenum Form (Kreis (r.x Float)))
+```
+
+```fuga finding=E-FORM-03@1
+(defenum Form (Kreis (true Float)))
+```
 
 ![[ENUM-02]]
 

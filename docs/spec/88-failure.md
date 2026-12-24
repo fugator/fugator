@@ -185,7 +185,7 @@ Zwei Raster haben dieselbe Größe, wenn ihre Größen derselbe Ausdruck sind (k
 ```python
 def size_shown(node, facts, given=None, seen=()):
     """The size of a raster, or a size, as the text shows it: equal for two that are equal in every tick."""
-    given, node = given or {}, as_read(node, facts)
+    given = given or {}
     head, args = built_in(node, facts), getattr(node, 'items', ())[1:]
     more = lambda e, given=given: size_shown(e, facts, given, seen + (node.path,))
     if node.path in seen:
@@ -258,7 +258,7 @@ def way_on(q, facts, outward, into):
     b = let_binding(q, facts)
     if b is not None:
         return used_at(b, facts), [], []
-    up = around(q, facts)
+    up = node_at(facts, q[:-1])
     k = next((k for k, e in enumerate(up.items) if e.path == q), 1)      # what a chain gives a for-each goes to its binders
     head, last = built_in(up, facts), q == up.items[-1].path
     found = next((way for way in (find(up, k, facts) for find in WAYS) if way is not None), None)

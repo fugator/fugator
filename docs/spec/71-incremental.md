@@ -215,7 +215,7 @@ def where(report, key):
             if step == AT and not isinstance(path[i - 1], tuple):          # an instance; after an element, its body
                 words.append(f'im Aufruf {text_of(node_at(report.trees, written(path[:i])))}')
             if isinstance(step, tuple) and step[:1] == (EACH,):
-                keyed = ':key' in each_parts(for_each_at(facts_of(report.trees), written(path[:i])))[1]
+                keyed = ':key' in each_parts(node_at(report.trees, written(path[:i])))[1]
                 words.append(f'beim Schlüssel {show_value(step[1])}' if keyed else f'im Element {step[1]}')
         if path in key[0]:
             words.append(f'im Aufruf {text_of(node_at(report.trees, written(path)))}')

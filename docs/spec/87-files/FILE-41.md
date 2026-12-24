@@ -34,6 +34,13 @@ Satz N41 zu W1 ([[ADR-0133]]). Der Typ von `(file x)` ist der hinter `:type`; `:
 (file hell)
 ```
 
+Hinter `:else` wird dieser Typ erwartet, wie an einem `Stored` ([[STORE-14]]); eine Zahl ohne Punkt ist dort ein `Float`, wo er einer ist ([[NUM-08]]):
+
+```fuga clean value=2.0
+(File hell :file "hell.json" :type Float :else 1 :watch true)
+(* (file hell) 2)
+```
+
 Auch eine `Map` kann es sein, und was das Drehbuch in die Datei schreibt, hat ihren Typ:
 
 ```fuga clean value=0,0,2
@@ -96,7 +103,7 @@ def types_of_files(t):
     for tree in declared(t.facts, 'File'):
         entry, otherwise = content_entry(given_name(tree), t.facts), option(read_parts(tree, 1)[1], ':else')
         if entry is not None:
-            init_type(entry, otherwise, f':else von {given_name(tree)}', t)
+            init_type(port_type(entry, t), otherwise, f':else von {given_name(tree)}', t)
         elif otherwise is not None:
             type_of(otherwise, t)
 

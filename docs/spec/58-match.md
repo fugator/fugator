@@ -44,6 +44,18 @@ def literals_in(pattern):
     return [] if is_name(pattern) or is_blank(pattern) else [pattern]
 
 
+def note_literals(pattern, facts):
+    """Note what stands in a pattern and is none (MATCH-01); a leaf in it may be a finding of its own (READ-20)."""
+    facts.note('pattern-literals', literals_in(pattern))
+    for leaf in leaves_in(pattern):
+        if not (is_name(leaf) or is_blank(leaf) or is_field_path(leaf)):
+            scan(leaf, (), None, facts)
+
+
+def leaves_in(pattern):
+    return [pattern] if isinstance(pattern, Atom) else [leaf for item in pattern.items for leaf in leaves_in(item)]
+
+
 def note_twice(names, facts):
     """Note each name that stands in its pattern before: E-NAME-02 at each (MATCH-10)."""
     for i, n in enumerate(names):
@@ -65,7 +77,7 @@ def scan_match(node, scope, owner, facts):
         names = pattern_names(pattern)
         frame = Frame([Binding(n.text, n.line, place, i) for i, n in enumerate(names)], len(names))
         facts.bindings.extend(frame.bindings)
-        facts.note('pattern-literals', literals_in(pattern))
+        note_literals(pattern, facts)
         note_twice(names, facts)
         scan(expression, scope + (frame,), owner, facts)
 ```

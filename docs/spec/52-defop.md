@@ -448,7 +448,7 @@ def passed(call, defop):
 def parameter_given(path, facts):
     """The call that gets the expression at this path as an argument, and the parameter it goes to, where the call is one
     of a defop or of a fn a let binds; else None for both."""
-    call, head, at = next(((call, head, k) for call, head in facts.notes.get('calls', [])    # a stage of a chain with what the chain puts in (DEFOP-31)
+    call, head, at = next(((call, head, k) for call, head in facts.notes.get('calls', [])
                            for k, e in enumerate(call.items[1:]) if e.path == path), (None, None, None))
     if call is None:
         return None, None
@@ -464,7 +464,7 @@ def parameter_given(path, facts):
 
 def body_end(param, facts):
     """The place whose value a call of the defop or the fn with this parameter gives."""
-    return read_at(param.place, facts).items[-1].path
+    return node_at(facts, param.place).items[-1].path
 
 
 def gives_back(path, facts):
@@ -489,7 +489,7 @@ def called_elsewhere(param, facts, between, away, seen=()):
     away: the way here went through another context."""
     if (id(param), away) in seen:
         return None
-    node = read_at(param.place, facts)
+    node = node_at(facts, param.place)
     own = node.items[1].text if node.items[0].text == 'defop' else f'der fn in Zeile {node.line}'
     calls = {id(head): call for call, head in facts.notes.get('calls', [])}
     for use in uses_of([param], facts):
@@ -533,13 +533,15 @@ def hint_at_passing_call(facts):
 
 ## Die Pipe
 
-`|>` ist eine Umschreibung (kern 1.2, K2): Der Prüfer liest und der Lauf rechnet den Aufruf, für den sie steht.
+`|>` ist eine Umschreibung (kern 1.2, K2): Der Leser setzt den Aufruf, für den sie steht, an ihre Stelle, bevor ein Prüfer den Text sieht (`written_out` in [[70-modules]]). Eine Pipe, die anders geschrieben ist, bleibt stehen, und der Prüfer meldet sie.
 
 ![[DEFOP-29]]
 
 ![[DEFOP-31]]
 
 ![[DEFOP-32]]
+
+![[DEFOP-41]]
 
 ## Die beantworteten Fragen
 
@@ -564,9 +566,9 @@ def hint_at_passing_call(facts):
 ```
 
 > [!missing] instances
-> "Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt (S5, W01)." (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`) Mehrere Instanzen hat das Modell schon ([[DEFOP-03]]); die Warnung gibt es nicht. Es hält an, wo ein `defop`, der Zustand hat ([[DEFOP-19]]), an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht ([[DEFOP-04]]); ebenso bei den Operatoren mit Zustand aus [[83-state-operators]].
+> "Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt (S5, W01)." (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`) Mehrere Instanzen hat das Modell schon ([[DEFOP-03]]); die Warnung gibt es nicht. Es hält an, wo ein `defop`, der Zustand hat ([[DEFOP-19]]), an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht ([[DEFOP-04]]); ebenso bei den Operatoren mit Zustand aus [[83-state-operators]] und an `delay` ([[89-native]]).
 
-`defop-`, `defnative` und `defprocess` sind keine Formen des Modells: `defop-` gehört zur Sichtbarkeit in der offenen Gruppe NH, `defnative` ist die Gruppe NJ, und für `defprocess` im Korpus steht heute ein `defop` mit einem Ablauf ([[91-sequences]]). An ihnen hält der Prüfer an wie an jedem Kopf, den er nicht kennt (Kasten `library` in [[20-expressions]]), und den Namen, den sie definieren, kennt er nicht:
+`defop-` und `defprocess` sind keine Formen des Modells: `defop-` gehört zur Sichtbarkeit in der offenen Gruppe NH, und für `defprocess` im Korpus steht heute ein `defop` mit einem Ablauf ([[91-sequences]]). Einen `defnative` liest der Prüfer als `defop` mit fremdem Körper ([[89-native]]). An den beiden anderen hält er an wie an jedem Kopf, den er nicht kennt (Kasten `library` in [[20-expressions]]), und den Namen, den sie definieren, kennt er nicht:
 
 ```fuga clean open=library
 (defop- weich [(x Int)] -> Int x)

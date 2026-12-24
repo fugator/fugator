@@ -88,7 +88,7 @@ def before_the_last(path, facts):
     """Does this stand before the last expression of a body, alone or as a branch of an if or a when?"""
     if len(path) == 1:
         return path != expressions(facts.top)[-1].path
-    up = around(path, facts)
+    up = node_at(facts, path[:-1])
     head = built_in(up, facts)
     if head == 'if' and path != up.items[1].path or head == 'when' and path == up.items[-1].path:
         return before_the_last(up.path, facts)
