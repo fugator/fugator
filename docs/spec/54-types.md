@@ -219,7 +219,7 @@ def show_type(t):
     return t.name
 
 
-NOWHERE = (-1,)           # a path in which nothing lies
+NOWHERE = ('nowhere',)    # a path in which nothing lies
 
 
 @dataclass
@@ -1131,7 +1131,7 @@ def meet(b, t):
         t.give_up(*dropped)
     for pair in held:
         unify(*pair, t.trail)
-    t.give_up(*spoiled)
+    t.give_up(*[v for typ in spoiled for v in open_vars(typ) if v.texel is None])     # a raster or one value: which texel, is not open
 
 
 IN_GPU_BODY = []          # functions(node, facts) -> does the node stand in a GPU body, as the text writes it? (chapter 66)

@@ -142,6 +142,15 @@ Ebenso ein Gebrauch eines Namens, der an seiner Stelle einen Fehler zeigt: Was e
     (f 1))))
 ```
 
+Zwei Funktionen vergleicht `=` nicht ([[FN-27]]). Dass `k` in Zeile 3 deshalb auch eine Funktion sein müsste, folgt nur aus diesem Fehler, und die `1` in Zeile 4 ist richtig:
+
+```fuga finding=E-FUNKTION-04@3
+(let [f (fn [k j]
+          (pair (j 1)
+                (= j k)))]
+  (f 1 (fn [x] x)))
+```
+
 Ein `Bool` neben einer Zahl ist ein Fehler an ihm, und dass `f` hier zweimal steht, macht keinen zweiten daraus:
 
 ```fuga finding=E-TYP-09@3

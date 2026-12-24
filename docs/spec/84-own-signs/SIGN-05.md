@@ -144,6 +144,17 @@ Auch bei einem Namen mit mehreren Gebräuchen wartet er, und das Zeichen legt de
   b)
 ```
 
+Das ändert auch ein anderer Name mit mehreren Gebräuchen nicht, hier `b`:
+
+```fuga finding=E-TYP-09@5
+(defrecord Bruch (z Int) (n Int))
+(defop / [(k Int) (b Bruch)] -> Float 100.0)
+(let [k 2
+      a (= k 0.5)
+      b (/ k (Bruch :z 1 :n 2))]
+  (+ b b))
+```
+
 Legt erst der Aufruf den Typ des Parameters fest, ist das Argument dort falsch und nicht das `x` im Körper ([[TYPE-32]]):
 
 ```fuga finding=E-TYP-09@5
