@@ -16,8 +16,8 @@ Satz N123 ([[ADR-0133]]). Aus dem zweiten Nachtrag des Pakets. Ohne den Satz lä
 ```pycon
 >>> [written({}, 'fotos', WriteImage(name, None))[1].name for name in ('foto.png', 'a/foto.png', 'foto.jpg', 'foto', 'foto.PNG')]
 ['Ok', 'Ok', 'Err', 'Err', 'Err']
->>> written({}, 'fotos', WriteImage('foto.jpg', None))
-({}, Case(name='Err', payload=('foto.jpg endet nicht auf .png',)))
+>>> written({}, 'fotos', WriteImage('foto.jpg', None))[1].payload[0].fields[0]
+('text', 'foto.jpg endet nicht auf .png')
 ```
 
 Wie ein Text heißt, ist gleich:

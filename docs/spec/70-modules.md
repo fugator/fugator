@@ -456,7 +456,13 @@ def in_one(text, trees, every=False):
     return out
 
 
-PROGRAMS.append(modules_read)
+def modules_anew(trees, out, now):
+    """What the reader found about the modules holds for the program written anew; a word stands at its new place."""
+    out.modules = replace(trees.modules, forced=[(code, now[place], word, m) for code, place, word, m in trees.modules.forced])
+
+
+PROGRAMS.insert(0, modules_read)      # first: what else the reader does, it does to one program (10-reading)
+ANEW.append(modules_anew)
 
 
 BESIDE = []               # functions(program) -> the program as the run computes it, where its last tree is one that read_beside read (84-own-signs)
@@ -473,11 +479,11 @@ Danach schreibt er die Umschreibungen aus, `(prev x start :reset c)` und `hold-w
 
 ```python
 def written_out(text, trees):
-    """The program with the tree in the place of each rewriting of REWRITES and, beside it, of each chain of |>, every node
-    with its new way from the root; the words the reader noted keep their nodes (chapter 70)."""
-    if not any(word in text for word in ('|>', ':reset', 'hold-when')):
+    """The program with the tree in the place of each rewriting of REWRITES and, beside it, of each chain of |> (10-reading
+    writes it anew)."""
+    if not any(word in text for word in ('|>', ':reset', 'hold-when', 'try')):
         return trees
-    facts, moved = scanned(trees), {}
+    facts = scanned(trees)
     chains = {node.path: whole for node, whole in facts.notes.get('chains', [])}
 
     def over(node, around):
@@ -485,18 +491,10 @@ def written_out(text, trees):
             return node
         node = chains.get(node.path, node)
         head = built_in(node, facts)
-        whole = Seq(node.open, tuple(over(item, around + 'v' if head == 'hold-when' else around) for item in node.items), node.line, node.path)
+        holds = head == 'hold-when' or head == 'try' and ':hold' in map(text_of, node.items)
+        whole = Seq(node.open, tuple(over(item, around + 'v' * holds) for item in node.items), node.line, node.path)
         return head in REWRITES and REWRITES[head](whole, around) or whole
-
-    def settled(node, path):
-        moved.setdefault(node.path, path)
-        if not isinstance(node, Seq):
-            return Atom(node.text, node.line, path)
-        return Seq(node.open, tuple(settled(item, path + (i,)) for i, item in enumerate(node.items)), node.line, path)
-    out = type(trees)(settled(over(tree, 'v'), tree.path) for tree in trees)
-    out.modules = trees.modules
-    out.modules.forced[:] = [(code, moved[place], word, m) for code, place, word, m in out.modules.forced]
-    return out
+    return written_anew(trees, [over(tree, 'v') for tree in trees])
 
 
 PROGRAMS.append(written_out)

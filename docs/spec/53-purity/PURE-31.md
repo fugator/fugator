@@ -12,135 +12,172 @@ decisions:
 
 Der dritte Satz der Empfehlung zu P3 ([[ADR-0042]]). Was ein Kreis ist, sagt [[PURE-25]]. Ein Aufruf eines Operators, der in keinem Kreis liegt, zählt danach nicht zur Tiefe; so liest es [[ADR-0042]] unter „Nicht genannt“.
 
-`(gerade 19)` ruft `gerade` und `ungerade` abwechselnd auf, zwanzig Aufrufe tief, `(gerade 20)` einen mehr. Das Modell zählt beide Operatoren zusammen und hält beim einundzwanzigsten Aufruf an ([[PURE-30]]):
+`(gerade 999)` ruft `gerade` und `ungerade` abwechselnd auf, tausend Aufrufe tief, `(gerade 1000)` einen mehr, und der scheitert ([[PURE-59]]). Beide Operatoren zählen zusammen:
 
 ```fuga clean value=false
 (defop gerade [(n Int)] -> Bool (if (< n 1) true (ungerade (- n 1))))
 (defop ungerade [(n Int)] -> Bool (if (< n 1) false (gerade (- n 1))))
-(gerade 19)
+(gerade 999)
 ```
 
-```fuga clean open=depth
+```fuga clean value=_
 (defop gerade [(n Int)] -> Bool (if (< n 1) true (ungerade (- n 1))))
 (defop ungerade [(n Int)] -> Bool (if (< n 1) false (gerade (- n 1))))
-(gerade 20)
+(gerade 1000)
 ```
 
-Die Aufrufe von `eins` und `weiter` liegen in keinem Kreis und zählen nicht: Der letzte Aufruf von `eins` liegt 22 Aufrufe tief, aber nur zwanzig davon im Kreis:
+Die Aufrufe von `eins` und `weiter` liegen in keinem Kreis und zählen nicht: Der letzte Aufruf von `eins` liegt 1002 Aufrufe tief, aber nur tausend davon im Kreis:
 
-```fuga clean value=524288
+```fuga clean value=1000
 (defop eins [] -> Int 1)
 (defop weiter [] -> Int (eins))
-(defop hoch [(n Int)] -> Int (if (< n 1) (weiter) (* 2 (hoch (- n 1)))))
-(hoch 19)
+(defop tief [(n Int)] -> Int (if (< n 1) (weiter) (+ 1 (tief (- n 1)))))
+(tief 999)
 ```
 
 Wo der `defop` im Programm steht, ist gleich; hier steht ein Record davor:
 
-```fuga clean open=depth
+```fuga clean value=_
 (defrecord Punkt (x Int))
 (defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
-(tief 20)
+(tief 1000)
 ```
 
-Auch ein Kreis über eine Methode ist einer. Hier rufen `tief` und `weiter` einander auf; `(aussen 10)` braucht zwanzig Aufrufe im Kreis, und `(aussen 11)` bräuchte zweiundzwanzig:
+Auch ein Kreis über eine Methode ist einer. Hier rufen `tief` und `weiter` einander auf; `(aussen 500)` braucht tausend Aufrufe im Kreis, und `(aussen 501)` bräuchte 1002:
 
-```fuga clean value=10
+```fuga clean value=500
 (definterface Tief [t] (tief [(x t)] -> t))
 (instance Tief Int (tief [n] (if (< n 1) 0 (weiter n))))
 (defop weiter [(n Int)] -> Int (+ 1 (tief (- n 1))))
 (defop aussen [(n Int)] -> Int (weiter n))
-(aussen 10)
+(aussen 500)
 ```
 
-```fuga clean open=depth
+```fuga clean value=_
 (definterface Tief [t] (tief [(x t)] -> t))
 (instance Tief Int (tief [n] (if (< n 1) 0 (weiter n))))
 (defop weiter [(n Int)] -> Int (+ 1 (tief (- n 1))))
 (defop aussen [(n Int)] -> Int (weiter n))
-(aussen 11)
+(aussen 501)
 ```
 
-Beim einundzwanzigsten Aufruf hält das Modell an, auch wenn er der letzte wäre, hier der elfte von `weiter`:
+Der Aufruf nach dem tausendsten scheitert, auch wenn er der letzte wäre, hier der 501. von `weiter`:
 
-```fuga clean open=depth
+```fuga clean value=_
 (definterface Tief [t] (tief [(x t)] -> t))
 (instance Tief Int (tief [n] (weiter n)))
 (defop weiter [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
-(weiter 10)
+(weiter 500)
 ```
 
-In einem Kreis aus drei Aufrufen, zwei Operatoren und einer Methode, zählt jeder der drei; `(eins 6)` braucht achtzehn, `(eins 7)` bräuchte einundzwanzig:
+In einem Kreis aus drei Aufrufen, zwei Operatoren und einer Methode, zählt jeder der drei; `(eins 333)` braucht 999, `(eins 334)` bräuchte 1002:
 
-```fuga clean value=6
+```fuga clean value=333
 (definterface Tief [t] (tief [(x t)] -> t))
 (instance Tief Int (tief [n] (if (< n 1) 0 (eins n))))
 (defop eins [(n Int)] -> Int (zwei n))
 (defop zwei [(n Int)] -> Int (+ 1 (tief (- n 1))))
-(eins 6)
+(eins 333)
 ```
 
-```fuga clean open=depth
+```fuga clean value=_
 (definterface Tief [t] (tief [(x t)] -> t))
 (instance Tief Int (tief [n] (if (< n 1) 0 (eins n))))
 (defop eins [(n Int)] -> Int (zwei n))
 (defop zwei [(n Int)] -> Int (+ 1 (tief (- n 1))))
-(eins 7)
+(eins 334)
 ```
 
-Auch ein Kreis über eine Instanz von `Lerp`, die `mix` aufruft ([[IFACE-28]]), ist einer. Die Tiefe 19 braucht zwanzig Aufrufe:
+Auch ein Kreis über eine Instanz von `Lerp`, die `mix` aufruft ([[IFACE-28]]), ist einer. Die Tiefe 999 braucht tausend Aufrufe:
 
 ```fuga clean value=7
 (defrecord Tiefe (n Int))
 (instance Lerp Tiefe (lerp [a b w] (if (< a.n 1) b (mix (Tiefe :n (- a.n 1)) b w))))
-(let [t (lerp (Tiefe :n 19) (Tiefe :n 7) 0.5)] t.n)
+(let [t (lerp (Tiefe :n 999) (Tiefe :n 7) 0.5)] t.n)
 ```
 
-```fuga clean open=depth
+```fuga clean value=_
 (defrecord Tiefe (n Int))
 (instance Lerp Tiefe (lerp [a b w] (if (< a.n 1) b (mix (Tiefe :n (- a.n 1)) b w))))
-(let [t (lerp (Tiefe :n 20) (Tiefe :n 7) 0.5)] t.n)
+(let [t (lerp (Tiefe :n 1000) (Tiefe :n 7) 0.5)] t.n)
 ```
 
-Eine Instanz von `Lerp`, die in keinem Kreis liegt, zählt wie ein solcher Operator nicht; hier ist sie der einundzwanzigste Aufruf:
+Eine Instanz von `Lerp`, die in keinem Kreis liegt, zählt wie ein solcher Operator nicht; hier ist sie der 1001. Aufruf:
 
 ```fuga clean value=7
 (defrecord Stufe (n Int))
 (instance Lerp Stufe (lerp [a b w] (Stufe :n (+ a.n b.n))))
 (defop tief [(n Int)] -> Int
   (if (< n 1) (let [s (mix (Stufe :n 3) (Stufe :n 4) 0.5)] s.n) (tief (- n 1))))
-(tief 19)
+(tief 999)
 ```
 
-Nach dem Typ, den eine Instanz selbst mischt, fragt das Modell dabei nicht. Eine, die ihre Felder mit `lerp` mischt, zählt darum, als läge sie in einem Kreis, auch wenn das Feld ein `Float` ist und die Bibliothek ihn mischt:
+Ebenso eine, die ihre Felder mit `lerp` mischt, wenn das Feld ein `Float` ist: Ihn mischt die Bibliothek.
 
-```fuga clean open=depth
+```fuga clean value=3.5
 (defrecord Stufe (n Float))
 (instance Lerp Stufe (lerp [a b w] (Stufe :n (lerp a.n b.n w))))
 (defop tief [(n Int)] -> Float
   (if (< n 1) (let [s (mix (Stufe :n 3.0) (Stufe :n 4.0) 0.5)] s.n) (tief (- n 1))))
-(tief 19)
+(tief 999)
 ```
 
-Ein `for-each` zwischen zwei Aufrufen ist kein Aufruf und zählt nicht mit, auch wenn er im Körper des Operators steht. `(tief 19)` ist zwanzig Aufrufe tief, `(tief 20)` wäre einen mehr:
+Welche Methode ein Aufruf nimmt, sagt der Typ dort. `weiter` nimmt die für `Float`, und die ruft niemanden auf; in einem Kreis liegt hier nur `f`, mit 999 Aufrufen:
 
-```fuga clean value=19
-(defop tief [(n Int)] -> Int
-  (if (< n 1) 0 (+ 1 (sum (for-each [x [1]] (tief (- n 1)))))))
-(tief 19)
+```fuga clean value=1005
+(definterface Tief [t] (tief [(x t)] -> Int))
+(instance Tief Float (tief [x] 7))
+(instance Tief Int (tief [n] (weiter (float n))))
+(defop weiter [(x Float)] -> Int (tief x))
+(defop f [(n Int)] -> Int (if (< n 1) (tief 7) (+ 1 (f (- n 1)))))
+(f 998)
 ```
 
-```fuga clean open=depth
+In einem generischen `defop` kann es jede sein; deshalb liegen hier auch `weiter` und die Methode für `Int` in einem Kreis, und der 1001. Aufruf scheitert:
+
+```fuga clean value=_
+(definterface Tief [t] (tief [(x t)] -> Int))
+(instance Tief Float (tief [x] 7))
+(instance Tief Int (tief [n] (weiter (float n))))
+(defop weiter [(x a)] -> Int :where [(Tief a)] (tief x))
+(defop f [(n Int)] -> Int (if (< n 1) (tief 7) (+ 1 (f (- n 1)))))
+(f 998)
+```
+
+Ruft ein Operator nur einen Parameter auf, zählt er nicht mit, auch wenn der in den Kreis führt. Hier liegen zwischen zwei Aufrufen von `f` je zwei von `h`; `f` scheitert beim 1001.:
+
+```fuga clean value=999
+(defop h [(g (Fn [Int] Int)) (n Int)] -> Int (g n))
+(defop f [(n Int)] -> Int (if (< n 1) 0 (+ 1 (h (fn [y] (h f y)) (- n 1)))))
+(f 999)
+```
+
+```fuga clean value=_
+(defop h [(g (Fn [Int] Int)) (n Int)] -> Int (g n))
+(defop f [(n Int)] -> Int (h (fn [y] (h f y)) n))
+(f 1)
+```
+
+Ein `for-each` zwischen zwei Aufrufen ist kein Aufruf und zählt nicht mit, auch wenn er im Körper des Operators steht. `(tief 999)` ist tausend Aufrufe tief, `(tief 1000)` wäre einen mehr:
+
+```fuga clean value=999
 (defop tief [(n Int)] -> Int
   (if (< n 1) 0 (+ 1 (sum (for-each [x [1]] (tief (- n 1)))))))
-(tief 20)
+(tief 999)
+```
+
+```fuga clean value=_
+(defop tief [(n Int)] -> Int
+  (if (< n 1) 0 (+ 1 (sum (for-each [x [1]] (tief (- n 1)))))))
+(tief 1000)
 ```
 
 ## Modell
 
-Eine Instanz liegt am Ort ihres Aufrufs, dann `AT`, dann am Ort ihres `defop` auf oberster Ebene ([[DEFOP-03]]). Wie tief sie im Kreis liegt, zählt das Modell an ihrem Ort: jedes `AT`, nach dem ein `defop` oder eine Methode steht, die in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]): Von einem Namen im Körper geht es zu dem `defop`, den er nennt, vom Namen einer Methode zu jeder Instanz seines Interfaces und von dem, womit die Bibliothek mischt (`MIXING`), zu jeder Instanz von `Lerp`, denn welche der Aufruf nimmt, sagt erst der Typ. So zählt es dort eher einen Aufruf zu viel und hält früher an. Dem Aufruf eines Parameters oder eines Namens aus einem `let` folgt es nicht: Führt nur er in den Kreis zurück, zählt der Operator, der ihn aufruft, nicht mit. Auch im Ort eines Elements steht ein `AT`, gleich nach dem Schlüssel und vor dem Körper des `for-each` ([[EACH-02]]); das ist kein Aufruf.
+Der Lauf kennt die Aufrufe, in denen er gerade steht, jeden mit dem Ort seiner Instanz ([[PURE-30]]). Gezählt wird davon jeder, dessen `defop` oder Methode in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]): Von einem Namen im Körper geht es zu dem `defop`, den er nennt, vom Namen einer Methode zu der Methode der Instanz, die der Aufruf nimmt, und von dem, womit die Bibliothek mischt (`MIXING`), zu denen von `Lerp`, die dort mischen ([[IFACE-28]]). Das sagt der Typ dort ([[IFACE-11]], `TAKES`); in einem generischen `defop` kann es jede sein. Dem Aufruf eines Parameters oder eines Namens aus einem `let` folgt es nicht: Führt nur er in den Kreis zurück, zählt der Operator, der ihn aufruft, nicht mit.
 
 ```python
+TAKES = []                # functions(use, method, facts) -> may the name of a method at this use mean this one? (59-interfaces)
 MIXING = []               # the names of the library that mix two values, and those of a type of the program as its instance of Lerp says (IFACE-28)
 
 
@@ -151,16 +188,17 @@ def mixes(facts):
 
 def led_to(use, facts):
     """The defop on the top level or the methods of the instances the name at this use may lead to, each as its form; what
-    mixes leads to those of Lerp. Which instance a method takes, its type says only at the call (59-interfaces); here
-    each one counts."""
+    mixes leads to those of Lerp."""
     b = use.binding
     if b is None:
-        return [m for node in facts.notes.get('instance-forms', []) if use.name in MIXING and node.items[1].text == 'Lerp' for m in node.items[3:]]
+        return [m for node in facts.notes.get('instance-forms', []) if use.name in MIXING and node.items[1].text == 'Lerp'
+                for m in node.items[3:] if all(may(use, m, facts) for may in TAKES)]
     if b.index is None:
         return [node for node, defined in facts.notes.get('defops', []) if defined is b]
     if all(node.path != b.place for node in facts.notes.get('interfaces', [])):            # the name of a parameter or of a let
         return []
-    return [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:] if m.items[0].text == b.name]
+    return [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]
+            if m.items[0].text == b.name and all(may(use, m, facts) for may in TAKES)]
 
 
 def in_circle(env):
@@ -180,9 +218,8 @@ def in_circle(env):
     return circle
 
 
-def calls_in_circle(inst, env):
-    """How many calls of defops and methods that lie in a circle the instance lies in, itself included."""
+def calls_in_circle(calls, env):
+    """Those of the instances at these places whose defop or method lies in a circle."""
     circle = in_circle(env)
-    calls = [inst.path[k + 1:] for k, step in enumerate(inst.path) if step == AT and not isinstance(inst.path[k - 1], tuple)]     # after an element, its body (EACH-02)
-    return sum(1 for call in calls if any(call[:len(place)] == place for place in circle))
+    return [place for place in calls if written(place) in circle]
 ```

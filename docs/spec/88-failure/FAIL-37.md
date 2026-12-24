@@ -1,0 +1,305 @@
+---
+type: rule
+id: FAIL-37
+title: "Hinweis: Hier kann etwas scheitern, und dann bleibt etwas stehen"
+status: decided
+diagnostic: W-HINWEIS-30
+decisions:
+  - "[[ADR-0125]]"
+---
+# FAIL-37 Hinweis: Hier kann etwas scheitern, und dann bleibt etwas stehen
+
+> Kann an einer Stelle etwas scheitern, ein Aufruf ([[FAIL-34]]) oder die Verknüpfung zweier Raster, deren Größe erst zur Laufzeit feststeht, und bliebe dann eine Zelle, eine Wirkung, ein Ausgang oder ein Port ohne Wert, gibt `check` dort einen Hinweis und nennt, was ohne Wert bliebe.
+
+Satz S10a zu P10 ([[ADR-0125]]), aus `ne-abschluss.md` 5.2a, „`check` dazu“. Er steht an der Stelle, die scheitern kann, und nicht dort, wo etwas stehen bleibt:
+
+```fuga finding=W-HINWEIS-30@2 value=1,2,3 effects=2->p,-,-
+(let [i (+ (prev i 0) 1)]
+  (send (at! [1 2] i) -> p)
+  i)
+```
+
+Der Wert von `main` ist nur ein Blick auf das Programm ([[TICK-01]]); fehlt er, bleibt nichts stehen:
+
+```fuga clean value=2
+(let [x (at! [1 2] 1)] x)
+```
+
+Gefangen ist es kein Hinweis mehr:
+
+```fuga clean value=1,2,3 effects=2->p,0->p,0->p
+(let [i (+ (prev i 0) 1)]
+  (send (try (at! [1 2] i) :else 0) -> p)
+  i)
+```
+
+Eine Zelle behält ihren alten Wert, auch wenn weiter unten ein `try` fängt:
+
+```fuga finding=W-HINWEIS-30@2 value=2,0,0
+(let [t (+ (prev t 0) 1)
+      z (+ (prev z 0) (at! [1 2] t))]
+  (try z :else 0))
+```
+
+Der Hinweis nennt alles, was stehen bliebe, in der Folge des Textes, auch den Zustand, der hinter einer fehlenden Bedingung nicht läuft ([[FAIL-06]]):
+
+```pycon
+>>> p = '(let [t (+ (prev t 0) 1)\n      an (at! [true] t)]\n  (when an\n    (let [n (+ (prev n 0) 1)] (send n -> p))))'
+>>> [f.text for f in fails_unseen(gather(read(p)))]
+['hier kann etwas scheitern (at! in Zeile 2); dann bleibt ohne neuen Wert: die Zelle n, die Wirkung an p']
+```
+
+In einem `defop` nennt er, was der Körper selbst hält. Was mit seinem Ergebnis geschieht, steht am Aufruf, der dann selbst scheitern kann:
+
+```fuga finding=W-HINWEIS-30@4 value=(),_ effects=1->p,-
+(defop lies [(i Int)] -> Int
+  (at! [1] i))
+(let [t (+ (prev t -1) 1)]
+  (send (lies t) -> p))
+```
+
+Zwei Raster, von denen der Text nicht zeigt, dass sie gleich groß sind, können an ihrer Größe scheitern ([[RASTER-24]]). Der Port bleibt dann stehen:
+
+```fuga finding=W-HINWEIS-30@5 value=_ effects=- size=4x2
+(let [k 0.25
+      a (generate (rel k) (fn [p] 1.0))
+      b (generate (rel 0.5) (fn [p] 1.0))]
+  (send
+    (+ a b) -> p))
+```
+
+Zeigt der Text, dass sie gleich groß sind, auch durch Namen hindurch, gibt es keinen Hinweis. Durch einen Operator, der sich selbst aufruft, folgt ihm `check` nicht:
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(let [r (fill (pixels 2 1) 1.0)
+      z (+ (prev z r) (let [q r] q))]
+  z)
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(defop gleich [(r (Texture Float))] -> (Texture Float) r)
+(let [r (fill (pixels 2 1) 1.0)
+      z (+ (prev z r) (gleich r))]
+  z)
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(let [r (fill (pixels 2 1) 1.0)
+      z (+ (prev z r) (match (Some 1) ((Some _) r) ((None) r)))]
+  z)
+```
+
+```fuga finding=W-HINWEIS-30@4 value=2x1[2.0;2.0],2x1[3.0;3.0]
+(defop weiter [(r (Texture Float)) (n Int)] -> (Texture Float)
+  (if (< n 1) r (weiter r (- n 1))))
+(let [r (fill (pixels 2 1) 1.0)
+      z (+ (prev z r) (weiter r 1))]
+  z)
+```
+
+Ein Zweig, der anders groß ist, genügt, und ebenso ein Raster, dessen Größe sich mit einer Zahl ändert: Die Zelle behält die Größe vom Anfang ([[RASTER-76]]).
+
+```fuga finding=W-HINWEIS-30@4 value=_,2x1[2.0;2.0]
+(let [t (+ (prev t 0) 1)
+      r (fill (pixels 2 1) 1.0)
+      s (fill (pixels 1 1) 1.0)
+      z (+ (prev z r) (if (< t 2) s r))]
+  z)
+```
+
+```fuga finding=W-HINWEIS-30@3 value=1x1[2.0],_
+(let [n (+ (prev n 0) 1)
+      a (fill (pixels n 1) 1.0)
+      z (+ (prev z a) a)]
+  z)
+```
+
+Auch in einem `fn` kann es an der Größe scheitern, und dann fehlt der Wert dem, der ihn aufruft:
+
+```fuga finding=W-HINWEIS-30@3
+(let [r (fill (pixels 2 1) 1.0)
+      z (fold r [1 2] (fn [a n]
+          (+ a (fill (pixels n 1) 1.0))))]
+  (prev z r))
+```
+
+```fuga finding=E-FUNKTION-02@1
+(fn [x] (+ (fill (pixels 1 1) 1.0) (fill (pixels x 1) 1.0)))
+```
+
+Auch die Zelle eines `prev` ohne Namen behält ihren Wert, und auch aus einem Zweig eines `xfade` kommt keiner:
+
+```fuga finding=W-ZUSTAND-03@1,W-HINWEIS-30@2 value=0,2
+(prev
+  (at! [1 2] 1) 0)
+```
+
+```fuga finding=W-HINWEIS-30@5 value=0.0,1.0,1.0
+(defenum Szene (Tag) (Nacht))
+(let [t (+ (prev t 0) 1)
+      hell (xfade (if (< t 2) (Tag) (Nacht))
+             ((Tag) 1.0)
+             ((Nacht) (at! [0.5] t)))]
+  (prev hell 0.0))
+```
+
+Was an einen Parameter `_` geht, braucht niemand ([[FAIL-02]]), außer es ist ein Raster, aus dem der Aufruf seine Größe hat:
+
+```fuga clean value=0,2
+(defop zweiter [(_ Int) (x Int)] -> Int x)
+(let [y (zweiter (at! [1] 1) 2)] (prev y 0))
+```
+
+```fuga clean value=0,2
+(let [f (fn [_ x] x)
+      y (f (at! [1] 1) 2)]
+  (prev y 0))
+```
+
+```fuga finding=W-HINWEIS-30@4 value=2x1[1.0;1.0],2x1[1.0;1.0]
+(defop zweiter [(_ Float) (x Float)] -> Float x)
+(let [r (fill (pixels 2 1) 1.0)
+      y (zweiter
+          (at! [r] 1) 2.0)]
+  (prev y r))
+```
+
+Rekursion ist kein Hinweis, obwohl sie an ihrer Grenze scheitern kann ([[PURE-59]]); fast kein Operator kommt je dorthin:
+
+```fuga clean value=() effects=3->p
+(defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
+(send (tief 3) -> p)
+```
+
+Woher der Wert fehlt, ist gleich: aus dem letzten Ausdruck eines Körpers, durch einen Namen, den ein `fn` von außen liest, oder durch eine Kette. Ein Ausdruck vor dem letzten fehlt niemandem ([[FAIL-04]]):
+
+```fuga finding=W-HINWEIS-30@3 value=0,2
+(let [y (do
+          (nothing)
+          (at! [1 2] 1))]
+  (prev y 0))
+```
+
+```fuga finding=W-HINWEIS-30@1 value=_
+(let [x (at! [1] 1)
+      z (+ (prev z 0)
+           (fold 0 [1 2] (fn [a y] (+ a x))))]
+  z)
+```
+
+```fuga clean value=0,5
+(let [y (do (when (at! [true] 1) (nothing)) 5)]
+  (prev y 0))
+```
+
+Auch der Name eines Elements oder eines Musters kann eine Zelle haben ([[EACH-13]]). Sie bleibt stehen, wo das fehlt, woraus er seinen Wert hat, und nicht, wo erst der Körper scheitert:
+
+```fuga finding=W-HINWEIS-30@2 value=_
+(for-each [x
+           (at! [[1] [2]] 5) :key x]
+  (prev x 0))
+```
+
+```fuga finding=W-HINWEIS-30@2 value=_
+(match
+  (at! [(Some 1)] 5)
+  ((Some x) (prev x 0))
+  ((None) 0))
+```
+
+```fuga clean value=_
+(match (Some 1)
+  ((Some x) (+ (at! [1] x) (prev x 0)))
+  ((None) 0))
+```
+
+Eine Wirkung im Körper eines `defop`, die vor dem steht, was scheitert, geschieht ([[EFFECT-12]]):
+
+```fuga clean value=_ effects=1x1[0.5]->main
+(defop malt [(h Float)] -> Int
+  (do (output main (fill (pixels 1 1) h))
+      (at! [1] 1)))
+(malt 0.5)
+```
+
+Sind zwei Größen schon im Text verschieden, ist das ein Fehler ([[RASTER-22]]) und kein Hinweis; einer in einer anderen Zeile bleibt:
+
+```fuga finding=E-GROESSE-01@2,W-HINWEIS-30@3 size=2x1
+(let [n (+ (prev n 0) 1)
+      a (+ (fill (rel 1.0) 1.0) (fill (rel 0.5) 1.0))
+      z (+ (prev z (fill (pixels 1 1) 0.0)) (fill (pixels n 1) 1.0))]
+  z)
+```
+
+Auf oberster Ebene steht nichts darum herum:
+
+```fuga finding=W-HINWEIS-30@1 effects=2->p
+(send (at! [1 2] 1) -> p)
+```
+
+Vor der ersten Nachricht steht an einem Port sein `:init`, an einem Control sein `:default` ([[PORT-06]], [[PORT-29]]). Scheitern sie, bleibt der Port ohne Wert, auch an einem Gerät und an einem Port unter `:in`:
+
+```fuga finding=W-HINWEIS-30@1,W-HINWEIS-30@2,W-HINWEIS-30@4 value=_,_ effects=0.5->w,0.5->w
+(Control c :default (at! [0.8] 3))
+(OscIn s :port 9000 :out [(n Float :at "/a" :init (at! [0.25] 1))])
+(defisland a :tick 60
+  :in [(w Float :from main :init (at! [0.5] 2))]
+  w)
+(send 0.5 -> w)
+(control c)
+```
+
+Auch ein `Stored` und ein `File` haben einen Ausgang, den die Show liest (`kern.md` 1.3), und ihr `:else` ist sein erster Wert ([[STORE-16]], [[FILE-43]]):
+
+```fuga finding=W-HINWEIS-30@1,W-HINWEIS-30@2 value=_
+(Stored s :type Int :else (at! [1] 3) :file "s.json")
+(File f :file "f.json" :type Int :else (at! [1] 3) :watch true)
+(+ (stored s) (file f))
+```
+
+Wie die Hinweise nennen, was stehen bliebe:
+
+```pycon
+>>> for p in ('(output main (at! [(fill (pixels 1 1) 1.0)] 1))',
+...           '(defop malt [(h Float)] -> Unit (output main (fill (pixels 1 1) h)))\n(malt (at! [0.5] 1))',
+...           '(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))\n(send (at! [1] 1) -> q)',
+...           '(hold-when true (at! [1] 1) :init 0)',
+...           '(defisland a :tick 60 :out [(n Int :init (at! [1] 1))] (send 1 -> n))',
+...           '(let [z (|> (at! [[1]] 1) (for-each [x] (let [n (+ (prev n 0) x)] n)))] z)',
+...           '(sequence (wait (at! [1.0] 1)) (send 1 -> p))',
+...           '(sequence (stay (at! [1] 1) :for 1.0) (stay 0))',
+...           '(let [x (sequence (stay (at! [1] 1)))] (prev x 0))',
+...           '(sequence (when (at! [true] 1) (wait 1.0)) (send 1 -> p))',
+...           '(defenum W (A) (B))\n(let [y (xfade (A) :time (at! [1.0] 1) ((A) 1.0) ((B) 2.0))] (prev y 0.0))',
+...           '(defenum W (A) (B))\n(let [y (xfade (A) :time 1.0 ((A) (at! [1.0] 1)) ((B) 2.0))] (prev y 0.0))',
+...           '(Stored s :type Int :else (at! [1] 3))',
+...           '(File f :file "f.json" :type Int :else (at! [1] 3) :watch true)'):
+...     [f.text.partition('ohne neuen Wert: ')[2] for f in fails_unseen(gather(read(p)))]
+['der Ausgang main']
+['die Wirkung in malt']
+['die Wirkung an q']
+['die Zelle eines hold-when']
+['der Port n']
+['die Zelle n']
+['der Zustand von sequence in Zeile 1']
+[]
+['die Zelle x']
+['der Zustand von sequence in Zeile 1']
+['der Zustand von xfade in Zeile 2, die Zelle y']
+['die Zelle y']
+['der Ausgang s']
+['der Ausgang f']
+```
+
+## Modell
+
+```python
+@rule('FAIL-37')
+def fails_unseen(facts):
+    places = [(call, what, False) for call, what in failing(facts).values()]
+    places += [(n, f'{n.items[0].text} über zwei Raster, deren Größen der Text nicht zeigt', True) for n in loose_sizes(facts)]
+    for node, what, outward in places:
+        kept = kept_after(node.path, facts, resting=True, outward=outward, into=False)
+        if kept:
+            yield Finding('W-HINWEIS-30', node.line, f'hier kann etwas scheitern ({what}); dann bleibt ohne neuen Wert: {", ".join(dict.fromkeys(k.name for k in kept))}')
+```

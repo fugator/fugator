@@ -557,7 +557,7 @@ def where_holds(interface, typ, node, t):
     def has_instance(whole):
         """None where only the library knows."""
         both = (whole, Con('GpuValue', (whole,)))         # NR-153
-        if whole == ANY or any(may_give(interface, typ, t.facts) for typ in both):
+        if ANY in parts_of(whole) or any(may_give(interface, typ, t.facts) for typ in both):
             return True
         written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in both)
         return written or interface in HAS and has(interface, whole, node, t)
@@ -691,6 +691,8 @@ class Method:
         table, sigs = instances_in(self.trees)[1:3]
         typ = type_at(node.path, sigs[self.interface][0], self.trees)
         typ = show_type(typ.args[0] if shape(typ) == 'GpuValue' else typ)
+        if ANY in parts_of(type_at(node.path, sigs[self.interface][0], self.trees)):    # which method it is, the hole leaves open (HOLE-03)
+            raise Missing(HOLE, node)
         assert (self.interface, typ) in table, f'{self.name} in Zeile {node.line}: keine Instanz für {typ}; der Prüfer meldet E-TYP-12'
         inst = table[(self.interface, typ)]
         return Bound(next(m for m, params, body in instance_parts(inst)[2] if m.items[0].text == self.name), self.env, self.trees)
@@ -705,13 +707,13 @@ class Bound:
 
     def __call__(self, args, run, call):
         if written(call.path) in lifted_calls(self.trees):
-            return OVER_TEXELS[0](args, lambda values: self.computed(values, run, call), f'der Aufruf in Zeile {call.line}')
+            return OVER_TEXELS[0](args, lambda values: self.computed(values, run, call), f'der Aufruf in Zeile {call.line}', call, run)
         return self.computed(args, run, call)
 
     def computed(self, args, run, call):
-        inst = placed(self.method, call.path + (AT,) + self.method.path)
+        inst = instance(self.method, call)
         for before in CALLING:                           # a method that calls itself has a depth like a defop (PURE-30)
-            before(inst, self.env)
+            run = before(inst, self.env, run)
         names = [p.text for p in inst.items[1].items]
         return evaluate_body(inst.items[2:], parameters(inst, dict(zip(names, args)), self.env, run), run)
 
@@ -722,6 +724,25 @@ def define_methods(trees, env):
             for m, params, result in interface_parts(tree)[2]:
                 env.values[m.items[0].text] = Method(tree.items[1].text, m.items[0].text, trees, env)
                 env.places[m.items[0].text] = tree.path
+
+
+def may_mean(use, method, facts):
+    """May the name at this use mean this method? Its type there says of which instance it is; where a type variable or a
+    hole stands for the type, it may be any. What the library mixes with has no binding, and computes with those of Lerp."""
+    typing(facts)
+    if use.binding is None:
+        wanted = [typ for node, interface, typ in facts.notes.get('asks', []) if interface == 'Lerp' and node.path == use.path[:-1]]
+        if not wanted or any(resolved(part) == ANY or is_variable(resolved(part)) for typ in wanted for part in parts_of(typ)):
+            return True
+        return any(lies_in(method.path, inst.path) for typ in wanted for inst in instances_at('Lerp', typ, facts.notes['instance-of'], facts.notes['fields']))
+    name, uses, table = use.binding.name, facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {})
+    fresh = uses.get(use.path) or uses.get(use.path[:-1]) or {}          # a name as a value, or the head of a call
+    shown = [show_type(resolved(typ)) for typ in fresh.values()]
+    met = [inst for (interface, typ), inst in table.items() if typ in shown and any(m.items[0].text == name for m, _, _ in instance_parts(inst)[2])]
+    return not met or any(lies_in(method.path, inst.path) for inst in met)
+
+
+TAKES.append(may_mean)
 
 
 def instances_at(interface, typ, table, fields, met=()):
@@ -796,18 +817,18 @@ DEFINED.append(define_methods)
 MEANINGS.append(lambda value, node, called, run: value.at(node) if isinstance(value, Method) else value)
 ```
 
-Eine Methode, die sich selbst aufruft, liegt so tief wie ein `defop`, der es tut; das Modell zählt sie ebenso und hält beim einundzwanzigsten Aufruf an ([[PURE-30]], [[PURE-31]]):
+Eine Methode, die sich selbst aufruft, liegt so tief wie ein `defop`, der es tut; das Modell zählt sie ebenso ([[PURE-30]], [[PURE-31]]):
 
-```fuga clean open=depth
+```fuga clean value=_
 (definterface Tief [t] (tief [(x t)] -> t))
 (instance Tief Int (tief [n] (if (< n 1) 0 (+ 1 (tief (- n 1))))))
-(tief 20)
+(tief 1000)
 ```
 
-```fuga clean value=19
+```fuga clean value=999
 (definterface Tief [t] (tief [(x t)] -> t))
 (instance Tief Int (tief [n] (if (< n 1) 0 (+ 1 (tief (- n 1))))))
-(tief 19)
+(tief 999)
 ```
 
 ![[IFACE-11]]
