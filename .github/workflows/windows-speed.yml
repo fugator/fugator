@@ -1,0 +1,35 @@
+# Scratch, never to be merged: two folders, compared on one computer.
+name: windows-speed
+on:
+  push:
+    branches: ['claude/project-thread-wlt3xd']
+    paths: ['probe/speed.py']
+concurrency:
+  group: windows-speed
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  speed:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: engine/652-windows-folder
+          path: branch
+      - run: |
+          for a in 17779400569:alt 17782237814:neu; do
+            gh api repos/$GITHUB_REPOSITORY/actions/artifacts/${a%%:*}/zip > ${a##*:}.zip; ls -la ${a##*:}.zip; done
+          python -c "import zipfile;print([zipfile.ZipFile(f).namelist()[:3] for f in ('alt.zip','neu.zip')])"
+      - run: python probe/speed.py branch/engine/package alt.zip neu.zip
+      - if: always()
+        run: python probe/shown.py speed
