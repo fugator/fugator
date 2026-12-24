@@ -340,8 +340,8 @@ impl<'x, 'a> Small<'x, 'a> {
             Role::Hole { of, .. } if *of != Hole::Builder && self.tree.leaf(id).is_none() => {
                 return Err(INSTANCES);
             }
-            // What these compute, no rule says yet.
-            _ if matches!(self.tree.head(id), Some("output" | "event-id")) => {
+            // What it computes, no rule says yet.
+            _ if self.tree.head(id) == Some("event-id") => {
                 return Err(part::LIBRARY);
             }
             // Whether what nobody knows is small, nobody knows either, also where the checker does not look.

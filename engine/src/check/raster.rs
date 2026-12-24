@@ -6,6 +6,7 @@ use super::types::{ANY, FLOAT, INT, Left, Name, Shape, Type};
 use super::waiting::Later;
 use super::{BOOL, Checker, MISFIT, Step};
 use crate::library::Vector;
+use crate::medium::Look;
 use crate::part::{FAULT, LIBRARY};
 use crate::reading::Filter;
 use crate::scope::{Dimensions, Given, Role, Scoped, Target};
@@ -19,6 +20,7 @@ pub(super) fn computes_on_the_gpu(scoped: &Scoped) -> bool {
             ..
         } => *on_the_gpu,
         Role::Vector { .. } => false,
+        Role::Look { look, .. } => matches!(look, Look::Texture),
         _ => role.is_of_rasters(),
     };
     !scoped.texels.is_empty() || scoped.roles.iter().any(is_there)

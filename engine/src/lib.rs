@@ -283,8 +283,21 @@ pub struct Voice {
     pub time: i128,
     /// How loud (FILE-20).
     pub factor: f32,
-    /// Which `audio` gives it (FILE-12): its place in the text, behind those of the calls that lead there.
-    pub call: Vec<usize>,
+    /// Which `audio` gives it (FILE-12): the way there from outside. Voices of one tick with the same way are the
+    /// same `audio` several times, in this order (FILE-96). It holds for one version of the program: in the next one
+    /// the nodes have other numbers.
+    pub call: Vec<Step>,
+}
+
+/// A step on the way to an `audio` in a program.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// The node of the `audio` itself, or before it that of a call of an operator or of a `for-each` in which it stands.
+    /// The call of a `fn` is none: all its calls give the `audio` in it (FILE-96).
+    At(usize),
+    /// Which element of the `for-each` before it: its key, and how many before it have the same (EACH-12). So a voice
+    /// goes with its element where that moves in its list.
+    Element(Value, usize),
 }
 
 /// The texels of a raster, all of one type (RASTER-09).

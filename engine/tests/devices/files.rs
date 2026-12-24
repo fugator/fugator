@@ -1,6 +1,7 @@
 //! What a program reads from files (`87-files`), as a line says what stands there.
 
 use fugator::play::{Incoming, New};
+use fugator::{Effect, Step, Value, Voice};
 
 use super::{Rehearsed, changing, played, rehearsed, same};
 
@@ -109,4 +110,96 @@ fn a_source_of_another_file_begins_anew() {
     let alone = played(&of("u.txt"), 1, Vec::new());
     assert!(same(&host.ticks[3..4], &alone.ticks));
     assert!(!same(&host.ticks[2..3], &alone.ticks));
+}
+
+/// FILE-17, SWAP-12: the time since the last event goes on over a swap, of a sound as of a picture.
+#[test]
+fn the_time_since_an_event_goes_on_in_another_version() {
+    let text = |none: i32| {
+        format!(
+            "(Trigger los)\n(AudioOut boxen)\n(Sound gong :file \"g.wav\")\n\
+             (Video film :file \"f.mp4\" :size :original)\n(output boxen (audio gong :on (port show los)))\n\
+             (let [b (texture film :on (port show los))]\n  \
+               (sum (generate (size-of b) (fn [p] (let [c (texel b p.px)] (+ c.r (float {none})))))))"
+        )
+    };
+    let incoming = || {
+        let of = [
+            (0, "gong (Sound :duration 1.0)"),
+            (0, "film (Video :fps 60 :duration 1.0 :size 2 1)"),
+            (1, "los"),
+            (13, "los"),
+        ];
+        of.map(|(k, of)| (k, line(of))).to_vec()
+    };
+    let without = played(&text(0), 9, incoming());
+    let host = changing(
+        &text(0),
+        9,
+        incoming(),
+        vec![(4, version(&text(0).replace("(float 0)", "(float (* 2 0))")))],
+    );
+    let heard = |of: &Rehearsed| -> Vec<Vec<(String, i128)>> {
+        let voices = of.ticks.iter().map(|tick| voices(&tick.effects));
+        let time = |of: Vec<Voice>| of.into_iter().map(|of| (of.name, of.time)).collect();
+        voices.map(time).collect()
+    };
+    assert_eq!(heard(&host), heard(&without));
+    assert!(heard(&host).iter().filter(|of| !of.is_empty()).count() > 4);
+    let values = |of: &Rehearsed| -> Vec<String> {
+        let values = of.ticks.iter().map(|tick| format!("{:?}", tick.value));
+        values.collect()
+    };
+    assert_eq!(values(&host), values(&without));
+}
+
+/// The voices that these effects give to a device.
+fn voices(effects: &[Effect]) -> Vec<Voice> {
+    let voices = effects.iter().filter_map(|effect| match &effect.value {
+        Value::Audio(voices) => Some(voices.clone()),
+        _ => None,
+    });
+    voices.flatten().collect()
+}
+
+/// FILE-12, EACH-12: the voice of an element goes with it where it moves in its list.
+#[test]
+fn a_voice_goes_with_its_element() {
+    let text = "(Sound gong :file \"g.wav\")\n(AudioOut boxen)\n(let [n (+ (prev n 0) 1)]\n  \
+                (for-each [x (if (< n 3) [1 2 2] [2 1 3 2]) :key x] (output boxen (* x (audio gong)))))";
+    let host = played(text, 4, vec![(0, line("gong (Sound :duration 1.0)"))]);
+    let ways = |k: usize| -> Vec<(f32, Vec<Step>)> {
+        let voices = voices(&host.ticks[k].effects).into_iter();
+        voices.map(|of| (of.factor, of.call)).collect()
+    };
+    let [before, after] = [1, 2].map(ways);
+    assert_eq!(before.len(), 3);
+    assert_eq!(after.len(), 4);
+    for (factor, way) in &before {
+        assert!(after.iter().any(|(of, there)| of == factor && there == way));
+    }
+    for (k, (_, way)) in after.iter().enumerate() {
+        assert!(!after[..k].iter().any(|(_, there)| there == way));
+    }
+}
+
+/// FILE-96: a function that is called twice gives the same `audio` twice, and an operator one for each call.
+#[test]
+fn a_function_gives_the_same_audio_in_each_call() {
+    let ways = |text: &str| {
+        let text = format!("(Sound gong :file \"g.wav\")\n(AudioOut boxen)\n{text}");
+        let host = played(&text, 1, vec![(0, line("gong (Sound :duration 1.0)"))]);
+        let voices = voices(&host.ticks[0].effects);
+        let [one, other] = &voices[..] else {
+            panic!("{voices:?}")
+        };
+        (one.call.clone(), other.call.clone())
+    };
+    let (one, other) =
+        ways("(let [f (fn [x] (* x (audio gong)))] (output boxen (+ (f 1.0) (f 0.5))))");
+    assert_eq!(one, other);
+    let (one, other) = ways(
+        "(defop f [(x Float)] -> Audio (* x (audio gong)))\n(output boxen (+ (f 1.0) (f 0.5)))",
+    );
+    assert_ne!(one, other);
 }

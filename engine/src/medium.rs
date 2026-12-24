@@ -138,8 +138,8 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// Its channels on a raster of this size, row by row: at each texel the mean of what of the picture lies under it, or
-    /// between the nearest texels where the picture is the smaller one.
+    /// Its channels on a raster of this size, row by row, each texel from those of the picture around its centre
+    /// ([`parts`]).
     fn on(&self, size: [u32; 2], fit: Fit) -> [Vec<f32>; 4] {
         let [width, height] = size.map(|side| side as usize);
         let mut channels = [(); 4].map(|()| vec![0.0; width * height]);
@@ -197,6 +197,10 @@ fn add(sum: &mut [f32; 4], texel: [f32; 4], share: f32) {
 /// For each texel of a raster in one direction the texels of a picture that it shows, each with its share; none where its
 /// centre does not lie in the picture. The picture has `count` texels there and lies from `begin` on over `length` texels
 /// of the raster.
+///
+/// A share falls in a straight line with the distance from the centre: to nothing at the next texel of the picture, or,
+/// where the picture is the larger one, at the centre of the next texel of the raster. How a host makes a picture larger
+/// or smaller, no rule says.
 fn parts(count: u32, begin: f64, length: f64, side: u32) -> Vec<Vec<(usize, f32)>> {
     let step = f64::from(count) / length;
     // How far a texel looks: at least to the next one of the picture.
@@ -233,8 +237,6 @@ pub trait Frames: Debug + Send + Sync {
 /// What a tick shows of a source.
 #[derive(Clone, Debug)]
 pub(crate) enum Shown {
-    /// It is not unpacked yet.
-    Nothing,
     /// A picture of this size of which only its number is known.
     Grey(usize, [u32; 2]),
     Picture(Arc<Picture>),
@@ -251,7 +253,7 @@ pub(crate) struct OnARaster {
 impl PartialEq for OnARaster {
     fn eq(&self, other: &OnARaster) -> bool {
         let is_one = match (&self.of, &other.of) {
-            (None | Some(Shown::Nothing), None | Some(Shown::Nothing)) => true,
+            (None, None) => true,
             (Some(Shown::Grey(a, size)), Some(Shown::Grey(b, other))) => (a, size) == (b, other),
             (Some(Shown::Picture(a)), Some(Shown::Picture(b))) => Arc::ptr_eq(a, b),
             _ => false,
@@ -272,7 +274,7 @@ impl OnARaster {
         };
         let clear = || [(); 4].map(|()| vec![0.0; width * height]);
         match &self.of {
-            None | Some(Shown::Nothing) => Some(Raster::new(extent, Rc::new(raster(clear())))),
+            None => Some(Raster::new(extent, Rc::new(raster(clear())))),
             &Some(Shown::Grey(number, size)) => {
                 let [left, top, w, h] = self.fit.lies(size, self.size);
                 let is_in = |k: usize, begin: f64, length: f64| {
@@ -307,6 +309,12 @@ pub(crate) struct Pictures {
 }
 
 impl Pictures {
+    /// Drops those that no tick of the last second has shown: a film that is over, or whose branch does not run, needs
+    /// no memory.
+    pub(crate) fn forget(&mut self, now: i128) {
+        self.last.retain(|there| now - there.2 <= SECOND);
+    }
+
     /// The raster of this picture of this source, where it is there still.
     pub(crate) fn shown(&mut self, of: usize, picture: &OnARaster, now: i128) -> Option<Raster> {
         let mut last = self.last.iter_mut();
@@ -463,13 +471,12 @@ impl Medium {
         self.pictures.len()
     }
 
-    /// The picture of this number, as far as someone has read it; else it is a grey of this number.
-    pub(crate) fn picture(&self, number: usize) -> Shown {
+    /// The picture of this number, or a grey of this number where nobody has read the file; none before the first one
+    /// is unpacked.
+    pub(crate) fn picture(&self, number: usize) -> Option<Shown> {
         match &self.frames {
-            Some(frames) => frames
-                .picture(number)
-                .map_or(Shown::Nothing, Shown::Picture),
-            None => Shown::Grey(number, self.size),
+            Some(frames) => frames.picture(number).map(Shown::Picture),
+            None => Some(Shown::Grey(number, self.size)),
         }
     }
 
@@ -576,6 +583,68 @@ fn parts_of(name: &str) -> Vec<(char, usize, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A picture whose texels are all different.
+    fn picture(width: u32, height: u32) -> Picture {
+        let texel = |k: u32| [k as f32, 1.0, 2.0 * k as f32, 1.0];
+        Picture {
+            size: [width, height],
+            texels: (0..width * height).map(texel).collect(),
+        }
+    }
+
+    /// FILE-26: on a raster as large as it is, a picture is the same.
+    #[test]
+    fn a_picture_stays_on_a_raster_of_its_size() {
+        let of = picture(5, 3);
+        for fit in [Fit::Contain, Fit::Cover, Fit::Stretch] {
+            let channels = of.on(of.size, fit);
+            for (k, texel) in of.texels.iter().enumerate() {
+                assert_eq!([0, 1, 2, 3].map(|c: usize| channels[c][k]), *texel);
+            }
+        }
+    }
+
+    /// FILE-28, FILE-29: one colour stays that colour wherever the picture lies, and nothing stands beside it.
+    #[test]
+    fn a_picture_of_one_colour_has_it_on_each_raster() {
+        let colour = [0.25, 0.5, 1.0, 1.0];
+        for (size, target) in [([7, 2], [3, 3]), ([2, 7], [40, 9]), ([1, 1], [5, 4])] {
+            let texels = vec![colour; (size[0] * size[1]) as usize];
+            let of = Picture { size, texels };
+            for fit in [Fit::Contain, Fit::Cover, Fit::Stretch] {
+                let channels = of.on(target, fit);
+                let texels =
+                    (0..channels[0].len()).map(|k| [0, 1, 2, 3].map(|c: usize| channels[c][k]));
+                let is_near = |texel: &[f32; 4], other: [f32; 4]| {
+                    texel.iter().zip(other).all(|(a, b)| (a - b).abs() < 1e-5)
+                };
+                let (there, beside): (Vec<_>, Vec<_>) =
+                    texels.partition(|texel| is_near(texel, colour));
+                assert!(!there.is_empty());
+                assert!(beside.iter().all(|texel| is_near(texel, [0.0; 4])));
+                assert!(fit == Fit::Contain || beside.is_empty());
+            }
+        }
+    }
+
+    /// The raster of a picture is there for the next ticks, and gone a second after the last that showed it.
+    #[test]
+    fn a_picture_that_no_tick_shows_any_more_is_dropped() {
+        let of = |number: usize| OnARaster {
+            of: Some(Shown::Grey(number, [2, 1])),
+            size: [2, 1],
+            fit: Fit::Contain,
+        };
+        let mut pictures = Pictures::default();
+        let raster = of(1).raster().expect("no channel is too large");
+        pictures.shows(0, of(1), 0, &raster);
+        pictures.forget(SECOND);
+        assert!(pictures.shown(0, &of(1), SECOND).is_some());
+        assert!(pictures.shown(0, &of(2), SECOND).is_none());
+        pictures.forget(2 * SECOND + 1);
+        assert!(pictures.shown(0, &of(1), 2 * SECOND + 1).is_none());
+    }
 
     /// FILE-33: numbers count as numbers, and large and small letters are alike but for a tie.
     #[test]
