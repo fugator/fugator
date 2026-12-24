@@ -112,6 +112,27 @@ Ebenso über zwei generische `defop`; der Wert ist 1.0:
 (glatt 1.0)
 ```
 
+Ebenso in jedem Element eines `for-each` im Körper, auch in einem inneren und über einen zweiten generischen `defop`:
+
+```fuga clean value=[2|3]
+(definterface Hoch [s] (hoch [(x s)] -> s))
+(instance Hoch Int (hoch [x] (+ x 1)))
+(instance Hoch Float (hoch [x] (+ x 0.5)))
+(defop alle [(xs (List s))] -> (List s) :where [(Hoch s)]
+  (for-each [x xs] (hoch x)))
+(alle [1 2])
+```
+
+```fuga clean value=[1.5|2.5]
+(definterface Hoch [s] (hoch [(x s)] -> s))
+(instance Hoch Int (hoch [x] (+ x 1)))
+(instance Hoch Float (hoch [x] (+ x 0.5)))
+(defop einmal [(y t)] -> t :where [(Hoch t)] (hoch y))
+(defop alle [(xs (List s))] -> (List s) :where [(Hoch s)]
+  (for-each [x xs] (fold x (for-each [y [1]] (einmal x)) (fn [a b] b))))
+(alle [1.0 2.0])
+```
+
 Fehlt die Instanz für den Typ, den der Aufruf eines solchen `defop` festlegt, fehlt sie seiner Methode; das ist ebenso `E-TYP-12`, am Aufruf:
 
 ```fuga finding=E-TYP-12@4
