@@ -97,16 +97,15 @@ impl Declared {
 const DEFAULTS: &str = "default that is no literal";
 
 /// The part that a type of the library brings which the engine lacks: one that its name alone names, or one
-/// that is written with another type. None for a name that nobody knows.
-fn lacking_type(name: &str, has_one: bool) -> Option<&'static str> {
-    Some(match (name, has_one) {
-        ("Option", true) | ("Anim", _) => part::LIBRARY,
-        ("Camera", false) => part::of_head("camera"),
+/// that is written with so many types. None for a name that nobody knows.
+fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
+    Some(match (name, count) {
+        ("Option", 1) | ("Anim", _) | ("Pair" | "Map", 2) => part::LIBRARY,
+        ("Camera", 0) => part::of_head("camera"),
         ("Curve" | "Mesh", _) => part::of_head("draw"),
-        ("StrokeId" | "Hit" | "Pose" | "Quat", false) => part::LIBRARY,
-        ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage" | "Audio", false) => {
-            part::DEVICES
-        }
+        ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
+        ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage" | "Audio", 0) => part::DEVICES,
+        ("WallTime" | "Date" | "TimeOfDay" | "Weekday", 0) => part::CALENDAR,
         _ => return None,
     })
 }
@@ -275,6 +274,14 @@ pub(crate) enum Fit {
 }
 
 impl Tree<'_> {
+    /// Whether a vector of two names, or `_`, stands in place of a name, which takes a pair apart (DATA-04).
+    pub(crate) fn takes_apart(&self, node: usize) -> bool {
+        let parts = self.square(node);
+        parts.is_some_and(|parts| {
+            parts.len() == 2 && parts.iter().all(|&part| self.is_name_or_blank(part))
+        })
+    }
+
     /// Whether a leaf may be the name of a definition or of a parameter, which `_` stands for too.
     pub(crate) fn is_name_or_blank(&self, node: usize) -> bool {
         self.leaf(node)
@@ -643,7 +650,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(of) = Declared::of_the_library(name) {
             return of;
         }
-        if let Some(part) = lacking_type(name, false) {
+        if let Some(part) = lacking_type(name, 0) {
             reading.lacks.get_or_insert((node, part));
         } else if initial == Initial::Capital && !["Op", "Seq"].contains(&name) {
             reading.unknown.get_or_insert(node);
@@ -668,8 +675,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             return false;
         }
         let of_one = ["Curve", "Mesh", "Anim"].contains(&head) && args == 0;
-        if let Some(part) = lacking_type(head, true)
-            && (args == 1 || of_one)
+        if let Some(part) = lacking_type(head, args)
+            && (args > 0 || of_one)
         {
             reading.lacks.get_or_insert((node, part));
             return true;
@@ -775,9 +782,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             reader: context.reader,
         };
         self.out.order.push(node);
-        if let Some(owner) = context.owner {
-            self.out.bare_names.push((node, owner));
-        }
         self.name_of_defop(node, context);
     }
 

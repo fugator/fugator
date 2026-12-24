@@ -555,7 +555,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             keeps || branches.any(|&branch| elements.entering.contains_key(&(body, branch)))
         };
         let writes = match role {
-            Role::EveryWhen { .. } | Role::ResetWhen { .. } | Role::Pulse(_) => true,
+            Role::EveryWhen { .. } | Role::ResetWhen { .. } | Role::Pulse { .. } => true,
             Role::Prev { target, .. } => !matches!(target, Target::Name(_)),
             Role::Body { bound, .. } => bound.iter().any(|&k| scoped.cell_of(k).is_some()),
             Role::If {
@@ -771,8 +771,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.with(value, condition.step)
     }
 
-    /// The beat of a `pulse-every` that counts to `n` (EVERY-14).
-    pub(super) fn pulse(&mut self, at: At, n: usize) -> Result<Held, &'static str> {
+    /// The beat of a `pulse-every` that counts to `every` (EVERY-14, EVERY-23).
+    pub(super) fn pulse(
+        &mut self,
+        at: At,
+        every: usize,
+        first: usize,
+    ) -> Result<Held, &'static str> {
         let (body, node) = at;
         let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
         let walk = self.walk;
@@ -780,10 +785,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
             .instance
             .and_then(|of| walk.cells.counts.get(&(of, node)));
         let beats = self.flag(|lane| {
-            let count = counts.and_then(|counts| counts.get(lane));
-            count.is_none_or(|count| count % n as u64 == 0)
+            let count = counts.and_then(|counts| counts.get(lane)).unwrap_or(&0);
+            count % every as u64 == first as u64
         })?;
-        self.unless_reset(at, beats, true).map(Held::of_step)
+        self.unless_reset(at, beats, first == 0).map(Held::of_step)
     }
 
     /// `(entered?)` in this context, and in the body of this `every-when` in it.
@@ -925,7 +930,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     let last = *last.last().expect("a body has an expression");
                     cells.push((mark, at, Some(runs), (body, last)));
                 }
-                Role::If { .. } | Role::Pulse(_) => ran.push((mark, at)),
+                Role::If { .. } | Role::Pulse { .. } => ran.push((mark, at)),
                 role @ (Role::Match { .. } | Role::Fade { .. }) => {
                     ran.push((mark, at));
                     let resets = matches!(role, Role::Fade { resets: true, .. });
@@ -977,7 +982,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let (body, node) = at;
         let scoped = self.walk.scoped;
         let branches: Vec<(usize, Option<usize>)> = match &scoped.roles[node] {
-            Role::Pulse(_) => {
+            Role::Pulse { .. } => {
                 notes.add(mark, at, None, Vec::new(), Wrote::Pulse);
                 return Ok(());
             }

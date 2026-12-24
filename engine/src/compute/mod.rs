@@ -598,7 +598,7 @@ impl<'t> Walk<'t, '_, '_> {
                 self.more_elements(column.data.entries(true))?;
                 column
             }
-            Role::Pulse(n) => self.compute_pulse(at, *n, active),
+            Role::Pulse { every, first } => self.compute_pulse(at, *every, *first, active),
             Role::Entered { branch, reader } => {
                 self.compute_entered(at, *branch, *reader, active)?
             }

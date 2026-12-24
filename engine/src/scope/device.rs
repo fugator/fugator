@@ -357,7 +357,7 @@ impl<'a> Walk<'_, 'a> {
             Some(device) => status != Status::Ok && !devices[device].kind.delivers(),
             None => {
                 let is_an_output = status == Status::Ok && shows_a_picture;
-                is_known.unwrap_or(true) && !self.may_be_brought(node) && !is_an_output
+                is_known.unwrap_or(true) && !self.may_be_brought(children[1]) && !is_an_output
             }
         };
         if status == Status::Ok && shows_a_picture {

@@ -132,14 +132,16 @@ pub(super) enum Later<'a> {
         node: usize,
         on_the_gpu: bool,
     },
-    /// `hash` mixes the value (RAND-05).
+    /// The function of the library in this call mixes the value (RAND-05).
     Mixed {
         of: Type,
         node: usize,
+        call: usize,
     },
-    /// The value is a part of an `Id`.
+    /// The value is a part of the `Id` that this call makes.
     PartOfAnId {
         of: Type,
+        call: usize,
     },
     /// What a `readback` reads, and what it holds.
     ReadBack {
@@ -287,7 +289,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::Key { of, .. }
             | Later::FixedSize { of, .. }
             | Later::Mixed { of, .. }
-            | Later::PartOfAnId { of }
+            | Later::PartOfAnId { of, .. }
             | Later::ReadBack { got: of, .. }
             | Later::ByRaster { got: of, .. }
             | Later::Texel { of, .. }
@@ -487,9 +489,9 @@ impl<'a> Checker<'_, 'a> {
                 node,
                 on_the_gpu,
             } => self.fixed_size(of, node, on_the_gpu),
-            Later::Mixed { of, node } => self.mixes(of, node),
+            Later::Mixed { of, node, call } => self.mixes(of, node, call),
             Later::Shown { of, node } => self.is_shown(of, node),
-            Later::PartOfAnId { of } => self.part_of_an_id(of),
+            Later::PartOfAnId { of, call } => self.part_of_an_id(of, call),
             Later::ReadBack {
                 got,
                 cell,

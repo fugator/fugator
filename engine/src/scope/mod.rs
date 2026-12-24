@@ -102,10 +102,10 @@ pub(crate) use collections::{Kinds, kinds};
 pub(crate) use defop::{Declared, Defop, Fit};
 pub(crate) use device::Status;
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
-pub(crate) use interface::{Interface, Variable};
+pub(crate) use interface::{Common, Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
-pub(crate) use record::{Defined, Equality, KEYWORD_AS_VALUE, Parts};
+pub(crate) use record::{Defined, KEYWORD_AS_VALUE, Parts};
 pub(crate) use small::Small;
 pub(crate) use source::declared_name;
 pub(crate) use texel::{Dimensions, Holder};
@@ -259,8 +259,9 @@ pub(crate) enum Role {
         body: Vec<usize>,
         branch: Option<usize>,
     },
-    /// A `pulse-every` that counts to `n` (EVERY-14): the call, or the `n` of an `every`.
-    Pulse(usize),
+    /// A `pulse-every` that counts to `every` (EVERY-14): the call, or the `n` of an `every`. It is true where
+    /// `first` activations and any number of whole rounds lie before (EVERY-23).
+    Pulse { every: usize, first: usize },
     /// `(entered?)`: the branch of an `if` that is its context, none on the top level
     /// (ENTER-02, ENTER-03), and the innermost `every-when` in whose body it stands inside that
     /// context (ENTER-08).
@@ -497,7 +498,7 @@ impl Role {
     /// (EVERY-14, FADE-30, FADE-41).
     pub(crate) fn cells(&self) -> usize {
         match self {
-            Role::Pulse(_) | Role::Miscalled { counts: true, .. } => 1,
+            Role::Pulse { .. } | Role::Miscalled { counts: true, .. } => 1,
             Role::Fade { time, resets, .. } => usize::from(time.is_some()) + usize::from(*resets),
             Role::Operation {
                 of: Operation::Retain,
@@ -609,8 +610,6 @@ pub(crate) struct Scoped {
     pub(crate) under_unknown: Vec<usize>,
     /// Each `fn` in the expression of a binding, and that binding (FN-08).
     pub(crate) functions: Vec<(usize, usize)>,
-    /// The same for each bare name of a `defop`.
-    pub(crate) bare_names: Vec<(usize, usize)>,
     /// The names of definitions of the program as values, and the calls of them.
     pub(crate) defined: Vec<usize>,
     /// The leaves with a name that is like a hole (FIND-12), where the name means something. That of an
@@ -639,8 +638,6 @@ pub(crate) struct Scoped {
     pub(crate) unread_signs: Vec<Op>,
     /// The interfaces, in reading order.
     pub(crate) interfaces: Vec<Interface>,
-    /// Among them the one that `lerp` needs.
-    pub(crate) lerp: usize,
     /// What each form names that would be an instance or a `derive` but is none (FIND-15).
     maybe_given: Vec<Vec<String>>,
     /// For each node the innermost `every-when` in whose body it stands, also through a `fn`; empty
@@ -663,10 +660,12 @@ pub(crate) struct Scoped {
     pub(crate) scales: HashMap<usize, usize>,
     /// For each `prev` with a `:resize`, what stands behind it.
     pub(crate) resizes: HashMap<usize, usize>,
+    /// Each `prev` with something behind its start value that may not stand there (PREV-16).
+    pub(crate) miswritten: HashSet<usize>,
     /// The records and enums, in reading order.
     pub(crate) types: Vec<Defined>,
     /// Whether each of them has `=`.
-    equalities: Vec<Equality>,
+    equalities: Vec<bool>,
     /// A value of its script reads, acts or has state.
     pub(crate) binds_values: bool,
     /// It is one of several versions of a program.
@@ -717,12 +716,6 @@ impl Scoped {
         })
     }
 
-    /// Whether a node lies in a `defop` or a method whose calls count for the depth.
-    pub(crate) fn is_in_a_circle(&self, node: usize) -> bool {
-        let of = self.defop_around(node);
-        of.is_some_and(|defop| self.defops[defop].is_counted)
-    }
-
     /// The nodes with such a role, in reading order.
     pub(crate) fn all(&self, wanted: impl Fn(&Role) -> bool) -> Vec<usize> {
         let nodes = 0..self.roles.len();
@@ -769,6 +762,7 @@ impl Scoped {
                 delay: None,
                 ..
             } => true,
+            Role::Prev { .. } if self.miswritten.contains(&node) => true,
             _ => self.holes.contains(&node),
         }
     }
@@ -867,8 +861,8 @@ struct Walk<'t, 'a> {
     wrong: HashMap<usize, Vec<u32>>,
     /// For each instance, its methods.
     methods: HashMap<usize, Vec<usize>>,
-    /// Each `derive` of `Eq` that is not the first for a record, with its type.
-    derives: Vec<(usize, Declared)>,
+    /// The `instance` that gives an interface to a type.
+    given: HashMap<(usize, Declared), usize>,
     /// The start values the walk is in, the outermost first.
     starts: Vec<usize>,
     /// The `fn` the walk is in, the outermost first, and each `for-each` behind whose `:key` it is: no state
@@ -985,7 +979,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         match bracket {
             Bracket::Square => return self.list(node, children, context),
-            Bracket::Curly => return self.nobody_knows(node, part::MAPS),
+            Bracket::Curly => return self.is_lacking(node, part::MAPS),
             Bracket::Round => {}
         }
         if let Some(top) = tree.nodes()[node].sign() {
@@ -1107,6 +1101,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 None => return self.hole(node, part::NAMELESS_PATH),
             },
             Kind::Blank => return self.hole(node, part::HOLES),
+            Kind::TimeOfDay | Kind::Date => return self.is_lacking(node, part::CALENDAR),
             Kind::NoNumber if self.in_a_declaration(node) => return self.hole(node, part::LIBRARY),
             // READ-20, READ-21, READ-23.
             Kind::NoNumber => {
@@ -1139,7 +1134,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 /// The name before the first point of a field path (LET-07); none where no name stands there.
 fn name_before(path: &str) -> Option<&str> {
     let before = path.split('.').next().unwrap_or("");
-    (leaf::kind(before) == Kind::Name).then_some(before)
+    (!before.is_empty() && leaf::kind(before) == Kind::Name).then_some(before)
 }
 
 /// For each node the place after the last node in it. Found once: a walk down for each
@@ -1192,7 +1187,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 places: Vec::new(),
                 under_unknown: Vec::new(),
                 functions: Vec::new(),
-                bare_names: Vec::new(),
                 defined: Vec::new(),
                 holes: HashSet::new(),
                 effects: Effects::default(),
@@ -1204,7 +1198,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 variables: Vec::new(),
                 interfaces: Vec::new(),
                 unread_signs: Vec::new(),
-                lerp: 0,
                 maybe_given: Vec::new(),
                 slower: Vec::new(),
                 sites: Ok(HashMap::new()),
@@ -1214,6 +1207,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 in_written_bodies: Vec::new(),
                 scales: HashMap::new(),
                 resizes: HashMap::new(),
+                miswritten: HashSet::new(),
                 unbound: HashSet::new(),
                 types: Vec::new(),
                 equalities: Vec::new(),
@@ -1227,7 +1221,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             definitions: Definitions::default(),
             wrong: HashMap::new(),
             methods: HashMap::new(),
-            derives: Vec::new(),
+            given: HashMap::new(),
             starts: Vec::new(),
             fns: Vec::new(),
             keys: 0,
@@ -1268,6 +1262,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.rasters();
         self.state_in_delegates();
         self.start_values();
+        self.edges_by_hand();
         self.readers();
         self.sources();
         self.devices();

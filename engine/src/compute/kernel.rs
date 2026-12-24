@@ -1164,7 +1164,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let [condition, value] = [*condition, last].map(|k| self.given((body, k)));
                 self.every_when(at, &condition, &value)?
             }
-            Role::Pulse(n) => self.pulse(at, *n)?,
+            Role::Pulse { every, first } => self.pulse(at, *every, *first)?,
             Role::Entered { branch, reader } => match self.context(body, *branch, *reader) {
                 Entered::In(context, reader) => self.entered(context, reader)?,
                 Entered::Outside(context) => {

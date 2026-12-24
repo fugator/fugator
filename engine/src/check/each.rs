@@ -212,7 +212,9 @@ impl Checker<'_, '_> {
                 self.found_there("E-GPU-10", line);
             }
             let beside = count(&shown, Kinds::LIST) + count(&shown, Kinds::SEQ);
-            if pools + on_the_gpu > 0 && beside > 0 {
+            // Events stand alone (COLL-21), and beside a pool stands no list.
+            let of_events = pairs.iter().any(|&(_, k)| events[k] == Some(true));
+            if pairs.len() > 1 && of_events || pools + on_the_gpu > 0 && beside > 0 {
                 self.found_there("E-SAMMLUNG-05", line);
             }
             let fixed: Vec<Option<u64>> = pairs.iter().map(|&(_, k)| lengths[k]).collect();

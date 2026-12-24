@@ -214,7 +214,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             Role::Entered { .. } => usize::from(is_inside),
             Role::Call { defop, .. } | Role::Bare { defop, .. } => {
-                usize::from(self.out.defops[defop].stateful)
+                let defop = &self.out.defops[defop];
+                usize::from(defop.stateful || defop.reads && is_inside)
             }
             _ => self.cells_at(site.node),
         }
@@ -231,15 +232,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     continue;
                 }
                 for site in self.sites_in(node) {
-                    let is_inside = site.through.is_some_and(|branch| branch > node);
-                    let cells = match self.out.roles[site.node] {
-                        Role::Call { defop, .. } | Role::Bare { defop, .. }
-                            if !self.out.defops[defop].stateful =>
-                        {
-                            usize::from(self.out.defops[defop].reads && is_inside)
-                        }
-                        _ => self.cells_for(site, node),
-                    };
+                    let cells = self.cells_for(site, node);
                     found.extend(std::iter::repeat_n(("E-REIN-05", site.node), cells));
                 }
                 node = self.out.ends[node];

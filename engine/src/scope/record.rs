@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::defop::Reading;
+use super::interface::Common;
 use super::names::circles;
 use super::{Context, Declared, Role, Scoped, Walk};
 use crate::check::LARGE_TYPES;
@@ -37,96 +38,35 @@ pub(crate) struct Defined {
     /// Its name, and those of its fields or its cases.
     pub(crate) names: Rc<Names>,
     pub(crate) parts: Parts,
-    /// What `derive` says of its `=` (IFACE-01, IFACE-14).
-    pub(super) derived: Derived,
-    /// A `derive` of several interfaces names it: whether it has `=`, the library says.
-    pub(super) is_in_a_long_derive: bool,
-}
-
-/// Whether the program gives a record `=`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Derived {
-    Not,
-    /// The first `(derive Eq …)` for it.
-    At(usize),
-    /// A form that is no `derive` may be one for it (FIND-15).
-    Maybe,
-}
-
-/// Whether a type has `=`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Equality {
-    Has,
-    Lacks,
-    /// It holds a list, and what two lists are to each other only the library says.
-    OfTheLibrary,
-    /// It holds what is no type (TYPE-09).
-    Unknown,
 }
 
 impl Scoped {
-    /// Whether the values of a type compare with `=` (IFACE-01).
-    pub(crate) fn has_equality(&self, of: &Declared) -> Equality {
-        match of {
-            Declared::Int
-            | Declared::Float
-            | Declared::Bool
-            | Declared::String
-            | Declared::Keyword
-            | Declared::ShowTime
-            | Declared::Duration
-            | Declared::Id
-            | Declared::Vector(_) => Equality::Has,
-            Declared::Named(of) => self.equalities[*of],
-            // IFACE-12, FN-27.
-            Declared::Unit | Declared::Function(_) | Declared::Events(_) | Declared::Raster(..) => {
-                Equality::Lacks
-            }
-            // What `=` does at a type variable, NR-95 asks.
-            Declared::Untyped | Declared::Variable(_) => Equality::Unknown,
-            Declared::List(_) => Equality::OfTheLibrary,
-        }
-    }
-
     /// Finds out which types have `=`, once every `derive` is read: an enum where every part of
     /// every payload does, also where it holds itself (IFACE-01, IFACE-08); a record after
     /// `(derive Eq …)`, which has the finding where a field lacks `=` (IFACE-14).
     pub(super) fn find_equalities(&mut self) {
-        self.equalities = vec![Equality::Has; self.types.len()];
-        // For each type the enums that hold it.
+        self.equalities = vec![true; self.types.len()];
+        // For each type the enums that hold it, also in a list.
         let mut holders = vec![Vec::new(); self.types.len()];
-        let mut found = Vec::new();
+        let mut todo = Vec::new();
         for (of, defined) in self.types.iter().enumerate() {
-            match &defined.parts {
-                Parts::Record(_) if defined.is_in_a_long_derive => {
-                    found.push((of, Equality::OfTheLibrary));
+            if !defined.is_an_enum() {
+                if !self.has(Common::Eq, &Declared::Named(of)) {
+                    todo.push(of);
                 }
-                Parts::Record(_) => {
-                    if defined.derived == Derived::Not {
-                        found.push((of, Equality::Lacks));
-                    }
-                }
-                Parts::Enum(cases) => {
-                    for held in cases.iter().flatten() {
-                        match held {
-                            Declared::Named(held) => holders[*held].push(of),
-                            other => found.push((of, self.has_equality(other))),
-                        }
-                    }
+                continue;
+            }
+            for held in defined.held() {
+                match held.innermost() {
+                    Declared::Named(held) => holders[*held].push(of),
+                    other if !self.has(Common::Eq, other) => todo.push(of),
+                    _ => {}
                 }
             }
         }
-        // One part that lacks it counts more than one that is unknown.
-        for equality in [Equality::Unknown, Equality::OfTheLibrary, Equality::Lacks] {
-            let mut todo: Vec<usize> = found
-                .iter()
-                .filter_map(|&(of, found)| (found == equality).then_some(of))
-                .collect();
-            while let Some(of) = todo.pop() {
-                if self.equalities[of] != equality {
-                    self.equalities[of] = equality;
-                    todo.extend(&holders[of]);
-                }
+        while let Some(of) = todo.pop() {
+            if std::mem::replace(&mut self.equalities[of], false) {
+                todo.extend(&holders[of]);
             }
         }
     }
@@ -358,8 +298,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                     of_a_vector: false,
                 }),
                 parts,
-                derived: Derived::Not,
-                is_in_a_long_derive: false,
             });
         }
         self.depth_of_types();

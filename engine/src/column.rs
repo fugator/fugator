@@ -146,6 +146,9 @@ pub(crate) struct Place {
     pub(crate) generation: u32,
     /// When it was filled last, among the places of its pool (COLL-26).
     pub(crate) since: u64,
+    /// A swap has brought it, and the next `prev` that reads the pool puts there what its start value has
+    /// there (SWAP-32). Until then it is not filled.
+    pub(crate) awaits: bool,
 }
 
 impl Pools {
@@ -153,6 +156,11 @@ impl Pools {
     pub(crate) fn places(&self, lane: usize) -> &[Place] {
         let (begin, length) = self.spans[lane];
         &self.places[begin..begin + length]
+    }
+
+    /// Whether a place of the pool in this lane waits for what the start value has there.
+    pub(crate) fn awaits(&self, lane: usize) -> bool {
+        self.places(lane).iter().any(|place| place.awaits)
     }
 
     /// Some lanes of some pools, one after the other.

@@ -13,3 +13,9 @@ fault of the model #593
 device #598
 device beside modules #606
 file #607
+interfaces of the library #610
+maps #611
+names in a vector #611
+rewrites #612
+time of day #613
+script of a module #613

@@ -1020,3 +1020,8 @@
 ["(DmxOut d :universe 1 :in [(x Color :at 1 :count 2) (y Int :at 7)])\n(defisland i :tick 40 :out [(z Int :to d.y)] (send 200 -> z))\n(output d.x [(rgb 1.0 0.5 0.0)])", "light from `main` and from an island at another rate (DEVICE-82, PORT-45)"]
 ["(Venue saal (Output wand :display 1))\n(output wand (* 0.5 (generate (pixels 2 1) (fn [p] p.uv.x))))", "a picture for an output that a `Venue` names (DEVICE-72)"]
 ["(DmxOut d :universe 1 :in [(x Float :at 1)])\n(defisland i :tick 40 (output d.x 1.0))\n(generate (pixels 2 1) (fn [p] p.uv.x))", "a size in pixels needs no other one (RASTER-65)"]
+["(DmxOut d :universe 1 :in [(x Float :at 1)])\n(defop f [(a Float)] -> Unit (send a -> d.x))\n(f 1.0)", "an operator sends to a lamp: it takes no message, and it is no target of an operator (PORT-48, EFFECT-20)"]
+["(defop f [(a Float)] -> Unit (send a -> g.x))\n(f 1.0)", "an operator sends to a device that is not there (PORT-47, EFFECT-20)"]
+["(ok? a/s)", "a device in a module that the program does not use is one finding (DEVICE-49, MOD-23)"]
+["(output a/d.x 1.0)", "the same as a target (PORT-47, MOD-23)"]
+["(use weg)\n(defop f [(a Float)] -> Unit (send a -> lampe.x))\n(f 1.0)", "a module that is not there may bring the device (MOD-52)"]

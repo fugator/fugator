@@ -2,12 +2,17 @@
 //! comes to the cells at its end (TICK-02).
 
 use super::cells::Key;
-use super::collections::has_room;
+use super::collections::{begun, has_room};
 use super::instances::Lanes;
 use super::{Task, Walk};
 use crate::column::{Column, Data};
 use crate::effect::SIGNATURES;
 use crate::scope::{Role, Target};
+
+/// Whether a place of the pool in this lane waits for what the start value has there.
+fn awaits(cell: &Column, lane: usize) -> bool {
+    matches!(&cell.data, Data::Pool(pools) if pools.awaits(lane))
+}
 
 impl Walk<'_, '_, '_> {
     /// The place of the cell that a `prev` on this name reads, at the leaf of the name, and the
@@ -41,12 +46,12 @@ impl Walk<'_, '_, '_> {
                 ((at, None), Task::each(instance, [k], active))
             }
         };
-        // The start value only where no value is held (PREV-06).
+        // The start value only where no value is held (PREV-06), and where a pool has new places (SWAP-32).
         if let Some(start) = start {
             let held = |lane: usize| {
                 let there = lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
                 let cell = self.cells.values.get(&place);
-                cell.is_some_and(|cell| cell.active[there])
+                cell.is_some_and(|cell| cell.active[there] && !awaits(cell, there))
             };
             let active = active.iter().enumerate();
             let active = active.map(|(lane, &on)| on && !held(lane)).collect();
@@ -92,10 +97,22 @@ impl Walk<'_, '_, '_> {
         let start = start.expect("the checker passes no prev without a start value");
         let start = self.column((instance, start));
         // `:resize` names what a new size of the island changes (RASTER-70), which no tick brings (RASTER-76).
-        Ok(match cell {
-            Some(cell) => Column::select(&cell.active, Some(&cell), start, active),
-            None => start.expect("computed before").clone(),
-        })
+        let Some(mut cell) = cell else {
+            return Ok(start.expect("computed before").clone());
+        };
+        let new: Vec<bool> = (0..active.len())
+            .map(|lane| active[lane] && cell.active[lane] && awaits(&cell, lane))
+            .collect();
+        if new.contains(&true) {
+            let (Data::Pool(pools), Some(Data::Pool(first))) =
+                (&cell.data, start.map(|of| &of.data))
+            else {
+                unreachable!("the start value of a pool is a pool, and it is computed")
+            };
+            let begun = Data::Pool(begun(pools, first, &new));
+            cell.data = Data::select(&new, &begun, &cell.data);
+        }
+        Ok(Column::select(&cell.active, Some(&cell), start, active))
     }
 
     /// At the start of a tick no cell that a `prev` reads, whether it runs or not, may hold events of an

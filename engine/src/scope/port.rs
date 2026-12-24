@@ -301,7 +301,7 @@ impl<'a> Walk<'_, 'a> {
         };
         let options = reader_options(self.tree, &pairs, &[":read", ":init", ":offset"]);
         self.open_options(node, &options);
-        self.of_a_source(node, (source, port), false);
+        self.of_a_source(node, (children[1], children[2]), false);
         self.reader(node, node, (source, port), &options, false);
         self.steps.push(Step::Leave(node));
         self.start_value(options.init, context);
@@ -323,8 +323,8 @@ impl<'a> Walk<'_, 'a> {
             Some(trigger) if is_a_trigger(trigger) => ("show", trigger),
             Some(source) => (source, entry.word.as_str()),
         };
-        if let Some(source) = source {
-            self.of_a_source(entry.node, (source, &entry.word), true);
+        if let Some(from) = entry.from {
+            self.of_a_source(entry.node, (from, entry.name), true);
         }
         if entry.on {
             self.open_at(entry.node, SIGNATURES);
@@ -361,7 +361,7 @@ impl<'a> Walk<'_, 'a> {
                         self.out.outside.outputs[own].to = Some(sink);
                     }
                 } else {
-                    self.is_no_output(entry.node, &target);
+                    self.is_no_output(entry.node, (to, &target));
                 }
             }
         }
@@ -415,7 +415,8 @@ impl<'a> Walk<'_, 'a> {
 
     /// What the checker finds at the name of what is read and at the output it is read from: each rule for itself, so
     /// that a name which two things have can give two findings.
-    fn of_a_source(&mut self, at: usize, (source, port): (&str, &str), is_input: bool) {
+    fn of_a_source(&mut self, at: usize, (named, called): (usize, usize), is_input: bool) {
+        let [source, port] = [named, called].map(|node| self.leaf(node).unwrap_or_default());
         let outside = &self.out.outside;
         let mut devices = outside.sources.devices.iter();
         let is_a_device = outside.sources.device(source).is_some();
@@ -425,8 +426,6 @@ impl<'a> Walk<'_, 'a> {
         let is_a_trigger = outside.sources.triggers.contains_key(source);
         let is_built_in = source == "main" || BUILT_IN.contains(&source);
         let is_known = is_built_in || outside.written.contains(source) || declared.is_some();
-        // What a use may bring, that a program may have (MOD-52).
-        let may_be_brought = self.may_be_brought(at);
         let is_wrong = [
             // SRC-02. Without its entries nobody knows what a device brings.
             has_none
@@ -438,13 +437,14 @@ impl<'a> Walk<'_, 'a> {
             has_none
                 && match source {
                     "main" => true,
-                    "show" => !may_be_brought,
+                    // What a use may bring, that a program may have (MOD-52).
+                    "show" => !self.may_be_brought(called),
                     _ => is_an_island,
                 },
             // PORT-51.
             declared == Some(true) && !is_an_island && !is_a_trigger && !is_a_device,
             // PORT-44.
-            !is_known && !may_be_brought,
+            !is_known && !self.may_be_brought(named),
         ];
         if source == "system" {
             self.open_at(at, TARGETS);
