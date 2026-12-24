@@ -15,6 +15,7 @@ fn main() -> ExitCode {
     let engine = Engine {
         name: "fugator-gpu",
         device: Some(open),
+        media: None,
     };
     engine.called()
 }

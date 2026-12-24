@@ -21,12 +21,15 @@
 
 use std::collections::BTreeMap;
 use std::ops::ControlFlow;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::content::reading::{Fails, value_in_file};
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
 use crate::kernel::{By, Device};
+use crate::media::Played;
+use crate::medium::Medium;
 use crate::message::Heard;
 use crate::osc::Message;
 use crate::port::Load;
@@ -81,6 +84,9 @@ pub enum Incoming {
     Back(String),
     /// Something new stands in the file of the `File` of this name.
     File(String, Contents),
+    /// This stands from now on in the picture, the film, the sound or the folder of this name; none where no one can
+    /// read what stands there now.
+    Medium(String, Option<Medium>),
 }
 
 /// What stands in the file of a source, as the host has read it.
@@ -140,12 +146,19 @@ pub trait Host {
     /// is gone, but for those that the version before had the same: they are as they were.
     fn opens(&mut self, _devices: &[Peripheral]) {}
 
-    /// What stands in the files of these sources, which the version that is to come reads or, in the beginning,
-    /// the program: they come in with its first tick. A source that goes on from the version before is none of
-    /// them.
-    fn loads(&mut self, _sources: &[Peripheral]) -> Vec<Incoming> {
-        Vec::new()
+    /// The version that is to come reads the files of these sources or, in the beginning, the program. A source that
+    /// goes on from the version before is none of them.
+    fn loads(&mut self, _sources: &[Peripheral]) {}
+
+    /// What stands in these files: it comes in with the first tick. None while that is still being read, unless the
+    /// program waits for it, as in the beginning; until then the version before plays on (FILE-40).
+    fn loaded(&mut self, _waits: bool) -> Option<Vec<Incoming>> {
+        Some(Vec::new())
     }
+
+    /// The program has read these sources, in which nothing stands yet: now is the time to load one of which it says so
+    /// (FILE-40).
+    fn uses(&mut self, _sources: Vec<&str>) {}
 
     /// What has come in for tick `k` of `show`, in its order, once that tick is to begin (see
     /// [`begins_at`]); none ends the run before that tick.
@@ -170,6 +183,10 @@ pub trait Host {
     /// Where the 512 channels of each device with lamps stand from now on, by its name (DEVICE-88), after each
     /// tick of `show`; of two with one name the first.
     fn shines(&mut self, _lights: &[(&str, Levels)]) {}
+
+    /// What the output for sound of this name plays in a tick that can give something there (FILE-12): it is said after
+    /// the tick of `show`, in the order of the ticks. What was heard there before goes on until then (FILE-11).
+    fn sounds(&mut self, _output: &str, _tick: Played) {}
 
     /// What the program has sent to devices that take messages, in its order, after each tick of `show`.
     fn sends(&mut self, _sent: Vec<Sent>) {}
@@ -256,6 +273,10 @@ pub fn play(
             Incoming::Message(name, message) => (name, message),
             Incoming::File(name, contents) => {
                 let judged = stands(version, size, show, k, (name, contents));
+                return judged.unwrap_or(Judged::PassesBy);
+            }
+            Incoming::Medium(name, medium) => {
+                let judged = shows(version, show, k, (name, medium.as_ref()));
                 return judged.unwrap_or(Judged::PassesBy);
             }
         };
@@ -426,6 +447,28 @@ fn stands(
     }
     let _ = take(Ok(None));
     Some(Judged::File(lines, Err(fails)))
+}
+
+/// What comes of a picture, a film, a sound or a folder that has been read, or that no one can read, with the line that
+/// says the same; none where the program has no such source of this name.
+fn shows(
+    version: &Version<'_>,
+    show: &mut Show,
+    k: u64,
+    (name, medium): (&str, Option<&Medium>),
+) -> Option<Judged> {
+    let mut devices = version.scoped.outside.sources.devices.iter();
+    let number = devices.position(|of| of.name == name)?;
+    let device = &version.scoped.outside.sources.devices[number];
+    let content = device.content?;
+    if medium.is_some_and(|medium| medium.kind() != device.kind.name) {
+        return None;
+    }
+    let says = medium.map_or_else(|| ":unreadable".to_string(), Medium::line);
+    let value = medium.map(|medium| Value::Medium(Arc::new(medium.clone())));
+    let happens = Happens::stands(k, number, content, value);
+    let judged = show.take(happens, &version.scoped, &version.checked);
+    Some(Judged::Lines(vec![(format!("{name} {says}"), judged)]))
 }
 
 /// What has come in as a line of a script, for this tick of `show`; none where it is more than one

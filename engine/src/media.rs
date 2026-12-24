@@ -1,0 +1,106 @@
+//! What reads the pictures, films and sounds of a program that plays, and what plays its sound. The engine itself has
+//! none, as that takes crates from outside (ADR-0160 sentence 3): `engine/media/` brings one, and without it such a
+//! file is as one that no one can read.
+
+use std::fmt::Debug;
+use std::path::Path;
+use std::sync::Arc;
+
+use crate::medium::{Fit, Medium};
+
+/// Reads such files and plays sound.
+pub trait Media: Debug + Send + Sync {
+    /// Reads what stands there, or says why it cannot. What the first tick may show is unpacked then (FILE-40). Several
+    /// threads read at once.
+    fn opens(&self, of: &Opening<'_>) -> Result<Opened, String>;
+
+    /// Opens an output for sound, or says why that is not possible.
+    fn speaks(&self, of: &Output<'_>) -> Result<Box<dyn Speaker>, String>;
+}
+
+/// A source that is to be read.
+#[derive(Clone, Copy, Debug)]
+pub struct Opening<'o> {
+    /// `Image`, `Images`, `Video` or `Sound`.
+    pub kind: &'static str,
+    /// The file, or the folder of an `Images`.
+    pub path: &'o Path,
+    /// The files that lie in the folder itself, under the names that they have on the disk (FILE-31).
+    pub files: &'o [String],
+    /// How large the raster is on which its pictures are to lie, if that is known; none where each is as large as in
+    /// its file.
+    pub size: Option<[u32; 2]>,
+    pub fit: Fit,
+    /// Whether it begins again at its end (FILE-05).
+    pub loops: bool,
+}
+
+/// What was read.
+#[derive(Clone, Debug)]
+pub struct Opened {
+    pub medium: Medium,
+    /// The files of a folder that no one can read, each with the reason (FILE-32).
+    pub unreadable: Vec<(String, String)>,
+}
+
+/// An `AudioOut` as the program declares it.
+#[derive(Clone, Copy, Debug)]
+pub struct Output<'o> {
+    /// The name behind `:device`; none for the one that the system takes.
+    pub device: Option<&'o str>,
+    /// One or two.
+    pub channels: u16,
+    /// Samples in a second.
+    pub rate: u32,
+}
+
+/// An output for sound that is open. When it is dropped, what sounds there ends as a voice does (FILE-12).
+pub trait Speaker: Send {
+    /// What it is, for a person.
+    fn says(&self) -> String;
+
+    /// What a tick gives it. It comes in the order of the ticks, and also late.
+    fn plays(&mut self, tick: Played);
+
+    /// Why it does not play any more, if so.
+    fn problem(&mut self) -> Option<String>;
+}
+
+/// What a tick gives to an output for sound.
+#[derive(Clone, Debug)]
+pub struct Played {
+    /// How long after the begin of the run the tick lies, and how long it lasts, in units of show time.
+    pub at: i128,
+    pub lasts: i128,
+    /// The voices that sound in it. One that sounded before and is not among them ends (FILE-12).
+    pub voices: Vec<Sounding>,
+}
+
+/// A voice in a tick.
+#[derive(Clone, Debug)]
+pub struct Sounding {
+    /// The same number in each tick in which it goes on.
+    pub voice: u64,
+    /// The name of the film or the sound.
+    pub name: String,
+    /// What stands in it; none while that is gone.
+    pub of: Option<Arc<Medium>>,
+    /// Whether that begins again at its end.
+    pub loops: bool,
+    pub does: Does,
+    /// Where in the file the tick finds it, in units of show time.
+    pub place: i128,
+    /// How loud it is from the begin of the tick to its end, in a straight line (FILE-23).
+    pub factor: [f32; 2],
+}
+
+/// What a voice does in a tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Does {
+    /// It is silent and waits at its place (FILE-10).
+    Waits,
+    /// It goes on (FILE-08).
+    Plays,
+    /// It goes to its place, which is elsewhere (FILE-09).
+    Jumps,
+}

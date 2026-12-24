@@ -1,0 +1,324 @@
+//! The pictures, films and sounds of a program that plays, and its folders of pictures: read by whoever can
+//! ([`Media`]), and read anew when they change.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+
+use super::watch::{Look, Place, Reads, Seen, Watch};
+use super::{Loaded, is_now, path_of};
+use crate::Size;
+use crate::command::{State, Told};
+use crate::media::{Media, Opened, Opening};
+use crate::medium::{Fit, Medium, is_a_picture};
+use crate::play::{Incoming, Peripheral};
+
+/// How long it is between two looks at a folder: each looks at every file in it.
+const LOOK_AT_ALL: Duration = Duration::from_millis(100);
+/// After how long a file that could not be read is tried again, though it looks the same.
+const AGAIN: Duration = Duration::from_secs(10);
+
+/// Whether a source is loaded only when the program reads it, or before the cue that needs it (FILE-40). No rule says yet
+/// what a cue is that needs one, so that is the same.
+pub(super) fn is_for_later(of: &Peripheral) -> bool {
+    let word = of.options.get(":preload").map(String::as_str);
+    matches!(word, Some(":on-use" | ":on-cue"))
+}
+
+/// Whether a source of this kind is read by [`Media`].
+pub(super) fn is_one(kind: &str) -> bool {
+    matches!(kind, "Image" | "Images" | "Video" | "Sound")
+}
+
+/// Reads a source as the program declares it.
+#[derive(Clone, Debug)]
+pub(super) struct Reader {
+    media: Arc<dyn Media>,
+    place: Place,
+    kind: &'static str,
+    size: Option<[u32; 2]>,
+    fit: Fit,
+    loops: bool,
+    /// Whether no link in a folder may lead out of the folder of the program.
+    is_confined: bool,
+    /// Whether it could be read the last time.
+    was_read: bool,
+}
+
+impl Reader {
+    pub(super) fn of(
+        of: &Peripheral,
+        place: Place,
+        media: &Arc<dyn Media>,
+        size: Size,
+        is_confined: bool,
+    ) -> Reader {
+        let word = |name: &str| of.options.get(name).map(String::as_str);
+        Reader {
+            media: Arc::clone(media),
+            place,
+            kind: of.kind,
+            size: match size {
+                Size::Of(width, height) if word(":size") != Some(":original") => {
+                    Some([width, height])
+                }
+                _ => None,
+            },
+            fit: word(":fit").and_then(Fit::of).unwrap_or_default(),
+            loops: word(":loop") == Some("true"),
+            is_confined,
+            was_read: true,
+        }
+    }
+
+    /// The files of a folder that count, under the names that they have there.
+    fn files(&self) -> Option<Vec<String>> {
+        if self.kind != "Images" {
+            return Some(Vec::new());
+        }
+        let mut files = self.place.files(is_a_picture)?;
+        files.retain(|name| {
+            let place = Place {
+                folder: self.place.folder.clone(),
+                path: format!("{}/{name}", self.place.path),
+            };
+            !self.is_confined || place.lies_there()
+        });
+        Some(files)
+    }
+}
+
+impl Reads for Reader {
+    type Of = Opened;
+
+    fn look(&self) -> Look {
+        match self.kind {
+            "Images" => self.place.look_at_all(is_a_picture),
+            _ => self.place.look(),
+        }
+    }
+
+    fn reads(&self) -> Option<Result<Opened, String>> {
+        self.look()?;
+        self.place.is_no_other().ok()?;
+        let files = self.files()?;
+        let path = self.place.whole();
+        let opening = Opening {
+            kind: self.kind,
+            path: &path,
+            files: &files,
+            size: self.size,
+            fit: self.fit,
+            loops: self.loops,
+        };
+        // What decodes a file comes from outside, and a broken file may find a fault in it.
+        let read = catch_unwind(AssertUnwindSafe(|| self.media.opens(&opening)));
+        let read = read.unwrap_or_else(|_| Err("what reads it broke off".to_string()));
+        Some(
+            read.and_then(|opened| match opened.medium.kind() == self.kind {
+                true => Ok(opened),
+                false => Err(format!("it is no {}", self.kind)),
+            }),
+        )
+    }
+
+    fn every(&self) -> Duration {
+        match self.kind {
+            "Images" => LOOK_AT_ALL,
+            _ => Duration::from_millis(20),
+        }
+    }
+
+    fn again(&self, is_read: Option<bool>) -> Option<Duration> {
+        (!is_read.unwrap_or(self.was_read)).then_some(AGAIN)
+    }
+
+    fn is_as_before(&mut self, of: Option<&Opened>) -> bool {
+        std::mem::replace(&mut self.was_read, of.is_some()) == of.is_some()
+    }
+}
+
+/// Such a source of the program.
+pub(super) struct Shown {
+    pub(super) of: Peripheral,
+    /// The path as the program has it, for a message.
+    path: String,
+    watch: Option<Watch<Opened>>,
+    /// What stands in it, as long as it is there.
+    medium: Option<Medium>,
+    /// Whether it was told that it is there and can be read.
+    is_open: bool,
+    /// It is loaded when the program reads it.
+    waits: bool,
+    /// Where it comes from then.
+    loading: Option<Receiver<Loaded>>,
+}
+
+/// What was read of such a source, and how it looked then; or why there is nothing to read it.
+pub(super) type Read = Result<(Reader, Look, Option<Result<Opened, String>>), String>;
+
+impl Shown {
+    pub(super) fn of(of: &Peripheral, read: Read, told: &mut Vec<Told>) -> Shown {
+        let mut shown = Shown {
+            of: of.clone(),
+            path: path_of(of).unwrap_or_default(),
+            watch: None,
+            medium: None,
+            is_open: false,
+            waits: false,
+            loading: None,
+        };
+        let state = match read {
+            Err(reason) => State::Gone(reason),
+            Ok((mut reader, look, read)) => {
+                reader.was_read = !matches!(read, Some(Err(_)));
+                shown.watch = shown.is_watched().then(|| Watch::begins(reader, look));
+                match read {
+                    None => State::Gone(shown.is_not_there()),
+                    Some(Err(reason)) => State::Gone(shown.unreadable(&reason)),
+                    Some(Ok(opened)) => {
+                        shown.takes(opened, told);
+                        shown.state()
+                    }
+                }
+            }
+        };
+        shown.is_open = matches!(state, State::Open(_));
+        told.push(is_now(&of.name, state));
+        shown
+    }
+
+    /// One that is loaded when the program reads it.
+    pub(super) fn waits(of: &Peripheral, is_there: bool, told: &mut Vec<Told>) -> Shown {
+        let shown = Shown {
+            of: of.clone(),
+            path: path_of(of).unwrap_or_default(),
+            watch: None,
+            medium: None,
+            is_open: is_there,
+            waits: true,
+            loading: None,
+        };
+        let state = match is_there {
+            true => State::Open(format!("{}, waits until the program reads it", shown.path)),
+            false => State::Gone(shown.is_not_there()),
+        };
+        told.push(is_now(&of.name, state));
+        shown
+    }
+
+    /// Whether it is time to load it once the program reads it.
+    pub(super) fn is_waiting(&self) -> bool {
+        self.waits && self.loading.is_none()
+    }
+
+    pub(super) fn is_loading(&mut self, loaded: Receiver<Loaded>) {
+        self.loading = Some(loaded);
+    }
+
+    /// What was loaded, once.
+    pub(super) fn is_loaded(&mut self) -> Option<Loaded> {
+        let loaded = self.loading.as_ref()?.try_recv().ok()?;
+        (self.waits, self.loading) = (false, None);
+        Some(loaded)
+    }
+
+    /// Goes on in another version of the program, which may read it otherwise from now on.
+    pub(super) fn goes_on(&mut self, of: &Peripheral, reader: Result<Reader, String>) {
+        if self.waits && self.of.options != of.options {
+            self.loading = None;
+        } else if self.of.options != of.options {
+            self.of = of.clone();
+            self.path = path_of(of).unwrap_or_default();
+            let reader = reader.ok().filter(|_| self.is_watched());
+            self.watch = reader.map(|mut reader| {
+                reader.was_read = self.is_open;
+                let look = reader.look();
+                Watch::begins(reader, look)
+            });
+        }
+        self.of = of.clone();
+    }
+
+    fn is_watched(&self) -> bool {
+        let watch = self.of.options.get(":watch");
+        watch.is_none_or(|word| word != "false")
+    }
+
+    fn state(&self) -> State {
+        let says = self.medium.as_ref().map(Medium::says).unwrap_or_default();
+        State::Open(format!("{}, {says}", self.path))
+    }
+
+    fn is_not_there(&self) -> String {
+        format!("{} is not there", self.path)
+    }
+
+    fn unreadable(&self, reason: &str) -> String {
+        format!("{}: {reason}", self.path)
+    }
+
+    /// Holds what was read, and tells which files of a folder could not be (FILE-32).
+    fn takes(&mut self, opened: Opened, told: &mut Vec<Told>) {
+        let missed = opened
+            .unreadable
+            .into_iter()
+            .map(|(file, reason)| Told::Missed {
+                device: self.of.name.clone(),
+                message: file,
+                reason,
+            });
+        told.extend(missed);
+        self.medium = Some(opened.medium);
+    }
+
+    /// What has happened to it since the last tick, and what there is to tell of it.
+    pub(super) fn comes_in(&mut self, incoming: &mut Vec<Incoming>, told: &mut Vec<Told>) {
+        let name = self.of.name.clone();
+        let all: Vec<Seen<Opened>> = self.watch.iter().flat_map(Watch::sees).collect();
+        for seen in all {
+            let state = match seen {
+                Seen::Holds(Ok(opened), _) => {
+                    self.takes(opened, told);
+                    incoming.push(Incoming::Medium(name.clone(), self.medium.clone()));
+                    self.state()
+                }
+                // Someone is still writing it.
+                Seen::Holds(Err(_), false) => continue,
+                Seen::Holds(Err(reason), true) => {
+                    incoming.push(Incoming::Medium(name.clone(), None));
+                    State::Gone(self.unreadable(&reason))
+                }
+                Seen::Gone => {
+                    self.medium = None;
+                    incoming.push(Incoming::Gone(name.clone()));
+                    State::Gone(self.is_not_there())
+                }
+            };
+            let was_open = std::mem::replace(&mut self.is_open, matches!(state, State::Open(_)));
+            if !(was_open && self.is_open) {
+                told.push(is_now(&name, state));
+            }
+        }
+        // What only turns out when a picture is unpacked.
+        let Some(medium) = &self.medium else { return };
+        let unreadable = medium.inside().map(|inside| inside.unreadable());
+        let unreadable = unreadable.filter(|all| !all.is_empty()).unwrap_or_default();
+        if unreadable.is_empty() {
+            return;
+        }
+        for (number, reason) in &unreadable {
+            told.push(Told::Missed {
+                device: name.clone(),
+                message: medium.named(*number),
+                reason: reason.clone(),
+            });
+        }
+        if self.of.kind == "Images" {
+            let numbers: Vec<usize> = unreadable.iter().map(|of| of.0).collect();
+            self.medium = Some(medium.without(&numbers));
+            incoming.push(Incoming::Medium(name, self.medium.clone()));
+        }
+    }
+}

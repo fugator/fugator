@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use crate::collection::Operation;
 use crate::compute::{Side, string_of};
 use crate::leaf::{self, Kind as Leaf};
-use crate::port::{Entry, Outside};
+use crate::port::{Entry, Outside, Owner};
 use crate::read::Tree;
 use crate::time;
 
@@ -415,6 +415,8 @@ pub(crate) enum Shows {
 pub(crate) struct Sounding {
     pub(crate) node: usize,
     pub(crate) sink: usize,
+    /// Which island gives something there.
+    pub(crate) by: Owner,
     /// The island gives an `Audio` there, not one sample after another (DEVICE-76).
     pub(crate) is_whole: bool,
     /// It computes a block of them at once, of which nobody says how they are given.

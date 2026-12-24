@@ -721,17 +721,22 @@ fn a_log_comes_back_with_another_record() {
 struct Moved {
     after: Option<String>,
     late: Vec<Incoming>,
+    loaded: Vec<Incoming>,
     ticks: Vec<Tick>,
 }
 
 impl Host for Moved {
     fn begins(&mut self, _: &[Finding]) {}
 
-    fn loads(&mut self, sources: &[Peripheral]) -> Vec<Incoming> {
+    fn loads(&mut self, sources: &[Peripheral]) {
         let sources = sources
             .iter()
             .map(|of| content(&of.name, &of.options[":file"]));
-        sources.collect()
+        self.loaded = sources.collect();
+    }
+
+    fn loaded(&mut self, _: bool) -> Option<Vec<Incoming>> {
+        Some(std::mem::take(&mut self.loaded))
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
@@ -780,6 +785,7 @@ fn moved([before, after]: [&str; 2], late: Vec<Incoming>) -> Vec<String> {
     let mut host = Moved {
         after: Some(after.to_string()),
         late,
+        loaded: Vec::new(),
         ticks: Vec::new(),
     };
     let outcome = play(&Program::new(before), None, &mut host);
