@@ -55,6 +55,14 @@ Ein Vorgabewert zählt zum Körper, wo der Aufruf ihn braucht, und sonst nicht:
   (prev b (prev a 0)))
 ```
 
+Auch wo nur der Name der Funktion steht, kann der Aufruf scheitern, der sie bekommt. Hier hängt eine Zelle daran ([[FAIL-37]]):
+
+```fuga finding=W-HINWEIS-30@2 value=0,2,2
+(let [da (fn [i] (< 0 (at! [1 2] i)))
+      n (count (filter [0 1] da))]
+  (prev n 0))
+```
+
 Führen Namen nur im Kreis zu einander, steht hinter ihnen keine Funktion; der Befund ist der Kreis ([[CYCLE-01]]):
 
 ```fuga finding=E-KAUSAL-01@1
