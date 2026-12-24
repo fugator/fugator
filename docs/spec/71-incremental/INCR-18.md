@@ -315,10 +315,8 @@ L S S S  (mix x x 0.5)
 ... (defrecord S (n Float))
 ... (instance Lerp S (lerp [a b w] (S :n (sum [b.n b.n]))))
 ... (let [s (mix (S :n 1.0) (S :n 2.0) 0.5)] s.n)''')
-L S - -  (sum [a.n b.n])  (im Aufruf (mix (S :n 1.0) (S :n 2.0) 0.5))
-- - L S  (sum [b.n b.n])  (im Aufruf (mix (S :n 1.0) (S :n 2.0) 0.5))
-L S - -  [a.n b.n]  (im Aufruf (mix (S :n 1.0) (S :n 2.0) 0.5))
-- - L S  [b.n b.n]  (im Aufruf (mix (S :n 1.0) (S :n 2.0) 0.5))
+L S L S  (sum [b.n b.n])  (im Aufruf (mix (S :n 1.0) (S :n 2.0) 0.5))
+L S L S  [b.n b.n]  (im Aufruf (mix (S :n 1.0) (S :n 2.0) 0.5))
 L S L S  (mix (S :n 1.0) (S :n 2.0) 0.5)
 ```
 
