@@ -296,3 +296,34 @@ fn each_region_has_what_it_needs() {
         assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
     }
 }
+
+/// TYPE-11: a value from outside whose type holds itself in a list, with and without elements there: the making
+/// of a kernel ends, whether it is one or not.
+#[test]
+fn a_type_can_hold_itself() {
+    let types = "(defenum T (Leaf) (Node (List T))) (defrecord P (a Int) (l (List P)))";
+    let trees = [
+        "(Leaf)",
+        "(Node [])",
+        "(iterate (Leaf) 200 (fn [t i] (Node [t])))",
+    ];
+    let read =
+        "(match v ((Leaf) 1) ((Node x) (fold 0 (bounded x 2) (fn [s q] (+ s (match q ((Leaf) 2)
+         ((Node y) (fold 0 (bounded y 2) (fn [s r] (match r ((Leaf) 3) ((Node z) 4)))))))))))";
+    let trees = trees.map(|v| (v, read));
+    let records = [
+        "(P :a 1 :l [])",
+        "(iterate (P :a 1 :l []) 200 (fn [p i] (P :a i :l [p])))",
+    ];
+    let records = records.map(|v| (v, "(fold v.a (bounded v.l 2) (fn [s q] (+ s q.a)))"));
+    for (value, body) in trees.into_iter().chain(records) {
+        let text = format!(
+            "{types} (let [v {value}] (generate (vox 3 2 1) (fn [p] (float (+ p.px.x {body})))))"
+        );
+        let outcome = both_ways(&Program::new(&text), 1);
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{text}: {outcome:?}"
+        );
+    }
+}
