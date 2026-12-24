@@ -504,6 +504,11 @@ Every other program it stops at. In this order:
    `:init` in the head of an island, which the model overlooks, and where the elements of a
    `for-each` have different start values at one reader: the question NR-74 stands there, too, but
    the model lets each element have its own (#471).
+   For an `Option` it stops so at `(Some x)` and `(None)` as an expression of the top level, a
+   declaration (REC-15), at an `xfade` over one (FADE-21), at a key that is one in another (EACH-24),
+   at `=` where only a later place says what it holds and that has no `=` (IFACE-01, IFACE-12), at
+   what a pool cannot hold where it lies in one in another (COLL-15), and at a field with a list in
+   one that a GPU body reads (GPU-28); and at a `Stored` of a raster (STORE-07), in a list, too (#593).
 
 Islands, ports, sources, time and ids add the boxes of their chapters, each a place where the model
 is not determined: `signatures`, `outputs`, `emit-hint`, `builtin-targets` and `effect-purity` at

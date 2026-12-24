@@ -76,8 +76,18 @@ impl Scoped {
     /// Whether this holds values of the type. A type that holds itself has its finding already (TYPE-11),
     /// and a type variable stands for any type.
     pub(crate) fn is_held(&self, by: Holder, of: &Declared) -> bool {
-        let (mut todo, mut met) = (vec![of], HashSet::new());
-        while let Some(of) = todo.pop() {
+        self.is_held_in(by, of, true)
+    }
+
+    /// The same as the model says it: it does not look into an `Option` that lies in another one.
+    pub(crate) fn is_held_for_the_model(&self, by: Holder, of: &Declared) -> bool {
+        self.is_held_in(by, of, false)
+    }
+
+    fn is_held_in(&self, by: Holder, of: &Declared, into_nested: bool) -> bool {
+        // Each type with whether it lies in an `Option`.
+        let (mut todo, mut met) = (vec![(of, false)], HashSet::new());
+        while let Some((of, is_inside)) = todo.pop() {
             match of {
                 Declared::Int
                 | Declared::Float
@@ -86,37 +96,22 @@ impl Scoped {
                 | Declared::Untyped => {}
                 Declared::Id if by != Holder::Raster => {}
                 Declared::Unit | Declared::Duration | Declared::ShowTime if by == Holder::Pool => {}
-                Declared::Option(of) if by == Holder::Pool => todo.push(of),
+                Declared::Option(_) if is_inside && !into_nested => {}
+                Declared::Option(of) if by == Holder::Pool => todo.push((of, true)),
                 Declared::Named(of) => {
-                    if !met.insert(*of) {
+                    if !met.insert((*of, is_inside)) {
                         continue;
                     }
                     let of = &self.types[*of];
                     if of.is_an_enum() && by != Holder::Pool && of.held().next().is_some() {
                         return false;
                     }
-                    todo.extend(of.held());
+                    todo.extend(of.held().map(|held| (held, is_inside)));
                 }
                 _ => return false,
             }
         }
         true
-    }
-
-    /// Whether an `Option` lies in another one, also in a record or an enum in it.
-    pub(crate) fn has_nested_options(&self, of: &Declared) -> bool {
-        let (mut todo, mut met) = (vec![(of, false)], HashSet::new());
-        while let Some((of, is_inside)) = todo.pop() {
-            match of {
-                Declared::Option(_) if is_inside => return true,
-                Declared::Option(of) => todo.push((of, true)),
-                Declared::Named(of) if met.insert((*of, is_inside)) => {
-                    todo.extend(self.types[*of].held().map(|held| (held, is_inside)));
-                }
-                _ => {}
-            }
-        }
-        false
     }
 
     /// Whether a call of the definition computes over rasters texel by texel: what it takes and gives are

@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
 use super::following::{FLOW, Following, makes_a_seq};
-use super::types::{ID, Name, STRING, Shape, Type};
+use super::types::{ID, Name, STRING, Shape, Type, Types};
 use super::{BOOL, Checker, INT, MISFIT};
 use crate::collection::Operation;
 use crate::part::FAULT;
@@ -226,12 +226,16 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
             let of = self.typ(id);
             let is_a_list = self.types.name(of) == Some(Name::List);
-            let is_one = |checker: &Checker<'_, '_>, of: Type| {
-                let name = checker.types.name(of);
-                matches!(name, Some(Name::List | Name::Pool | Name::Events))
+            let is_one = |types: &Types, of: Type| {
+                matches!(types.name(of), Some(Name::List | Name::Pool | Name::Events))
             };
-            if self.holds(of, true, is_one) && !(is_a_list && bounded.contains(&id)) {
-                found.push(id);
+            if self.holds(of, true, |checker, of| is_one(&checker.types, of)) {
+                if !(is_a_list && bounded.contains(&id)) {
+                    found.push(id);
+                }
+            } else if self.holds_anywhere(of, is_one) {
+                // An `Option` is an enum (LIB-44), but here the model does not look into one.
+                self.unstated.get_or_insert(FAULT);
             }
         }
         self.found_at("E-GPU-03", &found);

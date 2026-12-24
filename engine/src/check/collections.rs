@@ -426,9 +426,8 @@ impl Checker<'_, '_> {
         // A `T` that is an `Id` itself has no other finding (GPU-84).
         let is_an_id = on_the_gpu && self.types.name(of) == Some(Name::Id);
         if is_an_id || !self.is_held(by, of) {
-            let written = self.types.written(of);
-            if by == Holder::Pool && written.is_some_and(|of| self.scoped.has_nested_options(&of)) {
-                // The model does not look into an `Option` that lies in another one.
+            let written = self.types.written(of).filter(|_| !is_an_id);
+            if written.is_some_and(|of| self.scoped.is_held_for_the_model(by, &of)) {
                 self.unstated.get_or_insert(FAULT);
                 return;
             }

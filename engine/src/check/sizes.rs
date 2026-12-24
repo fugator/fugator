@@ -182,7 +182,7 @@ impl Checker<'_, '_> {
     }
 
     /// Whether a raster lies in a value of this type.
-    fn holds_a_raster(&mut self, of: Type) -> bool {
+    pub(super) fn holds_a_raster(&mut self, of: Type) -> bool {
         self.holds_anywhere(of, |types, of| {
             matches!(types.name(of), Some(Name::Raster(_)))
         })

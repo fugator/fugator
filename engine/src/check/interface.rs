@@ -28,9 +28,12 @@ impl Checker<'_, '_> {
         let line = self.line(node);
         let is_an_option = self.types.name(of) == Some(Name::Option);
         let of = self.types.behind_options(of);
+        if is_an_option && self.types.is_open(of) {
+            self.equality_of_the_held(of);
+            return;
+        }
         let has = match self.types.name(of) {
-            Some(Name::Function | Name::Raster(_)) if is_an_option => Equality::Lacks,
-            Some(Name::Function) => {
+            Some(Name::Function) if !is_an_option => {
                 self.report("E-FUNKTION-04", line);
                 return;
             }
@@ -38,6 +41,39 @@ impl Checker<'_, '_> {
                 self.wants_where(variable, "Eq");
                 return;
             }
+            Some(Name::Raster(_)) if !is_an_option => Equality::Has,
+            _ => self.has_equality(of),
+        };
+        match has {
+            Equality::Has | Equality::Unknown => {}
+            Equality::OfTheLibrary => self.leave_open(LIBRARY),
+            Equality::Lacks => self.report("E-TYP-12", line),
+        }
+    }
+
+    /// The same of what an `Option` holds, where that was not known at the `=`: the model does not look at it again
+    /// once it is.
+    pub(super) fn equality_of_the_held(&mut self, of: Type) {
+        let of = self.types.behind_options(of);
+        if self.types.is_open(of) {
+            self.soon(Later::EqualityOfTheHeld { of });
+            return;
+        }
+        let has = match self.types.name(of) {
+            Some(Name::Rigid(variable)) => {
+                let named = &self.scoped.variables[variable].of_the_library;
+                named.iter().any(|of| of == "Eq")
+            }
+            _ => matches!(self.has_equality(of), Equality::Has | Equality::Unknown),
+        };
+        if !has {
+            self.unstated.get_or_insert(FAULT);
+        }
+    }
+
+    /// Whether a type has `=` that is no type variable.
+    fn has_equality(&self, of: Type) -> Equality {
+        match self.types.name(of) {
             Some(Name::Defined(number)) => {
                 let of = Declared::Named(number);
                 match self.scoped.is_maybe_given("Eq", &self.scoped.written(&of)) {
@@ -46,15 +82,16 @@ impl Checker<'_, '_> {
                 }
             }
             Some(Name::List | Name::Pool) => Equality::OfTheLibrary,
-            Some(Name::Unit | Name::Events | Name::Retained | Name::Size(_) | Name::Place(_)) => {
-                Equality::Lacks
-            }
+            Some(
+                Name::Function
+                | Name::Raster(_)
+                | Name::Unit
+                | Name::Events
+                | Name::Retained
+                | Name::Size(_)
+                | Name::Place(_),
+            ) => Equality::Lacks,
             _ => Equality::Has,
-        };
-        match has {
-            Equality::Has | Equality::Unknown => {}
-            Equality::OfTheLibrary => self.leave_open(LIBRARY),
-            Equality::Lacks => self.report("E-TYP-12", line),
         }
     }
 
@@ -138,8 +175,11 @@ impl Checker<'_, '_> {
         } else if !self.is_a_key(held) {
             let (line, _) = self.blamed(node, MISFIT);
             self.report("E-TYP-02", line);
-            self.give_up(&[of]);
+        } else {
+            return;
         }
+        // Also after what only the model finds: a later round would not come here again.
+        self.give_up(&[of]);
     }
 
     /// `(mix a b w)`, `(lerp a b w)`: two values of one type that has `Lerp`, and a `Float` (LIB-29), or

@@ -193,6 +193,7 @@ impl Checker<'_, '_> {
             // An `Option` is an enum (LIB-44), so its value can stand there (FADE-21); for the model it is none.
             Some(cases) if [of, cases].iter().all(is_an_option) => {
                 self.unstated.get_or_insert(FAULT);
+                self.give_up(&[of]);
                 return;
             }
             // Weights and a value of an enum are what an `xfade` takes.

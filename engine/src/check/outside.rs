@@ -7,6 +7,7 @@ use super::types::{ANY, FLOAT, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, SIGNATURES};
 use crate::effect::Goal;
+use crate::part::FAULT;
 use crate::port::{Entry, Output, Owner, Read};
 use crate::scope::{Declared, Role};
 use crate::source::Control;
@@ -33,6 +34,10 @@ impl Checker<'_, '_> {
         for stored in &outside.stored.all {
             let of = self.declared(&stored.of);
             self.stored.push(of);
+            if self.holds_a_raster(of) {
+                // No value of the GPU is kept (STORE-07); the model finds only events and functions.
+                self.unstated.get_or_insert(FAULT);
+            }
             if let Some(start) = stored.start {
                 self.walk_these([start]);
                 self.expect(of, self.typ(start), start, MISFIT); // STORE-14

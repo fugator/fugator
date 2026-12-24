@@ -230,3 +230,48 @@ fn an_option_stays_over_a_swap() {
         alike(&format!("{text}\n;; === swap 3\n{text}"), &text);
     }
 }
+
+/// IFACE-01, IFACE-12, LIB-44: `=` at an `Option` asks what that holds for its `=`, also where this is known only
+/// after the `=`. A value without one never gives a value here, one that has it the same as without the detour.
+#[test]
+fn what_an_option_holds_has_to_have_equality() {
+    let late = |of: &str| format!("(let [f (fn [a] (= (Some a) (Some a)))] (f {of}))");
+    for of in INTS.iter().chain(OPTIONS) {
+        alike(&late(of), &format!("(let [a {of}] (= (Some a) (Some a)))"));
+    }
+    let without = [
+        "[1 2]",
+        "(Some [1 2])",
+        "(fn [x] 1)",
+        "(generate (rel 1.0) (fn [p] 1.0))",
+        "(D :id 1)",
+        "(Some (D :id 1))",
+    ];
+    for of in without {
+        let text = format!("(defrecord D (id Int)) {}", late(of));
+        let outcome = answer(&text);
+        assert!(!matches!(outcome, Outcome::Values { .. }), "{text}");
+    }
+}
+
+/// STORE-07: a `Stored` holds no events and no raster, in an `Option` as little as in a list.
+#[test]
+fn a_stored_does_not_hold_everything_in_an_option() {
+    let stored = |of: &str, start: &str| {
+        let text = format!("(Stored n :type {of} :else {start}) (stored n)");
+        let outcome = answer(&text);
+        assert!(!matches!(outcome, Outcome::Values { .. }), "{text}");
+        outcome
+    };
+    for held in ["(Events Int)", "(Texture Float)"] {
+        let in_a_list = stored(&format!("(List {held})"), "[]");
+        for of in [
+            "(Option <T>)",
+            "(Option (List <T>))",
+            "(Option (Option <T>))",
+        ] {
+            assert_eq!(stored(&of.replace("<T>", held), "(None)"), in_a_list);
+        }
+        assert_eq!(stored(&format!("(List (Option {held}))"), "[]"), in_a_list);
+    }
+}

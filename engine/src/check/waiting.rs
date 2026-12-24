@@ -66,6 +66,10 @@ pub(super) enum Later<'a> {
         of: Type,
         node: usize,
     },
+    /// `=` at an `Option`, once it is known what that holds.
+    EqualityOfTheHeld {
+        of: Type,
+    },
     /// A call whose arguments must be known first.
     Computed {
         call: Call,
@@ -234,6 +238,7 @@ impl Later<'_> {
                 | Later::Word { .. }
                 | Later::Ordering { .. }
                 | Later::Equality { .. }
+                | Later::EqualityOfTheHeld { .. }
                 | Later::Result { .. }
                 | Later::Key { .. }
                 | Later::FixedSize { .. }
@@ -277,6 +282,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::Word { of, .. }
             | Later::Ordering { of, .. }
             | Later::Equality { of, .. }
+            | Later::EqualityOfTheHeld { of }
             | Later::Result { out: of, .. }
             | Later::FixedSize { of, .. }
             | Later::Mixed { of, .. }
@@ -459,6 +465,7 @@ impl<'a> Checker<'_, 'a> {
             Later::Word { of, leaf } => self.word(of, leaf),
             Later::Ordering { of, node } => self.ordering(of, node),
             Later::Equality { of, node } => self.equality(of, node),
+            Later::EqualityOfTheHeld { of } => self.equality_of_the_held(of),
             Later::Own { call, out } => self.own_sign(&call, out),
             Later::Computed { call, out } => self.computes(&call, out),
             Later::Result { call, out } => self.result(&call, out),
