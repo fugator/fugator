@@ -3,6 +3,7 @@
 //! holds the line, so that a rehearsal of it gives the same (ZS-10).
 
 use crate::Value;
+use crate::civil::{self, Civil, Told, Zone};
 use crate::device::{Declaration, Ports};
 use crate::leaf::string_of;
 use crate::osc::{Argument, Message};
@@ -13,11 +14,27 @@ use crate::shown::shown_value;
 use crate::unicode::normal;
 
 /// The names of the library that a line writes a value with.
-pub(crate) const WORDS: [&str; 7] = ["vec2", "vec3", "ivec2", "ivec3", "rgb", "rgba", "list"];
+pub(crate) const WORDS: [&str; 9] = [
+    "vec2",
+    "vec3",
+    "ivec2",
+    "ivec3",
+    "rgb",
+    "rgba",
+    "list",
+    "wall-time",
+    "seconds",
+];
 /// Why there is no line where the program calls something of its own by one of these names.
 const HIDDEN: &str = "the program defines a name of the library that the value is written with";
 /// Why the engine does nothing with a message for an entry with a type such as `TouchPoint`.
 const UNKNOWN_TYPE: &str = "the engine lacks the type of the entry";
+
+/// Why the engine does nothing with a point of the wall clock before a line says in which time zone the computer
+/// stands: only with it can a program name the point (TIME-33).
+const NO_ZONE: &str = "no line has set the clock, and with it the time zone of the computer";
+/// Why there is no line for a point of the wall clock beyond the years that a leaf can write (TIME-28).
+const FAR_AWAY: &str = "a point of the wall clock on a day that no program can write";
 
 /// How deep a value may lie in others, so that nothing that reads the line is deep.
 const DEEPEST: usize = 64;
@@ -38,11 +55,13 @@ pub(crate) enum Heard<'d> {
     Nothing,
 }
 
-/// What the entries make of a message: each that it is for and that its arguments fit (DEVICE-03, DEVICE-12).
+/// What the entries make of a message: each that it is for and that its arguments fit (DEVICE-03, DEVICE-12). The
+/// computer is in this time zone, as far as that is known.
 pub(crate) fn heard<'d>(
     version: &Version<'_>,
     device: &'d Declaration,
     message: &Message,
+    zone: Option<Zone>,
 ) -> Vec<Heard<'d>> {
     let (tree, scoped) = (&version.tree, &version.scoped);
     let has_outputs = device.kind.ports == Ports::Outputs;
@@ -55,6 +74,7 @@ pub(crate) fn heard<'d>(
         let behind = message.address.strip_prefix(&own)?;
         let mut arguments = Arguments {
             scoped,
+            zone,
             left: &message.arguments,
         };
         let value = match cases(scoped, entry) {
@@ -83,6 +103,7 @@ pub(crate) fn heard<'d>(
             line.push(' ');
             let mut text = Text {
                 scoped,
+                zone,
                 hides: &version.modules.hides,
                 out: &mut line,
             };
@@ -122,6 +143,7 @@ enum Left {
 /// The arguments of a message on their way into a type.
 struct Arguments<'a> {
     scoped: &'a Scoped,
+    zone: Option<Zone>,
     /// Those that nothing has taken yet.
     left: &'a [Argument],
 }
@@ -215,15 +237,43 @@ impl Arguments<'_> {
             (Declared::String, Argument::Text(text)) => {
                 Some(Value::String(normal::composed(text).into_owned()))
             }
+            (Declared::Civil(of), _) => {
+                let count = match of {
+                    Civil::WallTime => self.point(argument)?,
+                    Civil::Date | Civil::TimeOfDay => match argument {
+                        Argument::Text(text) => civil::parsed(*of, text, Zone::UTC),
+                        _ => None,
+                    },
+                };
+                count.map(|count| Value::Civil(*of, count))
+            }
             _ => None,
         };
         value.ok_or(Left::Unfit)
+    }
+
+    /// The point of the wall clock that an argument names (TIME-40, TIME-41, DEVICE-96).
+    fn point(&self, argument: &Argument) -> Result<Option<i64>, Left> {
+        let told = match argument {
+            Argument::Whole(n) => return Ok(civil::moment_of_a_number(&n.to_string())),
+            // To the microsecond, where it counts seconds.
+            Argument::Double(x) if x.is_finite() => {
+                return Ok(civil::moment_of_a_number(&format!("{x:.6}")));
+            }
+            Argument::Text(text) => civil::told(text),
+            _ => None,
+        };
+        match (told, self.zone) {
+            (Some(Told::Shown(..)), None) => Err(Left::Refused(NO_ZONE)),
+            (told, zone) => Ok(told.and_then(|told| told.point(zone.unwrap_or(Zone::UTC)))),
+        }
     }
 }
 
 /// A value as a program writes it, on its way into a line.
 struct Text<'t> {
     scoped: &'t Scoped,
+    zone: Option<Zone>,
     /// The names of [`WORDS`] that mean something of the program where the line is read.
     hides: &'t [&'static str],
     out: &'t mut String,
@@ -289,6 +339,13 @@ impl Text<'_> {
                 self.out.push(']');
                 Ok(())
             }
+            (&Value::Civil(Civil::WallTime, micros), _) => {
+                self.of_the_library("wall-time")?;
+                self.of_the_library("seconds")?;
+                let zone = self.zone.ok_or(NO_ZONE)?;
+                *self.out += &civil::call(micros, zone).ok_or(FAR_AWAY)?;
+                Ok(())
+            }
             (one, _) => {
                 self.out.push_str(&written(one));
                 Ok(())
@@ -330,6 +387,7 @@ impl Text<'_> {
             Declared::Float => "Float".to_string(),
             Declared::Bool => "Bool".to_string(),
             Declared::String => "String".to_string(),
+            Declared::Civil(of) => of.name().to_string(),
             Declared::Vector(vector) => vector.name().to_string(),
             Declared::Named(of) => self.scoped.types[*of].names.name.clone(),
             Declared::List(of) => format!("(List {})", self.name(of)),
@@ -338,7 +396,7 @@ impl Text<'_> {
     }
 }
 
-/// A number, a truth value or a text as a program writes it.
+/// A number, a truth value, a text, a day or a time of day as a program writes it.
 fn written(of: &Value) -> String {
     match of {
         Value::Float(x) => {

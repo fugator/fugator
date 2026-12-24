@@ -808,7 +808,7 @@ fn value_beside(
 fn is_the_same_anywhere(value: &str, hides: Option<&Vec<&'static str>>) -> bool {
     let of_the_library = |word: &str| {
         let is_hidden = || hides.is_none_or(|hides| hides.contains(&word));
-        word == "-" || message::WORDS.contains(&word) && !is_hidden()
+        matches!(word, "+" | "-") || message::WORDS.contains(&word) && !is_hidden()
     };
     let is_one = |tree: Tree<'_>| {
         let mut leaves = tree.nodes().iter().filter_map(|node| match node.item {

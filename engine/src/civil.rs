@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 
 use crate::island::SECOND;
-use crate::leaf::{self, Initial, Kind};
+use crate::leaf::{self, Kind};
 use crate::scope::Declared;
 use crate::time::{self, LONG};
 use crate::{UNICODE, unicode};
@@ -189,12 +189,20 @@ impl Setting {
     /// A clock that stands from this time of the show on on the point that a text names, in the time zone that stands
     /// there, else in UTC; none where the text names no point.
     pub(crate) fn written(text: &str, from: i128) -> Option<Setting> {
-        let (micros, zone) = moment_written(text, Zone::UTC)?;
+        let told = told(text)?;
         Some(Setting {
             from,
-            micros,
-            zone: zone.unwrap_or(Zone::UTC),
+            micros: told.point(Zone::UTC)?,
+            zone: match told {
+                Told::Point(_, Some(zone)) => zone,
+                _ => Zone::UTC,
+            },
         })
+    }
+
+    /// Whether the clock goes on for as long as a show can last, before it comes to a point that no `WallTime` is.
+    pub(crate) fn lasts(self) -> bool {
+        self.shows(i128::from(i64::MAX)).is_ok()
     }
 
     /// The point that a clock set like this shows when a tick begins (TIME-22).
@@ -378,11 +386,29 @@ fn any_time_written(text: &str) -> Option<i64> {
     }
 }
 
-/// The point that a text from outside names in this time zone (TIME-40, TIME-41), and the zone that stands
-/// in it, where one does; none for any other text.
-pub(crate) fn moment_written(text: &str, zone: Zone) -> Option<(i64, Option<Zone>)> {
+/// What a text or a number from outside tells of a point of the wall clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Told {
+    /// The point, and the zone that stands in the text, where one does.
+    Point(i64, Option<Zone>),
+    /// The day and the time of day that the clock of the computer shows at it.
+    Shown(i64, i64),
+}
+
+impl Told {
+    /// The point, on a computer in this time zone; none where no `WallTime` reaches so far.
+    pub(crate) fn point(self, zone: Zone) -> Option<i64> {
+        match self {
+            Told::Point(micros, _) => Some(micros),
+            Told::Shown(day, time) => zone.moment(day, time),
+        }
+    }
+}
+
+/// What a text from outside tells of a point (TIME-40, TIME-41); none for any other text.
+pub(crate) fn told(text: &str) -> Option<Told> {
     if leaf::kind(text) == Kind::Number {
-        return Some((moment_of_a_number(text)?, None));
+        return Some(Told::Point(moment_of_a_number(text)?, None));
     }
     if !text.is_ascii() {
         return None;
@@ -400,7 +426,7 @@ pub(crate) fn moment_written(text: &str, zone: Zone) -> Option<(i64, Option<Zone
             _ => (rest, None),
         },
     };
-    let (day, mut time) = match rest.split_once('.') {
+    let (day, time) = match rest.split_once('.') {
         None => (any_day_written(day)?, any_time_written(rest)?),
         Some((clock, fraction)) => {
             let is_one = !fraction.is_empty() && fraction.bytes().all(|b| b.is_ascii_digit());
@@ -414,14 +440,16 @@ pub(crate) fn moment_written(text: &str, zone: Zone) -> Option<(i64, Option<Zone
         }
     };
     // A fraction can round up to the next second, and that to the next day.
-    let day = day + time / DAY;
-    time %= DAY;
-    Some((own.unwrap_or(zone).moment(day, time)?, own))
+    let (day, time) = (day + time / DAY, time % DAY);
+    Some(match own {
+        Some(zone) => Told::Point(zone.moment(day, time)?, own),
+        None => Told::Shown(day, time),
+    })
 }
 
 /// The point that a number means which counts from 1970-01-01, 0:00 UTC, by its size in seconds,
 /// milliseconds, microseconds or nanoseconds (TIME-40); none where no `WallTime` reaches so far.
-fn moment_of_a_number(text: &str) -> Option<i64> {
+pub(crate) fn moment_of_a_number(text: &str) -> Option<i64> {
     let (is_negative, text) = match text.strip_prefix('-') {
         Some(text) => (true, text),
         None => (false, text),
@@ -463,7 +491,7 @@ pub(crate) fn parsed(of: Civil, text: &str, zone: Zone) -> Option<i64> {
     match of {
         Civil::Date => any_day_written(text),
         Civil::TimeOfDay => any_time_written(text),
-        Civil::WallTime => moment_written(text, zone).map(|(micros, _)| micros),
+        Civil::WallTime => told(text)?.point(zone),
     }
 }
 
@@ -506,6 +534,22 @@ pub(crate) fn shown(of: Civil, value: i64) -> String {
             format!("{}T{}Z", text_of_a_day(day), time(of_day))
         }
     }
+}
+
+/// How a program names a point on a computer in this time zone: the day and the time that the clock shows there,
+/// and the fraction of the second behind them, which a `Float` holds to well below a microsecond (TIME-31,
+/// TIME-33). None where the day is none that a leaf writes (TIME-28).
+pub(crate) fn call(micros: i64, zone: Zone) -> Option<String> {
+    let (day, time) = zone.local(micros);
+    let written = text_of_a_day(day);
+    if day_written(&written) != Some(day) {
+        return None;
+    }
+    let point = format!("(wall-time {written} {})", text_of_a_time(time));
+    Some(match time % MICROS {
+        0 => point,
+        behind => format!("(+ {point} (seconds 0.{behind:06}))"),
+    })
 }
 
 /// A language in which `format-time` writes the names of days and months (TIME-47).
@@ -637,22 +681,28 @@ impl Part {
     }
 }
 
-/// Whether a character is a letter; beyond ASCII the engine knows it only of what is written in Latin and of one
-/// with a partner, as `л` has `Л`, and of what is surely none.
+/// Whether a character is a letter (TIME-46). The standard library knows which ones Unicode counts as alphabetic:
+/// beside the letters some numbers and signs, and marks that belong to a letter before them. The engine tells the
+/// marks of most scripts from letters, but not those of India and its neighbours.
 fn is_a_letter(c: char) -> Result<bool, &'static str> {
     if c.is_ascii() || !c.is_alphabetic() {
         return Ok(c.is_ascii_alphabetic());
     }
-    // Up to there everything that Unicode counts as alphabetic is a letter; behind it so are signs and marks.
-    let is_latin = c <= '\u{02AF}';
-    let has_a_partner = matches!(
-        leaf::initial(c.encode_utf8(&mut [0; 4])),
-        Initial::Capital | Initial::Small
+    let has_other_marks = matches!(
+        c,
+        '\u{0900}'..='\u{109F}'
+            | '\u{1780}'..='\u{17FF}'
+            | '\u{1900}'..='\u{1CFF}'
+            | '\u{A800}'..='\u{ABFF}'
+            | '\u{11000}'..='\u{11FFF}'
+            | '\u{16F00}'..='\u{16F9F}'
     );
-    match is_latin || has_a_partner && unicode::is_known(c) {
-        true => Ok(true),
-        false => Err(UNICODE),
+    if has_other_marks || !unicode::is_known(c) {
+        return Err(UNICODE);
     }
+    // The letters in circles and squares.
+    let is_a_sign = matches!(c, 'Ⓐ'..='ⓩ' | '\u{1F130}'..='\u{1F189}');
+    Ok(!c.is_numeric() && !is_a_sign && !unicode::is_a_mark(c))
 }
 
 /// The parts of a pattern, read from the left: of a letter as many as stand in a row, and what stands between
@@ -757,12 +807,12 @@ mod tests {
         for zone in [0, 3600, -5 * 3600, 5 * 3600 + 1800].map(|ahead| Zone { ahead }) {
             for micros in (-3..40).map(|k| k * 41_000_000 * MICROS) {
                 let text = text(Civil::WallTime, micros, zone);
-                assert_eq!(moment_written(&text, zone), Some((micros, None)), "{text}");
                 let (day, time) = zone.local(micros);
+                assert_eq!(told(&text), Some(Told::Shown(day, time)), "{text}");
                 assert_eq!(zone.moment(day, time), Some(micros));
                 let shown = shown(Civil::WallTime, micros);
                 let own = Some(Zone::UTC);
-                assert_eq!(moment_written(&shown, zone), Some((micros, own)), "{shown}");
+                assert_eq!(told(&shown), Some(Told::Point(micros, own)), "{shown}");
             }
         }
     }
@@ -843,5 +893,13 @@ mod tests {
         assert_eq!(read("ää"), [Part::Unknown]);
         assert_eq!(read("'ä'"), [written("ä")]);
         assert_eq!(read("–"), [written("–")]);
+        // Letters without a partner, and what Unicode counts as alphabetic and is none.
+        for letter in ["年", "ש", "ع", "ア", "ﾞ", "한"] {
+            assert_eq!(read(letter), [Part::Unknown], "{letter}");
+        }
+        for sign in ["Ⓐ", "🅐", "Ⅳ", "\u{0345}"] {
+            assert_eq!(read(sign), [written(sign)], "{sign}");
+        }
+        assert_eq!(pattern("क"), Err(UNICODE));
     }
 }

@@ -207,7 +207,8 @@ pub fn play(
             return Judged::PassesBy;
         };
         let device = &scoped.outside.sources.devices[number];
-        let heard = message::heard(version, device, message);
+        let zone = show.clock().map(|clock| clock.zone);
+        let heard = message::heard(version, device, message, zone);
         if heard.is_empty() {
             return Judged::PassesBy;
         }

@@ -351,6 +351,135 @@ fn a_text_comes_in_one_form() {
     assert!(same(&of("Ha\u{308}nsel").ticks, &of("H\u{e4}nsel").ticks));
 }
 
+/// A program with an entry of each type of a day or a time (DEVICE-08).
+const TIMES: &str = r#"(defrecord Termin (tag Date) (von TimeOfDay) (seit WallTime) (pausen (List TimeOfDay)))
+(OscIn s :port 9000 :out [
+  (tag Date :init 2026-01-01) (um TimeOfDay :init 18:00) (tage (List Date) :init [2026-01-01])
+  (punkte (List WallTime) :init (list WallTime)) (wann (Events WallTime)) (termin (Events Termin))
+  (heute (Events Weekday))])
+(send (port s tag) -> tag) (send (port s um) -> um) (send (port s tage) -> tage)
+(send (port s punkte) -> punkte) (send (port s termin) -> termin) (send (port s heute) -> heute)
+(port s wann)"#;
+
+/// The computer is an hour ahead of UTC.
+const CLOCK: &str = "wall-clock 2026-12-24T18:29:50+01:00";
+
+/// TIME-40, TIME-41, DEVICE-96: days and times come in as text, a point of the wall clock also as a number, and the
+/// recording says the same of them.
+#[test]
+fn days_and_times_come_in() {
+    use Argument::{Double, Other, Single, Truth, Whole};
+    let point = 1_797_965_241;
+    let points = [
+        Whole(point),
+        Whole(point * 1000),
+        Double(point as f64),
+        text("1797965241"),
+        text("2026-12-22T18:47:21Z"),
+        text("22.12.2026 19:47:21"),
+        text("2026-12-23 00:17:21+05:30"),
+    ];
+    // Each group says one and the same.
+    let groups = [
+        ("/wann", points.to_vec()),
+        ("/punkte", points.to_vec()),
+        (
+            "/tag",
+            vec![text("2026-02-01"), text("1.2.2026"), text("01.02.2026")],
+        ),
+        ("/tage", vec![text("2026-02-01"), text("1.2.2026")]),
+        (
+            "/um",
+            vec![text("08:30"), text("8:30:00"), text("08:30:00")],
+        ),
+    ];
+    let silent = played(TIMES, 4, Vec::new());
+    let clock = (0, Incoming::Line(CLOCK.into()));
+    let with = |address: &str, arguments: &[Argument]| {
+        let host = played(
+            TIMES,
+            4,
+            vec![clock.clone(), (1, message(address, arguments))],
+        );
+        assert!(
+            same(&host.ticks, &rehearsed(TIMES, &host)),
+            "{address} {arguments:?}"
+        );
+        host
+    };
+    for (address, arguments) in &groups {
+        let first = with(address, &arguments[..1]);
+        assert!(!same(&first.ticks, &silent.ticks), "{address}");
+        for argument in &arguments[1..] {
+            let other = with(address, std::slice::from_ref(argument));
+            assert!(same(&first.ticks, &other.ticks), "{address} {argument:?}");
+        }
+        let nothing = [
+            Single(1.0),
+            Truth(true),
+            Other,
+            Double(f64::NAN),
+            Double(1e300),
+        ];
+        let texts = ["", "gestern", "2026-02-30", "24:00", "2026-02-30 08:30"].map(text);
+        for argument in nothing.into_iter().chain(texts) {
+            let host = with(address, std::slice::from_ref(&argument));
+            assert_eq!(host.missed, [*address], "{argument:?}");
+            assert!(same(&host.ticks, &silent.ticks), "{address} {argument:?}");
+        }
+    }
+    // To a microsecond, at both ends of what a leaf can write, and none at all.
+    for argument in [
+        Double(point as f64 + 0.123_456),
+        text("2026-12-22T18:47:21.000001Z"),
+        text("2026-12-22T18:47:21.999999Z"),
+        text("1965-03-02 04:05:06.5"),
+        text("0001-01-01 01:00"),
+        text("9999-12-31 23:59:59.999999"),
+    ] {
+        assert!(with("/wann", &[argument]).refused.is_empty());
+    }
+    let termin = [
+        text("1.2.2026"),
+        text("8:30"),
+        Whole(point),
+        text("9:00"),
+        text("9:30"),
+    ];
+    for (address, arguments) in [
+        ("/tage", &termin[..0]),
+        ("/punkte", &[]),
+        ("/termin", &termin),
+        ("/termin", &termin[..3]),
+        ("/heute/Friday", &[]),
+    ] {
+        let host = with(address, arguments);
+        assert_eq!(host.taken.lines().count(), 2, "{address}");
+        // A list without points is what that entry begins with.
+        let is_the_start = address == "/punkte";
+        assert_eq!(same(&host.ticks, &silent.ticks), is_the_start, "{address}");
+    }
+}
+
+/// TIME-33: only with the time zone of the computer does a program name a point of the wall clock. Where no line has
+/// said it, the program goes on without the message.
+#[test]
+fn a_point_needs_the_zone_of_the_computer() {
+    let silent = played(TIMES, 4, Vec::new());
+    let point = |of: &str| (1, message("/wann", &[text(of)]));
+    for of in ["2026-12-22T18:47:21Z", "2026-12-22 18:47", "1797965241"] {
+        let host = played(TIMES, 4, vec![point(of)]);
+        assert_eq!((host.refused.len(), host.missed.len()), (1, 0), "{of}");
+        assert!(same(&host.ticks, &silent.ticks));
+    }
+    let clock = Incoming::Line(CLOCK.into());
+    let far = [(0, clock.clone()), point("9223372036854775807000")];
+    assert_eq!(played(TIMES, 4, far.to_vec()).refused.len(), 1);
+    let own = format!("(defop seconds [(x Float)] -> Float x)\n{TIMES}");
+    let host = played(&own, 4, vec![(0, clock), point("1797965241")]);
+    assert_eq!(host.refused.len(), 1);
+}
+
 /// A line writes some values with names of the library: where the program means something else by one of them, the
 /// value is not taken, and any other is.
 #[test]

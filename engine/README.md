@@ -373,13 +373,18 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   same, and a type of the program called `Camera` or `StrokePoint` beside the one of the library, which the
   model takes for the same. So it is where a field, a case or a pattern is called `draw` or `draw-strokes`,
   which the model takes for a target, and where a `changed?` or a `debounce` goes over a `draw` that gives a
-  record of rasters, as the model does not see them there (NR-121).
+  record of rasters, as the model does not see them there (NR-121). And so it is at the two of #734: a
+  `format-time` with another option than `:lang` and a name in its arguments, and a line of a script in a module
+  that the program does not reach, where its value names something that only this module sees, or that it does not
+  see: the model takes what the program has by that name.
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives
 a verdict: `capital and small letters` (#454), at a name on the top level or of a case that begins beyond
 ASCII with a sign that is both or none of the two; `no line of a script`, where the model never comes to the
 script; `unicode`, where a newer Python than 3.11 runs the model, which needs no issue as long as
-`.github/workflows/engine.yml` judges with 3.11; and the limits of the engine, below.
+`.github/workflows/engine.yml` judges with 3.11, and at a letter of the scripts of India and its neighbours in the
+pattern of a `format-time`, where the engine does not tell letters from marks (TIME-46, #745); and the limits of
+the engine, below.
 
 ### What nobody knows yet
 
@@ -403,7 +408,7 @@ chapters of `docs/spec/`, or the number of an open question:
 | `gpu-state`, `structure`, `shapes`, `NR-203`, `NR-207` | `69-swap` |
 | `small-instances`, `gpu-work`, `rates` | `71-incremental` |
 | `wall-clock` | `74-time` |
-| `unicode` | `10-reading`, `82-text` |
+| `unicode` | `10-reading`, `74-time`, `82-text` |
 | `event-ids`, `call-sites`, `salt-reads` | `75-identity` |
 | `NR-150`, `NR-151`, `NR-152`, `NR-195` | `77-draw` |
 | `NR-121`, `NR-125` | `83-state-operators` |
@@ -503,6 +508,8 @@ src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
 src/exact.rs          `exp`, rounded from as many digits as it takes, and in exact/ the whole numbers for that
 src/stateful.rs       the operators with state of the library and what each takes
 src/island.rs         the clocks of the islands
+src/civil.rs          days, times of day and the points of the wall clock: how they are counted, what a
+                      text says of them, and the patterns of format-time
 src/session/          the run of all islands beside each other, its restarts and its swaps, also one that plays
 src/stored.rs         what a program declares as Stored, and what each holds in a run
 src/port.rs           the outputs, their messages and what a tick reads of them
@@ -754,6 +761,11 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
   so once for each address, up to 100 of them in each version. It says so, too, where the entry has a type that
   the engine lacks, such as `TouchPoint` (#598), and where no line can write the value: it needs `vec2` or
   another name of the library that the program has given a meaning of its own, or lies more than 64 values deep.
+- An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
+  32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
+  at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`. The engine
+  has to know the time zone for that: until a line `wall-clock` says it (#733), a message with a `WallTime` is lost,
+  and the command says why.
 - No sender brings a show to its end: of what a slow island has still to read, half of the room is for what
   comes from outside, and a message that does not fit in there is lost like one that no entry takes.
 - `DmxOut` sends its universe as sACN (ANSI E1.31), at most 44 times a second while something moves and once a

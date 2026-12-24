@@ -19,6 +19,7 @@ use crate::port::{Entry, Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
 use crate::scope::{Scoped, declared_name};
 use crate::session::Version;
+use crate::time::LONG;
 use crate::{Input, Recording, Value, compute};
 
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
@@ -542,6 +543,7 @@ impl Show {
     ) -> Result<(), &'static str> {
         let control = match of.moves {
             Moves::Fader(control) => control,
+            Moves::Clock(setting) if !setting.lasts() => return Err(LONG),
             Moves::Device(_, Says::Gone | Says::Back) | Moves::Clock(_) => {
                 return self.place(of, scoped, checked);
             }

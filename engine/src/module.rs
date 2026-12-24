@@ -576,6 +576,9 @@ pub(crate) fn read(
         (module, view.sight(module, &program, many))
     });
     if let Some((module, sight)) = &reader {
+        if means_what_is_not_reached(&view, (module, sight), (&block, &program), behind) {
+            return Err(part::FAULT);
+        }
         let within = Within {
             view: &view,
             module,
@@ -611,6 +614,47 @@ pub(crate) fn read(
     out.modules.findings = findings;
     out.modules.unstated = out.modules.unstated.or(unstated);
     Ok(out)
+}
+
+/// Whether a value of a script names something that the program has not, as the module that reads it is one that
+/// the program does not reach: a definition of its own, one of a module that only it uses, or one that it does not
+/// see. The model looks among those of the program there and takes another of that name (MOD-01, `72-sources`; #734).
+/// A name that the value gives to something itself, as in a `let`, counts like any other.
+fn means_what_is_not_reached(
+    view: &View<'_, '_>,
+    (module, sight): (&Module<'_>, &Sight<'_>),
+    (block, program): (&[Module<'_>], &[&Module<'_>]),
+    value: &[usize],
+) -> bool {
+    let is_reached = |number: usize| program.iter().any(|m| m.index == number);
+    if is_reached(module.index) {
+        return false;
+    }
+    let all: Vec<&Module<'_>> = block.iter().collect();
+    let sight_of_all = view.sight(module, &all, true);
+    let within = Within {
+        view,
+        module,
+        sight: &sight_of_all,
+        program: &all,
+        many: true,
+    };
+    let mut said = Words::default();
+    for &form in value {
+        within.write(form, &HashSet::new(), &mut said);
+    }
+    // The name of a definition ends with the number of its module.
+    let number_in = |word: &String| {
+        let (_, behind) = word.split_once('{')?;
+        behind.split_once('}')?.0.parse().ok()
+    };
+    let mut numbers = said.written.values().filter_map(number_in);
+    let is_prefixed_at = |node: usize| view.tree.leaf(node).is_some_and(is_prefixed);
+    let has_a_prefix = |form: usize| (form..view.tree.end(form)).any(is_prefixed_at);
+    numbers.any(|number| !is_reached(number))
+        || sight.unsure && !said.unseen.is_empty()
+        || sight_of_all.unsure
+            && (!said.written.is_empty() || value.iter().any(|&form| has_a_prefix(form)))
 }
 
 /// What the words mean in the calls that the chains write out. By DEFOP-31 a chain says the same, but the model
@@ -1543,11 +1587,8 @@ impl<'a> Within<'_, '_, 'a> {
     /// The word in the program, and why the module does not see what it means.
     fn meaning(&self, word: &'a str) -> (Cow<'a, str>, Option<Why>) {
         let sight = self.sight;
-        // MOD-46 reports the `use` of a module that is not there, but not in one that the program does not reach and
-        // that reads the value of a script.
-        let mut program = self.program.iter();
-        let is_reached = program.any(|u| u.index == self.module.index);
-        let hidden = (!sight.unsure || !is_reached).then_some(Why::Hidden);
+        // MOD-46 reports the `use` of a module that is not there.
+        let hidden = (!sight.unsure).then_some(Why::Hidden);
         if let Some(own) = sight.own.get(word) {
             return (own.clone().into(), None);
         }
@@ -1560,7 +1601,7 @@ impl<'a> Within<'_, '_, 'a> {
                 return of_the_library(word, name, library);
             }
             let module = match sight.prefixed.get(prefix) {
-                Some(None) => return (word.into(), (!is_reached).then_some(Why::Hidden)),
+                Some(None) => return (word.into(), None),
                 Some(&Some(module)) => self.program.iter().find(|u| u.index == module),
                 None => None,
             };

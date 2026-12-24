@@ -205,6 +205,7 @@ const LIVE: &[Played] = &[
             (4, "wall-clock"),
             (5, "wall-clock 2026-02-30T18:30:00Z"),
             (6, "wall-clock now"),
+            (6, "wall-clock 9223372036854775807000"),
             (7, "wall-clock 1797965241"),
         ],
     ),

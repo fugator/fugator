@@ -831,6 +831,7 @@ impl Scoped {
             Declared::Raster(raster, of) => format!("({} {})", raster.name(), self.written(of)),
             Declared::Geometry(kind, of) => format!("({} {})", kind.name(), self.written(of)),
             Declared::Vector(of) => of.name().to_string(),
+            Declared::Civil(of) => of.name().to_string(),
             Declared::Function(parts) => {
                 let params: Vec<String> = parts.0.iter().map(|of| self.written(of)).collect();
                 format!("(Fn [{}] {})", params.join(" "), self.written(&parts.1))
