@@ -785,7 +785,8 @@ impl Scoped {
                 | Declared::Float
                 | Declared::String
                 | Declared::ShowTime
-                | Declared::Duration,
+                | Declared::Duration
+                | Declared::Civil(_),
             ) => true,
             (Common::Lerp, Declared::Float) => true,
             (Common::Lerp, Declared::Vector(of)) => ["Vec2", "Vec3", "Color"].contains(&of.name()),

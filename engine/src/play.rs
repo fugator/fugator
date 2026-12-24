@@ -161,7 +161,7 @@ pub fn play(
                 return Err(Outcome::Error { findings });
             }
         };
-        let program = modules.keep(module::read(text, &read, 0).map_err(nothing)?);
+        let program = modules.keep(module::read(text, &read, None).map_err(nothing)?);
         let version = crate::version(text, &read, program, size, Some(&mut names));
         let version = version.map_err(|of| crate::stop(of, Vec::new()))?;
         let mut findings = version.checked.findings.clone();
@@ -176,12 +176,17 @@ pub fn play(
         Err(outcome) => return outcome,
     };
     let judged = |version: &Version<'_>, show: &mut Show, k: u64, line: &str| {
-        let line = Input::Script(script_line(k, line).ok_or(NO_LINE)?);
+        let line = Input::Script {
+            line: script_line(k, line).ok_or(NO_LINE)?,
+            module: block::last_module(version.text),
+        };
         let line = Recording { inputs: vec![line] };
         let script =
             Script::of(&version.tree, &version.scoped, &line).map_err(|halt| halt.reason)?;
-        let value = |value: &str| crate::value_beside(version, size, value);
-        let happens = script.happens(value).map_err(|halt| halt.reason)?;
+        let happens = script.happens(show.clock(), |value, clock| {
+            crate::value_beside(version, size, value, clock)
+        });
+        let happens = happens.map_err(|halt| halt.reason)?;
         let mut happens = happens.into_iter();
         happens.try_for_each(|of| show.take(of, &version.scoped, &version.checked))
     };
@@ -196,13 +201,13 @@ pub fn play(
             Incoming::Back(name) => return one(format!("{name} :back")),
             Incoming::Message(name, message) => (name, message),
         };
-        let (tree, scoped) = (&version.tree, &version.scoped);
+        let scoped = &version.scoped;
         let mut devices = scoped.outside.sources.devices.iter();
         let Some(number) = devices.position(|of| of.name == *name) else {
             return Judged::PassesBy;
         };
         let device = &scoped.outside.sources.devices[number];
-        let heard = message::heard(tree, scoped, device, message);
+        let heard = message::heard(version, device, message);
         if heard.is_empty() {
             return Judged::PassesBy;
         }

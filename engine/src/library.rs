@@ -8,6 +8,7 @@
 use std::rc::Rc;
 
 use crate::Value;
+use crate::civil::WEEKDAYS;
 use crate::column::{Names, Of};
 
 /// The type of a vector: `Vec2`, `Vec3`, `IVec2` or `IVec3` (LIB-30); or `Color`, which computes like a
@@ -526,6 +527,15 @@ impl Generic {
             self,
             Generic::RemoveWhere | Generic::UpdateWhere | Generic::Find | Generic::FindLast
         )
+    }
+}
+
+/// The names that the days of the week are held with (TIME-26).
+pub(crate) fn names_of_a_weekday() -> Names {
+    Names {
+        name: "Weekday".to_string(),
+        parts: WEEKDAYS.map(String::from).to_vec(),
+        of: Of::Named,
     }
 }
 

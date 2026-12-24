@@ -1,7 +1,7 @@
 //! The values and the effects as text, as the vault shows them (`spec.py`): the comparison with the
 //! model holds this text against the model's.
 
-use crate::{Effect, Value};
+use crate::{Effect, Value, civil};
 
 /// How a value is written.
 #[derive(Clone, Copy)]
@@ -123,6 +123,7 @@ fn shown(value: &Value, way: Way) -> String {
         Value::Unit => "()".to_string(),
         Value::ShowTime(units) => format!("(ShowTime {units})"),
         Value::Duration(units) => format!("(Duration {units})"),
+        Value::Civil(of, count) => civil::shown(*of, *count),
         // It shows nothing of what it comes from.
         Value::Id(_) => "Id".to_string(),
         // Events as the model shows them: its values between bars.

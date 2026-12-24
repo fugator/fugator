@@ -11,11 +11,11 @@
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
 //! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls, triggers
 //! and the devices `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names
-//! of time, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over lists from `first` to
-//! `find-last`, the operators with state, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`,
-//! `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the
-//! operators and `defop`s that get one, vectors, own signs, the functions over text, `format` among them, and of
-//! drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
+//! of time, with days and times of day, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over
+//! lists from `first` to `find-last`, the operators with state, the functions of `78-math`, and of rasters `rel`,
+//! `vox`, `pixels`, `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one,
+//! and the operators and `defop`s that get one, vectors, own signs, the functions over text, `format` among them,
+//! and of drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -30,13 +30,8 @@ pub(crate) const HOLES: &str = "holes";
 pub(crate) const DEVICES: &str = "device";
 /// A source from a file, or a file that a program writes (`87-files`).
 pub(crate) const FILES: &str = "file";
-/// A time of day, a day or the wall clock (`74-time`, from TIME-21 on).
-pub(crate) const CALENDAR: &str = "time of day";
 /// A name that a vector of two gives to a part of a pair (DATA-04).
 pub(crate) const TAKEN_APART: &str = "names in a vector";
-/// The value of a line of a script that names something, where one stands in the text of a module that is
-/// not the root (`72-sources`).
-pub(crate) const SCRIPTS: &str = "script of a module";
 /// What the library brings and the engine lacks: a function of it, or what an operator does at
 /// values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
@@ -63,8 +58,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "osc" | "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
         "texture" | "audio" | "duration" | "ended?" | "silence" | "file" | "WriteText"
         | "WriteImage" => FILES,
-        "wall-clock" | "Monday" | "Tuesday" | "Wednesday" | "Thursday" | "Friday" | "Saturday"
-        | "Sunday" => CALENDAR,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
@@ -78,8 +71,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "get" | "entries" | "keys" | "values" | "put" | "remove" | "from-entries"
         | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at" | "contains?"
         | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" => LIBRARY,
-        "wall-time" | "format-time" | "parse-time" | "parse-date" | "parse-wall-time"
-        | "days-between" | "time-between?" => CALENDAR,
         _ => UNKNOWN,
     }
 }

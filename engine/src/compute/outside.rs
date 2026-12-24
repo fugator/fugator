@@ -593,6 +593,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Declared::ShowTime => Data::ShowTime(vec![0]),
             // The CPU computes with it; there is no `cycle` over a length of 0.
             Declared::Duration => Data::Duration(vec![1]),
+            Declared::Civil(of) => Data::Civil(*of, vec![0]),
             Declared::Id => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
                 let word = self.keywords().next().map(|(_, word)| word.into());

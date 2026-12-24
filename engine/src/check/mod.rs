@@ -39,6 +39,7 @@
 //! The walk goes through a program without calling itself: each expression is a step that is entered,
 //! and left once everything in it has its type ([`Step`]).
 
+mod civil;
 mod collections;
 mod draw;
 mod each;
@@ -72,6 +73,7 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
 use crate::Finding;
+use crate::civil::ZoneReads;
 use crate::draw::FieldDrawn;
 use crate::leaf::{self, Kind};
 use crate::library::Vector;
@@ -123,6 +125,8 @@ pub(crate) struct Checked {
     pub(crate) held_on_the_gpu: HashMap<usize, Option<Declared>>,
     /// There, too, what the type variables of an operator stand for in each call of it.
     pub(crate) variables: HashMap<usize, Written>,
+    /// The nodes that read the time zone of the computer, as only their types say.
+    pub(crate) zone_reads: ZoneReads,
     /// The steps of its sequences behind which nothing comes (STEP-20).
     pub(crate) never_ending: HashSet<usize>,
     /// The types of the values as far as the rules say them, where the engine knows more.
@@ -345,6 +349,8 @@ struct Checker<'t, 'a> {
     places: Places<'t, 'a>,
     /// The names whose uses have still to meet, in the end of a round.
     unmet: Unmet,
+    /// The nodes that read the time zone of the computer, as their types say (TIME-23, TIME-43, TIME-44).
+    zone_reads: ZoneReads,
     /// The names of which a GPU body left open what one of their uses is, when they met it (GPU-79).
     left_open: BTreeSet<usize>,
     /// Whether a chain hands a name to a form that nobody knows, and nothing fixes the type of that name. The model
@@ -438,6 +444,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             holes_there: HashSet::new(),
             places: Places::default(),
             unmet: Unmet::default(),
+            zone_reads: ZoneReads::new(),
             left_open: BTreeSet::new(),
             hands_on_open: false,
             unstated: scoped.unstated,
@@ -714,6 +721,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Role::Apply(_)
             | Role::Vector { .. }
             | Role::Timed(_)
+            | Role::Dated(_)
             | Role::Make(_)
             | Role::Text(_)
             | Role::Format(_)
@@ -726,6 +734,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 args
             }
             Role::Generic { args, .. }
+            | Role::FormatTime { args, .. }
             | Role::Miscalled { args, .. }
             | Role::Apart(args)
             | Role::Hole { args, .. } => args.clone(),
@@ -911,6 +920,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Moment(moment) => self.moment(id, *moment),
             Role::Constant(_) => self.fields(id, FLOAT),
             Role::Timed(timed) => self.timed(id, *timed),
+            Role::Dated(dated) => self.dated(id, *dated),
+            Role::FormatTime { args, .. } => self.format_time(id, args),
             Role::Make(maker) => self.make(id, *maker),
             Role::Text(of) => self.text(id, *of),
             Role::Format(parts) => self.format(id, parts),
@@ -960,6 +971,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             Kind::Bool => BOOL,
             Kind::String => STRING,
             Kind::Keyword => KEYWORD,
+            Kind::TimeOfDay => types::TIME_OF_DAY,
+            Kind::Date => types::DATE,
             _ => ANY,
         }
     }
@@ -994,6 +1007,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Declared::Unit => UNIT,
             Declared::ShowTime => types::SHOW_TIME,
             Declared::Duration => types::DURATION,
+            Declared::Civil(of) => types::civil(*of),
             Declared::Id => types::ID,
             Declared::Untyped => ANY,
             Declared::Named(of) => self.types.atom(Name::Defined(*of)),

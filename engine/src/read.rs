@@ -313,6 +313,14 @@ impl<'a> Tree<'a> {
             .filter(|text| leaf::kind(text) == Kind::Name)
     }
 
+    /// The fields that a field path names behind its first name (LET-07); empty where the node is none.
+    pub(crate) fn fields(&self, node: usize) -> &'a str {
+        let path = self.leaf(node);
+        let path = path.filter(|text| leaf::kind(text) == Kind::FieldPath);
+        path.and_then(|text| text.split_once('.'))
+            .map_or("", |(_, fields)| fields)
+    }
+
     /// The call that has this node as its head.
     pub(crate) fn headed_by(&self, node: usize) -> Option<usize> {
         let form = self.parent(node)?;

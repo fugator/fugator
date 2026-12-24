@@ -6,6 +6,7 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use crate::Value;
+use crate::civil::Civil;
 use crate::library::Vector;
 use crate::scope::Declared;
 
@@ -215,6 +216,13 @@ pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
         Value::Duration(units) => {
             for k in 0..2 {
                 word((units >> (32 * k)) as u32);
+            }
+        }
+        // TIME-48.
+        Value::Civil(Civil::Date, days) => word(*days as u32),
+        Value::Civil(Civil::WallTime | Civil::TimeOfDay, micros) => {
+            for k in 0..2 {
+                word((micros >> (32 * k)) as u32);
             }
         }
         // A vector is its components, one after the other.

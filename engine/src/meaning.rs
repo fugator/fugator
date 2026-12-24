@@ -688,7 +688,7 @@ mod tests {
     fn compared(text: &str) -> usize {
         let Ok(tree) = read::read(text) else { return 0 };
         let meanings = Meanings::of(&tree);
-        let Ok(program) = module::read(text, &tree, 0) else {
+        let Ok(program) = module::read(text, &tree, None) else {
             return 0;
         };
         let scoped = scope::resolve(&program.tree(&tree), &program.modules, Size::Unknown);

@@ -153,6 +153,11 @@ pub(super) enum Later<'a> {
         of: Type,
         node: usize,
     },
+    /// The value is what this `format-time` writes (TIME-46).
+    Pattern {
+        of: Type,
+        node: usize,
+    },
     /// The value is a part of the `Id` that this call makes.
     PartOfAnId {
         of: Type,
@@ -328,6 +333,7 @@ impl Later<'_> {
                 | Later::FixedSizeOfTheHeld { .. }
                 | Later::Mixed { .. }
                 | Later::Shown { .. }
+                | Later::Pattern { .. }
                 | Later::PartOfAnId { .. }
                 | Later::ReadBack { .. }
                 | Later::ByRaster { .. }
@@ -378,6 +384,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::FixedSizeOfTheHeld { of }
             | Later::Mixed { of, .. }
             | Later::Shown { of, .. }
+            | Later::Pattern { of, .. }
             | Later::PartOfAnId { of, .. }
             | Later::ReadBack { got: of, .. }
             | Later::ByRaster { got: of, .. }
@@ -617,6 +624,7 @@ impl<'a> Checker<'_, 'a> {
             Later::Mixed { of, node, call } => self.mixes(of, node, call),
             Later::Presented { of, node } => self.is_shown(of, node),
             Later::Shown { of, node } => self.has_a_text(of, node),
+            Later::Pattern { of, node } => self.fits_its_pattern(of, node),
             Later::PartOfAnId { of, call } => self.part_of_an_id(of, call),
             Later::ReadBack {
                 got,

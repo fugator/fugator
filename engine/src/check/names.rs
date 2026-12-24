@@ -102,6 +102,7 @@ impl<'a> Checker<'_, 'a> {
             },
             Some(Name::Defined(of)) => self.field_of_a_record(of, field),
             Some(Name::Place(over)) => self.field_of_a_place(over, field),
+            Some(Name::Civil(of)) => self.field_of_a_civil(of, field, node),
             Some(Name::Camera) => self.field_of_a_camera(field),
             Some(Name::StrokePoint) => self.field_of_a_stroke_point(field),
             Some(Name::Layers(_)) => {

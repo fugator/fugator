@@ -10,10 +10,11 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::carried;
 use crate::check::{Checked, NON_FINITE};
+use crate::civil::Setting;
 use crate::device::{Declaration, Kind};
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
-use crate::part::{self, FAULT};
+use crate::part::FAULT;
 use crate::port::{Entry, Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
 use crate::scope::{Scoped, declared_name};
@@ -87,6 +88,8 @@ enum Moves {
     Fire(usize),
     /// This one of [`Sources::devices`] delivers something, goes or comes back.
     Device(usize, Says),
+    /// The wall clock is set (`74-time`).
+    Clock(Setting),
     /// The show sends to an input with `:from`.
     Elsewhere,
 }
@@ -112,7 +115,15 @@ struct Line<'r> {
     k: u64,
     moves: Moves,
     /// What is written as its value; a trigger has none.
-    value: Option<&'r str>,
+    value: Option<Written<'r>>,
+}
+
+/// The value of a line, as it is written.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Written<'r> {
+    pub(crate) text: &'r str,
+    /// The number of the module that reads it ([`Input::Script`]).
+    pub(crate) module: usize,
 }
 
 impl<'r> Script<'r> {
@@ -124,17 +135,14 @@ impl<'r> Script<'r> {
     ) -> Result<Self, Halt> {
         let mut lines: Vec<Line<'r>> = Vec::new();
         for input in recording.inputs() {
-            let Input::Script(line) = input else {
+            let Input::Script { line, module } = input else {
                 continue;
             };
             let halt = |reason| Halt {
                 reason,
                 line: Some(lines.len()),
             };
-            let line = line_of(tree, scoped, line).ok_or_else(|| match sets_the_clock(line) {
-                true => halt(part::CALENDAR),
-                false => halt(NO_LINE),
-            })?;
+            let line = line_of(tree, scoped, line, *module).ok_or_else(|| halt(NO_LINE))?;
             if lines.last().is_some_and(|before| before.k > line.k) {
                 return Err(halt(NO_LINE));
             }
@@ -144,13 +152,18 @@ impl<'r> Script<'r> {
     }
 
     /// What the lines let happen, in their order, with the value of what each writes; or the first of them
-    /// whose value is none.
+    /// whose value is none. A value can rest on the time zone, which the last line before it says that sets the
+    /// clock, or this is how the clock stands before the first line.
     pub(crate) fn happens(
         &self,
-        mut value: impl FnMut(&str) -> Result<Value, &'static str>,
+        mut clock: Option<Setting>,
+        value: impl Fn(&Written<'_>, Option<Setting>) -> Result<Value, &'static str>,
     ) -> Result<Vec<Happens>, Halt> {
         let happens = self.lines.iter().enumerate().map(|(number, of)| {
-            let value = of.value.map_or(Ok(Value::Unit), &mut value);
+            if let Moves::Clock(setting) = of.moves {
+                clock = Some(setting);
+            }
+            let value = of.value.map_or(Ok(Value::Unit), |of| value(&of, clock));
             let line = Some(number);
             Ok(Happens {
                 line: number,
@@ -201,8 +214,8 @@ impl From<&'static str> for Halt {
     }
 }
 
-/// One line `;; @ k word…`: what it says about the program.
-fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str) -> Option<Line<'r>> {
+/// One line `;; @ k word…`: what it says about the program. The module of this number reads its value.
+fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -> Option<Line<'r>> {
     // `;;`, `@`, the tick, and the rest of the line.
     let (_, rest) = word_of(line);
     let (_, rest) = word_of(rest);
@@ -213,15 +226,28 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str) -> Option<Line<'
     let rest = rest.trim_matches(is_space);
     let (word, rest) = rest.split_once(' ').unwrap_or((rest, ""));
     let rest = rest.trim_matches(is_space);
+    // A tick beyond every run is one that never comes.
+    let k = tick.parse().unwrap_or(u64::MAX);
     // That it happened is all that such an event says.
     let is_without_a_value = |entry: &Entry| entry.events && tree.text(entry.of) == "Unit";
     let tops = tree.tops().iter();
-    let (top, kind) = tops
+    let declared = tops
         .filter_map(|&top| declared_name(tree, top).map(|(head, name)| (top, head, name)))
         .filter(|&(_, head, _)| {
             matches!(head, "defisland" | "Control" | "Trigger") || Kind::of(head).is_some()
         })
-        .find_map(|(top, head, name)| (name == word).then_some((top, head)))?;
+        .find_map(|(top, head, name)| (name == word).then_some((top, head)));
+    let Some((top, kind)) = declared else {
+        if word != "wall-clock" {
+            return None;
+        }
+        let setting = Setting::written(rest, Clock::SHOW.time(k))?;
+        return Some(Line {
+            k,
+            moves: Moves::Clock(setting),
+            value: None,
+        });
+    };
     let outside = &scoped.outside;
     let sources = &outside.sources;
     let (moves, value, rest) = match kind {
@@ -275,14 +301,8 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str) -> Option<Line<'
         None if rest.is_empty() => {}
         _ => return None,
     }
-    // A tick beyond every run is one that never comes.
-    let k = tick.parse().unwrap_or(u64::MAX);
+    let value = value.map(|text| Written { text, module });
     Some(Line { k, moves, value })
-}
-
-/// Whether a line, which names nothing of the program, sets the wall clock (`74-time`).
-fn sets_the_clock(line: &str) -> bool {
-    line.split(is_space).filter(|word| !word.is_empty()).nth(3) == Some("wall-clock")
 }
 
 /// The first word of a text, at white space, and what stands behind it.
@@ -298,6 +318,8 @@ pub(crate) struct Show {
     devices: Vec<Delivering>,
     /// What the script lets it send in the ticks to come, in the order of its lines, each with its tick.
     sends: VecDeque<(u64, Sends)>,
+    /// How the last line that sets the wall clock sets it.
+    clock: Option<Setting>,
     /// How much may still come in for its next tick.
     room: Load,
 }
@@ -308,6 +330,8 @@ enum Sends {
     To(usize, Value),
     /// This device is there from the beginning, or not (DEVICE-52).
     Begins(usize, bool),
+    /// The wall clock stands like this from now on.
+    Clock(Setting),
 }
 
 /// A device in a run, as what the script says of it needs it.
@@ -404,6 +428,7 @@ impl Show {
             faders,
             devices,
             sends: VecDeque::new(),
+            clock: None,
             room: Load::default(),
         })
     }
@@ -452,6 +477,10 @@ impl Show {
                     fits(output, &value, scoped, checked)?;
                 }
                 self.hears(k, (of, says), value, scoped)?;
+            }
+            Moves::Clock(setting) => {
+                self.clock = Some(setting);
+                self.sends.push_back((k, Sends::Clock(setting)));
             }
             Moves::Elsewhere => return Err(SHOW_ENGINE),
         }
@@ -513,7 +542,9 @@ impl Show {
     ) -> Result<(), &'static str> {
         let control = match of.moves {
             Moves::Fader(control) => control,
-            Moves::Device(_, Says::Gone | Says::Back) => return self.place(of, scoped, checked),
+            Moves::Device(_, Says::Gone | Says::Back) | Moves::Clock(_) => {
+                return self.place(of, scoped, checked);
+            }
             _ => {
                 // With what a device delivers goes a second message, that it did.
                 self.room.take_from(2, carried::size(&of.value) + 1)?;
@@ -539,6 +570,7 @@ impl Show {
         before: &Show,
         [from, to]: [&Version<'_>; 2],
     ) -> Result<(), &'static str> {
+        self.clock = before.clock;
         let (new, checked) = (&to.scoped, &to.checked);
         let old = &from.scoped.outside;
         for (of, last) in new.outside.stay(old).into_iter().enumerate() {
@@ -570,6 +602,11 @@ impl Show {
         Ok(())
     }
 
+    /// How the wall clock stands behind all lines so far.
+    pub(crate) fn clock(&self) -> Option<Setting> {
+        self.clock
+    }
+
     /// When its next tick begins.
     pub(crate) fn begins(&self) -> i128 {
         Clock::SHOW.begins(self.begun)
@@ -596,6 +633,7 @@ impl Show {
         }
         while let Some((of, sends)) = self.sends.pop_front_if(|send| send.0 <= k) {
             match sends {
+                Sends::Clock(setting) => post.clock = Some(setting),
                 _ if of < k => {}
                 Sends::To(output, value) => post.send(output, at, at, &value)?,
                 Sends::Begins(device, is_there) => post.begins_with(device, is_there),

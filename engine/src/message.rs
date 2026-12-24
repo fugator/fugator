@@ -7,8 +7,8 @@ use crate::device::{Declaration, Ports};
 use crate::leaf::string_of;
 use crate::osc::{Argument, Message};
 use crate::port::Entry;
-use crate::read::Tree;
 use crate::scope::{Declared, Defined, Parts, Scoped};
+use crate::session::Version;
 use crate::shown::shown_value;
 use crate::unicode::normal;
 
@@ -40,11 +40,11 @@ pub(crate) enum Heard<'d> {
 
 /// What the entries make of a message: each that it is for and that its arguments fit (DEVICE-03, DEVICE-12).
 pub(crate) fn heard<'d>(
-    tree: &Tree<'_>,
-    scoped: &Scoped,
+    version: &Version<'_>,
     device: &'d Declaration,
     message: &Message,
 ) -> Vec<Heard<'d>> {
+    let (tree, scoped) = (&version.tree, &version.scoped);
     let has_outputs = device.kind.ports == Ports::Outputs;
     let entries = device.entries.iter().flatten().filter(|_| has_outputs);
     let heard = entries.filter_map(|entry| {
@@ -83,6 +83,7 @@ pub(crate) fn heard<'d>(
             line.push(' ');
             let mut text = Text {
                 scoped,
+                hides: &version.modules.hides,
                 out: &mut line,
             };
             if let Err(reason) = text.write(&value, &entry.declared) {
@@ -223,6 +224,8 @@ impl Arguments<'_> {
 /// A value as a program writes it, on its way into a line.
 struct Text<'t> {
     scoped: &'t Scoped,
+    /// The names of [`WORDS`] that mean something of the program where the line is read.
+    hides: &'t [&'static str],
     out: &'t mut String,
 }
 
@@ -314,7 +317,7 @@ impl Text<'_> {
 
     /// Whether this name still means what the library calls by it.
     fn of_the_library(&self, name: &str) -> Result<(), &'static str> {
-        match self.scoped.hides.contains(&name) {
+        match self.hides.contains(&name) {
             true => Err(HIDDEN),
             false => Ok(()),
         }

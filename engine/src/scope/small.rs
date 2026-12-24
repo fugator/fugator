@@ -9,6 +9,7 @@ use super::collections::is_of_collections;
 use super::defop::Defop;
 use super::matching::{branches_of_a_match, fading_of};
 use super::{GpuBody, Hole, Role, Scoped, TOP_LEVEL_FORMS};
+use crate::civil;
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::library::Generic;
@@ -57,6 +58,7 @@ fn is_of_an_expression(head: &str) -> bool {
             | "now"
             | "tick-dt"
             | "tick-rate"
+            | "wall-clock"
     );
     module::is_given(head)
         && !is_none
@@ -358,7 +360,10 @@ impl<'x, 'a> Small<'x, 'a> {
                 return Err(INSTANCES);
             }
             // What these compute, no rule says yet.
-            _ if matches!(self.tree.head(id), Some("output" | "event-id")) => {
+            _ if self.tree.head(id).is_some_and(|head| {
+                matches!(head, "output" | "event-id") || civil::weekday(head).is_some()
+            }) =>
+            {
                 return Err(part::LIBRARY);
             }
             // Whether what nobody knows is small, nobody knows either, also where the checker does not look.

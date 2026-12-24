@@ -126,7 +126,7 @@ pub(crate) fn run(
     for input in recording.inputs() {
         match input {
             Input::Tick => wanted += 1,
-            Input::Script(_) => continue,
+            Input::Script { .. } => continue,
         }
         if let Some(stage) = stages.next_if(|stage| stage.after < wanted) {
             let to = &versions[stage.version];

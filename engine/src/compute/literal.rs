@@ -1,5 +1,6 @@
-//! Leaves that are values (NUM-10, READ-05, READ-10).
+//! Leaves that are values (NUM-10, READ-05, READ-10, READ-20).
 
+use crate::civil::{self, Civil};
 use crate::column::{Column, Data};
 use crate::leaf::{self, Kind};
 
@@ -16,7 +17,14 @@ pub(super) fn literal(text: &str, float: bool, active: Vec<bool>) -> Column {
         Kind::Bool => Data::Bool(vec![text == "true"; lanes]),
         Kind::String => Data::String(vec![leaf::string_of(text).into(); lanes]),
         Kind::Keyword => Data::Keyword(vec![text.into(); lanes]),
+        // TIME-27, TIME-28.
+        Kind::TimeOfDay => civil(Civil::TimeOfDay, civil::time_written(text), lanes),
+        Kind::Date => civil(Civil::Date, civil::day_written(text), lanes),
         _ => unreachable!("the checker passes only leaves that are values"),
     };
     Column::new(data, active)
+}
+
+fn civil(of: Civil, value: Option<i64>, lanes: usize) -> Data {
+    Data::Civil(of, vec![value.expect("the leaf is one"); lanes])
 }

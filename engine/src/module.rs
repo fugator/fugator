@@ -23,6 +23,7 @@ use std::rc::Rc;
 
 use crate::device;
 use crate::leaf::{self, Initial, Kind};
+use crate::message;
 use crate::op::Op;
 use crate::part;
 use crate::read::{self, Item, Tree};
@@ -195,6 +196,7 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Unit
             | Value::ShowTime(_)
             | Value::Duration(_)
+            | Value::Civil(..)
             | Value::Id(_)
             | Value::Vector(_)
             | Value::Size(_) => {}
@@ -359,6 +361,13 @@ pub(crate) struct Modules {
     modules: Vec<Known>,
     /// For each form on the top level its module.
     of: Vec<usize>,
+    /// The module in which the value of a script is read. Where the program does not reach that one, it
+    /// stands behind those that it reaches.
+    of_a_value: usize,
+    are_many: bool,
+    /// The names of [`message::WORDS`] that mean something of the program in the last module of the block,
+    /// behind which stands what a run takes ([`crate::Input::Script`]).
+    pub(crate) hides: Vec<&'static str>,
     /// What the checker finds on the modules, `module` and `use`.
     pub(crate) findings: Vec<Finding>,
     /// Why these are not known.
@@ -368,10 +377,11 @@ pub(crate) struct Modules {
 }
 
 impl Modules {
-    /// The module of a form on the top level; the root where the form is a value of a script.
+    /// The module of a form on the top level, or the one in which this value of a script is read.
     pub(crate) fn of(&self, tree: &Tree<'_>, top: usize) -> usize {
         let place = tree.tops().binary_search(&top).ok();
-        place.and_then(|k| self.of.get(k).copied()).unwrap_or(0)
+        let of = place.and_then(|k| self.of.get(k).copied());
+        of.unwrap_or(self.of_a_value)
     }
 
     /// The modules of these forms on the top level, in a tree that has no others ([`Tree::only`]).
@@ -380,6 +390,7 @@ impl Modules {
         Modules {
             of: tops.map(|&top| self.of(tree, top)).collect(),
             modules: self.modules.clone(),
+            are_many: self.are_many,
             ..Modules::default()
         }
     }
@@ -388,9 +399,9 @@ impl Modules {
         self.modules.get(module).map_or("", |of| &of.name)
     }
 
-    /// Whether there are several.
+    /// Whether the program has several.
     pub(crate) fn are_many(&self) -> bool {
-        self.modules.len() > 1
+        self.are_many
     }
 
     /// The name of the module whose number a word carries; empty for the root and where it carries
@@ -486,10 +497,15 @@ fn parts_of(bracket: &str) -> Vec<String> {
     tree.nodes().iter().map(of).collect()
 }
 
-/// Reads the modules of a text (MOD-33). The last `values` forms are those of a script, which belong
-/// to the root.
-pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written, &'static str> {
+/// Reads the modules of a text (MOD-33). With `value` the last form is the value of a script and no part of the
+/// program: the module of this number in the block reads it.
+pub(crate) fn read(
+    text: &str,
+    tree: &Tree<'_>,
+    value: Option<usize>,
+) -> Result<Written, &'static str> {
     let view = View { tree };
+    let values = usize::from(value.is_some());
     let (forms, behind) = tree.tops().split_at(tree.tops().len() - values);
     let mut block = view.pieces(text, forms)?;
     let signs = view.signs(&reached(&block));
@@ -510,6 +526,7 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
         tops: Vec::new(),
         words: Words::default(),
         modules: Modules {
+            are_many: many,
             names_of_cells: read::names_of_cells(text),
             ..Modules::default()
         },
@@ -547,10 +564,34 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
             name: m.name.unwrap_or("").to_string(),
             unsure: sight.unsure,
         });
-        if number == 0 {
-            behind
-                .iter()
-                .for_each(|&form| within.write(form, &HashSet::new(), &mut out.words));
+    }
+    let last = &block[block.len() - 1];
+    let of_the_last = view.sight(last, &program, many);
+    let is_hidden =
+        |word: &&str| of_the_last.own.contains_key(word) || of_the_last.brought.contains_key(word);
+    out.modules.hides = message::WORDS.into_iter().filter(is_hidden).collect();
+    // The module that reads the value, and what it sees.
+    let reader = value.map(|number| {
+        let module = &block[number];
+        (module, view.sight(module, &program, many))
+    });
+    if let Some((module, sight)) = &reader {
+        let within = Within {
+            view: &view,
+            module,
+            sight,
+            program: &program,
+            many,
+        };
+        (behind.iter()).for_each(|&form| within.write(form, &HashSet::new(), &mut out.words));
+        let place = program.iter().position(|m| m.index == module.index);
+        out.modules.of_a_value = place.unwrap_or(program.len());
+        if place.is_none() {
+            out.modules.modules.push(Known {
+                number: module.index,
+                name: module.name.unwrap_or("").to_string(),
+                unsure: sight.unsure,
+            });
         }
     }
     out.tops.extend(behind);
@@ -561,7 +602,7 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
     // Else each word is itself.
     let are_told = many || !out.words.written.is_empty() || has_a_word(&is_prefixed);
     if are_told && has_a_word(&|word| word == "|>") {
-        out.words = in_calls(tree, &out, &program, &sights, &unique);
+        out.words = in_calls(tree, &out, (&program, &sights), reader.as_ref(), &unique);
     }
     if out.words.has_a_fault {
         out.modules.unstated = Some(part::FAULT);
@@ -579,8 +620,8 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
 fn in_calls(
     tree: &Tree<'_>,
     read: &Written,
-    program: &[&Module<'_>],
-    sights: &[Sight<'_>],
+    (program, sights): (&[&Module<'_>], &[Sight<'_>]),
+    reader: Option<&(&Module<'_>, Sight<'_>)>,
     unique: &HashSet<&str>,
 ) -> Words {
     let calls = read.tree(tree);
@@ -589,12 +630,17 @@ fn in_calls(
     let mut said = Words::default();
     let none = HashSet::new();
     for (place, &top) in calls.tops().iter().enumerate() {
-        // A value of a script belongs to the root.
         let number = read.modules.of.get(place).copied();
+        // What belongs to none is the value of a script.
+        let (module, sight) = match (number, reader) {
+            (Some(number), _) => (program[number], &sights[number]),
+            (None, Some((module, sight))) => (*module, sight),
+            (None, None) => continue,
+        };
         let within = Within {
             view: &View { tree: &calls },
-            module: program[number.unwrap_or(0)],
-            sight: &sights[number.unwrap_or(0)],
+            module,
+            sight,
             program,
             many: program.len() > 1,
         };
@@ -698,7 +744,7 @@ impl<'t, 'a> View<'t, 'a> {
         let cuts = crate::block::separators(text);
         let mut forms = vec![Vec::new(); cuts.len() + 1];
         for &top in tops {
-            forms[cuts.partition_point(|&cut| cut < self.line(top))].push(top);
+            forms[crate::block::module(&cuts, self.line(top))].push(top);
         }
         let modules = forms.into_iter().enumerate();
         modules
@@ -1497,7 +1543,11 @@ impl<'a> Within<'_, '_, 'a> {
     /// The word in the program, and why the module does not see what it means.
     fn meaning(&self, word: &'a str) -> (Cow<'a, str>, Option<Why>) {
         let sight = self.sight;
-        let hidden = (!sight.unsure).then_some(Why::Hidden);
+        // MOD-46 reports the `use` of a module that is not there, but not in one that the program does not reach and
+        // that reads the value of a script.
+        let mut program = self.program.iter();
+        let is_reached = program.any(|u| u.index == self.module.index);
+        let hidden = (!sight.unsure || !is_reached).then_some(Why::Hidden);
         if let Some(own) = sight.own.get(word) {
             return (own.clone().into(), None);
         }
@@ -1510,8 +1560,7 @@ impl<'a> Within<'_, '_, 'a> {
                 return of_the_library(word, name, library);
             }
             let module = match sight.prefixed.get(prefix) {
-                // MOD-46 reports its `use`.
-                Some(None) => return (word.into(), None),
+                Some(None) => return (word.into(), (!is_reached).then_some(Why::Hidden)),
                 Some(&Some(module)) => self.program.iter().find(|u| u.index == module),
                 None => None,
             };

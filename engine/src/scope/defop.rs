@@ -13,6 +13,7 @@ use super::interface::Variable;
 use super::texel::Dimensions;
 use super::{Context, Frame, Geometry, Hole, LETTERS, Role, Step, Walk};
 use crate::check::LARGE_TYPES;
+use crate::civil::Civil;
 use crate::leaf::{self, Initial, Kind};
 use crate::library::Vector;
 use crate::module;
@@ -39,6 +40,8 @@ pub(crate) enum Declared {
     Unit,
     ShowTime,
     Duration,
+    /// A point of the wall clock, a day or a time of day (TIME-21).
+    Civil(Civil),
     Id,
     /// A vector (LIB-30) or a colour (LIB-43).
     Vector(Vector),
@@ -83,6 +86,7 @@ impl Declared {
             "ShowTime" => Declared::ShowTime,
             "Duration" => Declared::Duration,
             "Camera" => Declared::Camera,
+            _ if let Some(of) = Civil::named(name) => Declared::Civil(of),
             _ => Declared::Vector(Vector::named(name)?),
         })
     }
@@ -111,7 +115,6 @@ fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
         ("Anim", _) | ("Pair" | "Map", 2) => part::LIBRARY,
         ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
         ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage" | "Audio", 0) => part::DEVICES,
-        ("WallTime" | "Date" | "TimeOfDay" | "Weekday", 0) => part::CALENDAR,
         _ => return None,
     })
 }
@@ -577,10 +580,15 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn read_types(&mut self, reading: &Reading<'a>) {
         self.out.texels.extend(reading.texels.iter().cloned());
         self.out.vertices.extend(reading.vertices.iter().cloned());
-        for &node in &reading.bare {
+        let is_typed = |node: &&usize| !self.untyped.iter().any(|of| of.contains(node));
+        let [bare, wrong] = [&reading.bare, &reading.wrong].map(|of| {
+            let typed: Vec<usize> = of.iter().filter(is_typed).copied().collect();
+            typed
+        });
+        for node in bare {
             self.of_a_type("E-ZEICHNEN-01", self.line(node)); // DRAW-02, DRAW-18
         }
-        for &node in &reading.wrong {
+        for node in wrong {
             self.of_a_type("E-TYP-03", self.line(node));
             if self.is_one_beside_the_top(node) {
                 // Whether the name of such a definition is one of a type hangs in the model on whether anything else
@@ -718,6 +726,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(&of) = self.definitions.types.get(name) {
             return Declared::Named(of);
         }
+        if name == "Weekday" {
+            return Declared::Named(self.out.weekday);
+        }
         if let Some(of) = Declared::of_the_library(name) {
             return of;
         }
@@ -744,7 +755,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         args: usize,
         reading: &mut Reading<'a>,
     ) -> bool {
-        let is_defined = self.definitions.types.contains_key(head);
+        let is_defined = self.definitions.types.contains_key(head) || head == "Weekday";
         if is_defined || ["Op", "Seq", "Fn", "List"].contains(&head) || Declared::of(head).is_some()
         {
             return false;

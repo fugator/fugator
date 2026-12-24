@@ -47,6 +47,7 @@ impl Written {
             Declared::Unit => self.add("Unit"),
             Declared::ShowTime => self.add("ShowTime"),
             Declared::Duration => self.add("Duration"),
+            Declared::Civil(of) => self.add(of.name()),
             Declared::Id => self.add("Id"),
             Declared::Camera => self.add("Camera"),
             Declared::Vector(of) => self.add(of.name()),
