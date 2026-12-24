@@ -810,3 +810,23 @@ Nachtrag 8 hatte F3 gekürzt. Ganz heißt es: „Steht die Baustelle, wo die Str
 **Genauer als in Nachtrag 8.** „Jedes Loch in einer Deklaration“ meint eine Deklaration, die das Modell kennt. An `Preset`, `Test` und `Stream` hält es am Kasten `library` an, wie vorher.
 
 Behoben, ohne dass ein Satz sich ändert: Am `:init` eines Eingangs von `main` fehlte der erwartete Typ des Lochs, und wo etwas im Text stehen muss, sagt `check` jetzt, was, etwa „Int im Text“ ([[HOLE-02]]). Hinter `:resize` war ein Loch, zu dem ein Name führt, noch ein Fehler ([[RASTER-78]]). Und ein `for-each`, dessen Körper kein Loch hat, dessen Typ der Prüfer aber nicht kennt, galt durch Lesart 27 als offen; einem Programm der Probe (`G08`) fehlte dadurch ein Fehler ([[TYPE-07]]).
+
+## Nachtrag vom 24.12.2026, 13:13 UTC: Was das neue main ändert
+
+Kein Satz des Pakets ändert sich. Der Zweig hat jetzt main mit dem fünften gemeinsamen Lauf (`71cfd355`), PR 631 mit 588 bis 591, 594, 608, 616, 623, 624 und 628, und PR 421, das `cond` ([[ADR-0135]]). Dadurch treffen Löcher und Fehler auf Formen, die es beim Bau nicht gab. [[ADR-0125]] war da schon versiegelt. Auf die Karte „Darf ich die Entscheidung zu „Löcher und Fehler“ (ADR-0125) neu versiegeln?“ antwortete Johannes am 24.12.2026 um 13:05:32 UTC „Ja, auch bei weiterem main“; die Beispiele stehen deshalb auch dort.
+
+**Was dort noch am Kasten `holes` hielt, rechnet.** Fehlt einem `match` über einem Control ein Fall, hat `check` keinen Befund und nennt die Zeile als unfertig; das Programm rechnet, solange der Fall nicht kommt ([[NR-137]], [[SRC-25]]). Im `:default` eines Control mit `:range` ist es ebenso kein Fehler ([[SRC-12]]). Und `(cond (true 1) :else _)` ergibt 1 ([[COND-02]]).
+
+**Lesarten; die Zählung geht weiter.**
+
+34. An `delay` steht die Zeit im Text, oder die Zahl hinter `:max`. Steht dort `_`, gilt S4e: Der ganze Aufruf wartet, und nichts in ihm läuft. Steht `:max` da, ist die Zeit daneben ein gewöhnliches Argument, und ein Loch dort hält die anderen nicht an. S4e macht damit auch von [[NATIVE-12]] und [[NATIVE-14]] eine Ausnahme ([[HOLE-05]]).
+35. Fehlt in einem Tick, was `delay` bekommt, hat der Aufruf dort keinen Wert, und der Tick zählt nicht mit, denn der Aufruf rechnet in ihm nicht ([[FAIL-03]], [[NATIVE-08]]).
+36. Zum Kernel gehört auch eine Methode, die über ein Raster angehoben ist, und eine Instanz von `Lerp`, mit der die Bibliothek je Texel mischt. Steht darin ein Loch, hat das ganze Raster keinen Wert, auch wenn kein Texel es erreicht ([[GPU-20]]). Auf der CPU rechnet dieselbe Instanz bis an das Loch.
+37. Ist das Argument einer Methode ein Loch, steht nicht fest, welche Instanz der Aufruf nimmt ([[HOLE-03]]). Keine von ihnen bekommt dafür einen Befund, und eine Island erreicht dadurch keine ([[66-gpu]], [[67-rasters]]).
+38. Tausend Aufrufe ineinander gelten auch für eine Instanz von `Lerp`, die durch `mix` wieder sich selbst ruft ([[PURE-31]]). PR 631 hielt dort bei 20 an.
+39. Ein Aggregat über einem Loch, wie `(count _)`, gibt eine Zahl, auf der CPU oder auf der GPU. Offen ist nur, wo sie liegt; passt keine Zahl dorthin, wo sie gebraucht wird, ist es ein Fehler ([[TYPE-07]]).
+40. Ein `cond` rechnet auch mit Löchern und Fehlern wie seine Treppe aus `if` ([[COND-04]]): Fehlt der Wert einer Bedingung, an die es kommt, hat es keinen, und alle seine Fälle setzen aus ([[FAIL-06]]). An der Stelle eines Falls steht ein Paar und kein Ausdruck; dort ist `_` kein Loch, sondern `E-FORM-03` wie bisher ([[COND-05]]).
+
+Eine Zeile des Drehbuchs, deren Wert scheitert, wie `;; @ 1 c (at! [1.0] 5)`, ist ein Fehler des Drehbuchs und kein Fehlen im Programm ([[72-sources]]).
+
+Behoben, ohne dass ein Satz sich ändert: Eine Kette `|>` und ein `hold-when` in einem `try` schrieb der Leser mit PR 594 und 628 nicht mehr aus. Und ein Absturz, den main schon hatte: ein `fn`, das ein generischer `defop` nur bindet und nicht benutzt, sobald ein GPU-Körper diesen `defop` ruft ([[GPU-80]]).

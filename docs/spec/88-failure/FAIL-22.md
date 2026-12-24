@@ -42,6 +42,14 @@ Es steht auch neben den anderen Umschreibungen, dem `:reset` eines `prev` und ei
   (hold-when (not= t 3) (try (if (= t 4) (raise "x") n) :else 0) :init 9))
 ```
 
+Und in einer Kette, die der Leser vorher ausschreibt ([[DEFOP-31]]):
+
+```fuga clean value=11,12,12,10,13
+(let [t (+ (prev t 0) 1)
+      n (+ (prev n 0 :reset (= t 3)) 1)]
+  (|> (hold-when (not= t 3) (try (if (= t 4) (raise "x") n) :else 0) :init 9) (+ 10)))
+```
+
 Scheitert auch der Ersatz, fehlt der Wert:
 
 ```fuga clean value=_

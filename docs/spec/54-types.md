@@ -1197,7 +1197,7 @@ Was erst ein `Int` geworden ist, prüft er danach: Ein `Int` hat kein Feld `x` (
   n.x)
 ```
 
-Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen. Steht der Typ seines Körpers erst später fest, wartet die Prüfung seines Ergebnisses darauf, höchstens bis die Gebräuche aller Namen sich getroffen haben: Was dann kein `Unit` ist, ist ein Element. Gibt der Körper nur ein Element einer leeren Liste weiter, wartet sie nicht. Ihr Befund steht an der Stelle, die festgelegt hat, was das Ergebnis sein müsste, wie er dort stünde, wäre der Typ gleich bekannt (`against`).
+Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]), ein `cond` den seiner Fälle, alle zugleich ([[COND-06]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen. Steht der Typ seines Körpers erst später fest, wartet die Prüfung seines Ergebnisses darauf, höchstens bis die Gebräuche aller Namen sich getroffen haben: Was dann kein `Unit` ist, ist ein Element. Gibt der Körper nur ein Element einer leeren Liste weiter, wartet sie nicht. Ihr Befund steht an der Stelle, die festgelegt hat, was das Ergebnis sein müsste, wie er dort stünde, wäre der Typ gleich bekannt (`against`).
 
 Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen, wenn sie keine Namen bindet ([[FIND-09]], [[FIND-10]]):
 
@@ -1417,8 +1417,20 @@ def type_do(node, t):
 def type_if(node, t):
     """IF-04: the condition is a Bool; TYPE-04: the branches get their type together, the one the if has."""
     condition, then, otherwise = node.items[1:]
+    if goes_on(otherwise):
+        return type_cond(node, t)
     condition_type(type_of(condition, t), condition, 'die Bedingung des if', t)
     return no_function(t.together([(type_of(e, t), e) for e in (then, otherwise)], 'die Zweige des if'), node, t)
+
+
+def type_cond(node, t):
+    """COND-06: the cases of a cond get their type together, like the branches of a match."""
+    result, fit = t.var(node.line), True
+    for step in stairs_of(node):
+        condition_type(type_of(step.items[1], t), step.items[1], 'die Bedingung eines Falls', t)
+    for value in values_of(node):
+        fit = t.expect(result, type_of(value, t), value, 'die Fälle des cond') and fit
+    return no_function(result, node, t) if fit else ANY   # where the cases do not fit, only that (TYPE-25)
 
 
 def condition_type(got, node, what, t):

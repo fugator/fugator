@@ -19,6 +19,15 @@ Satz S5f, aus Regel 3 in `ne-abschluss.md` 5.2b; das „sie“ dort ist die Bedi
   (if an (if (entered?) 100 t) 0))
 ```
 
+Ebenso die Fälle eines `cond`, das für eine Treppe aus `if` steht ([[COND-04]]):
+
+```fuga clean value=100,2,_,4,5
+(let [t (+ (prev t 0) 1)]
+  (cond ((if (= t 3) (raise "x") false) 0)
+        ((< 0 t) (if (entered?) 100 t))
+        :else 0))
+```
+
 Auch senden darf dann kein Zweig, obwohl ein Aufruf sonst alle seine Teile rechnet ([[INCR-03]]):
 
 ```fuga finding=W-HINWEIS-30@2 effects=1->p,2->p,-,1->p

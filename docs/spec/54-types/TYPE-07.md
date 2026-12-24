@@ -37,6 +37,13 @@ Ebenso ein Aggregat über einem Loch und was seinen Wert liest:
   (changed? (readback (count ps) 0)))
 ```
 
+Eine Zahl ist es auf der CPU wie auf der GPU, und kein Text passt dazu:
+
+```fuga finding=E-TYP-09@2 unfinished=1
+(let [ps _]
+  (+ "a" (count ps)))
+```
+
 Über einem Loch sagt auch ein `for-each` nicht, ob es eine Liste oder Events gibt. Es passt an beide Stellen:
 
 ```fuga clean value=1 unfinished=1

@@ -305,7 +305,6 @@ Wie jeder Kopf einer Umschreibung verdeckt eine Bindung `|>` ([[LET-11]]); dann 
 
 ```python
 BINDING = ('let', 'fn', 'for-each', 'match', 'xfade')     # the forms that bind names in an expression (FIND-10)
-KERN_FORMS = [*CORE_FORMS, 'frame', 'try', 'when', 'hold-when', 'every', 'xfade', 'derive', '|>']    # kern 1.1 and 1.2 (LET-11), and the steps of a sequence (chapter 91)
 
 
 def piped(node, is_form):
@@ -349,7 +348,7 @@ def scan_pipe(node, scope, owner, facts):
     if whole is None:
         facts.malformed.append((node.line, '|> ist nicht als (|> wert (f a …) …) aus Aufrufen und for-each geschrieben'))
         value = node.items[1:2] if len(node.items) > 2 else ()    # one alone may be the value or a step
-        steps = [(e,) if not is_call(e) else () if e.items[0].text in BINDING else e.items[1:] for e in node.items[1 + len(value):]]
+        steps = [(e,) if not is_call(e) else () if e.items[0].text in BINDING else expressions_in_cond(e) if e.items[0].text == 'cond' else e.items[1:] for e in node.items[1 + len(value):]]
         return apart(node, value + tuple(part for step in steps for part in step), scope, owner, facts)
     facts.note('chains', (node, whole))                  # the reader puts the call in its place (chapter 70)
     scan(whole, scope, owner, facts)

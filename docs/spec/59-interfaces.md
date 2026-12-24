@@ -732,7 +732,7 @@ def may_mean(use, method, facts):
     typing(facts)
     if use.binding is None:
         wanted = [typ for node, interface, typ in facts.notes.get('asks', []) if interface == 'Lerp' and node.path == use.path[:-1]]
-        if not wanted or any(resolved(part) == ANY or show_type(part)[:1].islower() for typ in wanted for part in parts_of(typ)):
+        if not wanted or any(resolved(part) == ANY or is_variable(resolved(part)) for typ in wanted for part in parts_of(typ)):
             return True
         return any(lies_in(method.path, inst.path) for typ in wanted for inst in instances_at('Lerp', typ, facts.notes['instance-of'], facts.notes['fields']))
     name, uses, table = use.binding.name, facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {})

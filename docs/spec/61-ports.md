@@ -1181,7 +1181,7 @@ def outside_state(facts, heads):
 def hinted_place(node, facts):
     """Does this expression stand in a branch of an if or a match, or in an island on the display clock, main included?"""
     unit = facts.top[node.path[0]]
-    if branch_between(unit, node, facts):
+    if branch_between(unit, node, facts, stairs=True):
         return True
     if is_call(unit) and unit.items[0].text == 'defisland':
         return clock_written(island_head(unit).get(':tick')) == ('display',)

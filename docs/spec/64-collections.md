@@ -287,7 +287,10 @@ def aggregate_type(result, collection, node, t):
     def check():
         whole = seen(collection, t)
         on_gpu = shape(whole) in ('Texture', 'Volume') or getattr(whole, 'name', '') == 'Pool' and pool_on_gpu(argument(node, 0), t)
-        t.becomes(ANY if whole == ANY else Con('GpuValue', (result,)) if on_gpu else result, out, node)    # a hole may be on the GPU
+        if whole == ANY:                                 # a hole may be on the GPU: its use may say so
+            t.at_end.append(lambda: t.give_up(out))
+        else:
+            t.becomes(Con('GpuValue', (result,)) if on_gpu else result, out, node)
     t.soon(check, lambda: shape(collection) is not None)
     return out
 
