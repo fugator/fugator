@@ -127,7 +127,7 @@ Was ein Swap als Eintritt zählt, regelt E16 Regel 6 (kern 4.4 Nr. 4); den Swap 
 
 ## Wozu
 
-Was beim Eintritt geschehen soll, schreibt man mit `(entered?)` (E7). `:on-enter :reset` steht für `(reset-when (entered?) k)` (kern 1.2). Die Umschreibung selbst löst das Modell noch nicht auf (Kasten `rewrites` in [[40-state]]); die ausgeschriebene Form rechnet es. Ein Zähler, der bei jedem Eintritt in seinen Zweig von vorn beginnt; der Zweig pausiert im zweiten Tick:
+Was beim Eintritt geschehen soll, schreibt man mit `(entered?)` (E7). `:on-enter :reset` steht für `(reset-when (entered?) k)` (kern 1.2). An welcher Form die Angabe steht, sagt kein Text, und das Modell kennt sie nicht; die ausgeschriebene Form rechnet es. Ein Zähler, der bei jedem Eintritt in seinen Zweig von vorn beginnt; der Zweig pausiert im zweiten Tick:
 
 ```fuga clean value=1,0,1,2
 (let [t (+ (prev t 0) 1)

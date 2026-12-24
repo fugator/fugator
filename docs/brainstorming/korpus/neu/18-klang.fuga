@@ -2,7 +2,7 @@
 ;; Zweck: MIDI-Noten -> Stimmen -> Oszillator, Huellkurve, Filter -> Audio-Ausgang.
 ;; Trifft: Island im Sample-Takt, prev pro Sample, gekoppelte prev, Stimmen mit :key, Events mit Sample-Genauigkeit.
 ;; Form:   nach Gruppe 1.
-;; Heutige Fassung von korpus/18-klang.fuga (16.12.2026): ein eigener Modulname; (list (Voice …)) an append (COLL-27); das Feld off-for als Float, weil es mit einer Float-Zeit verglichen wird (NUM-05).
+;; Heutige Fassung von korpus/18-klang.fuga (16.12.2026): ein eigener Modulname; (list (Voice …)) an append (COLL-27); das Feld off-for als Float, weil es mit einer Float-Zeit verglichen wird (NUM-05); seit ADR-0124 das NoteEvent der Bibliothek, (NoteOn note velocity) und (NoteOff note).
 (module neu.klang)
 (use core input audio)
 
@@ -12,7 +12,7 @@
 (Control cutoff :default 1200.0 :range [50 12000])
 (Control reso   :default 0.3    :range [0 0.95])
 
-(defenum NoteEvent (On (note Int) (vel Float)) (Off (note Int)))
+;; NoteEvent kommt aus der Bibliothek: (NoteOn (note Int) (velocity Float)) und (NoteOff (note Int))
 (defrecord Voice (note Int) (vel Float) (gate Bool) (off-for Float))
 
 ;; BEFUND N18.1: Filter und Oszillator brauchen den vorigen Ausgangswert pro Sample. generate ueber
@@ -61,9 +61,9 @@
         held   (fold (prev voices (list Voice)) notes
                  (fn [vs e]
                    (match e
-                     ((On n v) (append (remove-where vs (fn [x] (= x.note n)))
+                     ((NoteOn n v) (append (remove-where vs (fn [x] (= x.note n)))
                                        (list (Voice :note n :vel v :gate true :off-for 0.0))))
-                     ((Off n)  (update-where vs (fn [x] (= x.note n))
+                     ((NoteOff n)  (update-where vs (fn [x] (= x.note n))
                                              (fn [x] (with x :gate false)))))))
         ;; BEFUND N18.4: diese Liste wird 48000-mal pro Sekunde neu gebaut, und :key heisst ein
         ;;               Hash-Zugriff pro Stimme und Sample. Der Compiler muss erkennen, dass sich
@@ -84,5 +84,5 @@
     ;;               dazwischen haelt der Wert. Passt zur Regel Existenz und Aktivierung.
     ;; KORREKTUR nach NB: history muss AUSSEN stehen. Im every liefe es nur jedes 256. Mal und
     ;;            saehe nur jedes 256. Sample.
-    (let [verlauf (history mix 256)]
+    (let [verlauf (history mix :depth 256)]
       (send (every 256 (rms-of verlauf)) -> pegel))))

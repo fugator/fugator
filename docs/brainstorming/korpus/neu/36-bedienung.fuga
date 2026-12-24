@@ -2,7 +2,7 @@
 ;; Zweck: Besucher schieben Karten mit dem Finger, tippen einen Namen ein, der Text wird gesetzt.
 ;; Trifft: Beruehrungen mit ID, Treffer im Bild, Geste als Automat, Texteingabe, Textsatz.
 ;; Form:   nach Gruppe 1.
-;; Heutige Fassung von korpus/36-bedienung.fuga (16.12.2026): ein eigener Modulname; :init an den Ports karten und name (PORT-07); seit ADR-0094 der Gruss oben in der Welt der Leinwand-Kamera.
+;; Heutige Fassung von korpus/36-bedienung.fuga (16.12.2026): ein eigener Modulname; :init an den Ports karten und name (PORT-07); seit ADR-0094 der Gruss oben in der Welt der Leinwand-Kamera; seit ADR-0124 held und pressed statt finger und unten, die Karte liegt am Finger (kein f.delta), und tipp kommt ohne :from.
 (module neu.bedienung)
 (use core input text)
 
@@ -14,15 +14,15 @@
 (defenum Tipp (Zeichen (c String)) (Loeschen) (Fertig))
 
 (defisland tisch-welt :tick 120
-  :in  [(finger (List TouchPoint) :from tisch)          ; Wert: alle Finger, die gerade aufliegen
-        (unten  (Events TouchPoint) :from tisch :on :down)
-        (tipp   (Events Tipp) :from tasten)]
+  :in  [(held (List TouchPoint) :from tisch)            ; Wert: alle Finger, die gerade aufliegen
+        (pressed (Events TouchPoint) :from tisch)
+        (tipp   (Events Tipp))]
   :out [(karten (List Karte) :init (list Karte)) (name String :init "")]
 
   (let [;; (1) Finger greift Karte: Treffer gegen CPU-Geometrie
         ;; BEFUND N36.2: Treffer gegen etwas, das nur auf der GPU existiert (Partikel, Shader), geht
         ;;               nur ueber ein ID-Bild mit Readback, also spaet. Fuer Bedienung zu langsam?
-        gegriffen (fold (prev karten (start-karten)) unten
+        gegriffen (fold (prev karten (start-karten)) pressed
                     (fn [ks t]
                       (match (find-last ks (fn [k] (and (inside t.pos k.pos k.size) (is-none k.halter))))
                         ((Some k) (update-where ks (fn [x] (= x.id k.id)) (fn [x] (with x :halter (Some t.id)))))
@@ -32,8 +32,8 @@
         ;;               verbunden. Das ist ein Join. find pro Karte ist n*m.
         karten (for-each [k gegriffen]
                  (match k.halter
-                   ((Some fid) (match (find finger (fn [f] (= f.id fid)))
-                                 ((Some f) (with k :pos (+ k.pos f.delta)))
+                   ((Some fid) (match (find held (fn [f] (= f.id fid)))
+                                 ((Some f) (with k :pos f.pos))
                                  ((None)   (with k :halter (None)))))
                    ((None) k)))
         ;; (3) Texteingabe

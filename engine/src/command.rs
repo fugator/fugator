@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use crate::json::Json;
+use crate::kernel::Device;
 use crate::picture::Picture;
 use crate::play::{self, Host, begins_at};
 use crate::project::Project;
@@ -65,11 +66,27 @@ pub struct Shown {
 /// picture is, if the answer is to name it, or why it cannot be kept.
 pub type Keep<'k> = &'k mut dyn FnMut(usize, Picture) -> Result<Option<String>, String>;
 
-/// Rehearses a program and shows its values in this way. With a `keep`, each tick whose value is a
-/// picture gives it that; where it fails, the rehearsal ends without an answer.
+/// Opens the device on which the rasters and pools of a program compute in the place of the CPU, or says
+/// why there is none. What it lacks never moves to the CPU by itself (GPU-09).
+pub type Opens = fn() -> Result<Opened, String>;
+
+/// A device that was opened.
+pub type Opened = Box<dyn Device + Send>;
+
+/// The device that was opened, as [`rehearse`] and [`perform`] take it.
+pub fn computes(opened: &mut Option<Opened>) -> Option<&mut (dyn Device + 'static)> {
+    opened
+        .as_mut()
+        .map(|device| &mut **device as &mut (dyn Device + 'static))
+}
+
+/// Rehearses a program, its rasters and pools on this device or on the CPU, and shows its values in this
+/// way. With a `keep`, each tick whose value is a picture gives it that; where it fails, the rehearsal ends
+/// without an answer.
 pub fn rehearse(
     project: &Project,
     rehearsal: Rehearsal,
+    device: Option<&mut (dyn Device + 'static)>,
     show: fn(&Value) -> String,
     mut keep: Option<Keep<'_>>,
 ) -> Result<Answer, String> {
@@ -96,7 +113,7 @@ pub fn rehearse(
             false => ControlFlow::Continue(()),
         }
     };
-    let outcome = run_each(&program, &recording, None, &mut each);
+    let outcome = run_each(&program, &recording, device, &mut each);
     if let Some(problem) = failed {
         return Err(problem);
     }
@@ -187,13 +204,15 @@ pub enum Told {
 /// Hears what there is to tell; where it fails, the performance ends with that problem.
 pub type Hear<'h> = &'h mut dyn FnMut(Told) -> Result<(), String>;
 
-/// Performs a program, and shows its values and keeps its pictures as [`rehearse`] does.
+/// Performs a program, and computes its rasters and pools, shows its values and keeps its pictures as
+/// [`rehearse`] does.
 ///
 /// Every tick is computed, in its order. One that the engine cannot compute in its time is late, and
 /// those after it follow without a pause until they are on time again.
 pub fn perform(
     project: &Project,
     performance: &Performance<'_>,
+    device: Option<&mut (dyn Device + 'static)>,
     show: fn(&Value) -> String,
     keep: Option<Keep<'_>>,
     hear: Hear<'_>,
@@ -212,7 +231,7 @@ pub fn perform(
         ticks: 0,
         failed: None,
     };
-    let outcome = play::play(&program, None, &mut stage);
+    let outcome = play::play(&program, device, &mut stage);
     if let Some(problem) = stage.failed {
         return Err(problem);
     }

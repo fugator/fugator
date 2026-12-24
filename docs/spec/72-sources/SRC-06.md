@@ -5,7 +5,7 @@ title: "Wann ein Event eines Geräts ankommt"
 status: decided
 decisions:
   - "[[ADR-0090]]"
-implementation: "keiner: Werte vom Typ `PenEvent` hält das Modell erst, wenn es die Typen von [[SRC-04]] kennt, und ein Port hält nur Werte der Typen, die es kennt ([[PORT-17]]); an einer Zeile des Drehbuchs für ein Gerät hält der Lauf an (`begin_script` in [[72-sources]])"
+implementation: "`deliver` in [[72-sources]]; an einem `PenEvent` hält der Lauf an, bis das Modell die Typen von [[SRC-04]] kennt"
 ---
 # SRC-06 Wann ein Event eines Geräts ankommt
 
@@ -22,6 +22,17 @@ Das erste Beispiel von F1: Der Strich kommt zur Zeit 2/120 s; der erste Tick von
   :in [(pen (Events PenEvent) :from stift)]
   (let [z (+ (prev z 0) (count pen))] z))
 ;; @ 2 stift pen (Committed (PenStroke :id (StrokeId 1) :curve (curve (list PenSample)) :width 0.008))
+```
+
+Dasselbe mit den Tasten eines Keyboards, deren Typ es kennt ([[DEVICE-23]]); `main` liest `welt` mit seinen 60 Hz:
+
+```fuga clean value=0,0,1,1,1
+(MidiIn tasten)
+(defisland welt :tick 120
+  :in [(notes (Events NoteEvent) :from tasten)] :out [(anzahl Int :init 0)]
+  (let [z (+ (prev z 0) (count notes))] (send z -> anzahl)))
+(port welt anzahl)
+;; @ 2 tasten notes (NoteOn 60 0.5)
 ```
 
 Zustellen kann das Modell ein Event eines Geräts erst, wenn es dessen Typ kennt. `PenStroke` kennt es noch nicht, mit `use` wie ohne; es hält an, wenn der Lauf beginnt und das Drehbuch den Wert rechnet:

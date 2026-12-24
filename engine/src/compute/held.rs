@@ -7,10 +7,10 @@ use std::rc::Rc;
 
 use super::kernel::{Builder, Callee, NO_KERNEL};
 use super::loops::List;
-use super::{DEEPEST_VALUE, LARGE_VALUES, MOST_IN_A_VALUE};
+use super::{DEEPEST_VALUE, LARGE_VALUES, MOST_IN_A_VALUE, Walk};
 use crate::column::{Data, Names};
 use crate::kernel::{Field, Scalar, Step};
-use crate::library::{Head, Vector};
+use crate::library::Vector;
 use crate::op::Op;
 
 /// What a node gives.
@@ -62,6 +62,7 @@ pub(super) struct Record {
 /// A value of an enum: the step of the number of its case, and for each case that it can have, by
 /// its number, the payload. In a texel of another case that has no meaning.
 pub(super) struct Case {
+    pub(super) names: Rc<Names>,
     pub(super) case: usize,
     pub(super) payloads: Vec<(usize, Vec<Held>)>,
     extent: Extent,
@@ -71,10 +72,15 @@ impl Case {
     /// The payloads lie by the numbers of their cases, however the value comes about: so two of one type
     /// with the same cases have their leaves in one order, such as the value so far of a loop and the
     /// next one.
-    fn of(case: usize, mut payloads: Vec<(usize, Vec<Held>)>) -> Result<What, &'static str> {
+    fn of(
+        names: &Rc<Names>,
+        case: usize,
+        mut payloads: Vec<(usize, Vec<Held>)>,
+    ) -> Result<What, &'static str> {
         payloads.sort_by_key(|&(case, _)| case);
         let extent = Extent::around(payloads.iter().flat_map(|(_, payload)| payload))?;
         Ok(What::Case(Rc::new(Self {
+            names: Rc::clone(names),
             case,
             payloads,
             extent,
@@ -153,6 +159,9 @@ impl Held {
     }
 }
 
+/// The leaves of a value, and other steps that count.
+type LeavesAndMore = (Vec<usize>, Vec<usize>);
+
 impl<'t> Builder<'_, 't, '_, '_> {
     /// The steps of all that this value is made of, in an order that says which is which for every
     /// value of its shape; none where it hangs on what is not computed yet. No loop has states for a
@@ -175,6 +184,81 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
         }
         Ok(Some(leaves))
+    }
+
+    /// The same leaves, but what stands in the payload of a case counts only where the value has that
+    /// case: elsewhere it has no meaning, and may be no finite number, so there another value stands. Beside them the steps that were computed on the way to a
+    /// part of the value, which count as well (IF-02).
+    pub(super) fn leaves_that_count(
+        &mut self,
+        held: &Held,
+    ) -> Result<Option<LeavesAndMore>, &'static str> {
+        let (mut leaves, mut more) = (Vec::new(), Vec::new());
+        let mut todo = vec![(held, None)];
+        while let Some((held, condition)) = todo.pop() {
+            self.more_parts(1)?;
+            if matches!(held.what, What::Value | What::Keyword) {
+                let step = held.step.expect("a value has a step");
+                let otherwise = match held.what {
+                    What::Keyword => {
+                        let any = self.anything_like(held)?.ok_or(NO_KERNEL)?;
+                        self.scalar(&any, 0).ok_or(NO_KERNEL)?.1
+                    }
+                    _ => self.zero(step),
+                };
+                leaves.push(self.only_where(condition, step, otherwise)?);
+                continue;
+            }
+            if let Some(step) = held.step {
+                let zero = self.zero(step);
+                more.push(self.only_where(condition, step, zero)?);
+            }
+            match &held.what {
+                What::Record(of) => {
+                    let fields = of.fields.iter().rev();
+                    todo.extend(fields.map(|field| (field, condition)));
+                }
+                What::Case(of) => {
+                    let Some(&(first, _)) = of.payloads.first() else {
+                        return Err(NO_KERNEL);
+                    };
+                    leaves.push(self.only_where(condition, of.case, number_of(first))?);
+                    let mut parts = Vec::new();
+                    for (case, payload) in &of.payloads {
+                        let here = match of.payloads.len() {
+                            1 => condition,
+                            _ if payload.is_empty() => None,
+                            _ => {
+                                let here = self.is_the_case(of.case, *case)?;
+                                Some(self.both(condition, here)?)
+                            }
+                        };
+                        parts.extend(payload.iter().map(|part| (part, here)));
+                    }
+                    todo.extend(parts.into_iter().rev());
+                }
+                What::Place(_) | What::Same(_) => {}
+                What::Unknown => return Ok(None),
+                _ => return Err(NO_KERNEL),
+            }
+        }
+        Ok(Some((leaves, more)))
+    }
+
+    /// This step, where the condition holds, else this value.
+    fn only_where(
+        &mut self,
+        condition: Option<usize>,
+        step: usize,
+        otherwise: Scalar,
+    ) -> Result<usize, &'static str> {
+        match condition {
+            None => Ok(step),
+            Some(condition) => {
+                let otherwise = self.push(Step::Literal(otherwise))?;
+                self.push(Step::If(condition, step, otherwise))
+            }
+        }
     }
 
     /// The value of the same shape whose parts these steps give, as [`Builder::leaves`] names them.
@@ -208,6 +292,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     payloads.push((*number, parts.collect::<Result<_, _>>()?));
                 }
                 What::Case(Rc::new(Case {
+                    names: Rc::clone(&of.names),
                     case,
                     payloads,
                     extent: of.extent,
@@ -263,7 +348,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                         changed = true;
                     }
                 }
-                (Case::of(a.case, payloads)?, changed)
+                (Case::of(&a.names, a.case, payloads)?, changed)
             }
             _ => return Ok(None),
         };
@@ -335,16 +420,17 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.with(of.into(), steps)
     }
 
-    /// A value of an enum whose case this step says, with these payloads.
+    /// A value of the enum with these names whose case this step says, with these payloads.
     pub(super) fn case(
         &mut self,
+        names: &Rc<Names>,
         case: usize,
         payloads: Vec<(usize, Vec<Held>)>,
     ) -> Result<Held, &'static str> {
         let parts = payloads.iter().flat_map(|(_, payload)| payload);
         self.more_parts(parts.clone().count())?;
         let steps: Vec<usize> = parts.filter_map(|part| part.step).collect();
-        let of = Case::of(case, payloads)?;
+        let of = Case::of(names, case, payloads)?;
         self.with(of.into(), steps.into_iter().chain([case]))
     }
 
@@ -485,7 +571,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 payloads.push((*of, payload.clone()));
             }
         }
-        Case::of(case, payloads)
+        Case::of(&a.names, case, payloads)
     }
 
     /// Whether two values are equal: numbers, `Bool` and keywords by themselves, two values of an
@@ -511,6 +597,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
             (What::Record(a), What::Record(b)) => self.all_equal(&a.fields, &b.fields),
             (What::Case(a), What::Case(b)) => {
+                // Only where both have one case is there anything in both payloads.
                 let mut all = vec![self.push(Step::Call(Op::Equal, vec![a.case, b.case]))?];
                 for (of, payload) in &a.payloads {
                     if let Some(other) = b.payload(*of)
@@ -541,18 +628,67 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.push(Step::Call(Op::Equal, vec![step, case]))
     }
 
-    /// Whether all of these steps hold.
-    pub(super) fn all(&mut self, mut steps: Vec<usize>) -> Result<usize, &'static str> {
-        match steps.len() {
-            0 => self.push(Step::Literal(Scalar::Bool(true))),
-            1 => Ok(steps.remove(0)),
-            _ => {
-                let mut all = steps.remove(0);
-                for step in steps {
-                    all = self.push(Step::Call(Op::Library(Head::And), vec![all, step]))?;
-                }
-                Ok(all)
+    /// Whether all of these steps hold. Each is needed only where all before it do.
+    pub(super) fn all(&mut self, steps: Vec<usize>) -> Result<usize, &'static str> {
+        let mut all = None;
+        for step in steps {
+            all = Some(self.both(all, step)?);
+        }
+        match all {
+            Some(all) => Ok(all),
+            None => self.push(Step::Literal(Scalar::Bool(true))),
+        }
+    }
+}
+
+impl Walk<'_, '_, '_> {
+    /// The value whose parts have these texels, in the order in which [`Builder::leaves`] names
+    /// them, as a column with so many lanes.
+    pub(super) fn data_of(
+        &self,
+        held: &Held,
+        texels: &mut dyn Iterator<Item = Rc<Data>>,
+        lanes: usize,
+    ) -> Data {
+        let ints = |texels: Option<Rc<Data>>| -> Vec<usize> {
+            let Some(Data::Int(of)) = texels.as_deref() else {
+                unreachable!("the number of a case or of a keyword is an Int")
+            };
+            let of = of.iter().map(|&n| usize::try_from(n));
+            of.map(|n| n.expect("no case has a number below 0"))
+                .collect()
+        };
+        match &held.what {
+            What::Value => {
+                let texels = texels.next().expect("the kernel gives it");
+                Rc::try_unwrap(texels).unwrap_or_else(|texels| Data::clone(&texels))
             }
+            What::Keyword => {
+                let words = ints(texels.next()).into_iter();
+                let words = words.map(|node| match node.checked_sub(self.tree.nodes().len()) {
+                    Some(stranger) => Rc::clone(&self.strangers.borrow()[stranger]),
+                    None => self.tree.leaf(node).expect("a keyword is a leaf").into(),
+                });
+                Data::Keyword(words.collect())
+            }
+            What::Record(of) => {
+                let fields = of.fields.iter();
+                let fields = fields.map(|field| self.data_of(field, texels, lanes));
+                Data::record(&of.names, fields.collect(), lanes)
+            }
+            What::Case(of) => {
+                let cases = ints(texels.next());
+                let payloads = of.payloads.iter().map(|(case, payload)| {
+                    let parts = payload.iter();
+                    let parts = parts.map(|part| self.data_of(part, texels, lanes));
+                    (*case, parts.collect())
+                });
+                let mut payloads: Vec<(usize, Vec<Data>)> = payloads.collect();
+                payloads.retain(|(case, _)| cases.contains(case));
+                Data::of_cases(&of.names, cases, payloads)
+            }
+            What::Same(data) => data.pick(&vec![0; lanes]),
+            _ => unreachable!("a kernel gives no such value"),
         }
     }
 }

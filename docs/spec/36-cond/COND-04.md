@@ -86,6 +86,16 @@ Was für den Zweig eines `if` gilt, gilt für jeden Fall und für jede Bedingung
      (cond ((= t 1) 10) ((< 2 (zahl)) 20) :else 30)))
 ```
 
+Dasselbe bei einem Operator der Bibliothek mit Zustand ([[83-state-operators]]):
+
+```fuga clean open=instances
+(let [t (+ (prev t 0) 1)
+      a (rising (= t 2))]
+  (cond (a                1)
+        ((rising (= t 3)) 2)
+        :else             3))
+```
+
 Ebenso der Hinweis zu Zustand aus Nachrichten von außen ([[ISLAND-37]]). In der ersten Bedingung einer Island auf dem Raster gibt es keinen, in der zweiten schon:
 
 ```fuga clean value=0,0,0,0

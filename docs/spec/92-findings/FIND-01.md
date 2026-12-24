@@ -11,9 +11,9 @@ implementation: "kein eigener Code: `check_text` ([[90-program]]) gibt die Befun
 
 > Hat ein Programm einen Fehler, ist es falsch, auch wenn der Prüfer an einer anderen Stelle nicht bestimmt ist.
 
-Satz S1a, die Karte zu P1 ([[ADR-0109]]). F01 aus dem Fehlerkorpus: `fill` und `output` kennt das Modell noch nicht ganz und hält daran an (Kästen `library` in [[20-expressions]] und `outputs` in [[62-effects]]). Der Kreis gilt trotzdem:
+Satz S1a, die Karte zu P1 ([[ADR-0109]]). F01 aus dem Fehlerkorpus ist ein Kreis in Zeile 1. Bis das Modell Ausgänge kannte ([[ADR-0124]]), hielt es dazu an `output` an, und der Fehler galt trotzdem:
 
-```fuga finding=E-KAUSAL-01@1 open=outputs size=2x1
+```fuga finding=E-KAUSAL-01@1 size=2x1
 (let [a (+ b 1.0)
       b (* a 0.5)]
   (output main (fill (rel 1.0) a)))

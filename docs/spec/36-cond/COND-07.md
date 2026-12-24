@@ -179,6 +179,43 @@ Steht `(entered?)` in einem Fall darunter, hat sein Bit in der neuen Fassung kei
         :else        (let [n (if (entered?) 1 (+ (prev n 0) 1))] n)))
 ```
 
+Löscht ein Swap einen Fall ohne Zustand und ohne `(entered?)`, gilt er sofort ([[SWAP-34]]):
+
+```fuga clean value=1,2,30,40
+(let [t (+ (prev t 0) 1)]
+  (cond (true  t)
+        (false 2)
+        :else  3))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (cond (true (* 10 t))
+        :else 3))
+```
+
+Hält der Fall Zustand, braucht das eine Bestätigung wie bei einem Zweig eines `match`, auch wenn er nie drankam. Ebenso, wenn in einem Fall darunter Zustand steht, denn der rückt nach. In einer Treppe, die nie bis dorthin kam, bräuchte es keine:
+
+```fuga clean value=1,2,3,4
+(let [t (+ (prev t 0) 1)]
+  (cond (true  t)
+        (false (let [n (+ (prev n 0) 1)] n))
+        :else  3))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (cond (true (* 10 t))
+        :else 3))
+```
+
+```fuga clean value=1,2,30,40
+(let [t (+ (prev t 0) 1)]
+  (if true t
+    (if false (let [n (+ (prev n 0) 1)] n)
+      3)))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (if true (* 10 t)
+    3))
+```
+
 Ein Zug aus `random` hängt an seiner Stelle ([[RAND-02]]); im `cond` ist es der der Treppe, auf das Bit:
 
 ```pycon
