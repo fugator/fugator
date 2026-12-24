@@ -4,7 +4,7 @@ id: LIGHT-04
 title: "sACN beim Namen"
 status: interpretation
 source: "Auslegung zu ADR-0152: Die Karte nannte für Art-Net `:art-net` und für sACN kein Wort"
-implementation: "`protocol_of` in [[LIGHT-01]]; was ohne die Angabe gilt, steht in `MORE_DEVICES` in [[86-devices]]"
+implementation: "`left_out` und `protocol_of` in [[LIGHT-01]]"
 ---
 # LIGHT-04 sACN beim Namen
 

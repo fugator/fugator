@@ -28,7 +28,8 @@ An dem, was ein Programm rechnet, ändert das Protokoll nichts:
 ## Modell
 
 ```python
-PROTOCOLS = {':sacn': 'sACN'}      # by what stands behind :protocol, or what holds where nothing does (MORE_DEVICES)
+DEVICES['DmxOut'].left_out[':protocol'] = ':sacn'
+PROTOCOLS = {':sacn': 'sACN'}      # by what stands behind :protocol
 
 
 def protocol_of(tree):
