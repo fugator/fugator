@@ -230,7 +230,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         let own = self.definitions.interfaces.get(LERP).copied();
         self.out.lerp = own.unwrap_or(self.out.interfaces.len());
         if own.is_none() {
-            let vectors = ["Vec2", "Vec3"].into_iter().filter_map(Vector::named);
+            let vectors = ["Vec2", "Vec3", "Color"]
+                .into_iter()
+                .filter_map(Vector::named);
             let of = std::iter::once(Declared::Float).chain(vectors.map(Declared::Vector));
             self.out.interfaces.push(Interface {
                 name: LERP.to_string(),
@@ -490,9 +492,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.roles[top] = Role::Definition;
         let &[interface, _] = &names[..] else {
             self.open(LIBRARY);
-            let last = names[names.len() - 1];
-            if let Some(record) = self.record_of(last) {
-                self.out.types[record].derived = Derived::ByTheLibrary;
+            if let Some(record) = self.record_of(names[names.len() - 1]) {
+                self.out.types[record].is_in_a_long_derive = true;
             }
             return;
         };

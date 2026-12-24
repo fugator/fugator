@@ -37,16 +37,24 @@ Ein Typparameter eines `defop` braucht dafür `(Lerp t)` in `:where` ([[IFACE-03
 (mische 1.0 2.0 0.5)
 ```
 
-Instanzen für Vektoren und `Color` bringt [[LIB-40]], für Records und `derive Lerp` die Bibliothek (NM); eine Instanz, die ein Programm selbst für `Lerp` schreibt, kennt das Modell nicht (Kasten `library`), und dort hält es an:
+Instanzen für Vektoren und `Color` bringt [[LIB-40]], für einen Record schreibt sie `derive` ([[IFACE-28]]) oder das Programm selbst ([[IFACE-32]]):
 
-```fuga clean open=library
+```fuga clean value=1.0
 (defrecord Punkt (x Float))
 (instance Lerp Punkt (lerp [a b w] a))
-(lerp (Punkt :x 1.0) (Punkt :x 2.0) 0.5)
+(let [p (lerp (Punkt :x 1.0) (Punkt :x 2.0) 0.5)] p.x)
+```
+
+Eine zweite für `Float` ist `E-TYP-14` ([[IFACE-05]]):
+
+```fuga finding=E-TYP-14@1
+(instance Lerp Float (lerp [a b w] b))
+1
 ```
 
 ## Modell
 
 ```python
 LIBRARY_INSTANCES.append(('Lerp', 'Float'))
+LIBRARY_METHODS['Lerp'] = ('t', {'lerp': LERP})
 ```

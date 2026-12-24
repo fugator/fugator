@@ -28,7 +28,10 @@ Den Namen `tick-rate` liest das Modell, wo ihn kein `let` und kein Parameter bin
 
 ```python
 def tick_rate(node, run):
-    return SECOND / tick_dt(node.path, run)
+    span = tick_dt(node.path, run)
+    if not span:
+        not_modelled('non-finite', f'tick-rate in Zeile {node.line}, wo tick-dt null ist')
+    return SECOND / span
 
 
 NAMES['tick-rate'] = tick_rate

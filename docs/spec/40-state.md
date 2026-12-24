@@ -17,22 +17,25 @@ needs:
 
 Eine Ausnahme macht [[PREV-13]] in [[61-ports]]: Ein `prev` über Events ist `E-ZUSTAND-01`, denn Events leben einen Tick.
 
-> [!missing] rewrites
-> `(prev x start :reset c)` und die anderen Umschreibungen aus kern 1.2 außer `when` ([[EFFECT-18]]), `derive` ([[IFACE-07]]) und `|>` ([[DEFOP-31]]) löst das Modell noch nicht auf.
-
-```fuga open=rewrites
-(let [a 1]
-  (prev a 0 :reset true))
-```
-
-```fuga open=rewrites
-(let [a 1]
-  (prev a 0 1))
-```
+## Umschreibungen
 
 ![[REWRITE-01]]
 
 ![[REWRITE-02]]
+
+`(prev x start :reset c)`, `hold-when` und `|>` schreibt der Leser aus, bevor ein Prüfer den Text sieht: An ihrer Stelle steht dann der Baum, für den sie stehen, und jede Regel sieht nur ihn. Er tut es, sobald die Namen der Module feststehen (`written_out` in [[70-modules]]), und lässt stehen, was eine Bindung verdeckt. Wer die Namen der Module liest, sieht also noch die Kette: In `(|> p/hell (control))` findet er nicht, dass `p/hell` hinter `control` steht.
+
+```python
+REWRITES = {}             # head -> function(node, a letter for each hold-when that stands around, and one more) giving the tree a rewriting stands for; None where it is written otherwise
+```
+
+![[PREV-15]]
+
+![[PREV-16]]
+
+![[REWRITE-03]]
+
+![[REWRITE-04]]
 
 ## Die Zelle
 

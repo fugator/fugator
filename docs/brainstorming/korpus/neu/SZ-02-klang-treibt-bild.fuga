@@ -7,7 +7,7 @@
 (Control helligkeit :default 0.8    :range [0 1])
 (Control cutoff     :default 1200.0 :range [50 12000])
 
-(defenum Note (An Int Float) (Aus Int))           ; Taste, Anschlagstärke
+;; tasten liefert notes, die Events NoteEvent der Bibliothek: (NoteOn taste staerke) und (NoteOff taste)
 (defrecord Anschlag (taste Int) (staerke Float))
 
 ;; Hüllkurve je Sample: steigt mit gate, fällt ohne
@@ -19,19 +19,19 @@
     lvl))
 
 (defisland klang :tick 48000 :block 256
-  :in  [(noten (Events Note) :from tasten)]
+  :in  [(notes (Events NoteEvent) :from tasten)]
   :out [(audio Stereo :to boxen)
         (pegel Float :init 0.0)
         (anschlag (Events Anschlag))]
-  (let [offen (fold (prev offen 0) noten
-                (fn [n e] (match e ((An _ _) (+ n 1)) ((Aus _) (max 0 (- n 1))))))
+  (let [offen (fold (prev offen 0) notes
+                (fn [n e] (match e ((NoteOn _ _) (+ n 1)) ((NoteOff _) (max 0 (- n 1))))))
         env   (huelle (< 0 offen) 0.005 0.4)
         fc    (smooth (control cutoff) 0.02)          ; das Control kommt mit 120 Hz
         ton   (* env (svf-lowpass (saw 110.0) fc 0.3))]
-    (for-each [e noten]
+    (for-each [e notes]
       (match e
-        ((An k v) (send (Anschlag :taste k :staerke v) -> anschlag))
-        ((Aus _)  (nothing))))
+        ((NoteOn k v) (send (Anschlag :taste k :staerke v) -> anschlag))
+        ((NoteOff _)  (nothing))))
     (send (stereo ton ton) -> audio)
     (every 256 (send env -> pegel))))
 

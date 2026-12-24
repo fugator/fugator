@@ -41,7 +41,14 @@ DEFINITIONS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface',
                'derive')                                                                                     # IFACE-07
 
 
+def is_definition(tree, trees, brought=()):
+    """Is this a definition of the program? A defop named derive hides that word (LET-11), also one among the names that
+    use brought (chapter 70)."""
+    head = tree.items[0].text if is_call(tree) else None
+    return head in DEFINITIONS and not (head == 'derive' and head in {d.items[1].text for d in definitions(trees, 'defop')} | {*brought})
+
+
 def expressions(trees):
     """The forms on the top level that form the island main: all but the definitions and the declarations (TICK-05)."""
-    return [tree for tree in trees if not (is_call(tree) and tree.items[0].text in DEFINITIONS) and not is_declaration(tree)]
+    return [tree for tree in trees if not is_definition(tree, trees) and not is_declaration(tree)]
 ```
