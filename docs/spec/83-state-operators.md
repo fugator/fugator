@@ -154,7 +154,7 @@ Zustand läuft mit seinem Kontext, auch wenn sich die Argumente nicht ändern ([
 ```
 
 ```python
-AT_TICK_DT.append(lambda facts: [node for node, what in facts.notes.get('state-calls', []) if node.items[0].text in TIMED + ('smooth',)])
+AT_TICK_DT.append(lambda facts: [node for node, what in facts.notes.get('state-calls', []) if node.items[0].text in TIMED + ['smooth']])
 ```
 
 Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen, und `check` warnt ([[EACH-34]]). Die Warnung gibt das Modell für keinen Operator; wie bei einem `defop` ([[DEFOP-04]]) hält es an, wo einer der Operatoren dieses Kapitels an mehr als einer Stelle steht und eine davon in einem Zweig liegt (Kasten `instances` in [[52-defop]]). An `pulse-every` und `prev` hält es nicht an; dort fehlt die Warnung, wie bisher:

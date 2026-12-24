@@ -740,11 +740,15 @@ def declaration_of(name, facts):
     return next((t for t in declaring(facts.top) if text_of(t.items[1]) == name), None)
 
 
+NO_PAIRS = []             # the kinds of declarations the model knows that are not written as pairs of a keyword and its value (95-timeline)
+
+
 def of_known_kind(name, facts):
     """Does a declaration of a kind the model knows have this name, written as one? At any other it stops already (box
     library)."""
     found = declaration_of(name, facts)
-    return found is not None and len(found.path) == 1 and found.items[0].text in SCANNERS and read_parts(found, 1) is not None
+    return found is not None and len(found.path) == 1 and found.items[0].text in SCANNERS and (
+        read_parts(found, 1) is not None or found.items[0].text in NO_PAIRS)
 
 
 def named_targets(facts):

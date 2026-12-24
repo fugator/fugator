@@ -248,7 +248,7 @@ def code_of(trees, path):
     facts = facts_of(trees)
     declared = {text_of(t.items[1]): t for t in trees if is_declaration(t)}
     parts = [node_at(trees, p) for p in reach(path, facts)]
-    return [text_of(n) for n in parts] + [text_of(declared[text_of(n.items[1])]) for part in parts for n in nodes_in(part)
-                                         if is_call(n) and n.items[0].text in READING and len(n.items) > 1
-                                         and text_of(n.items[1]) in declared]
+    named = [text_of(n.items[1]).partition('.')[0] for part in parts for n in nodes_in(part)    # of a part of a Timeline, the Timeline
+             if is_call(n) and n.items[0].text in READING and len(n.items) > 1]
+    return [text_of(n) for n in parts] + [text_of(declared[name]) for name in named if name in declared]
 ```

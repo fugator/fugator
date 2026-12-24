@@ -296,7 +296,8 @@ def named_after(node, *words):
             if text_of(x) in words}
 
 
-ASKS = ('port', 'control', 'stored', 'fired?', 'Save', 'output', 'ok?', 'ready?', 'age', 'texture', 'audio', 'file', 'ended?', 'duration')     # whose first word names an island or a declaration
+ASKS = ('port', 'control', 'stored', 'fired?', 'Save', 'output', 'ok?', 'ready?', 'age', 'texture', 'audio', 'file', 'ended?', 'duration',
+        'track', 'playhead', 'passed?', 'Clip')     # whose first word names an island or a declaration
 
 
 def unique_refs(node, taken=()):

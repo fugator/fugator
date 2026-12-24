@@ -1,0 +1,124 @@
+---
+type: rule
+id: LINE-28
+title: "Kein Teil, den es lesen kann"
+status: decided
+decisions:
+  - "[[ADR-0145]]"
+diagnostic: E-TIMELINE-02
+---
+# LINE-28 Kein Teil, den es lesen kann
+
+> Nennt `track`, `texture`, `audio`, `playhead` oder `passed?` keinen Teil einer `Timeline`, den es lesen kann, meldet der Prüfer `E-TIMELINE-02`.
+
+T22 des Pakets ([[ADR-0145]], Karte 4). Verschrieben, eine Spur aus Werten als Bild, eine aus Filmen als Wert, eine Spur statt der `Timeline` und eine statt einer Marke:
+
+```fuga finding=E-TIMELINE-02@4,E-TIMELINE-02@5,E-TIMELINE-02@6,E-TIMELINE-02@7,E-TIMELINE-02@8,E-TIMELINE-02@9 size=1x1
+(Video film :file "wal.mp4")
+(Timeline stueck
+  (Track wind (Key 0:00 0.0)) (Track bild (Clip film 0:00)) (Marker sturm 2:00))
+(let [k (playhead stueck.wind)
+      a (track stueck.wnd k)
+      b (texture stueck.wind k)
+      c (track stueck.bild k)
+      d (passed? stueck.wind k)
+      e (track stueck k)]
+  1)
+```
+
+Jedes an dem, was es lesen kann:
+
+```fuga clean value=true size=1x1
+(Video film :file "wal.mp4")
+(Timeline stueck
+  (Track wind (Key 0:00 0.0)) (Track bild (Clip film 0:00)) (Marker start 0:00))
+(let [k (playhead stueck)
+      a (track stueck.wind k)
+      b (texture stueck.bild k)
+      c (audio stueck.bild k)]
+  (passed? stueck.start k))
+```
+
+Ohne eine `Timeline`, mit einem Ausdruck statt eines Namens und ohne alles:
+
+```fuga finding=E-TIMELINE-02@1,E-TIMELINE-02@2,E-TIMELINE-02@3,E-TIMELINE-02@4
+(let [k (playhead stueck)
+      a (track (+ 1 2) k)
+      b (passed? stueck.sturm k)
+      c (track)]
+  1)
+```
+
+`texture` kann keinen Klang zeigen, und `audio` kein Bild abspielen:
+
+```fuga finding=E-TIMELINE-02@5,E-TIMELINE-02@6 size=1x1
+(Image titel :file "titel.png")
+(Sound gong :file "gong.wav")
+(Timeline stueck
+  (Track bild (Clip titel 0:00)) (Track ton (Clip gong 0:00)))
+(let [k (playhead stueck) a (texture stueck.ton k)
+      b (audio stueck.bild k)]
+  1)
+```
+
+An `texture` und `audio` gilt das, wo der Name einen Punkt hat oder eine `Timeline` nennt; sonst fehlt ihm eine Quelle ([[FILE-76]]):
+
+```fuga finding=E-TIMELINE-02@2,E-TIMELINE-02@3,E-DATEI-03@4 size=1x1
+(Timeline stueck (Track wind (Key 0:00 0.0)))
+(let [a (texture stuck.wind (seconds 0.0))
+      b (audio stueck (seconds 0.0))
+      c (texture stuck (seconds 0.0))]
+  1)
+```
+
+Die Meldung sagt, was es gibt:
+
+```pycon
+>>> [f.text for f in no_part_to_read(gather(read('(Timeline stueck (Track wind (Key 0:00 0.0)) (Marker sturm 2:00))\n[(track stueck.wnd (seconds 0)) (passed? stueck.wind (seconds 0)) (playhead stuck)]')))]
+['stueck.wnd ist kein Teil, den track lesen kann; das geht mit stueck.wind', 'stueck.wind ist kein Teil, den passed? lesen kann; das geht mit stueck.sturm', 'stuck ist kein Teil, den playhead lesen kann; das geht mit stueck']
+```
+
+Kann der Name aus einem Modul kommen, das nicht im Programm steht, meldet ihn der Prüfer nicht ([[MOD-52]]):
+
+```fuga finding=E-MODUL-01@1
+(use buehne)
+(playhead stueck)
+```
+
+## Modell
+
+```python
+def readable(head, facts):
+    """What a reader with this head can name: the names of the parts, as it writes them."""
+    out = []
+    for tree in facts.notes.get('timelines', []):
+        name = text_of(tree.items[1])
+        if head == 'playhead':
+            out.append(name)
+        elif head == 'passed?':
+            out += [f'{name}.{text_of(p.items[1])}' for p in parts_of(tree, 'Marker') if len(p.items) > 1]
+        else:
+            out += [f'{name}.{text_of(p.items[1])}' for p in parts_of(tree, 'Track') if len(p.items) > 1 and reads_it(head, p.items[2:], facts)]
+    return out
+
+
+def reads_it(head, entries, facts):
+    """Can this form read a track of these entries? What is not written as it must be, its own rule reports."""
+    if any(is_form(e, 'Key' if READS_TRACK[head] == 'Clip' else 'Clip') for e in entries):
+        return False
+    kinds = [kind_of(clip.args[0].text, facts) for clip in pieces_in(entries, 'Clip')]
+    return head == 'track' or all(kind in GIVES[head] for kind in kinds if kind in CLIPS)
+
+
+def named_part(node, facts):
+    return len(node.items) > 1 and text_of(node.items[1]) in readable(node.items[0].text, facts)
+
+
+@rule('LINE-28')
+def no_part_to_read(facts):
+    for node in facts.notes.get('timeline-reads', []):
+        head, name = node.items[0].text, named_in(node)[0]
+        if not named_part(node, facts) and not from_outside(node, name, facts):
+            there, said = ', '.join(readable(head, facts)), text_of(node.items[1]) if len(node.items) > 1 else 'nichts'
+            yield Finding('E-TIMELINE-02', node.line, f'{said} ist kein Teil, den {head} lesen kann' + (f'; das geht mit {there}' if there else ''))
+```

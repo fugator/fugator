@@ -1,0 +1,60 @@
+---
+type: rule
+id: LINE-09
+title: "Der Wert einer Spur"
+status: decided
+decisions:
+  - "[[ADR-0145]]"
+---
+# LINE-09 Der Wert einer Spur
+
+> `(track t.s k)` ist der Wert der Spur `s` der `Timeline` `t` an der Stelle `k`, einer `Duration`.
+
+Aus T5 des Pakets ([[ADR-0145]], Karte 4). `track` hat keinen Zustand und liest nichts: Dieselbe Stelle gibt denselben Wert, auch rückwärts und an zwei Stellen in einem Tick.
+
+```fuga clean value=[0.25|0.0|0.75]
+(Timeline stueck (Track wind (Key 0:00 0.0) (Key 0:20 1.0)))
+[(track stueck.wind (seconds 5.0)) (track stueck.wind (seconds 0.0)) (track stueck.wind (seconds 15.0))]
+```
+
+```fuga finding=E-TYP-09@2
+(Timeline stueck (Track wind (Key 0:00 0.0)))
+(track stueck.wind 5.0)
+```
+
+```fuga finding=E-AUFRUF-01@2
+(Timeline stueck (Track wind (Key 0:00 0.0)))
+(track stueck.wind (seconds 5.0) :ease :out)
+```
+
+Darum darf es auch stehen, wo umgebungsfrei verlangt ist ([[PORT-22]]), und in einem Operator:
+
+```fuga clean value=0.25,1.0
+(Timeline stueck (Track wind (Key 0:00 0.0) (Key 0:20 1.0)))
+(defop wind [(k Duration)] -> Float (track stueck.wind k))
+(defisland a :tick 60 :out [(w Float :init (wind (seconds 5.0)))] (send 1.0 -> w))
+(port a w)
+```
+
+Neben einem `let` desselben Namens meint `track` die `Timeline` ([[MOD-14]]):
+
+```fuga clean value=0.5
+(Timeline stueck (Track wind (Key 0:00 0.5)))
+(let [stueck 1] (track stueck.wind (seconds 0.0)))
+```
+
+## Modell
+
+```python
+TYPERS['track'] = track_typed(lambda node, t: track_type(track_named(node, t.facts), t))
+
+
+@form('track')
+def eval_track(node, env, run):
+    return track_value(track_read(node, run), evaluate(node.items[2], env, run).units, node, run)
+
+
+def key_value(key, run):
+    """What stands at a Key, with the definitions of the program; it hangs on nothing else (LINE-08)."""
+    return evaluate(key.args[1], defined_env(run.island.islands.trees), Run({}, {}, types=run.types, island=run.island, size=run.size))
+```

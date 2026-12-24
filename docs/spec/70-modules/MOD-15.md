@@ -198,11 +198,11 @@ Zwei Module, die einen `defop` bringen, streiten um den Namen auch dann, wenn ei
 ```python
 @rule('MOD-15')
 def declared_twice(facts):
-    """An island, a Stored, a Control, a Trigger, a device, a Venue or an Output of it whose name another of them has: at
-    the later one, and in two modules at both (MOD-16). An island beside an island and a Stored beside a Stored have
+    """An island, a Stored, a Control, a Trigger, a device, a Venue or an Output of it or a Timeline whose name another of
+    them has: at the later one, and in two modules at both (MOD-16). An island beside an island and a Stored beside a Stored have
     their own rules (ISLAND-16, STORE-12, MOD-16); what one of those reports is not reported again."""
     alone = [facts.notes.get(kind, []) for kind in ('island-names', 'stored')]
-    nodes = sum(alone, []) + [n for kind in ('controls', 'triggers', 'devices', 'venues') for n in facts.notes.get(kind, [])]
+    nodes = sum(alone, []) + [n for kind in ('controls', 'triggers', 'devices', 'venues', 'timelines') for n in facts.notes.get(kind, [])]
 
     def place(node):
         return module_of(facts.top[node.path[0]], facts)       # an Output stands in its Venue

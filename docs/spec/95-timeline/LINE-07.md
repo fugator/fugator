@@ -1,0 +1,78 @@
+---
+type: rule
+id: LINE-07
+title: "Ein Typ je Spur"
+status: decided
+decisions:
+  - "[[ADR-0145]]"
+---
+# LINE-07 Ein Typ je Spur
+
+> Alle Werte der `Key` eines `Track` haben einen Typ.
+
+Aus T4 des Pakets ([[ADR-0145]], P11).
+
+```fuga finding=E-TYP-09@4
+(defenum Teil (Vorlauf) (Haupt))
+(Timeline stueck
+  (Track wind (Key 0:00 1.0)
+    (Key 0:10 (Vorlauf))))
+1
+```
+
+Ihn legen die `Key` allein fest, wie der `:default` eines Controls den seinen ([[SRC-25]]); wer sie liest, ändert daran nichts. `0` und `1` sind darum `Int`, auch wo ein `Float` stehen müsste, und eine Spur aus ihnen springt ([[LINE-12]]):
+
+```fuga finding=E-TYP-09@2
+(Timeline stueck (Track an (Key 0:00 0) (Key 0:10 1)))
+(* 0.5 (track stueck.an (seconds 0.0)))
+```
+
+```fuga clean value=0.25
+(Timeline stueck (Track an (Key 0:00 0) (Key 0:10 0.5)))
+(track stueck.an (seconds 5.0))
+```
+
+```fuga finding=E-TYP-01@1
+(Timeline stueck (Track an (Key 0:00 (None))))
+1
+```
+
+Eine Spur aus Funktionen kennt das Modell nicht, wie ein Control aus einer (Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures
+(defop f [(x Float)] -> Float x)
+(Timeline stueck (Track an (Key 0:00 f)))
+1
+```
+
+Was in einem Wert steht, prüft der Prüfer wie überall, auch wo niemand die Spur liest; eine Zeit steht dort nicht ([[READ-20]]):
+
+```fuga finding=E-BLATT-01@1,E-TYP-09@2
+(Timeline stueck (Track a (Key 0:00 0:20))
+  (Track b (Key 0:00 (sqrt true))))
+1
+```
+
+## Modell
+
+```python
+def track_type(part, t):
+    """The type of the values of a Track, which nothing that reads it changes (SRC-25)."""
+    types, keys = t.facts.notes.setdefault('track-types', {}), pieces_in(part.items[2:], 'Key')
+    if part.path not in types:
+        types[part.path] = ANY                            # while it is read: a value that reads its own Track is E-FREI-01 (LINE-37)
+        typ = t.var(part.line) if keys else ANY
+        for key in keys:
+            t.expect(typ, type_of(key.args[1], t), key.args[1], f'die Werte der Spur {text_of(part.items[1])}')
+        meet_in(part.path, t)
+        if has_function(seen(typ, t)):
+            leave_open(t.facts, 'signatures', f'die Spur in Zeile {part.line} hat einen Funktionstyp')
+            typ = ANY
+        elif keys:
+            fixed_alone(typ, part.path, f'die Spur {text_of(part.items[1])}', t)
+        types[part.path] = typ
+    return types[part.path]
+
+
+DEFINE.append(lambda t: [track_type(part, t) for tree in t.facts.notes.get('timelines', []) for part in parts_of(tree, 'Track')])
+```
