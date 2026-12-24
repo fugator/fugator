@@ -26,3 +26,14 @@ Der erste Teil von S7 des Pakets ([[ADR-0145]], Karte 1).
 ;; @ 5 pult op (Stufe 2)
 ;; @ 7 pult op (Tipp)
 ```
+
+Im Körper eines `every-when` liest ein `states` keine Events, wie jeder Leser dort ([[EVERY-11]]):
+
+```fuga finding=E-TAKT-01@4
+(defenum Z (A) (B))
+(defenum T (Tipp))
+(OscIn pult :port 8000 :out [(op (Events T) :at "/op")])
+(match (every-when (pulse-every 2)
+         (states (A) :events (port pult op) (_ (to (B) :on (Tipp)))))
+  ((A) 1) ((B) 2))
+```

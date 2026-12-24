@@ -249,10 +249,23 @@ def track_typed(result, before=None):
     return type_track
 
 
+@functools.lru_cache(maxsize=32)
+def timelines_of(trees):
+    """For the run: ('Timeline', name) -> the Timeline of this name and the program it stands in."""
+    return {('Timeline', text_of(t.items[1])): (t, trees) for t in trees if is_form(t, 'Timeline') and len(t.items) > 1}
+
+
+TYPED.append(timelines_of)
+
+
+def timeline_read(node, run):
+    """The Timeline that a form names, in the run."""
+    return run.types[('Timeline', named_in(node)[0])][0]
+
+
 def track_read(node, run):
     """The Keys or Clips of the track that a form reads, in the run."""
-    name, part = named_in(node)
-    return pieces_in(track_of(timeline_named(name, run.island.islands.trees), part), READS_TRACK[node.items[0].text])
+    return pieces_in(track_of(timeline_read(node, run), named_in(node)[1]), READS_TRACK[node.items[0].text])
 
 
 def share(part, whole):
@@ -358,7 +371,7 @@ holding_a_place('passed?', Signature('passed?', [DURATION], {}, BOOL, {}), PASSE
 @form('playhead')
 def eval_playhead(node, env, run):
     behind = {w.text: evaluate(x, env, run) for w, x in zip(node.items[2::2], node.items[3::2])}
-    loops = loops_of(timeline_named(named_in(node)[0], run.island.islands.trees))
+    loops = loops_of(timeline_read(node, run))
     leave, to = behind.get(':leave', False), behind.get(':to', Case('None', ()))
     if to.name == 'Some':
         now = Head(to.payload[0].units, leave)            # LINE-22
@@ -403,3 +416,14 @@ Eine Zeit und ein Wert in einer `Timeline` sind Literale im Text. Wer sie änder
 ## Module
 
 ![[LINE-32]]
+
+## Muster für die kleinen Programme
+
+Wie in [[94-states]] stehen ein Kopf, der läuft oder steht, und einer in einem Kreis in jedem anderen Muster:
+
+```small top 4
+(Timeline t (Track a (Key 0:00 0) (Key 0:00.03 1)) (Loop 0:00 0:00.05) (Marker m 0:00.03))
+(track t.a (playhead t :run {}))
+(track t.a (playhead t :leave {}))
+(passed? t.m (playhead t :run {}))
+```

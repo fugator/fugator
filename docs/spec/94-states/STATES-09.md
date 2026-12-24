@@ -64,3 +64,30 @@ Zweimal darf ein Muster keinen binden ([[MATCH-10]]), und ein Literal ist kein M
   ((A k k) (to (B) :when true))
   ((A 1 k) (to (A 1 1) :when true)))
 ```
+
+Woher der Wert eines solchen Namens kommt, sagt das ganze `states`. Liest es etwas, das sich in jedem Tick ändert, hat auch der Name diese Rate ([[INCR-28]]):
+
+```fuga finding=W-KOSTEN-02@3,W-KOSTEN-02@3 value=0,0,2,2,2
+(defenum Z (Zahl Int))
+(match (states (Zahl 0)
+         ((Zahl k) (to (Zahl (count [k 1])) :when (> (seconds now) 0.02))))
+  ((Zahl k) k))
+```
+
+```fuga clean value=0,2,2,2
+(defenum Z (Zahl Int))
+(let [t (seconds now)]
+  (match (states (Zahl 0) ((Zahl k) (to (Zahl (count [k 1])) :when (= k 0))))
+    ((Zahl k) (+ k (* 0 (round-int t))))))
+```
+
+Zustand hinter `:when` beginnt neu, wenn die Gruppe wieder passt ([[STATES-18]]); er hat darum die Rate dessen, was den Zustand wechselt:
+
+```fuga finding=W-KOSTEN-02@5,W-KOSTEN-02@5 value=1,2,2,2
+(defenum Z (A) (B))
+(match (states (A)
+         ((A) (to (B) :when (> (seconds now) 0.01)))
+         ((B) (to (A) :when (let [k (+ (prev k 0) 1)]
+                              (> (count [k 1]) 2)))))
+  ((A) 1) ((B) 2))
+```

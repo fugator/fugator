@@ -53,3 +53,14 @@ Nach einem `back-to` geht er weiter. In `(A)` zählt `time-true` bis zum Halt in
 (defenum Z (A) (B))
 (match (states (A) ((A) (to (B) :when (entered?)))) ((A) 1) ((B) 2))
 ```
+
+Das gilt auch, wo in einem späteren Tick zum ersten Mal jemand danach fragt; hier hält ein `prev` in `(B)`, was `(entered?)` im Tick davor war:
+
+```fuga clean value=1,2,2,2,2
+(defenum Z (A) (B))
+(let [n (+ (prev n -1) 1)]
+  (match (states (A)
+           ((A) (to (B) :when (= n 1)))
+           ((B) (to (A) :when (let [e (entered?)] (prev e false)))))
+    ((A) 1) ((B) 2)))
+```

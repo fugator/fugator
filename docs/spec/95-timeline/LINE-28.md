@@ -121,4 +121,7 @@ def no_part_to_read(facts):
         if not named_part(node, facts) and not from_outside(node, name, facts):
             there, said = ', '.join(readable(head, facts)), text_of(node.items[1]) if len(node.items) > 1 else 'nichts'
             yield Finding('E-TIMELINE-02', node.line, f'{said} ist kein Teil, den {head} lesen kann' + (f'; das geht mit {there}' if there else ''))
+
+
+TYPINGS.append(lambda facts: list(no_part_to_read(facts)))    # what reads nothing has no type, and ZS-30 does not run it alone
 ```

@@ -45,9 +45,9 @@ Ein Enum springt am `Key`, ebenso ein `Int`, ein Text und ein Record, auch wenn 
 ## Modell
 
 ```python
-def between(a, b, k, run):
+def between(a, b, k, node, run):
     """What holds from the Key a to the Key b, at k."""
-    x, y = key_value(a, run), key_value(b, run)
+    x, y = key_value(a, node, run), key_value(b, node, run)
     if not along(x):
         return x
     u = share(k - at(a), at(b) - at(a))

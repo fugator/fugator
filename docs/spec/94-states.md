@@ -210,6 +210,7 @@ class Holds:
 
 @form('states')
 def eval_states(node, env, run):
+    top_level_runs(run)                                   # a line does not compute in every tick, but the context around does (STATES-18)
     return Tick(node, env, run).value()
 
 
@@ -359,6 +360,7 @@ AT_TICK_DT.append(lambda facts: facts.notes.get('states', []))                  
 
 ```python
 library_calls('state-time')
+IN_NO_MODULE.append('state-time')
 
 
 def named_states(node, facts):
@@ -417,6 +419,16 @@ Der Zustand eines `states` ist eine Zelle wie jede andere, und ein Swap findet s
 ## Auf der GPU
 
 ![[STATES-24]]
+
+## Muster für die kleinen Programme
+
+Beide Muster geben einen `Bool`, damit sie in jedem anderen stehen können; so prüfen die Treiber die Zusagen auch an einem Automaten.
+
+```small top 4
+(defenum Weg (Hier) (Dort))
+(is (states (Hier) ((Hier) (to (Dort) :when {})) ((Dort) (to (Hier) :after 0.03))) Dort)
+(is (states (Hier) ((Hier) (to (Dort) :after 0.02)) ((Dort) (back-to (Hier) :when {}))) Dort)
+```
 
 ## Was das Modell nicht enthält
 

@@ -35,3 +35,11 @@ In einem `states` hinter `:when` meint `(state-time)` in dessen Zeile dessen Zus
 (defenum Z (A) (B))
 (states (A) ((A) (to (B) :when (>= (state-time) 0.05))))
 ```
+
+`state-time` gehört zur Kernform und liegt wie `became?` in keinem Modul ([[STATE-01]]):
+
+```fuga finding=E-NAME-07@3
+(use core :as c)
+(defenum Z (A) (B))
+(states (A) ((A) (to (B) :when (>= (c/state-time) (seconds 0.05)))))
+```

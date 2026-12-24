@@ -24,6 +24,6 @@ def track_value(keys, k, node, run):
     """The value of a track of Keys at k (LINE-11, LINE-12)."""
     begun = [n for n, key in enumerate(keys) if at(key) <= k]
     if not begun or begun[-1] + 1 == len(keys):
-        return key_value(keys[begun[-1] if begun else 0], run)
-    return between(keys[begun[-1]], keys[begun[-1] + 1], k, run)
+        return key_value(keys[begun[-1] if begun else 0], node, run)
+    return between(keys[begun[-1]], keys[begun[-1] + 1], k, node, run)
 ```

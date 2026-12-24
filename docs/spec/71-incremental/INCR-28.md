@@ -13,7 +13,7 @@ diagnostic: W-KOSTEN-02
 
 Neuer Wortlaut N1 nach `nf-abschluss.md` Abschnitt 5, Punkt 11 ([[ADR-0085]], F3). Die Raten und dass jeder Teilausdruck das Maximum der Raten seiner Eingänge bekommt, sind dort entschieden: `now`, `random`, `new-id` und nativer Code, der außerhalb seiner Argumente liest, haben die Rate „in jedem Tick“ ([[INCR-13]]), und die Rate geht durch jede Rechnung hindurch, auch durch einen Operator. Von Hand: In 01-julia, Zeile 55, und in `projekt/lib/pinsel` läuft etwas, das nicht klein ist, „in jedem Tick, wegen `now`“, und `check` gibt dort `W-KOSTEN-02`; ebenso `(grow tiefe (floor (/ (seconds now) 5.0)))`, obwohl der Baum nur alle fünf Sekunden neu gebaut wird, denn Raten sagen, wie oft sich etwas höchstens ändern kann.
 
-Das Modell leitet die Raten so ab: `now`, `random`, `random2`, `random3` und `new-id` haben die Rate „in jedem Tick“ ([[INCR-13]]). Ein Ausdruck hat die Raten dessen, was er selbst liest, und die der Namen, die er liest: ein Name des `let` die seines Ausdrucks, ein Binder die seiner Sammlung, ein Parameter die der Argumente, mit denen seine Funktion aufgerufen wird, ein Operator die seines Körpers. Von den Raten, die diese Gleichungen zulassen, nimmt das Modell die kleinsten; so zählt eine Zelle ihren eigenen vorigen Wert nicht ([[INCR-29]]). Ein Control, ein Gerät, ein Trigger und die Show geben keine eigene Rate: Nach Punkt 11 zeigt `explain` „bei Änderung von `(control tiefe)`“, und 36-bedienung bekommt keinen Hinweis (F3a in [[ADR-0085]]). Der Startwert eines `prev` gibt auch keine ([[INCR-29]]). Nicht klein sind eine Liste, eine Form über eine Sammlung und ein Aufruf eines Operators, der nicht klein ist ([[INCR-17]], [[INCR-18]]); eine Liste, die direkt in einer anderen steht, zählt mit ihr ([[INCR-06]]). Für jeden solchen Ausdruck gibt `check` einen Hinweis:
+Das Modell leitet die Raten so ab: `now`, `random`, `random2`, `random3` und `new-id` haben die Rate „in jedem Tick“ ([[INCR-13]]). Ein Ausdruck hat die Raten dessen, was er selbst liest, und die der Namen, die er liest: ein Name des `let` die seines Ausdrucks, ein Binder die seiner Sammlung, ein Parameter die der Argumente, mit denen seine Funktion aufgerufen wird, ein Operator die seines Körpers, ein Name aus einem Muster eines `states` die des ganzen `states` ([[STATES-09]]). Von den Raten, die diese Gleichungen zulassen, nimmt das Modell die kleinsten; so zählt eine Zelle ihren eigenen vorigen Wert nicht ([[INCR-29]]). Ein Control, ein Gerät, ein Trigger und die Show geben keine eigene Rate: Nach Punkt 11 zeigt `explain` „bei Änderung von `(control tiefe)`“, und 36-bedienung bekommt keinen Hinweis (F3a in [[ADR-0085]]). Der Startwert eines `prev` gibt auch keine ([[INCR-29]]). Nicht klein sind eine Liste, eine Form über eine Sammlung und ein Aufruf eines Operators, der nicht klein ist ([[INCR-17]], [[INCR-18]]); eine Liste, die direkt in einer anderen steht, zählt mit ihr ([[INCR-06]]). Für jeden solchen Ausdruck gibt `check` einen Hinweis:
 
 ```fuga finding=W-KOSTEN-02@1
 (fold 0.0 [1.0 2.0] (fn [a x] (+ a (* x (seconds now)))))
@@ -327,11 +327,13 @@ def defop_around(path, facts):
 def resetting(path, facts, joined):
     """What decides whether the state at this place begins anew: the condition of each reset-when around it, and for
     the branch k of an xfade with :inactive :reset, which stands for (reset-when (entered?) k), what decides whether
-    that branch runs (FADE-25)."""
+    that branch runs (FADE-25); for a line of a states, all of the states (STATES-18)."""
     out = []
     for form, k in forms_through(path, facts, joined):
         if form.items[0].text == 'reset-when' and k >= 2:
             out.append(form.items[1])
+        elif form.items[0].text == 'states' and text_of(form.items[k - 1]) != ':events':
+            out.append(form)
         elif form.items[0].text == 'xfade' and xfade_parts(form) is not None and resets(form) and form.items[k] in xfade_parts(form)[2]:
             out += deciding(form.items[k].path, facts, joined)
     return out
@@ -432,6 +434,9 @@ def name_parts(b, facts, joined):
         return []
     if head in ('fn', 'defop'):
         return [arguments_at(p, form, b.index, facts) for p in named_at(form, facts)]
+    holding = next((f for f, k in forms_around(b.place, facts) if f.items[0].text == 'states' and len(b.place) - len(f.path) in (1, 2)), None)
+    if holding is not None:                              # a name of a group or behind :on (STATES-09): all of the states gives it
+        return [([holding], None)]
     return [(['instance'], None)] if joined else []
 
 

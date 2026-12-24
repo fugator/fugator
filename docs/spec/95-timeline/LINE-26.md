@@ -36,8 +36,7 @@ Steht der Kopf auf der Marke, ist es nur einmal wahr:
 ```python
 @form('passed?')
 def eval_passed(node, env, run):
-    cell, k, (name, part) = (node.path, PASSED), evaluate(node.items[2], env, run).units, named_in(node)
-    marked = marker_of(timeline_named(name, run.island.islands.trees), part)
+    cell, k, marked = (node.path, PASSED), evaluate(node.items[2], env, run).units, marker_of(timeline_read(node, run), named_in(node)[1])
     passed = came_from(run.cells.get(cell), k, tick_dt(node.path, run)) < marked <= k
     run.fresh[cell] = k
     return passed

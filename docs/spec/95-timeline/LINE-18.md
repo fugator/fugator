@@ -62,7 +62,7 @@ eval_sound = FORMS['audio']
 
 @form('audio')
 def eval_audio_of(node, env, run):
-    if timeline_named(named_in(node)[0], run.island.islands.trees) is None:
+    if ('Timeline', named_in(node)[0]) not in run.types:
         return eval_sound(node, env, run)
     k = evaluate(node.items[2], env, run).units
     voices = [(source, t, shares, node.path + (n,)) for n, source, t, shares in clips_at(track_read(node, run), k)]

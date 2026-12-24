@@ -66,8 +66,7 @@ eval_source = FORMS['texture']
 
 @form('texture')
 def eval_texture_of(node, env, run):
-    name = named_in(node)[0]
-    if timeline_named(name, run.island.islands.trees) is None:
+    if ('Timeline', named_in(node)[0]) not in run.types:
         return eval_source(node, env, run)
     k, below = evaluate(node.items[2], env, run).units, transparent(reference_size(node, run))
     for n, source, t, shares in clips_at(track_read(node, run), k):
