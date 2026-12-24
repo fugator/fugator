@@ -414,7 +414,8 @@ class Typing:
         """After a finding, what is still open in these types is fixed by nothing else: no second finding follows from it."""
         for typ in types:
             for v in open_vars(typ):
-                unify(v, ANY, self.trail)
+                if v.listed is None:                      # else a list or events: what its elements are, is not open
+                    unify(v, ANY, self.trail)
 
 
 def is_function(typ):
