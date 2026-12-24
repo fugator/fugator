@@ -76,7 +76,7 @@ def hints_of_block(text, size=None, facts=None):
         for i, v in enumerate(vs[1:], 1):
             if written_hints(read(v.text)) and all(runs(read(u.text), size) for u in vs[:i + 1]):
                 old, new = read(vs[0].text) if i == 1 else session_after(text, v.after, size)[1].islands.trees, read(v.text)
-                found, *other = [{(f.line, f.code): f for f in hints_between(old, new, edges)} for edges in readings(old, new)]
+                found, *other = [{(f.line, f.code): f for f in hints_between(old, new, short)} for short in readings(old, new)]
                 if any(o.keys() != found.keys() for o in other):
                     leave_open(facts or Facts(), 'NR-233', 'ob ein Moved wirkt, das ein became? oder ein rising nennt')
                 out += [f for place, f in found.items() if all(place in o for o in other)]
@@ -91,8 +91,8 @@ def runs(trees, size):
     return not any(is_error(f) for rule in RULES.values() for f in rule(facts)) and not facts.undetermined
 
 
-def hints_between(old, new, edges):
+def hints_between(old, new, short):
     kept_on = [t for t in written_hints(new) if text_of(t) in map(text_of, written_hints(old))]
     return ([Finding('W-HINWEIS-28', t.line, f'{text_of(t)} steht schon in der Fassung, die läuft, und ist entfernbar') for t in kept_on]
-            + [Finding('W-SWAP-01', t.line, f'{text_of(t)} hat keine Wirkung: {why}') for t, why in hints_of(side_of(old, edges), side_of(new, edges))[1]])
+            + [Finding('W-SWAP-01', t.line, f'{text_of(t)} hat keine Wirkung: {why}') for t, why in hints_of(side_of(old, short), side_of(new, short))[1]])
 ```

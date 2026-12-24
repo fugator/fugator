@@ -40,11 +40,11 @@ class SwapSide:
     unclear: set = field(default_factory=set)            # those at which one may be (box structure)
 
 
-def side_of(trees, edges=False):
-    """A version of a swap; with `edges` as NR-233 also reads it, each became? as the rising it stands for."""
+def side_of(trees, short=None):
+    """A version of a swap; `short` names the note of the forms that this reading takes as what they stand for (NR-233)."""
     facts = gather(trees)
     whole = {w.path: w for w in facts.notes.get('every-whens', [])}
-    plain, nodes = [rewritten(t, whole, facts.notes.get('became', []) if edges else []) for t in trees], {}
+    plain, nodes = [rewritten(t, whole, facts.notes.get(short, [])) for t in trees], {}
     for t in plain:
         for n in inside(t) if head_of(t) != 'Moved' else [t]:    # a Stelle is no part of the program
             nodes.setdefault(n.path, n)                  # the beat of an every lies at the place of its n (44-every-when)
@@ -52,8 +52,8 @@ def side_of(trees, edges=False):
 
 
 def readings(old, new):
-    """The ways NR-233 leaves to read the became? of these two versions, one where there is none: `edges` of side_of."""
-    return (False, True) if any(is_name(n) and n.text == 'became?' for t in (*old, *new) for n in inside(t)) else (False,)
+    """The ways NR-233 leaves to read the became? of these two versions, one where there is none: `short` of side_of."""
+    return [None] + ['became'] * ('became?' in [n.text for t in (*old, *new) for n in inside(t) if is_name(n)])
 
 
 def rewritten(node, whole, became):
@@ -1150,7 +1150,7 @@ UNDONE = []               # functions({cell of A: the cell of B that takes it ov
 
 def swap(s, trees, confirm):
     """The swap to the program after the tick of main that the line names."""
-    new, *other = [taken_over(s, trees, confirm, edges) for edges in readings(s.islands.trees, trees)]
+    new, *other = [taken_over(s, trees, confirm, short) for short in readings(s.islands.trees, trees)]
     if any(n.cells != new.cells or (n is s) != (new is s) for n in other):
         open_question('NR-233', 'als was ein Swap ein became? nimmt')
     for told in SWAPPED if new is not s else ():
@@ -1158,9 +1158,9 @@ def swap(s, trees, confirm):
     return new
 
 
-def taken_over(s, trees, confirm, edges):
+def taken_over(s, trees, confirm, short):
     """The session with the new version and all it takes over; the old one where the swap is refused."""
-    a, b, heads = side_of(s.islands.trees, edges), side_of(trees, edges), s.islands.heads
+    a, b, heads = side_of(s.islands.trees, short), side_of(trees, short), s.islands.heads
     sent_typed(s, trees)
     new = begin(trees, s.islands.kept, DISPLAY.begins(s.done['main']))
     new.size = s.size
