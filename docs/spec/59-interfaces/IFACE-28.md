@@ -86,6 +86,13 @@ Ebenso in einem Element eines `for-each` in einem generischen `defop` ([[IFACE-1
 (for-each [p (mitten [(Stufe :n 1) (Stufe :n 2)] (Stufe :n 3))] p.n)
 ```
 
+Ein Record, der sich selbst enthält, hat seinen eigenen Fehler ([[TYPE-11]]); in seinen Feldern sucht der Prüfer keine Instanz ohne Ende:
+
+```fuga finding=E-TYP-15@1,E-TYP-09@2,E-TYP-12@2,W-HINWEIS-01@2
+(defrecord R (r R))
+(for-each [x [1 2] :key x] (mix (R :r 1) (R :r 1) 0.5))
+```
+
 ## Modell
 
 ```python

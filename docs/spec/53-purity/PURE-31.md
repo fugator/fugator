@@ -112,6 +112,16 @@ Eine Instanz von `Lerp`, die in keinem Kreis liegt, zählt wie ein solcher Opera
 (tief 19)
 ```
 
+Nach dem Typ, den eine Instanz selbst mischt, fragt das Modell dabei nicht. Eine, die ihre Felder mit `lerp` mischt, zählt darum, als läge sie in einem Kreis, auch wenn das Feld ein `Float` ist und die Bibliothek ihn mischt:
+
+```fuga clean open=depth
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (Stufe :n (lerp a.n b.n w))))
+(defop tief [(n Int)] -> Float
+  (if (< n 1) (let [s (mix (Stufe :n 3.0) (Stufe :n 4.0) 0.5)] s.n) (tief (- n 1))))
+(tief 19)
+```
+
 Ein `for-each` zwischen zwei Aufrufen ist kein Aufruf und zählt nicht mit, auch wenn er im Körper des Operators steht. `(tief 19)` ist zwanzig Aufrufe tief, `(tief 20)` wäre einen mehr:
 
 ```fuga clean value=19

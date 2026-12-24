@@ -722,15 +722,17 @@ def define_methods(trees, env):
                 env.places[m.items[0].text] = tree.path
 
 
-def instances_at(interface, typ, table, fields):
+def instances_at(interface, typ, table, fields, met=()):
     """The instances the program writes that compute at a type: its own; without one, for a raster, a value on the GPU,
     a pair or a record those of its parts, as Lerp mixes them (IFACE-28, FADE-52). table: the instances by interface and
     type; fields: the types of the fields of each record."""
     typ = resolved(typ)
     if (interface, show_type(typ)) in table:
         return [table[(interface, show_type(typ))]]
-    parts = () if isinstance(typ, Var) else typ.args if shape(typ) or typ.name == 'Pair' else fields.get(typ.name, {}).values()
-    return [inst for part in parts for inst in instances_at(interface, part, table, fields)]
+    if isinstance(typ, Var) or typ in met:               # a record that holds itself has its finding (TYPE-11)
+        return []
+    parts = typ.args if shape(typ) or typ.name == 'Pair' else fields.get(typ.name, {}).values()
+    return [inst for part in parts for inst in instances_at(interface, part, table, fields, (*met, typ))]
 
 
 def instances_taken(path, trees):

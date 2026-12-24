@@ -246,13 +246,12 @@ Führt nur eine der Instanzen, die in Frage kommen, zurück, weiß es auch nicht
 (for-each [y [1 2] :key y] (+ (weiter y) (je [1 2])))
 ```
 
-Auch was in der Bibliothek mischt, wie `mix`, ist es, wenn die Instanzen von `Lerp`, die es dort aufruft ([[IFACE-28]]), es sind. Die für `Stufe` baut eine Liste, und für `Float` mischt die Bibliothek:
+Auch was in der Bibliothek mischt, wie `mix`, ist nicht klein, wenn eine Instanz von `Lerp`, die es dort aufruft ([[IFACE-28]]), es nicht ist. Die für `Stufe` baut eine Liste, also bleibt der erste `mix` stehen; für `Float` mischt die Bibliothek selbst, und der zweite ist klein:
 
-```fuga clean value=[2.0|3.0]
+```fuga clean value=[3.0|3.0]
 (defrecord Stufe (n Float))
 (instance Lerp Stufe (lerp [a b w] (Stufe :n (sum [a.n b.n]))))
-(for-each [x [1 2] :key x]
-  (let [s (mix (Stufe :n (float x)) (Stufe :n 1.0) 0.5)] s.n))
+(for-each [i [1 2] :key i] (let [s (mix (Stufe :n 1.0) (Stufe :n 2.0) 0.5)] s.n))
 ```
 
 ```fuga finding=W-HINWEIS-01@3 value=[1.0|1.5]
@@ -289,6 +288,68 @@ L S S S  (sum (for-each [y x] (zahl y)))  (im Aufruf (zahl [1 2]))
 L S S S  (for-each [y x] (zahl y))  (im Aufruf (zahl [1 2]))
 L S S S  (zahl [1 2])
 L S S S  [1 2]
+```
+
+Auch ein `mix`, der nicht klein ist, steht als ein Ausdruck im Bericht, mit der Instanz, die darin rechnet. Mischt er einen Record mit zwei solchen Feldern, ist es trotzdem einer; ändert ein Swap die Instanz, rechnet er neu:
+
+```pycon
+>>> report('''(defrecord S (n Float))
+... (defrecord H (h Float))
+... (defrecord B (s S) (h H))
+... (instance Lerp S (lerp [a b w] (S :n (sum [a.n b.n]))))
+... (instance Lerp H (lerp [a b w] (H :h (+ a.h (sum [b.h])))))
+... (derive Lerp B)
+... (let [x (B :s (S :n 1.0) :h (H :h 1.0)) m (mix x x 0.5)] m.s.n)''')
+L S S S  (sum [a.n b.n])  (im Aufruf (mix x x 0.5))
+L S S S  [a.n b.n]  (im Aufruf (mix x x 0.5))
+L S S S  (sum [b.h])  (im Aufruf (mix x x 0.5))
+L S S S  [b.h]  (im Aufruf (mix x x 0.5))
+L S S S  (mix x x 0.5)
+```
+
+```pycon
+>>> report('''(defrecord S (n Float))
+... (instance Lerp S (lerp [a b w] (S :n (sum [a.n b.n]))))
+... (let [s (mix (S :n 1.0) (S :n 2.0) 0.5)] s.n)
+... ;; === swap 2
+... (defrecord S (n Float))
+... (instance Lerp S (lerp [a b w] (S :n (sum [b.n b.n]))))
+... (let [s (mix (S :n 1.0) (S :n 2.0) 0.5)] s.n)''')
+L S - -  (sum [a.n b.n])  (im Aufruf (mix (S :n 1.0) (S :n 2.0) 0.5))
+- - L S  (sum [b.n b.n])  (im Aufruf (mix (S :n 1.0) (S :n 2.0) 0.5))
+L S - -  [a.n b.n]  (im Aufruf (mix (S :n 1.0) (S :n 2.0) 0.5))
+- - L S  [b.n b.n]  (im Aufruf (mix (S :n 1.0) (S :n 2.0) 0.5))
+L S L S  (mix (S :n 1.0) (S :n 2.0) 0.5)
+```
+
+Zu dem, was ein solcher Ausdruck liest, gehört, was er mischt, und wie viel davon. Beim `mix` ändert sich hier nur der Anteil, beim `xfade` im dritten Tick auch; im vierten ist der Übergang fertig:
+
+```pycon
+>>> report('''(defrecord S (n Float))
+... (instance Lerp S (lerp [a b w] (S :n (+ a.n (* w (sum [b.n]))))))
+... (let [n (+ (prev n 0) 1) s (mix (S :n 1.0) (S :n 2.0) (float n))] s.n)''')
+L S S S  (sum [b.n])  (im Aufruf (mix (S :n 1.0) (S :n 2.0) (float n)))
+L S S S  [b.n]  (im Aufruf (mix (S :n 1.0) (S :n 2.0) (float n)))
+L L L L  (mix (S :n 1.0) (S :n 2.0) (float n))
+```
+
+```pycon
+>>> report('''(defenum E (A) (B))
+... (defrecord S (n Float))
+... (instance Lerp S (lerp [a b w] (S :n (+ a.n (* w (sum [b.n]))))))
+... (let [n (+ (prev n 0) 1)
+...       s (xfade (if (< n 2) (A) (B)) :time 0.04 ((A) (S :n 1.0)) ((B) (S :n 2.0)))] s.n)''')
+- L S -  (sum [b.n])  (im Aufruf (xfade (if (< n 2) (A) (B)) :time 0.04 ((A) (S :n 1.0)) ((B) (S :n 2.0))))
+- L S -  [b.n]  (im Aufruf (xfade (if (< n 2) (A) (B)) :time 0.04 ((A) (S :n 1.0)) ((B) (S :n 2.0))))
+L L L L  (xfade (if (< n 2) (A) (B)) :time 0.04 ((A) (S :n 1.0)) ((B) (S :n 2.0)))
+```
+
+Ist die Instanz klein, steht auch der `mix` nicht da:
+
+```pycon
+>>> report('''(defrecord S (n Float))
+... (instance Lerp S (lerp [a b w] (S :n (+ a.n b.n))))
+... (let [s (mix (S :n 1.0) (S :n 2.0) 0.5)] s.n)''')
 ```
 
 Eine Methode, die wie eine Form der Bibliothek heißt, ist keine:

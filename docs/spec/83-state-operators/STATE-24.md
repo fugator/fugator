@@ -165,6 +165,6 @@ def step_smooth(before, node, run, x, t, env):
             return values[1]
         made = interpolated(typ, *values, node, env, run)
         return over_texels([*values[:2], made], lambda v: v[1] if same_bits(*v[:2]) else v[2], 'smooth')    # STATE-27 at an own instance for a raster
-    result = mixed([before[0], x, covered(tick_dt(node.path, run), t)], step, node, env, 'smooth')
+    result = mixed([before[0], x, covered(tick_dt(node.path, run), t)], step, node, env, run, 'smooth')
     return result, (result,)
 ```
