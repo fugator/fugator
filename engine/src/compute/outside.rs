@@ -280,7 +280,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             (0, _) => None,
             _ => Some(of),
         };
-        let any = any.unwrap_or_else(|| Data::Int(vec![0]));
+        let Some(any) = any else {
+            return Ok(Shape::Unread);
+        };
         self.empty += usize::from(is_empty);
         let shape = self.shape_of(&any, element);
         self.empty -= usize::from(is_empty);

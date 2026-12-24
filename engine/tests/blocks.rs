@@ -301,7 +301,8 @@ fn each_region_has_what_it_needs() {
 /// of a kernel ends, whether it is one or not.
 #[test]
 fn a_type_can_hold_itself() {
-    let types = "(defenum T (Leaf) (Node (List T))) (defrecord P (a Int) (l (List P)))";
+    let types = "(defenum T (Leaf) (Node (List T))) (defrecord P (a Int) (l (List P)))
+         (defenum U (X P) (Y)) (defenum W (V (List U)) (K))";
     let trees = [
         "(Leaf)",
         "(Node [])",
@@ -316,10 +317,32 @@ fn a_type_can_hold_itself() {
         "(iterate (P :a 1 :l []) 200 (fn [p i] (P :a i :l [p])))",
     ];
     let records = records.map(|v| (v, "(fold v.a (bounded v.l 2) (fn [s q] (+ s q.a)))"));
-    for (value, body) in trees.into_iter().chain(records) {
-        let text = format!(
-            "{types} (let [v {value}] (generate (vox 3 2 1) (fn [p] (float (+ p.px.x {body})))))"
-        );
+    let bodies = trees.into_iter().chain(records);
+    let mut texts: Vec<String> = bodies
+        .map(|(value, body)| {
+            format!("(let [v {value}] (generate (vox 3 2 1) (fn [p] (float (+ p.px.x {body})))))")
+        })
+        .collect();
+    // Nobody knows a value of the first case.
+    texts.push(
+        "(match (V (list U)) ((K) (fill (vox 3 2 1) 0.0)) ((V v) (generate (vox 3 2 1) (fn [p]
+           (fold p.uvw.x (bounded v 2) (fn [s q] (match q ((X p) (float p.a)) ((Y) s))))))))"
+            .to_string(),
+    );
+    // Nor what type the parameter of an operator has.
+    for body in [
+        "(match q ((X p) (float p.a)) ((Y) s))",
+        "(let [w (with q :a 2)] (float w.a))",
+        "(xfade q ((X p) (float p.a)) ((Y) s))",
+    ] {
+        let element = if body.starts_with("(let") { "P" } else { "U" };
+        texts.push(format!(
+            "(defop f [(v (List {element}))] -> (Volume Float) (generate (vox 3 2 1) (fn [p]
+               (fold p.uvw.x (bounded v 2) (fn [s q] {body}))))) (f (list {element}))"
+        ));
+    }
+    for text in texts {
+        let text = format!("{types} {text}");
         let outcome = both_ways(&Program::new(&text), 1);
         assert!(
             matches!(outcome, Outcome::Values { .. }),
