@@ -100,7 +100,7 @@ gets the places and the `:overflow` that the new version writes (SWAP-28 to SWAP
 a loss, but for what a form without state and without `(entered?)` remembers (SWAP-34), and without the word
 `confirm` in the line the old version then runs on (SWAP-12, SWAP-14).
 
-**Rasters.** The engine computes the texels each from its place `p` (RASTER-09 to RASTER-11), 1024 at a
+**Rasters.** The engine computes the texels each from its place `p` (RASTER-09 to RASTER-11), some at a
 time, so that a large raster takes no more memory than its texels. An operator, a name of the library over
 numbers or a `defop` that gets a raster is lifted: it gives a raster of the same size and computes on the
 texels at the same place, with a value of the CPU for every texel (RASTER-29 to RASTER-31). Two rasters
@@ -119,6 +119,16 @@ channel of the colour that a texel becomes, of the one that a `sample` in the bo
 that an aggregate over a pool on the GPU gives, for both are values on the GPU too (GPU-61). An aggregate
 over a pool on the CPU keeps its `Float`. So a raster of colours stays on a device like any other, and
 nobody goes over its texels afterwards.
+
+**Rasters in blocks.** From 256 texels on the CPU computes a raster from its kernel ("On the GPU"): 256
+texels are a block, each step goes over a whole block at once, and the blocks go to as many threads as the
+computer computes at a time (`src/compute/blocks/`, `Blocks` in `src/kernel.rs`). A small raster it computes
+without one, node by node like everything else. So it does wherever a delegate has no kernel, or one that
+takes longer to make than the raster is worth, and where a texel needs a number that is not finite: then
+that way says why the engine stops. Both ways give the same bits, on one thread and on many. Neither computes
+outside the delegate what no texel needs (IF-02). The kernel is made with any value for a name that is not
+computed yet, and says of it whether a texel needs it, whatever stands for the other ones (`Missing` in
+`src/compute/kernel.rs`); only then the CPU computes it and begins the raster again.
 
 ## On the GPU
 
@@ -329,8 +339,10 @@ A short program can ask for more than any computer does, so there are limits (AD
 To look at an element is a step; an expression takes one for each of its lanes and 256 more, and where it
 reads a name from outside a function or a `for-each`, some for each of them around it; an instance takes 1024
 and 16 for each expression in it. So a tick that goes on to this limit takes some seconds and not hours,
-whatever it computes. Each step of a delegate counts for each texel, so a large raster with a long delegate
-can reach it.
+whatever it computes; on a computer with a single thread it can be half a minute. Each step of a delegate
+counts for each texel. What the CPU computes in blocks counts apart: a tick has 17 179 869 184 steps of a
+kernel there, each for one texel, and what goes beyond them it computes without blocks, so a large raster with
+a long delegate can reach the limit.
 
 ## The files
 
@@ -448,8 +460,8 @@ Beside them:
   `compute/swap/` what another version takes over of it.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
   `compute/outside.rs`, the elements of a pool and their state in `compute/pooled.rs` and what all texels share
-  in `compute/same.rs`; `compute/held.rs` says what a node gives there, and `compute/trace.rs` computes a
-  kernel on the CPU.
+  in `compute/same.rs`; `compute/held.rs` says what a node gives there, `compute/blocks/` computes a kernel on
+  the CPU, and `compute/trace.rs` one step by step, to compare with.
 
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
 says happens at the Controls, triggers and open inputs, so that a run can be computed again from it
