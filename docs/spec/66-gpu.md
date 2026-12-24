@@ -121,7 +121,7 @@ def shows_raster(node, facts):
 
 ![[GPU-05]]
 
-Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop`, den einer Methode in der Instanz, die der Aufruf nimmt ([[IFACE-11]]), und den einer Funktion, für die ein Name in ihm steht, ob ein `let` in ihm oder außerhalb ihn bindet und über wie viele Namen: eines `fn` oder des `defop` oder der Methode, deren bloßer Name sie ist ([[FN-05]]). Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
+Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop`, den einer Methode in der Instanz, die der Aufruf nimmt ([[IFACE-11]]), den der Instanzen von `Lerp`, mit denen die Bibliothek mischt, und den einer Funktion, für die ein Name in ihm steht, ob ein `let` in ihm oder außerhalb ihn bindet und über wie viele Namen: eines `fn` oder des `defop` oder der Methode, deren bloßer Name sie ist ([[FN-05]]). Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
 
 Im Körper eines generischen `defop` sagt der Typ allein nicht, welche Instanz der Aufruf einer Methode nimmt; der Prüfer nimmt sie, wenn alle Aufrufe des `defop` dieselbe festlegen ([[GPU-80]]), und hält sonst an (Kasten `signatures` in [[20-expressions]]):
 
@@ -189,6 +189,66 @@ Ein Wert auf der GPU nimmt die Instanz seines Texels ([[GPU-79]]):
 (let [m (mean (generate (rel 1.0) (fn [p] p.uv.x)) :else 0.0)] (generate (rel 1.0) (fn [p] (hell m))))
 ```
 
+Auch was in der Bibliothek mischt, `lerp`, `mix`, `xfade` und `smooth`, ruft die Instanzen von `Lerp` auf, die das Programm schreibt ([[IFACE-28]]), und der Prüfer folgt ihm wie dem Aufruf einer Methode:
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (if (= "a" "b") a b)))
+(generate (rel 1.0) (fn [p]
+  (let [s (mix (Stufe :n p.uv.x) (Stufe :n 1.0) 0.5)]
+    s.n)))
+```
+
+Mischt es Feld für Feld oder Teil für Teil, ruft es die Instanz jedes Teils auf; hier ist nur die von `Hell` falsch:
+
+```fuga finding=E-GPU-04@9 size=2x1
+(defrecord Stufe (n Float))
+(defrecord Hell (h Float))
+(defrecord Bild (s Stufe) (h Hell))
+(instance Lerp Stufe (lerp [a b w] (Stufe :n (+ a.n b.n))))
+(instance Lerp Hell (lerp [a b w] (if (= "a" "b") a b)))
+(derive Lerp Bild)
+(generate (rel 1.0) (fn [p]
+  (let [b (Bild :s (Stufe :n p.uv.x) :h (Hell :h 1.0))
+        m (lerp b b 0.5)]
+    m.s.n)))
+```
+
+Über Rastern mischt es Texel für Texel, und die Instanz des Texels rechnet je Texel ([[FADE-52]]); eine Instanz für das Raster selbst nicht ([[RASTER-32]]):
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defenum Seite (Links) (Rechts))
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (if (= "a" "b") a b)))
+(let [s (xfade (Links)
+          ((Links) (generate (rel 1.0) (fn [p] (Stufe :n p.uv.x))))
+          ((Rechts) (generate (rel 1.0) (fn [p] (Stufe :n 1.0)))))]
+  s.n)
+```
+
+```fuga clean value=2x1[0.0;0.0] size=2x1
+(defenum Seite (Links) (Rechts))
+(instance Lerp (Texture Float) (lerp [a b w] (if (= "a" "b") a b)))
+(xfade (Links) ((Links) (fill (rel 1.0) 0.0)) ((Rechts) (fill (rel 1.0) 1.0)))
+```
+
+Legen die Aufrufe eines generischen `defop` verschiedene Typen fest, hält der Prüfer an derselben Stelle an wie bei einer Methode, auch wenn einer davon einer der Bibliothek ist; ruft ihn niemand auf, läuft kein GPU-Körper in ihm:
+
+```fuga clean open=signatures size=2x1
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (if (= "a" "b") a b)))
+(defop halb [(a t) (b t)] -> t :where [(Lerp t)] (mix a b 0.5))
+(let [s (halb (Stufe :n 0.0) (Stufe :n 1.0))]
+  (generate (rel 1.0) (fn [p] (halb s.n p.uv.x))))
+```
+
+```fuga clean value=1 size=2x1
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (if (= "a" "b") a b)))
+(defop halb [(a t) (b t)] -> (Texture t) :where [(Lerp t)] (generate (rel 1.0) (fn [p] (mix a b 0.5))))
+1
+```
+
 ```python
 GPU_BODIES = []           # functions(facts) giving the expressions that are the body of a GPU body, each a body or the fn that has it, or its name (chapter 67)
 
@@ -200,11 +260,13 @@ def bodies_written(facts):
 
 def gpu_bodies(facts, beside=None):
     """The GPU bodies and what a call in one reaches: (the place of a body, the line of the call in a GPU body through
-    which it is reached, None in a GPU body itself). A call that lifts a defop or a method computes its body per texel (GPU-05).
+    which it is reached, None in a GPU body itself). A call that lifts a defop or a method computes its body per texel (GPU-05),
+    and so does an instance of Lerp with which the library mixes texel by texel (FADE-52).
     beside: the place of a defop whose calls are not followed."""
     behind = [(node, behind_names(node, facts)) for hook in GPU_BODIES for node in hook(facts)]
     found = [((fn if built_in(fn, facts) == 'fn' else node).path, None) for node, fn in behind]
-    found += [(form.path, call.line) for call, head in facts.notes.get('calls', []) if lifts(call, facts) for form in one_form(head, facts)]
+    found += [(form.path, call.line) for call, head in facts.notes.get('calls', []) if lifts(call.path, facts) for form in one_way(head, facts)]
+    found += [(form.path, use.line) for use in mixes(facts) if mixes_texels(use, facts) for form in one_way(use, facts)]
     todo = list(found)
     while todo:
         place, line = todo.pop()
@@ -216,9 +278,15 @@ def gpu_bodies(facts, beside=None):
     return found
 
 
-def lifts(call, facts):
-    """Is this call lifted over a raster, a value on the GPU too (RASTER-30)?"""
-    return shape(final_type(call, typing(facts))) and any(node.path == call.path for node, items in typing(facts).lifts)
+def lifts(place, facts):
+    """Is the call at this place lifted over a raster, a value on the GPU too (RASTER-30)?"""
+    return any(node.path == place and shape(final_type(node, typing(facts))) for node, items in typing(facts).lifts)
+
+
+def mixes_texels(use, facts):
+    """Does the library mix texel by texel here: a raster without an instance of its own (FADE-52), or in a call that is lifted?"""
+    return any(('Lerp', show_type(typ)) not in facts.notes['instance-of'] if shape(typ) else lifts(use.path[:-1], facts)
+               for typ in types_at_use(use, facts))
 
 
 def behind_names(node, facts, seen=()):
@@ -227,43 +295,61 @@ def behind_names(node, facts, seen=()):
     return node if e is None else behind_names(e, facts, seen + (node.path,))
 
 
-def called_from(place, facts):
-    """The bodies a call at this place reaches, each with the line of the call: of a defop or a method, and of a function a
-    name there stands for, a fn or the bare name of a defop or a method, which is a fn that calls it (FN-05)."""
+def types_at_use(use, facts):
+    """The types the place of this use fixes for the type variables of what it names, in a defop also through what its calls give."""
+    given = typing(facts).facts.notes.get('instantiated', {})
+    return [t for typ in given.get(use.path, given.get(use.path[:-1], {})).values() for t in (typ, *at_calls(typ, use.path, facts))]
+
+
+def ways_of(use, facts):
+    """The ways the name at this use may go, each as the forms it leads to (led_to in PURE-31): the defop; of several
+    methods each whose instance is for a type the place has (IFACE-11); where the library mixes, for each type the place
+    has the methods of all the instances that compute there, which may be none (instances_at)."""
+    forms, table, found = led_to(use, facts), facts.notes.get('instance-of', {}), []
+    if use.binding is not None and len(forms) < 2:
+        return [[form] for form in forms]
+    for typ in types_at_use(use, facts):
+        if use.binding is not None:
+            name = show_type(resolved(typ).args[0] if shape(typ) == 'GpuValue' else typ)
+            taken = [inst for key, inst in table.items() if key == (node_at(facts, use.binding.place).items[1].text, name)]
+        else:
+            taken = instances_at('Lerp', typ, table, facts.notes['fields'])
+        way = [m for m in forms if any(lies_in(m.path, inst.path) for inst in taken)]
+        if way not in found and (way if use.binding is not None else not type_variables(typ)):       # what the calls give for them comes beside
+            found.append(way)
+    return found
+
+
+def all_ways(use, facts):
+    """The same, and each way there may be where no type says one, as in a generic defop that nothing calls."""
+    return ways_of(use, facts) or [[form] for form in led_to(use, facts)] + [[]] * (use.binding is None)
+
+
+def leads(use, facts):
+    """The defops and the methods the name at this use may lead to, on any of these ways."""
+    return [form for way in all_ways(use, facts) for form in way]
+
+
+def one_way(use, facts):
+    """What the name at this use leads to where there is one way, nothing where there is none; where there are several, the model stops."""
+    ways, stop = ways_of(use, facts), f'welche Instanz {use.name} in Zeile {use.line} nimmt'
+    if len(ways) > 1 and f'signatures: {stop}' not in facts.undetermined:
+        leave_open(facts, 'signatures', stop)
+    return ways[0] if len(ways) == 1 else []
+
+
+def called_from(place, facts, leading=one_way):
+    """The bodies a call at this place reaches, each with the line of the call: of a defop or a method, of
+    the instances of Lerp with which the library mixes there, and of a function a name there stands for, a fn or the bare
+    name of a defop or a method, which is a fn that calls it (FN-05). leading: which ones a name leads to."""
     fns = {fn.path for fn, owner in facts.notes.get('fns', [])}
     heads = {id(head) for head in facts.notes.get('called', [])}
     bare = {use.path: use for use in facts.uses if id(use) not in heads}
     named = [(behind_names(node_at(facts, u.path), facts).path, u.line) for u in facts.uses if lies_in(u.path, place)]
-    return ([(form.path, call.line) for call, head in facts.notes.get('calls', []) if lies_in(call.path, place) for form in one_form(head, facts)]
+    return ([(form.path, call.line) for call, head in facts.notes.get('calls', []) if lies_in(call.path, place) for form in leading(head, facts)]
+            + [(form.path, use.line) for use in mixes(facts) if lies_in(use.path, place) for form in leading(use, facts)]
             + [(path, line) for path, line in named if path in fns]
-            + [(form.path, line) for path, line in named if path in bare for form in one_form(bare[path], facts)])
-
-
-def fitting(use, facts):
-    """The defop, or the methods, the name at this use may lead to (led_to in PURE-31): of several methods those whose
-    instance is for a type the place has, in a defop also through what its calls give (IFACE-11)."""
-    forms, given = led_to(use, facts), typing(facts).facts.notes.get('instantiated', {})
-    if len(forms) < 2:
-        return forms
-    interface = node_at(facts, use.binding.place).items[1].text
-    there = [t for typ in given.get(use.path, given.get(use.path[:-1], {})).values() for t in (typ, *at_calls(typ, use.path, facts))]
-    types = [resolved(typ).args[0] if shape(typ) == 'GpuValue' else typ for typ in there]
-    places = [inst.path for (i, name), inst in facts.notes['instance-of'].items() if i == interface and name in [show_type(typ) for typ in types]]
-    return [m for m in forms if any(lies_in(m.path, place) for place in places)]
-
-
-def leads(use, facts):
-    """The same, and every method where none fits, as in a generic defop that nothing calls."""
-    return fitting(use, facts) or led_to(use, facts)
-
-
-def one_form(use, facts):
-    """The one defop or method the name at this use leads to, none where none fits; where several do, the model stops."""
-    forms = fitting(use, facts)
-    stop = f'welche Instanz {use.name} in Zeile {use.line} nimmt'
-    if len(forms) > 1 and f'signatures: {stop}' not in facts.undetermined:
-        leave_open(facts, 'signatures', stop)
-    return forms if len(forms) == 1 else []
+            + [(form.path, line) for path, line in named if path in bare for form in leading(bare[path], facts)])
 
 
 def calls_of(facts, wanted):
@@ -364,11 +450,13 @@ def functions(facts):
 
 
 def runs_from(function, facts):
-    """The places where this function is called, a method by its name, and where a value that stands for it (FN-05) goes
-    with no call to see (goes_to in 63-transitions). A call that lifts a defop is none: it computes in a GPU body."""
-    calls = [call for call, defop in operator_calls(facts) if defop is function]
-    calls += [use for use in facts.uses if use.binding is not None and use.binding.name == function.items[0].text and use.binding.place in [i.path for i in facts.notes.get('interfaces', [])]]
-    places = [call.path for call in calls if not lifts(call, facts)]
+    """The places where this function is called, a method by its name, one of Lerp also where the library mixes with it, and
+    where a value that stands for it (FN-05) goes with no call to see (goes_to in 63-transitions). A call that is lifted
+    is none, nor is a mix texel by texel: there it computes in a GPU body."""
+    places = [call.path for call, defop in operator_calls(facts) if defop is function and not lifts(call.path, facts)]
+    places += [use.path for use in facts.uses if use.binding is not None and use.binding.name == function.items[0].text
+               and use.binding.place in [i.path for i in facts.notes.get('interfaces', [])] and not lifts(use.path[:-1], facts)]
+    places += [use.path for use in mixes(facts) if any(m is function for m in leads(use, facts)) and not mixes_texels(use, facts)]
     for value in [use for use, defop in bare_operator_names(facts) if defop is function] + [fn for fn, owner in facts.notes.get('fns', []) if fn is function]:
         found, elsewhere = goes_to(value, facts)
         places += [call for call, args in found] + elsewhere

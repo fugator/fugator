@@ -246,6 +246,38 @@ Führt nur eine der Instanzen, die in Frage kommen, zurück, weiß es auch nicht
 (for-each [y [1 2] :key y] (+ (weiter y) (je [1 2])))
 ```
 
+Auch was in der Bibliothek mischt, wie `mix`, ist es, wenn die Instanzen von `Lerp`, die es dort aufruft ([[IFACE-28]]), es sind. Die für `Stufe` baut eine Liste, und für `Float` mischt die Bibliothek:
+
+```fuga clean value=[2.0|3.0]
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (Stufe :n (sum [a.n b.n]))))
+(for-each [x [1 2] :key x]
+  (let [s (mix (Stufe :n (float x)) (Stufe :n 1.0) 0.5)] s.n))
+```
+
+```fuga finding=W-HINWEIS-01@3 value=[1.0|1.5]
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (Stufe :n (sum [a.n b.n]))))
+(for-each [x [1 2] :key x] (mix (float x) 1.0 0.5))
+```
+
+```fuga clean open=small-instances
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (Stufe :n (sum [a.n b.n]))))
+(defop halb [(a t) (b t)] -> t :where [(Lerp t)] (mix a b 0.5))
+(for-each [x [1 2] :key x]
+  (let [s (halb (Stufe :n (float x)) (Stufe :n 1.0))] (halb s.n 1.0)))
+```
+
+Ruft den generischen Operator niemand auf, kommen alle in Frage, auch die Bibliothek:
+
+```fuga clean open=small-instances
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (Stufe :n (sum [a.n b.n]))))
+(defop halb [(a t) (b t)] -> (List t) :where [(Lerp t)] (for-each [x [1 2] :key x] (mix a b 0.5)))
+1
+```
+
 Der Bericht nimmt die Methode, die rechnet. Ruft sie die einer anderen Instanz auf, ist das keine Rekursion:
 
 ```pycon
@@ -345,6 +377,20 @@ Steht der `for-each` in einer Methode, gilt dasselbe für die Aufrufe, die zu ih
 (fold 0 [1 2] (fn [a x] (+ a (+ (je 0.5) (je x)))))
 ```
 
+Eine Instanz von `Lerp` läuft, wo gemischt wird. Ruft `main` das `mix` auf, bleibt die Liste je Element stehen, in den Durchläufen eines `fold` nicht:
+
+```fuga clean value=2
+(defrecord Stufe (n Int))
+(instance Lerp Stufe (lerp [a b w] (Stufe :n (count (for-each [x [1 2] :key x] [x a.n])))))
+(let [s (mix (Stufe :n 1) (Stufe :n 2) 0.5)] s.n)
+```
+
+```fuga finding=W-HINWEIS-01@2 value=2
+(defrecord Stufe (n Int))
+(instance Lerp Stufe (lerp [a b w] (Stufe :n (count (for-each [x [1 2] :key x] [x a.n])))))
+(fold 0 [1 2] (fn [k x] (let [s (mix (Stufe :n k) (Stufe :n x) 0.5)] s.n)))
+```
+
 Geht der `fn` als Wert weiter, an einen Parameter oder an einen anderen Namen, weiß erst die Ausprägung, die ihn aufruft, ob dort etwas stehen bleibt:
 
 ```fuga clean open=small-instances
@@ -380,25 +426,25 @@ Ob ein Operator der Bibliothek klein ist, den das Modell nicht kennt, weiß es n
 
 ## Modell
 
-Was ein Ausdruck rechnet, reicht nicht in den Körper eines `fn`; der rechnet, wo er aufgerufen wird ([[INCR-20]]). Ob im Körper eines `for-each` etwas je Element stehen bleibt, fragt zuerst, ob dort etwas rechnet, das nicht klein ist, dann, ob dort, wo der `for-each` läuft, etwas stehen bleiben kann ([[INCR-21]]). Wo er im Körper eines Operators, einer Methode oder eines `fn` steht, folgt das Modell dem Namen, unter dem er aufgerufen wird: dem Namen des Operators oder der Methode oder dem Namen, an den ein `let` den `fn` bindet ([[INCR-20]]); ein `fn`, den kein `let` bindet, läuft, wo er geschrieben steht.
+Was ein Ausdruck rechnet, reicht nicht in den Körper eines `fn`; der rechnet, wo er aufgerufen wird ([[INCR-20]]). Ob im Körper eines `for-each` etwas je Element stehen bleibt, fragt zuerst, ob dort etwas rechnet, das nicht klein ist, dann, ob dort, wo der `for-each` läuft, etwas stehen bleiben kann ([[INCR-21]]). Wo er im Körper eines Operators, einer Methode oder eines `fn` steht, folgt das Modell dem Namen, unter dem er aufgerufen wird: dem Namen des Operators oder der Methode, dem Namen, an den ein `let` den `fn` bindet, und bei einer Instanz von `Lerp` auch dem Kopf dessen, was in der Bibliothek mischt ([[INCR-20]]); ein `fn`, den kein `let` bindet, läuft, wo er geschrieben steht.
 
 ```python
 def uses_leading_to(form, facts):
     """The uses of a name that may lead to this defop or method (leads in 66-gpu)."""
-    return [u for u in facts.uses if any(f.path == form.path for f in leads(u, facts))]
+    return [u for u in facts.uses + mixes(facts) if any(f.path == form.path for f in leads(u, facts))]
 
 
 def certain(use, facts):
-    """The one defop or method the name at this use leads to (leads in 66-gpu), none where the type does not say which."""
-    forms = leads(use, facts)
-    return forms if len(forms) == 1 else []
+    """What the name at this use leads to (all_ways in 66-gpu), nothing where the type does not say which way."""
+    ways = all_ways(use, facts)
+    return ways[0] if len(ways) == 1 else []
 
 
 def comes_back(form, to, facts):
     """Does a call of this defop or method lead to a call of the other, also through others? Where only a method may lead
     there of which the type does not say the instance, the model stops."""
     for leading in (certain, leads):
-        for u in facts.uses:
+        for u in facts.uses + mixes(facts):
             if lies_in(u.path, form.path) and any(to.path in reach(f.path, facts, leading) for f in leading(u, facts)):
                 return leading is certain or not_modelled('small-instances', f'welche Instanz {u.name} in Zeile {u.line} nimmt')
     return False
@@ -434,7 +480,8 @@ def not_small(node, facts, seen=()):
         return node.path in seen or not fixed_work(node, facts, seen + (node.path,))
     if head.text not in FORMS and head.text not in OPERATORS and not any(u.path == head.path for u in facts.uses):
         not_modelled('library', f'ob {head.text} in Zeile {node.line} klein ist')
-    return any(agreed([large(form, facts) for form in leads(u, facts)], u) for u in facts.uses if u.path == head.path)
+    return any(agreed([any(large(form, facts) for form in way) for way in all_ways(u, facts)], u)
+               for u in facts.uses + mixes(facts) if u.path == head.path)
 
 
 def computing(node):
@@ -521,7 +568,7 @@ def calls_stand(places, facts, seen):
         if not is_call(holder) or p[-1] != 0 and built_in(holder, facts) not in OVER_COLLECTION:
             there = {f'wo die Funktion in Zeile {node_at(facts.top, p).line} läuft'}
         elif len(there) > 1:
-            there = {f'welche Instanz {u.name} in Zeile {u.line} nimmt' for u in facts.uses if u.path == p and len(leads(u, facts)) > 1} or there
+            there = {f'welche Instanz {u.name} in Zeile {u.line} nimmt' for u in facts.uses + mixes(facts) if u.path == p and len(all_ways(u, facts)) > 1} or there
         answers |= there
     return answers if places else {True}
 

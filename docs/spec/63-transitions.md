@@ -83,6 +83,9 @@ def resets(node):
 Der Prüfer liest das erste Argument und den Wert hinter `:time`, wo das `xfade` steht. Jeder Zweig bindet die Namen seines Musters an der Stelle des Zweigs, wie ein Zweig von `match` ([[MATCH-02]]); die Muster sind die von `match`, mit ihren Regeln ([[MATCH-01]], [[MATCH-10]]). Ein Name als ganzes Muster ist hier ein Fehler ([[FADE-49]]).
 
 ```python
+MIXING.append('xfade')
+
+
 @scanner('xfade')
 def scan_xfade(node, scope, owner, facts):
     parts = xfade_parts(node)

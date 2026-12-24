@@ -646,6 +646,27 @@ Und ein `draw-strokes` mit `:depth true` ([[DRAW-54]]):
 (control c)
 ```
 
+Erreicht wird auch die Instanz von `Lerp`, mit der dort `mix` mischt ([[IFACE-28]]):
+
+```fuga open=island-rasters size=2x1
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (let [f (fill (rel 1.0) w)] a)))
+(defisland i :tick 60 :out [(n Float :init 0.0)]
+  (let [s (mix (Stufe :n 1.0) (Stufe :n 2.0) 0.5)] (send s.n -> n)))
+(port i n)
+```
+
+Legen die Aufrufe eines generischen `defop` verschiedene Instanzen fest, erreicht die Island jede davon, bei `mix` wie bei einer Methode:
+
+```fuga clean value=0.0,2.0
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (Stufe :n (+ a.n b.n))))
+(defop halb [(a t) (b t)] -> t :where [(Lerp t)] (mix a b 0.5))
+(defisland i :tick 60 :out [(n Float :init 0.0)]
+  (let [s (halb (Stufe :n 1.0) (Stufe :n 2.0))] (send (halb s.n 1.0) -> n)))
+(port i n)
+```
+
 In `main` rechnet dasselbe:
 
 ```fuga clean value=2x1[0.5;0.5] size=2x1
@@ -660,7 +681,7 @@ def island_reach(facts):
     for node in facts.notes.get('islands', []) + facts.notes.get('controls', []):
         places, todo = [node.path], [node.path]
         while todo:
-            for callee, _ in called_from(todo.pop(), facts):
+            for callee, _ in called_from(todo.pop(), facts, leads):
                 if callee not in places:
                     places.append(callee)
                     todo.append(callee)
@@ -680,7 +701,7 @@ def main_reach(facts):
     places = [node.path for node in facts.top if node.path not in others]
     todo = list(places)
     while todo:
-        for callee, _ in called_from(todo.pop(), facts):
+        for callee, _ in called_from(todo.pop(), facts, leads):
             if callee not in places:
                 places.append(callee)
                 todo.append(callee)

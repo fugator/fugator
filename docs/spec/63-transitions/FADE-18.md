@@ -80,6 +80,7 @@ def lerp(a, b, w):
 
 
 MIX[0] = lerp
+MIXING.append('lerp')
 
 
 def mixed(values, compute, node, env, what):

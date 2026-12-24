@@ -1648,6 +1648,12 @@ def is_variable(typ):
     return isinstance(typ, Con) and not typ.args and typ.name[:1].islower()
 
 
+def type_variables(typ):
+    """The type variables of a signature in a type, as far as it is known."""
+    typ = resolved(typ)
+    return [typ] if is_variable(typ) else [v for a in getattr(typ, 'args', ()) for v in type_variables(a)]
+
+
 KNOWN = ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id')
 TYPE_HEADS = ('List', 'Fn', 'Events', 'Op', 'Seq')     # the heads of types written with arguments that the model knows (T3)
 WITH_ONE_TYPE = ['List', 'Events', *RASTERS]                    # the heads of types written with one type as argument (chapter 73: Option)

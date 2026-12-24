@@ -722,14 +722,15 @@ def define_methods(trees, env):
                 env.places[m.items[0].text] = tree.path
 
 
-def instances_at(interface, typ, trees):
+def instances_at(interface, typ, table, fields):
     """The instances the program writes that compute at a type: its own; without one, for a raster, a value on the GPU,
-    a pair or a record those of its parts, as Lerp mixes them (IFACE-28, FADE-52)."""
-    own = instances_in(trees)[1].get((interface, show_type(typ)))
-    if own is not None:
-        return [own]
-    parts = typ.args if shape(typ) or typ.name == 'Pair' else fields_in(trees).get(typ.name, {}).values()
-    return [inst for part in parts for inst in instances_at(interface, part, trees)]
+    a pair or a record those of its parts, as Lerp mixes them (IFACE-28, FADE-52). table: the instances by interface and
+    type; fields: the types of the fields of each record."""
+    typ = resolved(typ)
+    if (interface, show_type(typ)) in table:
+        return [table[(interface, show_type(typ))]]
+    parts = () if isinstance(typ, Var) else typ.args if shape(typ) or typ.name == 'Pair' else fields.get(typ.name, {}).values()
+    return [inst for part in parts for inst in instances_at(interface, part, table, fields)]
 
 
 def instances_taken(path, trees):
@@ -737,7 +738,7 @@ def instances_taken(path, trees):
     them computes: the method it names, or that of Lerp where a form of the library such as mix asks for it."""
     uses, table, sigs, asks = instances_in(trees)
     return [(node, place_beside(path, node.path) + (AT,) + m.path) for node, interface, typ in asks if lies_in(node.path, written(path))
-            for inst in instances_at(interface, substituted(typ, types_at(path, trees)), trees)
+            for inst in instances_at(interface, substituted(typ, types_at(path, trees)), table, fields_in(trees))
             for m, params, body in instance_parts(inst)[2]
             if m.items[0].text == named_there(node).text or named_there(node).text not in sigs[interface][1]]
 
@@ -783,7 +784,8 @@ class Code:
 def told_apart(types, trees):
     """What of these types an instance of the program can tell apart: only what computes at each. So a defop that calls
     itself with ever larger types comes to an end."""
-    return {n: {(i, inst.path) for i, of in instances_in(trees)[1] for inst in instances_at(i, typ, trees)} for n, typ in types.items()}
+    table, fields = instances_in(trees)[1], fields_in(trees)
+    return {n: {(i, inst.path) for i, of in table for inst in instances_at(i, typ, table, fields)} for n, typ in types.items()}
 
 
 DEFINED.append(define_methods)

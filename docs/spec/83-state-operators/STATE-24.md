@@ -152,6 +152,9 @@ def covered(dt, t):
     return apply_operator('-', [1.0, exactly_rounded('exp', lambda one: e_to(fixed(x, one), one))])
 
 
+MIXING.append('smooth')
+
+
 @state_operator(Signature('smooth', [Con('t'), FLOAT], {}, Con('t'), {'t': Con('t')}, [('Lerp', 't')]), 'hält das vorige Ergebnis')
 def step_smooth(before, node, run, x, t, env):
     if before is None or t <= 0.0:                                 # STATE-25, STATE-26
