@@ -75,6 +75,8 @@ const OF_FLOATS: &[&str] = &[
        ((Calm) (float (ticks 9))) ((Up y) (if (entered?) 1.0 y)) ((Turn k d) d.x))",
     "(xfade (if (< x h) (Calm) (Up x)) :inactive :reset
        ((Calm) (float (ticks 9))) ((Up y) (summed y)) ((Turn k d) d.x))",
+    "(match (if (< x h) (Calm) (Up x))
+       ((Calm) (every 2 (if (entered?) 0.25 h))) ((Up y) (if (entered?) h y)) ((Turn k d) d.x))",
 ];
 
 /// Bodies of a `for-each` over `dots`, whose element is `d`.
@@ -87,6 +89,8 @@ const OF_DOTS: &[&str] = &[
     "(with d :n (+ d.n t))",
     "(let [y (+ (prev y 0.0) d.x)] (Dot :x y :n t :up (< y 2.0)))",
     "(let [v d.x] (+ (prev v 0.0) v))",
+    // The cell of a name holds all of it, and a `prev` can look back at one field (LET-07, PREV-02).
+    "(if (prev d.up true) (prev d.x h) (float (prev d.n t)))",
 ];
 
 /// What goes over a pool as a whole: `sum`, `count` and their like, and the operations that give a pool.
@@ -145,7 +149,12 @@ const SWAPPED: &[[&str; 2]] = &[
     ],
     [
         "(let [n (every-when (< (mod (+ t i) 3) 1) t)] (if (< x 1.0) 0 n))",
-        "(let [n (every-when (< (mod (+ t i) 3) 1) (+ t 1))] (if (< x 1.0) n 0))",
+        "(let [n (every-when (< (mod (+ t i) 3) 1) t)] (if (< x 1.0) n 0))",
+    ],
+    // In one element.
+    [
+        "(if (< x 1.0) (every-when (< (mod (+ t i) 3) 1) t) i)",
+        "(if (< x 1.0) (every-when (< (mod (+ t i) 3) 1) (+ t 1)) i)",
     ],
     [
         "(let [k (if (< (mod (+ t i) 3) 1) :low :high)] (if (= k (prev k :mid)) 1 2))",

@@ -3,6 +3,7 @@
 use std::process::ExitCode;
 
 use fugator::command::Opened;
+use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
 use fugator::line::Engine;
 use fugator_gpu::Gpu;
 
@@ -25,5 +26,23 @@ fn open() -> Result<Opened, String> {
         false => "",
     };
     eprintln!("device   {}{in_software}", gpu.name());
-    Ok(Box::new(gpu))
+    Ok(Box::new(Told(gpu)))
+}
+
+/// A GPU that says on standard error why it is gone: the answer has only that it is.
+struct Told(Gpu);
+
+impl Device for Told {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        let given = self.0.texels(kernel, sides, outside);
+        if let Err(Refusal::Lost(why)) = &given {
+            eprintln!("lost     {}: {why}", self.0.name());
+        }
+        given
+    }
 }

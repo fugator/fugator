@@ -77,7 +77,7 @@ Bringt `use` den Namen nicht, sieht ihn das Modul nicht ([[MOD-08]], [[MOD-13]])
 ```fuga finding=E-NAME-07@3,E-NAME-07@3,E-NAME-07@6,E-NAME-07@7,E-NAME-07@8
 (module haupt)
 (use pult :only [eins])
-(defisland i :tick 60 :in [(hell Float :from show) (los Unit :from los)]
+(defisland i :tick 60 :in [(hell Float :from show) (los (Events Unit) :from los)]
   :out [(n Int :init 0)]
   (send 1 -> n))
 (let [a (stored start)]

@@ -4,10 +4,13 @@
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::sync::mpsc::channel;
 
 use fugator::Size;
-use fugator::command::{Rehearsal, in_short, rehearse};
+use fugator::command::{Changed, Performance, Rehearsal, Told, in_short, perform, rehearse};
 use fugator::json::Json;
+use fugator::kernel::Device;
+use fugator::play::swap_line;
 use fugator::project::{File, Project};
 use fugator_gpu::Gpu;
 
@@ -87,6 +90,68 @@ fn the_command_computes_on_the_gpu() {
         assert_eq!(played, rehearsed, "{output:?}");
         assert_eq!(played.lines().count(), 3);
         assert!(said(&output.stderr).contains(&gpu), "{output:?}");
+    }
+}
+
+/// A program changes while it plays on the GPU as the CPU computes it from a block with both versions,
+/// and where a version cannot take its place (box `gpu-state` of `69-swap`), it plays on as it was.
+#[test]
+fn a_version_takes_its_place_on_the_gpu() {
+    let mut gpu = Gpu::best(|_| {}).unwrap();
+    let project = |text: &str| {
+        let file = File {
+            name: "show".to_string(),
+            text: text.to_string(),
+        };
+        Project::new(file, Vec::new()).unwrap()
+    };
+    let changes = [
+        ("(* 7 p.px.x)", "(* 5 p.px.x)", true),
+        ("(* r 2.0)", "(* r 4.0)", false),
+        ("(* 0.5 x)", "(* 0.25 x)", true),
+    ];
+    for (text, (from, to, is_taken)) in PROGRAMS.into_iter().zip(changes) {
+        let other = text.replace(from, to);
+        assert_ne!(other, text);
+        let (send, versions) = channel();
+        let version = Changed::Version {
+            project: Ok(project(&other)),
+            confirm: false,
+        };
+        send.send(version).unwrap();
+        let (_keep, lines) = channel();
+        let performance = Performance {
+            size: Size::Of(5, 3),
+            ticks: Some(6),
+            lines: &lines,
+            changes: Some(&versions),
+        };
+        let (mut values, mut block) = (Vec::new(), None);
+        let mut hear = |of: Told| {
+            match of {
+                Told::Tick { shown, .. } => values.push(shown.value),
+                Told::Swapped { from, .. } => {
+                    let line = swap_line(from as u64 - 1, false);
+                    block = Some(format!("{text}\n{line}\n{other}"));
+                }
+                Told::Kept { .. } => block = Some(text.to_string()),
+                _ => {}
+            }
+            Ok(())
+        };
+        let device = Some(&mut gpu as &mut (dyn Device + 'static));
+        let show = project(text);
+        perform(&show, &performance, device, in_short, None, &mut hear).unwrap();
+        let block = block.expect("something becomes of the version");
+        assert_eq!(block != text, is_taken, "{text}");
+        let rehearsal = Rehearsal {
+            ticks: 6,
+            size: Size::Of(5, 3),
+            limit: None,
+        };
+        let answer = rehearse(&project(&block), rehearsal, None, in_short, None).unwrap();
+        let expected: Vec<_> = answer.ticks.into_iter().map(|tick| tick.value).collect();
+        assert_eq!(values, expected, "{block}");
     }
 }
 

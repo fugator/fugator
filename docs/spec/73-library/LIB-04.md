@@ -52,6 +52,12 @@ def typed_from_left(head, node, args, t):
     return value
 
 
+def up_to(step):
+    """The call as it is written up to this step: (+ (+ a b) c) is the last step of (+ a b c)."""
+    left = step.items[1]
+    return Seq(step.open, up_to(left).items + step.items[2:], step.line, step.path) if left.path == step.path else step
+
+
 PAIRED = {head: lambda a, b, head=head: paired(head, a, b) for head in BASE}
 PAIRED.update({'and': lambda a, b: LOGIC['and'](a, b), 'or': lambda a, b: LOGIC['or'](a, b)})
 PAIR_TYPES = {head: pair_type for head in BASE}
