@@ -1182,7 +1182,11 @@ impl Data {
             | Data::Id(_)
             | Data::ShowTime(_)
             | Data::Duration(_) => true,
-            Data::Record(of) => of.fields.iter().all(Data::has_equality),
+            Data::Record(of) => match of.names.of {
+                Of::Named | Of::Vector => of.fields.iter().all(Data::has_equality),
+                // No rule says when two curves or two meshes are equal, though two lists of vertices can be.
+                Of::Geometry(_) | Of::Rasters => false,
+            },
             Data::Case(of) => {
                 let mut payloads = of.payloads.iter();
                 payloads.all(|(_, payload)| payload.iter().all(Data::has_equality))

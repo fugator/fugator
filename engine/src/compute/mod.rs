@@ -113,6 +113,7 @@ use crate::check::{NON_FINITE, Typed};
 use crate::column::{Column, Data, Pools};
 use crate::effect::Goal;
 use crate::half::in_format;
+use crate::library::Head;
 use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
@@ -690,7 +691,15 @@ impl<'t> Walk<'t, '_, '_> {
     fn compared(&self, (instance, id): Key) -> usize {
         let size = |of: usize| self.computed((instance, of)).data.size();
         match self.scoped.roles[id] {
-            Role::Operator(Op::Equal | Op::Less | Op::Library(_)) => size(self.arguments(id)[0]),
+            Role::Operator(Op::Equal | Op::Library(Head::NotEqual)) => size(self.arguments(id)[0]),
+            Role::Operator(Op::Less | Op::Library(_)) => {
+                // A number and a vector have few parts, whatever the program says.
+                let first = &self.computed((instance, self.arguments(id)[0])).data;
+                match first.size() > 1 && first.vector().is_none() {
+                    true => first.size(),
+                    false => 0,
+                }
+            }
             Role::Make(_) => {
                 let sizes = self.arguments(id).iter().map(|&of| size(of));
                 sizes.fold(0, usize::saturating_add)

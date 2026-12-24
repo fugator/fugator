@@ -63,9 +63,8 @@ fn a_tick_that_makes_many_parts_reaches_a_limit() {
     }
 }
 
-/// `=` goes over all that lies in two values.
-#[test]
-fn a_tick_that_compares_many_parts_reaches_a_limit() {
+/// So many comparisons of two values that have many parts.
+fn compared(times: usize) -> String {
     let text = doubled(
         12,
         |n| format!("(defenum D{n} (N{n}) (C{n} D{0} D{0})) ", n - 1),
@@ -73,10 +72,68 @@ fn a_tick_that_compares_many_parts_reaches_a_limit() {
     );
     let text = text.replace("(defrecord D0 (n Int))", "(defenum D0 (C0 Int))");
     let text = text.replace("(D0 :n 1)", "(C0 1)");
-    for (times, reason) in [(10, None), (3000, Some(VALUES))] {
-        let compared = format!("(iterate true {times} (fn [b i] (= d12 d12)))");
-        let text = text.replace("] d12)", &format!("] {compared})"));
+    let compared = format!("(iterate true {times} (fn [b i] (= d12 d12)))");
+    text.replace("] d12)", &format!("] {compared})"))
+}
+
+/// `=` goes over all that lies in two values.
+#[test]
+fn a_tick_that_compares_many_parts_reaches_a_limit() {
+    for (times, reason) in [(10, None), (200, None), (3000, Some(VALUES))] {
+        let text = compared(times);
         assert_eq!(stop(&text, 1).as_deref(), reason, "{text}");
+    }
+}
+
+/// A number and a vector have few parts: what computes with them does not count toward that limit, so that a long
+/// loop goes on. Here comparisons bring the tick close to it.
+#[test]
+fn what_mixes_vectors_does_not_count() {
+    let mixed = (0..14).fold(String::from("c"), |of, _| format!("(mix {of} c 0.5)"));
+    let mixes = format!("(fold 0.0 (range 2000) (fn [r i] (let [d {mixed}] (max r d.r))))");
+    let text = compared(200);
+    let compared = "(iterate true 200 (fn [b i] (= d12 d12)))";
+    // In so many lanes the loop is no kernel.
+    let mixes = format!("(count (for-each [lane (range 40)] {mixes}))");
+    let both = format!("(let [c (rgb 0.1 0.2 0.3)] [{compared} (< 0 {mixes})])");
+    let both = text.replace(compared, &both);
+    assert_eq!(stop(&both, 1), None, "{both}");
+}
+
+/// A type can have far more parts than any value the engine computes. It stops at the value, and what mixes two of
+/// them (IFACE-28) looks at each type in it once.
+#[test]
+fn what_mixes_a_value_that_doubles_reaches_a_limit() {
+    let doubled = |levels, mixed: &str| {
+        let text = doubled(
+            levels,
+            |n| {
+                format!(
+                    "(defrecord D{n} (a D{0}) (b D{0})) (derive Lerp D{n}) ",
+                    n - 1
+                )
+            },
+            |n| format!("d{n} (D{n} :a d{0} :b d{0}) ", n - 1),
+        );
+        let name = format!("d{levels}");
+        let text = text.replace(
+            &format!("] {name})"),
+            &format!("] {})", mixed.replace("VALUE", &name)),
+        );
+        format!(
+            "(defenum Look (Hell) (Matt)) (instance Lerp Int (lerp [a b w] a)) (derive Lerp D0)\n{text}"
+        )
+    };
+    for mixed in [
+        "(lerp VALUE VALUE 0.5)",
+        "(mix VALUE VALUE 0.5)",
+        "(smooth VALUE 1.0)",
+        "(xfade (Hell) :time 1.0 ((Hell) VALUE) ((Matt) VALUE))",
+    ] {
+        let small = doubled(6, mixed);
+        assert_eq!(stop(&small, 2), None, "{small}");
+        let large = doubled(40, mixed);
+        assert_eq!(stop(&large, 2).as_deref(), Some(VALUES), "{large}");
     }
 }
 

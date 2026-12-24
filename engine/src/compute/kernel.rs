@@ -448,7 +448,21 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         self.walk.to_look_at.set(left.unwrap_or(0));
         match left {
             Some(_) if self.parts <= MOST_PARTS => Ok(()),
-            _ => Err(STEPS),
+            _ => Err(self.too_large()),
+        }
+    }
+
+    /// The reason to stop at a kernel that is too large. One that calls what calls itself has no end: there is none,
+    /// however much the engine counts (GPU-37). The checker finds it in the text of a GPU body only (#600).
+    pub(super) fn too_large(&self) -> &'static str {
+        let scoped = self.walk.scoped;
+        let calls_itself = |body: &Body| match scoped.roles[body.code.start] {
+            Role::Defop(defop) => scoped.defops[defop].is_counted,
+            _ => false,
+        };
+        match self.bodies.iter().any(calls_itself) {
+            true => NO_KERNEL,
+            false => STEPS,
         }
     }
 
@@ -1736,7 +1750,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// The body of a function with these values of its parameters, and its number.
     pub(super) fn body(&mut self, of: Callee, given: Vec<Held>) -> Result<usize, &'static str> {
         if self.bodies.len() >= MOST {
-            return Err(STEPS);
+            return Err(self.too_large());
         }
         let params = self.walk.params(of.base).into_iter();
         let is_an_operator = matches!(self.walk.scoped.roles[of.base], Role::Defop(_));
@@ -1858,7 +1872,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let round = &mut self.rounds[self.round];
         self.made = self.made.saturating_add(round.times);
         if self.steps.len() >= MOST || self.made > MOST_MADE {
-            return Err(STEPS);
+            return Err(self.too_large());
         }
         round.order.push(self.steps.len());
         let fact = self.fact_of(&step);

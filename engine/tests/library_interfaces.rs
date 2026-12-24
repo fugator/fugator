@@ -422,3 +422,31 @@ fn a_method_without_an_end_stops() {
         }
     }
 }
+
+/// GPU-37: a kernel calls nothing that calls itself. Without a device such a method gives its values, and with one
+/// the engine stops as at everything without a kernel.
+#[test]
+fn a_method_that_calls_what_calls_itself_has_no_kernel() {
+    const RASTER: &str = "(generate (rel 1.0) (fn [p] p.px.x))";
+    let own = "(definterface Tief [t] (tief [(a t)] -> t)) (instance Tief Int (tief [a] (deep a)))";
+    let library = "(instance Lerp Int (lerp [a b w] (deep a)))";
+    for (method, main) in [
+        (library, format!("(lerp {RASTER} 3 0.5)")),
+        (own, format!("(tief {RASTER})")),
+    ] {
+        let text = format!(
+            "(defop deep [(n Int)] -> Int (if (< n 1) 0 (deep (- n 1))))\n{method}\n{main}"
+        );
+        values(&text);
+        let program = Program {
+            text: &text,
+            size: REFERENCE,
+        };
+        let mut device = StepByStep::default();
+        let on_a_device = run_on(&program, &Recording::ticks(TICKS), &mut device);
+        let Outcome::Stop { reason, .. } = &on_a_device else {
+            panic!("{text}: {on_a_device:?}");
+        };
+        assert_eq!(reason, "GPU body without a kernel", "{text}");
+    }
+}

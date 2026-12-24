@@ -7,6 +7,7 @@
 //! begin once those for the branch before have given their values. The texels of a raster come from a kernel where
 //! the blocks compute it, and else in parts, each like the lanes of the node.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use super::cells::Key;
@@ -30,8 +31,9 @@ use crate::scope::{Declared, Dimensions, Parts, Role};
 pub(super) enum Way {
     /// The library: a `Float` (FADE-18), and each part of a vector, a colour or a record by itself.
     Library,
-    /// Each field of a record by itself, in one of them by the program.
-    Fields(Vec<Way>),
+    /// Each field of a record by itself, in one of them by the program. Two fields of one type share theirs: a type
+    /// can have many more parts than types lie in it.
+    Fields(Rc<[Way]>),
     /// The method whose definition this node is.
     Own(usize),
 }
@@ -279,8 +281,8 @@ impl Walk<'_, '_, '_> {
         let of = stands_for(self.typed.mixed.get(&node)?);
         let (way, of_rasters) = match (&of, self.scoped.own_lerp(&of)) {
             (Declared::Raster(..), Some(method)) => (Way::Own(method), true),
-            (Declared::Raster(_, texel), None) => (self.way(texel), false),
-            _ => (self.way(&of), false),
+            (Declared::Raster(_, texel), None) => (self.way(texel, &mut BTreeMap::new()), false),
+            _ => (self.way(&of, &mut BTreeMap::new()), false),
         };
         let has_a_part = !matches!(way, Way::Library);
         has_a_part.then_some(Mixer { way, of_rasters })
@@ -296,8 +298,8 @@ impl Walk<'_, '_, '_> {
         mixer.map_or(Way::Library, |mixer| mixer.way)
     }
 
-    /// What mixes two values of this type. Values of it are there, so it is no larger than they are.
-    fn way(&self, of: &Declared) -> Way {
+    /// What mixes two values of this type. No value of it need be there yet, so each type in it is looked at once.
+    fn way(&self, of: &Declared, known: &mut BTreeMap<usize, Way>) -> Way {
         if let Some(method) = self.scoped.own_lerp(of) {
             return Way::Own(method);
         }
@@ -307,11 +309,16 @@ impl Walk<'_, '_, '_> {
         let Parts::Record(fields) = &self.scoped.types[*of].parts else {
             return Way::Library;
         };
-        let ways: Vec<Way> = fields.iter().map(|field| self.way(field)).collect();
-        match ways.iter().all(|way| matches!(way, Way::Library)) {
+        if let Some(way) = known.get(of) {
+            return way.clone();
+        }
+        let ways: Rc<[Way]> = fields.iter().map(|field| self.way(field, known)).collect();
+        let way = match ways.iter().all(|way| matches!(way, Way::Library)) {
             true => Way::Library,
             false => Way::Fields(ways),
-        }
+        };
+        known.insert(*of, way.clone());
+        way
     }
 
     /// A `lerp` or `mix` in which a method of the program has a part begins once its arguments are computed.

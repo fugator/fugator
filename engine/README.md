@@ -255,7 +255,9 @@ needs it:
   had elements: where its body has an `if`, to which branches they came, and where the pool goes over to the
   CPU, which ones they were; at a reader of a port or a Control of which nobody knows the type (NR-137),
   also where no texel needs it; and at a reading with an `:edge` or a `:filter` that no text names, also
-  where no texel is read;
+  where no texel is read; and at a call of what calls itself, which the checker finds in the text of a GPU
+  body (GPU-37), but as the model not behind `lerp`, `mix` and `xfade` (#600) nor in a method that is
+  lifted over a raster;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or bodies
   of calls, at more than 32 loops in one another, where there can be more than 32 rasters or times
   that a loop chooses between, each round counted as if every texel came to it, at values from outside
