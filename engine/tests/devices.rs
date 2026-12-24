@@ -360,10 +360,10 @@ fn a_name_that_the_program_defines_writes_no_value() {
         (1, message("/a", &floats(&[1.0, 2.0, 3.0]))),
         (1, message("/b", &floats(&[1.0, 2.0]))),
     ];
-    let host = played(&own, 2, come.to_vec());
+    let host = played(own, 2, come.to_vec());
     assert_eq!(host.taken.lines().count(), 1);
     assert_eq!(host.refused.len(), 1);
-    assert!(same(&host.ticks, &rehearsed(&own, &host)));
+    assert!(same(&host.ticks, &rehearsed(own, &host)));
 }
 
 /// DEVICE-43, DEVICE-52: a device that goes and comes back does so in the recording, too, and what comes from it

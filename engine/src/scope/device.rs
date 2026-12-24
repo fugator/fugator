@@ -483,7 +483,7 @@ impl<'a> Walk<'_, 'a> {
                     .iter()
                     .all(|&of| self.fits_a_message(of, true, &mut Vec::new()))
             }
-            Some(name) if self.definitions.types.get(name).is_none() && ENUMS.contains(&name) => {
+            Some(name) if !self.definitions.types.contains_key(name) && ENUMS.contains(&name) => {
                 true
             }
             _ => self.fits_a_message(entry.of, true, &mut Vec::new()),

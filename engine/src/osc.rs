@@ -35,7 +35,13 @@ pub enum Argument {
 /// For people: the address, and behind it each argument, `?` for one that the engine does not read.
 impl fmt::Display for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.address)?;
+        // What a terminal takes for more than a character is not to reach it from the network.
+        self.address
+            .chars()
+            .try_for_each(|c| match c.is_control() {
+                true => write!(f, "{}", c.escape_default()),
+                false => write!(f, "{c}"),
+            })?;
         self.arguments.iter().try_for_each(|of| match of {
             Argument::Whole(n) => write!(f, " {n}"),
             Argument::Single(x) => write!(f, " {x:?}"),

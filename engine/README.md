@@ -25,7 +25,8 @@ and the operations over them (`64-collections`), `for-each` (`48-for-each`),
 `defrecord`, `defenum`, `with`, `match`, `definterface`, `instance` and `derive` (`56-records`,
 `58-match`, `59-interfaces`), islands and their ports (`60-islands`, `61-ports`), effects
 (`62-effects`), of rasters what is said below (`67-rasters`), Controls, triggers and the script of a
-block (`72-sources`), time (`74-time`), ids, `hash`, `random`, `random2` and `random3`
+block (`72-sources`), the devices `OscIn`, `DmxOut` and `Pen` with `ok?`, `ready?` and `age`, and what
+`output` gives something to but sound (`86-devices`), time (`74-time`), ids, `hash`, `random`, `random2` and `random3`
 (`75-identity`), transitions
 (`63-transitions`), stored state (`65-stored`), several modules (`70-modules`) and several versions
 with the restarts and swaps between them (`69-swap`). It checks them, gives the findings, and
@@ -484,16 +485,19 @@ Every other program it stops at. In this order:
    ISLAND-30 is no number a `Float` can hold (NUM-02), as at `:tick 165`, because the model gives it
    in 64 bits (#452); and for `fault of the model` at an `(entered?)` in the key of a `for-each`
    that is asked for the first time after the first tick, where ENTER-03 makes it true in the first
-   tick alone and the model says true there, at an effect or a `when` in what gives `filter` its
+   tick alone and the model says true there, at a device that goes whose `held`, `level` or `audio` begins with
+   a list in brackets or an operation over one, which the model computes without the types there
+   (DEVICE-43), at an effect or a `when` in what gives `filter` its
    function, which COLL-30 forbids and the model lets pass, at a name that nothing binds under
    `:init` in the head of an island, which the model overlooks, and where the elements of a
    `for-each` have different start values at one reader: the question NR-74 stands there, too, but
    the model lets each element have its own (#471).
 
 Islands, ports, sources, time and ids add the boxes of their chapters, each a place where the model
-is not determined: `signatures`, `outputs`, `emit-hint`, `builtin-targets` and `effect-purity` at
+is not determined: `signatures`, `output-status`, `emit-hint`, `builtin-targets` and `effect-purity` at
 effects; `cluster`, `offline`, `time-values`, `rates` and `island-rasters` at the head of an island
-and at its time; `sources` and `show-engine` at devices and at what the show sends; `event-ids` and
+and at its time; `device-entries`, `fallback`, `signatures` and `show-engine` at devices and at what the
+show sends; `event-ids` and
 `call-sites` at ids; and the questions NR-40, NR-68, NR-69, NR-73, NR-74, NR-75, NR-76 and NR-86. Where
 the program has an error as well, the engine gives the findings it is sure of beside the reason. Its
 own limits are `faster clocks than the engine counts`, `later events than the engine counts`,
@@ -560,8 +564,8 @@ src/lib.rs            fugator::run(program, recording): what the engine says to 
 src/read.rs           the reader: from the text a tree of leaves and brackets, each with its
                       line and place, and the counters of its size and depth (ADR-0053 sentence 5)
 src/leaf.rs           what a leaf is, by its text
-src/unicode/          which characters are digits: the table, what makes it, and the licence of
-                      Unicode for it
+src/unicode/          which characters are digits, and in `normal/` a text in the form NFC (DEVICE-61): the
+                      tables, what makes them, and the licence of Unicode for them
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
 src/module.rs         several modules as one program: which belong to it, and what each name means
 src/part.rs           the reasons to stop: the part a program needs next
@@ -589,6 +593,12 @@ src/session/          the run of all islands beside each other, its restarts and
 src/stored.rs         what a program declares as Stored, and what each holds in a run
 src/port.rs           the outputs, their messages and what a tick reads of them
 src/source.rs         Controls, triggers, devices and the script: what `show` sends
+src/device.rs         the kinds of device, what a declaration of one says, and what `output` gives something to
+src/osc.rs            messages of OSC, out of a packet
+src/message.rs        a message as the line of a script that delivers it
+src/dmx.rs            light as sACN and as Art-Net, and when a packet of it is due
+src/light.rs          where the lamps of a program stand, at each time of `show`
+src/network.rs        the devices that a program opens on the network while it plays
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
 src/shown.rs          a value and an effect as text, as the model shows them
@@ -639,7 +649,8 @@ same name in all three:
 | `island.rs` | `defisland` and the words of its head | x | x | |
 | `port.rs` | `port`, `:in`, `:out`, events and their `count` | x | x | x |
 | `stored.rs` | `Stored`, `(stored x)`, `Save` | x | x | x |
-| `source.rs` | `Control`, `Trigger`, `Pen`, `control`, `fired?` | x | x | |
+| `source.rs` | `Control`, `Trigger`, `control`, `fired?` | x | x | |
+| `device.rs` | `Pen`, `OscIn`, `DmxOut`, `ok?`, `ready?`, `age` | x | x | |
 | `time.rs` | `now`, `tick-dt`, `tick-rate`, `seconds`, `cycle`, sums of times | x | x | x |
 | `identity.rs` | `random`, `random2`, `random3`, `new-id`, `id-of`, `hash`, `hash-float` | x | x | x |
 
@@ -713,11 +724,13 @@ A version that cannot take the place of the one that plays changes nothing of th
   module.
 - `--size` is the size of reference of `main` (RASTER-16). Without it a program is computed as one of
   which nobody names a size.
-- A picture is a raster of `Float` with two axes, in greys; any other value is none. What a file holds of
-  it follows two sentences that are not on `main` yet: a picture output shows a `Float` `v` like
-  `(rgb v v v)` (DEVICE-68, #398), and a file holds the colours that a picture output would show, so
-  that 0.5 stands in a PNG as 188 of 255 (N92 of the package #419). The files are not compressed, as
-  the engine has no crate for that (ADR-0059 sentence 2).
+- The picture of a tick is what the output shows to which the program gives one with `output`, `main` or one
+  of a `Venue`. It stays until another one is given (DEVICE-63), also over a swap; of several outputs it is
+  that of the one which was given something first. A program that gives none shows the value of `main`.
+- A picture is a raster of `Float` with two axes, in greys; any other value is none. A picture output shows
+  a `Float` `v` like `(rgb v v v)` (DEVICE-68), and a file holds the colours that a picture output would
+  show, so that 0.5 stands in a PNG as 188 of 255 (package #419, N92). The files are not compressed, as the
+  engine has no crate for that (ADR-0059 sentence 2).
 
 ### With the GPU
 
@@ -746,8 +759,9 @@ cmd 7` for an input without `:from`.
 - A value is an expression over the definitions of the program, as in a script. A line that the engine
   cannot take, such as `1` for a Control of `Float` or one that is no text in UTF-8, is refused with the
   reason, and the run goes on as if it had not come. The reasons are those of the engine where it stops.
-- A number, `true`, a string or a keyword is judged at once. Any other expression has the engine read the
-  whole program again, which in one of several hundred definitions takes longer than a tick.
+- A number, `true`, a string, a keyword, and `list`, `vec2`, `vec3`, `ivec2`, `ivec3`, `rgb` and `rgba` over
+  such are judged at once. Any other expression, such as a record, has the engine read the whole program
+  again, which in one of several hundred definitions takes longer than a tick.
 - `--record` writes the program into a new file, and behind it each line that was taken with its tick of
   `show`, as a script and at once. `fugator run evening.fuga` with the same `--size` and as many ticks
   gives the same run again, to the bit (ZS-10); what `fugator-gpu` has recorded, `fugator-gpu` gives again
@@ -760,6 +774,40 @@ cmd 7` for an input without `:from`.
   `:max-catchup` do instead no rule says yet (box `overrun` of `60-islands`).
 - What a tick gives is told at once. Where the engine stops at a tick of an island before the next one of
   `main`, that of `main` has been told already; `run` leaves it out.
+
+#### Messages in, light out
+
+The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter `86-devices`):
+
+```
+(OscIn sensor :port 9000 :timeout 2.0 :out [(abstand Float :init 3.0) (schritt (Events Unit))])
+(DmxOut boden :universe 1 :in [(kreis Float :at 1 :count 12)])
+```
+
+- `OscIn` listens on its port on every network of the computer, for messages and bundles of OSC 1.0 over UDP.
+  The messages of a bundle count in their order and all at the time at which it comes in (DEVICE-05); the
+  engine does not wait for the time that it names. What has come in goes to the next tick of `show`, up to
+  1000 packets of a device.
+- A message becomes the line of a script that delivers the same, such as `sensor abstand 1.5`, and is judged
+  like one that is typed. So `--record` writes it down, and `run` gives the same evening again without the
+  sensor (ZS-10). A record or a case costs as much as such a line does, see above.
+- A message that no entry takes, by its address or by what it holds, does nothing (DEVICE-12). The command says
+  so once for each address, up to 100 of them in each version. It says so, too, where no line can write the
+  value: it needs `vec2` or another name of the library that the program has given a meaning of its own, or
+  lies more than 64 values deep.
+- `DmxOut` sends its universe as sACN (ANSI E1.31), at most 44 times a second while something moves and once a
+  second at least; when the program ends or no longer has the device, it says that no more comes. Without
+  `:address` it goes to the multicast group of the universe, on the network that the system takes for that,
+  with `:address "10.0.0.7"` to there alone. Nothing says yet how `:protocol` is written, so a device that has
+  one stays closed. Art-Net the engine can write, but nothing asks for it.
+- What a tick gives a lamp counts from the time of that tick on, also in an island whose ticks are computed
+  together with those before it.
+- A device that cannot be opened, as another program has its port or the network is not there, is gone for the
+  program: `ok?` is false (DEVICE-52). Once a second the engine tries again. A device that lacks its `:port` or
+  its `:universe` is not opened (W-HINWEIS-23). A swap opens one again only where something else than its
+  entries or its `:timeout` has changed (DEVICE-54).
+- What a `Pen` does the engine does not see; it comes in as lines.
+- `run` opens nothing. Which lamps it would have lit stands among the effects of its ticks.
 
 #### Changing it while it plays
 
@@ -811,6 +859,9 @@ With `--json` each thing that is told is one line of data, in the order it happe
 {"findings": [{"code", "file", "line", "error"}]}
 {"took", "at", "after"}
 {"refused", "reason"}
+{"device", "open" | "gone" | "closed"}
+{"heard", "at", "after"}
+{"missed", "device", "reason"}
 {"tick", "value", "effects", "picture", "no_picture", "late"}
 {"swapped", "findings"}
 {"kept", "where", "findings"}
@@ -818,12 +869,14 @@ With `--json` each thing that is told is one line of data, in the order it happe
 ```
 
 `findings` stands first and once; where one is an error, nothing follows. `at` is the tick of `show`, 120 in
-a second, and `after` the number of the last tick of `main` before it, 0 before the first. `tick` is the
-number of the tick of `main`, counted from 1, 60 in a second, and `late` stands there in milliseconds, only
-where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
+a second, and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the
+name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
+`heard` is a line that came from a device, as `took` is one that was typed, and `missed` a message that
+nothing was taken of. `tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
+stands there in milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
 why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.
-Without `--json` the ticks are the lines that `run` prints, and what was refused, swapped, kept or late, and
-why there is no picture, stands on standard error. The
+Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, swapped, kept or
+late, how it is with a device, and why there is no picture, stands on standard error; what was heard does not. The
 same comes from `fugator::command::perform`, and without a clock from `fugator::play`.
 
 ### For a language model
@@ -849,6 +902,8 @@ output, and call the same things by the same names.
   can differ in them. A picture stands behind them as an image in PNG, and the data call it `image 1` and so
   on. `no_picture` stands at the ticks whose picture was asked for, and else at a raster that is none, such
   as one of `Int`.
+- A program that plays opens its devices, as `fugator play` does. `devices` says at `play` and at `look` how it
+  is with each, and `missed` which messages came that nothing was taken of.
 - `plays` says whether the program goes on. Where it does not, `stops` says what the engine lacks for it,
   and `problem` what else ended it, such as a recording that cannot be written.
 - A `program` is the text itself. A `file` and the `others` are named in the folder that the command was

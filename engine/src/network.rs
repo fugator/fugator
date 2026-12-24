@@ -60,7 +60,7 @@ enum Plan {
 /// A device that is open.
 enum Link {
     Osc(UdpSocket),
-    Light(UdpSocket, SocketAddrV4, Universe),
+    Light(UdpSocket, SocketAddrV4, Box<Universe>),
 }
 
 impl Default for Network {
@@ -274,7 +274,7 @@ impl Plan {
                 socket.set_nonblocking(true)?;
                 let name = "fugator".to_string();
                 let universe = Universe::new(protocol, universe, Sender { id, name });
-                Ok(Link::Light(socket, to, universe))
+                Ok(Link::Light(socket, to, Box::new(universe)))
             }
         }
     }
