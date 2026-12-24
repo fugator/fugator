@@ -3,7 +3,7 @@
 //! ([`fugator::kernel`]), and here each texel of its raster is a lane.
 
 use fugator::Op;
-use fugator::kernel::{self, Loop, Need, Note, Outside, Raster, Scalar, Slice};
+use fugator::kernel::{self, Loop, Need, Note, Outside, Scalar};
 
 use crate::lanes::{Kind, Lanes};
 use crate::wgsl;
@@ -78,7 +78,9 @@ impl Kernel {
     /// outside of these types. Its inputs are the rasters.
     pub(crate) fn of_a_raster(kernel: &kernel::Kernel, outside: Outside<'_>) -> Kernel {
         let mut of = Kernel::new();
-        of.inputs = outside.rasters.iter().map(of_texels).collect();
+        of.inputs = (outside.rasters.iter())
+            .map(|raster| raster.texels.kind())
+            .collect();
         for step in kernel.steps() {
             match step {
                 kernel::Step::Literal(value) => {
@@ -122,6 +124,9 @@ impl Kernel {
                         What::Computed(wgsl::same(*a, *b, of.steps[*a].1)),
                         Kind::Bool,
                     );
+                }
+                kernel::Step::Half(value) => {
+                    of.push(What::Rounded(wgsl::half(*value)), Kind::Float);
                 }
                 kernel::Step::If(condition, then, otherwise) => {
                     let [condition, a, b] = [condition, then, otherwise].map(|&k| wgsl::name(k));
@@ -222,14 +227,6 @@ fn kind(value: Scalar) -> Kind {
         Scalar::Int(_) => Kind::Int,
         Scalar::Float(_) => Kind::Float,
         Scalar::Bool(_) => Kind::Bool,
-    }
-}
-
-fn of_texels(raster: &Raster<'_>) -> Kind {
-    match raster.texels {
-        Slice::Int(_) => Kind::Int,
-        Slice::Float(_) => Kind::Float,
-        Slice::Bool(_) => Kind::Bool,
     }
 }
 

@@ -38,7 +38,7 @@ pub(crate) enum Declared {
     ShowTime,
     Duration,
     Id,
-    /// A vector (LIB-30).
+    /// A vector (LIB-30) or a colour (LIB-43).
     Vector(Vector),
     /// `(Events A)`: the type of what the events carry (PORT-05).
     Events(Rc<Declared>),
@@ -77,8 +77,7 @@ impl Declared {
         Some(match name {
             "ShowTime" => Declared::ShowTime,
             "Duration" => Declared::Duration,
-            "Vec2" | "Vec3" | "IVec2" | "IVec3" => Declared::Vector(Vector::named(name)?),
-            _ => return None,
+            _ => Declared::Vector(Vector::named(name)?),
         })
     }
 
@@ -104,7 +103,7 @@ fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
         ("Option", 1) | ("Anim", _) | ("Pair" | "Map", 2) => part::LIBRARY,
         ("Camera", 0) => part::of_head("camera"),
         ("Curve" | "Mesh", _) => part::of_head("draw"),
-        ("Color" | "StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
+        ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
         ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage" | "Audio", 0) => part::DEVICES,
         ("WallTime" | "Date" | "TimeOfDay" | "Weekday", 0) => part::CALENDAR,
         _ => return None,
@@ -794,16 +793,16 @@ impl<'t, 'a> Walk<'t, 'a> {
             (Meaning::Operator(of), _) => self.call(node, of, children, context, false),
             (Meaning::Hole(Some(of)), []) => self.bare_name(node, of, context, true),
             (Meaning::Hole(Some(of)), _) => self.call(node, of, children, context, true),
-            (Meaning::Builder(_), []) => {
+            (Meaning::Builder(_) | Meaning::OfASecond, []) => {
                 self.out.roles[node] = Role::BareBuilder;
                 self.out.order.push(node);
             }
             (Meaning::Builder(builder), _) => self.build(node, builder, &children[1..], context),
-            (Meaning::Hole(None) | Meaning::Unbuilt | Meaning::Unread, _) => {
+            (Meaning::Hole(None) | Meaning::Unbuilt | Meaning::OfASecond | Meaning::Unread, _) => {
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
                 let of = match meaning {
-                    Meaning::Unbuilt => Hole::Builder,
+                    Meaning::Unbuilt | Meaning::OfASecond => Hole::Builder,
                     Meaning::Unread => Hole::Defop,
                     _ => Hole::Anything,
                 };
@@ -821,6 +820,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let first = if children.len() > 2 { 2 } else { 1 };
         let mut parts = children[1..first].to_vec();
+        if children[first..]
+            .iter()
+            .any(|&step| self.tree.is_a_chain(step))
+        {
+            // The model reads the steps of such a chain without the value that it hands to them, against DEFOP-31.
+            self.unstated(part::FAULT);
+        }
         for &step in &children[first..] {
             let call = self.tree.call_of(step);
             match call.map(|call| (self.leaf(call[0]), call)) {

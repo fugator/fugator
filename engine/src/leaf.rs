@@ -38,6 +38,25 @@ pub enum Kind {
 /// makes a name (READ-14, READ-22).
 const OTHER_MINUS: [char; 3] = ['\u{2212}', '\u{FE63}', '\u{FF0D}'];
 
+/// The characters of a string as it is written: what stands between its quotes, each escape as
+/// its character (READ-05, READ-10).
+pub(crate) fn string_of(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text[1..text.len() - 1].chars();
+    while let Some(c) = chars.next() {
+        out.push(match c {
+            '\\' => match chars.next().expect("the reader saw the escape") {
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                other => other,
+            },
+            c => c,
+        });
+    }
+    out
+}
+
 /// The kind of a leaf that the reader gave.
 pub fn kind(text: &str) -> Kind {
     let unsigned = text.strip_prefix('-').unwrap_or(text);

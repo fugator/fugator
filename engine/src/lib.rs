@@ -28,6 +28,7 @@ pub mod edit;
 mod effect;
 mod exact;
 pub mod files;
+mod half;
 mod hints;
 mod identity;
 mod island;
@@ -55,6 +56,7 @@ mod sign;
 mod source;
 mod stateful;
 mod stored;
+mod text;
 mod time;
 mod unicode;
 
@@ -214,7 +216,8 @@ pub enum Value {
         /// Each field with its value, in the order of the definition.
         fields: Vec<(String, Value)>,
     },
-    /// A vector: its components, in the order of their names (LIB-30, LIB-32).
+    /// A vector: its components, in the order of their names (LIB-30, LIB-32). Four are the channels of a
+    /// `Color`, multiplied with its opacity (LIB-42, RASTER-53).
     Vector(Vec<Value>),
     /// A value of an enum of the program.
     Case {

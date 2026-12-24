@@ -24,7 +24,7 @@ const FOLLOWED: &str = "a Seq that a function passes on";
 
 /// The forms that a program can write wrong: what one of those gives is no `Seq`. What a form gives that nobody
 /// knows, nobody says.
-const FORMS: [&str; 38] = [
+const FORMS: [&str; 39] = [
     "control",
     "defenum",
     "definterface",
@@ -40,6 +40,7 @@ const FORMS: [&str; 38] = [
     "fired?",
     "fn",
     "for-each",
+    "format",
     "if",
     "instance",
     "is",
@@ -431,7 +432,8 @@ impl<'c, 'a> Following<'c, 'a> {
             }
             // One that is not written as it must be gives what the branches give that are.
             Role::Apart(_) if matches!(tree.head(node), Some("match" | "xfade")) => {
-                let branches = items[1..].iter().filter_map(|&branch| tree.call_of(branch));
+                let branches = items.get(2..).unwrap_or_default().iter();
+                let branches = branches.filter_map(|&branch| tree.call_of(branch));
                 let pairs =
                     branches.filter_map(|branch| branch.get(1).filter(|_| branch.len() == 2));
                 let pairs: Vec<usize> = pairs.copied().collect();

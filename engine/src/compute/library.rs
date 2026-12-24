@@ -66,6 +66,13 @@ pub(super) fn apply(head: Head, args: &[&Column]) -> Data {
                 false => 1.0 - 2.0 * (rest * rest),
             }
         })),
+        Head::Dot
+        | Head::Cross
+        | Head::Length
+        | Head::Distance
+        | Head::Normalize
+        | Head::Rgb
+        | Head::Rgba => unreachable!("they go over all the components (`compute/components.rs`)"),
     }
 }
 

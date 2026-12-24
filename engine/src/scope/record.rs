@@ -86,6 +86,11 @@ impl Defined {
         matches!(self.parts, Parts::Enum(_))
     }
 
+    /// Whether its name begins like that of a type variable (TYPE-08), which is `E-NAME-04`.
+    pub(crate) fn begins_small(&self) -> bool {
+        begins_small(&self.names.name)
+    }
+
     /// Whether every part of every payload is a key (EACH-21); one that holds itself does not count against
     /// itself. A record is none (EACH-22).
     pub(crate) fn is_a_key(&self, types: &[Defined]) -> bool {

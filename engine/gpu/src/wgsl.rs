@@ -256,10 +256,20 @@ pub(crate) fn hash_float(hash: usize) -> String {
     format!("rounded(f32(bitcast<u32>({hash}) >> 8u) / 16777216.0)")
 }
 
+/// A number rounded to binary16 (RASTER-50).
+pub(crate) fn half(value: usize) -> String {
+    format!("half({})", name(value))
+}
+
 /// What the names of the library call. A whole number that a `Float` is rounded to has the sign of
 /// that, also where it is 0, which WGSL leaves open (LIB-21, LIB-22). The root of a number below 0 is
 /// none, which WGSL leaves open too; -0.0 is its own root. A `Float` beyond the range of an `Int`
 /// gives the nearer bound (LIB-25), where naga takes the largest `Float` in the range.
+///
+/// To binary16 a number is rounded in its bits. From 2 to the -14 on, 13 of its 23 digits go; below that it is
+/// so many times 2 to the -24, which it is multiplied with, since WGSL lets a division be off by a little.
+/// At a tie the last digit that stays becomes even. What is beyond 65504 is no
+/// finite number.
 ///
 /// The sign of a `Float` is turned and taken away in its bits, not by `-x` and `abs(x)`: the compiler
 /// of Windows makes a mark at an operand of those, sets it also where its own bytecode allows none, and
@@ -280,6 +290,17 @@ fn root(x: f32) -> f32 {
   let bits = bitcast<u32>(x);
   let found = select(bitcast<u32>(sqrt(x)), 0x7fc00000u, x < 0.0);
   return bitcast<f32>(select(found, bits, x == 0.0) ^ nothing);
+}
+fn half(x: f32) -> f32 {
+  let bits = bitcast<u32>(x) & 0x7fffffffu;
+  let shorter = (bits + 0xfffu + ((bits >> 13u) & 1u)) & 0xffffe000u;
+  let digits = (bits & 0x7fffffu) | 0x800000u;
+  let gone = 126u - clamp(bits >> 23u, 101u, 112u);
+  let parts = (digits + (1u << (gone - 1u)) - 1u + ((digits >> gone) & 1u)) >> gone;
+  let small = bitcast<u32>(f32(parts) * 5.9604644775390625e-8);
+  let found = select(small, shorter, bits >= 0x38800000u);
+  let held = select(found, 0x7f800000u, found > 0x477fe000u);
+  return bitcast<f32>((held | (bitcast<u32>(x) & 0x80000000u)) ^ nothing);
 }
 fn whole(x: f32) -> i32 {
   let below = select(i32(x), 2147483647, x >= 2147483648.0);

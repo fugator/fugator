@@ -116,6 +116,32 @@ const BODIES: &[&str] = &[
     "(hash p.px.x p.uvw.y (< p.px.x 1) count)",
     "(hash (* p.uvw.x (- p.uvw.y 0.5)))",
     "(hash-float p.px.x p.px.y count)",
+    // Vectors and colours: component by component, a number beside them, and what takes them as one.
+    "(let [q (- (* p.uvw 2.0) (vec3 h 0.5 (float count)))] (dot q (max (abs q) (vec3 0.3))))",
+    "(let [q (+ (* p.px 65537) p.size count)] (dot q (- p.px 1)))",
+    "(length (- p.uvw 0.5))",
+    "(let [q (max (vec3 0.25 0.6 -1.0) p.uvw.x)] (- q.y (* q.z h)))",
+    "(let [q (clamp (* 2.0 p.uvw) (vec3 h) (vec3 1.0))] (- q.x (* q.y 0.5)))",
+    "(distance (vec2 p.uvw.x h) (vec2 p.uvw.y 0.1))",
+    "(let [q (normalize (- p.uvw (vec3 -1.0 h 2.0)))] (- q.x (* q.y q.z)))",
+    "(let [q (normalize (- p.uvw p.uvw))] p.uvw.x)",
+    "(if (< p.uvw.x 2.0) p.uvw.x (length (/ p.uvw 0.0)))",
+    "(let [q (cross p.uvw (vec3 h 1.0 -0.5))] (+ q.x (* q.y q.z)))",
+    "(let [q (cross (vec3 1.0 h 0.0) (vec3 0.25 0.5 h))] (dot q p.uvw))",
+    "(let [q (rgba p.uvw.x h 2.0 p.uvw.y)] (- (+ q.r q.g q.b) q.a))",
+    "(let [q (lerp (rgb p.uvw.x h 0.1) (rgba 1.0 p.uvw.y 0.5 h) p.uvw.x)] (+ q.r (* q.g q.a)))",
+    "(let [q (if (< p.uvw.x 0.5) (rgb 1.0 h 0.2) (* (rgb h 0.5 1.0) 0.5))] (+ q.g q.a))",
+    // What stands before a vector and gives no part of it is computed with it.
+    "(length (reset-when (< (/ 1.0 (- p.uvw.x p.uvw.x)) 1.0) p.uvw))",
+    "(let [q (* (reset-when (< (/ 1.0 (- p.uvw.x p.uvw.x)) 1.0) p.uvw) 2.0)] q.x)",
+    "(let [f (fn [x] (fn [v] v)) g (f (/ 1.0 (- p.uvw.x 0.5))) q (- (g p.uvw))] q.y)",
+    "(= (rgb p.uvw.x 1.0 h) (rgba p.uvw.x 1.0 h (if (< p.uvw.y 0.5) 1.0 0.5)))",
+    "(let [f (fn [c i] (+ c (* 0.25 (rgb p.uvw.x (float i) h)))) q (fold (rgb h 0.0 0.0) (range 3) f)] \
+     (- q.r (* q.g q.a)))",
+    // They as salts, and vectors of random numbers.
+    "(hash p.px p.uvw.y)",
+    "(hash-float (rgb p.uvw.x h 0.2) (* p.uvw 2.0))",
+    "(let [q (random2 p.px.x) w (random3 p.px count)] (- (+ q.x w.z) (* q.y w.x)))",
 ];
 
 /// Rasters that the bodies of [`READING`] read, of sizes of their own.
@@ -304,6 +330,82 @@ const WHOLE: &[&str] = &[
      (let [v (iterate (- (texel r p.px)) 2 (fn [a i] (vec2 0.5 p.uvw.x)))] (- v.x v.y)))))",
     "(let [r (generate (vox 3 1 1) (fn [p] (vec2 p.uvw.x 2.0)))] (generate (vox 3 1 1) (fn [p] \
      (let [v (fold (* (texel r p.px) 0.3) (range 2) (fn [a i] (vec2 0.5 p.uvw.x)))] (- v.x v.y)))))",
+    // A raster or a time as the value so far: one of those that a texel can have by then. The value that
+    // a round computes takes part in the next one, also where it was not there at the start.
+    "(let [r (generate (vox 3 1 1) (fn [p] p.uvw.x)) s (generate (vox 2 2 1) (fn [p] 2.0)) \
+     u (generate (vox 1 1 1) (fn [p] 5.0))] (generate (vox 3 1 1) (fn [p] (texel (iterate r p.px.x \
+     (fn [a i] (if (= i 0) s (if (= i 1) u r))) :max 3) p.px))))",
+    "(defrecord E (r (Volume Float)) (x Float)) (let [r (generate (vox 3 1 1) (fn [p] p.uvw.x)) \
+     s (generate (vox 3 1 1) (fn [p] 2.0)) e (E :r r :x 1.0)] (generate (vox 3 1 1) (fn [p] \
+     (let [q (iterate e 3 (fn [a i] (if (= i p.px.x) (E :r s :x (+ a.x (texel a.r p.px))) a)))] \
+     (+ q.x (texel q.r p.px))))))",
+    "(generate (vox 3 1 1) (fn [p] (* p.uvw.x (seconds (iterate (seconds 0.05) p.px.x \
+     (fn [a i] (+ a (seconds 0.1))) :max 3)))))",
+    "(defrecord E (d Duration) (x Float)) (let [a (E :d (seconds 0.05) :x 1.0)] (generate (vox 3 1 1) \
+     (fn [p] (let [e (iterate a 2 (fn [e i] (if (= i p.px.x) (with e :d (seconds 0.1)) e)))] \
+     (if (= e.d a.d) e.x p.uvw.x)))))",
+    // Twice the same one of eight gives one of eight.
+    "(let [d (seconds 0.1)] (generate (vox 3 1 1) (fn [p] (seconds (iterate \
+     (if (= p.px.x 1) (seconds 0.25) d) p.px.x (fn [a i] (+ a a)) :max 3)))))",
+    // The raster of the tick before, and a field of one, that a round reads: the loop is written more than
+    // once, and each time it is the same one.
+    "(let [t (+ (prev t 0) 1) r (generate (vox 3 1 1) (fn [p] 100.0)) \
+     s (generate (vox 3 1 1) (fn [p] (float t)))] (generate (vox 3 1 1) (fn [p] \
+     (texel (iterate r 40 (fn [a i] (if (< i p.px.x) (prev s r) a))) p.px))))",
+    "(defrecord E (v (Volume Vec2)) (x Float)) (let [t (+ (prev t 0) 1) \
+     r (generate (vox 3 1 1) (fn [p] 100.0)) \
+     e (E :v (generate (vox 3 1 1) (fn [p] (vec2 (float t) p.uvw.x))) :x 1.0)] \
+     (generate (vox 3 1 1) (fn [p] (texel (iterate r 1 (fn [a i] (prev e.v.y r))) p.px))))",
+    "(let [r (generate (vox 3 1 1) (fn [p] (vec2 1.0 p.uvw.x))) s (generate (vox 3 1 1) (fn [p] \
+     (vec2 3.0 7.0)))] (generate (vox 3 1 1) (fn [p] \
+     (texel (iterate r.x 1 (fn [a i] (let [q s] q.y))) p.px))))",
+    // What the rounds compute is not finite, and only one raster or one time is there to choose.
+    "(let [r (generate (vox 3 1 1) (fn [p] p.uvw.x))] (generate (vox 3 1 1) (fn [p] (texel (iterate r 2 \
+     (fn [a i] (if (< (/ 1.0 (- p.uvw.x p.uvw.x)) 1.0) r a))) p.px))))",
+    "(generate (vox 3 1 1) (fn [p] (seconds (iterate (seconds 0.1) 2 \
+     (fn [a i] (if (< (/ 1.0 (- p.uvw.x p.uvw.x)) 1.0) a a))))))",
+    "(defrecord E (r (Volume Float)) (x Float)) (let [r (generate (vox 3 1 1) (fn [p] p.uvw.x)) \
+     e (E :r r :x 1.0)] (generate (vox 3 1 1) (fn [p] (let [q (iterate e 2 \
+     (fn [a i] (with a :x (/ 1.0 (- p.uvw.x p.uvw.x)))))] (texel q.r p.px)))))",
+    // An operator that takes a whole raster, and a component of one behind a field of a record.
+    "(defop first-of [(r (Volume Float)) (q IVec3)] -> Float (texel r q)) \
+     (let [r (generate (vox 3 1 1) (fn [p] p.uvw.x))] (generate (vox 3 1 1) (fn [p] \
+     (* 2.0 (first-of r p.px)))))",
+    "(defrecord E (v (Volume Vec2)) (x Float)) (let [r (generate (vox 3 1 1) (fn [p] \
+     (vec2 1.0 p.uvw.x))) s (generate (vox 3 1 1) (fn [p] (vec2 1.0 7.0))) e (E :v r :x 1.0) \
+     f (E :v s :x 2.0)] (generate (vox 3 1 1) (fn [p] (let [q (if (= p.px.x 1) e f)] \
+     (+ q.x (texel q.v.y p.px))))))",
+    // Lists from outside whose elements hold what no kernel computes with, or lists and rasters.
+    "(defrecord E (s String) (d Duration) (x Float)) (let [t (+ (prev t 0) 1) \
+     xs (if (= (mod t 2) 0) [(E :s \"a\" :d (seconds 0.1) :x (float t))] (list E))] (generate (vox 3 1 1) \
+     (fn [p] (sum (for-each [e (bounded xs 2)] (* e.x p.uvw.x))))))",
+    "(let [t (+ (prev t 0) 1) xs (if (= (mod t 2) 0) [[1 2] [3] [t 5 6]] [[7]])] \
+     (generate (vox 3 1 1) (fn [p] (sum (for-each [x (bounded xs 3)] \
+     (* (count (bounded x 3)) (+ p.px.x (sum (bounded x 3)))))))))",
+    "(let [t (+ (prev t 0) 1) r (generate (vox 3 1 1) (fn [p] p.uvw.x)) \
+     s (generate (vox 2 1 1) (fn [p] (float t))) xs (if (= (mod t 2) 0) [r s r] [s])] \
+     (generate (vox 3 1 1) (fn [p] (fold 0.0 (bounded xs 3) (fn [a x] (+ (* 0.5 a) (texel x p.px)))))))",
+    // What is added up is a vector.
+    "(let [xs [(vec2 0.5 2.0) (vec2 -1.0 0.25) (vec2 3.0 0.1)]] (generate (vox 3 1 1) (fn [p] \
+     (let [v (sum (for-each [x xs] (* x p.uvw.x))) w (mean (bounded xs 2) :else (vec2 1.0 1.0))] \
+     (- (* v.x w.y) (* v.y w.x))))))",
+    "(let [xs [(ivec2 5 2) (ivec2 -1 3)]] (generate (vox 3 1 1) (fn [p] \
+     (let [v (sum (for-each [x xs] (* x (ivec2 p.px.x 2))))] (- (* 3 v.x) v.y)))))",
+    // A list goes beside one with gaps from its own beginning, each round at the next one of it.
+    "(let [xs [1 2 3 4]] (generate (vox 5 1 1) (fn [p] (sum (for-each \
+     [x (bounded (filter xs (fn [x] (< p.px.x x))) 4) y xs :index i] (+ (* 10 x) (* i y)))))))",
+    "(let [xs [1 2 3 4] ys [0.5 0.25]] (generate (vox 5 1 1) (fn [p] (sum (bounded (for-each \
+     [y ys x (bounded (filter xs (fn [x] (< p.px.x (* x x)))) 4)] (- (* y (float x)) p.uvw.x)) 4)))))",
+    "(let [xs [1 2 3 4] ys [5 7]] (generate (vox 5 1 1) (fn [p] (sum (for-each \
+     [x (bounded (filter xs (fn [x] (< p.px.x x))) 4) y ys :wrap true] (- (* x y) p.px.x))))))",
+    // Whoever goes beside it computes all its elements, and one of them is not finite.
+    "(let [xs [1.0 2.0 3.0]] (generate (vox 3 1 1) (fn [p] (sum (for-each \
+     [x (bounded (filter xs (fn [x] (< x 1.5))) 3) y (for-each [x xs] (/ 1.0 (- x p.uvw.x)))] (* x y))))))",
+    "(let [xs [1.0 2.0 3.0]] (generate (vox 3 1 1) (fn [p] (sum (for-each \
+     [x (bounded (filter xs (fn [x] (< x 1.5))) 3) y (for-each [x xs] (/ 1.0 (- x 3.0)))] (* x y))))))",
+    // Two of them, of which each begins again at its own end.
+    "(let [xs [1 2 3 4] ys [5 7] zs [100 200 300]] (generate (vox 3 1 1) (fn [p] (sum (for-each \
+     [x (bounded (filter xs (fn [x] (< p.px.x x))) 4) y ys z zs :wrap true] (+ (* x y) z))))))",
     // Rasters in cells, in lists and as the value so far outside a delegate; a `readback` (GPU-51).
     "(let [start (generate (vox 3 2 1) (fn [p] p.px.y)) img (generate (vox 3 2 1) (fn [p] \
      (+ (* 3 (texel (prev img start) p.px)) p.px.x)))] img)",
@@ -497,11 +599,12 @@ const LIFTED_DEFOPS: &str =
 
 /// Types for texels that are no numbers (RASTER-08), and operators over them.
 const OTHER_DEFOPS: &str = "(defenum K (Ka) (Kb) (Kc)) (defrecord P (pos Vec2) (n Int))
-(defrecord Q (p P) (on Bool) (k K))
+(defrecord Q (p P) (on Bool) (k K)) (defrecord S (c Color) (n Int) (v Vec2))
 (defop shift [(v Vec2) (x Float)] -> Vec2 (vec2 (+ v.x x) (* v.y x)))
 (defop len [(v Vec2)] -> Float (+ (* v.x v.x) (* v.y v.y)))
 (defop kind [(e K)] -> Float (match e ((Ka) 0.5) ((Kb) 1.5) ((Kc) -2.0)))
 (defop moved [(p P) (d Float)] -> P (with p :pos (vec2 (+ p.pos.x d) p.pos.y)))
+(defop only [(c Color) (x Float)] -> Color c)
 ";
 
 /// Rasters of numbers and of those types, as in [`RASTERS`].
@@ -519,6 +622,12 @@ const OTHERS: &[(&str, &str)] = &[
     (
         "e",
         "(if (< p.px.x 1) (Ka) (if (< p.px.x count) (Kb) (Kc)))",
+    ),
+    ("c", "(rgba p.uvw.x h 0.7 p.uvw.y)"),
+    ("g", "(rgb 40000.0 p.uvw.x h)"),
+    (
+        "s",
+        "(S :c (rgba p.uvw.x 0.3 h 0.9) :n p.px.y :v (vec2 0.1 p.uvw.x))",
     ),
 ];
 
@@ -566,6 +675,30 @@ const LIFTED_OTHERS: &[&str] = &[
     "(sum v)",
     "(sum r.pos)",
     "(sum r.n)",
+    // Colours, which a raster holds with fewer digits than a body (RASTER-50).
+    "(* c 0.3)",
+    "c.g",
+    "(rgb f h f)",
+    "(lerp c (fill (size-of f) (rgb h 0.1 1.0)) f)",
+    "(select m c (rgb 0.1 h 0.3))",
+    "(sum c)",
+    "(* (sum c) 0.3)",
+    "(random2 i)",
+    "(random3 v c)",
+    "(hash c v)",
+    "(dot v w)",
+    "(+ c (* 0.1 s.c) (* 0.3 s.c))",
+    "(* 0.1 (* 0.1 (* 0.1 c)))",
+    "s.c.b",
+    "(* 3.0 s.c.r)",
+    "(select m s (S :c (rgb 0.1 h 0.2) :n count :v (vec2 0.1 h)))",
+    "(lerp c s.c f)",
+    "(let [z (prev z c)] (+ (* z 0.3) c))",
+    // Beyond what it holds of one.
+    "(+ g g)",
+    "(sum g)",
+    "(size-of (+ g g))",
+    "(* (- 1.7 h) g)",
     // One value for all texels (RASTER-89).
     "(fill (size-of f) h)",
     "(+ f (fill (size-of f) 0.5))",
@@ -594,6 +727,27 @@ const READING_OTHERS: &[&str] = &[
     "(fold (texel q p.px) (range 3) (fn [a k] (with a :on (not a.on) :p (texel r p.px))))",
     "(if (< p.px.x 1) (texel e p.px) (Ka))",
     "(+ (texel v p.px) (sum w))",
+    "(* (texel c p.px) 0.3)",
+    "(let [x (texel c p.px) y (sum c)] (- (+ x.r y.g) x.a))",
+    "(+ (sample c p.uvw :filter :nearest) (sum c))",
+    // What a `sample` mixes of colours has the digits of a raster, and what the body makes of it more.
+    "(sample c (* p.uvw 1.5))",
+    "(* 0.1 (sample c (vec3 -0.2 p.uvw.y 0.4) :edge :zero))",
+    "(let [x (sample c (* p.uvw 0.7) :edge :wrap)] (- (* x.r x.g) (/ x.b 3.0)))",
+    "(let [x (sample s.c (* p.uvw 0.7)) y (texel s p.px)] (* x.r y.c.g y.v.x))",
+    "(with (texel s p.px) :c (sample c (* p.uvw 0.7) :edge :mirror))",
+    "(sample (if (< p.px.x 1) c s.c) (vec3 p.uvw.x 0.4 p.uvw.y))",
+    "(fold (texel c p.px) (range 3) (fn [a k] (+ (* 0.6 a) (sample s.c (* p.uvw (+ 0.3 (float k)))))))",
+    "(if (< p.uvw.x h) (sample c (vec3 0.4)) (* 0.3 (texel s.c p.px)))",
+    // An argument that nobody reads and that is no finite number.
+    "(only (texel c p.px) (/ h (- p.uvw.x p.uvw.x)))",
+    "(only (texel c p.px) (/ h (+ p.uvw.x 0.1)))",
+    // Beyond that in the body alone, and in a raster only where a texel has it.
+    "(let [x (* 3.0 (texel g p.px))] (/ x.r 7.0))",
+    "(* (- 1.7 h) (sample g p.uvw))",
+    "(if (< p.uvw.x 2.0) (texel c p.px) (* 3.0 (texel g p.px)))",
+    "(let [x (sum g)] (if (< p.px.x 9) h x.r))",
+    "(let [x (sum g)] x.g)",
 ];
 
 /// Sizes that begin, fill and leave a row of 4096 texels.
@@ -656,6 +810,17 @@ pub fn others() -> impl Iterator<Item = String> {
         format!("{DEFOPS}{OTHER_DEFOPS}(let [{OUTSIDE}{rasters}] {expression})")
     })
 }
+
+/// Colours whose channels go from tick to tick over numbers half as large, from beyond binary16 down to those
+/// that it takes for 0: in the middle of two numbers of it and next to that, on either side.
+pub const ROUNDED: &str = "(let [t (+ (prev t 0) 1) h (/ (prev h 262144.0) 2.0)]
+  (generate (vox 1024 6 1) (fn [p]
+    (let [x (* h (+ 1.0 (/ (float (+ (* 8192 p.px.x) (* 4096 (mod p.px.y 2)) (- (/ p.px.y 2) 1))) 8388608.0)))
+          y (min x 65519.99609375)]
+      (rgba y (- y) (if (< p.uvw.x 0.5) y 1.0) 1.0)))))";
+
+/// In how many ticks it goes there.
+pub const TICKS_OF_ROUNDED: usize = 46;
 
 /// Bindings of those of these rasters that the expression names, each in this size.
 fn named(rasters: &[(&str, &str)], size: &str, expression: &str) -> String {

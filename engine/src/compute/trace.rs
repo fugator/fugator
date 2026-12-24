@@ -9,6 +9,7 @@ use super::raster::{field_of_a_place, place};
 use super::reading::read_of;
 use crate::Texels;
 use crate::column::{Column, Data, Extent, TexelPlace};
+use crate::half::half;
 use crate::identity::Hash;
 use crate::kernel::{Given, Kernel, Loop, Outside, Read, Scalar, Slice, Step};
 use crate::reading;
@@ -24,6 +25,8 @@ pub struct Traced {
     /// For each of them whether a `Float` that it needs is a subnormal number.
     pub subnormal: Vec<bool>,
 }
+
+const ON_THE_CPU: &str = "whoever computes on the CPU gives texels that lie there";
 
 /// Which lanes have met a number of these kinds.
 #[derive(Clone)]
@@ -186,6 +189,7 @@ impl Trace<'_> {
                 Slice::Int(of) => Data::Int(of[texels.clone()].to_vec()),
                 Slice::Float(of) => Data::Float(of[texels.clone()].to_vec()),
                 Slice::Bool(of) => Data::Bool(of[texels.clone()].to_vec()),
+                Slice::There(_) => unreachable!("{ON_THE_CPU}"),
             },
             Step::Side(k, direction) => {
                 all(Scalar::Float(outside.rasters[*k].sides[*direction] as f32))
@@ -198,6 +202,7 @@ impl Trace<'_> {
                     Slice::Int(of) => Data::Int(read_of(of, &texel)),
                     Slice::Float(of) => Data::Float(read_of(of, &texel)),
                     Slice::Bool(of) => Data::Bool(read_of(of, &texel)),
+                    Slice::There(_) => unreachable!("{ON_THE_CPU}"),
                 }
             }
             Step::Place(field, k) => field_of_a_place(places, *field, *k),
@@ -219,6 +224,16 @@ impl Trace<'_> {
                 Data::Bool(same_lanes(a, b, &on))
             }
             Step::HashFloat(of) => Data::Float(hashes(self.column(*of)).map(Hash::float).collect()),
+            Step::Half(of) => {
+                let Data::Float(of) = &self.column(*of).data else {
+                    unreachable!("a channel is a Float")
+                };
+                Data::Float(
+                    of.iter()
+                        .map(|&x| half(x).unwrap_or(f32::INFINITY))
+                        .collect(),
+                )
+            }
             Step::If(condition, then, otherwise) => {
                 let [then, otherwise] = [then, otherwise].map(|&k| Some(self.column(k)));
                 return Column::select(holds(self.column(*condition)), then, otherwise, &on);

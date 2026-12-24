@@ -14,7 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use super::cells::{CaseName, Element, ElementKey, Key};
+use super::cells::{CaseName, Element, ElementKey, Key, Quick};
 use super::collections::Loop;
 use super::instances::{Callee, Context, Lanes, Types};
 use super::kernel::NO_KERNEL;
@@ -85,6 +85,22 @@ pub(super) fn keys_of(values: &Data) -> Vec<ElementKey> {
         }
         _ => unreachable!("the checker gives a key"),
     }
+}
+
+/// Whether the keys rise in each lane, so that no two of them are the same.
+fn are_apart(around: &[usize], keys: &[ElementKey]) -> bool {
+    let number = |key: &ElementKey| match key {
+        ElementKey::Int(x) => Some(i64::from(*x)),
+        ElementKey::Place(place, _) => Some(*place as i64),
+        _ => None,
+    };
+    let mut before = None;
+    around.iter().zip(keys).all(|(&around, key)| {
+        let here = number(key).map(|key| (around, key));
+        let rises = here.is_some() && before < here;
+        before = here;
+        rises
+    })
 }
 
 impl<'t> Walk<'t, '_, '_> {
@@ -276,8 +292,8 @@ impl<'t> Walk<'t, '_, '_> {
         let given = std::mem::take(&mut each.given);
         let stateless = self.is_stateless(at);
         let lie_there = |pools: &Pools| pools.kinds.iter().any(|kind| kind.on_the_gpu);
-        let on_the_device =
-            self.turn.device.is_some() && each.pools.as_ref().is_some_and(lie_there);
+        let on_the_gpu = each.pools.as_ref().is_some_and(lie_there);
+        let on_the_device = self.turn.device.is_some() && on_the_gpu;
         if stateless {
             let elements = each.around.len();
             if on_the_device {
@@ -287,24 +303,36 @@ impl<'t> Walk<'t, '_, '_> {
                 let given = given.into_iter().map(|data| Column::new(data, all.clone()));
                 let callee = self.element_of_each(at, each.around.iter().copied(), true);
                 self.enter(at, callee, given.collect(), &all)?;
+                if on_the_gpu {
+                    self.calls_on_the_gpu(at);
+                }
             }
             each.lanes = Some((0..elements).collect());
             return self.with_the_device(at, each);
         }
+        let mut ranks: HashMap<(usize, &ElementKey), usize, Quick> = HashMap::default();
         // Only a key that the program gives can be there twice.
-        let is_given = self.each(id).key.is_some();
-        let mut ranks: HashMap<(usize, ElementKey), usize> = HashMap::new();
-        let elements = each.around.iter().zip(keys).map(|(&around, key)| {
-            let rank = if is_given {
-                let next = ranks.entry((around, key.clone())).or_default();
-                *next += 1;
-                *next - 1
-            } else {
-                0
-            };
-            Element { around, key, rank }
-        });
-        let elements: Vec<Element> = elements.collect();
+        let apart = self.each(id).key.is_none() || are_apart(&each.around, &keys);
+        let elements: Vec<Element> = each
+            .around
+            .iter()
+            .zip(&keys)
+            .map(|(&around, key)| {
+                let rank = match apart {
+                    true => 0,
+                    false => {
+                        let next = ranks.entry((around, key)).or_default();
+                        *next += 1;
+                        *next - 1
+                    }
+                };
+                Element {
+                    around,
+                    key: key.clone(),
+                    rank,
+                }
+            })
+            .collect();
         let inner = self.cells.instance(at);
         if self.cells.are_untold(inner) {
             return Err(NO_KERNEL);
@@ -332,6 +360,9 @@ impl<'t> Walk<'t, '_, '_> {
                 .collect();
             let callee = self.element_of_each(at, around.into_iter(), false);
             self.enter(at, callee, given.collect(), &on)?;
+            if on_the_gpu {
+                self.calls_on_the_gpu(at);
+            }
             // The body is a context, which a new element enters (EACH-14).
             let body = (inner, self.each(id).body[0]);
             add(self.entering.entry(body).or_default(), &new);
@@ -384,7 +415,11 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// What the body gives for each element, in their order (EACH-02, EACH-05): a list, or over a
     /// pool one with the same places filled, and over events events (EACH-03).
-    pub(super) fn compute_each(&mut self, at: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_each(
+        &mut self,
+        at: Key,
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
         let (_, id) = at;
         let Some(Loop::Each(each)) = self.loops.remove(&at) else {
             unreachable!("it has begun")
@@ -398,10 +433,17 @@ impl<'t> Walk<'t, '_, '_> {
                 body.data.pick(&lanes)
             }
         };
+        if each.over_events {
+            of.bring_in(&vec![true; of.len()])?;
+        }
         let units = self.typed.units.contains(&id);
         // Without state nothing asks for this instance again.
         if self.is_stateless(at) {
             self.leave(at);
+        }
+        if each.over_events {
+            // Each event has a copy of its text.
+            self.more_elements(of.text())?;
         }
         let values = Lists::of_lengths(each.lengths, of);
         let data = match each.pools {
@@ -418,6 +460,6 @@ impl<'t> Walk<'t, '_, '_> {
             None => Data::List(values),
             Some(pools) => Data::Pool(Pools { values, ..pools }),
         };
-        Column::new(data, active)
+        Ok(Column::new(data, active))
     }
 }

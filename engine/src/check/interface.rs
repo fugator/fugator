@@ -3,7 +3,7 @@
 
 use super::types::{ANY, FLOAT, ID, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
-use super::{Checker, MISFIT};
+use super::{Checker, MISFIT, Met};
 use crate::part::{FAULT, INTERFACES, LIBRARY};
 use crate::scope::{Common, Declared, Dimensions, Parts, Role};
 use std::rc::Rc;
@@ -40,16 +40,48 @@ impl Checker<'_, '_> {
     /// the `:where` of its definition names it; where it does not, the finding is there (IFACE-15, IFACE-16),
     /// and nothing more is wrong here.
     pub(super) fn has(&mut self, interface: Common, of: Type, node: usize) -> bool {
+        let is_known = interface == Common::Eq && self.is_an_enum(of);
+        if !is_known && self.is_named_like_a_variable(of, node) {
+            return true;
+        }
         let has_it = self.has_inside(interface, of);
+        if !has_it && !is_known && self.is_a_list_of_such(of) {
+            self.unstated.get_or_insert(FAULT);
+        }
         if has_it {
             if interface != Common::Lerp {
-                self.interfaces_met.push((node, of));
+                self.interfaces_met.push(Met {
+                    node,
+                    of,
+                    is_unsure: false,
+                });
             }
             if !self.is_computed(interface, of) {
                 self.leave_open(INTERFACES);
             }
         }
         has_it
+    }
+
+    /// Whether it is a type that the program defines with a small letter first (`E-NAME-04`). To the model that is a
+    /// type variable (TYPE-08), which has each interface: no rule says whether more is wrong. In a `defop` it
+    /// finds that the `:where` lacks it, against IFACE-03.
+    fn is_named_like_a_variable(&mut self, of: Type, node: usize) -> bool {
+        let is_one = matches!(self.types.name(of), Some(Name::Defined(of))
+            if self.scoped.types[of].begins_small());
+        if is_one && self.scoped.defop_around(node).is_some() {
+            self.unstated.get_or_insert(FAULT);
+        }
+        is_one
+    }
+
+    /// Whether it is a list, also one of lists, whose elements have such a type.
+    fn is_a_list_of_such(&self, mut of: Type) -> bool {
+        while self.types.name(of) == Some(Name::List) {
+            of = self.types.args(of)[0];
+        }
+        matches!(self.types.name(of), Some(Name::Defined(of))
+            if self.scoped.types[of].begins_small())
     }
 
     fn has_inside(&mut self, interface: Common, of: Type) -> bool {
@@ -123,6 +155,9 @@ impl Checker<'_, '_> {
     /// rasters the instance for their texels is enough (FADE-52), and in a GPU body a value there is one of
     /// that type (GPU-79).
     pub(super) fn needs(&mut self, interface: usize, of: Type, node: usize) {
+        if self.is_named_like_a_variable(of, node) {
+            return;
+        }
         let variable = match self.types.name(of) {
             Some(Name::Rigid(variable)) => Some(variable),
             _ => None,
@@ -168,7 +203,17 @@ impl Checker<'_, '_> {
     fn has_an_instance(&mut self, interface: usize, of: Type, node: usize) -> bool {
         let interface = &self.scoped.interfaces[interface];
         if let Some(common) = interface.common {
-            return self.has(common, of, node);
+            let before = self.interfaces_met.len();
+            let has_it = self.has(common, of, node);
+            let name = common.name();
+            let written = self.types.written(of);
+            let written = written.map_or(name.to_string(), |of| self.scoped.written(&of));
+            let is_unsure = self.scoped.is_maybe_given(name, &written);
+            for met in &mut self.interfaces_met[before..] {
+                met.is_unsure = is_unsure;
+            }
+            // An `=` finds that an enum lacks it all the same.
+            return has_it || is_unsure;
         }
         let is_there = |of: &Declared| interface.instances.contains_key(of);
         let of = match self.types.is_any(of) {

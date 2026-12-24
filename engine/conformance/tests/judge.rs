@@ -502,15 +502,23 @@ fn program(args: &[&str]) -> Ran {
 
 /// Runs the comparison on these lines with this list of reasons; `name` keeps the files of a test apart.
 fn compared(name: &str, lines: &str, stops: &str, more: &[&str]) -> Ran {
+    compared_with(name, lines, stops, "", more)
+}
+
+/// The same, with this list of reasons to stop with a device.
+fn compared_with(name: &str, lines: &str, stops: &str, device: &str, more: &[&str]) -> Ran {
     let verdicts = file(&format!("{name}.jsonl"), lines);
     let stops = file(&format!("{name}.stops"), stops);
     let crashes = file(&format!("{name}.crashes"), "");
+    let device = file(&format!("{name}.device"), device);
     let mut args = vec![
         verdicts.to_str().unwrap(),
         "--stops",
         stops.to_str().unwrap(),
         "--crashes",
         crashes.to_str().unwrap(),
+        "--device",
+        device.to_str().unwrap(),
     ];
     args.extend(more);
     program(&args)
@@ -623,6 +631,51 @@ fn the_same_values_pass_and_every_other_fails() {
     let ran = compared("right", &same, "", &[]);
     ran.passed();
     ran.says(&format!("the engine: says what the model says {count}, stops 0, gives nothing else where the model is not determined 0"));
+}
+
+#[test]
+fn the_report_counts_the_programs_that_a_device_computes() {
+    let mut lines = String::new();
+    for text in [
+        "(generate (vox 2 1 1) (fn [p] p.uvw.x))",
+        "(for-each [x (pool Float :capacity 2 :init (fn [i] 1.0))] (* x 0.5))",
+        "7",
+    ] {
+        let (found, given) = given(text);
+        let texts: Vec<String> = given.iter().map(shown).collect();
+        lines += &line(text, &values(&found, &texts, None)).repeat(2);
+    }
+    let ran = compared("device", &lines, "", &[]);
+    ran.passed();
+    ran.says("with a device: 4 programs with a kernel say the same");
+}
+
+/// The program holds a number that is not finite in a branch that no texel takes. A device needs it
+/// before (`../../README.md`), so the engine stops only there, though it says what the model says.
+#[test]
+fn a_stop_that_only_a_device_has_needs_its_line_in_the_list() {
+    let text = "(let [a (/ 1.0 0.0)] (generate (vox 2 1 1) (fn [p] (if (< p.px.x 100) 1.0 a))))";
+    let (found, given) = given(text);
+    let texts: Vec<String> = given.iter().map(shown).collect();
+    let same = line(text, &values(&found, &texts, None));
+
+    let ran = compared("unlisted-device", &same, "", &[]);
+    ran.failed();
+    ran.says("the engine: says what the model says 1, stops 0, gives nothing else where the model is not determined 0");
+    ran.says("deviations: 1");
+
+    let ran = compared_with("listed-device", &same, "", "non-finite #7\n", &[]);
+    ran.passed();
+    ran.says("stops for non-finite #7: 1");
+
+    // It is the engine beside itself, so what the model says to the program does not matter.
+    let open = line(text, "[\"open\", \"box\", []]");
+    let crash = line(text, "[\"crash\", \"KeyError in f: x\"]").replacen("small", "kept", 1);
+    for (name, line) in [("open-device", open), ("crash-device", crash)] {
+        let ran = compared(name, &line, "", &[]);
+        ran.failed();
+        assert!(ran.said.contains("with a device the engine says"), "{name}");
+    }
 }
 
 #[test]
