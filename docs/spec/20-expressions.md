@@ -240,7 +240,8 @@ def resolve(atom, scope, owner, in_prev=False):
     return Use(name, atom.line, None, 'ready', in_prev, owner, atom.path)
 
 
-def gather(trees):
+def scanned(trees):
+    """The names of the program and their uses, before the chapters look at the whole (AFTER)."""
     facts = Facts(top=list(trees), modules=getattr(trees, 'modules', None))
     around = ()
     for top in AROUND:
@@ -253,6 +254,11 @@ def gather(trees):
             facts.bindings.append(b)
             facts.notes.setdefault('like-holes', set()).add(b.name)
             facts.notes.setdefault('apart', {})[b.place] = ()
+    return facts
+
+
+def gather(trees):
+    facts = scanned(trees)
     for after in AFTER:
         after(facts)
     return facts
@@ -613,7 +619,7 @@ Ein Feldpfad findet sein Feld im Typ des Werts ([[REC-04]]); ein `Int` hat keine
 ```
 
 > [!missing] signatures
-> Den Typ dessen, was ein Leser von `main`, von `show`, von einem Control, einem Trigger oder einem Gerät liest, und dessen, was das Drehbuch schickt, kennt der Prüfer der Typen noch nicht ([[54-types]], [[61-ports]], [[72-sources]]); dort ist ein Wert für ihn von jedem Typ. Wo ein solcher Wert nicht den Typ hat, den sein Port nennt, wo dieser Typ einen Befund oder den Typ einer Zahl ohne Punkt ändert, wo ein Port einen Funktionstyp nennt, wo ein Leser oder ein `send` nicht so geschrieben ist, wie [[61-ports]] und [[62-effects]] es lesen, oder wo Events an eine Stelle kommen, an der eine Liste erwartet wird oder für die das Kapitel keinen Typ nennt, ist das Programm deshalb nicht bestimmt statt falsch.
+> Den Typ dessen, was ein Leser von `main`, von einem Trigger oder von einem Gerät der Art `Pen` liest, und dessen, was das Drehbuch schickt, kennt der Prüfer der Typen noch nicht ([[54-types]], [[61-ports]], [[72-sources]]), ebenso den eines Controls ohne `:default` ([[NR-134]]); dort ist ein Wert für ihn von jedem Typ. Wo ein solcher Wert nicht den Typ hat, den sein Port nennt, wo dieser Typ einen Befund oder den Typ einer Zahl ohne Punkt ändert, wo ein Port einen Funktionstyp nennt, wo ein Leser oder ein `send` nicht so geschrieben ist, wie [[61-ports]] und [[62-effects]] es lesen, oder wo Events an eine Stelle kommen, an der eine Liste erwartet wird oder für die das Kapitel keinen Typ nennt, ist das Programm deshalb nicht bestimmt statt falsch.
 
 > [!missing] values
 > Ein Feldpfad, vor dessen erstem Punkt kein Name steht ([[LET-07]]), kommt mit dem Kapitel seiner Form, ebenso eine Klammer ohne Namen am Kopf; was in einer solchen Klammer steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]). Ein Vektor ist eine Liste ([[COLL-05]]), geschweifte Klammern sind eine Map ([[DATA-09]]).

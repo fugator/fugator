@@ -223,7 +223,6 @@ class Typing:
     literals: list = field(default_factory=list)            # (node, Var) for each number literal without a point
     later: list = field(default_factory=list)               # (ready, check): a check that waits until ready() says its type is known
     at_end: list = field(default_factory=list)              # checks that run once the uses of all names have met, before a literal nothing fixes is an Int (settle)
-    asked: set = field(default_factory=set)                # numbers of which an open question asks whether they are a Float: no own sign is chosen by them (chapter 84)
     found: dict = field(default_factory=dict)               # (code, line) -> Finding, one per line and code
     trail: list = field(default_factory=Trail)
     exempt: list = field(default_factory=list)              # paths of fn that nobody uses: what they leave open is no error (N1)
@@ -833,12 +832,19 @@ def typing(facts):
                 del facts.undetermined[left:]
                 facts.notes = notes_copy(notes)
                 t = one_round(facts, t.next)
+        facts.notes['untyped'] = notes
     return facts.notes['typing']
 
 
 def notes_copy(notes):
     """The notes as they are before a round, which adds to them and changes them."""
     return {key: entries.copy() if isinstance(entries, (list, dict, set)) else entries for key, entries in notes.items()}
+
+
+def typed_again(first, more):
+    """The types of the same program in a further typing, which these notes tell what it reads otherwise."""
+    facts = first.facts
+    return typing(replace(facts, notes=notes_copy(facts.notes['untyped']) | more, undetermined=[]))
 
 
 def one_round(facts, starts):
@@ -1392,16 +1398,9 @@ def type_prev(node, t):
     still open, the cell has the type an earlier round found, or none yet (typing)."""
     target, start = node.items[1:]
     own = type_of(start, t)
-    for b in list(t.own):                                 # the names bound in the start meet their uses there
-        if lies_in(b.place, start.path):
-            meet(b, t)
-    waiting(t)
+    meet_in(start.path, t)
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
-        numbers_are_int([v for n, v in t.literals if lies_in(n.path, start.path)], t)     # as settle does (PREV-08)
-        for v in open_vars(own):
-            if not (has_function(own) or v.texel):        # whether it is a raster, settle says
-                t.report('E-TYP-01', left_open(v, t), f'der Startwert {text_of(start)} hat keinen ganzen Typ')
-                unify(v, ANY, t.trail)
+        fixed_alone(own, start.path, f'der Startwert {text_of(start)}', t)
     cell = seen(own, t) if closed(own, t) else t.starts.get(node.path) or t.var(node.line)
     if has_function(cell):
         t.report('E-FUNKTION-02', t.origin(start).line, f'{text_of(start)} gibt eine Funktion')
@@ -1416,6 +1415,24 @@ def type_prev(node, t):
     else:
         fits_cell(cell, written, target, t)
     return cell
+
+
+def meet_in(place, t):
+    """The names bound in the expression at this place meet their uses there."""
+    for b in list(t.own):
+        if lies_in(b.place, place):
+            meet(b, t)
+    waiting(t)
+
+
+def fixed_alone(typ, place, what, t):
+    """What stands at this place alone gives this type, of the cell of a prev or of a Control (SRC-25): nothing outside
+    fixes what is open in it, and a number without a point is an Int, as settle says it too (PREV-08)."""
+    numbers_are_int([v for n, v in t.literals if lies_in(n.path, place)], t)
+    for v in open_vars(typ):
+        if not (has_function(typ) or v.texel):            # whether it is a raster, settle says
+            t.report('E-TYP-01', left_open(v, t), f'{what} hat keinen ganzen Typ')
+            unify(v, ANY, t.trail)
 
 
 READS_EVENTS = []         # functions(typing) -> does the program read events: then a prev may stand over some (chapter 61)
