@@ -342,11 +342,12 @@ chapters of `docs/spec/`, or the number of an open question:
 | `NR-121`, `NR-125` | `83-state-operators` |
 
 What `upper`, `lower`, `trim` and the names over grapheme clusters do hangs on the version of Unicode
-(TEXT-31). The model asks its Python and stops for `unicode` where two versions could differ, or where it does
-not have the rules: at a character that Unicode 14.0 does not know, for `upper` at eight letters that got a capital
-later, and for a cluster at Hangul in parts, at scripts such as those of India and at a joiner between two characters
-beyond ASCII that are not both pictures it knows. The engine has the newest Unicode, from the standard library of its Rust and
-from its own tables, and stops at the same places (ADR-0054 sentence 4).
+(TEXT-31), and with `trim` what `parse-int` and `parse-float` pass over beside a number. The model asks its
+Python and stops for `unicode` where two versions could differ, or where it does not have the rules: at a
+character that Unicode 14.0 does not know, for `upper` at eight letters that got a capital later, and for a
+cluster at Hangul in parts, at scripts such as those of India and at a joiner between two characters beyond
+ASCII that are not both pictures it knows. The engine has the newest Unicode, from the standard library of its
+Rust and from its own tables, and stops at the same places (ADR-0054 sentence 4).
 
 Two reasons have a name of their own here: `sizes that differ in a tick` where two rasters meet and only the
 tick says that their sizes differ (RASTER-24, box `failure` of `50-fn`), and `a program of several versions is

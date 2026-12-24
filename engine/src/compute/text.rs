@@ -25,11 +25,11 @@ impl Walk<'_, '_, '_> {
         nodes: &[usize],
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
-        // What it makes is no more than a few times as long as what it reads.
+        // A text that it makes is no more than a few times as long as what it reads.
         let read = self.length_of_texts(instance, nodes, &active);
         match of {
             Text::Graphemes => self.more_steps(read.saturating_mul(CLUSTERED))?,
-            Text::StartsWith => self.more_steps(read)?,
+            Text::StartsWith | Text::ParseInt | Text::ParseFloat => self.more_steps(read)?,
             _ => self.more_elements(read)?,
         }
         let args = nodes.iter().map(|&k| &self.computed((instance, k)).data);
