@@ -15,6 +15,7 @@ use super::lifted::Texel;
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Raster};
+use crate::half::in_format;
 use crate::library::Vector;
 use crate::reading::{Edge, Filter, Reading, between, mixed, texel, under};
 use crate::scope::{Declared, Defined, Dimensions, Parts};
@@ -135,7 +136,8 @@ impl Walk<'_, '_, '_> {
             at[lane] = texel(index, raster.size.sides(), how.edge);
         }
         if how.filter != Filter::Linear {
-            return Ok(Column::new(Data::texels_at(&texels, &at), active));
+            let data = in_format(Data::texels_at(&texels, &at), &active).ok_or(NON_FINITE)?;
+            return Ok(Column::new(data, active));
         }
         let is_finite = Cell::new(true);
         let mixed = |lane: usize, texels: &[f32]| {
@@ -150,6 +152,7 @@ impl Walk<'_, '_, '_> {
         if !is_finite.get() {
             return Err(NON_FINITE);
         }
+        let data = in_format(data, &active).ok_or(NON_FINITE)?;
         Ok(Column::new(data, active))
     }
 
@@ -195,6 +198,7 @@ impl Walk<'_, '_, '_> {
             Some(&vector) => aggregate_of_vectors(of, (&all, texels), &[true], vector)?,
             None => aggregate(of, (&all, texels), &[true], self.typed.floats[id]),
         };
+        let given = in_format(given, &[true]).ok_or(NON_FINITE)?;
         self.aggregates.borrow_mut().keep(of, raster, given.clone());
         Ok(given)
     }

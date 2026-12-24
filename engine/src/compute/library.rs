@@ -49,6 +49,13 @@ pub(super) fn apply(head: Head, args: &[&Column]) -> Data {
             _ => unreachable!("the checker gives float an Int"),
         },
         Head::Mix | Head::Lerp => mixed(args),
+        Head::Dot
+        | Head::Cross
+        | Head::Length
+        | Head::Distance
+        | Head::Normalize
+        | Head::Rgb
+        | Head::Rgba => unreachable!("they go over all the components (`compute/components.rs`)"),
     }
 }
 
