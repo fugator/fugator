@@ -31,6 +31,19 @@ Ohne `:resize` ist es dasselbe:
 
 Wie die Zelle mit `:nearest` und mit `:reset` umrechnet, sagen [[RASTER-71]] und [[RASTER-72]]; im Modell hat ein Lauf eine Bezugsgröße, darum zeigt es [[RASTER-77]] mit einer Funktion. Was hinter `:resize` sonst stehen kann, sagt [[RASTER-73]].
 
+Schreibt das Programm in die Zelle nur sie selbst, hält sie ihren Startwert:
+
+```fuga clean value=2x1[0.5;0.5],2x1[0.5;0.5] ticks=2 size=2x1
+(let [r (prev r (fill (rel 1.0) 0.5) :resize :nearest)]
+  r)
+```
+
+Ein Name darin, den der Prüfer nicht kennt, hält an wie überall:
+
+```fuga finding=E-GROESSE-03@1 open=library
+(prev x 1.0 :resize :keep)
+```
+
 ## Modell
 
 Der Prüfer und das Modell lesen ein `prev` mit `:resize` als das `prev` ohne die Angabe, an derselben Stelle, und merken sich, wo `:resize` steht. Ein Wert hinter `:resize`, der kein Keyword ist, wird gelesen wie jeder Ausdruck.
@@ -53,25 +66,7 @@ def scanning_resize(original):
     return scan_prev
 
 
-def holds_raster(value):
-    """Does a raster lie in the value: the value itself, an item of a list or a field of a record?"""
-    if isinstance(value, Raster):
-        return True
-    if isinstance(value, Items):
-        return any(holds_raster(v) for v in value)
-    return any(holds_raster(v) for _, v in getattr(value, 'fields', ()))
-
-
-def evaluating_resize(original):
-    def eval_prev(node, env, run):
-        value = original(without_resize(node), env, run)
-        if without_resize(node) is not node and not holds_raster(value):
-            not_modelled('raster-signatures', f'prev in Zeile {node.line} mit :resize über {show_value(value)}: dass in der Zelle kein Raster liegt, sah der Prüfer nicht')
-        return value
-    return eval_prev
-
-
 SCANNERS['prev'] = scanning_resize(SCANNERS['prev'])
 TYPERS['prev'] = (lambda original: lambda node, t: original(without_resize(node), t))(TYPERS['prev'])
-FORMS['prev'] = evaluating_resize(FORMS['prev'])
+FORMS['prev'] = (lambda original: lambda node, env, run: original(without_resize(node), env, run))(FORMS['prev'])
 ```

@@ -31,6 +31,7 @@ tests/operators.rs  the same computations on the GPU and on the CPU, compared bi
 tests/rasters.rs    the same for whole programs with rasters
 tests/pools.rs      the same for bodies over the elements of a pool, with their state and with swaps
 tests/command.rs    the command fugator-gpu
+tests/lost.rs       a GPU that goes while a program runs
 tests/shared/       the GPUs that the tests ask
 ../deny.toml        the licences a crate may carry (ADR-0083)
 ```
@@ -51,8 +52,13 @@ The first tick compiles the shaders, so it can be late, and so can the first one
 changed while it plays: only a shader that was there before is not compiled again. Over MCP each program
 that is computed has a process of its own, which opens the GPU anew.
 
-A GPU that is lost while it computes, as after a crash of its driver, ends the program with a message of
-wgpu, and over MCP the call says that the engine broke down (#531).
+Where the GPU goes while it computes, the program ends at that tick with the reason `lost GPU`; the ticks
+before it are treated as at every other reason to stop. It goes after a crash or a restart of its driver,
+and wgpu also gives it up where memory runs out in the middle of a pass or the driver gives an error that
+wgpu does not know, as it can for a shader of the engine that it refuses. Which it was stands only on
+standard error, after `lost` and the name of the GPU, as far as wgpu says it, often with a message of wgpu
+itself before that. Nothing of a program lies only on the GPU, but whether the engine may open one again by
+itself no rule says yet (#534).
 
 ## From a delegate to a shader
 
@@ -62,12 +68,15 @@ WGSL. A texel is a lane. Values from outside and the texels of other rasters com
 with them how long a list from outside is and which case a value of an enum has. So the shader stays
 the same while they change, and each shader is compiled once: one for a delegate, and with a `prev` in
 it another one for the first tick. Compiling takes longer than a tick, so none should come up in the
-middle of a show.
+middle of a show; the `hash` of a keyword that comes in and does not stand in the program still makes one.
 
 A lane is an element where the body belongs to a `for-each` over a pool, and there a shader gives
 several values for each: the parts of what the body gives, and what its state becomes, with a `Bool`
 for each form that says whether the lane needed it (`../src/compute/pooled.rs`). Elements that come and
 go change only the number of lanes.
+
+Beside the lanes a shader says a few words for all of them together: whether a number that one needs
+left the finite ones, and of each reader of a port in a branch whether one needs that.
 
 A loop becomes a loop of WGSL, with a number of rounds that the program knows before (GPU-46), since
 no one can stop a GPU that computes. No shader holds a list: each round computes the element it comes
@@ -83,7 +92,8 @@ graphics card has: that mixes with fewer bits (RASTER-49 says binary32), and no 
 place is so far outside that no `Int` holds the index, WGSL leaves open what `i32(…)` gives, so the
 shader takes another index that the rule at the edge reads alike (`near` and `rest` in `src/wgsl.rs`).
 Of the names of the library it says itself what WGSL leaves open: the sign of a zero that `floor`,
-`ceil` or `round` gives, the root of a negative number, and a `Float` beyond the range of an `Int`.
+`ceil` or `round` gives, the root of a negative number, and a `Float` beyond the range of an `Int`. It
+turns the sign of a `Float` in its bits, since the compiler of Windows gives up at `round(-1.0)`.
 
 A raster with a side of more than 2^23 texels stops for `larger sizes than the engine counts`: the
 shader finds the middle of a texel as the quotient of two `Float`, which are exact only up to there,
@@ -100,8 +110,9 @@ compilers of Mesa and Windows do: `(+ (- a b) b)` came out as `a`, with other bi
 which rounds after each step. So the shader hides the value of every step that rounds from its
 compiler (`rounded` in `src/wgsl.rs`), and a `Float` literal the same way: Mesa made `0.0` of
 `(* x 0.0)`, where the CPU gives `-0.0` for a negative `x`. What a `Float` is divided by it hides once
-more, since Windows made `1` of `(/ x x)`, also where `x` is 0. What that costs on a graphics card is
-not measured.
+more, since Windows made `1` of `(/ x x)`, also where `x` is 0. A literal and a step that rounds are hidden
+in two ways, since Mesa sees through two that are alike in the branches of an `if`: it made `-0.0` of the
+`(float 0)` in `(if c (float 0) -1.0)`. What that costs on a graphics card is not measured.
 
 ## The comparison with the CPU
 
@@ -118,7 +129,7 @@ cd engine/gpu && cargo run --release --locked --bin compare -- ../../../programs
 
 It says how many of them reach the GPU, and at which reasons the engine stops before. A stop that
 only the GPU has counts as a difference, but for the parts it still lacks, which `compare` names with
-their issue; and it counts the programs that stop for `types of rasters` on the CPU and for
+their issue; and it counts the programs that stop for `raster-signatures` on the CPU and for
 `non-finite` with the GPU, as a `sum` over nothing does (#361). What the model gives them is judged in
 [../conformance/](../conformance/README.md), not here.
 
@@ -126,7 +137,7 @@ One more stop is no fault of the GPU, and none of these programs has it: the eng
 name from outside stands for before any texel shows whether it needs it (`../README.md`). Among random
 programs such a one counts as a difference, so it has to be looked at. In this program, with a size of
 2 by 1, the pool is empty, so no texel reads `s`, and only with a GPU does the engine stop at that `sum`
-for `types of rasters` (#361):
+for `raster-signatures` (#361):
 
 ```
 (let [ps (pool Float :capacity 3 :domain :cpu) s (sum ps)]

@@ -109,6 +109,7 @@ Von einer Deklaration `(Stored name angaben…)` liest das Modell den Namen und 
 
 ```python
 STORED_WORDS = (':type', ':else', ':file', ':was')
+STORED_FAULTS = []        # functions(node) -> what is wrong with the options of a Stored, None where nothing is (STORE-09 to STORE-11)
 
 
 @scanner('Stored')
@@ -120,6 +121,9 @@ def scan_stored_declaration(node, scope, owner, facts):
     if parts is None or len(node.path) != 1 or (was is not None and not names_vector(was)):
         leave_open(facts, 'library', f'Stored in Zeile {node.line}')
         return
+    facts.note('stored-written', node)
+    if any(fault(node) for fault in STORED_FAULTS):
+        return apart(node, (), scope, owner, facts)      # E-FORM-03 (STORE-09 to STORE-11)
     facts.note('stored', node)
     if option(parts[1], ':else') is not None:
         scan(option(parts[1], ':else'), scope, owner, facts)
@@ -314,6 +318,7 @@ def restart(s, trees, confirm):
     now = DISPLAY.begins(s.done['main'])
     carried = {n: (s.cells[n], s.done[n]) for n, head in s.islands.heads.items() if resumes(head)}
     again = begin(s.islands.trees, left(s.islands), now, carried)
+    again.islands.forced = s.islands.forced              # what waits runs on; in an island that begins anew every body runs first anyway
     for note in RESUMED:
         note(s.islands, again.islands, carried)
     for n, k in again.done.items():

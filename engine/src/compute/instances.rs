@@ -50,9 +50,9 @@ const MOST_PLACES: usize = 1 << 22;
 /// The reason to stop at more.
 pub(super) const INSTANCES: &str = "more instances than the engine counts";
 
-/// How many calls of recursive operators may lie in one another before the engine stops. No rule
-/// says where the limit is (PURE-30 says it is generous); this many the example of PURE-26 needs.
-const MOST_DEEP: usize = 4;
+/// How many calls of recursive operators may lie in one another before the engine stops: as many as the
+/// model computes. The limit itself is no decided rule yet (PURE-59).
+const MOST_DEEP: usize = 20;
 
 /// The reason to stop at more.
 const DEPTH: &str = "depth";
@@ -248,24 +248,6 @@ impl<'t> Walk<'t, '_, '_> {
                 }
                 _ => return (instance, seen),
             }
-        }
-    }
-
-    /// The calls of operators that lead to this instance. A `fn` and the elements of a `for-each`
-    /// have no place of their own (FN-03, RAND-02): what they compute stands where the `fn` or the
-    /// `for-each` does.
-    pub(super) fn calls_to(&self, mut instance: usize) -> Vec<usize> {
-        let mut calls = Vec::new();
-        loop {
-            let frame = &self.frames[&instance];
-            instance = match (&frame.around, frame.call) {
-                (Some((around, _)), _) => *around,
-                (None, Some((caller, call))) => {
-                    calls.push(call);
-                    caller
-                }
-                (None, None) => return calls,
-            };
         }
     }
 
@@ -468,17 +450,15 @@ impl<'t> Walk<'t, '_, '_> {
         // A function lies in the calls around the place where it stands, not where it is called
         // (FN-03, PURE-31).
         let frame = &self.frames[&of.around.as_ref().map_or(at.0, |(around, _)| *around)];
-        let (called, deep) = match scoped.roles[base] {
-            Role::Defop(defop) => {
-                let recursive = scoped.defops[defop].circle.is_some();
-                (true, frame.deep.saturating_add(usize::from(recursive)))
-            }
+        let (called, counts) = match scoped.roles[base] {
+            Role::Defop(defop) => (true, scoped.defops[defop].is_counted),
             // PURE-31 counts calls, and the elements of a `for-each` are none; the model counts
-            // the calls around them twice (#353, #471). No rule says how many are too many, and
-            // where the model has no answer the engine gives none: it counts them twice, too.
-            Role::ForEach { .. } if at.1 == base => (false, frame.deep.saturating_mul(2)),
-            _ => (false, frame.deep),
+            // them where it is written in such an operator (#471), and where the model has no answer
+            // the engine gives none.
+            Role::ForEach { .. } if at.1 == base => (false, scoped.is_in_a_circle(base)),
+            _ => (false, false),
         };
+        let deep = frame.deep + usize::from(counts);
         let stateless = frame.stateless || of.stateless;
         let outward = of.around.as_ref().map_or(0, |_| frame.outward + 1);
         let columns = vec![None; scoped.ends[base] - base];

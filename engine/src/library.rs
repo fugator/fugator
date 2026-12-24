@@ -7,6 +7,7 @@
 
 use std::rc::Rc;
 
+use crate::Value;
 use crate::column::Names;
 
 /// The type of a vector: `Vec2`, `Vec3`, `IVec2` or `IVec3` (LIB-30).
@@ -34,6 +35,31 @@ impl Vector {
         Some(Vector { of_int, count })
     }
 
+    /// The type of the vector with these components.
+    pub(crate) fn of_these(components: &[Value]) -> Vector {
+        Vector {
+            of_int: matches!(components[0], Value::Int(_)),
+            count: components.len(),
+        }
+    }
+
+    /// The type of this name (LIB-30).
+    pub(crate) fn named(name: &str) -> Option<Vector> {
+        let all = [(false, 2), (false, 3), (true, 2), (true, 3)].into_iter();
+        let mut all = all.map(|(of_int, count)| Vector { of_int, count });
+        all.find(|of| of.name() == name)
+    }
+
+    /// The name of the type.
+    pub(crate) fn name(self) -> &'static str {
+        match (self.of_int, self.count) {
+            (false, 2) => "Vec2",
+            (false, _) => "Vec3",
+            (true, 2) => "IVec2",
+            (true, _) => "IVec3",
+        }
+    }
+
     /// The names of its fields.
     pub(crate) fn fields(self) -> &'static [&'static str] {
         &Self::DIRECTIONS[..self.count]
@@ -41,14 +67,8 @@ impl Vector {
 
     /// The names that its values are held with: they are records of their components (LIB-32).
     pub(crate) fn names(self) -> Rc<Names> {
-        let name = match (self.of_int, self.count) {
-            (false, 2) => "Vec2",
-            (false, _) => "Vec3",
-            (true, 2) => "IVec2",
-            (true, _) => "IVec3",
-        };
         Rc::new(Names {
-            name: name.to_string(),
+            name: self.name().to_string(),
             parts: self.fields().iter().map(ToString::to_string).collect(),
             of_a_vector: true,
         })
@@ -56,7 +76,7 @@ impl Vector {
 }
 
 /// A name of the library, by the head of its call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Head {
     /// `and`
     And,

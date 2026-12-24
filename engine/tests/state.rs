@@ -231,6 +231,48 @@ fn programs_of_state_keep_the_relations() {
     assert!(with_values > 0);
 }
 
+/// PREV-04, REC-04: a `prev` may look back at a field of a vector as at one of a record, so none of the
+/// two is an error where the other is not.
+#[test]
+fn a_vector_has_fields_to_look_back_at() {
+    let text = |value: &str| format!("(let [v {value}] (prev v.x 1.0))");
+    let record = format!(
+        "(defrecord P (x Float) (y Float)) {}",
+        text("(P :x 1.0 :y 0.0)")
+    );
+    for text in [text("(vec2 1.0 0.0)"), text("(vec3 1.0 0.0 0.5)"), record] {
+        let outcome = answer(&text, 3);
+        assert!(
+            !matches!(outcome, Outcome::Error { .. }),
+            "{text}: {outcome:?}"
+        );
+    }
+}
+
+/// PREV-04: a `prev` over the same name in the start value of another one gets the hint where the inner one
+/// stands, whatever has the name: a binding or a definition.
+#[test]
+fn every_name_has_the_hint_on_a_second_prev() {
+    let hints = |before: &str, last: &str, after: &str| {
+        let text = format!("{before}\n(+ 1\n(prev Rot (prev Rot {last}))){after}");
+        let (Outcome::Error { findings } | Outcome::Values { findings, .. }) = answer(&text, 3)
+        else {
+            panic!("{text}");
+        };
+        let hints = findings.into_iter().filter(|of| of.code == "W-HINWEIS-02");
+        hints.map(|of| of.line).collect::<Vec<_>>()
+    };
+    let of_a_binding = hints("(let [Rot 1]", "1", ")");
+    assert!(!of_a_binding.is_empty());
+    for definition in [
+        "(defop Rot [] -> Int 1)",
+        "(defrecord Rot (a Int))",
+        "(defenum Farbe (Rot) (Gelb))",
+    ] {
+        assert_eq!(hints(definition, "1", ""), of_a_binding, "{definition}");
+    }
+}
+
 /// ADR-0053 sentence 5: no depth of `if` or `prev` makes the engine abort.
 #[test]
 fn no_depth_of_if_or_prev_aborts() {

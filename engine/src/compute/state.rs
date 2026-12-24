@@ -2,11 +2,12 @@
 //! comes to the cells at its end (TICK-02).
 
 use super::cells::Key;
+use super::collections::has_room;
 use super::instances::Lanes;
 use super::{Task, Walk};
 use crate::column::{Column, Data};
-use crate::port::CARRIED;
-use crate::scope::Target;
+use crate::effect::SIGNATURES;
+use crate::scope::{Role, Target};
 
 impl Walk<'_, '_, '_> {
     /// The place of the cell that a `prev` on this name reads, at the leaf of the name, and the
@@ -34,28 +35,36 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Vec<Task> {
         let (instance, _) = at;
-        let (place, mut needs) = match target {
+        let ((place, lanes), mut needs) = match target {
             Target::Name(used) => (self.cell_of_name(instance, used), Vec::new()),
-            Target::Expression(k) | Target::Given(k) => {
+            Target::Expression(k) | Target::Unsaid(k) => {
                 ((at, None), Task::each(instance, [k], active))
             }
         };
         // The start value only where no value is held (PREV-06).
         if let Some(start) = start {
-            let active = match self.cell(&place) {
-                Some(cell) => active
-                    .iter()
-                    .zip(&cell.active)
-                    .map(|(&a, &held)| a && !held)
-                    .collect(),
-                None => active.to_vec(),
+            let held = |lane: usize| {
+                let there = lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
+                let cell = self.cells.values.get(&place);
+                cell.is_some_and(|cell| cell.active[there])
             };
+            let active = active.iter().enumerate();
+            let active = active.map(|(lane, &on)| on && !held(lane)).collect();
             needs.push(Task {
                 at: (instance, start),
                 active,
             });
         }
         needs
+    }
+
+    /// What the cell of this name holds, or the fields behind it that stand there.
+    pub(super) fn held_by_name(&self, instance: usize, used: usize) -> Option<Column> {
+        let mut held = self.cell(&self.cell_of_name(instance, used))?;
+        let path = self.tree.leaf(self.scoped.uses[used].node);
+        let fields = path.expect("a name is a leaf").split('.').skip(1);
+        held.data = held.data.behind(fields).into_owned();
+        Some(held)
     }
 
     pub(super) fn compute_prev(
@@ -66,25 +75,42 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
-        let place = match target {
-            Target::Name(used) => self.cell_of_name(instance, used),
-            Target::Expression(k) | Target::Given(k) => {
+        let cell = match target {
+            Target::Name(used) => {
+                let (place, lanes) = self.cell_of_name(instance, used);
+                if let (Some(cell), Some(lanes)) = (self.cells.values.get(&place), lanes) {
+                    has_room(&cell.data, lanes.len())?;
+                }
+                self.held_by_name(instance, used)
+            }
+            Target::Expression(k) | Target::Unsaid(k) => {
                 let written = self.computed((instance, k)).clone();
                 self.written.push((at, written));
-                (at, None)
+                self.cell(&(at, None))
             }
         };
         let start = start.expect("the checker passes no prev without a start value");
         let start = self.column((instance, start));
-        Ok(match self.cell(&place) {
-            Some(cell) if matches!(cell.data, Data::Events(_)) => return Err(CARRIED),
-            Some(mut cell) => {
-                if let Data::Raster(rasters) = &mut cell.data {
-                    rasters.iter_mut().for_each(|raster| raster.held = true);
-                }
-                Column::select(&cell.active, Some(&cell), start, active)
-            }
+        // `:resize` names what a new size of the island changes (RASTER-70), which no tick brings (RASTER-76).
+        Ok(match cell {
+            Some(cell) => Column::select(&cell.active, Some(&cell), start, active),
             None => start.expect("computed before").clone(),
         })
+    }
+
+    /// At the start of a tick no cell that a `prev` reads, whether it runs or not, may hold events of an
+    /// earlier one (PREV-13), which the types do not show everywhere.
+    pub(super) fn no_events_from_before(&self) -> Result<(), &'static str> {
+        let holds = |(&(_, node), cell): (&Key, &Column)| {
+            let is_read = || match self.scoped.roles[node] {
+                Role::Prev { .. } => true,
+                _ => self.scoped.is_read_back(node),
+            };
+            matches!(cell.data, Data::Events(_)) && cell.active.contains(&true) && is_read()
+        };
+        match self.cells.values.iter().any(holds) {
+            true => Err(SIGNATURES),
+            false => Ok(()),
+        }
     }
 }

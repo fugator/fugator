@@ -18,8 +18,9 @@ Satz N26a, aus N19 von [[ADR-0092]] ([[ADR-0094]], P5). Seine Kanäle hält es i
 '2x2[(1.0 0.0999755859375 0.0 1.0);(0.375 0.037506103515625 0.0 0.375)|(0.375 0.037506103515625 0.0 0.375);(0.0 0.0 0.0 0.0)]'
 ```
 
-Was seine Texel liest, etwa ein Texel-Operator, hält an: Das Modell kennt Rechnungen über Raster aus `Color` nicht (Kasten `raster-signatures` in [[67-rasters]]).
+Ein Texel-Operator rechnet mit diesen Texeln, hier halb so hell; auch das Ergebnis liegt in 16 Bit ([[RASTER-51]]):
 
-```fuga clean open=raster-signatures size=2x2
-(* (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 0.1 0.0))) 0.5)
+```fuga clean value=2x2[0.04998779296875;0.0187530517578125|0.0187530517578125;0.0] size=2x2
+(let [b (* (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 0.1 0.0))) 0.5)]
+  b.g)
 ```

@@ -16,7 +16,7 @@ Das Gerüst, in das die Kapitel der einzelnen Formen sich einhängen: wie der Pr
 Der Prüfer geht einmal durch den Baum und schreibt auf, was die Regeln brauchen: welche Namen gebunden werden und wo ein Name benutzt wird. Jede Regel ist dann eine kleine Funktion über diesen Aufzeichnungen.
 
 ```python
-from dataclasses import field
+from dataclasses import field, replace
 
 
 @dataclass(eq=False)
@@ -57,6 +57,78 @@ class Facts:
 
 def leave_open(facts, question, what):
     facts.undetermined.append(f'{question}: {what}')
+
+
+class place:
+    """with place(facts): one of the places a rule looks at. Where the checker cannot say what holds there, that is a
+    third verdict, and the rule goes on with the next place (FIND-02)."""
+
+    def __init__(self, facts):
+        self.facts = facts
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, stop, trace):
+        if isinstance(stop, Unspecified):
+            self.facts.undetermined.append(str(stop))
+        return isinstance(stop, Unspecified)
+
+
+def apart(node, parts, scope, owner, facts):
+    """A form that is not written as it must be: the checker looks at these parts of it, each for itself (FIND-09,
+    FIND-10), and the form is like a hole (FIND-12). What stands in it elsewhere may fix the type of a name (FIND-04)."""
+    facts.notes.setdefault('apart', {})[node.path] = parts
+    for part in parts:
+        scan(part, scope, owner, facts)
+    under = [resolve(n, scope, None).binding for n in atoms(node) if (is_name(n) or begins_with_name(n)) and unchecked(n, facts)]
+    facts.notes.setdefault('under-unknown', []).extend(b for b in under if b is not None)
+
+
+def unchecked(node, facts, itself=True):
+    """Is this a form the checker does not know or that is not written as it must be (itself), or does it stand in one
+    where the checker does not look (FIND-02, FIND-10)?"""
+    return any(node.path[:len(form)] == form and (itself or form != node.path) and not any(node.path[:len(p.path)] == p.path for p in parts)
+               for form, parts in facts.notes.get('apart', {}).items())
+
+
+def incomplete(node, facts):
+    """Does something stand in this node that is like a hole (FIND-03, FIND-12)? Then nothing can be missing in it."""
+    names = facts.notes.get('like-holes', ())
+    return (any(lies_in(form, node.path) for form in facts.notes.get('apart', {}))
+            or any(u.name in names and lies_in(u.path, node.path) for u in facts.uses))
+
+
+def unread(node, scope, facts, question=None, what=None):
+    """A form the model does not know: it reads nothing under it, and the form is like a hole (FIND-03). Without a
+    question, a rule or a box says why."""
+    if question is not None:
+        leave_open(facts, question, what)
+    apart(node, (), scope, None, facts)
+
+
+def definitions(trees, *heads):
+    """Each form with one of these heads that names something, in the order of the text, also one that is not written as
+    it must be or does not stand on the top level: its name is taken all the same (FIND-11)."""
+    for tree in trees:
+        if is_call(tree) and tree.items[0].text in heads and len(tree.items) > 1 and is_name(tree.items[1]):
+            yield tree
+        yield from definitions(getattr(tree, 'items', ()), *heads)
+
+
+def nameless(node, facts):
+    """A definition the checker does not look at: whatever its name means is like a hole (FIND-12)."""
+    if len(node.items) > 1 and is_name(node.items[1]):
+        facts.notes.setdefault('like-holes', set()).add(node.items[1].text)
+    apart(node, (), (), None, facts)
+
+
+def atoms(node):
+    """The leaves of a tree, in the order of the text."""
+    if isinstance(node, Atom):
+        yield node
+    for item in getattr(node, 'items', ()):
+        yield from atoms(item)
 ```
 
 Spätere Kapitel hängen sich an sechs Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest (`WAITING`, [[70-modules]]), was die oberste Ebene um jeden Baum legt (`AROUND`), was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`), welche Klammer ohne Kopf ein Wert ist (`BRACKETS`, [[64-collections]]) und was der Prüfer an jedem Aufruf eines Operators ableitet, den das Programm definiert (`DERIVED`): ob der Operator Zustand hat und ob er an der Stelle des Aufrufs liest, jeweils mit dem Weg dorthin ([[DEFOP-19]], [[DEFOP-17]]). Die Regeln über Startwert und `fn` stehen in früheren Kapiteln als die Operatoren und fragen deshalb hier.
@@ -69,7 +141,8 @@ AFTER = []                # functions(facts) that look at the whole walk once it
 DERIVED = []              # functions(facts) -> (call, way to a cell, way to what it reads at the call) for each call of an operator the program defines; a way is a text, None where there is none (chapter 52)
 BRACKETS = {}             # opening bracket -> (scanner, evaluator) of a bracket without a head that is a value (chapter 64)
 CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
-              'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch')    # kern 1.1
+              'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch',    # kern 1.1
+              'sequence')                                                                             # STEP-01
 
 
 TYPINGS = []              # functions(facts) -> the findings of the types of the program (chapter 54)
@@ -95,17 +168,15 @@ def scan(node, scope, owner, facts):
         text = node.items[0].text
         head = resolve(node.items[0], scope, owner)           # the head of a call is a name like any other
         if text not in CORE_FORMS and head.binding is None and any(waits(head.name, scope) for waits in WAITING):
-            return                                       # nothing under it is read; a rule or a box says why
+            return unread(node, scope, facts)            # a rule or a box says why
         if text in CORE_FORMS and text not in SCANNERS:
-            leave_open(facts, 'library', f'Form {text} in Zeile {node.line}')
-            return                                       # what stands under a form the model does not know is not read
+            return unread(node, scope, facts, 'library', f'Form {text} in Zeile {node.line}')
         if text in CORE_FORMS or (text in SCANNERS and head.binding is None):
             facts.note('forms', node)
             SCANNERS[text](node, scope, owner, facts)    # a core form always; any other form only where no binding hides it
             return
         if text not in OPERATORS and (head.binding is None or head.name != text):
-            leave_open(facts, 'library', f'Operator {text} in Zeile {node.line}')
-            return                                       # what stands under a head the model does not know is not read
+            return unread(node, scope, facts, 'library', f'Operator {text} in Zeile {node.line}')
         facts.uses.append(head)
         facts.note('called', head)
         facts.note('calls', (node, head))
@@ -121,7 +192,7 @@ def scan(node, scope, owner, facts):
     elif isinstance(node, Seq) and node.open in BRACKETS:
         BRACKETS[node.open][0](node, scope, owner, facts)
     elif isinstance(node, Seq):
-        leave_open(facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
+        unread(node, scope, facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
 
 def leaf_no_number(node, facts):
@@ -162,6 +233,11 @@ def gather(trees):
         around = top(trees) + around
     for tree in trees:
         scan(tree, around, None, facts)
+    found = {id(b) for b in facts.bindings}
+    for b in {id(use.binding): use.binding for use in facts.uses if use.binding is not None}.values():
+        if id(b) not in found and b.index is None:       # of a definition where the checker does not look: its name is taken (FIND-11) and like a hole (FIND-12)
+            facts.bindings.append(b)
+            facts.notes.setdefault('like-holes', set()).add(b.name)
     for after in AFTER:
         after(facts)
     return facts
@@ -287,24 +363,9 @@ Ein `Int` und ein `Float` mischen sich nie:
 Die Operatoren gehören der Bibliothek, nicht dem Kern. Damit Beispiele rechnen können, stehen hier acht Operatoren. Sie sind Gerüst und keine Regel; wie sie mit Zahlen rechnen, sagen die Regeln nach den Beispielen, wie viele Argumente sie nehmen, [[LIB-03]] und [[LIB-07]], und was sie über den Typen der Bibliothek rechnen, [[73-library]] und [[74-time]]. Mit zwei `Int` rechnen `+`, `-`, `*` und `/` und laufen um ([[NUM-03]]); `/` rundet dabei zur Null hin ([[NUM-13]]), `mod` gibt den Rest ([[NUM-14]]), und durch null ergeben beide 0 ([[NUM-15]]). Mit zwei `Float` runden `+`, `-`, `*` und `/` ([[NUM-11]]), und `=` und `<` vergleichen nach IEEE 754 ([[NUM-17]], [[NUM-18]]). Begegnen sich ein `Int` und ein `Float`, hält das Modell an ([[NUM-07]]).
 
 ```python
-def kind(value):
-    """What the operators see of a value: Int, Float, Bool, or the class of anything else."""
-    return 'Bool' if isinstance(value, bool) else 'Int' if is_int(value) else 'Float' if isinstance(value, float) else type(value).__name__
-
-
-def one_kind(head, args, kinds=('Int', 'Float')):
-    """The checker gives every operator arguments of its types (54-types); the types of a raster and of a value on the
-    GPU it does not know (box raster-signatures in 67-rasters). There the model looks at the values: all of one of
-    these kinds, or for = of any one kind; otherwise it stops."""
-    seen = {kind(a) for a in args}
-    if len(seen) != 1 or kinds and not seen <= set(kinds):
-        not_modelled('raster-signatures', f'{head} mit ' + ' und '.join(show_value(a) for a in args))
-
-
 def arithmetic(head, operation):
     """+, - and * with two numbers of one type (NUM-05): two Int wrap (NUM-03), two Float round (NUM-11)."""
     def apply(a, b):
-        one_kind(head, (a, b))
         if is_int(a):
             return wrap(operation(a, b))
         return float_result(operation(a, b), f'{head} mit {a} und {b}')
@@ -313,7 +374,6 @@ def arithmetic(head, operation):
 
 def divide(a, b):
     """/ like the others; for two Int toward zero (NUM-13), by zero 0 (NUM-15)."""
-    one_kind('/', (a, b))
     if is_int(a):
         return 0 if b == 0 else wrap(toward_zero(a, b))
     if b == 0:
@@ -323,15 +383,7 @@ def divide(a, b):
 
 def remainder(a, b):
     """mod with two Int (NUM-14), by zero 0 (NUM-15)."""
-    one_kind('mod', (a, b), ('Int',))
     return 0 if b == 0 else rest(a, b)
-
-
-def comparison(head, test, kinds):
-    def apply(a, b):
-        one_kind(head, (a, b), kinds)
-        return test(a, b)
-    return 2, apply
 
 
 OPERATORS = {             # head: (number of arguments or None where chapter 73 says it, what it computes); the checker gives each its types (54-types)
@@ -340,18 +392,10 @@ OPERATORS = {             # head: (number of arguments or None where chapter 73 
     '*': arithmetic('*', lambda a, b: a * b),
     '/': (None, divide),                               # how many arguments: chapter 73 (LIB-03)
     'mod': (2, remainder),
-    '<': comparison('<', lambda a, b: a < b, ('Int', 'Float')),     # for two Float as IEEE 754 says (NUM-17, NUM-18)
-    '=': comparison('=', lambda a, b: a == b, ()),
-    'not': (1, lambda a: not truth(a, 'not')),
+    '<': (2, lambda a, b: a < b),     # for two Float as IEEE 754 says (NUM-17, NUM-18)
+    '=': (2, lambda a, b: a == b),
+    'not': (1, lambda a: not a),
 }
-
-
-def truth(value, what):
-    """A condition: a Bool, as the checker has seen to; but the type of a raster or of a value on the GPU it does not
-    know (box raster-signatures in 67-rasters)."""
-    if not isinstance(value, bool):
-        not_modelled('raster-signatures', f'{what} mit {show_value(value)}')
-    return value
 
 
 def apply_operator(head, args):
@@ -410,7 +454,11 @@ Wie eine Division mit `Int` rundet, die nicht aufgeht, was `/` und `mod` durch n
 
 ![[NR-25]]
 
-Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, sagt keine dieser Regeln:
+Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, sagen die nächsten beiden:
+
+![[NUM-20]]
+
+![[NUM-21]]
 
 ![[NR-77]]
 
@@ -550,7 +598,7 @@ Ein Feldpfad findet sein Feld im Typ des Werts ([[REC-04]]); ein `Int` hat keine
 ```
 
 > [!missing] signatures
-> Die Typen dessen, was `port` und `control` lesen, der Events und dessen, was `send` schickt, liest der Prüfer der Typen noch nicht ([[54-types]], [[61-ports]]); dort ist ein Wert für ihn von jedem Typ. Wo ein solcher Wert nicht die Art hat, die sein Port nennt, wo ein Leser oder ein `send` nicht so geschrieben ist, wie [[61-ports]] und [[62-effects]] es lesen, oder wo Events an eine Stelle kommen, für die das Kapitel keinen Typ nennt, ist das Programm deshalb nicht bestimmt statt falsch.
+> Den Typ dessen, was ein Leser von `main`, von `show`, von einem Control, einem Trigger oder einem Gerät liest, und dessen, was das Drehbuch schickt, kennt der Prüfer der Typen noch nicht ([[54-types]], [[61-ports]], [[72-sources]]); dort ist ein Wert für ihn von jedem Typ. Wo ein solcher Wert nicht den Typ hat, den sein Port nennt, wo dieser Typ einen Befund oder den Typ einer Zahl ohne Punkt ändert, wo ein Port einen Funktionstyp nennt, wo ein Leser oder ein `send` nicht so geschrieben ist, wie [[61-ports]] und [[62-effects]] es lesen, oder wo Events an eine Stelle kommen, an der eine Liste erwartet wird oder für die das Kapitel keinen Typ nennt, ist das Programm deshalb nicht bestimmt statt falsch.
 
 > [!missing] values
 > Maps kommen mit dem Kapitel ihrer Form, ebenso ein Feldpfad, vor dessen erstem Punkt kein Name steht ([[LET-07]]); ein Vektor ist eine Liste ([[COLL-05]]). Was in einer Map oder einer Klammer ohne Namen am Kopf steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]).
@@ -621,6 +669,7 @@ class Run:
     island: object = None                         # the island that computes the tick: its clock and what it reads (61-ports)
     slower: dict = field(default_factory=dict)    # path of an every-when that runs in this tick -> tick-dt in its body (44-every-when)
     size: tuple = None                            # the reference size of the island, where the run names one (chapter 67)
+    on_gpu: bool = False                          # does a GPU body compute: then a value on the GPU is its texel (chapter 67)
 
 
 def lies_in(place, part):
@@ -639,7 +688,8 @@ MEANINGS = []             # functions(value, node, called, run) -> what the valu
 TYPED = []                # functions(trees) -> {written place: name of its type} (chapter 54)
 NAMES = {}                # name -> function(node, run): the value of a name the language gives and no let binds (60-islands: tick-rate)
 FIELDS = []               # functions(value, name) giving the field of that name of a value; None where they do not know it (chapters 56, 67)
-BUILDING = []             # functions(name, values, call) asked before a record or a case is built from these values (chapter 67)
+OVER_TEXELS = [lambda args, compute, what: compute(args)]    # what a lifted call computes with (chapter 67)
+ON_GPU = [lambda value: value]                               # what a value is in a GPU body (chapter 67)
 
 
 def types_of(trees):
@@ -686,20 +736,18 @@ def evaluate(node, env, run):
         return string_of(node.text)
     if is_keyword(node):
         return Keyword(node.text)
+    head = node.items[0].text if is_call(node) else ''
     if is_name(node) or begins_with_name(node):
-        return value_of_name(node, env, False, run)
-    if is_call(node):
-        head = node.items[0].text
-        if head in FORMS and (head in CORE_FORMS or head not in env.places):
-            return FORMS[head](node, env, run)
-        if head.split('.')[0] in env.places:
-            value = value_of_name(node.items[0], env, True, run)
-            if not callable(value):      # the checker sees to calls, but not where it does not know a type (box raster-signatures in 67-rasters)
-                not_modelled('raster-signatures', f'{head} in Zeile {node.line} ist keine Funktion')
-            return value([evaluate(a, env, run) for a in node.items[1:]], run, node)
-        if head in OPERATORS:
-            return apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
-    return BRACKETS[node.open][1](node, env, run)
+        value = value_of_name(node, env, False, run)
+    elif head in FORMS and (head in CORE_FORMS or head not in env.places):
+        value = FORMS[head](node, env, run)
+    elif head.split('.')[0] in env.places:
+        value = value_of_name(node.items[0], env, True, run)([evaluate(a, env, run) for a in node.items[1:]], run, node)
+    elif head in OPERATORS:
+        value = apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
+    else:
+        value = BRACKETS[node.open][1](node, env, run)
+    return ON_GPU[0](value) if run.on_gpu else value
 
 
 def value_of_name(node, env, called, run):
@@ -713,16 +761,13 @@ def value_of_name(node, env, called, run):
     for meaning in MEANINGS:
         value = meaning(value, node, called, run)
     for f in path:
-        value = field_of(value, f, node)
+        value = field_of(value, f)
     return value
 
 
-def field_of(value, name, node):
+def field_of(value, name):
     """The field of a value: what the chapter of its form says."""
-    found = [f for f in (read(value, name) for read in FIELDS) if f is not None]
-    if not found:          # the checker sees to the fields of every type it knows, but not of a raster (box raster-signatures in 67-rasters)
-        not_modelled('raster-signatures', f'{show_value(value)} hat kein Feld {name}, Zeile {node.line}')
-    return found[0]
+    return next(f for f in (read(value, name) for read in FIELDS) if f is not None)
 
 
 def evaluate_body(body, env, run):

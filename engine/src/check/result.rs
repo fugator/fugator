@@ -1,0 +1,337 @@
+//! From a program to what the engine takes from the checker ([`check`]): the findings, whether the
+//! program is determined, and the types that a tick needs.
+//!
+//! The type of a port of an island stands in its head. That of an output of `main`, and of a Control
+//! (NR-137), the checker does not know where a reader reads it (box `signatures` of `20-expressions`):
+//! it finds nothing where such a value stands wrong, and its number literals stay as they are beside
+//! it. So the engine types a program that reads one twice: once as the model does, and that gives the
+//! findings; then with the types that these values have ([`Known`]). Where the second one finds more,
+//! the engine stops.
+
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use super::types::{FLOAT, INT, Name, Types};
+use super::{Checked, Checker, Typed, sources};
+use crate::Finding;
+use crate::collection::Operation;
+use crate::library::Vector;
+use crate::part::FAULT;
+use crate::port::{Owner, TYPE_AT_A_PORT};
+use crate::read::Tree;
+use crate::scope::{Declared, Role, Scoped};
+
+/// How often the checker looks for the types of the outputs of `main`: one of them can have the type
+/// of what `main` reads from another.
+const ROUNDS: usize = 4;
+
+/// The question of the model whether a value that a reader reads of a Control has the type of its
+/// `:default` for the checker.
+const TYPE_OF_A_CONTROL: &str = "NR-137";
+
+/// The type of a value that a GPU body reads from outside of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FromOutside {
+    /// One that a signature can name.
+    Of(Declared),
+    /// A list or a pool of vectors.
+    Vectors(Vector),
+}
+
+/// What the engine knows of a program without an error beyond what the checker of the model does.
+#[derive(Default)]
+pub(super) struct Known {
+    /// For each number literal whether it is a `Float`, as the first view said.
+    pub(super) floats: Option<Vec<bool>>,
+    /// The type of each output, where there is one.
+    pub(super) outputs: Vec<Option<Declared>>,
+}
+
+/// Checks a program of which the engine lacks no part.
+pub(crate) fn check(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
+    let mut checker = Checker::typed(tree, scoped, None);
+    checker.finish();
+    let first_counts = checker.what_counts();
+    let mut outputs = checker.types_of_outputs();
+    let mut first = checker.checked(&outputs);
+    if in_bodies(scoped) {
+        blind_in_bodies(tree, scoped, &first_counts, &mut first);
+    }
+    sources::add_findings(tree, scoped, &mut first);
+    let is_determined = |checked: &Checked| {
+        let is_wrong = checked.findings.iter().any(Finding::is_error);
+        !is_wrong && checked.unstated.is_none() && checked.open.is_none()
+    };
+    let read = |of: &dyn Fn(Owner) -> bool| {
+        let mut read = scoped.outside.reads.iter().filter_map(|read| read.output);
+        read.any(|k| of(scoped.outside.outputs[k].owner))
+    };
+    if is_determined(&first) && read(&|owner| owner == Owner::Show) {
+        // Only a `:default` fixes the type of what a reader of a Control reads.
+        let mut known = Known {
+            outputs: vec![None; outputs.len()],
+            ..Known::default()
+        };
+        for control in scoped
+            .outside
+            .sources
+            .controls
+            .iter()
+            .filter(|of| of.default.is_some())
+        {
+            known.outputs[control.output] = outputs[control.output].clone();
+        }
+        let mut checker = Checker::typed(tree, scoped, Some(&known));
+        checker.finish();
+        let second = checker.what_counts();
+        if second.open.is_some()
+            || second.found != first_counts.found
+            || second.literals != first_counts.literals
+        {
+            first.open = Some(TYPE_OF_A_CONTROL);
+        }
+    }
+    let reads_more = read(&|owner| !matches!(owner, Owner::Island(_)));
+    if !is_determined(&first) || !reads_more {
+        return first;
+    }
+    let mut known = Known {
+        floats: Some(first_counts.floats),
+        outputs: vec![None; outputs.len()],
+    };
+    for _ in 0..ROUNDS {
+        if known.outputs == outputs {
+            break;
+        }
+        known.outputs = outputs;
+        outputs = Checker::typed(tree, scoped, Some(&known)).types_of_outputs();
+    }
+    let mut checker = Checker::typed(tree, scoped, Some(&known));
+    if !checker.found.is_empty() {
+        checker.leave_open(TYPE_AT_A_PORT);
+    }
+    let second = checker.checked(&outputs);
+    Checked {
+        findings: first.findings,
+        seen: Some(first.held),
+        typed: Typed {
+            sums_of_anything: first.typed.sums_of_anything,
+            ..second.typed
+        },
+        ..second
+    }
+}
+
+/// Whether an operator reads or saves a `Stored`.
+fn in_bodies(scoped: &Scoped) -> bool {
+    let within = |id: usize| {
+        let mut defops = scoped.defops.iter();
+        defops.any(|defop| defop.node <= id && id < scoped.ends[defop.node])
+    };
+    let mut roles = scoped.roles.iter().enumerate();
+    roles.any(|(id, role)| matches!(role, Role::Content { .. } | Role::Save { .. }) && within(id))
+}
+
+/// The model types the bodies of the operators before it knows the types of the `Stored`: what they read
+/// or save there has none for it, and it finds nothing where such a value stands wrong. That is a fault of
+/// the model ([`FAULT`]), so the engine stops where these types make a difference.
+fn blind_in_bodies(tree: &Tree<'_>, scoped: &Scoped, with: &Counts, first: &mut Checked) {
+    let checker = Checker {
+        is_blind: true,
+        ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
+    };
+    let mut checker = checker.rounds();
+    checker.finish();
+    let without = checker.what_counts();
+    if without.found != with.found {
+        first.unstated.get_or_insert(FAULT);
+    } else if without != *with {
+        first.open.get_or_insert(FAULT);
+    }
+}
+
+/// What a program does that hangs on the types: the findings, whether it stops, the numbers with the types
+/// of the literals that have no point, and which instances its calls take.
+#[derive(PartialEq)]
+struct Counts {
+    found: Vec<(u32, &'static str)>,
+    open: Option<&'static str>,
+    floats: Vec<bool>,
+    literals: Vec<Option<Declared>>,
+    instances: HashMap<usize, Vec<Declared>>,
+}
+
+impl Checker<'_, '_> {
+    /// What is found once every type is known.
+    fn finish(&mut self) {
+        self.find_kinds();
+        self.each_by_kind();
+        let following = OnceCell::new();
+        self.over_a_seq(&following);
+        self.on_the_gpu(&following);
+        self.over_rasters();
+        self.without_a_binder();
+        self.what_stands();
+    }
+
+    fn what_counts(&self) -> Counts {
+        let instances = self.instances().into_iter().filter(|&(id, _)| {
+            let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = self.scoped.roles[id]
+            else {
+                return true;
+            };
+            let variables = self.scoped.defops[defop].variables.clone();
+            let mut variables = self.scoped.variables[variables].iter();
+            variables.any(|variable| !variable.needs.is_empty())
+        });
+        let found = self.found.iter().chain(&self.there);
+        Counts {
+            found: found.copied().collect(),
+            open: self.open,
+            floats: self.floats(),
+            literals: self
+                .literals
+                .iter()
+                .map(|&(_, of)| self.types.written(of))
+                .collect(),
+            instances: instances.collect(),
+        }
+    }
+
+    /// For each node whether it is a number literal that is a `Float` (NUM-08, NUM-09), or an aggregate over
+    /// elements of that type.
+    fn floats(&self) -> Vec<bool> {
+        let roles = self.scoped.roles.iter().enumerate();
+        let is_one = |(id, role): (usize, &Role)| {
+            let is_a_number = match role {
+                Role::Literal => true,
+                Role::Operation { of, .. } => of.is_aggregate(),
+                _ => false,
+            };
+            is_a_number && self.types.off_the_gpu(self.typ(id)) == FLOAT
+        };
+        roles.map(is_one).collect()
+    }
+
+    /// The type of each sum and each mean of vectors (COLL-71).
+    fn vectors(&self) -> HashMap<usize, Vector> {
+        let roles = self.scoped.roles.iter().enumerate();
+        let vectors = roles.filter_map(|(id, role)| match role {
+            Role::Operation { of, .. } if of.is_aggregate() => {
+                Some((id, self.types.vector(self.types.off_the_gpu(self.typ(id)))?))
+            }
+            _ => None,
+        });
+        vectors.collect()
+    }
+
+    /// The sums whose elements have no type that has a zero.
+    fn sums_of_anything(&self) -> HashSet<usize> {
+        let is_one =
+            |role: &Role| matches!(role, Role::Operation { of, .. } if *of == Operation::Sum);
+        let is_unknown = |&id: &usize| {
+            let of = self.types.off_the_gpu(self.typ(id));
+            of != INT && of != FLOAT && self.types.vector(of).is_none()
+        };
+        let sums = self.scoped.all(is_one).into_iter();
+        sums.filter(is_unknown).collect()
+    }
+
+    /// For each call and each bare name of an operator with type variables what they stand for.
+    fn instances(&self) -> HashMap<usize, Vec<Declared>> {
+        let instances = self.instantiated.iter().map(|(&id, fresh)| {
+            let mut variables: Vec<usize> = fresh.keys().copied().collect();
+            variables.sort_unstable();
+            let written = |of| self.types.written(fresh[&of]).unwrap_or(Declared::Untyped);
+            (id, variables.into_iter().map(written).collect())
+        });
+        instances.collect()
+    }
+
+    /// For the last expression of `main`, and for each that is sent, its type if a value on the GPU lies in it.
+    fn values_on_the_gpu(&mut self) -> HashMap<usize, Declared> {
+        let last = self.scoped.main(self.tree).last().copied();
+        let sent = self.scoped.roles.iter().filter_map(|role| match role {
+            Role::Send { value, .. } => Some(*value),
+            _ => None,
+        });
+        let values: Vec<usize> = last.into_iter().chain(sent).collect();
+        let mut there = HashMap::new();
+        for value in values {
+            let of = self.typ(value);
+            if self.types.has_a_raster(of) {
+                there.extend(self.types.written(of).map(|of| (value, of)));
+            }
+        }
+        there
+    }
+
+    /// The types of what kernels can get from outside ([`Typed::outside`]).
+    fn types_outside(&self) -> HashMap<usize, FromOutside> {
+        let mut types = HashMap::new();
+        if self.places.bodies.is_empty() {
+            return types;
+        }
+        let bindings = self.scoped.bindings.iter();
+        let named = bindings.map(|binding| binding.expression);
+        let is_a_read = |role: &Role| matches!(role, Role::Read(_));
+        let cells = self
+            .scoped
+            .all(|role| matches!(role, Role::Prev { .. }) || is_a_read(role));
+        for node in named.chain(cells) {
+            let of = self.types.off_the_gpu(self.typ(node));
+            let held = match self.types.name(of) {
+                Some(Name::List | Name::Pool) => self.types.args(of)[0],
+                Some(Name::Defined(_)) => of,
+                // What stands for a value that is not there needs its type.
+                Some(_) if is_a_read(&self.scoped.roles[node]) => of,
+                _ => continue,
+            };
+            let is_a_list = self.types.is_collection(of);
+            let of = match self.types.vector(held).filter(|_| is_a_list) {
+                Some(of) => Some(FromOutside::Vectors(of)),
+                None => self.types.written(held).map(|held| match is_a_list {
+                    true => FromOutside::Of(Declared::List(Rc::new(held))),
+                    false => FromOutside::Of(held),
+                }),
+            };
+            types.extend(of.map(|of| (node, of)));
+        }
+        types
+    }
+
+    /// What the engine takes from the checker, once the outputs have these types.
+    fn checked(mut self, outputs: &[Option<Declared>]) -> Checked {
+        let (held, held_on_the_gpu) = match self.scoped.versions {
+            true => self.held_types(),
+            false => Default::default(),
+        };
+        let variables = match self.scoped.versions {
+            true => self.variables_written(),
+            false => HashMap::new(),
+        };
+        let types = &self.scoped.types;
+        let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
+        Checked {
+            findings: self.findings(),
+            unstated: self.unstated,
+            open: self.open,
+            typed: Typed {
+                floats: self.floats(),
+                vectors: self.vectors(),
+                sums_of_anything: self.sums_of_anything(),
+                fixed: self.instances(),
+                units: self.each_of_units(),
+                lifted: self.lifts.clone(),
+                on_the_gpu: self.values_on_the_gpu(),
+                outside: self.types_outside(),
+            },
+            elements: outputs.iter().map(element).collect(),
+            held,
+            held_on_the_gpu,
+            variables,
+            seen: None,
+        }
+    }
+}

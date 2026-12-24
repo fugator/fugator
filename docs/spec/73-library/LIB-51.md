@@ -32,9 +32,9 @@ Satz N51 zu P15 ([[ADR-0088]]).
 (take-last [5] 1)
 ```
 
-Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+Ein Wert auf der GPU ist auf oberster Ebene kein Wert der CPU ([[GPU-82]]):
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (take-last [5] (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0))
 ```
 
@@ -47,7 +47,6 @@ list_signature('take-last', [LIST_T, INT], LIST_T)
 @form('take-last')
 def eval_take_last(node, env, run):
     xs, n = [evaluate(a, env, run) for a in node.items[1:]]
-    one_kind('take-last', (n,), ('Int',))
     found = elements(xs, node)
     return Items(found[len(found) - n:] if 0 < n < len(found) else found if n > 0 else [])
 ```

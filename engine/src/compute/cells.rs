@@ -7,7 +7,7 @@
 //! in a part of the program is a range of numbers, and the state of each kind is kept in that
 //! order.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -141,22 +141,14 @@ pub(super) struct Entry {
     pub(super) weight: f32,
 }
 
-/// An `every-when` whose body runs once more although its condition may not hold: a swap has
-/// changed it (EVERY-16).
-#[derive(Clone, Debug)]
-pub(super) struct Forced {
-    pub(super) instance: usize,
-    /// The lanes in which it has not run since.
-    pub(super) lanes: Vec<bool>,
-    /// Its lanes are those of the elements around a call of an operator.
-    pub(super) called: bool,
-}
-
 /// What the state of a program holds between two ticks, each at its place.
 #[derive(Default)]
 pub(crate) struct Cells {
     /// The number of the instance at the end of each way; 0 is the top level and at no end.
     ways: BTreeMap<Way, usize>,
+    /// The calls that computed an operator for the texels of a raster. They have no state (GPU-31),
+    /// but the model keeps bits of them, and so a swap must know of them.
+    pub(super) lifted: BTreeSet<Way>,
     /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
     /// The cells of names and of `prev`, and the value each `every-when` holds (EVERY-03).
@@ -187,8 +179,11 @@ pub(crate) struct Cells {
     /// Whether another version of the program may take the state over: then also what no part of
     /// this one reads is kept.
     pub(super) keeps: bool,
-    /// Each `every-when` that runs once after a swap, by its written place.
-    pub(super) forced: BTreeMap<usize, Forced>,
+    /// The lanes in which the body of an `every-when` runs once more although its condition may not hold:
+    /// a swap has changed it, and there it has not run since (EVERY-16).
+    pub(super) forced: BTreeMap<Key, Vec<bool>>,
+    /// The highest generation of a place of a pool that fell away with a swap (SWAP-31).
+    pub(super) dropped: u32,
 }
 
 impl Cells {
@@ -208,11 +203,6 @@ impl Cells {
     /// Whether a `readback` has read something.
     pub(super) fn holds_a_readback(&self) -> bool {
         !self.readbacks.is_empty()
-    }
-
-    /// Whether an `every-when` still runs once after a swap (EVERY-16).
-    pub(crate) fn waits(&self) -> bool {
-        !self.forced.is_empty()
     }
 
     /// The calls and the `for-each` that have an instance in this one, each with its number.
@@ -263,9 +253,19 @@ impl Cells {
         .collect()
     }
 
-    /// Where this `every-when` runs once after a swap, by its written place (EVERY-16).
-    pub(super) fn waiting(&self, node: usize) -> Option<&[bool]> {
-        self.forced.get(&node).map(|forced| &forced.lanes[..])
+    /// The body of this `every-when` runs in the lanes of `runs`, and in those of `active` in which it does
+    /// so because a swap has changed it, which it does once (EVERY-16): these come to `runs`.
+    pub(super) fn run_after_a_swap(&mut self, at: Key, runs: &mut [bool], active: &[bool]) {
+        let Some(waiting) = self.forced.get_mut(&at) else {
+            return;
+        };
+        for ((waits, runs), &active) in waiting.iter_mut().zip(runs).zip(active) {
+            *runs |= active && *waits;
+            *waits &= !*runs;
+        }
+        if !waiting.contains(&true) {
+            self.forced.remove(&at);
+        }
     }
 
     /// The lanes of `active` in which the cell at this place holds a value.

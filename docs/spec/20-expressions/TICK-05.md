@@ -14,14 +14,14 @@ Aus F3, Antwort A ([[ADR-0041]]), als Satz N3. [[TICK-01]] lässt die Ausdrücke
 
 `main` ist hier nur das `output`. Der `Control` davor ist kein Ausdruck von `main` und muss deshalb nicht den Typ `Unit` haben ([[LET-12]]). Von einer Deklaration `Control` liest das Modell den Namen, `:default` ([[PORT-29]]) und `:range` ([[72-sources]]); an `rgb` hält es an (Kasten `library` in [[20-expressions]]), ebenso an `output` (Kasten `outputs` in [[62-effects]]):
 
-```fuga clean open=library
+```fuga clean open=outputs size=2x1
 (Control helligkeit :default 0.5 :range [0 1])
 (output main (fill (rel 1.0) (rgb (control helligkeit) 0.0 0.0)))
 ```
 
 Auch als letzter Ausdruck gehört die Deklaration nicht zu `main`; `main` ist wieder nur das `output`, und sein Wert ist der des `output`, nicht der `Control`:
 
-```fuga clean open=library
+```fuga clean open=outputs size=2x1
 (output main (fill (rel 1.0) (rgb (control helligkeit) 0.0 0.0)))
 (Control helligkeit :default 0.5 :range [0 1])
 ```

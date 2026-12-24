@@ -36,8 +36,7 @@ Der Betrag hat den Typ seines Arguments:
 @typer('abs')
 def type_abs(node, t):
     def wants(a):
-        number = t.var(node.line, number=True)
-        return a if t.expect(number, a, node.line, 'abs') else ANY
+        return a if t.expect(t.var(node.line, number=True), a, node.items[1], 'abs') else ANY
     return type_one('abs', node, t, wants)
 
 

@@ -6,15 +6,15 @@
 //! program. The engine reads it behind the program, as one more expression that belongs to no
 //! island, checks both together and computes it before the run begins.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
+use crate::carried;
 use crate::check::{Checked, NON_FINITE};
-use crate::column::Column;
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
 use crate::port::{Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
-use crate::scope::{Scoped, declared_name};
+use crate::scope::{Declared, Scoped, declared_name};
 use crate::{Input, Recording, Value, compute};
 
 /// The kinds of device the engine knows, each with the name of its output, which gives events
@@ -26,9 +26,6 @@ pub(crate) const NO_LINE: &str = "no line of a script";
 /// The box of the model at what the show sends to an input that reads an output.
 const SHOW_ENGINE: &str = "show-engine";
 
-/// The question of the model from where a Control under `:slew` goes on after a swap.
-const AFTER_A_SWAP: &str = "NR-99";
-
 /// What a program declares outside of its islands.
 #[derive(Debug, Default)]
 pub(crate) struct Sources {
@@ -39,8 +36,6 @@ pub(crate) struct Sources {
     pub(crate) devices: HashMap<String, (&'static str, usize)>,
     /// The declarations that are written as one, in reading order, and their names.
     pub(crate) declared: Vec<(usize, String)>,
-    /// The lines of the declarations at which the model is not determined.
-    pub(crate) open: HashSet<u32>,
 }
 
 impl Sources {
@@ -73,7 +68,8 @@ pub(crate) struct Control {
     /// The bounds of `:range [lo hi]`.
     pub(crate) bounds: Option<[usize; 2]>,
     pub(crate) slew: Option<usize>,
-    /// It has no word that another package brings.
+    /// The model computes its numbers: it is determined in the declaration, and what stands there is free of
+    /// its surroundings.
     pub(crate) known: bool,
 }
 
@@ -248,6 +244,8 @@ struct Fader {
     moves: VecDeque<(u64, Value)>,
     /// What `show` computed of it last.
     shown: Option<Value>,
+    /// Before that, what `show` sent last of the Control of its name before a swap (SRC-24).
+    sent: Option<Value>,
 }
 
 impl Show {
@@ -283,6 +281,7 @@ impl Show {
                 step,
                 moves: VecDeque::new(),
                 shown: None,
+                sent: None,
             });
         }
         let mut show = Show {
@@ -291,21 +290,26 @@ impl Show {
             sends: VecDeque::new(),
         };
         for of in script {
-            show.place(of, scoped)?;
+            show.place(of, scoped, checked)?;
         }
         Ok(show)
     }
 
-    fn place(&mut self, of: Happens, scoped: &Scoped) -> Result<(), &'static str> {
+    fn place(
+        &mut self,
+        of: Happens,
+        scoped: &Scoped,
+        checked: &Checked,
+    ) -> Result<(), &'static str> {
         let Happens { k, moves, value } = of;
         match moves {
             Moves::Fader(control) => self.faders[control].moves.push_back((k, value)),
             Moves::Fire(output) => self.sends.push_back((k, output, value)),
             Moves::Send(output) => {
                 // PORT-17.
-                let element = scoped.outside.outputs[output].element;
-                let sent = Column::of(&value, &[true], &scoped.types);
-                if !element.holds(&sent.data, scoped) {
+                let element = checked.elements[output].as_ref();
+                let is_of_its_type = |of: &Declared| of.is_type_of(&value, &scoped.types);
+                if !element.is_some_and(is_of_its_type) || !carried::is_carried(&value) {
                     return Err(SIGNATURES);
                 }
                 self.sends.push_back((k, output, value));
@@ -326,11 +330,11 @@ impl Show {
         checked: &Checked,
     ) -> Result<(), &'static str> {
         let Moves::Fader(control) = of.moves else {
-            return self.place(of, scoped);
+            return self.place(of, scoped, checked);
         };
         is_read_as(self.faders[control].output, &of.value, scoped, checked)?;
         let k = of.k;
-        self.place(of, scoped)?;
+        self.place(of, scoped, checked)?;
         let fader = &mut self.faders[control];
         if let Err(reason) = fader.value(k) {
             fader.moves.pop_back();
@@ -373,17 +377,13 @@ impl Show {
         self.begun += 1;
         let at = Clock::SHOW.begins(k);
         for fader in &mut self.faders {
+            if fader.shown.is_none() && fader.sent.is_none() {
+                fader.sent = post.last(fader.output).cloned();
+            }
             let value = fader.value(k)?;
             if let Some(value) = &value
                 && fader.shown.as_ref().is_none_or(|shown| !same(shown, value))
             {
-                let sent = post.last(fader.output);
-                if fader.step.is_some()
-                    && fader.shown.is_none()
-                    && sent.is_some_and(|sent| !same(sent, value))
-                {
-                    return Err(AFTER_A_SWAP);
-                }
                 post.send(fader.output, at, at, value)?;
             }
             fader.shown = value;
@@ -430,7 +430,7 @@ impl Fader {
         let Some(step) = self.step else {
             return Ok(Some(Value::Float(value)));
         };
-        let before = self.shown.as_ref().or(start);
+        let before = self.shown.as_ref().or(self.sent.as_ref()).or(start);
         let Some(&Value::Float(before)) = before else {
             return Err(SIGNATURES);
         };
@@ -446,9 +446,9 @@ fn is_read_as(
     checked: &Checked,
 ) -> Result<(), &'static str> {
     let mut reads = scoped.outside.reads.iter();
-    let sent = Column::of(value, &[true], &scoped.types);
+    let element = checked.elements[output].as_ref();
     match reads.any(|read| read.output == Some(output))
-        && !checked.elements[output].0.holds(&sent.data, scoped)
+        && !element.is_some_and(|element| element.is_type_of(value, &scoped.types))
     {
         true => Err(TYPE_AT_A_PORT),
         false => Ok(()),

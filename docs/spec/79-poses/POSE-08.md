@@ -62,28 +62,28 @@ Steht der Typ des Punkts erst später fest und kennt ihn nur die Bibliothek, sag
 
 ```python
 library_calls('place')
-TAKES['place'] = (POSE, (VEC2, VEC3))
+ALWAYS['place'] = VEC3
 
 
 @typer('place')
 def type_place(node, t):
     def typed(args):
-        t.expect(POSE, args[0], node.line, 'place')
+        t.expect(POSE, args[0], argument(node, 0), 'place')
         return waiting_type(node, t, args[1:], lambda: point_type(args[1], node, t))
     return library_typed('place', node, t, 2, 2, typed)
 
 
 def point_type(v, node, t):
-    if any_of('place', [v], node, t):
+    if any_of([v], t):
         return ANY
     if seen(v, t) not in (VEC2, VEC3):
-        return mismatched('place', seen(v, t), node, t)
+        return mismatched('place', seen(v, t), argument(node, 1), t)
     return VEC3
 
 
 @form('place')
 def eval_place(node, env, run):
-    e, v = typed_values('place', node, env, run)
+    e, v = library_values(node, env, run)
     return Vector(at_pose(e, in_space(v)))
 
 

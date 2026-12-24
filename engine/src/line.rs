@@ -465,9 +465,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::Call;
-    use crate::Texels;
     use crate::command::Opened;
-    use crate::kernel::{Device, Kernel, Outside, Refusal};
+    use crate::kernel::{Device, Given, Kernel, Outside, Refusal};
 
     /// How often [`Refuses`] was asked.
     static ASKED: AtomicUsize = AtomicUsize::new(0);
@@ -476,12 +475,7 @@ mod tests {
     struct Refuses;
 
     impl Device for Refuses {
-        fn texels(
-            &mut self,
-            _: &Kernel,
-            _: &[u32],
-            _: Outside<'_>,
-        ) -> Result<Vec<Texels>, Refusal> {
+        fn texels(&mut self, _: &Kernel, _: &[u32], _: Outside<'_>) -> Result<Given, Refusal> {
             ASKED.fetch_add(1, Ordering::Relaxed);
             Err(Refusal::TooLarge)
         }

@@ -8,7 +8,8 @@ use super::cells::Key;
 use super::instances::{Callee, Types};
 use super::{Task, Walk};
 use crate::column::Data;
-use crate::scope::{Declared, RECORD_FINDINGS};
+use crate::part::FAULT;
+use crate::scope::Declared;
 
 impl<'t> Walk<'t, '_, '_> {
     /// The definition of the operator that a call or a bare name at this place takes, and what its
@@ -42,7 +43,7 @@ impl<'t> Walk<'t, '_, '_> {
         let instances = &self.scoped.interfaces[interface].instances;
         let methods = types.of.first().and_then(|of| instances.get(of));
         let method = methods.and_then(|methods| methods[number]);
-        let method = method.ok_or(RECORD_FINDINGS)?;
+        let method = method.ok_or(FAULT)?;
         Ok((self.scoped.defops[method].node, types))
     }
 
@@ -52,6 +53,9 @@ impl<'t> Walk<'t, '_, '_> {
         let variable = match of {
             Declared::Variable(variable) => variable,
             Declared::List(of) => return Declared::List(Rc::new(self.stands_for(instance, of))),
+            Declared::Raster(raster, of) => {
+                return Declared::Raster(*raster, Rc::new(self.stands_for(instance, of)));
+            }
             _ => return of.clone(),
         };
         loop {
@@ -82,7 +86,8 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let raster = |k: usize| matches!(self.computed((instance, k)).data, Data::Raster(_));
         let mut written = args.iter().filter(|&&k| !self.scoped.is_default(k));
-        if written.any(|&k| raster(k)) {
+        // One whose parameters take rasters takes them whole (RASTER-31, RASTER-87).
+        if self.typed.lifted.contains(&id) && written.any(|&k| raster(k)) {
             return self.begin_lifted(at, defop, args, active);
         }
         let (branch, reader) = self.context(instance, branch, reader);

@@ -44,6 +44,7 @@ Ein Name ohne Vorsatz lässt sich binden:
 ```python
 @rule('MOD-24')
 def prefix_bound(facts):
-    for line in sorted({b.line for b in facts.bindings if is_prefixed(b.name)}):
-        yield Finding('E-NAME-04', line, 'einen Namen mit Vorsatz bindet nichts')
+    for b in facts.bindings:
+        if is_prefixed(b.name):
+            yield Finding('E-NAME-04', b.line, 'einen Namen mit Vorsatz bindet nichts')
 ```

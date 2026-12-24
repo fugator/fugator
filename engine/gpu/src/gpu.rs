@@ -1,13 +1,14 @@
 //! A device that wgpu finds, and kernels run on it.
 
 use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::pin::pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Wake};
 use std::thread::{self, Thread};
 
 use fugator::Texels;
-use fugator::kernel::{self, Device, Outside, Raster, Refusal, Slice};
+use fugator::kernel::{self, Device, Given, Outside, Raster, Refusal, Slice};
 use wgpu::util::DeviceExt;
 
 use crate::kernel::{Kernel, bits};
@@ -26,6 +27,10 @@ pub struct Gpu {
     /// How the buffers of every kernel lie, and the shaders so far, each by its text.
     layout: wgpu::BindGroupLayout,
     pipelines: HashMap<String, wgpu::ComputePipeline>,
+    /// How many passes there were, so that each can tell its result from those before it.
+    passes: u32,
+    /// Why the device is gone, once it is.
+    lost: Arc<OnceLock<String>>,
 }
 
 /// Why the GPU did not compute.
@@ -35,6 +40,9 @@ pub enum Error {
     NoDevice(String),
     /// There are more lanes, or more inputs over them, than one pass on this device takes.
     TooLarge,
+    /// The device is gone, for the reason that wgpu names: its driver broke down or was restarted,
+    /// memory ran out in the middle of a pass, or the driver gave an error that wgpu does not know.
+    Lost(String),
 }
 
 impl Gpu {
@@ -55,7 +63,9 @@ impl Gpu {
                 Err(Error::NoDevice(reason)) => {
                     passed_over(&format!("{}: {reason}", adapter.get_info().name));
                 }
-                Err(Error::TooLarge) => unreachable!("nothing was computed yet"),
+                Err(Error::TooLarge | Error::Lost(_)) => {
+                    unreachable!("nothing was computed yet")
+                }
             }
         }
         Err(match adapters.is_empty() {
@@ -84,13 +94,26 @@ impl Gpu {
             label: Some("kernel"),
             entries: &[buffer(0, true), buffer(1, false), buffer(2, false)],
         });
+        let lost = Arc::new(OnceLock::new());
+        let told = Arc::clone(&lost);
+        device.set_device_lost_callback(move |reason, message| {
+            // The first reason is the one that counts.
+            let _ = told.set(format!("{reason:?} {message}").trim().to_string());
+        });
         Ok(Gpu {
             device,
             queue,
             info: adapter.get_info(),
             layout,
             pipelines: HashMap::new(),
+            passes: 0,
+            lost,
         })
+    }
+
+    /// Lets go of the device: it computes nothing more, as where its driver breaks down.
+    pub fn destroy(&self) {
+        self.device.destroy();
     }
 
     /// The name of the device and of its driver.
@@ -113,7 +136,7 @@ impl Gpu {
     /// # Panics
     ///
     /// Where the inputs are not those of the kernel and where wgpu refuses the shader, which are
-    /// faults of the engine; and where the device is lost while it computes.
+    /// faults of the engine. A shader that only the driver refuses can cost the device instead.
     pub fn compute(&mut self, kernel: &Kernel, inputs: &[Lanes]) -> Result<Lanes, Error> {
         let [(_, kind)] = kernel.results()[..] else {
             panic!("a kernel has a step");
@@ -139,7 +162,7 @@ impl Gpu {
         }
         let given = inputs.iter().flat_map(Lanes::bits);
         let given: Vec<u32> = [0, 0].into_iter().chain(given).collect();
-        let (words, _) = self.run(wgsl::shader(kernel, 0), &given, lanes, 1)?;
+        let (words, _) = self.run(wgsl::shader(kernel, 0), &given, lanes, [1, 1])?;
         Ok(Lanes::from_bits(kind, words.into_iter()))
     }
 
@@ -148,16 +171,53 @@ impl Gpu {
         bytes > limits.max_storage_buffer_binding_size || bytes > limits.max_buffer_size
     }
 
-    /// Runs a shader for each lane over these words, of which the first two are 0, and gives so many
-    /// words for each lane, the first of all lanes first, and whether a number that one needs left the
-    /// finite ones.
+    /// Runs a shader for each lane over these words, of which the first two are 0, and gives as many
+    /// words for each lane as the first number says, the first of all lanes first, and as many as the
+    /// second one for all lanes together, which the shader finds as 0.
     fn run(
         &mut self,
         shader: String,
         given: &[u32],
         lanes: usize,
-        results: usize,
-    ) -> Result<(Vec<u32>, bool), Error> {
+        counts: [usize; 2],
+    ) -> Result<(Vec<u32>, Vec<u32>), Error> {
+        if let Some(why) = self.lost.get() {
+            return Err(Error::Lost(why.clone()));
+        }
+        // Where the device goes meanwhile, wgpu panics itself or has nothing to read.
+        let passed = AssertUnwindSafe(|| self.pass(shader, given, lanes, counts));
+        let passed = catch_unwind(passed);
+        if passed.is_err() {
+            // Not every panic says that the device is gone. Of one that let go wgpu tells only when it
+            // is asked, once nothing runs there.
+            let all_done = wgpu::PollType::wait_indefinitely();
+            let asked = AssertUnwindSafe(|| self.device.poll(all_done));
+            let _ = catch_unwind(asked);
+            // Direct3D 12 takes the work of a device that is gone for done, but makes no buffer there.
+            let made = AssertUnwindSafe(|| {
+                self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("asked"),
+                    size: 4,
+                    usage: wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            });
+            let _ = catch_unwind(made);
+        }
+        match (self.lost.get(), passed) {
+            (Some(why), _) => Err(Error::Lost(why.clone())),
+            (None, Ok(passed)) => passed,
+            (None, Err(fault)) => resume_unwind(fault),
+        }
+    }
+
+    fn pass(
+        &mut self,
+        shader: String,
+        given: &[u32],
+        lanes: usize,
+        [results, together]: [usize; 2],
+    ) -> Result<(Vec<u32>, Vec<u32>), Error> {
         let row = self.device.limits().max_compute_workgroups_per_dimension;
         let groups = lanes.div_ceil(WORKGROUP) as u64;
         let (across, down) = match groups <= row.into() {
@@ -165,9 +225,9 @@ impl Gpu {
             false => (row, groups.div_ceil(row.into())),
         };
         let bytes = 4 * (lanes as u64).saturating_mul(results as u64);
-        // The result is read back with the word that says whether a number left the finite ones.
+        let more = 4 * (together as u64 + 1);
         let too_large = [4 * given.len() as u64, bytes].map(|bytes| self.is_too_large(bytes));
-        let read_back = bytes.saturating_add(4) > self.device.limits().max_buffer_size;
+        let read_back = bytes.saturating_add(more) > self.device.limits().max_buffer_size;
         if too_large.contains(&true) || read_back || down > row.into() {
             return Err(Error::TooLarge);
         }
@@ -188,14 +248,23 @@ impl Gpu {
         };
         let computed = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
         let result = buffer("result", bytes, computed);
-        // New buffers hold zeros.
-        let not_finite = buffer("not finite", 4, computed);
+        // One word more than the shader knows, the number of this pass. Not every driver that breaks
+        // down says so by itself, and where it drops the work, the memory that is read back can still
+        // hold a pass before. Only the pass itself brings its number there.
+        self.passes = self.passes.wrapping_add(1);
+        let mut said = vec![0; more as usize];
+        said[4 * together..].copy_from_slice(&self.passes.to_le_bytes());
+        let said = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("said"),
+            contents: &said,
+            usage: computed,
+        });
         let back = buffer(
             "read back",
-            bytes + 4,
+            bytes + more,
             wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         );
-        let entries = [&given, &result, &not_finite];
+        let entries = [&given, &result, &said];
         let entries = [0, 1, 2].map(|k| wgpu::BindGroupEntry {
             binding: k as u32,
             resource: entries[k].as_entire_binding(),
@@ -218,19 +287,23 @@ impl Gpu {
             pass.dispatch_workgroups(across, down as u32, 1);
         }
         encoder.copy_buffer_to_buffer(&result, 0, &back, 0, bytes);
-        encoder.copy_buffer_to_buffer(&not_finite, 0, &back, bytes, 4);
+        encoder.copy_buffer_to_buffer(&said, 0, &back, bytes, more);
         self.queue.submit([encoder.finish()]);
-        back.map_async(wgpu::MapMode::Read, .., |mapped| {
-            mapped.expect("the result can be read back");
-        });
+        // Whether it can be read shows below. A panic in here would keep wgpu from telling that the
+        // device is gone.
+        back.map_async(wgpu::MapMode::Read, .., |_| {});
         device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("the device answers");
         let words = back.get_mapped_range(..).expect("the result is mapped");
         let words = words.as_chunks().0.iter();
         let mut words: Vec<u32> = words.map(|&word| u32::from_le_bytes(word)).collect();
-        let not_finite = words.pop() != Some(0);
-        Ok((words, not_finite))
+        if words.pop() != Some(self.passes) {
+            let why = "the driver gave nothing back".to_string();
+            return Err(Error::Lost(self.lost.get_or_init(|| why).clone()));
+        }
+        let said = words.split_off(words.len() - together);
+        Ok((words, said))
     }
 }
 
@@ -266,7 +339,7 @@ impl Device for Gpu {
         kernel: &kernel::Kernel,
         sides: &[u32],
         outside: Outside<'_>,
-    ) -> Result<Vec<Texels>, Refusal> {
+    ) -> Result<Given, Refusal> {
         let read = outside.rasters.iter().flat_map(|raster| raster.sides);
         if sides.iter().chain(read).any(|&side| side > LARGEST_SIDE) {
             return Err(Refusal::TooLarge);
@@ -304,11 +377,16 @@ impl Device for Gpu {
         }
         let shader = wgsl::shader(&of, outside.values.len());
         let results = of.results();
-        let (words, not_finite) = self
-            .run(shader, &given, lanes, results.len())
-            .map_err(|_| Refusal::TooLarge)?;
-        if not_finite {
-            return Err(Refusal::NotFinite);
+        let (words, said) = self
+            .run(shader, &given, lanes, [results.len(), 1 + of.asks().len()])
+            .map_err(|error| match error {
+                Error::Lost(why) => Refusal::Lost(why),
+                Error::TooLarge => Refusal::TooLarge,
+                Error::NoDevice(_) => unreachable!("there is one"),
+            })?;
+        let needed = said[1..].iter().map(|&said| said != 0).collect();
+        if said[0] != 0 {
+            return Err(Refusal::NotFinite(needed));
         }
         let words = words.chunks(lanes).zip(results);
         let texels =
@@ -319,7 +397,8 @@ impl Device for Gpu {
                     Lanes::Bool(texels) => Texels::Bool(texels),
                 },
             );
-        Ok(texels.collect())
+        let texels = texels.collect();
+        Ok(Given { texels, needed })
     }
 }
 

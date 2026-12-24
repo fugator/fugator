@@ -1,22 +1,24 @@
-//! `defop` (`52-defop`): definitions, signatures and calls (DEFOP-07 to DEFOP-12, DEFOP-34,
-//! DEFOP-36, DEFOP-37), and the chain `|>` that is not written as one (DEFOP-31, DEFOP-32).
+//! `defop` (`52-defop`): definitions, signatures and calls (DEFOP-01, DEFOP-02, DEFOP-06, DEFOP-10,
+//! DEFOP-21, DEFOP-34, DEFOP-36, DEFOP-37, DEFOP-39), and the chain `|>` that is not written as one
+//! (DEFOP-31, DEFOP-32).
 //!
-//! What no rule says stops for [`FN_FINDINGS`]; a default that is no literal and a chain beside a
-//! bound head of a rewrite have reasons of their own (#435).
+//! The reasons to stop here: a default that is no literal, which the engine does not compute, and a chain
+//! beside a bound head of a rewrite have reasons of their own (#435).
 
-use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 
+use super::definitions::Meaning;
 use super::interface::Variable;
-use super::{
-    CORE_FORMS, Context, FN_FINDINGS, Frame, LETTERS, RECORD_FINDINGS, Role, Step, Walk, finding,
-};
-use crate::check::{LARGE_TYPES, LINE_OF_A_FINDING, NUMBER_OF_FINDINGS};
+use super::texel::Dimensions;
+use super::{Context, Frame, Hole, LETTERS, Role, Step, Walk};
+use crate::check::LARGE_TYPES;
 use crate::leaf::{self, Initial, Kind};
+use crate::library::Vector;
 use crate::module;
+use crate::op::Op;
 use crate::part;
-use crate::read::{Bracket, Item};
+use crate::read::Tree;
 
 /// The reason to stop at a chain in a program that may bind the head of a rewrite (LET-11): the
 /// engine writes chains out before it knows what is bound where.
@@ -36,13 +38,19 @@ pub(crate) enum Declared {
     ShowTime,
     Duration,
     Id,
+    /// A vector (LIB-30).
+    Vector(Vector),
+    /// `(Events A)`: the type of what the events carry (PORT-05).
+    Events(Rc<Declared>),
+    /// `(GpuValue A)`, `(Texture A)` or `(Volume A)`: the type of the texels (RASTER-82).
+    Raster(Dimensions, Rc<Declared>),
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
     Function(Rc<(Vec<Declared>, Declared)>),
     /// A record or an enum: this one of [`super::Scoped::types`].
     Named(usize),
     /// A variable of a type (TYPE-08): this one of [`super::Scoped::variables`].
     Variable(usize),
-    /// No type stands there, which has its finding (TYPE-09).
+    /// No type stands there, which has its finding (TYPE-09), or one that nobody knows.
     Untyped,
 }
 
@@ -59,64 +67,62 @@ impl Declared {
             "String" => Declared::String,
             "Keyword" => Declared::Keyword,
             "Unit" => Declared::Unit,
-            "ShowTime" => Declared::ShowTime,
-            "Duration" => Declared::Duration,
             "Id" => Declared::Id,
             _ => return None,
         })
     }
+
+    /// A type of the library, which one of the program of the same name hides (MOD-30).
+    fn of_the_library(name: &str) -> Option<Declared> {
+        Some(match name {
+            "ShowTime" => Declared::ShowTime,
+            "Duration" => Declared::Duration,
+            "Vec2" | "Vec3" | "IVec2" | "IVec3" => Declared::Vector(Vector::named(name)?),
+            _ => return None,
+        })
+    }
+
+    /// Whether a function lies anywhere in it.
+    pub(crate) fn holds_a_function(&self) -> bool {
+        match self {
+            Declared::Function(_) => true,
+            Declared::List(of) | Declared::Events(of) | Declared::Raster(_, of) => {
+                of.holds_a_function()
+            }
+            _ => false,
+        }
+    }
 }
 
-/// The reason to stop at a default that is no literal. NR-87 asks what else may stand there; a
-/// function value may (DEFOP-30), which the engine lacks.
+/// The reason to stop at a default that is no literal.
 const DEFAULTS: &str = "default that is no literal";
 
-/// Whether a leaf is a literal of a type that a signature names, or a keyword.
-fn is_literal(text: &str) -> bool {
-    literal_type(text).is_some() || leaf::kind(text) == Kind::Keyword
+/// The part that a type of the library brings which the engine lacks: one that its name alone names, or one
+/// that is written with another type. None for a name that nobody knows.
+fn lacking_type(name: &str, has_one: bool) -> Option<&'static str> {
+    Some(match (name, has_one) {
+        ("Option", true) | ("Anim", _) => part::LIBRARY,
+        ("Camera", false) => part::of_head("camera"),
+        ("Curve" | "Mesh", _) => part::of_head("draw"),
+        ("Color" | "StrokeId" | "Hit" | "Pose" | "Quat", false) => part::LIBRARY,
+        _ => return None,
+    })
 }
 
-/// The type of a literal.
-fn literal_type(text: &str) -> Option<Declared> {
-    match leaf::kind(text) {
-        Kind::Number if text.contains('.') => Some(Declared::Float),
-        Kind::Number => Some(Declared::Int),
-        Kind::Bool => Some(Declared::Bool),
-        _ => None,
-    }
-}
-
-/// What the engine reads of a `defop` on the top level.
-pub(super) enum Header {
-    Read(Defop),
-    /// It is not written as its chapter says (DEFOP-01, DEFOP-21, DEFOP-30): `E-FORM-03` in
-    /// this line.
-    Wrong(u32),
-    /// It holds a part the engine lacks.
-    Lacks(&'static str),
-}
-
-/// The part that a type of this name brings, which the engine lacks.
-fn lacking_type(name: &str) -> &'static str {
-    match name {
-        "Events" => part::of_head("port"),
-        "Camera" => part::of_head("camera"),
-        "Curve" | "Mesh" | "Canvas" => part::of_head("draw"),
-        "Raster" | "Size" => part::of_head("rel"),
-        // One of the library, or none at all (TYPE-09), such as a list with a size (TYPE-15) or a
-        // `Seq` (COLL-06).
-        _ => part::LIBRARY,
-    }
-}
-
-/// What the types of one definition are read with.
+/// What the types of one definition are read with, and what is found in them.
 #[derive(Default)]
 pub(super) struct Reading<'a> {
     /// In a signature a name that begins small is a variable of a type (TYPE-08): those it has so
     /// far. None in another definition.
     variables: Option<Vec<&'a str>>,
     /// Where no type stands (TYPE-09, TYPE-14, FN-30).
-    pub(super) wrong: Vec<usize>,
+    wrong: Vec<usize>,
+    /// A name of a type that nobody knows.
+    is_open: bool,
+    /// Why the engine cannot read a type that the model knows.
+    lacks: Option<&'static str>,
+    /// What each raster is written to be one of, with the node of its type.
+    texels: Vec<(Declared, usize)>,
 }
 
 impl<'a> Reading<'a> {
@@ -124,7 +130,7 @@ impl<'a> Reading<'a> {
     pub(super) fn signature(variables: impl IntoIterator<Item = &'a str>) -> Reading<'a> {
         Reading {
             variables: Some(variables.into_iter().collect()),
-            wrong: Vec::new(),
+            ..Reading::default()
         }
     }
 
@@ -140,27 +146,25 @@ struct Options {
     /// What stands behind `:where`.
     bounds: Option<usize>,
     first_of_body: usize,
+    /// The leaves of the options.
+    words: Vec<usize>,
 }
 
 /// Where the body of a `defop` without options begins: after its head, name, parameters, `->` and
 /// type.
 const BODY: usize = 5;
 
-impl Default for Options {
-    fn default() -> Options {
-        Options {
-            pure: false,
-            gpu: false,
-            bounds: None,
-            first_of_body: BODY,
-        }
-    }
+/// A parameter as it is written: the leaf of its name, its type, its keyword and its default.
+pub(crate) struct Parameter {
+    name: usize,
+    pub(crate) of: usize,
+    pub(crate) keyword: Option<usize>,
+    default: Option<usize>,
 }
 
-/// A `defop` on the top level, as far as the engine reads it: parameters with the types of
-/// [`Declared`], the named ones after the positional ones (DEFOP-22, DEFOP-23), such a result,
-/// at most `:pure` and `:where`, and a body (DEFOP-01). Or a method, as its interface declares it
-/// or as an instance defines it (IFACE-06).
+/// A `defop` on the top level that is written as one: parameters with the types of [`Declared`], the named
+/// ones after the positional ones (DEFOP-22, DEFOP-23), such a result, at most `:pure` and `:where`, and a
+/// body (DEFOP-01). Or a method, as its interface declares it or as an instance defines it (IFACE-06).
 #[derive(Debug)]
 pub(crate) struct Defop {
     pub(crate) node: usize,
@@ -172,37 +176,42 @@ pub(crate) struct Defop {
     /// The leaf of each parameter.
     pub(crate) params: Vec<usize>,
     /// The keyword of each named parameter, which are the last of the parameters.
-    pub(super) named: Vec<String>,
-    /// For each parameter, the literal that stands for a missing argument (DEFOP-30, DEFOP-33).
+    pub(crate) named: Vec<String>,
+    /// For each parameter, what stands for a missing argument (DEFOP-30, DEFOP-33).
     pub(crate) defaults: Vec<Option<usize>>,
     pub(crate) types: Vec<Declared>,
     pub(crate) result: Declared,
     pub(crate) body: Vec<usize>,
+    /// The checker gives its body types. It does not look at an option that the model does not know, at a
+    /// method that does not fit its interface (IFACE-09), nor at a second instance (IFACE-05).
+    pub(crate) is_typed: bool,
+    /// It stands in an instance of an interface whose name is like a hole: nothing says what its body gives
+    /// (FIND-12).
+    pub(crate) fits_anything: bool,
     /// It promises to be pure (PURE-16).
     pub(super) pure: bool,
     /// It is a method of an instance: it reads nothing and has no state (PURE-22).
     pub(crate) free: bool,
+    /// It is an own sign: this operator, for the types of its parameters (SIGN-01).
+    pub(crate) sign: Option<Op>,
     /// State arises in it or in what it calls (DEFOP-19).
     pub(crate) stateful: bool,
+    /// A cell arises in its own body, or the bit of a context that a call there reads (DEFOP-18).
+    pub(super) has_cells: bool,
     /// It reads `(entered?)` in the context of its call (DEFOP-17).
     pub(crate) reads: bool,
-    /// It does so otherwise than through the bare name of an operator that reads it.
-    pub(super) reads_itself: bool,
     /// The circle of calls and bare names it lies on, if it is recursive (PURE-25).
     pub(crate) circle: Option<usize>,
-    /// A cell arises in its own body (DEFOP-19).
-    pub(super) cells: bool,
-    /// A place that names it stands in a branch of an `if`, which may rest.
+    /// Its calls count for the depth (PURE-31): it lies on such a circle, or on one through a method,
+    /// which leads to that of each instance.
+    pub(crate) is_counted: bool,
+    /// A call of it stands in a branch, which may rest.
     pub(super) rests: bool,
+    /// A call of it computes over rasters texel by texel (RASTER-31, IFACE-36).
+    pub(crate) is_lifted: bool,
 }
 
 impl Defop {
-    /// It reads `(entered?)` only through the bare name of an operator that does, which reads where
-    /// it stands (FN-16). Of such an operator the model finds nothing, and no rule says that.
-    pub(crate) fn reads_by_a_name(&self) -> bool {
-        self.reads && !self.reads_itself
-    }
-
     /// One without a body, all of whose parameters stand by their position.
     pub(super) fn new(
         node: usize,
@@ -220,23 +229,100 @@ impl Defop {
             types,
             result,
             body: Vec::new(),
+            is_typed: true,
+            fits_anything: false,
             pure: false,
             free: false,
+            sign: None,
             stateful: false,
+            has_cells: false,
             reads: false,
-            reads_itself: false,
             circle: None,
-            cells: false,
+            is_counted: false,
             rests: false,
+            is_lifted: false,
         }
+    }
+
+    /// How many parameters stand by their position (DEFOP-22).
+    pub(crate) fn positional(&self) -> usize {
+        self.params.len() - self.named.len()
+    }
+
+    /// The parameter that this keyword names.
+    pub(crate) fn number_of(&self, word: &str) -> Option<usize> {
+        let named = self.named.iter().position(|name| name == word)?;
+        Some(self.positional() + named)
     }
 }
 
-impl Defop {
-    /// Whether a call can lift it over a raster: what it takes and gives are texels (RASTER-31).
-    pub(crate) fn takes_texels(&self) -> bool {
-        let mut types = self.types.iter().chain([&self.result]);
-        types.all(|of| matches!(of, Declared::Int | Declared::Float | Declared::Bool))
+/// How the arguments of a call fit the parameters of the `defop` it names.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Fit {
+    /// Each parameter has its argument or its default.
+    Fits,
+    /// They do not (DEFOP-34): the arguments of the call are those written, without keywords.
+    Misses,
+    /// The name is like a hole (FIND-12): the arguments of the call are those written.
+    Hole,
+}
+
+impl Tree<'_> {
+    /// Whether a leaf may be the name of a definition or of a parameter, which `_` stands for too.
+    pub(crate) fn is_name_or_blank(&self, node: usize) -> bool {
+        self.leaf(node)
+            .is_some_and(|text| matches!(leaf::kind(text), Kind::Name | Kind::Blank))
+    }
+
+    /// Whether a form has the head, the name, the parameters, the type and the body of a `defop` (DEFOP-01,
+    /// DEFOP-36, DEFOP-37), whatever its options are: each parameter is a keyword or begins as `(name Type …)`
+    /// does.
+    pub(crate) fn is_a_defop(&self, children: &[usize]) -> bool {
+        let is_parameter = |&entry: &usize| {
+            let named = self.part_of(entry).filter(|of| of.len() > 1);
+            self.keyword(entry).is_some() || named.is_some_and(|of| self.is_name_or_blank(of[0]))
+        };
+        children.len() > BODY
+            && self.is_name_or_blank(children[1])
+            && self.leaf(children[3]) == Some("->")
+            && self
+                .square(children[2])
+                .is_some_and(|of| of.iter().all(is_parameter))
+    }
+
+    /// The parameters of a `defop`: `(p Type)`, or its keyword and `(p Type :default value)`, whose name
+    /// and keyword are one (TYPE-12). None where they are not written so.
+    pub(crate) fn parameters(&self, vector: usize) -> Option<Vec<Parameter>> {
+        let mut entries = self.square(vector)?.iter();
+        let mut parameters = Vec::new();
+        while let Some(&entry) = entries.next() {
+            let keyword = self.keyword(entry).map(|_| entry);
+            let written = match keyword {
+                Some(_) => *entries.next()?,
+                None => entry,
+            };
+            let (name, of, default) = match *self.part_of(written)? {
+                [name, of] => (name, of, None),
+                [name, of, word, default]
+                    if keyword.is_some() && self.leaf(word) == Some(":default") =>
+                {
+                    (name, of, Some(default))
+                }
+                _ => return None,
+            };
+            if let Some(word) = self.keyword(entry)
+                && word.strip_prefix(':') != self.leaf(name)
+            {
+                return None;
+            }
+            parameters.push(Parameter {
+                name,
+                of,
+                keyword,
+                default,
+            });
+        }
+        Some(parameters)
     }
 }
 
@@ -248,14 +334,20 @@ impl<'t, 'a> Walk<'t, 'a> {
         defop: usize,
         children: &[usize],
         context: Context,
-    ) -> Result<(), &'static str> {
-        let written = children[1..].to_vec();
-        let (args, walked) = if self.out.defops[defop].named.is_empty() {
-            (written.clone(), written)
-        } else {
-            match self.arguments(defop, &written) {
-                Some(found) => found,
-                None => return self.unfitting(node, defop, &written),
+        is_a_hole: bool,
+    ) {
+        let written = &children[1..];
+        let (args, walked, fit) = match self.arguments(defop, written) {
+            _ if is_a_hole => (written.to_vec(), written.to_vec(), Fit::Hole),
+            Some((args, walked)) => (args, walked, Fit::Fits),
+            None => {
+                let of = &self.out.defops[defop];
+                let is_no_word = |&&k: &&usize| self.keyword(k).is_none();
+                let args: Vec<usize> = match of.named.is_empty() {
+                    true => written.to_vec(),
+                    false => written.iter().filter(is_no_word).copied().collect(),
+                };
+                (args.clone(), args, Fit::Misses)
             }
         };
         self.name_of_defop(node, context);
@@ -263,19 +355,22 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.roles[node] = Role::Call {
             defop,
             args,
+            fit,
             branch: context.branch,
             reader: context.reader,
         };
         self.children(node, &walked, context);
-        Ok(())
     }
 
-    /// The arguments of a call of a `defop` with named parameters, in the order of the
-    /// parameters, and those that are written, in the order of the text (DEFOP-24, DEFOP-25,
-    /// DEFOP-33). None where they do not fit (DEFOP-34).
+    /// The arguments of a call of a `defop` in the order of the parameters, and those that are written, in
+    /// the order of the text (DEFOP-24, DEFOP-25, DEFOP-33). None where they do not fit (DEFOP-34).
     fn arguments(&self, defop: usize, written: &[usize]) -> Option<(Vec<usize>, Vec<usize>)> {
         let of = &self.out.defops[defop];
-        let positional = of.params.len() - of.named.len();
+        if of.named.is_empty() {
+            let fits = written.len() == of.params.len();
+            return fits.then(|| (written.to_vec(), written.to_vec()));
+        }
+        let positional = of.positional();
         if written.len() < positional {
             return None;
         }
@@ -284,375 +379,246 @@ impl<'t, 'a> Walk<'t, 'a> {
         for (slot, &arg) in slots.iter_mut().zip(&walked) {
             *slot = Some(arg);
         }
-        let mut pairs = written[positional..].chunks(2);
-        pairs.try_for_each(|pair| {
+        for pair in written[positional..].chunks(2) {
             let &[word, value] = pair else {
                 return None;
             };
-            let word = self.leaf(word)?;
-            let k = positional + of.named.iter().position(|n| n == word)?;
+            let k = of.number_of(self.keyword(word)?)?;
             if slots[k].replace(value).is_some() {
                 return None;
             }
             walked.push(value);
-            Some(())
-        })?;
+        }
         let slots = slots.into_iter().zip(&of.defaults);
         let args = slots.map(|(slot, &default)| slot.or(default));
         Some((args.collect::<Option<Vec<_>>>()?, walked))
     }
 
-    /// DEFOP-34: `E-AUFRUF-01` where the arguments do not fit the parameters. What else such a
-    /// call has, no rule says, so the engine gives this only for a form on the top level whose
-    /// values are literals of the types of their parameters.
-    fn unfitting(
-        &mut self,
-        node: usize,
-        defop: usize,
-        written: &[usize],
-    ) -> Result<(), &'static str> {
-        let of = &self.out.defops[defop];
-        let line = self.line(node);
-        let positional = of.params.len() - of.named.len();
-        let fits = |param: usize, arg: usize| {
-            let value = self.leaf(arg).and_then(literal_type);
-            value.is_some_and(|value| of.types.get(param) == Some(&value))
-        };
-        // Whether what a type variable stands for is a finding of its own there, no rule says.
-        let mut plain = of.variables.is_empty()
-            && self.tree.tops().binary_search(&node).is_ok()
-            && written.iter().all(|&k| self.tree.nodes()[k].line == line);
-        let (first, rest) = written.split_at(positional.min(written.len()));
-        plain &= first.iter().enumerate().all(|(k, &arg)| fits(k, arg));
-        for pair in rest.chunks(2) {
-            let word = self.leaf(pair[0]);
-            let keyword = word.is_some_and(|text| leaf::kind(text) == Kind::Keyword);
-            plain &= match *pair {
-                // A keyword and the value of its parameter, which has some literal type where
-                // there is no such parameter.
-                [_, value] if keyword => match of.named.iter().position(|n| Some(&**n) == word) {
-                    Some(k) => fits(positional + k, value),
-                    None => self.leaf(value).is_some_and(is_literal),
-                },
-                [_] => keyword || word.is_some_and(is_literal),
-                _ => false,
-            };
+    /// A definition of an operator, a type or an interface, an instance or a `derive` that the walk meets.
+    /// Beside the top level it is none (DEFOP-06, REC-12), and one that is not written as its chapter says
+    /// has its findings; nothing in either is read.
+    pub(super) fn definition(&mut self, node: usize) {
+        if self.tree.tops().binary_search(&node).is_err() {
+            return self.broken(node, "E-FORM-04", &[], Context::default());
         }
-        if !plain {
-            return Err(FN_FINDINGS);
-        }
-        self.out.roles[node] = Role::Broken;
-        self.out.order.push(node);
-        self.out.findings.push(finding("E-AUFRUF-01", line));
-        Ok(())
-    }
-
-    /// A `defop` the walk meets. On the top level it has its place in [`super::Scoped::defops`] already,
-    /// or the engine does not read it.
-    pub(super) fn definition(&mut self, node: usize) -> Result<(), &'static str> {
-        if !matches!(self.out.roles[node], Role::Defop(_)) {
-            // DEFOP-06: nothing in it is read, and it defines no name.
-            if self.tree.tops().binary_search(&node).is_err() {
-                self.broken(node, "E-FORM-04");
-                return Ok(());
+        if let Some(lines) = self.wrong.remove(&node) {
+            for line in lines {
+                self.found("E-FORM-03", line);
             }
-            return match self.unread.get(&node) {
-                Some(&Header::Wrong(line)) => {
-                    self.out.roles[node] = Role::Broken;
-                    self.out.order.push(node);
-                    self.out.findings.push(finding("E-FORM-03", line));
-                    self.conditions_unread(node);
-                    Ok(())
-                }
-                Some(&Header::Lacks(part)) => Err(part),
-                _ => unreachable!("define met every form on the top level"),
-            };
+            return self.apart(node, &[], Context::default());
         }
-        self.operator(node);
-        Ok(())
+        if matches!(self.out.roles[node], Role::Defop(_)) {
+            self.operator(node);
+        }
+        let methods = self.methods.remove(&node).unwrap_or_default();
+        self.steps
+            .extend(methods.into_iter().rev().map(Step::Method));
     }
 
-    /// The body of a `defop` or of a method of an instance, with its parameters in sight.
+    /// The defaults and the body of a `defop`, or the body of a method of an instance, which see the
+    /// parameters; a default sees them only to be told that it may not (DEFOP-39).
     pub(super) fn operator(&mut self, node: usize) {
         let Role::Defop(index) = self.out.roles[node] else {
             unreachable!("an operator that is read")
         };
         let defop = &self.out.defops[index];
-        let (params, types, body) = (
-            defop.params.clone(),
-            defop.types.clone(),
-            defop.body.clone(),
-        );
-        for (&param, declared) in params.iter().zip(&types) {
-            self.out.roles[param] = Role::Param(declared.clone());
+        let mut params: Vec<usize> = defop.params.clone();
+        let body = defop.body.clone();
+        let defaults: Vec<usize> = defop.defaults.iter().copied().flatten().collect();
+        for &param in &params {
+            self.out.roles[param] = Role::Param;
             self.out.order.push(param);
         }
-        self.sequence(node, &params, &body);
-        // A default is a literal; it is checked at the definition (DEFOP-30).
-        let defaults = self.out.defops[index].defaults.clone();
-        for default in defaults.into_iter().flatten() {
-            self.out.roles[default] = Role::Literal;
-            self.out.order.push(default);
-        }
-    }
-
-    /// Enters the body of a form on the top level, which sees these names.
-    pub(super) fn sequence(&mut self, node: usize, names: &[usize], body: &[usize]) {
+        // In the order of the text, in which a named one can stand before one that is not.
+        params.sort_unstable();
         let frame = self.frames.len();
-        let names = self.parameters(node, names, frame);
-        self.frames.push(Frame {
-            ready: usize::MAX,
-            in_body: false,
-            names,
-        });
+        let names = self.parameters(node, &params, frame);
+        self.frames.push(Frame { ready: 0, names });
         self.steps.push(Step::Exit(frame));
         self.steps.push(Step::Leave(node));
         for &expression in body.iter().rev() {
             self.steps.push(Step::Enter(expression, Context::default()));
         }
-    }
-
-    /// The definitions of operators on the top level, in the order of the text: `defop`, the
-    /// methods of interfaces and those of instances. Their names hold everywhere, before the walk
-    /// begins.
-    pub(super) fn define(&mut self) {
-        let mut derives = false;
-        for &top in self.tree.tops() {
-            let Some(children @ [head, items @ ..]) = self.call_of(top) else {
-                continue;
-            };
-            match self.leaf(*head) {
-                Some("defop") => self.define_defop(top, children),
-                Some("definterface") => self.define_methods(top),
-                Some("instance") => self.define_instance(top, items),
-                Some("derive") => {
-                    derives = true;
-                    self.define_derive(top, items);
-                }
-                _ => {}
-            }
+        self.steps.push(Step::Ready(frame, usize::MAX));
+        for &default in defaults.iter().rev() {
+            self.steps.push(Step::Enter(default, Context::default()));
         }
-        self.derived();
-        // LET-11: a program may give the name another meaning. What a `derive` is then, no rule
-        // says.
-        if derives && self.defined.contains_key("derive") {
-            self.unstated(RECORD_FINDINGS);
+        if defaults.iter().any(|&k| !self.is_a_literal(k)) {
+            self.open(DEFAULTS);
         }
     }
 
-    fn define_defop(&mut self, top: usize, children: &[usize]) {
-        let mut reading = Reading::signature([]);
-        let header = self.header(top, children, &mut reading);
-        let name = children.get(1).and_then(|&k| self.leaf(k));
-        // What a call of its name means.
-        let meaning = match header {
-            Header::Read(defop) => {
-                for &node in &reading.wrong {
-                    self.at_the_definition("E-TYP-03", node, top);
-                }
-                let defaults = defop.defaults.iter().flatten();
-                self.out.defaults.extend(defaults);
-                self.out.defops.push(defop);
-                self.out.roles[top] = Role::Defop(self.out.defops.len() - 1);
-                self.bounds(top, children, reading.variables())
-                    .map(|()| self.out.defops.len() - 1)
-            }
-            Header::Wrong(line) => {
-                self.out.unread.insert(top);
-                // Whether a name twice among its parameters is a finding too (DEFOP-10), no
-                // rule says.
-                if self.twice_a_parameter(children) {
-                    self.unstated(FN_FINDINGS);
-                }
-                // Nor whether a `:where` that is written wrong too is another one (IFACE-06).
-                let mut wheres = children.windows(2);
-                if wheres.any(|pair| {
-                    self.leaf(pair[0]) == Some(":where") && self.needs(pair[1], &[]).is_none()
-                }) {
-                    self.unstated(RECORD_FINDINGS);
-                }
-                self.unread.insert(top, Header::Wrong(line));
-                // No rule says what a call of it is.
-                Err(FN_FINDINGS)
-            }
-            Header::Lacks(part) => {
-                self.unread.insert(top, Header::Lacks(part));
-                Err(part)
-            }
-        };
-        // _ defines no name (DEFOP-37).
-        if name.is_some_and(|text| leaf::kind(text) == Kind::Name) {
-            self.name_operator(children[1], top, meaning, false);
-        }
-    }
-
-    /// The variables of the types of a signature that is read, with what `:where` says they need
-    /// (IFACE-03).
-    fn bounds(
-        &mut self,
-        top: usize,
-        children: &[usize],
-        variables: &[&str],
-    ) -> Result<(), &'static str> {
-        let options = self.options(top, children);
-        let bounds = options.ok().and_then(|options| options.bounds);
-        let (mut bounded, mut read) = (true, Ok(()));
-        let mut needs = vec![Vec::new(); variables.len()];
-        if let Some(bounds) = bounds {
-            match self.needs(bounds, variables) {
-                Some(of) => {
-                    for (interface, variable) in of.needs {
-                        needs[variable].push(interface);
-                    }
-                    if let Some(part) = of.lacks {
-                        self.out.boxed.get_or_insert(part);
-                        read = Err(part);
-                    }
-                    if let Some(why) = of.unsure {
-                        self.unstated(why);
-                        read = Err(why);
-                    }
-                }
-                None => {
-                    bounded = false;
-                    self.at_the_definition("E-FORM-03", bounds, top);
-                }
-            }
-        }
-        // The types of the signature name them, whatever is read of the bounds.
-        let first = self.out.variables.len();
-        self.out.variables.extend(
-            needs
-                .into_iter()
-                .zip(variables)
-                .map(|(needs, name)| Variable {
-                    name: name.to_string(),
-                    definition: top,
-                    needs,
-                    bounded,
-                }),
-        );
-        let end = self.out.variables.len();
-        let defop = self.out.defops.last_mut().expect("it is read");
-        defop.variables = first..end;
-        read
-    }
-
-    /// Gives an operator its name, that of a `defop` or a method (IFACE-10): `form` is its
-    /// definition, and `meaning` what a call of the name takes.
-    pub(super) fn name_operator(
-        &mut self,
-        leaf: usize,
-        form: usize,
-        meaning: Result<usize, &'static str>,
-        is_method: bool,
-    ) {
-        let name = self.leaf(leaf).expect("a name");
-        let line = self.line(form);
-        let named = self.line(leaf);
-        // LET-10: a core form keeps its meaning, so no call means this operator.
-        let core = CORE_FORMS.contains(&name);
-        if core {
-            if meaning.is_err() {
-                self.unstated(FN_FINDINGS);
-            }
-            self.out.findings.push(finding("E-NAME-04", named));
-        }
-        // DEFOP-12: at the definition, also where the name stands in the next line.
-        let initial = leaf::initial(name);
-        if initial == Initial::Unsaid {
-            self.unstated(LETTERS);
-        }
-        if initial != Initial::Small || name.starts_with("def") {
-            // Whether a form that is written wrong has this finding too, no rule says.
-            if self.unread.contains_key(&form) {
-                self.unstated(FN_FINDINGS);
-            }
-            if is_method && line != named {
-                self.unstated(LINE_OF_A_FINDING);
-            }
-            self.out.findings.push(finding("E-NAME-04", line));
-        }
-        if core {
-            // Two definitions of such a name (DEFOP-11, IFACE-13).
-            if !self.core_names.insert(name) {
-                self.unstated(FN_FINDINGS);
-            }
-            return;
-        }
-        let (before, methods) = self.namings.entry(name).or_default();
-        *methods |= is_method;
-        *before += 1;
-        // DEFOP-11 speaks of two `defop`, IFACE-13 of one and a method.
-        if *before > 2 && *methods {
-            self.out.unstated.get_or_insert(RECORD_FINDINGS);
-        }
-        match self.defined.get_mut(name) {
-            None => {
-                self.defined.insert(name, meaning);
-            }
-            // DEFOP-11: at the later definition. Which one a call means, no rule says.
-            Some(first) => {
-                let unread = first.is_err() || meaning.is_err();
-                *first = Err(FN_FINDINGS);
-                if line != named {
-                    self.unstated(LINE_OF_A_FINDING);
-                }
-                if unread {
-                    self.unstated(FN_FINDINGS);
-                }
-                self.out.findings.push(finding("E-NAME-02", line));
-            }
-        }
-    }
-
-    /// Whether two parameters of a `defop` that is written wrong have one name.
-    fn twice_a_parameter(&self, children: &[usize]) -> bool {
-        let Some(Item::Seq {
-            bracket: Bracket::Square,
-            children: entries,
-        }) = children.get(2).map(|&k| &self.tree.nodes()[k].item)
-        else {
-            return false;
-        };
-        let mut names = HashSet::new();
-        entries.iter().any(|&entry| {
-            let Item::Seq { children, .. } = &self.tree.nodes()[entry].item else {
-                return false;
-            };
-            let name = children.first().and_then(|&k| self.leaf(k));
-            name.is_some_and(|text| leaf::kind(text) == Kind::Name && !names.insert(text))
+    fn is_a_literal(&self, node: usize) -> bool {
+        self.leaf(node).is_some_and(|text| {
+            matches!(
+                leaf::kind(text),
+                Kind::Number | Kind::Bool | Kind::String | Kind::Keyword
+            )
         })
     }
 
+    /// Reads a `defop` on the top level: its name holds everywhere, before the walk begins.
+    pub(super) fn define_defop(&mut self, top: usize, children: &[usize]) {
+        let lines = self.wrong_lines(top, children);
+        if !lines.is_empty() {
+            self.wrong.insert(top, lines);
+            return;
+        }
+        let options = self.options(children);
+        let parameters = self.tree.parameters(children[2]).expect("it is read");
+        let (positional, named): (Vec<Parameter>, Vec<Parameter>) =
+            parameters.into_iter().partition(|of| of.keyword.is_none());
+        let words = named.iter().filter_map(|of| self.keyword(of.keyword?));
+        let words: Vec<String> = words.map(str::to_string).collect();
+        let parameters: Vec<Parameter> = positional.into_iter().chain(named).collect();
+        let mut reading = Reading::signature([]);
+        // What the model does not know of the options keeps it from the signature (box `options`).
+        let is_typed = !options.gpu;
+        let (types, result) = match is_typed {
+            true => {
+                let types = parameters
+                    .iter()
+                    .map(|of| self.declared(of.of, 0, &mut reading));
+                let types: Vec<Declared> = types.collect();
+                (types, self.declared(children[4], 0, &mut reading))
+            }
+            false => {
+                self.open(OPTIONS);
+                (vec![Declared::Untyped; parameters.len()], Declared::Untyped)
+            }
+        };
+        self.read_types(&reading);
+        let variables = self.bounds(top, options.bounds, reading.variables());
+        self.out
+            .defaults
+            .extend(parameters.iter().filter_map(|of| of.default));
+        self.out.roles[top] = Role::Defop(self.out.defops.len());
+        self.out.defops.push(Defop {
+            variables,
+            named: words,
+            defaults: parameters.iter().map(|of| of.default).collect(),
+            body: match is_typed {
+                true => children[options.first_of_body..].to_vec(),
+                false => Vec::new(),
+            },
+            is_typed,
+            pure: options.pure,
+            sign: self
+                .definitions
+                .signs
+                .get(&top)
+                .and_then(|sign| sign.as_ref())
+                .map(|sign| sign.op),
+            ..Defop::new(
+                top,
+                parameters.iter().map(|of| of.name).collect(),
+                types,
+                result,
+            )
+        });
+    }
+
+    /// The variables of the types of a signature, with what `:where` says they need (IFACE-03).
+    fn bounds(&mut self, top: usize, bounds: Option<usize>, variables: &[&str]) -> Range<usize> {
+        let first = self.out.variables.len();
+        let variables = variables.iter().map(|name| Variable::new(name, top, true));
+        self.out.variables.extend(variables);
+        for (interface, variable) in bounds.and_then(|k| self.tree.bounds(k)).unwrap_or_default() {
+            let mut of = self.out.variables[first..].iter();
+            // One that no type of the signature brings stands in one that cannot be read (IFACE-17).
+            if let Some(of) = of.position(|of| of.name == variable) {
+                self.needs(first + of, interface);
+            }
+        }
+        first..self.out.variables.len()
+    }
+
+    /// The findings on the types of a definition (TYPE-09), and whether it names one that nobody knows.
+    pub(super) fn read_types(&mut self, reading: &Reading<'a>) {
+        self.out.texels.extend(reading.texels.iter().cloned());
+        for &node in &reading.wrong {
+            self.of_a_type("E-TYP-03", self.line(node));
+        }
+        if reading.is_open {
+            self.open(part::LIBRARY);
+        }
+        if let Some(part) = reading.lacks {
+            self.unstated(part);
+        }
+    }
+
     /// A type as a definition writes it: one of the plain ones, a record or an enum of the program,
-    /// `(List A)` or `(Fn [A …] B)` (FN-28); else the part that the engine lacks.
+    /// `(List A)` or `(Fn [A …] B)` (FN-28).
     pub(super) fn declared(
         &self,
         node: usize,
         depth: usize,
         reading: &mut Reading<'a>,
-    ) -> Result<Declared, &'static str> {
-        let named = match self.tree.nodes()[node].item {
-            Item::Leaf(name) if leaf::kind(name) == Kind::Name => Some(name),
-            _ => None,
-        };
+    ) -> Declared {
         // The model does not write out a `|>` that stands for a type (DEFOP-31).
         if self.tree.nodes()[node].chain().is_some() {
-            return Err(part::FAULT);
+            reading.lacks.get_or_insert(part::FAULT);
+            return Declared::Untyped;
         }
-        // A type whose prefix names no module of the program: MOD-23 reports it, or MOD-46 its `use`,
-        // or only the library knows it.
-        if named.is_some_and(module::is_prefixed) {
-            return Ok(Declared::Untyped);
+        if depth > DEEPEST_TYPE {
+            reading.lacks.get_or_insert(LARGE_TYPES);
+            return Declared::Untyped;
         }
-        let initial = named.map(leaf::initial);
-        if initial == Some(Initial::Unsaid) {
-            return Err(LETTERS);
+        if let Some(name) = self.name(node) {
+            return self.named_type(node, name, reading);
+        }
+        let written = self.part_of(node).and_then(|children| {
+            let (&head, args) = children.split_first()?;
+            Some((self.name(head)?, args))
+        });
+        match written {
+            Some(("List", &[of])) if !self.definitions.types.contains_key("List") => {
+                Declared::List(Rc::new(self.declared(of, depth + 1, reading)))
+            }
+            Some(("Events", &[of])) if !self.definitions.types.contains_key("Events") => {
+                Declared::Events(Rc::new(self.declared(of, depth + 1, reading)))
+            }
+            Some((head, &[of]))
+                if let Some(raster) = Dimensions::of(head)
+                    && !self.definitions.types.contains_key(head) =>
+            {
+                let texel = self.declared(of, depth + 1, reading);
+                reading.texels.push((texel.clone(), node));
+                Declared::Raster(raster, Rc::new(texel))
+            }
+            Some(("Fn", &[arguments, result])) if self.square(arguments).is_some() => {
+                let entries = self.square(arguments).expect("a vector").iter();
+                let arguments = entries.map(|&k| self.declared(k, depth + 1, reading));
+                let arguments = arguments.collect();
+                let result = self.declared(result, depth + 1, reading);
+                Declared::Function(Rc::new((arguments, result)))
+            }
+            Some((head, args)) if self.may_be_a_type(head, args.len(), reading) => {
+                Declared::Untyped
+            }
+            _ => {
+                reading.wrong.push(node);
+                Declared::Untyped
+            }
+        }
+    }
+
+    /// The type that a name alone means.
+    fn named_type(&self, node: usize, name: &'a str, reading: &mut Reading<'a>) -> Declared {
+        // What stands behind a prefix that names no module of the program, MOD-23 or MOD-46 reports.
+        if module::is_prefixed(name) || self.definitions.holes.contains(name) {
+            return Declared::Untyped;
+        }
+        if let Some(plain) = Declared::of(name) {
+            return plain;
+        }
+        let initial = leaf::initial(name);
+        if initial == Initial::Unsaid {
+            reading.lacks.get_or_insert(LETTERS);
+            return Declared::Untyped;
         }
         // TYPE-08: in a signature a small name is a variable of a type.
-        if let Some(name) = named
-            && initial == Some(Initial::Small)
+        if initial == Initial::Small
             && let Some(variables) = &mut reading.variables
         {
             let known = variables.iter().position(|of| *of == name);
@@ -660,273 +626,198 @@ impl<'t, 'a> Walk<'t, 'a> {
             if known.is_none() {
                 variables.push(name);
             }
-            return Ok(Declared::Variable(self.out.variables.len() + number));
+            return Declared::Variable(self.out.variables.len() + number);
         }
-        let no_type = |reading: &mut Reading<'a>| {
+        if let Some(&of) = self.definitions.types.get(name) {
+            return Declared::Named(of);
+        }
+        if let Some(of) = Declared::of_the_library(name) {
+            return of;
+        }
+        if let Some(part) = lacking_type(name, false) {
+            reading.lacks.get_or_insert(part);
+        } else if initial == Initial::Capital && !["Op", "Seq"].contains(&name) {
+            reading.is_open = true;
+        } else {
             reading.wrong.push(node);
-            Ok(Declared::Untyped)
-        };
-        let children = match &self.tree.nodes()[node].item {
-            Item::Leaf(name) => {
-                return match (self.types.get(name), Declared::of(name)) {
-                    (Some(&of), _) => Ok(Declared::Named(of?)),
-                    (None, Some(plain)) => Ok(plain),
-                    _ if initial != Some(Initial::Capital) || *name == "Op" => no_type(reading),
-                    _ => Err(lacking_type(name)),
-                };
-            }
-            Item::Seq {
-                bracket: Bracket::Round,
-                children,
-            } => children,
-            Item::Seq { .. } => return no_type(reading),
-        };
-        let head = children.first().and_then(|&k| self.leaf(k)).unwrap_or("");
-        if let ("List", &[_, of]) = (head, children.as_slice()) {
-            if depth >= DEEPEST_TYPE {
-                return Err(LARGE_TYPES);
-            }
-            let of = self.declared(of, depth + 1, reading)?;
-            return Ok(Declared::List(Rc::new(of)));
         }
-        if head != "Fn" {
-            let known = self.types.contains_key(head) || Declared::of(head).is_some();
-            return match leaf::initial(head) {
-                Initial::Unsaid => Err(LETTERS),
-                Initial::Capital if !known && head != "Op" => Err(lacking_type(head)),
-                _ => no_type(reading),
-            };
-        }
-        let &[_, arguments, result] = children.as_slice() else {
-            return no_type(reading);
-        };
-        let Item::Seq {
-            bracket: Bracket::Square,
-            children: entries,
-        } = &self.tree.nodes()[arguments].item
-        else {
-            return no_type(reading);
-        };
-        if depth >= DEEPEST_TYPE {
-            return Err(LARGE_TYPES);
-        }
-        let mut arguments = Vec::new();
-        for &entry in entries {
-            arguments.push(self.declared(entry, depth + 1, reading)?);
-        }
-        let result = self.declared(result, depth + 1, reading)?;
-        Ok(Declared::Function(Rc::new((arguments, result))))
+        Declared::Untyped
     }
 
-    /// `(defop name [(p Type) …] -> Type [:pure] body…)` (DEFOP-01, DEFOP-21).
-    fn header(&self, node: usize, children: &[usize], reading: &mut Reading<'a>) -> Header {
-        match self.options(node, children) {
-            Ok(options) => self.signature(node, children, options, reading),
-            // An option is wrong. Where the rest of the form is wrong too, in another line, no
-            // rule says which of the two lines the finding names.
-            Err(line) => match self.signature(node, children, Options::default(), reading) {
-                Header::Wrong(other) if other != line => Header::Lacks(FN_FINDINGS),
-                _ => Header::Wrong(line),
-            },
+    /// Whether a call with this head at the place of a type is one that the library may know; otherwise no
+    /// type stands there (TYPE-09, TYPE-14).
+    fn may_be_a_type(&self, head: &str, args: usize, reading: &mut Reading<'a>) -> bool {
+        let is_defined = self.definitions.types.contains_key(head);
+        if is_defined || ["Op", "Seq", "Fn", "List"].contains(&head) || Declared::of(head).is_some()
+        {
+            return false;
         }
+        let of_one = ["Curve", "Mesh", "Anim"].contains(&head) && args == 0;
+        if let Some(part) = lacking_type(head, true)
+            && (args == 1 || of_one)
+        {
+            reading.lacks.get_or_insert(part);
+            return true;
+        }
+        match leaf::initial(head) {
+            Initial::Capital => reading.is_open = true,
+            Initial::Unsaid => _ = reading.lacks.get_or_insert(LETTERS),
+            Initial::Small | Initial::Neither => return false,
+        }
+        true
     }
 
-    /// DEFOP-21: every keyword before the body is an option, and after `:where` its vector. Else
-    /// the line of the one that is none, stands there twice or has no body behind it.
-    fn options(&self, node: usize, children: &[usize]) -> Result<Options, u32> {
-        let (mut pure, mut gpu, mut bounded) = (false, false, false);
-        let mut bounds = None;
-        let mut first_of_body = BODY;
-        let mut last = self.line(node);
-        while let Some(&k) = children.get(first_of_body) {
-            let Some(word) = self.leaf(k).filter(|w| leaf::kind(w) == Kind::Keyword) else {
-                break;
-            };
-            last = self.tree.nodes()[k].line;
-            let seen = match word {
-                ":pure" => &mut pure,
-                ":gpu" => &mut gpu,
-                ":where" => &mut bounded,
-                _ => return Err(last),
-            };
-            if std::mem::replace(seen, true) {
-                return Err(last);
-            }
+    /// The lines of the findings on a `defop` that is not written as one (DEFOP-01, DEFOP-21, IFACE-06,
+    /// IFACE-17); none where it is. What stands wrong in its options is found at the option.
+    pub(super) fn wrong_lines(&self, node: usize, children: &[usize]) -> Vec<u32> {
+        let form = vec![self.line(node)];
+        if !self.tree.is_a_defop(children) {
+            return form;
+        }
+        if let Some(line) = self.wrong_option(children) {
+            return vec![line];
+        }
+        let Some(parameters) = self.tree.parameters(children[2]) else {
+            return form;
+        };
+        let Some(bounds) = self.options(children).bounds else {
+            return Vec::new();
+        };
+        let Some(bounds) = self.tree.bounds(bounds) else {
+            return form;
+        };
+        let types = parameters.iter().map(|of| of.of).chain([children[4]]);
+        let named: Vec<&str> = types.flat_map(|of| self.names_within(of)).collect();
+        let unbound = bounds.iter().filter(|(_, name)| !named.contains(name));
+        unbound.map(|_| form[0]).collect()
+    }
+
+    /// The names that stand in a written type, however deep.
+    pub(super) fn names_within(&self, node: usize) -> impl Iterator<Item = &'a str> {
+        let nodes = node..self.tree.end(node);
+        nodes.filter_map(|k| self.leaf(k))
+    }
+
+    /// The keywords before the body: every one is an option, and after `:where` stands what it takes.
+    fn options(&self, children: &[usize]) -> Options {
+        let mut options = Options {
+            pure: false,
+            gpu: false,
+            bounds: None,
+            first_of_body: BODY,
+            words: Vec::new(),
+        };
+        while let Some(&k) = children.get(options.first_of_body)
+            && let Some(word) = self.keyword(k)
+        {
+            options.words.push(k);
+            options.pure |= word == ":pure";
+            options.gpu |= word == ":gpu";
+            options.first_of_body += 1;
             if word == ":where" {
-                bounds = children.get(first_of_body + 1).copied();
+                let value = children.get(options.first_of_body).copied();
+                options.bounds = options.bounds.or(value);
+                options.first_of_body += 1;
             }
-            first_of_body += 1 + usize::from(word == ":where");
         }
-        if first_of_body > BODY && first_of_body >= children.len() {
-            return Err(last);
-        }
-        Ok(Options {
-            pure,
-            gpu,
-            bounds,
-            first_of_body,
-        })
+        options
     }
 
-    /// The form of a `defop` with these options, and where in it no type stands.
-    fn signature(
-        &self,
-        node: usize,
-        children: &[usize],
-        options: Options,
-        reading: &mut Reading<'a>,
-    ) -> Header {
-        let form = self.line(node);
+    /// The line of an option that is none, of one that stands there twice, or of the last one where no body
+    /// follows (DEFOP-21).
+    fn wrong_option(&self, children: &[usize]) -> Option<u32> {
         let Options {
-            pure,
-            gpu,
+            words,
             first_of_body,
             ..
-        } = options;
-        let &[_, name, vector, arrow, result, ..] = children else {
-            return Header::Wrong(form);
-        };
-        let Item::Seq {
-            bracket: Bracket::Square,
-            children: entries,
-        } = &self.tree.nodes()[vector].item
-        else {
-            return Header::Wrong(form);
-        };
-        let named_name = self
-            .leaf(name)
-            .is_some_and(|text| matches!(leaf::kind(text), Kind::Name | Kind::Blank));
-        if !named_name || self.leaf(arrow) != Some("->") || first_of_body >= children.len() {
-            return Header::Wrong(form);
-        }
-        let (mut params, mut named, mut written) = (Vec::new(), Vec::new(), Vec::new());
-        let mut keyword = None;
-        for &entry in entries {
-            if let Some(word) = self.leaf(entry) {
-                if leaf::kind(word) != Kind::Keyword || keyword.is_some() {
-                    return Header::Wrong(form);
-                }
-                keyword = Some(word);
-                continue;
-            }
-            let Item::Seq {
-                bracket: Bracket::Round,
-                children,
-            } = &self.tree.nodes()[entry].item
-            else {
-                return Header::Wrong(form);
-            };
-            let (param, declared, default) = match *children.as_slice() {
-                [param, declared] => (param, declared, None),
-                [param, declared, word, default]
-                    if keyword.is_some() && self.leaf(word) == Some(":default") =>
-                {
-                    (param, declared, Some(default))
-                }
-                _ => return Header::Wrong(form),
-            };
-            let blank_or_name = self
-                .leaf(param)
-                .is_some_and(|text| matches!(leaf::kind(text), Kind::Name | Kind::Blank));
-            if !blank_or_name {
-                return Header::Wrong(form);
-            }
-            match keyword.take() {
-                // TYPE-12: the keyword and the name are one.
-                Some(word) if word.strip_prefix(':') != self.leaf(param) => {
-                    return Header::Wrong(form);
-                }
-                Some(word) => named.push(word.to_string()),
-                // No rule says where a positional parameter after a named one stands.
-                None if !named.is_empty() => return Header::Lacks(FN_FINDINGS),
-                None => {}
-            }
-            params.push(param);
-            written.push((declared, default));
-        }
-        if keyword.is_some() {
-            return Header::Wrong(form);
-        }
-        if gpu {
-            return Header::Lacks(part::of_head("readback"));
-        }
-        let result = match self.declared(result, 0, reading) {
-            Ok(result) => result,
-            Err(part) => return Header::Lacks(part),
-        };
-        let (mut types, mut defaults) = (Vec::new(), Vec::new());
-        for (declared, default) in written {
-            match self.declared(declared, 0, reading) {
-                Ok(of) => types.push(of),
-                Err(part) => return Header::Lacks(part),
-            }
-            if let Some(default) = default {
-                match self.leaf(default).map(leaf::kind) {
-                    Some(
-                        Kind::Name | Kind::FieldPath | Kind::Blank | Kind::NoNumber | Kind::Unsure,
-                    ) => {
-                        return Header::Lacks(DEFAULTS);
-                    }
-                    Some(_) => {}
-                    None => return Header::Lacks(DEFAULTS),
-                }
-            }
-            defaults.push(default);
-        }
-        Header::Read(Defop {
-            named,
-            defaults,
-            body: children[first_of_body..].to_vec(),
-            pure,
-            ..Defop::new(node, params, types, result)
-        })
+        } = self.options(children);
+        let text = |k: usize| self.leaf(k).expect("a keyword");
+        let is_known = |&&k: &&usize| [":pure", ":gpu", ":where"].contains(&text(k));
+        let unknown = words.iter().find(|k| !is_known(k));
+        let mut before = Vec::new();
+        let twice = words.iter().find(|&&k| {
+            let is_there = before.contains(&text(k));
+            before.push(text(k));
+            is_there
+        });
+        let last = words.last().filter(|_| first_of_body >= children.len());
+        let wrong = unknown.or(twice).or(last);
+        wrong.map(|&k| self.line(k))
     }
 
-    /// The bare name of a `defop` is a function value (FN-16).
+    /// The bare name of a `defop` is a function value (FN-16); what a field path on it means, its type says.
     pub(super) fn bare_name(
         &mut self,
         node: usize,
-        name: &str,
-        text: &str,
+        defop: usize,
         context: Context,
-    ) -> Result<(), &'static str> {
-        // No rule says what a field path on the name of a `defop` means.
-        if name != text {
-            return Err(FN_FINDINGS);
-        }
-        let defop = self.defined[name]?;
-        // What a named parameter is for a function value, no rule says.
-        if !self.out.defops[defop].named.is_empty() {
-            return Err(FN_FINDINGS);
-        }
+        is_a_hole: bool,
+    ) {
         self.out.roles[node] = Role::Bare {
             defop,
+            is_a_hole,
             branch: context.branch,
             reader: context.reader,
         };
         self.out.order.push(node);
+        if let Some(owner) = context.owner {
+            self.out.bare_names.push((node, owner));
+        }
         self.name_of_defop(node, context);
-        self.out.defops[defop].rests |= context.rests;
-        Ok(())
     }
 
-    /// A chain `|>` that is not written as one. What is written as DEFOP-31 shows it stands
-    /// written out already (DEFOP-32), unless a program may bind a head of a chain.
-    pub(super) fn broken_chain(&mut self, node: usize) -> Result<(), &'static str> {
+    /// A call of a name that a definition gives, or that name as a value.
+    pub(super) fn meant(
+        &mut self,
+        node: usize,
+        meaning: Meaning,
+        children: &[usize],
+        context: Context,
+    ) {
+        self.out.defined.push(node);
+        match (meaning, children) {
+            (Meaning::Operator(of), []) => self.bare_name(node, of, context, false),
+            (Meaning::Operator(of), _) => self.call(node, of, children, context, false),
+            (Meaning::Hole(Some(of)), []) => self.bare_name(node, of, context, true),
+            (Meaning::Hole(Some(of)), _) => self.call(node, of, children, context, true),
+            (Meaning::Builder(_), []) => {
+                self.out.roles[node] = Role::BareBuilder;
+                self.out.order.push(node);
+            }
+            (Meaning::Builder(builder), _) => self.build(node, builder, &children[1..], context),
+            (Meaning::Hole(None) | Meaning::Unbuilt | Meaning::Unread, _) => {
+                let args = children.get(1..).unwrap_or(&[]).to_vec();
+                self.children(node, &args, context);
+                let of = match meaning {
+                    Meaning::Unbuilt => Hole::Builder,
+                    Meaning::Unread => Hole::Defop,
+                    _ => Hole::Anything,
+                };
+                self.out.roles[node] = Role::Hole { args, of };
+            }
+        }
+    }
+
+    /// A chain `|>` that is not written as one. What is written as DEFOP-31 shows it stands written out
+    /// already (DEFOP-32), unless a program may bind a head of a chain. The value and what the steps hold
+    /// are read, but nothing in a step that binds names (FIND-10).
+    pub(super) fn broken_chain(&mut self, node: usize, children: &[usize], context: Context) {
         if self.tree.bindable() {
-            return Err(BOUND_HEAD);
+            return self.is_lacking(node, BOUND_HEAD);
         }
-        let line = self.line(node);
-        let mut inside = node + 1..self.out.ends[node];
-        // At which line, where the chain stands in several, no rule says.
-        if inside.any(|k| self.tree.nodes()[k].line != line) {
-            self.unstated(LINE_OF_A_FINDING);
+        let first = if children.len() > 2 { 2 } else { 1 };
+        let mut parts = children[1..first].to_vec();
+        for &step in &children[first..] {
+            let call = self.tree.call_of(step);
+            match call.map(|call| (self.leaf(call[0]), call)) {
+                Some((Some("let" | "fn" | "for-each" | "match" | "xfade"), _)) => {}
+                Some((Some(_), call)) => parts.extend(&call[1..]),
+                _ => parts.push(step),
+            }
         }
-        // What follows from it inside another form, no rule says.
-        if self.tree.tops().binary_search(&node).is_err() {
-            self.unstated(NUMBER_OF_FINDINGS);
-        }
-        self.broken(node, "E-FORM-03");
-        Ok(())
+        self.broken(node, "E-FORM-03", &parts, context);
     }
 }
+
+/// The box of the model at an option of a `defop` that it does not know.
+const OPTIONS: &str = "options";

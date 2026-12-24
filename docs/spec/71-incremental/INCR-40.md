@@ -162,6 +162,18 @@ L S S S  (count [1 2])
 L S S S  [1 2]
 ```
 
+Bekommt ein Pool durch den Swap mehr Plätze ([[SWAP-28]]), ist das für den, der ihn liest, ein anderer Wert. Hier ist der eine Platz ab Tick 1 voll, und in Tick 3 kommt der zweite dazu:
+
+```pycon
+>>> report('''(let [ps (append (prev ps (pool Int :capacity 1 :domain :cpu)) [1])] (count ps))
+... ;; === swap 2
+... (let [ps (append (prev ps (pool Int :capacity 2 :domain :cpu)) [1])] (count ps))''')
+L L L L  (append (prev ps (pool Int :capacity 2 :domain :cpu)) [1])
+L - - -  (pool Int :capacity 1 :domain :cpu)
+L S S S  [1]
+L S L S  (count ps)
+```
+
 ## Modell
 
 ```python

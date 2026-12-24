@@ -48,22 +48,29 @@ Ein Raster ohne Ort gibt es nicht: `:scale` ist kein Parameter ([[DEFOP-34]]). 2
 (noise2 (vec2 0.5 0.5) :scale 2.0)
 ```
 
+Über einem Raster rauscht jeder Texel für sich ([[LIB-59]]), auch wo das Raster hinter `:seed` steht:
+
+```fuga clean value=1
+(let [f (fn [] (noise2 (generate (vox 2 1 1) (fn [p] (vec2 0.5 0.5)))))]
+  1)
+```
+
+```fuga clean value=1
+(let [f (fn [] (noise2 (vec2 0.5 0.5) :seed (generate (vox 2 1 1) (fn [p] 1))))]
+  1)
+```
+
 ## Modell
 
 ```python
 @typer('noise2', 'noise3')
 def type_noise(node, t):
     head = node.items[0].text
-    found = named_types(head, node, t, 1, (':seed',))
-    if found is None:
-        return ANY
-    (p,), options = found
-    t.expect(VEC2 if head == 'noise2' else VEC3, p, node.line, head)
-    seed_type(head, options, node, t)
-    return FLOAT
+    return always(head, named_types(head, node, t, NOISES[head], {':seed': INT}), t)
 
 
-WANTED.update({'noise2': (VEC2,), 'noise3': (VEC3,)})
+ALWAYS.update({'noise2': FLOAT, 'noise3': FLOAT})
+NOISES = {'noise2': (VEC2,), 'noise3': (VEC3,)}
 
 
 @form('noise2')

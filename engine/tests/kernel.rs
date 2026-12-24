@@ -21,9 +21,9 @@ fn shown(outcome: &Outcome) -> String {
 /// not finite where a texel needs it (IF-02).
 #[test]
 fn a_kernel_gives_what_the_delegate_gives() {
-    let recording = Recording::ticks(4);
     let mut stops = 0;
     for text in rasters::all_programs() {
+        let recording = Recording::of_block(&text, 4);
         let program = rasters::program(&text);
         let outcome = run(&program, &recording);
         match &outcome {
@@ -53,21 +53,21 @@ fn a_kernel_stays_the_same_in_every_tick() {
 }
 
 /// The same where a program has several kernels: a raster that one takes is no part of it either, and
-/// once each branch of an `if` was taken, a tick has no new one.
+/// once each branch of an `if` was taken and each port has a message, a tick has no new one.
 #[test]
 fn later_ticks_have_no_new_kernel() {
     let kernels = |text: &str, ticks: usize| {
         let mut device = StepByStep::default();
         run_on(
             &rasters::program(text),
-            &Recording::ticks(ticks),
+            &Recording::of_block(text, ticks),
             &mut device,
         );
         device.kernels
     };
     for text in rasters::all_programs() {
-        let first = kernels(&text, 3);
-        let later = kernels(&text, 7);
+        let first = kernels(&text, 6);
+        let later = kernels(&text, 10);
         assert!(later.iter().all(|kernel| first.contains(kernel)), "{text}");
     }
 }
@@ -137,6 +137,222 @@ fn what_first_comes_up_later_has_the_kernel_of_the_first_tick() {
             "{text}"
         );
     }
+}
+
+/// PORT-05: a kernel that reads the start value of a port leaves the same behind as the delegate, so a
+/// swap that brings another one stops the engine or goes on, as it does without a device.
+#[test]
+fn a_start_value_is_known_after_a_kernel() {
+    let mut stops = 0;
+    for (port, reader) in [
+        (["1", "1"], ["(port i n :init 1)", "(port i n :init 2)"]),
+        (["1", "1"], ["(port i n)", "(port i n :init 1)"]),
+        (["1", "2"], ["(port i n)", "(port i n)"]),
+        (["1", "2"], ["(heard 1)", "(heard 1)"]),
+        (["1", "2"], ["(heard 1)", "(+ 1 (heard 1))"]),
+        (["1", "2"], ["(if (< p.px.x 9) 1 (port i n))", "(port i n)"]),
+        (["1", "2"], ["1", "(port i n)"]),
+    ] {
+        let version = |k: usize| {
+            format!(
+                "(defisland i :tick 60 :out [(n Int :init {})]
+                   (let [u (+ (prev u 0) 1) a (if (< 9 u) (do (send u -> n) 1) 0)] a))
+                 (defop heard [(k Int)] -> Int (+ k (port i n)))
+                 (generate (vox 2 1 1) (fn [p] {}))",
+                port[k], reader[k]
+            )
+        };
+        let text = format!("{}\n;; === swap 2\n{}", version(0), version(1));
+        let program = Program::new(&text);
+        let recording = Recording::ticks(4);
+        let without = run(&program, &recording);
+        let mut device = StepByStep::default();
+        let with = run_on(&program, &recording, &mut device);
+        assert!(!device.kernels.is_empty(), "{text}");
+        assert_eq!(shown(&with), shown(&without), "{text}");
+        stops += usize::from(matches!(with, Outcome::Stop { .. }));
+    }
+    assert!(stops > 0, "some of the start values change");
+}
+
+/// IF-02: a reader that no texel and no element needs has read nothing, wherever it stands in a GPU
+/// body: a Control without a `:default` that gets a value of another type than its first reader has does
+/// not stop the engine there. Where one needs it, it does (PORT-17, SRC-10).
+#[test]
+fn what_no_texel_needs_is_not_read() {
+    let defined = "(defenum E (A) (B)) (defop g [(k Int)] -> Int k) (Control c)
+                     (defop f [(k Int)] -> Int (fold k (range ROUNDS) (fn [a j] (control c :init 1))))";
+    for body in [
+        "(generate (vox 2 1 1) (fn [p] (if (< p.px.x BELOW) 1 READER)))",
+        "(generate (vox 2 1 1) (fn [p] (match (if (< p.px.x BELOW) (A) (B)) ((A) 1) ((B) READER))))",
+        "(generate (vox 2 1 1) (fn [p] (fold 1 (range ROUNDS) (fn [a j] READER))))",
+        "(generate (vox 2 1 1) (fn [p] (iterate 1 ROUNDS (fn [a j] READER))))",
+        "(generate (vox 2 1 1) (fn [p] (if (< p.px.x BELOW) 1 (control c :init READER))))",
+        "(f (generate (vox 2 1 1) (fn [p] p.px.x)))",
+        "(for-each [x (pool Int :capacity 2 :init (fn [k] k))] (g (if (< x BELOW) x READER)))",
+    ] {
+        let outcome = |needed: bool| {
+            let (below, rounds) = if needed { ("0", "2") } else { ("9", "0") };
+            let text = format!("{defined}\n{body}\n;; @ 2 c 0.5").replace("BELOW", below);
+            let text = text.replace("READER", "(control c :init 1)");
+            let text = text.replace("ROUNDS", rounds);
+            let (program, recording) = (Program::new(&text), Recording::of_block(&text, 4));
+            let mut device = StepByStep::default();
+            let with = run_on(&program, &recording, &mut device);
+            assert!(!device.kernels.is_empty(), "{text}");
+            assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");
+            with
+        };
+        let of_none = outcome(false);
+        assert!(
+            matches!(of_none, Outcome::Values { .. }),
+            "{body}: {of_none:?}"
+        );
+        let of_all = outcome(true);
+        assert!(matches!(of_all, Outcome::Stop { .. }), "{body}: {of_all:?}");
+    }
+}
+
+/// RAND-05, RAND-06: a script can set a Control to a keyword that stands nowhere in the program. Its hash is
+/// the same with a kernel, which compares it with those that do.
+#[test]
+fn a_keyword_from_a_script_has_its_hash() {
+    let text = "(Control w :default :red) (Control v)
+         (generate (vox 3 2 1) (fn [p]
+           (if (= (control w) (control v :init :green)) p.uvw.x (hash-float p.px.y (control w)))))
+         \n;; @ 2 w :blue\n;; @ 4 v :blue\n;; @ 5 w :green\n;; @ 6 v :green";
+    let (program, recording) = (Program::new(text), Recording::of_block(text, 8));
+    let with = run_on(&program, &recording, &mut StepByStep::default());
+    assert!(matches!(with, Outcome::Values { .. }), "{with:?}");
+    assert_eq!(shown(&with), shown(&run(&program, &recording)));
+}
+
+/// PORT-40: a start value is computed at every read, so each texel has its own, in each tick.
+#[test]
+fn each_texel_has_its_own_start_value() {
+    for start in [
+        "k",
+        "p.px.x",
+        "(+ k (* 5 p.px.y))",
+        "(control d :init p.px.x)",
+    ] {
+        let text = format!(
+            "(Control c) (Control d)
+             (let [k (+ (prev k 0) 1)]
+               (generate (vox 3 2 1) (fn [p] (let [x (control c :init {start})] (* x (+ k p.px.x))))))
+             \n;; @ 3 c 7"
+        );
+        let (program, recording) = (Program::new(&text), Recording::of_block(&text, 6));
+        let with = run_on(&program, &recording, &mut StepByStep::default());
+        assert!(matches!(with, Outcome::Values { .. }), "{start}: {with:?}");
+        assert_eq!(shown(&with), shown(&run(&program, &recording)), "{start}");
+        // What stands for the reader before a message brings a value is its start value.
+        let named = text.replace(&format!("(control c :init {start})"), start);
+        let named = run(&Program::new(&named), &Recording::of_block(&named, 6));
+        let first = |outcome: &Outcome| match outcome {
+            Outcome::Values { ticks, .. } => format!("{:?}", &ticks[..2]),
+            other => panic!("{start}: {other:?}"),
+        };
+        assert_eq!(first(&with), first(&named), "{start}");
+    }
+}
+
+/// PORT-17, IF-02: where nothing says of which type a port is, or its messages are of another one than
+/// what stands around a reader, a kernel that has a reader in a branch gives the same as the delegate or
+/// stops, and does not take a start value of another type for what is read.
+#[test]
+fn a_start_value_of_another_type_is_no_value() {
+    for (defined, reader) in [
+        (
+            "(defenum E (A) (B Int)) (let [o (send (A) -> z)] BODY)",
+            "(match (port main z :init 1) ((A) 1) ((B n) 2))",
+        ),
+        (
+            "(defenum E (A) (B Int)) (let [o (send (A) -> z)] BODY)",
+            "(if (port main z :init (A)) 1 2)",
+        ),
+        (
+            "(Control v) BODY",
+            "(if (control v :init (control v :init 1)) 1 2)",
+        ),
+        (
+            "(Control v) BODY",
+            "(if (control v :init (port main z :init 1.0)) 1 2)",
+        ),
+        ("(Control v) BODY", "(+ 1 (control v :init true))"),
+    ] {
+        let body = format!("(generate (vox 2 1 1) (fn [p] (if (< p.px.x 9) 5 {reader})))");
+        let text = defined.replace("BODY", &body);
+        let (program, recording) = (Program::new(&text), Recording::ticks(3));
+        let without = run(&program, &recording);
+        let with = run_on(&program, &recording, &mut StepByStep::default());
+        assert!(
+            matches!(with, Outcome::Stop { .. }) || shown(&with) == shown(&without),
+            "{text}: {with:?}"
+        );
+    }
+}
+
+/// SRC-20, RAND-05: a keyword that comes in and does not stand in the text has the same `hash` with a
+/// device as without, wherever the kernel meets it first; and each message makes at most one kernel more.
+#[test]
+fn a_keyword_that_the_text_does_not_have_has_its_hash() {
+    for body in [
+        "(if (= (control w) (control v)) p.uvw.x (hash-float (control w)))",
+        "(hash-float (if (< p.px.x 1) (control w) :green) p.px.y)",
+        "(+ (hash-float (if (< p.px.x 1) :red (control w))) (hash-float (control v)))",
+        "(+ (hash-float (if (< p.px.x 1) (control w) old)) (hash-float p.px.x old))",
+        "(+ (of (control v)) (* p.uvw.x (of (control w))))",
+        // The kernel looks up the value so far of the loop before it meets the Control.
+        "(hash-float (fold (if (< p.px.x 1) :red :green) (range 9)
+           (fn [k i] (if (< (hash-float k p.px.x i) 0.7) (control w) (control v)))))",
+    ] {
+        let text = format!(
+            "(Control w :default :red) (Control v :default :green)
+             (defop of [(k Keyword)] -> Float (hash-float k 1))
+             (let [at (control w) old (prev at :red)]
+               (generate (vox 3 2 1) (fn [p] {body})))
+;; @ 4 w :blue
+;; @ 8 v :pink
+;; @ 12 w :red"
+        );
+        let recording = Recording::of_block(&text, 12);
+        let program = rasters::program(&text);
+        let outcome = run(&program, &recording);
+        assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+        let mut device = StepByStep::default();
+        let other = run_on(&program, &recording, &mut device);
+        assert_eq!(shown(&other), shown(&outcome), "{text}");
+        let mut kernels: Vec<Kernel> = Vec::new();
+        for kernel in device.kernels {
+            if !kernels.contains(&kernel) {
+                kernels.push(kernel);
+            }
+        }
+        // With `old` the message is there in two ticks, one after the other.
+        let more = if body.contains("old") { 6 } else { 3 };
+        assert!(kernels.len() <= 1 + more, "{}: {text}", kernels.len());
+    }
+}
+
+/// GPU-16: whether any texel needs a reader for which the engine has no value the kernel says once for
+/// all of them. So a device brings back no more of a raster for the ports that it reads.
+#[test]
+fn a_reader_in_a_branch_takes_no_texels() {
+    let text = "(defenum E (A) (B Int))
+                (let [o (send (A) -> z)]
+                  (generate (vox 3 1 1) (fn [p]
+                    (if (< p.px.x 9) p.px.x
+                      (if (< p.px.x 10)
+                        (match (port main z :init 1) ((A) 1) ((B n) 2))
+                        (match (port main z :init 2) ((A) 1) ((B n) 2)))))))";
+    let mut device = StepByStep::default();
+    let with = run_on(&Program::new(text), &Recording::ticks(2), &mut device);
+    assert!(matches!(with, Outcome::Values { .. }), "{with:?}");
+    // The first tick has no message, the second one has.
+    let asks = device.kernels.iter().map(|kernel| kernel.asks().len());
+    assert_eq!(asks.collect::<Vec<_>>(), [2, 0]);
+    assert!(device.kernels.iter().all(|kernel| kernel.count() == 1));
 }
 
 /// A step takes only values of steps before it, and the last one says what the kernel gives.
@@ -273,18 +489,12 @@ fn what_has_no_kernel_stops() {
     let calls = (1..40).map(|k| format!(" f{k} (fn [x] (f{0} (f{0} x)))", k - 1));
     let calls: String = calls.collect();
     for text in [
-        // A raster that arises in a texel, and a list as the value so far.
-        of_a_body("(let [f (fn [s] 1)] (f (size-of (generate (vox 1 1 1) (fn [q] 1)))))"),
-        of_a_body("(texel (generate (vox 2 1 1) (fn [q] p.uvw.x)) p.px)"),
+        // A list as the value so far.
         of_a_body("(count (iterate (range 2) 2 (fn [x i] (range 3))))"),
         of_a_body(&long),
         of_a_body(&format!(
             "(let [f0 (fn [x] x){calls} g (fn [x] 1)] (if (< p.px.x 2) 1 (g (f39 p))))"
         )),
-        format!(
-            "(defop r [] -> Int (r)) (let [f r] {})",
-            of_a_body("(if (< p.px.x 2) 1 (f))")
-        ),
     ] {
         let program = rasters::program(&text);
         let without = run(&program, &recording);
@@ -297,12 +507,12 @@ fn what_has_no_kernel_stops() {
         assert!(matches!(with, Outcome::Stop { .. }), "{text}: {with:?}");
         assert!(device.kernels.is_empty(), "{text}");
     }
-    // The raster a `defop` gets has a kernel, and the `defop` none.
-    let lifted =
-        "(defop f [(x Int)] -> Int (+ x (count (iterate (range 2) 2 (fn [y i] (range 3))))))
-         (f (generate (vox 2 1 1) (fn [p] 0)))";
-    let program = Program::new(lifted);
-    assert!(matches!(run(&program, &recording), Outcome::Values { .. }));
+    // The raster that a `defop` gets has a kernel, and the `defop` none: a list as the value so far.
+    let text = "(defop f [(x Int)] -> Int (+ x (count (iterate (range 2) 2 (fn [y i] (range 3))))))
+                (f (generate (vox 2 1 1) (fn [p] 0)))";
+    let program = Program::new(text);
+    let without = run(&program, &recording);
+    assert!(matches!(without, Outcome::Values { .. }), "{without:?}");
     let mut device = StepByStep::default();
     let with = run_on(&program, &recording, &mut device);
     assert!(matches!(with, Outcome::Stop { .. }), "{with:?}");
@@ -314,15 +524,9 @@ fn what_has_no_kernel_stops() {
         "(+ 1 2)",
         // Rasters of two sizes: in the text, and only in the second tick.
         "(+ (generate (vox 2 1 1) (fn [p] 1)) (generate (vox 1 2 1) (fn [p] 1)))",
-        // State, a string and recursion in what gets a raster that the text does not show.
-        "(defop f [(x Float)] -> Float (if (entered?) x 1.0))
-         (f (generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0)))",
-        "(defop f [(x Float)] -> Float (if (= \"a\" \"b\") x 1.0))
-         (f (generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0)))",
+        // Two strings in what gets a raster that the text does not show.
         "(defop g [(x Float)] -> Float (if (= \"a\" \"b\") x 1.0))
          (defop f [(x Float)] -> Float (let [h g] (h x)))
-         (f (generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0)))",
-        "(defop f [(x Float)] -> Float (if (< x 0.0) x (f (- x 1.0))))
          (f (generate (size-of (let [k 1] (generate (vox 2 1 1) (fn [p] 1)))) (fn [p] 1.0)))",
         "(let [n (+ (prev n 0) 1)]
            (+ (generate (vox 1 1 1) (fn [p] 1)) (generate (vox n 1 1) (fn [p] 1))))",

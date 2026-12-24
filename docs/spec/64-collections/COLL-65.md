@@ -39,31 +39,35 @@ Als Angehängtes ist eine `Seq` erlaubt, und gespeichert ist sie eine Liste ([[C
 (let [xs (prev xs (range 3))] (append xs [9]))
 ```
 
+Falsch ist das Ziel, also steht der Befund dort ([[FIND-07]]):
+
+```fuga finding=E-SAMMLUNG-08@2
+(append
+  (range 3)
+  [1])
+```
+
 ## Modell
 
-Der Prüfer meldet den Fehler, wo der Text zeigt, dass das Ziel eine `Seq` ist (Abschnitt „Was der Text über eine Sammlung zeigt“ in [[64-collections]]). Wo er es nicht sieht, an einem Parameter, am Zustand eines `fold` oder `iterate`, am Binder eines `for-each` oder an einem `if`, dessen einer Zweig eine `Seq` gibt und dessen anderer eine Liste, hält er an [[NR-89]] an, sobald das Programm irgendwo mit `range` oder `bounded` eine `Seq` bildet, denn im Modell entsteht eine nur an ihnen und über einer `Seq` ([[COLL-09]]). Damit hält er auch an, wo keine `Seq` das Ziel erreicht.
+Wo eine `Seq` ankommt, leitet der Prüfer ab, auch an einem Parameter ([[COLL-69]]) und an einem `if`, dessen einer Zweig eine gibt ([[COLL-70]]; Abschnitt „Wo eine `Seq` ankommt“ in [[64-collections]]).
 
 ```python
 @rule('COLL-65')
 def append_to_seq(facts):
-    operations = facts.notes.get('operations', [])
-    seqs = [n for n in operations if n.items[0].text in ('range', 'bounded')]
-    for node in operations:
+    for node in facts.notes.get('operations', []):
         args = call_parts(node)[0]
-        kinds = kinds_of(args[0], facts) if node.items[0].text == 'append' and args else set()
-        if kinds == {'seq'}:
-            yield Finding('E-SAMMLUNG-08', node.line, 'eine Seq als Ziel von append; sie erst an eine leere Liste hängen')
-        elif 'seq' in kinds or None in kinds and seqs:
-            open_question('NR-89', f'append in Zeile {node.line}: das Ziel kann eine Seq sein')
+        with place(facts):
+            for line in seq_lines(args[0], args[0].line, facts) if node.items[0].text == 'append' and args else []:
+                yield Finding('E-SAMMLUNG-08', line, 'eine Seq als Ziel von append; sie erst an eine leere Liste hängen')
 ```
 
 Ein Ziel, das nur ein Zweig zur `Seq` macht, und ein Parameter, den das Programm neben einer `Seq` hat:
 
-```fuga clean open=NR-89
+```fuga finding=E-SAMMLUNG-08@1
 (let [c true] (append (if c (range 3) [1]) [2]))
 ```
 
-```fuga clean open=NR-89
+```fuga clean value=[5|1|0|1]
 (let [f (fn [xs] (append xs [1]))]
   (append (f [5]) (range 2)))
 ```
