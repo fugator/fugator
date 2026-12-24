@@ -173,16 +173,19 @@ impl Held {
         matches!(&self.what, What::List(list) if list.has_gaps)
     }
 
-    /// Whether some part of it has no step, such as a raster.
-    pub(super) fn has_no_step(&self) -> bool {
-        match &self.what {
-            What::Record(of) => of.fields.iter().any(Held::has_no_step),
-            What::Case(of) => {
-                let mut parts = of.payloads.iter().flat_map(|(_, payload)| payload);
-                parts.any(Held::has_no_step)
+    /// Whether a column can be made of what a kernel gives for it ([`Walk::data_of`]): not where it chooses
+    /// one of several rasters, or of several values that no kernel computes with, as a loop can.
+    pub(super) fn can_be_given(&self) -> bool {
+        let mut todo = vec![self];
+        while let Some(held) = todo.pop() {
+            match &held.what {
+                What::Value | What::Keyword | What::Same(_) => {}
+                What::Record(of) => todo.extend(&of.fields),
+                What::Case(of) => todo.extend(of.payloads.iter().flat_map(|(_, payload)| payload)),
+                _ => return false,
             }
-            _ => self.step.is_none(),
         }
+        true
     }
 
     /// Whether two rasters, or two values that no kernel computes with, are the same one.
@@ -898,6 +901,45 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Some(all) => Ok(all),
             None => self.push(Step::Literal(Scalar::Bool(true))),
         }
+    }
+
+    /// What stands for a value that is not there yet, where whoever needs that needs this mark. On the CPU each
+    /// of its parts takes it: of what hangs on one of them a texel can say nothing before
+    /// ([`Kernel::trace_with`](crate::kernel::Kernel::trace_with)).
+    pub(super) fn with_its_mark(&mut self, held: &Held, mark: usize) -> Result<Held, &'static str> {
+        if self.for_a_device {
+            return self.with(held.clone(), [mark]);
+        }
+        self.more_parts(1)?;
+        let all = |builder: &mut Self, parts: &[Held]| {
+            let parts = parts.iter().map(|part| builder.with_its_mark(part, mark));
+            parts.collect::<Result<Vec<_>, _>>()
+        };
+        let what = match &held.what {
+            What::Record(of) => What::Record(Rc::new(Record {
+                names: Rc::clone(&of.names),
+                fields: all(self, &of.fields)?,
+                extent: of.extent,
+            })),
+            What::Case(of) => {
+                let mut payloads = Vec::new();
+                for (case, payload) in &of.payloads {
+                    payloads.push((*case, all(self, payload)?));
+                }
+                What::Case(Rc::new(Case {
+                    names: Rc::clone(&of.names),
+                    case: self.push(Step::With(of.case, vec![mark]))?,
+                    payloads,
+                    extent: of.extent,
+                }))
+            }
+            What::Raster(image) => What::Raster(self.late_image(*image, mark)),
+            What::List(list) => What::List(Rc::new(self.late(list, mark)?)),
+            // It is never one of several, and of what is left no kernel reads a part.
+            what => what.clone(),
+        };
+        let step = held.step;
+        self.with(Held { what, step }, [mark])
     }
 }
 

@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 
 use super::{Session, Version};
 use crate::island::Clock;
-use crate::kernel::Device;
+use crate::kernel::By;
 use crate::play::{Change, Host};
 use crate::source::Show;
 use crate::{Finding, Outcome, Stopped, Tick};
@@ -36,7 +36,7 @@ struct Waiting<'v> {
 /// that plays before the next tick of `main`; what comes in with that tick is for the new one.
 pub(crate) fn play<'v>(
     mut version: Version<'v>,
-    mut device: Option<&mut (dyn Device + 'static)>,
+    mut by: By<'_>,
     host: &mut dyn Host,
     loads: Loads<'_, 'v>,
     takes: Takes<'_>,
@@ -68,7 +68,7 @@ pub(crate) fn play<'v>(
                     return Ok(None);
                 };
                 let judged = take(&mut after, &new.version);
-                let ticks = after.computed(&new.version, end, device.as_deref_mut())?;
+                let ticks = after.computed(&new.version, end, by.again())?;
                 Ok(Some((after, judged, ticks)))
             });
             match swapped {
@@ -92,7 +92,7 @@ pub(crate) fn play<'v>(
             Some(ticks) => ticks,
             None => {
                 tell(host, take(&mut session, &version));
-                let computed = session.computed(&version, end, device.as_deref_mut());
+                let computed = session.computed(&version, end, by.again());
                 computed.map_err(|reason| version.stopped(reason))?
             }
         };
@@ -136,11 +136,11 @@ impl Session {
         &mut self,
         version: &Version<'_>,
         end: i128,
-        mut device: Option<&mut (dyn Device + 'static)>,
+        mut by: By<'_>,
     ) -> Result<Vec<Tick>, &'static str> {
         let mut ticks = Vec::new();
         while let Some(now) = self.next_before(end) {
-            let computed = self.compute(version, now, &mut ticks, device.as_deref_mut());
+            let computed = self.compute(version, now, &mut ticks, by.again());
             computed.map_err(|halt| halt.reason)?;
             self.forget(Some(SLOWEST));
         }

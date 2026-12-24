@@ -227,6 +227,25 @@ fn what_no_texel_needs_is_not_read() {
     }
 }
 
+/// A call computes every argument, also one that its `defop` does not read: what stops the engine
+/// there stops it too where a vector is computed of what the call gives.
+#[test]
+fn what_a_vector_comes_of_counts() {
+    let defined = "(defop f [(x Float)] -> Vec2 (vec2 1.0 2.0))";
+    for body in ["(- V)", "(+ V 1.0)", "(* (vec2 p.uvw.x 0.5) V)", "(/ V V)"] {
+        for (by, stops) in [("0.0", true), ("p.uvw.x", false)] {
+            let body = body.replace("V", &format!("(f (/ 1.0 {by}))"));
+            let text = format!("{defined} (generate (vox 2 1 1) (fn [p] (let [v {body}] v.x)))");
+            let (program, recording) = (Program::new(&text), Recording::ticks(1));
+            let mut device = StepByStep::default();
+            let with = run_on(&program, &recording, &mut device);
+            assert!(!device.kernels.is_empty(), "{text}");
+            assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");
+            assert_eq!(matches!(with, Outcome::Stop { .. }), stops, "{text}");
+        }
+    }
+}
+
 /// RAND-05, RAND-06: a script can set a Control to a keyword that stands nowhere in the program. Its hash is
 /// the same with a kernel, which compares it with those that do.
 #[test]

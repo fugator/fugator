@@ -20,7 +20,7 @@ use std::ops::ControlFlow;
 use std::time::Duration;
 
 use crate::island::{Clock, SECOND};
-use crate::kernel::Device;
+use crate::kernel::{By, Device};
 use crate::session::Version;
 use crate::shelf::Shelf;
 use crate::source::{NO_LINE, Script, Show};
@@ -139,7 +139,7 @@ pub fn play(
         happens.try_for_each(|of| show.take(of, &version.scoped, &version.checked))
     };
     host.begins(&findings);
-    let ended = session::play(version, device, host, &mut load, &mut takes);
+    let ended = session::play(version, By::of(device), host, &mut load, &mut takes);
     match ended {
         Ok(()) => Outcome::Values {
             findings,
